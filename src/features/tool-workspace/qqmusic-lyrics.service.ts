@@ -34,6 +34,12 @@ export function fetchQQMusicLyricsStatus(): Promise<QQMusicLyricsStatus> {
   return bridge().status();
 }
 
+export async function requestQQMusicLyricsCacheAccess(): Promise<QQMusicLyricsStatus | null> {
+  const result = await bridge().requestCacheAccess();
+  if (!result.ok) throw new QQMusicLyricsClientError(result.error.code, result.error.message);
+  return result.data;
+}
+
 export async function searchLocalQQMusicLyrics(
   input: QQMusicLyricsSearchInput,
 ): Promise<QQMusicLyricsSong[]> {

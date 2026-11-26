@@ -2,8 +2,23 @@ import { describe, expect, it } from 'vitest';
 import {
   buildBareAudioCard,
   buildSingleAudioFolderContent,
+  filterAudioArchiveRows,
   resolveAudioViewerMode,
 } from './audio-viewer-content';
+
+describe('filterAudioArchiveRows', () => {
+  it('retains playlist positions and card identity while matching the displayed fields', () => {
+    const first = buildBareAudioCard(1, '长夜')!;
+    const second = buildBareAudioCard(2, 'Night Flight')!;
+    const third = buildBareAudioCard(3, '白昼')!;
+    const cards = [first, second, third];
+    expect(filterAudioArchiveRows(cards, ' ｎｉｇｈｔ ', '深夜歌单')).toEqual([{ card: second, index: 1 }]);
+    expect(filterAudioArchiveRows(cards, ' ｎｉｇｈｔ ', '深夜歌单')[0].card).toBe(second);
+    expect(filterAudioArchiveRows(cards, '深夜', '深夜歌单').map(row => row.index)).toEqual([0, 1, 2]);
+    expect(filterAudioArchiveRows(cards, '未知艺术家', '深夜歌单').map(row => row.index)).toEqual([0, 1, 2]);
+    expect(filterAudioArchiveRows(cards, '无匹配', '深夜歌单')).toEqual([]);
+  });
+});
 
 describe('resolveAudioViewerMode', () => {
   it('distinguishes archive, folder, and bare audio entry URLs', () => {

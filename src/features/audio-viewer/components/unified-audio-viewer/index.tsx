@@ -1,17 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { Button, Popover, Spin } from '@douyinfe/semi-ui';
 import {
-  IconBackward,
-  IconFastForward,
-  IconList,
-  IconLoopTextStroked,
   IconMore,
   IconMusic,
   IconPause,
   IconPlay,
   IconSort,
-  IconSync,
 } from '@douyinfe/semi-icons';
+import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
 import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
@@ -26,14 +23,15 @@ import type { TimedTextCue } from '@/features/file-viewer/timed-text/subtitle';
 import type {
   FileViewerSubtitleSource,
 } from '@/contexts/file-viewer.context';
-import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
-import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
+import ContextMenu from '@/components/ui/context-menu';
 import {
   AUDIO_ARCHIVE_EMPTY_SIDECARS,
   buildBareAudioCard,
   buildSingleAudioFolderContent,
+  filterAudioArchiveRows,
   normalizeAudioArchiveMatchName,
   resolveAudioViewerMode,
+  UNKNOWN_AUDIO_ARTIST,
   type AudioArchiveCard,
   type AudioArchiveChildNode,
   type AudioArchiveSidecarIndex,
@@ -58,6 +56,7 @@ import {
   releaseExternalKeyboardFocus,
 } from '@/features/file-viewer/utils/media-keyboard-target';
 import { useAudioCardPlayback } from './use-audio-card-playback';
+import { useAudioCardMenu } from './use-audio-card-menu';
 import { useAudioCardSubtitles } from './use-audio-card-subtitles';
 import { useAudioExpandedLayout } from './use-audio-expanded-layout';
 import { AudioDockProgress } from './audio-dock-progress';
@@ -86,6 +85,13 @@ type AudioProgressStyle = React.CSSProperties & {
 
 type AudioRepeatMode = 'order' | 'list-loop' | 'single-loop' | 'random';
 
+const REPEAT_MODE_ICONS: Record<AudioRepeatMode, OutlineIconName> = {
+  order: 'list',
+  'list-loop': 'repeat',
+  'single-loop': 'repeat-one',
+  random: 'shuffle',
+};
+
 const PAGE_SIZE = 60;
 const LINK_EXPIRY_MINUTES = 120;
 const BARE_AUDIO_SEEK_SECONDS = 10;
@@ -100,11 +106,6 @@ function normalizeArchiveTitle(fileName?: string | null): string {
     if (stripped) return stripped;
   }
   return raw;
-}
-
-function formatPlaylistTitle(title: string): string {
-  const normalized = String(title || '').trim() || '音乐';
-  return normalized.endsWith('播放列表') ? normalized : `${normalized}播放列表`;
 }
 
 function formatAudioDuration(durationSeconds?: number | null): string {
@@ -148,8 +149,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 }) => {
   const viewerRootRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchSnapshotRef = useRef<ArchiveCardSessionSnapshot | null | undefined>(undefined);
+  const autoSearchPageStartedRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
+  const appendRequestRef = useRef<number | null>(null);
   const persistScrollRafRef = useRef<number>(0);
   const lastHandledEndedSerialRef = useRef(0);
   const coverClickTimerRef = useRef<number>(0);
@@ -158,7 +163,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const durationAbortRef = useRef<AbortController | null>(null);
 
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
-  const playlistTitle = useMemo(() => formatPlaylistTitle(title), [title]);
   const viewerMode = resolveAudioViewerMode(fileUrl);
   const singleFolderMode = viewerMode === 'folder';
   const bareAudioMode = viewerMode === 'bare';
@@ -167,13 +171,15 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     if (bareAudioMode) return `audio:node:${folderNodeId}`;
     return libraryId ? `audio-archive:${libraryId}:${folderNodeId}` : null;
   }, [bareAudioMode, folderNodeId, libraryId]);
-  const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
 
-  const [listLoading, setListLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasLoadedList, setHasLoadedList] = useState(false);
   const [cards, setCards] = useState<AudioArchiveCard[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchTerm = searchQuery.trim();
+  const visibleRows = useMemo(() => filterAudioArchiveRows(cards, searchTerm, title), [cards, searchTerm, title]);
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -189,17 +195,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   useAudioExpandedLayout(viewerRootRef, active && expanded);
   const [seekingTime, setSeekingTime] = useState<number | null>(null);
   const [folderSubtitleSources, setFolderSubtitleSources] = useState<FileViewerSubtitleSource[] | undefined>(undefined);
-  const [menuState, setMenuState] = useState<{
-    visible: boolean;
-    x: number;
-    y: number;
-    card: AudioArchiveCard | null;
-  }>({
-    visible: false,
-    x: 0,
-    y: 0,
-    card: null,
-  });
 
   const currentCard = useMemo(
     () => cards.find(card => card.id === currentCardId) || null,
@@ -219,6 +214,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     getPlayerState,
     isOwnedSource,
     isPlaybackRequestCurrent,
+    pause,
     play,
     playerState,
     seekTo,
@@ -273,9 +269,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   // The service marks this only after native play() succeeds, and resets it on
   // source release/replacement. Metadata loading must not reveal archive seek.
   const dockProgressMode = viewerMode === 'archive' || viewerMode === 'folder' || viewerMode === 'bare';
-  const showPlayerProgress = dockProgressMode
-    ? (isCurrentAudioSource && playerState.hasStarted)
-    : true;
+  const showPlayerProgress = active
+    && (!dockProgressMode || (isCurrentAudioSource && playerState.hasStarted));
 
   const {
     subtitleCues,
@@ -290,11 +285,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     resourceKey: JSON.stringify([fileUrl, contentRevision, reloadToken]),
     viewerMode,
   });
-
-  useEffect(() => {
-    if (active) return;
-    setMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
-  }, [active]);
 
   const cardElementMapRef = useRef<Map<number, HTMLElement>>(new Map());
   const cardsRef = useRef(cards);
@@ -311,6 +301,10 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   hasLoadedListRef.current = hasLoadedList;
 
   const captureSessionSnapshot = useCallback((): ArchiveCardSessionSnapshot | null => {
+    const searchSnapshot = searchSnapshotRef.current;
+    if (searchSnapshot !== undefined) {
+      return searchSnapshot && { ...searchSnapshot, selectedCardId: selectedCardIdRef.current };
+    }
     if (pendingSessionRestoreRef.current) return pendingSessionRestoreRef.current;
     if (!hasLoadedListRef.current) return null;
     const viewport = viewportRef.current;
@@ -337,6 +331,23 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       selectedCardId: selectedCardIdRef.current,
     };
   }, []);
+
+  const updateSearchQuery = (value: string) => {
+    const nextTerm = value.trim();
+    if (nextTerm && !searchTerm) {
+      searchSnapshotRef.current = captureSessionSnapshot();
+    }
+    if (!nextTerm && searchTerm) {
+      autoSearchPageStartedRef.current = false;
+      if (searchSnapshotRef.current) {
+        pendingSessionRestoreRef.current = searchSnapshotRef.current;
+        pendingSessionResourceNodeIdRef.current = folderNodeId;
+        setSessionRestoreRevision(revision => revision + 1);
+      }
+      searchSnapshotRef.current = undefined;
+    }
+    setSearchQuery(value);
+  };
 
   const restoreSessionSnapshot = useCallback((payload: ArchiveCardSessionSnapshot) => {
     const snapshot = parseArchiveCardSessionSnapshot(payload);
@@ -386,44 +397,11 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     notifyRetentionChanged();
   }, [notifyRetentionChanged, retentionPlaying]);
 
-  const closeContextMenu = useCallback(() => {
-    setMenuState(prev => ({ ...prev, visible: false }));
-  }, []);
-
   const clearPendingCoverClick = useCallback(() => {
     if (!coverClickTimerRef.current) return;
     window.clearTimeout(coverClickTimerRef.current);
     coverClickTimerRef.current = 0;
   }, []);
-
-  const openCardContextMenu = useCallback((e: React.MouseEvent, card: AudioArchiveCard) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setMenuState({
-      visible: true,
-      x: e.clientX,
-      y: e.clientY,
-      card,
-    });
-  }, []);
-
-  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    const card = menuState.card;
-    if (!card || !libraryId) return [];
-    return [
-      {
-        key: 'props',
-        label: '属性',
-        onClick: () => {
-          closeContextMenu();
-          void showNodeProperties({
-            id: card.id,
-            label: card.title,
-          });
-        },
-      },
-    ];
-  }, [closeContextMenu, libraryId, menuState.card, showNodeProperties]);
 
   const resolveCardCoverUrls = useCallback(async (inputCards: AudioArchiveCard[]): Promise<AudioArchiveCard[]> => {
     if (!libraryId || inputCards.length === 0) {
@@ -539,6 +517,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) return;
     const requestId = requestIdRef.current;
     if (append) {
+      if (appendRequestRef.current === requestId) return;
+      appendRequestRef.current = requestId;
       setLoadingMore(true);
     } else {
       setListLoading(true);
@@ -588,6 +568,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         setCards([]);
       }
     } finally {
+      if (append && appendRequestRef.current === requestId) appendRequestRef.current = null;
       if (requestId === requestIdRef.current) {
         setListLoading(false);
         setLoadingMore(false);
@@ -662,6 +643,16 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     if (listLoading || loadingMore || !hasMore) return;
     void loadPage(nextOffset, true);
   }, [hasMore, listLoading, loadingMore, loadPage, nextOffset]);
+
+  useEffect(() => {
+    if (!active || expanded || !searchTerm || visibleRows.length > 0 || listLoading
+      || loadingMore || !hasMore || error || autoSearchPageStartedRef.current) return;
+    const timer = window.setTimeout(() => {
+      autoSearchPageStartedRef.current = true;
+      loadMore();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [active, error, expanded, hasMore, listLoading, loadMore, loadingMore, searchTerm, visibleRows.length]);
 
   const handlePlaybackStarted = useCallback(({
     card,
@@ -840,6 +831,43 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     void restartCard(card);
   }, [clearPendingCoverClick, restartCard]);
 
+  const readCardPlayback = useCallback((card: AudioArchiveCard) => {
+    const live = getPlayerState();
+    return live.sourceNodeId === (card.mediaNodeId || card.id)
+      && isGlobalAudioOwnedBy(live, { ownerType: 'default', ownerKey: audioOwnerKey, tabId, libraryId })
+      ? live : null;
+  }, [audioOwnerKey, getPlayerState, libraryId, tabId]);
+  const isCardPlaying = useCallback((card: AudioArchiveCard) => readCardPlayback(card)?.isPlaying === true, [readCardPlayback]);
+  const handleMenuPlayback = useCallback(async (card: AudioArchiveCard, playing: boolean) => {
+    const live = readCardPlayback(card);
+    if (!playing && !live?.isPlaying) return;
+    clearPendingCoverClick();
+    cancelPendingPlayback();
+    setSelectedCardId(card.id);
+    if (!playing) {
+      pause();
+    } else if (!live) {
+      await playCard(card);
+    } else if (!live.isPlaying) {
+      await play();
+    }
+  }, [cancelPendingPlayback, clearPendingCoverClick, pause, play, playCard, readCardPlayback]);
+  const menuResourceScope = useMemo(
+    () => ({ accountScope, contentRevision, fileUrl, folderNodeId, reloadToken, tabId }),
+    [accountScope, contentRevision, fileUrl, folderNodeId, reloadToken, tabId],
+  );
+  const {
+    open: openCardContextMenu,
+    close: closeContextMenu,
+    fallback: fallbackCardMenu,
+  } = useAudioCardMenu({
+    enabled: active && !expanded && !bareAudioMode,
+    libraryId,
+    resourceScope: menuResourceScope,
+    isPlaying: isCardPlaying,
+    onPlaybackChange: handleMenuPlayback,
+  });
+
   const handleLyricJump = useCallback((cue: TimedTextCue) => {
     const targetTime = Math.max(cue.start + 0.01, 0);
     if (isCurrentAudioSource) {
@@ -898,6 +926,9 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       if (requestIdRef.current === requestId) requestIdRef.current += 1;
     };
     cancelPendingPlayback();
+    setSearchQuery('');
+    searchSnapshotRef.current = undefined;
+    autoSearchPageStartedRef.current = false;
     cardElementMapRef.current.clear();
     restoreTriggeredLoadMoreRef.current = false;
     if (persistScrollRafRef.current) {
@@ -905,7 +936,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       persistScrollRafRef.current = 0;
     }
 
-    if (!folderNodeId || !libraryId) {
+    if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId || (bareAudioMode && folderNodeId <= 0)) {
       setHasLoadedList(false);
       setCards([]);
       setError('归档参数异常');
@@ -955,7 +986,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   ]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || searchTerm) return;
     const viewport = viewportRef.current;
     const pending = pendingSessionRestoreRef.current;
     if (!viewport || !pending || !hasLoadedList) return;
@@ -994,6 +1025,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     loadPage,
     loadingMore,
     nextOffset,
+    searchTerm,
     sessionRestoreRevision,
   ]);
 
@@ -1049,7 +1081,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   useEffect(() => {
     const sentinel = sentinelRef.current;
     const viewport = viewportRef.current;
-    if (!sentinel || !viewport) return;
+    if (!sentinel || !viewport || searchTerm) return;
 
     const observer = new IntersectionObserver((entries) => {
       const visible = entries.some(entry => entry.isIntersecting);
@@ -1064,7 +1096,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loadMore]);
+  }, [loadMore, searchTerm]);
 
   const progressPercent = duration > 0
     ? Math.min(Math.max((visibleCurrentTime / duration) * 100, 0), 100)
@@ -1086,11 +1118,9 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       data-viewer-mode={viewerMode}
     >
       {expanded && (
-        <section className="expanded-player" aria-label="展开播放器">
+        <section className="expanded-player" aria-label="展开播放器" aria-busy={listLoading}>
           {listLoading ? (
-            <div className="expanded-state">
-              <Spin size="large" tip="音乐加载中..." />
-            </div>
+            <div className="expanded-state" />
           ) : error ? (
             <div className="expanded-state state-error">{error}</div>
           ) : (
@@ -1132,19 +1162,56 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         </section>
       )}
 
-      <div className="archive-main" ref={viewportRef} aria-hidden={expanded}>
+      <div className="archive-main" ref={viewportRef} aria-hidden={expanded} aria-busy={listLoading}>
         <header className="archive-header">
           <div className="archive-title-wrap">
+            <h2 title={title}>{title}</h2>
             <span className="badge">音乐</span>
-            <h2 title={playlistTitle}>{playlistTitle}</h2>
           </div>
-          <span className="archive-count">共 {total} 首</span>
+          <div className="archive-header-actions">
+            <div className="archive-search" role="search" aria-label="播放列表搜索">
+              <OutlineIcon name="search" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label="搜索歌曲"
+                placeholder="搜索歌曲"
+                value={searchQuery}
+                onChange={(event) => updateSearchQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing || !searchQuery) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  updateSearchQuery('');
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="archive-search-clear"
+                  title="清除搜索"
+                  aria-label="清除搜索"
+                  onClick={() => {
+                    updateSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {hasLoadedList && (
+              <span className="archive-count" role="status">
+                {searchTerm
+                  ? `${hasMore ? '已匹配' : '匹配'} ${visibleRows.length} 首`
+                  : `共 ${total} 首`}
+              </span>
+            )}
+          </div>
         </header>
 
         {listLoading ? (
-          <div className="state-wrap">
-            <Spin size="large" tip="归档加载中..." />
-          </div>
+          <div className="state-wrap" />
         ) : error ? (
           <div className="state-wrap state-error">{error}</div>
         ) : cards.length === 0 ? (
@@ -1163,7 +1230,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
               <span className="song-header-duration">时长</span>
             </div>
             <div className="song-list" role="list">
-              {cards.map((card, index) => {
+              {visibleRows.map(({ card, index }) => {
                 const activeRow = card.id === currentCardId && isCurrentAudioSource;
                 const playingRow = activeRow && playerState.isPlaying;
                 const selectedRow = card.id === selectedCardId;
@@ -1206,14 +1273,14 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                         <span className="song-title" title={card.title}>{card.title}</span>
                         {card.subtitleCount > 0 && <span className="song-pill">歌词</span>}
                       </div>
-                      <span className="song-artist">未知艺术家</span>
+                      <span className="song-artist">{UNKNOWN_AUDIO_ARTIST}</span>
                     </div>
                     <span className="song-album" title={title}>{title}</span>
                     <button
                       type="button"
                       className="row-icon-button"
                       title="更多"
-                      aria-label="更多"
+                      aria-label={`更多 · ${card.title}`}
                       onClick={(event) => openCardContextMenu(event, card)}
                     >
                       <IconMore />
@@ -1223,12 +1290,23 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                 );
               })}
             </div>
+            {searchTerm && visibleRows.length === 0 && !loadingMore && (
+              <div className="state-wrap">{hasMore ? '已载入的歌曲中没有匹配项' : '没有匹配的歌曲'}</div>
+            )}
             {loadingMore && (
               <div className="state-wrap loading-more">
                 <Spin size="large" tip="正在加载更多..." />
               </div>
             )}
-            <div ref={sentinelRef} style={{ height: 1, width: '100%' }} />
+            {searchTerm ? (
+              hasMore && !loadingMore && (
+                <div className="archive-search-more">
+                  <button type="button" onClick={loadMore}>继续搜索</button>
+                </div>
+              )
+            ) : (
+              <div ref={sentinelRef} style={{ height: 1, width: '100%' }} />
+            )}
           </>
         )}
       </div>
@@ -1292,7 +1370,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
         <div className="player-controls">
           <Button
-            icon={<IconBackward />}
+            icon={<OutlineIcon name={bareAudioMode ? 'rewind' : 'skip-back'} inheritColor />}
             theme="borderless"
             onClick={bareAudioMode ? () => seekBareAudioBy(-10) : playPrevCard}
             disabled={bareAudioMode ? !isCurrentAudioSource : cards.length === 0}
@@ -1301,7 +1379,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           />
           <Button
             className="play-main"
-            icon={isCurrentAudioSource && playerState.isPlaying ? <IconPause /> : <IconPlay />}
+            icon={<OutlineIcon name={isCurrentAudioSource && playerState.isPlaying ? 'pause' : 'play'} inheritColor />}
             theme={dockProgressMode ? 'borderless' : 'solid'}
             shape="circle"
             onClick={togglePlay}
@@ -1311,7 +1389,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
             aria-label={isCurrentAudioSource && playerState.isPlaying ? '暂停' : '播放'}
           />
           <Button
-            icon={<IconFastForward />}
+            icon={<OutlineIcon name={bareAudioMode ? 'fast-forward' : 'skip-forward'} inheritColor />}
             theme="borderless"
             onClick={bareAudioMode ? () => seekBareAudioBy(10) : () => playNextCard(false)}
             disabled={bareAudioMode ? !isCurrentAudioSource : cards.length === 0}
@@ -1324,7 +1402,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           <span className="time-display">{formatAudioDuration(visibleCurrentTime)} / {formatAudioDuration(duration)}</span>
           {!bareAudioMode && (
             <Button
-              icon={repeatMode === 'single-loop' ? <IconLoopTextStroked /> : repeatMode === 'random' ? <IconSync /> : <IconList />}
+              icon={<OutlineIcon name={REPEAT_MODE_ICONS[repeatMode]} inheritColor />}
               theme="borderless"
               onClick={() => setRepeatMode(prev => getNextRepeatMode(prev))}
               title={getRepeatModeLabel(repeatMode)}
@@ -1340,9 +1418,9 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         </div>
       </footer>
 
-      <Popover
+      {fallbackCardMenu && <Popover
         trigger="custom"
-        visible={menuState.visible}
+        visible
         onClickOutSide={closeContextMenu}
         position="bottomLeft"
         showArrow={false}
@@ -1350,7 +1428,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         getPopupContainer={() => document.body}
         content={(
           <ContextMenu
-            items={contextMenuItems}
+            items={fallbackCardMenu.items}
             className="directory-context-menu"
             onItemClick={closeContextMenu}
           />
@@ -1359,15 +1437,15 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         <div
           style={{
             position: 'fixed',
-            left: menuState.x,
-            top: menuState.y,
+            left: fallbackCardMenu.x,
+            top: fallbackCardMenu.y,
             width: 1,
             height: 1,
             pointerEvents: 'none',
             zIndex: 9999,
           }}
         />
-      </Popover>
+      </Popover>}
     </UnifiedAudioViewerWrapper>
   );
 };

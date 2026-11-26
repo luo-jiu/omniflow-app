@@ -13,11 +13,6 @@ import type { SelectedTreeNode } from '@/features/file-explorer';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { AgentFileLinkContext } from './agent-file-link-context';
 import type { AgentFileLink } from '@/shared/agent/agent-file-link';
-import {
-  fetchActiveAIServiceModels,
-  fetchAIServiceProfiles,
-} from '@/features/ai-services/ai-service.api';
-import type { AIServiceSnapshot } from '@/features/ai-services/ai-service.types';
 import type {
   AgentAppContext,
   AgentOwnerScope,
@@ -27,6 +22,7 @@ import type {
 } from '@/shared/agent/agent.types';
 import type { AgentSessionGroup, AgentSessionGroupInput, AgentSessionPermissionMode } from '@/shared/agent/agent-session-management';
 import { serializeAgentOwnerScope } from '@/shared/agent/agent-owner-scope';
+import { usesNonThinkingDeepSeekTools } from '@/shared/agent/agent-deepseek-model';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import AgentMemoryManager, {
   type AgentMemoryDeleteInput,
@@ -55,11 +51,7 @@ import {
 } from './agent-session-directory-layout';
 import { createAgentCompositionGuard, shouldSubmitAgentComposer } from './agent-composer-keyboard';
 import AgentConversationIndex from './components/AgentConversationIndex';
-import {
-  loadAgentModelPreferences,
-  saveAgentModelPreferences,
-  type AgentModelPreferences,
-} from './agent-model-preferences';
+import { useAgentModelSelection } from './hooks/useAgentModelSelection';
 import {
   AGENT_COMPOSER_CHROME_HEIGHT,
   INITIAL_AGENT_COMPOSER_HEIGHT,
@@ -243,10 +235,14 @@ const Composer = styled.form`
   ${agentColumnStyles}
   position: relative;
   pointer-events: auto;
-  border: 1px solid transparent;
+  border: 1px solid var(--app-border);
   border-radius: 20px;
-  background: var(--app-bg-elevated);
+  background: var(--app-workspace-composer, var(--app-bg-elevated));
   overflow: hidden;
+
+  body[theme-mode="light"] & {
+    box-shadow: 0 2px 14px color-mix(in srgb, var(--app-text) 5%, transparent);
+  }
 
   textarea {
     display: block;
@@ -397,14 +393,10 @@ export default function AgentWorkspace({
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const [directoryDockedLeft, setDirectoryDockedLeft] = React.useState(false);
   useAgentWorkspaceRendering({ active: workspaceActive, ownerScope, libraryId });
-  const [aiServices, setAIServices] = React.useState<AIServiceSnapshot | null>(null);
-  const [models, setModels] = React.useState<string[]>([]);
-  const [modelPreferences, setModelPreferences] = React.useState<AgentModelPreferences>(
-    loadAgentModelPreferences,
-  );
-  const [loadingConfig, setLoadingConfig] = React.useState(true);
-  const [loadingModels, setLoadingModels] = React.useState(false);
-  const [configError, setConfigError] = React.useState<string | null>(null);
+  const { activeProfile, configError, handleLoadModels, loadingConfig, loadingModels, modelLoadError, modelPreferences,
+    models, persistModelPreferences } = useAgentModelSelection(workspaceActive);
+  const nonThinkingToolMode = Boolean(activeProfile && usesNonThinkingDeepSeekTools(activeProfile, modelPreferences.model));
+  const reasoningEffort = nonThinkingToolMode ? 'auto' : modelPreferences.reasoningEffort;
   const [composerHeight, setComposerHeight] = React.useState(INITIAL_AGENT_COMPOSER_HEIGHT);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = React.useRef<HTMLInputElement>(null);
@@ -452,7 +444,6 @@ export default function AgentWorkspace({
     () => buildAppContext(libraryId, rootNodeId, selectedTreeNode, selectedNodeIds),
     [libraryId, rootNodeId, selectedTreeNode, selectedNodeIds],
   );
-  const activeProfile = aiServices?.profiles.find(profile => profile.id === aiServices.activeProfileId) || null;
   const modelCapabilities = useAIModelCapabilities(activeProfile, modelPreferences.model, workspaceActive, models);
   const {
     error: memoryLoadError,
@@ -542,8 +533,8 @@ export default function AgentWorkspace({
     onSessionChanged: handleSessionChanged,
     onSessionTitleChanged: handleSessionTitleChanged,
     ownerScope,
-    profileId: aiServices?.activeProfileId || '',
-    reasoningEffort: modelPreferences.reasoningEffort,
+    profileId: activeProfile?.id || '',
+    reasoningEffort,
     fastMode: modelCapabilities.fastModeAvailable && modelPreferences.fastMode === true,
   });
   const restoreSession = session.restore;
@@ -589,35 +580,6 @@ export default function AgentWorkspace({
       window.removeEventListener('pointercancel', finishPointer);
     };
   }, [scrollFollow]);
-
-  const configRequestId = React.useRef(0);
-  const modelRequestId = React.useRef(0);
-  const loadConfig = React.useCallback(async () => {
-    const requestId = ++configRequestId.current;
-    modelRequestId.current += 1;
-    setLoadingModels(false);
-    setLoadingConfig(true);
-    setConfigError(null);
-    try {
-      const snapshot = await fetchAIServiceProfiles();
-      if (requestId !== configRequestId.current) return;
-      setAIServices(snapshot);
-      setModels([]);
-    } catch (error) {
-      if (requestId !== configRequestId.current) return;
-      setAIServices(null);
-      setConfigError(error instanceof Error ? error.message : '读取 AI 服务配置失败');
-      setModels([]);
-    } finally {
-      if (requestId === configRequestId.current) setLoadingConfig(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (!workspaceActive) return;
-    void loadConfig();
-    return () => { configRequestId.current += 1; modelRequestId.current += 1; };
-  }, [loadConfig, workspaceActive]);
 
   React.useEffect(() => {
     setSessions([]);
@@ -707,34 +669,6 @@ export default function AgentWorkspace({
     session.toolActivities,
   ]);
 
-  const persistModelPreferences = React.useCallback((nextPreferences: AgentModelPreferences) => {
-    setModelPreferences(nextPreferences);
-    saveAgentModelPreferences(nextPreferences);
-  }, []);
-
-  const handleLoadModels = React.useCallback(async (options?: { forceRefresh?: boolean }): Promise<boolean> => {
-    const requestId = ++modelRequestId.current;
-    if (!activeProfile) {
-      Toast.warning('请先在 AI 服务配置中启用一个服务');
-      return false;
-    }
-    setLoadingModels(true);
-    try {
-      const nextModels = options?.forceRefresh ? await fetchActiveAIServiceModels(options) : await fetchActiveAIServiceModels();
-      if (requestId !== modelRequestId.current) return false;
-      setModels(nextModels);
-      if (!modelPreferences.model && nextModels.length > 0) {
-        persistModelPreferences({ ...modelPreferences, model: nextModels[0] });
-      }
-      return true;
-    } catch (error) {
-      if (requestId === modelRequestId.current) Toast.error(error instanceof Error ? error.message : '获取模型列表失败');
-      return false;
-    } finally {
-      if (requestId === modelRequestId.current) setLoadingModels(false);
-    }
-  }, [activeProfile, modelPreferences, persistModelPreferences]);
-
   const handlePermissionModeChange = async (
     nextMode: AgentSessionPermissionMode,
   ) => {
@@ -777,9 +711,9 @@ export default function AgentWorkspace({
   const contextUsageRun = React.useMemo(() => (
     loadingConfig || resume.loading || resume.failed || session.isPreparing ? undefined
       : selectAgentContextUsageRun({ runs: session.runs, sessionId: session.sessionId,
-        model: modelPreferences.model, reasoningEffort: modelPreferences.reasoningEffort, profile: activeProfile })
+        model: modelPreferences.model, reasoningEffort, profile: activeProfile })
   ), [loadingConfig, resume.loading, resume.failed, session.isPreparing, session.runs, session.sessionId,
-    modelPreferences.model, modelPreferences.reasoningEffort, activeProfile]);
+    modelPreferences.model, reasoningEffort, activeProfile]);
   const canSubmit = Boolean(
     ownerScope && (session.draft.trim() || session.attachments.entries.length) && session.attachments.ready && modelPreferences.model && activeProfile && !loadingConfig
     && !resume.loading && !resume.failed,
@@ -1247,7 +1181,7 @@ export default function AgentWorkspace({
             onDrop={event => { if (!sessionMutationBusy && event.dataTransfer.files.length) { event.preventDefault(); session.attachments.add(Array.from(event.dataTransfer.files)); } }}
             onSubmit={(event) => {
             event.preventDefault();
-            if (resume.loading || resume.failed || sessionMutationBusy) return;
+            if (!canSubmit || sessionBusy) return;
             computerScrollRef.current = false;
             shouldFollowScrollRef.current = true;
             void session.submit();
@@ -1271,6 +1205,7 @@ export default function AgentWorkspace({
               const composing = compositionGuard.current.keyDown(event.key, event.timeStamp);
               if (shouldSubmitAgentComposer(event, sessionBusy || resume.failed, composing)) {
                 event.preventDefault();
+                if (!canSubmit) return;
                 computerScrollRef.current = false;
                 shouldFollowScrollRef.current = true;
                 void session.submit();
@@ -1297,8 +1232,10 @@ export default function AgentWorkspace({
               disabled={sessionBusy || loadingConfig}
               loadingModels={loadingModels}
               model={modelPreferences.model}
+              modelLoadError={modelLoadError}
               modelSourceKey={activeProfile ? `${activeProfile.id}:${activeProfile.updatedAt}` : ''}
               providerType={activeProfile?.providerType}
+              reasoningUnavailableReason={nonThinkingToolMode ? '工具调用使用非思考模式' : undefined}
               reasoningEffort={modelPreferences.reasoningEffort}
               fastMode={modelCapabilities.fastModeAvailable && modelPreferences.fastMode === true}
               fastModeAvailable={modelCapabilities.fastModeAvailable}

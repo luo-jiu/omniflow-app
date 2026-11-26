@@ -75,6 +75,7 @@ interface Window {
         relativePath: string;
       }>;
     }>;
+    getDroppedFilePath: (file: File) => string;
     pickDownloadDirectory: () => Promise<{
       canceled: boolean;
       directoryPath: string;
@@ -401,6 +402,9 @@ interface Window {
 
   electronQQMusicLyrics?: {
     status: () => Promise<import('@/shared/qqmusic-lyrics/qqmusic-lyrics.types').QQMusicLyricsStatus>;
+    requestCacheAccess: () => Promise<import('@/shared/qqmusic-lyrics/qqmusic-lyrics.types').QQMusicLyricsOperation<
+      import('@/shared/qqmusic-lyrics/qqmusic-lyrics.types').QQMusicLyricsStatus | null
+    >>;
     search: (
       input: import('@/shared/qqmusic-lyrics/qqmusic-lyrics.types').QQMusicLyricsSearchInput,
     ) => Promise<import('@/shared/qqmusic-lyrics/qqmusic-lyrics.types').QQMusicLyricsOperation<
@@ -430,6 +434,8 @@ interface Window {
     getFullScreen: () => Promise<boolean>;
     onFullScreenChange: (listener: (fullScreen: boolean) => void) => () => void;
   };
+
+  electronDirectoryMenu?: import('../src/shared/directory-menu').NativeDirectoryMenuBridge;
 
   electronOverlay: {
     open: <T = unknown>(type: string, props: unknown, requestId?: string) => Promise<T>;

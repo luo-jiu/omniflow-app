@@ -46,4 +46,23 @@ describe('Semi foundation theme projection', () => {
       '--semi-color-disabled-fill': '#556677', '--app-fill-subtle': '#556677',
     });
   });
+
+  it.each(['light', 'dark'] as const)('projects the library palette alongside the global palette in %s', (mode) => {
+    const resolved = resolveAppearanceTheme({ mode, overrides: { colors: {
+      'surface.app': '#242833',
+      'surface.panel': '#f8faff',
+      'surface.elevated': '#ffffff',
+      'surface.muted': '#34383f',
+    } } });
+    const variables = themeViewVariables({ schemaVersion: 1, ownerEpoch: 'workspace-projection', revision: 1,
+      source: mode, mode, iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects });
+
+    expect(variables).toMatchObject({
+      '--app-bg': '#242833',
+      '--semi-color-bg-0': '#242833',
+      '--app-workspace-base': mode === 'light' ? '#f8faff' : '#242833',
+      '--app-workspace-tint': mode === 'light' ? '#f8faff' : '#000000',
+      '--app-workspace-composer': mode === 'light' ? '#ffffff' : '#34383f',
+    });
+  });
 });

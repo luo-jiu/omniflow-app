@@ -1,6 +1,6 @@
 import styled from 'styled-components';
 import { floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
-import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from './audio-dock-progress-geometry';
 
@@ -15,11 +15,13 @@ export const UnifiedAudioViewerWrapper = styled.div`
   flex-direction: column;
   color: var(--semi-color-text-0);
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--semi-color-bg-0) 92%, var(--semi-color-primary-light-default)), var(--semi-color-bg-0) 38%),
-    var(--semi-color-bg-0);
+    linear-gradient(180deg, transparent 4px, color-mix(in srgb, var(--semi-color-primary-light-default) 8%, transparent) 58px, transparent max(38%, 96px)),
+    var(--app-bg);
   overflow: hidden;
 
   .archive-main {
+    --song-columns: 34px 44px minmax(0, 1.4fr) minmax(0, 0.8fr) 30px 64px;
+    --song-gap: 12px;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -57,6 +59,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   .badge {
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
     height: 18px;
     padding: 0 7px;
     border-radius: 999px;
@@ -66,6 +69,68 @@ export const UnifiedAudioViewerWrapper = styled.div`
     font-size: 10px;
     font-weight: 700;
     line-height: 1;
+  }
+
+  .archive-header-actions {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 14px;
+  }
+
+  .archive-search {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    width: 180px;
+    min-width: 90px;
+    height: 32px;
+    gap: 6px;
+    padding: 0 4px 0 8px;
+    border-radius: var(--app-radius-medium);
+    color: var(--app-text-secondary);
+    background: var(--app-fill-default);
+  }
+
+  .archive-search:focus-within {
+    box-shadow: inset 0 0 0 1px var(--app-focus-border);
+  }
+
+  .archive-search input {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    appearance: none;
+    outline: none;
+    background: transparent;
+    color: var(--app-text);
+    font: inherit;
+    font-size: 13px;
+  }
+
+  .archive-search input::placeholder {
+    color: var(--app-text-muted);
+    opacity: 1;
+  }
+
+  .archive-search input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .archive-search-clear {
+    ${buttonStyles('quiet')}
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    color: var(--app-text-secondary);
+    cursor: pointer;
   }
 
   .archive-count {
@@ -92,6 +157,22 @@ export const UnifiedAudioViewerWrapper = styled.div`
     min-height: 72px;
   }
 
+  .archive-search-more {
+    display: flex;
+    justify-content: center;
+    padding: 12px 0;
+  }
+
+  .archive-search-more button {
+    ${buttonStyles('secondary')}
+    min-height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
   .song-list {
     display: flex;
     flex-direction: column;
@@ -101,12 +182,12 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
   .song-list-header {
     display: grid;
-    grid-template-columns: 34px 44px minmax(150px, 1.4fr) minmax(120px, 0.8fr) 30px 54px;
+    grid-template-columns: var(--song-columns);
     align-items: center;
-    gap: 12px;
+    gap: var(--song-gap);
     min-height: 34px;
     margin-bottom: 5px;
-    padding: 0 10px 0 6px;
+    padding: 0 11px 0 7px;
     border-bottom: 1px solid color-mix(in srgb, var(--semi-color-border) 82%, transparent);
     color: var(--semi-color-text-1);
     background: color-mix(in srgb, var(--semi-color-bg-0) 84%, var(--semi-color-fill-0));
@@ -128,14 +209,14 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .song-header-duration {
-    justify-content: flex-end;
+    justify-content: center;
   }
 
   .song-row {
     display: grid;
-    grid-template-columns: 34px 44px minmax(150px, 1.4fr) minmax(120px, 0.8fr) 30px 54px;
+    grid-template-columns: var(--song-columns);
     align-items: center;
-    gap: 12px;
+    gap: var(--song-gap);
     min-height: 58px;
     padding: 6px 10px 6px 6px;
     border-radius: 6px;
@@ -287,18 +368,19 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .song-duration {
-    text-align: right;
+    text-align: center;
     font-variant-numeric: tabular-nums;
   }
 
   .row-icon-button {
+    ${interactiveItemStyles}
     width: 28px;
     height: 28px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--app-radius-medium);
     color: var(--semi-color-text-2);
     background: transparent;
     cursor: pointer;
@@ -312,8 +394,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .row-icon-button:hover {
-    color: var(--semi-color-text-0);
-    background: var(--semi-color-fill-1);
+    color: var(--app-text);
   }
 
   .audio-player-bar {
@@ -514,8 +595,9 @@ export const UnifiedAudioViewerWrapper = styled.div`
     row-gap: 18px;
     padding: 28px clamp(24px, 5cqw, 96px) 16px;
     background:
+      linear-gradient(180deg, var(--app-bg) 4px, transparent 80px),
       radial-gradient(circle at 18% 22%, color-mix(in srgb, var(--semi-color-primary-light-default) 42%, transparent), transparent 34%),
-      linear-gradient(180deg, color-mix(in srgb, var(--semi-color-bg-1) 82%, transparent), var(--semi-color-bg-0));
+      linear-gradient(180deg, color-mix(in srgb, var(--semi-color-bg-1) 82%, transparent), var(--app-bg));
     border-bottom: 1px solid var(--semi-color-border);
   }
 
@@ -692,23 +774,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   @media (max-width: 860px) {
-    .song-row {
-      grid-template-columns: 28px 40px minmax(120px, 1fr) 46px;
-      gap: 9px;
-    }
-
-    .song-list-header {
-      grid-template-columns: 28px 40px minmax(120px, 1fr) 46px;
-      gap: 9px;
-    }
-
-    .song-album,
-    .row-icon-button,
-    .song-list-header span:nth-child(4),
-    .song-list-header span:nth-child(5) {
-      display: none;
-    }
-
     .audio-player-bar {
       grid-template-columns: minmax(130px, 1fr) auto;
       gap: 10px;
@@ -716,6 +781,29 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
     .player-extra {
       display: none;
+    }
+  }
+
+  @container audio-viewer (max-width: 760px) {
+    .archive-main {
+      --song-columns: 28px 40px minmax(0, 1fr) 28px 54px;
+      --song-gap: 8px;
+    }
+
+    .song-album,
+    .song-list-header > span:nth-child(4) {
+      display: none;
+    }
+  }
+
+  @container audio-viewer (max-width: 460px) {
+    .archive-header {
+      flex-wrap: wrap;
+      row-gap: 7px;
+    }
+
+    .archive-header-actions {
+      margin-left: auto;
     }
   }
 
@@ -766,7 +854,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     }
 
     .audio-dock-progress[data-visible='true'] {
-      visibility: visible;
+      visibility: inherit;
     }
 
     .audio-dock-progress-svg {
@@ -888,19 +976,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
         flex-wrap: wrap;
         margin-top: 6px;
         row-gap: 6px;
-      }
-
-      .song-row,
-      .song-list-header {
-        grid-template-columns: 28px 40px minmax(0, 1fr) 46px;
-        gap: 9px;
-      }
-
-      .song-album,
-      .row-icon-button,
-      .song-list-header span:nth-child(4),
-      .song-list-header span:nth-child(5) {
-        display: none;
       }
 
       .expanded-player {

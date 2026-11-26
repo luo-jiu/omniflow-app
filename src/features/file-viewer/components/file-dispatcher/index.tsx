@@ -5,7 +5,6 @@ import { resourceViewerId } from '@/shared/viewer-contribution-id';
 import { ViewerContributionContext } from '../../session/viewer-contribution.context';
 import React from 'react';
 import { LOCAL_PREVIEW_PREFIX, readLocalPreview } from '../../services/local-preview';
-import { Spin } from "@douyinfe/semi-ui";
 import ImageViewer from "../image-viewer";
 import VideoViewer from "../video-viewer";
 import ComicViewer from "../comic-viewer";
@@ -37,13 +36,6 @@ const DispatcherWrapper = styled.div`
   .viewer-selector { padding: 4px 8px; display: flex; gap: 8px; align-items: center; font-size: 12px; }
   .viewer-selector button, .viewer-selector select { min-height: 28px; border: 1px solid var(--app-border-strong); border-radius: var(--app-radius-small); color: var(--app-text); background: var(--app-panel); padding: 2px 8px; }
   .viewer-selector button:focus-visible, .viewer-selector select:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: 2px; }
-  .loading-container {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
   .unsupported-container {
     flex: 1;
     display: flex;
@@ -98,17 +90,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
 }) => {
   if (fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) return <LocalFilePreview
     source={fileUrl} tabId={tabId} active={active} reloadToken={reloadToken} />;
-  if (loading) {
-    return (
-      <DispatcherWrapper>
-        <div className="loading-container">
-          <Spin size="large" tip="正在加载文件..." />
-        </div>
-      </DispatcherWrapper>
-    );
-  }
-
-  if (!fileUrl) return null;
+  if (loading || !fileUrl) return null;
 
   switch (fileType) {
     case 'image':
@@ -360,7 +342,7 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   };
   const fallback = <div role="alert">查看器无法显示此文件。<a href={props.fileUrl ?? undefined} target="_blank" rel="noopener noreferrer">访问原始文件</a>{comicOptions && <ViewerOptionsButton />}</div>;
   return <ViewerOptionsContext.Provider value={comicOptions && canChoose ? { open: () => setOptionsOpen(true), unavailable } : null}>
-  <DispatcherWrapper>
+  <DispatcherWrapper aria-busy={props.loading || undefined}>
     {!comicOptions && canChoose && <div className="viewer-selector">
       <label>查看器 <select aria-label="查看器打开方式" value={props.viewerId ?? choice.fallbackId} onChange={event => choose(event.target.value)}>
         {choice.missingRequested && <option value={props.viewerId}>不可用的查看器</option>}
@@ -397,7 +379,7 @@ function LocalFilePreview({ source, tabId, active, reloadToken }: { source: stri
     return () => { cancelled = true; };
   }, [source, reloadToken]);
   if (error) return <div role="alert">{error}</div>;
-  if (!result) return <Spin tip="正在读取本机文件" />;
+  if (!result) return <div aria-busy="true" />;
   return <FileDispatcher accountScope={null} libraryId={null} nodeId={null} fileUrl={result.dataUrl}
     fileName={result.name} fileType={result.type} contentRevision={null} tabId={tabId}
     active={active} reloadToken={reloadToken} loading={false} />;

@@ -24,7 +24,7 @@
 
 | 可见区域 | 当前影响与边界 |
 | --- | --- |
-| 右侧工作区、顶栏、设置、Agent、工具页主背景 | 使用 `surface.app`，亮暗两种模式都会变化。 |
+| 右侧工作区、设置、Agent、工具页主背景 | 资料库工作区亮色取 `surface.panel`，暗色取 `surface.app` 混合 20% 黑色。主工具栏在亮色混合 8% 的 `text.primary`，暗色混合 16%。资料库的底色覆盖限定在 `ContentArea`，独立页面和窗口仍消费各自的主题角色。 |
 | 面板、输入区、菜单、未激活 tab | 消费 `surface.panel/elevated/input/popover` 等角色；紫罗兰定义独立层次。旧海蓝在暗色下变蓝灰，旧亮色两套仍共用部分白底。并非所有控件状态都已接管。 |
 | 主色按钮、链接、焦点、tab 边框、Agent 用户气泡 | 使用强调色及链接/焦点颜色的部分会变化；自定义覆盖可能保留用户选色。 |
 | 工作区激活导航、目录树和各 tab/工具的选中底色 | 导航消费 `navigation.active`；选中控件消费 `control.selected.background/hover/active`，Semi 对应浅主色三态也由这些项适配。旧森林/海蓝保留原紫色导航和蓝色选中底色，紫罗兰统一为自身紫色层次。 |
@@ -39,8 +39,8 @@
 已确认的覆盖缺口与独立策略：
 
 - 新增 `accent.foreground` 用于主色底上的可读前景。共享 CSS 已接入非禁用的 Semi 主色实心按钮、选中 checkbox/radio 标记；Agent、插件命令、浏览器资源、下载和视频倍率等直接绘制的主色按钮也消费同一角色。不得通过修改全局 `--semi-white` / `--semi-color-white` 改写危险按钮或其他白色表面。Semi 焦点边框也映射 `focus.border`，不再固定使用组件库蓝色；Switch 的启用态继续使用成功语义。
-- Semi 的 `--semi-color-bg-3` 已映射 `surface.popover`，覆盖下拉、Popover/箭头、日期面板及通知表面；`bg-4` 映射 `surface.elevated`。禁用文字/边框/背景/填充也映射现有语义，避免默认灰色脱离主题。其他状态交互变量尚未逐项适配，配色默认值与控件接入仍须分别核对。
-- macOS 目录树保留原生 `sidebar` vibrancy，不消费 `surface.sidebarVibrancy` 主题色；既有 renderer 兜底为 `72%` 的 `surface.sidebar` 与 `18px` 模糊。该单层材质移到 `DetailWrapper::before`，仅延伸最多 `12px` 承托主内容圆角，侧栏容器自身透明；Windows 保持 `surface.sidebar` 实色回退。不得提高原有叠层不透明度或给全幅外壳铺底遮住透色，边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。
+- Semi 的 `--semi-color-bg-3` 已映射 `surface.popover`，覆盖下拉、Popover/箭头、日期面板及通知表面；`bg-4` 映射 `surface.elevated`。禁用文字/边框/背景/填充也映射现有语义，避免默认灰色脱离主题。资料库底色及 Agent 输入框消费只用于 DOM 的现有主题投影，随同一时间线变化。其他状态交互变量尚未逐项适配，配色默认值与控件接入仍须分别核对。
+- macOS 目录树保留原生 `sidebar` vibrancy 和 `18px` 模糊，亮色叠加 `84%` 的 `surface.panel`，暗色叠加 `72%` 的 `surface.sidebar`。单层材质由 `DetailWrapper::before` 绘制，延伸最多 `12px` 承托主内容圆角。Windows 使用实色回退，边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。
 - 目录树拖入背景已消费 `accent.soft`；Agent 回复的代码语法色通过内部 `--app-agent-syntax-*` 变量保留原亮暗值，参加统一切换动效，但仍不由配色包自定义，也不扩充 67 个主题颜色 token。部分媒体工具分类色与漫画光晕尚未接入对应语义项。图片像素、PDF 原文和网站内容保留原色。
 
 本轮收口宿主背景、导航、选中/悬停/按下/焦点、输入/菜单及插件快照；自动检查和 macOS 代表性界面验证见本文第 6 节。维护时区分“配色给了相同值”“组件尚未接入”和“内容保留原色”，避免只按是否变色判断覆盖。

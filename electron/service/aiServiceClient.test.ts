@@ -13,8 +13,34 @@ vi.mock('./aiServiceStore', () => ({
   getAIServiceRuntimeProfile: vi.fn(),
 }));
 
-import { completeWithAIServiceProfile, streamAIServiceProfile, getActiveAIServiceModelCapabilities } from './aiServiceClient';
+import { completeWithAIServiceProfile, streamAIServiceProfile, getActiveAIServiceModelCapabilities, listActiveAIServiceModels } from './aiServiceClient';
 import { getActiveAIServiceRuntimeProfile } from './aiServiceStore';
+
+describe('AI service model discovery authentication', () => {
+  it('reports the DeepSeek authentication status without echoing the body, then permits a new discovery', async () => {
+    mocks.fetch.mockReset();
+    vi.mocked(getActiveAIServiceRuntimeProfile).mockReturnValue({
+      id: 'deepseek-profile',
+      configurationRevision: 'revision',
+      name: 'test',
+      apiKey: 'fixture-secret',
+      baseUrl: 'https://api.deepseek.com',
+      providerType: 'deepseek',
+    });
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      error: { message: 'Invalid token fixture-secret' },
+    }), { status: 401 }));
+    await expect(listActiveAIServiceModels()).rejects.toThrow(
+      /^DeepSeek 鉴权失败（HTTP 401），请在 AI 服务配置中更新有效的 API Key$/u,
+    );
+
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: [{ id: 'deepseek-flash' }],
+    })));
+    await expect(listActiveAIServiceModels()).resolves.toEqual(['deepseek-flash']);
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('AI service client streaming limits', () => {
   it('returns a safe current profile identity without fetching when querying Fast capability', () => {

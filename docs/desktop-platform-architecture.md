@@ -20,7 +20,7 @@
 
 菜单由 `window-menu.ts` / `macos-window-menu.swift` 独立持续会话持有，RunShare 唯一拥有；菜单AX根可通过当前同应用通知独立于普通窗，父子链 / 代数 / 原生对象复验。只有精确证明的菜单表面加入主窗的受控截图 union；普通捕获复用同 Run / 同窗活跃 menu lease，仍只采原窗及获准普通光标，不复用菜单扩边。菜单能力、视觉表面和输入授权分开；空菜单 partial 不证明关闭，helper退出不证明菜单已关。详见[菜单契约](agent-computer-use.md#应用菜单与多级菜单2026-10-15)。
 
-OmniFlow 自身目录菜单另由 `agent-computer-overlay.ts` 读取 Overlay IPC 原请求 owner 的 main-only 投影，将当前精确子窗冻结为菜单 helper 的第二 AX 根；请求 / frame / host 代或几何变化撤销。一次右键仅在正常 down 后允许该隐藏子窗的精确焦点交接以完成原配对 up，native 回执仍需 main 的新 promotion 复验，不泛化同 PID 授权。截图只加这一关联 surface，菜单真实 AX bounds 与全窗透明 surface 分开；普通输入与菜单光标层序没有因此扩权。当前 Chromium 未处理自定义菜单的 AXCancel，取消须经完整关联子树及动作前唯一性证明，再由原请求 token 的 owner 确认；准备证明不算派发。详见[自身菜单关联](agent-computer-use.md#自身右键-overlay-关联2026-10-19)。
+macOS 目录树优先使用 Electron 主窗口的原生上下文菜单。目录菜单回退到 Overlay 时，`agent-computer-overlay.ts` 读取 Overlay IPC 原请求 owner 的 main-only 投影，将当前精确子窗冻结为菜单 helper 的第二 AX 根；请求 / frame / host 代或几何变化撤销。一次右键仅在正常 down 后允许该隐藏子窗的精确焦点交接以完成原配对 up，native 回执仍需 main 的新 promotion 复验，不泛化同 PID 授权。截图只加这一关联 surface，菜单真实 AX bounds 与全窗透明 surface 分开；普通输入与菜单光标层序没有因此扩权。当前 Chromium 未处理自定义菜单的 AXCancel，取消须经完整关联子树及动作前唯一性证明，再由原请求 token 的 owner 确认；准备证明不算派发。详见[自身菜单关联](agent-computer-use.md#自身右键-overlay-关联2026-10-19)。
 
 OmniFlow 自有 Agent 输入 / 对话区另走有限第一方 owner 桥，复用 React 草稿 / 滚动 owner，固定可信 mainFrame 注册与回执，不用任意 selector、脚本、CDP 或系统键鼠。可见工作区、active Run 与获准自有目标观察共用 WebContents 绘制引用计数，临时关闭该窗 backgroundThrottling，最后引用归零有250ms收尾；导航 / crash / owner释放清理，不改全局默认或第三方App，不保证 compositor 最后帧。固定 `--parent-activity` 诊断只读布尔活动状态，不授能力。
 
@@ -73,7 +73,7 @@ renderer 的 `getDesktopPlatform()` 将其归一为：
 
 ## 3. 主窗口策略
 
-macOS原生全屏时，目录树开关从窗口态的left=75px收回到10px，标题栏drag/no-drag区域与侧栏收起时的工具栏安全留白同步缩小；退出全屏恢复原值。使用BrowserWindow的enter-full-screen/leave-full-screen事件经`window-full-screen-changed`投影，不由窗口尺寸或DOM媒体全屏推断。视频 viewer 使用的是 Chromium HTML fullscreen，主进程另行监听webContents的enter-html-full-screen/leave-html-full-screen事件，并在进入/退出后恢复透明窗口 backing，避免退出视频全屏后目录树露出黑底。preload提供只读getFullScreen/onFullScreenChange，初始读取`window-get-full-screen`仅允许主窗口主frame，重新加载时也能恢复全屏布局。`src/platform/runtime.ts`统一写入`html[data-window-fullscreen]`，晚到的初始读取不能覆盖新事件；HMR释放订阅。Windows原有安全区和macOS毛玻璃背景保持原策略。
+macOS原生全屏时，目录树开关从窗口态的left=84px收回到10px，标题栏drag/no-drag区域与侧栏收起时的工具栏安全留白同步缩小；退出全屏恢复原值。使用BrowserWindow的enter-full-screen/leave-full-screen事件经`window-full-screen-changed`投影，不由窗口尺寸或DOM媒体全屏推断。视频 viewer 使用的是 Chromium HTML fullscreen，主进程另行监听webContents的enter-html-full-screen/leave-html-full-screen事件，并在进入/退出后恢复透明窗口 backing，避免退出视频全屏后目录树露出黑底。preload提供只读getFullScreen/onFullScreenChange，初始读取`window-get-full-screen`仅允许主窗口主frame，重新加载时也能恢复全屏布局。`src/platform/runtime.ts`统一写入`html[data-window-fullscreen]`，晚到的初始读取不能覆盖新事件；HMR释放订阅。Windows原有安全区和macOS毛玻璃背景保持原策略。
 
 覆盖标题栏拖动区域的交互浮层须在浮层根显式设置 `-webkit-app-region: no-drag`；提高 `z-index` 不能替代原生拖动命中配置。Agent 共用大图预览采用此规则，让位于工具栏区域的关闭按钮沿原关闭入口响应，不修改底层工具栏的拖窗能力。
 
@@ -81,17 +81,19 @@ macOS原生全屏时，目录树开关从窗口态的left=75px收回到10px，�
 
 | 平台 | 标题栏 | 平台效果 | 窗口控制 |
 | --- | --- | --- | --- |
-| macOS | `hiddenInset` | `sidebar` vibrancy | 左侧系统红绿灯，固定坐标 `{ x: 14, y: 11 }` |
+| macOS | `hiddenInset` | `sidebar` vibrancy | 左侧系统红绿灯，macOS 26 及以上使用 `{ x: 14, y: 12 }`，其余支持版本使用 `{ x: 14, y: 11 }` |
 | Windows | `hidden` + `titleBarOverlay` | renderer 侧栏使用不透明主题背景 | 系统窗口按钮叠入首行工具栏右侧，不显示独立标题和应用名 |
 | Linux / 其他 | `default` | 无额外效果 | 系统默认窗口框架 |
 
 `electron/main.ts` 继续拥有 BrowserWindow 生命周期、窗口状态持久化、overlay 同步和应用退出语义；`electron/platform` 只返回平台窗口选项并执行平台初始化，不接管业务生命周期。
 
+Electron 43.8.12 的官方 macOS 运行时链接 macOS 26.5 SDK，最低运行版本为 macOS 12。macOS 26 及以上由 AppKit 绘制新版红绿灯。原生按钮圆心、资料库目录树开关和主工具栏图标共用 38px 工具栏的中心线。侧栏收起时，新版绿灯圆心、目录树开关及第一组模式按钮按 31px 的中心间距排列。目录树开关的左边距同时决定标题栏拖动区域和工具栏安全留白。macOS 在内容区之后放置与开关同尺寸的 `no-drag` 元素，按 Electron 收集区域的顺序从拖窗区域扣除开关热区。该元素固定在开关的位置，指针事件仍交给按钮，键盘顺序沿用按钮在文档中的原有位置。
+
 主窗口启用vibrancy时，`mainWindowBackground`保持透明底色`#00000000`，MainLayout与body也保持透明，让目录树原有半透明背景透出macOS毛玻璃。禁止为掩盖快速resize露底而给整个页面外壳或vibrancy窗口填充不透明聊天背景；实色`--app-bg`由右侧ContentArea和AgentRoot负责。未启用vibrancy的平台才使用与renderer一致的底色：暗色`#1e1e1e`、亮色`#f5f5f0`，Windows继续使用原有MainLayout实色。底色跟随nativeTheme更新，窗口关闭时清理监听；独立overlay仍透明。不承诺仅靠CSS消除macOS原生resize未绘制帧，保留目录树毛玻璃优先。
 
 A1 自定义配色由主窗口可信快照投影到非 vibrancy 窗口底色；mainWindowBackground 缓存该有限颜色投影，nativeTheme 更新时不会重新覆盖成硬编码默认色。vibrancy 主窗口与 overlay 保持透明。来源与 IPC 规则见 [外观系统](appearance-system.md)。
 
-macOS 目录树保留原生 `sidebar` vibrancy，不消费 `surface.sidebarVibrancy` 主题色；现有 renderer 兜底沿用 `72%` 的 `surface.sidebar` 与 `18px` 模糊。该材质现在由 `DetailWrapper::before` 单层绘制，并仅向右延伸最多 `12px` 承托主内容两个圆角，避免圆角缺口直接露出不同的原生 backing；侧栏容器自身透明。Windows 使用 `surface.sidebar` 实色回退。不得为了修复圆角提高既有叠层不透明度、关闭原生 vibrancy 或给全幅外壳铺底；材质边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。仅确认 BrowserWindow 仍配置 `vibrancy: 'sidebar'` 不足以证明效果保留，还需检查 renderer 叠层是否遮住材质，并在真实 macOS 窗口中复验。
+macOS 目录树保留原生 `sidebar` vibrancy 和 `18px` 模糊。亮色叠加 `84%` 的 `surface.panel`，暗色叠加 `72%` 的 `surface.sidebar`。材质由 `DetailWrapper::before` 单层绘制，仅向右延伸最多 `12px` 承托主内容两个圆角。Windows 使用主题实色回退。材质边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。验证时在真实 macOS 窗口观察侧栏合成效果及收起、展开时的圆角接缝。
 
 Windows 的 `titleBarOverlay` 策略收敛在 `electron/platform/windows/mainWindow.ts`：标题栏透明，最小化、最大化和关闭仍由 Windows 原生绘制，符号色跟随 `nativeTheme`。首行工具栏使用 Window Controls Overlay 提供的 `titlebar-area-*` CSS 环境变量计算右侧安全区，不能用固定 padding 覆盖不同 DPI；不支持环境变量时才回退到三枚标准 caption button 的宽度。
 
@@ -131,7 +133,7 @@ Windows 的 `taskkill.exe /T` 失败后直接终止子进程，足以作为当�
 QQ 音乐歌词缓存是明确的 macOS 专属宿主能力，但共享业务页面不复制成 macOS 版本：
 
 - Electron main 使用 `process.platform === 'darwin'` 作为能力授权，并只读打开 QQMusicMac 的曲库/cache SQLite。
-- `window.electronQQMusicLyrics.status()` 向共享 renderer 返回 `supported` 和数据库存在性；Windows / Linux 页面使用同一组件显示不支持状态。
+- `window.electronQQMusicLyrics.status()` 向共享 renderer 返回 `supported`、数据库存在性和读取错误。macOS 拒绝容器读取时，通过同一 bridge 的 `requestCacheAccess()` 让用户在系统目录选择器内确认 QQMusicMac 缓存目录。Windows / Linux 页面使用同一组件显示不支持状态。
 - 系统路径只在 `electron/service/qqMusicLyricsService.ts` 中解析，renderer 不读取 `process.platform`、user agent 或硬编码 `~/Library/Containers`。
 - `search/preview` IPC 仅允许主窗口 main frame。数据库缺失、缓存缺失、plist/QRC 解码失败使用稳定错误码，不以空数组或空 XML 伪装成功。
 - 解密和预览是本机只读流程；最终 `.qrc.xml` 保存仍属于共享资料库上传能力，不是平台层或 Go 后端的本地访问职责。
@@ -139,6 +141,8 @@ QQ 音乐歌词缓存是明确的 macOS 专属宿主能力，但共享业务页�
 完整契约见 `docs/qqmusic-lyrics-tool.md`。
 
 ### 4.3 Agent 随包 ripgrep
+
+macOS 的 `lipo -verify_arch` 对 arm64 与 x86_64 分别调用，兼容一次只接受一个架构参数的 Command Line Tools。两次校验均成功后才发布 universal 资源。
 
 `electron/platform/ripgrepExecutable.ts` 唯一解析 main 私有 rg 路径，不向 renderer / 模型暴露可执行选择。开发资源位于 `build/native/ripgrep/`，打包资源位于 `process.resourcesPath/ripgrep/rg[.exe]`、ASAR 外；不依赖 PATH、Shell 或其他应用。资源缺失返回明确不可用，由上层维持 literal / 目录 JS 兼容与 regex 失败语义。
 

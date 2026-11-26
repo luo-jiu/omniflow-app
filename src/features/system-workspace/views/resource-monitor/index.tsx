@@ -1,5 +1,4 @@
 import React from 'react';
-import { Spin } from '@douyinfe/semi-ui';
 import type { SystemWorkspaceViewProps } from '../../types';
 
 const ResourceMonitorWorkspace = React.lazy(() => (
@@ -7,13 +6,7 @@ const ResourceMonitorWorkspace = React.lazy(() => (
 ));
 
 const ResourceMonitorSystemWorkspace: React.FC<SystemWorkspaceViewProps> = (props) => (
-  <React.Suspense
-    fallback={(
-      <div className="system-workspace-lazy-state">
-        <Spin />
-      </div>
-    )}
-  >
+  <React.Suspense fallback={null}>
     <ResourceMonitorWorkspace {...props} />
   </React.Suspense>
 );

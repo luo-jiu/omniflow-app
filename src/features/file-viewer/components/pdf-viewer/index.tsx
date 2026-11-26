@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, InputNumber, Spin } from '@douyinfe/semi-ui';
+import { Button, InputNumber } from '@douyinfe/semi-ui';
 import { IconMinus, IconPlus } from '@douyinfe/semi-icons';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
 import { PdfViewerWrapper } from './style';
@@ -181,7 +181,6 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   assignShellRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [isRendering, setIsRendering] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [hasRenderedOnce, setHasRenderedOnce] = useState(false);
 
@@ -198,7 +197,6 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     let active = true;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
     setHasError(false);
-    setIsRendering(true);
 
     (async () => {
       try {
@@ -242,10 +240,6 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         runtimeLogger.error(`PDF 页面渲染失败(page=${pageNumber}):`, error);
         if (!active) return;
         setHasError(true);
-      } finally {
-        if (active) {
-          setIsRendering(false);
-        }
       }
     })();
 
@@ -256,19 +250,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   }, [onRendered, pageNumber, pdfDoc, stageWidth, zoom]);
 
   return (
-    <article className="page-shell" ref={(element) => assignShellRef(pageNumber, element)}>
+    <article className="page-shell" aria-busy={!hasRenderedOnce && !hasError} ref={(element) => assignShellRef(pageNumber, element)}>
       <div className="page-frame">
         {hasError ? (
           <div className="page-error">第 {pageNumber} 页渲染失败</div>
         ) : (
-          <>
-            {isRendering && !hasRenderedOnce ? (
-              <div className="page-loading">
-                <Spin size="middle" />
-              </div>
-            ) : null}
-            <canvas className="pdf-canvas" ref={canvasRef} />
-          </>
+          <canvas className="pdf-canvas" ref={canvasRef} style={{ visibility: hasRenderedOnce ? 'visible' : 'hidden' }} />
         )}
       </div>
       <div className="page-caption">第 {pageNumber} 页</div>
@@ -293,7 +280,6 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   const [zoom, setZoom] = useState(1);
   const [stageMeasuredWidth, setStageMeasuredWidth] = useState(0);
   const [stageRenderWidth, setStageRenderWidth] = useState(0);
-  const [isDocumentLoading, setIsDocumentLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [restoreTick, setRestoreTick] = useState(0);
@@ -476,7 +462,6 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
       : url);
 
     setErrorMessage(null);
-    setIsDocumentLoading(true);
     setPdfDoc(null);
     setNumPages(0);
     numPagesRef.current = 0;
@@ -500,7 +485,6 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         setNumPages(total);
         numPagesRef.current = total;
         setCurrentPage(restoredPage);
-        setIsDocumentLoading(false);
         setErrorMessage(null);
         setLayoutRevision((prev) => prev + 1);
 
@@ -526,7 +510,6 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         setNumPages(0);
         numPagesRef.current = 0;
         setErrorMessage('PDF 加载失败');
-        setIsDocumentLoading(false);
       });
 
     return () => {
@@ -920,18 +903,10 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
   return (
     <PdfViewerWrapper>
-      <div className="viewer-stage" ref={stageRef}>
-        {isDocumentLoading ? (
-          <div className="loading-mask">
-            <Spin size="large" tip="PDF 加载中..." />
-          </div>
-        ) : null}
-
+      <div className="viewer-stage" ref={stageRef} aria-busy={!pdfDoc && !errorMessage}>
         {errorMessage ? (
           <div className="state-error">{errorMessage}</div>
-        ) : !pdfDoc ? (
-          <div className="state-empty">PDF 预览初始化中...</div>
-        ) : (
+        ) : pdfDoc ? (
           <div className="pages-column">
             {topSpacerHeight > 0 ? <div className="virtual-spacer" style={{ height: `${topSpacerHeight}px` }} /> : null}
             {renderedPageNumbers.map((pageNumber) => (
@@ -953,7 +928,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
             ))}
             {bottomSpacerHeight > 0 ? <div className="virtual-spacer" style={{ height: `${bottomSpacerHeight}px` }} /> : null}
           </div>
-        )}
+        ) : null}
       </div>
 
       <div className="viewer-footer">

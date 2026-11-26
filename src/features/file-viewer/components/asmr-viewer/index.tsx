@@ -1,12 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  IconEdit,
-  IconBackward,
-  IconFastForward,
-  IconPlay,
-  IconPause,
-  IconMusic,
-} from '@douyinfe/semi-icons';
+import { IconEdit } from '@douyinfe/semi-icons';
 import { Button, Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
   fetchNodeDetailById,
@@ -216,9 +209,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const [legacyTagText, setLegacyTagText] = useState('');
   const [collectionTagIds, setCollectionTagIds] = useState<number[]>([]);
   const [collectionSn, setCollectionSn] = useState<string>('');
-  const [listLoading, setListLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [coverLoading, setCoverLoading] = useState(false);
+  const [coverLoading, setCoverLoading] = useState(true);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [audioQueue, setAudioQueue] = useState<AsmrNodeItem[]>([]);
   const [currentAudioId, setCurrentAudioId] = useState<number | null>(null);
@@ -415,7 +408,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     && playerState.src === currentAudioSrc
   );
   const showPlayerProgress = Boolean(
-    currentAudioId !== null
+    active
+    && currentAudioId !== null
     && isCurrentAudioSource
     && Number.isFinite(playerState.duration)
     && playerState.duration > 0
@@ -1055,13 +1049,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   return (
     <AsmrViewerWrapper data-player-active={currentAudioId !== null}>
       <section className="top-section">
-        <div className="cover-panel">
-          {coverLoading ? (
-            <div className="cover-placeholder">
-              <Spin size="middle" />
-              <span>封面加载中</span>
-            </div>
-          ) : coverUrl ? (
+        <div className="cover-panel" aria-busy={coverLoading}>
+          {coverLoading ? null : coverUrl ? (
             <img src={coverUrl} alt={title} className="cover-image" draggable={false} />
           ) : (
             <div className="cover-placeholder">
@@ -1139,12 +1128,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           </div>
         </div>
 
-        <div className="list-shell" ref={listViewportRef}>
-          {listLoading ? (
-            <div className="state-loading">
-              <Spin size="large" tip="目录加载中..." />
-            </div>
-          ) : listError ? (
+        <div className="list-shell" ref={listViewportRef} aria-busy={listLoading}>
+          {listLoading ? null : listError ? (
             <div className="state-error">{listError}</div>
           ) : items.length === 0 ? (
             <div className="state-empty">当前目录为空</div>
@@ -1227,7 +1212,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
             <div className="player-brief">
               <span className="audio-cover mini">
-                {coverUrl ? <img src={coverUrl} alt="" draggable={false} /> : <IconMusic />}
+                {coverUrl ? <img src={coverUrl} alt="" draggable={false} /> : <OutlineIcon name="music" inheritColor />}
               </span>
               <span className="player-track">
                 <span className="player-title" title={currentTrackName}>{currentTrackName}</span>
@@ -1239,7 +1224,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
               <Button
                 theme="borderless"
                 size="default"
-                icon={<IconBackward />}
+                icon={<OutlineIcon name="skip-back" inheritColor />}
+                title="上一首"
+                aria-label="上一首"
                 disabled={!hasPrevAudio}
                 onClick={() => {
                   void handlePlayPrevAudio();
@@ -1250,7 +1237,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                 size="large"
                 className="play-main"
                 shape="circle"
-                icon={playerState.isPlaying ? <IconPause /> : <IconPlay />}
+                icon={<OutlineIcon name={playerState.isPlaying ? 'pause' : 'play'} inheritColor />}
+                title={playerState.isPlaying ? '暂停' : '播放'}
+                aria-label={playerState.isPlaying ? '暂停' : '播放'}
                 onClick={() => {
                   void toggleOwnedPlay().catch((error) => {
                     runtimeLogger.error('ASMR 音频切换播放失败:', error);
@@ -1260,7 +1249,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
               <Button
                 theme="borderless"
                 size="default"
-                icon={<IconFastForward />}
+                icon={<OutlineIcon name="skip-forward" inheritColor />}
+                title="下一首"
+                aria-label="下一首"
                 disabled={!hasNextAudio}
                 onClick={() => {
                   void handlePlayNextAudio();

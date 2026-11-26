@@ -1,10 +1,23 @@
-import { Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpToLine, BookOpen, Bookmark, CircleAlert, CircleCheck, CircleHelp, CloudUpload, Columns2, Copy, FilePenLine, FileText, FolderClosed, FolderInput, FolderOpen, FolderPlus, GalleryVertical, Globe, History, House, LoaderCircle, Play, Plus, RectangleVertical, RotateCw, Search, Settings, SlidersHorizontal, Sparkles, SquareTerminal, Star, Tags, Trash2, Wrench } from 'lucide-react';
+import {
+  Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpToLine, BookOpen, Bookmark,
+  ChevronDown, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp,
+  CloudUpload, Columns2, Copy, FastForward, FilePenLine, FileText, FolderClosed, FolderInput, FolderOpen,
+  FolderPlus, GalleryVertical, Globe, History, House, List, ListVideo, LoaderCircle, Maximize, Minimize,
+  Music2, PanelRight, Pause, PictureInPicture2, Play, Plus, RectangleVertical, Repeat, Repeat1, Rewind,
+  RotateCw, Search, Settings, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Sparkles, SquareTerminal,
+  Star, Tags, Trash2, Volume1, Volume2, VolumeX, Wrench,
+} from 'lucide-react';
 import styled from 'styled-components';
 
 const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: History, home: House, plus: Plus, settings: Settings, trash: Trash2, star: Star, activity: Activity, wrench: Wrench, agent: Sparkles, folder: FolderClosed, tools: SlidersHorizontal, browser: Globe, refresh: RotateCw, back: ArrowLeft, forward: ArrowRight, loading: LoaderCircle,
   archive: Archive, 'archive-restore': ArchiveRestore, play: Play, book: BookOpen, edit: FilePenLine, file: FileText, search: Search, terminal: SquareTerminal,
   move: FolderInput, 'folder-plus': FolderPlus, 'folder-open': FolderOpen, check: CircleCheck, alert: CircleAlert, help: CircleHelp, tags: Tags,
-  'back-to-top': ArrowUpToLine, 'scroll-pages': GalleryVertical, 'single-page': RectangleVertical, 'double-page': Columns2 };
+  'back-to-top': ArrowUpToLine, 'scroll-pages': GalleryVertical, 'single-page': RectangleVertical, 'double-page': Columns2,
+  pause: Pause, 'skip-back': SkipBack, 'skip-forward': SkipForward, rewind: Rewind, 'fast-forward': FastForward,
+  list: List, 'video-list': ListVideo, repeat: Repeat, 'repeat-one': Repeat1, shuffle: Shuffle,
+  'volume-low': Volume1, 'volume-high': Volume2, muted: VolumeX, 'panel-right': PanelRight,
+  'picture-in-picture': PictureInPicture2, 'wide-enter': ChevronsLeftRight, 'wide-exit': ChevronsRightLeft,
+  maximize: Maximize, minimize: Minimize, music: Music2, 'chevron-down': ChevronDown, 'chevron-up': ChevronUp };
 
 export type OutlineIconName = keyof typeof icons;
 
@@ -22,14 +35,15 @@ const Slot = styled.span`
   button:hover &, button:focus-visible & { color: var(--app-text); }
   button:disabled & { color: var(--app-text-muted); }
   &[data-selected='true'], button:hover &[data-selected='true'], button:focus-visible &[data-selected='true'] { color: var(--app-accent); }
+  &[data-inherit-color], button:hover &[data-inherit-color], button:focus-visible &[data-inherit-color], button:disabled &[data-inherit-color] { color: inherit; }
   &&& svg { display: block; width: 16px; height: 16px; overflow: visible; }
   && svg, && svg * { color: inherit; fill: none; }
   && svg * { vector-effect: non-scaling-stroke; }
 `;
 
-export default function OutlineIcon({ name, selected = false }: { name: OutlineIconName; selected?: boolean }) {
+export default function OutlineIcon({ name, selected = false, inheritColor = false }: { name: OutlineIconName; selected?: boolean; inheritColor?: boolean }) {
   const Icon = icons[name];
-  return <Slot className="app-outline-icon" aria-hidden="true" data-selected={selected}>
+  return <Slot className="app-outline-icon" aria-hidden="true" data-selected={selected} data-inherit-color={inheritColor || undefined}>
     <Icon size={16} strokeWidth={1.25} focusable="false" />
   </Slot>;
 }

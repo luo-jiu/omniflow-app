@@ -1,7 +1,8 @@
-import type { AIServiceReasoningEffort } from '@/features/ai-services/ai-service.types';
+import type { AIServiceProfile, AIServiceReasoningEffort } from '@/features/ai-services/ai-service.types';
 import { normalizeAIServiceReasoningEffort } from '@/shared/ai-model-catalog';
 
-const AGENT_MODEL_PREFERENCES_KEY = 'agent-model-preferences:v1';
+const LEGACY_MODEL_PREFERENCES_KEY = 'agent-model-preferences:v1';
+const AGENT_MODEL_PREFERENCES_PREFIX = 'agent-model-preferences:v2:';
 const LEGACY_MODEL_BUDGET_PREFIX = 'agent-model-budget:v1:';
 
 export interface AgentModelPreferences {
@@ -10,9 +11,34 @@ export interface AgentModelPreferences {
   fastMode?: boolean;
 }
 
-export function loadAgentModelPreferences(): AgentModelPreferences {
-  const fallback: AgentModelPreferences = { model: '', reasoningEffort: 'auto' };
-  if (typeof localStorage === 'undefined') return fallback;
+export const EMPTY_AGENT_MODEL_PREFERENCES: AgentModelPreferences = { model: '', reasoningEffort: 'auto' };
+
+interface SavedAgentModelPreferences {
+  preferences: AgentModelPreferences;
+  profileUpdatedAt?: string;
+}
+
+function readPreferences(key: string): SavedAgentModelPreferences | null {
+  const raw = localStorage.getItem(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<AgentModelPreferences> & { profileUpdatedAt?: unknown };
+    return {
+      preferences: {
+        model: typeof parsed.model === 'string' ? parsed.model : '',
+        reasoningEffort: normalizeAIServiceReasoningEffort(parsed.reasoningEffort),
+        ...(typeof parsed.fastMode === 'boolean' ? { fastMode: parsed.fastMode } : {}),
+      },
+      ...(typeof parsed.profileUpdatedAt === 'string' ? { profileUpdatedAt: parsed.profileUpdatedAt } : {}),
+    };
+  } catch {
+    localStorage.removeItem(key);
+    return null;
+  }
+}
+
+export function loadAgentModelPreferences(profileId: string): SavedAgentModelPreferences | null {
+  if (typeof localStorage === 'undefined') return null;
   try {
     // Retire only the removed Composer preference, leaving other app data intact.
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
@@ -20,24 +46,19 @@ export function loadAgentModelPreferences(): AgentModelPreferences {
       if (key?.startsWith(LEGACY_MODEL_BUDGET_PREFIX)) localStorage.removeItem(key);
     }
   } catch { /* Unavailable storage cannot re-enable client-side budget overrides. */ }
-  const raw = localStorage.getItem(AGENT_MODEL_PREFERENCES_KEY);
-  if (!raw) return fallback;
-  try {
-    const parsed = JSON.parse(raw) as Partial<AgentModelPreferences>;
-    return {
-      model: String(parsed.model || ''),
-      reasoningEffort: normalizeAIServiceReasoningEffort(parsed.reasoningEffort),
-      ...(typeof parsed.fastMode === 'boolean' ? { fastMode: parsed.fastMode } : {}),
-    };
-  } catch {
-    localStorage.removeItem(AGENT_MODEL_PREFERENCES_KEY);
-    return fallback;
-  }
+  const scoped = readPreferences(`${AGENT_MODEL_PREFERENCES_PREFIX}${profileId}`);
+  if (scoped) return scoped;
+  const legacy = readPreferences(LEGACY_MODEL_PREFERENCES_KEY);
+  return legacy ? { preferences: legacy.preferences } : null;
 }
 
-export function saveAgentModelPreferences(preferences: AgentModelPreferences): void {
+export function saveAgentModelPreferences(
+  profile: Pick<AIServiceProfile, 'id' | 'updatedAt'>,
+  preferences: AgentModelPreferences,
+): void {
   if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(AGENT_MODEL_PREFERENCES_KEY, JSON.stringify({
+  localStorage.setItem(`${AGENT_MODEL_PREFERENCES_PREFIX}${profile.id}`, JSON.stringify({
+    profileUpdatedAt: profile.updatedAt,
     model: String(preferences.model || ''),
     reasoningEffort: normalizeAIServiceReasoningEffort(preferences.reasoningEffort),
     ...(typeof preferences.fastMode === 'boolean' ? { fastMode: preferences.fastMode } : {}),

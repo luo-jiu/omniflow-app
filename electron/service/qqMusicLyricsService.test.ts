@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { qrc } from 'smart-lyric';
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { parseTimedText } from '@/features/file-viewer/timed-text/subtitle';
 import {
+  getQQMusicLyricsStatus,
   previewQQMusicLyrics,
   searchQQMusicLyrics,
   type QQMusicLyricsServicePaths,
@@ -95,6 +96,59 @@ describe.runIf(process.platform === 'darwin')('QQ Music lyrics service', () => {
     }
     return { cacheDatabasePath, libraryDatabasePath };
   }
+
+  it('reports available databases and detects a removed local cache', async () => {
+    const paths = await createFixture();
+
+    await expect(getQQMusicLyricsStatus(paths)).resolves.toEqual({
+      ...paths,
+      cacheDatabaseFound: true,
+      libraryDatabaseFound: true,
+      platform: 'darwin',
+      supported: true,
+    });
+
+    await rm(paths.cacheDatabasePath);
+    await expect(getQQMusicLyricsStatus(paths)).resolves.toEqual({
+      ...paths,
+      cacheDatabaseFound: false,
+      libraryDatabaseFound: true,
+      platform: 'darwin',
+      supported: true,
+    });
+  });
+
+  it.runIf(process.getuid?.() !== 0)('distinguishes denied reads from missing files and can retry', async () => {
+    const paths = await createFixture();
+    await chmod(paths.cacheDatabasePath, 0o000);
+
+    const denied = { code: 'DATABASE_ACCESS_DENIED' };
+    await expect(getQQMusicLyricsStatus(paths)).resolves.toMatchObject({
+      cacheDatabaseFound: true,
+      error: denied,
+      libraryDatabaseFound: true,
+    });
+    await expect(searchQQMusicLyrics({ cachedOnly: true }, paths)).rejects.toMatchObject(denied);
+    await expect(searchQQMusicLyrics({ query: 'WAT' }, paths)).rejects.toMatchObject(denied);
+    await expect(previewQQMusicLyrics(253397657, paths)).rejects.toMatchObject(denied);
+
+    await chmod(paths.cacheDatabasePath, 0o600);
+    await expect(getQQMusicLyricsStatus(paths)).resolves.not.toHaveProperty('error');
+    await expect(searchQQMusicLyrics({ cachedOnly: true }, paths)).resolves.toHaveLength(2);
+  });
+
+  it('retains a distinct read error for an invalid SQLite database', async () => {
+    const paths = await createFixture();
+    await writeFile(paths.libraryDatabasePath, 'this is not a SQLite database');
+
+    const unreadable = { code: 'DATABASE_READ_FAILED' };
+    await expect(getQQMusicLyricsStatus(paths)).resolves.toMatchObject({
+      cacheDatabaseFound: true,
+      error: unreadable,
+      libraryDatabaseFound: true,
+    });
+    await expect(searchQQMusicLyrics({ query: 'WAT' }, paths)).rejects.toMatchObject(unreadable);
+  });
 
   it('searches songs and reports local QRC availability', async () => {
     const paths = await createFixture();

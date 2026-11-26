@@ -1977,6 +1977,25 @@ describe('Agent orchestrator', () => {
       .toMatchObject({ requestedReasoningEffort: requested === 'ultra' ? 'auto' : requested, reasoningEffort: effective });
   });
 
+  it('records official DeepSeek tool Runs with automatic effective reasoning', async () => {
+    const connection = { apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', providerType: 'deepseek' as const };
+    mocks.streamAgentProviderTurn.mockImplementationOnce(async (frozenConnection, input, onDelta) => {
+      expect(input.tools.length).toBeGreaterThan(0);
+      expect(input.reasoningEffort).toBe('auto');
+      expect(buildAgentProviderRequestBody(frozenConnection, input)).toMatchObject({ thinking: { type: 'disabled' } });
+      onDelta('目录检查完毕。');
+      return { content: '目录检查完毕。', toolCalls: [] };
+    });
+    const webContents = sender();
+    const started = await createOrchestrator({
+      getModelMetadata: async () => undefined,
+      getRuntimeProfile: () => connection,
+    }).start(webContents as never, { ...request(), model: 'deepseek-flash' });
+    await waitForCompletedFinal(webContents, '目录检查完毕。', started);
+    expect((await store.getSession(started.sessionId, OWNER_SCOPE, 3))?.runs[0])
+      .toMatchObject({ requestedReasoningEffort: 'high', reasoningEffort: 'auto' });
+  });
+
   it('refuses unexpected tool calls from a model restricted to text mode', async () => {
     const readLibraryMetadata = vi.fn();
     mocks.streamAgentProviderTurn.mockResolvedValueOnce({ content: '', toolCalls: [{ id: 'unexpected', name: 'file.list', input: {} }] });

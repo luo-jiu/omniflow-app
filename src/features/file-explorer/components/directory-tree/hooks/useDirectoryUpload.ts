@@ -8,6 +8,7 @@ import {
   isIgnoredSystemFilePath,
   pickUploadFilesFromDesktop,
   pickUploadFoldersFromDesktop,
+  toDroppedUploadCandidate,
 } from '@/features/file-explorer/services/desktop-upload-picker.api';
 import type { UploadCandidateFile } from '@/features/file-explorer/services/desktop-upload-picker.api';
 import {
@@ -115,15 +116,6 @@ export function useDirectoryUpload({
       path: resolveTargetPath(node),
     };
   }, [libraryId, resolveRootParentId, resolveTargetPath, rootNodeId]);
-
-  const buildUploadCandidateFromDragFile = useCallback((file: File): UploadCandidateFile => {
-    const rawRelativePath = (file as any).webkitRelativePath || file.name;
-    const relativePath = normalizeUploadRelativePath(rawRelativePath || file.name);
-    return {
-      file,
-      relativePath: relativePath || file.name,
-    };
-  }, []);
 
   const startUploadInBackground = useCallback(async (
     files: UploadCandidateFile[],
@@ -325,7 +317,7 @@ export function useDirectoryUpload({
 
     if (files.length > 0) {
       const candidates = files
-        .map(buildUploadCandidateFromDragFile)
+        .map(toDroppedUploadCandidate)
         .filter(candidate => !isIgnoredSystemFilePath(candidate.relativePath || candidate.file.name));
       if (!candidates.length) {
         Toast.warning('拖拽内容仅包含系统隐藏文件，已忽略');
@@ -353,7 +345,7 @@ export function useDirectoryUpload({
         Toast.error((error as any)?.message || '网页资源读取失败');
       })
       .finally(() => Toast.close(preparingToastId));
-  }, [buildUploadCandidateFromDragFile, openUploadModal, toUploadModalTargetNode]);
+  }, [openUploadModal, toUploadModalTargetNode]);
 
   const handlePickUploadFromDesktop = useCallback(async (mode: 'file' | 'folder', node: any | null) => {
     try {

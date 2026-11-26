@@ -14,8 +14,8 @@ import {
   CONTENT_TOOLBAR_COLLAPSED_SAFE_SPACE,
   CONTENT_TOOLBAR_HEIGHT,
   DEFAULT_SIDE_PANEL_WIDTH,
-  FULLSCREEN_CONTENT_TOOLBAR_COLLAPSED_SAFE_SPACE,
   FULLSCREEN_SIDE_PANEL_TOGGLE_VISUAL_LEFT,
+  MACOS_SIDE_PANEL_TOGGLE_VISUAL_LEFT,
   SIDE_PANEL_COLLAPSE_ANIMATION_MS,
   SIDE_PANEL_TOGGLE_LEFT,
   SIDE_PANEL_TOGGLE_SIZE,
@@ -31,6 +31,9 @@ import {
   sidePanelCompactIconButtonStyles,
   sidePanelIconButtonBaseStyles,
 } from './icon-button-styles';
+
+const TOOLBAR_ACTION_GAP = 3;
+const SIDE_PANEL_RESIZE_HANDLE_WIDTH = 6;
 
 export const ToolbarSidePanelMotionProperty = createGlobalStyle`
   @property --toolbar-side-panel-width {
@@ -61,6 +64,8 @@ export const ArchiveReturnIconSlot = styled.span`
 
 export const DetailWrapper = styled.div`
   --workspace-nav-accent: var(--app-nav-active);
+  --sidebar-solid-bg: var(--app-bg-sidebar);
+  --sidebar-material-tint: color-mix(in srgb, var(--app-bg-sidebar) 72%, transparent);
   display: flex;
   width: 100%;
   height: 100%;
@@ -87,9 +92,14 @@ export const DetailWrapper = styled.div`
     width: calc(var(--side-panel-used-width) + var(--content-corner-radius));
     transition: width var(--side-panel-transition-duration) var(--side-panel-transition-easing);
     pointer-events: none;
-    background: color-mix(in srgb, var(--app-bg-sidebar) 72%, transparent);
+    background: var(--sidebar-material-tint);
     backdrop-filter: blur(18px) saturate(125%);
     -webkit-backdrop-filter: blur(18px) saturate(125%);
+  }
+
+  body[theme-mode="light"] & {
+    --sidebar-solid-bg: color-mix(in srgb, var(--app-panel) 82%, var(--app-bg-sidebar));
+    --sidebar-material-tint: color-mix(in srgb, var(--app-panel) 84%, transparent);
   }
 
   html[data-platform="windows"] & {
@@ -98,19 +108,25 @@ export const DetailWrapper = styled.div`
     --side-panel-toggle-drag-before-width: ${Math.max(0, WINDOWS_SIDE_PANEL_TOGGLE_VISUAL_LEFT - 6)}px;
     --side-panel-toggle-drag-after-left: ${WINDOWS_SIDE_PANEL_TOGGLE_VISUAL_LEFT + SIDE_PANEL_TOGGLE_SIZE + 8}px;
     --side-panel-toggle-guard-left: ${Math.max(0, WINDOWS_SIDE_PANEL_TOGGLE_VISUAL_LEFT - 6)}px;
-    background: var(--app-bg-sidebar);
+    background: var(--sidebar-solid-bg);
   }
 
   html[data-platform="windows"] &::before {
-    background: var(--app-bg-sidebar);
+    background: var(--sidebar-solid-bg);
+  }
+
+  html[data-platform="macos"] & {
+    --side-panel-toggle-visual-left: ${MACOS_SIDE_PANEL_TOGGLE_VISUAL_LEFT}px;
+    --content-toolbar-collapsed-safe-space: calc(
+      var(--side-panel-toggle-visual-left) + ${SIDE_PANEL_TOGGLE_SIZE + TOOLBAR_ACTION_GAP}px
+    );
+    --side-panel-toggle-drag-before-width: calc(var(--side-panel-toggle-visual-left) - 6px);
+    --side-panel-toggle-drag-after-left: calc(var(--side-panel-toggle-visual-left) + ${SIDE_PANEL_TOGGLE_SIZE + 8}px);
+    --side-panel-toggle-guard-left: var(--side-panel-toggle-drag-before-width);
   }
 
   html[data-platform="macos"][data-window-fullscreen="true"] & {
-    --content-toolbar-collapsed-safe-space: ${FULLSCREEN_CONTENT_TOOLBAR_COLLAPSED_SAFE_SPACE}px;
     --side-panel-toggle-visual-left: ${FULLSCREEN_SIDE_PANEL_TOGGLE_VISUAL_LEFT}px;
-    --side-panel-toggle-drag-before-width: ${Math.max(0, FULLSCREEN_SIDE_PANEL_TOGGLE_VISUAL_LEFT - 6)}px;
-    --side-panel-toggle-drag-after-left: ${FULLSCREEN_SIDE_PANEL_TOGGLE_VISUAL_LEFT + SIDE_PANEL_TOGGLE_SIZE + 8}px;
-    --side-panel-toggle-guard-left: ${Math.max(0, FULLSCREEN_SIDE_PANEL_TOGGLE_VISUAL_LEFT - 6)}px;
   }
 
   &.is-side-panel-resizing {
@@ -134,6 +150,21 @@ export const TitlebarSidePanelToggleHost = styled.div`
   &,
   * {
     -webkit-app-region: no-drag !important;
+  }
+`;
+
+export const TitlebarSidePanelToggleDragGuard = styled.div`
+  display: none;
+
+  html[data-platform="macos"] & {
+    display: block;
+    position: absolute;
+    left: var(--side-panel-toggle-visual-left);
+    top: ${SIDE_PANEL_TOGGLE_TOP}px;
+    width: ${SIDE_PANEL_TOGGLE_SIZE}px;
+    height: ${SIDE_PANEL_TOGGLE_SIZE}px;
+    pointer-events: none;
+    -webkit-app-region: no-drag;
   }
 `;
 
@@ -199,14 +230,10 @@ export const ResizeHandle = styled.div`
   position: absolute;
   top: 0;
   right: 0;
-  width: 6px;
+  width: ${SIDE_PANEL_RESIZE_HANDLE_WIDTH}px;
   height: 100%;
   cursor: col-resize;
   z-index: 10;
-
-  &:hover {
-    background: var(--app-hover-bg);
-  }
 `;
 
 export const SidePanelHeader = styled.div`
@@ -267,7 +294,7 @@ export const SidePanelTree = styled.div`
 `;
 
 export const SidePanelFooter = styled.div`
-  padding: 7px 9px;
+  padding: 6px 9px;
   border-top: none;
   display: flex;
   align-items: center;
@@ -292,17 +319,28 @@ export const SidePanelFooter = styled.div`
   }
 
   .footer-avatar-btn {
+    width: auto;
+    height: auto;
     border-radius: 999px;
     padding: 0;
     overflow: hidden;
   }
 
   .footer-avatar-btn .semi-avatar {
+    width: 26px;
+    height: 26px;
     flex-shrink: 0;
   }
 `;
 
 export const ContentArea = styled.div`
+  /* Both surface adapters need to agree inside the right-hand workspace. */
+  --app-bg: color-mix(
+    in srgb,
+    var(--app-workspace-base, var(--app-panel)) 80%,
+    var(--app-workspace-tint, var(--app-panel))
+  );
+  --semi-color-bg-0: var(--app-bg);
   position: relative;
   flex: 1;
   min-width: 0;
@@ -313,9 +351,20 @@ export const ContentArea = styled.div`
   background: var(--app-bg);
   border-top-left-radius: var(--content-corner-radius);
   border-bottom-left-radius: var(--content-corner-radius);
+  /* Paint the outline outside the content so it also borders native browser views. */
+  box-shadow: 0 0 0 0.5px var(--app-border-strong);
   transition:
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing),
     border-bottom-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
+
+  ${SidePanel}:has(${ResizeHandle}:hover) + &,
+  .is-side-panel-resizing > & {
+    box-shadow: 0 0 0 2px var(--app-border-strong);
+  }
+
+  &:has(.workspace-pane.active .tab-stage.active [data-text-viewer]) > .file-tabs-bar {
+    --file-tabs-bg: var(--app-editor-bg, var(--app-bg));
+  }
 `;
 
 const toolbarActionButtonStyles = css`
@@ -431,8 +480,7 @@ export const ContentToolbar = styled.div`
   --toolbar-side-panel-width: var(--side-panel-visual-width);
   height: ${CONTENT_TOOLBAR_HEIGHT}px;
   flex-shrink: 0;
-  background: var(--app-bg);
-  border-bottom: 3px solid var(--app-border);
+  background: var(--app-panel-muted);
   border-top-left-radius: var(--content-corner-radius);
   -webkit-app-region: drag;
   position: relative;
@@ -446,6 +494,14 @@ export const ContentToolbar = styled.div`
   transition:
     --toolbar-side-panel-width var(--side-panel-transition-duration) var(--side-panel-transition-easing),
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
+
+  &.primary-content-toolbar {
+    background: color-mix(in srgb, var(--app-bg) 92%, var(--app-text));
+  }
+
+  body[theme-mode="dark"] &.primary-content-toolbar {
+    background: color-mix(in srgb, var(--app-bg) 84%, var(--app-text));
+  }
 
   html[data-platform="windows"] &.primary-content-toolbar {
     padding-right: calc(7px + var(--windows-caption-controls-width));
@@ -463,15 +519,29 @@ export const ContentToolbar = styled.div`
   }
 
   &.browser-url-toolbar {
+    background: var(--app-bg);
+    border-bottom: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
     padding-left: 7px;
   }
 
   .toolbar-left {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: ${TOOLBAR_ACTION_GAP}px;
     -webkit-app-region: no-drag;
     transform: translate(-1px, 1px);
+  }
+
+  html[data-platform="macos"] &.primary-content-toolbar {
+    --toolbar-side-panel-width: var(--side-panel-used-width);
+
+    &::before {
+      content: none;
+    }
+
+    > .toolbar-left {
+      transform: none;
+    }
   }
 
   .toolbar-spacer {

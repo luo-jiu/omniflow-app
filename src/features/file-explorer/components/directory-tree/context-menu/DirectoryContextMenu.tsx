@@ -1,18 +1,19 @@
-import { getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import React from 'react';
-import ContextMenu, { ContextMenuItem } from '@/components/ui/context-menu';
+import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import type { OverlayBoundaryRect } from '@/components/ui/context-menu/overlay';
 import { getDirectoryBuiltInIcon } from '@/features/file-explorer/utils/file-node-icon';
-import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
+import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu } from '@/service/overlay/types';
+import { buildDirectoryMenuItems, type DirectoryMenuItem } from './directory-menu-items';
 
 interface DirectoryContextMenuProps {
-  node: any;
+  node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
-  onAction: (action: string, node: any) => void;
+  onAction: (action: string, node: DirectoryContextMenuNodeSnapshot | null) => void;
   onClose?: () => void;
   boundaryRect?: OverlayBoundaryRect | null;
   deleteCount?: number;
   pluginCommands?: Array<{ id: string; title: string }>;
+  tabMenu?: WorkspaceTabMenu;
   submenuPreferredHorizontal?: 'left' | 'right';
   getPopupContainer?: () => HTMLElement;
 }
@@ -39,41 +40,7 @@ function createBuiltInMenuIcon(builtInType: string, archiveMode = 0): React.Reac
   });
 }
 
-const COMIC_BUILT_IN_MENU_ICON = createBuiltInMenuIcon('COMIC');
-const ASMR_BUILT_IN_MENU_ICON = createBuiltInMenuIcon('ASMR');
-const VIDEO_BUILT_IN_MENU_ICON = createBuiltInMenuIcon('VIDEO');
-const AUDIO_BUILT_IN_MENU_ICON = createBuiltInMenuIcon('AUDIO');
-const GALLERY_BUILT_IN_MENU_ICON = createBuiltInMenuIcon('GALLERY');
-
-function getBuiltInTypeMenuIcon(builtInType: string, archiveMode = 0): React.ReactNode | undefined {
-  const normalizedType = String(builtInType || '').toUpperCase();
-  if (normalizedType === 'COMIC') {
-    return archiveMode === 1 ? createBuiltInMenuIcon('COMIC', 1) : COMIC_BUILT_IN_MENU_ICON;
-  }
-  if (normalizedType === 'ASMR') {
-    return archiveMode === 1 ? createBuiltInMenuIcon('ASMR', 1) : ASMR_BUILT_IN_MENU_ICON;
-  }
-  if (normalizedType === 'VIDEO') {
-    return archiveMode === 1 ? createBuiltInMenuIcon('VIDEO', 1) : VIDEO_BUILT_IN_MENU_ICON;
-  }
-  if (normalizedType === 'AUDIO') {
-    return archiveMode === 1 ? createBuiltInMenuIcon('AUDIO', 1) : AUDIO_BUILT_IN_MENU_ICON;
-  }
-  if (normalizedType === 'GALLERY') {
-    return archiveMode === 1 ? createBuiltInMenuIcon('GALLERY', 1) : GALLERY_BUILT_IN_MENU_ICON;
-  }
-  return undefined;
-}
-
-function createTrailingBuiltInTypeLabel(
-  text: string,
-  builtInType: string,
-  archiveMode = 0,
-): React.ReactNode {
-  const icon = getBuiltInTypeMenuIcon(builtInType, archiveMode);
-  if (!icon) {
-    return text;
-  }
+function createTrailingBuiltInTypeLabel(text: string, icon: React.ReactNode): React.ReactNode {
   return (
     <span
       style={{
@@ -101,223 +68,45 @@ function createTrailingBuiltInTypeLabel(
   );
 }
 
-/**
- * 目录树右键菜单
- * 使用通用的 ContextMenu 组件构建
- */
+function toOverlayMenuItem(item: DirectoryMenuItem, onAction: (action: string) => void): ContextMenuItem {
+  if ('type' in item) return item;
+  if ('children' in item) {
+    return { ...item, children: item.children.map(child => toOverlayMenuItem(child, onAction)) };
+  }
+  const label = item.checked ? `${item.label}（当前）` : item.label;
+  const icon = item.icon && item.icon !== 'DEF' ? createBuiltInMenuIcon(item.icon, item.archiveMode) : undefined;
+  const trailing = item.iconPlacement === 'trailing';
+  return {
+    key: item.key,
+    label: trailing && icon ? createTrailingBuiltInTypeLabel(label, icon) : label,
+    icon: trailing ? undefined : icon,
+    danger: item.danger,
+    disabled: item.disabled,
+    onClick: () => onAction(item.action),
+  };
+}
+
 const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   node,
   isFolder,
   onAction,
   onClose,
   boundaryRect,
-  pluginCommands = [],
+  pluginCommands,
+  tabMenu,
   submenuPreferredHorizontal = 'left',
-  getPopupContainer: getPopupContainerProp,
+  getPopupContainer,
 }) => {
-  const commandItems = (slot: DirectoryMenuSlot): ContextMenuItem[] => getDirectoryMenuCommands(slot, {
-    location: node === null ? 'root' : isFolder ? 'folder' : 'file',
-    isMediaFile: isDirectoryMediaFile(node),
-  }).map(command => ({ key: command.key, label: command.title, danger: command.danger, onClick: () => onAction(command.id, node) }));
-  // 根目录菜单
-  if (node === null) {
-    const rootItems: ContextMenuItem[] = [
-      ...commandItems('root.create'),
-      { type: 'divider', key: 'root-divider-create-upload' },
-      ...commandItems('root.upload')
-    ];
-    return (
-      <ContextMenu
-        items={rootItems}
-        className="directory-context-menu"
-        onItemClick={onClose}
-        submenuPosition="auto"
-        submenuPreferredHorizontal={submenuPreferredHorizontal}
-        boundaryRect={boundaryRect}
-        getPopupContainer={getPopupContainerProp}
-      />
-    );
-  }
-
-  // 文件/文件夹菜单
-  const currentBuiltInType = String(node?.builtInType || 'DEF').toUpperCase();
-  const currentArchiveMode = Number(node?.archiveMode ?? 0) === 1 ? 1 : 0;
-  const parentBuiltInType = String(node?.data?.parentBuiltInType || 'DEF').toUpperCase();
-  const parentArchiveMode = Number(node?.data?.parentArchiveMode ?? 0) === 1 ? 1 : 0;
-  const isAudioArchiveChildFile = !isFolder && parentBuiltInType === 'AUDIO' && parentArchiveMode === 1;
-  const isAudioArchiveAudioFile = isAudioArchiveChildFile && node?.data?.audioArchiveAudio === true;
-  const isAudioArchiveFolder = isFolder && currentBuiltInType === 'AUDIO' && currentArchiveMode === 1;
-  const audioSubtitleVisible = node?.data?.audioArchiveSubtitlesVisible === true;
-
-  const items: ContextMenuItem[] = isFolder
-    ? [
-      ...commandItems('folder.create'),
-    ]
-    : [
-      ...commandItems('file.basic'),
-    ];
-
-  if (!isFolder && pluginCommands.length) {
-    items.push({
-      key: 'plugin-commands', label: '插件工具',
-      children: pluginCommands.map(command => ({
-        key: `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`, label: command.title,
-        onClick: () => onAction(`${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`, node),
-      })),
-    });
-  }
-
-  // 文件夹：基础信息组后加分隔线，再进入模式设置组
-  if (isFolder) {
-    items.push({ type: 'divider', key: 'divider-basic-mode' });
-  }
-
-  items.push(
-    {
-      key: 'built-in-type',
-      label: '内置类型',
-      children: [
-        {
-          key: 'built-in-type-def',
-          label: currentBuiltInType === 'DEF' ? '默认（当前）' : '默认',
-          onClick: () => onAction('设置内置类型:DEF', node),
-        },
-        {
-          key: 'built-in-type-comic',
-          label: currentBuiltInType === 'COMIC' ? '漫画（当前）' : '漫画',
-          icon: COMIC_BUILT_IN_MENU_ICON,
-          onClick: () => onAction('设置内置类型:COMIC', node),
-        },
-        {
-          key: 'built-in-type-asmr',
-          label: currentBuiltInType === 'ASMR' ? 'ASMR（当前）' : 'ASMR',
-          icon: ASMR_BUILT_IN_MENU_ICON,
-          onClick: () => onAction('设置内置类型:ASMR', node),
-        },
-        ...(isFolder ? [{
-          key: 'built-in-type-video',
-          label: currentBuiltInType === 'VIDEO' ? '视频（当前）' : '视频',
-          icon: VIDEO_BUILT_IN_MENU_ICON,
-          onClick: () => onAction('设置内置类型:VIDEO', node),
-        }] : []),
-        ...(isFolder ? [{
-          key: 'built-in-type-audio',
-          label: currentBuiltInType === 'AUDIO' ? '音频（当前）' : '音频',
-          icon: AUDIO_BUILT_IN_MENU_ICON,
-          onClick: () => onAction('设置内置类型:AUDIO', node),
-        }] : []),
-        ...(isFolder ? [{
-          key: 'built-in-type-gallery',
-          label: currentBuiltInType === 'GALLERY' ? '图集（当前）' : '图集',
-          icon: GALLERY_BUILT_IN_MENU_ICON,
-          onClick: () => onAction('设置内置类型:GALLERY', node),
-        }] : []),
-      ],
-    },
-  );
-
-  // 归档模式只允许目录设置，文件不展示
-  if (isFolder) {
-    items.push({
-      key: 'archive-mode',
-      label: '归档模式',
-      children: [
-        {
-          key: 'archive-mode-off',
-          label: currentArchiveMode === 0 ? '关闭（当前）' : '关闭',
-          onClick: () => onAction('设置归档模式:0', node),
-        },
-        {
-          key: 'archive-mode-on',
-          label: currentArchiveMode === 1 ? '开启（当前）' : '开启',
-          onClick: () => onAction('设置归档模式:1', node),
-        },
-      ],
-    });
-  }
-
-  const isBuiltInFolder = isFolder && currentBuiltInType !== 'DEF';
-  const isArchiveFolder = isBuiltInFolder && currentArchiveMode === 1;
-
-  if (isArchiveFolder) {
-    items.push({
-      key: 'batch-set-built-in-type',
-      label: createTrailingBuiltInTypeLabel('批量设置内置类型', currentBuiltInType, currentArchiveMode),
-      onClick: () => onAction('批量设置内置类型', node),
-    });
-  }
-
-  if (isBuiltInFolder) {
-    if (!isArchiveFolder) {
-      items.push({
-        key: 'open-raw-folder',
-        label: '打开原始目录',
-        onClick: () => onAction('打开原始目录', node),
-      });
-    }
-    if (currentBuiltInType === 'COMIC' || currentBuiltInType === 'AUDIO') {
-      items.push({
-        key: 'sort-by-name',
-        label: '按名称排序',
-        onClick: () => onAction('按名称排序', node),
-      });
-    }
-    if (isAudioArchiveFolder) {
-      items.push({
-        key: 'toggle-audio-subtitles',
-        label: audioSubtitleVisible ? '隐藏文件' : '显示隐藏文件',
-        onClick: () => onAction(audioSubtitleVisible ? '隐藏音频字幕文件' : '显示音频字幕文件', node),
-      });
-    }
-  }
-
-  if (isAudioArchiveAudioFile) {
-    items.push({ type: 'divider', key: 'divider-audio-subtitles' });
-    items.push({
-      key: 'toggle-audio-file-subtitles',
-      label: audioSubtitleVisible ? '隐藏文件' : '显示隐藏文件',
-      onClick: () => onAction(audioSubtitleVisible ? '隐藏音频字幕文件' : '显示音频字幕文件', node),
-    });
-  }
-
-  if (isFolder) {
-    items.push(
-      { type: 'divider', key: 'divider-rename-props' },
-      ...commandItems('folder.info'),
-      { type: 'divider', key: 'divider-upload' },
-      ...commandItems('folder.upload'),
-      ...commandItems('folder.download')
-    );
-  }
-
-  if (isFolder) {
-    items.push(
-      { type: 'divider', key: 'divider-refresh' },
-      ...commandItems('folder.refresh'),
-    );
-  }
-
-  // 存储迁移：文件夹 / 文件都允许触发，把当前节点（含子树）迁到目标 provider。
-  items.push(
-    { type: 'divider', key: 'divider-migrate-storage' },
-    ...commandItems('common.migrate'),
-  );
-
-  // 危险操作分割线
-  items.push({ type: 'divider', key: 'divider-delete' });
-
-  // 删除操作（带二次确认）
-  items.push(...commandItems('common.delete'));
-
+  const items = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu });
   return (
-    <ContextMenu 
-      items={items} 
+    <ContextMenu
+      items={items.map(item => toOverlayMenuItem(item, action => onAction(action, node)))}
       className="directory-context-menu"
       onItemClick={onClose}
       submenuPosition="auto"
       submenuPreferredHorizontal={submenuPreferredHorizontal}
       boundaryRect={boundaryRect}
-      getPopupContainer={getPopupContainerProp}
+      getPopupContainer={getPopupContainer}
     />
   );
 };

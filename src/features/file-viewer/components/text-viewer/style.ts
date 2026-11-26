@@ -90,7 +90,7 @@ export const TextViewerWrapper = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--semi-color-bg-0);
+  background: var(--app-editor-bg, var(--semi-color-bg-0));
 
   .draft-recovery-bar {
     flex: 0 0 auto;
@@ -100,7 +100,7 @@ export const TextViewerWrapper = styled.div`
     gap: 8px 16px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
+    background: inherit;
     color: var(--app-text);
     font-size: 12px;
     line-height: 1.5;
@@ -213,22 +213,24 @@ export const TextViewerWrapper = styled.div`
 
   .editor-stage .cm-editor .cm-gutters {
     color: var(--app-editor-gutter, var(--semi-color-text-2));
-    border-right: 1px solid var(--semi-color-border);
+    border-right: 1px solid var(--app-border, var(--semi-color-border));
     background: var(--app-editor-bg, var(--semi-color-bg-1));
+    transition: none;
+  }
+
+  .editor-stage .cm-editor .cm-lineNumbers .cm-gutterElement {
+    /* Reserve four digits before the font loads. Longer numbers can still grow. */
+    min-inline-size: calc(2.5em + 8px);
+    padding-inline: 5px 3px;
+  }
+
+  .editor-stage .cm-editor .cm-foldGutter {
+    min-inline-size: 1em;
+    text-align: center;
   }
 
   .editor-stage .cm-editor.cm-focused {
     outline: none;
-  }
-
-  .loading-mask {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 2;
-    pointer-events: none;
   }
 
   .state-error {

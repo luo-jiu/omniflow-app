@@ -52,6 +52,10 @@ const Bubble = styled.button`
   user-select: none;
   cursor: grab;
 
+  body[theme-mode='light'] & {
+    border-color: var(--app-border);
+  }
+
   opacity: 0;
   visibility: hidden;
   transform: translateX(var(--agent-directory-bubble-hidden-x, ${AGENT_DIRECTORY_BUBBLE_WIDTH + AGENT_DIRECTORY_MARGIN}px));
@@ -92,6 +96,9 @@ const Card = styled.aside`
   padding: 8px;
   border: 1px solid transparent;
   border-radius: 20px; background: var(--app-bg-elevated);
+  body[theme-mode='light'] & {
+    border-color: var(--app-border);
+  }
   &[data-side='left'] {
     left: ${AGENT_DIRECTORY_MARGIN}px;
     right: auto;

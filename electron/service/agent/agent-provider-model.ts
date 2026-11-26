@@ -10,6 +10,7 @@ import {
 import type { AgentReasoningEffort } from '@/shared/agent/agent.types';
 import { AGENT_TOOL_ARGUMENT_MAX_CHARACTERS } from '../../../src/shared/agent/agent-tool-input-limits';
 import { resolveAgentAdapterEffort, resolveAgentModelAdapter, type AgentModelAdapter } from './agent-model-adapter';
+import { usesNonThinkingDeepSeekTools } from '../../../src/shared/agent/agent-deepseek-model';
 import {
   AGENT_PROVIDER_TOOL_NAME_MAX_LENGTH,
   toAgentProviderToolName,
@@ -290,7 +291,9 @@ export function buildAgentProviderRequestBody(
     connection.providerType,
     maxOutputTokens,
   );
-  const reasoningEffort = resolveAgentAdapterEffort(adapter, input.reasoningEffort);
+  // These DeepSeek routes otherwise require reasoning_content in the tool continuation history.
+  const nonThinkingTools = input.tools.length > 0 && usesNonThinkingDeepSeekTools(connection, input.model);
+  const reasoningEffort = nonThinkingTools ? undefined : resolveAgentAdapterEffort(adapter, input.reasoningEffort);
   if (connection.providerType === 'claude') {
     return {
       ...outputTokenFields,
@@ -309,6 +312,7 @@ export function buildAgentProviderRequestBody(
     model: input.model,
     ...(connection.providerType === 'openai' && input.serviceTier ? { service_tier: input.serviceTier } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(nonThinkingTools ? { thinking: { type: 'disabled' } } : {}),
     stream: true,
     ...(connection.providerType === 'openai' || connection.providerType === 'deepseek'
       ? { stream_options: { include_usage: true } }

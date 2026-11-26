@@ -9,7 +9,6 @@ export const GalleryViewerWrapper = styled.div`
   color: var(--semi-color-text-0);
   overflow: hidden;
 
-  .gallery-loading,
   .gallery-empty {
     width: 100%;
     height: 100%;
@@ -219,7 +218,7 @@ export const GalleryViewerWrapper = styled.div`
     gap: 8px;
     padding: 0 14px;
     border-bottom: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-1);
+    background: var(--app-bg);
   }
 
   .gallery-detail-title {

@@ -107,7 +107,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   });
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
 
-  const [listLoading, setListLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cards, setCards] = useState<ComicArchiveCard[]>([]);
@@ -635,7 +635,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
       remoteSyncTimerRef.current = 0;
     }
 
-    if (!folderNodeId || !libraryId) {
+    if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId) {
       setCards([]);
       setError('归档参数异常');
       setListLoading(false);
@@ -847,11 +847,9 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   return (
     <>
       <ComicArchiveViewerWrapper style={wrapperStyle}>
-        <section className="table-surface" ref={viewportRef}>
+        <section className="table-surface" ref={viewportRef} aria-busy={listLoading}>
           {listLoading ? (
-            <div className="state-wrap">
-              <Spin size="large" tip="归档加载中..." />
-            </div>
+            <div className="state-wrap" />
           ) : error ? (
             <div className="state-wrap state-error">{error}</div>
           ) : cards.length === 0 ? (

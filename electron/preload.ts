@@ -1,5 +1,6 @@
 // 渲染进程中的Bridge API
-import { ipcRenderer, contextBridge } from 'electron'
+import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
 import type { AgentSessionDirectorySummary, AgentSessionGroup, AgentSessionGroupInput, AgentSessionOrganizationInput, AgentSessionListFilter } from '../src/shared/agent/agent-session-management';
 import type { EmbeddedBrowserCaptureRuleSet } from './service/embedded-browser/contracts/capture-settings'
 import type {
@@ -110,6 +111,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   writeTextFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:write-text-file', filePath, content),
   pickUploadFiles: () => ipcRenderer.invoke('dialog:pick-upload-files'),
   pickUploadFolders: () => ipcRenderer.invoke('dialog:pick-upload-folders'),
+  getDroppedFilePath: (file: File) => webUtils.getPathForFile(file),
   pickDownloadDirectory: () => ipcRenderer.invoke('dialog:pick-download-directory'),
   getDownloadDirectory: () => ipcRenderer.invoke('fs:get-download-directory'),
   saveDownloadFile: (
@@ -441,6 +443,9 @@ contextBridge.exposeInMainWorld('electronAgent', {
 
 contextBridge.exposeInMainWorld('electronQQMusicLyrics', {
   status: (): Promise<QQMusicLyricsStatus> => ipcRenderer.invoke('qqmusic-lyrics:status'),
+  requestCacheAccess: (): Promise<QQMusicLyricsOperation<QQMusicLyricsStatus | null>> => (
+    ipcRenderer.invoke('qqmusic-lyrics:request-cache-access')
+  ),
   search: (
     input: QQMusicLyricsSearchInput,
   ): Promise<QQMusicLyricsOperation<QQMusicLyricsSong[]>> => (
@@ -468,6 +473,13 @@ contextBridge.exposeInMainWorld('electronWindow', {
     return () => ipcRenderer.removeListener('window-full-screen-changed', wrapped);
   },
 });
+
+if (process.platform === 'darwin') {
+  contextBridge.exposeInMainWorld('electronDirectoryMenu', {
+    open: request => ipcRenderer.invoke(DIRECTORY_MENU_OPEN_CHANNEL, request),
+    cancel: requestId => ipcRenderer.invoke(DIRECTORY_MENU_CANCEL_CHANNEL, requestId),
+  } satisfies NativeDirectoryMenuBridge);
+}
 
 contextBridge.exposeInMainWorld('electronOverlay', {
   open: (type: string, props: unknown, requestId?: string) =>

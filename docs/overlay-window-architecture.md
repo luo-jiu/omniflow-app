@@ -78,7 +78,11 @@
 
 ### 2.3 主 renderer 侧 API
 
-目录菜单的基础动作已由 B1 改用稳定命令 ID，返回字段仍为现有 action 字符串；主 renderer 使用原节点上下文执行适配，不新增 IPC channel。旧动态模式/排序动作兼容规则见 [B1 贡献入口](plugin-system-b1-contributions.md)。
+Overlay 目录菜单的基础动作已由 B1 改用稳定命令 ID，返回字段为 action 字符串；主 renderer 使用原节点上下文执行适配。旧动态模式/排序动作兼容规则见 [B1 贡献入口](plugin-system-b1-contributions.md)。
+
+macOS 目录树通过 `directory-menu:open` 和 `directory-menu:cancel` 显示系统菜单，主进程仅接受主窗口顶层 frame 的请求。图标字段使用内置目录类型和图标主题标识。其他平台和原生菜单请求被拒绝时使用这里的 Overlay，自身菜单的 Overlay 关联适用于这个回退路径。
+
+音乐列表复用这套原生菜单通路。歌曲身份和操作始终由音频 viewer 持有，其回退路径使用列表内的通用菜单。
 
 M1 的目录菜单 props 增加可选 `pluginCommands: {id,title}[]`，仍只返回 action 字符串。主窗口对照捕获的列表和最新 catalog 检查，再携带原选择进入插件工具页；overlay 不提供资源 ID、写参数或执行能力。切库、账号变化或原目录组件卸载后忽略迟到菜单结果。
 

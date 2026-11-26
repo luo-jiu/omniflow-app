@@ -38,6 +38,33 @@ function render(input = props(), options?: TestRenderer.TestRendererOptions) {
 }
 
 describe('Model picker', () => {
+  it('shows a discovery failure in the list rather than the successful empty result', () => {
+    const modelLoadError = 'DeepSeek 鉴权失败（HTTP 401），请在 AI 服务配置中更新有效的 API Key';
+    const input = props({ model: '', modelLoadError, onLoadModels: vi.fn(async () => false) });
+    const current = render(input);
+    openModels(current);
+    const status = current.root.findByProps({ role: 'status' });
+    expect(status.children).toEqual([modelLoadError]);
+    expect(JSON.stringify(current.toJSON())).not.toContain('当前服务未返回模型');
+  });
+
+  it('keeps model selection and keyboard focus available when reasoning is managed by tool mode', () => {
+    const focus = vi.fn();
+    const input = props({ model: 'deepseek-v4-pro', reasoningEffort: 'high', providerType: 'deepseek',
+      reasoningUnavailableReason: '工具调用使用非思考模式' });
+    const current = render(input, { createNodeMock: element => element.props.role === 'dialog'
+      ? { querySelector: (selector: string) => selector === '.picker-model' ? { focus } : null } : null });
+    const trigger = current.root.findByProps({ 'aria-haspopup': 'dialog' });
+    act(() => trigger.props.onKeyDown(key('ArrowDown')));
+    expect(focus).toHaveBeenCalledOnce();
+    expect(current.root.findAllByType(ReasoningEffortSlider)).toHaveLength(0);
+    expect(button(current, '重置推理强度为自动')).toBeUndefined();
+    expect(current.root.findByProps({ className: 'picker-effort' }).children).toEqual([input.reasoningUnavailableReason]);
+    expect(input.onReasoningEffortChange).toHaveBeenCalledWith('auto');
+    act(() => button(current, '选择模型').props.onClick());
+    expect(input.onLoadModels).toHaveBeenCalledOnce();
+  });
+
   it('opens a single compact settings panel without fetching models, then commits supported keyboard choices', () => {
     const input = props(); const current = render(input); open(current);
     expect(current.root.findAllByType(Popover)).toHaveLength(1);

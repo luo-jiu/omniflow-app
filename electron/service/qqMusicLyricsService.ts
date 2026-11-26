@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import bplistParser from 'bplist-parser';
@@ -13,7 +13,7 @@ import type {
   QQMusicLyricsStatus,
 } from '@/shared/qqmusic-lyrics/qqmusic-lyrics.types';
 
-const QQMUSIC_APPLICATION_SUPPORT = path.join(
+export const QQMUSIC_APPLICATION_SUPPORT = path.join(
   os.homedir(),
   'Library',
   'Containers',
@@ -106,6 +106,22 @@ function close(database: sqlite3.Database): Promise<void> {
   });
 }
 
+function isAccessDenied(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EPERM' || code === 'EACCES';
+}
+
+function databaseReadError(
+  error: unknown,
+  message = '读取 QQ 音乐本地数据库失败',
+): QQMusicLyricsServiceError {
+  if (error instanceof QQMusicLyricsServiceError) return error;
+  if (isAccessDenied(error)) {
+    return new QQMusicLyricsServiceError('DATABASE_ACCESS_DENIED', 'macOS 未授权读取 QQ 音乐本地数据', { cause: error });
+  }
+  return new QQMusicLyricsServiceError('DATABASE_READ_FAILED', message, { cause: error });
+}
+
 async function withReadonlyDatabase<T>(
   databasePath: string,
   task: (database: sqlite3.Database) => Promise<T>,
@@ -114,6 +130,17 @@ async function withReadonlyDatabase<T>(
   try {
     database = await openReadonlyDatabase(databasePath);
     return await task(database);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === 'SQLITE_CANTOPEN') {
+      // SQLite drops the underlying EPERM/EACCES when it cannot open the file.
+      try {
+        const file = await open(databasePath, 'r');
+        await file.close();
+      } catch (accessError) {
+        if (isAccessDenied(accessError)) throw databaseReadError(accessError);
+      }
+    }
+    throw error;
   } finally {
     if (database) await close(database).catch(() => undefined);
   }
@@ -161,8 +188,19 @@ function requireSupportedPlatform(): void {
   }
 }
 
-function requireDatabase(databasePath: string, code: QQMusicLyricsErrorCode, label: string): void {
-  if (!existsSync(databasePath)) {
+async function databaseExists(databasePath: string): Promise<boolean> {
+  try {
+    await stat(databasePath);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw databaseReadError(error);
+  }
+}
+
+async function requireDatabase(databasePath: string, code: QQMusicLyricsErrorCode, label: string): Promise<void> {
+  if (!await databaseExists(databasePath)) {
     throw new QQMusicLyricsServiceError(code, `未找到 QQ 音乐${label}数据库，请确认已安装并使用过 QQ音乐Mac版`);
   }
 }
@@ -277,17 +315,36 @@ async function loadCachedSongs(
   return songs.map(song => toSong(song, cacheRows.get(Number(song.id)) || []));
 }
 
-export function getQQMusicLyricsStatus(
+export async function getQQMusicLyricsStatus(
   paths: QQMusicLyricsServicePaths = defaultPaths(),
-): QQMusicLyricsStatus {
-  return {
-    cacheDatabaseFound: existsSync(paths.cacheDatabasePath),
+): Promise<QQMusicLyricsStatus> {
+  const [library, cache] = await Promise.allSettled([
+    databaseExists(paths.libraryDatabasePath),
+    databaseExists(paths.cacheDatabasePath),
+  ]);
+  const status: QQMusicLyricsStatus = {
+    cacheDatabaseFound: cache.status === 'fulfilled' && cache.value,
     cacheDatabasePath: paths.cacheDatabasePath,
-    libraryDatabaseFound: existsSync(paths.libraryDatabasePath),
+    libraryDatabaseFound: library.status === 'fulfilled' && library.value,
     libraryDatabasePath: paths.libraryDatabasePath,
     platform: process.platform,
     supported: process.platform === 'darwin',
   };
+  if (!status.supported) return status;
+
+  try {
+    if (library.status === 'rejected') throw library.reason;
+    if (cache.status === 'rejected') throw cache.reason;
+    if (status.libraryDatabaseFound && status.cacheDatabaseFound) {
+      for (const databasePath of [paths.libraryDatabasePath, paths.cacheDatabasePath]) {
+        await withReadonlyDatabase(databasePath, database => get(database, 'SELECT 1 FROM sqlite_schema LIMIT 1'));
+      }
+    }
+    return status;
+  } catch (error) {
+    const { code, message } = databaseReadError(error);
+    return { ...status, error: { code, message } };
+  }
 }
 
 export async function searchQQMusicLyrics(
@@ -295,15 +352,14 @@ export async function searchQQMusicLyrics(
   paths: QQMusicLyricsServicePaths = defaultPaths(),
 ): Promise<QQMusicLyricsSong[]> {
   requireSupportedPlatform();
-  requireDatabase(paths.libraryDatabasePath, 'LIBRARY_DATABASE_MISSING', '曲库');
-  requireDatabase(paths.cacheDatabasePath, 'CACHE_DATABASE_MISSING', '歌词缓存');
+  await requireDatabase(paths.libraryDatabasePath, 'LIBRARY_DATABASE_MISSING', '曲库');
+  await requireDatabase(paths.cacheDatabasePath, 'CACHE_DATABASE_MISSING', '歌词缓存');
   const normalized = normalizeSearchInput(input);
   if (normalized.cachedOnly) {
     try {
       return await loadCachedSongs(paths.libraryDatabasePath, paths.cacheDatabasePath, normalized);
     } catch (error) {
-      if (error instanceof QQMusicLyricsServiceError) throw error;
-      throw new QQMusicLyricsServiceError('DATABASE_READ_FAILED', '读取 QQ 音乐本地数据库失败', { cause: error });
+      throw databaseReadError(error);
     }
   }
   const conditions = ["K_SONG_RESERVE1 <> ''"];
@@ -331,8 +387,7 @@ export async function searchQQMusicLyrics(
     const cacheRows = await loadCacheRows(paths.cacheDatabasePath, songs.map(song => Number(song.id)));
     return songs.map(song => toSong(song, cacheRows.get(Number(song.id)) || []));
   } catch (error) {
-    if (error instanceof QQMusicLyricsServiceError) throw error;
-    throw new QQMusicLyricsServiceError('DATABASE_READ_FAILED', '读取 QQ 音乐本地数据库失败', { cause: error });
+    throw databaseReadError(error);
   }
 }
 
@@ -371,8 +426,8 @@ export async function previewQQMusicLyrics(
   paths: QQMusicLyricsServicePaths = defaultPaths(),
 ): Promise<QQMusicLyricsPreview> {
   requireSupportedPlatform();
-  requireDatabase(paths.libraryDatabasePath, 'LIBRARY_DATABASE_MISSING', '曲库');
-  requireDatabase(paths.cacheDatabasePath, 'CACHE_DATABASE_MISSING', '歌词缓存');
+  await requireDatabase(paths.libraryDatabasePath, 'LIBRARY_DATABASE_MISSING', '曲库');
+  await requireDatabase(paths.cacheDatabasePath, 'CACHE_DATABASE_MISSING', '歌词缓存');
   const songId = Number(songIdInput);
   if (!Number.isSafeInteger(songId) || songId <= 0) {
     throw new QQMusicLyricsServiceError('INVALID_REQUEST', '缺少有效的 QQ 音乐 SongID');
@@ -415,7 +470,6 @@ export async function previewQQMusicLyrics(
       song,
     };
   } catch (error) {
-    if (error instanceof QQMusicLyricsServiceError) throw error;
-    throw new QQMusicLyricsServiceError('DATABASE_READ_FAILED', '读取 QQ 音乐本地歌词失败', { cause: error });
+    throw databaseReadError(error, '读取 QQ 音乐本地歌词失败');
   }
 }

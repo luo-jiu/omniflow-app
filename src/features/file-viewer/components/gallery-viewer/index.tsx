@@ -5,12 +5,11 @@ import {
   IconChevronRight,
   IconCrop,
   IconInfoCircle,
-  IconPause,
-  IconPlay,
   IconRefresh2,
   IconRotate,
   IconSearchStroked,
 } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { GalleryViewerWrapper } from './style';
 import {
   GALLERY_VIEWER_SESSION_ESTIMATED_BYTES,
@@ -1642,6 +1641,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     <div
       ref={imageStageRef}
       className={`gallery-detail-stage image ${isImageDragging ? 'dragging' : ''}`}
+      aria-busy={!activeDisplayUrl}
       onWheel={handleImageWheel}
       onMouseDown={handleImageMouseDown}
       onMouseMove={handleImageMouseMove}
@@ -1666,9 +1666,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             transform: `translate(${imageOffset.x}px, ${imageOffset.y}px) scale(${imageZoom}) rotate(${imageRotateSteps * 90}deg)`,
           }}
         />
-      ) : (
-        <Spin />
-      )}
+      ) : null}
       {cropMode ? (
         <ImageCropOverlay
           applying={cropApplying}
@@ -1683,14 +1681,13 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   );
 
   const renderVideoDetail = () => (
-    <div className="gallery-detail-stage video">
+    <div className="gallery-detail-stage video" aria-busy={!activeUrl}>
       <div ref={videoHostRef} className="gallery-video-host" />
-      {!activeUrl ? <Spin /> : null}
       <div className="gallery-video-controls">
         <Button
           theme="borderless"
           type="tertiary"
-          icon={videoState.isPlaying ? <IconPause /> : <IconPlay />}
+          icon={<OutlineIcon name={videoState.isPlaying ? 'pause' : 'play'} inheritColor />}
           onClick={toggleVideoPlay}
           aria-label={videoState.isPlaying ? '暂停' : '播放'}
         />
@@ -1834,11 +1831,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   };
 
   if (loading) {
-    return (
-      <GalleryViewerWrapper>
-        <div className="gallery-loading"><Spin size="large" tip="正在加载图集..." /></div>
-      </GalleryViewerWrapper>
-    );
+    return <GalleryViewerWrapper aria-busy="true" />;
   }
 
   if (error) {

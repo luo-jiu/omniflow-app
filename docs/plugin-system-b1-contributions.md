@@ -39,7 +39,7 @@
 
 菜单通过稳定插入位置声明顺序：root.create/upload、folder.create/info/upload/download/refresh、file.basic、common.migrate/delete。位置内顺序来自只读声明，可用条件限定 root/folder/file 和媒体文件事实，不解析任意表达式。分隔线和复杂类型/归档子菜单继续由原宿主编排。
 
-菜单条目向 overlay 结果传递 omniflow.node.* 命令 ID。DirectoryTree 收到结果后使用原先捕获的节点上下文，通过 registry 转回原 `handleAction`；不信任菜单回传另一个节点参数，不新增 IPC channel，不绕过原确认、后端事务或错误处理。
+Overlay 菜单回传 `omniflow.node.*` 命令 ID，macOS 系统菜单回传条目键，由 renderer 查找打开时对应的命令 ID。DirectoryTree 使用原先捕获的节点上下文，通过 registry 转回原 `handleAction`，沿用原确认、后端事务和错误处理。
 
 旧中文动作和动态类型/排序动作保留兼容；未知 namespaced 命令明确提示不可用。删除等命令仍 host-only，注册并不让插件取得执行权限。基础媒体菜单条件沿用原 MIME/扩展名策略，不替代 file-identity 事实解析器。
 

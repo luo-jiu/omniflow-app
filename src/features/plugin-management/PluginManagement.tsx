@@ -51,12 +51,11 @@ export default function PluginManagement({onBack}:{onBack:()=>void}){
     }else void run(()=>api.action(id,value));
   };
   if(!api.available())return <Page><button onClick={onBack}>返回设置</button><h2>插件管理</h2><p>当前平台暂未开放插件运行与安装。</p></Page>;
-  return <Page>
+  return <Page aria-busy={!catalog && !loadError || undefined}>
     <header><div><h2>插件管理</h2><small>本地安装 · 查看器、工具页面、手动命令与 Agent Tool</small></div><div className="actions"><button disabled={busy} onClick={onBack}>返回设置</button><button disabled={busy} onClick={()=>void run(async()=>{const next=await api.choose();if(next)setReview(next);})}>安装 / 更新本地包</button><button disabled={busy} onClick={()=>void api.refresh()}>刷新</button></div></header>
     <div className="recovery"><h3>恢复与安全启动</h3><p>{catalog?.safeMode?'已阻止第三方插件运行，内置能力仍可使用。':'插件需分别启用并批准所需能力。手动命令从文件右键或工具工作区运行；Agent Tool 另行批准，仍受会话文件访问权限约束。'}</p>{catalog?.recoveryReason&&<p role="status">{catalog.recoveryReason}</p>}<div className="actions"><button disabled={busy||!catalog} onClick={()=>void run(()=>api.safeMode(!catalog?.safeMode))}>{catalog?.safeMode?'解除恢复模式':'立即禁用第三方运行'}</button><button disabled={busy||!appearance} onClick={()=>{if(appearance){const ticket=appearance.preview(defaultSelection());appearance.confirm(ticket);}}}>恢复内置外观</button></div></div>
     {catalog?.settingsRecoveryRequired&&<div className="recovery"><p>插件设置损坏，设置读写已暂停。可保留原文件备份后重置；用户文件和阅读快照不受影响。</p><button disabled={busy} onClick={()=>openCompactConfirm({title:'备份并重置损坏设置？',content:'将停止插件，备份原设置文件并重置所有插件的本机设置。备份最多保留三份，不删除用户文件或阅读快照。',okText:'备份并重置',cancelText:'取消',onOk:()=>run(()=>api.repairSettings())})}>备份并重置损坏设置</button></div>}
     {(message||loadError)&&<p className="error" role="alert">{message||loadError}</p>}
-    {!catalog&&!loadError&&<p role="status">正在读取插件状态…</p>}
     {busy&&<p role="status">正在处理插件操作…</p>}
     {review&&<div className="review" aria-label="安装预检"><h3>确认{review.previousVersion?'更新':'安装'}：{review.id}</h3><p>{review.previousVersion?`${review.previousVersion} → `:''}{review.version}</p><p>来源：本地选择的 {review.fileName}。发布者未经验证。</p><p>请求能力：{review.permissions.join('、')||'无正文读取权限'}；新增：{review.addedPermissions.join('、')||'无'}</p><p><code>SHA-256 {review.fingerprint}</code></p><p>预检 5 分钟内有效。提交后保持停用，需重新启用并批准所需能力；交给 Agent 使用时另行批准 Agent Tool。每次调用仍须资源授权，实际改名或另存新文件仍须预览确认。</p><div className="actions"><button disabled={busy} onClick={()=>void run(async()=>{await api.commit(review.ticket);setReview(null);})}>确认安装</button><button disabled={busy} onClick={()=>void run(async()=>{await api.discard(review.ticket);setReview(null);})}>取消</button></div></div>}
     {catalog?.plugins.length===0&&<p>暂无已安装插件。可选择本地 ZIP 包进行预检。</p>}

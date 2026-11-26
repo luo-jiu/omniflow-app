@@ -70,7 +70,7 @@ function App() {
         <SyncedUserPreferencesProvider>
           <UserPreferencesBootstrap />
           <MainLayout>
-            <Suspense fallback={'loading...'}>
+            <Suspense fallback={null}>
               {useRoutes(routes)}
             </Suspense>
             <FloatingMiniVideoPlayer />

@@ -3918,7 +3918,7 @@ export function createEmbeddedBrowserMainController(
     const browserSession = view.webContents.session
     await browserSession.clearCache()
     await browserSession.clearStorageData({
-      storages: ['cachestorage', 'serviceworkers'] as any,
+      storages: ['cachestorage', 'serviceworkers'],
     }).catch(() => undefined)
     const clearHostResolverCache = (browserSession as any).clearHostResolverCache
     if (typeof clearHostResolverCache === 'function') {
@@ -3970,7 +3970,7 @@ export function createEmbeddedBrowserMainController(
     const browserSession = currentView.webContents.session
     await browserSession.clearStorageData({
       origin: reloadOrigin,
-      storages: ['cachestorage', 'serviceworkers', 'indexdb', 'websql'] as any,
+      storages: ['cachestorage', 'serviceworkers', 'indexdb'],
     }).catch(() => undefined)
     emitEmbeddedBrowserTabState(normalizedTabId, currentView, {
       details: 'reset-page-storage',

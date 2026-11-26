@@ -1,5 +1,5 @@
 import React from 'react';
-import { Empty, Spin } from '@douyinfe/semi-ui';
+import { Empty } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import type { ResourceMonitorProbeTarget } from '../services/resource-monitor.api';
 import type {
@@ -87,8 +87,8 @@ const ResourceProbeHistoryPanel: React.FC<ResourceProbeHistoryPanelProps> = ({
   }, [history, probes]);
 
   const panelContent = records.length === 0 ? (
-    <div className="probe-history-state">
-      {loading ? <Spin /> : <Empty description="暂无探针历史" />}
+    <div className="probe-history-state" aria-busy={loading}>
+      {!loading && <Empty description="暂无探针历史" />}
     </div>
   ) : (
     <div className="probe-history-list">

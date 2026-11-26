@@ -76,6 +76,7 @@ export const DirectoryContextMenuOverlayAdapter: React.FC<
           boundaryRect={props.boundaryRect}
           deleteCount={props.deleteCount}
           pluginCommands={props.pluginCommands}
+          tabMenu={props.tabMenu}
           submenuPreferredHorizontal={props.submenuPreferredHorizontal}
           getPopupContainer={() => document.body}
         />

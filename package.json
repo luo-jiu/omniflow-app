@@ -100,7 +100,7 @@
     "@vitejs/plugin-react": "^4.2.1",
     "@vscode/ripgrep": "1.18.0",
     "ajv": "^8.17.1",
-    "electron": "^30.0.1",
+    "electron": "43.8.12",
     "electron-builder": "^24.13.3",
     "eslint": "^8.57.0",
     "eslint-plugin-react-hooks": "^4.6.0",

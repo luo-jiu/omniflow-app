@@ -8,10 +8,12 @@ import { resolveTreeSelection } from '@/features/file-explorer/components/direct
 import AgentWorkspace from './AgentWorkspace';
 import AgentContextUsage from './components/AgentContextUsage';
 import AIModelSettingsControl from '@/features/ai-services/components/AIModelSettingsControl';
+import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 
 const mocks = vi.hoisted(() => ({
   organize: vi.fn(), updateSessionInfo: vi.fn(), stop: vi.fn(),
   computerControls: vi.fn(), refreshGroups: vi.fn(), toastError: vi.fn(), sessionOptions: vi.fn(),
+  fetchProfiles: vi.fn(), fetchModels: vi.fn(), loadPreferences: vi.fn(), savePreferences: vi.fn(),
 }));
 
 vi.mock('@douyinfe/semi-ui', () => ({
@@ -28,8 +30,8 @@ vi.mock('@/components/ui/outline-icon', () => ({ default: () => null }));
 vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: vi.fn() }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree: vi.fn() }));
 vi.mock('@/features/ai-services/ai-service.api', () => ({
-  fetchAIServiceProfiles: vi.fn(async () => ({ activeProfileId: 'profile', profiles: [{ id: 'profile' }] })),
-  fetchActiveAIServiceModels: vi.fn(async () => ['model']),
+  fetchAIServiceProfiles: mocks.fetchProfiles,
+  fetchActiveAIServiceModels: mocks.fetchModels,
 }));
 vi.mock('@/features/ai-services/components/AIModelSettingsControl', () => ({ default: () => null }));
 vi.mock('./components/AgentMemoryManager', () => ({ default: () => null }));
@@ -54,9 +56,10 @@ vi.mock('./hooks/useAgentSessionGroups', () => ({
 }));
 vi.mock('./hooks/useAgentMemories', () => ({ useAgentMemories: () => ({ memories: [], total: 0 }) }));
 vi.mock('./hooks/useAgentSessionResume', () => ({ useAgentSessionResume: () => resume }));
-vi.mock('./agent-model-preferences', () => ({
-  loadAgentModelPreferences: () => ({ model: 'model', reasoningEffort: 'medium' }),
-  saveAgentModelPreferences: vi.fn(),
+vi.mock('./agent-model-preferences', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./agent-model-preferences')>(),
+  loadAgentModelPreferences: mocks.loadPreferences,
+  saveAgentModelPreferences: mocks.savePreferences,
 }));
 vi.mock('./agent-session-selection', () => ({
   loadAgentSessionSelection: vi.fn(), saveAgentSessionSelection: vi.fn(),
@@ -175,6 +178,13 @@ describe('AgentWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.organize.mockReset();
+    mocks.fetchProfiles.mockReset().mockResolvedValue({
+      activeProfileId: 'profile', profiles: [{ id: 'profile', updatedAt: 'revision-1' }],
+    });
+    mocks.fetchModels.mockReset().mockResolvedValue(['model']);
+    mocks.loadPreferences.mockReset().mockReturnValue({
+      profileUpdatedAt: 'revision-1', preferences: { model: 'model', reasoningEffort: 'medium' },
+    });
     vi.useFakeTimers();
     vi.stubGlobal('window', {
       electronWindow: { platform: 'darwin' },
@@ -216,6 +226,80 @@ describe('AgentWorkspace', () => {
     currentSession.sessionId = null;
     act(() => renderer!.update(<AgentWorkspace {...workspaceProps} />));
     expect(indicator().props.run).toBeUndefined();
+  });
+
+  it('keeps a remembered model with its own service and selects a discovered model after switching', async () => {
+    const openAI = { id: 'profile', updatedAt: 'revision-1', providerType: 'openai' };
+    const deepSeek = { id: 'deepseek', updatedAt: 'revision-2', providerType: 'deepseek' };
+    mocks.fetchProfiles.mockResolvedValueOnce({ activeProfileId: openAI.id, profiles: [openAI, deepSeek] })
+      .mockResolvedValueOnce({ activeProfileId: deepSeek.id, profiles: [openAI, deepSeek] })
+      .mockResolvedValueOnce({ activeProfileId: openAI.id, profiles: [openAI, deepSeek] });
+    mocks.fetchModels.mockResolvedValueOnce(['deepseek-chat', 'deepseek-reasoner']);
+    const workspace = (active: boolean) => <WorkspaceVisibilityContext.Provider value={active}>
+      <AgentWorkspace {...workspaceProps} />
+    </WorkspaceVisibilityContext.Provider>;
+    await act(async () => { renderer = TestRenderer.create(workspace(true)); });
+    expect(mocks.sessionOptions).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: openAI.id, model: 'model' }));
+    expect(mocks.fetchModels).not.toHaveBeenCalled();
+
+    act(() => renderer!.update(workspace(false)));
+    await act(async () => { renderer!.update(workspace(true)); });
+    expect(mocks.sessionOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      profileId: deepSeek.id, model: 'deepseek-chat', reasoningEffort: 'auto',
+    }));
+    expect(mocks.savePreferences).toHaveBeenCalledWith(deepSeek, { model: 'deepseek-chat', reasoningEffort: 'auto' });
+
+    act(() => renderer!.update(workspace(false)));
+    await act(async () => { renderer!.update(workspace(true)); });
+    expect(mocks.sessionOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      profileId: openAI.id, model: 'model', reasoningEffort: 'medium',
+    }));
+    expect(mocks.fetchModels).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays a persistent safe authentication error and verifies a valid legacy model when retry succeeds', async () => {
+    const profile = { id: 'deepseek', updatedAt: 'revision-2', providerType: 'deepseek' };
+    const authentication = 'DeepSeek 鉴权失败（HTTP 401），请在 AI 服务配置中更新有效的 API Key';
+    currentSession.isBusy = false;
+    currentSession.isStreaming = false;
+    currentSession.draft = '测试';
+    mocks.fetchProfiles.mockResolvedValueOnce({ activeProfileId: profile.id, profiles: [profile] });
+    mocks.loadPreferences.mockReturnValue({ preferences: { model: 'deepseek-reasoner', reasoningEffort: 'medium' } });
+    mocks.fetchModels.mockRejectedValueOnce(new Error(`Error invoking remote method 'ai-service:list-models': Error: ${authentication}`))
+      .mockResolvedValueOnce(['deepseek-chat', 'deepseek-reasoner']);
+    await renderWorkspace();
+    const picker = () => renderer!.root.findByType(AIModelSettingsControl).props;
+    expect(picker().model).toBe('');
+    expect(picker().modelLoadError).toBe(authentication);
+    expect(renderer!.root.findByProps({ 'aria-label': '发送消息' }).props.disabled).toBe(true);
+    const input = renderer!.root.findByProps({ 'aria-label': 'Agent 输入' });
+    act(() => input.props.onKeyDown({ key: 'Enter', timeStamp: 100, shiftKey: false, nativeEvent: {}, preventDefault: vi.fn() }));
+    expect(currentSession.submit).not.toHaveBeenCalled();
+    expect(mocks.savePreferences).not.toHaveBeenCalled();
+
+    await act(async () => { await picker().onLoadModels({ forceRefresh: true }); });
+    expect(picker().model).toBe('deepseek-reasoner');
+    expect(picker().modelLoadError).toBeNull();
+    expect(renderer!.root.findByProps({ 'aria-label': '发送消息' }).props.disabled).toBe(false);
+    expect(mocks.savePreferences).toHaveBeenCalledWith(profile, { model: 'deepseek-reasoner', reasoningEffort: 'medium' });
+  });
+
+  it.each([
+    ['https://api.deepseek.com/v1', 'deepseek-flash', true],
+    ['https://api.deepseek.com', 'deepseek-v4-pro', true],
+    ['https://api.deepseek.com', 'deepseek-chat', false],
+    ['https://example.test/v1', 'deepseek-flash', false],
+  ] as const)('only projects non-thinking tool mode for adapted models (%s, %s)', async (baseUrl, model, adapted) => {
+    const profile = { id: 'deepseek', updatedAt: 'revision-2', providerType: 'deepseek', baseUrl };
+    mocks.fetchProfiles.mockResolvedValueOnce({ activeProfileId: profile.id, profiles: [profile] });
+    mocks.loadPreferences.mockReturnValue({ profileUpdatedAt: profile.updatedAt, preferences: { model, reasoningEffort: 'high' } });
+    await renderWorkspace();
+    expect(renderer!.root.findByType(AIModelSettingsControl).props.reasoningUnavailableReason).toBe(
+      adapted ? '工具调用使用非思考模式' : undefined,
+    );
+    expect(mocks.sessionOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      profileId: profile.id, model, reasoningEffort: adapted ? 'auto' : 'high',
+    }));
   });
 
   it('allows a running session to change permissions, preserving current Run controls while saving', async () => {

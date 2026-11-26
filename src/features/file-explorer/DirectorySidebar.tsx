@@ -1,5 +1,5 @@
 import { DirectorySidebarWrapper } from './components/directory-tree/style';
-import DirectoryTree from './components/directory-tree';
+import DirectoryTree, { type DirectoryTreeMenuHandle } from './components/directory-tree';
 import { useRepositoryTree } from './hooks/useRepositoryTree';
 import type { NodeRespDTO } from './hooks/useRepositoryTree';
 import React from 'react';
@@ -35,7 +35,7 @@ interface Props {
   browserModeOpen?: boolean;
 }
 
-export interface DirectorySidebarHandle {
+export interface DirectorySidebarHandle extends DirectoryTreeMenuHandle {
   refreshNodeSubtree: (nodeId: number) => Promise<void>;
 }
 
@@ -76,6 +76,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   onSelectionChange,
   browserModeOpen = false,
 }, ref) => {
+  const directoryTreeMenuRef = React.useRef<DirectoryTreeMenuHandle | null>(null);
   const {
     rootNodeId,
     expandedKeys,
@@ -100,6 +101,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
 
   React.useImperativeHandle(ref, () => ({
     refreshNodeSubtree,
+    openTabContextMenu: (request) => directoryTreeMenuRef.current?.openTabContextMenu(request),
   }), [refreshNodeSubtree]);
 
   React.useEffect(() => {
@@ -198,6 +200,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     <DirectorySidebarWrapper>
       <div className="sidebar-container">
         <DirectoryTree
+          menuRef={directoryTreeMenuRef}
           treeData={currentTreeData}
           onOpenPluginCommand={onOpenPluginCommand}
           expandedKeys={expandedKeys}

@@ -1,6 +1,6 @@
 import AppMain from "@/components/business/app-main";
 import OutlineIcon from '@/components/ui/outline-icon';
-import FileTabsBar, { type FileTabsBarExtraTab } from "@/components/business/app-main/FileTabsBar";
+import FileTabsBar, { type FileTabsBarExtraTab, type FileTabsBarItem } from "@/components/business/app-main/FileTabsBar";
 import {
   DirectorySidebar,
   type DirectorySidebarHandle,
@@ -92,6 +92,7 @@ import BrowserSettingsWorkspace, { type BrowserSettingsSection } from './Browser
 import ToolWorkspace from "@/features/tool-workspace";
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
 import { pluginCommandApi } from '@/service/plugins/plugin-command.api';
+import type { WorkspaceTabMenuAction } from '@/service/overlay/types';
 import SystemWorkspace, {
   type SystemWorkspaceReturnMode,
   type SystemWorkspaceView,
@@ -141,6 +142,7 @@ import {
   SidePanelTree,
   SidebarCollapseIcon,
   TitlebarSidePanelToggleButton,
+  TitlebarSidePanelToggleDragGuard,
   TitlebarSidePanelToggleHost,
   ToolbarSidePanelMotionProperty,
 } from './layout-styles';
@@ -1639,6 +1641,89 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     ...systemWorkspaceTabs.map(view => `system:${view}`),
   ], [systemWorkspaceTabs, tabs]);
 
+  const closeWorkspaceTabsFromMenu = React.useCallback((action: WorkspaceTabMenuAction, item: FileTabsBarItem | null) => {
+    if (action === 'close-tab') {
+      if (item?.kind === 'file') closeTab(item.id);
+      else if (item?.kind === 'extra') systemWorkspaceTabItems.find(tab => tab.id === item.id)?.onClose();
+      return;
+    }
+
+    const keep = action === 'close-other-tabs' ? item : null;
+    if (action === 'close-other-tabs' && !keep) return;
+    const keptSystemView = keep?.kind === 'extra'
+      ? systemWorkspaceTabs.find(view => `system:${view}` === keep.id)
+      : undefined;
+
+    tabs.forEach(tab => {
+      if (tab.id !== keep?.id) closeTab(tab.id);
+    });
+    setSystemWorkspaceTabs(keptSystemView ? [keptSystemView] : []);
+    if (keptSystemView) {
+      activateSystemWorkspaceTab(keptSystemView);
+      return;
+    }
+    setActiveSystemWorkspaceView(null);
+    if (keep?.kind === 'file') {
+      activateWorkspaceFileTab(keep.id);
+    } else if (workspaceDisplayMode === 'system') {
+      restoreAfterSystemWorkspaceClose();
+    }
+  }, [
+    activateSystemWorkspaceTab,
+    activateWorkspaceFileTab,
+    closeTab,
+    restoreAfterSystemWorkspaceClose,
+    systemWorkspaceTabItems,
+    systemWorkspaceTabs,
+    tabs,
+    workspaceDisplayMode,
+  ]);
+
+  const tabMenuScope = React.useMemo(() => ({
+    libraryId,
+    accountScope: agentOwnerScope?.accountScope,
+    visible: isFileWorkspaceActive && !browserModeOpen,
+  }), [agentOwnerScope, browserModeOpen, isFileWorkspaceActive, libraryId]);
+  const liveTabMenuRef = React.useRef<{
+    scope: typeof tabMenuScope;
+    tabs: typeof tabs;
+    tabIds: typeof workspaceTabIds;
+    closeFromMenu: typeof closeWorkspaceTabsFromMenu;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    liveTabMenuRef.current = {
+      scope: tabMenuScope,
+      tabs,
+      tabIds: workspaceTabIds,
+      closeFromMenu: closeWorkspaceTabsFromMenu,
+    };
+    return () => { liveTabMenuRef.current = null; };
+  }, [closeWorkspaceTabsFromMenu, tabMenuScope, tabs, workspaceTabIds]);
+
+  const openWorkspaceTabContextMenu = React.useCallback((event: React.MouseEvent<HTMLDivElement>, item: FileTabsBarItem | null) => {
+    const opening = liveTabMenuRef.current;
+    if (!opening?.scope.visible || opening.tabIds.length === 0) return;
+    const isCurrent = () => {
+      const live = liveTabMenuRef.current;
+      if (!live || live.scope !== opening.scope) return false;
+      if (!item) return live.tabIds.length > 0;
+      if (item.kind === 'extra') return live.tabIds.includes(item.id);
+      return live.tabs.some(tab => (
+        tab.id === item.id && tab.libraryId === item.tab.libraryId && tab.nodeId === item.tab.nodeId
+      ));
+    };
+    void directorySidebarRef.current?.openTabContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      tab: item?.kind === 'file' ? item.tab : null,
+      tabMenu: { hasTarget: Boolean(item), hasOtherTabs: opening.tabIds.length > 1 },
+      isCurrent,
+      onTabAction: (action: WorkspaceTabMenuAction) => {
+        if (isCurrent()) liveTabMenuRef.current?.closeFromMenu(action, item);
+      },
+    });
+  }, []);
+
   React.useLayoutEffect(() => {
     setWorkspaceTabOrder((currentOrder) => {
       const validIds = new Set(workspaceTabIds);
@@ -2713,7 +2798,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               title={displayName}
             >
               <Avatar
-                size="extra-extra-small"
+                size="extra-small"
                 src={user?.avatar}
                 style={{
                   backgroundColor: user ? 'var(--app-accent)' : 'var(--semi-color-fill-2)',
@@ -2947,6 +3032,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             itemOrder={workspaceTabOrder}
             onActivate={activateWorkspaceFileTab}
             onClose={closeTab}
+            onContextMenu={openWorkspaceTabContextMenu}
             onItemReorder={reorderWorkspaceTabItems}
             onReorder={reorderTabs}
           />
@@ -3199,6 +3285,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           ) : null}
         </ContentBody>
       </ContentArea>
+      {/* Electron applies app regions in document order, so this guard follows the toolbar. */}
+      <TitlebarSidePanelToggleDragGuard aria-hidden="true" />
       {bookmarkContextMenu ? (
         <BookmarkContextMenuLayer
           style={{ left: bookmarkContextMenu.x, top: bookmarkContextMenu.y }}

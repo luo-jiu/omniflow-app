@@ -45,6 +45,17 @@ export const AUDIO_ARCHIVE_EMPTY_SIDECARS: AudioArchiveSidecarIndex = {
   subtitlesByName: new Map(),
 };
 
+export const UNKNOWN_AUDIO_ARTIST = '未知艺术家';
+
+export function filterAudioArchiveRows(cards: AudioArchiveCard[], query: string, album: string) {
+  const term = query.trim().normalize('NFKC').toLowerCase();
+  const includesTerm = (value: string) => value.normalize('NFKC').toLowerCase().includes(term);
+  const matchesAlbumOrArtist = !term || includesTerm(album) || includesTerm(UNKNOWN_AUDIO_ARTIST);
+  return cards
+    .map((card, index) => ({ card, index }))
+    .filter(({ card }) => matchesAlbumOrArtist || includesTerm(card.title));
+}
+
 function normalizeAudioArchiveExtension(ext?: string): string {
   return normalizeVideoSubtitleExtension(ext);
 }

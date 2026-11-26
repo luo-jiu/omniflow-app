@@ -125,12 +125,21 @@ export type DirectoryContextMenuNodeSnapshot = {
   isLeaf?: boolean;
   key: string;
   label: string;
+  mimeType?: string;
   parentId?: number | null;
   type: string;
 };
 
+export type WorkspaceTabMenuAction = 'close-tab' | 'close-other-tabs' | 'close-all-tabs';
+
+export type WorkspaceTabMenu = {
+  hasTarget: boolean;
+  hasOtherTabs: boolean;
+};
+
 export type DirectoryContextMenuOverlayProps = {
   pluginCommands?: Array<{ id: string; title: string }>;
+  tabMenu?: WorkspaceTabMenu;
   boundaryRect: OverlayBoundaryRect | null;
   deleteCount: number;
   isFolder: boolean;

@@ -45,6 +45,21 @@ export interface UploadCandidateFile {
 
 type FileWithPath = File & { path: string };
 
+export function toDroppedUploadCandidate(file: File): UploadCandidateFile {
+  const relativePath = normalizeRelativePath(file.webkitRelativePath || file.name) || file.name;
+  const getDroppedFilePath = window.electronAPI?.getDroppedFilePath;
+  if (!getDroppedFilePath) return { file, relativePath };
+
+  const fileLike = {
+    name: file.name,
+    size: file.size,
+    type: file.type,
+    path: getDroppedFilePath(file),
+  } as FileWithPath;
+
+  return { file: fileLike, relativePath };
+}
+
 function toUploadCandidateFile(entry: DesktopUploadFileEntry): UploadCandidateFile {
   const normalizedRelativePath = normalizeRelativePath(entry.relativePath || entry.name);
   const fileName = buildFileNameFromLocalPath(entry.localPath);

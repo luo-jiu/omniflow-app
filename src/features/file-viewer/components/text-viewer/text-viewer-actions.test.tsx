@@ -11,7 +11,6 @@ vi.mock('@douyinfe/semi-ui', () => ({
   Button: (props: any) => <button {...props} />,
   Input: (props: any) => <input {...props} />,
   Modal: (props: any) => <div {...props} />,
-  Spin: () => null,
   Toast: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconCopyAdd: () => null, IconDownload: () => null, IconSave: () => null }));
@@ -69,8 +68,13 @@ afterEach(() => {
 
 describe('Text viewer save actions', () => {
   it('keeps recovery local to its document and previews both versions without replacing the stored draft', async () => {
-    mocks.draftRead.mockResolvedValueOnce({ key: { contentRevision: 'sha256:earlier' }, content: 'retained draft' });
-    await mount();
+    let finishRead!: (value: unknown) => void;
+    mocks.draftRead.mockReturnValueOnce(new Promise(resolve => { finishRead = resolve; }));
+    await mount(false, false);
+    await vi.waitFor(() => expect(mocks.draftRead).toHaveBeenCalledOnce());
+    expect(renderer!.root.findAllByType(CodeMirror)).toHaveLength(0);
+    expect(renderer!.root.findByProps({ className: 'editor-stage' }).children).toHaveLength(0);
+    await act(async () => { finishRead({ key: { contentRevision: 'sha256:earlier' }, content: 'retained draft' }); });
     const preview = () => renderer!.root.findAllByType('button').find(item =>
       item.children.includes('查看草稿') || item.children.includes('查看最新文件'))!;
     act(() => preview().props.onClick());
@@ -246,6 +250,8 @@ describe('Text viewer save actions', () => {
   });
   it('blocks save-as and download before document content is available', async () => {
     await mount(true);
+    expect(renderer!.root.findAllByType(CodeMirror)).toHaveLength(0);
+    expect(renderer!.root.findByProps({ className: 'editor-stage' }).children).toHaveLength(0);
     for (const label of ['另存为', '下载']) {
       const button = renderer!.root.findByProps({ 'aria-label': label });
       expect(button.props.disabled).toBe(true);

@@ -1,7 +1,7 @@
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { editorAppearanceExtension } from '@/features/appearance/editor-theme';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Button, Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
+import { Button, Input, Modal, Toast } from '@douyinfe/semi-ui';
 import CodeMirror from '@uiw/react-codemirror';
 import { Code2, Eye, Save, FilePlus2, Download } from 'lucide-react';
 import { keymap, EditorView, type ViewUpdate } from '@codemirror/view';
@@ -962,7 +962,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   return (
     <>
       <TextViewerSaveAsModalStyle />
-      <TextViewerWrapper>
+      <TextViewerWrapper data-text-viewer aria-busy={isLoading || undefined}>
       {active && draftRecovery && !isLoading && !errorMessage ? (
         <section className="draft-recovery-bar" aria-label="草稿恢复">
           <div className="draft-recovery-copy" role="status">
@@ -987,9 +987,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         </section>
       ) : null}
       {isLoading ? (
-        <div className="loading-mask">
-          <Spin size="large" tip="正在加载文件..." />
-        </div>
+        <div className="editor-stage" />
       ) : errorMessage ? (
         <div className="state-error">{errorMessage}</div>
       ) : isMarkdown && !markdownSourceMode ? (

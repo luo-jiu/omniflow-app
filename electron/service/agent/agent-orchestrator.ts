@@ -141,6 +141,7 @@ import { agentFileAuthorityBroker, type AgentFileAuthorityBrokerRequestInput } f
 import { normalizeAgentLibraryReadResult, type AgentLibraryReadResult } from '../../../src/shared/agent/agent-library-query';
 import { agentModelCatalog } from './agent-model-catalog';
 import { resolveAgentAdapterEffort, resolveAgentModelAdapter, restrictAgentToolsForModel, restrictAgentSkillsForModel, type AgentModelAdapter } from './agent-model-adapter';
+import { usesNonThinkingDeepSeekTools } from '../../../src/shared/agent/agent-deepseek-model';
 import { normalizeAIServiceReasoningEffort } from '../../../src/shared/ai-model-catalog';
 import type { AgentModelMetadata } from './agent-model-context';
 import {
@@ -4320,7 +4321,9 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       if (modelAdapter.supportsImages === false && attachments.some(item => item.kind === 'image')) {
         throw new Error('当前模型不支持图片输入，请选择支持视觉的模型');
       }
-      reasoningEffort = resolveAgentAdapterEffort(modelAdapter, reasoningEffort) || 'auto';
+      reasoningEffort = modelAdapter.toolCalling && usesNonThinkingDeepSeekTools(runtimeConnection, model)
+        ? 'auto'
+        : resolveAgentAdapterEffort(modelAdapter, reasoningEffort) || 'auto';
       const modelBudget = (options.resolveContextBudget ? resolveContextBudget({
           baseUrl: runtimeConnection.baseUrl,
           model,

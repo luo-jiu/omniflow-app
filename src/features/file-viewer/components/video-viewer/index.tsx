@@ -1,18 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
-import {
-  IconBackward,
-  IconFastForward,
-  IconFullScreenStroked,
-  IconMiniPlayer,
-  IconMute,
-  IconPause,
-  IconPlay,
-  IconShrinkScreenStroked,
-  IconVideoListStroked,
-  IconVolume1,
-  IconVolume2,
-} from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { VideoViewerWrapper } from './style';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import {
@@ -111,49 +99,6 @@ const PLAYLIST_LINK_EXPIRY_MINUTES = 120;
 const PLAYLIST_PAGE_SIZE = 80;
 const VIDEO_CONTROLS_HIDE_DELAY_MS = 3200;
 const VIDEO_CONTROLS_LEAVE_DELAY_MS = 220;
-
-const RightToolPanelIcon: React.FC = () => (
-  <svg className="video-control-svg" viewBox="0 0 24 24" width="1em" height="1em" fill="none" aria-hidden focusable="false">
-    <path
-      d="M4.5 5h15a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinejoin="round"
-    />
-    <path d="M14.5 5v14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    <path d="M14.5 6h4.5a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-4.5V6Z" fill="currentColor" opacity="0.28" />
-  </svg>
-);
-
-const WideModeEnterIcon: React.FC = () => (
-  <svg className="video-control-svg" viewBox="0 0 24 24" width="1em" height="1em" fill="none" aria-hidden focusable="false">
-    <path
-      d="M3 6h18v12H3V6Z"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinejoin="round"
-    />
-    <path d="M10 12H5" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
-    <path d="M7.5 9.25 4.75 12l2.75 2.75" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M14 12h5" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
-    <path d="M16.5 9.25 19.25 12l-2.75 2.75" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-const WideModeExitIcon: React.FC = () => (
-  <svg className="video-control-svg" viewBox="0 0 24 24" width="1em" height="1em" fill="none" aria-hidden focusable="false">
-    <path
-      d="M3 6h18v12H3V6Z"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinejoin="round"
-    />
-    <path d="M4.75 12h5" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
-    <path d="M7.5 9.25 10.25 12 7.5 14.75" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M19.25 12h-5" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
-    <path d="M16.5 9.25 13.75 12l2.75 2.75" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -327,7 +272,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const { setVideoWideMode } = useLibraryWorkspaceControls();
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isBuffering, setIsBuffering] = useState(false);
+  const [loadingPhase, setLoadingPhase] = useState<'opening' | 'buffering' | null>('opening');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -904,7 +849,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       setDuration(video.duration || 0);
       applyPendingRestoreTime();
       setCurrentTime(video.currentTime || 0);
-      setIsBuffering(false);
+      setLoadingPhase(null);
       scheduleVideoThumbnailCapture();
       startMeteor();
     };
@@ -923,9 +868,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       setIsPlaying(false);
       persistVideoProgress(true);
     };
-    const onWaiting = () => setIsBuffering(true);
+    const onWaiting = () => setLoadingPhase(video.played.length > 0 ? 'buffering' : 'opening');
     const onCanPlay = () => {
-      setIsBuffering(false);
+      setLoadingPhase(null);
       scheduleVideoThumbnailCapture();
     };
 
@@ -973,7 +918,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       setCurrentTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
       setDuration(Number.isFinite(video.duration) ? video.duration : 0);
       setIsPlaying(!video.paused && !video.ended);
-      setIsBuffering(!video.paused && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA);
+      const waitingForData = !video.paused && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+      setLoadingPhase(waitingForData ? (video.played.length > 0 ? 'buffering' : 'opening') : null);
       scheduleVideoThumbnailCapture();
       return;
     }
@@ -996,7 +942,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
-    setIsBuffering(true);
+    setLoadingPhase('opening');
   }, [nodeId, scheduleVideoThumbnailCapture, url]);
 
   useEffect(() => {
@@ -1495,7 +1441,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [active, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
 
   const visibleCurrentTime = seekingTime ?? currentTime;
-  const controlsVisible = areControlsVisible || Boolean(meteor);
+  const controlsVisible = active && (areControlsVisible || Boolean(meteor));
   const displayedVolume = Math.round((isMuted ? 0 : volume) * 100);
   const detachedPosterUrl = floatingVideoState.thumbnailUrl || thumbnailUrl;
   const detachedPosterStyle = useMemo<React.CSSProperties | undefined>(() => (
@@ -1526,6 +1472,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
               <div
                 ref={videoHostRef}
                 className={`video-element-host ${isVideoHostedOutsideInline ? 'detached' : ''}`}
+                aria-busy={!isVideoHostedOutsideInline && loadingPhase !== null}
                 onDoubleClick={toggleFullscreen}
               />
               {isVideoHostedOutsideInline && (
@@ -1540,7 +1487,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                     <span className="video-detached-title">视频正在小窗播放</span>
                     <span className="video-detached-desc">画面已移到浮窗，播放进度会继续保留。</span>
                     <Button
-                      icon={<IconShrinkScreenStroked />}
+                      icon={<OutlineIcon name="minimize" inheritColor />}
                       type="primary"
                       theme="solid"
                       onClick={restoreVideoInline}
@@ -1565,9 +1512,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   ))}
                 </div>
               )}
-              {!isVideoHostedOutsideInline && isBuffering && (
+              {!isVideoHostedOutsideInline && loadingPhase === 'buffering' && (
                 <div className="buffering-overlay">
-                  <Spin size="large" tip="视频加载中..." />
+                  <Spin size="large" tip="视频缓冲中..." />
                 </div>
               )}
 
@@ -1632,7 +1579,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   <div className="center-controls">
                     <Button
                       className="video-icon-button"
-                      icon={<IconBackward />}
+                      icon={<OutlineIcon name="rewind" inheritColor />}
                       theme="borderless"
                       onClick={() => seekBy(-SEEK_SECONDS)}
                       title={`后退 ${SEEK_SECONDS} 秒`}
@@ -1645,11 +1592,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                       title={isPlaying ? '暂停' : '播放'}
                       aria-label={isPlaying ? '暂停' : '播放'}
                     >
-                      {isPlaying ? <IconPause /> : <IconPlay />}
+                      <OutlineIcon name={isPlaying ? 'pause' : 'play'} inheritColor />
                     </button>
                     <Button
                       className="video-icon-button"
-                      icon={<IconFastForward />}
+                      icon={<OutlineIcon name="fast-forward" inheritColor />}
                       theme="borderless"
                       onClick={() => seekBy(SEEK_SECONDS)}
                       title={`前进 ${SEEK_SECONDS} 秒`}
@@ -1662,7 +1609,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   <div className="control-popover-box playlist-control-box" ref={playlistControlRef}>
                     <Button
                       className="video-icon-button"
-                      icon={<IconVideoListStroked />}
+                      icon={<OutlineIcon name="video-list" inheritColor />}
                       theme="borderless"
                       type="tertiary"
                       onClick={togglePlaylistPanel}
@@ -1720,7 +1667,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 <div className="control-popover-box" ref={volumeControlRef}>
                   <Button
                     className="video-icon-button"
-                    icon={isMuted ? <IconMute /> : volume < 0.5 ? <IconVolume1 /> : <IconVolume2 />}
+                    icon={<OutlineIcon name={isMuted || volume === 0 ? 'muted' : volume < 0.5 ? 'volume-low' : 'volume-high'} inheritColor />}
                     theme="borderless"
                     onClick={toggleVolumePanel}
                     title={isMuted ? '取消静音' : '音量'}
@@ -1779,7 +1726,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
                 <Button
                   className="video-icon-button"
-                  icon={<span className="video-control-icon"><RightToolPanelIcon /></span>}
+                  icon={<OutlineIcon name="panel-right" inheritColor />}
                   theme="borderless"
                   onClick={() => {
                     void toggleConsole();
@@ -1790,7 +1737,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
                 <Button
                   className="video-icon-button"
-                  icon={<span className="video-control-icon"><IconMiniPlayer /></span>}
+                  icon={<OutlineIcon name="picture-in-picture" inheritColor />}
                   theme="borderless"
                   type="tertiary"
                   onClick={requestFloatingVideo}
@@ -1801,7 +1748,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
                 <Button
                   className="video-icon-button"
-                  icon={<span className="video-control-icon">{isWideMode ? <WideModeExitIcon /> : <WideModeEnterIcon />}</span>}
+                  icon={<OutlineIcon name={isWideMode ? 'wide-exit' : 'wide-enter'} inheritColor />}
                   theme="borderless"
                   type="tertiary"
                   onClick={toggleWideMode}
@@ -1812,11 +1759,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
                 <Button
                   className="video-icon-button"
-                  icon={(
-                    <span className="video-control-icon">
-                      {isFullscreen ? <IconShrinkScreenStroked /> : <IconFullScreenStroked />}
-                    </span>
-                  )}
+                  icon={<OutlineIcon name={isFullscreen ? 'minimize' : 'maximize'} inheritColor />}
                   theme="borderless"
                   onClick={toggleFullscreen}
                   title={isFullscreen ? '退出全屏' : '全屏'}

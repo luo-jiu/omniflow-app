@@ -71,11 +71,12 @@ describe('locked ripgrep build preparation', () => {
     lock.packages['node_modules/@vscode/ripgrep-darwin-x64'] = { version, integrity: digest(x64), resolved: 'https://registry.npmjs.org/x64.tgz' };
     await writeFile(lockPath, JSON.stringify(lock));
     const execFileSync = vi.fn((_file: string, args: string[]) => {
-      if (args.includes('-verify_arch')) throw new Error('missing x86_64 architecture');
+      if (args.includes('-verify_arch') && args.includes('x86_64')) throw new Error('missing x86_64 architecture');
     });
     await expect(prepareRipgrep(root, 'darwin', 'universal', { download: async (entry: { resolved: string }) =>
       entry.resolved.includes('x64') ? x64 : arm, execFileSync })).rejects.toThrow('missing x86_64');
-    expect(execFileSync.mock.calls[1][1].slice(1)).toEqual(['-verify_arch', 'arm64', 'x86_64']);
+    expect(execFileSync.mock.calls[1][1].slice(1)).toEqual(['-verify_arch', 'arm64']);
+    expect(execFileSync.mock.calls[2][1].slice(1)).toEqual(['-verify_arch', 'x86_64']);
     await expect(readFile(path.join(root, 'build/native/ripgrep/darwin-universal/rg'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
   it('normalizes builder numeric architectures and preserves SQLite hook ordering and its false rebuild result', async () => {

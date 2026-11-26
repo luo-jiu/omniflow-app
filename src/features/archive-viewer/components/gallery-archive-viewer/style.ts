@@ -59,40 +59,16 @@ export const GalleryArchiveViewerWrapper = styled.div`
     flex: 0 0 auto;
     aspect-ratio: 1 / 1;
     border-radius: 8px;
-  }
-
-  .gallery-album-stack::before,
-  .gallery-album-stack::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--semi-color-fill-1) 76%, var(--semi-color-bg-2) 24%);
-    border: 1px solid color-mix(in srgb, var(--semi-color-border) 74%, transparent);
-  }
-
-  .gallery-album-stack::before {
-    transform: translate(7px, -7px);
-    opacity: 0.58;
-  }
-
-  .gallery-album-stack::after {
-    transform: translate(3px, -3px);
-    opacity: 0.78;
+    overflow: hidden;
   }
 
   .gallery-album-cover {
     position: absolute;
     inset: 0;
     z-index: 1;
-    border-radius: 8px;
-    overflow: hidden;
     background:
       linear-gradient(145deg, rgba(111, 126, 202, 0.42), rgba(18, 24, 38, 0.22)),
       color-mix(in srgb, var(--semi-color-fill-1) 84%, var(--semi-color-bg-2) 16%);
-    box-shadow:
-      0 14px 24px rgba(0, 0, 0, 0.24),
-      0 1px 0 rgba(255, 255, 255, 0.18) inset;
   }
 
   .gallery-album-cover img {
@@ -155,16 +131,18 @@ export const GalleryArchiveViewerWrapper = styled.div`
     line-height: 16px;
   }
 
-  .gallery-album-card:not(:disabled):not([aria-disabled='true']):hover .gallery-album-cover {
-    box-shadow:
-      0 18px 32px rgba(0, 0, 0, 0.3),
-      0 0 0 1px var(--app-focus-border);
+  .gallery-album-card:not(:disabled):not([aria-disabled='true']):is(:hover, :active) .gallery-album-stack::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--app-focus-border);
+    pointer-events: none;
   }
 
-  .gallery-album-card:not(:disabled):not([aria-disabled='true']):active .gallery-album-cover {
-    box-shadow:
-      0 18px 32px rgba(0, 0, 0, 0.3),
-      0 0 0 1px var(--app-accent-active);
+  .gallery-album-card:not(:disabled):not([aria-disabled='true']):active .gallery-album-stack::after {
+    box-shadow: inset 0 0 0 1px var(--app-accent-active);
   }
 
   .gallery-album-placeholder {

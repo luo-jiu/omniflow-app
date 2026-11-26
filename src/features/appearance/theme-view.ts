@@ -33,8 +33,13 @@ export function validateThemeView(value: unknown): ThemeView | null {
     mode: value.mode as ResolvedThemeMode, iconThemeId: value.iconThemeId, colors: colors.value as ColorTokens, effects: effects.value as ThemeEffects };
 }
 export function themeViewVariables(view: ThemeView) {
+  const workspaceBase = view.mode === 'light' ? view.colors['surface.panel'] : view.colors['surface.app'];
   const variables: Record<string, string> = { ...effectsToCss(view.effects), ...toSemiThemeVariables({ colors: view.colors }),
-    ...toAgentSyntaxThemeVariables(view.mode) };
+    ...toAgentSyntaxThemeVariables(view.mode),
+    '--app-workspace-base': workspaceBase,
+    '--app-workspace-tint': view.mode === 'light' ? workspaceBase : '#000000',
+    '--app-workspace-composer': view.colors[view.mode === 'light' ? 'surface.elevated' : 'surface.muted'],
+  };
   for (const key of Object.keys(COLOR_CSS_VARIABLES) as Array<keyof ColorTokens>) variables[COLOR_CSS_VARIABLES[key]] = view.colors[key];
   return variables;
 }

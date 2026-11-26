@@ -468,7 +468,7 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
   if (pluginsOpen) return <PluginManagement onBack={() => setPluginsOpen(false)} />;
 
-  if (themePreviewOpen) return <Suspense fallback={<div className="system-workspace-lazy-state" role="status">正在加载主题预览…</div>}>
+  if (themePreviewOpen) return <Suspense fallback={null}>
     <ThemeFoundationPreview embedded onBack={() => setThemePreviewOpen(false)} />
   </Suspense>;
 

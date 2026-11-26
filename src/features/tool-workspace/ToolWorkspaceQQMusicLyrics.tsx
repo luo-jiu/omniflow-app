@@ -49,6 +49,8 @@ import {
   fetchQQMusicLyricsStatus,
   fetchQQMusicStorageProviders,
   loadLocalQQMusicLyricsPreview,
+  QQMusicLyricsClientError,
+  requestQQMusicLyricsCacheAccess,
   saveQQMusicLyricsToLibrary,
   searchLocalQQMusicLyrics,
   validateQQMusicLyricsSaveDirectory,
@@ -1305,6 +1307,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
 }) => {
   const [status, setStatus] = React.useState<QQMusicLyricsStatus | null>(null);
   const [statusError, setStatusError] = React.useState('');
+  const [checkingStatus, setCheckingStatus] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [singer, setSinger] = React.useState('');
   const [searchScope, setSearchScope] = React.useState<QQMusicLyricsSearchScope>('cached');
@@ -1357,6 +1360,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   const timelineListRef = React.useRef<HTMLDivElement | null>(null);
   const stageScrollRef = React.useRef<HTMLDivElement | null>(null);
   const lastFollowedCueRef = React.useRef<{ cueIndex: number; songId: number } | null>(null);
+  const statusRequestPendingRef = React.useRef(false);
   const initialListRequestedRef = React.useRef(false);
   const lastSearchRef = React.useRef({ query: '', scope: 'cached' as QQMusicLyricsSearchScope, singer: '' });
   const previewRequestRef = React.useRef(0);
@@ -1406,7 +1410,12 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     () => contextualSaveDirectory(selectedTreeNode, rootNodeId),
     [rootNodeId, selectedTreeNode],
   );
-  const statusReady = status?.supported && status.libraryDatabaseFound && status.cacheDatabaseFound;
+  const accessDenied = status?.error?.code === 'DATABASE_ACCESS_DENIED';
+  const statusReady = status?.supported
+    && status.libraryDatabaseFound
+    && status.cacheDatabaseFound
+    && !status.error
+    && !statusError;
 
   const syncLyricsListBounds = React.useCallback(() => {
     if (!lyricsLayoutRef.current) return;
@@ -1697,12 +1706,31 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     setPreviewMode('timeline');
   }, [finishLyricsStageResize, previewMode]);
 
-  const loadStatus = React.useCallback(async () => {
+  const loadStatus = React.useCallback(async (requestAccess = false) => {
+    if (statusRequestPendingRef.current) return;
+    statusRequestPendingRef.current = true;
+    setCheckingStatus(true);
     setStatusError('');
     try {
-      setStatus(await fetchQQMusicLyricsStatus());
+      const nextStatus = requestAccess
+        ? await requestQQMusicLyricsCacheAccess()
+        : await fetchQQMusicLyricsStatus();
+      if (nextStatus) setStatus(nextStatus);
     } catch (error) {
-      setStatusError(errorMessage(error));
+      if (requestAccess) Toast.error(errorMessage(error));
+      else setStatusError(errorMessage(error));
+    } finally {
+      statusRequestPendingRef.current = false;
+      setCheckingStatus(false);
+    }
+  }, []);
+
+  const showAccessDenied = React.useCallback((error: unknown) => {
+    if (error instanceof QQMusicLyricsClientError && error.code === 'DATABASE_ACCESS_DENIED') {
+      setStatus(current => current && {
+        ...current,
+        error: { code: 'DATABASE_ACCESS_DENIED', message: error.message },
+      });
     }
   }, []);
 
@@ -1942,6 +1970,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     } catch (error) {
       if (requestId !== searchRequestRef.current) return;
       if (!append) setSongs([]);
+      showAccessDenied(error);
       setSearchError(errorMessage(error));
     } finally {
       if (requestId === searchRequestRef.current) {
@@ -1949,12 +1978,16 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [finishLyricsStageResize, query, searchScope, singer, songs.length]);
+  }, [finishLyricsStageResize, query, searchScope, showAccessDenied, singer, songs.length]);
 
   React.useEffect(() => {
-    if (!statusReady || initialListRequestedRef.current) return;
+    if (!statusReady) {
+      initialListRequestedRef.current = false;
+      return;
+    }
+    if (initialListRequestedRef.current) return;
     initialListRequestedRef.current = true;
-    void handleSearch('cached');
+    void handleSearch();
   }, [handleSearch, statusReady]);
 
   const handleScopeChange = React.useCallback((scope: QQMusicLyricsSearchScope) => {
@@ -1988,11 +2021,12 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     } catch (error) {
       if (requestId !== previewRequestRef.current) return;
       setPreview(null);
+      showAccessDenied(error);
       setPreviewError(errorMessage(error));
     } finally {
       if (requestId === previewRequestRef.current) setPreviewing(false);
     }
-  }, [finishLyricsStageResize]);
+  }, [finishLyricsStageResize, showAccessDenied]);
 
   const togglePlayback = React.useCallback(() => {
     if (!preview || duration <= 0) return;
@@ -2122,15 +2156,16 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
         <div className="qq-status">
           {statusReady ? <IconTickCircle aria-hidden="true" /> : <IconAlertCircle aria-hidden="true" />}
           <span className="qq-status-path" title={status?.cacheDatabasePath || statusError}>
-            {statusError || (statusReady ? 'QQMusicMac 本地缓存可用' : '本地缓存不可用')}
+            {statusReady ? 'QQMusicMac 本地缓存可用' : accessDenied ? '需要授权读取缓存' : '本地缓存不可用'}
           </span>
           <Button
             aria-label="刷新本地状态"
             className="qq-icon-button"
+            disabled={checkingStatus}
             icon={<OutlineIcon name="refresh" />}
             theme="borderless"
             title="刷新本地状态"
-            onClick={loadStatus}
+            onClick={() => void loadStatus()}
           />
         </div>
       </WorkspaceHeader>
@@ -2142,7 +2177,14 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
       {(statusError || (status?.supported && !statusReady)) ? (
         <div className="qq-error">
           <IconAlertCircle size="large" />
-          {statusError || (!status?.libraryDatabaseFound ? '未找到 QQMusicMac 本地曲库' : '未找到 QQMusicMac 歌词缓存')}
+          {statusError || status?.error?.message || (
+            !status?.libraryDatabaseFound ? '未找到 QQMusicMac 本地曲库' : '未找到 QQMusicMac 歌词缓存'
+          )}
+          {accessDenied ? (
+            <Button disabled={checkingStatus} onClick={() => void loadStatus(true)}>
+              选择 QQ 音乐缓存目录
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

@@ -145,6 +145,27 @@ describe('isolated plugin host cleanup and source routing', () => {
     expect(runtime.size).toBe(0);
     expect(owner.listenerCount('resize')).toBe(0);
   });
+  it.each([
+    { label: 'a child frame', frame: { parent: {} } },
+    { label: 'an unavailable frame', frame: null },
+  ])('stops plugin execution for $label', async ({ frame }) => {
+    const lease = sessionLease();
+    const contentsView = view();
+    const stopped = vi.fn();
+    mocks.acquire.mockResolvedValue(lease);
+    mocks.createView.mockReturnValue(contentsView);
+    const runtime = host();
+    const instance = await runtime.load('/test/package', resource, theme, true, { onStop: stopped });
+
+    contentsView.webContents.emit('frame-created', {}, { frame: { parent: null } });
+    expect(instance.broker.alive).toBe(true);
+    contentsView.webContents.emit('frame-created', {}, { frame });
+
+    expect(stopped).toHaveBeenCalledWith('child-frame-denied');
+    expect(instance.broker.alive).toBe(false);
+    expect(lease.release).toHaveBeenCalledOnce();
+    expect(runtime.size).toBe(0);
+  });
   it('cleans up after Electron clears view.webContents before an external destroyed event', async () => {
     const lease = sessionLease(); const contentsView = view(); const contents = contentsView.webContents;
     mocks.acquire.mockResolvedValue(lease); mocks.createView.mockReturnValue(contentsView);

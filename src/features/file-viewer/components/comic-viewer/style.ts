@@ -9,8 +9,9 @@ export const ComicViewerWrapper = styled.div`
   display: flex;
   flex-direction: column;
   background:
+    linear-gradient(180deg, var(--app-bg) 4px, transparent 80px),
     radial-gradient(1100px 560px at 50% -18%, rgba(34, 197, 94, 0.12), transparent 60%),
-    linear-gradient(180deg, var(--semi-color-bg-0) 0%, var(--semi-color-bg-1) 100%);
+    linear-gradient(180deg, var(--app-bg), var(--semi-color-bg-1));
   color: var(--semi-color-text-0);
   overflow: hidden;
 

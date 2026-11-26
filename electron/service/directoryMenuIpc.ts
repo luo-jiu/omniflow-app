@@ -1,0 +1,192 @@
+import { ipcMain, Menu, type BrowserWindow, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebFrameMain } from 'electron';
+import {
+  DIRECTORY_MENU_CANCEL_CHANNEL,
+  DIRECTORY_MENU_OPEN_CHANNEL,
+  type DirectoryMenuIcon,
+  type DirectoryMenuIconTheme,
+  type NativeDirectoryMenuItem,
+  type NativeDirectoryMenuRequest,
+  type NativeDirectoryMenuResult,
+} from '../../src/shared/directory-menu';
+import { getDirectoryMenuIcon } from './directoryMenuIcons';
+
+const MAX_ITEMS = 256;
+const MAX_DEPTH = 5;
+const MAX_LABEL_LENGTH = 256;
+const MAX_KEY_LENGTH = 160;
+const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+const CANCELLED: NativeDirectoryMenuResult = { type: 'cancel' };
+const ICONS: ReadonlySet<string> = new Set<DirectoryMenuIcon>(['DEF', 'COMIC', 'ASMR', 'VIDEO', 'AUDIO', 'GALLERY']);
+
+interface MenuOwner {
+  window: BrowserWindow;
+  frame: WebFrameMain;
+  processId: number;
+  routingId: number;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
+  return Object.keys(value).every(key => keys.includes(key));
+}
+
+function validText(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.length <= limit && value.trim().length > 0 && !/\p{Cc}/u.test(value);
+}
+
+function isDirectoryMenuIcon(value: unknown): value is DirectoryMenuIcon {
+  return typeof value === 'string' && ICONS.has(value);
+}
+
+function isRequestId(value: unknown): value is string {
+  return typeof value === 'string' && REQUEST_ID.test(value);
+}
+
+function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
+  if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items'])
+    || !isRequestId(value.requestId) || typeof value.x !== 'number' || !Number.isFinite(value.x)
+    || typeof value.y !== 'number' || !Number.isFinite(value.y)
+    || (value.iconTheme !== 'material' && value.iconTheme !== 'outline')) return false;
+
+  let total = 0;
+  const actions = new Set<string>();
+  function validItems(items: unknown, depth: number): boolean {
+    if (depth > MAX_DEPTH || !Array.isArray(items) || !items.length || items.length > MAX_ITEMS - total) return false;
+    total += items.length;
+    for (const item of items) {
+      if (!record(item) || !validText(item.key, MAX_KEY_LENGTH)) return false;
+      if (item.type === 'divider') {
+        if (!hasOnlyKeys(item, ['key', 'type'])) return false;
+        continue;
+      }
+      if (!validText(item.label, MAX_LABEL_LENGTH)) return false;
+      if (Array.isArray(item.children)) {
+        if (!hasOnlyKeys(item, ['key', 'label', 'children']) || !validItems(item.children, depth + 1)) return false;
+        continue;
+      }
+      if (!hasOnlyKeys(item, ['key', 'label', 'checked', 'disabled', 'icon'])
+        || (item.checked !== undefined && typeof item.checked !== 'boolean')
+        || (item.disabled !== undefined && typeof item.disabled !== 'boolean')
+        || (item.icon !== undefined && !isDirectoryMenuIcon(item.icon))
+        || actions.has(item.key)) return false;
+      actions.add(item.key);
+    }
+    return true;
+  }
+  return validItems(value.items, 1) && actions.size > 0;
+}
+
+function menuTemplate(
+  items: NativeDirectoryMenuItem[],
+  iconTheme: DirectoryMenuIconTheme,
+  onClick: (key: string) => void,
+): MenuItemConstructorOptions[] {
+  return items.map(item => {
+    if ('type' in item) return { type: 'separator' };
+    if ('children' in item) return { label: item.label, submenu: menuTemplate(item.children, iconTheme, onClick) };
+    const icon = item.icon && getDirectoryMenuIcon(item.icon, iconTheme);
+    return {
+      label: item.label,
+      enabled: !item.disabled,
+      ...(item.checked !== undefined ? { type: 'checkbox', checked: item.checked } : {}),
+      ...(icon ? { icon } : {}),
+      click: () => { if (!item.disabled) onClick(item.key); },
+    };
+  });
+}
+
+export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWindow: () => BrowserWindow | null }) {
+  if (process.platform !== 'darwin') return;
+
+  let active: {
+    requestId: string;
+    owner: MenuOwner;
+    finish: (result: NativeDirectoryMenuResult, close: boolean) => void;
+  } | null = null;
+
+  function getOwner(event: IpcMainInvokeEvent): MenuOwner | null {
+    const window = getMainWindow();
+    if (!window || window.isDestroyed() || event.sender !== window.webContents || event.sender.isDestroyed()) return null;
+    try {
+      const frame = event.senderFrame;
+      if (!frame || frame !== event.sender.mainFrame || frame.detached || frame.isDestroyed()) return null;
+      return { window, frame, processId: frame.processId, routingId: frame.routingId };
+    } catch {
+      return null;
+    }
+  }
+
+  function ownsMenu(event: IpcMainInvokeEvent, original: MenuOwner) {
+    const current = getOwner(event);
+    return !!current && current.window === original.window && current.frame === original.frame
+      && current.processId === original.processId && current.routingId === original.routingId;
+  }
+
+  ipcMain.handle(DIRECTORY_MENU_OPEN_CHANNEL, (event, request: unknown) => {
+    const owner = getOwner(event);
+    if (!owner) throw new Error('invalid directory menu sender');
+    if (!isRequest(request)) throw new Error('invalid directory menu request');
+    if (active?.requestId === request.requestId) throw new Error('directory menu request already exists');
+    const { window, frame } = owner;
+    const contents = event.sender;
+    const { width, height } = window.getContentBounds();
+    // macOS positions the menu in content-view points, independent of backing scale.
+    const zoom = contents.getZoomFactor();
+    const x = Math.min(Math.max(0, width - 1), Math.max(0, Math.round(request.x * zoom)));
+    const y = Math.min(Math.max(0, height - 1), Math.max(0, Math.round(request.y * zoom)));
+
+    return new Promise<NativeDirectoryMenuResult>((resolve) => {
+      const menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, key => {
+        if (!ownsMenu(event, owner)) {
+          finish(CANCELLED, true);
+        } else {
+          finish({ type: 'action', key }, false);
+        }
+      }));
+      const cancel = () => finish(CANCELLED, true);
+      const onNavigation = (details: { isMainFrame?: boolean }, _url: string, _inPlace: boolean, isMainFrame: boolean) => {
+        if (details.isMainFrame ?? isMainFrame) cancel();
+      };
+      const onNavigateInPage = (_event: unknown, _url: string, isMainFrame: boolean) => {
+        if (isMainFrame) cancel();
+      };
+      const session = { requestId: request.requestId, owner, finish };
+      function finish(result: NativeDirectoryMenuResult, close: boolean) {
+        if (active !== session) return;
+        active = null;
+        contents.removeListener('did-start-navigation', onNavigation);
+        contents.removeListener('did-navigate-in-page', onNavigateInPage);
+        contents.removeListener('render-process-gone', cancel);
+        contents.removeListener('destroyed', cancel);
+        window.removeListener('closed', cancel);
+        resolve(result);
+        if (close && !window.isDestroyed()) {
+          try { menu.closePopup(window); } catch { /* Window can close while the native menu unwinds. */ }
+        }
+      }
+
+      active?.finish(CANCELLED, true);
+      active = session;
+      contents.on('did-start-navigation', onNavigation);
+      contents.on('did-navigate-in-page', onNavigateInPage);
+      contents.once('render-process-gone', cancel);
+      contents.once('destroyed', cancel);
+      window.once('closed', cancel);
+      try {
+        menu.popup({ window, frame, x, y, callback: () => finish(CANCELLED, false) });
+      } catch {
+        finish(CANCELLED, true);
+      }
+    });
+  });
+
+  ipcMain.handle(DIRECTORY_MENU_CANCEL_CHANNEL, (event, requestId: unknown) => {
+    if (!isRequestId(requestId) || active?.requestId !== requestId || !ownsMenu(event, active.owner)) return false;
+    active.finish(CANCELLED, true);
+    return true;
+  });
+}

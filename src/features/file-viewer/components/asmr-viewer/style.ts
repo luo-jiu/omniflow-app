@@ -24,11 +24,10 @@ export const AsmrViewerWrapper = styled.div`
   gap: 8px;
   color: var(--semi-color-text-0);
   background:
+    linear-gradient(180deg, var(--app-bg) 4px, transparent 80px),
     radial-gradient(1000px 480px at 10% -20%, rgba(59, 130, 246, 0.14), transparent 60%),
     radial-gradient(900px 420px at 90% -25%, rgba(16, 185, 129, 0.11), transparent 56%),
-    linear-gradient(180deg, var(--semi-color-bg-0) 0%, var(--semi-color-bg-1) 100%);
-  border: 1px solid var(--semi-color-border);
-  border-radius: 8px;
+    linear-gradient(180deg, var(--app-bg), var(--semi-color-bg-1));
   overflow: hidden;
 
   .top-section {
@@ -77,15 +76,6 @@ export const AsmrViewerWrapper = styled.div`
     gap: 5px;
     font-size: 11px;
     color: var(--semi-color-text-2);
-    background:
-      linear-gradient(
-        120deg,
-        color-mix(in srgb, var(--semi-color-fill-0) 86%, #0f172a) 0%,
-        color-mix(in srgb, var(--semi-color-fill-1) 90%, #111827) 54%,
-        color-mix(in srgb, var(--semi-color-fill-0) 86%, #0f172a) 100%
-      );
-    background-size: 260% 100%;
-    animation: asmr-cover-wave 1.5s ease-in-out infinite;
   }
 
   .meta-panel {
@@ -246,7 +236,6 @@ export const AsmrViewerWrapper = styled.div`
     padding-bottom: 134px;
   }
 
-  .state-loading,
   .state-error,
   .state-empty {
     height: 100%;
@@ -541,7 +530,7 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .audio-dock-progress[data-visible='true'] {
-    visibility: visible;
+    visibility: inherit;
   }
 
   .audio-dock-progress-svg {
@@ -739,15 +728,6 @@ export const AsmrViewerWrapper = styled.div`
     .audio-player-bar .player-controls {
       grid-column: 1;
       margin-top: 6px;
-    }
-  }
-
-  @keyframes asmr-cover-wave {
-    0% {
-      background-position: 100% 0;
-    }
-    100% {
-      background-position: -100% 0;
     }
   }
 

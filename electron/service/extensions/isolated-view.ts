@@ -206,7 +206,10 @@ export class PluginDevelopmentHost {
       activeContents.on('will-redirect', event => event.preventDefault());
       activeContents.on('will-frame-navigate', event => event.preventDefault());
       activeContents.on('will-attach-webview', event => event.preventDefault());
-      activeContents.on('frame-created', (_event, details) => { if (details.frame.parent) stop('child-frame-denied'); });
+      activeContents.on('frame-created', (_event, details) => {
+        const frame = details.frame;
+        if (!frame || frame.parent) stop('child-frame-denied');
+      });
       activeContents.once('render-process-gone', () => stop('renderer-gone'));
       activeContents.once('destroyed', () => stop('destroyed'));
       this.instances.set(activeContents.id, instance);

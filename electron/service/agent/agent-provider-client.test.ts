@@ -13,6 +13,7 @@ import {
   isAgentProviderContextWindowExceeded,
   streamAgentProviderTurn,
 } from './agent-provider-client';
+import type { AgentProviderTurnInput } from './agent-provider-model';
 
 const providerTurnInput = {
   maxOutputTokens: 512,
@@ -77,6 +78,50 @@ describe('Agent provider client', () => {
   });
   beforeEach(() => {
     mocks.fetch.mockReset();
+  });
+
+  it.each(['deepseek-flash', 'deepseek-v4-pro'])('continues a %s tool call in non-thinking mode', async model => {
+    const profile = { apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', providerType: 'deepseek' as const };
+    const input: AgentProviderTurnInput = {
+      ...providerTurnInput,
+      model,
+      reasoningEffort: 'high',
+      tools: [{ name: 'file.list', description: 'List files', inputSchema: { type: 'object' } }],
+    };
+    const event = (delta: object, finishReason: string) => new Response(
+      `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finishReason }] })}\n\ndata: [DONE]\n\n`,
+    );
+    const makeCall = (turn: AgentProviderTurnInput) => streamAgentProviderTurn(profile, turn, vi.fn(), new AbortController().signal);
+    mocks.fetch
+      .mockResolvedValueOnce(event({
+        tool_calls: [{ index: 0, id: 'deepseek-call', type: 'function', function: { name: 'file_list', arguments: '{}' } }],
+      }, 'tool_calls'))
+      .mockImplementationOnce((_url, options) => {
+        const body = JSON.parse(options.body);
+        if (body.thinking?.type !== 'disabled' && !body.messages[2].reasoning_content) {
+          return new Response(JSON.stringify({ error: { message: 'Missing reasoning_content' } }), { status: 400 });
+        }
+        return event({ content: '读取完毕。' }, 'stop');
+      });
+
+    const first = await makeCall(input);
+    expect(first.toolCalls).toEqual([{ id: 'deepseek-call', input: {}, name: 'file.list' }]);
+    const next = await makeCall({ ...input, messages: [
+      ...input.messages,
+      { role: 'assistant', content: first.content, toolCalls: first.toolCalls },
+      { role: 'tool', name: 'file.list', toolCallId: first.toolCalls[0].id, content: '{"ok":true}' },
+    ] });
+    expect(next.content).toBe('读取完毕。');
+    for (const [url, options] of mocks.fetch.mock.calls) {
+      expect(url).toBe('https://api.deepseek.com/chat/completions');
+      const body = JSON.parse(options.body);
+      expect(body).toMatchObject({ model, thinking: { type: 'disabled' }, max_tokens: 512 });
+      expect(body).not.toHaveProperty('reasoning_effort');
+    }
+    expect(JSON.parse(mocks.fetch.mock.calls[1][1].body).messages.slice(2)).toMatchObject([
+      { role: 'assistant', tool_calls: [{ id: 'deepseek-call' }] },
+      { content: '{"ok":true}', role: 'tool', tool_call_id: 'deepseek-call' },
+    ]);
   });
 
   it('keeps buffered candidate deltas private and retries discarded partial content', async () => {

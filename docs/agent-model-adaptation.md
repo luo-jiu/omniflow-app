@@ -1,6 +1,6 @@
 # Agent 模型执行适配
 
-更新时间：2026-10-23
+更新时间：2026-11-26
 
 ## 当前实现
 
@@ -22,6 +22,7 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 | GPT-4o / GPT-4.1 已列出变体 | 不发送 reasoning_effort |
 | Claude Opus / Sonnet 4.6 | effort 使用 output_config |
 | 已列出的旧 Claude 路由 | 不发送尚未适配的 effort 字段 |
+| 官方 DeepSeek `deepseek-flash` / `deepseek-v4-pro` | Agent 的 Chat Completions 工具请求使用非思考模式，保留工具调用及续接 |
 | deepseek-chat | 不发送 reasoning_effort |
 | deepseek-reasoner | 当前适配器没有往返 reasoning_content 的工具续接契约，保守采用纯文本模式；不是宣称模型本身永远不支持工具 |
 | 未知模型 / 自定义别名 | 保持现有 Provider 协议回退，不注入猜测的模型专用提示词；仍保留显式工具协议拒绝后的降级机制 |
@@ -44,6 +45,7 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 
 - Run 在启动前只解析一次元数据和适配。无法发送的推理档位规范化为 auto，Run 分别记录请求值与有效值，不把不支持的字段继续传给供应商。
 - OpenAI-compatible 路由使用现有 chat/completions 和函数工具编码，Claude 使用现有 messages / tool_use / tool_result 编码；不新增或推测 Responses、code mode 等传输能力。
+- 当服务类型为 DeepSeek、Base URL 为官方 Chat Completions 根地址或 `/v1`，且选中的当前型号带有工具定义时，显式发送 `thinking.type=disabled`。这两条官方路由默认开启思考，在带工具的后续请求中要求回传 `reasoning_content`。OmniFlow 当前的工具历史仅记录面向用户的响应、工具调用及结果。Agent 启动时把该模式的有效推理档位归为自动，保留请求值供既有 Run 记录。无工具请求和自定义网关保留各自现有行为。[DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
 - 并行调用字段只在有工具且适配有明确值时发送；Claude 的关闭并行采用 tool_choice.disable_parallel_tool_use。模型允许一轮产生多个调用，不代表运行时已经并行执行命令，当前执行顺序与既有副作用防护保持不变。
 - 模型限制通过每个 Run 的 Tool snapshot 包装器应用，不修改全局注册表。查询、验证、执行和 main preparation 签发入口都不能访问被排除的工具；依赖缺失必需工具的 Skill 一并隐藏。
 - 工具完全禁用时，不发送业务工具或计划工具。即使供应商仍返回工具调用，main 也拒绝执行。协议兼容降级不等于授予原工具权限。
@@ -51,7 +53,7 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 
 ## 界面与剩余边界
 
-本轮不改模型选择器的数据来源，不把内置目录全部显示成“当前账号可用”。Composer 与字幕的推理档位 UI 已共用本地目录；模型能力来源展示、自定义模型配置编辑和真实多供应商验证尚未扩展。不支持的档位在菜单切换时归自动，main 启动时仍独立规范化。辅助摘要和其他非 Agent AI 工作流仍沿用各自的协议适配。
+可选模型来自当前连接的模型目录。Composer 与字幕的推理档位 UI 共用本地目录，官方 DeepSeek 当前两款模型在 Agent 中显示工具调用的非思考模式并收起档位选择。main 启动时仍独立规范化。辅助摘要和其他非 Agent AI 工作流保留各自的协议适配。
 
 真实供应商可能重映射模型 ID、缺少能力元数据或不支持某些兼容字段。自动化不能替代每条真实路由的验收，不能将本地目录视为供应商最新规格承诺。
 
@@ -62,3 +64,5 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 自动化检查：1,958 项测试通过、7 项跳过，lint、TypeScript、完整构建及源码 diff 检查通过。当前完成的是第四步基础适配层，不等于已验收全部模型和扩展协议。
 
 解锁后真实验收：在同一 OpenAI-compatible 服务配置和非第一个 win 资料库中，gpt-5.5 / medium 完成 glob、三页正文续搜及库内正文搜索；gpt-6-astra / medium 完成三次 limit=1 的正文续读。两条 Run 均 completed、工具目录 revision 相同、capability identity 不同，所有工具成功，没有 Shell 调用、写入或重复授权。测试结束恢复 gpt-5.5 / medium，未修改账号、Key 或付费配置。本轮只验证当前中转服务的两条模型名路由，不证明底层模型身份；Claude、DeepSeek、其他档位和供应商限制的真实行为仍待验收，冻结与禁用分支由自动化覆盖。
+
+2026-11-26 用隔离 Electron 加载实际 Agent Provider 传输代码。当前已启用的官方 DeepSeek 档案返回 `deepseek-flash` 和 `deepseek-v4-pro`，两款均完成一次固定输出的测试工具调用和结果续接。发送内容只含测试指令和固定结果。真实 DeepSeek 思考模式和其他服务商的本轮实机验证仍待覆盖。

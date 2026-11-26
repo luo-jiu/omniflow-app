@@ -133,6 +133,7 @@ describe('audio dock border progress', () => {
     expect(view.fillNode.setAttribute).not.toHaveBeenCalled();
     clock = 26; tick();
     expect(view.fillNode.setAttribute).toHaveBeenCalledWith('stroke-dashoffset', '0.74');
+    expect(view.fillNode.setAttribute).toHaveBeenCalledWith('visibility', 'inherit');
     expect(view.input().props.value).toBe(25);
     view.update({ smooth: false, value: 3 });
     expect(view.fillNode.setAttribute).toHaveBeenCalledWith('stroke-dashoffset', '0.97');
@@ -177,6 +178,7 @@ describe('audio dock border progress', () => {
     view.update({ visible: true });
     expect(view.input().props.disabled).toBe(false);
     expect(view.input().props.tabIndex).toBe(0);
+    expect(view.renderer.root.findByProps({ className: 'audio-dock-progress-hit' }).props.pointerEvents).toBe('visibleStroke');
   });
 
   it('observes once, preserves gestures across duplicate sizes and disconnects on unmount', () => {
@@ -206,8 +208,8 @@ describe('audio dock border progress', () => {
   it.each([
     { value: -10, current: 0, visibility: 'hidden', offset: 1 },
     { value: 0, current: 0, visibility: 'hidden', offset: 1 },
-    { value: 100, current: 100, visibility: 'visible', offset: 0 },
-    { value: 110, current: 100, visibility: 'visible', offset: 0 },
+    { value: 100, current: 100, visibility: 'inherit', offset: 0 },
+    { value: 110, current: 100, visibility: 'inherit', offset: 0 },
   ])('renders a precise border boundary for value $value', ({ value, current, visibility, offset }) => {
     const view = renderProgress({ value });
     view.resize();

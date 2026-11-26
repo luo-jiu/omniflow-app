@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { IconChevronDown, IconChevronUp, IconMusic } from '@douyinfe/semi-icons';
+import { IconMusic } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import {
   resolveFocusedTimedTextCueIndex,
   resolveTimedTextCueSweepPercent,
@@ -36,7 +37,7 @@ export const AudioPlayerBrief: React.FC<{
       <AudioCover coverUrl={coverUrl} title={title || '音频'} className="mini" showPlaceholder={!bareAudioMode} />
       {!bareAudioMode && (
         <span className="player-cover-toggle" aria-hidden="true">
-          {expanded ? <IconChevronDown /> : <IconChevronUp />}
+          <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-up'} inheritColor />
         </span>
       )}
     </>

@@ -175,8 +175,8 @@ function LibraryTagCatalog({ libraryId }: { libraryId: number }) {
           </tr>)}</tbody>
         </table>
         {page.error ? <div className="state" role="alert">{page.error}<Button size="small" onClick={page.reload}>重试</Button></div>
-          : page.loading || searching ? <div className="state">正在加载…</div>
-            : !page.entries.length ? <div className="state">{keyword || dimension ? '没有匹配的标签' : '这个资料库还没有标签'}</div> : null}
+          : !page.loading && !searching && !page.entries.length
+            ? <div className="state">{keyword || dimension ? '没有匹配的标签' : '这个资料库还没有标签'}</div> : null}
       </div>
       <div className="pager">
         <ThemeText $tone="secondary">本页 {page.entries.length} 个标签</ThemeText>

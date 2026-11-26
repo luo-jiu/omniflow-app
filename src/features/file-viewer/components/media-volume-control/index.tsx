@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@douyinfe/semi-ui';
-import { IconMute, IconVolume1, IconVolume2 } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { MediaVolumeControlWrapper } from './style';
 
 interface MediaVolumeControlProps {
@@ -29,9 +29,7 @@ export const MediaVolumeControl: React.FC<MediaVolumeControlProps> = ({
     >
       <Button
         className="media-volume-toggle"
-        icon={muted || displayedVolume === 0
-          ? <IconMute />
-          : displayedVolume < 0.5 ? <IconVolume1 /> : <IconVolume2 />}
+        icon={<OutlineIcon name={displayedVolume === 0 ? 'muted' : displayedVolume < 0.5 ? 'volume-low' : 'volume-high'} inheritColor />}
         theme="borderless"
         size="small"
         onClick={() => onMutedChange(!muted)}

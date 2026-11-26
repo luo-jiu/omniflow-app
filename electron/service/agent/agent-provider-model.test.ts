@@ -27,6 +27,30 @@ const fileStatTool: AgentTool = {
 };
 
 describe('agent provider model', () => {
+  it.each([
+    { baseUrl: 'https://api.deepseek.com/v1/', model: 'deepseek-flash', hasTools: true, disabled: true },
+    { baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', hasTools: false, disabled: false },
+    { baseUrl: 'https://example.invalid', model: 'deepseek-flash', hasTools: true, disabled: false },
+    { baseUrl: 'https://api.deepseek.com.example.invalid', model: 'deepseek-flash', hasTools: true, disabled: false },
+    { baseUrl: 'https://api.deepseek.com', model: 'custom-model', hasTools: true, disabled: false },
+  ])('scopes DeepSeek tool compatibility to $baseUrl $model tools=$hasTools', ({ baseUrl, model, hasTools, disabled }) => {
+    const body = buildAgentProviderRequestBody({ apiKey: 'test-key', baseUrl, providerType: 'deepseek' }, {
+      maxOutputTokens: 512,
+      messages: [{ role: 'user', content: '检查媒体' }],
+      model,
+      reasoningEffort: 'high',
+      systemPrompt: 'system',
+      tools: hasTools ? [fileListTool] : [],
+    });
+    if (disabled) {
+      expect(body).toMatchObject({ thinking: { type: 'disabled' } });
+      expect(body).not.toHaveProperty('reasoning_effort');
+    } else {
+      expect(body).not.toHaveProperty('thinking');
+      expect(body.reasoning_effort).toBe('high');
+    }
+  });
+
   it('builds OpenAI-compatible tool messages and schemas', () => {
     const body = buildAgentProviderRequestBody({
       apiKey: 'secret',

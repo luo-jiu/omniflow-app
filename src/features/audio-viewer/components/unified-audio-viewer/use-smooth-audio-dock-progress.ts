@@ -20,7 +20,7 @@ export function useSmoothAudioDockProgress({ fill, gradient, geometry, duration,
     if (!force && previous !== null && (ratio === previous || (ratio > 0 && ratio < 1 && Math.abs(ratio - previous) * geometry.length < 0.15))) return;
     lastRatio.current = ratio;
     fill.current.setAttribute('stroke-dashoffset', String(1 - ratio));
-    fill.current.setAttribute('visibility', ratio > 0 ? 'visible' : 'hidden');
+    fill.current.setAttribute('visibility', ratio > 0 ? 'inherit' : 'hidden');
     gradient.current.setAttribute('x2', String(Math.max(getAudioDockProgressPoint(geometry, ratio).x, geometry.inset + 0.001)));
   }, [duration, fill, geometry, gradient]);
 

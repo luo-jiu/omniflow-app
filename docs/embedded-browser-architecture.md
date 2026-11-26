@@ -506,7 +506,7 @@ renderer catch toolkit action
 - 调 `ffmpeg` 合并音视频
 - 合并 / 转格式支持 renderer 传 `useSystemSaveDialog=false` 与 `outputDirectoryPath`，由 main 直接生成输出路径（不弹系统保存框）
 - 清理 embedded browser 会话缓存并 `reloadIgnoringCache`，用于排查页面从 HTTP cache / Cache Storage / Service Worker 复用旧媒体导致网络层不再触发的问题
-- 重置当前网页：清理 Cache Storage / Service Worker / IndexedDB 等站点缓存，销毁并重建当前 tab 的 `WebContentsView`，再加载同一个 URL；该操作保留 cookie，但可能清掉站点播放器内部缓存状态
+- 重置当前网页会清理当前站点的 Cache Storage、Service Worker 和 IndexedDB，销毁并重建当前 tab 的 `WebContentsView`，再加载同一个 URL。该操作保留 cookie，可能清掉站点播放器内部缓存状态。
 
 规则：
 

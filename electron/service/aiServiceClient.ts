@@ -32,10 +32,18 @@ import {
   type ResolvedAIServiceStreamLimits,
 } from './aiServiceStreamLimits'
 
+const MODEL_DISCOVERY_PROVIDER_LABELS: Record<AIServiceRuntimeConnection['providerType'], string> = {
+  deepseek: 'DeepSeek',
+  openai: 'OpenAI',
+  claude: 'Claude',
+  local: 'Local',
+}
+
 async function requestJson(
   spec: AIServiceRequestSpec,
   fallbackError: string,
   signal?: AbortSignal,
+  modelDiscoveryProvider?: AIServiceRuntimeConnection['providerType'],
 ) {
   const response = await net.fetch(spec.url, {
     body: spec.body,
@@ -43,6 +51,12 @@ async function requestJson(
     method: spec.method,
     signal,
   })
+  if (modelDiscoveryProvider && (response.status === 401 || response.status === 403)) {
+    // An authentication error body can echo connection or credential details.
+    await response.body?.cancel().catch(() => undefined)
+    const provider = MODEL_DISCOVERY_PROVIDER_LABELS[modelDiscoveryProvider]
+    throw new Error(`${provider} 鉴权失败（HTTP ${response.status}），请在 AI 服务配置中更新有效的 API Key`)
+  }
   const text = await readBoundedAIServiceResponseText(
     response,
     response.ok ? AI_SERVICE_HTTP_BODY_LIMITS.jsonBytes : AI_SERVICE_HTTP_BODY_LIMITS.errorBytes,
@@ -94,6 +108,7 @@ export async function listActiveAIServiceModels(options?: { forceRefresh?: boole
   const pending = (async () => {
     const body = await requestJson(
       buildAIServiceModelsRequest(profile), '获取模型列表失败', AbortSignal.timeout(10_000),
+      profile.providerType,
     )
     const snapshot = aiServiceModelDiscoveryCache.publish(discovery, body)
     return snapshot ? sortedIds(snapshot.models) : extractAIServiceModelIds(body)

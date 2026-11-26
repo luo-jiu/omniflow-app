@@ -1,0 +1,262 @@
+import { EventEmitter } from 'node:events';
+import type { BrowserWindow, IpcMainInvokeEvent, MenuItemConstructorOptions, PopupOptions } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DIRECTORY_MENU_CANCEL_CHANNEL,
+  DIRECTORY_MENU_OPEN_CHANNEL,
+  type NativeDirectoryMenuRequest,
+  type NativeDirectoryMenuResult,
+} from '../../src/shared/directory-menu';
+
+const electron = vi.hoisted(() => ({
+  handlers: new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>(),
+  buildFromTemplate: vi.fn(),
+  getDirectoryMenuIcon: vi.fn(),
+}));
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, handler: (event: IpcMainInvokeEvent, input: unknown) => unknown) => {
+      electron.handlers.set(channel, handler);
+    },
+  },
+  Menu: { buildFromTemplate: electron.buildFromTemplate },
+}));
+
+vi.mock('./directoryMenuIcons', () => ({ getDirectoryMenuIcon: electron.getDirectoryMenuIcon }));
+
+import { registerDirectoryMenuIpcHandlers } from './directoryMenuIpc';
+
+function createFrame() {
+  return { processId: 11, routingId: 21, detached: false, isDestroyed: () => false };
+}
+
+class FixtureContents extends EventEmitter {
+  mainFrame = createFrame();
+  getZoomFactor = vi.fn(() => 1.25);
+  isDestroyed = vi.fn(() => false);
+}
+
+class FixtureWindow extends EventEmitter {
+  webContents = new FixtureContents();
+  getContentBounds = vi.fn(() => ({ x: -720, y: 80, width: 520, height: 340 }));
+  isDestroyed = vi.fn(() => false);
+}
+
+function from(contents: FixtureContents, frame = contents.mainFrame) {
+  return { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent;
+}
+
+function request(requestId = 'request-a'): NativeDirectoryMenuRequest {
+  return {
+    requestId,
+    x: 120.2,
+    y: 900,
+    iconTheme: 'outline',
+    items: [
+      { key: 'properties', label: '属性' },
+      { key: 'divider', type: 'divider' },
+      {
+        key: 'view-type',
+        label: '类型',
+        children: [
+          { key: 'audio', label: '音乐', icon: 'AUDIO', checked: true },
+          { key: 'video', label: '视频', icon: 'VIDEO', checked: false, disabled: true },
+        ],
+      },
+    ],
+  };
+}
+
+function createMenu(template: MenuItemConstructorOptions[]) {
+  return {
+    template,
+    popup: vi.fn<(_options: PopupOptions) => void>(),
+    closePopup: vi.fn<(_window: BrowserWindow) => void>(),
+  };
+}
+
+describe('native directory context menu', () => {
+  const actualPlatform = process.platform;
+  let owner: FixtureWindow;
+  let mainWindow: FixtureWindow;
+  let menus: ReturnType<typeof createMenu>[];
+
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    owner = mainWindow = new FixtureWindow();
+    menus = [];
+    electron.handlers.clear();
+    electron.buildFromTemplate.mockReset().mockImplementation((template: MenuItemConstructorOptions[]) => {
+      const menu = createMenu(template);
+      menus.push(menu);
+      return menu;
+    });
+    electron.getDirectoryMenuIcon.mockReset().mockReturnValue({});
+    registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow as unknown as BrowserWindow });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: actualPlatform });
+  });
+
+  const open = (input: unknown = request(), event = from(owner.webContents)) =>
+    electron.handlers.get(DIRECTORY_MENU_OPEN_CHANNEL)!(event, input) as Promise<NativeDirectoryMenuResult>;
+  const cancel = (id: unknown = 'request-a', event = from(owner.webContents)) =>
+    electron.handlers.get(DIRECTORY_MENU_CANCEL_CHANNEL)!(event, id);
+  const popup = (index = 0) => menus[index].popup.mock.calls[0][0];
+
+  function itemClick(item: MenuItemConstructorOptions) {
+    item.click?.(...([] as unknown as Parameters<NonNullable<typeof item.click>>));
+  }
+
+  it('uses local zoom-adjusted points and binds the exact main frame', async () => {
+    const result = open();
+    expect(popup()).toMatchObject({ window: owner, frame: owner.webContents.mainFrame, x: 150, y: 339 });
+    expect(popup()).not.toHaveProperty('sourceType');
+    popup().callback?.();
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+    expect(menus[0].closePopup).not.toHaveBeenCalled();
+    expect(owner.webContents.listenerCount('did-start-navigation')).toBe(0);
+  });
+
+  it('builds declarative submenus and returns the chosen leaf key once', async () => {
+    const result = open();
+    const items = menus[0].template;
+    expect(items[1]).toEqual({ type: 'separator' });
+    expect(items[2]).toMatchObject({ label: '类型' });
+    expect(items[2]).not.toHaveProperty('click');
+    const submenu = items[2].submenu as MenuItemConstructorOptions[];
+    expect(submenu[0]).toMatchObject({ label: '音乐', checked: true, type: 'checkbox', enabled: true, icon: expect.anything() });
+    expect(submenu[1]).toMatchObject({ label: '视频', checked: false, type: 'checkbox', enabled: false });
+    expect(electron.getDirectoryMenuIcon.mock.calls).toEqual([
+      ['AUDIO', 'outline'],
+      ['VIDEO', 'outline'],
+    ]);
+
+    itemClick(submenu[1]);
+    itemClick(submenu[0]);
+    popup().callback?.();
+    itemClick(items[0]);
+    await expect(result).resolves.toEqual({ type: 'action', key: 'audio' });
+    expect(menus[0].closePopup).not.toHaveBeenCalled();
+    expect(cancel()).toBe(false);
+  });
+
+  it('omits missing icons while keeping items usable', async () => {
+    electron.getDirectoryMenuIcon.mockReturnValue(undefined);
+    const result = open();
+    const submenu = menus[0].template[2].submenu as MenuItemConstructorOptions[];
+    expect(submenu.every(item => !('icon' in item))).toBe(true);
+    itemClick(submenu[0]);
+    await expect(result).resolves.toEqual({ type: 'action', key: 'audio' });
+  });
+
+  it('rejects foreign and subframe senders before menu construction', () => {
+    const foreign = new FixtureContents();
+    expect(() => open(request(), from(foreign))).toThrow('sender');
+    expect(() => open(request(), from(owner.webContents, createFrame()))).toThrow('sender');
+    owner.webContents.mainFrame.detached = true;
+    expect(() => open()).toThrow('sender');
+    expect(electron.buildFromTemplate).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed or oversized requests without replacing the existing menu', async () => {
+    const result = open();
+    let tooDeep: unknown = { key: 'leaf', label: 'Item' };
+    for (let depth = 0; depth < 5; depth++) tooDeep = { key: 'branch', label: 'Branch', children: [tooDeep] };
+    const malformed = [
+      { ...request('other'), x: Infinity },
+      { ...request('other'), items: [{ key: 'x', label: 'x'.repeat(257) }] },
+      { ...request('other'), items: Array.from({ length: 257 }, (_, n) => ({ key: String(n), label: 'Item' })) },
+      { ...request('other'), items: [tooDeep] },
+      { ...request('other'), items: [{ key: 'x', label: 'Item', role: 'quit' }] },
+      { ...request('other'), items: [{ key: 'x', label: 'Item', icon: '__proto__' }] },
+      { ...request('other'), items: [{ key: 'x', label: 'Item', icon: '/tmp/icon.png' }] },
+      { ...request('other'), iconTheme: '/tmp/icons' },
+      { ...request('other'), items: [{ key: 'x', label: 'One' }, { key: 'x', label: 'Two' }] },
+    ];
+    for (const input of malformed) expect(() => open(input)).toThrow('request');
+    expect(() => open()).toThrow('already exists');
+    expect(electron.buildFromTemplate).toHaveBeenCalledTimes(1);
+    expect(menus[0].closePopup).not.toHaveBeenCalled();
+    cancel();
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+  });
+
+  it('cancels only the matching request from the original frame generation', async () => {
+    const result = open();
+    expect(cancel('request-b')).toBe(false);
+    expect(cancel('request-a', from(new FixtureContents()))).toBe(false);
+    const { webContents } = owner;
+    const previousFrame = webContents.mainFrame;
+    webContents.mainFrame = createFrame();
+    expect(cancel()).toBe(false);
+    webContents.mainFrame = previousFrame;
+    webContents.mainFrame.routingId += 1;
+    expect(cancel()).toBe(false);
+    webContents.mainFrame.routingId -= 1;
+    expect(cancel()).toBe(true);
+    expect(cancel()).toBe(false);
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+    expect(menus[0].closePopup).toHaveBeenCalledTimes(1);
+    expect(menus[0].closePopup).toHaveBeenCalledWith(owner);
+    expect(owner.webContents.listenerCount('destroyed')).toBe(0);
+  });
+
+  it('ignores replaced-menu callbacks and clicks without touching the replacement', async () => {
+    const previous = open();
+    const replacement = open(request('request-b'));
+    await expect(previous).resolves.toEqual({ type: 'cancel' });
+    expect(menus[0].closePopup).toHaveBeenCalledTimes(1);
+    expect(menus[0].closePopup).toHaveBeenCalledWith(owner);
+    popup(0).callback?.();
+    itemClick(menus[0].template[0]);
+    expect(cancel()).toBe(false);
+    expect(menus[1].closePopup).not.toHaveBeenCalled();
+    itemClick(menus[1].template[0]);
+    await expect(replacement).resolves.toEqual({ type: 'action', key: 'properties' });
+  });
+
+  it('does not execute a click captured before the main window was replaced', async () => {
+    const result = open();
+    mainWindow = new FixtureWindow();
+    itemClick(menus[0].template[0]);
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+  });
+
+  it.each([
+    ['navigation', (window: FixtureWindow) => window.webContents.emit('did-start-navigation', { isMainFrame: true })],
+    ['in-page navigation', (window: FixtureWindow) => window.webContents.emit('did-navigate-in-page', {}, 'app://next', true)],
+    ['crash', (window: FixtureWindow) => window.webContents.emit('render-process-gone')],
+    ['renderer destroyed', (window: FixtureWindow) => window.webContents.emit('destroyed')],
+    ['window closed', (window: FixtureWindow) => { window.isDestroyed.mockReturnValue(true); window.emit('closed'); }],
+  ])('cleans up on %s and ignores subframe navigation', async (_reason, event) => {
+    const result = open();
+    owner.webContents.emit('did-start-navigation', { isMainFrame: false });
+    owner.webContents.emit('did-navigate-in-page', {}, 'app://iframe', false);
+    expect(menus[0].closePopup).not.toHaveBeenCalled();
+    event(owner);
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+    expect(owner.webContents.eventNames()).toEqual([]);
+    expect(owner.listenerCount('closed')).toBe(0);
+  });
+
+  it('cleans up if macOS cannot open the popup', async () => {
+    electron.buildFromTemplate.mockImplementationOnce(template => {
+      const menu = createMenu(template);
+      menu.popup.mockImplementation(() => { throw Error('cannot open'); });
+      return menu;
+    });
+    await expect(open()).resolves.toEqual({ type: 'cancel' });
+    expect(cancel()).toBe(false);
+    expect(owner.webContents.eventNames()).toEqual([]);
+  });
+
+  it('registers neither IPC operation outside macOS', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    electron.handlers.clear();
+    registerDirectoryMenuIpcHandlers({ getMainWindow: () => null });
+    expect(electron.handlers.size).toBe(0);
+  });
+});

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Empty, Spin } from '@douyinfe/semi-ui';
+import { Button, Empty } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import {
   IconAlertTriangle,
@@ -288,10 +288,8 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
 
   if (loading && !snapshot) {
     return (
-      <DashboardRoot>
-        <div className="dashboard-state">
-          <Spin />
-        </div>
+      <DashboardRoot aria-busy="true">
+        <div className="dashboard-state" />
       </DashboardRoot>
     );
   }
@@ -394,14 +392,16 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
             </div>
           </div>
           <div className="composition-visual">
-            <div className="chart-field">
+            <div className="chart-field" aria-busy={storageWaiting}>
               <div className="chart-grid" aria-hidden="true" />
-              <div className="chart-header">
-                <span>{hasData ? '当前快照' : '暂无容量'}</span>
-                <strong>{formatBytes(compositionTotalBytes)}</strong>
-              </div>
+              {!storageWaiting && (
+                <div className="chart-header">
+                  <span>{hasData ? '当前快照' : '暂无容量'}</span>
+                  <strong>{formatBytes(compositionTotalBytes)}</strong>
+                </div>
+              )}
               {storageWaiting ? (
-                <div className="chart-empty">物理存储分布加载中</div>
+                <div className="chart-empty" />
               ) : storageFailed ? (
                 <div className="chart-empty error">
                   <span>{storageError}</span>

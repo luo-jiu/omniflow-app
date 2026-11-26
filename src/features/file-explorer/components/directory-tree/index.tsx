@@ -3,7 +3,9 @@ import { isNamespacedContributionId } from '@/features/extensions/contribution-r
 import { pluginManagementApi } from '@/service/plugins/plugin-management.api';
 import { getPluginCommandMenuItems, resolvePluginCommandMenuAction } from '@/features/plugin-commands/command-menu';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
-import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import React, { ReactNode, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { FileViewerTab } from '@/contexts/file-viewer.context';
+import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { Tree, Toast, Input } from '@douyinfe/semi-ui';
 import { ResourceLabel } from '@/components/business/resource-label';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
@@ -54,10 +56,14 @@ import {
 import { resolveTreeSelection } from './utils/tree-selection';
 import type { ContextMenuPosition, OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
+import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
+import { isAllowedWorkspaceTabAction, isTabNodeAction } from './context-menu/directory-menu-items';
 import type {
   DirectoryContextMenuNodeSnapshot,
   DirectoryContextMenuResult,
   OverlayContextMenuPosition,
+  WorkspaceTabMenu,
+  WorkspaceTabMenuAction,
 } from '@/service/overlay/types';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import MigrationDialog from '@/features/file-explorer/components/migration-dialog';
@@ -77,7 +83,21 @@ import { containTreeExpandDoubleClick } from '@/features/file-explorer/utils/tre
 import { useCreateFileOverlay } from '@/features/file-explorer/hooks/useCreateFileOverlay';
 import { useLibraryTreeDeletionSelection } from '../../hooks/useLibraryTreeDeletionSelection';
 
+export interface TabContextMenuRequest {
+  x: number;
+  y: number;
+  tab: FileViewerTab | null;
+  tabMenu: WorkspaceTabMenu;
+  isCurrent: () => boolean;
+  onTabAction: (action: WorkspaceTabMenuAction) => void;
+}
+
+export interface DirectoryTreeMenuHandle {
+  openTabContextMenu: (request: TabContextMenuRequest) => void;
+}
+
 interface DirectoryTreeProps {
+  menuRef?: React.Ref<DirectoryTreeMenuHandle>;
   treeData: any[];
   expandedKeys: string[];
   onExpand: (keys: string[]) => void;
@@ -173,6 +193,7 @@ function collectVisibleTreeNodes(nodes: any[], expandedKeySet: Set<string>, acc:
  * - 分割线继续左拖时，文字宽度保持不动，仅拖拽条范围加大
  */
 export default function DirectoryTree({
+  menuRef,
   treeData,
   expandedKeys,
   onExpand,
@@ -196,13 +217,27 @@ export default function DirectoryTree({
   browserModeOpen = false,
 }: DirectoryTreeProps) {
   const { closeTabByNodeId, tabs } = useFileViewer();
+  const appearance = useContext(AppearanceViewContext);
   const viewerAccountScope = useViewerAccountScope();
   const menuScopeRef = useRef(0);
+  const menuRequestRef = useRef(0);
+  const menuSessionRef = useRef<ReturnType<typeof openDirectoryContextMenu> | null>(null);
+  const dismissDirectoryMenu = useCallback(() => {
+    menuRequestRef.current += 1;
+    const session = menuSessionRef.current;
+    menuSessionRef.current = null;
+    if (session) {
+      void session.cancel().catch(error => runtimeLogger.warn('关闭目录右键菜单失败:', error));
+    }
+  }, []);
   useEffect(() => {
     pluginManagementApi.start();
     menuScopeRef.current += 1;
-    return () => { menuScopeRef.current += 1; };
-  }, [libraryId, viewerAccountScope]);
+    return () => {
+      menuScopeRef.current += 1;
+      dismissDirectoryMenu();
+    };
+  }, [libraryId, viewerAccountScope, rootNodeId, dismissDirectoryMenu]);
 
   // 外部文件拖拽：悬停高亮 & 延迟展开
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
@@ -1554,6 +1589,7 @@ export default function DirectoryTree({
       isLeaf: node.isLeaf === true,
       key: String(node.key || ''),
       label: rawName,
+      mimeType: typeof node.mimeType === 'string' ? node.mimeType : undefined,
       parentId: Number.isFinite(parentId) ? parentId : null,
       type: String(resolveNodeType(node) || node.type || ''),
     };
@@ -2064,18 +2100,12 @@ export default function DirectoryTree({
     setEditingName('');
   };
 
-  // 打开菜单：记录坐标和节点
-  const openMenu = (e: React.MouseEvent, node: any, isFolder: boolean) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    const x = e.clientX;
-    const y = e.clientY;
-    const boundaryRect = resolveTreeBoundaryRect();
+  const showContextMenu = (x: number, y: number, node: any, isFolder: boolean, tabRequest?: TabContextMenuRequest) => {
+    const boundaryRect = tabRequest ? null : resolveTreeBoundaryRect();
     const position = resolveMenuPosition(x, y, boundaryRect);
-    const deleteCount = Math.max(1, resolveDeleteSelection(node).length);
+    const deleteCount = tabRequest ? 1 : Math.max(1, resolveDeleteSelection(node).length);
     const menuScope = menuScopeRef.current;
-    const commandNodeIds = node && !isFolder
+    const commandNodeIds = !tabRequest && node && !isFolder
       ? [...new Set(selectedNodeIds.includes(Number(node.id)) ? selectedNodeIds : [Number(node.id)])]
       : [];
     const fileCount = commandNodeIds.every(id => resolveNodeType(findNodeById(treeDataRef.current || [], id)) === 'file')
@@ -2085,30 +2115,45 @@ export default function DirectoryTree({
 
     void (async () => {
       let result: DirectoryContextMenuResult;
+      let session: ReturnType<typeof openDirectoryContextMenu> | null = null;
 
       try {
-        result = await openOverlay('directory-context-menu', {
+        session = openDirectoryContextMenu({
           boundaryRect,
           deleteCount,
           pluginCommands,
+          tabMenu: tabRequest?.tabMenu,
           isFolder,
           node: createContextMenuNodeSnapshot(node),
           position: position as OverlayContextMenuPosition,
           submenuPreferredHorizontal: browserModeOpen ? 'left' : 'right',
           x,
           y,
-        });
+        }, appearance?.iconThemeId === 'omniflow.outline' ? 'outline' : 'material');
+        menuSessionRef.current = session;
+        result = await session.result;
       } catch (error: any) {
+        if (menuSessionRef.current !== session) return;
+        menuSessionRef.current = null;
         runtimeLogger.error('打开目录右键菜单失败:', error);
         Toast.error(error?.message || '打开右键菜单失败');
         return;
       }
 
-      if (result.type !== 'action' || menuScopeRef.current !== menuScope) {
+      if (menuSessionRef.current !== session) return;
+      menuSessionRef.current = null;
+      if (result.type !== 'action' || menuScopeRef.current !== menuScope || tabRequest && !tabRequest.isCurrent()) {
         return;
       }
 
       try {
+        if (tabRequest) {
+          if (isAllowedWorkspaceTabAction(result.action, tabRequest.tabMenu)) {
+            tabRequest.onTabAction(result.action);
+            return;
+          }
+          if (!node || !isTabNodeAction(result.action)) return;
+        }
         const pluginCommandId = resolvePluginCommandMenuAction(result.action, pluginCommands,
           getPluginCommandMenuItems(pluginManagementApi.getSnapshot(), fileCount));
         if (pluginCommandId) {
@@ -2131,6 +2176,40 @@ export default function DirectoryTree({
       }
     })();
   };
+
+  const openMenu = (event: React.MouseEvent, node: any, isFolder: boolean) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dismissDirectoryMenu();
+    showContextMenu(event.clientX, event.clientY, node, isFolder);
+  };
+
+  useImperativeHandle(menuRef, () => ({
+    openTabContextMenu(request) {
+      dismissDirectoryMenu();
+      const opening = menuRequestRef.current;
+      void (async () => {
+        const tab = request.tab;
+        const nodeId = tab?.nodeId;
+        let node = null;
+        if (tab?.libraryId === libraryId && typeof nodeId === 'number' && Number.isSafeInteger(nodeId) && nodeId > 0) {
+          node = findNodeById(treeDataRef.current, nodeId);
+          if (!node) {
+            try {
+              const detail = await fetchNodeDetailById(nodeId);
+              if (detail.id === nodeId && detail.libraryId === libraryId) {
+                node = { ...detail, key: `${detail.parentId}:${detail.id}`, label: detail.name, isLeaf: detail.type === 'file' };
+              }
+            } catch (error) {
+              runtimeLogger.warn('标签对应节点详情不可用:', error);
+            }
+          }
+        }
+        if (menuRequestRef.current !== opening || !request.isCurrent()) return;
+        showContextMenu(request.x, request.y, node, node !== null && resolveNodeType(node) === 'dir', request);
+      })();
+    },
+  }));
 
   // 行 label 渲染
   const renderLabel = (label?: ReactNode, treeNode?: any): ReactNode => {

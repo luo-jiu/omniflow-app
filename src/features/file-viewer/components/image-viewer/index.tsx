@@ -1,5 +1,5 @@
 import React, { useState, WheelEvent, MouseEvent, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Popover, Spin, Toast } from '@douyinfe/semi-ui';
+import { Popover, Toast } from '@douyinfe/semi-ui';
 import { IconCrop } from '@douyinfe/semi-icons';
 import { ImageViewerWrapper } from './style';
 import ContextMenu, { ContextMenuItem } from '@/components/ui/context-menu';
@@ -82,7 +82,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const [previewUrl, setPreviewUrl] = useState('');
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [isPanMode, setIsPanMode] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -115,6 +114,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   zoomRef.current = zoom;
   const isHeic = useMemo(() => isHeicFile(fileName), [fileName]);
   const imageUrl = isHeic ? previewUrl : url;
+  const previewPending = isHeic && !imageUrl && !previewError;
 
   const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
@@ -281,7 +281,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     setPreviewUrl('');
     setPreviewError(null);
     if (!isHeic) {
-      setPreviewLoading(false);
       return () => {
         cancelled = true;
       };
@@ -289,7 +288,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
     const api = window.electronAPI?.prepareImagePreview;
     if (!api) {
-      setPreviewLoading(false);
       setPreviewError('当前环境不支持 HEIC 预览');
       return () => {
         cancelled = true;
@@ -297,7 +295,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     }
 
     async function preparePreview() {
-      setPreviewLoading(true);
       try {
         const result = await api({
           nodeId: nodeId || undefined,
@@ -318,10 +315,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         runtimeLogger.warn('普通图片查看器生成 HEIC 预览失败:', error);
         if (!cancelled) {
           setPreviewError(error?.message || '生成 HEIC 预览失败');
-        }
-      } finally {
-        if (!cancelled) {
-          setPreviewLoading(false);
         }
       }
     }
@@ -602,6 +595,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       <div
         ref={containerRef}
         className="image-container"
+        aria-busy={previewPending}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -621,17 +615,8 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
               transition: 'none'
             }}
           />
-        ) : (
-          <div className="image-preview-placeholder">
-            {previewLoading ? (
-              <>
-                <Spin />
-                <span>正在生成 HEIC 预览...</span>
-              </>
-            ) : (
-              <span>{previewError || '无法预览图片'}</span>
-            )}
-          </div>
+        ) : previewPending ? null : (
+          <div className="image-preview-placeholder">{previewError || '无法预览图片'}</div>
         )}
         {cropMode ? (
           <ImageCropOverlay
@@ -645,7 +630,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         ) : null}
       </div>
 
-      {fileName && (
+      {fileName && !previewPending && (
         <div className="viewer-floating-bar">
           <span className="info-tag">{fileName}</span>
           <span className="scale-tag">{(zoom * 100).toFixed(0)}%</span>

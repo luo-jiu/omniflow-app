@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Slider, Spin } from '@douyinfe/semi-ui';
+import { Modal, Slider } from '@douyinfe/semi-ui';
 import {
   batchGetFileLinks,
   fetchNodeDetailById,
@@ -297,7 +297,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
   const [pages, setPages] = useState<ComicPageItem[]>([]);
   const [visibleCount, setVisibleCount] = useState(0);
-  const [listLoading, setListLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [scrollWidth, setScrollWidth] = useState(0);
   const [restoreTick, setRestoreTick] = useState(0);
@@ -1854,10 +1854,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
   if (listLoading) {
     return (
-      <ComicViewerWrapper>
-        <div className="state-empty">
-          <Spin size="large" tip="漫画目录加载中..." />
-        </div>
+      <ComicViewerWrapper aria-busy="true">
         <FloatingViewerDock label="漫画" title={displayTitle} icon="book" placement="right" hideIdentity><ViewerOptionsButton /></FloatingViewerDock>
       </ComicViewerWrapper>
     );
@@ -1916,8 +1913,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                     }}
                   />
                 ) : page ? (
-                  <div className="flip-image-skeleton">
-                    {page.status === 'error' ? '加载失败' : <Spin size="middle" />}
+                  <div className="flip-image-skeleton" aria-busy={page.status !== 'error'}>
+                    {page.status === 'error' ? '加载失败' : null}
                   </div>
                 ) : (
                   <div className="flip-image-empty" />
@@ -1965,8 +1962,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                     }}
                   />
                 ) : (
-                  <div className="page-skeleton">
-                    {page.status === 'error' ? '加载失败' : <Spin size="middle" />}
+                  <div className="page-skeleton" aria-busy={page.status !== 'error'}>
+                    {page.status === 'error' ? '加载失败' : null}
                   </div>
                 )}
               </article>

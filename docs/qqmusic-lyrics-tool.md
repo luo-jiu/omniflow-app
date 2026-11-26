@@ -1,6 +1,6 @@
 # QQ 音乐歌词工具
 
-更新时间：2026-08-23
+更新时间：2026-11-20
 
 ## 1. 目标
 
@@ -31,6 +31,8 @@ QQMusicMac 数据库路径：
 
 两库始终以 SQLite `OPEN_READONLY` 打开，每次操作完成后关闭连接。不写回 QQ 音乐，不读取 Cookie、账号、Keychain 或网络接口。
 
+macOS 的应用数据保护可能允许检查文件是否存在，同时拒绝实际打开数据库。状态检查须对两个数据库执行轻量的只读 SQLite 查询，打开失败时区分权限拒绝和其他读取错误。权限拒绝时，工具提供原生目录选择器，由用户确认上面两个数据库所在的 `QQMusicMac` 目录。Electron main 仅接受预期目录，立即复查原路径并在可读时恢复当前范围的歌曲列表。授权依赖 macOS 当前应用会话，重新启动后仍受系统权限约束。macOS 安装包通过 `NSAppDataUsageDescription` 说明读取目的。
+
 ## 3. 缓存与解码
 
 搜索从 `SONGS` 读取 `id / K_SONG_RESERVE1 / name / singer`，再批量检查 Cache keys：
@@ -54,15 +56,17 @@ QQMusicMac 数据库路径：
 
 Bridge：`window.electronQQMusicLyrics`
 
-- `status()`：返回平台、支持状态、两个数据库路径与存在性。
+- `status()`：返回平台、支持状态、两个数据库路径与存在性，探测失败时附带错误码和消息。
+- `requestCacheAccess()`：打开绑定到主窗口的系统目录选择器，目录确认后返回重新检查的状态。取消返回成功且数据为 `null`，选错目录返回 `INVALID_REQUEST`。
 - `search({ query, singer, limit, offset, cachedOnly })`：返回歌曲和缓存种类，输入使用参数化 SQL，limit 限制为 `1..50`，offset 最大为 `100000`，超过上限明确返回 `INVALID_REQUEST`，不得钳位后重复上一页；`cachedOnly=true` 时按歌词缓存最近访问顺序只返回已有主 QRC 的歌曲，并通过 offset 分页。列表查询只读取缓存 key、size 和数据库侧 `length(data)`，不把 QRC/LRC BLOB 载入内存；只有预览指定歌曲时才读取对应 QRC payload。
 - `preview(songId)`：返回歌曲、安全文件名和解密后的 `qrcXml`。
 
-`search/preview` 使用 `{ ok, data | error }`，错误码包括：
+`requestCacheAccess/search/preview` 使用 `{ ok, data | error }`，错误码包括：
 
 - `UNSUPPORTED_PLATFORM`
 - `LIBRARY_DATABASE_MISSING`
 - `CACHE_DATABASE_MISSING`
+- `DATABASE_ACCESS_DENIED`
 - `DATABASE_READ_FAILED`
 - `INVALID_REQUEST`
 - `SONG_NOT_FOUND`

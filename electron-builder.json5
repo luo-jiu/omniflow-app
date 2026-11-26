@@ -90,7 +90,8 @@
     ],
     "extendInfo": {
       "CFBundleName": "Omniflow",
-      "CFBundleDisplayName": "Omniflow"
+      "CFBundleDisplayName": "Omniflow",
+      "NSAppDataUsageDescription": "OmniFlow 需要只读访问 QQ 音乐的本地曲库和歌词缓存，以查找和预览歌词。"
     },
     "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
   },

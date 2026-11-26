@@ -177,9 +177,9 @@ export function AudioDockProgress({
             pathLength={1}
             strokeDasharray="1 1"
             strokeDashoffset={1 - ratio}
-            visibility={ratio > 0 ? 'visible' : 'hidden'}
+            visibility={ratio > 0 ? 'inherit' : 'hidden'}
           />
-          <path className="audio-dock-progress-hit" d={geometry.path} fill="none" stroke="transparent" strokeWidth={14} pointerEvents={enabled ? 'stroke' : 'none'} />
+          <path className="audio-dock-progress-hit" d={geometry.path} fill="none" stroke="transparent" strokeWidth={14} pointerEvents={enabled ? 'visibleStroke' : 'none'} />
         </svg>
       )}
     </div>

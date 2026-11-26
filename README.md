@@ -34,6 +34,8 @@ See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for source, usage, and li
 
 ## Development
 
+本地开发使用 Node.js 22.12 或更新版本。Electron 43 首次启动时下载运行时，也可以在安装依赖后用 `npm exec -- install-electron` 预先下载。
+
 ```bash
 npm install
 npm run build
@@ -66,6 +68,8 @@ VITE_STORAGE_ORIGINS="http://<windows-minio>:9000 http://<mac-minio>:9000"
 `vite.config.ts` 会把 API、WebSocket 和存储 origin 同时写入 dev server CSP 与构建后的 HTML；修改网络地址时不要直接手改 `index.html` 中的固定主机名。
 
 本机常用启动脚本在 `~/script/omniflow-app.sh`。默认 `dev` 会随代码修改刷新；`stable` 跑已构建的 `dist`，并通过独立 `userData` 目录和 dev 隔离。
+
+WebStorm 可添加 npm 运行配置，选择项目根目录的 `package.json`、`run` 命令和 `dev` 脚本，Node 运行时与软件包管理器使用本机项目设置。运行按钮会执行 `predev` 并自动启动 Vite 与 Electron，停止按钮用于结束开发进程。Go 后端需另外启动，开发版默认连接本机 `8850` 端口。
 
 ## Documentation
 

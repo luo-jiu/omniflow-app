@@ -14,6 +14,7 @@ import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMa
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
 import { registerAppearanceIpc } from './service/appearanceIpc'
 import { registerWindowControlIpcHandlers } from './service/windowControlIpc'
+import { registerDirectoryMenuIpcHandlers } from './service/directoryMenuIpc'
 import { installMainWindowNavigationGuard } from './service/mainWindowNavigation'
 import {
   getMainWindowBackgroundColor,
@@ -497,7 +498,7 @@ registerPluginScheme()
 app.whenReady().then(async () => {
   const appIconPath = getAppIconPath()
   if (appIconPath && process.platform === 'darwin') {
-    app.dock.setIcon(appIconPath)
+    app.dock?.setIcon(appIconPath)
   }
 
   embeddedBrowserMainController.configureSession()
@@ -520,6 +521,7 @@ app.whenReady().then(async () => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
   registerIpcHandlers({ getMainWindow: () => mainWindow })
+  registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow })
   if (process.platform === 'darwin') {
     const manager = new PluginManager(path.join(app.getPath('userData'), 'plugins-v1'), path.join(process.env.APP_ROOT, 'dist-plugins/csv'), process.env.OMNIFLOW_DISABLE_THIRD_PARTY === '1' || app.commandLine.hasSwitch('disable-third-party-plugins'))
     await manager.initialize()

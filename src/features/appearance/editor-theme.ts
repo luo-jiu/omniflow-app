@@ -10,7 +10,7 @@ const colorVariable = (token: ColorToken) => `var(${COLOR_CSS_VARIABLES[token]})
 export function editorAppearanceExtension(view: ThemeView) {
   return [EditorView.theme({
     '&': { backgroundColor: colorVariable('editor.background'), color: colorVariable('editor.text') },
-    '.cm-gutters': { backgroundColor: colorVariable('editor.background'), color: colorVariable('editor.gutter'), borderRightColor: colorVariable('border.default') },
+    '.cm-gutters': { backgroundColor: colorVariable('editor.background'), color: colorVariable('editor.gutter') },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: colorVariable('editor.cursor') },
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: colorVariable('editor.selection') },
     // Match CodeMirror's focused selection selector so its built-in theme

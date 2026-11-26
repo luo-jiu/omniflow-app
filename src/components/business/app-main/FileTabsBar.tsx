@@ -1,5 +1,6 @@
-import React, { useLayoutEffect } from 'react';
+import React from 'react';
 import styled from 'styled-components';
+import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { FileQuestion } from 'lucide-react';
 import { LOCAL_PREVIEW_PREFIX } from '@/features/file-viewer/services/local-preview';
@@ -8,12 +9,14 @@ import {
   getDirectoryBuiltInIcon,
   getFileNodeIcon,
 } from '@/features/file-explorer/utils/file-node-icon';
+import { moveFileTab, useFileTabDrag, type FileTabDropTarget } from './use-file-tab-drag';
 
 interface FileTabsBarProps {
   tabs: FileViewerTab[];
   activeTabId: string | null;
   onActivate: (tabId: string) => void;
   onClose: (tabId: string) => void;
+  onContextMenu?: (event: React.MouseEvent<HTMLDivElement>, item: FileTabsBarItem | null) => void;
   onReorder: (draggedTabId: string, targetTabId: string, position: 'before' | 'after') => void;
   onItemReorder?: (draggedItemId: string, targetItemId: string, position: 'before' | 'after') => void;
   itemOrder?: string[];
@@ -28,7 +31,7 @@ export type FileTabsBarExtraTab = {
   onClose: () => void;
 };
 
-type FileTabsBarItem =
+export type FileTabsBarItem =
   | { id: string; kind: 'file'; tab: FileViewerTab }
   | { id: string; kind: 'extra'; tab: FileTabsBarExtraTab };
 
@@ -37,20 +40,22 @@ type ClosingTabSnapshot = {
   index: number;
 };
 
-type TabLayoutSnapshot = {
-  left: number;
-};
-
-const DRAG_START_THRESHOLD_PX = 4;
-const REORDER_MIN_STEP_PX = 14;
-const REORDER_COOLDOWN_MS = 90;
-const MIDPOINT_GUARD_RATIO = 0.16;
-const TAB_LAYOUT_FLIP_DURATION_MS = 180;
 const TAB_CLOSE_COLLAPSE_MS = 160;
 const TAB_CLOSE_REMOVE_DELAY_MS = TAB_CLOSE_COLLAPSE_MS + 70;
 const TAB_TOP_SCROLLBAR_HEIGHT = 7;
-const TAB_DEFAULT_WIDTH = 168;
-const TAB_MIN_WIDTH = 96;
+const TAB_STRIP_START_PADDING = 2;
+const TAB_STRIP_HEIGHT = 30;
+const TAB_SCROLL_FADE_WIDTH = 42;
+const TAB_MIN_WIDTH = 88;
+const TAB_HORIZONTAL_PADDING = 7;
+const TAB_CONTENT_GAP = 6;
+const TAB_ICON_SIZE = 16;
+const TAB_CLOSE_SIZE = 20;
+const TAB_NAME_FONT_SIZE = 12;
+const TAB_NAME_FULL_WIDTH_CHARACTERS = 128;
+const TAB_CHROME_WIDTH = 2 * (TAB_HORIZONTAL_PADDING + 1 + TAB_CONTENT_GAP) + TAB_ICON_SIZE + TAB_CLOSE_SIZE;
+const TAB_NAME_MAX_WIDTH = TAB_NAME_FONT_SIZE * TAB_NAME_FULL_WIDTH_CHARACTERS;
+const TAB_MAX_WIDTH = TAB_CHROME_WIDTH + TAB_NAME_MAX_WIDTH;
 // Match the toolbar's right inset (7 + 4) and half of its 28px refresh button.
 const TAB_OVERFLOW_BUTTON_WIDTH = 50;
 const TAB_OVERFLOW_GAP = 4;
@@ -75,11 +80,13 @@ const TAB_MEMORY_FALLBACK_BY_TYPE: Record<string, number> = {
 };
 
 const TabsFrame = styled.div`
+  --file-tabs-bg: var(--app-bg);
   width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
   position: relative;
+  background: var(--file-tabs-bg);
 `;
 
 const TabsTopScroll = styled.div<{ $visible: boolean }>`
@@ -134,30 +141,20 @@ const TabsContainer = styled.div`
   position: relative;
   margin-top: 2px;
   padding-top: 1px;
-  padding-bottom: 4px;
-
-  &::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-    background: var(--app-border);
-    pointer-events: none;
-    z-index: 1;
-  }
+  padding-bottom: 3px;
+  border-bottom: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
 `;
 
-const TabsWrapper = styled.div`
+const TabsWrapper = styled.div<{ $endPadding: number }>`
+  position: relative;
   width: auto;
   min-width: 0;
   flex: 1 1 auto;
-  height: 30px;
+  height: ${TAB_STRIP_HEIGHT}px;
   display: flex;
   align-items: center;
   gap: 0;
-  padding: 0 ${TAB_OVERFLOW_BUTTON_WIDTH + 5}px 0 2px;
+  padding: 0 ${({ $endPadding }) => $endPadding}px 0 ${TAB_STRIP_START_PADDING}px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -168,72 +165,178 @@ const TabsWrapper = styled.div`
   }
 `;
 
+const TabScrollFade = styled.div<{ $edge: 'left' | 'right'; $overflowInset: number }>`
+  position: absolute;
+  top: 1px;
+  bottom: 3px;
+  ${({ $edge, $overflowInset }) => $edge === 'left' ? 'left: 0;' : `right: ${$overflowInset}px;`}
+  width: min(${TAB_SCROLL_FADE_WIDTH}px, calc((100% - ${({ $overflowInset }) => $overflowInset}px) / 2));
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(
+    to ${({ $edge }) => $edge},
+    transparent 48%,
+    color-mix(in srgb, var(--file-tabs-bg) 43%, transparent) 83%,
+    var(--file-tabs-bg)
+  );
+`;
+
+const TAB_SCROLL_BLUR_LAYERS = [
+  { radius: 2, stops: [[0.06, 0], [0.26, 0.18], [0.62, 0.72], [1, 1]] },
+  { radius: 6, stops: [[0.34, 0], [0.52, 0.16], [0.78, 0.72], [1, 1]] },
+] as const;
+
+function tabBlurMaskImage(
+  stops: readonly (readonly [position: number, opacity: number])[],
+  viewportWidth: number,
+  overflowInset: number,
+  hiddenAtLeft: boolean,
+  hiddenAtRight: boolean,
+) {
+  const contentWidth = viewportWidth - overflowInset;
+  const fadeWidth = Math.min(TAB_SCROLL_FADE_WIDTH, contentWidth / 2);
+  const left = hiddenAtLeft
+    ? [...stops].reverse().map(([position, opacity]) => [(1 - position) * fadeWidth, opacity])
+    : [];
+  const right = hiddenAtRight
+    ? stops.map(([position, opacity]) => [contentWidth - (1 - position) * fadeWidth, opacity])
+    : [];
+  const gradient = [...left, ...right].map(([x, opacity]) => (
+    `<stop offset="${x / viewportWidth}" stop-opacity="${opacity}"/>`
+  )).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${viewportWidth}" height="${TAB_STRIP_HEIGHT}"><defs><linearGradient id="fade">${gradient}</linearGradient></defs><rect width="100%" height="100%" fill="url(#fade)"/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+function TabScrollBlurFilter({ id, masks }: { id: string; masks: string[] }) {
+  return (
+    <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
+      <filter id={id} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        {/* Blend the rendered tabs directly so the compositor cannot clip a backdrop to a rectangle. */}
+        {TAB_SCROLL_BLUR_LAYERS.map(({ radius }, index) => {
+          const previous = index === 0 ? 'SourceGraphic' : `blend-${index - 1}`;
+          return (
+            <React.Fragment key={radius}>
+              <feImage href={masks[index]} preserveAspectRatio="none" result={`mask-${index}`} />
+              <feGaussianBlur in="SourceGraphic" stdDeviation={radius} result={`blur-${index}`} />
+              <feComposite in={`blur-${index}`} in2={`mask-${index}`} operator="in" result={`blurred-${index}`} />
+              <feComposite in={previous} in2={`mask-${index}`} operator="out" result={`remaining-${index}`} />
+              {/* The two copies already carry complementary alpha weights. */}
+              <feComposite in={`blurred-${index}`} in2={`remaining-${index}`} operator="arithmetic" k2={1} k3={1} result={`blend-${index}`} />
+            </React.Fragment>
+          );
+        })}
+      </filter>
+    </svg>
+  );
+}
+
+const Name = styled.span`
+  min-width: 0;
+  flex: 1;
+  font-size: ${TAB_NAME_FONT_SIZE}px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+`;
+
+const CloseButton = styled.button`
+  flex-shrink: 0;
+  width: ${TAB_CLOSE_SIZE}px;
+  height: ${TAB_CLOSE_SIZE}px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--semi-color-text-2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+
+  &:hover {
+    color: var(--semi-color-danger);
+    background: color-mix(in srgb, var(--semi-color-danger) 12%, transparent);
+  }
+
+  ${focusVisibleStyles}
+`;
+
 const TabButton = styled.div<{
   $external?: boolean;
   $active: boolean;
-  $dropBefore?: boolean;
-  $dropAfter?: boolean;
-  $dragging?: boolean;
+  $suspendHover?: boolean;
   $closing?: boolean;
 }>`
+  box-sizing: border-box;
   height: 30px;
-  width: ${TAB_DEFAULT_WIDTH}px;
+  width: max-content;
+  max-width: ${TAB_MAX_WIDTH}px;
   min-width: ${TAB_MIN_WIDTH}px;
-  flex: 0 1 ${TAB_DEFAULT_WIDTH}px;
+  flex: 0 0 auto;
+  interpolate-size: allow-keywords;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: 1px solid ${({ $active }) => ($active ? 'var(--semi-color-primary)' : 'var(--app-border)')};
-  background: ${({ $active }) => ($active ? 'var(--app-control-selected-bg)' : 'var(--app-bg-elevated)')};
+  gap: ${TAB_CONTENT_GAP}px;
+  border: 1px solid ${({ $active }) => ($active ? 'var(--semi-color-primary)' : 'transparent')};
+  background-color: ${({ $active }) => ($active ? 'var(--app-control-selected-bg)' : 'transparent')};
   color: var(--app-text);
   border-radius: 8px;
-  padding: 0 7px;
+  padding: 0 ${TAB_HORIZONTAL_PADDING}px;
   margin-right: ${TAB_OVERFLOW_GAP}px;
   cursor: pointer;
   overflow: hidden;
   transition:
     width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
     min-width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
-    flex-basis ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
     padding ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-right ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right ${({ $closing }) => ($closing ? TAB_CLOSE_COLLAPSE_MS : 0)}ms cubic-bezier(0.22, 1, 0.36, 1),
     border-left-width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
     border-right-width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.15s ease,
-    background 0.15s ease,
-    transform 0.15s ease,
-    opacity 0.15s ease;
+    background-color 0.15s ease,
+    opacity ${({ $closing }) => ($closing ? '0.15s' : '0s')} ease;
   user-select: none;
   position: relative;
 
-  ${({ $external, $active }) => $external ? `
-    background: color-mix(in srgb, #ed8b24 ${$active ? '32%' : '18%'}, var(--app-bg-elevated));
-    border-color: ${$active ? '#ed8b24' : 'color-mix(in srgb, #ed8b24 55%, var(--app-border))'};
-    &:hover { border-color: #ed8b24; }
-  ` : ''}
-
-  &:hover {
-    border-color: var(--semi-color-primary);
+  /* Cap the intrinsic flex basis, including for unusually long names. */
+  & > ${Name} {
+    flex-basis: auto;
+    max-width: ${TAB_NAME_MAX_WIDTH}px;
   }
 
-  ${({ $dropBefore }) => $dropBefore ? `
-    box-shadow: inset 2px 0 0 var(--semi-color-primary);
+  ${({ $suspendHover }) => $suspendHover ? '' : '&:hover,'}
+  &:focus-visible {
+    background-color: ${({ $active }) => ($active ? 'var(--app-control-selected-bg)' : 'var(--app-hover-bg)')};
+  }
+
+  ${({ $external, $active, $suspendHover }) => $external ? `
+    background-color: color-mix(in srgb, #ed8b24 ${$active ? '32%' : '7%'}, var(--file-tabs-bg));
+    border-color: ${$active ? '#ed8b24' : 'transparent'};
+    ${$suspendHover ? '' : '&:hover,'}
+    &:focus-visible {
+      background-color: color-mix(in srgb, #ed8b24 ${$active ? '32%' : '14%'}, var(--file-tabs-bg));
+    }
   ` : ''}
 
-  ${({ $dropAfter }) => $dropAfter ? `
-    box-shadow: inset -2px 0 0 var(--semi-color-primary);
-  ` : ''}
+  ${({ $active, $closing, $suspendHover }) => $closing ? '' : `
+    ${$active ? `& > ${CloseButton},` : ''}
+    ${$suspendHover ? '' : `&:hover > ${CloseButton},`}
+    &:focus-within > ${CloseButton} {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  `}
 
-  ${({ $dragging }) => $dragging ? `
-    opacity: 0.45;
-    transform: scale(0.985);
-    z-index: 2;
-  ` : ''}
+  ${focusVisibleStyles}
 
   ${({ $closing }) => $closing ? `
     width: 0;
     min-width: 0;
-    flex-basis: 0;
     padding-left: 0;
     padding-right: 0;
     border-color: transparent;
@@ -251,8 +354,8 @@ const TabButton = styled.div<{
 
 const TabIconSlot = styled.span`
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
+  width: ${TAB_ICON_SIZE}px;
+  height: ${TAB_ICON_SIZE}px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -263,50 +366,36 @@ const TabIconSlot = styled.span`
   }
 `;
 
-const DragGhost = styled.div`
+const TabSlot = styled.div`
+  flex: 0 0 auto;
+  min-width: ${TAB_MIN_WIDTH}px;
+  max-width: ${TAB_MAX_WIDTH}px;
+  height: 30px;
+  margin-right: ${TAB_OVERFLOW_GAP}px;
+  border-radius: 8px;
+  background-color: var(--app-hover-bg);
+  pointer-events: none;
+
+  &:last-child {
+    margin-right: 0;
+  }
+`;
+
+const DragGhost = styled(TabButton)`
   position: fixed;
+  left: 0;
+  top: 0;
   pointer-events: none;
   z-index: 9999;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--semi-color-primary);
-  background: var(--app-control-selected-bg);
-  color: var(--app-text);
-  border-radius: 8px;
-  padding: 0 7px;
+  margin-right: 0;
+  transition: none;
+  transform-origin: left top;
+  will-change: transform;
+  ${({ $active, $external }) => $active || $external ? '' : `
+    background-color: var(--app-bg-elevated);
+    border-color: var(--app-border);
+  `}
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
-`;
-
-const Name = styled.span`
-  min-width: 0;
-  flex: 1;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-`;
-
-const CloseButton = styled.button`
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: var(--semi-color-text-2);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-
-  &:hover {
-    color: var(--semi-color-danger);
-    background: color-mix(in srgb, var(--semi-color-danger) 12%, transparent);
-  }
 `;
 
 function normalizeTabTypeForIcon(tabTypeLabel: string): string {
@@ -376,17 +465,17 @@ function getFileTabIcon(tab: FileViewerTab): React.ReactNode {
   });
 }
 
-function FileTabIcon({ tab }: { tab: FileViewerTab }) {
+function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; showTooltip?: boolean }) {
   return (
-    <TabIconSlot title={getTabTypeLabel(tab)}>
+    <TabIconSlot title={showTooltip ? getTabTypeLabel(tab) : undefined}>
       {getFileTabIcon(tab)}
     </TabIconSlot>
   );
 }
 
-function SystemTabIcon() {
+function SystemTabIcon({ showTooltip = true }: { showTooltip?: boolean }) {
   return (
-    <TabIconSlot title="系统">
+    <TabIconSlot title={showTooltip ? '系统' : undefined}>
       {getFileNodeIcon('env', '.env')}
     </TabIconSlot>
   );
@@ -402,11 +491,7 @@ const OverflowSlot = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--app-bg) 0%, transparent),
-    var(--app-bg) 24%
-  );
+  background: var(--file-tabs-bg);
   pointer-events: none;
 `;
 
@@ -616,30 +701,28 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   activeTabId,
   onActivate,
   onClose,
+  onContextMenu,
   onReorder,
   onItemReorder,
   itemOrder,
   extraTabs = [],
 }) => {
-  const [draggingTabId, setDraggingTabId] = React.useState<string | null>(null);
-  const [dropTarget, setDropTarget] = React.useState<{ tabId: string; position: 'before' | 'after' } | null>(null);
-  const [dragGhost, setDragGhost] = React.useState<{ left: number; top: number; width: number } | null>(null);
-  const [hasHorizontalOverflow, setHasHorizontalOverflow] = React.useState(false);
-  const [tabsScrollWidth, setTabsScrollWidth] = React.useState(0);
+  const [scrollIndicators, setScrollIndicators] = React.useState({
+    width: 0,
+    viewportWidth: 0,
+    hasOverflow: false,
+    hiddenAtLeft: false,
+    hiddenAtRight: false,
+  });
+  const { width: tabsScrollWidth, viewportWidth, hasOverflow: hasHorizontalOverflow, hiddenAtLeft, hiddenAtRight } = scrollIndicators;
+  const scrollBlurId = React.useId();
   const [overflowMenuTabIds, setOverflowMenuTabIds] = React.useState<string[]>([]);
   const [overflowMenuOpen, setOverflowMenuOpen] = React.useState(false);
-  const [reorderTick, setReorderTick] = React.useState(0);
   const [closingItemSnapshots, setClosingItemSnapshots] = React.useState<Map<string, ClosingTabSnapshot>>(
     () => new Map(),
   );
-  const blockClickUntilRef = React.useRef(0);
-  const lastReorderSignatureRef = React.useRef('');
-  const lastReorderAtRef = React.useRef(0);
-  const tabLayoutSnapshotRef = React.useRef<Map<string, TabLayoutSnapshot>>(new Map());
-  const pendingTabLayoutSnapshotRef = React.useRef<Map<string, TabLayoutSnapshot> | null>(null);
-  const mouseMoveListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const mouseUpListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
   const topScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const lastProgrammaticTopScroll = React.useRef<number | null>(null);
   const tabsWrapperRef = React.useRef<HTMLDivElement | null>(null);
   const overflowMenuRef = React.useRef<HTMLDivElement | null>(null);
   const overflowTriggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -654,17 +737,6 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   const [tabMemorySamples, setTabMemorySamples] = React.useState<Record<string, { bytes: number; sampledAt: number }>>(
     {},
   );
-  const pendingDragRef = React.useRef<{
-    tabId: string;
-    startX: number;
-    started: boolean;
-    grabOffsetX: number;
-    ghostTop: number;
-    ghostWidth: number;
-    lastReorderClientX: number | null;
-    lastDropTarget: { tabId: string; position: 'before' | 'after' } | null;
-  } | null>(null);
-
   const baseTabItems = React.useMemo<FileTabsBarItem[]>(() => [
     ...tabs.map(tab => ({ id: tab.id, kind: 'file' as const, tab })),
     ...extraTabs.map(tab => ({ id: tab.id, kind: 'extra' as const, tab })),
@@ -692,7 +764,36 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     extraTabs.find(tab => tab.active)?.id ?? null
   ), [extraTabs]);
   const activeScrollTargetId = activeTabId ?? activeExtraTabId;
-  const liveTabItemIds = React.useMemo(() => new Set(tabItems.map(item => item.id)), [tabItems]);
+  const overflowInset = tabItems.length > 1 ? TAB_OVERFLOW_BUTTON_WIDTH : 0;
+  const tabEndPadding = overflowInset ? overflowInset + 5 : TAB_STRIP_START_PADDING;
+  const blurMasks = React.useMemo(() => {
+    if ((!hiddenAtLeft && !hiddenAtRight) || viewportWidth <= overflowInset) return null;
+    return TAB_SCROLL_BLUR_LAYERS.map(({ stops }) => (
+      tabBlurMaskImage(stops, viewportWidth, overflowInset, hiddenAtLeft, hiddenAtRight)
+    ));
+  }, [hiddenAtLeft, hiddenAtRight, overflowInset, viewportWidth]);
+  const tabItemIds = React.useMemo(() => tabItems.map(item => item.id), [tabItems]);
+  const liveTabItemIds = React.useMemo(() => new Set(tabItemIds), [tabItemIds]);
+  const commitTabDrop = React.useCallback((tabId: string, target: FileTabDropTarget) => {
+    const next = moveFileTab(tabItems, tabId, target);
+    if (next === tabItems) return;
+    onItemReorder?.(tabId, target.tabId, target.position);
+    const fileOrder = next.filter(item => item.kind === 'file');
+    const fileIndex = fileOrder.findIndex(item => item.id === tabId);
+    if (fileIndex === -1 || tabs[fileIndex]?.id === tabId) return;
+    const neighbor = fileIndex > 0 ? fileOrder[fileIndex - 1] : fileOrder[1];
+    if (neighbor) onReorder(tabId, neighbor.id, fileIndex > 0 ? 'after' : 'before');
+  }, [onItemReorder, onReorder, tabItems, tabs]);
+  const { preview: dragPreview, liftRef, onPointerDown: handleTabPointerDown, ignoreMouseClickRef } = useFileTabDrag({
+    itemIds: tabItemIds,
+    wrapperRef: tabsWrapperRef,
+    tabElements: tabButtonRefMap.current,
+    tabGap: TAB_OVERFLOW_GAP,
+    overflowInset,
+    onDrop: commitTabDrop,
+  });
+  const [hoverHintsSuspended, setHoverHintsSuspended] = React.useState(false);
+  const showHoverHints = !hoverHintsSuspended && !dragPreview;
   const exitingItemIds = React.useMemo(() => {
     const ids = new Set<string>();
     closingItemSnapshots.forEach((_, itemId) => {
@@ -702,40 +803,50 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     });
     return ids;
   }, [closingItemSnapshots, liveTabItemIds]);
+  const previewTabId = dragPreview?.tabId;
+  const previewTarget = dragPreview?.target ?? null;
   const renderedTabItems = React.useMemo(() => {
+    const ordered = previewTabId ? moveFileTab(tabItems, previewTabId, previewTarget) : tabItems;
     const exitingSnapshots = Array.from(closingItemSnapshots.values())
       .filter(snapshot => !liveTabItemIds.has(snapshot.item.id))
       .sort((left, right) => left.index - right.index);
     if (exitingSnapshots.length === 0) {
-      return tabItems;
+      return ordered;
     }
 
-    const nextItems = [...tabItems];
+    const nextItems = [...ordered];
     exitingSnapshots.forEach((snapshot) => {
       const insertAt = Math.min(Math.max(snapshot.index, 0), nextItems.length);
       nextItems.splice(insertAt, 0, snapshot.item);
     });
     return nextItems;
-  }, [closingItemSnapshots, liveTabItemIds, tabItems]);
+  }, [closingItemSnapshots, liveTabItemIds, previewTabId, previewTarget, tabItems]);
   const hasRenderedTabs = renderedTabItems.length > 0;
 
-  const checkHorizontalOverflow = React.useCallback(() => {
-    const wrapper = tabsWrapperRef.current;
-    if (!wrapper) {
-      setHasHorizontalOverflow(false);
-      setTabsScrollWidth(0);
-      return;
-    }
-    const nextHasOverflow = wrapper.scrollWidth - wrapper.clientWidth > 1;
-    setHasHorizontalOverflow(nextHasOverflow);
-    setTabsScrollWidth((prev) => (
-      Math.abs(prev - wrapper.scrollWidth) > 0.5 ? wrapper.scrollWidth : prev
-    ));
+  const syncTopScroll = React.useCallback((left: number) => {
     const topScroll = topScrollRef.current;
-    if (topScroll && Math.abs(topScroll.scrollLeft - wrapper.scrollLeft) > 1) {
-      topScroll.scrollLeft = wrapper.scrollLeft;
-    }
+    if (!topScroll || Math.abs(topScroll.scrollLeft - left) <= 1) return;
+    topScroll.scrollLeft = left;
+    lastProgrammaticTopScroll.current = topScroll.scrollLeft;
   }, []);
+
+  const updateScrollIndicators = React.useCallback(() => {
+    const wrapper = tabsWrapperRef.current;
+    if (!wrapper) return;
+    const { scrollWidth, clientWidth, scrollLeft } = wrapper;
+    const hasOverflow = scrollWidth - clientWidth > 1;
+    // The end padding can still scroll after the last tab is fully visible.
+    const visibleRight = scrollLeft + clientWidth - overflowInset;
+    const hiddenAtLeft = hasOverflow && scrollLeft > TAB_STRIP_START_PADDING + 1;
+    const hiddenAtRight = hasOverflow && scrollWidth - tabEndPadding > visibleRight + 1;
+    setScrollIndicators(prev => (
+      prev.width === scrollWidth && prev.viewportWidth === clientWidth && prev.hasOverflow === hasOverflow
+        && prev.hiddenAtLeft === hiddenAtLeft && prev.hiddenAtRight === hiddenAtRight
+        ? prev
+        : { width: scrollWidth, viewportWidth: clientWidth, hasOverflow, hiddenAtLeft, hiddenAtRight }
+    ));
+    syncTopScroll(scrollLeft);
+  }, [overflowInset, syncTopScroll, tabEndPadding]);
 
   const collectHiddenTabIds = React.useCallback(() => {
     const wrapper = tabsWrapperRef.current;
@@ -746,7 +857,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       return [] as string[];
     }
     const leftBound = wrapper.scrollLeft + 1;
-    const rightBound = wrapper.scrollLeft + wrapper.clientWidth - 1;
+    const rightBound = wrapper.scrollLeft + wrapper.clientWidth - overflowInset - 1;
     return tabItems
       .map((tabItem) => {
         const el = tabButtonRefMap.current.get(tabItem.id);
@@ -756,27 +867,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
         return tabLeft < leftBound || tabRight > rightBound ? tabItem.id : null;
       })
       .filter((value): value is string => Boolean(value));
-  }, [tabItems]);
-
-  const collectVisibleDropTargetTabIds = React.useCallback((draggedId: string) => {
-    const wrapper = tabsWrapperRef.current;
-    if (!wrapper || tabItems.length === 0) {
-      return [] as string[];
-    }
-    const leftBound = wrapper.scrollLeft + 1;
-    const rightBound = wrapper.scrollLeft + wrapper.clientWidth - 1;
-    return tabItems
-      .map((tabItem) => {
-        if (tabItem.id === draggedId) return null;
-        const el = tabButtonRefMap.current.get(tabItem.id);
-        if (!el) return null;
-        const tabLeft = el.offsetLeft;
-        const tabRight = tabLeft + el.offsetWidth;
-        const visible = tabRight >= leftBound && tabLeft <= rightBound;
-        return visible ? tabItem.id : null;
-      })
-      .filter((value): value is string => Boolean(value));
-  }, [tabItems]);
+  }, [overflowInset, tabItems]);
 
   const refreshOverflowMenuTabIds = React.useCallback(() => {
     const nextTabIds = collectHiddenTabIds();
@@ -788,44 +879,36 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   }, [activeTabId]);
 
   React.useLayoutEffect(() => {
-    checkHorizontalOverflow();
-  }, [checkHorizontalOverflow, renderedTabItems]);
+    updateScrollIndicators();
+  }, [renderedTabItems, updateScrollIndicators]);
 
   React.useEffect(() => {
     if (!hasRenderedTabs) return undefined;
     const wrapper = tabsWrapperRef.current;
     if (!wrapper) return undefined;
-    const observer = new ResizeObserver(() => {
-      checkHorizontalOverflow();
-    });
+    const observer = new ResizeObserver(updateScrollIndicators);
     observer.observe(wrapper);
     return () => observer.disconnect();
-  }, [checkHorizontalOverflow, hasRenderedTabs]);
+  }, [hasRenderedTabs, updateScrollIndicators]);
 
   React.useEffect(() => {
-    const onWindowResize = () => {
-      checkHorizontalOverflow();
-    };
-    window.addEventListener('resize', onWindowResize);
-    return () => window.removeEventListener('resize', onWindowResize);
-  }, [checkHorizontalOverflow]);
+    window.addEventListener('resize', updateScrollIndicators);
+    return () => window.removeEventListener('resize', updateScrollIndicators);
+  }, [updateScrollIndicators]);
 
   React.useEffect(() => {
     if (!hasRenderedTabs) return undefined;
     const wrapper = tabsWrapperRef.current;
     if (!wrapper) return undefined;
     const onScroll = () => {
-      const topScroll = topScrollRef.current;
-      if (topScroll && Math.abs(topScroll.scrollLeft - wrapper.scrollLeft) > 1) {
-        topScroll.scrollLeft = wrapper.scrollLeft;
-      }
+      updateScrollIndicators();
       if (overflowMenuOpen) {
         refreshOverflowMenuTabIds();
       }
     };
     wrapper.addEventListener('scroll', onScroll, { passive: true });
     return () => wrapper.removeEventListener('scroll', onScroll);
-  }, [hasRenderedTabs, overflowMenuOpen, refreshOverflowMenuTabIds]);
+  }, [hasRenderedTabs, overflowMenuOpen, refreshOverflowMenuTabIds, updateScrollIndicators]);
 
   React.useEffect(() => {
     if (!hasRenderedTabs) return undefined;
@@ -837,14 +920,11 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       if (!Number.isFinite(delta) || Math.abs(delta) < 0.1) return;
       event.preventDefault();
       wrapper.scrollLeft += delta;
-      const topScroll = topScrollRef.current;
-      if (topScroll && Math.abs(topScroll.scrollLeft - wrapper.scrollLeft) > 1) {
-        topScroll.scrollLeft = wrapper.scrollLeft;
-      }
+      syncTopScroll(wrapper.scrollLeft);
     };
     wrapper.addEventListener('wheel', onWheel, { passive: false });
     return () => wrapper.removeEventListener('wheel', onWheel);
-  }, [hasRenderedTabs]);
+  }, [hasRenderedTabs, syncTopScroll]);
 
   React.useEffect(() => {
     if (!activeScrollTargetId) return;
@@ -854,24 +934,25 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       const activeEl = tabButtonRefMap.current.get(activeScrollTargetId);
       if (!activeEl) return;
       const targetLeft = activeEl.offsetLeft;
-      const targetRight = targetLeft + activeEl.offsetWidth;
+      const targetWidth = activeEl.offsetWidth;
+      const targetRight = targetLeft + targetWidth;
+      const visibleWidth = Math.max(0, wrapper.clientWidth - overflowInset);
       const viewLeft = wrapper.scrollLeft;
-      const viewRight = viewLeft + wrapper.clientWidth;
-      if (targetRight > viewRight) {
-        wrapper.scrollTo({
-          left: targetRight - wrapper.clientWidth,
-          behavior: 'smooth',
-        });
-      } else if (targetLeft < viewLeft) {
+      if (targetLeft < viewLeft || targetWidth > visibleWidth) {
         wrapper.scrollTo({
           left: targetLeft,
           behavior: 'smooth',
         });
+      } else if (targetRight > viewLeft + visibleWidth) {
+        wrapper.scrollTo({
+          left: targetRight - visibleWidth,
+          behavior: 'smooth',
+        });
       }
-      checkHorizontalOverflow();
+      updateScrollIndicators();
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [activeScrollTargetId, checkHorizontalOverflow, tabItems.length]);
+  }, [activeScrollTargetId, overflowInset, tabItems.length, updateScrollIndicators]);
 
   const overflowItems = React.useMemo(() => {
     if (overflowMenuTabIds.length === 0) return [] as FileTabsBarItem[];
@@ -919,14 +1000,6 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     return () => window.removeEventListener('mousedown', onClickOutside);
   }, [overflowMenuOpen]);
 
-  const clearDragState = () => {
-    setDraggingTabId(null);
-    setDropTarget(null);
-    setDragGhost(null);
-    lastReorderSignatureRef.current = '';
-    lastReorderAtRef.current = 0;
-  };
-
   const requestCloseItem = React.useCallback((itemId: string, closeItem: () => void) => {
     if (closeTimerRef.current.has(itemId)) {
       return;
@@ -937,7 +1010,6 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       closeItem();
       return;
     }
-    pendingTabLayoutSnapshotRef.current = null;
     setClosingItemSnapshots((prev) => {
       if (prev.has(itemId)) {
         return prev;
@@ -1020,7 +1092,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     samplingTabIdRef.current = tabId;
     try {
       const bytes = await estimateRendererMemoryBytes();
-      if (!bytes) {
+      if (!bytes || hoverTabIdRef.current !== tabId) {
         return;
       }
       const sampledAt = Date.now();
@@ -1078,263 +1150,28 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     const wrapper = tabsWrapperRef.current;
     const topScroll = topScrollRef.current;
     if (!wrapper || !topScroll) return;
+    // A delayed echo must not rewind the strip by one auto-scroll frame.
+    if (topScroll.scrollLeft === lastProgrammaticTopScroll.current) return;
+    lastProgrammaticTopScroll.current = null;
     if (Math.abs(wrapper.scrollLeft - topScroll.scrollLeft) <= 1) return;
     wrapper.scrollLeft = topScroll.scrollLeft;
   }, []);
 
-  const captureTabLayouts = React.useCallback(() => {
-    const layouts = new Map<string, TabLayoutSnapshot>();
-    tabItems.forEach((tabItem) => {
-      const el = tabButtonRefMap.current.get(tabItem.id);
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      layouts.set(tabItem.id, {
-        left: rect.left,
-      });
-    });
-    return layouts;
-  }, [tabItems]);
-
-  const dispatchReorder = React.useCallback((
-    draggedId: string,
-    targetId: string,
-    position: 'before' | 'after',
-  ) => {
-    const draggedItem = tabItems.find(item => item.id === draggedId);
-    const targetItem = tabItems.find(item => item.id === targetId);
-    if (!draggedItem || !targetItem) {
-      return false;
+  const handleTabsContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!onContextMenu || (event.target !== event.currentTarget && event.target !== tabsWrapperRef.current)) return;
+    event.preventDefault();
+    if (dragPreview || tabItems.length === 0) return;
+    // The closing item is pointer-transparent while its visual slot collapses.
+    for (const id of exitingItemIds) {
+      const rect = tabButtonRefMap.current.get(id)?.getBoundingClientRect();
+      if (rect && event.clientX >= rect.left && event.clientX < rect.right
+        && event.clientY >= rect.top && event.clientY < rect.bottom) return;
     }
-    onItemReorder?.(draggedId, targetId, position);
-    if (draggedItem.kind === 'file' && targetItem.kind === 'file') {
-      onReorder(draggedId, targetId, position);
-    }
-    return true;
-  }, [onItemReorder, onReorder, tabItems]);
-
-  const resolveClosestDropTarget = React.useCallback((
-    clientX: number,
-    draggedId: string,
-    previousTarget: { tabId: string; position: 'before' | 'after' } | null,
-  ): { tabId: string; position: 'before' | 'after' } | null => {
-    const candidateTabIds = collectVisibleDropTargetTabIds(draggedId);
-    if (candidateTabIds.length === 0) {
-      return null;
-    }
-
-    let hovered: { tabId: string; rect: DOMRect } | null = null;
-    for (const tabId of candidateTabIds) {
-      const el = tabButtonRefMap.current.get(tabId);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      if (clientX >= rect.left && clientX <= rect.right) {
-        hovered = { tabId, rect };
-        break;
-      }
-    }
-
-    if (hovered) {
-      const midpoint = hovered.rect.left + hovered.rect.width / 2;
-      const guardHalfWidth = hovered.rect.width * MIDPOINT_GUARD_RATIO;
-      if (Math.abs(clientX - midpoint) <= guardHalfWidth) {
-        if (previousTarget?.tabId === hovered.tabId) {
-          return previousTarget;
-        }
-        return null;
-      }
-      return {
-        tabId: hovered.tabId,
-        position: clientX < midpoint ? 'before' : 'after',
-      };
-    }
-
-    let nearest: { tabId: string; position: 'before' | 'after'; distance: number } | null = null;
-    for (const tabId of candidateTabIds) {
-      const el = tabButtonRefMap.current.get(tabId);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const midpoint = rect.left + rect.width / 2;
-      const position: 'before' | 'after' = clientX < midpoint ? 'before' : 'after';
-      const distance = Math.abs(clientX - midpoint);
-      if (!nearest || distance < nearest.distance) {
-        nearest = { tabId, position, distance };
-      }
-    }
-    if (!nearest) return null;
-    return { tabId: nearest.tabId, position: nearest.position };
-  }, [collectVisibleDropTargetTabIds]);
-
-  const detachWindowDragListeners = React.useCallback(() => {
-    if (mouseMoveListenerRef.current) {
-      window.removeEventListener('mousemove', mouseMoveListenerRef.current);
-      mouseMoveListenerRef.current = null;
-    }
-    if (mouseUpListenerRef.current) {
-      window.removeEventListener('mouseup', mouseUpListenerRef.current);
-      mouseUpListenerRef.current = null;
-    }
-  }, []);
-
-  const handleTabMouseDown = React.useCallback((
-    event: React.MouseEvent<HTMLDivElement>,
-    tabId: string,
-  ) => {
-    if (event.button !== 0) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    pendingDragRef.current = {
-      tabId,
-      startX: event.clientX,
-      started: false,
-      grabOffsetX: event.clientX - rect.left,
-      ghostTop: rect.top,
-      ghostWidth: rect.width,
-      lastReorderClientX: null,
-      lastDropTarget: null,
-    };
-    setDropTarget(null);
-    setDragGhost(null);
-    detachWindowDragListeners();
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const pending = pendingDragRef.current;
-      if (!pending || pending.tabId !== tabId) {
-        return;
-      }
-
-      const offsetX = moveEvent.clientX - pending.startX;
-      if (!pending.started) {
-        if (Math.abs(offsetX) < DRAG_START_THRESHOLD_PX) {
-          return;
-        }
-        pending.started = true;
-        setDraggingTabId(tabId);
-        blockClickUntilRef.current = Date.now() + 180;
-      }
-
-      setDragGhost({
-        left: moveEvent.clientX - pending.grabOffsetX,
-        top: pending.ghostTop,
-        width: pending.ghostWidth,
-      });
-      if (
-        pending.lastReorderClientX !== null
-        && Math.abs(moveEvent.clientX - pending.lastReorderClientX) < REORDER_MIN_STEP_PX
-      ) {
-        return;
-      }
-
-      const nextDropTarget = resolveClosestDropTarget(
-        moveEvent.clientX,
-        tabId,
-        pending.lastDropTarget,
-      );
-      if (!nextDropTarget) {
-        setDropTarget(null);
-        pending.lastDropTarget = null;
-        return;
-      }
-      setDropTarget(nextDropTarget);
-      const signature = `${tabId}->${nextDropTarget.tabId}:${nextDropTarget.position}`;
-      const now = Date.now();
-      if (
-        signature !== lastReorderSignatureRef.current
-        && now - lastReorderAtRef.current >= REORDER_COOLDOWN_MS
-      ) {
-        pendingTabLayoutSnapshotRef.current = captureTabLayouts();
-        if (!dispatchReorder(tabId, nextDropTarget.tabId, nextDropTarget.position)) {
-          return;
-        }
-        setReorderTick((prev) => prev + 1);
-        lastReorderSignatureRef.current = signature;
-        lastReorderAtRef.current = now;
-        pending.lastReorderClientX = moveEvent.clientX;
-        pending.lastDropTarget = nextDropTarget;
-      }
-    };
-
-    const handleMouseUp = (upEvent: MouseEvent) => {
-      const pending = pendingDragRef.current;
-      pendingDragRef.current = null;
-      detachWindowDragListeners();
-      if (pending?.started) {
-        const finalDropTarget = resolveClosestDropTarget(
-          upEvent.clientX,
-          tabId,
-          pending.lastDropTarget,
-        ) ?? pending.lastDropTarget;
-        if (finalDropTarget) {
-          const signature = `${tabId}->${finalDropTarget.tabId}:${finalDropTarget.position}`;
-          if (signature !== lastReorderSignatureRef.current) {
-            pendingTabLayoutSnapshotRef.current = captureTabLayouts();
-            if (dispatchReorder(tabId, finalDropTarget.tabId, finalDropTarget.position)) {
-              setReorderTick((prev) => prev + 1);
-            }
-          }
-        }
-        clearDragState();
-        return;
-      }
-      clearDragState();
-    };
-
-    mouseMoveListenerRef.current = handleMouseMove;
-    mouseUpListenerRef.current = handleMouseUp;
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-  }, [
-    captureTabLayouts,
-    detachWindowDragListeners,
-    dispatchReorder,
-    resolveClosestDropTarget,
-  ]);
-
-  React.useEffect(() => {
-    return () => {
-      detachWindowDragListeners();
-    };
-  }, [detachWindowDragListeners]);
-
-  useLayoutEffect(() => {
-    const previousLayouts = pendingTabLayoutSnapshotRef.current;
-    pendingTabLayoutSnapshotRef.current = null;
-    const nextLayouts = captureTabLayouts();
-    tabLayoutSnapshotRef.current = nextLayouts;
-    if (!previousLayouts || previousLayouts.size === 0 || nextLayouts.size === 0) {
-      return;
-    }
-
-    tabItems.forEach((tabItem) => {
-      if (tabItem.id === draggingTabId) return;
-      const el = tabButtonRefMap.current.get(tabItem.id);
-      if (!el) return;
-      const prevLayout = previousLayouts.get(tabItem.id);
-      const nextLayout = nextLayouts.get(tabItem.id);
-      if (!prevLayout || !nextLayout) return;
-      const deltaX = prevLayout.left - nextLayout.left;
-      if (Math.abs(deltaX) < 0.5) return;
-
-      el.style.transition = 'none';
-      el.style.transform = `translateX(${deltaX}px)`;
-      void el.offsetWidth;
-      el.style.transition = `transform ${TAB_LAYOUT_FLIP_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
-      el.style.transform = 'translateX(0px)';
-      const cleanup = () => {
-        window.clearTimeout(cleanupTimer);
-        el.style.transition = '';
-        el.style.transform = '';
-        el.removeEventListener('transitionend', handleTransitionEnd);
-      };
-      const handleTransitionEnd = (event: TransitionEvent) => {
-        if (event.propertyName !== 'transform') return;
-        cleanup();
-      };
-      const cleanupTimer = window.setTimeout(cleanup, TAB_LAYOUT_FLIP_DURATION_MS + 80);
-      el.addEventListener('transitionend', handleTransitionEnd);
-    });
-  }, [captureTabLayouts, draggingTabId, reorderTick, tabItems]);
+    onContextMenu(event, null);
+  };
 
   if (!hasRenderedTabs) return null;
-  const draggingItem = draggingTabId ? (renderedTabItems.find(item => item.id === draggingTabId) ?? null) : null;
+  const draggingItem = dragPreview ? tabItems.find(item => item.id === dragPreview.tabId) : undefined;
 
   return (
     <>
@@ -1348,183 +1185,124 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
           <TabsTopScrollInner style={{ width: `${Math.max(tabsScrollWidth, 0)}px` }} />
         </TabsTopScroll>
         <TabsContainer
+          onContextMenu={handleTabsContextMenu}
         >
+        {blurMasks && <TabScrollBlurFilter id={scrollBlurId} masks={blurMasks} />}
         <TabsWrapper
           ref={tabsWrapperRef}
+          $endPadding={tabEndPadding}
+          style={blurMasks ? { filter: `url("#${scrollBlurId}")` } : undefined}
         >
-          {renderedTabItems.map((tabItem) => {
-        if (tabItem.kind === 'extra') {
-          const tab = tabItem.tab;
-          const isClosing = exitingItemIds.has(tab.id);
-          return (
-            <TabButton
-              key={tab.id}
-              role="button"
-              tabIndex={0}
-              $active={tab.active}
-              $dropBefore={Boolean(
-                draggingTabId
-                && draggingTabId !== tab.id
-                && dropTarget?.tabId === tab.id
-                && dropTarget.position === 'before',
-              )}
-              $dropAfter={Boolean(
-                draggingTabId
-                && draggingTabId !== tab.id
-                && dropTarget?.tabId === tab.id
-                && dropTarget.position === 'after',
-              )}
-              $dragging={draggingTabId === tab.id}
-              $closing={isClosing}
-              ref={(el) => {
-                if (el) {
-                  tabButtonRefMap.current.set(tab.id, el);
-                } else {
-                  tabButtonRefMap.current.delete(tab.id);
-                }
-              }}
-              onMouseDown={(event) => {
-                if (isClosing) return;
-                handleTabMouseDown(event, tab.id);
-              }}
-              onClick={() => {
-                if (isClosing) {
-                  return;
-                }
-                if (Date.now() < blockClickUntilRef.current) {
-                  return;
-                }
-                tab.onActivate();
-              }}
-              onKeyDown={(event) => {
-                if (event.target !== event.currentTarget) {
-                  return;
-                }
-                if (event.key !== 'Enter' && event.key !== ' ') {
-                  return;
-                }
-                event.preventDefault();
-                if (isClosing) {
-                  return;
-                }
-                tab.onActivate();
-              }}
-              title={tab.title}
-            >
-              <SystemTabIcon />
-              <Name>{tab.title}</Name>
-              <CloseButton
-                type="button"
-                aria-label="关闭标签"
-                onClick={(event) => {
+          {renderedTabItems.map((item) => {
+            const isClosing = exitingItemIds.has(item.id);
+            const setElement = (element: HTMLDivElement | null) => {
+              if (element) tabButtonRefMap.current.set(item.id, element);
+              else tabButtonRefMap.current.delete(item.id);
+            };
+            if (dragPreview?.tabId === item.id && !isClosing) {
+              return (
+                <TabSlot
+                  key={item.id}
+                  ref={setElement}
+                  data-file-tab-id={item.id}
+                  data-file-tab-slot={item.id}
+                  aria-hidden="true"
+                  style={{ width: dragPreview.width }}
+                />
+              );
+            }
+            const name = item.kind === 'file' ? getDisplayName(item.tab) : item.tab.title;
+            const active = item.kind === 'file' ? item.id === activeTabId : item.tab.active;
+            const local = item.kind === 'file' && item.tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX);
+            const memoryBytes = item.kind === 'file'
+              ? tabMemorySamples[item.id]?.bytes ?? resolveFallbackTabMemoryBytes(item.tab)
+              : null;
+            const title = memoryBytes === null ? name : `${name}\n内存占用: ${formatBytes(memoryBytes)}`;
+            const activate = () => {
+              if (isClosing) return;
+              if (item.kind === 'file') onActivate(item.id);
+              else item.tab.onActivate();
+            };
+            return (
+              <TabButton
+                key={item.id}
+                ref={setElement}
+                data-file-tab-id={item.id}
+                role="button"
+                tabIndex={isClosing ? -1 : 0}
+                $active={active}
+                $external={local}
+                $closing={isClosing}
+                $suspendHover={Boolean(dragPreview)}
+                title={showHoverHints && !isClosing ? title : undefined}
+                onDragStart={(event) => event.preventDefault()}
+                onContextMenu={(event) => {
+                  if (!onContextMenu) return;
+                  event.preventDefault();
                   event.stopPropagation();
-                  requestCloseItem(tab.id, tab.onClose);
+                  if (!isClosing && !dragPreview) onContextMenu(event, item);
                 }}
-                onMouseDown={(event) => {
-                  event.stopPropagation();
+                onPointerDown={(event) => {
+                  if (isClosing) return;
+                  if (event.button === 0 && event.pointerType !== 'touch') {
+                    hoverTabIdRef.current = null;
+                    clearTabSampleTimer();
+                    setHoverHintsSuspended(true);
+                  }
+                  handleTabPointerDown(event, item.id);
+                }}
+                onPointerMove={(event) => {
+                  // Releasing capture can cause a hover without moving the pointer.
+                  if (!hoverHintsSuspended || dragPreview || event.buttons || (!event.movementX && !event.movementY)) return;
+                  setHoverHintsSuspended(false);
+                  if (item.kind === 'file') {
+                    hoverTabIdRef.current = item.id;
+                    scheduleTabMemorySample(item.id);
+                  }
+                }}
+                onClick={(event) => {
+                  if (event.detail !== 0) {
+                    if (ignoreMouseClickRef.current) return;
+                    setHoverHintsSuspended(false);
+                  }
+                  activate();
+                }}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+                  event.preventDefault();
+                  activate();
+                }}
+                onMouseEnter={() => {
+                  if (!showHoverHints || item.kind !== 'file') return;
+                  hoverTabIdRef.current = item.id;
+                  scheduleTabMemorySample(item.id);
+                }}
+                onMouseLeave={() => {
+                  if (hoverTabIdRef.current !== item.id) return;
+                  hoverTabIdRef.current = null;
+                  clearTabSampleTimer();
                 }}
               >
-                ×
-              </CloseButton>
-            </TabButton>
-          );
-        }
-        const tab = tabItem.tab;
-        const isClosing = exitingItemIds.has(tab.id);
-        const isDropBefore = Boolean(
-          draggingTabId
-          && draggingTabId !== tab.id
-          && dropTarget?.tabId === tab.id
-          && dropTarget.position === 'before',
-        );
-        const isDropAfter = Boolean(
-          draggingTabId
-          && draggingTabId !== tab.id
-          && dropTarget?.tabId === tab.id
-          && dropTarget.position === 'after',
-        );
-        const memorySnapshot = tabMemorySamples[tab.id];
-        const memoryBytes = memorySnapshot?.bytes ?? resolveFallbackTabMemoryBytes(tab);
-        const memoryLine = `内存占用: ${formatBytes(memoryBytes)}`;
-        const tabTitle = `${getDisplayName(tab)}\n${memoryLine}`;
-        return (
-          <TabButton
-            key={tab.id}
-            role="button"
-            tabIndex={0}
-            $active={tab.id === activeTabId}
-            $external={tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX)}
-            $dropBefore={isDropBefore}
-            $dropAfter={isDropAfter}
-            $dragging={draggingTabId === tab.id}
-            $closing={isClosing}
-            ref={(el) => {
-              if (el) {
-                tabButtonRefMap.current.set(tab.id, el);
-              } else {
-                tabButtonRefMap.current.delete(tab.id);
-              }
-            }}
-            onMouseDown={(event) => {
-              if (isClosing) return;
-              handleTabMouseDown(event, tab.id);
-            }}
-            onClick={() => {
-              if (isClosing) {
-                return;
-              }
-              if (Date.now() < blockClickUntilRef.current) {
-                return;
-              }
-              onActivate(tab.id);
-            }}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget) {
-                return;
-              }
-              if (event.key !== 'Enter' && event.key !== ' ') {
-                return;
-              }
-              event.preventDefault();
-              if (isClosing) {
-                return;
-              }
-              if (Date.now() < blockClickUntilRef.current) {
-                return;
-              }
-              onActivate(tab.id);
-            }}
-            onMouseEnter={() => {
-              hoverTabIdRef.current = tab.id;
-              scheduleTabMemorySample(tab.id);
-            }}
-            onMouseLeave={() => {
-              if (hoverTabIdRef.current === tab.id) {
-                hoverTabIdRef.current = null;
-              }
-              clearTabSampleTimer();
-            }}
-            title={tabTitle}
-          >
-            <FileTabIcon tab={tab} />
-            <Name>{getDisplayName(tab)}</Name>
-            <CloseButton
-              type="button"
-              aria-label="关闭标签"
-              onClick={(event) => {
-                event.stopPropagation();
-                requestCloseItem(tab.id, () => onClose(tab.id));
-              }}
-              onMouseDown={(event) => {
-                event.stopPropagation();
-              }}
-            >
-              ×
-            </CloseButton>
-          </TabButton>
-        );
-      })}
+                {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <SystemTabIcon showTooltip={showHoverHints} />}
+                <Name data-file-tab-name>{name}</Name>
+                <CloseButton
+                  type="button"
+                  disabled={isClosing}
+                  aria-label="关闭标签"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    requestCloseItem(item.id, item.kind === 'file' ? () => onClose(item.id) : item.tab.onClose);
+                  }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  ×
+                </CloseButton>
+              </TabButton>
+            );
+          })}
         </TabsWrapper>
+        {hiddenAtLeft && <TabScrollFade aria-hidden="true" data-tab-scroll-fade="left" $edge="left" $overflowInset={overflowInset} />}
+        {hiddenAtRight && <TabScrollFade aria-hidden="true" data-tab-scroll-fade="right" $edge="right" $overflowInset={overflowInset} />}
         {tabItems.length > 1 ? (
           <OverflowSlot>
             <OverflowTrigger
@@ -1587,22 +1365,23 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
           </OverflowSlot>
         ) : null}
       </TabsContainer>
-      </TabsFrame>
-      {draggingItem && dragGhost ? (
-        <DragGhost style={{ left: `${dragGhost.left}px`, top: `${dragGhost.top}px`, width: `${dragGhost.width}px` }}>
-          {draggingItem.kind === 'file' ? (
-            <>
-              <FileTabIcon tab={draggingItem.tab} />
-              <Name>{getDisplayName(draggingItem.tab)}</Name>
-            </>
-          ) : (
-            <>
-              <SystemTabIcon />
-              <Name>{draggingItem.tab.title}</Name>
-            </>
-          )}
+      {draggingItem && dragPreview ? (
+        <DragGhost
+          ref={liftRef}
+          data-file-tab-lift={draggingItem.id}
+          aria-hidden="true"
+          {...{ inert: '' }}
+          $active={draggingItem.kind === 'file' ? draggingItem.id === activeTabId : draggingItem.tab.active}
+          $external={draggingItem.kind === 'file' && draggingItem.tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX)}
+          $suspendHover
+          style={{ width: dragPreview.width }}
+        >
+          {draggingItem.kind === 'file' ? <FileTabIcon tab={draggingItem.tab} showTooltip={false} /> : <SystemTabIcon showTooltip={false} />}
+          <Name>{draggingItem.kind === 'file' ? getDisplayName(draggingItem.tab) : draggingItem.tab.title}</Name>
+          <CloseButton as="span">×</CloseButton>
         </DragGhost>
       ) : null}
+      </TabsFrame>
     </>
   );
 };

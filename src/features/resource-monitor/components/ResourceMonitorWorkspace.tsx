@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Empty, Spin, Toast } from '@douyinfe/semi-ui';
+import { Button, Empty, Toast } from '@douyinfe/semi-ui';
 import {
   IconSave,
   IconSetting,
@@ -258,9 +258,7 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
         </div>
 
         {distributionLoading && !distributionSnapshot ? (
-          <div className="state-block">
-            <Spin />
-          </div>
+          <div className="state-block" aria-busy="true" />
         ) : distributionErrorState && !distributionSnapshot ? (
           <div className="state-block error">{distributionErrorState}</div>
         ) : distributionError ? (

@@ -16,6 +16,10 @@ Agent发布后的目录刷新、根目录右键刷新及折叠分支缓存失效
 
 B1 的目录基础菜单通过稳定 omniflow.node.* 命令 ID 回传，DirectoryTree 使用宿主捕获的原节点上下文经注册表转回原 handleAction。旧类型/归档/排序动作保留兼容，确认与业务事务不变。参见 [B1 贡献入口](plugin-system-b1-contributions.md)。
 
+macOS 的目录树右键菜单由 Electron `Menu.popup` 在主窗口显示。根目录空白处、文件夹和文件与其他平台的 Overlay 菜单共用一份菜单定义。原生子菜单用勾选标记当前类型及归档模式。目录类型图标复用当前内置图标主题的闭合文件夹资产，统一为 13×13 pt。主进程通过内置主题和类型标识查找随应用打包的资产，并回传选中的条目键。`DirectoryTree` 从本次打开时的条目取得命令，继续使用原节点及选区。切换资料库、账号或卸载目录树时取消当前菜单，属性和删除确认继续使用各自的 Overlay。
+
+文件标签栏复用目录菜单呈现和命令入口。针对资料库节点的标签菜单在关闭操作下提供属性、下载和适用的打开方式。目标取自右键标签的节点身份，目录树尚未载入该节点时，使用同库的节点详情。外部预览和系统标签提供关闭操作。
+
 A1 目录图标由 ThemedDirectoryIcon 消费只读外观投影，可在彩色/线条两套内置资产间切换。两套图标均按内置类型和开合状态选择，开启归档不再切换图标或附加角标；归档名称保留独立文字色 token 和既有字重。默认彩色文件夹的闭合、展开两态已去除右下黄色矩形块。节点事实、expanded owner、未知类型警告及 DEF+archive 的既有特殊行为不变；树数据不因外观切换重写。详见 [外观系统](appearance-system.md)。
 
 OmniFlow 当前的文件浏览主链路不是一个模块完成的，而是 3 层配合：
@@ -139,6 +143,7 @@ DirectoryTree double click
 
 - 文件树负责“把节点变成可打开文件信息”。
 - 文件预览负责“把文件信息放进当前预览状态和 tab”。
+- 文件和归档的打开流程在首屏就绪前保留预览区的主题底色。读取完成后显示正文或首屏列表，失败或空内容分别显示对应状态。
 - 文件类型解析当前由 `src/features/file-identity/` 提供统一 resolver，并由 `useRepositoryTree` 在打开链路中调用，不发生在 `FileDispatcher`。
 
 这意味着如果以后要改“文件类型怎么判”，优先改 `file-identity` 的 resolver 和打开链路传入的上下文，不要往分发器里塞更多判断。
@@ -273,6 +278,7 @@ Text dirty draft 属于用户数据，不跟随普通 tab 关闭、资料库释�
 目录树对外部拖拽上传采用“来源分类、精确命中和复用上传中心”的策略：
 
 - 支持来源：本地文件继续走 `DataTransfer.files`；普通外部浏览器资源从标准 `text/html`、`text/uri-list` 和 `text/plain` 中识别图片、媒体、下载链接及常见文件后缀。
+- 本地拖入文件通过可信主窗口的 preload 调用 `webUtils.getPathForFile`，由上传服务沿用文件路径、名称、类型和相对路径。路径解析在 renderer 和 preload 间完成，文件对象不经过 IPC，上传确认与执行复用原入口。
 - 内置浏览器来源：页面在 `dragstart` capture 阶段记录 30 秒短生命周期来源会话，并通过自定义 DataTransfer 类型携带 session id；跨 `WebContentsView` 时自定义类型丢失，main 仍可按当前活动 tab 的最新来源会话恢复。
 - 下载与暂存：HTTP(S) 资源由 Electron main 使用 embedded browser partition 的 `session.fetch` 流式写入临时导入目录，继承 Cookie，并补充页面 Referer；响应文件名优先采用 `Content-Disposition`，其次采用页面建议名和 URL 文件名。
 - 页内资源：`blob:` 回到原 tab 的 frame 中读取，`data:` 在 main 解码；两者单文件上限 32MB。普通 HTTP(S) 单文件上限 512MB，一次拖拽总上限 1GB，暂存失败会整体清理。

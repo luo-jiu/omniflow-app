@@ -218,7 +218,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
 
-  const [listLoading, setListLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasLoadedList, setHasLoadedList] = useState(false);
@@ -784,7 +784,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       persistScrollRafRef.current = 0;
     }
 
-    if (!folderNodeId || !libraryId) {
+    if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId) {
       setHasLoadedList(false);
       setCards([]);
       setError('归档参数异常');
@@ -901,11 +901,9 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   return (
     <VideoArchiveViewerWrapper style={wrapperStyle}>
-      <div className="table-surface" ref={viewportRef as React.RefObject<HTMLDivElement>}>
+      <div className="table-surface" ref={viewportRef as React.RefObject<HTMLDivElement>} aria-busy={listLoading}>
         {listLoading ? (
-          <div className="state-wrap">
-            <Spin size="large" tip="归档加载中..." />
-          </div>
+          <div className="state-wrap" />
         ) : error ? (
           <div className="state-wrap state-error">{error}</div>
         ) : cards.length === 0 ? (
@@ -991,7 +989,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         )}
       </div>
 
-      <FloatingViewerDock label="视频归档" title={title} icon="archive" detail={<>共 {total} 项</>} />
+      <FloatingViewerDock label="视频归档" title={title} icon="archive" detail={hasLoadedList ? <>共 {total} 项</> : null} />
 
       <Popover
         trigger="custom"

@@ -108,7 +108,9 @@ async function prepareRipgrep(projectRoot, platform = process.platform, architec
     const slices = [slice, other].sort((a, b) => a.directory.localeCompare(b.directory));
     // Slice inputs live separately from the immutable universal resource output.
     (dependencies.execFileSync ?? execFileSync)('/usr/bin/lipo', ['-create', ...slices.map(item => path.join(item.directory, 'rg')), '-output', `${target}.next`]);
-    (dependencies.execFileSync ?? execFileSync)('/usr/bin/lipo', [`${target}.next`, '-verify_arch', 'arm64', 'x86_64']);
+    // Some Command Line Tools versions only accept one architecture per check.
+    (dependencies.execFileSync ?? execFileSync)('/usr/bin/lipo', [`${target}.next`, '-verify_arch', 'arm64']);
+    (dependencies.execFileSync ?? execFileSync)('/usr/bin/lipo', [`${target}.next`, '-verify_arch', 'x86_64']);
     await fs.chmod(`${target}.next`, 0o755);
     await fs.rename(`${target}.next`, target);
     await fs.copyFile(path.join(slice.directory, 'LICENSE'), path.join(directory, 'LICENSE'));

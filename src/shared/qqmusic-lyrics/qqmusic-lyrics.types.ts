@@ -1,6 +1,7 @@
 export type QQMusicLyricsErrorCode =
   | 'CACHE_DATABASE_MISSING'
   | 'CACHE_ENTRY_MISSING'
+  | 'DATABASE_ACCESS_DENIED'
   | 'DATABASE_READ_FAILED'
   | 'INVALID_REQUEST'
   | 'LIBRARY_DATABASE_MISSING'
@@ -21,6 +22,7 @@ export type QQMusicLyricsOperation<T> =
 export interface QQMusicLyricsStatus {
   cacheDatabaseFound: boolean;
   cacheDatabasePath: string;
+  error?: QQMusicLyricsErrorPayload;
   libraryDatabaseFound: boolean;
   libraryDatabasePath: string;
   platform: NodeJS.Platform;

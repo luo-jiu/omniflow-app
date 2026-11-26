@@ -14,7 +14,8 @@ export const PdfViewerWrapper = styled.div`
     overflow: auto;
     position: relative;
     background: #252a31;
-    padding: 12px 14px 22px;
+    margin-top: 6px;
+    padding: 6px 14px 22px;
 
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.36) rgba(255, 255, 255, 0.08);
@@ -84,17 +85,6 @@ export const PdfViewerWrapper = styled.div`
     letter-spacing: 0.01em;
   }
 
-  .page-loading {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: color-mix(in srgb, #fafafa 84%, transparent);
-    z-index: 1;
-    pointer-events: none;
-  }
-
   .page-error {
     width: 480px;
     max-width: calc(100vw - 120px);
@@ -107,28 +97,12 @@ export const PdfViewerWrapper = styled.div`
     background: #fff;
   }
 
-  .loading-mask {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: color-mix(in srgb, #1f2329 72%, transparent);
-    z-index: 2;
-    pointer-events: none;
-  }
-
-  .state-error,
-  .state-empty {
+  .state-error {
     min-height: 220px;
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 14px;
-    color: var(--semi-color-text-2);
-  }
-
-  .state-error {
     color: var(--semi-color-danger);
   }
 

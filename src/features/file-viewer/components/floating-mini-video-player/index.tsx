@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IconClose, IconChevronDown, IconPause, IconPlay } from '@douyinfe/semi-icons';
+import { IconClose, IconChevronDown } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { setPendingActivation } from '@/contexts/file-viewer-pending-activation';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
 import { FloatingMiniVideoPlayerWrapper } from './style';
@@ -210,7 +211,7 @@ const FloatingMiniVideoPlayer: React.FC = () => {
           onClick={onTogglePlay}
           aria-label={state.isPlaying ? '暂停' : '播放'}
         >
-          {state.isPlaying ? <IconPause size="small" /> : <IconPlay size="small" />}
+          <OutlineIcon name={state.isPlaying ? 'pause' : 'play'} inheritColor />
         </button>
         <span className="floating-time">
           {formatTime(state.currentTime)} / {formatTime(state.duration)}

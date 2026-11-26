@@ -36,6 +36,7 @@ const Panel = styled.div<{ $height: number; $placement: ModelPickerPlacement }>`
   button:disabled { cursor: default; opacity: .4; }
   .picker-heading { height: 38px; display: flex; flex-direction: column; align-items: center; }
   .picker-effort { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--semi-color-primary); }
+  .picker-effort[data-unavailable='true'] { font-size: 12px; color: var(--app-text-muted); }
   .picker-effort[data-maximum='true'] { color: var(--picker-maximum-color); }
   .picker-model { display: flex; align-items: center; justify-content: center; gap: 3px; max-width: calc(100% - 40px); min-height: 18px; padding: 0 3px; border-radius: 4px; background: transparent; color: var(--app-text-muted); font-size: 12px; line-height: 18px; }
   .picker-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -68,6 +69,7 @@ const ModelList = styled.div`
   .model-option:hover, .model-option:focus-visible { background: var(--app-hover-bg); }
   .model-option[aria-checked='true'] { background: var(--semi-color-primary-light-default); }
   .model-empty { min-height: 32px; display: flex; align-items: center; padding: 0 6px; color: var(--app-text-muted); font-size: 12px; }
+  .model-error { color: var(--semi-color-danger); flex: none; padding-block: 4px; overflow-wrap: anywhere; }
 `;
 
 function Chevron({ direction = 'down' }: { direction?: 'down' | 'right' | 'left' }) {
@@ -82,6 +84,7 @@ export interface AIModelSettingsControlProps {
   fastModeAvailable?: boolean;
   loadingModels: boolean;
   model: string;
+  modelLoadError?: string | null;
   modelSourceKey: string;
   onLoadModels: (options?: { forceRefresh?: boolean }) => Promise<boolean>;
   onOpenSettings?: () => void;
@@ -90,10 +93,12 @@ export interface AIModelSettingsControlProps {
   onFastModeChange?: (enabled: boolean) => void;
   providerType?: AIServiceProviderType;
   reasoningEffort: AIServiceReasoningEffort;
+  reasoningUnavailableReason?: string;
 }
 
-export default function AIModelSettingsControl({ availableModels, contextWindow, disabled = false, fastMode = false, fastModeAvailable = false, loadingModels, model, modelSourceKey,
-  onLoadModels, onOpenSettings, onModelChange, onReasoningEffortChange, onFastModeChange, providerType, reasoningEffort }: AIModelSettingsControlProps) {
+export default function AIModelSettingsControl({ availableModels, contextWindow, disabled = false, fastMode = false, fastModeAvailable = false, loadingModels, model, modelLoadError, modelSourceKey,
+  onLoadModels, onOpenSettings, onModelChange, onReasoningEffortChange, onFastModeChange, providerType, reasoningEffort,
+  reasoningUnavailableReason }: AIModelSettingsControlProps) {
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<'settings' | 'models'>('settings');
@@ -107,10 +112,11 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
   const modelLoadStateRef = React.useRef<'idle' | 'loading' | 'loaded'>('idle');
   const modelLoadGenerationRef = React.useRef(0);
   const reasoningOptions = React.useMemo(() => getAIServiceModelReasoningEfforts(providerType || 'local', model), [model, providerType]);
-  const selectedEffort = providerType && !reasoningOptions.includes(reasoningEffort) ? 'auto' : reasoningEffort;
+  const selectedEffort = reasoningUnavailableReason || (providerType && !reasoningOptions.includes(reasoningEffort)) ? 'auto' : reasoningEffort;
   React.useEffect(() => { if (selectedEffort !== reasoningEffort) onReasoningEffortChange(selectedEffort); }, [onReasoningEffortChange, reasoningEffort, selectedEffort]);
   const displayedEffort = preview ?? selectedEffort;
-  const maximum = reasoningOptions.length > 1 && displayedEffort === reasoningOptions[reasoningOptions.length - 1];
+  const maximum = !reasoningUnavailableReason && reasoningOptions.length > 1 && displayedEffort === reasoningOptions[reasoningOptions.length - 1];
+  const settingsFocusSelector = reasoningUnavailableReason ? '.picker-model' : '[role="slider"]';
   const modelOptions = React.useMemo(() => [...availableModels].sort((left, right) => right.localeCompare(left, 'en', { numeric: true, sensitivity: 'base' })), [availableModels]);
   const visible = workspaceActive && !disabled && open;
   const updatePlacement = React.useCallback(() => {
@@ -147,13 +153,13 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
   }, [modelSourceKey, workspaceActive]);
   React.useLayoutEffect(() => {
     if (!visible || !focusIntent.current) return;
-    const node = focusIntent.current === 'slider' ? panelRef.current?.querySelector<HTMLElement>('[role="slider"]')
+    const node = focusIntent.current === 'slider' ? panelRef.current?.querySelector<HTMLElement>(settingsFocusSelector)
       : focusIntent.current === 'model-button' ? panelRef.current?.querySelector<HTMLElement>('.picker-model')
         : panelRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')
           ?? panelRef.current?.querySelector<HTMLElement>('.model-option')
           ?? panelRef.current?.querySelector<HTMLElement>('.picker-back');
     node?.focus(); focusIntent.current = null;
-  }, [visible, view, modelOptions.length]);
+  }, [visible, view, modelOptions.length, settingsFocusSelector]);
   const ensureModelsLoaded = React.useCallback((refresh = false) => {
     if (loadingModels || modelLoadStateRef.current === 'loading' || (!refresh && (availableModels.length || modelLoadStateRef.current === 'loaded'))) return;
     const generation = modelLoadGenerationRef.current; modelLoadStateRef.current = 'loading';
@@ -161,7 +167,8 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
       if (generation === modelLoadGenerationRef.current) modelLoadStateRef.current = loaded ? 'loaded' : 'idle';
     }).catch(() => { if (generation === modelLoadGenerationRef.current) modelLoadStateRef.current = 'idle'; });
   }, [availableModels.length, loadingModels, onLoadModels]);
-  const panelHeight = view === 'settings' ? 96 + (contextWindow ? 38 : 0) : 54 + Math.max(32, Math.min(240, modelOptions.length * 30 - 2));
+  const panelHeight = view === 'settings' ? (reasoningUnavailableReason ? 62 : 96) + (contextWindow ? 38 : 0)
+    : 54 + Math.max(32, Math.min(240, modelOptions.length * 30 - 2 + (modelLoadError ? 64 : 0)));
 
   return <Popover trigger="click" motion={false} position={placement.position} autoAdjustOverflow={false} spacing={{ x: placement.spacingX, y: 8 }} showArrow={false}
     getPopupContainer={getAppPopupContainer} visible={visible} rePosKey={`${view}:${panelHeight}:${placement.position}:${placement.spacingX}:${placement.width}:${placement.maxHeight}`}
@@ -170,7 +177,8 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
       if (next && !disabled && workspaceActive) { if (!visible) { updatePlacement(); onOpenSettings?.(); } setOpen(true); }
       else close();
     }}
-    content={visible ? <Panel id={menuId} ref={panelRef} $height={panelHeight} $placement={placement} role="dialog" aria-label="模型与推理设置"
+    content={visible ? <Panel id={menuId} ref={panelRef} $height={panelHeight} $placement={placement} role="dialog"
+      aria-label={reasoningUnavailableReason ? '模型设置' : '模型与推理设置'}
       onKeyDown={event => {
         if (event.key === 'Escape' || (event.key === 'Enter' && (event.target as HTMLElement).getAttribute('role') === 'slider')) {
           event.preventDefault(); event.stopPropagation(); close(true);
@@ -182,19 +190,21 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.5L2.5 9H7l-.5 5.5L13.5 7H9l.5-5.5Z" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button> : null}
         <div className="picker-heading">
-          <span className="picker-effort" data-maximum={maximum}>{REASONING_EFFORT_LABELS[displayedEffort]}</span>
+          <span className="picker-effort" data-maximum={maximum} data-unavailable={Boolean(reasoningUnavailableReason)}>
+            {reasoningUnavailableReason || REASONING_EFFORT_LABELS[displayedEffort]}
+          </span>
           <button className="picker-model" type="button" aria-label="选择模型" title={model || '选择模型'}
             onClick={() => { focusIntent.current = 'models'; setPreview(null); setView('models'); ensureModelsLoaded(); }}>
             <span>{model || '选择模型'}</span><Chevron direction="right" />
           </button>
         </div>
-        <button className="picker-reset" type="button" aria-label="重置推理强度为自动" title="重置为自动"
+        {!reasoningUnavailableReason ? <><button className="picker-reset" type="button" aria-label="重置推理强度为自动" title="重置为自动"
           disabled={selectedEffort === 'auto' && preview === null} onClick={() => { setPreview(null); onReasoningEffortChange('auto'); }}>
           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 4.2A5.5 5.5 0 1 1 2.6 10M3.2 1.8v3.4h3.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
         <div className="picker-slider"><ReasoningEffortSlider active={visible} options={reasoningOptions} value={selectedEffort}
           preview={preview} onPreview={setPreview} onChange={onReasoningEffortChange} fastMode={fastModeAvailable && fastMode}
-          trackEffect={<ReasoningStarfield active={visible} maximum={maximum} fastMode={fastModeAvailable && fastMode} />} /></div>
+          trackEffect={<ReasoningStarfield active={visible} maximum={maximum} fastMode={fastModeAvailable && fastMode} />} /></div></> : null}
         {contextWindow ? <label className="picker-context"><span>上下文窗口</span><InputNumber aria-label="上下文窗口"
           hideButtons min={0} max={10} precision={0} value={contextWindow.value} onNumberChange={value => contextWindow.onChange(Number(value) || 0)} /></label> : null}
       </> : <>
@@ -215,27 +225,30 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
               : (current + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
           items[next]?.focus();
         }}>
+          {!loadingModels && modelLoadError ? <div className="model-empty model-error" role="status">{modelLoadError}</div> : null}
           {modelOptions.length ? modelOptions.map(modelId => <button key={modelId} className="model-option" type="button" role="menuitemradio"
             aria-checked={model === modelId} title={modelId} onClick={() => {
               expectedModelRef.current = modelId !== model ? modelId : null;
               focusIntent.current = 'slider'; setPreview(null); setView('settings'); onModelChange(modelId);
             }}><span>{modelId}</span>
             {model === modelId ? <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8l3 3 6-6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}
-          </button>) : <div className="model-empty" role="status">{loadingModels ? '正在读取模型...' : '当前服务未返回模型'}</div>}
+          </button>) : loadingModels || !modelLoadError
+            ? <div className="model-empty" role="status">{loadingModels ? '正在读取模型...' : '当前服务未返回模型'}</div> : null}
         </ModelList>
       </>}
     </Panel> : null}>
-    <Trigger ref={triggerRef} disabled={disabled} type="button" title="选择模型与推理强度" aria-haspopup="dialog"
+    <Trigger ref={triggerRef} disabled={disabled} type="button" title={reasoningUnavailableReason ? '选择模型' : '选择模型与推理强度'} aria-haspopup="dialog"
       aria-expanded={visible} aria-controls={visible ? menuId : undefined} onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); close(); return; }
         if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key) && !disabled && workspaceActive) {
           event.preventDefault(); event.stopPropagation();
           if (visible && (event.key === 'Enter' || event.key === ' ')) close();
-          else if (visible && view === 'settings') panelRef.current?.querySelector<HTMLElement>('[role="slider"]')?.focus();
+          else if (visible && view === 'settings') panelRef.current?.querySelector<HTMLElement>(settingsFocusSelector)?.focus();
           else { focusIntent.current = 'slider'; setView('settings'); if (!visible) { updatePlacement(); onOpenSettings?.(); } setOpen(true); }
         }
       }}>
-      <span className="model-name">{model || '选择模型'}</span><span className="reasoning-label">{REASONING_EFFORT_LABELS[selectedEffort]}</span><Chevron />
+      <span className="model-name">{model || '选择模型'}</span>
+      {!reasoningUnavailableReason ? <span className="reasoning-label">{REASONING_EFFORT_LABELS[selectedEffort]}</span> : null}<Chevron />
     </Trigger>
   </Popover>;
 }

@@ -28,6 +28,8 @@ export const VideoViewerWrapper = styled.div`
     min-width: 0;
     min-height: 0;
     position: relative;
+    border-top: 6px solid transparent;
+    overflow: clip;
   }
 
   .viewer-main {
@@ -481,7 +483,7 @@ export const VideoViewerWrapper = styled.div`
   .controls-panel.visible {
     opacity: 1;
     transform: translate(-50%, 0);
-    visibility: visible;
+    visibility: inherit;
     pointer-events: auto;
     transition-delay: 0s;
   }
@@ -495,7 +497,7 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .audio-dock-progress[data-visible='true'] {
-    visibility: visible;
+    visibility: inherit;
   }
 
   .audio-dock-progress-svg {
@@ -716,38 +718,10 @@ export const VideoViewerWrapper = styled.div`
     outline-offset: 2px;
   }
 
-  .video-play-toggle-button .semi-icon {
-    width: 15px;
-    height: 15px;
-    font-size: 15px;
-    color: currentColor;
-  }
-
   .controls-row .rate-control-button {
     width: auto;
     min-width: 42px;
     padding: 0 7px;
-  }
-
-  .controls-row .semi-button-icon {
-    font-size: 14px;
-  }
-
-  .controls-row .video-control-icon {
-    width: 18px;
-    height: 18px;
-    font-size: 18px;
-    line-height: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .controls-row .video-control-icon svg,
-  .controls-row .video-control-svg {
-    width: 1em;
-    height: 1em;
-    flex: 0 0 auto;
   }
 
   .controls-row .semi-button-content {

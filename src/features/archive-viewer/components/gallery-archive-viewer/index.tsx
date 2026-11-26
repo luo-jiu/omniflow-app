@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Popover, Spin, Toast } from '@douyinfe/semi-ui';
+import { Popover, Toast } from '@douyinfe/semi-ui';
 import { GalleryArchiveViewerWrapper } from './style';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import {
@@ -596,11 +596,9 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   return (
     <>
       <GalleryArchiveViewerWrapper style={wrapperStyle}>
-        <section className="gallery-archive-surface" ref={viewportRef}>
+        <section className="gallery-archive-surface" ref={viewportRef} aria-busy={loading}>
           {loading ? (
-            <div className="state-wrap">
-              <Spin size="large" tip="图集归档加载中..." />
-            </div>
+            <div className="state-wrap" />
           ) : error ? (
             <div className="state-wrap state-error">{error}</div>
           ) : cards.length === 0 ? (
