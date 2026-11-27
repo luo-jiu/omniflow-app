@@ -2767,28 +2767,28 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               onClick={() => navigate("/libraries")}
               title="返回库列表"
             >
-              <OutlineIcon name="home" />
+              <OutlineIcon name="home" variant="rounded" />
             </button>
             <button
               className="footer-btn"
               onClick={() => openSystemWorkspace('uploads')}
               title="上传中心"
             >
-              <OutlineIcon name="upload" />
+              <OutlineIcon name="upload" variant="rounded" />
             </button>
             <button
               className="footer-btn"
               onClick={() => openSystemWorkspace('recycle-bin')}
               title="回收站"
             >
-              <OutlineIcon name="trash" />
+              <OutlineIcon name="trash" variant="rounded" />
             </button>
             <button
               className="footer-btn"
               onClick={() => openSystemWorkspace('settings')}
               title="设置"
             >
-              <OutlineIcon name="settings" />
+              <OutlineIcon name="settings" variant="rounded" />
             </button>
           </div>
           <div className="footer-right">

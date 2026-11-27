@@ -6,6 +6,7 @@ import type { PluginCommandOpenRequest } from '@/features/plugin-commands/comman
 import React, { ReactNode, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { Tree, Toast, Input } from '@douyinfe/semi-ui';
 import { ResourceLabel } from '@/components/business/resource-label';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
@@ -2129,7 +2130,7 @@ export default function DirectoryTree({
           submenuPreferredHorizontal: browserModeOpen ? 'left' : 'right',
           x,
           y,
-        }, appearance?.iconThemeId === 'omniflow.outline' ? 'outline' : 'material');
+        }, resolveDirectoryMenuIconTheme(appearance));
         menuSessionRef.current = session;
         result = await session.result;
       } catch (error: any) {

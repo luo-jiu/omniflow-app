@@ -7,6 +7,9 @@ import { ThemeContext } from '@/contexts/theme.context';
 import { APPEARANCE_STORAGE_PREFIX } from './appearance-storage';
 import { BUILT_IN_COLOR_THEMES, findBuiltInColorTheme } from './built-in-themes';
 import { resolveAppearanceTheme } from './appearance-theme';
+import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
+import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
+import { resolveDirectoryMenuIconTheme } from './node-icon-assets';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 let controls: AppearanceControls;
@@ -15,16 +18,55 @@ let view: NonNullable<React.ContextType<typeof AppearanceViewContext>>;
 function Probe() { controls = useContext(AppearanceControlContext)!; context = useContext(ThemeContext)!; view = useContext(AppearanceViewContext)!; return null; }
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
-function setup() {
+function setup(children?: React.ReactNode) {
   const values = new Map<string, string>();
   const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: vi.fn((key: string, value: string) => { values.set(key, value); }) };
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
   vi.stubGlobal('document', { body: { setAttribute: vi.fn(), removeAttribute: vi.fn(), style: { setProperty: vi.fn() } } });
-  act(() => { renderer = TestRenderer.create(<ThemeProvider><Probe /></ThemeProvider>); });
+  act(() => { renderer = TestRenderer.create(<ThemeProvider><Probe />{children}</ThemeProvider>); });
   return { values, storage };
 }
 describe('appearance owner integration', () => {
+  it('repaints existing node icons during a minimal theme preview and restores the saved legacy assets', () => {
+    const { values } = setup(<>
+      {getDirectoryBuiltInIcon('AUDIO', 1, true)}
+      {getFileNodeIcon('txt', 'notes.txt')}
+      {getFileNodeIcon('wav', 'voice.wav')}
+      {getFileNodeIcon('ts', 'program.ts')}
+      {getFileNodeIcon('ts', 'segment.ts', { previewKind: 'video' })}
+      {getFileNodeIcon('env', '.env')}
+    </>);
+    act(() => controls.bindAccount('user:900001', 'light'));
+    const imageSources = () => renderer!.root.findAllByType('img').map(({ props }) => props.src as string);
+    const legacy = imageSources();
+    const minimal = (name: string, mode: 'light' | 'dark') =>
+      `data:image/svg+xml,${encodeURIComponent(getMinimalNodeIconSvg(name, mode)!)}`;
+
+    let token!: ReturnType<AppearanceControls['preview']>;
+    act(() => { token = controls.preview({ ...controls.selection, iconThemeId: MINIMAL_ICON_THEME_ID }); });
+    expect(imageSources()).toEqual([
+      minimal('folder-audio-open', 'light'), minimal('file-text', 'light'), minimal('file-audio', 'light'),
+      legacy[3], minimal('file-video', 'light'), legacy[5],
+    ]);
+    expect(resolveDirectoryMenuIconTheme(view)).toBe('minimal-light');
+    act(() => context.setTheme('dark'));
+    expect(imageSources()[0]).toBe(minimal('folder-audio-open', 'dark'));
+    expect(imageSources()[1]).toBe(minimal('file-text', 'dark'));
+    expect(resolveDirectoryMenuIconTheme(view)).toBe('minimal-dark');
+    expect(values.has(APPEARANCE_STORAGE_PREFIX + 'user:900001')).toBe(false);
+
+    act(() => controls.cancel(token));
+    expect(imageSources()).toEqual(legacy);
+    act(() => { token = controls.preview({ ...controls.selection, iconThemeId: MINIMAL_ICON_THEME_ID }); });
+    act(() => { expect(controls.confirm(token)).toBe(true); });
+    expect(JSON.parse(values.get(APPEARANCE_STORAGE_PREFIX + 'user:900001')!).iconThemeId).toBe(MINIMAL_ICON_THEME_ID);
+    act(() => controls.bindAccount('user:900002', 'light'));
+    expect(imageSources()).toEqual(legacy);
+    act(() => controls.bindAccount('user:900001', 'dark'));
+    expect(imageSources()[1]).toBe(minimal('file-text', 'light'));
+  });
+
   it('previews independently, cancels, saves and restores the scoped choice', () => {
     const { values } = setup();
     act(() => controls.bindAccount('user:900001', 'dark'));

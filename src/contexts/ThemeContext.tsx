@@ -45,7 +45,11 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [dispatch]);
   const confirm = useCallback((token: ThemeOperationToken) => {
     const result = dispatch({ type: 'confirm', token });
-    if (result.write) { if (!result.success && previewAnchor.current) anchor.current = previewAnchor.current; previewAnchor.current = null; }
+    if (result.write) {
+      if (result.success && result.write.selection.mode !== 'system') anchor.current = result.write.selection.mode;
+      if (!result.success && previewAnchor.current) anchor.current = previewAnchor.current;
+      previewAnchor.current = null;
+    }
     return Boolean(result.write && result.success);
   }, [dispatch]);
   const bindAccount = useCallback((accountScope: string, mode: ThemeMode) => {
@@ -92,7 +96,7 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [state.accountScope, state.committed]);
   const styledTheme = useMemo(() => ({ ...legacyStyledTheme, color: { primary: view.colors['accent.default'], secondary: view.colors['accent.active'] } }), [view]);
   return <ThemeContext.Provider value={{ theme: snapshot.requested.mode, resolvedTheme: snapshot.resolved.mode, toggleTheme, setTheme }}>
-    <AppearanceControlContext.Provider value={{ selection: snapshot.requested, phase: snapshot.phase, preview, cancel, confirm, bindAccount }}>
+    <AppearanceControlContext.Provider value={{ selection: snapshot.requested, committedMode: state.committed.mode, phase: snapshot.phase, preview, cancel, confirm, bindAccount }}>
       <AppearanceViewContext.Provider value={view}>
         <StyledThemeProvider theme={styledTheme}>{children}</StyledThemeProvider>
       </AppearanceViewContext.Provider>

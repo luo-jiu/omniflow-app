@@ -27,7 +27,7 @@ describe('directory menu session', () => {
       x: 12,
       y: 34,
       iconTheme: 'outline',
-      items: expect.arrayContaining([{ key: 'new-folder', label: '新建文件夹' }]),
+      items: expect.arrayContaining([{ key: 'new-folder', label: '新建文件夹', actionIcon: 'new-folder' }]),
     });
     await expect(session.result).resolves.toEqual({ type: 'action', action: 'omniflow.node.new-folder' });
     expect(overlay.open).not.toHaveBeenCalled();

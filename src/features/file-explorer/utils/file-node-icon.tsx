@@ -1,9 +1,10 @@
 import ThemedDirectoryIcon from '@/features/appearance/ThemedDirectoryIcon';
+import ThemedFileIcon from '@/features/appearance/ThemedFileIcon';
 import { resolveDirectoryIconSemantic } from '@/features/appearance/icon-theme';
 import React from 'react';
 import { resolveNodeFileIdentity, type FileIdentityPreviewKind } from '@/features/file-identity';
 
-// 与 directory-tree/style.ts 的 .tree-file-type-icon { width: 15px; height: 15px } 保持一致。
+// 共享资源的默认尺寸，目录树使用侧栏自己的节点图标槽位。
 const TREE_ICON_SIZE = 15;
 const TREE_ICON_SUBTITLE_BADGE_SIZE = 9;
 
@@ -24,19 +25,31 @@ function getMaterialIconUrl(iconName: string): string | undefined {
   return materialIconUrls[`../../../assets/icons/material/${iconName}.svg`];
 }
 
-function createIconNode(src: string, alt: string): React.ReactNode {
+const minimalFileAssets = new Map([
+  ['file', 'file-generic'],
+  ['image', 'file-image'],
+  ['audio', 'file-audio'],
+  ['audio-wav', 'file-audio'],
+  ['video', 'file-video'],
+  ['pdf', 'file-pdf'],
+]);
+
+function createIconNode(src: string, alt: string, assetName = minimalFileAssets.get(alt)): React.ReactNode {
   const normalizedAltClass = String(alt || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-');
-  return React.createElement('img', {
+  const imageProps = {
     src,
     alt,
     className: `tree-file-type-icon tree-file-type-icon-${normalizedAltClass}`,
     width: TREE_ICON_SIZE,
     height: TREE_ICON_SIZE,
     draggable: false,
-  });
+  };
+  return assetName
+    ? React.createElement(ThemedFileIcon, { ...imageProps, assetName })
+    : React.createElement('img', imageProps);
 }
 
 function createAudioWithSubtitleIconNode(): React.ReactNode {
@@ -50,8 +63,8 @@ function createAudioWithSubtitleIconNode(): React.ReactNode {
       style: {
         position: 'relative',
         display: 'inline-flex',
-        width: TREE_ICON_SIZE,
-        height: TREE_ICON_SIZE,
+        width: `var(--tree-node-icon-size, ${TREE_ICON_SIZE}px)`,
+        height: `var(--tree-node-icon-size, ${TREE_ICON_SIZE}px)`,
         alignItems: 'center',
         justifyContent: 'center',
       },
@@ -62,7 +75,7 @@ function createAudioWithSubtitleIconNode(): React.ReactNode {
       width: TREE_ICON_SIZE,
       height: TREE_ICON_SIZE,
       draggable: false,
-      style: { display: 'block', width: TREE_ICON_SIZE, height: TREE_ICON_SIZE, objectFit: 'contain' },
+      style: { display: 'block', width: '100%', height: '100%', objectFit: 'contain' },
     }),
     React.createElement('img', {
       src: subtitleIcon,
@@ -364,7 +377,7 @@ export function getFileNodeIcon(ext?: string, fileName?: string, options?: FileN
   const mappedIconName = resolveFileIconName(normalized, fileName);
   const mappedIconUrl = mappedIconName ? getMaterialIconUrl(mappedIconName) : undefined;
   if (mappedIconUrl) {
-    return createIconNode(mappedIconUrl, mappedIconName || normalized);
+    return createIconNode(mappedIconUrl, mappedIconName || normalized, normalized === 'txt' ? 'file-text' : undefined);
   }
 
   if (!ext) {

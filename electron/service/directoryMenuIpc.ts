@@ -1,5 +1,6 @@
 import { ipcMain, Menu, type BrowserWindow, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebFrameMain } from 'electron';
 import {
+  DIRECTORY_MENU_ICON_THEMES,
   DIRECTORY_MENU_CANCEL_CHANNEL,
   DIRECTORY_MENU_OPEN_CHANNEL,
   type DirectoryMenuIcon,
@@ -8,7 +9,8 @@ import {
   type NativeDirectoryMenuRequest,
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
-import { getDirectoryMenuIcon } from './directoryMenuIcons';
+import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-action-icons';
+import { getDirectoryMenuActionIcon, getDirectoryMenuIcon } from './directoryMenuIcons';
 
 const MAX_ITEMS = 256;
 const MAX_DEPTH = 5;
@@ -50,7 +52,7 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
   if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items'])
     || !isRequestId(value.requestId) || typeof value.x !== 'number' || !Number.isFinite(value.x)
     || typeof value.y !== 'number' || !Number.isFinite(value.y)
-    || (value.iconTheme !== 'material' && value.iconTheme !== 'outline')) return false;
+    || !DIRECTORY_MENU_ICON_THEMES.some(theme => theme === value.iconTheme)) return false;
 
   let total = 0;
   const actions = new Set<string>();
@@ -64,11 +66,13 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
         continue;
       }
       if (!validText(item.label, MAX_LABEL_LENGTH)) return false;
+      if (item.actionIcon !== undefined && (depth !== 1 || typeof item.actionIcon !== 'string'
+        || !Object.prototype.hasOwnProperty.call(DIRECTORY_MENU_ACTION_PATHS, item.actionIcon))) return false;
       if (Array.isArray(item.children)) {
-        if (!hasOnlyKeys(item, ['key', 'label', 'children']) || !validItems(item.children, depth + 1)) return false;
+        if (!hasOnlyKeys(item, ['key', 'label', 'children', 'actionIcon']) || !validItems(item.children, depth + 1)) return false;
         continue;
       }
-      if (!hasOnlyKeys(item, ['key', 'label', 'checked', 'disabled', 'icon'])
+      if (!hasOnlyKeys(item, ['key', 'label', 'checked', 'disabled', 'icon', 'actionIcon'])
         || (item.checked !== undefined && typeof item.checked !== 'boolean')
         || (item.disabled !== undefined && typeof item.disabled !== 'boolean')
         || (item.icon !== undefined && !isDirectoryMenuIcon(item.icon))
@@ -87,8 +91,15 @@ function menuTemplate(
 ): MenuItemConstructorOptions[] {
   return items.map(item => {
     if ('type' in item) return { type: 'separator' };
-    if ('children' in item) return { label: item.label, submenu: menuTemplate(item.children, iconTheme, onClick) };
-    const icon = item.icon && getDirectoryMenuIcon(item.icon, iconTheme);
+    const actionIcon = item.actionIcon && getDirectoryMenuActionIcon(item.actionIcon);
+    if ('children' in item) {
+      return {
+        label: item.label,
+        submenu: menuTemplate(item.children, iconTheme, onClick),
+        ...(actionIcon ? { icon: actionIcon } : {}),
+      };
+    }
+    const icon = actionIcon || (item.icon && getDirectoryMenuIcon(item.icon, iconTheme));
     return {
       label: item.label,
       enabled: !item.disabled,
@@ -131,7 +142,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
     if (!owner) throw new Error('invalid directory menu sender');
     if (!isRequest(request)) throw new Error('invalid directory menu request');
     if (active?.requestId === request.requestId) throw new Error('directory menu request already exists');
-    const { window, frame } = owner;
+    const { window } = owner;
     const contents = event.sender;
     const { width, height } = window.getContentBounds();
     // macOS positions the menu in content-view points, independent of backing scale.
@@ -177,7 +188,8 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
       contents.once('destroyed', cancel);
       window.once('closed', cancel);
       try {
-        menu.popup({ window, frame, x, y, callback: () => finish(CANCELLED, false) });
+        // Passing a frame opts into macOS Services, Writing Tools and AutoFill.
+        menu.popup({ window, x, y, callback: () => finish(CANCELLED, false) });
       } catch {
         finish(CANCELLED, true);
       }

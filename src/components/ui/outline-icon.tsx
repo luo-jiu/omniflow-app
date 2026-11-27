@@ -1,13 +1,19 @@
 import {
   Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpToLine, BookOpen, Bookmark,
-  ChevronDown, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp,
+  ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp,
   CloudUpload, Columns2, Copy, FastForward, FilePenLine, FileText, FolderClosed, FolderInput, FolderOpen,
-  FolderPlus, GalleryVertical, Globe, History, House, List, ListVideo, LoaderCircle, Maximize, Minimize,
+  FolderPlus, GalleryVertical, Globe, History, House, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
   Music2, PanelRight, Pause, PictureInPicture2, Play, Plus, RectangleVertical, Repeat, Repeat1, Rewind,
   RotateCw, Search, Settings, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Sparkles, SquareTerminal,
   Star, Tags, Trash2, Volume1, Volume2, VolumeX, Wrench,
 } from 'lucide-react';
 import styled from 'styled-components';
+import {
+  ROUNDED_OUTLINE_ICON_SIZE,
+  ROUNDED_OUTLINE_ICON_STROKE_WIDTH,
+  ROUNDED_OUTLINE_ICON_VIEW_BOX,
+  ROUNDED_OUTLINE_PATHS,
+} from '@/shared/rounded-outline-icons';
 
 const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: History, home: House, plus: Plus, settings: Settings, trash: Trash2, star: Star, activity: Activity, wrench: Wrench, agent: Sparkles, folder: FolderClosed, tools: SlidersHorizontal, browser: Globe, refresh: RotateCw, back: ArrowLeft, forward: ArrowRight, loading: LoaderCircle,
   archive: Archive, 'archive-restore': ArchiveRestore, play: Play, book: BookOpen, edit: FilePenLine, file: FileText, search: Search, terminal: SquareTerminal,
@@ -17,9 +23,18 @@ const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: Hi
   list: List, 'video-list': ListVideo, repeat: Repeat, 'repeat-one': Repeat1, shuffle: Shuffle,
   'volume-low': Volume1, 'volume-high': Volume2, muted: VolumeX, 'panel-right': PanelRight,
   'picture-in-picture': PictureInPicture2, 'wide-enter': ChevronsLeftRight, 'wide-exit': ChevronsRightLeft,
-  maximize: Maximize, minimize: Minimize, music: Music2, 'chevron-down': ChevronDown, 'chevron-up': ChevronUp };
+  maximize: Maximize, minimize: Minimize, minus: Minus, music: Music2,
+  'chevron-down': ChevronDown, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'chevron-up': ChevronUp };
 
 export type OutlineIconName = keyof typeof icons;
+
+type OutlineIconProps = {
+  selected?: boolean;
+  inheritColor?: boolean;
+} & (
+  | { name: OutlineIconName; variant?: undefined }
+  | { name: keyof typeof ROUNDED_OUTLINE_PATHS; variant: 'rounded' }
+);
 
 const Slot = styled.span`
   display: inline-flex;
@@ -41,9 +56,30 @@ const Slot = styled.span`
   && svg * { vector-effect: non-scaling-stroke; }
 `;
 
-export default function OutlineIcon({ name, selected = false, inheritColor = false }: { name: OutlineIconName; selected?: boolean; inheritColor?: boolean }) {
-  const Icon = icons[name];
+export default function OutlineIcon({ name, variant, selected = false, inheritColor = false }: OutlineIconProps) {
+  let glyph;
+  if (variant === 'rounded') {
+    glyph = (
+      <svg
+        width={ROUNDED_OUTLINE_ICON_SIZE}
+        height={ROUNDED_OUTLINE_ICON_SIZE}
+        viewBox={ROUNDED_OUTLINE_ICON_VIEW_BOX}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={ROUNDED_OUTLINE_ICON_STROKE_WIDTH}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        focusable="false"
+      >
+        {ROUNDED_OUTLINE_PATHS[name].map(path => <path key={path} d={path} />)}
+      </svg>
+    );
+  } else {
+    const Icon = icons[name];
+    glyph = <Icon size={16} strokeWidth={1.25} focusable="false" />;
+  }
+
   return <Slot className="app-outline-icon" aria-hidden="true" data-selected={selected} data-inherit-color={inheritColor || undefined}>
-    <Icon size={16} strokeWidth={1.25} focusable="false" />
+    {glyph}
   </Slot>;
 }

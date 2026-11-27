@@ -71,8 +71,6 @@ const Layout = styled.div`
   [data-settings-section]:first-child { padding-top: 0; border-top: 0; }
   [data-settings-section]:last-child { padding-bottom: 0; }
   .settings-section-title { margin: 0 0 12px; font-size: 18px; font-weight: 600; line-height: 26px; }
-  [aria-label='外观设置'] { padding-top: 0; border-bottom: 0; }
-  [aria-label='外观设置'] > h3 { display: none; }
 
   @container (max-width: 680px) {
     .settings-navigation { margin: 20px 0; }

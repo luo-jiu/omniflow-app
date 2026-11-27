@@ -1,4 +1,5 @@
 import type { ColorTokens } from './color-theme';
+import { MINIMAL_FOLDER_THEME_IDS } from '@/shared/minimal-node-icons';
 
 // Keep this theme complete: additions to the host contract must be designed for both modes.
 const violet = {
@@ -66,7 +67,19 @@ export function findBuiltInColorTheme(id: string): unknown {
   const theme = BUILT_IN_COLOR_THEMES.find(theme => theme.id === id);
   return theme ? { id: theme.id, schemaVersion: theme.schemaVersion, variants: theme.variants } : undefined;
 }
+export const MINIMAL_FOLDER_STYLE_OPTIONS = [
+  { style: 'original', label: '原版' },
+  { style: 'colored-outline', label: '彩色描边' },
+  { style: 'soft-fill', label: '描边加淡底' },
+  { style: 'full-fill', label: '整面淡底' },
+  { style: 'inner-tint', label: '内沿淡底' },
+] as const;
+
 export const BUILT_IN_ICON_THEMES = Object.freeze([
   { id: 'omniflow.material', name: '彩色文件夹' },
   { id: 'omniflow.outline', name: '线条文件夹' },
+  ...MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style, label }) => ({
+    id: MINIMAL_FOLDER_THEME_IDS[style],
+    name: style === 'original' ? '简约线条' : `简约线条 · ${label}`,
+  })),
 ]);

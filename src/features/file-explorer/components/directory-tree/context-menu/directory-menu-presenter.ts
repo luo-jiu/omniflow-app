@@ -9,12 +9,14 @@ const cancelledResult = { type: 'cancel' } as const;
 
 function toNativeMenuItem(item: DirectoryMenuItem): NativeDirectoryMenuItem {
   if ('type' in item) return { key: item.key, type: 'divider' };
+  const actionIcon = item.actionIcon ? { actionIcon: item.actionIcon } : {};
   if ('children' in item) {
-    return { key: item.key, label: item.label, children: item.children.map(toNativeMenuItem) };
+    return { key: item.key, label: item.label, children: item.children.map(toNativeMenuItem), ...actionIcon };
   }
   return {
     key: item.key,
     label: item.label,
+    ...actionIcon,
     ...(item.checked !== undefined && { checked: item.checked }),
     ...(item.disabled !== undefined && { disabled: item.disabled }),
     ...(item.icon && { icon: item.icon }),

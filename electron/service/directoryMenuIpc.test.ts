@@ -12,6 +12,7 @@ const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>(),
   buildFromTemplate: vi.fn(),
   getDirectoryMenuIcon: vi.fn(),
+  getDirectoryMenuActionIcon: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -23,7 +24,10 @@ vi.mock('electron', () => ({
   Menu: { buildFromTemplate: electron.buildFromTemplate },
 }));
 
-vi.mock('./directoryMenuIcons', () => ({ getDirectoryMenuIcon: electron.getDirectoryMenuIcon }));
+vi.mock('./directoryMenuIcons', () => ({
+  getDirectoryMenuActionIcon: electron.getDirectoryMenuActionIcon,
+  getDirectoryMenuIcon: electron.getDirectoryMenuIcon,
+}));
 
 import { registerDirectoryMenuIpcHandlers } from './directoryMenuIpc';
 
@@ -54,11 +58,12 @@ function request(requestId = 'request-a'): NativeDirectoryMenuRequest {
     y: 900,
     iconTheme: 'outline',
     items: [
-      { key: 'properties', label: '属性' },
+      { key: 'properties', label: '属性', actionIcon: 'props' },
       { key: 'divider', type: 'divider' },
       {
         key: 'view-type',
         label: '类型',
+        actionIcon: 'built-in-type',
         children: [
           { key: 'audio', label: '音乐', icon: 'AUDIO', checked: true },
           { key: 'video', label: '视频', icon: 'VIDEO', checked: false, disabled: true },
@@ -93,6 +98,7 @@ describe('native directory context menu', () => {
       return menu;
     });
     electron.getDirectoryMenuIcon.mockReset().mockReturnValue({});
+    electron.getDirectoryMenuActionIcon.mockReset().mockReturnValue({ template: true });
     registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow as unknown as BrowserWindow });
   });
 
@@ -110,9 +116,10 @@ describe('native directory context menu', () => {
     item.click?.(...([] as unknown as Parameters<NonNullable<typeof item.click>>));
   }
 
-  it('uses local zoom-adjusted points and binds the exact main frame', async () => {
+  it('opens in the owner window at local zoom-adjusted points without macOS Services', async () => {
     const result = open();
-    expect(popup()).toMatchObject({ window: owner, frame: owner.webContents.mainFrame, x: 150, y: 339 });
+    expect(popup()).toMatchObject({ window: owner, x: 150, y: 339 });
+    expect(popup()).not.toHaveProperty('frame');
     expect(popup()).not.toHaveProperty('sourceType');
     popup().callback?.();
     await expect(result).resolves.toEqual({ type: 'cancel' });
@@ -123,8 +130,10 @@ describe('native directory context menu', () => {
   it('builds declarative submenus and returns the chosen leaf key once', async () => {
     const result = open();
     const items = menus[0].template;
+    expect(items[0]).toMatchObject({ label: '属性', icon: { template: true } });
     expect(items[1]).toEqual({ type: 'separator' });
-    expect(items[2]).toMatchObject({ label: '类型' });
+    expect(items[2]).toMatchObject({ label: '类型', icon: { template: true } });
+    expect(electron.getDirectoryMenuActionIcon.mock.calls).toEqual([['props'], ['built-in-type']]);
     expect(items[2]).not.toHaveProperty('click');
     const submenu = items[2].submenu as MenuItemConstructorOptions[];
     expect(submenu[0]).toMatchObject({ label: '音乐', checked: true, type: 'checkbox', enabled: true, icon: expect.anything() });
@@ -152,6 +161,20 @@ describe('native directory context menu', () => {
     await expect(result).resolves.toEqual({ type: 'action', key: 'audio' });
   });
 
+  it.each([
+    'minimal-colored-outline-light', 'minimal-colored-outline-dark',
+    'minimal-soft-fill-light', 'minimal-soft-fill-dark',
+    'minimal-full-fill-light', 'minimal-full-fill-dark',
+    'minimal-inner-tint-light', 'minimal-inner-tint-dark',
+  ])('passes the selected %s theme to the submenu icons', async (iconTheme) => {
+    const result = open({ ...request(), iconTheme });
+    expect(electron.getDirectoryMenuIcon.mock.calls).toEqual([
+      ['AUDIO', iconTheme], ['VIDEO', iconTheme],
+    ]);
+    popup().callback?.();
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+  });
+
   it('rejects foreign and subframe senders before menu construction', () => {
     const foreign = new FixtureContents();
     expect(() => open(request(), from(foreign))).toThrow('sender');
@@ -172,6 +195,9 @@ describe('native directory context menu', () => {
       { ...request('other'), items: [tooDeep] },
       { ...request('other'), items: [{ key: 'x', label: 'Item', role: 'quit' }] },
       { ...request('other'), items: [{ key: 'x', label: 'Item', icon: '__proto__' }] },
+      { ...request('other'), items: [{ key: 'x', label: 'Item', actionIcon: '__proto__' }] },
+      { ...request('other'), items: [{ key: 'x', label: 'Item', actionIcon: '/tmp/icon.png' }] },
+      { ...request('other'), items: [{ key: 'x', label: 'Item', children: [{ key: 'leaf', label: 'Leaf', actionIcon: 'rename' }] }] },
       { ...request('other'), items: [{ key: 'x', label: 'Item', icon: '/tmp/icon.png' }] },
       { ...request('other'), iconTheme: '/tmp/icons' },
       { ...request('other'), items: [{ key: 'x', label: 'One' }, { key: 'x', label: 'Two' }] },

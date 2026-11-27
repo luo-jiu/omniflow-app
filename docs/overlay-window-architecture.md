@@ -80,7 +80,11 @@
 
 Overlay 目录菜单的基础动作已由 B1 改用稳定命令 ID，返回字段为 action 字符串；主 renderer 使用原节点上下文执行适配。旧动态模式/排序动作兼容规则见 [B1 贡献入口](plugin-system-b1-contributions.md)。
 
-macOS 目录树通过 `directory-menu:open` 和 `directory-menu:cancel` 显示系统菜单，主进程仅接受主窗口顶层 frame 的请求。图标字段使用内置目录类型和图标主题标识。其他平台和原生菜单请求被拒绝时使用这里的 Overlay，自身菜单的 Overlay 关联适用于这个回退路径。
+macOS 目录树通过 `directory-menu:open` 和 `directory-menu:cancel` 显示系统菜单，主进程仅接受主窗口顶层 frame 的请求。一级操作字段 `actionIcon` 只接受随应用发布的线条图标标识，内置目录类型图标使用原有类型与主题标识。其他平台和原生菜单请求被拒绝时使用这里的 Overlay，自身菜单的 Overlay 关联适用于这个回退路径。
+
+内置类型菜单的图标样式接收 `material`、`outline` 和简约线条的固定标识。简约线条原版为 `minimal-light` 和 `minimal-dark`，其他样式使用 `minimal-colored-outline-`、`minimal-soft-fill-`、`minimal-full-fill-`、`minimal-inner-tint-` 前缀，后缀为 `light` 或 `dark`。主 renderer 从当前外观快照的图标选择和解析后的明暗模式取得标识。原生菜单和 Overlay 共用简约线条的固定 SVG，支持随未保存的外观预览同步选取类型图标。
+
+原生弹出时只传主窗口和定位坐标，保持 macOS「服务」、书写工具和自动填充关闭。请求、点击和取消仍通过原顶层 frame 校验。
 
 音乐列表复用这套原生菜单通路。歌曲身份和操作始终由音频 viewer 持有，其回退路径使用列表内的通用菜单。
 

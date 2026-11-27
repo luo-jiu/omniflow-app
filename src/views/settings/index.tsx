@@ -1,16 +1,12 @@
 import PluginManagement from '@/features/plugin-management/PluginManagement';
-import { useContext as useAppearanceContext } from 'react';
-import { AppearanceControlContext } from '@/features/appearance/appearance.context';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import { Typography, Divider, Switch, Select, Button, Input, Toast } from '@douyinfe/semi-ui';
 import { IconChevronLeft } from '@douyinfe/semi-icons';
-import { useTheme } from '@/hooks/useTheme';
 import { useAuth } from '@/hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
 import { getFileTreeShowSuffix, setFileTreeShowSuffix } from '@/utils/fileTreeSettings';
-import type { ThemeMode } from '@/contexts/theme.context';
 import {
   getAutoImportEnabled,
   getAutoImportWatchDirectory,
@@ -33,6 +29,8 @@ import {
   loadLocalChromeBookmarkFile,
   pickChromeBookmarkImportFile,
 } from '@/features/embedded-browser/bookmarks/import/chrome-bookmark-import';
+
+const ThemeFoundationPreview = lazy(() => import('@/features/appearance/ThemeFoundationPreview'));
 
 const SettingsPageWrapper = styled.div`
   position: relative;
@@ -194,78 +192,6 @@ const SettingsWrapper = styled.div`
     background: var(--semi-color-fill-2);
   }
 
-  .theme-control-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-  }
-
-  .theme-toggle {
-    position: relative;
-    box-sizing: border-box;
-    width: 64px;
-    height: 26px;
-    padding: 3px;
-    border-radius: 999px;
-    border: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-0);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    transition: background-color 0.2s ease, border-color 0.2s ease;
-  }
-
-  .theme-toggle:hover {
-    border-color: color-mix(in srgb, var(--semi-color-primary) 48%, var(--semi-color-border) 52%);
-  }
-
-  .theme-toggle::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 10px;
-    width: 4px;
-    height: 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--semi-color-text-2) 72%, transparent);
-    box-shadow:
-      20px 0 0 color-mix(in srgb, var(--semi-color-text-2) 72%, transparent),
-      40px 0 0 color-mix(in srgb, var(--semi-color-text-2) 72%, transparent);
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-
-  .theme-toggle-thumb {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 20px;
-    height: 20px;
-    border-radius: 999px;
-    background: var(--semi-color-bg-0);
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.14);
-    transition: transform 0.2s ease, background-color 0.2s ease;
-    pointer-events: none;
-  }
-
-  .theme-toggle[data-mode='system'] .theme-toggle-thumb {
-    transform: translateX(19px);
-    background: color-mix(in srgb, var(--semi-color-primary) 18%, var(--semi-color-bg-0) 82%);
-  }
-
-  .theme-toggle[data-mode='dark'] .theme-toggle-thumb {
-    transform: translateX(38px);
-    background: var(--semi-color-primary);
-  }
-
-  .theme-toggle-label {
-    min-width: 51px;
-    font-size: 11px;
-    color: var(--semi-color-text-1);
-    text-align: right;
-  }
-
   .language-select {
     font-size: 11px;
   }
@@ -343,17 +269,10 @@ const SettingsDropdownStyle = createGlobalStyle`
   }
 `;
 
-const THEME_LABEL_MAP: Record<ThemeMode, string> = {
-  light: '白天',
-  system: '跟随系统',
-  dark: '夜间',
-};
-
 const Settings: React.FC = () => {
   const { Title, Text } = Typography;
-  const { theme, toggleTheme } = useTheme();
   const [pluginsOpen, setPluginsOpen] = useState(false);
-  const appearanceControls = useAppearanceContext(AppearanceControlContext);
+  const [themePreviewOpen, setThemePreviewOpen] = useState(false);
   const { user, setUserInfo } = useAuth();
   const navigate = useNavigate();
   const userRef = useRef(user);
@@ -474,6 +393,13 @@ const Settings: React.FC = () => {
   };
 
   if (pluginsOpen) return <PluginManagement onBack={() => setPluginsOpen(false)} />;
+  if (themePreviewOpen) return (
+    <SettingsPageWrapper>
+      <Suspense fallback={null}>
+        <ThemeFoundationPreview onBack={() => setThemePreviewOpen(false)} />
+      </Suspense>
+    </SettingsPageWrapper>
+  );
 
   return (
     <SettingsPageWrapper>
@@ -497,29 +423,11 @@ const Settings: React.FC = () => {
         <Divider style={{ margin: '13px 0' }} />
 
         <div className="setting-item"><div><div className="setting-title">插件管理</div><div className="setting-desc">安装本地插件、管理读取能力、停用和恢复</div></div><button className="settings-action-btn manage" onClick={() => setPluginsOpen(true)}>管理插件</button></div>
-      <AppearanceSettings />
-      <div className="setting-item">
-          <div>
-            <div className="setting-title">界面主题</div>
-            <div className="setting-desc">白天、跟随系统、夜间三种显示方式</div>
-          </div>
-          <div className="theme-control-group">
-            <button
-              type="button"
-              className="theme-toggle"
-              data-mode={theme}
-              onClick={() => {
-                const nextTheme = toggleTheme();
-                if (appearanceControls?.phase !== 'preview') void persistPreferences({ theme: nextTheme });
-              }}
-              aria-label={`切换主题，当前为${THEME_LABEL_MAP[theme]}`}
-              title={`当前主题：${THEME_LABEL_MAP[theme]}`}
-            >
-              <span className="theme-toggle-thumb" />
-            </button>
-            <span className="theme-toggle-label">{THEME_LABEL_MAP[theme]}</span>
-          </div>
-        </div>
+        <AppearanceSettings
+          showHeading
+          onModeSaved={(mode) => { void persistPreferences({ theme: mode }); }}
+          onOpenPreview={() => setThemePreviewOpen(true)}
+        />
 
         <div className="setting-item">
           <div>

@@ -1,13 +1,9 @@
 import PluginManagement from '@/features/plugin-management/PluginManagement';
-import { useContext as useAppearanceContext } from 'react';
-import { AppearanceControlContext } from '@/features/appearance/appearance.context';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { Button, Input, Select, Switch, Toast } from '@douyinfe/semi-ui';
 import { useAuth } from '@/hooks/useAuth';
-import { useTheme } from '@/hooks/useTheme';
-import type { ThemeMode } from '@/contexts/theme.context';
 import { getFileTreeShowSuffix, setFileTreeShowSuffix } from '@/utils/fileTreeSettings';
 import {
   getAutoImportEnabled,
@@ -38,7 +34,7 @@ import TagManagement from '@/views/tag-management';
 import type { SystemWorkspaceViewProps } from '../../types';
 import AppUpdateSettings from '@/features/app-update/components/AppUpdateSettings';
 import SettingsSections from './SettingsSections';
-import { buttonStyles, focusVisibleStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { buttonStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 
 const ThemeFoundationPreview = lazy(() => import('@/features/appearance/ThemeFoundationPreview'));
 
@@ -131,79 +127,6 @@ const SettingsWrapper = styled.div`
   .settings-action-btn.manage:is(.semi-button-primary, .semi-button-primary-disabled):not(.semi-button-borderless):not(.semi-button-light):not(.semi-button-outline) {
     ${buttonStyles('primary')}
     ${actionButtonTypography}
-  }
-
-  .theme-control-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-  }
-
-  .theme-toggle {
-    position: relative;
-    box-sizing: border-box;
-    width: 64px;
-    height: 26px;
-    padding: 3px;
-    border-radius: 999px;
-    border: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-0);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    transition: background-color 0.2s ease, border-color 0.2s ease;
-    ${focusVisibleStyles}
-  }
-
-  .theme-toggle:hover {
-    border-color: color-mix(in srgb, var(--semi-color-primary) 48%, var(--semi-color-border) 52%);
-  }
-
-  .theme-toggle::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 10px;
-    width: 4px;
-    height: 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--semi-color-text-2) 72%, transparent);
-    box-shadow:
-      20px 0 0 color-mix(in srgb, var(--semi-color-text-2) 72%, transparent),
-      40px 0 0 color-mix(in srgb, var(--semi-color-text-2) 72%, transparent);
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-
-  .theme-toggle-thumb {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 20px;
-    height: 20px;
-    border-radius: 999px;
-    background: var(--semi-color-bg-0);
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.14);
-    transition: transform 0.2s ease, background-color 0.2s ease;
-    pointer-events: none;
-  }
-
-  .theme-toggle[data-mode='system'] .theme-toggle-thumb {
-    transform: translateX(19px);
-    background: color-mix(in srgb, var(--semi-color-primary) 18%, var(--semi-color-bg-0) 82%);
-  }
-
-  .theme-toggle[data-mode='dark'] .theme-toggle-thumb {
-    transform: translateX(38px);
-    background: var(--semi-color-primary);
-  }
-
-  .theme-toggle-label {
-    min-width: 51px;
-    font-size: 12px;
-    ${textToneStyles('secondary')}
-    text-align: right;
   }
 
   .language-select {
@@ -328,22 +251,14 @@ const SettingsDropdownStyle = createGlobalStyle`
   }
 `;
 
-const THEME_LABEL_MAP: Record<ThemeMode, string> = {
-  light: '白天',
-  system: '跟随系统',
-  dark: '夜间',
-};
-
 const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
   onSettingsSectionChange,
   settingsSection = 'home',
 }) => {
   const lastCategory = useRef('appearance');
   const rememberCategory = useCallback((id: string) => { lastCategory.current = id; }, []);
-  const { theme, toggleTheme } = useTheme();
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [themePreviewOpen, setThemePreviewOpen] = useState(false);
-  const appearanceControls = useAppearanceContext(AppearanceControlContext);
   const { user, setUserInfo } = useAuth();
   const userRef = useRef(user);
   const userExtRef = useRef<string | undefined>(user?.ext);
@@ -489,33 +404,14 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       <SettingsDropdownStyle />
       <SettingsSections initialCategory={lastCategory.current} onCategoryChange={rememberCategory}>
       <section data-settings-section="appearance" aria-labelledby="settings-appearance-title">
-      <h2 className="settings-section-title" id="settings-appearance-title">外观</h2>
-      <AppearanceSettings onOpenPreview={() => {
-        lastCategory.current = 'appearance';
-        setThemePreviewOpen(true);
-      }} />
-      <div className="setting-item">
-        <div>
-          <div className="setting-title">界面主题</div>
-          <div className="setting-desc">白天、跟随系统、夜间三种显示方式</div>
-        </div>
-        <div className="theme-control-group">
-          <button
-            type="button"
-            className="theme-toggle"
-            data-mode={theme}
-            onClick={() => {
-              const nextTheme = toggleTheme();
-              if (appearanceControls?.phase !== 'preview') void persistPreferences({ theme: nextTheme });
-            }}
-            aria-label={`切换主题，当前为${THEME_LABEL_MAP[theme]}`}
-            title={`当前主题：${THEME_LABEL_MAP[theme]}`}
-          >
-            <span className="theme-toggle-thumb" />
-          </button>
-          <span className="theme-toggle-label">{THEME_LABEL_MAP[theme]}</span>
-        </div>
-      </div>
+        <h2 className="settings-section-title" id="settings-appearance-title">外观</h2>
+        <AppearanceSettings
+          onModeSaved={(mode) => { void persistPreferences({ theme: mode }); }}
+          onOpenPreview={() => {
+            lastCategory.current = 'appearance';
+            setThemePreviewOpen(true);
+          }}
+        />
       </section>
 
       <section data-settings-section="general" aria-labelledby="settings-general-title">

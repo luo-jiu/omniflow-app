@@ -2,10 +2,11 @@ import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
 import type { DirectoryMenuIcon } from '@/shared/directory-menu';
+import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
 
 export type DirectoryMenuItem =
   | { key: string; type: 'divider' }
-  | { key: string; label: string; children: DirectoryMenuItem[] }
+  | { key: string; label: string; children: DirectoryMenuItem[]; actionIcon?: DirectoryMenuActionIcon }
   | {
     key: string;
     label: string;
@@ -13,6 +14,7 @@ export type DirectoryMenuItem =
     danger?: boolean;
     checked?: boolean;
     disabled?: boolean;
+    actionIcon?: DirectoryMenuActionIcon;
     icon?: DirectoryMenuIcon;
     iconPlacement?: 'trailing';
     archiveMode?: 0 | 1;
@@ -62,7 +64,10 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   } as const;
   const commandItems = (slot: DirectoryMenuSlot): DirectoryMenuItem[] => getDirectoryMenuCommands(slot, context)
     .filter(command => !tabMenu || isTabNodeAction(command.id))
-    .map(command => ({ key: command.key, label: command.title, danger: command.danger, action: command.id }));
+    .map(command => ({
+      key: command.key, label: command.title, danger: command.danger, action: command.id,
+      ...(tabMenu ? {} : { actionIcon: command.key }),
+    }));
 
   if (tabMenu) {
     const closeActions: WorkspaceTabMenuAction[] = tabMenu.hasTarget
@@ -98,12 +103,14 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   const audioSubtitleVisible = node.data?.audioArchiveSubtitlesVisible === true;
   const subtitleLabel = audioSubtitleVisible ? '隐藏文件' : '显示隐藏文件';
   const subtitleAction = audioSubtitleVisible ? '隐藏音频字幕文件' : '显示音频字幕文件';
+  const subtitleIcon = audioSubtitleVisible ? 'hide-hidden' : 'show-hidden';
 
   const items = commandItems(isFolder ? 'folder.create' : 'file.basic');
   if (!isFolder && pluginCommands.length) {
     items.push({
       key: 'plugin-commands',
       label: '插件工具',
+      actionIcon: 'plugin-commands',
       children: pluginCommands.map(command => {
         const action = `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`;
         return { key: action, label: command.title, action };
@@ -117,6 +124,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   items.push({
     key: 'built-in-type',
     label: '内置类型',
+    actionIcon: 'built-in-type',
     children: (isFolder ? folderTypeChoices : fileTypeChoices).map(({ type, label }) => ({
       key: `built-in-type-${type.toLowerCase()}`,
       label,
@@ -130,6 +138,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     items.push({
       key: 'archive-mode',
       label: '归档模式',
+      actionIcon: 'archive-mode',
       children: [
         { key: 'archive-mode-off', label: '关闭', action: '设置归档模式:0', checked: currentArchiveMode === 0 },
         { key: 'archive-mode-on', label: '开启', action: '设置归档模式:1', checked: currentArchiveMode === 1 },
@@ -142,6 +151,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
       key: 'batch-set-built-in-type',
       label: '批量设置内置类型',
       action: '批量设置内置类型',
+      actionIcon: 'batch-set-built-in-type',
       icon: isDirectoryMenuIcon(currentBuiltInType) ? currentBuiltInType : undefined,
       iconPlacement: 'trailing',
       archiveMode: currentArchiveMode,
@@ -149,19 +159,19 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   }
   if (isBuiltInFolder) {
     if (!isArchiveFolder) {
-      items.push({ key: 'open-raw-folder', label: '打开原始目录', action: '打开原始目录' });
+      items.push({ key: 'open-raw-folder', label: '打开原始目录', action: '打开原始目录', actionIcon: 'open-raw-folder' });
     }
     if (currentBuiltInType === 'COMIC' || currentBuiltInType === 'AUDIO') {
-      items.push({ key: 'sort-by-name', label: '按名称排序', action: '按名称排序' });
+      items.push({ key: 'sort-by-name', label: '按名称排序', action: '按名称排序', actionIcon: 'sort-by-name' });
     }
     if (currentBuiltInType === 'AUDIO' && currentArchiveMode === 1) {
-      items.push({ key: 'toggle-audio-subtitles', label: subtitleLabel, action: subtitleAction });
+      items.push({ key: 'toggle-audio-subtitles', label: subtitleLabel, action: subtitleAction, actionIcon: subtitleIcon });
     }
   }
   if (isAudioArchiveAudioFile) {
     items.push(
       { type: 'divider', key: 'divider-audio-subtitles' },
-      { key: 'toggle-audio-file-subtitles', label: subtitleLabel, action: subtitleAction },
+      { key: 'toggle-audio-file-subtitles', label: subtitleLabel, action: subtitleAction, actionIcon: subtitleIcon },
     );
   }
 

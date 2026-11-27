@@ -22,7 +22,7 @@
 
 ## 2. 当前结论
 
-A1 外观设置提供森林、海蓝、紫罗兰三套配色和两套目录图标，沿用工作区字号/密度，不通过页面缩放适配。紫罗兰为新增选项，不覆盖原配色和用户选择。全局 body * 不再强制文字颜色，以保留危险态/禁用态继承；body 默认文字与控件语义仍由同一快照提供。主色实心按钮使用 `accent.foreground`，目录树/tab/工具选中底使用 `control.selected.*`，导航激活使用 `navigation.active`，不得用全局白色或业务状态色代替这些角色。详见 [外观系统](appearance-system.md)。
+外观设置提供森林、海蓝、紫罗兰三套配色，并可选择彩色文件夹、线条文件夹或简约线条系列，沿用工作区字号和密度。全局 body * 不再强制文字颜色，以保留危险态和禁用态继承。body 默认文字与控件语义由同一快照提供。主色实心按钮使用 `accent.foreground`，目录树、标签和工具选中底使用 `control.selected.*`，导航激活使用 `navigation.active`。详见 [外观系统](appearance-system.md)。
 
 仓库列表及共用 `useArchiveCardGrid` 的归档视图采用自适应卡片宽度：由 CSS Grid 的 auto-fill / minmax / 1fr 按可用内容宽度确定列数、均分扣除固定 gap 后的空间，末行保持相同列宽并左对齐。仓库网格以 140px 为最小列宽、gap 6px，卡片和名称区随列宽伸缩，文件夹图标保留原尺寸；保留空列，少量仓库不会拉满整行。归档以各 viewer 的 baseCardWidth 为最小列宽、保留 gridGap，浏览器使用容器扣除 padding 和滚动条后的内容宽度排版；容器窄于一张卡片时允许收缩。不得再通过 ResizeObserver 测量像素宽度并逐帧 setState 重渲染整张卡片墙；共享 hook 仅提供稳定的 CSS 配置与原有滚动 viewport ref。
 

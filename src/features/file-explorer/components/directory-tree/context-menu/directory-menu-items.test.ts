@@ -18,6 +18,7 @@ describe('directory menu presentation', () => {
     ]);
     expect(resolveDirectoryMenuAction(items, 'close-other-tabs')).toBe('close-other-tabs');
     expect(resolveDirectoryMenuAction(items, 'props')).toBe('omniflow.node.props');
+    expect(items.every(item => !('actionIcon' in item))).toBe(true);
   });
 
   it('limits blank space to closing all and non-library tabs to close commands', () => {
@@ -40,6 +41,7 @@ describe('directory menu presentation', () => {
     ]);
     expect(resolveDirectoryMenuAction(items, 'upload-file')).toBe('omniflow.node.upload-file');
     expect(resolveDirectoryMenuAction(items, 'root-divider-create-upload')).toBeUndefined();
+    expect(items.every(item => 'type' in item || item.actionIcon === item.key)).toBe(true);
   });
 
   it('shows the selected modes and inherited audio controls for a music archive', () => {
@@ -48,16 +50,19 @@ describe('directory menu presentation', () => {
       isFolder: true,
     });
     expect(items.find(item => item.key === 'built-in-type')).toMatchObject({
+      actionIcon: 'built-in-type',
       children: expect.arrayContaining([expect.objectContaining({ key: 'built-in-type-audio', checked: true, icon: 'AUDIO' })]),
     });
     expect(items.find(item => item.key === 'archive-mode')).toMatchObject({
+      actionIcon: 'archive-mode',
       children: [expect.objectContaining({ checked: false }), expect.objectContaining({ checked: true })],
     });
     expect(items.find(item => item.key === 'batch-set-built-in-type')).toMatchObject({
-      icon: 'AUDIO', iconPlacement: 'trailing', archiveMode: 1,
+      actionIcon: 'batch-set-built-in-type', icon: 'AUDIO', iconPlacement: 'trailing', archiveMode: 1,
     });
-    expect(items.find(item => item.key === 'toggle-audio-subtitles')).toMatchObject({ label: '隐藏文件' });
-    expect(items.at(-1)).toMatchObject({ key: 'delete', danger: true });
+    expect(items.find(item => item.key === 'toggle-audio-subtitles')).toMatchObject({ label: '隐藏文件', actionIcon: 'hide-hidden' });
+    expect(items.at(-1)).toMatchObject({ key: 'delete', danger: true, actionIcon: 'delete' });
+    expect(items.every(item => 'type' in item || item.actionIcon)).toBe(true);
     expect(resolveDirectoryMenuAction(items, 'built-in-type')).toBeUndefined();
     expect(resolveDirectoryMenuAction(items, 'archive-mode-off')).toBe('设置归档模式:0');
     expect(resolveDirectoryMenuAction(items, 'toggle-audio-subtitles')).toBe('隐藏音频字幕文件');
@@ -75,9 +80,12 @@ describe('directory menu presentation', () => {
     ]);
     expect(resolveDirectoryMenuAction(items, 'built-in-type-audio')).toBeUndefined();
     expect(items.find(item => item.key === 'plugin-commands')).toMatchObject({
+      actionIcon: 'plugin-commands',
       children: [{ key: 'plugin-command:example.plugin.command', label: '插件命令' }],
     });
     expect(resolveDirectoryMenuAction(items, 'plugin-command:example.plugin.command')).toBe('plugin-command:example.plugin.command');
     expect(resolveDirectoryMenuAction(items, 'toggle-audio-file-subtitles')).toBe('显示音频字幕文件');
+    expect(items.find(item => item.key === 'toggle-audio-file-subtitles')).toMatchObject({ actionIcon: 'show-hidden' });
+    expect(items.every(item => 'type' in item || item.actionIcon)).toBe(true);
   });
 });
