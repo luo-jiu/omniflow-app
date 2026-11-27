@@ -472,6 +472,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 }) => {
   const title = useMemo(() => normalizeGalleryTitle(fileName), [fileName]);
   const [items, setItems] = useState<GalleryMediaItem[]>([]);
+  const imageCount = useMemo(() => items.reduce((count, item) => count + Number(item.kind === 'image'), 0), [items]);
   const [linkMap, setLinkMap] = useState<Map<number, string>>(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1550,16 +1551,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 
   const renderGrid = () => (
     <div className="gallery-grid-wrap">
-      <div className="gallery-header">
-        <div className="gallery-title-block">
-          <span className="gallery-kicker">GALLERY</span>
-          <h2>{title}</h2>
-        </div>
-        <div className="gallery-counts">
-          <span>{items.filter(item => item.kind === 'image').length} 图片</span>
-          <span>{items.filter(item => item.kind === 'video').length} 视频</span>
-        </div>
-      </div>
       {items.length === 0 ? (
         <div className="gallery-empty">当前图集没有可展示的图片或视频</div>
       ) : (
@@ -1634,6 +1625,13 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           </div>
         </div>
       )}
+      <footer className="gallery-footer">
+        <span className="gallery-title" title={title}>{title}</span>
+        <div className="gallery-counts" role="group" aria-label="图集数量">
+          <span>{imageCount} 张图片</span>
+          <span>{items.length - imageCount} 个视频</span>
+        </div>
+      </footer>
     </div>
   );
 

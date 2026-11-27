@@ -1,7 +1,9 @@
 import styled from 'styled-components'
 import { interactiveItemStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
+import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
 
 export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
+  ${fileNodeIconStyles}
   position: relative;
   display: flex;
   flex-direction: row;
@@ -341,46 +343,7 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .tree-file-type-icon {
-    width: 15px;
-    height: 15px;
-    display: block;
-    object-fit: contain;
     margin-right: 2px;
-    box-sizing: border-box;
-    flex: 0 0 15px;
-  }
-
-  .tree-file-type-icon-default-folder,
-  .tree-file-type-icon-comic-folder,
-  .tree-file-type-icon-asmr-folder,
-  .tree-file-type-icon-audio-folder,
-  .tree-file-type-icon-video-folder,
-  .tree-file-type-icon-gallery-folder {
-    width: 15px;
-    height: 15px;
-    flex-basis: 15px;
-    object-fit: contain;
-  }
-
-  .tree-file-type-icon-audio-subtitles {
-    margin-right: 2px;
-    flex: 0 0 15px;
-    overflow: visible;
-    transform: scale(0.75);
-    transform-origin: center;
-  }
-
-  /* Normalize perceptual size for directory icons (built-in + default).
-     内置 SVG 与 folder-base 共享同一 folder body 几何，
-     视觉差异仅来自装饰图案是否突破 folder body 边界，统一 0.5px 即可。
-     超出范围的单类（如 audio 麦克风外延）后续靠单独 class 增加 padding 校准。 */
-  .tree-file-type-icon-default-folder,
-  .tree-file-type-icon-comic-folder,
-  .tree-file-type-icon-asmr-folder,
-  .tree-file-type-icon-audio-folder,
-  .tree-file-type-icon-video-folder,
-  .tree-file-type-icon-gallery-folder {
-    padding: 0.5px;
   }
 
   .tree-built-in-type-icon {

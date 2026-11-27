@@ -9,6 +9,7 @@ import {
   getDirectoryBuiltInIcon,
   getFileNodeIcon,
 } from '@/features/file-explorer/utils/file-node-icon';
+import { FILE_NODE_ICON_SLOT_SIZE, fileNodeIconStyles } from '@/features/file-explorer/utils/file-node-icon-styles';
 import { moveFileTab, useFileTabDrag, type FileTabDropTarget } from './use-file-tab-drag';
 
 interface FileTabsBarProps {
@@ -49,11 +50,10 @@ const TAB_SCROLL_FADE_WIDTH = 42;
 const TAB_MIN_WIDTH = 88;
 const TAB_HORIZONTAL_PADDING = 7;
 const TAB_CONTENT_GAP = 6;
-const TAB_ICON_SIZE = 16;
 const TAB_CLOSE_SIZE = 20;
 const TAB_NAME_FONT_SIZE = 12;
 const TAB_NAME_FULL_WIDTH_CHARACTERS = 128;
-const TAB_CHROME_WIDTH = 2 * (TAB_HORIZONTAL_PADDING + 1 + TAB_CONTENT_GAP) + TAB_ICON_SIZE + TAB_CLOSE_SIZE;
+const TAB_CHROME_WIDTH = 2 * (TAB_HORIZONTAL_PADDING + 1 + TAB_CONTENT_GAP) + FILE_NODE_ICON_SLOT_SIZE + TAB_CLOSE_SIZE;
 const TAB_NAME_MAX_WIDTH = TAB_NAME_FONT_SIZE * TAB_NAME_FULL_WIDTH_CHARACTERS;
 const TAB_MAX_WIDTH = TAB_CHROME_WIDTH + TAB_NAME_MAX_WIDTH;
 // Match the toolbar's right inset (7 + 4) and half of its 28px refresh button.
@@ -353,17 +353,13 @@ const TabButton = styled.div<{
 `;
 
 const TabIconSlot = styled.span`
+  ${fileNodeIconStyles}
   flex-shrink: 0;
-  width: ${TAB_ICON_SIZE}px;
-  height: ${TAB_ICON_SIZE}px;
+  width: var(--tree-node-icon-size);
+  height: var(--tree-node-icon-size);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-
-  .tree-file-type-icon {
-    width: 15px;
-    height: 15px;
-  }
 `;
 
 const TabSlot = styled.div`
@@ -446,7 +442,7 @@ function getFileTabIcon(tab: FileViewerTab): React.ReactNode {
     const ext = getFileExtFromTab(tab);
     const icon = getFileNodeIcon(ext, ext ? undefined : tab.fileName ?? undefined);
     return React.isValidElement<{ alt?: string }>(icon) && icon.props.alt === 'file'
-      ? <FileQuestion size={16} strokeWidth={1.5} aria-label="未知文件类型" /> : icon;
+      ? <FileQuestion size={FILE_NODE_ICON_SLOT_SIZE} strokeWidth={1.5} aria-label="未知文件类型" /> : icon;
   }
   if (isDirectoryLikeTab(tab)) {
     const builtInType = getBuiltInTypeFromTab(tab);
