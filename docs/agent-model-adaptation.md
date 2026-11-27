@@ -25,6 +25,7 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 | 官方 DeepSeek `deepseek-flash` / `deepseek-v4-pro` | Agent 的 Chat Completions 工具请求使用非思考模式，保留工具调用及续接 |
 | deepseek-chat | 不发送 reasoning_effort |
 | deepseek-reasoner | 当前适配器没有往返 reasoning_content 的工具续接契约，保守采用纯文本模式；不是宣称模型本身永远不支持工具 |
+| 官方 deepseek-flash / deepseek-v4-pro | 在 Agent 中启用思考模式。自动采用服务默认档位，明确档位为 low、high、max |
 | 未知模型 / 自定义别名 | 保持现有 Provider 协议回退，不注入猜测的模型专用提示词；仍保留显式工具协议拒绝后的降级机制 |
 
 模型特定指令是本地维护的简短使用提示，不复制 Codex 整份系统提示词，不替代 OmniFlow 的业务、安全、资源范围和权限规则。当前请求支持已有文本 / 图片消息、JSON Tool 协议与现有推理档位；不会因目录声明 code mode、新补丁协议或更高推理档位就自动开启未实现的能力。
@@ -45,7 +46,8 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 
 - Run 在启动前只解析一次元数据和适配。无法发送的推理档位规范化为 auto，Run 分别记录请求值与有效值，不把不支持的字段继续传给供应商。
 - OpenAI-compatible 路由使用现有 chat/completions 和函数工具编码，Claude 使用现有 messages / tool_use / tool_result 编码；不新增或推测 Responses、code mode 等传输能力。
-- 当服务类型为 DeepSeek、Base URL 为官方 Chat Completions 根地址或 `/v1`，且选中的当前型号带有工具定义时，显式发送 `thinking.type=disabled`。这两条官方路由默认开启思考，在带工具的后续请求中要求回传 `reasoning_content`。OmniFlow 当前的工具历史仅记录面向用户的响应、工具调用及结果。Agent 启动时把该模式的有效推理档位归为自动，保留请求值供既有 Run 记录。无工具请求和自定义网关保留各自现有行为。[DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+- 服务类型为 DeepSeek、Base URL 为官方 Chat Completions 根地址或 `/v1` 且模型精确匹配 Flash 或 V4 Pro 时，Run 冻结 `thinking.type=enabled` 和有效档位。带工具的续接将已完成流中的 `reasoning_content` 原样发回冻结的同一连接，禁止重定向。主进程把该字段限长并计入请求预算。工具调用缺少完整续接字段时，在工具执行前终止。[DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+- 思考字段只留在当前 Run 的内存。公开消息、工具事实、摘要和长期记忆仍共用现有存储。新 Run 从公开历史初始化，DeepSeek 将旧助手回复与内部摘要投影为低权限历史资料。压缩已消费的工具回合时，关联的思考字段与整组调用和结果一同退出上下文。切换模型、关闭应用或重启后均从公开进度续接。
 - 并行调用字段只在有工具且适配有明确值时发送；Claude 的关闭并行采用 tool_choice.disable_parallel_tool_use。模型允许一轮产生多个调用，不代表运行时已经并行执行命令，当前执行顺序与既有副作用防护保持不变。
 - 模型限制通过每个 Run 的 Tool snapshot 包装器应用，不修改全局注册表。查询、验证、执行和 main preparation 签发入口都不能访问被排除的工具；依赖缺失必需工具的 Skill 一并隐藏。
 - 工具完全禁用时，不发送业务工具或计划工具。即使供应商仍返回工具调用，main 也拒绝执行。协议兼容降级不等于授予原工具权限。
@@ -53,7 +55,7 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 
 ## 界面与剩余边界
 
-可选模型来自当前连接的模型目录。Composer 与字幕的推理档位 UI 共用本地目录，官方 DeepSeek 当前两款模型在 Agent 中显示工具调用的非思考模式并收起档位选择。main 启动时仍独立规范化。辅助摘要和其他非 Agent AI 工作流保留各自的协议适配。
+可选模型来自当前连接的模型目录。官方 DeepSeek 当前两款模型在 Agent 中显示自动、低、高、最大。主进程按冻结的模型能力校验档位。字幕翻译、辅助摘要和自定义网关保留各自的协议适配。
 
 真实供应商可能重映射模型 ID、缺少能力元数据或不支持某些兼容字段。自动化不能替代每条真实路由的验收，不能将本地目录视为供应商最新规格承诺。
 
@@ -65,4 +67,4 @@ OpenAI 推理模型的执行适配参考本地 Codex 源码与 OmniFlow 已实�
 
 解锁后真实验收：在同一 OpenAI-compatible 服务配置和非第一个 win 资料库中，gpt-5.5 / medium 完成 glob、三页正文续搜及库内正文搜索；gpt-6-astra / medium 完成三次 limit=1 的正文续读。两条 Run 均 completed、工具目录 revision 相同、capability identity 不同，所有工具成功，没有 Shell 调用、写入或重复授权。测试结束恢复 gpt-5.5 / medium，未修改账号、Key 或付费配置。本轮只验证当前中转服务的两条模型名路由，不证明底层模型身份；Claude、DeepSeek、其他档位和供应商限制的真实行为仍待验收，冻结与禁用分支由自动化覆盖。
 
-2026-11-26 用隔离 Electron 加载实际 Agent Provider 传输代码。当前已启用的官方 DeepSeek 档案返回 `deepseek-flash` 和 `deepseek-v4-pro`，两款均完成一次固定输出的测试工具调用和结果续接。发送内容只含测试指令和固定结果。真实 DeepSeek 思考模式和其他服务商的本轮实机验证仍待覆盖。
+2026-11-26 用隔离 Electron 加载实际 Agent Provider 传输代码。官方 `deepseek-flash` 和 `deepseek-v4-pro` 均在思考模式完成连续两次测试工具调用、最终回复及从公开历史发起的用户追问。发送内容只含测试指令和固定结果。Agent 编排测试覆盖结果续接、缺失思考字段时拦截工具，以及同一会话切换 GPT 后只收到公开历史。

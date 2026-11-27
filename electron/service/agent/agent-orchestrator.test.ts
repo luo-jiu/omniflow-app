@@ -1977,23 +1977,95 @@ describe('Agent orchestrator', () => {
       .toMatchObject({ requestedReasoningEffort: requested === 'ultra' ? 'auto' : requested, reasoningEffort: effective });
   });
 
-  it('records official DeepSeek tool Runs with automatic effective reasoning', async () => {
+  it('replays DeepSeek thinking through tools and hands off only public history to later Runs', async () => {
     const connection = { apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', providerType: 'deepseek' as const };
-    mocks.streamAgentProviderTurn.mockImplementationOnce(async (frozenConnection, input, onDelta) => {
-      expect(input.tools.length).toBeGreaterThan(0);
-      expect(input.reasoningEffort).toBe('auto');
-      expect(buildAgentProviderRequestBody(frozenConnection, input)).toMatchObject({ thinking: { type: 'disabled' } });
-      onDelta('目录检查完毕。');
-      return { content: '目录检查完毕。', toolCalls: [] };
+    const firstReason = 'private-first-fragment\n ';
+    const secondReason = 'private-second-fragment';
+    const finalReason = 'private-final-fragment';
+    const reasoningIn = (messages: AgentProviderMessage[]) => messages.flatMap(message =>
+      message.role === 'assistant' && message.reasoningContent !== undefined ? [message.reasoningContent] : []);
+    mocks.streamAgentProviderTurn
+      .mockImplementationOnce(async (frozenConnection, input) => {
+        expect(input.tools.length).toBeGreaterThan(0);
+        expect(buildAgentProviderRequestBody(frozenConnection, input)).toMatchObject({
+          thinking: { type: 'enabled' }, reasoning_effort: 'high',
+        });
+        return { content: '', reasoningContent: firstReason, toolCalls: [{ id: 'deepseek-list-1', name: 'file.list', input: {} }] };
+      })
+      .mockImplementationOnce(async (frozenConnection, input) => {
+        expect(reasoningIn(input.messages)).toEqual([firstReason]);
+        expect(buildAgentProviderRequestBody(frozenConnection, input).messages).toContainEqual(
+          expect.objectContaining({ role: 'assistant', reasoning_content: firstReason }),
+        );
+        expect(input.messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'deepseek-list-1' });
+        return { content: '', reasoningContent: secondReason, toolCalls: [{ id: 'deepseek-list-2', name: 'file.list', input: {} }] };
+      })
+      .mockImplementationOnce(async (_connection, input, onDelta) => {
+        expect(reasoningIn(input.messages)).toEqual([firstReason, secondReason]);
+        expect(input.messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'deepseek-list-2' });
+        onDelta('目录检查完毕。');
+        return { content: '目录检查完毕。', reasoningContent: finalReason, toolCalls: [] };
+      })
+      .mockImplementationOnce(async (frozenConnection, input, onDelta) => {
+        expect(reasoningIn(input.messages)).toEqual([]);
+        expect(input.messages).toContainEqual(expect.objectContaining({
+          role: 'user', content: expect.stringContaining('目录检查完毕。'),
+        }));
+        expect(buildAgentProviderRequestBody(frozenConnection, input)).toMatchObject({
+          thinking: { type: 'enabled' }, reasoning_effort: 'max',
+        });
+        onDelta('接着解释目录。');
+        return { content: '接着解释目录。', reasoningContent: 'private-followup-fragment', toolCalls: [] };
+      })
+      .mockImplementationOnce(async (frozenConnection, input, onDelta) => {
+        expect(input.deepseekThinking).toBeUndefined();
+        expect(reasoningIn(input.messages)).toEqual([]);
+        expect(input.messages).toContainEqual({ role: 'assistant', content: '接着解释目录。' });
+        expect(buildAgentProviderRequestBody(frozenConnection, input)).not.toHaveProperty('thinking');
+        onDelta('继续 GPT 回答。');
+        return { content: '继续 GPT 回答。', toolCalls: [] };
+      });
+    const webContents = sender();
+    const orchestrator = createOrchestrator({
+      getModelMetadata: async () => undefined,
+      getRuntimeProfile: profileId => profileId === 'profile-1' ? connection
+        : { apiKey: 'gpt-key', baseUrl: 'https://api.openai.com/v1', providerType: 'openai' },
+    });
+    const started = await orchestrator.start(webContents as never, { ...request(), model: 'deepseek-flash' });
+    await waitForCompletedFinal(webContents, '目录检查完毕。', started);
+    expect((await store.getSession(started.sessionId, OWNER_SCOPE, 3))?.runs[0])
+      .toMatchObject({ requestedReasoningEffort: 'high', reasoningEffort: 'high' });
+    const followupSender = sender();
+    const followup = await orchestrator.start(followupSender as never, {
+      ...request(), sessionId: started.sessionId, userPrompt: '接着说', model: 'deepseek-flash', reasoningEffort: 'max',
+    });
+    await waitForCompletedFinal(followupSender, '接着解释目录。', followup);
+    const switchedSender = sender();
+    const switched = await orchestrator.start(switchedSender as never, {
+      ...request(), sessionId: started.sessionId, userPrompt: '换个角度说', model: 'gpt-5.5', profileId: 'profile-gpt',
+    });
+    await waitForCompletedFinal(switchedSender, '继续 GPT 回答。', switched);
+    expect(JSON.stringify(await store.getSession(started.sessionId, OWNER_SCOPE, 3))).not.toContain('private-');
+    for (const source of [webContents, followupSender, switchedSender]) {
+      expect(JSON.stringify(source.send.mock.calls)).not.toContain('private-');
+    }
+  });
+
+  it('stops before executing DeepSeek tools when reasoning is missing', async () => {
+    const readLibraryMetadata = vi.fn();
+    mocks.streamAgentProviderTurn.mockResolvedValueOnce({
+      content: '', toolCalls: [{ id: 'untrusted-list', name: 'file.list', input: {} }],
     });
     const webContents = sender();
     const started = await createOrchestrator({
+      readLibraryMetadata,
       getModelMetadata: async () => undefined,
-      getRuntimeProfile: () => connection,
+      getRuntimeProfile: () => ({ apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', providerType: 'deepseek' }),
     }).start(webContents as never, { ...request(), model: 'deepseek-flash' });
-    await waitForCompletedFinal(webContents, '目录检查完毕。', started);
-    expect((await store.getSession(started.sessionId, OWNER_SCOPE, 3))?.runs[0])
-      .toMatchObject({ requestedReasoningEffort: 'high', reasoningEffort: 'auto' });
+    await vi.waitFor(() => expect(webContents.send.mock.calls.map(call => call[1])).toContainEqual(expect.objectContaining({
+      type: 'error', runId: started.runId, message: expect.stringContaining('未返回完整思考续接数据'),
+    })));
+    expect(readLibraryMetadata).not.toHaveBeenCalled();
   });
 
   it('refuses unexpected tool calls from a model restricted to text mode', async () => {

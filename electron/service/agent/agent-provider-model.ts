@@ -10,7 +10,9 @@ import {
 import type { AgentReasoningEffort } from '@/shared/agent/agent.types';
 import { AGENT_TOOL_ARGUMENT_MAX_CHARACTERS } from '../../../src/shared/agent/agent-tool-input-limits';
 import { resolveAgentAdapterEffort, resolveAgentModelAdapter, type AgentModelAdapter } from './agent-model-adapter';
-import { usesNonThinkingDeepSeekTools } from '../../../src/shared/agent/agent-deepseek-model';
+import {
+  isOfficialDeepSeekThinkingModel, OFFICIAL_DEEPSEEK_REASONING_EFFORTS,
+} from '../../../src/shared/agent/agent-deepseek-model';
 import {
   AGENT_PROVIDER_TOOL_NAME_MAX_LENGTH,
   toAgentProviderToolName,
@@ -33,12 +35,14 @@ export type AgentProviderTokenUsage = import('@/shared/agent/agent-context-usage
 
 export type AgentProviderMessage =
   | { content: string; role: 'user'; attachments?: import('../../../src/shared/agent/agent-attachments').AgentAttachment[]; images?: string[] }
-  | { content: string; role: 'assistant'; toolCalls?: AgentProviderToolCall[] }
+  | { content: string; role: 'assistant'; toolCalls?: AgentProviderToolCall[]; reasoningContent?: string }
   | { content: string; name: string; role: 'tool'; toolCallId: string; attachments?: import('../../../src/shared/agent/agent-attachments').AgentAttachment[]; images?: string[] };
 
 export interface AgentProviderTurnInput {
   /** Main-only, frozen after connection capability validation. */
   serviceTier?: import('../../../src/shared/ai-fast-mode').AIServiceRequestTier;
+  /** Main-only, enables private continuation for verified official DeepSeek connections. */
+  deepseekThinking?: boolean;
   modelAdapter?: AgentModelAdapter;
   maxOutputTokens: number;
   messages: AgentProviderMessage[];
@@ -61,9 +65,11 @@ interface AgentProviderToolNameMap {
 }
 
 export const AGENT_PROVIDER_TOOL_CALL_ID_MAX_LENGTH = 128;
+export const AGENT_PROVIDER_MAX_REASONING_CONTENT_CHARACTERS = 256_000;
 
 export interface AgentProviderStreamLimits {
   maxAssistantContentCharacters?: number;
+  maxReasoningContentCharacters?: number;
   maxEventBufferCharacters?: number;
   maxToolArgumentCharacters?: number;
   maxToolArgumentTotalCharacters?: number;
@@ -71,6 +77,7 @@ export interface AgentProviderStreamLimits {
 
 export interface ResolvedAgentProviderStreamLimits {
   maxAssistantContentCharacters: number;
+  maxReasoningContentCharacters: number;
   maxEventBufferCharacters: number;
   maxToolArgumentCharacters: number;
   maxToolArgumentTotalCharacters: number;
@@ -78,6 +85,7 @@ export interface ResolvedAgentProviderStreamLimits {
 
 export const DEFAULT_AGENT_PROVIDER_STREAM_LIMITS: Readonly<ResolvedAgentProviderStreamLimits> = Object.freeze({
   maxAssistantContentCharacters: 64_000,
+  maxReasoningContentCharacters: AGENT_PROVIDER_MAX_REASONING_CONTENT_CHARACTERS,
   maxEventBufferCharacters: 128_000,
   maxToolArgumentCharacters: AGENT_TOOL_ARGUMENT_MAX_CHARACTERS,
   maxToolArgumentTotalCharacters: 128_000,
@@ -85,6 +93,7 @@ export const DEFAULT_AGENT_PROVIDER_STREAM_LIMITS: Readonly<ResolvedAgentProvide
 
 export interface AgentProviderStreamState {
   content: string;
+  reasoningContent?: string;
   finishReason?: string;
   streamCompleted?: boolean;
   limits: ResolvedAgentProviderStreamLimits;
@@ -105,6 +114,10 @@ export function resolveAgentProviderStreamLimits(
     maxAssistantContentCharacters: positiveInteger(
       limits.maxAssistantContentCharacters,
       DEFAULT_AGENT_PROVIDER_STREAM_LIMITS.maxAssistantContentCharacters,
+    ),
+    maxReasoningContentCharacters: Math.min(
+      AGENT_PROVIDER_MAX_REASONING_CONTENT_CHARACTERS,
+      positiveInteger(limits.maxReasoningContentCharacters, AGENT_PROVIDER_MAX_REASONING_CONTENT_CHARACTERS),
     ),
     maxEventBufferCharacters: positiveInteger(
       limits.maxEventBufferCharacters,
@@ -172,7 +185,11 @@ function claudeTool(tool: AgentProviderToolDefinition, names: AgentProviderToolN
   };
 }
 
-function buildOpenAIMessages(input: AgentProviderTurnInput, names: AgentProviderToolNameMap) {
+function buildOpenAIMessages(
+  input: AgentProviderTurnInput,
+  names: AgentProviderToolNameMap,
+  forwardReasoning: boolean,
+) {
   const pendingImages: Array<{ toolCallId: string; url: string }> = [];
   const output: Array<Record<string, unknown>> = [];
   const flushImages = () => {
@@ -199,10 +216,14 @@ function buildOpenAIMessages(input: AgentProviderTurnInput, names: AgentProvider
           tool_call_id: message.toolCallId,
         };
       }
-      if (message.role === 'assistant' && message.toolCalls?.length) {
+      if (message.role !== 'assistant') return { content: message.content, role: message.role };
+      const reasoningFields = forwardReasoning && typeof message.reasoningContent === 'string'
+        ? { reasoning_content: message.reasoningContent } : {};
+      if (message.toolCalls?.length) {
         return {
           content: message.content || null,
           role: 'assistant',
+          ...reasoningFields,
           tool_calls: message.toolCalls.map(call => ({
             function: {
               arguments: JSON.stringify(call.input ?? {}),
@@ -213,7 +234,7 @@ function buildOpenAIMessages(input: AgentProviderTurnInput, names: AgentProvider
           })),
         };
       }
-      return { content: message.content, role: message.role };
+      return { content: message.content, role: 'assistant', ...reasoningFields };
     }),
   ];
   // Keep every tool response adjacent to its call batch before supplying image content.
@@ -273,6 +294,13 @@ function buildClaudeMessages(input: AgentProviderTurnInput, names: AgentProvider
   return messages;
 }
 
+export function isAgentDeepSeekThinkingTurn(
+  connection: AIServiceRuntimeConnection,
+  input: Pick<AgentProviderTurnInput, 'model' | 'deepseekThinking'>,
+): boolean {
+  return input.deepseekThinking === true && isOfficialDeepSeekThinkingModel(connection, input.model);
+}
+
 export function buildAgentProviderRequestBody(
   connection: AIServiceRuntimeConnection,
   input: AgentProviderTurnInput,
@@ -291,9 +319,15 @@ export function buildAgentProviderRequestBody(
     connection.providerType,
     maxOutputTokens,
   );
-  // These DeepSeek routes otherwise require reasoning_content in the tool continuation history.
-  const nonThinkingTools = input.tools.length > 0 && usesNonThinkingDeepSeekTools(connection, input.model);
-  const reasoningEffort = nonThinkingTools ? undefined : resolveAgentAdapterEffort(adapter, input.reasoningEffort);
+  const deepseekThinking = isAgentDeepSeekThinkingTurn(connection, input);
+  const nonThinkingTools = !deepseekThinking && input.tools.length > 0
+    && isOfficialDeepSeekThinkingModel(connection, input.model);
+  let reasoningEffort = nonThinkingTools ? undefined : resolveAgentAdapterEffort(adapter, input.reasoningEffort);
+  if (deepseekThinking) {
+    const requested = input.reasoningEffort;
+    reasoningEffort = requested && requested !== 'auto' && OFFICIAL_DEEPSEEK_REASONING_EFFORTS.includes(requested)
+      && (!input.modelAdapter || reasoningEffort === requested) ? requested : undefined;
+  }
   if (connection.providerType === 'claude') {
     return {
       ...outputTokenFields,
@@ -308,11 +342,12 @@ export function buildAgentProviderRequestBody(
   }
   return {
     ...outputTokenFields,
-    messages: buildOpenAIMessages(input, toolNames),
+    messages: buildOpenAIMessages(input, toolNames, deepseekThinking && input.tools.length > 0),
     model: input.model,
     ...(connection.providerType === 'openai' && input.serviceTier ? { service_tier: input.serviceTier } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
-    ...(nonThinkingTools ? { thinking: { type: 'disabled' } } : {}),
+    ...(deepseekThinking || nonThinkingTools
+      ? { thinking: { type: deepseekThinking ? 'enabled' : 'disabled' } } : {}),
     stream: true,
     ...(connection.providerType === 'openai' || connection.providerType === 'deepseek'
       ? { stream_options: { include_usage: true } }
@@ -468,6 +503,7 @@ export function consumeAgentProviderStreamEvent(
   providerType: AIServiceRuntimeConnection['providerType'],
   event: unknown,
   state: AgentProviderStreamState,
+  captureDeepSeekReasoning = false,
 ): string {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return '';
   const payload = event as Record<string, any>;
@@ -512,6 +548,14 @@ export function consumeAgentProviderStreamEvent(
 
   const delta = payload.choices?.[0]?.delta;
   if (!delta || typeof delta !== 'object') return '';
+  if (providerType === 'deepseek' && captureDeepSeekReasoning && typeof delta.reasoning_content === 'string') {
+    state.reasoningContent = appendBoundedAIServiceStreamText(
+      state.reasoningContent ?? '',
+      delta.reasoning_content,
+      state.limits.maxReasoningContentCharacters,
+      'DeepSeek 单轮思考内容',
+    );
+  }
   const content = typeof delta.content === 'string' ? delta.content : '';
   state.content = appendBoundedAIServiceStreamText(
     state.content,

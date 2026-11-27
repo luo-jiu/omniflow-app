@@ -48,19 +48,24 @@ describe('Model picker', () => {
     expect(JSON.stringify(current.toJSON())).not.toContain('当前服务未返回模型');
   });
 
-  it('keeps model selection and keyboard focus available when reasoning is managed by tool mode', () => {
+  it('commits the reasoning levels supported by the active connection', () => {
     const focus = vi.fn();
-    const input = props({ model: 'deepseek-v4-pro', reasoningEffort: 'high', providerType: 'deepseek',
-      reasoningUnavailableReason: '工具调用使用非思考模式' });
+    const input = props({ model: 'deepseek-v4-pro', reasoningEffort: 'low', providerType: 'deepseek',
+      reasoningEffortOptions: ['auto', 'low', 'high', 'max'] });
     const current = render(input, { createNodeMock: element => element.props.role === 'dialog'
-      ? { querySelector: (selector: string) => selector === '.picker-model' ? { focus } : null } : null });
+      ? { querySelector: (selector: string) => selector === '[role="slider"]' ? { focus } : null } : null });
     const trigger = current.root.findByProps({ 'aria-haspopup': 'dialog' });
     act(() => trigger.props.onKeyDown(key('ArrowDown')));
     expect(focus).toHaveBeenCalledOnce();
-    expect(current.root.findAllByType(ReasoningEffortSlider)).toHaveLength(0);
-    expect(button(current, '重置推理强度为自动')).toBeUndefined();
-    expect(current.root.findByProps({ className: 'picker-effort' }).children).toEqual([input.reasoningUnavailableReason]);
-    expect(input.onReasoningEffortChange).toHaveBeenCalledWith('auto');
+    expect(current.root.findByType(ReasoningEffortSlider).props.options).toEqual(['auto', 'low', 'high', 'max']);
+    expect(slider(current).props['aria-valuetext']).toBe('低');
+    act(() => slider(current).props.onKeyDown(key('ArrowRight')));
+    expect(input.onReasoningEffortChange).toHaveBeenLastCalledWith('high');
+    act(() => slider(current).props.onKeyDown(key('End')));
+    expect(input.onReasoningEffortChange).toHaveBeenLastCalledWith('max');
+    act(() => current.update(<AIModelSettingsControl {...input} reasoningEffort="medium" />));
+    expect(input.onReasoningEffortChange).toHaveBeenLastCalledWith('auto');
+    expect(slider(current).props['aria-valuetext']).toBe('自动');
     act(() => button(current, '选择模型').props.onClick());
     expect(input.onLoadModels).toHaveBeenCalledOnce();
   });

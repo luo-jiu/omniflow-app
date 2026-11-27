@@ -129,6 +129,7 @@ import { readAgentOperationJournal } from './agent-operation-journal';
 import {
   assertAgentCurrentRunFitsContext,
   estimateAgentFixedInputTokens,
+  deepSeekAssistantHistory,
   estimateAgentProviderMessagesTokens,
   estimateAgentProviderTurnTokens,
   estimateAgentTextTokens,
@@ -141,7 +142,6 @@ import { agentFileAuthorityBroker, type AgentFileAuthorityBrokerRequestInput } f
 import { normalizeAgentLibraryReadResult, type AgentLibraryReadResult } from '../../../src/shared/agent/agent-library-query';
 import { agentModelCatalog } from './agent-model-catalog';
 import { resolveAgentAdapterEffort, resolveAgentModelAdapter, restrictAgentToolsForModel, restrictAgentSkillsForModel, type AgentModelAdapter } from './agent-model-adapter';
-import { usesNonThinkingDeepSeekTools } from '../../../src/shared/agent/agent-deepseek-model';
 import { normalizeAIServiceReasoningEffort } from '../../../src/shared/ai-model-catalog';
 import type { AgentModelMetadata } from './agent-model-context';
 import {
@@ -3221,6 +3221,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
     frozenServiceTier?: AIServiceRequestTier,
   ): Promise<void> {
     const sessionId = session.id;
+    const deepseekThinking = modelAdapter.deepseekThinking === true;
     const providerMaxOutputTokens = resolveAgentProviderOutputTokens(contextBudget);
     let assistantRunCharacterCount = 0;
     let activeAssistantWriter: AgentAssistantTurnWriter | null = null;
@@ -3314,6 +3315,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       );
       const contextProjection = await contextManager.prepare({
         budget: contextBudget,
+        deepseekThinking,
         fixedInputTokens: fixedInputTokens + (continuationInstruction
           ? estimateAgentProviderMessagesTokens([{ role: 'user', content: continuationInstruction }]) : 0),
         libraryId: Number(input.appContext.libraryId),
@@ -3331,6 +3333,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       const memoryContextMessages = buildAgentMemoryContextMessagesWithinBudget(
         recalledMemories,
         contextProjection.historyBudgetTokens - contextProjection.estimatedHistoryTokens,
+        deepseekThinking,
       );
       const messages: AgentProviderMessage[] = [
         ...memoryContextMessages,
@@ -3502,6 +3505,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           const providerTurnInput = {
             serviceTier: frozenServiceTier,
             modelAdapter,
+            ...(deepseekThinking ? { deepseekThinking: true } : {}),
             maxOutputTokens: providerMaxOutputTokens,
             messages,
             model: input.model,
@@ -3548,7 +3552,9 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
             activeAssistantWriter = null;
             exposeActiveAssistantWriter(null);
             emit(sender, { type: 'assistant-item-finished', item, runId, sessionId });
-            messages.push({ role: 'assistant', content: partial.content + notice }, { role: 'user', content:
+            const interruptedContent = partial.content + notice;
+            messages.push(deepseekThinking ? deepSeekAssistantHistory(interruptedContent)
+              : { role: 'assistant', content: interruptedContent }, { role: 'user', content:
               '[OmniFlow runtime recovery] 上一轮模型输出连接中断，未完成的工具参数已丢弃且没有执行。已有成功工具结果仍有效。请继续原任务，不重复此前成功操作，不把中断片段当作已验证事实；当前权限不变。' });
             await waitForAgentRetry(interruptedReadContinuations, controller.signal, { maximum: 2, onRetry: reportRetry });
             continue;
@@ -3563,6 +3569,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           const fallbackInput = {
             serviceTier: frozenServiceTier,
             modelAdapter,
+            ...(deepseekThinking ? { deepseekThinking: true } : {}),
             maxOutputTokens: providerMaxOutputTokens,
             messages: [...fallbackContextMessages, ...plainMessages],
             model: input.model,
@@ -3603,14 +3610,20 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
             callIndex + 1,
           ),
         }));
-        messages.push({
+        if (deepseekThinking && toolCalls.length > 0 && turn.reasoningContent === undefined) {
+          throw new Error('DeepSeek 未返回完整思考续接数据，已暂停工具调用');
+        }
+        const assistantMessage: AgentProviderMessage = {
           content: turn.content,
           role: 'assistant',
+          ...(deepseekThinking && turn.reasoningContent !== undefined ? { reasoningContent: turn.reasoningContent } : {}),
           ...(toolCalls.length > 0 ? { toolCalls: toolCalls.map(call =>
             isBuiltinComputerPrivateTextCall(resolveComputerTextAuditSource(call.name), call.input)
               ? { ...call, input: projectAgentComputerTextInput(call.input), inputError: call.inputError ? '文字输入参数无效' : undefined }
               : call) } : {}),
-        });
+        };
+        messages.push(deepseekThinking && assistantMessage.reasoningContent === undefined
+          ? deepSeekAssistantHistory(assistantMessage.content) : assistantMessage);
         await publishContextUsage({ messages, systemPrompt: buildAgentSystemPrompt(input.appContext, currentPerception,
           roundCapabilityView.capabilities, skillSummaries, omittedSkillCount, modelAdapter),
           tools: roundCapabilityView.providerTools }, 'after-response', toolCalls.length > 0);
@@ -4321,9 +4334,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       if (modelAdapter.supportsImages === false && attachments.some(item => item.kind === 'image')) {
         throw new Error('当前模型不支持图片输入，请选择支持视觉的模型');
       }
-      reasoningEffort = modelAdapter.toolCalling && usesNonThinkingDeepSeekTools(runtimeConnection, model)
-        ? 'auto'
-        : resolveAgentAdapterEffort(modelAdapter, reasoningEffort) || 'auto';
+      reasoningEffort = resolveAgentAdapterEffort(modelAdapter, reasoningEffort) || 'auto';
       const modelBudget = (options.resolveContextBudget ? resolveContextBudget({
           baseUrl: runtimeConnection.baseUrl,
           model,

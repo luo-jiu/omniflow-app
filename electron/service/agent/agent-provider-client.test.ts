@@ -23,6 +23,19 @@ const providerTurnInput = {
   tools: [],
 };
 
+const deepSeekProfile = { apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', providerType: 'deepseek' as const };
+const deepSeekThinkingInput: AgentProviderTurnInput = {
+  ...providerTurnInput,
+  deepseekThinking: true,
+  model: 'deepseek-flash',
+  reasoningEffort: 'low',
+  tools: [{ description: 'List files', inputSchema: { type: 'object' }, name: 'file.list' }],
+};
+
+function deepSeekEvent(delta: object, finishReason: string | null = null): string {
+  return `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finishReason }] })}\n\n`;
+}
+
 function splitUtf8Inside(text: string, target: string): Uint8Array[] {
   const bytes = new TextEncoder().encode(text);
   const targetBytes = new TextEncoder().encode(target);
@@ -122,6 +135,133 @@ describe('Agent provider client', () => {
       { role: 'assistant', tool_calls: [{ id: 'deepseek-call' }] },
       { content: '{"ok":true}', role: 'tool', tool_call_id: 'deepseek-call' },
     ]);
+  });
+
+  it.each(['deepseek-flash', 'deepseek-v4-pro'])('retains %s thinking privately on tool continuations and a follow-up message', async model => {
+    const input = { ...deepSeekThinkingInput, model };
+    const onDelta = vi.fn();
+    const makeCall = (turn: AgentProviderTurnInput) => streamAgentProviderTurn(
+      deepSeekProfile, turn, onDelta, new AbortController().signal,
+    );
+    mocks.fetch
+      .mockResolvedValueOnce(new Response(
+        deepSeekEvent({ reasoning_content: ' 第一块\n', content: null })
+        + deepSeekEvent({ reasoning_content: '第二块 \t', tool_calls: [{
+          id: 'call-1', index: 0, type: 'function', function: { name: 'file_list', arguments: '{}' },
+        }] }, 'tool_calls')
+        + 'data: [DONE]\n\n',
+      ))
+      .mockResolvedValueOnce(new Response(
+        deepSeekEvent({ reasoning_content: '第三块 ', content: '工具已完成。' }, 'stop') + 'data: [DONE]\n\n',
+      ))
+      .mockResolvedValueOnce(new Response(
+        deepSeekEvent({ reasoning_content: null })
+        + deepSeekEvent({ reasoning_content: '新一轮', content: '收到。' }, 'stop') + 'data: [DONE]\n\n',
+      ));
+
+    const first = await makeCall(input);
+    expect(first).toMatchObject({
+      content: '', reasoningContent: ' 第一块\n第二块 \t',
+      toolCalls: [{ id: 'call-1', input: {}, name: 'file.list' }],
+    });
+    expect(onDelta).not.toHaveBeenCalled();
+    const next = { ...input, messages: [
+      ...input.messages,
+      { role: 'assistant' as const, content: first.content, reasoningContent: first.reasoningContent, toolCalls: first.toolCalls },
+      { role: 'tool' as const, content: '{"ok":true}', toolCallId: 'call-1', name: 'file.list' },
+    ] };
+    const second = await makeCall(next);
+    expect(second).toMatchObject({ content: '工具已完成。', reasoningContent: '第三块 ' });
+    await expect(makeCall({ ...next, messages: [
+      ...next.messages,
+      { role: 'assistant', content: second.content, reasoningContent: second.reasoningContent },
+      { role: 'user', content: '继续' },
+    ] })).resolves.toMatchObject({ content: '收到。', reasoningContent: '新一轮' });
+    expect(onDelta.mock.calls).toEqual([['工具已完成。'], ['收到。']]);
+    expect(mocks.fetch.mock.calls[1][1]).toMatchObject({ method: 'POST', redirect: 'error' });
+    const last = JSON.parse(mocks.fetch.mock.calls[2][1].body);
+    expect(last).toMatchObject({ model, thinking: { type: 'enabled' }, reasoning_effort: 'low' });
+    expect(last.messages.slice(2)).toMatchObject([
+      { role: 'assistant', reasoning_content: first.reasoningContent, tool_calls: [{ id: 'call-1' }] },
+      { role: 'tool', tool_call_id: 'call-1' },
+      { role: 'assistant', reasoning_content: second.reasoningContent },
+      { role: 'user', content: '继续' },
+    ]);
+  });
+
+  it.each([
+    { profile: deepSeekProfile, enabled: false },
+    { profile: { ...deepSeekProfile, baseUrl: 'https://proxy.example/api' }, enabled: true },
+    { profile: { ...deepSeekProfile, providerType: 'openai' as const }, enabled: true },
+  ])('drops unsolicited private reasoning on inactive or non-official paths', async ({ profile, enabled }) => {
+    mocks.fetch.mockResolvedValueOnce(new Response(
+      deepSeekEvent({ reasoning_content: 'private', content: 'visible' }, 'stop') + 'data: [DONE]\n\n',
+    ));
+    const onDelta = vi.fn();
+    const result = await streamAgentProviderTurn(
+      profile, { ...deepSeekThinkingInput, deepseekThinking: enabled }, onDelta, new AbortController().signal,
+    );
+    expect(result).toEqual({ content: 'visible', toolCalls: [] });
+    expect(onDelta.mock.calls).toEqual([['visible']]);
+  });
+
+  it('rejects a thought-mode tool call lacking a replayable reasoning string', async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response(
+      deepSeekEvent({ reasoning_content: { malformed: true }, tool_calls: [{
+        id: 'call-1', index: 0, function: { name: 'file_list', arguments: '{}' },
+      }] }, 'tool_calls') + 'data: [DONE]\n\n',
+    ));
+    await expect(streamAgentProviderTurn(
+      deepSeekProfile, deepSeekThinkingInput, vi.fn(), new AbortController().signal,
+    )).rejects.toMatchObject({ code: 'reasoning_history_required' });
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('bounds private reasoning across events without emitting or executing the partial response', async () => {
+    const cancel = vi.fn();
+    mocks.fetch.mockResolvedValueOnce(new Response(new ReadableStream({
+      cancel,
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(
+          deepSeekEvent({ reasoning_content: ' 12' }) + deepSeekEvent({ reasoning_content: '34 ' }),
+        ));
+      },
+    })));
+    const onDelta = vi.fn();
+    await expect(streamAgentProviderTurn(deepSeekProfile, deepSeekThinkingInput, onDelta,
+      new AbortController().signal, { maxReasoningContentCharacters: 5 },
+    )).rejects.toThrow('DeepSeek 单轮思考内容超过安全上限');
+    expect(onDelta).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('discards unfinished private reasoning from an interrupted stream before retry', async () => {
+    mocks.fetch
+      .mockResolvedValueOnce(new Response(deepSeekEvent({
+        reasoning_content: 'discarded despite a premature finish',
+      }, 'stop')))
+      .mockResolvedValueOnce(new Response(
+        deepSeekEvent({ reasoning_content: 'kept ', content: 'ok' }, 'stop') + 'data: [DONE]\n\n',
+      ));
+    const onDelta = vi.fn();
+    await expect(streamAgentProviderTurn(deepSeekProfile, deepSeekThinkingInput, onDelta,
+      new AbortController().signal, undefined, { retryDelayMs: 0 },
+    )).resolves.toEqual({ content: 'ok', reasoningContent: 'kept ', toolCalls: [] });
+    expect(onDelta.mock.calls).toEqual([['ok']]);
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.fetch.mock.calls[0][1].body).toEqual(mocks.fetch.mock.calls[1][1].body);
+  });
+
+  it('returns a bounded diagnostic when an upstream protocol error echoes private request data', async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      error: { message: 'reasoning_content must be present; private response is echoed here' },
+    }), { status: 400 }));
+    await expect(streamAgentProviderTurn(deepSeekProfile, deepSeekThinkingInput, vi.fn(),
+      new AbortController().signal,
+    )).rejects.toMatchObject({
+      code: 'reasoning_history_required', message: 'DeepSeek 请求缺少工具续接所需的思考内容（HTTP 400）', status: 400,
+    });
   });
 
   it('keeps buffered candidate deltas private and retries discarded partial content', async () => {

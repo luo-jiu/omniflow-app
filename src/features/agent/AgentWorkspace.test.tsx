@@ -285,21 +285,28 @@ describe('AgentWorkspace', () => {
   });
 
   it.each([
-    ['https://api.deepseek.com/v1', 'deepseek-flash', true],
-    ['https://api.deepseek.com', 'deepseek-v4-pro', true],
-    ['https://api.deepseek.com', 'deepseek-chat', false],
-    ['https://example.test/v1', 'deepseek-flash', false],
-  ] as const)('only projects non-thinking tool mode for adapted models (%s, %s)', async (baseUrl, model, adapted) => {
+    ['https://api.deepseek.com/v1', 'deepseek-flash', 'max', 'max', true],
+    ['https://api.deepseek.com', 'deepseek-v4-pro', 'high', 'high', true],
+    ['https://api.deepseek.com', 'deepseek-v4-pro', 'medium', 'auto', true],
+    ['https://api.deepseek.com', 'deepseek-chat', 'medium', 'medium', false],
+    ['https://example.test/v1', 'deepseek-flash', 'medium', 'medium', false],
+  ] as const)('uses the configured reasoning options for %s and %s (%s)', async (baseUrl, model, savedEffort, effectiveEffort, adapted) => {
     const profile = { id: 'deepseek', updatedAt: 'revision-2', providerType: 'deepseek', baseUrl };
     mocks.fetchProfiles.mockResolvedValueOnce({ activeProfileId: profile.id, profiles: [profile] });
-    mocks.loadPreferences.mockReturnValue({ profileUpdatedAt: profile.updatedAt, preferences: { model, reasoningEffort: 'high' } });
+    mocks.loadPreferences.mockReturnValue({ profileUpdatedAt: profile.updatedAt, preferences: { model, reasoningEffort: savedEffort } });
     await renderWorkspace();
-    expect(renderer!.root.findByType(AIModelSettingsControl).props.reasoningUnavailableReason).toBe(
-      adapted ? '工具调用使用非思考模式' : undefined,
+    const picker = () => renderer!.root.findByType(AIModelSettingsControl).props;
+    expect(picker().reasoningEffortOptions).toEqual(
+      adapted ? ['auto', 'low', 'high', 'max'] : undefined,
     );
     expect(mocks.sessionOptions).toHaveBeenLastCalledWith(expect.objectContaining({
-      profileId: profile.id, model, reasoningEffort: adapted ? 'auto' : 'high',
+      profileId: profile.id, model, reasoningEffort: effectiveEffort,
     }));
+    act(() => picker().onReasoningEffortChange('low'));
+    expect(mocks.sessionOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      profileId: profile.id, model, reasoningEffort: 'low',
+    }));
+    expect(mocks.savePreferences).toHaveBeenLastCalledWith(profile, { model, reasoningEffort: 'low' });
   });
 
   it('allows a running session to change permissions, preserving current Run controls while saving', async () => {

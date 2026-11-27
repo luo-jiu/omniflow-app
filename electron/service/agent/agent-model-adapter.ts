@@ -5,9 +5,11 @@ import type { AgentToolRegistrySnapshot } from './agent-tool-registry';
 import type { AgentSkillSnapshotV1 } from './skills/agent-skill.types';
 import { findAgentModelProfile } from './agent-model-profiles';
 import { getAIServiceModelReasoningEfforts, type AIServiceExplicitReasoningEffort } from '../../../src/shared/ai-model-catalog';
+import { isOfficialDeepSeekThinkingModel, OFFICIAL_DEEPSEEK_REASONING_EFFORTS } from '../../../src/shared/agent/agent-deepseek-model';
 
 type Effort = AIServiceExplicitReasoningEffort;
 export interface AgentModelAdapter {
+  readonly deepseekThinking?: true;
   readonly supportsImages?: boolean;
   readonly identity: string;
   readonly profileId: string;
@@ -21,22 +23,26 @@ export interface AgentModelAdapter {
 }
 
 export function resolveAgentModelAdapter(
-  connection: Pick<AIServiceRuntimeConnection, 'providerType'>,
+  connection: Pick<AIServiceRuntimeConnection, 'providerType'> & Partial<Pick<AIServiceRuntimeConnection, 'baseUrl'>>,
   model: string,
   metadata?: AgentModelMetadata,
 ): AgentModelAdapter {
   const profile = findAgentModelProfile(connection.providerType, model);
+  const deepseekThinking = connection.baseUrl !== undefined
+    && isOfficialDeepSeekThinkingModel({ baseUrl: connection.baseUrl, providerType: connection.providerType }, model);
   const noEffort = profile && ['openai-standard', 'claude-standard', 'deepseek-chat', 'deepseek-reasoner'].includes(profile.family);
   const reasoningParameter: AgentModelAdapter['reasoningParameter'] = noEffort ? 'none' : connection.providerType === 'claude' ? 'output_config' : 'reasoning_effort';
-  const efforts: Effort[] = noEffort ? [] : getAIServiceModelReasoningEfforts(connection.providerType, model)
-    .filter((effort): effort is Effort => effort !== 'auto');
+  const efforts: Effort[] = noEffort ? [] : (deepseekThinking
+    ? OFFICIAL_DEEPSEEK_REASONING_EFFORTS
+    : getAIServiceModelReasoningEfforts(connection.providerType, model)).filter((effort): effort is Effort => effort !== 'auto');
   const reasoningEfforts = Object.freeze(metadata?.reasoningEfforts === undefined ? efforts
     : efforts.filter(effort => metadata.reasoningEfforts!.includes(effort)));
-  // The current message adapter does not round-trip reasoning_content required by this route.
+  // Retired reasoner IDs remain compatible with existing text-only gateways.
   const toolCalling = profile?.family !== 'deepseek-reasoner' && metadata?.supportsToolCalling !== false;
   const parallelToolCalls = metadata?.supportsParallelToolCalls === false ? false
     : profile?.family === 'openai-reasoning' ? true : undefined;
   const facts = {
+    ...(deepseekThinking ? { deepseekThinking: true as const } : {}),
     ...(metadata?.supportsImages !== undefined ? { supportsImages: metadata.supportsImages }
       : /^deepseek-(chat|reasoner)$/iu.test(model) ? { supportsImages: false } : {}),
     version: 1, profileId: profile?.id || `${connection.providerType}-compatible`,

@@ -15,6 +15,7 @@ import {
   consumeAgentProviderStreamEvent,
   createAgentProviderStreamState,
   finalizeAgentProviderToolCalls,
+  isAgentDeepSeekThinkingTurn,
   type AgentProviderTokenUsage,
   type AgentProviderStreamLimits,
   type AgentProviderTurnInput,
@@ -23,6 +24,8 @@ import {
 export interface AgentProviderTurnResult {
   content: string;
   toolCalls: ReturnType<typeof finalizeAgentProviderToolCalls>;
+  /** Private main-process continuation for the resolved DeepSeek connection. */
+  reasoningContent?: string;
   usage?: AgentProviderTokenUsage;
 }
 
@@ -82,6 +85,7 @@ function createAgentProviderError(input: {
   body: unknown;
   fallbackMessage: string;
   providerType: AIServiceRuntimeConnection['providerType'];
+  protectReasoning?: boolean;
   status?: number;
 }): AgentProviderError {
   const payload = objectRecord(input.body);
@@ -94,6 +98,21 @@ function createAgentProviderError(input: {
   const contextWindowExceeded = input.providerType === 'claude'
     ? type === 'invalid_request_error' && isExplicitClaudeContextWindowMessage(message)
     : code === 'context_length_exceeded';
+  if (input.protectReasoning) {
+    // DeepSeek may include parts of the submitted messages in protocol errors.
+    const requiresHistory = /reasoning_content/iu.test(message) && /required|missing|must/iu.test(message);
+    const status = input.status === undefined ? '' : `（HTTP ${input.status}）`;
+    const safeMessage = contextWindowExceeded ? 'DeepSeek 请求超出上下文窗口'
+      : requiresHistory ? 'DeepSeek 请求缺少工具续接所需的思考内容'
+      : input.status === 401 || input.status === 403 ? 'DeepSeek 鉴权失败，请检查当前 AI 服务配置'
+      : 'DeepSeek 思考请求失败';
+    return new AgentProviderError(safeMessage + status, {
+      retryAfterMs: input.retryAfterMs,
+      code: contextWindowExceeded ? 'context_length_exceeded' : requiresHistory ? 'reasoning_history_required' : undefined,
+      kind: contextWindowExceeded ? 'context_window_exceeded' : 'provider_error',
+      status: input.status,
+    });
+  }
   return new AgentProviderError(message, {
     retryAfterMs: input.retryAfterMs,
     ...(code ? { code } : {}),
@@ -129,6 +148,7 @@ async function streamAgentProviderTurnOnce(
   limits?: AgentProviderStreamLimits,
   onActivity: () => void = () => undefined,
 ): Promise<AgentProviderTurnResult> {
+  const deepseekThinking = isAgentDeepSeekThinkingTurn(profile, input);
   const url = appendPath(
     profile.baseUrl,
     profile.providerType === 'claude' ? 'messages' : 'chat/completions',
@@ -137,6 +157,7 @@ async function streamAgentProviderTurnOnce(
     body: JSON.stringify(buildAgentProviderRequestBody(profile, input)),
     headers: buildHeaders(profile.providerType, profile.apiKey),
     method: 'POST',
+    ...(deepseekThinking ? { redirect: 'error' } : {}),
     signal,
   });
   onActivity();
@@ -156,6 +177,7 @@ async function streamAgentProviderTurnOnce(
       body,
       fallbackMessage: 'Agent 请求失败',
       providerType: profile.providerType,
+      protectReasoning: deepseekThinking,
       status: response.status,
       retryAfterMs: parseAgentRetryAfter(response.headers.get('retry-after')),
     });
@@ -191,11 +213,12 @@ async function streamAgentProviderTurnOnce(
             body: payload,
             fallbackMessage: 'Agent 流式请求失败',
             providerType: profile.providerType,
+            protectReasoning: deepseekThinking,
             status: response.status,
           });
         }
       }
-      const delta = consumeAgentProviderStreamEvent(profile.providerType, event, state);
+      const delta = consumeAgentProviderStreamEvent(profile.providerType, event, state, deepseekThinking);
       if (delta) onDelta(delta);
     });
   };
@@ -244,7 +267,7 @@ async function streamAgentProviderTurnOnce(
   }
   const expectedReasons = profile.providerType === 'claude'
     ? ['end_turn', 'tool_use', 'stop_sequence'] : ['stop', 'tool_calls'];
-  if (!reason || (profile.providerType === 'claude' && !state.streamCompleted)) {
+  if (!reason || ((profile.providerType === 'claude' || deepseekThinking) && !state.streamCompleted)) {
     throw new AgentProviderError('模型响应在完成前中断，当前内容不代表任务已完成', {
       code: 'stream_incomplete', kind: 'provider_error',
     });
@@ -259,9 +282,15 @@ async function streamAgentProviderTurnOnce(
   if (!state.content.trim() && toolCalls.length === 0) {
     throw new Error('模型未返回可用内容或工具调用');
   }
+  if (deepseekThinking && toolCalls.length > 0 && state.reasoningContent === undefined) {
+    throw new AgentProviderError('DeepSeek 未返回工具续接所需的思考内容', {
+      code: 'reasoning_history_required', kind: 'provider_error',
+    });
+  }
   return {
     content: state.content,
     toolCalls,
+    ...(state.reasoningContent !== undefined ? { reasoningContent: state.reasoningContent } : {}),
     ...(state.usage ? { usage: { ...state.usage } } : {}),
   };
 }

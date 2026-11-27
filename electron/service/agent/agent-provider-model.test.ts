@@ -7,6 +7,7 @@ import {
   consumeAgentProviderStreamEvent,
   createAgentProviderStreamState,
   finalizeAgentProviderToolCalls,
+  type AgentProviderTurnInput,
 } from './agent-provider-model';
 
 const fileListTool: AgentTool = {
@@ -50,6 +51,74 @@ describe('agent provider model', () => {
       expect(body.reasoning_effort).toBe('high');
     }
   });
+
+  it.each([
+    { providerType: 'deepseek', baseUrl: 'https://api.deepseek.com/v1/', model: 'deepseek-flash', enabled: true },
+    { providerType: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', enabled: true },
+    { providerType: 'deepseek', baseUrl: 'https://api.deepseek.com.example.invalid', model: 'deepseek-flash', enabled: false },
+    { providerType: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'custom', enabled: false },
+    { providerType: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', enabled: false },
+    { providerType: 'claude', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-pro', enabled: false },
+  ] as const)('limits thinking continuations to $providerType $baseUrl $model', ({ providerType, baseUrl, model, enabled }) => {
+    const connection = { apiKey: 'test-key', baseUrl, providerType };
+    const input: AgentProviderTurnInput = {
+      deepseekThinking: true,
+      maxOutputTokens: 512,
+      messages: [
+        { role: 'user', content: '检查媒体' },
+        { role: 'assistant', content: '公开文本', reasoningContent: ' 第一轮\n' },
+        { role: 'user', content: '继续' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '第二轮 \t',
+          toolCalls: [{ id: 'call-1', name: 'file.list', input: {} }],
+        },
+        { role: 'tool', content: '{"ok":true}', name: 'file.list', toolCallId: 'call-1' },
+      ],
+      model,
+      systemPrompt: 'system',
+      tools: [fileListTool],
+    };
+
+    const request = buildAgentProviderRequestBody(connection, input);
+    if (enabled) {
+      expect(request.thinking).toEqual({ type: 'enabled' });
+      expect((request.messages as unknown[]).slice(2)).toEqual([
+        { role: 'assistant', content: '公开文本', reasoning_content: ' 第一轮\n' },
+        { role: 'user', content: '继续' },
+        {
+          role: 'assistant', content: null, reasoning_content: '第二轮 \t',
+          tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'file_list', arguments: '{}' } }],
+        },
+        { role: 'tool', content: '{"ok":true}', tool_call_id: 'call-1' },
+      ]);
+    } else {
+      expect(request).not.toHaveProperty('thinking');
+      expect(JSON.stringify(request)).not.toContain('reasoning_content');
+    }
+    const withoutTools = buildAgentProviderRequestBody(connection, { ...input, tools: [] });
+    expect(JSON.stringify(withoutTools)).not.toContain('reasoning_content');
+  });
+
+  it.each(['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const)(
+    'maps DeepSeek thinking effort %s to its accepted request field',
+    (effort) => {
+      const request = buildAgentProviderRequestBody({
+        apiKey: 'test-key', baseUrl: 'https://api.deepseek.com', providerType: 'deepseek',
+      }, {
+        deepseekThinking: true,
+        maxOutputTokens: 512,
+        messages: [{ role: 'user', content: '检查媒体' }],
+        model: 'deepseek-flash',
+        reasoningEffort: effort,
+        systemPrompt: 'system',
+        tools: [fileListTool],
+      });
+      expect(request.thinking).toEqual({ type: 'enabled' });
+      expect(request.reasoning_effort).toBe(['low', 'high', 'max'].includes(effort) ? effort : undefined);
+    },
+  );
 
   it('builds OpenAI-compatible tool messages and schemas', () => {
     const body = buildAgentProviderRequestBody({

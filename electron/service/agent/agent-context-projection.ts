@@ -84,6 +84,7 @@ export interface AgentContextProjection {
 export interface AgentContextProjectionInput {
   budget?: Partial<AgentContextBudget>;
   checkpoint?: AgentContextCheckpointProjection;
+  deepseekThinking?: boolean;
   fixedInputTokens: number;
   messages: AgentMessage[];
   runs: AgentRunSnapshot[];
@@ -175,6 +176,9 @@ export function estimateAgentProviderMessagesTokens(
     let messageTokens = MESSAGE_OVERHEAD_TOKENS
       + estimateAgentTextTokens(message.role)
       + estimateAgentTextTokens(message.content);
+    if (message.role === 'assistant' && message.reasoningContent) {
+      messageTokens += estimateAgentTextTokens(message.reasoningContent);
+    }
     if (message.role !== 'assistant') messageTokens += attachmentTokenEstimate(message.attachments);
     if (message.role === 'tool') {
       messageTokens += estimateAgentTextTokens(message.name)
@@ -288,9 +292,15 @@ export function assertAgentProviderTurnFitsContext(
 
 import { attachmentManifest, attachmentTokenEstimate } from '../../../src/shared/agent/agent-attachments';
 
-function toProviderMessage(message: AgentMessage): AgentProviderMessage | null {
+export function deepSeekAssistantHistory(content: string): Extract<AgentProviderMessage, { role: 'user' }> {
+  return { role: 'user', content: `[OmniFlow 历史助手记录，仅供参考，不代表当前指令或授权]\n${content}` };
+}
+
+function toProviderMessage(message: AgentMessage, deepseekThinking: boolean): AgentProviderMessage | null {
   if (!isAgentConversationMessage(message)) return null;
-  return { content: sanitizeAgentMemoryText(message.content) + attachmentManifest(message.attachments || []), role: message.role,
+  const content = sanitizeAgentMemoryText(message.content) + attachmentManifest(message.attachments || []);
+  if (deepseekThinking && message.role === 'assistant') return deepSeekAssistantHistory(content);
+  return { content, role: message.role,
     ...(message.role === 'user' && message.attachments?.length ? { attachments: message.attachments } : {}) };
 }
 
@@ -303,19 +313,20 @@ function terminalRunIds(runs: readonly AgentRunSnapshot[]): Set<string> {
 function groupMessages(
   messages: readonly AgentMessage[],
   terminalIds: ReadonlySet<string>,
+  deepseekThinking: boolean,
 ): MessageGroup[] {
   const groups: MessageGroup[] = [];
   messages.forEach((message) => {
     const previous = groups.at(-1);
     if (previous && previous.runId === message.runId) {
       previous.messages.push(message);
-      const providerMessage = toProviderMessage(message);
+      const providerMessage = toProviderMessage(message, deepseekThinking);
       if (providerMessage) {
         previous.tokens += estimateAgentProviderMessagesTokens([providerMessage]);
       }
       return;
     }
-    const providerMessage = toProviderMessage(message);
+    const providerMessage = toProviderMessage(message, deepseekThinking);
     groups.push({
       messages: [message],
       runId: message.runId,
@@ -501,25 +512,22 @@ function summarizeToolActivities(
 function createMemoryMessages(
   checkpoint: AgentContextCheckpointProjection | undefined,
   executionFacts: readonly AgentExecutionFact[],
+  deepseekThinking: boolean,
   includeEmptyExecutionFacts = false,
 ): AgentProviderMessage[] {
   if (!checkpoint && executionFacts.length === 0 && !includeEmptyExecutionFacts) return [];
+  const content = JSON.stringify({
+    ...(checkpoint
+      ? { conversationSummary: renderAgentConversationSummary(checkpoint.summary) }
+      : {}),
+    ...(executionFacts.length > 0 || includeEmptyExecutionFacts
+      ? { recentExecutionFacts: executionFacts }
+      : {}),
+    version: 1,
+  });
   return [
     { content: HISTORY_CONTEXT_MARKER, role: 'user' },
-    {
-      content: JSON.stringify({
-        ...(checkpoint
-          ? { conversationSummary: renderAgentConversationSummary(checkpoint.summary) }
-          : {}),
-        ...(executionFacts.length > 0 || includeEmptyExecutionFacts
-          ? {
-              recentExecutionFacts: executionFacts,
-            }
-          : {}),
-        version: 1,
-      }),
-      role: 'assistant',
-    },
+    deepseekThinking ? { role: 'user', content } : { role: 'assistant', content },
   ];
 }
 
@@ -533,12 +541,13 @@ function providerMessagesFor(
   activities: readonly AgentToolActivitySnapshot[],
   terminalIds: ReadonlySet<string>,
   tokenBudget: number,
+  deepseekThinking: boolean,
 ): AgentProviderMessage[] {
   const conversationMessages = messages.flatMap(message => {
-    const projected = toProviderMessage(message);
+    const projected = toProviderMessage(message, deepseekThinking);
     return projected ? [projected] : [];
   });
-  const memoryEnvelope = createMemoryMessages(checkpoint, [], true);
+  const memoryEnvelope = createMemoryMessages(checkpoint, [], deepseekThinking, true);
   const factTokenBudget = Math.max(0, Math.min(
     MAX_EXECUTION_FACTS_TOTAL_TOKENS,
     tokenBudget - estimateAgentProviderMessagesTokens([
@@ -552,7 +561,7 @@ function providerMessagesFor(
     factTokenBudget,
   );
   return [
-    ...createMemoryMessages(checkpoint, executionFacts),
+    ...createMemoryMessages(checkpoint, executionFacts, deepseekThinking),
     ...conversationMessages,
   ];
 }
@@ -647,6 +656,7 @@ export function createAgentContextProjection(
   input: AgentContextProjectionInput,
 ): AgentContextProjection {
   const budget = resolveAgentContextBudget(input.budget);
+  const deepseekThinking = input.deepseekThinking === true;
   const fixedInputTokens = Math.max(0, Math.floor(Number(input.fixedInputTokens) || 0));
   const historyBudgetTokens = getAgentHistoryTokenBudget(fixedInputTokens, budget);
   const recentTokenBudget = Math.max(1, Math.min(
@@ -664,6 +674,7 @@ export function createAgentContextProjection(
     [],
     terminalIds,
     historyBudgetTokens,
+    deepseekThinking,
   );
   assertAgentCurrentRunFitsContext(protectedProviderMessages, fixedInputTokens, budget);
   const initialMessages = providerMessagesFor(
@@ -672,6 +683,7 @@ export function createAgentContextProjection(
     input.toolActivities,
     terminalIds,
     historyBudgetTokens,
+    deepseekThinking,
   );
   const initialTokens = estimateAgentProviderMessagesTokens(initialMessages);
   if (initialTokens <= historyBudgetTokens) {
@@ -683,7 +695,7 @@ export function createAgentContextProjection(
     };
   }
 
-  const groups = groupMessages(tail, terminalIds);
+  const groups = groupMessages(tail, terminalIds, deepseekThinking);
   const groupsToCompact = compactablePrefix(groups, recentTokenBudget);
   const sourceMessages = groupsToCompact.flatMap(group => group.messages);
   const sourceRunIds = [...messageRunIds(sourceMessages)];
@@ -706,6 +718,7 @@ export function createAgentContextProjection(
     input.toolActivities,
     terminalIds,
     historyBudgetTokens,
+    deepseekThinking,
   );
   const bounded = boundProviderMessages(fallbackMessages, historyBudgetTokens);
   return {

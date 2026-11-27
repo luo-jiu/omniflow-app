@@ -22,7 +22,10 @@ import type {
 } from '@/shared/agent/agent.types';
 import type { AgentSessionGroup, AgentSessionGroupInput, AgentSessionPermissionMode } from '@/shared/agent/agent-session-management';
 import { serializeAgentOwnerScope } from '@/shared/agent/agent-owner-scope';
-import { usesNonThinkingDeepSeekTools } from '@/shared/agent/agent-deepseek-model';
+import {
+  isOfficialDeepSeekThinkingModel,
+  OFFICIAL_DEEPSEEK_REASONING_EFFORTS,
+} from '@/shared/agent/agent-deepseek-model';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import AgentMemoryManager, {
   type AgentMemoryDeleteInput,
@@ -395,8 +398,10 @@ export default function AgentWorkspace({
   useAgentWorkspaceRendering({ active: workspaceActive, ownerScope, libraryId });
   const { activeProfile, configError, handleLoadModels, loadingConfig, loadingModels, modelLoadError, modelPreferences,
     models, persistModelPreferences } = useAgentModelSelection(workspaceActive);
-  const nonThinkingToolMode = Boolean(activeProfile && usesNonThinkingDeepSeekTools(activeProfile, modelPreferences.model));
-  const reasoningEffort = nonThinkingToolMode ? 'auto' : modelPreferences.reasoningEffort;
+  const reasoningEffortOptions = activeProfile && isOfficialDeepSeekThinkingModel(activeProfile, modelPreferences.model)
+    ? OFFICIAL_DEEPSEEK_REASONING_EFFORTS : undefined;
+  const reasoningEffort = reasoningEffortOptions && !reasoningEffortOptions.includes(modelPreferences.reasoningEffort)
+    ? 'auto' : modelPreferences.reasoningEffort;
   const [composerHeight, setComposerHeight] = React.useState(INITIAL_AGENT_COMPOSER_HEIGHT);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = React.useRef<HTMLInputElement>(null);
@@ -1235,7 +1240,7 @@ export default function AgentWorkspace({
               modelLoadError={modelLoadError}
               modelSourceKey={activeProfile ? `${activeProfile.id}:${activeProfile.updatedAt}` : ''}
               providerType={activeProfile?.providerType}
-              reasoningUnavailableReason={nonThinkingToolMode ? '工具调用使用非思考模式' : undefined}
+              reasoningEffortOptions={reasoningEffortOptions}
               reasoningEffort={modelPreferences.reasoningEffort}
               fastMode={modelCapabilities.fastModeAvailable && modelPreferences.fastMode === true}
               fastModeAvailable={modelCapabilities.fastModeAvailable}

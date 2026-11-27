@@ -107,6 +107,7 @@ interface AgentContextManagerOptions {
 
 export interface PrepareAgentContextInput {
   budget?: Partial<AgentContextBudget>;
+  deepseekThinking?: boolean;
   fixedInputTokens: number;
   libraryId: number;
   messages: AgentMessage[];
@@ -263,6 +264,7 @@ export function createAgentContextManager(
     };
     let projection = createAgentContextProjection({
       budget,
+      deepseekThinking: input.deepseekThinking,
       checkpoint,
       fixedInputTokens: input.fixedInputTokens,
       messages: input.messages,
@@ -338,6 +340,7 @@ export function createAgentContextManager(
       failureCooldowns.delete(cooldownKey);
       projection = createAgentContextProjection({
         budget,
+        deepseekThinking: input.deepseekThinking,
         checkpoint: checkpointProjection(
           checkpointId,
           candidate.throughMessageId,
