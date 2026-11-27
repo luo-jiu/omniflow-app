@@ -3,10 +3,11 @@ import { editorAppearanceExtension } from '@/features/appearance/editor-theme';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Input, Modal, Toast } from '@douyinfe/semi-ui';
 import CodeMirror from '@uiw/react-codemirror';
-import { Code2, Eye, Save, FilePlus2, Download } from 'lucide-react';
+import { Code2, Eye } from 'lucide-react';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { keymap, EditorView, type ViewUpdate } from '@codemirror/view';
 import { EditorState, type Extension } from '@codemirror/state';
-import { indentUnit } from '@codemirror/language';
+import { foldGutter, indentUnit } from '@codemirror/language';
 import { useTheme } from '@/hooks/useTheme';
 import {
   fetchNodeDetailById,
@@ -80,13 +81,34 @@ const FONT_SIZE_STEP = 1;
 const DRAFT_WRITE_DEBOUNCE_MS = 700;
 const TEXT_EDITOR_BASIC_SETUP = {
   lineNumbers: true,
-  foldGutter: true,
+  foldGutter: false,
   highlightActiveLineGutter: true,
   highlightActiveLine: true,
   bracketMatching: true,
   closeBrackets: true,
   indentOnInput: true,
 } as const;
+const TEXT_EDITOR_FOLD_GUTTER = foldGutter({
+  markerDOM(open) {
+    const marker = document.createElement('span');
+    marker.className = 'text-viewer-fold-marker';
+    marker.dataset.open = String(open);
+    marker.title = open ? '折叠代码' : '展开代码';
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 10 10');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', 'M3.4 1.6 6.6 5 3.4 8.4');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.25');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.append(path);
+    marker.append(svg);
+    return marker;
+  },
+});
 const HIGHLIGHT_SOURCE_LABEL = {
   lezer: '官方语法高亮',
   legacy: '兼容语法高亮',
@@ -909,10 +931,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
         fontVariantLigatures: 'none',
         fontFeatureSettings: '"liga" 0, "calt" 0',
       },
-      '.cm-content': {
-        fontFamily: "'JetBrains Mono', monospace",
+      '.cm-content, .cm-foldGutter': {
         fontSize: `${fontSize}px`,
         lineHeight: '1.65',
+      },
+      '.cm-content': {
+        fontFamily: "'JetBrains Mono', monospace",
         fontVariantLigatures: 'none',
         fontFeatureSettings: '"liga" 0, "calt" 0',
       },
@@ -933,7 +957,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   );
   const textLanguage = useMemo(() => resolveTextEditorLanguage(fileName), [fileName]);
   const extensions = useMemo(() => {
-    const nextExtensions: Extension[] = [saveKeymap, fontTheme, wrapExtension, indentExtension];
+    const nextExtensions: Extension[] = [saveKeymap, fontTheme, wrapExtension, indentExtension, TEXT_EDITOR_FOLD_GUTTER];
     if (textLanguage.extension) nextExtensions.push(textLanguage.extension);
     return nextExtensions;
   }, [fontTheme, indentExtension, saveKeymap, textLanguage, wrapExtension]);
@@ -1064,7 +1088,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
             aria-label="保存"
             className="icon-action-btn"
             disabled={!canUseEditorContent || draftRecovery !== null || !isDirty || isSaving}
-            icon={<Save size={16} strokeWidth={1.25} />}
+            icon={<OutlineIcon name="save" variant="rounded" inheritColor />}
             loading={isSaving && !saveAsVisible}
             size="small"
             theme="borderless"
@@ -1075,7 +1099,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
             aria-label="另存为"
             className="icon-action-btn"
             disabled={!canUseEditorContent || isSaving}
-            icon={<FilePlus2 size={16} strokeWidth={1.25} />}
+            icon={<OutlineIcon name="file-plus" variant="rounded" inheritColor />}
             size="small"
             theme="borderless"
             title="另存为"
@@ -1085,7 +1109,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
             aria-label="下载"
             className="icon-action-btn"
             disabled={!canUseEditorContent || isDownloading}
-            icon={<Download size={16} strokeWidth={1.25} />}
+            icon={<OutlineIcon name="download" variant="rounded" inheritColor />}
             loading={isDownloading}
             size="small"
             theme="borderless"

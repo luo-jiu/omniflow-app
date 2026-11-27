@@ -222,11 +222,31 @@ export const TextViewerWrapper = styled.div`
     /* Reserve four digits before the font loads. Longer numbers can still grow. */
     min-inline-size: calc(2.5em + 8px);
     padding-inline: 5px 3px;
+    text-align: left;
   }
 
   .editor-stage .cm-editor .cm-foldGutter {
-    min-inline-size: 1em;
-    text-align: center;
+    inline-size: 22px;
+  }
+
+  .editor-stage .cm-editor .text-viewer-fold-marker {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 100%;
+    block-size: 1lh;
+    padding: 0;
+    vertical-align: top;
+  }
+
+  .editor-stage .cm-editor .text-viewer-fold-marker svg {
+    display: block;
+    width: 10px;
+    height: 10px;
+  }
+
+  .editor-stage .cm-editor .text-viewer-fold-marker[data-open='true'] svg {
+    transform: rotate(90deg);
   }
 
   .editor-stage .cm-editor.cm-focused {
@@ -357,8 +377,8 @@ export const TextViewerWrapper = styled.div`
   .icon-action-btn .semi-icon,
   .icon-action-btn svg,
   .icon-action-btn .semi-button-content {
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
   }
 
   .icon-action-btn:not(.semi-button-disabled):hover,
