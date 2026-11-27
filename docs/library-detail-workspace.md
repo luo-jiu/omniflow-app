@@ -128,6 +128,8 @@ Agent模式的主工具栏隐藏刷新、长期记忆和新建入口，不再提
 
 首次进入后，Agent 由 `RetainedWorkspacePane` 保留在同库工作区中；离开 `search-home` 只隐藏并设为 inert，返回沿用会话目录、输入草稿和滚动现场，不重播挂载动画。边界以 backend/account/library 为 key，离库或换身份仍卸载；可见性仅通过 UI Context 投影，不复制 Agent 会话。隐藏浮层与暂停视觉热路径的规则见 [Agent UI 契约](built-in-agent-ui-contract.md)。
 
+进入 Agent 或从文件模式、管理视图返回后，会话目录在绘制前同步测量工作区宽度，直接显示常驻面板或折叠气泡。目录、聊天列、输入区和索引的布局过渡在首个可见帧稳定后启用。隐藏或卸载时取消待开启的过渡。
+
 典型进入路径：
 
 - 页面初始无 active file / 无 browser

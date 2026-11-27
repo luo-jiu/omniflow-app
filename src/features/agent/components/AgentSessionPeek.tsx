@@ -104,7 +104,7 @@ const Card = styled.aside`
     right: auto;
     --agent-directory-hidden-x: -${AGENT_DIRECTORY_WIDTH + AGENT_DIRECTORY_MARGIN}px;
   }
-  .peek-head { flex:none; display:flex; align-items:center; gap:7px; padding:5px 7px 8px; color:var(--app-text); font-size:13px; line-height:20px; font-weight:600; cursor:grab; touch-action:none; user-select:none; }
+  .peek-head { flex:none; display:flex; align-items:center; gap:7px; padding:3px 5px 6px; color:var(--app-text); font-size:13px; line-height:20px; font-weight:600; cursor:grab; touch-action:none; user-select:none; }
   .peek-head:active { cursor:grabbing; }
   .peek-drag-label { display:inline-flex; align-items:center; gap:7px; color:inherit; }
   .peek-drag-label:focus-visible { outline:2px solid var(--semi-color-focus-border); outline-offset:2px; }
@@ -113,17 +113,17 @@ const Card = styled.aside`
   .peek-list {
     ${workspaceScrollbarStyles}
     flex:1; min-height:0; overflow-x:hidden; overflow-y:auto;
-    display:flex; flex-direction:column; gap:2px; overscroll-behavior:contain;
+    display:flex; flex-direction:column; gap:1px; overscroll-behavior:contain;
   }
-  .peek-row { display:flex; align-items:center; gap:3px; flex:none; width:100%; min-width:0; min-height:30px; padding:0 3px 0 8px; border:0; border-radius:5px; background:transparent; color:var(--app-text); text-align:left; }
-  .peek-open { min-width:0; flex:1; min-height:30px; border:0; padding:5px 0; text-align:left; background:transparent; color:inherit; cursor:pointer; }
-  .peek-inline { width:26px; height:26px; flex:none; display:inline-flex; align-items:center; justify-content:center; border:0; padding:0; border-radius:5px; background:transparent; color:var(--app-text-muted); cursor:pointer; }
-  .peek-inline:hover { background:var(--app-hover-bg); }
+  .peek-row { display:flex; align-items:center; gap:3px; flex:none; width:100%; min-width:0; min-height:26px; padding:0 2px 0 4px; border:0; border-radius:var(--app-radius-small); background:transparent; color:var(--app-text); text-align:left; }
+  .peek-open { min-width:0; flex:1; min-height:26px; display:flex; align-items:center; gap:6px; border:0; padding:3px 0; text-align:left; background:transparent; color:inherit; cursor:pointer; }
+  .peek-inline { width:26px; height:26px; flex:none; display:inline-flex; align-items:center; justify-content:center; border:0; padding:0; border-radius:var(--app-radius-medium); background:transparent; color:var(--app-text-muted); cursor:pointer; }
+  .peek-inline:not(:disabled):hover { background:var(--app-hover-bg); }
   .peek-archive { opacity:0; pointer-events:none; }
   .peek-row:hover .peek-archive, .peek-row:focus-within .peek-archive { opacity:1; pointer-events:auto; }
   @media (hover: none) { .peek-archive { opacity:1; pointer-events:auto; } }
-  .peek-group-head { display:flex; align-items:center; gap:3px; min-height:32px; }
-  .peek-group-toggle { min-width:0; flex:1; display:flex; align-items:center; gap:6px; min-height:30px; border:0; padding:0 4px; background:transparent; color:var(--app-text-secondary); cursor:pointer; font:inherit; font-size:12px; }
+  .peek-group-head { display:flex; align-items:center; gap:3px; min-height:28px; }
+  .peek-group-toggle { min-width:0; flex:1; display:flex; align-items:center; gap:6px; min-height:26px; border:0; padding:0 4px; background:transparent; color:var(--app-text-secondary); cursor:pointer; font:inherit; font-size:12px; }
   .peek-group-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
   .peek-group-count { margin-left:auto; color:var(--app-text-muted); font-size:12px; }
   .peek-group-body { display:grid; grid-template-rows:0fr; visibility:hidden; transition:grid-template-rows 220ms ease, visibility 0s linear 220ms; }
@@ -133,14 +133,14 @@ const Card = styled.aside`
   .peek-row-clip { min-height:0; overflow:hidden; }
   .peek-group { flex:none; }
   .peek-more { display:block; margin:3px 0; border:0; padding:4px 8px; background:transparent; color:var(--app-text-muted); font-size:12px; cursor:pointer; }
-  .peek-row:not(:disabled):hover, .peek-row[aria-current='true'] { background:var(--semi-color-fill-1); }
-  .peek-row[aria-current='true'] { color:var(--workspace-nav-accent, var(--app-accent)); }
+  .peek-row:hover { background:var(--app-hover-bg); }
+  .peek-row[aria-current='true'] { background:var(--app-control-selected-bg); color:var(--workspace-nav-accent, var(--app-accent)); }
   .peek-title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font-size:12px; line-height:18px; }
   .peek-meta { display:block; margin-top:2px; color:var(--app-text-muted); font-size:12px; line-height:18px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .peek-empty { padding:8px; }
   .peek-foot { flex:none; display:flex; gap:6px; padding-top:7px; margin-top:6px; border-top:1px solid var(--app-border); }
-  .peek-action { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 7px; border:0; border-radius:999px; background:transparent; color:var(--app-text-muted); font-size:12px; cursor:pointer; }
-  .peek-action:not(:disabled):hover { background:var(--semi-color-fill-1); color:var(--app-text); }
+  .peek-action { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 7px; border:0; border-radius:var(--app-radius-medium); background:transparent; color:var(--app-text-muted); font-size:12px; cursor:pointer; }
+  .peek-action:not(:disabled):hover { background:var(--app-hover-bg); color:var(--app-text); }
   .peek-memory { margin-left:auto; width:28px; padding:0; justify-content:center; }
   button:disabled { cursor:default; }
   button:focus-visible { outline:2px solid var(--semi-color-focus-border); outline-offset:-2px; }
@@ -260,7 +260,6 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
   const publishedGeometryRef = React.useRef(viewport);
   const motionPendingRef = React.useRef(layoutMotionPending);
   motionPendingRef.current = layoutMotionPending;
-  const previousMotionPendingRef = React.useRef(layoutMotionPending);
   const measureRef = React.useRef<(() => void) | null>(null);
   const [open, setOpen] = React.useState(false);
   const [preferredTop, setPreferredTop] = React.useState(AGENT_DIRECTORY_MARGIN);
@@ -310,17 +309,15 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
       publishGeometry({ width, height });
     };
     measureRef.current = measure;
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(layer);
     return () => { measureRef.current = null; observer.disconnect(); };
   }, [publishGeometry]);
 
   React.useLayoutEffect(() => {
-    const wasPending = previousMotionPendingRef.current;
-    previousMotionPendingRef.current = layoutMotionPending;
-    if (wasPending && !layoutMotionPending) measureRef.current?.();
-  }, [layoutMotionPending]);
+    // A retained workspace can be revealed before ResizeObserver delivers its new size.
+    if (geometryRef.current.width === 0 || (workspaceActive && !layoutMotionPending)) measureRef.current?.();
+  }, [layoutMotionPending, workspaceActive]);
 
   React.useLayoutEffect(() => {
     focusBubbleAfterClose.current = null;
@@ -466,19 +463,22 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
           <button className="peek-group-toggle" type="button" aria-expanded={expanded} onClick={() => toggleGroup(section.id)}>
             <OutlineIcon name={expanded ? 'folder-open' : 'folder'} /><span className="peek-group-name" title={section.name}>{section.name}</span><span className="peek-group-count">{section.count}</span>
           </button>
-          <button className="peek-inline" type="button" disabled={busy} aria-label={`在${section.name}新建会话`} title="新建会话" onClick={() => onNewInGroup?.(section.id)}><OutlineIcon name="plus" /></button>
+          <button className="peek-inline" type="button" disabled={busy} aria-label={`在${section.name}新建会话`} title="新建会话" onClick={() => onNewInGroup?.(section.id)}><OutlineIcon name="conversation-plus" variant="rounded" /></button>
           {section.id ? <button className="peek-inline" type="button" aria-label={`${section.name}设置`} title="会话组设置" onClick={() => {
             const group = directory.groups.find(item => item.id === section.id); if (group) onEditGroup?.(group);
-          }}><OutlineIcon name="settings" /></button> : null}
+          }}><OutlineIcon name="settings" variant="rounded" /></button> : null}
         </div>
         <div className="peek-group-body" data-open={expanded} aria-hidden={!expanded} {...(expanded ? {} : { inert: '' })}>
           <div className="peek-group-inner">
             {entries.slice(0, visibleCount).map(session => <div className="peek-row-reveal" key={session.id}>
               <div className="peek-row-clip"><div className="peek-row" aria-current={session.id === activeSessionId || undefined}>
-              <button className="peek-open" type="button" disabled={busy} onClick={() => { close(); onOpen(session); }}><span className="peek-title" title={session.title}>{session.title}</span></button>
+              <button className="peek-open" type="button" disabled={busy} onClick={() => { close(); onOpen(session); }}>
+                <OutlineIcon name="conversation" variant="rounded" inheritColor />
+                <span className="peek-title" title={session.title}>{session.title}</span>
+              </button>
               <button className="peek-inline peek-archive" type="button" title="归档" aria-label={`归档 ${session.title}`}
                 disabled={['running', 'preparing', 'awaiting_approval', 'awaiting_interaction'].includes(session.lastRunStatus || '') || (busy && session.id === activeSessionId)}
-                onClick={() => onArchive?.(session)}><OutlineIcon name="archive" /></button>
+                onClick={() => onArchive?.(session)}><OutlineIcon name="archive" variant="rounded" /></button>
               </div></div>
             </div>)}
             {!page || page.loading ? <span className="peek-meta">正在加载…</span> : null}
@@ -494,7 +494,10 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
       </section>;
     }) : sessions.length === 0 ? <div className="peek-meta peek-empty">{loading ? '正在加载…' : '暂无会话'}</div> : sessions.map(session => (
       <div className="peek-row" key={session.id} aria-current={session.id === activeSessionId || undefined}>
-        <button className="peek-open" type="button" disabled={busy} onClick={() => { close(); onOpen(session); }}><span className="peek-title" title={session.title}>{session.title}</span></button>
+        <button className="peek-open" type="button" disabled={busy} onClick={() => { close(); onOpen(session); }}>
+          <OutlineIcon name="conversation" variant="rounded" inheritColor />
+          <span className="peek-title" title={session.title}>{session.title}</span>
+        </button>
       </div>
     ))}
   </div>, [activeSessionId, busy, close, directory, error, groupOpen, loading, onArchive, onEditGroup,
@@ -594,14 +597,14 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
             setPreferredTop(clampAgentDirectoryPanelPosition(0, top, geometry.width, geometry.height, panelHeight).top);
           }}>会话目录</span>
         <span className="peek-count">{total} 个会话</span>
-        {onCreateGroup ? <button className="peek-inline" type="button" title="新建会话组" aria-label="新建会话组" onClick={onCreateGroup}><OutlineIcon name="folder-plus" /></button> : null}
+        {onCreateGroup ? <button className="peek-inline" type="button" title="新建会话组" aria-label="新建会话组" onClick={onCreateGroup}><OutlineIcon name="folder-plus" variant="rounded" /></button> : null}
         {floating ? <button className="peek-close" type="button" aria-label="收起会话目录" title="收起会话目录" onClick={() => close()}><OutlineIcon name={isLeft ? 'back' : 'forward'} /></button> : null}
       </div>
       {sessionList}
       <div className="peek-foot">
-        <button className="peek-action" type="button" onClick={onManage}><OutlineIcon name="history" />会话管理</button>
-        <button className="peek-action" type="button" disabled={busy} onClick={() => { close(); onNew(); }}><OutlineIcon name="plus" />新建会话</button>
-        {onArchives ? <button className="peek-action" type="button" onClick={onArchives}><OutlineIcon name="archive" />归档</button> : null}
+        <button className="peek-action" type="button" onClick={onManage}><OutlineIcon name="conversation" variant="rounded" />会话管理</button>
+        <button className="peek-action" type="button" disabled={busy} onClick={() => { close(); onNew(); }}><OutlineIcon name="conversation-plus" variant="rounded" />新建会话</button>
+        {onArchives ? <button className="peek-action" type="button" onClick={onArchives}><OutlineIcon name="archive" variant="rounded" />归档</button> : null}
         <button className="peek-action peek-memory" type="button" disabled={busy} onClick={onMemories}
           aria-label="长期记忆" title="长期记忆"><OutlineIcon name="bookmark" /></button>
       </div>
@@ -662,7 +665,7 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
         event.preventDefault();
         setPreferredTop(clampAgentDirectoryBubbleTop(next, height));
       }}
-    ><OutlineIcon name="history" selected={compact && open} /></Bubble>
+    ><OutlineIcon name="conversation" variant="rounded" selected={compact && open} /></Bubble>
     {renderCard('left')}
     {renderCard('right')}
   </Layer>;

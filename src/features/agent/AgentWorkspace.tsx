@@ -93,6 +93,10 @@ const AgentRoot = styled.section`
   background: var(--app-bg);
   color: var(--app-text);
 
+  &:not([data-agent-layout-ready]) [data-agent-layout-motion] {
+    transition: none !important;
+  }
+
   &:has([data-agent-session-directory][data-compact='true']) {
     --agent-directory-right-space: ${AGENT_DIRECTORY_BUBBLE_RESERVED_WIDTH}px;
   }
@@ -403,6 +407,7 @@ export default function AgentWorkspace({
   const reasoningEffort = reasoningEffortOptions && !reasoningEffortOptions.includes(modelPreferences.reasoningEffort)
     ? 'auto' : modelPreferences.reasoningEffort;
   const [composerHeight, setComposerHeight] = React.useState(INITIAL_AGENT_COMPOSER_HEIGHT);
+  const rootRef = React.useRef<HTMLElement>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = React.useRef<HTMLInputElement>(null);
   const compositionGuard = React.useRef(createAgentCompositionGuard());
@@ -425,6 +430,7 @@ export default function AgentWorkspace({
   const [sessionsNextCursor, setSessionsNextCursor] = React.useState<AgentSessionCursor | null>(null);
   const [sessionsTotal, setSessionsTotal] = React.useState(0);
   const [managerMode, setManagerMode] = React.useState<'memories' | 'sessions' | 'archives' | null>(null);
+  const conversationVisible = workspaceActive && managerMode === null;
   const [sessionQuery, setSessionQuery] = React.useState('');
   const [managerGroupFilter, setManagerGroupFilter] = React.useState('all');
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -637,6 +643,21 @@ export default function AgentWorkspace({
     onHeightChange: setComposerDockHeight,
     onScrollbarWidth: setScrollbarWidth,
   });
+
+  React.useLayoutEffect(() => {
+    const root = rootRef.current;
+    const ownerWindow = root?.ownerDocument.defaultView;
+    if (!conversationVisible || !root || !ownerWindow) return;
+
+    // Paint the measured layout before allowing transitions on later changes.
+    let frame = ownerWindow.requestAnimationFrame(() => {
+      frame = ownerWindow.requestAnimationFrame(() => root.setAttribute('data-agent-layout-ready', ''));
+    });
+    return () => {
+      ownerWindow.cancelAnimationFrame(frame);
+      root.removeAttribute('data-agent-layout-ready');
+    };
+  }, [conversationVisible]);
 
   React.useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -991,7 +1012,7 @@ export default function AgentWorkspace({
   }, [removeMemory]);
 
   return (
-    <AgentRoot style={{
+    <AgentRoot ref={rootRef} style={{
       '--agent-dock-space': managerMode ? '18px' : `${composerDockHeight + 18}px`,
       '--agent-scrollbar-width': `${scrollbarWidth}px`,
     } as React.CSSProperties}>

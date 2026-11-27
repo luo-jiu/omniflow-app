@@ -87,7 +87,10 @@ function dockingView({ width = 1400, dockLeft = false, allowMoveLeft = true, pen
       props = { ...props, ...nextProps };
       act(() => renderer.update(render()));
     },
-    resize(nextWidth: number) { bounds = { ...bounds, width: nextWidth }; act(() => measure()); },
+    resize(nextWidth: number, notify = true) {
+      bounds = { ...bounds, width: nextWidth };
+      if (notify) act(() => measure());
+    },
     openBubble() {
       const bubble = renderer.root.findAllByType('button').find(button => button.props['aria-haspopup'] === 'dialog')!;
       act(() => bubble.props.onClick());
@@ -253,6 +256,23 @@ describe('Agent session peek', () => {
     expect(buttonWithText('新建').props.disabled).toBe(true);
     expect(directoryCard(renderer).findAllByProps({ className: 'peek-row' })).toHaveLength(2);
     renderer.unmount();
+  });
+
+  it('measures the revealed workspace before its next resize notification', () => {
+    const view = dockingView({ width: AGENT_DIRECTORY_BREAKPOINT + 1 });
+    try {
+      expectCardVisible(view.card('right'), true);
+      view.update({ active: false });
+      view.resize(AGENT_DIRECTORY_BREAKPOINT, false);
+      view.update({ active: true });
+      expectCardVisible(view.card('right'), false);
+      expect(view.renderer.root.findByProps({ 'aria-haspopup': 'dialog' }).props['data-visible']).toBe(true);
+      view.resize(AGENT_DIRECTORY_BREAKPOINT + 1);
+      expectCardVisible(view.card('right'), true);
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps the selected left side while switching between its full-height card and compact bubble', () => {

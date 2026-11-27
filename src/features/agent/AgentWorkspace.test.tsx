@@ -201,6 +201,52 @@ describe('AgentWorkspace', () => {
     vi.unstubAllGlobals();
   });
 
+  it('enables layout transitions after the first visible frame and cancels pending work when hidden', async () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+    const ownerWindow = {
+      requestAnimationFrame(callback: FrameRequestCallback) {
+        const id = nextFrame++;
+        frames.set(id, callback);
+        return id;
+      },
+      cancelAnimationFrame(id: number) { frames.delete(id); },
+    };
+    const root = { ownerDocument: { defaultView: ownerWindow }, setAttribute: vi.fn(), removeAttribute: vi.fn() };
+    const workspace = (active: boolean) => <WorkspaceVisibilityContext.Provider value={active}>
+      <AgentWorkspace {...workspaceProps} />
+    </WorkspaceVisibilityContext.Provider>;
+    const paint = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      act(() => pending.forEach(callback => callback(0)));
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(workspace(true), {
+        createNodeMock: element => element.type === 'section' ? root : null,
+      });
+    });
+    expect(root.setAttribute).not.toHaveBeenCalled();
+    paint();
+    expect(root.setAttribute).not.toHaveBeenCalled();
+    paint();
+    expect(root.setAttribute).toHaveBeenCalledWith('data-agent-layout-ready', '');
+
+    act(() => renderer!.update(workspace(false)));
+    expect(root.removeAttribute).toHaveBeenCalledWith('data-agent-layout-ready');
+    act(() => renderer!.update(workspace(true)));
+    paint();
+    act(() => renderer!.update(workspace(false)));
+    expect(frames.size).toBe(0);
+    paint();
+    expect(root.setAttribute).toHaveBeenCalledOnce();
+
+    act(() => renderer!.update(workspace(true)));
+    paint();
+    paint();
+    expect(root.setAttribute).toHaveBeenCalledTimes(2);
+  });
+
   it('projects the latest matching Run to the indicator before the model control and clears it on transitions', async () => {
     const run = { id: 'run', sessionId: currentSession.sessionId!, profileId: 'profile', model: 'model',
       reasoningEffort: 'auto', requestedReasoningEffort: 'medium', createdAt: '2026-10-23T00:00:00Z' } as AgentRunSnapshot;
