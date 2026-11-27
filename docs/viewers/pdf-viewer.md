@@ -1,6 +1,6 @@
 # PDF Viewer 说明
 
-更新时间：2026-07-31
+更新时间：2026-11-27
 适用范围：`src/features/file-viewer/components/pdf-viewer/` 下的 PDF 预览、按页渲染、滚动恢复和缩放阅读能力。
 
 ## 1. 概述
@@ -24,6 +24,8 @@
   - 主体实现，包含 worker 初始化、文档加载、分页渲染、状态恢复和底部控制栏
 - `style.ts`
   - PDF 预览区域、分页外观和底部工具栏样式
+- `pdf-page-jump.tsx`
+  - 底栏页码显示和临时输入
 - `pdf-viewer-session.ts`
   - PDF snapshot schema、payload 类型和反序列化校验
 - `pdf-viewer-navigation.ts`
@@ -70,7 +72,7 @@ PDF adapter 使用 schema version 1，payload 包括：
 
 滚动时按动画帧更新 snapshot，active 变为 false 和组件卸载时再次 capture。`reloadToken` 只作为当前 runtime 的失效 generation；变化时删除同资源旧 snapshot，不进入 resource key，也不会留下旧 token 孤儿项。普通关闭 tab 按 PDF policy 保留阅读位置，显式释放资料库或 session 时统一由公共 runtime 清理。
 
-session restore 可能早于 PDF 页数解析完成。此时只先恢复 snapshot/ref，不能把大于当前临时 `max=1` 的页码交给页码控件；文档解析出真实页数后，才同时提交 `numPages` 和受控 `currentPage`。否则 Semi `InputNumber` 会把页码判为非法，并且不会只因后续 `max` 变化重新格式化显示值。
+session restore 可能早于 PDF 页数解析完成。此时先恢复 snapshot/ref，底栏页码显示 `– / –`。文档解析出真实页数后，同时提交 `numPages` 和 `currentPage`，启用跳页控件。
 
 ### 3.3 anchor 恢复优先于纯 scrollTop
 
@@ -133,6 +135,10 @@ session restore 可能早于 PDF 页数解析完成。此时只先恢复 snapsho
 - 页码跳转
 - 新窗口打开与下载入口
 
+桌面端的「新窗口打开」和「下载」使用 `electron/service/pdfFileActions.ts`。新窗口操作将当前 PDF 写入应用临时目录，由系统默认 PDF 阅读器打开。下载先显示系统保存窗口，再将 PDF 保存到所选位置。资料库 PDF 通过现有传输服务直接落盘，本机预览使用已有 PDF 数据。浏览器预览环境保留网页打开与下载入口。
+
+桌面端 IPC 仅接收主窗口应用文档顶层 frame 的请求。PDF 操作不经过内置浏览器下载队列，应用窗口与 PDF 预览会保留。
+
 它当前不负责：
 
 - 顶层 `fileType` 分发
@@ -193,9 +199,9 @@ session restore 可能早于 PDF 页数解析完成。此时只先恢复 snapsho
 
 ### 5.4 页码跳转
 
-底部页码输入框和上一页/下一页按钮，最终都会走：
+底栏以左右箭头翻页，页码显示为「当前页 / 总页数」，并在点击后原位编辑当前页。按回车提交有效页码，越界或非整数时保留输入并提示范围。按 Esc、失焦或离开标签时收起输入。临时输入不进入阅读快照。
 
-- `jumpToPage`
+翻页箭头与页码提交共用 `jumpToPage`。首末页分别禁用对应方向的箭头。缩放使用减号、比例和加号。底栏右侧的新窗口和下载使用共享圆角图标，悬停提供文字提示。
 
 当前逻辑会：
 
@@ -258,7 +264,7 @@ session restore 可能早于 PDF 页数解析完成。此时只先恢复 snapsho
 
 1. PDF 能正常加载并显示页内容。
 2. 长 PDF 滚动时不会整本一次性卡死。
-3. 页码输入框、上一页、下一页都能正确跳转。
+3. 左右箭头正确翻页。点击页码后原位输入，回车提交，Esc 或点到别处取消。检查越界提示及首末页按钮状态。
 4. 缩放后仍能维持合理阅读位置，不会明显跳页。
 5. 切换 tab 再回来后，页码和阅读位置仍能恢复。
 6. 关闭 tab 再打开符合 `retain-reading-position`，实际视口和页码控件显示一致。

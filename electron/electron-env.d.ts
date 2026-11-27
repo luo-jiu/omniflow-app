@@ -36,6 +36,7 @@ interface Window {
 
   electronAPI: {
     readLocalPreview: (path: string) => Promise<{ name: string; type: import('../src/utils/preview-file-type').PreviewFileType; dataUrl: string }>;
+    pdfFileAction: (action: 'open' | 'save', source: string, fileName?: string) => Promise<'ok' | 'cancel'>;
     openTextFile: (options?: {
       filters?: Array<{
         name: string;

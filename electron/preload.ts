@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readLocalChromeBookmarks: () => ipcRenderer.invoke('file:read-local-chrome-bookmarks'),
   readTextFile: (filePath: string) => ipcRenderer.invoke('file:read-text', filePath),
   readLocalPreview: (filePath: string) => ipcRenderer.invoke('file:preview-local', filePath),
+  pdfFileAction: (action: 'open' | 'save', source: string, fileName?: string): Promise<'ok' | 'cancel'> =>
+    ipcRenderer.invoke('pdf:file-action', action, source, fileName),
   writeTextFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:write-text-file', filePath, content),
   pickUploadFiles: () => ipcRenderer.invoke('dialog:pick-upload-files'),
   pickUploadFolders: () => ipcRenderer.invoke('dialog:pick-upload-folders'),

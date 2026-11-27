@@ -15,6 +15,7 @@ import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcut
 import { registerAppearanceIpc } from './service/appearanceIpc'
 import { registerWindowControlIpcHandlers } from './service/windowControlIpc'
 import { registerDirectoryMenuIpcHandlers } from './service/directoryMenuIpc'
+import { registerPdfFileActions } from './service/pdfFileActions'
 import { installMainWindowNavigationGuard } from './service/mainWindowNavigation'
 import {
   getMainWindowBackgroundColor,
@@ -522,6 +523,10 @@ app.whenReady().then(async () => {
   })
   registerIpcHandlers({ getMainWindow: () => mainWindow })
   registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow })
+  registerPdfFileActions({
+    getMainWindow: () => mainWindow,
+    appDocumentUrl: VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
+  })
   if (process.platform === 'darwin') {
     const manager = new PluginManager(path.join(app.getPath('userData'), 'plugins-v1'), path.join(process.env.APP_ROOT, 'dist-plugins/csv'), process.env.OMNIFLOW_DISABLE_THIRD_PARTY === '1' || app.commandLine.hasSwitch('disable-third-party-plugins'))
     await manager.initialize()

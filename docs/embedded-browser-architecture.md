@@ -94,7 +94,7 @@ library detail page
 `EmbeddedBrowserPanel.tsx` 的职责很专一：
 
 - 提供一个 DOM host 作为原生 view 的 bounds 参考。
-- 根据 `activeTabId/currentUrl/pendingFileOpen/suspendNativeView` 决定当前面板处于：
+- 根据 `activeTabId/currentUrl/pendingFileOpen/suspendForDownload` 决定当前面板处于：
   - `idle`
   - `blank`
   - `attached`
@@ -390,6 +390,7 @@ EmbeddedBrowserPanel host DOM
 
 - download 事件由 main 发给 renderer。
 - `useEmbeddedBrowserDownloadImport` 只把 `completed` 事件放进队列。
+- 下载导入弹框显示时暂卸载原生网页表面。弹框关闭后原 tab 使用 `activateTab` 重新挂载已有页面，避免再次请求触发下载的 URL。恢复的下载交接只有源 tab 和 URL 均匹配才跳过首次导航。
 - 失败、取消会优先清理临时文件。
 - 成功后有两条出口：
   - 导入资源库
@@ -564,7 +565,7 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 以下情况必须 `deactivate()`：
 
-- `suspendNativeView = true`
+- 存在 `suspendForDownload`
 - `panelMode = idle`
 - `panelMode = blank`
 - 组件卸载

@@ -3195,7 +3195,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                           : null
                       }
                       onPendingFileOpenHandled={clearPendingBrowserFileOpen}
-                      suspendNativeView={Boolean(activeBrowserDownload)}
+                      suspendForDownload={activeBrowserDownload}
                       onStateChange={(payload) => {
                         if (!payload.tabId) {
                           return;

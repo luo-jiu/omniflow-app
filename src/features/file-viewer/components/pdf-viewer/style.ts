@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 
 export const PdfViewerWrapper = styled.div`
   width: 100%;
@@ -110,7 +111,7 @@ export const PdfViewerWrapper = styled.div`
     height: 46px;
     flex-shrink: 0;
     display: grid;
-    grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(60px, 1fr);
     align-items: center;
     gap: 10px;
     padding: 0 12px;
@@ -150,40 +151,109 @@ export const PdfViewerWrapper = styled.div`
   .footer-controls {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 10px;
     justify-self: center;
   }
 
-  .meta-text {
-    font-size: 12px;
-    color: var(--semi-color-text-2);
-    min-width: 28px;
-    text-align: center;
-  }
-
-  .zoom-text {
-    min-width: 46px;
+  .footer-group, .footer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
 
   .footer-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+    gap: 4px;
     justify-self: end;
   }
 
-  .action-link {
-    font-size: 12px;
-    color: var(--semi-color-text-1);
+  && .footer-icon-button {
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    color: var(--app-text-secondary);
+    background: transparent;
     text-decoration: none;
-    padding: 3px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--semi-color-border);
+    cursor: pointer;
+    ${interactiveItemStyles}
 
-    &:hover {
-      color: var(--semi-color-primary);
-      border-color: var(--semi-color-primary);
-      background: var(--semi-color-primary-light-default);
+    &:not(:disabled):hover, &:not(:disabled):focus-visible {
+      color: var(--app-text);
     }
+  }
+
+  .zoom-text {
+    min-width: 42px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--app-text-secondary);
+    text-align: center;
+  }
+
+  .page-jump {
+    display: grid;
+  }
+
+  .page-position {
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 28px;
+    margin: 0;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    font: inherit;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--app-text);
+  }
+
+  button.page-position {
+    background: transparent;
+    cursor: pointer;
+    ${interactiveItemStyles}
+
+    &[aria-expanded='true'] {
+      visibility: hidden;
+    }
+  }
+
+  .page-editor {
+    background: var(--app-bg-input);
+    box-shadow: inset 0 0 0 1px var(--app-focus-border);
+
+    &:has(input:invalid) {
+      box-shadow: inset 0 0 0 1px var(--app-danger-text);
+    }
+  }
+
+  .page-current {
+    box-sizing: content-box;
+    text-align: right;
+  }
+
+  .page-editor input {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    font: inherit;
+    font-variant-numeric: inherit;
+    color: inherit;
+    background: transparent;
+  }
+
+  .page-total {
+    color: var(--app-text-secondary);
   }
 `;

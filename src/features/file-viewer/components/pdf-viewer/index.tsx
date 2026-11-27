@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, InputNumber } from '@douyinfe/semi-ui';
-import { IconMinus, IconPlus } from '@douyinfe/semi-icons';
+import { Button, Toast } from '@douyinfe/semi-ui';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
+import PdfPageJump from './pdf-page-jump';
 import { PdfViewerWrapper } from './style';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import {
   PDF_VIEWER_SESSION_ESTIMATED_BYTES,
@@ -17,6 +18,8 @@ import {
   resolvePdfViewportAnchor,
 } from './pdf-viewer-navigation';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
+
+type PdfFileAction = 'open' | 'save';
 
 interface PdfViewerProps {
   accountScope: string | null;
@@ -283,6 +286,8 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [restoreTick, setRestoreTick] = useState(0);
+  const [fileAction, setFileAction] = useState<PdfFileAction | null>(null);
+  const fileActionInFlight = useRef(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pageShellRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -898,8 +903,24 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     }
   }, [persistViewerSnapshot]);
 
-  const canGoPrevious = currentPage > 1;
-  const canGoNext = currentPage < numPages;
+  const canGoPrevious = numPages > 0 && currentPage > 1;
+  const openWindowIcon = <OutlineIcon name="open-in-new-window" variant="rounded" inheritColor />;
+  const downloadIcon = <OutlineIcon name="download" variant="rounded" inheritColor />;
+
+  const desktopFileAction = window.electronAPI?.pdfFileAction;
+  const handleFileAction = async (action: PdfFileAction) => {
+    if (typeof desktopFileAction !== 'function' || fileActionInFlight.current) return;
+    fileActionInFlight.current = true;
+    setFileAction(action);
+    try {
+      await desktopFileAction(action, url, fileName ?? undefined);
+    } catch {
+      Toast.error(action === 'open' ? '无法在系统 PDF 阅读器中打开文件' : '保存 PDF 失败');
+    } finally {
+      fileActionInFlight.current = false;
+      setFileAction(null);
+    }
+  };
 
   return (
     <PdfViewerWrapper>
@@ -940,69 +961,68 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         </div>
 
         <div className="footer-controls">
-          <Button
-            size="small"
-            theme="borderless"
-            disabled={!canGoPrevious}
-            onClick={() => jumpToPage(currentPage - 1)}
-          >
-            上一页
-          </Button>
-          <InputNumber
-            size="small"
-            min={1}
-            max={Math.max(numPages, 1)}
-            value={currentPage}
-            disabled={numPages <= 0}
-            style={{ width: 72 }}
-            onChange={(value) => {
-              const parsed = Number(value);
-              if (!Number.isFinite(parsed)) return;
-              jumpToPage(parsed);
-            }}
-          />
-          <span className="meta-text">/ {numPages || '-'}</span>
-          <Button
-            size="small"
-            theme="borderless"
-            disabled={!canGoNext}
-            onClick={() => jumpToPage(currentPage + 1)}
-          >
-            下一页
-          </Button>
-          <Button
-            size="small"
-            icon={<IconMinus />}
-            theme="borderless"
-            onClick={() => changeZoom(-ZOOM_STEP)}
-          />
-          <span className="meta-text zoom-text">{Math.round(zoom * 100)}%</span>
-          <Button
-            size="small"
-            icon={<IconPlus />}
-            theme="borderless"
-            onClick={() => changeZoom(ZOOM_STEP)}
-          />
+          <div className="footer-group" role="group" aria-label="翻页">
+            <button type="button" className="footer-icon-button" aria-label="上一页" title="上一页"
+              disabled={!canGoPrevious} onClick={() => jumpToPage(currentPage - 1)}>
+              <OutlineIcon name="chevron-left" inheritColor />
+            </button>
+            <PdfPageJump page={currentPage} total={numPages} active={active} onJump={jumpToPage} />
+            <button type="button" className="footer-icon-button" aria-label="下一页" title="下一页"
+              disabled={currentPage >= numPages} onClick={() => jumpToPage(currentPage + 1)}>
+              <OutlineIcon name="chevron-right" inheritColor />
+            </button>
+          </div>
+          <div className="footer-group" role="group" aria-label="缩放">
+            <button type="button" className="footer-icon-button" aria-label="缩小" title="缩小"
+              disabled={zoom <= MIN_ZOOM} onClick={() => changeZoom(-ZOOM_STEP)}>
+              <OutlineIcon name="minus" inheritColor />
+            </button>
+            <span className="zoom-text">{Math.round(zoom * 100)}%</span>
+            <button type="button" className="footer-icon-button" aria-label="放大" title="放大"
+              disabled={zoom >= MAX_ZOOM} onClick={() => changeZoom(ZOOM_STEP)}>
+              <OutlineIcon name="plus" inheritColor />
+            </button>
+          </div>
         </div>
 
         <div className="footer-actions">
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="action-link"
-          >
-            新窗口打开
-          </a>
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="action-link"
-            download={fileName || undefined}
-          >
-            下载
-          </a>
+          {typeof desktopFileAction === 'function' ? (
+            <>
+              <Button
+                className="footer-icon-button"
+                aria-label="新窗口打开"
+                size="small"
+                theme="borderless"
+                icon={openWindowIcon}
+                title="在系统 PDF 阅读器中打开"
+                disabled={fileAction !== null}
+                loading={fileAction === 'open'}
+                onClick={() => void handleFileAction('open')}
+              />
+              <Button
+                className="footer-icon-button"
+                aria-label="下载"
+                title="下载"
+                size="small"
+                theme="borderless"
+                icon={downloadIcon}
+                disabled={fileAction !== null}
+                loading={fileAction === 'save'}
+                onClick={() => void handleFileAction('save')}
+              />
+            </>
+          ) : (
+            <>
+              <a href={url} target="_blank" rel="noopener noreferrer" className="footer-icon-button"
+                aria-label="新窗口打开" title="新窗口打开">
+                {openWindowIcon}
+              </a>
+              <a href={url} target="_blank" rel="noopener noreferrer" download={fileName || undefined} className="footer-icon-button"
+                aria-label="下载" title="下载">
+                {downloadIcon}
+              </a>
+            </>
+          )}
         </div>
       </div>
     </PdfViewerWrapper>
