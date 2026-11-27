@@ -1290,6 +1290,13 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                 );
               })}
             </div>
+            {visibleRows.length > 0 && !hasMore && !loadingMore && (
+              <div
+                className="song-list-filler"
+                aria-hidden="true"
+                data-first-row={visibleRows.length % 2 === 0 ? 'plain' : 'stripe'}
+              />
+            )}
             {searchTerm && visibleRows.length === 0 && !loadingMore && (
               <div className="state-wrap">{hasMore ? '已载入的歌曲中没有匹配项' : '没有匹配的歌曲'}</div>
             )}

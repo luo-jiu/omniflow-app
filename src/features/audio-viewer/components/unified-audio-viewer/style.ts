@@ -4,6 +4,8 @@ import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-found
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from './audio-dock-progress-geometry';
 
+const SONG_ROW_RADIUS = 14;
+
 export const UnifiedAudioViewerWrapper = styled.div`
   /* Shared by bare audio, semantic audio folders, and audio archives. */
   width: 100%;
@@ -22,11 +24,19 @@ export const UnifiedAudioViewerWrapper = styled.div`
   .archive-main {
     --song-columns: 34px 44px minmax(0, 1.4fr) minmax(0, 0.8fr) 30px 64px;
     --song-gap: 12px;
+    --song-row-height: 44px;
+    --song-stripe: color-mix(in srgb, var(--app-text) 4%, var(--app-bg));
+    --archive-player-clearance: 92px;
+    display: flex;
+    flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 12px 10px 92px;
+    padding: 12px 10px var(--archive-player-clearance);
+    background: var(--app-bg);
     ${workspaceScrollbarStyles}
+
+    > * { flex-shrink: 0; }
   }
 
   .archive-header {
@@ -176,8 +186,32 @@ export const UnifiedAudioViewerWrapper = styled.div`
   .song-list {
     display: flex;
     flex-direction: column;
-    gap: 1px;
     min-width: 0;
+  }
+
+  .song-list-filler {
+    position: relative;
+    flex: 1 0 0px;
+    container: song-list-space / size;
+    pointer-events: none;
+
+    @container song-list-space (height > 0px) {
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto;
+        /* Extend the short-list decoration into the dock clearance. */
+        height: calc(100% + var(--archive-player-clearance));
+        background-color: var(--song-stripe);
+        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='50%25' rx='${SONG_ROW_RADIUS}'/%3E%3C/svg%3E");
+        mask-size: 100% calc(2 * var(--song-row-height));
+        mask-repeat: repeat-y;
+      }
+    }
+
+    &[data-first-row='plain']::before {
+      mask-position: 0 calc(-1 * var(--song-row-height));
+    }
   }
 
   .song-list-header {
@@ -188,9 +222,8 @@ export const UnifiedAudioViewerWrapper = styled.div`
     min-height: 34px;
     margin-bottom: 5px;
     padding: 0 11px 0 7px;
-    border-bottom: 1px solid color-mix(in srgb, var(--semi-color-border) 82%, transparent);
-    color: var(--semi-color-text-1);
-    background: color-mix(in srgb, var(--semi-color-bg-0) 84%, var(--semi-color-fill-0));
+    border-bottom: 1px solid var(--app-border);
+    color: var(--app-text-secondary);
     font-size: 12px;
     font-weight: 700;
   }
@@ -217,26 +250,18 @@ export const UnifiedAudioViewerWrapper = styled.div`
     grid-template-columns: var(--song-columns);
     align-items: center;
     gap: var(--song-gap);
-    min-height: 58px;
-    padding: 6px 10px 6px 6px;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--semi-color-bg-1) 76%, transparent);
-    border: 1px solid transparent;
+    height: var(--song-row-height);
+    padding: 5px 11px 5px 7px;
+    border-radius: ${SONG_ROW_RADIUS}px;
     cursor: default;
   }
 
   .song-row:nth-child(even) {
-    background: color-mix(in srgb, var(--semi-color-fill-0) 48%, transparent);
+    background-color: var(--song-stripe);
   }
 
-  .song-row:hover,
   .song-row.is-selected {
-    background: color-mix(in srgb, var(--semi-color-fill-1) 72%, var(--semi-color-bg-1));
-  }
-
-  .song-row.is-playing {
-    border-color: color-mix(in srgb, var(--semi-color-primary) 34%, transparent);
-    background: color-mix(in srgb, var(--semi-color-primary-light-default) 26%, var(--semi-color-bg-1));
+    background-color: var(--app-control-selected-bg);
   }
 
   .song-index {
@@ -254,8 +279,8 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
   .song-cover-button {
     position: relative;
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
     padding: 0;
     border: 0;
     border-radius: 5px;
@@ -814,7 +839,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     --audio-dock-width: min(900px, calc(100% - 32px));
 
     .archive-main {
-      padding-bottom: 128px;
+      --archive-player-clearance: 128px;
     }
 
     .expanded-player {
@@ -956,7 +981,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
     @container audio-viewer (max-width: 760px) {
       .archive-main {
-        padding-bottom: 148px;
+        --archive-player-clearance: 148px;
       }
 
       .audio-player-bar {
@@ -1014,9 +1039,8 @@ export const UnifiedAudioViewerWrapper = styled.div`
     }
 
     @container audio-viewer (max-width: 440px) {
-      .archive-main,
-      .expanded-player {
-        padding-bottom: 220px;
+      .archive-main {
+        --archive-player-clearance: 220px;
       }
 
       .audio-player-bar {
