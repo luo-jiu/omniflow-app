@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, Popover, Toast } from '@douyinfe/semi-ui'
-import { IconMusic } from '@douyinfe/semi-icons'
 import OutlineIcon from '@/components/ui/outline-icon'
 
 import LibraryWrapper, {
@@ -412,7 +411,7 @@ const LibraryPage: React.FC = () => {
                     className="toolbar-action-btn"
                     title="正在播放的媒体"
                   >
-                    <IconMusic />
+                    <OutlineIcon name="media-hub" variant="rounded" />
                   </button>
                 </Popover>
               ) : null}

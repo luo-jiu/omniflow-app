@@ -1,10 +1,9 @@
 import styled from 'styled-components';
-import { floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
+import { floatingAudioDockButtonStyles, floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
+import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from './audio-dock-progress-geometry';
-
-const SONG_ROW_RADIUS = 14;
 
 export const UnifiedAudioViewerWrapper = styled.div`
   /* Shared by bare audio, semantic audio folders, and audio archives. */
@@ -22,17 +21,16 @@ export const UnifiedAudioViewerWrapper = styled.div`
   overflow: hidden;
 
   .archive-main {
+    ${stripedListStyles}
     --song-columns: 34px 44px minmax(0, 1.4fr) minmax(0, 0.8fr) 30px 64px;
     --song-gap: 12px;
-    --song-row-height: 44px;
-    --song-stripe: color-mix(in srgb, var(--app-text) 4%, var(--app-bg));
-    --archive-player-clearance: 92px;
+    --striped-list-end-padding: 92px;
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 12px 10px var(--archive-player-clearance);
+    padding: 12px 10px var(--striped-list-end-padding);
     background: var(--app-bg);
     ${workspaceScrollbarStyles}
 
@@ -190,28 +188,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .song-list-filler {
-    position: relative;
-    flex: 1 0 0px;
-    container: song-list-space / size;
-    pointer-events: none;
-
-    @container song-list-space (height > 0px) {
-      &::before {
-        content: '';
-        position: absolute;
-        inset: 0 0 auto;
-        /* Extend the short-list decoration into the dock clearance. */
-        height: calc(100% + var(--archive-player-clearance));
-        background-color: var(--song-stripe);
-        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='50%25' rx='${SONG_ROW_RADIUS}'/%3E%3C/svg%3E");
-        mask-size: 100% calc(2 * var(--song-row-height));
-        mask-repeat: repeat-y;
-      }
-    }
-
-    &[data-first-row='plain']::before {
-      mask-position: 0 calc(-1 * var(--song-row-height));
-    }
+    ${stripedListFillerStyles}
   }
 
   .song-list-header {
@@ -246,22 +223,13 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .song-row {
+    ${stripedListRowStyles}
     display: grid;
     grid-template-columns: var(--song-columns);
     align-items: center;
     gap: var(--song-gap);
-    height: var(--song-row-height);
     padding: 5px 11px 5px 7px;
-    border-radius: ${SONG_ROW_RADIUS}px;
     cursor: default;
-  }
-
-  .song-row:nth-child(even) {
-    background-color: var(--song-stripe);
-  }
-
-  .song-row.is-selected {
-    background-color: var(--app-control-selected-bg);
   }
 
   .song-index {
@@ -588,12 +556,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
     gap: 12px;
   }
 
-  .player-controls .play-main {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-  }
-
   .player-extra {
     justify-content: flex-end;
     gap: 8px;
@@ -839,7 +801,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     --audio-dock-width: min(900px, calc(100% - 32px));
 
     .archive-main {
-      --archive-player-clearance: 128px;
+      --striped-list-end-padding: 128px;
     }
 
     .expanded-player {
@@ -932,15 +894,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
     .player-cover-trigger,
     .audio-player-bar .semi-button {
-      color: var(--app-text-secondary);
-      background: transparent;
-      border-radius: var(--app-radius-medium);
-      box-shadow: none;
-      ${interactiveItemStyles}
-
-      &:not(:disabled):not([aria-disabled='true']):hover {
-        color: var(--app-text);
-      }
+      ${floatingAudioDockButtonStyles}
     }
 
     .player-brief {
@@ -969,10 +923,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
       grid-column: 2;
     }
 
-    .audio-player-bar .semi-button.play-main:not(:disabled):not([aria-disabled='true']) {
-      &, &:hover, &:active, &:focus-visible { color: var(--app-accent); }
-    }
-
     .player-extra {
       display: flex;
       flex-wrap: wrap;
@@ -981,7 +931,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
     @container audio-viewer (max-width: 760px) {
       .archive-main {
-        --archive-player-clearance: 148px;
+        --striped-list-end-padding: 148px;
       }
 
       .audio-player-bar {
@@ -1040,7 +990,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
     @container audio-viewer (max-width: 440px) {
       .archive-main {
-        --archive-player-clearance: 220px;
+        --striped-list-end-padding: 220px;
       }
 
       .audio-player-bar {

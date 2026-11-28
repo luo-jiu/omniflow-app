@@ -1,0 +1,128 @@
+import TestRenderer, { act } from 'react-test-renderer';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
+import ImageViewer from './index';
+
+const mocks = vi.hoisted(() => ({ openNativeMenu: vi.fn(), copy: vi.fn() }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: vi.fn() } }));
+vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
+vi.mock('@/components/ui/context-menu/viewer-context-menu-fallback', () => ({ default: () => null }));
+vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: vi.fn() }));
+vi.mock('../image-crop-overlay', () => ({ default: () => null }));
+
+const imageUrl = 'https://fixtures.invalid/photo.png';
+const props = { accountScope: null, contentRevision: null, libraryId: 3, nodeId: 42, tabId: 'image-test', url: imageUrl };
+let viewer: TestRenderer.ReactTestRenderer;
+let imageStage: EventTarget;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal('navigator', { clipboard: { writeText: mocks.copy.mockResolvedValue(undefined) } });
+  const width = 480;
+  const height = 360;
+  const getBoundingClientRect = () => ({ left: 0, top: 0, right: width, bottom: height, width, height });
+  imageStage = Object.assign(new EventTarget(), { clientWidth: width, clientHeight: height, getBoundingClientRect });
+  act(() => {
+    viewer = TestRenderer.create(<ImageViewer {...props} />, {
+      createNodeMock: ({ props }) => props.className === 'image-container'
+        ? imageStage
+        : { naturalWidth: width, naturalHeight: height, offsetWidth: width, offsetHeight: height, getBoundingClientRect },
+    });
+  });
+  act(() => viewer.root.findByType('img').props.onLoad({
+    currentTarget: { naturalWidth: width, naturalHeight: height },
+  }));
+});
+
+afterEach(() => {
+  act(() => viewer.unmount());
+  vi.unstubAllGlobals();
+});
+
+function openMenu() {
+  let resolve!: (value: NativeDirectoryMenuResult) => void;
+  const result = new Promise<NativeDirectoryMenuResult>(finish => { resolve = finish; });
+  const cancel = vi.fn().mockResolvedValue(true);
+  mocks.openNativeMenu.mockReturnValueOnce({ result, cancel });
+  const viewerSurface = viewer.root.findAllByType('div').find(node => typeof node.props.onContextMenu === 'function');
+  act(() => viewerSurface?.props.onContextMenu({
+    clientX: 40, clientY: 50, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+  }));
+  return {
+    cancel,
+    items: mocks.openNativeMenu.mock.lastCall?.[0]?.items,
+    select: (key: string) => act(async () => { resolve({ type: 'action', key }); }),
+  };
+}
+
+it('assigns a rounded icon to each native action and uses the counterclockwise rotation', async () => {
+  const menu = openMenu();
+  expect(menu.items).toMatchObject([
+    { key: 'reset-view', actionIcon: 'reset-view' },
+    { key: 'rotate-left', actionIcon: 'rotate-left' },
+    { key: 'crop', actionIcon: 'crop', disabled: false },
+    { type: 'divider' },
+    { key: 'copy-link', actionIcon: 'link' },
+    { key: 'save', actionIcon: 'download', disabled: true },
+  ]);
+  await menu.select('rotate-left');
+  expect(viewer.root.findByType('img').props.style.transform).toContain('rotate(-90deg)');
+  const rotatedMenu = openMenu();
+  expect(rotatedMenu.items).toContainEqual(expect.objectContaining({ key: 'crop', disabled: true }));
+  await rotatedMenu.select('reset-view');
+  expect(viewer.root.findByType('img').props.style.transform).toContain('rotate(0deg)');
+});
+
+it('cancels an open menu when the image link changes and copies only the current link', async () => {
+  const oldMenu = openMenu();
+  const newUrl = 'https://fixtures.invalid/new-photo.png';
+  act(() => viewer.update(<ImageViewer {...props} url={newUrl} />));
+  expect(oldMenu.cancel).toHaveBeenCalledOnce();
+  await oldMenu.select('copy-link');
+  expect(mocks.copy).not.toHaveBeenCalled();
+  await openMenu().select('copy-link');
+  expect(mocks.copy).toHaveBeenCalledOnce();
+  expect(mocks.copy).toHaveBeenCalledWith(newUrl);
+});
+
+function scrollImage(input: WheelEventInit) {
+  const event = Object.assign(new Event('wheel', { cancelable: true }), {
+    deltaMode: 0, deltaX: 0, deltaY: 0, clientX: 300, clientY: 210, ...input,
+  });
+  act(() => { imageStage.dispatchEvent(event); });
+  return event;
+}
+
+function readTransform() {
+  const transform: string = viewer.root.findByType('img').props.style.transform;
+  const match = /^translate\(([^,]+)px, ([^)]+)px\) scale\(([^)]+)\)/.exec(transform);
+  if (!match) throw new Error(`Unexpected image transform: ${transform}`);
+  return { x: Number(match[1]), y: Number(match[2]), scale: Number(match[3]) };
+}
+
+it('pans on plain wheel input, pinches around the pointer, and preserves held drag', () => {
+  expect(scrollImage({ deltaX: 12, deltaY: 18 }).defaultPrevented).toBe(true);
+  expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 });
+
+  expect(scrollImage({ ctrlKey: true, deltaY: -20 }).defaultPrevented).toBe(true);
+  const pinched = readTransform();
+  expect(pinched.scale).toBeCloseTo(Math.exp(0.2));
+  expect(pinched.x).toBeCloseTo(60 * (1 - pinched.scale));
+  expect(pinched.y).toBeCloseTo(30 * (1 - pinched.scale));
+
+  scrollImage({ deltaX: 12, deltaY: 18 });
+  const panned = readTransform();
+  expect(panned.scale).toBe(pinched.scale);
+  expect(panned.x).toBeCloseTo(pinched.x - 12);
+  expect(panned.y).toBeCloseTo(pinched.y - 18);
+
+  const stage = viewer.root.findByProps({ className: 'image-container' });
+  act(() => stage.props.onMouseDown({ button: 0, clientX: 300, clientY: 210, preventDefault: vi.fn() }));
+  act(() => stage.props.onMouseMove({ clientX: 310, clientY: 215 }));
+  act(() => stage.props.onMouseUp());
+  const dragged = readTransform();
+  expect(dragged.scale).toBe(panned.scale);
+  expect(dragged.x).toBeCloseTo(panned.x + 10);
+  expect(dragged.y).toBeCloseTo(panned.y + 5);
+});

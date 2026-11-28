@@ -6,7 +6,6 @@ import {
   IconMusic,
   IconPause,
   IconPlay,
-  IconSaveStroked,
   IconSearch,
   IconTickCircle,
 } from '@douyinfe/semi-icons';
@@ -17,6 +16,8 @@ import CodeMirror from '@uiw/react-codemirror';
 import styled, { createGlobalStyle } from 'styled-components';
 
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
+import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import {
   LibraryNodePickerModal,
   type LibraryNodePickerSelection,
@@ -203,16 +204,6 @@ const QQMusicLyricsWorkspace = styled.div`
     outline: none;
   }
 
-  .qq-search-scope {
-    min-height: 38px;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--app-border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
   .qq-search-scope-tabs {
     min-width: 0;
     padding: 2px;
@@ -225,9 +216,9 @@ const QQMusicLyricsWorkspace = styled.div`
   }
 
   .qq-search-scope-tabs button {
-    min-width: 66px;
+    min-width: 36px;
     height: 24px;
-    padding: 0 8px;
+    padding: 0 5px;
     border: 0;
     border-radius: 5px;
     background: transparent;
@@ -235,6 +226,7 @@ const QQMusicLyricsWorkspace = styled.div`
     cursor: pointer;
     font: inherit;
     font-size: 12px;
+    white-space: nowrap;
   }
 
   .qq-search-scope-tabs button:hover,
@@ -255,27 +247,38 @@ const QQMusicLyricsWorkspace = styled.div`
   }
 
   .qq-search-scope-count {
-    flex: none;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--app-text-muted);
+    white-space: nowrap;
+  }
+
+  .qq-search-form,
+  .qq-preview-toolbar {
+    box-sizing: border-box;
+    flex: none;
+    block-size: 48px;
+    align-items: center;
+    border-bottom: 1px solid var(--app-border);
   }
 
   .qq-search-form {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(100px, 36%) 32px;
-    gap: 7px;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--app-border);
+    grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr) auto;
+    gap: 6px;
+    padding-inline: 8px;
   }
 
   .qq-search-form .semi-input-wrapper {
-    height: 32px;
+    min-width: 0;
+    height: 30px;
   }
 
-  .qq-search-form .semi-button {
-    width: 32px;
-    height: 32px;
-    padding: 0;
+  .qq-search-form .semi-input {
+    height: 28px;
+    padding-inline: 7px;
+    font-size: 13px;
+    line-height: 28px;
   }
 
   .qq-results {
@@ -285,77 +288,109 @@ const QQMusicLyricsWorkspace = styled.div`
     ${workspaceScrollbarStyles}
   }
 
-  .qq-load-more {
+  .qq-result-list {
+    ${stripedListStyles}
+    min-height: 100%;
+    padding: 4px 8px 0;
+    box-sizing: border-box;
     display: flex;
+    flex-direction: column;
+  }
+
+  .qq-page-end {
+    flex: none;
+    min-height: 1px;
+  }
+
+  .qq-page-status {
+    flex: none;
+    display: flex;
+    align-items: center;
     justify-content: center;
-    padding: 10px 12px 14px;
+    gap: 8px;
+    padding: 8px;
+    font-size: 12px;
+    color: var(--app-text-muted);
+    text-align: center;
+  }
+
+  .qq-result-rows {
+    display: grid;
+    flex: none;
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    column-gap: 8px;
   }
 
   .qq-result {
+    ${stripedListRowStyles}
     appearance: none;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-auto-rows: 16px;
+    row-gap: 2px;
+    align-content: center;
+    align-items: center;
+    box-sizing: border-box;
     width: 100%;
     border: 0;
-    border-bottom: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
     background: transparent;
     color: inherit;
-    padding: 11px 12px;
+    padding: 3px 10px;
     text-align: left;
     cursor: pointer;
+    ${focusVisibleStyles}
   }
 
-  .qq-result:hover,
-  .qq-result:focus-visible {
-    background: color-mix(in srgb, var(--semi-color-primary-light-default) 62%, transparent);
-  }
-
-  .qq-result:focus-visible {
-    outline: 1px solid var(--semi-color-primary);
-    outline-offset: -1px;
-  }
-
-  .qq-result.is-selected {
-    background: var(--semi-color-primary-light-default);
-    box-shadow: inset 3px 0 0 var(--semi-color-primary);
-  }
-
-  .qq-result-title,
-  .qq-result-meta,
-  .qq-result-cache {
-    display: flex;
-    align-items: center;
-    min-width: 0;
+  .qq-result-filler {
+    ${stripedListFillerStyles}
   }
 
   .qq-result-title {
-    gap: 7px;
+    grid-column: 1 / -1;
     font-size: 13px;
     font-weight: 700;
+    line-height: 16px;
   }
 
-  .qq-result-title > span:first-child,
-  .qq-result-meta > span:first-child {
+  .qq-result-title,
+  .qq-result-singer {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .qq-result-meta {
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 5px;
+  .qq-result-singer,
+  .qq-result-id {
     font-size: 12px;
+    line-height: 16px;
     color: var(--app-text-muted);
   }
 
-  .qq-result-cache {
-    flex: none;
-    gap: 4px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+  .qq-result-status {
+    grid-column: 2;
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 16px;
+    border-radius: var(--app-radius-small);
+    background: var(--app-fill-subtle);
+    color: var(--app-text-muted);
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
   }
 
-  .qq-result-cache .semi-tag {
-    font-size: 12px;
+  .qq-result-status[data-cached] {
+    background: var(--app-success-bg);
+    color: var(--app-success-text);
+  }
+
+  .qq-result-id {
+    grid-column: 3;
+    justify-self: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .qq-empty,
@@ -381,12 +416,9 @@ const QQMusicLyricsWorkspace = styled.div`
   }
 
   .qq-preview-toolbar {
-    min-height: 54px;
-    padding: 9px 12px;
-    border-bottom: 1px solid var(--app-border);
     display: flex;
-    align-items: center;
     gap: 8px;
+    padding-inline: 12px;
   }
 
   .qq-preview-actions {
@@ -409,6 +441,7 @@ const QQMusicLyricsWorkspace = styled.div`
   .qq-preview-identity {
     flex: 1;
     min-width: 0;
+    line-height: 1.35;
   }
 
   .qq-preview-title,
@@ -563,39 +596,48 @@ const QQMusicLyricsWorkspace = styled.div`
   }
 
   .qq-timeline-list {
+    ${stripedListStyles}
+    --striped-list-row-height: 28px;
+    display: flex;
+    flex-direction: column;
     min-height: 0;
     overflow: auto;
-    padding: 7px 12px 12px;
+    padding: 4px 8px 0;
     ${workspaceScrollbarStyles}
   }
 
   .qq-timeline-row {
+    ${stripedListRowStyles}
+    flex: none;
     display: grid;
     grid-template-columns: 72px minmax(0, 1fr);
     gap: 10px;
-    min-height: 40px;
+    height: auto;
+    min-height: var(--striped-list-row-height);
     align-items: center;
-    padding: 7px 8px;
-    border-radius: 6px;
+    box-sizing: border-box;
+    padding: 4px 10px;
     font-size: 13px;
-    line-height: 1.5;
+    line-height: 18px;
     color: var(--app-text-muted);
   }
 
-  .qq-timeline-row:nth-child(even) {
-    background: color-mix(in srgb, var(--app-bg-elevated) 64%, transparent);
-  }
-
-  .qq-timeline-row.is-active {
+  .qq-timeline-row.is-selected {
     color: var(--app-text);
-    background: color-mix(in srgb, var(--semi-color-primary) 10%, var(--app-bg-elevated));
-    box-shadow: inset 2px 0 0 var(--semi-color-primary);
   }
 
   .qq-timeline-time {
     font-family: 'JetBrains Mono', monospace;
     font-size: 12px;
     color: var(--app-text-muted);
+  }
+
+  .qq-timeline-text {
+    overflow-wrap: anywhere;
+  }
+
+  .qq-timeline-filler {
+    ${stripedListFillerStyles}
   }
 
   .qq-xml-preview {
@@ -774,15 +816,6 @@ const QQMusicLyricsWorkspace = styled.div`
       --qq-list-min-width: 220px;
     }
 
-    .qq-search-form {
-      grid-template-columns: minmax(0, 1fr) 32px;
-    }
-
-    .qq-search-form .qq-singer-input {
-      grid-column: 1 / -1;
-      grid-row: 2;
-    }
-
   }
 
   @container qqmusic-lyrics-workspace (max-width: 620px) {
@@ -793,48 +826,28 @@ const QQMusicLyricsWorkspace = styled.div`
     }
   }
 
-  @container qqmusic-song-list (max-width: 360px) {
-    .qq-search-form {
-      grid-template-columns: minmax(0, 1fr) 32px;
-    }
-
-    .qq-search-form .qq-song-input {
-      grid-column: 1 / -1;
-      grid-row: 1;
-    }
-
-    .qq-search-form .qq-singer-input {
-      grid-column: 1;
-      grid-row: 2;
-    }
-
-    .qq-search-form .semi-button {
-      grid-column: 2;
-      grid-row: 2;
-    }
-  }
-
   @container qqmusic-song-list (max-width: 280px) {
-    .qq-search-scope,
-    .qq-search-form,
-    .qq-result {
-      padding-inline: 10px;
-    }
-
-    .qq-search-scope-tabs button {
-      min-width: 58px;
+    .qq-search-form {
+      grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+      gap: 4px;
       padding-inline: 6px;
     }
 
-    .qq-result-meta {
-      align-items: stretch;
-      flex-direction: column;
-      gap: 4px;
+    .qq-search-form .semi-input {
+      padding-inline: 5px;
     }
 
-    .qq-result-cache {
-      width: 100%;
-      justify-content: space-between;
+    .qq-result-rows {
+      column-gap: 6px;
+    }
+
+    .qq-result {
+      padding-inline: 8px;
+    }
+
+    .qq-search-scope-tabs button {
+      min-width: 30px;
+      padding-inline: 3px;
     }
   }
 `;
@@ -880,11 +893,14 @@ const QQMusicLyricsSaveModalStyle = createGlobalStyle`
   }
 
   .qqmusic-lyrics-save-modal .semi-modal-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
     margin: 0;
     padding: 0 16px 16px !important;
+  }
+
+  .qqmusic-lyrics-save-modal .semi-modal-footer > div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
   }
 
   .qqmusic-lyrics-save-modal .semi-modal-footer .semi-button {
@@ -1061,6 +1077,7 @@ type QQMusicLyricsSearchScope = 'cached' | 'library';
 type QQMusicLyricsPreviewMode = 'timeline' | 'xml';
 
 const SEARCH_PAGE_SIZE = 50;
+const SEARCH_PAGE_PREFETCH_DISTANCE = 176;
 const QQ_MUSIC_LYRICS_XML_EXTENSIONS = [
   xml(),
   EditorView.lineWrapping,
@@ -1088,6 +1105,10 @@ function formatTime(seconds: number): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '操作失败';
+}
+
+function hasReadableQQMusicCache(status: QQMusicLyricsStatus | null): boolean {
+  return Boolean(status?.supported && status.libraryDatabaseFound && status.cacheDatabaseFound && !status.error);
 }
 
 function contextualSaveDirectory(
@@ -1165,25 +1186,23 @@ const QQMusicLyricsSongList = React.memo(function QQMusicLyricsSongList({
   selectedSongId,
   songs,
 }: QQMusicLyricsSongListProps) {
-  return songs.map(song => (
-    <button
-      key={song.songId}
-      className={`qq-result ${selectedSongId === song.songId ? 'is-selected' : ''}`}
-      type="button"
-      onClick={() => onPreview(song)}
-    >
-      <span className="qq-result-title"><span>{song.name}</span></span>
-      <span className="qq-result-meta">
-        <span>{song.singer}</span>
-        <span className="qq-result-cache">
-          <Tag color={song.cachedKinds.includes('qrc') ? 'green' : 'grey'} size="small">
-            {song.cachedKinds.includes('qrc') ? 'QRC' : '无 QRC'}
-          </Tag>
-          <span>{song.songId}</span>
-        </span>
-      </span>
-    </button>
-  ));
+  return songs.map(song => {
+    const hasQrc = song.cachedKinds.includes('qrc');
+    return (
+      <button
+        key={song.songId}
+        className={`qq-result ${selectedSongId === song.songId ? 'is-selected' : ''}`}
+        aria-pressed={selectedSongId === song.songId}
+        type="button"
+        onClick={() => onPreview(song)}
+      >
+        <span className="qq-result-title">{song.name}</span>
+        <span className="qq-result-singer" title={song.singer}>{song.singer}</span>
+        <span className="qq-result-status" data-cached={hasQrc || undefined}>{hasQrc ? 'QRC' : '无 QRC'}</span>
+        <span className="qq-result-id">{song.songId}</span>
+      </button>
+    );
+  });
 });
 
 type QQMusicLyricsStageLineProps = {
@@ -1229,10 +1248,11 @@ const QQMusicLyricsTimelineRow = React.memo(function QQMusicLyricsTimelineRow({
   return (
     <div
       ref={focused ? activeRowRef : undefined}
-      className={`qq-timeline-row ${focused ? 'is-active' : ''}`}
+      className={`qq-timeline-row ${focused ? 'is-selected' : ''}`}
+      aria-current={focused || undefined}
     >
       <span className="qq-timeline-time">{formatTime(cue.start)}</span>
-      <span>{focused ? cueSweepText(cue, activeSweepRef) : cue.lines.join(' ')}</span>
+      <span className="qq-timeline-text">{focused ? cueSweepText(cue, activeSweepRef) : cue.lines.join(' ')}</span>
     </div>
   );
 });
@@ -1305,6 +1325,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   rootNodeId,
   selectedTreeNode,
 }) => {
+  const searchFormId = React.useId();
   const [status, setStatus] = React.useState<QQMusicLyricsStatus | null>(null);
   const [statusError, setStatusError] = React.useState('');
   const [checkingStatus, setCheckingStatus] = React.useState(false);
@@ -1314,7 +1335,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   const [songs, setSongs] = React.useState<QQMusicLyricsSong[]>([]);
   const [searching, setSearching] = React.useState(false);
   const [loadingMore, setLoadingMore] = React.useState(false);
-  const [hasMore, setHasMore] = React.useState(false);
+  const [nextSearchOffset, setNextSearchOffset] = React.useState<number | null>(null);
   const [searchError, setSearchError] = React.useState('');
   const [hasSearched, setHasSearched] = React.useState(false);
   const [selectedSongId, setSelectedSongId] = React.useState<number | null>(null);
@@ -1365,8 +1386,11 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   const lastSearchRef = React.useRef({ query: '', scope: 'cached' as QQMusicLyricsSearchScope, singer: '' });
   const previewRequestRef = React.useRef(0);
   const searchRequestRef = React.useRef(0);
+  const searchPendingRef = React.useRef(false);
   const lyricsLayoutRef = React.useRef<HTMLDivElement>(null);
   const lyricsSearchPaneRef = React.useRef<HTMLElement>(null);
+  const searchResultsRef = React.useRef<HTMLDivElement>(null);
+  const searchPageEndRef = React.useRef<HTMLDivElement>(null);
   const lyricsListWidthRef = React.useRef<number | null>(null);
   const lyricsListResizeRef = React.useRef<{
     bounds: QQMusicLyricsListWidthBounds;
@@ -1411,11 +1435,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     [rootNodeId, selectedTreeNode],
   );
   const accessDenied = status?.error?.code === 'DATABASE_ACCESS_DENIED';
-  const statusReady = status?.supported
-    && status.libraryDatabaseFound
-    && status.cacheDatabaseFound
-    && !status.error
-    && !statusError;
+  const statusReady = !statusError && hasReadableQQMusicCache(status);
 
   const syncLyricsListBounds = React.useCallback(() => {
     if (!lyricsLayoutRef.current) return;
@@ -1707,18 +1727,25 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   }, [finishLyricsStageResize, previewMode]);
 
   const loadStatus = React.useCallback(async (requestAccess = false) => {
-    if (statusRequestPendingRef.current) return;
+    if (statusRequestPendingRef.current) return null;
+    const searchRequestId = searchRequestRef.current;
     statusRequestPendingRef.current = true;
     setCheckingStatus(true);
-    setStatusError('');
     try {
       const nextStatus = requestAccess
         ? await requestQQMusicLyricsCacheAccess()
         : await fetchQQMusicLyricsStatus();
-      if (nextStatus) setStatus(nextStatus);
+      if (searchRequestId !== searchRequestRef.current) return null;
+      if (nextStatus) {
+        setStatus(nextStatus);
+        setStatusError('');
+      }
+      return nextStatus;
     } catch (error) {
+      if (searchRequestId !== searchRequestRef.current) return null;
       if (requestAccess) Toast.error(errorMessage(error));
       else setStatusError(errorMessage(error));
+      return null;
     } finally {
       statusRequestPendingRef.current = false;
       setCheckingStatus(false);
@@ -1836,6 +1863,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   React.useEffect(() => () => {
     previewRequestRef.current += 1;
     searchRequestRef.current += 1;
+    searchPendingRef.current = false;
     if (lyricsListPreviewFrameRef.current !== null) {
       cancelAnimationFrame(lyricsListPreviewFrameRef.current);
       lyricsListPreviewFrameRef.current = null;
@@ -1925,11 +1953,15 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     statusReady,
   ]);
 
-  const handleSearch = React.useCallback(async (
-    scope: QQMusicLyricsSearchScope = searchScope,
+  const handleSearch = React.useCallback(async ({
+    scope = searchScope,
     append = false,
-  ) => {
+    recheckStatus = false,
+  }: { scope?: QQMusicLyricsSearchScope; append?: boolean; recheckStatus?: boolean } = {}) => {
+    const offset = append ? nextSearchOffset : 0;
+    if (offset === null || (append && searchPendingRef.current)) return;
     const requestId = ++searchRequestRef.current;
+    searchPendingRef.current = true;
     const searchInput = append
       ? lastSearchRef.current
       : { query, scope, singer };
@@ -1939,11 +1971,13 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
       finishLyricsStageResize();
       lastSearchRef.current = searchInput;
       previewRequestRef.current += 1;
+      if (searchResultsRef.current) searchResultsRef.current.scrollTop = 0;
       setSearching(true);
       setLoadingMore(false);
-      setHasMore(false);
+      setNextSearchOffset(null);
       setSelectedSongId(null);
       setPreview(null);
+      setPreviewing(false);
       setPreviewError('');
       setFileName('');
       setSaveDialogVisible(false);
@@ -1953,10 +1987,14 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     setSearchError('');
     setHasSearched(true);
     try {
+      if (recheckStatus) {
+        const nextStatus = await loadStatus();
+        if (requestId !== searchRequestRef.current || !hasReadableQQMusicCache(nextStatus)) return;
+      }
       const nextSongs = await searchLocalQQMusicLyrics({
         cachedOnly: searchInput.scope === 'cached',
         limit: SEARCH_PAGE_SIZE,
-        offset: append ? songs.length : 0,
+        offset,
         query: searchInput.query,
         singer: searchInput.singer,
       });
@@ -1966,7 +2004,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
         const knownSongIds = new Set(currentSongs.map(song => song.songId));
         return [...currentSongs, ...nextSongs.filter(song => !knownSongIds.has(song.songId))];
       });
-      setHasMore(nextSongs.length === SEARCH_PAGE_SIZE);
+      setNextSearchOffset(nextSongs.length === SEARCH_PAGE_SIZE ? offset + nextSongs.length : null);
     } catch (error) {
       if (requestId !== searchRequestRef.current) return;
       if (!append) setSongs([]);
@@ -1974,11 +2012,34 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
       setSearchError(errorMessage(error));
     } finally {
       if (requestId === searchRequestRef.current) {
+        searchPendingRef.current = false;
         setSearching(false);
         setLoadingMore(false);
       }
     }
-  }, [finishLyricsStageResize, query, searchScope, showAccessDenied, singer, songs.length]);
+  }, [finishLyricsStageResize, loadStatus, nextSearchOffset, query, searchScope, showAccessDenied, singer]);
+
+  React.useEffect(() => {
+    const root = searchResultsRef.current;
+    const pageEnd = searchPageEndRef.current;
+    if (!root || !pageEnd || !statusReady || searching || loadingMore || searchError || nextSearchOffset === null) return;
+
+    const requestId = searchRequestRef.current;
+    let active = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (active && requestId === searchRequestRef.current && entries.some(entry => entry.isIntersecting)) {
+        void handleSearch({ append: true });
+      }
+    }, {
+      root,
+      rootMargin: `0px 0px ${SEARCH_PAGE_PREFETCH_DISTANCE}px 0px`,
+    });
+    observer.observe(pageEnd);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [handleSearch, loadingMore, nextSearchOffset, searchError, searching, statusReady]);
 
   React.useEffect(() => {
     if (!statusReady) {
@@ -1993,7 +2054,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   const handleScopeChange = React.useCallback((scope: QQMusicLyricsSearchScope) => {
     if (scope === searchScope) return;
     setSearchScope(scope);
-    void handleSearch(scope);
+    void handleSearch({ scope });
   }, [handleSearch, searchScope]);
 
   const handlePreview = React.useCallback(async (song: QQMusicLyricsSong) => {
@@ -2159,13 +2220,15 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
             {statusReady ? 'QQMusicMac 本地缓存可用' : accessDenied ? '需要授权读取缓存' : '本地缓存不可用'}
           </span>
           <Button
-            aria-label="刷新本地状态"
+            aria-label={statusReady ? '刷新曲库' : '刷新本地状态'}
             className="qq-icon-button"
             disabled={checkingStatus}
+            form={statusReady ? searchFormId : undefined}
+            htmlType={statusReady ? 'submit' : 'button'}
             icon={<OutlineIcon name="refresh" />}
             theme="borderless"
-            title="刷新本地状态"
-            onClick={() => void loadStatus()}
+            title={statusReady ? '刷新曲库' : '刷新本地状态'}
+            onClick={statusReady ? undefined : () => void loadStatus()}
           />
         </div>
       </WorkspaceHeader>
@@ -2195,59 +2258,53 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
           data-resizing={lyricsListResizing ? 'true' : 'false'}
         >
           <section ref={lyricsSearchPaneRef} className="qq-search-pane" aria-label="本地歌曲搜索">
-            <div className="qq-search-scope">
+            <form
+              className="qq-search-form"
+              id={searchFormId}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!statusRequestPendingRef.current) void handleSearch({ recheckStatus: true });
+              }}
+            >
               <div className="qq-search-scope-tabs" role="tablist" aria-label="歌曲范围">
                 <button
+                  aria-label="本地已有"
                   aria-selected={searchScope === 'cached'}
                   className={searchScope === 'cached' ? 'is-active' : ''}
                   onClick={() => handleScopeChange('cached')}
                   role="tab"
+                  title="本地已有"
                   type="button"
-                >本地已有</button>
+                >本地</button>
                 <button
+                  aria-label="全部曲库"
                   aria-selected={searchScope === 'library'}
                   className={searchScope === 'library' ? 'is-active' : ''}
                   onClick={() => handleScopeChange('library')}
                   role="tab"
+                  title="全部曲库"
                   type="button"
-                >全部曲库</button>
+                >全部</button>
               </div>
-              <span className="qq-search-scope-count">{searching ? '读取中' : `${songs.length} 首`}</span>
-            </div>
-            <form
-              className="qq-search-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void handleSearch();
-              }}
-            >
               <Input
                 aria-label="歌曲名"
-                className="qq-song-input"
-                placeholder="歌曲名"
+                placeholder="歌名"
                 value={query}
                 onChange={setQuery}
               />
               <Input
                 aria-label="歌手"
-                className="qq-singer-input"
                 placeholder="歌手"
                 value={singer}
                 onChange={setSinger}
               />
-              <Button
-                aria-label={searchScope === 'cached' ? '刷新本地已有歌词' : '搜索本地曲库'}
-                className="qq-icon-button"
-                htmlType="submit"
-                icon={hasSearched ? <OutlineIcon name="refresh" /> : <OutlineIcon name="search" />}
-                loading={searching}
-                theme="borderless"
-                title={searchScope === 'cached' ? '刷新本地已有歌词' : '搜索本地曲库'}
-              />
+              <span className="qq-search-scope-count">{searching ? '读取中' : `${songs.length} 首`}</span>
             </form>
-            <div className="qq-results">
+            <div ref={searchResultsRef} className="qq-results">
               {searching ? <div className="qq-loading"><Spin /></div> : null}
-              {!searching && searchError ? <div className="qq-error"><IconAlertCircle />{searchError}</div> : null}
+              {!searching && searchError && songs.length === 0 ? (
+                <div className="qq-error"><IconAlertCircle />{searchError}</div>
+              ) : null}
               {!searching && !searchError && hasSearched && songs.length === 0 ? (
                 <div className="qq-empty">
                   {searchScope === 'cached'
@@ -2258,20 +2315,29 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
               {!searching && !searchError && !hasSearched ? (
                 <div className="qq-empty"><IconSearch size="large" />本地曲库</div>
               ) : null}
-              {!searching ? (
-                <QQMusicLyricsSongList
-                  onPreview={handlePreview}
-                  selectedSongId={selectedSongId}
-                  songs={songs}
-                />
-              ) : null}
-              {!searching && !searchError && hasMore ? (
-                <div className="qq-load-more">
-                  <Button
-                    loading={loadingMore}
-                    theme="borderless"
-                    onClick={() => void handleSearch(searchScope, true)}
-                  >加载更多</Button>
+              {!searching && songs.length > 0 ? (
+                <div className="qq-result-list">
+                  <div className="qq-result-rows">
+                    <QQMusicLyricsSongList
+                      onPreview={handlePreview}
+                      selectedSongId={selectedSongId}
+                      songs={songs}
+                    />
+                  </div>
+                  {nextSearchOffset !== null ? (
+                    <div ref={searchPageEndRef} className="qq-page-end">
+                      {loadingMore ? (
+                        <div className="qq-page-status" role="status"><Spin size="small" />正在加载歌曲</div>
+                      ) : searchError ? (
+                        <div className="qq-page-status">
+                          <span role="status">{searchError}</span>
+                          <Button theme="borderless" onClick={() => void handleSearch({ append: true })}>重试</Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="qq-result-filler" aria-hidden="true" data-first-row={songs.length % 2 === 0 ? 'plain' : 'stripe'} />
+                  )}
                 </div>
               ) : null}
             </div>
@@ -2317,7 +2383,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
                       <Button
                         aria-label={previewMode === 'timeline' ? '查看 XML 文件' : '返回歌词时间轴'}
                         className="qq-icon-button"
-                        icon={previewMode === 'timeline' ? <OutlineIcon name="file" /> : <OutlineIcon name="scroll-pages" />}
+                        icon={<OutlineIcon name={previewMode === 'timeline' ? 'file' : 'archive-list'} variant="rounded" inheritColor />}
                         theme="borderless"
                         title={previewMode === 'timeline' ? '查看 XML 文件' : '返回歌词时间轴'}
                         onClick={togglePreviewMode}
@@ -2325,7 +2391,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
                       <Button
                         aria-label="保存到资料库"
                         className="qq-icon-button qq-save-trigger"
-                        icon={<IconSaveStroked />}
+                        icon={<OutlineIcon name="save" variant="rounded" inheritColor />}
                         theme="borderless"
                         title="保存到资料库"
                         onClick={openSaveDialog}
@@ -2382,6 +2448,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
                           cues={cues}
                           focusedCueIndex={focusedCueIndex}
                         />
+                        <div className="qq-timeline-filler" aria-hidden="true" data-first-row={cues.length % 2 === 0 ? 'plain' : 'stripe'} />
                       </div>
                       <div className="qq-transport">
                         <Button
@@ -2425,6 +2492,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
         centered
         className="qqmusic-lyrics-save-modal"
         closable={!saving}
+        closeOnEsc={!directoryPickerVisible}
         confirmLoading={saving}
         maskClosable={false}
         okButtonProps={{ disabled: !saveDraftDirectory || !saveDraftName.trim() }}
@@ -2496,7 +2564,6 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
       </Modal>
 
       <LibraryNodePickerModal
-        confirmText="保存到此目录"
         displayMode="folders"
         initialNodeId={saveDraftDirectory?.parentId ?? selectedSaveDirectory?.parentId ?? null}
         libraryId={libraryId}

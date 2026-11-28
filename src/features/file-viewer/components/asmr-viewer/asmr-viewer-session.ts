@@ -11,11 +11,15 @@ export interface AsmrNodeItem {
   ext?: string;
   mimeType?: string;
   fileSize?: number;
+  builtInType?: string;
+  archiveMode?: number;
 }
 
 export interface AsmrPathItem {
   id: number;
   name: string;
+  builtInType?: string;
+  archiveMode?: number;
 }
 
 export interface AsmrViewMetaPayload {

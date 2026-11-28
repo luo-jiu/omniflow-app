@@ -97,7 +97,7 @@ Store 的 `create(fileName, owner, {maxBytes})` 可由 main 收窄本次产物�
 
 ## 7. 嗅探 / 下载链路 0 改动不变量
 
-`UploadTaskInput` 形状（`file`、`libraryId`、`parentId`、`relativePath`、可选 `storageProvider`）不变。任何调用 `uploadManager.createBatch([...])` 的入口都不感知底层链路切换。
+`UploadTaskInput` 支持可选的 `conflictPolicy`，由默认执行器透传至 complete。目录树对网页拖拽暂存的文件设置 `auto_rename`，文件名由后端分配。未指定冲突策略的调用方采用后端默认行为。
 
 存储配置页和 `fetchProviders()` 需要透传 provider 的 `publicEndpoint` 字段。该字段用于后端生成前端 / Electron 可直接访问的 MinIO 预签名 URL，不进入 `UploadTaskInput`，上传任务仍只传 `storageProvider` alias。
 

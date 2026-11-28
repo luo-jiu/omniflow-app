@@ -48,6 +48,7 @@ import {
 } from '@/features/archive-viewer/session/archive-card-session';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { MediaVolumeControl } from '@/features/file-viewer/components/media-volume-control';
+import { MediaPlaybackControls } from '@/features/file-viewer/components/media-playback-controls';
 import { AudioSpectrumVisualizer } from '@/features/file-viewer/components/audio-spectrum-visualizer';
 import { useAudioSpectrumColors } from '@/features/file-viewer/components/audio-spectrum-visualizer/use-audio-spectrum-colors';
 import {
@@ -1375,35 +1376,17 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           title={effectiveCard?.title}
         />
 
-        <div className="player-controls">
-          <Button
-            icon={<OutlineIcon name={bareAudioMode ? 'rewind' : 'skip-back'} inheritColor />}
-            theme="borderless"
-            onClick={bareAudioMode ? () => seekBareAudioBy(-10) : playPrevCard}
-            disabled={bareAudioMode ? !isCurrentAudioSource : cards.length === 0}
-            title={bareAudioMode ? '后退 10 秒' : '上一首'}
-            aria-label={bareAudioMode ? '后退 10 秒' : '上一首'}
-          />
-          <Button
-            className="play-main"
-            icon={<OutlineIcon name={isCurrentAudioSource && playerState.isPlaying ? 'pause' : 'play'} inheritColor />}
-            theme={dockProgressMode ? 'borderless' : 'solid'}
-            shape="circle"
-            onClick={togglePlay}
-            disabled={cards.length === 0}
-            data-playing={isCurrentAudioSource && playerState.isPlaying}
-            title={isCurrentAudioSource && playerState.isPlaying ? '暂停' : '播放'}
-            aria-label={isCurrentAudioSource && playerState.isPlaying ? '暂停' : '播放'}
-          />
-          <Button
-            icon={<OutlineIcon name={bareAudioMode ? 'fast-forward' : 'skip-forward'} inheritColor />}
-            theme="borderless"
-            onClick={bareAudioMode ? () => seekBareAudioBy(10) : () => playNextCard(false)}
-            disabled={bareAudioMode ? !isCurrentAudioSource : cards.length === 0}
-            title={bareAudioMode ? '前进 10 秒' : '下一首'}
-            aria-label={bareAudioMode ? '前进 10 秒' : '下一首'}
-          />
-        </div>
+        <MediaPlaybackControls
+          className="player-controls"
+          playing={isCurrentAudioSource && playerState.isPlaying}
+          onToggle={togglePlay}
+          onBack={bareAudioMode ? () => seekBareAudioBy(-10) : playPrevCard}
+          onForward={bareAudioMode ? () => seekBareAudioBy(10) : () => playNextCard(false)}
+          seekSeconds={bareAudioMode ? 10 : undefined}
+          backDisabled={bareAudioMode ? !isCurrentAudioSource : cards.length === 0}
+          forwardDisabled={bareAudioMode ? !isCurrentAudioSource : cards.length === 0}
+          toggleDisabled={cards.length === 0}
+        />
 
         <div className="player-extra">
           <span className="time-display">{formatAudioDuration(visibleCurrentTime)} / {formatAudioDuration(duration)}</span>

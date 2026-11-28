@@ -134,7 +134,7 @@ OmniFlow 当前不是“一个万能 viewer”，而是多种 viewer 共同组�
 
 决定是否显示“返回归档”的路径。
 
-当普通 `asmr / comic / video` viewer 来自对应归档 viewer 时，顶部文件系统按钮会切换成绿色返回按钮：按钮背景保持透明，返回箭头图标本身常态显示为绿色，用来提示当前文件可以返回原归档入口。音频归档已经改为原页展开，不再产生这条普通 `audio` 返回链路。
+当普通 `asmr / comic / video / gallery` viewer 来自对应归档 viewer 时，顶部文件系统按钮会切换成绿色返回按钮。图集归档的子归档也通过该按钮返回父归档。普通图集打开媒体详情后，同一个按钮优先返回当前图集网格。音频归档在原页展开。
 
 这说明归档 viewer 不只是视觉差异，它还携带额外导航语义。
 
@@ -183,7 +183,7 @@ OmniFlow 当前不是“一个万能 viewer”，而是多种 viewer 共同组�
 3. `gallery` 目录进入图集 viewer，图片 / 视频详情在同一 tab 内左右切换。
 4. `video_archive / audio_archive / comic_archive / asmr_archive / gallery_archive` 仍进入归档 viewer。
 5. 归档 viewer 返回链路仍然成立。
-6. 从 `asmr / comic / video` 归档打开普通 viewer 后，顶部返回按钮显示绿色提示态；音频归档和普通 `AUDIO` 文件夹保持在音频归档 viewer 内展开。
+6. 从 `asmr / comic / video / gallery` 归档打开普通 viewer 后，顶部返回按钮显示绿色提示态。图集详情先返回网格，再返回上一级归档。音频归档和普通 `AUDIO` 文件夹在音频归档 viewer 内展开。
 7. 从 `comic_archive` 打开子 `comic_archive` 后，顶部返回按钮能逐级回到父归档；从目录树直接打开中间层归档时，不显示不存在的父级返回。
 8. 不支持预览的文件仍进入降级态，而不是白屏。
 

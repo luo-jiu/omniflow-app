@@ -1,0 +1,259 @@
+import type { ComponentProps } from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import OutlineIcon from '@/components/ui/outline-icon';
+import GalleryViewer from './index';
+
+const { batchGetFileLinks, fetchGalleryThumbnail } = vi.hoisted(() => ({
+  batchGetFileLinks: vi.fn(),
+  fetchGalleryThumbnail: vi.fn(),
+}));
+
+vi.mock('@douyinfe/semi-ui', () => ({
+  Button: (props: ComponentProps<'button'>) => <button {...props} />,
+  Modal: () => null,
+  Tooltip: ({ children }: ComponentProps<'div'>) => children,
+}));
+vi.mock('@douyinfe/semi-icons', () => ({}));
+vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
+  useViewerContextMenu: () => ({ openMenu: vi.fn(), closeMenu: vi.fn(), fallback: null }),
+  ViewerContextMenu: () => null,
+}));
+vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
+  useNodePropertiesOverlay: () => ({ showNodeProperties: vi.fn() }),
+}));
+vi.mock('@/features/file-explorer/services/file.api', () => ({
+  batchGetFileLinks,
+  getChildrenByNodeId: async () => Array.from({ length: 60 }, (_, index) => ({
+    id: 41 + index,
+    name: ['封面', '相邻图片'][index] ?? `图片 ${index + 1}`,
+    ext: 'png',
+    type: 'file',
+  })),
+}));
+vi.mock('@/features/file-viewer/services/gallery-thumbnail.api', () => ({ fetchGalleryThumbnail }));
+vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ notifyRetentionChanged: vi.fn() }) }));
+vi.mock('@/features/file-viewer/services/floating-video.service', () => ({
+  floatingVideoService: { getState: () => ({}), subscribe: () => () => undefined },
+}));
+
+const failedNodeId = 41;
+const imageName = '封面.png';
+const imageUrl = (id: number, attempt = 1) => `https://fixtures.invalid/${id}.png?attempt=${attempt}`;
+const grid = { clientWidth: 368, clientHeight: 360, scrollHeight: 5200, scrollTop: 0 };
+const frames = new Map<number, FrameRequestCallback>();
+let frameId = 0;
+let viewer: TestRenderer.ReactTestRenderer;
+
+function gallery(reloadToken = 0) {
+  return <GalleryViewer
+    accountScope={null}
+    contentRevision={null}
+    folderNodeId={40}
+    libraryId={3}
+    reloadToken={reloadToken}
+    tabId="gallery-loading-test"
+  />;
+}
+
+function advanceFrame() {
+  const pending = Array.from(frames.values());
+  frames.clear();
+  pending.forEach(callback => callback(0));
+}
+
+function findThumbnail(name = imageName) {
+  return viewer.root.findAllByType('img').find(node => node.props.alt === name);
+}
+
+function thumbnail(name = imageName) {
+  const image = findThumbnail(name);
+  if (!image) throw new Error(`Missing gallery thumbnail ${name}`);
+  return image;
+}
+
+function isHidden(node: TestRenderer.ReactTestInstance) {
+  for (let target: TestRenderer.ReactTestInstance | null = node; target; target = target.parent) {
+    if (target.props.hidden) return true;
+  }
+  return false;
+}
+
+function imageEvent(src: string, size = 100) {
+  return { currentTarget: { src, currentSrc: src, naturalWidth: size, naturalHeight: size } };
+}
+
+function failThumbnail() {
+  const image = thumbnail();
+  image.props.onError(imageEvent(image.props.src));
+}
+
+function retryButton() {
+  const retry = viewer.root.findAllByType('button')
+    .find(button => button.props['aria-label'] === `重试加载 ${imageName}`);
+  if (!retry) throw new Error('Missing accessible image retry button');
+  return retry;
+}
+
+async function scrollTo(scrollTop: number) {
+  await act(async () => {
+    grid.scrollTop = scrollTop;
+    viewer.root.findByProps({ className: 'gallery-grid' }).props.onScroll({ currentTarget: grid });
+    advanceFrame();
+  });
+}
+
+beforeEach(async () => {
+  grid.scrollTop = 0;
+  frameId = 0;
+  frames.clear();
+  batchGetFileLinks.mockReset();
+  batchGetFileLinks.mockImplementation(async ({ nodeIds }: { nodeIds: number[] }) => (
+    new Map(nodeIds.map(id => [id, imageUrl(id)]))
+  ));
+  fetchGalleryThumbnail.mockReset().mockResolvedValue(null);
+  vi.stubGlobal('ResizeObserver', class {
+    observe = vi.fn();
+    disconnect = vi.fn();
+  });
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    requestAnimationFrame: (callback: FrameRequestCallback) => {
+      frameId += 1;
+      frames.set(frameId, callback);
+      return frameId;
+    },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
+  });
+  await act(async () => {
+    viewer = TestRenderer.create(
+      gallery(),
+      { createNodeMock: ({ props }) => props.className === 'gallery-grid' ? grid : null },
+    );
+  });
+  act(advanceFrame);
+  batchGetFileLinks.mockClear();
+});
+
+afterEach(() => {
+  act(() => viewer?.unmount());
+  vi.unstubAllGlobals();
+});
+
+it('re-signs only the broken image and ignores repeated events from the old source', async () => {
+  const original = thumbnail();
+  expect(original.props.src).toBe(imageUrl(failedNodeId));
+  expect(thumbnail('相邻图片.png').props.src).toBe(imageUrl(42));
+  const handleOldError = original.props.onError;
+  const oldEvent = imageEvent(original.props.src);
+  batchGetFileLinks.mockResolvedValueOnce(new Map([[failedNodeId, imageUrl(failedNodeId, 2)]]));
+
+  await act(async () => {
+    handleOldError(oldEvent);
+    handleOldError(oldEvent);
+  });
+
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  expect(batchGetFileLinks).toHaveBeenLastCalledWith(expect.objectContaining({ libraryId: 3, nodeIds: [failedNodeId] }));
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 2));
+  expect(thumbnail('相邻图片.png').props.src).toBe(imageUrl(42));
+
+  act(() => handleOldError(oldEvent));
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 2));
+});
+
+it('offers an accessible single-image retry when the fresh link also fails', async () => {
+  batchGetFileLinks.mockResolvedValueOnce(new Map([[failedNodeId, imageUrl(failedNodeId, 2)]]));
+  await act(async () => failThumbnail());
+  await act(async () => failThumbnail());
+
+  const retry = retryButton();
+  expect(retry.findByType(OutlineIcon).props.name).toBe('refresh');
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  expect(thumbnail('相邻图片.png').props.src).toBe(imageUrl(42));
+
+  batchGetFileLinks.mockResolvedValueOnce(new Map([[failedNodeId, imageUrl(failedNodeId, 3)]]));
+  await act(async () => retry.props.onClick({ stopPropagation: vi.fn() }));
+
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[failedNodeId], [failedNodeId]]);
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 3));
+  expect(thumbnail('相邻图片.png').props.src).toBe(imageUrl(42));
+});
+
+it('can retry an image that the batch link response omitted', async () => {
+  batchGetFileLinks.mockImplementationOnce(async ({ nodeIds }: { nodeIds: number[] }) => (
+    new Map(nodeIds.filter(id => id !== failedNodeId).map(id => [id, imageUrl(id)]))
+  ));
+  await act(async () => viewer.update(gallery(1)));
+  expect(findThumbnail()).toBeUndefined();
+  const neighbor = thumbnail('相邻图片.png');
+  expect(neighbor.props.src).toBe(imageUrl(42));
+  const retry = retryButton();
+  expect(isHidden(retry)).toBe(false);
+
+  batchGetFileLinks.mockClear();
+  batchGetFileLinks.mockResolvedValueOnce(new Map([[failedNodeId, imageUrl(failedNodeId, 2)]]));
+  await act(async () => retry.props.onClick({ stopPropagation: vi.fn() }));
+
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[failedNodeId]]);
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 2));
+  expect(thumbnail('相邻图片.png')).toBe(neighbor);
+});
+
+it('keeps a loaded thumbnail mounted beyond the grid window within the memory budget', async () => {
+  const original = thumbnail();
+  const oversized = thumbnail('相邻图片.png');
+  act(() => {
+    original.props.onLoad(imageEvent(original.props.src));
+    oversized.props.onLoad(imageEvent(oversized.props.src, 5000));
+  });
+  await scrollTo(4350);
+  expect(thumbnail()).toBe(original);
+  expect(isHidden(original)).toBe(true);
+  expect(findThumbnail('相邻图片.png')).toBeUndefined();
+  expect(findThumbnail('图片 3.png')).toBeUndefined();
+  await scrollTo(0);
+
+  expect(thumbnail()).toBe(original);
+  expect(isHidden(original)).toBe(false);
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId));
+  expect(batchGetFileLinks.mock.calls.flatMap(([request]) => request.nodeIds)).not.toContain(failedNodeId);
+});
+
+it('does not apply a pending image retry after the gallery reloads', async () => {
+  let finishRetry!: (links: Map<number, string>) => void;
+  batchGetFileLinks.mockReturnValueOnce(new Promise<Map<number, string>>(resolve => { finishRetry = resolve; }));
+  await act(async () => failThumbnail());
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+
+  batchGetFileLinks.mockImplementation(async ({ nodeIds }: { nodeIds: number[] }) => (
+    new Map(nodeIds.map(id => [id, imageUrl(id, 3)]))
+  ));
+  await act(async () => viewer.update(gallery(1)));
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 3));
+
+  await act(async () => finishRetry(new Map([[failedNodeId, imageUrl(failedNodeId, 2)]])));
+  expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 3));
+});
+
+it('reuses the server thumbnail after unmount and requests the original only when opened', async () => {
+  fetchGalleryThumbnail.mockClear().mockResolvedValue(new Blob(['small image'], { type: 'image/jpeg' }));
+  await act(async () => viewer.update(gallery(1)));
+  const firstImage = thumbnail();
+  const thumbnailUrl = firstImage.props.src;
+  expect(thumbnailUrl).toMatch(/^blob:/);
+  expect(batchGetFileLinks).not.toHaveBeenCalled();
+
+  await scrollTo(4350);
+  expect(findThumbnail()).toBeUndefined();
+  await scrollTo(0);
+  expect(thumbnail()).not.toBe(firstImage);
+  expect(thumbnail().props.src).toBe(thumbnailUrl);
+  expect(fetchGalleryThumbnail.mock.calls.filter(([, id]) => id === failedNodeId)).toHaveLength(1);
+
+  await act(async () => viewer.root.findByProps({ title: imageName }).props.onClick());
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[failedNodeId]]);
+  expect(viewer.root.findByProps({ className: 'gallery-detail-image' }).props.src).toBe(imageUrl(failedNodeId));
+});

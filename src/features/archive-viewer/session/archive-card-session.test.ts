@@ -21,6 +21,14 @@ describe('Archive card session snapshot', () => {
     })?.selectedCardId).toBe(84);
   });
 
+  it.each(['compact', 'grid', 'list'])('restores %s and accepts older snapshots without a mode', viewMode => {
+    expect(parseArchiveCardSessionSnapshot({ ...validSnapshot, viewMode })).toEqual({
+      ...validSnapshot,
+      viewMode,
+    });
+    expect(parseArchiveCardSessionSnapshot({ ...validSnapshot, viewMode: 'columns' })).toEqual(validSnapshot);
+  });
+
   it('rejects temporary or incomplete payload shapes', () => {
     expect(parseArchiveCardSessionSnapshot({ scrollTop: 0 })).toBeNull();
     expect(parseArchiveCardSessionSnapshot({ ...validSnapshot, anchorCardId: 0 })).toBeNull();

@@ -87,6 +87,10 @@ library detail page
 
 它可以编排浏览器行为，但不应该直接理解 main 里的 view 生命周期细节。
 
+工作区监听 `embedded-browser:state` 并按 tab 更新标题、网址、站点图标和临时的 `isLoading`。切到浏览器设置或其他工作区时仍接收后台标签事件。由原生加载开始、停止和失败等边界更新 `isLoading`，标题、favicon 和导航提交快照可以在加载期间更新，继续沿用当前加载态。恢复浏览器现场时仅恢复标签的常规信息，加载状态从原生视图取得。
+
+加载反馈显示在标签的 `18px` 图标槽内，使用共享 `16px` 加载圈，减少动态效果时停转。加载结束显示站点 favicon，缺少图标或解码失败时显示透明底的线框地球。
+
 应用文档中的网页链接由当前 `LibraryDetail` 的 `openWebUrl` 追加并激活新 browser tab，原文件/Agent 工作区现场不清空。子 viewer 经 `LibraryWorkspaceControlsContext` 请求打开，不创建另一份 tab owner。主窗口另由 `mainWindowNavigation` 拦截 renderer 发起的非应用文档导航、主 frame 重定向及新窗口请求，仅将 HTTP(S) 地址经 `app:open-web-url` / preload `electronEmbeddedBrowser.onOpenWebUrl` 投影给同一页面回调；renderer 的 `embedded-browser-navigation` service 校验并管理订阅，离开页面时解除。没有当前资料库接收者时仍阻止原导航，不创建无归属网页窗口。应用自身文档重载及 HashRouter 保留；该兜底仅作用于主窗口，不改变浏览器 `WebContentsView` 的站内导航或弹窗策略。
 
 ### 3.2 Renderer 浏览器载体
@@ -98,7 +102,7 @@ library detail page
   - `idle`
   - `blank`
   - `attached`
-- 监听 `embedded-browser:state`，把导航状态、错误、标题、URL 变化回传给页面。
+- 监听当前 tab 的错误，继续展示失败提示和下载交接提示。打开或刷新网页期间，正文区显示主题底色。
 - 通过 `ResizeObserver + requestAnimationFrame` 持续同步 host 区域给 main 的 `setBounds`。
 - 在空白、停用或卸载时调用 `deactivate()`，确保原生 view 从窗口中移除。
 
@@ -453,6 +457,7 @@ renderer 的资源列表不应该关心“这个资源是来自网络还是来�
 - 普通链接只有声明 `download` 或 URL 具有已知文件后缀时才进入文件语义。
 - 已捕获 HTTP(S) 暂存由 `ResourceStateStore/Vault` 恢复原始请求上下文，并通过 embedded browser partition Cookie 补充目标 URL 的会话凭据；未捕获 HTTP(S) 仍走受限 session fallback；`blob:` 必须回到原 tab frame，页面关闭或资源失效时明确失败。
 - main 拥有来源会话、下载、限额和陈旧临时目录清理；目录树不直接下载资源，也不新增上传状态机。
+- 网页拖拽暂存后的文件在上传提交阶段由后端处理重名，保留原文件，按 `图片 (1).jpg`、`图片 (2).jpg` 分配可用文件名。成功提示使用后端返回的实际名称。上传失败时提示包含文件名和原因。
 - 关闭 tab 和 `closeAll()` 会清理对应来源会话，防止旧 tab 的拖拽来源被下一次操作复用。
 - 当前代码已接入；macOS 已使用非第一个资料库验证真实图片可从内置浏览器拖入目录树，且上传后的文件内容完整。普通网页或搜索结果拖出 `text/html` 时会按非文件内容拒绝；Windows 与其他边界场景仍待验证。
 

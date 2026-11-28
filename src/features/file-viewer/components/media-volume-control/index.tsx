@@ -29,7 +29,7 @@ export const MediaVolumeControl: React.FC<MediaVolumeControlProps> = ({
     >
       <Button
         className="media-volume-toggle"
-        icon={<OutlineIcon name={displayedVolume === 0 ? 'muted' : displayedVolume < 0.5 ? 'volume-low' : 'volume-high'} inheritColor />}
+        icon={<OutlineIcon name={displayedVolume === 0 ? 'muted' : displayedVolume < 0.5 ? 'volume-low' : 'volume-high'} variant="rounded" inheritColor />}
         theme="borderless"
         size="small"
         onClick={() => onMutedChange(!muted)}

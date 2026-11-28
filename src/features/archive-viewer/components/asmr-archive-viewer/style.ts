@@ -2,6 +2,8 @@ import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { surfaceStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
+import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
+import { archiveListLayoutStyles } from '../archive-list-layout-styles';
 
 export const AsmrArchiveViewerWrapper = styled.div`
   --archive-card-min-width: 275px;
@@ -146,5 +148,47 @@ export const AsmrArchiveViewerWrapper = styled.div`
     ${textToneStyles('muted')}
     font-size: 10px;
     line-height: 1.3;
+  }
+
+  ${archiveListLayoutStyles}
+  ${archiveCompactLayoutStyles}
+
+  &:is([data-view-mode='list'], [data-view-mode='compact']) {
+    .cover-empty {
+      display: grid;
+      place-items: center;
+      background: var(--app-fill-subtle);
+    }
+  }
+
+  &[data-view-mode='list'] {
+    .card-title {
+      display: block;
+      max-width: 100%;
+      min-height: 0;
+      max-height: none;
+      padding: 0;
+      font-size: 13px;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .card-tag-slot {
+      width: 100%;
+      height: auto;
+      max-height: 34px;
+      padding: 0;
+      gap: 2px 4px;
+      border: 0;
+      background: none;
+    }
+
+    .card-tag-slot:has(.card-tag-empty) {
+      display: none;
+    }
+
+    .card-tag-pill {
+      padding-block: 1px;
+    }
   }
 `;

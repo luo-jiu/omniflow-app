@@ -150,33 +150,39 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
       ${interactiveItemStyles}
     }
 
-    .custom-tree .semi-tree-option-list .semi-tree-option.tree-row-selected {
+    .custom-tree .semi-tree-option-list .semi-tree-option:has(.tree-node-label[data-tree-selection]) {
       ${selectedItemStyles}
+    }
+
+    &[data-directory-selection-active='false'] .custom-tree .semi-tree-option-list .semi-tree-option:has(.tree-node-label[data-tree-selection]) {
+      --app-control-selected-bg: var(--app-fill-strong);
+      --app-control-selected-hover-bg: var(--app-fill-strong);
+      --app-control-selected-active-bg: var(--app-fill-strong);
     }
 
     /* Semi Tree 的选中行会把外层主文字色继承给 label；选中只改背景，
        普通名称与未选中状态保持同一正文前景，归档名称保留独立语义色。 */
-    .custom-tree .semi-tree-option-list .semi-tree-option.tree-row-selected .tree-node-text:not(.tree-node-text-archive) {
+    .custom-tree .semi-tree-option-list .semi-tree-option:has(.tree-node-label[data-tree-selection]) .tree-node-text:not(.tree-node-text-archive) {
       color: var(--app-text) !important;
     }
 
-    .custom-tree .semi-tree-option-list .semi-tree-option.tree-row-selected .tree-node-text-archive {
+    .custom-tree .semi-tree-option-list .semi-tree-option:has(.tree-node-label[data-tree-selection]) .tree-node-text-archive {
       color: var(--app-folder-archive-label) !important;
     }
 
-    .semi-tree-option.tree-row-selected-single {
+    .semi-tree-option:has(.tree-node-label[data-tree-selection='single']) {
       border-radius: 6px;
     }
 
-    .semi-tree-option.tree-row-selected-start {
+    .semi-tree-option:has(.tree-node-label[data-tree-selection='start']) {
       border-radius: 6px 6px 2px 2px;
     }
 
-    .semi-tree-option.tree-row-selected-middle {
+    .semi-tree-option:has(.tree-node-label[data-tree-selection='middle']) {
       border-radius: 2px;
     }
 
-    .semi-tree-option.tree-row-selected-end {
+    .semi-tree-option:has(.tree-node-label[data-tree-selection='end']) {
       border-radius: 2px 2px 6px 6px;
     }
 
@@ -346,28 +352,10 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     margin-right: 2px;
   }
 
-  .tree-built-in-type-icon {
-    width: 13px;
-    height: 13px;
-    border-radius: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 8px;
-    font-weight: 600;
-    line-height: 1;
-  }
-
   .tree-built-in-type-icon-comic {
     color: #8a4b00;
     background: #ffe9c4;
     border: 1px solid #ffcf8b;
-  }
-
-  .tree-built-in-type-icon-unknown {
-    color: #8b1f1f;
-    background: #ffd8d8;
-    border: 1px solid #ffb7b7;
   }
 
 `;

@@ -1,9 +1,14 @@
 import { DirectorySidebarWrapper } from './components/directory-tree/style';
-import DirectoryTree, { type DirectoryTreeMenuHandle } from './components/directory-tree';
+import DirectoryTree, { type DirectoryTreeHandle } from './components/directory-tree';
+import { DirectoryTreeToolbar } from './components/directory-tree/DirectoryTreeToolbar';
 import { useRepositoryTree } from './hooks/useRepositoryTree';
 import type { NodeRespDTO } from './hooks/useRepositoryTree';
 import React from 'react';
+import { createPortal } from 'react-dom';
+import { Toast } from '@douyinfe/semi-ui';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useDesktopAutoImport } from './hooks/useDesktopAutoImport';
+import { useDirectorySearchOverlay } from './hooks/useDirectorySearchOverlay';
 import { TREE_REFRESH_DIRECTORY_EVENT, type TreeRefreshDirectoryDetail } from './services/tree-locate';
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
@@ -11,6 +16,7 @@ import type { PluginCommandOpenRequest } from '@/features/plugin-commands/comman
 
 interface Props {
   libraryId: number;
+  headerTarget?: HTMLElement | null;
   onFileOpen?: (
     fileUrl: string,
     fileName: string,
@@ -32,10 +38,13 @@ interface Props {
     selectedNodeIds: number[];
   }) => void;
   onRootNodeIdChange?: (rootNodeId: number | null) => void;
+  revealSidePanel?: () => void;
+  sidePanelReady?: boolean;
   browserModeOpen?: boolean;
 }
 
-export interface DirectorySidebarHandle extends DirectoryTreeMenuHandle {
+export interface DirectorySidebarHandle {
+  openTabContextMenu: DirectoryTreeHandle['openTabContextMenu'];
   refreshNodeSubtree: (nodeId: number) => Promise<void>;
 }
 
@@ -68,15 +77,21 @@ function isNodeRespDTO(value: unknown): value is NodeRespDTO {
 
 const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   libraryId,
+  headerTarget,
   onFileOpen,
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
   onRootNodeIdChange,
   onSelectionChange,
+  revealSidePanel,
+  sidePanelReady,
   browserModeOpen = false,
 }, ref) => {
-  const directoryTreeMenuRef = React.useRef<DirectoryTreeMenuHandle | null>(null);
+  const directoryTreeRef = React.useRef<DirectoryTreeHandle | null>(null);
+  const treeRegionRef = React.useRef<HTMLDivElement | null>(null);
+  const toolbarRef = React.useRef<HTMLDivElement | null>(null);
+  const [directorySelectionActive, setDirectorySelectionActive] = React.useState(false);
   const {
     rootNodeId,
     expandedKeys,
@@ -84,6 +99,11 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     handleExpand,
     handleDoubleClick,
     loadChildren,
+    expandNextTreeLevel,
+    collapseTreeLevels,
+    expandingTreeLevel,
+    ensureTreeChildForLocate,
+    expandTreePathForLocate,
     appendNodeUnderParent,
     appendNodesUnderParentsByRepository,
     removeNode,
@@ -94,6 +114,43 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     toggleAudioArchiveSubtitles,
     isAudioArchiveSubtitlesVisible,
   } = useRepositoryTree(libraryId, onFileOpen);
+  const controlsVisible = sidePanelReady !== false;
+  const { openSearch, searchFallback } = useDirectorySearchOverlay(libraryId, controlsVisible);
+  const [selectedRawExpansion, setSelectedRawExpansion] = React.useState<{ key: string; operation: Promise<void> } | null>(null);
+
+  React.useLayoutEffect(() => {
+    setDirectorySelectionActive(false);
+    if (!controlsVisible) return;
+
+    let restoredFocusTarget: Element | null = null;
+    const rememberRestoredFocus = () => {
+      // Returning from a native WebContentsView can restore the previous input before dispatching the new click.
+      restoredFocusTarget = document.activeElement;
+    };
+    const deactivateSelection = () => {
+      restoredFocusTarget = null;
+      setDirectorySelectionActive(false);
+    };
+    const handleInteraction = (event: Event) => {
+      const target = event.target;
+      const restoringFocus = event.type === 'focusin' && target === restoredFocusTarget;
+      restoredFocusTarget = null;
+      // Moving from the tree to its toolbar keeps the scope of the current operation.
+      if (restoringFocus || !(target instanceof Node) || toolbarRef.current?.contains(target)) return;
+      setDirectorySelectionActive(treeRegionRef.current?.contains(target) === true);
+    };
+
+    document.addEventListener('pointerdown', handleInteraction, true);
+    document.addEventListener('focusin', handleInteraction, true);
+    window.addEventListener('focus', rememberRestoredFocus);
+    window.addEventListener('blur', deactivateSelection);
+    return () => {
+      document.removeEventListener('pointerdown', handleInteraction, true);
+      document.removeEventListener('focusin', handleInteraction, true);
+      window.removeEventListener('focus', rememberRestoredFocus);
+      window.removeEventListener('blur', deactivateSelection);
+    };
+  }, [controlsVisible, libraryId]);
 
   React.useEffect(() => {
     onRootNodeIdChange?.(rootNodeId);
@@ -101,7 +158,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
 
   React.useImperativeHandle(ref, () => ({
     refreshNodeSubtree,
-    openTabContextMenu: (request) => directoryTreeMenuRef.current?.openTabContextMenu(request),
+    openTabContextMenu: (request) => directoryTreeRef.current?.openTabContextMenu(request),
   }), [refreshNodeSubtree]);
 
   React.useEffect(() => {
@@ -196,17 +253,64 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     onNodeCreated: handleAutoImportNodeCreated,
   });
 
+  const renderToolbar = (directoryKeys: readonly string[] | undefined) => {
+    if (!headerTarget || !controlsVisible) return null;
+    const collapseDirectoryKeys = directorySelectionActive ? directoryKeys : undefined;
+    return createPortal(
+      <DirectoryTreeToolbar
+        groupRef={toolbarRef}
+        onSearch={openSearch}
+        onExpand={() => {
+          const tree = directoryTreeRef.current;
+          if (!tree || !directoryKeys?.length) return;
+          const selectedExpansion = tree.expandSelectedRawDirectory();
+          if (selectedExpansion) setSelectedRawExpansion({ key: directoryKeys[0], operation: selectedExpansion });
+          const operation = selectedExpansion ?? expandNextTreeLevel({
+            directoryKeys,
+            isRawDirectoryOpen: tree.isRawDirectoryOpen,
+          });
+          void operation.catch(error => {
+            runtimeLogger.warn('逐级展开目录树失败:', error);
+            Toast.warning('部分目录未能展开，可再次点击重试');
+          }).finally(() => {
+            if (selectedExpansion) {
+              setSelectedRawExpansion(current => current?.operation === selectedExpansion ? null : current);
+            }
+          });
+        }}
+        onCollapse={() => {
+          const tree = directoryTreeRef.current;
+          if (!tree || collapseDirectoryKeys?.length === 0) return;
+          const branchKeys = tree.prepareCollapse(collapseDirectoryKeys);
+          setSelectedRawExpansion(current => current && (!branchKeys || branchKeys.has(current.key)) ? null : current);
+          collapseTreeLevels(branchKeys);
+        }}
+        expanding={expandingTreeLevel || selectedRawExpansion !== null}
+        expandDisabled={!directoryKeys?.length}
+        collapseAll={collapseDirectoryKeys === undefined}
+        collapseDisabled={collapseDirectoryKeys?.length === 0 || currentTreeData.length === 0}
+      />,
+      headerTarget,
+    );
+  };
+
   return (
-    <DirectorySidebarWrapper>
-      <div className="sidebar-container">
+    <DirectorySidebarWrapper data-directory-selection-active={directorySelectionActive}>
+      {searchFallback}
+      <div className="sidebar-container" ref={treeRegionRef}>
         <DirectoryTree
-          menuRef={directoryTreeMenuRef}
+          treeRef={directoryTreeRef}
+          renderToolbar={renderToolbar}
           treeData={currentTreeData}
           onOpenPluginCommand={onOpenPluginCommand}
           expandedKeys={expandedKeys}
           onExpand={handleExpand}
           onDoubleClick={handleDoubleClick}
           loadData={loadChildren}
+          ensureTreeChildForLocate={ensureTreeChildForLocate}
+          expandTreePathForLocate={expandTreePathForLocate}
+          revealSidePanel={revealSidePanel}
+          sidePanelReady={sidePanelReady}
           onUploadSuccess={(parentNode, newNode) => {
             enqueueUploadedNodeAppend(parentNode, newNode);
           }}

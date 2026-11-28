@@ -27,15 +27,15 @@ export const AIServiceWorkspaceShell = styled.div`
 
   .ai-service-title {
     margin: 0;
-    font-size: 17px;
-    line-height: 1.3;
+    font-size: 22px;
+    line-height: 1.2;
     font-weight: 700;
   }
 
   .ai-service-description {
     margin-top: 3px;
     color: var(--app-text-muted);
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.45;
   }
 
@@ -71,7 +71,7 @@ export const AIServiceWorkspaceShell = styled.div`
     justify-content: center;
     gap: 10px;
     color: var(--app-text-muted);
-    font-size: 11px;
+    font-size: 13px;
   }
 
   .ai-service-empty-icon {
@@ -92,7 +92,7 @@ export const AIServiceWorkspaceShell = styled.div`
 
   .ai-service-empty-title {
     color: var(--app-text);
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 600;
   }
 
@@ -181,7 +181,7 @@ export const AIServiceWorkspaceShell = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.4;
     font-weight: 650;
   }
@@ -189,7 +189,7 @@ export const AIServiceWorkspaceShell = styled.div`
   .ai-service-active-mark {
     flex: none;
     border-radius: 4px;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 20px;
     padding: 0 6px;
   }
@@ -206,7 +206,7 @@ export const AIServiceWorkspaceShell = styled.div`
     display: flex;
     align-items: center;
     color: var(--app-text-muted);
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.45;
   }
 
@@ -228,7 +228,7 @@ export const AIServiceWorkspaceShell = styled.div`
     min-height: 28px;
     padding: 0 10px;
     border-radius: var(--app-radius-large);
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 600;
     opacity: 0;
     pointer-events: none;
@@ -256,17 +256,12 @@ export const AIServiceWorkspaceShell = styled.div`
     pointer-events: auto;
   }
 
-  .ai-service-icon-action:hover {
+  .ai-service-icon-action:not(:disabled):is(:hover, :focus-visible) {
     color: var(--app-text);
   }
 
-  .ai-service-icon-action.is-danger:hover {
+  .ai-service-icon-action.is-danger:not(:disabled):is(:hover, :focus-visible) {
     color: var(--semi-color-danger);
-  }
-
-  .ai-service-icon-action svg {
-    width: 15px;
-    height: 15px;
   }
 
   .ai-service-editor {
@@ -276,7 +271,7 @@ export const AIServiceWorkspaceShell = styled.div`
 
   .ai-service-editor-title {
     margin: 0;
-    font-size: 14px;
+    font-size: 16px;
     line-height: 1.4;
     font-weight: 650;
   }
@@ -290,16 +285,15 @@ export const AIServiceWorkspaceShell = styled.div`
   .ai-service-form-field {
     min-width: 0;
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr);
-    align-items: start;
+    grid-template-columns: 80px minmax(0, 1fr);
+    align-items: center;
     gap: 8px;
   }
 
   .ai-service-form-label {
-    padding-top: 8px;
     color: var(--app-text);
-    font-size: 11px;
-    line-height: 16px;
+    font-size: 14px;
+    line-height: 20px;
     font-weight: 600;
   }
 
@@ -310,17 +304,21 @@ export const AIServiceWorkspaceShell = styled.div`
     border-radius: 6px;
   }
 
-  .ai-service-form .semi-input,
-  .ai-service-form .semi-select-selection-text {
-    font-size: 12px;
+  .ai-service-form .semi-select-arrow,
+  .ai-service-key-visibility {
+    width: 28px;
+    flex: none;
+  }
+
+  .ai-service-form .semi-select:not(.semi-select-disabled) .semi-select-arrow {
+    color: var(--app-text-muted);
   }
 
   .ai-service-key-visibility {
-    width: 24px;
-    height: 24px;
+    height: 28px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: var(--app-radius-medium);
     background: transparent;
     color: var(--app-text-muted);
     display: inline-flex;
@@ -329,8 +327,7 @@ export const AIServiceWorkspaceShell = styled.div`
     cursor: pointer;
   }
 
-  .ai-service-key-visibility:hover,
-  .ai-service-key-visibility:focus-visible {
+  .ai-service-key-visibility:not(:disabled):is(:hover, :focus-visible) {
     background: var(--semi-color-fill-1);
     color: var(--app-text);
   }
@@ -345,14 +342,8 @@ export const AIServiceWorkspaceShell = styled.div`
     opacity: 0.5;
   }
 
-  .ai-service-key-visibility svg {
-    width: 15px;
-    height: 15px;
-  }
-
   .ai-service-editor-actions {
     margin-top: 18px;
-    padding-left: 72px;
     display: flex;
     align-items: center;
     justify-content: flex-end;
@@ -363,21 +354,13 @@ export const AIServiceWorkspaceShell = styled.div`
     min-width: 64px;
     min-height: 30px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: 14px;
   }
 
   @media (max-width: 680px) {
     .ai-service-form-field {
       grid-template-columns: minmax(0, 1fr);
       gap: 5px;
-    }
-
-    .ai-service-form-label {
-      padding-top: 0;
-    }
-
-    .ai-service-editor-actions {
-      padding-left: 0;
     }
   }
 `;

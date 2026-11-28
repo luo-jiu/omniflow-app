@@ -1,19 +1,28 @@
+import { createRef } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import EmbeddedBrowserPanel from './EmbeddedBrowserPanel';
+import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from './EmbeddedBrowserPanel';
 
 vi.mock('@douyinfe/semi-ui', () => ({ Toast: {} }));
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 
 function setupBrowserBridge() {
+  type StateListener = Parameters<Window['electronEmbeddedBrowser']['onStateChange']>[0];
+  let stateListener: StateListener | undefined;
   const bridge = {
     activateTab: vi.fn(async () => undefined),
     deactivate: vi.fn(async () => undefined),
     onLibraryFileDropResult: vi.fn(() => () => undefined),
-    onStateChange: vi.fn(() => () => undefined),
+    onStateChange: vi.fn((listener: StateListener) => {
+      stateListener = listener;
+      return () => { stateListener = undefined; };
+    }),
+    navigate: vi.fn(async () => undefined),
     openTab: vi.fn(async () => undefined),
+    reload: vi.fn(async () => undefined),
+    emitState: (payload: Parameters<StateListener>[0]) => stateListener?.(payload),
   };
   vi.stubGlobal('window', { electronEmbeddedBrowser: bridge });
   return bridge;
@@ -32,6 +41,35 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
   vi.unstubAllGlobals();
+});
+
+it('keeps the page surface clear during open, navigation and reload, and shows actual errors', async () => {
+  const bridge = setupBrowserBridge();
+  const ref = createRef<EmbeddedBrowserHandle>();
+  const tabId = 'browser-tab';
+  const url = 'https://example.test/';
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <EmbeddedBrowserPanel ref={ref} activeTabId={tabId} currentUrl={url} onSubmitDraft={() => undefined} />,
+    );
+  });
+  const notices = () => renderer!.root.findAllByProps({ className: 'embedded-browser-status' });
+  expect(notices()).toHaveLength(0);
+
+  await act(async () => {
+    ref.current?.navigate(tabId, url);
+    bridge.emitState({ tabId, state: 'loading', message: '正在打开网页...' });
+  });
+  expect(bridge.navigate).toHaveBeenCalledWith(tabId, url);
+  expect(notices()).toHaveLength(0);
+
+  await act(async () => bridge.emitState({ tabId, state: 'error', message: '网页暂时无法访问' }));
+  expect(notices()).toHaveLength(1);
+  expect(JSON.stringify(renderer!.toJSON())).toContain('网页暂时无法访问');
+
+  await act(async () => ref.current?.reload());
+  expect(bridge.reload).toHaveBeenCalledWith(tabId);
+  expect(notices()).toHaveLength(0);
 });
 
 describe('embedded browser download modal suspension', () => {
@@ -60,6 +98,7 @@ describe('embedded browser download modal suspension', () => {
         url: downloadUrl,
       }));
     });
+    expect(JSON.stringify(renderer!.toJSON())).toContain('此网址返回了下载文件');
     await act(async () => renderer?.update(panel('browser-tab', downloadUrl)));
 
     expect(bridge.activateTab.mock.calls).toEqual([['browser-tab']]);

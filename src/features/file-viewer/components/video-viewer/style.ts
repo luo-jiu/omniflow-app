@@ -661,14 +661,17 @@ export const VideoViewerWrapper = styled.div`
 
   .controls-row .semi-button {
     flex-shrink: 0;
-    min-width: 32px;
-    min-height: 30px;
-    height: 32px;
     font-size: var(--video-font-control);
-    padding: 0 8px;
     border-radius: var(--app-radius-medium);
     color: rgba(255, 255, 255, 0.84);
     background: transparent;
+  }
+
+  .controls-row .semi-button:where(:not(.media-transport-button)) {
+    min-width: 32px;
+    min-height: 30px;
+    height: 32px;
+    padding: 0 8px;
   }
 
   .controls-row .semi-button:hover:not(:disabled),
@@ -687,35 +690,8 @@ export const VideoViewerWrapper = styled.div`
     padding: 0;
   }
 
-  .video-play-toggle-button {
-    flex: 0 0 auto;
-    width: 32px;
-    height: 32px;
-    border: 0;
-    border-radius: var(--app-radius-medium);
-    color: rgba(255, 255, 255, 0.9);
-    background: transparent;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    cursor: pointer;
-    transition: background 0.16s ease;
-  }
-
-  .video-play-toggle-button:hover,
-  .video-play-toggle-button:focus-visible {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.12);
-  }
-
-  .video-play-toggle-button:active {
+  .controls-row .media-transport-button:active:not(:disabled) {
     background: rgba(255, 255, 255, 0.18);
-  }
-
-  .video-play-toggle-button:focus-visible {
-    outline: 2px solid var(--semi-color-primary);
-    outline-offset: 2px;
   }
 
   .controls-row .rate-control-button {

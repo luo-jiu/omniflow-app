@@ -8,6 +8,7 @@ import {
   createUploadTaskStoreState,
 } from '../model/upload-task.store';
 import { UploadTask, UploadTaskEvent, UploadTaskStatus, UPLOAD_TASK_STATUS } from '../model/upload-task.types';
+import type { DirectUploadInput } from '../services/upload-direct';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 
 export interface UploadTaskInput {
@@ -17,6 +18,7 @@ export interface UploadTaskInput {
   localPath?: string;
   relativePath?: string;
   storageProvider?: string;
+  conflictPolicy?: DirectUploadInput['conflictPolicy'];
   folderGroupId?: string;
 }
 

@@ -8,7 +8,6 @@ type EmbeddedBrowserPanelProps = {
   boundsSyncDurationMs?: number;
   boundsSyncSignal?: number;
   currentUrl?: string;
-  onStateChange?: (payload: BrowserEventPayload) => void;
   onPendingFileOpenHandled?: (tabId: string) => void;
   onSubmitDraft: (value: string) => void;
   pendingFileOpen?: {
@@ -23,18 +22,11 @@ export type EmbeddedBrowserHandle = {
   reload: () => void;
 };
 
-type BrowserEventPayload = {
-  canGoBack?: boolean;
-  canGoForward?: boolean;
+type BrowserNotice = {
   details?: string;
-  iconSourceUrl?: string;
-  iconUrl?: string;
-  message?: string;
+  message: string;
   meta?: string[];
-  state?: 'idle' | 'loading' | 'ready' | 'error';
-  tabId?: string;
-  title?: string;
-  url?: string;
+  tabId: string;
 };
 
 type EmbeddedBrowserPanelMode = 'idle' | 'blank' | 'attached';
@@ -172,7 +164,6 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     boundsSyncDurationMs = 0,
     boundsSyncSignal = 0,
     currentUrl = '',
-    onStateChange,
     onPendingFileOpenHandled,
     onSubmitDraft,
     pendingFileOpen = null,
@@ -188,11 +179,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       tabId: null,
     });
     const [emptyDraftValue, setEmptyDraftValue] = React.useState('');
-    const [statusMessage, setStatusMessage] = React.useState(
-      activeTabId ? '正在打开网页...' : '输入网址后回车',
-    );
-    const [statusDetails, setStatusDetails] = React.useState('');
-    const [statusMeta, setStatusMeta] = React.useState<string[]>([]);
+    const [notice, setNotice] = React.useState<BrowserNotice | null>(null);
     const panelMode: EmbeddedBrowserPanelMode = !activeTabId
       ? 'idle'
       : currentUrl
@@ -202,16 +189,10 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     const requestNavigation = React.useCallback(
       async (nextTabId: string, nextUrl: string) => {
         const normalizedUrl = String(nextUrl || '').trim();
+        setNotice(null);
         if (!normalizedUrl) {
-          setStatusDetails('');
-          setStatusMeta([]);
-          setStatusMessage('输入网址后回车');
           return;
         }
-
-        setStatusDetails('');
-        setStatusMeta([]);
-        setStatusMessage('正在打开网页...');
 
         try {
           await window.electronEmbeddedBrowser.navigate(nextTabId, normalizedUrl);
@@ -220,9 +201,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           if (message.includes('ERR_ABORTED')) {
             return;
           }
-          setStatusMessage('页面加载失败');
-          setStatusDetails(message);
-          setStatusMeta([]);
+          setNotice({ tabId: nextTabId, message: '页面加载失败', details: message });
         }
       },
       [],
@@ -236,51 +215,31 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         if (!activeTabId) {
           return;
         }
+        setNotice(null);
         if (!String(currentUrl || '').trim()) {
           setEmptyDraftValue('');
-          setStatusDetails('');
-          setStatusMeta([]);
-          setStatusMessage('');
           void window.electronEmbeddedBrowser.deactivate();
           return;
         }
-        setStatusMessage('正在刷新网页...');
         void window.electronEmbeddedBrowser.reload(activeTabId);
       },
     }), [activeTabId, currentUrl, requestNavigation]);
 
-    React.useEffect(() => {
-      const unsubscribe = window.electronEmbeddedBrowser.onStateChange((payload: BrowserEventPayload) => {
-        onStateChange?.(payload);
-        if (payload.tabId && activeTabId && payload.tabId !== activeTabId) {
-          return;
-        }
-        if (payload.state === 'idle') {
-          setStatusDetails('');
-          setStatusMeta([]);
-          setStatusMessage('输入网址后回车');
-          return;
-        }
-        if (payload.state === 'ready') {
-          setStatusDetails(payload.message || '');
-          setStatusMeta(payload.meta || []);
-          setStatusMessage('');
-          return;
-        }
+    React.useEffect(() => (
+      window.electronEmbeddedBrowser.onStateChange((payload) => {
+        if (!payload.tabId || payload.tabId !== activeTabId) return;
         if (payload.state === 'error') {
-          setStatusDetails(payload.details || '');
-          setStatusMeta(payload.meta || []);
-          setStatusMessage(payload.message || '页面加载失败');
-          return;
+          setNotice({
+            tabId: payload.tabId,
+            message: payload.message || '页面加载失败',
+            details: payload.details,
+            meta: payload.meta,
+          });
+        } else if (payload.state === 'loading') {
+          setNotice(null);
         }
-        if (payload.state === 'loading') {
-          setStatusDetails(payload.details || '');
-          setStatusMeta(payload.meta || []);
-          setStatusMessage(payload.message || '正在打开网页...');
-        }
-      });
-      return unsubscribe;
-    }, [activeTabId, onStateChange]);
+      })
+    ), [activeTabId]);
 
     React.useEffect(() => {
       return window.electronEmbeddedBrowser.onLibraryFileDropResult((payload) => {
@@ -306,25 +265,13 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           && suspendForDownload.url === currentUrl) {
           // The handoff may have been restored before its browser view was mounted.
           lastNativeAttachRef.current = { pendingKey: null, tabId: activeTabId };
-          setStatusMessage('此网址返回了下载文件');
+          setNotice({ tabId: activeTabId, message: '此网址返回了下载文件' });
         }
         void window.electronEmbeddedBrowser.deactivate();
         return;
       }
-      if (panelMode === 'idle') {
-        setStatusMessage('输入网址后回车');
-        setEmptyDraftValue('');
-        lastNativeAttachRef.current = {
-          pendingKey: null,
-          tabId: null,
-        };
-        void window.electronEmbeddedBrowser.deactivate();
-        return;
-      }
-      if (panelMode === 'blank') {
-        setStatusDetails('');
-        setStatusMeta([]);
-        setStatusMessage('');
+      if (panelMode !== 'attached') {
+        setNotice(null);
         setEmptyDraftValue('');
         lastNativeAttachRef.current = {
           pendingKey: null,
@@ -349,9 +296,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         return;
       }
       setEmptyDraftValue('');
-      setStatusDetails('');
-      setStatusMeta([]);
-      setStatusMessage('正在打开网页...');
+      setNotice(null);
       const openCurrentTab = async () => {
         try {
           if (pendingFileOpen) {
@@ -370,9 +315,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          setStatusMessage('页面加载失败');
-          setStatusDetails(message);
-          setStatusMeta([]);
+          setNotice({ tabId: activeTabId, message: '页面加载失败', details: message });
         } finally {
           if (pendingFileOpen) {
             onPendingFileOpenHandled?.(activeTabId);
@@ -456,6 +399,8 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       };
     }, []);
 
+    const activeNotice = notice?.tabId === activeTabId ? notice : null;
+    const statusMessage = activeNotice?.message || (panelMode === 'idle' ? '输入网址后回车' : '');
     return (
       <BrowserSurface
         style={
@@ -496,12 +441,12 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           <div className="embedded-browser-status">
             <div>
               <div>{statusMessage}</div>
-              {statusDetails ? (
-                <div style={{ marginTop: 8, fontSize: 12, opacity: 0.72 }}>{statusDetails}</div>
+              {activeNotice?.details ? (
+                <div style={{ marginTop: 8, fontSize: 12, opacity: 0.72 }}>{activeNotice.details}</div>
               ) : null}
-              {statusMeta.length ? (
+              {activeNotice?.meta?.length ? (
                 <div style={{ marginTop: 8, fontSize: 12, opacity: 0.72, whiteSpace: 'pre-wrap' }}>
-                  {statusMeta.join('\n')}
+                  {activeNotice.meta.join('\n')}
                 </div>
               ) : null}
             </div>

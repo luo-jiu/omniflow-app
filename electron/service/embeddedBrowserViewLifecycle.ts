@@ -142,9 +142,14 @@ export function createEmbeddedBrowserView(
     }
   })
 
+  let loadingRevision = 0
+  const isCurrentView = () => options.views.get(options.tabId) === view && !view.webContents.isDestroyed()
   view.webContents.on('did-start-loading', () => {
+    if (!isCurrentView()) return
+    loadingRevision += 1
     options.emitTabState(options.tabId, view, {
       details: 'did-start-loading',
+      isLoading: true,
       state: 'loading',
       url: view.webContents.getURL() || options.currentUrls.get(options.tabId) || undefined,
     })
@@ -174,13 +179,23 @@ export function createEmbeddedBrowserView(
     },
   )
   view.webContents.on('did-stop-loading', async () => {
-    if (view.webContents.isDestroyed()) {
-      return
-    }
+    if (!isCurrentView()) return
+    const stoppedRevision = ++loadingRevision
     const committedUrl = view.webContents.getURL() || ''
     options.currentUrls.set(options.tabId, committedUrl)
+    if (!view.webContents.isLoading()) {
+      options.emitTabState(options.tabId, view, { isLoading: false })
+    }
+    const isCurrentStop = () => (
+      stoppedRevision === loadingRevision
+      && isCurrentView()
+      && !view.webContents.isLoading()
+      && view.webContents.getURL() === committedUrl
+    )
     await options.tryDispatchPendingOpenFile(options.tabId, view)
+    if (!isCurrentStop()) return
     const meta = await collectEmbeddedBrowserDebugMeta(view, options.debugEnabled)
+    if (!isCurrentStop()) return
     options.emitTabState(options.tabId, view, {
       details: 'did-stop-loading',
       ...(meta.length ? { meta } : {}),
@@ -229,12 +244,14 @@ export function createEmbeddedBrowserView(
       })
     })
   })
-  view.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
-    if (errorCode === -3) {
+  view.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (errorCode === -3 || !isMainFrame || !isCurrentView()) {
       return
     }
+    loadingRevision += 1
     options.emitTabState(options.tabId, view, {
       details: `did-fail-load(${errorCode})`,
+      isLoading: false,
       state: 'error',
       message: `页面加载失败：${errorDescription || '未知错误'}`,
       url: validatedURL,
@@ -242,8 +259,11 @@ export function createEmbeddedBrowserView(
   })
   view.webContents.on('render-process-gone', (_event, details) => {
     options.onViewRenderProcessGone(options.tabId)
+    if (!isCurrentView()) return
+    loadingRevision += 1
     options.emitTabState(options.tabId, view, {
       details: `render-process-gone:${details.reason}`,
+      isLoading: false,
       state: 'error',
       message: `页面渲染进程异常退出：${details.reason}`,
       url: options.currentUrls.get(options.tabId) || view.webContents.getURL() || undefined,

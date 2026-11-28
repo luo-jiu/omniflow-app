@@ -1,8 +1,6 @@
 import React from 'react';
-import {
-  IconGlobeStroke,
-  IconSetting,
-} from '@douyinfe/semi-icons';
+import { IconGlobeStroke } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import {
   getCachedFaviconDataUrl,
@@ -38,9 +36,10 @@ function canRenderImageUnderAppCsp(rawSrc: string) {
 const FaviconImage: React.FC<{
   alt?: string;
   className: string;
+  fallbackIcon?: React.ReactNode;
   src?: string | null;
   style?: React.CSSProperties;
-}> = ({ alt = '', className, src, style }) => {
+}> = ({ alt = '', className, fallbackIcon = <IconGlobeStroke size="small" />, src, style }) => {
   const normalizedSrc = String(src || '').trim();
   const renderableSrc = canRenderImageUnderAppCsp(normalizedSrc) ? normalizedSrc : '';
   const [loadState, setLoadState] = React.useState<'idle' | 'loaded' | 'error'>(() => (
@@ -53,18 +52,6 @@ const FaviconImage: React.FC<{
 
   const showFallback = !renderableSrc || loadState !== 'loaded';
 
-  if (showFallback && !renderableSrc) {
-    return (
-      <span
-        aria-hidden="true"
-        className={`${className} favicon-fallback`}
-        style={style}
-      >
-        <IconGlobeStroke size="small" />
-      </span>
-    );
-  }
-
   return (
     <>
       {showFallback ? (
@@ -73,7 +60,7 @@ const FaviconImage: React.FC<{
           className={`${className} favicon-fallback`}
           style={style}
         >
-          <IconGlobeStroke size="small" />
+          {fallbackIcon}
         </span>
       ) : null}
       {renderableSrc ? (
@@ -123,7 +110,14 @@ export const BrowserTabVisual: React.FC<{ cacheOwnerKey?: string; tab: BrowserTa
   if (isBrowserSettingsTab(tab)) {
     return (
       <span className="browser-tab-favicon favicon-fallback" aria-hidden="true">
-        <IconSetting size="small" />
+        <OutlineIcon name="settings" inheritColor />
+      </span>
+    );
+  }
+  if (tab.isLoading) {
+    return (
+      <span className="browser-tab-favicon browser-tab-loading" aria-hidden="true">
+        <OutlineIcon name="loading" inheritColor />
       </span>
     );
   }
@@ -135,6 +129,7 @@ export const BrowserTabVisual: React.FC<{ cacheOwnerKey?: string; tab: BrowserTa
   return (
     <FaviconImage
       className="browser-tab-favicon"
+      fallbackIcon={<OutlineIcon name="browser" inheritColor />}
       src={iconUrl}
     />
   );

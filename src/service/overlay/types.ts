@@ -158,6 +158,7 @@ export type OverlayResultMap = {
   'create-file': CreateFileResult;
   'delete-confirm': DeleteConfirmResult;
   'directory-context-menu': DirectoryContextMenuResult;
+  'directory-search': { type: 'cancel' };
   'node-properties': NodePropertiesOverlayResult;
   'upload-confirm': UploadConfirmResult;
 };
@@ -166,6 +167,7 @@ export type OverlayPropsMap = {
   'create-file': CreateFileOverlayProps;
   'delete-confirm': DeleteConfirmOverlayProps;
   'directory-context-menu': DirectoryContextMenuOverlayProps;
+  'directory-search': null;
   'node-properties': NodePropertiesOverlayProps;
   'upload-confirm': UploadConfirmOverlayProps;
 };

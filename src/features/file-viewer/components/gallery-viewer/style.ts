@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 
 export const GalleryViewerWrapper = styled.div`
@@ -111,6 +112,10 @@ export const GalleryViewerWrapper = styled.div`
     contain-intrinsic-size: 0 160px;
   }
 
+  .gallery-card[hidden] {
+    display: none;
+  }
+
   .gallery-grid-virtual-space {
     position: relative;
     width: 100%;
@@ -175,6 +180,18 @@ export const GalleryViewerWrapper = styled.div`
     transform: scale(1);
   }
 
+  .gallery-thumb-retry {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--app-text-secondary);
+  }
+
+  .gallery-card:is(:hover, :focus-visible) .gallery-thumb-retry {
+    color: var(--app-text);
+  }
+
   .gallery-thumb.video {
     display: flex;
     align-items: center;
@@ -193,6 +210,7 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-detail {
+    container: gallery-detail / inline-size;
     position: relative;
     height: 100%;
     min-height: 0;
@@ -202,69 +220,128 @@ export const GalleryViewerWrapper = styled.div`
     background: var(--semi-color-bg-0);
   }
 
-  .gallery-detail-topbar {
-    flex: 0 0 48px;
-    display: grid;
-    grid-template-columns: 48px minmax(0, 1fr) minmax(160px, auto);
-    align-items: center;
-    gap: 8px;
-    padding: 0 14px;
-    border-bottom: 1px solid var(--semi-color-border);
-    background: var(--app-bg);
-  }
-
-  .gallery-detail-title {
-    min-width: 0;
+  .gallery-media-viewport {
+    position: relative;
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
   }
 
-  .gallery-detail-title small {
-    color: var(--semi-color-text-2);
-    font-size: 11px;
+  .gallery-detail-footer {
+    box-sizing: border-box;
+    height: auto;
+    min-height: 46px;
+    padding-block: 5px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .gallery-detail-navigation,
+  .gallery-image-tools {
+    min-height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .gallery-image-tools {
-    min-width: 0;
-    display: flex;
-    align-items: center;
+    margin-inline-start: auto;
+    flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 8px;
-    color: var(--semi-color-text-2);
+  }
+
+  .gallery-tool-button {
+    width: 28px;
+    height: 28px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    background: transparent;
+    color: var(--app-text-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    ${interactiveItemStyles}
+  }
+
+  .gallery-tool-button:not(:disabled):is(:hover, :focus-visible) {
+    color: var(--app-text);
+  }
+
+  .gallery-back-button {
+    width: auto;
+    padding-inline: 6px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .gallery-crop-label {
+    gap: 5px;
+    padding-inline: 6px;
+    color: var(--app-text-secondary);
     font-size: 12px;
   }
 
-  .gallery-tool-button,
-  .gallery-tool-readout {
-    width: 32px;
-    height: 32px;
-    border: 1px solid var(--semi-color-border);
-    border-radius: 8px;
-    background: var(--semi-color-fill-0);
-    color: var(--semi-color-text-1);
-  }
-
-  .gallery-tool-button.semi-button {
-    padding: 0;
-  }
-
-  .gallery-tool-button:hover,
-  .gallery-tool-readout:hover {
-    background: var(--semi-color-fill-1);
-    color: var(--semi-color-text-0);
-  }
-
-  .gallery-tool-readout {
+  .gallery-crop-button {
     width: auto;
-    min-width: 58px;
-    padding: 0 9px;
+    height: 28px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
+    padding-inline: 9px;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    white-space: nowrap;
+  }
+
+  .gallery-crop-save {
+    ${buttonStyles('primary')}
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .gallery-position,
+  .gallery-tool-readout {
+    display: inline-flex;
+    align-items: center;
+    min-height: 18px;
+    color: var(--app-text-secondary);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .gallery-back-button + .gallery-position,
+  .gallery-tool-readout {
+    margin-inline-start: 4px;
+    padding-inline-start: 10px;
+    border-inline-start: 1px solid var(--semi-color-border);
+  }
+
+  .gallery-tool-readout {
+    gap: 5px;
+  }
+
+  @container gallery-detail (max-width: 420px) {
+    .gallery-detail-footer {
+      padding-inline: 8px;
+    }
+
+    .gallery-detail-navigation {
+      box-sizing: border-box;
+      flex-basis: 100%;
+    }
+
+    .gallery-image-tools {
+      flex-wrap: nowrap;
+      gap: 2px;
+    }
   }
 
   .gallery-detail-stage {
@@ -301,39 +378,38 @@ export const GalleryViewerWrapper = styled.div`
 
   .gallery-nav {
     position: absolute;
-    top: 50%;
+    top: calc(50% - 18px);
     z-index: 4;
-    width: 44px;
-    height: 44px;
+    width: 36px;
+    height: 36px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    padding: 0;
     border: 1px solid var(--semi-color-border);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--semi-color-bg-3) 82%, transparent);
-    color: var(--semi-color-text-0);
-    transform: translateY(-50%);
+    background: var(--app-bg-popover);
+    color: var(--app-text-secondary);
     cursor: pointer;
-    opacity: 0.78;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
-    transition: opacity 0.15s ease, background 0.15s ease, transform 0.15s ease;
   }
 
-  .gallery-nav:hover {
-    opacity: 1;
-    background: color-mix(in srgb, var(--semi-color-bg-3) 94%, transparent);
-    transform: translateY(-50%) scale(1.04);
+  .gallery-nav:not(:disabled):is(:hover, :focus-visible) {
+    color: var(--app-text);
+    border-color: var(--app-border-strong);
   }
 
   .gallery-nav:disabled {
-    opacity: 0.35;
+    color: var(--app-text-disabled);
     cursor: not-allowed;
-    transform: translateY(-50%);
   }
 
-  .gallery-nav:disabled:hover {
-    background: color-mix(in srgb, var(--semi-color-bg-3) 82%, transparent);
-    transform: translateY(-50%);
+  .gallery-detail[data-cropping] .gallery-nav {
+    visibility: hidden;
+  }
+
+  .gallery-nav:focus-visible {
+    outline: 2px solid var(--app-focus-border);
+    outline-offset: 2px;
   }
 
   .gallery-nav.prev {
@@ -429,46 +505,6 @@ export const GalleryViewerWrapper = styled.div`
     z-index: 8;
     overflow: hidden;
     cursor: default;
-  }
-
-  .image-crop-toolbar {
-    position: absolute;
-    top: 16px;
-    left: 50%;
-    z-index: 4;
-    min-height: 38px;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 5px 6px 5px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 8px;
-    background: rgba(17, 24, 39, 0.78);
-    color: #fff;
-    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.28);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    transform: translateX(-50%);
-  }
-
-  .image-crop-title,
-  .image-crop-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .image-crop-title {
-    font-size: 12px;
-    font-weight: 650;
-    white-space: nowrap;
-  }
-
-  .image-crop-action.semi-button {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border-radius: 6px;
   }
 
   .image-crop-dim {

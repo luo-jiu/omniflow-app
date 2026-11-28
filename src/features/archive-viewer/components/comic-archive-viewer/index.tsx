@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Modal, Popover, Spin, Toast } from '@douyinfe/semi-ui';
+import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
-  batchGetFileLinks,
   fetchArchiveCardsPage,
   fetchNodeDetailById,
   renameNode,
@@ -11,9 +10,13 @@ import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-de
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { ComicArchiveViewerWrapper } from './style';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
-import ContextMenu, { ContextMenuItem } from '@/components/ui/context-menu';
+import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
+import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
+import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import type { FileViewerReturnTarget } from '@/contexts/file-viewer.context';
@@ -56,7 +59,6 @@ interface ComicArchiveViewerProps {
 }
 
 const PAGE_SIZE = 24;
-const LINK_EXPIRY_MINUTES = 120;
 const REMOTE_PROGRESS_SYNC_INTERVAL_MS = 200;
 const SCROLL_PROGRESS_PERSIST_DEBOUNCE_MS = 160;
 
@@ -84,9 +86,12 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
 }) => {
   const { closeTabByNodeId } = useFileViewer();
   const { viewportRef, wrapperStyle } = useArchiveCardGrid({
-    baseCardWidth: 275,
+    baseCardWidth: 224,
     gridGap: 15,
   });
+  const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
+  const isCompact = viewMode === 'compact';
+  const canSelectCards = viewMode !== 'grid';
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const currentArchiveReturnTarget = useMemo<FileViewerReturnTarget | null>(() => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) {
@@ -106,26 +111,28 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     currentArchiveReturnTarget,
   });
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cards, setCards] = useState<ComicArchiveCard[]>([]);
+  const cardScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
+  const loadedCardsScope = useRef<string | null>(null);
+  const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
+    viewportRef,
+    libraryId,
+    accountScope,
+    folderNodeId,
+    reloadToken,
+    active: active && !listLoading && !error && loadedCardsScope.current === cardScopeKey,
+    cards,
+  });
   const [, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [restoreTick, setRestoreTick] = useState(0);
-  const [menuState, setMenuState] = useState<{
-    visible: boolean;
-    x: number;
-    y: number;
-    card: ComicArchiveCard | null;
-  }>({
-    visible: false,
-    x: 0,
-    y: 0,
-    card: null,
-  });
+  const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [renameDialogVisible, setRenameDialogVisible] = useState(false);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [renameTargetCard, setRenameTargetCard] = useState<ComicArchiveCard | null>(null);
@@ -133,13 +140,13 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
     setRenameDialogVisible(false);
     setRenameTargetCard(null);
   }, [active]);
 
   const cardRefs = useRef<Map<number, HTMLElement>>(new Map());
   const cardsRef = useRef(cards);
+  const selectedCardIdRef = useRef(selectedCardId);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
   const pendingRestoreRef = useRef<ArchiveReaderProgress | null>(null);
@@ -157,36 +164,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const lastRemoteSyncSignatureRef = useRef('');
   activeRef.current = active;
   cardsRef.current = cards;
-
-  const closeContextMenu = useCallback(() => {
-    setMenuState(prev => ({ ...prev, visible: false }));
-  }, []);
-
-  const openCardContextMenu = useCallback((e: React.MouseEvent, card: ComicArchiveCard) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    const x = e.clientX;
-    const y = e.clientY;
-    if (menuState.visible) {
-      setMenuState(prev => ({ ...prev, visible: false }));
-      setTimeout(() => {
-        setMenuState({
-          visible: true,
-          x,
-          y,
-          card,
-        });
-      }, 0);
-      return;
-    }
-    setMenuState({
-      visible: true,
-      x,
-      y,
-      card,
-    });
-  }, [menuState.visible]);
+  selectedCardIdRef.current = selectedCardId;
 
   const openRenameDialog = useCallback((card: ComicArchiveCard) => {
     setRenameTargetCard(card);
@@ -253,6 +231,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           });
           result.deletedNodeIds.forEach(closeTabByNodeId);
           setCards(prev => prev.filter(item => item.id !== card.id));
+          setSelectedCardId(prev => (prev === card.id ? null : prev));
           setTotal(prev => Math.max(prev - 1, 0));
           if (
             result.draftCleanupFailed
@@ -271,51 +250,39 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     });
   }, [accountScope, closeTabByNodeId, libraryId]);
 
-  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    const card = menuState.card;
-    if (!card || !libraryId) return [];
-    return [
+  const openCardContextMenu = useCallback((event: React.MouseEvent, card: ComicArchiveCard) => {
+    if (!libraryId) return;
+    if (viewModeRef.current !== 'grid') setSelectedCardId(card.id);
+    const items: ViewerMenuItem[] = [
       {
         key: 'rename',
         label: '重命名',
-        onClick: () => {
-          closeContextMenu();
-          openRenameDialog(card);
-        },
+        actionIcon: 'rename',
+        onClick: () => openRenameDialog(card),
       },
       {
         key: 'locate-in-tree',
         label: '在目录树中定位',
-        onClick: () => {
-          closeContextMenu();
-          locateNodeInDirectoryTree({
-            libraryId,
-            nodeId: card.id,
-          });
-        },
+        actionIcon: 'locate-in-tree',
+        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
       },
       {
         key: 'props',
         label: '属性',
-        onClick: () => {
-          closeContextMenu();
-          void showNodeProperties({
-            id: card.id,
-            label: card.title,
-          });
-        },
+        actionIcon: 'props',
+        onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); },
       },
+      { key: 'delete-divider', type: 'divider' },
       {
         key: 'delete',
         label: '删除',
+        actionIcon: 'delete',
         danger: true,
-        onClick: () => {
-          closeContextMenu();
-          handleDeleteCard(card);
-        },
+        onClick: () => handleDeleteCard(card),
       },
     ];
-  }, [closeContextMenu, handleDeleteCard, libraryId, menuState.card, openRenameDialog, showNodeProperties]);
+    openMenu(event, items);
+  }, [handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, viewModeRef]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -449,7 +416,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
         anchorOffsetRatio: pending.anchorOffsetRatio,
         scrollRatio: pending.scrollRatio,
         scrollTop: pending.scrollTop,
-        selectedCardId: null,
+        selectedCardId: selectedCardIdRef.current,
+        viewMode: viewModeRef.current,
       };
     }
     const progress = captureViewportProgress();
@@ -459,13 +427,16 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
       anchorOffsetRatio: progress.anchorOffsetRatio,
       scrollRatio: progress.scrollRatio,
       scrollTop: progress.scrollTop,
-      selectedCardId: null,
+      selectedCardId: selectedCardIdRef.current,
+      viewMode: viewModeRef.current,
     };
-  }, [captureViewportProgress]);
+  }, [captureViewportProgress, viewModeRef]);
 
   const restoreSessionSnapshot = useCallback((payload: ArchiveCardSessionSnapshot) => {
     const snapshot = parseArchiveCardSessionSnapshot(payload);
     if (!snapshot) return;
+    restoreViewMode(snapshot.viewMode);
+    setSelectedCardId(snapshot.selectedCardId);
     pendingRestoreRef.current = {
       anchorCardId: snapshot.anchorCardId,
       anchorOffsetRatio: snapshot.anchorOffsetRatio,
@@ -475,7 +446,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     };
     pendingSessionResourceNodeIdRef.current = folderNodeId;
     setRestoreTick(prev => prev + 1);
-  }, [folderNodeId]);
+  }, [folderNodeId, restoreViewMode]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<ArchiveCardSessionSnapshot>>(() => ({
     capture: captureSessionSnapshot,
@@ -510,44 +481,6 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     queueRemoteProgress(progress, forceRemoteSync);
   }, [captureViewportProgress, flushSessionSnapshot, queueRemoteProgress]);
 
-  const resolveCardCoverUrls = useCallback(async (
-    inputCards: ComicArchiveCard[],
-  ): Promise<ComicArchiveCard[]> => {
-    if (!libraryId || inputCards.length === 0) {
-      return inputCards;
-    }
-
-    const unresolvedNodeIds = inputCards
-      .filter(card => !card.coverUrl && card.coverNodeId && card.coverNodeId > 0)
-      .map(card => card.coverNodeId as number);
-    if (unresolvedNodeIds.length === 0) {
-      return inputCards;
-    }
-
-    try {
-      const linkMap = await batchGetFileLinks({
-        libraryId,
-        nodeIds: unresolvedNodeIds,
-        expiry: LINK_EXPIRY_MINUTES,
-      });
-      if (linkMap.size === 0) {
-        return inputCards;
-      }
-      return inputCards.map((card) => {
-        if (!card.coverNodeId || card.coverUrl) return card;
-        const nextUrl = linkMap.get(card.coverNodeId);
-        if (!nextUrl) return card;
-        return {
-          ...card,
-          coverUrl: nextUrl,
-        };
-      });
-    } catch (coverError) {
-      runtimeLogger.warn('批量加载漫画归档封面失败:', coverError);
-      return inputCards;
-    }
-  }, [libraryId]);
-
   const loadPage = useCallback(async (offset: number, append: boolean) => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) return;
     const requestId = requestIdRef.current;
@@ -568,25 +501,12 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
       });
       if (requestId !== requestIdRef.current) return;
 
-      const rawCards = mapComicArchiveCards(page.items);
-      const cardsWithUrl = await resolveCardCoverUrls(rawCards);
-      if (requestId !== requestIdRef.current) return;
+      const nextCards = mapComicArchiveCards(page.items);
+      loadedCardsScope.current = cardScopeKey;
 
       setCards((prev) => {
-        const merged = append ? [...prev, ...cardsWithUrl] : cardsWithUrl;
-        const byId = new Map<number, ComicArchiveCard>();
-        merged.forEach((card) => {
-          const existing = byId.get(card.id);
-          if (!existing) {
-            byId.set(card.id, card);
-            return;
-          }
-          byId.set(card.id, {
-            ...existing,
-            ...card,
-            coverUrl: card.coverUrl || existing.coverUrl,
-          });
-        });
+        const merged = append ? [...prev, ...nextCards] : nextCards;
+        const byId = new Map(merged.map(card => [card.id, card]));
         return Array.from(byId.values()).sort((a, b) => {
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
           return a.id - b.id;
@@ -608,7 +528,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [folderNodeId, libraryId, resolveCardCoverUrls]);
+  }, [cardScopeKey, folderNodeId, libraryId]);
 
   const loadMore = useCallback(() => {
     if (listLoading || loadingMore || !hasMore) return;
@@ -618,11 +538,13 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   useEffect(() => {
     requestIdRef.current += 1;
     const requestId = requestIdRef.current;
+    loadedCardsScope.current = null;
     restoreTriggeredLoadMoreRef.current = false;
     const hasWarmSessionRestore = pendingSessionResourceNodeIdRef.current === folderNodeId;
     if (!hasWarmSessionRestore) {
       pendingRestoreRef.current = null;
       pendingSessionResourceNodeIdRef.current = null;
+      setSelectedCardId(null);
     }
     cardRefs.current.clear();
     pendingRemoteProgressRef.current = null;
@@ -834,7 +756,13 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     if (cards.length === 0) return;
     if (pendingRestoreRef.current) return;
     persistCurrentViewportProgress(false);
-  }, [active, cards.length, persistCurrentViewportProgress]);
+  }, [active, cards.length, persistCurrentViewportProgress, viewMode]);
+
+  useEffect(() => {
+    if (active && selectedCardId !== null && !pendingRestoreRef.current) {
+      flushSessionSnapshot();
+    }
+  }, [active, flushSessionSnapshot, selectedCardId]);
 
   useEffect(() => () => {
     if (remoteSyncTimerRef.current) {
@@ -846,7 +774,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
 
   return (
     <>
-      <ComicArchiveViewerWrapper style={wrapperStyle}>
+      <ComicArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="portrait">
         <section className="table-surface" ref={viewportRef} aria-busy={listLoading}>
           {listLoading ? (
             <div className="state-wrap" />
@@ -857,10 +785,16 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           ) : (
             <>
               <div className="cards-grid">
-                {cards.map(card => (
-                  <article
+                {cards.map(card => {
+                  const cover = getCover(card.coverNodeId);
+                  return <article
                     key={card.id}
-                    className="archive-card"
+                    className={`archive-card${selectedCardId === card.id ? ' is-selected' : ''}`}
+                    data-cover-node-id={card.coverNodeId ?? undefined}
+                    role={canSelectCards ? 'button' : undefined}
+                    tabIndex={canSelectCards ? 0 : undefined}
+                    aria-label={canSelectCards ? (card.cardKind === 'collection' ? `${card.title}，合集` : card.title) : undefined}
+                    aria-pressed={canSelectCards ? selectedCardId === card.id : undefined}
                     ref={(el) => {
                       if (el) {
                         cardRefs.current.set(card.id, el);
@@ -868,27 +802,48 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                         cardRefs.current.delete(card.id);
                       }
                     }}
+                    onClick={canSelectCards ? () => setSelectedCardId(card.id) : undefined}
                     onDoubleClick={() => handleOpenCard(card)}
+                    onKeyDown={canSelectCards ? (event) => {
+                      if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+                      event.preventDefault();
+                      if (event.repeat) return;
+                      setSelectedCardId(card.id);
+                      handleOpenCard(card);
+                    } : undefined}
                     onContextMenu={(e) => openCardContextMenu(e, card)}
                   >
-                    {card.coverUrl ? (
-                      <img className="card-bg-image" src={card.coverUrl} alt="" draggable={false} aria-hidden />
-                    ) : (
-                      <div className="card-bg-empty" aria-hidden />
-                    )}
-                    <div className="card-cover" />
+                    <div className="card-cover" aria-hidden>
+                      {cover ? (
+                        <img
+                          className="card-bg-image"
+                          src={cover.url}
+                          alt=""
+                          draggable={false}
+                          loading="lazy"
+                          decoding="async"
+                          onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
+                        />
+                      ) : (
+                        <div className="card-bg-empty">
+                          {canSelectCards && <OutlineIcon name="book" />}
+                        </div>
+                      )}
+                    </div>
                     <div className="card-meta">
-                      <div className="card-tag-slot">
-                        <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
-                          {card.cardKind === 'collection' ? '合集' : 'COMIC'}
-                        </span>
-                      </div>
+                      {(!isCompact || card.cardKind === 'collection') && (
+                        <div className="card-tag-slot">
+                          <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
+                            {card.cardKind === 'collection' ? '合集' : 'COMIC'}
+                          </span>
+                        </div>
+                      )}
                       <div className="card-title" title={card.title}>
                         {card.title}
                       </div>
                     </div>
-                  </article>
-                ))}
+                  </article>;
+                })}
               </div>
               {loadingMore && (
                 <div className="state-wrap">
@@ -900,36 +855,11 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           )}
         </section>
 
-        <FloatingViewerDock label="漫画归档" title={title} icon="book" placement="right" />
+        <FloatingViewerDock label="漫画归档" title={title} icon="book" placement="right">
+          <ArchiveViewModeSwitch mode={viewMode} onChange={changeViewMode} />
+        </FloatingViewerDock>
       </ComicArchiveViewerWrapper>
-      <Popover
-        trigger="custom"
-        visible={menuState.visible}
-        onClickOutSide={closeContextMenu}
-        position="bottomLeft"
-        showArrow={false}
-        spacing={4}
-        getPopupContainer={() => document.body}
-        content={(
-          <ContextMenu
-            items={contextMenuItems}
-            className="directory-context-menu"
-            onItemClick={closeContextMenu}
-          />
-        )}
-      >
-        <div
-          style={{
-            position: 'fixed',
-            left: menuState.x,
-            top: menuState.y,
-            width: 1,
-            height: 1,
-            pointerEvents: 'none',
-            zIndex: 9999,
-          }}
-        />
-      </Popover>
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
 
       <Modal
         title="重命名漫画集合"

@@ -1,5 +1,6 @@
 import React from 'react';
 import styled from 'styled-components';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { FileQuestion } from 'lucide-react';
@@ -245,10 +246,10 @@ const CloseButton = styled.button`
   flex-shrink: 0;
   width: ${TAB_CLOSE_SIZE}px;
   height: ${TAB_CLOSE_SIZE}px;
-  border-radius: 50%;
+  border-radius: var(--app-radius-small);
   border: none;
   background: transparent;
-  color: var(--semi-color-text-2);
+  color: var(--app-text-muted);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -256,11 +257,15 @@ const CloseButton = styled.button`
   padding: 0;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.15s ease;
+  /* Keep the visibility fade while OutlineIcon disables color transitions. */
+  && {
+    transition: opacity 0.15s ease;
+  }
 
-  &:hover {
-    color: var(--semi-color-danger);
-    background: color-mix(in srgb, var(--semi-color-danger) 12%, transparent);
+  &:hover:not(:disabled),
+  &:focus-visible {
+    color: var(--app-text);
+    background: color-mix(in srgb, var(--app-text) 8%, transparent);
   }
 
   ${focusVisibleStyles}
@@ -496,10 +501,10 @@ const OverflowTrigger = styled.button<{ $open: boolean; $disabled: boolean }>`
   height: 24px;
   border: 0;
   border-radius: var(--app-radius-medium);
+  padding: 0;
   background: transparent;
   color: ${({ $disabled }) => ($disabled ? 'var(--app-text-disabled)' : 'var(--app-text-muted)')};
   cursor: ${({ $disabled }) => ($disabled ? 'default' : 'pointer')};
-  opacity: ${({ $disabled }) => ($disabled ? 0.72 : 1)};
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -508,14 +513,6 @@ const OverflowTrigger = styled.button<{ $open: boolean; $disabled: boolean }>`
   &:hover {
     background: ${({ $disabled }) => ($disabled ? 'transparent' : 'var(--app-bg-elevated)')};
     color: ${({ $disabled }) => ($disabled ? 'var(--app-text-disabled)' : 'var(--app-text)')};
-  }
-
-  .dot-stack {
-    display: inline-block;
-    line-height: 1;
-    font-size: 14px;
-    font-weight: 700;
-    letter-spacing: 0;
   }
 `;
 
@@ -1291,7 +1288,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                   }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >
-                  ×
+                  <OutlineIcon name="close" variant="rounded" inheritColor />
                 </CloseButton>
               </TabButton>
             );
@@ -1320,7 +1317,11 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 setOverflowMenuOpen(nextOpen);
               }}
             >
-              <span className="dot-stack">⋮</span>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+                <circle cx="8" cy="3.5" r="1.25" />
+                <circle cx="8" cy="8" r="1.25" />
+                <circle cx="8" cy="12.5" r="1.25" />
+              </svg>
             </OverflowTrigger>
             {overflowMenuOpen ? (
               <OverflowMenu ref={overflowMenuRef}>
@@ -1374,7 +1375,9 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
         >
           {draggingItem.kind === 'file' ? <FileTabIcon tab={draggingItem.tab} showTooltip={false} /> : <SystemTabIcon showTooltip={false} />}
           <Name>{draggingItem.kind === 'file' ? getDisplayName(draggingItem.tab) : draggingItem.tab.title}</Name>
-          <CloseButton as="span">×</CloseButton>
+          <CloseButton as="span">
+            <OutlineIcon name="close" variant="rounded" inheritColor />
+          </CloseButton>
         </DragGhost>
       ) : null}
       </TabsFrame>

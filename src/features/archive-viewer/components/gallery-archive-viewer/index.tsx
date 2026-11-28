@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Popover, Toast } from '@douyinfe/semi-ui';
+import { Toast } from '@douyinfe/semi-ui';
 import { GalleryArchiveViewerWrapper } from './style';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import {
@@ -9,7 +9,7 @@ import {
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
-import ContextMenu, { ContextMenuItem } from '@/components/ui/context-menu';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import type { FileViewerReturnTarget } from '@/contexts/file-viewer.context';
@@ -150,17 +150,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   const [cards, setCards] = useState<GalleryArchiveCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [menuState, setMenuState] = useState<{
-    visible: boolean;
-    x: number;
-    y: number;
-    card: GalleryArchiveCard | null;
-  }>({
-    visible: false,
-    x: 0,
-    y: 0,
-    card: null,
-  });
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const cardElementMapRef = useRef<Map<number, HTMLButtonElement>>(new Map());
   const loadingDetailIdsRef = useRef<Set<number>>(new Set());
   const detailQueueRef = useRef<number[]>([]);
@@ -236,10 +226,6 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     viewerKind: 'gallery_archive',
   });
 
-  const closeContextMenu = useCallback(() => {
-    setMenuState(prev => ({ ...prev, visible: false }));
-  }, []);
-
   const openCard = useCallback((card: GalleryArchiveCard) => {
     if (!libraryId || !currentArchiveReturnTarget) return;
     if (card.cardKind === 'collection') {
@@ -267,94 +253,76 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     );
   }, [currentArchiveReturnTarget, libraryId, setFileUrl]);
 
-  const openCardContextMenu = useCallback((event: React.MouseEvent, card: GalleryArchiveCard) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setMenuState({
-      visible: true,
-      x: event.clientX,
-      y: event.clientY,
-      card,
+  const handleDeleteCard = useCallback((card: GalleryArchiveCard) => {
+    if (!libraryId) return;
+    openCompactConfirm({
+      title: '确认删除',
+      content: `确认将「${card.title || '未命名图集'}」移入回收站吗？`,
+      okButtonProps: { theme: 'solid', type: 'danger' },
+      okText: '删除',
+      cancelText: '取消',
+      centered: true,
+      onOk: async () => {
+        try {
+          const result = await softDeleteNodeSubtree({
+            accountScope,
+            ancestorId: card.id,
+            libraryId,
+          });
+          result.deletedNodeIds.forEach(closeTabByNodeId);
+          setCards(prev => prev.filter(item => item.id !== card.id));
+          if (
+            result.draftCleanupFailed
+            || result.viewerSessionCleanupFailed
+            || result.subtreeCollectionFailed
+          ) {
+            Toast.warning('已移入回收站，但本地恢复数据可能未完整清理');
+          } else {
+            Toast.success('已移入回收站');
+          }
+        } catch (deleteError: any) {
+          runtimeLogger.error('删除图集归档卡片失败:', deleteError);
+          Toast.error(deleteError?.message || '删除失败');
+        }
+      },
     });
-  }, []);
+  }, [accountScope, closeTabByNodeId, libraryId]);
 
-  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    const card = menuState.card;
-    if (!card || !libraryId) return [];
-    return [
+  const openCardContextMenu = useCallback((event: React.MouseEvent, card: GalleryArchiveCard) => {
+    if (!libraryId) return;
+    const items: ViewerMenuItem[] = [
       {
         key: 'open',
         label: card.cardKind === 'collection' ? '打开归档' : '打开图集',
-        onClick: () => {
-          closeContextMenu();
-          openCard(card);
-        },
+        actionIcon: 'open',
+        onClick: () => openCard(card),
       },
       {
         key: 'locate-in-tree',
         label: '在目录树中定位',
+        actionIcon: 'locate-in-tree',
         onClick: () => {
-          closeContextMenu();
           locateNodeInDirectoryTree({ libraryId, nodeId: card.id });
         },
       },
       {
         key: 'props',
         label: '属性',
-        onClick: () => {
-          closeContextMenu();
-          void showNodeProperties({ id: card.id, label: card.title });
+        actionIcon: 'props',
+        onClick: async () => {
+          await showNodeProperties({ id: card.id, label: card.title });
         },
       },
       {
         key: 'delete',
         label: '删除',
+        actionIcon: 'delete',
         danger: true,
-        onClick: () => {
-          closeContextMenu();
-          openCompactConfirm({
-            title: '确认删除',
-            content: `确认将「${card.title || '未命名图集'}」移入回收站吗？`,
-            okButtonProps: { theme: 'solid', type: 'danger' },
-            okText: '删除',
-            cancelText: '取消',
-            centered: true,
-            onOk: async () => {
-              try {
-                const result = await softDeleteNodeSubtree({
-                  accountScope,
-                  ancestorId: card.id,
-                  libraryId,
-                });
-                result.deletedNodeIds.forEach(closeTabByNodeId);
-                setCards(prev => prev.filter(item => item.id !== card.id));
-                if (
-                  result.draftCleanupFailed
-                  || result.viewerSessionCleanupFailed
-                  || result.subtreeCollectionFailed
-                ) {
-                  Toast.warning('已移入回收站，但本地恢复数据可能未完整清理');
-                } else {
-                  Toast.success('已移入回收站');
-                }
-              } catch (deleteError: any) {
-                runtimeLogger.error('删除图集归档卡片失败:', deleteError);
-                Toast.error(deleteError?.message || '删除失败');
-              }
-            },
-          });
-        },
+        onClick: () => handleDeleteCard(card),
       },
     ];
-  }, [
-    closeContextMenu,
-    closeTabByNodeId,
-    libraryId,
-    menuState.card,
-    openCard,
-    showNodeProperties,
-    accountScope,
-  ]);
+    openMenu(event, items);
+  }, [handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties]);
 
   const createGalleryCard = useCallback((node: GalleryArchiveNode): GalleryArchiveCard => ({
     id: Number(node.id),
@@ -462,11 +430,6 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     detailQueueRef.current.push(cardId);
     pumpDetailQueue();
   }, [pumpDetailQueue]);
-
-  useEffect(() => {
-    if (active) return;
-    setMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
-  }, [active]);
 
   useEffect(() => {
     let cancelled = false;
@@ -650,34 +613,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
         </section>
         <FloatingViewerDock label="图集归档" title={title} icon="folder" />
       </GalleryArchiveViewerWrapper>
-      <Popover
-        trigger="custom"
-        visible={menuState.visible}
-        onClickOutSide={closeContextMenu}
-        position="bottomLeft"
-        showArrow={false}
-        spacing={4}
-        getPopupContainer={() => document.body}
-        content={(
-          <ContextMenu
-            items={contextMenuItems}
-            className="directory-context-menu"
-            onItemClick={closeContextMenu}
-          />
-        )}
-      >
-        <div
-          style={{
-            position: 'fixed',
-            left: menuState.x,
-            top: menuState.y,
-            width: 1,
-            height: 1,
-            pointerEvents: 'none',
-            zIndex: 9999,
-          }}
-        />
-      </Popover>
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
     </>
   );
 };

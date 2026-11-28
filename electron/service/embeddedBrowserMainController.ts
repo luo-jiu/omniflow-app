@@ -3686,6 +3686,7 @@ export function createEmbeddedBrowserMainController(
     const normalizedUrl = String(url || '').trim()
     if (!normalizedUrl) {
       emitEmbeddedBrowserTabState(normalizedTabId, view, {
+        isLoading: false,
         state: 'ready',
         title: getEmbeddedBrowserTitle(view) || '新标签页',
         url: embeddedBrowserLastCommittedUrls.get(normalizedTabId) || undefined,
@@ -3695,6 +3696,7 @@ export function createEmbeddedBrowserMainController(
     const currentUrl = embeddedBrowserLastCommittedUrls.get(normalizedTabId) || view.webContents.getURL()
     if (activateOnly && currentUrl === normalizedUrl) {
       emitEmbeddedBrowserTabState(normalizedTabId, view, {
+        isLoading: view.webContents.isLoading(),
         state: 'ready',
         url: currentUrl || undefined,
       })
@@ -3712,12 +3714,15 @@ export function createEmbeddedBrowserMainController(
       if (message.includes('ERR_ABORTED')) {
         return
       }
-      emitEmbeddedBrowserTabState(normalizedTabId, view, {
-        details: errorDetails,
-        state: 'error',
-        message: `页面加载失败：${message}`,
-        url: normalizedUrl,
-      })
+      if (embeddedBrowserViews.get(normalizedTabId) === view && !view.webContents.isDestroyed()) {
+        emitEmbeddedBrowserTabState(normalizedTabId, view, {
+          details: errorDetails,
+          ...(view.webContents.isLoading() ? {} : { isLoading: false }),
+          state: 'error',
+          message: `页面加载失败：${message}`,
+          url: normalizedUrl,
+        })
+      }
       throw error
     }
   }
@@ -3790,6 +3795,7 @@ export function createEmbeddedBrowserMainController(
       emitEmbeddedBrowserState({
         canGoBack: false,
         canGoForward: false,
+        isLoading: false,
         state: 'ready',
         tabId: normalizedTabId,
         title: '新标签页',

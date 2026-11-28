@@ -1,7 +1,8 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { IconCopy, IconDelete, IconEdit } from '@douyinfe/semi-icons';
 import { Button } from '@douyinfe/semi-ui';
+
+import OutlineIcon from '@/components/ui/outline-icon';
 
 import { AIServiceProviderIcon } from './AIServiceProviderLabel';
 import { AI_SERVICE_PROVIDER_BY_TYPE } from './ai-service.providers';
@@ -77,28 +78,31 @@ export default function AIServiceProfileRow({
           aria-label={`编辑${profile.name}`}
           className="ai-service-icon-action"
           disabled={disabled}
-          icon={<IconEdit />}
+          icon={<OutlineIcon name="pencil" variant="rounded" inheritColor />}
           theme="borderless"
           title="编辑"
+          type="tertiary"
           onClick={onEdit}
         />
         <Button
           aria-label={`复制${profile.name}`}
           className="ai-service-icon-action"
           disabled={disabled}
-          icon={<IconCopy />}
+          icon={<OutlineIcon name="copy" inheritColor />}
           loading={operatingId === `duplicate:${profile.id}`}
           theme="borderless"
           title="复制"
+          type="tertiary"
           onClick={onDuplicate}
         />
         <Button
           aria-label={`删除${profile.name}`}
           className="ai-service-icon-action is-danger"
           disabled={disabled}
-          icon={<IconDelete />}
+          icon={<OutlineIcon name="trash" variant="rounded" inheritColor />}
           theme="borderless"
           title="删除"
+          type="tertiary"
           onClick={onDelete}
         />
       </div>

@@ -1,14 +1,16 @@
 import { BrowserWindow, screen } from 'electron';
+import path from 'node:path';
 import type {
   SystemVideoWindowCommandPayload,
   SystemVideoWindowOpenPayload,
   SystemVideoWindowStatePayload,
 } from './systemVideoWindowTypes';
-import { createSystemVideoWindowDataUrl } from './systemVideoWindowHtml';
 
 type SystemVideoWindowControllerOptions = {
   getMainWindow: () => BrowserWindow | null;
   preloadPath: string;
+  rendererDist: string;
+  devServerUrl?: string;
 };
 
 export type SystemVideoWindowController = {
@@ -24,16 +26,17 @@ const DEFAULT_WIDTH = 560;
 const DEFAULT_HEIGHT = 360;
 const MIN_WIDTH = 360;
 const MIN_HEIGHT = 240;
+const READY_TIMEOUT_MS = 3000;
 
 export function createSystemVideoWindowController(
   options: SystemVideoWindowControllerOptions,
 ): SystemVideoWindowController {
   let videoWin: BrowserWindow | null = null;
-  let readyPromise: Promise<void> | null = null;
-  let readyResolve: (() => void) | null = null;
+  let readyPromise: Promise<boolean> | null = null;
+  let settleReady: ((ready: boolean) => void) | null = null;
   let lastState: SystemVideoWindowStatePayload | null = null;
 
-  function ensureCreated(): BrowserWindow | null {
+  function ensureCreated(): BrowserWindow {
     if (videoWin && !videoWin.isDestroyed()) {
       return videoWin;
     }
@@ -65,38 +68,53 @@ export function createSystemVideoWindowController(
     });
 
     videoWin = win;
-    readyPromise = new Promise<void>((resolve) => {
-      readyResolve = resolve;
+    readyPromise = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => failStartup(), READY_TIMEOUT_MS);
+      settleReady = (ready) => {
+        clearTimeout(timer);
+        settleReady = null;
+        resolve(ready);
+      };
     });
+
+    function failStartup() {
+      if (videoWin !== win || !settleReady) return;
+      settleReady(false);
+      if (!win.isDestroyed()) win.destroy();
+    }
 
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error('[system-video-window] render-process-gone', details);
+      if (!win.isDestroyed()) win.destroy();
     });
+    win.webContents.on('preload-error', failStartup);
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
     win.on('closed', () => {
-      if (videoWin === win) {
-        videoWin = null;
-        readyPromise = null;
-        readyResolve = null;
-      }
+      if (videoWin !== win) return;
+      settleReady?.(false);
+      videoWin = null;
+      readyPromise = null;
+      const state = lastState;
+      lastState = null;
       const main = options.getMainWindow();
-      if (main && !main.isDestroyed()) {
-        main.webContents.send('system-video-window:closed', lastState);
+      if (state && main && !main.isDestroyed()) {
+        main.webContents.send('system-video-window:closed', state);
       }
     });
 
-    void win.loadURL(createSystemVideoWindowDataUrl());
+    const loading = options.devServerUrl
+      ? win.loadURL(new URL('system-video.html', options.devServerUrl.replace(/\/?$/, '/')).href)
+      : win.loadFile(path.join(options.rendererDist, 'system-video.html'));
+    void loading.catch(failStartup);
     return win;
-  }
-
-  async function ensureReady(win: BrowserWindow) {
-    if (win.isDestroyed()) return;
-    if (readyPromise) await readyPromise;
   }
 
   async function open(payload: SystemVideoWindowOpenPayload) {
     const win = ensureCreated();
-    if (!win) return false;
+    const ready = await readyPromise;
+    if (!ready || win !== videoWin || win.isDestroyed()) return false;
     lastState = {
       currentTime: payload.currentTime,
       duration: payload.duration ?? 0,
@@ -105,14 +123,12 @@ export function createSystemVideoWindowController(
       muted: payload.muted,
       ended: false,
     };
-    await ensureReady(win);
-    if (!videoWin || videoWin.isDestroyed()) return false;
-    videoWin.setTitle(payload.title || '视频');
-    videoWin.webContents.send('system-video-window:host:init', payload);
-    if (!videoWin.isVisible()) {
-      videoWin.show();
+    win.setTitle(payload.title || '视频');
+    win.webContents.send('system-video-window:host:init', payload);
+    if (!win.isVisible()) {
+      win.show();
     }
-    videoWin.focus();
+    win.focus();
     return true;
   }
 
@@ -131,11 +147,7 @@ export function createSystemVideoWindowController(
   function markReady(fromWebContents: Electron.WebContents) {
     if (!videoWin || videoWin.isDestroyed()) return;
     if (fromWebContents !== videoWin.webContents) return;
-    if (readyResolve) {
-      const resolve = readyResolve;
-      readyResolve = null;
-      resolve();
-    }
+    settleReady?.(true);
   }
 
   function updateState(payload: SystemVideoWindowStatePayload) {
@@ -147,12 +159,13 @@ export function createSystemVideoWindowController(
   }
 
   function destroy() {
+    settleReady?.(false);
     if (videoWin && !videoWin.isDestroyed()) {
       videoWin.destroy();
     }
     videoWin = null;
     readyPromise = null;
-    readyResolve = null;
+    lastState = null;
   }
 
   return {

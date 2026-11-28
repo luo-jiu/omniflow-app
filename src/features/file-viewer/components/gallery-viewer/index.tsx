@@ -1,16 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Spin, Toast, Tooltip } from '@douyinfe/semi-ui';
-import {
-  IconChevronLeft,
-  IconChevronRight,
-  IconCrop,
-  IconInfoCircle,
-  IconRefresh2,
-  IconRotate,
-  IconSearchStroked,
-} from '@douyinfe/semi-icons';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { GalleryViewerWrapper } from './style';
+import { retainGalleryThumbnail } from './gallery-thumbnail-retention';
+import { useImageThumbnails } from '@/features/file-viewer/hooks/use-image-thumbnails';
 import {
   GALLERY_VIEWER_SESSION_ESTIMATED_BYTES,
   GALLERY_VIEWER_SESSION_SCHEMA_VERSION,
@@ -22,7 +17,11 @@ import ImageCropOverlay from '../image-crop-overlay';
 import {
   batchGetFileLinks,
   getChildrenByNodeId,
+  getFileLink,
 } from '@/features/file-explorer/services/file.api';
+import { downloadUrlToDesktopPath, pickDownloadDirectoryFromDesktop } from '@/features/file-explorer/services/desktop-download.api';
+import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
+import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import {
   createDefaultCropSelection,
   getDisplayedImageBounds,
@@ -37,6 +36,7 @@ import {
   parkGlobalVideoElement,
 } from '@/features/file-viewer/services/global-video-elements';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
+import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import {
   FLOATING_VIDEO_RETENTION_PIP_MASK,
   FLOATING_VIDEO_RETENTION_PLAYING_MASK,
@@ -46,6 +46,8 @@ import { isLibraryWorkspaceRoute } from '@/features/file-viewer/utils/media-rout
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
+import { useImageWheelGesture } from '@/features/file-viewer/hooks/use-image-wheel-gesture';
+import { API_CONFIG } from '@/config/api';
 
 interface GalleryViewerProps {
   accountScope: string | null;
@@ -97,6 +99,11 @@ interface GalleryImagePreview {
   previewPath?: string;
 }
 
+interface ImageLoadAttempt {
+  revision: number;
+  status: 'requesting' | 'loading' | 'failed' | 'ready';
+}
+
 type ViewerZoomShortcutAction = 'zoom-in' | 'zoom-out' | 'reset';
 type ExifValue = string | number | number[] | undefined;
 
@@ -123,14 +130,12 @@ const VIDEO_EXTENSIONS = new Set([
   'ogv',
   '3gp',
 ]);
-const PREFETCH_FIRST_MEDIA_COUNT = 48;
-const HEIC_PREVIEW_PREFETCH_COUNT = PREFETCH_FIRST_MEDIA_COUNT;
 const KEEP_ALIVE_IMAGE_LIMIT = 12;
 const GRID_BASE_CARD_WIDTH = 160;
 const GRID_MIN_CARD_SCALE = 0.88;
 const GRID_GAP = 14;
 const GRID_HORIZONTAL_PADDING = 48;
-const GRID_VERTICAL_OVERSCAN_ROWS = 3;
+const GALLERY_LINK_EXPIRY_MINUTES = 240;
 const IMAGE_ZOOM_MIN = 0.2;
 const IMAGE_ZOOM_MAX = 6;
 const TIFF_TYPE_BYTE = 1;
@@ -470,14 +475,18 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
+  const { registerGalleryGridReturn } = useLibraryWorkspaceControls();
   const title = useMemo(() => normalizeGalleryTitle(fileName), [fileName]);
+  const galleryScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
   const [items, setItems] = useState<GalleryMediaItem[]>([]);
   const imageCount = useMemo(() => items.reduce((count, item) => count + Number(item.kind === 'image'), 0), [items]);
   const [linkMap, setLinkMap] = useState<Map<number, string>>(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [loadedThumbIds, setLoadedThumbIds] = useState<Set<number>>(() => new Set());
+  const [loadedThumbUrls, setLoadedThumbUrls] = useState<Map<number, string>>(() => new Map());
+  const [retainedThumbnails, setRetainedThumbnails] = useState<Map<number, number>>(() => new Map());
+  const [imageLoadAttempts, setImageLoadAttempts] = useState<Map<number, ImageLoadAttempt>>(() => new Map());
   const [imageZoom, setImageZoom] = useState(1);
   const [imageRotateSteps, setImageRotateSteps] = useState(0);
   const [imageOffset, setImageOffset] = useState<Point>({ x: 0, y: 0 });
@@ -504,8 +513,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const [gridViewportHeight, setGridViewportHeight] = useState(0);
   const [gridColumnCount, setGridColumnCount] = useState(1);
   const [gridCardWidth, setGridCardWidth] = useState(GRID_BASE_CARD_WIDTH);
+  const imageLoadAttemptsRef = useRef(imageLoadAttempts);
   const requestedLinkIdsRef = useRef<Set<number>>(new Set());
-  const requestedLinkGenerationsRef = useRef<Map<number, number>>(new Map());
   const linkMapRef = useRef<Map<number, string>>(new Map());
   const imagePreviewMapRef = useRef<Map<number, GalleryImagePreview>>(new Map());
   const requestedImagePreviewIdsRef = useRef<Set<number>>(new Set());
@@ -517,6 +526,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const gridScrollRatioRef = useRef<number | null>(null);
   const gridScrollFrameRef = useRef<number | null>(null);
   const gridRestoreFrameRef = useRef<number | null>(null);
+  const detailRootRef = useRef<HTMLDivElement | null>(null);
   const imageStageRef = useRef<HTMLDivElement | null>(null);
   const detailImageRef = useRef<HTMLImageElement | null>(null);
   const videoHostRef = useRef<HTMLDivElement | null>(null);
@@ -524,7 +534,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const videoMountTokenRef = useRef<number | null>(null);
   const activeRef = useRef(active);
   const activeIndexRef = useRef<number | null>(activeIndex);
-  const galleryLoadedRef = useRef(false);
+  const loadedGalleryScopeRef = useRef<string | null>(null);
   const gridCardWidthRef = useRef(gridCardWidth);
   const gridColumnCountRef = useRef(gridColumnCount);
   const imageOffsetRef = useRef(imageOffset);
@@ -541,11 +551,14 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     snapshot: GalleryViewerSessionSnapshot;
   } | null>(null);
   const activeItem = activeIndex === null ? null : items[activeIndex] ?? null;
+  const activeImageAttempt = activeItem?.kind === 'image' ? imageLoadAttempts.get(activeItem.id) : undefined;
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, activeItem?.id ?? folderNodeId, libraryId, reloadToken);
+  const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const activeUrl = activeItem ? linkMap.get(activeItem.id) || '' : '';
   const activeImagePreview = activeItem ? imagePreviewMap.get(activeItem.id) || null : null;
-  const activeDisplayUrl = isHeicMediaItem(activeItem)
-    ? activeImagePreview?.previewUrl || ''
-    : activeUrl;
+  const activeImageUnavailable = activeImageAttempt?.status === 'failed' || activeImageAttempt?.status === 'requesting';
+  const activeDisplayUrl = activeImageUnavailable ? ''
+    : isHeicMediaItem(activeItem) ? activeImagePreview?.previewUrl || '' : activeUrl;
   const activeVideoKey = activeItem?.kind === 'video'
     ? `gallery-video:${tabId}:${activeItem.id}`
     : null;
@@ -605,7 +618,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, []);
 
   const captureGallerySnapshot = useCallback((): GalleryViewerSessionSnapshot | null => {
-    if (!galleryLoadedRef.current) return null;
+    if (loadedGalleryScopeRef.current !== galleryScopeKey) return null;
     const currentItems = itemsRef.current;
     const currentIndex = activeIndexRef.current;
     const currentItem = currentIndex == null ? null : currentItems[currentIndex] ?? null;
@@ -639,7 +652,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       imageRotateSteps: imageRotateStepsRef.current,
       imageZoom: imageZoomRef.current,
     };
-  }, []);
+  }, [galleryScopeKey]);
 
   const restoreGallerySnapshot = useCallback((payload: GalleryViewerSessionSnapshot) => {
     const snapshot = parseGalleryViewerSessionSnapshot(payload);
@@ -698,17 +711,21 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     return mountedRef.current && previewGenerationRef.current === generation;
   }, []);
 
+  const recordImageAttempt = useCallback((id: number, attempt: ImageLoadAttempt) => {
+    const next = new Map(imageLoadAttemptsRef.current).set(id, attempt);
+    imageLoadAttemptsRef.current = next;
+    setImageLoadAttempts(next);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     const requestedLinkIds = requestedLinkIdsRef.current;
-    const requestedLinkGenerations = requestedLinkGenerationsRef.current;
     const requestedImagePreviewIds = requestedImagePreviewIdsRef.current;
     const requestedImagePreviewGenerations = requestedImagePreviewGenerationsRef.current;
     return () => {
       mountedRef.current = false;
       previewGenerationRef.current += 1;
       requestedLinkIds.clear();
-      requestedLinkGenerations.clear();
       requestedImagePreviewIds.clear();
       requestedImagePreviewGenerations.clear();
     };
@@ -717,21 +734,26 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   useEffect(() => {
     previewGenerationRef.current += 1;
     requestedLinkIdsRef.current.clear();
-    requestedLinkGenerationsRef.current.clear();
     requestedImagePreviewIdsRef.current.clear();
     requestedImagePreviewGenerationsRef.current.clear();
-  }, [folderNodeId, libraryId, reloadToken]);
+  }, [accountScope, folderNodeId, libraryId, reloadToken]);
 
   const prepareHeicPreview = useCallback(async (
     item: GalleryMediaItem,
     sourceUrl: string,
+    recovering = false,
   ): Promise<GalleryImagePreview | null> => {
     if (!libraryId || !isHeicMediaItem(item) || !sourceUrl) return null;
     const existing = imagePreviewMapRef.current.get(item.id);
     if (existing) return existing;
     if (requestedImagePreviewIdsRef.current.has(item.id)) return null;
+    const attempt = imageLoadAttemptsRef.current.get(item.id);
+    if (!recovering && (attempt?.status === 'failed' || attempt?.status === 'requesting')) return null;
     const api = window.electronAPI?.prepareImagePreview;
-    if (!api) return null;
+    if (!api) {
+      if (!recovering) recordImageAttempt(item.id, { revision: attempt?.revision ?? 0, status: 'failed' });
+      return null;
+    }
 
     requestedImagePreviewIdsRef.current.add(item.id);
     const requestGeneration = previewGenerationRef.current;
@@ -756,12 +778,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         previewUrl: nextPreviewUrl,
         previewPath: result.previewPath,
       };
-      setImagePreviewMap((prev) => {
-        const next = new Map(prev);
-        next.set(item.id, preview);
-        imagePreviewMapRef.current = next;
-        return next;
-      });
+      const nextPreviews = new Map(imagePreviewMapRef.current).set(item.id, preview);
+      imagePreviewMapRef.current = nextPreviews;
+      setImagePreviewMap(nextPreviews);
       setImagePreviewErrorMap((prev) => {
         if (!prev.has(item.id)) return prev;
         const next = new Map(prev);
@@ -777,6 +796,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         next.set(item.id, message);
         return next;
       });
+      if (!recovering) recordImageAttempt(item.id, { revision: attempt?.revision ?? 0, status: 'failed' });
       runtimeLogger.warn('生成 HEIC 预览失败:', previewError);
       return null;
     } finally {
@@ -785,7 +805,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         requestedImagePreviewIdsRef.current.delete(item.id);
       }
     }
-  }, [isPreviewGenerationCurrent, libraryId]);
+  }, [isPreviewGenerationCurrent, libraryId, recordImageAttempt]);
 
   const ensureLinksFor = useCallback(async (
     targetItems: GalleryMediaItem[],
@@ -793,65 +813,54 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   ) => {
     if (!libraryId || targetItems.length === 0) return;
     const requestGeneration = previewGenerationRef.current;
-    const previewLinks = new Map<number, string>();
-    targetItems.forEach((item) => {
-      const existingUrl = linkMapRef.current.get(item.id);
-      if (existingUrl) previewLinks.set(item.id, existingUrl);
-    });
-    const missingIds = targetItems
-      .map(item => item.id)
-      .filter((id) => {
+    const missingItems = targetItems
+      .filter(({ id }) => {
+        const status = imageLoadAttemptsRef.current.get(id)?.status;
+        if (status === 'requesting' || status === 'failed') return false;
         if (linkMapRef.current.has(id) || requestedLinkIdsRef.current.has(id)) return false;
         requestedLinkIdsRef.current.add(id);
-        requestedLinkGenerationsRef.current.set(id, requestGeneration);
         return true;
       });
-    if (missingIds.length > 0) {
+    if (missingItems.length > 0) {
+      let nextLinks = new Map<number, string>();
       try {
-        const nextLinks = await batchGetFileLinks({
+        nextLinks = await batchGetFileLinks({
           libraryId,
-          nodeIds: missingIds,
-          expiry: 240,
+          nodeIds: missingItems.map(item => item.id),
+          expiry: GALLERY_LINK_EXPIRY_MINUTES,
         });
-        if (!isPreviewGenerationCurrent(requestGeneration)) return;
-        const returnedIds = new Set<number>();
-        setLinkMap((prev) => {
-          const next = new Map(prev);
-          nextLinks.forEach((url, nodeId) => {
-            returnedIds.add(nodeId);
-            next.set(nodeId, url);
-            previewLinks.set(nodeId, url);
-          });
-          linkMapRef.current = next;
-          return next;
-        });
-        missingIds
-          .filter(id => !returnedIds.has(id))
-          .forEach((id) => {
-            if (requestedLinkGenerationsRef.current.get(id) === requestGeneration) {
-              requestedLinkGenerationsRef.current.delete(id);
-              requestedLinkIdsRef.current.delete(id);
-            }
-          });
       } catch (loadError) {
-        missingIds.forEach((id) => {
-          if (requestedLinkGenerationsRef.current.get(id) === requestGeneration) {
-            requestedLinkGenerationsRef.current.delete(id);
-            requestedLinkIdsRef.current.delete(id);
-          }
-        });
         runtimeLogger.error('加载图集媒体链接失败:', loadError);
+      }
+      if (!isPreviewGenerationCurrent(requestGeneration)) return;
+      const next = new Map(linkMapRef.current);
+      const nextAttempts = new Map(imageLoadAttemptsRef.current);
+      let hasFailure = false;
+      for (const { id, kind } of missingItems) {
+        requestedLinkIdsRef.current.delete(id);
+        const url = nextLinks.get(id);
+        if (url) {
+          next.set(id, url);
+        } else if (kind === 'image') {
+          hasFailure = true;
+          nextAttempts.set(id, { revision: 0, status: 'failed' });
+        }
+      }
+      linkMapRef.current = next;
+      setLinkMap(next);
+      if (hasFailure) {
+        imageLoadAttemptsRef.current = nextAttempts;
+        setImageLoadAttempts(nextAttempts);
       }
     }
     if (options?.prepareHeicPreview) {
       const heicItems = targetItems
         .filter(item => isHeicMediaItem(item))
-        .filter(item => !imagePreviewMapRef.current.has(item.id))
-        .slice(0, HEIC_PREVIEW_PREFETCH_COUNT);
+        .filter(item => !imagePreviewMapRef.current.has(item.id));
       void (async () => {
         for (const item of heicItems) {
           if (!isPreviewGenerationCurrent(requestGeneration)) return;
-          const sourceUrl = previewLinks.get(item.id) || linkMapRef.current.get(item.id);
+          const sourceUrl = linkMapRef.current.get(item.id);
           if (sourceUrl) {
             await prepareHeicPreview(item, sourceUrl);
           }
@@ -860,10 +869,92 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     }
   }, [isPreviewGenerationCurrent, libraryId, prepareHeicPreview]);
 
+  const retryImage = useCallback(async (item: GalleryMediaItem) => {
+    if (!libraryId) return;
+    const previous = imageLoadAttemptsRef.current.get(item.id);
+    if (previous?.status === 'requesting') return;
+    const revision = (previous?.revision ?? 0) + 1;
+    const generation = previewGenerationRef.current;
+    recordImageAttempt(item.id, { revision, status: 'requesting' });
+    setLoadedThumbUrls(prev => {
+      if (!prev.has(item.id)) return prev;
+      const next = new Map(prev);
+      next.delete(item.id);
+      return next;
+    });
+    setRetainedThumbnails(prev => {
+      if (!prev.has(item.id)) return prev;
+      const next = new Map(prev);
+      next.delete(item.id);
+      return next;
+    });
+    if (isHeicMediaItem(item)) {
+      const nextPreviews = new Map(imagePreviewMapRef.current);
+      nextPreviews.delete(item.id);
+      imagePreviewMapRef.current = nextPreviews;
+      setImagePreviewMap(nextPreviews);
+    }
+
+    try {
+      const links = await batchGetFileLinks({
+        libraryId,
+        nodeIds: [item.id],
+        expiry: GALLERY_LINK_EXPIRY_MINUTES,
+      });
+      if (!isPreviewGenerationCurrent(generation)) return;
+      const url = links.get(item.id);
+      if (url) {
+        const nextLinks = new Map(linkMapRef.current).set(item.id, url);
+        linkMapRef.current = nextLinks;
+        setLinkMap(nextLinks);
+        const ready = !isHeicMediaItem(item) || await prepareHeicPreview(item, url, true);
+        if (!isPreviewGenerationCurrent(generation)) return;
+        if (ready) {
+          recordImageAttempt(item.id, { revision, status: 'loading' });
+          return;
+        }
+      }
+    } catch (loadError) {
+      if (!isPreviewGenerationCurrent(generation)) return;
+      runtimeLogger.warn('重试加载图集图片失败:', loadError);
+    }
+    recordImageAttempt(item.id, { revision, status: 'failed' });
+  }, [isPreviewGenerationCurrent, libraryId, prepareHeicPreview, recordImageAttempt]);
+
+  const viewGeneration = previewGenerationRef.current;
+  const isCurrentImageAttempt = (item: GalleryMediaItem, url: string, revision: number) => {
+    if (!isPreviewGenerationCurrent(viewGeneration)) return false;
+    const attempt = imageLoadAttemptsRef.current.get(item.id);
+    if ((attempt?.revision ?? 0) !== revision || attempt?.status === 'requesting' || attempt?.status === 'failed') {
+      return false;
+    }
+    const currentUrl = isHeicMediaItem(item)
+      ? imagePreviewMapRef.current.get(item.id)?.previewUrl
+      : linkMapRef.current.get(item.id);
+    return currentUrl === url;
+  };
+
+  const handleImageError = (item: GalleryMediaItem, url: string, revision: number) => {
+    if (!isCurrentImageAttempt(item, url, revision)) return;
+    if (imageLoadAttemptsRef.current.get(item.id)?.status === 'loading') {
+      recordImageAttempt(item.id, { revision, status: 'failed' });
+    } else {
+      void retryImage(item);
+    }
+  };
+
+  const handleImageLoad = (item: GalleryMediaItem, url: string, revision: number) => {
+    if (!isCurrentImageAttempt(item, url, revision)) return false;
+    if (imageLoadAttemptsRef.current.get(item.id)?.status === 'loading') {
+      recordImageAttempt(item.id, { revision, status: 'ready' });
+    }
+    return true;
+  };
+
   useEffect(() => {
     let cancelled = false;
     async function loadGallery() {
-      galleryLoadedRef.current = false;
+      loadedGalleryScopeRef.current = null;
       if (!folderNodeId || !libraryId) {
         setItems([]);
         setLoading(false);
@@ -878,12 +969,14 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       const emptyLinks = new Map<number, string>();
       linkMapRef.current = emptyLinks;
       setLinkMap(emptyLinks);
-      setLoadedThumbIds(new Set());
+      setLoadedThumbUrls(new Map());
+      setRetainedThumbnails(new Map());
+      imageLoadAttemptsRef.current = new Map();
+      setImageLoadAttempts(imageLoadAttemptsRef.current);
       gridScrollTopRef.current = 0;
       gridScrollRatioRef.current = null;
       setGridScrollTop(0);
       requestedLinkIdsRef.current.clear();
-      requestedLinkGenerationsRef.current.clear();
       imagePreviewMapRef.current = new Map();
       setImagePreviewMap(new Map());
       setImagePreviewErrorMap(new Map());
@@ -917,15 +1010,14 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             return acc;
           }, []);
         itemsRef.current = nextItems;
+        loadedGalleryScopeRef.current = galleryScopeKey;
         setItems(nextItems);
-        galleryLoadedRef.current = true;
         const pendingRestore = pendingSessionRestoreRef.current;
         if (pendingRestore?.resourceNodeId === folderNodeId) {
           applyRestoredSnapshot(pendingRestore.snapshot, nextItems);
         } else {
           pendingSessionRestoreRef.current = null;
         }
-        void ensureLinksFor(nextItems.slice(0, PREFETCH_FIRST_MEDIA_COUNT), { prepareHeicPreview: true });
       } catch (loadError) {
         if (cancelled) return;
         runtimeLogger.error('加载图集失败:', loadError);
@@ -940,7 +1032,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [applyRestoredSnapshot, ensureLinksFor, folderNodeId, libraryId, reloadToken]);
+  }, [applyRestoredSnapshot, folderNodeId, galleryScopeKey, libraryId]);
 
   useEffect(() => {
     const pendingImageRestore = pendingImageRestoreRef.current;
@@ -970,40 +1062,13 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 
   useEffect(() => {
     if (!activeItem) return;
-    void ensureLinksFor([activeItem]);
-    const start = Math.max((activeIndex ?? 0) - 2, 0);
-    const end = Math.min((activeIndex ?? 0) + 3, items.length);
-    void ensureLinksFor(items.slice(start, end), { prepareHeicPreview: true });
-  }, [activeIndex, activeItem, ensureLinksFor, items]);
+    void ensureLinksFor([activeItem], { prepareHeicPreview: true });
+  }, [activeItem, ensureLinksFor]);
 
   useEffect(() => {
     if (!activeItem || !activeUrl || !isHeicMediaItem(activeItem)) return;
     void prepareHeicPreview(activeItem, activeUrl);
   }, [activeItem, activeUrl, prepareHeicPreview]);
-
-  useEffect(() => {
-    if (items.length === 0 || linkMap.size === 0) return;
-    const candidates = items
-      .slice(0, PREFETCH_FIRST_MEDIA_COUNT)
-      .filter(item => isHeicMediaItem(item))
-      .filter(item => Boolean(linkMap.get(item.id)))
-      .filter(item => !imagePreviewMap.has(item.id))
-      .filter(item => !requestedImagePreviewIdsRef.current.has(item.id));
-    if (candidates.length === 0) return;
-    let cancelled = false;
-    void (async () => {
-      for (const item of candidates) {
-        if (cancelled) return;
-        if (imagePreviewMapRef.current.has(item.id)) continue;
-        const sourceUrl = linkMapRef.current.get(item.id) || linkMap.get(item.id) || '';
-        if (!sourceUrl) continue;
-        await prepareHeicPreview(item, sourceUrl);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [imagePreviewMap, items, linkMap, prepareHeicPreview]);
 
   useEffect(() => {
     if (!activeItem || activeItem.kind !== 'image' || !activeDisplayUrl) return;
@@ -1243,7 +1308,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, [activeItem, tabId]);
 
   const openDetail = useCallback((index: number) => {
-    const nextItem = items[index];
+    const nextItem = itemsRef.current[index];
     if (!nextItem) return;
     if (gridScrollRef.current) {
       const grid = gridScrollRef.current;
@@ -1253,13 +1318,21 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     }
     releaseCurrentVideoIfNeeded(nextItem.id);
     setActiveIndex(index);
-    void ensureLinksFor([nextItem], { prepareHeicPreview: true });
-  }, [ensureLinksFor, items, releaseCurrentVideoIfNeeded]);
+  }, [releaseCurrentVideoIfNeeded]);
 
   const closeDetail = useCallback(() => {
     releaseCurrentVideoIfNeeded();
     setActiveIndex(null);
   }, [releaseCurrentVideoIfNeeded]);
+
+  useLayoutEffect(() => {
+    if (!active || !activeItem || loading || error) return;
+    return registerGalleryGridReturn?.({
+      tabId,
+      disabled: cropMode || cropApplying,
+      onReturn: closeDetail,
+    });
+  }, [active, activeItem, closeDetail, cropApplying, cropMode, error, loading, registerGalleryGridReturn, tabId]);
 
   const moveDetail = useCallback((delta: number) => {
     if (cropMode || cropApplying) return;
@@ -1278,6 +1351,11 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     setCropSelection(null);
   }, []);
 
+  const rotateImage = useCallback(() => {
+    if (cropMode || cropApplying) return;
+    setImageRotateSteps(prev => (prev + 1) % 4);
+  }, [cropApplying, cropMode]);
+
   const applyImageZoomShortcut = useCallback((action: ViewerZoomShortcutAction) => {
     if (!active || activeIndex === null || activeItem?.kind !== 'image' || cropMode) return;
     if (action === 'zoom-in') {
@@ -1291,9 +1369,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     resetImageView();
   }, [active, activeIndex, activeItem?.kind, cropMode, resetImageView]);
 
+  const cancelCropMode = useCallback(() => {
+    if (cropApplying) return;
+    setCropMode(false);
+    setCropBounds(null);
+    setCropSelection(null);
+  }, [cropApplying]);
+
   useEffect(() => {
     if (!active || activeIndex === null) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (fallback || event.defaultPrevented) return;
       const target = event.target;
       if (target instanceof HTMLElement) {
         const tagName = target.tagName;
@@ -1304,11 +1390,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       if (cropMode) {
         if (event.key === 'Escape') {
           event.preventDefault();
-          if (!cropApplying) {
-            setCropMode(false);
-            setCropBounds(null);
-            setCropSelection(null);
-          }
+          cancelCropMode();
         }
         return;
       }
@@ -1350,7 +1432,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, activeIndex, activeItem?.kind, applyImageZoomShortcut, closeDetail, cropApplying, cropMode, moveDetail]);
+  }, [active, activeIndex, activeItem?.kind, applyImageZoomShortcut, cancelCropMode, closeDetail, cropMode, fallback, moveDetail]);
 
   const toggleVideoPlay = useCallback(() => {
     const video = videoRef.current;
@@ -1371,16 +1453,22 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     setVideoState(prev => ({ ...prev, currentTime: next }));
   }, []);
 
-  const handleImageWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (activeItem?.kind !== 'image') return;
-    event.preventDefault();
-    if (cropMode) return;
-    const direction = event.deltaY > 0 ? -1 : 1;
-    setImageZoom(prev => clamp(prev + direction * prev * 0.1, IMAGE_ZOOM_MIN, IMAGE_ZOOM_MAX));
-  }, [activeItem?.kind, cropMode]);
+  useImageWheelGesture({
+    stageRef: imageStageRef,
+    imageRef: detailImageRef,
+    zoomRef: imageZoomRef,
+    offsetRef: imageOffsetRef,
+    active: active && activeItem?.kind === 'image',
+    blocked: cropMode || cropApplying || metadataVisible || Boolean(fallback),
+    rotateSteps: imageRotateSteps,
+    minZoom: IMAGE_ZOOM_MIN,
+    maxZoom: IMAGE_ZOOM_MAX,
+    setZoom: setImageZoom,
+    setOffset: setImageOffset,
+  });
 
   const handleImageMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (activeItem?.kind !== 'image' || cropMode || event.button !== 0) return;
+    if (activeItem?.kind !== 'image' || cropMode || event.button !== 0 || event.ctrlKey) return;
     setIsImageDragging(true);
     setImageDragAnchor({
       x: event.clientX - imageOffset.x,
@@ -1429,15 +1517,61 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     setCropMode(true);
   }, [activeDisplayUrl, activeItem, imageNaturalSize.height, imageNaturalSize.width, imageRotateSteps]);
 
-  const cancelCropMode = useCallback(() => {
-    if (cropApplying) return;
-    setCropMode(false);
-    setCropBounds(null);
-    setCropSelection(null);
-  }, [cropApplying]);
+  const openMediaContextMenu = useCallback((event: React.MouseEvent, item: GalleryMediaItem, fromDetail: boolean) => {
+    if (libraryId === null) return;
+    const menuItems: ViewerMenuItem[] = [];
+    if (!fromDetail) {
+      menuItems.push(
+        {
+          key: 'preview', label: '在图集中预览', actionIcon: 'open',
+          onClick: () => {
+            const index = itemsRef.current.findIndex(candidate => candidate.id === item.id);
+            if (index !== -1) openDetail(index);
+          },
+        },
+        { key: 'preview-divider', type: 'divider' },
+      );
+    } else if (item.kind === 'image') {
+      const canCrop = Boolean(activeDisplayUrl)
+        && imageRotateSteps === 0
+        && imageNaturalSize.width > 0 && imageNaturalSize.height > 0
+        && isCropBoundsUsable(getDisplayedImageBounds(imageStageRef.current, detailImageRef.current));
+      menuItems.push(
+        { key: 'reset-view', label: '重置视图', actionIcon: 'reset-view', onClick: resetImageView },
+        { key: 'rotate-right', label: '顺时针旋转 90°', actionIcon: 'rotate-right', onClick: rotateImage },
+        { key: 'crop', label: '裁剪为副本', actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
+        { key: 'image-tools-divider', type: 'divider' },
+      );
+    }
+    menuItems.push(
+      {
+        key: 'download', label: '下载原文件', actionIcon: 'download',
+        onClick: async () => {
+          const generation = previewGenerationRef.current;
+          const isCurrent = () => activeRef.current && isPreviewGenerationCurrent(generation);
+          const directory = await pickDownloadDirectoryFromDesktop();
+          if (directory.canceled || !directory.directoryPath || !isCurrent()) return;
+          const url = await getFileLink(item.id, libraryId);
+          if (!isCurrent()) return;
+          if (!url) throw new Error('无法获取原文件访问地址');
+          await downloadUrlToDesktopPath(url, directory.directoryPath, item.title);
+          if (isCurrent()) Toast.success(`下载完成：${item.title}`);
+        },
+      },
+      {
+        key: 'locate-in-tree', label: '在目录树中定位', actionIcon: 'locate-in-tree',
+        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: item.id }),
+      },
+      {
+        key: 'props', label: '属性', actionIcon: 'props',
+        onClick: async () => { await showNodeProperties({ id: item.id, label: item.title }); },
+      },
+    );
+    openMenu(event, menuItems);
+  }, [activeDisplayUrl, enterCropMode, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties]);
 
   const applyCrop = useCallback(async () => {
-    if (!activeItem || activeItem.kind !== 'image' || !activeDisplayUrl || !cropSelection || !folderNodeId || !libraryId) {
+    if (cropApplying || !activeItem || activeItem.kind !== 'image' || !activeDisplayUrl || !cropSelection || !folderNodeId || !libraryId) {
       return;
     }
     const imageRect = getImageRectInContainer(imageStageRef.current, detailImageRef.current);
@@ -1480,7 +1614,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           return next;
         });
         setActiveIndex(index => (index === null ? index : index + 1));
-        void ensureLinksFor([createdItem]);
       }
       Toast.success('已保存裁剪副本');
       setCropMode(false);
@@ -1492,31 +1625,32 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     } finally {
       setCropApplying(false);
     }
-  }, [activeDisplayUrl, activeIndex, activeItem, cropSelection, ensureLinksFor, folderNodeId, imageNaturalSize, libraryId]);
+  }, [activeDisplayUrl, activeIndex, activeItem, cropApplying, cropSelection, folderNodeId, imageNaturalSize, libraryId]);
 
   const getImageDisplayUrl = useCallback((item: GalleryMediaItem): string => {
     if (item.kind !== 'image') return '';
+    const status = imageLoadAttempts.get(item.id)?.status;
+    if (status === 'failed' || status === 'requesting') return '';
     if (isHeicMediaItem(item)) {
       return imagePreviewMap.get(item.id)?.previewUrl || '';
     }
     return linkMap.get(item.id) || '';
-  }, [imagePreviewMap, linkMap]);
+  }, [imageLoadAttempts, imagePreviewMap, linkMap]);
 
   const gridWindow = useMemo(() => {
     const rowStride = gridCardWidth + GRID_GAP;
     const totalRows = Math.ceil(items.length / Math.max(gridColumnCount, 1));
-    const firstVisibleRow = Math.max(0, Math.floor(gridScrollTop / Math.max(rowStride, 1)) - GRID_VERTICAL_OVERSCAN_ROWS);
-    const visibleRowCount = Math.max(
-      GRID_VERTICAL_OVERSCAN_ROWS * 2 + 1,
-      Math.ceil(gridViewportHeight / Math.max(rowStride, 1)) + GRID_VERTICAL_OVERSCAN_ROWS * 2,
-    );
-    const lastVisibleRow = Math.min(totalRows, firstVisibleRow + visibleRowCount);
-    const startIndex = firstVisibleRow * gridColumnCount;
-    const endIndex = Math.min(items.length, lastVisibleRow * gridColumnCount);
+    const firstVisibleRow = Math.min(totalRows, Math.floor(gridScrollTop / rowStride));
+    const nextVisibleRow = Math.min(totalRows, Math.max(firstVisibleRow + 1, Math.ceil((gridScrollTop + gridViewportHeight) / rowStride)));
+    const bufferRows = Math.max(1, Math.ceil(gridViewportHeight / rowStride));
+    const startRow = Math.max(0, firstVisibleRow - bufferRows);
+    const endRow = Math.min(totalRows, nextVisibleRow + bufferRows);
     return {
-      endIndex,
-      offsetTop: firstVisibleRow * rowStride,
-      startIndex,
+      startIndex: startRow * gridColumnCount,
+      endIndex: Math.min(items.length, endRow * gridColumnCount),
+      firstVisibleIndex: firstVisibleRow * gridColumnCount,
+      afterVisibleIndex: Math.min(items.length, nextVisibleRow * gridColumnCount),
+      offsetTop: startRow * rowStride,
       totalHeight: totalRows > 0 ? totalRows * gridCardWidth + Math.max(totalRows - 1, 0) * GRID_GAP : 0,
     };
   }, [gridCardWidth, gridColumnCount, gridScrollTop, gridViewportHeight, items]);
@@ -1525,10 +1659,47 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     items.slice(gridWindow.startIndex, gridWindow.endIndex)
   ), [gridWindow.endIndex, gridWindow.startIndex, items]);
 
+  const shouldLoadThumbnails = active && !loading && activeIndex === null && loadedGalleryScopeRef.current === galleryScopeKey;
+  const thumbnailTargetIds = useMemo(() => {
+    if (!shouldLoadThumbnails) return [];
+    const { startIndex, firstVisibleIndex, afterVisibleIndex, endIndex } = gridWindow;
+    return [
+      ...items.slice(firstVisibleIndex, afterVisibleIndex),
+      ...items.slice(afterVisibleIndex, endIndex),
+      ...items.slice(startIndex, firstVisibleIndex).reverse(),
+    ].filter(item => item.kind === 'image').map(item => item.id);
+  }, [gridWindow, items, shouldLoadThumbnails]);
+  const { thumbnails, retryThumbnail, thumbnailLoadFailed, invalidateThumbnail } = useImageThumbnails({
+    scopeKey: galleryScopeKey,
+    libraryId,
+    targetIds: thumbnailTargetIds,
+  });
+
+  const gridItemIndices = useMemo(() => new Map(items.map((item, index) => [item.id, index])), [items]);
+  const gridCardIndices = useMemo(() => {
+    const indices = gridWindowItems.map((_, offset) => gridWindow.startIndex + offset);
+    for (const id of retainedThumbnails.keys()) {
+      const index = gridItemIndices.get(id);
+      if (index !== undefined && (index < gridWindow.startIndex || index >= gridWindow.endIndex)) {
+        indices.push(index);
+      }
+    }
+    // 保活卡片离开窗口后仍留在原父节点，返回时可复用同一个 img。
+    return indices.sort((left, right) => left - right);
+  }, [gridItemIndices, gridWindow.endIndex, gridWindow.startIndex, gridWindowItems, retainedThumbnails]);
+
   useEffect(() => {
-    if (gridWindowItems.length === 0) return;
-    void ensureLinksFor(gridWindowItems, { prepareHeicPreview: true });
-  }, [ensureLinksFor, gridWindowItems]);
+    if (!shouldLoadThumbnails) return;
+    const fallbackItems = gridWindowItems.filter(item => thumbnails.get(item.id)?.status === 'fallback');
+    void ensureLinksFor(fallbackItems, { prepareHeicPreview: true });
+  }, [ensureLinksFor, gridWindowItems, shouldLoadThumbnails, thumbnails]);
+
+  useEffect(() => subscribeLibraryFileContentChanged(change => {
+    if (change.accountScope === accountScope && change.backendScope === API_CONFIG.BASE_URL
+      && change.libraryId === libraryId && gridItemIndices.has(change.nodeId)) {
+      invalidateThumbnail(change.nodeId);
+    }
+  }), [accountScope, gridItemIndices, invalidateThumbnail, libraryId]);
 
   const renderImageKeepAlive = () => {
     if (keptImageIds.size === 0) return null;
@@ -1578,45 +1749,58 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                 transform: `translateY(${gridWindow.offsetTop}px)`,
               }}
             >
-              {gridWindowItems.map((item, windowIndex) => {
-                const index = gridWindow.startIndex + windowIndex;
-                const sourceUrl = linkMap.get(item.id) || '';
-                const url = getImageDisplayUrl(item);
-                const isLoaded = loadedThumbIds.has(item.id);
+              {gridCardIndices.map((index) => {
+                const item = items[index];
+                const thumbnail = thumbnails.get(item.id);
+                const usesOriginal = thumbnail?.status === 'fallback';
+                const url = thumbnail?.status === 'ready' ? thumbnail.url
+                  : usesOriginal ? getImageDisplayUrl(item) : '';
+                const isLoaded = thumbnail?.status === 'ready' || (Boolean(url) && loadedThumbUrls.get(item.id) === url);
+                const attempt = usesOriginal ? imageLoadAttempts.get(item.id) : undefined;
+                const revision = attempt?.revision ?? 0;
+                const failed = thumbnail?.status === 'failed' || attempt?.status === 'failed';
+                const retryLabel = `重试加载 ${item.title}`;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     className="gallery-card"
-                    onClick={() => openDetail(index)}
-                    onMouseEnter={() => {
-                      void ensureLinksFor([item], { prepareHeicPreview: true });
-                      if (sourceUrl && isHeicMediaItem(item)) {
-                        void prepareHeicPreview(item, sourceUrl);
-                      }
+                    hidden={index < gridWindow.startIndex || index >= gridWindow.endIndex}
+                    aria-label={failed ? retryLabel : undefined}
+                    aria-busy={thumbnail?.status === 'loading' || attempt?.status === 'requesting' || undefined}
+                    onClick={() => {
+                      if (thumbnail?.status === 'failed') retryThumbnail(item.id);
+                      else if (attempt?.status === 'failed') void retryImage(item);
+                      else if (attempt?.status !== 'requesting') openDetail(index);
                     }}
-                    title={item.title}
+                    onContextMenu={event => openMediaContextMenu(event, item, false)}
+                    title={failed ? retryLabel : item.title}
                   >
                     <span className={`gallery-thumb ${item.kind} ${isLoaded ? 'loaded' : ''}`}>
-                      {item.kind === 'image' && url ? (
+                      {failed ? (
+                        <span className="gallery-thumb-retry"><OutlineIcon name="refresh" inheritColor /></span>
+                      ) : item.kind === 'image' && url ? (
                         <img
+                          key={usesOriginal ? revision : url}
                           src={url}
                           alt={item.title}
-                          loading="lazy"
+                          loading={usesOriginal ? 'lazy' : 'eager'}
                           decoding="async"
-                          onLoad={() => {
-                            setLoadedThumbIds((prev) => {
-                              const next = new Set(prev);
-                              next.add(item.id);
-                              return next;
-                            });
+                          onError={() => {
+                            if (usesOriginal) handleImageError(item, url, revision);
+                            else thumbnailLoadFailed(item.id, url);
+                          }}
+                          onLoad={({ currentTarget: image }) => {
+                            if (!usesOriginal || !handleImageLoad(item, url, revision)) return;
+                            setRetainedThumbnails(prev => retainGalleryThumbnail(prev, item.id, image));
+                            setLoadedThumbUrls(prev => prev.get(item.id) === url ? prev : new Map(prev).set(item.id, url));
                           }}
                         />
                       ) : item.kind === 'video' ? (
                         <span className="video-thumb-mark">VIDEO</span>
-                      ) : (
+                      ) : isHeicMediaItem(item) ? (
                         <span className="video-thumb-mark">HEIC</span>
-                      )}
+                      ) : null}
                     </span>
                   </button>
                 );
@@ -1635,25 +1819,34 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     </div>
   );
 
-  const renderImageDetail = () => (
+  const renderImageDetail = (item: GalleryMediaItem) => (
     <div
       ref={imageStageRef}
       className={`gallery-detail-stage image ${isImageDragging ? 'dragging' : ''}`}
-      aria-busy={!activeDisplayUrl}
-      onWheel={handleImageWheel}
+      aria-busy={!activeDisplayUrl && activeImageAttempt?.status !== 'failed'}
       onMouseDown={handleImageMouseDown}
       onMouseMove={handleImageMouseMove}
       onMouseUp={() => setIsImageDragging(false)}
       onMouseLeave={() => setIsImageDragging(false)}
+      onContextMenu={event => {
+        if (cropMode || cropApplying) {
+          event.preventDefault();
+          return;
+        }
+        if (activeItem) openMediaContextMenu(event, activeItem, true);
+      }}
     >
       {activeDisplayUrl ? (
         <img
+          key={`${item.id}:${activeImageAttempt?.revision ?? 0}`}
           ref={detailImageRef}
           className="gallery-detail-image"
           src={activeDisplayUrl}
-          alt={activeItem?.title || title}
+          alt={item.title}
           draggable={false}
+          onError={() => handleImageError(item, activeDisplayUrl, activeImageAttempt?.revision ?? 0)}
           onLoad={(event) => {
+            if (!handleImageLoad(item, activeDisplayUrl, activeImageAttempt?.revision ?? 0)) return;
             const img = event.currentTarget;
             setImageNaturalSize({
               width: img.naturalWidth,
@@ -1664,14 +1857,23 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             transform: `translate(${imageOffset.x}px, ${imageOffset.y}px) scale(${imageZoom}) rotate(${imageRotateSteps * 90}deg)`,
           }}
         />
+      ) : activeImageAttempt?.status === 'failed' ? (
+        <button
+          type="button"
+          className="gallery-tool-button"
+          title={`重试加载 ${item.title}`}
+          aria-label={`重试加载 ${item.title}`}
+          onMouseDown={event => event.stopPropagation()}
+          onClick={() => retryImage(item)}
+        >
+          <OutlineIcon name="refresh" inheritColor />
+        </button>
       ) : null}
       {cropMode ? (
         <ImageCropOverlay
           applying={cropApplying}
           bounds={cropBounds}
           selection={cropSelection}
-          onApply={applyCrop}
-          onCancel={cancelCropMode}
           onSelectionChange={setCropSelection}
         />
       ) : null}
@@ -1680,12 +1882,16 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 
   const renderVideoDetail = () => (
     <div className="gallery-detail-stage video" aria-busy={!activeUrl}>
-      <div ref={videoHostRef} className="gallery-video-host" />
+      <div
+        ref={videoHostRef}
+        className="gallery-video-host"
+        onContextMenu={event => { if (activeItem) openMediaContextMenu(event, activeItem, true); }}
+      />
       <div className="gallery-video-controls">
         <Button
           theme="borderless"
           type="tertiary"
-          icon={<OutlineIcon name={videoState.isPlaying ? 'pause' : 'play'} inheritColor />}
+          icon={<OutlineIcon name={videoState.isPlaying ? 'pause' : 'play'} variant="rounded" inheritColor />}
           onClick={toggleVideoPlay}
           aria-label={videoState.isPlaying ? '暂停' : '播放'}
         />
@@ -1713,7 +1919,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       width={520}
       className="gallery-metadata-modal"
       maskClosable
-      getPopupContainer={() => document.querySelector('.gallery-detail') as HTMLElement || document.body}
+      getPopupContainer={() => detailRootRef.current ?? document.body}
     >
       {metadataLoading ? (
         <div className="gallery-metadata-loading">
@@ -1739,90 +1945,120 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 
   const renderDetail = () => {
     if (!activeItem || activeIndex === null) return null;
+    const zoomText = `${Math.round(imageZoom * 100)}%`;
     return (
-      <div className="gallery-detail">
-        <div className="gallery-detail-topbar">
-          <Button theme="borderless" type="tertiary" icon={<IconChevronLeft />} onClick={closeDetail} aria-label="返回图集" />
-          <div className="gallery-detail-title">
-            <small>{activeIndex + 1} / {items.length}</small>
-          </div>
-          <div className="gallery-image-tools">
-            <Tooltip content="媒体详情" position="bottom">
-              <Button
-                className="gallery-tool-button"
-                theme="borderless"
-                type="tertiary"
-                icon={<IconInfoCircle />}
-                onClick={() => setMetadataVisible(true)}
-                aria-label="媒体详情"
-              />
-            </Tooltip>
-            {activeItem.kind === 'image' ? (
-              <>
-                <Tooltip content="重置视图" position="bottom">
-                  <Button
-                    className="gallery-tool-button"
-                    theme="borderless"
-                    type="tertiary"
-                    icon={<IconRefresh2 />}
-                    onClick={resetImageView}
-                    aria-label="重置视图"
-                  />
-                </Tooltip>
-                <Tooltip content="旋转 90°" position="bottom">
-                  <Button
-                    className="gallery-tool-button"
-                    theme="borderless"
-                    type="tertiary"
-                    icon={<IconRotate />}
-                    onClick={() => {
-                      if (cropMode) return;
-                      setImageRotateSteps(prev => (prev + 1) % 4);
-                    }}
-                    aria-label="旋转 90°"
-                    disabled={cropMode}
-                  />
-                </Tooltip>
-                <Tooltip content="裁剪为副本" position="bottom">
-                  <Button
-                    className="gallery-tool-button"
-                    theme="borderless"
-                    type="tertiary"
-                    icon={<IconCrop />}
-                    onClick={enterCropMode}
-                    aria-label="裁剪为副本"
-                    disabled={cropMode || cropApplying}
-                  />
-                </Tooltip>
-                <Tooltip content={`缩放 ${Math.round(imageZoom * 100)}%`} position="bottom">
-                  <div className="gallery-tool-readout" aria-label={`缩放 ${Math.round(imageZoom * 100)}%`}>
-                    <IconSearchStroked />
-                    <span>{Math.round(imageZoom * 100)}%</span>
-                  </div>
-                </Tooltip>
-              </>
-            ) : null}
-          </div>
+      <div className="gallery-detail" ref={detailRootRef} data-cropping={cropMode || undefined}>
+        <div className="gallery-media-viewport">
+          <button
+            type="button"
+            className="gallery-nav prev"
+            onClick={() => moveDetail(-1)}
+            aria-label="上一个"
+            disabled={cropMode || cropApplying}
+          >
+            <OutlineIcon name="chevron-left" inheritColor />
+          </button>
+          {activeItem.kind === 'image' ? renderImageDetail(activeItem) : renderVideoDetail()}
+          <button
+            type="button"
+            className="gallery-nav next"
+            onClick={() => moveDetail(1)}
+            aria-label="下一个"
+            disabled={cropMode || cropApplying}
+          >
+            <OutlineIcon name="chevron-right" inheritColor />
+          </button>
         </div>
-        <button
-          type="button"
-          className="gallery-nav prev"
-          onClick={() => moveDetail(-1)}
-          aria-label="上一个"
-          disabled={cropMode || cropApplying}
-        >
-          <IconChevronLeft size="large" />
-        </button>
-        {activeItem.kind === 'image' ? renderImageDetail() : renderVideoDetail()}
-        <button
-          type="button"
-          className="gallery-nav next"
-          onClick={() => moveDetail(1)}
-          aria-label="下一个"
-          disabled={cropMode || cropApplying}
-        >
-          <IconChevronRight size="large" />
-        </button>
+        <footer className="gallery-footer gallery-detail-footer" aria-label="图集预览工具栏">
+          {cropMode ? (
+            <div className="gallery-detail-navigation gallery-crop-label">
+              <OutlineIcon name="crop" variant="rounded" inheritColor />
+              裁剪
+            </div>
+          ) : (
+            <div className="gallery-detail-navigation" role="group" aria-label="图集导航">
+              {!registerGalleryGridReturn && (
+                <button type="button" className="gallery-tool-button gallery-back-button" onClick={closeDetail}>
+                  <OutlineIcon name="back" inheritColor />
+                  返回图集
+                </button>
+              )}
+              <span className="gallery-position" title="图集位置">{activeIndex + 1} / {items.length}</span>
+            </div>
+          )}
+          <div className="gallery-image-tools" role="group" aria-label={cropMode ? '裁剪操作' : '媒体操作'}>
+            {!cropMode && (
+              <Tooltip content="媒体详情" position="top">
+                <button
+                  type="button"
+                  className="gallery-tool-button"
+                  onClick={() => setMetadataVisible(true)}
+                  aria-label="媒体详情"
+                >
+                  <OutlineIcon name="info" variant="rounded" inheritColor />
+                </button>
+              </Tooltip>
+            )}
+            {activeItem.kind === 'image' && (
+              <>
+                {!cropMode && (
+                  <>
+                    <Tooltip content="重置视图" position="top">
+                      <button
+                        type="button"
+                        className="gallery-tool-button"
+                        onClick={resetImageView}
+                        aria-label="重置视图"
+                      >
+                        <OutlineIcon name="reset-view" variant="rounded" inheritColor />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content="顺时针旋转 90°" position="top">
+                      <button
+                        type="button"
+                        className="gallery-tool-button"
+                        onClick={rotateImage}
+                        aria-label="顺时针旋转 90°"
+                      >
+                        <OutlineIcon name="rotate-right" variant="rounded" inheritColor />
+                      </button>
+                    </Tooltip>
+                  </>
+                )}
+                <Tooltip content={cropMode ? '取消裁剪' : '裁剪为副本'} position="top">
+                  <button
+                    type="button"
+                    className={cropMode ? 'gallery-tool-button gallery-crop-button' : 'gallery-tool-button'}
+                    onClick={cropMode ? cancelCropMode : enterCropMode}
+                    aria-label={cropMode ? '取消裁剪' : '裁剪为副本'}
+                    disabled={cropApplying}
+                  >
+                    <OutlineIcon name={cropMode ? 'close' : 'crop'} variant="rounded" inheritColor />
+                    {cropMode ? '取消' : null}
+                  </button>
+                </Tooltip>
+                {cropMode ? (
+                  <button
+                    type="button"
+                    className="gallery-crop-button gallery-crop-save"
+                    onClick={applyCrop}
+                    aria-label="保存裁剪副本"
+                    aria-busy={cropApplying || undefined}
+                    disabled={cropApplying}
+                  >
+                    <OutlineIcon name="confirm" variant="rounded" inheritColor />
+                    {cropApplying ? '正在保存' : '保存副本'}
+                  </button>
+                ) : (
+                  <span className="gallery-tool-readout" title={`缩放 ${zoomText}`}>
+                    <OutlineIcon name="search" inheritColor />
+                    {zoomText}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        </footer>
         {renderMetadataModal()}
       </div>
     );
@@ -1844,6 +2080,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     <GalleryViewerWrapper>
       {activeIndex === null ? renderGrid() : renderDetail()}
       {renderImageKeepAlive()}
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
     </GalleryViewerWrapper>
   );
 };

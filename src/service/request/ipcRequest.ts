@@ -40,6 +40,28 @@ const getErrorMessage = (body: unknown, fallback: string): string => {
   return String(msg);
 };
 
+/** 通过现有二进制桥读取小型、需要登录的 API 响应。 */
+export async function ipcRequestBinary(path: string, maxBytes: number) {
+  const token = auth.getToken();
+  const username = auth.getUsername();
+  const response = await window.electronAPI.fetchBinary(`${API_CONFIG.BASE_URL}${path}`, {
+    method: 'GET',
+    maxBytes,
+    timeoutMs: 25_000,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(username ? { username } : {}),
+    },
+  });
+  if (response.status === 401 && token === auth.getToken() && username === auth.getUsername()) {
+    await clearAuthSessionAndDisposeWorkspaces({
+      reason: `ipc binary auth expired ${path}`,
+      redirectToLogin: true,
+    });
+  }
+  return response;
+}
+
 /**
  * IPC 请求封装 (通过主进程转发)
  */

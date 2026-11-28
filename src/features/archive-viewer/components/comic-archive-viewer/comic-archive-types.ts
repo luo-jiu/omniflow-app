@@ -6,5 +6,4 @@ export interface ComicArchiveCard {
   sortOrder: number;
   cardKind: ComicArchiveCardKind;
   coverNodeId: number | null;
-  coverUrl: string | null;
 }

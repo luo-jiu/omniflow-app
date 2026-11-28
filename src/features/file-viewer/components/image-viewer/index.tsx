@@ -1,8 +1,7 @@
-import React, { useState, WheelEvent, MouseEvent, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Popover, Toast } from '@douyinfe/semi-ui';
-import { IconCrop } from '@douyinfe/semi-icons';
+import React, { useState, MouseEvent, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Toast } from '@douyinfe/semi-ui';
 import { ImageViewerWrapper } from './style';
-import ContextMenu, { ContextMenuItem } from '@/components/ui/context-menu';
+import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import ImageCropOverlay from '../image-crop-overlay';
 import {
   createDefaultCropSelection,
@@ -20,6 +19,7 @@ import {
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
+import { useImageWheelGesture } from '@/features/file-viewer/hooks/use-image-wheel-gesture';
 import {
   IMAGE_VIEWER_SESSION_ESTIMATED_BYTES,
   IMAGE_VIEWER_SESSION_SCHEMA_VERSION,
@@ -48,7 +48,6 @@ type ViewerZoomShortcutAction = 'zoom-in' | 'zoom-out' | 'reset';
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 10;
-const WHEEL_ZOOM_RATIO = 0.08;
 const FIT_RETRY_FRAMES = 6;
 
 function normalizeExt(value?: string | null): string {
@@ -91,11 +90,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const [cropBounds, setCropBounds] = useState<CropBounds | null>(null);
   const [cropSelection, setCropSelection] = useState<CropSelection | null>(null);
   const [cropApplying, setCropApplying] = useState(false);
-  const [menuState, setMenuState] = useState({
-    visible: false,
-    x: 0,
-    y: 0
-  });
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, `${nodeId ?? ''}:${url}`, libraryId, reloadToken);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const imageNaturalRef = useRef({ width: 0, height: 0 });
@@ -325,13 +320,20 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     };
   }, [fileName, isHeic, nodeId, url]);
 
-  // 滚轮缩放（不需要 Ctrl）
-  const handleWheel = useCallback((e: WheelEvent) => {
-    e.preventDefault();
-    if (cropMode) return;
-    const direction = e.deltaY > 0 ? -1 : 1;
-    setZoom(prev => clamp(prev + direction * prev * WHEEL_ZOOM_RATIO, MIN_ZOOM, MAX_ZOOM));
-  }, [cropMode]);
+  useImageWheelGesture({
+    stageRef: containerRef,
+    imageRef,
+    zoomRef,
+    offsetRef,
+    active,
+    blocked: cropMode || cropApplying || Boolean(fallback),
+    baseScale,
+    rotateSteps,
+    minZoom: MIN_ZOOM,
+    maxZoom: MAX_ZOOM,
+    setZoom,
+    setOffset,
+  });
 
   // 鼠标按下：左键或中键直接拖拽平移
   const handleMouseDown = useCallback((e: MouseEvent) => {
@@ -435,67 +437,34 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     }
   }, [cropSelection, fileName, imageUrl, nodeId]);
 
-  // 处理右键菜单
-  const handleContextMenu = (e: MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!active) {
+  const handleContextMenu = (event: MouseEvent) => {
+    if (cropMode || cropApplying) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
-
-    if (menuState.visible) {
-      setMenuState(prev => ({ ...prev, visible: false }));
-      setTimeout(() => {
-        setMenuState({ visible: true, x: e.clientX, y: e.clientY });
-      }, 0);
-    } else {
-      setMenuState({ visible: true, x: e.clientX, y: e.clientY });
-    }
+    const canCrop = Boolean(nodeId && nodeId > 0 && imageUrl)
+      && rotateSteps === 0
+      && naturalSize.width > 0 && naturalSize.height > 0
+      && isCropBoundsUsable(getDisplayedImageBounds(containerRef.current, imageRef.current));
+    openMenu(event, [
+      { key: 'reset-view', label: '重置视图', actionIcon: 'reset-view', onClick: resetView },
+      { key: 'rotate-left', label: '逆时针旋转 90°', actionIcon: 'rotate-left', onClick: rotateCounterclockwise },
+      { key: 'crop', label: '裁剪为副本', actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
+      { type: 'divider', key: 'image-tools-divider' },
+      { key: 'copy-link', label: '复制链接', actionIcon: 'link', onClick: () => navigator.clipboard.writeText(url) },
+      { key: 'save', label: '保存图片', actionIcon: 'download', disabled: true, onClick: () => undefined },
+    ]);
   };
 
   useEffect(() => {
     if (active) return;
-    setMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
     setIsDragging(false);
     setIsPanMode(false);
     setCropMode(false);
     setCropBounds(null);
     setCropSelection(null);
   }, [active]);
-
-  // 菜单项
-  const menuItems: ContextMenuItem[] = [
-    {
-      key: 'reset',
-      label: '重置视图',
-      onClick: resetView
-    },
-    {
-      key: 'rotate-ccw',
-      label: '旋转（逆时针90°）',
-      onClick: rotateCounterclockwise
-    },
-    {
-      key: 'crop-copy',
-      label: '裁剪为副本',
-      icon: <IconCrop />,
-      onClick: enterCropMode,
-      disabled: !nodeId || !imageUrl || cropMode
-    },
-    {
-      key: 'copy-link',
-      label: '复制链接',
-      onClick: () => {
-        navigator.clipboard.writeText(url);
-      }
-    },
-    { type: 'divider', key: 'd1' },
-    {
-      key: 'save',
-      label: '保存图片',
-      onClick: () => runtimeLogger.info('保存功能占位')
-    }
-  ];
 
   const applyViewerZoomShortcut = useCallback((action: ViewerZoomShortcutAction) => {
     if (!active || cropMode) return;
@@ -520,7 +489,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!active) return;
+      if (!active || fallback || e.defaultPrevented) return;
       if (e.code === 'Space' && !e.repeat) {
         if (!cropMode) {
           e.preventDefault();
@@ -575,7 +544,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       window.removeEventListener('keydown', handleKeyDown, { capture: true } as EventListenerOptions);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [active, applyViewerZoomShortcut, cancelCropMode, cropMode]);
+  }, [active, applyViewerZoomShortcut, cancelCropMode, cropMode, fallback]);
 
   useEffect(() => {
     const off = window.electronAPI?.onViewerZoomShortcut?.(({ action }) => {
@@ -588,7 +557,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   return (
     <ImageViewerWrapper
-      onWheel={handleWheel}
       onContextMenu={handleContextMenu}
       className={`${imageUrl && !cropMode ? 'can-pan' : ''} ${isPanMode ? 'space-pan' : ''} ${isDragging ? 'is-panning' : ''}`}
     >
@@ -623,8 +591,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
             applying={cropApplying}
             bounds={cropBounds}
             selection={cropSelection}
-            onApply={applyCrop}
-            onCancel={cancelCropMode}
+            actions={{ onApply: applyCrop, onCancel: cancelCropMode }}
             onSelectionChange={setCropSelection}
           />
         ) : null}
@@ -637,34 +604,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         </div>
       )}
 
-      <Popover
-        trigger="custom"
-        visible={menuState.visible}
-        onClickOutSide={() => setMenuState(prev => ({ ...prev, visible: false }))}
-        position="bottomLeft"
-        showArrow={false}
-        spacing={4}
-        getPopupContainer={() => document.body}
-        content={
-          <ContextMenu
-            items={menuItems}
-            className="directory-context-menu"
-            onItemClick={() => setMenuState(prev => ({ ...prev, visible: false }))}
-          />
-        }
-      >
-        <div
-          style={{
-            position: 'fixed',
-            left: menuState.x,
-            top: menuState.y,
-            width: 1,
-            height: 1,
-            pointerEvents: 'none',
-            zIndex: 9999
-          }}
-        />
-      </Popover>
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" />
     </ImageViewerWrapper>
   );
 };

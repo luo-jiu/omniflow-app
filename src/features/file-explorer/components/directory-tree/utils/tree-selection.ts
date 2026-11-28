@@ -17,6 +17,19 @@ export interface ResolvedTreeSelection {
   anchorKey: string | null;
 }
 
+export function getTreeSelectionPositions(visibleNodes: TreeSelectionNode[], selectedNodeIds: number[]) {
+  const positions = new Map<string, 'single' | 'start' | 'middle' | 'end'>();
+  if (selectedNodeIds.length === 0) return positions;
+  const selected = new Set(selectedNodeIds);
+  visibleNodes.forEach((node, index) => {
+    if (!selected.has(node.id)) return;
+    const before = selected.has(visibleNodes[index - 1]?.id);
+    const after = selected.has(visibleNodes[index + 1]?.id);
+    positions.set(node.key, before ? (after ? 'middle' : 'end') : (after ? 'start' : 'single'));
+  });
+  return positions;
+}
+
 /**
  * Resolve a file-tree click without depending on the component event source.
  * The caller can use the same result for label, icon, and row clicks.

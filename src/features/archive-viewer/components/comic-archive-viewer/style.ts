@@ -1,9 +1,11 @@
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
+import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
+import { archiveListLayoutStyles } from '../archive-list-layout-styles';
 
 export const ComicArchiveViewerWrapper = styled.div`
-  --archive-card-min-width: 275px;
+  --archive-card-min-width: 224px;
   --archive-card-gap: 15px;
 
   position: relative;
@@ -59,7 +61,7 @@ export const ComicArchiveViewerWrapper = styled.div`
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 330px;
+    contain-intrinsic-size: 0 303px;
   }
 
   .card-bg-image,
@@ -85,8 +87,6 @@ export const ComicArchiveViewerWrapper = styled.div`
   }
 
   .card-cover {
-    position: relative;
-    z-index: 1;
     aspect-ratio: 4 / 3;
   }
 
@@ -109,7 +109,7 @@ export const ComicArchiveViewerWrapper = styled.div`
   }
 
   .card-tag-slot {
-    height: 47px;
+    height: 36px;
     padding: 5px 7px;
     display: flex;
     flex-wrap: wrap;
@@ -163,5 +163,59 @@ export const ComicArchiveViewerWrapper = styled.div`
     border-color: color-mix(in srgb, var(--semi-color-success) 42%, rgba(30, 41, 59, 0.22));
     color: #116d48;
     background: color-mix(in srgb, #dbfce8 88%, rgba(255, 255, 255, 0.9));
+  }
+
+  ${archiveListLayoutStyles}
+  ${archiveCompactLayoutStyles}
+
+  &[data-view-mode='grid'] .archive-card {
+    max-inline-size: 256px;
+  }
+
+  &:is([data-view-mode='list'], [data-view-mode='compact']) {
+    .card-bg-empty {
+      display: grid;
+      place-items: center;
+      background: var(--app-bg-elevated);
+    }
+  }
+
+  &[data-view-mode='list'] {
+    .card-title {
+      order: -1;
+      min-height: 0;
+      max-height: none;
+      max-width: 100%;
+      padding: 0;
+      font-size: 13px;
+      color: inherit;
+      display: block;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .card-tag-slot {
+      height: auto;
+      max-width: 100%;
+      padding: 0;
+    }
+
+    .card-tag-slot:not(:has(.collection)) {
+      display: none;
+    }
+
+    .card-tag-pill,
+    .card-tag-pill.collection {
+      border: 0;
+      border-radius: 0;
+      padding: 0;
+      color: var(--app-text-secondary);
+      background: none;
+      box-shadow: none;
+    }
+
+    .card-tag-pill.collection {
+      color: var(--app-accent);
+    }
   }
 `;

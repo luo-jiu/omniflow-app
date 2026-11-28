@@ -1,8 +1,9 @@
 import styled from 'styled-components';
-import { floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
-import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { floatingAudioDockButtonStyles, floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
+import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress-geometry';
+import { fileNodeIconStyles } from '@/features/file-explorer/utils/file-node-icon-styles';
 
 export const AsmrCoverPickerList = styled.div`
   flex: 1;
@@ -21,13 +22,8 @@ export const AsmrViewerWrapper = styled.div`
   --audio-dock-width: min(900px, calc(100% - 32px));
   display: flex;
   flex-direction: column;
-  gap: 8px;
   color: var(--semi-color-text-0);
-  background:
-    linear-gradient(180deg, var(--app-bg) 4px, transparent 80px),
-    radial-gradient(1000px 480px at 10% -20%, rgba(59, 130, 246, 0.14), transparent 60%),
-    radial-gradient(900px 420px at 90% -25%, rgba(16, 185, 129, 0.11), transparent 56%),
-    linear-gradient(180deg, var(--app-bg), var(--semi-color-bg-1));
+  background: var(--app-bg);
   overflow: hidden;
 
   .top-section {
@@ -37,8 +33,7 @@ export const AsmrViewerWrapper = styled.div`
     align-items: flex-start;
     gap: 10px;
     padding: 6px 8px 8px 6px;
-    border-bottom: 1px solid var(--semi-color-border);
-    background: color-mix(in srgb, var(--semi-color-bg-0) 92%, transparent);
+    box-shadow: inset 0 -0.5px 0 var(--app-border);
   }
 
   .cover-panel {
@@ -185,13 +180,13 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .path-strip {
-    height: 34px;
+    height: 32px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    padding: 0 8px;
-    border-bottom: 1px solid var(--semi-color-border);
-    background: color-mix(in srgb, var(--semi-color-bg-0) 93%, transparent);
+    margin-inline: 10px;
+    padding-inline: 10px;
+    box-shadow: inset 0 -0.5px 0 var(--app-border);
   }
 
   .path-breadcrumb {
@@ -199,41 +194,80 @@ export const AsmrViewerWrapper = styled.div`
     flex: 1;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     white-space: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .crumb-label {
+    min-width: 0;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 3px 0;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
   }
 
   .crumb-btn {
-    border: none;
+    border: 0;
     background: transparent;
-    color: var(--semi-color-text-1);
-    font-size: 11px;
-    font-weight: 500;
+    color: var(--app-text-secondary);
     cursor: pointer;
-    padding: 2px 0;
-    line-height: 1.2;
   }
 
-  .crumb-btn:hover {
-    color: var(--semi-color-primary);
+  .crumb-btn:disabled {
+    cursor: default;
+  }
+
+  .crumb-btn:not(:disabled):hover {
+    color: var(--app-text);
+  }
+
+  .crumb-btn:focus-visible {
+    outline-offset: -1px;
+  }
+
+  .crumb-current {
+    flex-shrink: 0;
+    max-width: 60%;
+    color: var(--app-text);
+    font-weight: 600;
+  }
+
+  .crumb-current:only-child {
+    max-width: 100%;
   }
 
   .crumb-sep {
-    color: var(--semi-color-text-2);
-    font-size: 10px;
+    flex: none;
+    display: flex;
+    color: var(--app-text-muted);
+  }
+
+  .crumb-sep .app-outline-icon,
+  .crumb-sep .app-outline-icon svg {
+    width: 10px;
+    height: 10px;
   }
 
   .list-shell {
+    ${stripedListStyles}
+    --striped-list-row-height: 34px;
+    --striped-list-end-padding: 6px;
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
     overflow: auto;
-    padding: 4px 6px 6px;
+    padding: 4px 10px var(--striped-list-end-padding);
     ${workspaceScrollbarStyles}
   }
 
   &[data-player-active='true'] .list-shell {
-    padding-bottom: 134px;
+    --striped-list-end-padding: 134px;
   }
 
   .state-error,
@@ -253,39 +287,24 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .rows {
+    flex: none;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+  }
+
+  .list-filler {
+    ${stripedListFillerStyles}
   }
 
   .row {
-    height: 38px;
-    border-radius: 6px;
-    border: 1px solid transparent;
+    ${stripedListRowStyles}
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 88px 74px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 62px) minmax(max-content, 74px);
     align-items: center;
     gap: 8px;
-    padding: 0 8px 0 7px;
+    padding-inline: 10px;
     cursor: pointer;
     user-select: none;
-    transition: border-color 0.14s ease, background 0.14s ease;
-  }
-
-  .row:hover {
-    border-color: var(--semi-color-border);
-    background: color-mix(in srgb, var(--semi-color-fill-0) 94%, transparent);
-  }
-
-  .row.selected {
-    border-color: color-mix(in srgb, var(--semi-color-primary) 42%, var(--semi-color-border));
-    background: color-mix(in srgb, var(--semi-color-primary-light-default) 80%, transparent);
-  }
-
-  .row.playing {
-    border-color: color-mix(in srgb, var(--semi-color-success) 46%, var(--semi-color-border));
-    background: color-mix(in srgb, var(--semi-color-success-light-default) 82%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--semi-color-success) 24%, transparent);
   }
 
   .row-main {
@@ -296,23 +315,13 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .row-icon {
-    width: 22px;
-    height: 22px;
+    ${fileNodeIconStyles}
+    width: var(--tree-node-icon-size);
+    height: var(--tree-node-icon-size);
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--semi-color-primary);
-  }
-
-  .row-icon .tree-file-type-icon {
-    width: 20px;
-    height: 20px;
-    margin-right: 0;
-  }
-
-  .row-icon .semi-icon {
-    font-size: 18px;
   }
 
   .row-name {
@@ -325,36 +334,10 @@ export const AsmrViewerWrapper = styled.div`
     text-overflow: ellipsis;
   }
 
-  .row-playing-badge {
-    flex-shrink: 0;
-    margin-left: 2px;
-    height: 18px;
-    padding: 0 6px;
-    border-radius: 999px;
-    border: 1px solid transparent;
-    font-size: 10px;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-  }
-
-  .row-playing-badge.active {
-    color: #14683a;
-    border-color: #8ed3af;
-    background: #d7f5e5;
-    animation: asmr-row-playing-pulse 1.2s ease-in-out infinite;
-  }
-
-  .row-playing-badge.paused {
-    color: #775f19;
-    border-color: #e6d29d;
-    background: #fff4d7;
-  }
-
   .row-type,
   .row-size {
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: right;
     color: var(--semi-color-text-2);
     font-size: 10px;
@@ -648,12 +631,6 @@ export const AsmrViewerWrapper = styled.div`
     grid-column: 2;
   }
 
-  .audio-player-bar .player-controls .play-main {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-  }
-
   .player-extra {
     min-width: 0;
     display: flex;
@@ -663,19 +640,7 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .audio-player-bar .semi-button {
-    color: var(--app-text-secondary);
-    background: transparent;
-    border-radius: var(--app-radius-medium);
-    box-shadow: none;
-    ${interactiveItemStyles}
-
-    &:not(:disabled):not([aria-disabled='true']):hover {
-      color: var(--app-text);
-    }
-  }
-
-  .audio-player-bar .semi-button.play-main:not(:disabled):not([aria-disabled='true']) {
-    &, &:hover, &:active, &:focus-visible { color: var(--app-accent); }
+    ${floatingAudioDockButtonStyles}
   }
 
   .time-display {
@@ -687,7 +652,7 @@ export const AsmrViewerWrapper = styled.div`
 
   @container asmr-viewer (max-width: 760px) {
     &[data-player-active='true'] .list-shell {
-      padding-bottom: 154px;
+      --striped-list-end-padding: 154px;
     }
 
     .audio-player-bar {
@@ -708,7 +673,7 @@ export const AsmrViewerWrapper = styled.div`
 
   @container asmr-viewer (max-width: 440px) {
     &[data-player-active='true'] .list-shell {
-      padding-bottom: 226px;
+      --striped-list-end-padding: 226px;
     }
 
     .audio-player-bar {
@@ -731,12 +696,4 @@ export const AsmrViewerWrapper = styled.div`
     }
   }
 
-  @keyframes asmr-row-playing-pulse {
-    0% {
-      box-shadow: 0 0 0 0 rgba(20, 104, 58, 0.22);
-    }
-    100% {
-      box-shadow: 0 0 0 7px rgba(20, 104, 58, 0);
-    }
-  }
 `;

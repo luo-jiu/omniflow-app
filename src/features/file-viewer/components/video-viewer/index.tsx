@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { API_CONFIG } from '@/config/api';
 import { VideoViewerWrapper } from './style';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import {
@@ -28,6 +29,7 @@ import VideoSubtitlePanel from './VideoSubtitlePanel';
 import { useTimedText } from '@/features/file-viewer/timed-text/useTimedText';
 import { AudioDockMeteor } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
+import { MediaPlaybackControls } from '@/features/file-viewer/components/media-playback-controls';
 import { useVideoDockMeteor } from './use-video-dock-meteor';
 import { useFileViewer } from '@/hooks/useFileViewer';
 import {
@@ -40,6 +42,8 @@ import {
   parkGlobalVideoElement,
 } from '@/features/file-viewer/services/global-video-elements';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
+import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
+import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import {
   FLOATING_VIDEO_RETENTION_PIP_MASK,
   FLOATING_VIDEO_RETENTION_PLAYING_MASK,
@@ -946,6 +950,30 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [nodeId, scheduleVideoThumbnailCapture, url]);
 
   useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !accountScope || !libraryId || !nodeId) return;
+    const backendScope = API_CONFIG.BASE_URL;
+    let stale = false;
+    const unsubscribe = subscribeLibraryFileContentChanged(change => {
+      if (change.accountScope === accountScope && change.backendScope === backendScope
+        && change.libraryId === libraryId && change.nodeId === nodeId) stale = true;
+    });
+    const observeDuration = () => {
+      if (stale || API_CONFIG.BASE_URL !== backendScope || video.getAttribute('src') !== url
+        || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+      recordLibraryVideoDuration({ accountScope, libraryId, nodeId, durationSeconds: video.duration });
+    };
+    observeDuration();
+    video.addEventListener('loadedmetadata', observeDuration);
+    video.addEventListener('durationchange', observeDuration);
+    return () => {
+      unsubscribe();
+      video.removeEventListener('loadedmetadata', observeDuration);
+      video.removeEventListener('durationchange', observeDuration);
+    };
+  }, [accountScope, libraryId, nodeId, url]);
+
+  useEffect(() => {
     // A retained playlist target can already have metadata; it need not emit
     // loadedmetadata again merely because a transition hint arrived.
     if ((videoRef.current?.readyState ?? 0) >= HTMLMediaElement.HAVE_METADATA) startMeteor();
@@ -1100,12 +1128,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [fileName, libraryId, nodeId, tabId, thumbnailUrl, videoElementKey]);
 
   const requestFloatingVideo = useCallback(() => {
-    if (isVideoHostedOutsideInline) {
+    const floatingState = floatingVideoService.getState();
+    if (floatingState.key !== videoElementKey) {
+      restoreVideoInline();
+    } else if (floatingState.hostMode !== 'inline') {
       restoreVideoInline();
       return;
     }
     void floatingVideoService.requestSystemFloating();
-  }, [isVideoHostedOutsideInline, restoreVideoInline]);
+  }, [restoreVideoInline, videoElementKey]);
 
   const seekBy = useCallback((delta: number) => {
     const video = videoRef.current;
@@ -1576,33 +1607,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                     <span className="time-text">{formatTime(visibleCurrentTime)} / {formatTime(duration)}</span>
                   </div>
 
-                  <div className="center-controls">
-                    <Button
-                      className="video-icon-button"
-                      icon={<OutlineIcon name="rewind" inheritColor />}
-                      theme="borderless"
-                      onClick={() => seekBy(-SEEK_SECONDS)}
-                      title={`后退 ${SEEK_SECONDS} 秒`}
-                      aria-label={`后退 ${SEEK_SECONDS} 秒`}
-                    />
-                    <button
-                      type="button"
-                      className="video-play-toggle-button"
-                      onClick={togglePlay}
-                      title={isPlaying ? '暂停' : '播放'}
-                      aria-label={isPlaying ? '暂停' : '播放'}
-                    >
-                      <OutlineIcon name={isPlaying ? 'pause' : 'play'} inheritColor />
-                    </button>
-                    <Button
-                      className="video-icon-button"
-                      icon={<OutlineIcon name="fast-forward" inheritColor />}
-                      theme="borderless"
-                      onClick={() => seekBy(SEEK_SECONDS)}
-                      title={`前进 ${SEEK_SECONDS} 秒`}
-                      aria-label={`前进 ${SEEK_SECONDS} 秒`}
-                    />
-                  </div>
+                  <MediaPlaybackControls
+                    className="center-controls"
+                    playing={isPlaying}
+                    onToggle={togglePlay}
+                    onBack={() => seekBy(-SEEK_SECONDS)}
+                    onForward={() => seekBy(SEEK_SECONDS)}
+                    seekSeconds={SEEK_SECONDS}
+                  />
 
                   <div className="right-controls">
                 {hasPlaylist && (
@@ -1667,7 +1679,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 <div className="control-popover-box" ref={volumeControlRef}>
                   <Button
                     className="video-icon-button"
-                    icon={<OutlineIcon name={isMuted || volume === 0 ? 'muted' : volume < 0.5 ? 'volume-low' : 'volume-high'} inheritColor />}
+                    icon={<OutlineIcon name={isMuted || volume === 0 ? 'muted' : volume < 0.5 ? 'volume-low' : 'volume-high'} variant="rounded" inheritColor />}
                     theme="borderless"
                     onClick={toggleVolumePanel}
                     title={isMuted ? '取消静音' : '音量'}

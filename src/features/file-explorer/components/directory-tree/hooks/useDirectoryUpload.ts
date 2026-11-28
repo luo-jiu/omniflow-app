@@ -2,8 +2,10 @@ import { useCallback } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { requestDesktopWindowActivation } from '@/utils/windowActivation';
 import { runtimeLogger } from '@/utils/runtimeLogger';
-import { uploadManager } from '@/utils/uploadManager.ts';
+import { uploadManager, type UploadResult, type UploadTask } from '@/utils/uploadManager.ts';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { UPLOAD_TASK_STATUS } from '@/modules/upload-center/model/upload-task.types';
+import { UploadCommitUnknownError } from '@/modules/upload-center/services/upload-direct';
 import {
   isIgnoredSystemFilePath,
   pickUploadFilesFromDesktop,
@@ -73,6 +75,25 @@ const nextMicroTask = () =>
     window.setTimeout(resolve, 0);
   });
 
+function getRenamedUploadName({ fileName, value }: UploadResult): string | undefined {
+  const node = value as { name?: unknown; ext?: unknown } | null;
+  if (typeof node?.name !== 'string' || !node.name) return;
+  const savedName = buildFileFullName(node.name, typeof node.ext === 'string' ? node.ext : undefined);
+  return savedName !== fileName ? savedName : undefined;
+}
+
+function describeUploadError(reason: unknown): string {
+  const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
+  const detail = message
+    .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+    .replace(/^upload session HTTP \d{3}:\s*/, '')
+    .trim();
+  const storageStatus = detail.match(/^分片上传失败:\s*(HTTP \d{3})/);
+  if (storageStatus) return `写入存储失败（${storageStatus[1]}）`;
+  if (detail.startsWith('读取上传文件失败:')) return '无法读取待上传的文件';
+  return detail || '上传过程中出现未知错误';
+}
+
 async function cleanupUploadCandidateTempPaths(files: UploadCandidateFile[]) {
   const cleanupTargets = Array.from(new Set(
     files
@@ -121,6 +142,7 @@ export function useDirectoryUpload({
     files: UploadCandidateFile[],
     targetNode: UploadModalTargetNode,
     storageProvider: string,
+    conflictPolicy: UploadTask['conflictPolicy'],
     onQueuePrepared?: () => void,
   ) => {
     const pathResolver = new UploadPathResolver({
@@ -136,7 +158,7 @@ export function useDirectoryUpload({
 
     const CHUNK_SIZE = 120;
     const batchSeed = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const donePromises: Array<Promise<any>> = [];
+    const donePromises: Array<Promise<UploadResult[]>> = [];
 
     for (let start = 0; start < files.length; start += CHUNK_SIZE) {
       const chunk = files.slice(start, start + CHUNK_SIZE);
@@ -150,6 +172,7 @@ export function useDirectoryUpload({
             libraryId: targetNode.libraryId,
             relativePath,
             storageProvider,
+            conflictPolicy,
             folderGroupId: buildUploadGroupId(
               relativePath,
               candidate.file.name,
@@ -176,27 +199,53 @@ export function useDirectoryUpload({
     onQueuePrepared?.();
 
     const results = (await Promise.all(donePromises)).flat();
-    const successCount = results.filter(r => r.taskStatus === UPLOAD_TASK_STATUS.SUCCESS).length;
-    const failedCount = results.filter(r => r.taskStatus === UPLOAD_TASK_STATUS.FAILED).length;
+    const succeeded = results.filter(r => r.taskStatus === UPLOAD_TASK_STATUS.SUCCESS);
+    const rejected = results.filter(r => r.taskStatus === UPLOAD_TASK_STATUS.FAILED);
+    const failures = rejected.filter(r => !(r.reason instanceof UploadCommitUnknownError));
     const canceledCount = results.filter(r => r.taskStatus === UPLOAD_TASK_STATUS.CANCELED).length;
+    const unknownCount = rejected.length - failures.length;
+    const renamedFiles = conflictPolicy === 'auto_rename'
+      ? succeeded.map(getRenamedUploadName).filter((name): name is string => name !== undefined)
+      : [];
+    const renameNotice = renamedFiles.length === 1
+      ? `重名文件已保存为「${renamedFiles[0]}」`
+      : renamedFiles.length > 1
+        ? `${renamedFiles.length} 个重名文件已更名，包括「${renamedFiles[0]}」`
+        : '';
 
-    if (failedCount === 0 && canceledCount === 0) {
+    if (!rejected.length && !canceledCount) {
       void cleanupUploadCandidateTempPaths(files);
-      Toast.success(`成功上传 ${successCount} 个文件`);
-    } else if (failedCount === 0 && canceledCount > 0) {
-      Toast.info(`上传已中断：成功 ${successCount} 个，中断 ${canceledCount} 个`);
-    } else if (successCount > 0 || canceledCount > 0) {
-      Toast.warning(
-        `部分上传成功：成功 ${successCount} 个，失败 ${failedCount} 个，中断 ${canceledCount} 个`,
-      );
+      Toast.success([`成功上传 ${succeeded.length} 个文件`, renameNotice].filter(Boolean).join('，'));
+      return;
+    }
+    const summary = [`成功 ${succeeded.length} 个`];
+    if (failures.length) summary.push(`失败 ${failures.length} 个`);
+    if (unknownCount) summary.push(`待确认 ${unknownCount} 个`);
+    if (canceledCount) summary.push(`中断 ${canceledCount} 个`);
+    if (!rejected.length) {
+      Toast.info([`上传已中断，${summary.join('，')}`, renameNotice].filter(Boolean).join('。'));
+      return;
+    }
+    const firstIssue = failures[0] ?? rejected[0];
+    const issue = firstIssue.reason instanceof UploadCommitUnknownError
+      ? `「${firstIssue.fileName}」上传结果暂时无法确认`
+      : `「${firstIssue.fileName}」上传失败，${describeUploadError(firstIssue.reason)}`;
+    const feedback = {
+      content: [results.length > 1 ? summary.join('，') : '', issue, renameNotice].filter(Boolean).join('。'),
+      duration: 8,
+      showClose: true,
+    };
+    if (failures.length === results.length) {
+      Toast.error(feedback);
     } else {
-      Toast.error('全部文件上传失败');
+      Toast.warning(feedback);
     }
   }, [onUploadSuccess, resolveParentNodeForAppend]);
 
   const openUploadModal = useCallback(async (
     targetNode: UploadModalTargetNode,
     files: UploadCandidateFile[],
+    conflictPolicy?: UploadTask['conflictPolicy'],
   ) => {
     if (!files.length) {
       Toast.warning('未选择可上传文件');
@@ -286,10 +335,10 @@ export function useDirectoryUpload({
       Toast.close(preparingToastId);
     };
 
-    void startUploadInBackground(files, targetNode, result.storageProvider, closePreparingToast)
+    void startUploadInBackground(files, targetNode, result.storageProvider, conflictPolicy, closePreparingToast)
       .catch((error) => {
         runtimeLogger.error('上传执行失败:', error);
-        Toast.error((error as any)?.message || '上传过程中出现未知错误');
+        Toast.error(describeUploadError(error));
         void cleanupUploadCandidateTempPaths(files);
       })
       .finally(closePreparingToast);
@@ -338,7 +387,7 @@ export function useDirectoryUpload({
           Toast.warning('未获取到可上传的网页资源');
           return;
         }
-        void openUploadModal(targetNode, candidates);
+        void openUploadModal(targetNode, candidates, 'auto_rename');
       })
       .catch((error) => {
         runtimeLogger.warn('网页资源拖拽导入失败:', error);

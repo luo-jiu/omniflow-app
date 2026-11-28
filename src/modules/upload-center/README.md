@@ -48,6 +48,7 @@
 
 - 上传引擎仅消费状态机，不允许直接改任务对象字段。
 - `UploadTaskInput.storageProvider` 是用户在上传确认 overlay 中选择的目标 provider 别名，只由上传执行器透传给后端，不进入状态机派生逻辑。
+- `UploadTaskInput.conflictPolicy` 由调用方按上传来源提供，执行器在提交时透传给后端，失败重试沿用原任务参数。
 - 若未来支持断点续传，可新增 `sessionId/chunkIndex` 字段，但不破坏当前事件模型。
 - `UploadTaskEvent.PROGRESS` 的数据来源对 UI 透明：当前由 Electron 主进程 PUT 出口字节（按 partNumber 由 `runDirectUpload` 合并）push 上来，事件契约不变。
 ## 提交阶段回调

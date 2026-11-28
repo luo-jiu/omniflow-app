@@ -8,6 +8,7 @@ export type BrowserTab = {
   id: string;
   iconSourceUrl?: string;
   iconUrl?: string;
+  isLoading?: boolean;
   kind?: BrowserTabKind;
   title: string;
   url: string;

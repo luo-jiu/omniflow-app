@@ -17,6 +17,5 @@ export function mapComicArchiveCards(items: ArchiveCardDTO[]): ComicArchiveCard[
     coverNodeId: Number.isFinite(Number(item.coverNodeId)) && Number(item.coverNodeId) > 0
       ? Number(item.coverNodeId)
       : null,
-    coverUrl: null,
   }));
 }

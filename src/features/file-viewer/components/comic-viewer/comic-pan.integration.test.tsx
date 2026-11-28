@@ -1,14 +1,17 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import ComicViewer from './index';
 import ComicReaderDock from './ComicReaderDock';
 
 const session = vi.hoisted(() => ({ capture: vi.fn(), markInteracted: vi.fn(), notifyRetentionChanged: vi.fn(), waitForInitialRestore: vi.fn(async () => 'none') }));
+const locateNodeInDirectoryTree = vi.hoisted(() => vi.fn());
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => session, acknowledgeLatestPendingValue: vi.fn() }));
+vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   getChildrenByNodeId: async () => [1, 2, 3].map(id => ({ id, name: `${id}.png`, ext: 'png', type: 'file' })),
   fetchNodeDetailById: async () => ({}),
-  batchGetFileLinks: async () => new Map([1, 2, 3].map(id => [id, `https://fixture.invalid/${id}.png`])),
+  batchGetFileLinks: async () => new Map([1, 2].map(id => [id, `https://fixture.invalid/${id}.png`])),
   updateNodeConfig: vi.fn(async () => undefined),
 }));
 vi.mock('@douyinfe/semi-ui', () => ({ Modal: () => null, Popover: () => null, Slider: () => null, Spin: () => null }));
@@ -28,8 +31,52 @@ const drag = () => {
 };
 const transform = () => renderer.root.findAllByType('img')[0].props.style.transform as string;
 
+class FixtureElement {
+  dataset: { comicPageNodeId?: string };
+
+  constructor(node?: TestRenderer.ReactTestInstance) {
+    const id = node?.props['data-comic-page-node-id'];
+    this.dataset = id == null ? {} : { comicPageNodeId: String(id) };
+  }
+
+  closest(selector: string) {
+    return selector === '[data-comic-page-node-id]' && this.dataset.comicPageNodeId ? this : null;
+  }
+}
+
+class FixturePageImage extends FixtureElement {
+  clientWidth = 200;
+  clientHeight = 200;
+  naturalWidth = 100;
+  naturalHeight = 200;
+
+  getBoundingClientRect() { return { left: 0, top: 0, width: 200, height: 200 }; }
+}
+
+function rightClick(viewport: TestRenderer.ReactTestInstance, target: FixtureElement, clientX = 100, clientY = 100) {
+  act(() => viewport.props.onContextMenu({
+    clientX,
+    clientY,
+    currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+    target,
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+  }));
+  return renderer.root.findByType(ContextMenu).props.items as ContextMenuItem[];
+}
+
+function clickMenuItem(items: ContextMenuItem[], key: string) {
+  const item = items.find(candidate => candidate.key === key);
+  if (!item || !('onClick' in item) || !item.onClick) throw new Error(`Missing menu item ${key}`);
+  act(() => item.onClick?.());
+}
+
 beforeEach(async () => {
   listeners.clear();
+  locateNodeInDirectoryTree.mockClear();
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal('Element', FixtureElement);
+  vi.stubGlobal('HTMLImageElement', FixturePageImage);
   vi.stubGlobal('HTMLElement', class {});
   vi.stubGlobal('Image', class { src = ''; decoding = ''; });
   vi.stubGlobal('window', {
@@ -79,4 +126,52 @@ it('clears single-page offset on entering double-page and forbids panning even w
   key('keydown', 'Space'); drag();
   expect(transform()).toContain('translate(0px, 0px)');
   expect(stage().props.className).not.toContain('can-pan');
+});
+
+it('locates each right-clicked scroll page including an image error placeholder', () => {
+  act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('scroll'));
+  act(() => renderer.root.findByType(ComicReaderDock).props.onColumnsChange(2));
+  const scroll = renderer.root.findByProps({ className: 'pages-scroll' });
+  const pages = scroll.findAllByType('article');
+  expect(pages[2].findByProps({ className: 'page-skeleton' }).props['aria-busy']).toBe(false);
+
+  clickMenuItem(rightClick(scroll, new FixtureElement(pages[1])), 'locate-in-tree');
+  clickMenuItem(rightClick(scroll, new FixtureElement(pages[2])), 'locate-in-tree');
+  expect(locateNodeInDirectoryTree.mock.calls).toEqual([
+    [{ libraryId: 3, nodeId: 2 }],
+    [{ libraryId: 3, nodeId: 3 }],
+  ]);
+
+  const backgroundMenu = rightClick(scroll, new FixtureElement());
+  expect(backgroundMenu.map(item => item.key)).toEqual(['reset-view', 'd-settings', 'viewer-settings']);
+});
+
+it('locates the correct flip page and omits locating for letterboxes or the empty half', () => {
+  const firstImage = () => stage().findAllByType('img')[0];
+  const singleMenu = rightClick(stage(), new FixturePageImage(firstImage()));
+  clickMenuItem(singleMenu, 'locate-in-tree');
+  expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 3, nodeId: 1 });
+  const letterboxMenu = rightClick(stage(), new FixturePageImage(firstImage()), 20);
+  expect(letterboxMenu.some(item => item.key === 'locate-in-tree')).toBe(false);
+
+  clickMenuItem(letterboxMenu, 'rotate-ccw-90');
+  expect(rightClick(stage(), new FixturePageImage(firstImage()), 20).some(item => item.key === 'locate-in-tree')).toBe(true);
+  expect(rightClick(stage(), new FixturePageImage(firstImage()), 100, 20).some(item => item.key === 'locate-in-tree')).toBe(false);
+
+  act(() => renderer.root.findByType(ComicReaderDock).props.onColumnsChange(2));
+  const [left, right] = stage().findAllByType('img');
+  clickMenuItem(rightClick(stage(), new FixturePageImage(left)), 'locate-in-tree');
+  clickMenuItem(rightClick(stage(), new FixturePageImage(right)), 'locate-in-tree');
+  expect(locateNodeInDirectoryTree.mock.calls.slice(-2)).toEqual([
+    [{ libraryId: 3, nodeId: 1 }],
+    [{ libraryId: 3, nodeId: 2 }],
+  ]);
+  expect(renderer.root.findByType(ComicReaderDock).props.page).toBe(1);
+
+  key('keydown', 'ArrowRight');
+  const skeleton = stage().findByProps({ className: 'flip-image-skeleton' });
+  clickMenuItem(rightClick(stage(), new FixtureElement(skeleton)), 'locate-in-tree');
+  expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 3, nodeId: 3 });
+  const emptyHalf = stage().findByProps({ className: 'flip-image-empty' });
+  expect(rightClick(stage(), new FixtureElement(emptyHalf)).some(item => item.key === 'locate-in-tree')).toBe(false);
 });

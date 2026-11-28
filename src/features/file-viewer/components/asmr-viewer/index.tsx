@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IconEdit } from '@douyinfe/semi-icons';
 import { Button, Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
   fetchNodeDetailById,
@@ -7,7 +6,8 @@ import {
   getFileLink,
 } from '@/features/file-explorer/services/file.api';
 import { queryLibraryTags, readNodeTags, type TagItem } from '@/features/tag-management/services/tag.api';
-import { getFileNodeIcon, isImageExtension } from '@/features/file-explorer/utils/file-node-icon';
+import { getDirectoryBuiltInIcon, getFileNodeIcon, getFileNodeIconByParentBuiltInType, isImageExtension } from '@/features/file-explorer/utils/file-node-icon';
+import { mapAudioArchiveChildrenForDisplay, normalizeArchiveMode } from '@/features/file-explorer/hooks/use-repository-tree/tree-utils';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 import { AsmrCoverPickerList, AsmrViewerWrapper } from './style';
 import { useFileViewer } from '@/hooks/useFileViewer';
@@ -15,6 +15,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { parseAsmrRouteInfo, resolveAsmrOwnerKey } from '@/features/file-viewer/utils/asmr-owner-key';
 import type { PreviewFileType } from '@/utils/preview-file-type';
 import { useGlobalAudioPlayback } from '@/features/file-viewer/hooks/useGlobalAudioPlayback';
+import { isGlobalAudioOwnedBy } from '@/features/file-viewer/services/global-audio-owner';
 import { isOwnedGlobalAudioPlaying } from '@/features/file-viewer/services/global-audio-retention';
 import {
   ASMR_VIEWER_SESSION_ESTIMATED_BYTES,
@@ -27,6 +28,7 @@ import {
 } from './asmr-viewer-session';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { MediaVolumeControl } from '@/features/file-viewer/components/media-volume-control';
+import { MediaPlaybackControls } from '@/features/file-viewer/components/media-playback-controls';
 import { useAudioSpectrumColors } from '@/features/file-viewer/components/audio-spectrum-visualizer/use-audio-spectrum-colors';
 import { AudioDockMeteor, type AudioDockMeteorEvent } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
@@ -35,6 +37,9 @@ import { API_CONFIG } from '@/config/api';
 import { matchesLibraryMutationScope, notifyLibraryNodesMutated, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { LibraryTagPicker } from '@/features/tag-management/components/LibraryTagPicker';
 import { saveAsmrMetadata, type AsmrMetadataDraft } from './asmr-metadata-editor';
+import AsmrPlaybackMarker from './AsmrPlaybackMarker';
+import AsmrFileContextMenu from './AsmrFileContextMenu';
+import { useAsmrFileMenu } from './use-asmr-file-menu';
 
 interface AsmrViewerProps {
   accountScope: string | null;
@@ -206,11 +211,17 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const [items, setItems] = useState<AsmrNodeItem[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [collectionName, setCollectionName] = useState<string>(fallbackTitle);
+  const [rootIconContext, setRootIconContext] = useState<Pick<AsmrPathItem, 'builtInType' | 'archiveMode'> | null>(null);
   const [legacyTagText, setLegacyTagText] = useState('');
   const [collectionTagIds, setCollectionTagIds] = useState<number[]>([]);
   const [collectionSn, setCollectionSn] = useState<string>('');
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  const { open: openFileMenu, close: closeFileMenu, fallback: fileMenu } = useAsmrFileMenu({
+    enabled: active && !listLoading && !listError,
+    libraryId,
+    resourceScope: pathStack,
+  });
   const [coverLoading, setCoverLoading] = useState(true);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [audioQueue, setAudioQueue] = useState<AsmrNodeItem[]>([]);
@@ -325,7 +336,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       listAnchorOffsetRatio: anchorOffsetRatio,
       listScrollRatio: maxScrollable > 0 ? scrollTop / maxScrollable : null,
       listScrollTop: scrollTop,
-      pathStack: pathStackRef.current,
+      pathStack: pathStackRef.current.map(({ id, name }) => ({ id, name })),
       selectedId: selectedIdRef.current,
     };
   }, []);
@@ -376,12 +387,6 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     notifyRetentionChanged();
   }, [notifyRetentionChanged, retentionPlaying]);
 
-  const relativePath = useMemo(() => {
-    const segments = pathStack.slice(1).map(item => item.name);
-    if (segments.length === 0) return 'ROOT/';
-    return `ROOT/${segments.join('/')}/`;
-  }, [pathStack]);
-
   const currentAudioQueueIndex = useMemo(
     () => audioQueue.findIndex(item => item.id === currentAudioId),
     [audioQueue, currentAudioId],
@@ -399,6 +404,16 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       color: tag?.color, textColor: tag?.textColor };
   }), [asmrTagOptionMap, collectionTagIds]);
   const title = sanitizeMetaText(collectionName) || fallbackTitle;
+  const breadcrumbTitle = [title, ...pathStack.slice(1).map(item => item.name)].join(' / ');
+  const currentDirectory = pathStack.length > 1 ? pathStack[pathStack.length - 1] : rootIconContext;
+  const parentBuiltInType = String(currentDirectory?.builtInType || 'DEF').toUpperCase();
+  const parentArchiveMode = parentBuiltInType === 'DEF' ? 0 : normalizeArchiveMode(currentDirectory?.archiveMode);
+  const audioIdsWithSubtitles = useMemo(() => {
+    if (parentBuiltInType !== 'AUDIO' || parentArchiveMode !== 1) return null;
+    const nodes = items.map(item => ({ ...item, type: isDirectoryNode(item) ? 'dir' as const : 'file' as const }));
+    const rows = mapAudioArchiveChildrenForDisplay(nodes, { builtInType: parentBuiltInType, archiveMode: parentArchiveMode });
+    return new Set(rows.filter(row => row.options?.audioArchiveHasSubtitle).map(row => row.item.id));
+  }, [items, parentArchiveMode, parentBuiltInType]);
   const hasPrevAudio = currentAudioQueueIndex > 0;
   const hasNextAudio = currentAudioQueueIndex >= 0 && currentAudioQueueIndex < audioQueue.length - 1;
   const visibleCurrentTime = seekingTime ?? playerState.currentTime;
@@ -652,6 +667,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       tagIds: tags.tagIds,
       sn: sanitizeMetaText(String(viewMeta.sn || '')),
       preferredCoverNodeId: resolveMetaNumber(viewMeta.coverNodeId),
+      builtInType: detail.builtInType,
+      archiveMode: detail.archiveMode,
     };
   }, [fallbackTitle, libraryId]);
 
@@ -702,6 +719,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
   useEffect(() => {
     let canceled = false;
+    setRootIconContext(null);
     if (!rootNodeId || !Number.isFinite(rootNodeId) || !libraryId) {
       hasLoadedListRef.current = false;
       setPathStack([]);
@@ -730,6 +748,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           if (canceled) return null;
           setCollectionName(meta.name);
           setCollectionSn(meta.sn);
+          setRootIconContext({ builtInType: meta.builtInType, archiveMode: meta.archiveMode });
           return meta.preferredCoverNodeId;
         })
         .catch((error) => {
@@ -763,7 +782,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           item.id === desiredSegment.id && isDirectoryNode(item)
         ));
         if (!validSegment) break;
-        const nextPath = [...restoredPath, { id: validSegment.id, name: validSegment.name }];
+        const nextPath = [...restoredPath, validSegment];
         const nextResult = await loadDirectory(validSegment.id, nextPath);
         if (canceled) return;
         if (!nextResult.success) break;
@@ -876,10 +895,23 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     };
   }, [flushSessionSnapshot]);
 
+  const toggleCurrentAudio = useCallback(() => {
+    const state = getPlayerState();
+    if (!active || currentAudioId === null || !currentAudioSrc || state.src !== currentAudioSrc
+      || state.sourceNodeId !== currentAudioId
+      || !isGlobalAudioOwnedBy(state, { ownerType: 'asmr', ownerKey: asmrOwnerKey, tabId, libraryId })) {
+      return false;
+    }
+    void toggleOwnedPlay().catch(error => {
+      runtimeLogger.error('ASMR 音频切换播放失败:', error);
+    });
+    return true;
+  }, [active, asmrOwnerKey, currentAudioId, currentAudioSrc, getPlayerState, libraryId, tabId, toggleOwnedPlay]);
+
   const handleOpenNode = useCallback(async (item: AsmrNodeItem) => {
-    if (!libraryId) return;
+    if (!active || !libraryId) return;
     if (isDirectoryNode(item)) {
-      const nextStack = [...pathStack, { id: item.id, name: item.name }];
+      const nextStack = [...pathStack, item];
       await loadDirectory(item.id, nextStack);
       return;
     }
@@ -887,6 +919,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     try {
       const fileType = resolveFileType(item);
       if (fileType === 'audio') {
+        if (item.id === currentAudioId && toggleCurrentAudio()) return;
         const queue = items.filter(candidate => (
           !isDirectoryNode(candidate) && resolveFileType(candidate) === 'audio'
         ));
@@ -897,6 +930,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         );
         return;
       }
+      if (fileType === 'other') return;
 
       const url = await getFileLink(item.id, libraryId, 60);
       if (!url) {
@@ -908,7 +942,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       runtimeLogger.error('打开 ASMR 内文件失败:', error);
       Toast.error(error?.message || '打开文件失败');
     }
-  }, [items, libraryId, loadDirectory, pathStack, playAudioInAsmr, setFileUrl]);
+  }, [active, currentAudioId, items, libraryId, loadDirectory, pathStack, playAudioInAsmr, setFileUrl, toggleCurrentAudio]);
 
   const handleJumpToCrumb = useCallback(async (index: number) => {
     if (index < 0 || index >= pathStack.length) return;
@@ -1065,7 +1099,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
             <Button
               type="tertiary"
               theme="borderless"
-              icon={<IconEdit />}
+              icon={<OutlineIcon name="pencil" variant="rounded" inheritColor />}
               aria-label="编辑 ASMR"
               title="编辑 ASMR"
               onClick={openEditor}
@@ -1104,28 +1138,27 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
       <section className="bottom-section">
         <div className="path-strip">
-          <div className="path-breadcrumb" title={relativePath}>
+          <nav className="path-breadcrumb" aria-label="ASMR 目录路径" title={breadcrumbTitle}>
             {pathStack.map((item, index) => {
               const isCurrent = index === pathStack.length - 1;
+              const name = index === 0 ? title : item.name;
               return (
                 <React.Fragment key={`${item.id}-${index}`}>
-                  <button
-                    type="button"
-                    className="crumb-btn"
-                    onClick={() => {
-                      if (!isCurrent && !listLoading) {
-                        void handleJumpToCrumb(index);
-                      }
-                    }}
-                    disabled={isCurrent || listLoading}
-                  >
-                    {item.name}
-                  </button>
-                  {!isCurrent ? <span className="crumb-sep">/</span> : null}
+                  {isCurrent ? (
+                    <span className="crumb-label crumb-current" aria-current="location" title={name}>{name}</span>
+                  ) : (
+                    <>
+                      <button type="button" className="crumb-label crumb-btn" title={name} disabled={listLoading}
+                        onClick={() => { void handleJumpToCrumb(index); }}>
+                        {name}
+                      </button>
+                      <span className="crumb-sep"><OutlineIcon name="chevron-right" inheritColor /></span>
+                    </>
+                  )}
                 </React.Fragment>
               );
             })}
-          </div>
+          </nav>
         </div>
 
         <div className="list-shell" ref={listViewportRef} aria-busy={listLoading}>
@@ -1134,49 +1167,56 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           ) : items.length === 0 ? (
             <div className="state-empty">当前目录为空</div>
           ) : (
-            <div className="rows">
-              {items.map((item) => {
-                const isDir = isDirectoryNode(item);
-                const displayName = resolveDisplayName(item);
-                const isPlayingRow = !isDir && item.id === currentAudioId;
-                return (
-                  <div
-                    key={item.id}
-                    ref={(element) => {
-                      if (element) {
-                        rowElementMapRef.current.set(item.id, element);
-                      } else {
-                        rowElementMapRef.current.delete(item.id);
-                      }
-                    }}
-                    className={`row ${selectedId === item.id ? 'selected' : ''} ${isPlayingRow ? 'playing' : ''}`}
-                    onClick={() => setSelectedId(item.id)}
-                    onDoubleClick={() => {
-                      void handleOpenNode(item);
-                    }}
-                    title={displayName}
-                  >
-                    <div className="row-main">
-                      <span className="row-icon">
-                        {isDir ? <OutlineIcon name="folder" /> : getFileNodeIcon(item.ext, item.name, {
-                          mimeType: item.mimeType,
-                          parentBuiltInType: 'AUDIO',
-                          parentArchiveMode: 1,
-                        })}
-                      </span>
-                      <span className="row-name">{displayName}</span>
-                      {isPlayingRow ? (
-                        <span className={`row-playing-badge ${playerState.isPlaying ? 'active' : 'paused'}`}>
-                          {playerState.isPlaying ? '播放中' : '已暂停'}
+            <>
+              <div className="rows">
+                {items.map((item) => {
+                  const isDir = isDirectoryNode(item);
+                  const displayName = resolveDisplayName(item);
+                  const isCurrentAudioRow = !isDir && isCurrentAudioSource && item.id === currentAudioId;
+                  return (
+                    <div
+                      key={item.id}
+                      ref={(element) => {
+                        if (element) {
+                          rowElementMapRef.current.set(item.id, element);
+                        } else {
+                          rowElementMapRef.current.delete(item.id);
+                        }
+                      }}
+                      className={`row${selectedId === item.id ? ' is-selected' : ''}`}
+                      onClick={() => setSelectedId(item.id)}
+                      onContextMenu={event => openFileMenu(event, {
+                        id: item.id,
+                        label: displayName,
+                        openFolder: isDir ? () => handleOpenNode(item) : undefined,
+                      })}
+                      onDoubleClick={() => {
+                        void handleOpenNode(item);
+                      }}
+                      title={displayName}
+                    >
+                      <div className="row-main">
+                        <span className="row-icon">
+                          {isDir
+                            ? getDirectoryBuiltInIcon(item.builtInType, item.archiveMode) ?? getDirectoryBuiltInIcon('DEF')
+                            : getFileNodeIconByParentBuiltInType(item.ext, parentBuiltInType, parentArchiveMode, item.name, {
+                              mimeType: item.mimeType,
+                              hasAudioSubtitle: audioIdsWithSubtitles?.has(item.id),
+                            })}
                         </span>
-                      ) : null}
+                        <span className="row-name">{displayName}</span>
+                        {isCurrentAudioRow ? (
+                          <AsmrPlaybackMarker playing={playerState.isPlaying} active={active} onToggle={toggleCurrentAudio} />
+                        ) : null}
+                      </div>
+                      <span className="row-type">{resolveRowType(item)}</span>
+                      <span className="row-size">{isDir ? '-' : formatFileSize(item.fileSize)}</span>
                     </div>
-                    <span className="row-type">{resolveRowType(item)}</span>
-                    <span className="row-size">{isDir ? '-' : formatFileSize(item.fileSize)}</span>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+              <div className="list-filler" aria-hidden="true" data-first-row={items.length % 2 === 0 ? 'plain' : 'stripe'} />
+            </>
           )}
         </div>
 
@@ -1220,44 +1260,15 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
               </span>
             </div>
 
-            <div className="player-controls">
-              <Button
-                theme="borderless"
-                size="default"
-                icon={<OutlineIcon name="skip-back" inheritColor />}
-                title="上一首"
-                aria-label="上一首"
-                disabled={!hasPrevAudio}
-                onClick={() => {
-                  void handlePlayPrevAudio();
-                }}
-              />
-              <Button
-                theme="borderless"
-                size="large"
-                className="play-main"
-                shape="circle"
-                icon={<OutlineIcon name={playerState.isPlaying ? 'pause' : 'play'} inheritColor />}
-                title={playerState.isPlaying ? '暂停' : '播放'}
-                aria-label={playerState.isPlaying ? '暂停' : '播放'}
-                onClick={() => {
-                  void toggleOwnedPlay().catch((error) => {
-                    runtimeLogger.error('ASMR 音频切换播放失败:', error);
-                  });
-                }}
-              />
-              <Button
-                theme="borderless"
-                size="default"
-                icon={<OutlineIcon name="skip-forward" inheritColor />}
-                title="下一首"
-                aria-label="下一首"
-                disabled={!hasNextAudio}
-                onClick={() => {
-                  void handlePlayNextAudio();
-                }}
-              />
-            </div>
+            <MediaPlaybackControls
+              className="player-controls"
+              playing={isCurrentAudioSource && playerState.isPlaying}
+              onToggle={toggleCurrentAudio}
+              onBack={handlePlayPrevAudio}
+              onForward={handlePlayNextAudio}
+              backDisabled={!hasPrevAudio}
+              forwardDisabled={!hasNextAudio}
+            />
 
             <div className="player-extra">
               <span className="time-display">{formatDuration(visibleCurrentTime)} / {formatDuration(playerState.duration)}</span>
@@ -1273,6 +1284,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         ) : null}
       </section>
 
+      <AsmrFileContextMenu menu={fileMenu} onClose={closeFileMenu} />
       <Modal
         title="编辑 ASMR 集合"
         visible={editorVisible}

@@ -1,6 +1,7 @@
 import React from 'react';
-import { IconEyeClosed, IconEyeOpened } from '@douyinfe/semi-icons';
 import { Button, Input, Select, Spin } from '@douyinfe/semi-ui';
+
+import OutlineIcon from '@/components/ui/outline-icon';
 
 import AIServiceProviderLabel from './AIServiceProviderLabel';
 import { AI_SERVICE_PROVIDERS } from './ai-service.providers';
@@ -62,6 +63,7 @@ export default function AIServiceProfileEditor({
         <label className="ai-service-form-field">
           <span className="ai-service-form-label">服务类型</span>
           <Select
+            arrowIcon={<OutlineIcon name="chevron-down" inheritColor />}
             disabled={saving}
             value={draft.providerType}
             onChange={(value) => onProviderChange(String(value) as AIServiceProviderType)}
@@ -105,7 +107,7 @@ export default function AIServiceProfileEditor({
               >
                 {revealingApiKey
                   ? <Spin size="small" />
-                  : apiKeyVisible ? <IconEyeOpened /> : <IconEyeClosed />}
+                  : <OutlineIcon name={apiKeyVisible ? 'eye' : 'eye-off'} variant="rounded" inheritColor />}
               </button>
             )}
             type={apiKeyVisible ? 'text' : 'password'}

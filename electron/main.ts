@@ -271,6 +271,8 @@ const overlayWindowController = createOverlayWindowController({
 const systemVideoWindowController = createSystemVideoWindowController({
   getMainWindow: () => mainWindow,
   preloadPath: path.join(MAIN_DIST, 'preload.cjs'),
+  rendererDist: RENDERER_DIST,
+  devServerUrl: VITE_DEV_SERVER_URL,
 })
 
 function createWindow() {

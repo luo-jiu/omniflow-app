@@ -3,12 +3,15 @@ export const ARCHIVE_CARD_SESSION_ESTIMATED_BYTES = 256;
 
 const MAX_SCROLL_TOP = 100_000_000;
 
+export type ArchiveViewMode = 'compact' | 'grid' | 'list';
+
 export interface ArchiveCardSessionSnapshot {
   anchorCardId: number | null;
   anchorOffsetRatio: number;
   scrollRatio: number | null;
   scrollTop: number;
   selectedCardId: number | null;
+  viewMode?: ArchiveViewMode;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -32,6 +35,7 @@ export function parseArchiveCardSessionSnapshot(value: unknown): ArchiveCardSess
   const scrollRatio = candidate.scrollRatio === null ? null : readFiniteNumber(candidate.scrollRatio);
   const scrollTop = readFiniteNumber(candidate.scrollTop);
   const selectedCardId = readNodeId(candidate.selectedCardId);
+  const mode = candidate.viewMode;
   if (
     anchorCardId === undefined
     || anchorOffsetRatio == null
@@ -48,6 +52,7 @@ export function parseArchiveCardSessionSnapshot(value: unknown): ArchiveCardSess
     scrollRatio: scrollRatio == null ? null : clamp(scrollRatio, 0, 1),
     scrollTop: clamp(scrollTop, 0, MAX_SCROLL_TOP),
     selectedCardId,
+    ...(mode === 'compact' || mode === 'grid' || mode === 'list' ? { viewMode: mode } : {}),
   };
 }
 

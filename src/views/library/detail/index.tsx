@@ -9,7 +9,7 @@ import {
 import React from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { FileViewerProvider } from "@/contexts/FileViewerContext";
-import { LibraryWorkspaceControlsContext } from "@/contexts/library-workspace-controls.context";
+import { LibraryWorkspaceControlsContext, type GalleryGridReturnAction } from "@/contexts/library-workspace-controls.context";
 import { MediaRegistryProvider } from "@/contexts/MediaRegistryContext";
 import { useMediaEntries, useMediaRegistry } from "@/hooks/useMediaRegistry";
 import MediaHubPopover from "@/components/business/media-hub-popover";
@@ -21,7 +21,6 @@ import {
   IconArrowRight,
   IconMore,
   IconEdit,
-  IconMusic,
 } from "@douyinfe/semi-icons";
 import { Avatar, Input, Modal, Popover, Select, Toast } from '@douyinfe/semi-ui';
 import ContextMenu, { type ContextMenuItem } from "@/components/ui/context-menu";
@@ -139,6 +138,7 @@ import {
   SidePanel,
   SidePanelFooter,
   SidePanelHeader,
+  SidePanelHeaderDragSpace,
   SidePanelTree,
   SidebarCollapseIcon,
   TitlebarSidePanelToggleButton,
@@ -214,6 +214,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const sidePanelRef = React.useRef<HTMLDivElement>(null);
   const browserResourcePanelRef = React.useRef<HTMLDivElement>(null);
   const directorySidebarRef = React.useRef<DirectorySidebarHandle | null>(null);
+  const [directoryHeaderTarget, setDirectoryHeaderTarget] = React.useState<HTMLDivElement | null>(null);
   const handleBrowserDownloadImportSuccess = React.useCallback(async ({ targetFolder }: { targetFolder: { id: number } }) => {
     await directorySidebarRef.current?.refreshNodeSubtree(targetFolder.id);
   }, []);
@@ -565,6 +566,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     setSidePanelVisualWidth(restoredWidth);
   }, [cleanupResizeListeners, setSidePanelVisualWidth, sidePanelWidth]);
 
+  const revealSidePanel = React.useCallback(() => {
+    if (sidePanelCollapsedRef.current && !videoWideModeRestoreRef.current) {
+      toggleSidePanelCollapsed();
+    }
+  }, [toggleSidePanelCollapsed]);
+
   const setVideoWideMode = React.useCallback((enabled: boolean) => {
     cleanupResizeListeners();
     setSidePanelResizing(false);
@@ -627,10 +634,17 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   React.useEffect(() => subscribeWebUrlRequests(openWebUrl), [openWebUrl]);
 
+  const [galleryGridReturn, setGalleryGridReturn] = React.useState<GalleryGridReturnAction | null>(null);
+  const registerGalleryGridReturn = React.useCallback((action: GalleryGridReturnAction) => {
+    setGalleryGridReturn(action);
+    return () => setGalleryGridReturn(current => current === action ? null : current);
+  }, []);
+
   const libraryWorkspaceControls = React.useMemo(() => ({
     openWebUrl,
+    registerGalleryGridReturn,
     setVideoWideMode,
-  }), [openWebUrl, setVideoWideMode]);
+  }), [openWebUrl, registerGalleryGridReturn, setVideoWideMode]);
 
   React.useEffect(() => {
     sidePanelCollapsedRef.current = sidePanelCollapsed;
@@ -788,13 +802,19 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, [activeTabId, tabs]);
 
   const archiveReturnTarget = activeTab?.returnTarget ?? null;
+  const activeGalleryGridReturn = fileState.fileType === 'gallery' && galleryGridReturn?.tabId === activeTabId
+    ? galleryGridReturn
+    : null;
   const showBackToArchive = (
     (fileState.fileType === 'asmr' && archiveReturnTarget?.fileType === 'asmr_archive')
     || (fileState.fileType === 'comic' && archiveReturnTarget?.fileType === 'comic_archive')
     || (fileState.fileType === 'comic_archive' && archiveReturnTarget?.fileType === 'comic_archive')
     || (fileState.fileType === 'video' && archiveReturnTarget?.fileType === 'video_archive')
     || (fileState.fileType === 'video_archive' && archiveReturnTarget?.fileType === 'video_archive')
+    || ((fileState.fileType === 'gallery' || fileState.fileType === 'gallery_archive')
+      && archiveReturnTarget?.fileType === 'gallery_archive')
   );
+  const viewerReturnLabel = activeGalleryGridReturn ? '返回图集' : '返回上一级';
 
   const handleArchiveReturn = React.useCallback(() => {
     if (!archiveReturnTarget) {
@@ -1441,15 +1461,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     setBrowserTabs((prev) => updateBrowserTabList(prev, tabId, updater));
   }, []);
 
-  const applyBrowserTabState = React.useCallback((payload: {
-    canGoBack?: boolean;
-    canGoForward?: boolean;
-    iconSourceUrl?: string;
-    iconUrl?: string;
-    tabId: string;
-      title?: string;
-      url?: string;
-  }) => {
+  React.useEffect(() => window.electronEmbeddedBrowser.onStateChange((payload) => {
+    if (!payload.tabId) return;
     if (payload.iconUrl) {
       cacheResolvedFaviconDataUrl({
         ownerKey: faviconCacheOwnerKey,
@@ -1464,10 +1477,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       canGoForward: payload.canGoForward ?? tab.canGoForward,
       iconSourceUrl: payload.iconSourceUrl || tab.iconSourceUrl,
       iconUrl: payload.iconUrl || tab.iconUrl,
+      isLoading: payload.isLoading ?? tab.isLoading,
       title: payload.title || tab.title || tab.url || '新标签页',
       url: payload.url ?? tab.url,
     }));
-  }, [applyBrowserTabUpdate, faviconCacheOwnerKey]);
+    if (payload.tabId === activeBrowserTabId && payload.state === 'ready' && payload.url) {
+      setBrowserInput(payload.url);
+    }
+  }), [activeBrowserTabId, applyBrowserTabUpdate, faviconCacheOwnerKey]);
 
   const createAndActivateBrowserTab = React.useCallback(() => {
     const next = createEmptyBrowserTab();
@@ -1873,26 +1890,16 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, [activateBrowserTab, browserTabs]);
 
   const closeBrowserTab = React.useCallback((tabId: string) => {
-    const closingTab = browserTabs.find((tab) => tab.id === tabId) ?? null;
+    const closingTab = browserTabs.find((tab) => tab.id === tabId);
+    if (!closingTab) return;
+
     const nextTabs = browserTabs.filter((tab) => tab.id !== tabId);
-    const closingActive = activeBrowserTabId === tabId;
-    setBrowserTabs(nextTabs);
-    if (closingActive) {
-      const fallback = nextTabs[nextTabs.length - 1] ?? null;
-      const fallbackIsSettings = isBrowserSettingsTab(fallback);
-      setActiveBrowserTabId(fallback?.id ?? null);
-      setBrowserInput(fallbackIsSettings ? '' : (fallback?.url ?? ''));
-      setBrowserModeOpen(nextTabs.length > 0);
-      setBookmarkBarVisible(Boolean(fallback && !fallbackIsSettings && !fallback.url));
-      if (fallback) {
-        if (fallbackIsSettings) {
-          void window.electronEmbeddedBrowser.deactivate();
-        } else {
-          void window.electronEmbeddedBrowser.activateTab(fallback.id);
-        }
-      } else {
-        void window.electronEmbeddedBrowser.deactivate();
-      }
+    const fallback = nextTabs[nextTabs.length - 1];
+    setBrowserTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+    if (!fallback) {
+      createAndActivateBrowserTab();
+    } else if (activeBrowserTabId === tabId) {
+      activateBrowserTab(fallback.id);
     }
     setPendingBrowserFileOpenByTabId((prev) => {
       if (!prev[tabId]) {
@@ -1905,7 +1912,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (!isBrowserSettingsTab(closingTab)) {
       void window.electronEmbeddedBrowser.closeTab(tabId);
     }
-  }, [activeBrowserTabId, browserTabs]);
+  }, [activateBrowserTab, activeBrowserTabId, browserTabs, createAndActivateBrowserTab]);
 
   const clearPendingBrowserFileOpen = React.useCallback((tabId: string) => {
     setPendingBrowserFileOpenByTabId((prev) => {
@@ -1943,7 +1950,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       ...tab,
       kind: 'page',
       url: nextUrl,
-      title: tab.title || nextUrl,
+      title: (tab.url && tab.title) || nextUrl,
     }));
     browserRef.current?.navigate(resolvedTabId, nextUrl);
   }, [applyBrowserTabUpdate, getPreferredBrowserPageTabId, normalizeBrowserUrl]);
@@ -2742,12 +2749,17 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         </TitlebarSidePanelToggleButton>
       </TitlebarSidePanelToggleHost>
       <SidePanel ref={sidePanelRef}>
-        <SidePanelHeader />
+        <SidePanelHeader ref={setDirectoryHeaderTarget}>
+          <SidePanelHeaderDragSpace aria-hidden="true" />
+        </SidePanelHeader>
 
         <SidePanelTree>
           <DirectorySidebar
             ref={directorySidebarRef}
             libraryId={libraryId}
+            headerTarget={directoryHeaderTarget}
+            revealSidePanel={revealSidePanel}
+            sidePanelReady={!sidePanelCollapsed && !sidePanelMotion.pending}
             onFileOpen={handleFileOpen}
             onOpenMediaTool={openLibraryMediaProcessingWorkspace}
             onOpenPluginCommand={openPluginCommandWorkspace}
@@ -2834,14 +2846,16 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               >
                 <OutlineIcon name="folder" />
               </button>
-            ) : workspaceDisplayMode === 'file-viewer' && showBackToArchive && archiveReturnTarget ? (
+            ) : workspaceDisplayMode === 'file-viewer' && (activeGalleryGridReturn || showBackToArchive) ? (
               <button
                 type="button"
                 className="toolbar-action-btn is-archive-return"
-                onClick={handleArchiveReturn}
-                title="返回上一级"
+                onClick={activeGalleryGridReturn?.onReturn ?? handleArchiveReturn}
+                disabled={activeGalleryGridReturn?.disabled}
+                title={viewerReturnLabel}
+                aria-label={viewerReturnLabel}
               >
-                <ArchiveReturnIconSlot>
+                <ArchiveReturnIconSlot aria-hidden="true">
                   <IconArrowLeft />
                 </ArchiveReturnIconSlot>
               </button>
@@ -2888,6 +2902,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                     key={tab.id}
                     type="button"
                     className={`browser-tab-btn ${tab.id === activeBrowserTabId ? 'active' : ''}${draggingBrowserTabId === tab.id ? ' dragging' : ''}${browserTabDropTarget?.tabId === tab.id && browserTabDropTarget.position === 'before' && draggingBrowserTabId !== tab.id ? ' drop-before' : ''}${browserTabDropTarget?.tabId === tab.id && browserTabDropTarget.position === 'after' && draggingBrowserTabId !== tab.id ? ' drop-after' : ''}`}
+                    aria-busy={tab.isLoading || undefined}
                     ref={(element) => {
                       if (element) {
                         browserTabButtonRefMap.current.set(tab.id, element);
@@ -3017,7 +3032,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   className="toolbar-action-btn"
                   title="正在播放的媒体"
                 >
-                  <IconMusic />
+                  <OutlineIcon name="media-hub" variant="rounded" />
                 </button>
               </Popover>
             ) : null}
@@ -3196,22 +3211,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                       }
                       onPendingFileOpenHandled={clearPendingBrowserFileOpen}
                       suspendForDownload={activeBrowserDownload}
-                      onStateChange={(payload) => {
-                        if (!payload.tabId) {
-                          return;
-                        }
-                        applyBrowserTabState({
-                          ...payload,
-                          tabId: payload.tabId,
-                        });
-                        if (
-                          payload.tabId === activeBrowserTabId
-                          && payload.state === 'ready'
-                          && payload.url
-                        ) {
-                          setBrowserInput(payload.url);
-                        }
-                      }}
                       onSubmitDraft={submitBrowserDraft}
                     />
                   )}

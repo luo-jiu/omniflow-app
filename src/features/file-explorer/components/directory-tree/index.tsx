@@ -48,13 +48,15 @@ import {
 import {
   buildNodeLogicalPath,
   buildNodeFileName,
+  collectTreeBranchKeys,
   findNodeById,
   findNodeByKey,
   resolveNodeBaseName,
   resolveNodeExt,
   resolveNodeType,
 } from './utils/tree-node';
-import { resolveTreeSelection } from './utils/tree-selection';
+import { getTreeSelectionPositions, resolveTreeSelection } from './utils/tree-selection';
+import { findLoadedTreeLocatePath, resolveTreeLocatePath } from './utils/tree-locate-path';
 import type { ContextMenuPosition, OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
@@ -93,18 +95,26 @@ export interface TabContextMenuRequest {
   onTabAction: (action: WorkspaceTabMenuAction) => void;
 }
 
-export interface DirectoryTreeMenuHandle {
+export interface DirectoryTreeHandle {
   openTabContextMenu: (request: TabContextMenuRequest) => void;
+  isRawDirectoryOpen: (nodeKey: string) => boolean;
+  expandSelectedRawDirectory: () => Promise<void> | undefined;
+  prepareCollapse: (directoryKeys?: readonly string[]) => ReadonlySet<string> | undefined;
 }
 
 interface DirectoryTreeProps {
-  menuRef?: React.Ref<DirectoryTreeMenuHandle>;
+  treeRef?: React.Ref<DirectoryTreeHandle>;
+  renderToolbar?: (selectedDirectoryKeys: readonly string[] | undefined) => ReactNode;
   treeData: any[];
   expandedKeys: string[];
   onExpand: (keys: string[]) => void;
   onDoubleClick: (e: React.MouseEvent, node: any) => void;
   // 点击箭头时异步加载子节点
   loadData?: (node: any) => Promise<void>;
+  ensureTreeChildForLocate: (parentId: number, childId: number, isCurrent: () => boolean) => Promise<void>;
+  expandTreePathForLocate: (keys: string[]) => void;
+  revealSidePanel?: () => void;
+  sidePanelReady?: boolean;
   // 上传成功后，通知父组件刷新某个节点
   onUploadSuccess?: (parentNode: any, newNode: any) => void;
   // 新建节点需要立即进入行内编辑，不经过上传批量追加队列。
@@ -155,6 +165,7 @@ interface DragPreviewNodeData {
 }
 
 const TREE_DRAG_PREVIEW_ATTR = 'data-omniflow-tree-drag-preview';
+const TREE_LOCATE_ROW_TIMEOUT_MS = 2000;
 
 const TREE_EXPAND_ICON = (
   <span
@@ -186,6 +197,12 @@ function collectVisibleTreeNodes(nodes: any[], expandedKeySet: Set<string>, acc:
   });
 }
 
+function isBuiltInFolderNode(node: any): boolean {
+  if (!node || String(node.type) === 'file') return false;
+  const builtInType = String(node.builtInType || 'DEF').toUpperCase();
+  return builtInType !== 'DEF' && Number(node.archiveMode ?? 0) !== 1;
+}
+
 /**
  * 计算目录树内容所需的最小宽度：
  * - 以整棵树中已经渲染的节点为准（不局限于当前可视范围）
@@ -194,7 +211,8 @@ function collectVisibleTreeNodes(nodes: any[], expandedKeySet: Set<string>, acc:
  * - 分割线继续左拖时，文字宽度保持不动，仅拖拽条范围加大
  */
 export default function DirectoryTree({
-  menuRef,
+  treeRef,
+  renderToolbar,
   treeData,
   expandedKeys,
   onExpand,
@@ -213,6 +231,10 @@ export default function DirectoryTree({
   onOpenPluginCommand,
   onSelectionChange,
   loadData,
+  ensureTreeChildForLocate,
+  expandTreePathForLocate,
+  revealSidePanel,
+  sidePanelReady = true,
   libraryId,
   rootNodeId,
   browserModeOpen = false,
@@ -272,12 +294,12 @@ export default function DirectoryTree({
     selectionAnchorKeyRef.current = selectionAnchorKey;
   }, [selectionAnchorKey]);
 
-  const commitSelection = (nextIds: number[], nextAnchor: string | null) => {
+  const commitSelection = useCallback((nextIds: number[], nextAnchor: string | null) => {
     selectedNodeIdsRef.current = nextIds;
     selectionAnchorKeyRef.current = nextAnchor;
     setSelectedNodeIds(nextIds);
     setSelectionAnchorKey(nextAnchor);
-  };
+  }, []);
 
   const dragSelectionNodeIdsRef = useRef<number[]>([]);
   const dragCollapsedKeysRef = useRef<string[]>([]);
@@ -288,14 +310,17 @@ export default function DirectoryTree({
 
   // Tree 内容容器（可滚动内容层在 wrapper 中）
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  // 用户显式打开一次后，在当前侧栏生命周期内保留原始目录浏览授权。
+  // 右键打开原始目录或定位内部节点时，临时显示其子树。
   const rawOpenAllowedKeysRef = useRef<Set<string>>(new Set());
   const [rawOpenVersion, setRawOpenVersion] = useState(0);
 
   // 为每个“可见行”的 label 与其内部文字 span 保持引用
-  type RowRefs = { label: HTMLElement | null; text: HTMLElement | null; option: HTMLElement | null };
+  type RowRefs = { label: HTMLElement | null; text: HTMLElement | null };
   const rowRefs = useRef<Map<string, RowRefs>>(new Map());
   const treeDataRef = useRef<any[]>(treeData);
+  const locateRequestRef = useRef(0);
+  const pendingRawDirectoryOpensRef = useRef(new Map<string, symbol>());
+  const [pendingLocate, setPendingLocate] = useState<{ requestId: number; nodeId: number; key: string } | null>(null);
 
   // 只记录名称所需宽度；视口下限由 CSS 的 100% 实时计算。
   const lastAppliedWidthRef = useRef<number>(0);
@@ -418,7 +443,7 @@ export default function DirectoryTree({
 
   /** rAF 合并调度 */
   const rafIdRef = useRef<number | null>(null);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     treeDataRef.current = treeData;
   }, [treeData]);
 
@@ -570,155 +595,95 @@ export default function DirectoryTree({
 
   const hasActiveInternalTreeDrag = () => dragSelectionNodeIdsRef.current.length > 0;
 
-  const waitForNextFrame = useCallback(() => new Promise<void>((resolve) => {
-    window.requestAnimationFrame(() => resolve());
-  }), []);
-
-  const buildAncestorPathByNodeId = useCallback(async (targetNodeId: number): Promise<number[]> => {
-    const path: number[] = [];
-    const visited = new Set<number>();
-    let currentId = Number(targetNodeId);
-
-    while (Number.isFinite(currentId) && currentId > 0 && !visited.has(currentId)) {
-      visited.add(currentId);
-      path.push(currentId);
-
-      const detail = await fetchNodeDetailById(currentId);
-      const detailLibraryId = Number(detail.libraryId);
-      if (detailLibraryId !== libraryId) {
-        throw new Error('节点不在当前资料库中');
-      }
-
-      const parentId = Number(detail.parentId || 0);
-      if (!(Number.isFinite(parentId) && parentId > 0) || parentId === currentId) {
-        break;
-      }
-      currentId = parentId;
-    }
-
-    return path.reverse();
-  }, [libraryId]);
-
-  const locateNodeInTreeById = useCallback(async (targetNodeId: number) => {
-    if (!Number.isFinite(targetNodeId) || targetNodeId <= 0) {
-      return;
-    }
-
-    const ancestorPath = await buildAncestorPathByNodeId(targetNodeId);
-    if (ancestorPath.length === 0) {
-      return;
-    }
-
-    const traversalPath = ROOT_PARENT_ID !== null
-      ? ancestorPath.filter(id => id !== ROOT_PARENT_ID)
-      : ancestorPath;
-    if (traversalPath.length === 0) {
-      return;
-    }
-
-    let expandedDraft = [...expandedKeys];
-    let targetNode: any | null = null;
-
-    for (let index = 0; index < traversalPath.length; index += 1) {
-      const nodeId = traversalPath[index];
-      const isTarget = index === traversalPath.length - 1;
-      let currentNode = findNodeById(treeDataRef.current || [], nodeId);
-
-      if (!currentNode && index > 0) {
-        const parentId = traversalPath[index - 1];
-        const parentNode = findNodeById(treeDataRef.current || [], parentId);
-        if (parentNode && loadData) {
-          await loadData(parentNode);
-          await waitForNextFrame();
-          currentNode = findNodeById(treeDataRef.current || [], nodeId);
-        }
-      }
-
-      if (!currentNode) {
-        throw new Error('目标节点暂未加载到目录树');
-      }
-
-      if (!isTarget && String(currentNode.type) !== 'file') {
-        if (loadData && !currentNode.loaded) {
-          await loadData(currentNode);
-          await waitForNextFrame();
-        }
-        if (!expandedDraft.includes(currentNode.key)) {
-          expandedDraft = [...expandedDraft, currentNode.key];
-          onExpand(expandedDraft);
-          await waitForNextFrame();
-        }
-      }
-
-      targetNode = currentNode;
-    }
-
-    if (!targetNode) {
-      return;
-    }
-    commitSelection([Number(targetNode.id)], String(targetNode.key || ''));
-    window.requestAnimationFrame(() => {
-      const wrapper = wrapperRef.current;
-      const container = wrapper?.parentElement as HTMLElement | null;
-      const row = rowRefs.current.get(targetNode.key);
-      const label = row?.label;
-      if (!label || !wrapper || !container) {
-        return;
-      }
-
-      // Vertical: center the row for stable visibility.
-      const containerRect = container.getBoundingClientRect();
-      const labelRect = label.getBoundingClientRect();
-      const centerOffsetY = labelRect.top - (containerRect.top + (containerRect.height - labelRect.height) / 2);
-      container.scrollTo({
-        top: Math.max(0, container.scrollTop + centerOffsetY),
-        behavior: 'smooth',
-      });
-
-      // Horizontal: only adjust when the left side is clipped.
-      const wrapperRect = wrapper.getBoundingClientRect();
-      const labelLeftInWrapper = labelRect.left - wrapperRect.left;
-      const visibleLeftInWrapper = container.scrollLeft + 6;
-      if (labelLeftInWrapper < visibleLeftInWrapper) {
-        container.scrollTo({
-          left: Math.max(0, Math.floor(labelLeftInWrapper - 8)),
-          behavior: 'smooth',
-        });
-      }
-    });
-  }, [ROOT_PARENT_ID, buildAncestorPathByNodeId, expandedKeys, loadData, onExpand, waitForNextFrame]);
-
-  const isBuiltInFolderNode = (node: any): boolean => {
-    if (!node || String(node.type) === 'file') return false;
-    const builtInType = String(node.builtInType || 'DEF').toUpperCase();
-    const archiveMode = Number(node.archiveMode ?? 0) === 1 ? 1 : 0;
-    return builtInType !== 'DEF' && archiveMode !== 1;
-  };
-
   const isRawOpenAllowed = (nodeKey: string): boolean => rawOpenAllowedKeysRef.current.has(nodeKey);
-  const allowRawOpen = (nodeKey: string) => {
-    const beforeSize = rawOpenAllowedKeysRef.current.size;
-    rawOpenAllowedKeysRef.current.add(nodeKey);
-    if (rawOpenAllowedKeysRef.current.size !== beforeSize) {
-      setRawOpenVersion(v => v + 1);
+  const allowRawOpen = useCallback((nodeKey: string) => {
+    const allowedKeys = rawOpenAllowedKeysRef.current;
+    if (allowedKeys.has(nodeKey)) return;
+    allowedKeys.add(nodeKey);
+    setRawOpenVersion(v => v + 1);
+  }, []);
+
+  React.useLayoutEffect(() => () => {
+    locateRequestRef.current += 1;
+  }, [libraryId, rootNodeId, viewerAccountScope]);
+
+  const locateNodeInTreeById = useCallback(async (nodeId: number) => {
+    const requestId = ++locateRequestRef.current;
+    const isCurrent = () => locateRequestRef.current === requestId;
+    setPendingLocate(null);
+    revealSidePanel?.();
+
+    try {
+      if (ROOT_PARENT_ID === null) throw new Error('资料库根目录尚未就绪');
+      const ids = await resolveTreeLocatePath({
+        nodeId,
+        rootId: ROOT_PARENT_ID,
+        libraryId,
+        isCurrent,
+        readNode: fetchNodeDetailById,
+      });
+      if (!isCurrent() || !ids?.length) return;
+
+      let parentId = ROOT_PARENT_ID;
+      for (const id of ids) {
+        await ensureTreeChildForLocate(parentId, id, isCurrent);
+        if (!isCurrent()) return;
+        parentId = id;
+      }
+
+      const path = findLoadedTreeLocatePath(treeDataRef.current, ids);
+      const targetNode = path?.at(-1);
+      if (!path || !targetNode) throw new Error('目标目录路径已变化');
+
+      const ancestors = path.slice(0, -1);
+      for (const ancestor of ancestors) {
+        if (isBuiltInFolderNode(ancestor)) allowRawOpen(ancestor.key);
+      }
+      expandTreePathForLocate(ancestors.map(node => node.key));
+      setPendingLocate({ requestId, nodeId, key: targetNode.key });
+    } catch (error) {
+      if (!isCurrent()) return;
+      runtimeLogger.warn('目录树定位节点失败:', error);
+      Toast.warning('无法在目录树中找到该节点，请稍后重试');
     }
-  };
+  }, [ROOT_PARENT_ID, allowRawOpen, ensureTreeChildForLocate, expandTreePathForLocate, libraryId, revealSidePanel]);
+
   const handleLoadData = async (node: any) => {
     if (!loadData) return;
     if (isBuiltInFolderNode(node) && !isRawOpenAllowed(node.key)) {
       return;
     }
-    await loadData(node);
+    try {
+      await loadData(node);
+    } catch (error) {
+      // Semi 只在加载 Promise 完成时清除转圈。加载状态仍由树数据决定，下次可重试。
+      runtimeLogger.warn('展开目录失败:', error);
+      Toast.error(error instanceof Error && error.message
+        ? `展开目录失败：${error.message}`
+        : '展开目录失败，请重试');
+    }
   };
 
   const expandedDirectoryKeys = React.useMemo(() => new Set(expandedKeys.map(String)), [expandedKeys]);
 
-  const renderTreeData = React.useMemo(() => {
-    // 读取版本号用于在首次授权后触发重算。
+  const { renderTreeData, loadedKeys } = React.useMemo(() => {
+    // 原始目录的显示范围变化时重新投影树。
     void rawOpenVersion;
+    const loadedKeys: string[] = [];
 
     const patchNodes = (nodes: any[]): any[] => {
       return nodes.map(node => {
+        const isRawFolder = isBuiltInFolderNode(node);
+        const icon = String(node.type) === 'file'
+          ? node.icon
+          : <DirectoryNodeIcon nodeKey={String(node.key)} builtInType={node.builtInType} archiveMode={node.archiveMode} />;
+        if (isRawFolder && !isRawOpenAllowed(node.key)) {
+          return { ...node, icon, isLeaf: true, loaded: false, children: [] };
+        }
+        if (String(node.type) === 'dir' && node.loaded === true) {
+          loadedKeys.push(String(node.key));
+        }
+
         const patchedChildren = node.children && node.children.length > 0
           ? patchNodes(node.children)
           : node.children;
@@ -730,33 +695,17 @@ export default function DirectoryTree({
           return node;
         }
 
-        const icon = <DirectoryNodeIcon nodeKey={String(node.key)} builtInType={node.builtInType} archiveMode={node.archiveMode} />;
-        if (!isBuiltInFolderNode(node)) {
-          // icon 保持 ReactNode，开合变化由只读 Context 投影，不因展开重建 treeData。
-          return { ...node, icon, children: patchedChildren };
-        }
-
-        if (isRawOpenAllowed(node.key)) {
-          return {
-            ...node,
-            icon,
-            isLeaf: false,
-            children: patchedChildren,
-          };
-        }
-
-        // 未授权时隐藏箭头和子节点；授权会保留到当前侧栏卸载。
+        // icon 保持 ReactNode，开合变化由只读 Context 投影。
         return {
           ...node,
           icon,
-          isLeaf: true,
-          loaded: false,
-          children: [],
+          isLeaf: isRawFolder ? false : node.isLeaf,
+          children: patchedChildren,
         };
       });
     };
 
-    return patchNodes(treeData);
+    return { renderTreeData: patchNodes(treeData), loadedKeys };
   }, [rawOpenVersion, treeData]);
 
   const visibleNodesLinear = React.useMemo(() => {
@@ -767,55 +716,70 @@ export default function DirectoryTree({
   const visibleNodesByKey = React.useMemo(() => new Map(
     visibleNodesLinear.map(node => [String(node.key || ''), node]),
   ), [visibleNodesLinear]);
+  const selectedDirectoryKeys = React.useMemo(() => {
+    if (selectedNodeIds.length === 0) return undefined;
+    const selection = new Set(selectedNodeIds);
+    return visibleNodesLinear
+      .filter(node => node.type === 'dir' && selection.has(node.id))
+      .map(node => String(node.key));
+  }, [selectedNodeIds, visibleNodesLinear]);
+  const selectionPositions = React.useMemo(
+    () => getTreeSelectionPositions(visibleNodesLinear, selectedNodeIds),
+    [visibleNodesLinear, selectedNodeIds],
+  );
+  const locateTargetVisible = pendingLocate !== null
+    && visibleNodesByKey.get(pendingLocate.key)?.id === pendingLocate.nodeId;
+
+  useEffect(() => {
+    if (!pendingLocate) return;
+    const timer = window.setTimeout(() => {
+      if (locateRequestRef.current !== pendingLocate.requestId) return;
+      locateRequestRef.current += 1;
+      setPendingLocate(null);
+      Toast.warning('目标未能显示在目录树中，请稍后重试');
+    }, TREE_LOCATE_ROW_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [pendingLocate]);
+
+  React.useLayoutEffect(() => {
+    if (!pendingLocate || !locateTargetVisible || !sidePanelReady) return;
+
+    const revealRow = () => {
+      if (locateRequestRef.current !== pendingLocate.requestId) return;
+      const container = treeContainerRef.current;
+      const label = rowRefs.current.get(pendingLocate.key)?.label;
+      if (!container || !label || !container.contains(label) || !container.clientWidth || !container.clientHeight) {
+        frame = window.requestAnimationFrame(revealRow);
+        return;
+      }
+      const labelRect = label.getBoundingClientRect();
+      const expandingBranch = label.closest<HTMLElement>('.semi-collapsible-wrapper');
+      if (labelRect.height === 0 || (expandingBranch && expandingBranch.clientHeight + 1 < expandingBranch.scrollHeight)) {
+        frame = window.requestAnimationFrame(revealRow);
+        return;
+      }
+
+      const viewport = container.getBoundingClientRect();
+      const top = container.scrollTop + labelRect.top - viewport.top - (container.clientHeight - labelRect.height) / 2;
+      const left = labelRect.left < viewport.left + 6 || labelRect.left >= viewport.left + container.clientWidth - 16
+        ? container.scrollLeft + labelRect.left - viewport.left - 8
+        : container.scrollLeft;
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      locateRequestRef.current += 1;
+      commitSelection([pendingLocate.nodeId], pendingLocate.key);
+      setPendingLocate(null);
+      container.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: reducedMotion ? 'instant' : 'smooth' });
+    };
+    let frame = window.requestAnimationFrame(revealRow);
+    return () => window.cancelAnimationFrame(frame);
+  }, [commitSelection, locateTargetVisible, pendingLocate, sidePanelReady]);
 
   const getVisibleNodesLinear = (): any[] => visibleNodesLinear;
 
   useEffect(() => {
     expandedKeysRef.current = expandedKeys;
   }, [expandedKeys]);
-
-  const syncRenderedSelectionStyles = useCallback(() => {
-    const selectedSet = new Set(
-      selectedNodeIds.filter(id => Number.isFinite(id) && id > 0),
-    );
-    const visibleIds = visibleNodesLinear
-      .map(node => Number(node?.id))
-      .filter(id => Number.isFinite(id) && id > 0);
-
-    rowRefs.current.forEach(({ option }) => {
-      if (!option) return;
-      option.classList.remove(
-        'tree-row-selected',
-        'tree-row-selected-single',
-        'tree-row-selected-start',
-        'tree-row-selected-middle',
-        'tree-row-selected-end',
-      );
-    });
-
-    visibleIds.forEach((nodeId, index) => {
-      if (!selectedSet.has(nodeId)) return;
-      const nodeKey = String(visibleNodesLinear[index]?.key || '');
-      if (!nodeKey) return;
-      const option = rowRefs.current.get(nodeKey)?.option;
-      if (!option) return;
-
-      const prevSelected = index > 0 && selectedSet.has(visibleIds[index - 1]);
-      const nextSelected = index < visibleIds.length - 1 && selectedSet.has(visibleIds[index + 1]);
-
-      option.classList.add('tree-row-selected');
-      if (!prevSelected && !nextSelected) {
-        option.classList.add('tree-row-selected-single');
-      } else if (!prevSelected) {
-        option.classList.add('tree-row-selected-start');
-      } else if (!nextSelected) {
-        option.classList.add('tree-row-selected-end');
-      } else {
-        option.classList.add('tree-row-selected-middle');
-      }
-    });
-
-  }, [selectedNodeIds, visibleNodesLinear]);
 
   const buildParentIdMap = (nodes: any[]): Map<number, number> => {
     const parentMap = new Map<number, number>();
@@ -907,6 +871,8 @@ export default function DirectoryTree({
     });
     if (!resolved) return;
 
+    locateRequestRef.current += 1;
+    setPendingLocate(null);
     commitSelection(resolved.selectedNodeIds, resolved.anchorKey);
   };
 
@@ -926,7 +892,14 @@ export default function DirectoryTree({
 
     const option = target.closest<HTMLElement>('.semi-tree-option');
     const nodeKey = String(option?.dataset.key || '').trim();
-    if (!nodeKey) return;
+    if (!nodeKey) {
+      if (selectedNodeIdsRef.current.length > 0) {
+        locateRequestRef.current += 1;
+        setPendingLocate(null);
+        commitSelection([], null);
+      }
+      return;
+    }
 
     const treeNode = findNodeByKey(treeDataRef.current || [], nodeKey);
     if (!treeNode) return;
@@ -960,15 +933,7 @@ export default function DirectoryTree({
     }
 
     const currentNode = findNodeByKey(treeDataRef.current || [], targetNode.key) || targetNode;
-    const collapseKeys = new Set<string>();
-    const collectKeys = (node: any) => {
-      const key = String(node?.key || '');
-      if (key) {
-        collapseKeys.add(key);
-      }
-      (node?.children || []).forEach(collectKeys);
-    };
-    collectKeys(currentNode);
+    const collapseKeys = collectTreeBranchKeys([currentNode], new Set([currentNode.key]));
 
     if (collapseKeys.size === 0) {
       return;
@@ -1417,43 +1382,21 @@ export default function DirectoryTree({
 
   /** 绑定 label & text 的 ref */
   const bindLabelRef = (key: string) => (el: HTMLElement | null) => {
-    if (!el) {
-      const prev = rowRefs.current.get(key);
-      if (prev?.text || prev?.option) {
-        rowRefs.current.set(key, {
-          label: null,
-          text: prev?.text ?? null,
-          option: null,
-        });
-      }
-      else rowRefs.current.delete(key);
+    const text = rowRefs.current.get(key)?.text ?? null;
+    if (!el && !text) {
+      rowRefs.current.delete(key);
       return;
     }
-    const prev = rowRefs.current.get(key) ?? { label: null, text: null, option: null };
-    rowRefs.current.set(key, {
-      ...prev,
-      label: el,
-      // Selection background needs to cover the full tree row, so the visual
-      // state is attached to Semi's outer option element instead of the label span.
-      option: el.closest('.semi-tree-option') as HTMLElement | null,
-    });
+    rowRefs.current.set(key, { label: el, text });
     scheduleRecompute();
   };
   const bindTextRef = (key: string) => (el: HTMLElement | null) => {
-    if (!el) {
-      const prev = rowRefs.current.get(key);
-      if (prev?.label || prev?.option) {
-        rowRefs.current.set(key, {
-          label: prev?.label ?? null,
-          text: null,
-          option: prev?.option ?? null,
-        });
-      }
-      else rowRefs.current.delete(key);
+    const label = rowRefs.current.get(key)?.label ?? null;
+    if (!el && !label) {
+      rowRefs.current.delete(key);
       return;
     }
-    const prev = rowRefs.current.get(key) ?? { label: null, text: null, option: null };
-    rowRefs.current.set(key, { ...prev, text: el });
+    rowRefs.current.set(key, { label, text: el });
     scheduleRecompute();
   };
 
@@ -1477,8 +1420,11 @@ export default function DirectoryTree({
   };
 
   // 包装后的 onExpand：触发父回调后，下一帧仅以视口重算
-  const handleExpand = (keys: string[]) => {
+  const handleExpand: NonNullable<React.ComponentProps<typeof Tree>['onExpand']> = (keys, { expanded, node }) => {
     const currentExpandedKeys = expandedKeysRef.current;
+    if (!expanded && rawOpenAllowedKeysRef.current.delete(String(node.key))) {
+      setRawOpenVersion(version => version + 1);
+    }
 
     const blockedNewKeys = new Set<string>();
     for (const key of keys) {
@@ -1616,9 +1562,16 @@ export default function DirectoryTree({
       if (!node || String(node.type) === 'file') {
         return;
       }
-      allowRawOpen(node.key);
+      const pendingOpens = pendingRawDirectoryOpensRef.current;
+      const request = Symbol();
+      pendingOpens.set(node.key, request);
+      const menuScope = menuScopeRef.current;
+      const isCurrent = () => pendingOpens.get(node.key) === request && menuScopeRef.current === menuScope;
       try {
-        await handleLoadData(node);
+        const currentNode = findNodeByKey(treeDataRef.current, node.key) || node;
+        await loadData?.(currentNode);
+        if (!isCurrent()) return;
+        allowRawOpen(node.key);
         const currentExpandedKeys = expandedKeysRef.current;
         if (!currentExpandedKeys.includes(node.key)) {
           const nextExpandedKeys = Array.from(new Set([...currentExpandedKeys, node.key]));
@@ -1627,8 +1580,11 @@ export default function DirectoryTree({
         }
         Toast.success('已打开原始目录');
       } catch (error: any) {
+        if (!isCurrent()) return;
         runtimeLogger.error('打开原始目录失败:', error);
         Toast.error(error?.message || '打开原始目录失败');
+      } finally {
+        if (pendingOpens.get(node.key) === request) pendingOpens.delete(node.key);
       }
       return;
     }
@@ -2185,7 +2141,45 @@ export default function DirectoryTree({
     showContextMenu(event.clientX, event.clientY, node, isFolder);
   };
 
-  useImperativeHandle(menuRef, () => ({
+  useImperativeHandle(treeRef, () => ({
+    isRawDirectoryOpen: isRawOpenAllowed,
+    expandSelectedRawDirectory() {
+      const selectedIds = selectedNodeIdsRef.current;
+      if (selectedIds.length !== 1) return;
+      const node = findNodeById(treeDataRef.current, selectedIds[0]);
+      if (!node || !visibleNodesByKey.has(node.key) || !isBuiltInFolderNode(node) || isRawOpenAllowed(node.key)) return;
+      return handleAction('打开原始目录', node);
+    },
+    prepareCollapse(directoryKeys) {
+      const branchKeys = directoryKeys === undefined ? undefined
+        : collectTreeBranchKeys(treeDataRef.current, new Set(directoryKeys));
+      const retain = (key: string) => branchKeys !== undefined && !branchKeys.has(key);
+      locateRequestRef.current += 1;
+      setPendingLocate(null);
+      dismissDirectoryMenu();
+      const rawKeys = rawOpenAllowedKeysRef.current;
+      const rawCount = rawKeys.size;
+      for (const key of rawKeys) {
+        if (!retain(key)) rawKeys.delete(key);
+      }
+      if (rawKeys.size !== rawCount) {
+        setRawOpenVersion(version => version + 1);
+      }
+      const pendingOpens = pendingRawDirectoryOpensRef.current;
+      for (const key of pendingOpens.keys()) {
+        if (!retain(key)) pendingOpens.delete(key);
+      }
+      dragExpandedKeysSnapshotRef.current = dragExpandedKeysSnapshotRef.current.filter(retain);
+      dragCollapsedKeysRef.current = dragCollapsedKeysRef.current.filter(retain);
+      if (!branchKeys) resetExternalDragExpandSession();
+      else if (externalDragExpandedKeysSnapshotRef.current) {
+        externalDragExpandedKeysSnapshotRef.current = externalDragExpandedKeysSnapshotRef.current.filter(retain);
+      }
+      clearExternalUploadHover();
+      expandedKeysRef.current = expandedKeysRef.current.filter(retain);
+      scheduleRecompute();
+      return branchKeys;
+    },
     openTabContextMenu(request) {
       dismissDirectoryMenu();
       const opening = menuRequestRef.current;
@@ -2291,6 +2285,7 @@ export default function DirectoryTree({
           ref={bindLabelRef(treeNode.key)}
           data-node-key={String(treeNode.key || '')}
           data-node-folder={isFolder ? 'true' : 'false'}
+          data-tree-selection={selectionPositions.get(treeNode.key)}
           onClick={e => e.stopPropagation()}
           onDoubleClick={e => e.stopPropagation()}
           style={{ display: 'inline-flex', alignItems: 'center', maxWidth: '100%' }}
@@ -2352,6 +2347,7 @@ export default function DirectoryTree({
         ref={bindLabelRef(treeNode.key)}
         data-node-key={String(treeNode.key || '')}
         data-node-folder={isFolder ? 'true' : 'false'}
+        data-tree-selection={selectionPositions.get(treeNode.key)}
         onDragEnter={onDragEnter}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
@@ -2376,12 +2372,9 @@ export default function DirectoryTree({
       if (!detail) return;
       if (Number(detail.libraryId) !== Number(libraryId)) return;
       const nodeId = Number(detail.nodeId);
-      if (!Number.isFinite(nodeId) || nodeId <= 0) return;
+      if (!Number.isSafeInteger(nodeId) || nodeId <= 0) return;
 
-      void locateNodeInTreeById(nodeId).catch((error) => {
-        runtimeLogger.warn('目录树定位节点失败:', error);
-        Toast.warning('目录树定位失败，请稍后重试');
-      });
+      void locateNodeInTreeById(nodeId);
     };
 
     window.addEventListener(TREE_LOCATE_NODE_EVENT, handleLocate as EventListener);
@@ -2410,10 +2403,6 @@ export default function DirectoryTree({
       window.removeEventListener('dragend', endExternalDragSession);
     };
   }, [restoreExternalDragExpandedKeys]);
-
-  React.useLayoutEffect(() => {
-    syncRenderedSelectionStyles();
-  }, [syncRenderedSelectionStyles]);
 
   const resolveExternalUploadAtPointer = (clientX: number, clientY: number): { hoveredNode: any | null; resolution: ExternalUploadResolution } => {
     const container = wrapperRef.current?.parentElement ?? null;
@@ -2463,11 +2452,12 @@ export default function DirectoryTree({
     clearExternalUploadHover();
   };
 
-  return (
+  const tree = (
     <div 
       className="tree-container" 
       ref={treeContainerRef}
       style={{ height: '100%', width: '100%' }}
+      onClick={handleTreeSelectionClick}
       onContextMenu={(e) => {
         const optionElement = (e.target as HTMLElement | null)?.closest('.semi-tree-option');
         if (optionElement) {
@@ -2488,7 +2478,6 @@ export default function DirectoryTree({
       <div
         className="custom-tree-wrapper"
         ref={wrapperRef}
-        onClick={handleTreeSelectionClick}
         onDragOverCapture={handleTreeContainerExternalDragOverCapture}
         onDragLeaveCapture={handleTreeContainerExternalDragLeaveCapture}
         onDropCapture={handleTreeContainerExternalDropCapture}
@@ -2558,6 +2547,7 @@ export default function DirectoryTree({
             onSelect={() => {}}
             onDoubleClick={handleTreeDoubleClick}
             loadData={handleLoadData}
+            loadedKeys={loadedKeys}
             directory
             icon={EMPTY_TREE_ICON}
             expandIcon={TREE_EXPAND_ICON}
@@ -2588,4 +2578,5 @@ export default function DirectoryTree({
       />
     </div>
   );
+  return <>{renderToolbar?.(selectedDirectoryKeys)}{tree}</>;
 }

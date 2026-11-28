@@ -1,0 +1,215 @@
+import React, { createRef, useState } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TREE_LOCATE_NODE_EVENT } from '@/features/file-explorer/services/tree-locate';
+import DirectoryTree, { type DirectoryTreeHandle } from './index';
+
+const { fetchNodeDetailById, toastError } = vi.hoisted(() => ({
+  fetchNodeDetailById: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock('@douyinfe/semi-ui', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const cssLoader = require.extensions['.css'];
+  // Use Semi's actual tree and lazy-load state in the renderer test.
+  require.extensions['.css'] = () => {};
+  try {
+    const semi = require('@douyinfe/semi-ui') as typeof import('@douyinfe/semi-ui');
+    return {
+      ...semi,
+      Toast: { ...semi.Toast, error: toastError, success: vi.fn() },
+      Tree: (props: React.ComponentProps<typeof semi.Tree>) => <semi.Tree {...props} motion={false} />,
+    };
+  } finally {
+    if (cssLoader) require.extensions['.css'] = cssLoader;
+    else delete require.extensions['.css'];
+  }
+});
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 31 } }) }));
+vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), tabs: [] }) }));
+vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: {} }));
+vi.mock('../../services/file.api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../services/file.api')>(),
+  fetchNodeDetailById,
+}));
+vi.mock('@/utils/runtimeLogger', () => ({
+  runtimeLogger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+vi.mock('@/features/file-explorer/components/migration-dialog', () => ({ default: () => null }));
+
+const libraryId = 3;
+const rootNodeId = 100;
+const child = { id: 11, key: '9:11', parentId: 9, name: 'Page 1', type: 'file', isLeaf: true };
+const folder = {
+  id: 9, key: '100:9', parentId: rootNodeId, type: 'dir', name: 'Folder', isLeaf: false,
+  builtInType: 'DEF', archiveMode: 0, children: [] as Array<typeof child>, loaded: false,
+};
+const mockRead = vi.fn<() => Promise<Array<typeof child>>>();
+const openViewer = vi.fn();
+const selectionChanged = vi.fn();
+let resetChildren: () => void;
+let view: ReactTestRenderer | undefined;
+
+function TreeFixture({ comic = false, treeRef, renderToolbar }: {
+  comic?: boolean;
+  treeRef?: React.Ref<DirectoryTreeHandle>;
+  renderToolbar?: React.ComponentProps<typeof DirectoryTree>['renderToolbar'];
+}) {
+  const initial = comic
+    ? { ...folder, name: 'Comic', builtInType: 'COMIC', children: [child], loaded: true }
+    : folder;
+  const [node, setNode] = useState(initial);
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  resetChildren = () => setNode(initial);
+
+  return (
+    <DirectoryTree
+      treeRef={treeRef}
+      renderToolbar={renderToolbar}
+      treeData={[node]}
+      expandedKeys={expandedKeys}
+      onExpand={keys => setExpandedKeys(node.loaded ? keys : keys.filter(key => key !== node.key))}
+      onDoubleClick={openViewer}
+      onSelectionChange={selectionChanged}
+      loadData={async () => {
+        if (node.loaded) return;
+        const children = await mockRead();
+        setNode({ ...node, children, loaded: true });
+        setExpandedKeys([node.key]);
+      }}
+      ensureTreeChildForLocate={async () => {}}
+      expandTreePathForLocate={setExpandedKeys}
+      sidePanelReady={false}
+      libraryId={libraryId}
+      rootNodeId={rootNodeId}
+    />
+  );
+}
+
+function arrows() {
+  return view!.root.findAllByProps({ 'aria-label': '展开或折叠目录' });
+}
+
+async function clickArrow() {
+  await act(async () => arrows()[0].props.onClick({
+    stopPropagation() {},
+    nativeEvent: { stopImmediatePropagation() {} },
+  }));
+}
+
+function visibleChildCount() {
+  return view!.root.findAllByProps({ 'data-key': child.key }).length;
+}
+
+function selectRow(key?: string) {
+  act(() => view!.root.findByProps({ className: 'tree-container' }).props.onClick({
+    target: { closest: (selector: string) => key && selector === '.semi-tree-option' ? { dataset: { key } } : null },
+  }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  const requestAnimationFrame = vi.fn(() => 1);
+  vi.stubGlobal('requestAnimationFrame', requestAnimationFrame);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('document', { querySelectorAll: () => [] });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+    requestAnimationFrame, setTimeout, clearTimeout,
+    electronAPI: { fileTransferGetDownloadUrlEnvironment: async () => null },
+  }));
+  mockRead.mockReset();
+  mockRead.mockResolvedValue([child]);
+});
+
+afterEach(() => {
+  act(() => view?.unmount());
+  view = undefined;
+  vi.unstubAllGlobals();
+});
+
+it('reloads a collapsed folder from its arrow after refresh discards its children', async () => {
+  await act(async () => { view = create(<TreeFixture />); });
+  selectRow(folder.key);
+  expect(selectionChanged).toHaveBeenLastCalledWith(expect.objectContaining({ selectedNodeIds: [folder.id] }));
+  await clickArrow();
+  expect(visibleChildCount()).toBe(1);
+  await clickArrow();
+  expect(visibleChildCount()).toBe(0);
+  act(() => resetChildren());
+
+  await clickArrow();
+  expect(visibleChildCount()).toBe(1);
+  expect(mockRead).toHaveBeenCalledTimes(2);
+  expect(openViewer).not.toHaveBeenCalled();
+  expect(selectionChanged).toHaveBeenLastCalledWith(expect.objectContaining({ selectedNodeIds: [folder.id] }));
+});
+
+it('restores the arrow and permits a retry after the folder read fails', async () => {
+  mockRead.mockRejectedValueOnce(new Error('transient read failure'));
+  await act(async () => { view = create(<TreeFixture />); });
+
+  await clickArrow();
+  expect(visibleChildCount()).toBe(0);
+  expect(arrows()).toHaveLength(1);
+  expect(toastError.mock.calls).toEqual([['展开目录失败：transient read failure']]);
+
+  await clickArrow();
+  expect(visibleChildCount()).toBe(1);
+  expect(mockRead).toHaveBeenCalledTimes(2);
+});
+
+it('hides the original tree and the arrow again after collapsing a built-in folder opened by locate', async () => {
+  fetchNodeDetailById
+    .mockResolvedValueOnce({ ...child, libraryId })
+    .mockResolvedValueOnce({ ...folder, libraryId });
+  await act(async () => { view = create(<TreeFixture comic />); });
+  expect(arrows()).toHaveLength(0);
+
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent(TREE_LOCATE_NODE_EVENT, { detail: { libraryId, nodeId: child.id } }));
+  });
+  expect(visibleChildCount()).toBe(1);
+  expect(arrows()).toHaveLength(1);
+
+  await clickArrow();
+  expect(visibleChildCount()).toBe(0);
+  expect(arrows()).toHaveLength(0);
+  expect(mockRead).not.toHaveBeenCalled();
+});
+
+it('opens a hidden original directory only when explicitly selected and releases it on collapse all', async () => {
+  const treeRef = createRef<DirectoryTreeHandle>();
+  await act(async () => { view = create(<TreeFixture comic treeRef={treeRef} />); });
+  expect(treeRef.current?.expandSelectedRawDirectory()).toBeUndefined();
+
+  selectRow(folder.key);
+  await act(async () => treeRef.current?.expandSelectedRawDirectory());
+  expect(treeRef.current?.isRawDirectoryOpen(folder.key)).toBe(true);
+  expect(visibleChildCount()).toBe(1);
+  expect(arrows()).toHaveLength(1);
+  expect(openViewer).not.toHaveBeenCalled();
+
+  act(() => { treeRef.current?.prepareCollapse([folder.key]); });
+  expect(treeRef.current?.isRawDirectoryOpen(folder.key)).toBe(false);
+  expect(visibleChildCount()).toBe(0);
+  expect(arrows()).toHaveLength(0);
+});
+
+it('distinguishes a selected directory from file-only or empty selection for expansion', async () => {
+  const renderToolbar = vi.fn(() => null);
+  await act(async () => { view = create(<TreeFixture renderToolbar={renderToolbar} />); });
+  expect(renderToolbar).toHaveBeenLastCalledWith(undefined);
+
+  selectRow(folder.key);
+  expect(renderToolbar).toHaveBeenLastCalledWith([folder.key]);
+  await clickArrow();
+  selectRow(child.key);
+  expect(renderToolbar).toHaveBeenLastCalledWith([]);
+  await clickArrow();
+  expect(renderToolbar).toHaveBeenLastCalledWith([]);
+
+  selectRow();
+  expect(renderToolbar).toHaveBeenLastCalledWith(undefined);
+});

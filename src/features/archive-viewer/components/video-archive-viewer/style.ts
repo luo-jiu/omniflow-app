@@ -2,6 +2,8 @@ import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { textToneStyles } from '@/components/ui/theme-foundation-styles';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
+import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
+import { archiveListLayoutStyles } from '../archive-list-layout-styles';
 
 export const VideoArchiveViewerWrapper = styled.div`
   --archive-card-min-width: 275px;
@@ -53,184 +55,134 @@ export const VideoArchiveViewerWrapper = styled.div`
     border-radius: 8px;
     border: 1px solid;
     ${archiveCardSurfaceStyles}
-    box-shadow:
-      0 11px 16px rgba(9, 32, 58, 0.24),
-      0 2px 0 rgba(255, 255, 255, 0.55) inset;
     overflow: hidden;
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 238px;
+    contain-intrinsic-size: 0 212px;
   }
 
   .card-cover {
     position: relative;
     aspect-ratio: 16 / 9;
     overflow: hidden;
-    background:
-      linear-gradient(135deg, rgba(11, 27, 54, 0.92), rgba(21, 79, 139, 0.88)),
-      linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 48%);
+    background: var(--app-bg-elevated);
   }
 
-  .card-cover img {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
-  }
-
-  .card-cover video {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
-    background: #08111f;
-    pointer-events: none;
-  }
-
-  .card-cover::after {
-    content: '';
+  .card-cover > img,
+  .card-cover > video {
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 28%, rgba(5, 10, 18, 0.28) 100%);
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+  }
+
+  .card-cover > video {
     pointer-events: none;
   }
 
   .card-cover-fallback {
     position: absolute;
     inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    color: rgba(255, 255, 255, 0.88);
-    font-weight: 700;
-    letter-spacing: 0.08em;
+    display: grid;
+    place-items: center;
+    ${textToneStyles('secondary')}
   }
 
-  .card-cover-fallback.collection {
-    background:
-      linear-gradient(135deg, rgba(20, 72, 77, 0.94), rgba(22, 123, 113, 0.88)),
-      radial-gradient(circle at 72% 24%, rgba(255, 255, 255, 0.2), transparent 34%);
-  }
-
-  .card-cover-fallback::before,
-  .card-cover-fallback::after {
-    content: '';
+  .card-summary {
     position: absolute;
-    top: 8px;
-    bottom: 8px;
-    width: 13px;
-    border-radius: 999px;
-    background:
-      repeating-linear-gradient(
-        180deg,
-        rgba(255, 255, 255, 0.22) 0,
-        rgba(255, 255, 255, 0.22) 7px,
-        transparent 7px,
-        transparent 13px
-      );
-    opacity: 0.6;
+    inset: auto 7px 7px auto;
+    padding: 2px 6px;
+    border-radius: var(--app-radius-small);
+    color: #fff;
+    background: rgba(0, 0, 0, 0.78);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    line-height: 14px;
+    white-space: nowrap;
   }
 
-  .card-cover-fallback::before {
-    left: 10px;
+  .card-play {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 50%;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.78);
+    opacity: 0;
+    pointer-events: none;
+    cursor: pointer;
   }
 
-  .card-cover-fallback::after {
-    right: 10px;
+  .archive-card:hover .card-play,
+  .card-play:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
   }
 
-  .card-cover-icon {
-    position: relative;
-    z-index: 1;
-    min-width: 58px;
-    height: 28px;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    backdrop-filter: blur(8px);
+  .card-play:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -3px;
   }
 
   .card-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    padding: 10px 10px 11px;
-  }
-
-  .card-tag-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 7px;
-  }
-
-  .card-tag-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    max-width: calc(100% - 2px);
-    padding: 2px 7px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--semi-color-info) 18%, rgba(11, 18, 32, 0.1));
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1.2;
-    color: #0f3f71;
-    background: color-mix(in srgb, var(--semi-color-info-light-default) 74%, white);
-    white-space: nowrap;
-  }
-
-  .card-tag-pill.collection {
-    border-color: color-mix(in srgb, #11a789 28%, rgba(11, 18, 32, 0.1));
-    color: #075f54;
-    background: color-mix(in srgb, #bdf3e8 82%, white);
-  }
-
-  .card-duration {
-    font-size: 10px;
-    ${textToneStyles('secondary')}
-    white-space: nowrap;
-  }
-
-  .card-duration.collection {
-    color: var(--app-folder-archive-label);
-    font-weight: 700;
+    min-width: 0;
+    padding: 7px 11px;
   }
 
   .card-title {
-    height: 30px;
-    margin: 0;
-    font-size: 11px;
-    line-height: 15px;
-    font-weight: 700;
-    ${textToneStyles('primary')}
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    word-break: break-all;
-  }
-
-  .card-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 7px;
-    font-size: 10px;
-    line-height: 1;
-    ${textToneStyles('secondary')}
-  }
-
-  .card-footer span:first-child {
+    min-height: 18px;
     min-width: 0;
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+    ${textToneStyles('primary')}
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  ${archiveListLayoutStyles}
+
+  &[data-view-mode='list'] {
+    .card-meta {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-summary {
+      position: static;
+      padding: 0;
+      background: none;
+      ${textToneStyles('secondary')}
+      font-size: 12px;
+      font-weight: 400;
+    }
+
+    .archive-card[data-card-kind='collection'] .card-summary {
+      color: var(--app-folder-archive-label);
+      font-weight: 600;
+    }
+  }
+
+  ${archiveCompactLayoutStyles}
+
+  &[data-view-mode='compact'] .card-summary {
+    inset: auto 5px 5px auto;
+    padding: 1px 5px;
+    font-size: 10px;
   }
 `;

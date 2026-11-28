@@ -29,4 +29,22 @@ export const fileNodeIconStyles = css`
   .tree-file-type-icon-gallery-folder {
     padding: 0.5px;
   }
+
+  .tree-built-in-type-icon {
+    width: 13px;
+    height: 13px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .tree-built-in-type-icon-unknown {
+    color: #8b1f1f;
+    background: #ffd8d8;
+    border: 1px solid #ffb7b7;
+  }
 `;

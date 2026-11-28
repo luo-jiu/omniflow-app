@@ -292,6 +292,7 @@ Renderer 只能持有这些状态的投影，不要把 main 的内部结构当�
 
 - 鉴权头和统一错误处理已经在请求层收口。
 - 登录态失效会在请求层触发清理并跳回登录页。
+- `ipcRequestBinary` 复用现有二进制 HTTP bridge 读取需要登录的小型资源。调用方提供响应字节上限。该入口在 25 秒超时后中止宿主请求，并且仅在请求对应的账号凭据仍有效时处理 401 会话清理。
 - `VITE_API_BASE_URL` 是 renderer 与 Electron HTTP 请求共享的 API 基址；未配置时回退到本机 `127.0.0.1:8850`。
 - `VITE_STORAGE_ORIGINS` 声明客户端需要直连的 MinIO origin。Vite 会把 API、WebSocket 与这些存储 origin 统一注入 dev server 响应头和构建 HTML 的 CSP。
 - 通过 Tailscale Serve 使用云端 Go 时，宿主系统本身必须加入对应 tailnet；仅运行用于 MinIO 入站转发的 Docker userspace sidecar，不会给宿主自动安装 tailnet 路由。

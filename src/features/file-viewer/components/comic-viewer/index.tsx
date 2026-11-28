@@ -6,8 +6,10 @@ import {
   getChildrenByNodeId,
   updateNodeConfig,
 } from '@/features/file-explorer/services/file.api';
+import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { ComicViewerWrapper } from './style';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
+import MenuActionIcon from '@/components/ui/context-menu/menu-action-icon';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import ComicReaderDock from './ComicReaderDock';
 import ViewerOptionsButton from '../ViewerOptionsButton';
@@ -283,6 +285,23 @@ function resolveRemoteRestoreTarget(
   };
 }
 
+function isPointerOverFittedPage(image: HTMLImageElement, clientX: number, clientY: number, quarterTurns: number): boolean {
+  const { clientWidth, clientHeight, naturalWidth, naturalHeight } = image;
+  if (!clientWidth || !clientHeight || !naturalWidth || !naturalHeight) return true;
+
+  // Object-fit can leave blank space inside the image element. Its painted
+  // content stays centered as the viewer scales and rotates the element.
+  const fitRatio = (naturalWidth * clientHeight) / (naturalHeight * clientWidth);
+  const widthShare = Math.min(1, fitRatio);
+  const heightShare = Math.min(1, 1 / fitRatio);
+  const swapsAxes = quarterTurns % 2 !== 0;
+  const bounds = image.getBoundingClientRect();
+  const paintedWidth = bounds.width * (swapsAxes ? heightShare : widthShare);
+  const paintedHeight = bounds.height * (swapsAxes ? widthShare : heightShare);
+  return Math.abs(clientX - (bounds.left + bounds.width / 2)) <= paintedWidth / 2
+    && Math.abs(clientY - (bounds.top + bounds.height / 2)) <= paintedHeight / 2;
+}
+
 const ComicViewer: React.FC<ComicViewerProps> = ({
   accountScope,
   contentRevision,
@@ -314,25 +333,22 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const [flipDragAnchor, setFlipDragAnchor] = useState({ x: 0, y: 0 });
   const [flipPanMode, setFlipPanMode] = useState(false);
   const [flipDragging, setFlipDragging] = useState(false);
-  const [flipMenuState, setFlipMenuState] = useState({
-    visible: false,
-    x: 0,
-    y: 0,
-  });
+  const [viewerMenu, setViewerMenu] = useState<{ x: number; y: number; pageNodeId: number | null } | null>(null);
+  const viewerMenuVisible = viewerMenu !== null;
   const [viewerSettingsVisible, setViewerSettingsVisible] = useState(false);
   const [scrollPageGapPx, setScrollPageGapPx] = useState(DEFAULT_SCROLL_PAGE_GAP_PX);
   const scrollRowGap = scrollPageGapPx;
   const hotCostUnits = estimateComicViewerHotCostUnits(layoutMode, visibleCount);
 
   useEffect(() => {
-    if (!flipMenuState.visible) return;
+    if (!viewerMenuVisible) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest('.comic-context-menu-layer')) return;
-      setFlipMenuState(previous => previous.visible ? { ...previous, visible: false } : previous);
+      setViewerMenu(null);
     };
     document.addEventListener('pointerdown', closeOnOutsidePointer, true);
     return () => document.removeEventListener('pointerdown', closeOnOutsidePointer, true);
-  }, [flipMenuState.visible]);
+  }, [viewerMenuVisible]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const flipStageRef = useRef<HTMLDivElement | null>(null);
@@ -399,7 +415,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setFlipMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
+    setViewerMenu(null);
     setViewerSettingsVisible(false);
     setFlipPanMode(false);
     setFlipDragging(false);
@@ -1358,6 +1374,15 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         onClick: resetScrollZoom,
       });
     }
+    const pageNodeId = viewerMenu?.pageNodeId;
+    if (pageNodeId != null && libraryId != null) {
+      items.push({
+        key: 'locate-in-tree',
+        label: '在目录树中定位',
+        icon: <MenuActionIcon name="locate-in-tree" />,
+        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: pageNodeId }),
+      });
+    }
     items.push({ key: 'd-settings', type: 'divider' });
     items.push({
       key: 'viewer-settings',
@@ -1365,7 +1390,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       onClick: openViewerSettings,
     });
     return items;
-  }, [isFlipMode, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode]);
+  }, [isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, viewerMenu?.pageNodeId]);
 
   useEffect(() => {
     if (isFlipMode) return;
@@ -1542,17 +1567,19 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     event.preventDefault();
     event.stopPropagation();
     const bounds = event.currentTarget.getBoundingClientRect();
-    const nextPosition = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
-
-    if (flipMenuState.visible) {
-      setFlipMenuState(prev => ({ ...prev, visible: false }));
-      setTimeout(() => {
-        setFlipMenuState({ ...nextPosition, visible: true });
-      }, 0);
-      return;
-    }
-    setFlipMenuState({ ...nextPosition, visible: true });
-  }, [flipMenuState.visible]);
+    const page = event.target instanceof Element
+      ? event.target.closest<HTMLElement>('[data-comic-page-node-id]')
+      : null;
+    const nodeId = Number(page?.dataset.comicPageNodeId);
+    const hitsPage = Number.isSafeInteger(nodeId) && nodeId > 0
+      && (!isFlipMode || !(page instanceof HTMLImageElement)
+        || isPointerOverFittedPage(page, event.clientX, event.clientY, flipRotateSteps));
+    setViewerMenu({
+      x: event.clientX - bounds.left,
+      y: event.clientY - bounds.top,
+      pageNodeId: hitsPage ? nodeId : null,
+    });
+  }, [flipRotateSteps, isFlipMode]);
 
   const handleFlipStageClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!isFlipMode) return;
@@ -1789,9 +1816,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   }, [scrollColumnMode]);
 
   useEffect(() => {
-    if (isFlipMode) return;
-    setFlipMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
-  }, [isFlipMode]);
+    setViewerMenu(null);
+  }, [folderNodeId, isFlipMode, libraryId, reloadToken]);
 
   useEffect(() => {
     if (!isFlipMode) return;
@@ -1903,6 +1929,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                 {page?.status === 'ready' && page.url ? (
                   <img
                     className="flip-image"
+                    data-comic-page-node-id={page.id}
                     src={page.url}
                     alt={page.name}
                     loading="eager"
@@ -1913,7 +1940,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                     }}
                   />
                 ) : page ? (
-                  <div className="flip-image-skeleton" aria-busy={page.status !== 'error'}>
+                  <div className="flip-image-skeleton" aria-busy={page.status !== 'error'} data-comic-page-node-id={page.id}>
                     {page.status === 'error' ? '加载失败' : null}
                   </div>
                 ) : (
@@ -1937,6 +1964,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
             {renderedPages.map((page) => (
               <article
                 className="page-shell"
+                data-comic-page-node-id={page.id}
                 style={{ width: `${pageWidth}px` }}
                 key={page.id}
                 ref={(el) => {
@@ -1975,9 +2003,9 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           </div>
         </div>
       )}
-      {flipMenuState.visible && <div className="comic-context-menu-layer" style={{ left: flipMenuState.x, top: flipMenuState.y }}>
+      {viewerMenu && <div className="comic-context-menu-layer" style={{ left: viewerMenu.x, top: viewerMenu.y }}>
         <ContextMenu items={viewerMenuItems} className="directory-context-menu"
-          onItemClick={() => setFlipMenuState(prev => ({ ...prev, visible: false }))} />
+          onItemClick={() => setViewerMenu(null)} />
       </div>}
       <Modal
         visible={viewerSettingsVisible}

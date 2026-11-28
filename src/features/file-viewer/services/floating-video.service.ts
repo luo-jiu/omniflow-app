@@ -554,6 +554,10 @@ class FloatingVideoService {
       closePipWindow(pipWindow);
       return false;
     }
+    if (!this.isSameVideoRequest(requestSnapshot)) {
+      closePipWindow(pipWindow);
+      return false;
+    }
 
     this.documentPipWindow = pipWindow;
     this.closingDocumentPipForInline = false;

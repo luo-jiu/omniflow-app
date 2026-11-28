@@ -87,6 +87,8 @@ macOS原生全屏时，目录树开关从窗口态的left=84px收回到10px，�
 
 `electron/main.ts` 继续拥有 BrowserWindow 生命周期、窗口状态持久化、overlay 同步和应用退出语义；`electron/platform` 只返回平台窗口选项并执行平台初始化，不接管业务生命周期。
 
+视频独立小窗加载应用自带的 `system-video.html`。开发版走主窗口的开发服务地址，打包版加载本地文件，使小窗在和主窗口同类的文档环境中加载视频。小窗最多等待 3 秒的 preload 就绪回执，加载失败、崩溃或提前关闭时结束请求，让视频服务回退到应用内浮窗。顶部左侧的红色按钮负责关闭，按钮以外的标题条可用于拖动窗口。
+
 Electron 43.8.12 的官方 macOS 运行时链接 macOS 26.5 SDK，最低运行版本为 macOS 12。macOS 26 及以上由 AppKit 绘制新版红绿灯。原生按钮圆心、资料库目录树开关和主工具栏图标共用 38px 工具栏的中心线。侧栏收起时，新版绿灯圆心、目录树开关及第一组模式按钮按 31px 的中心间距排列。目录树开关的左边距同时决定标题栏拖动区域和工具栏安全留白。macOS 在内容区之后放置与开关同尺寸的 `no-drag` 元素，按 Electron 收集区域的顺序从拖窗区域扣除开关热区。该元素固定在开关的位置，指针事件仍交给按钮，键盘顺序沿用按钮在文档中的原有位置。
 
 主窗口启用vibrancy时，`mainWindowBackground`保持透明底色`#00000000`，MainLayout与body也保持透明，让目录树原有半透明背景透出macOS毛玻璃。禁止为掩盖快速resize露底而给整个页面外壳或vibrancy窗口填充不透明聊天背景；实色`--app-bg`由右侧ContentArea和AgentRoot负责。未启用vibrancy的平台才使用与renderer一致的底色：暗色`#1e1e1e`、亮色`#f5f5f0`，Windows继续使用原有MainLayout实色。底色跟随nativeTheme更新，窗口关闭时清理监听；独立overlay仍透明。不承诺仅靠CSS消除macOS原生resize未绘制帧，保留目录树毛玻璃优先。

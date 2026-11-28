@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Modal, Popover, Spin, Toast } from '@douyinfe/semi-ui';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
@@ -12,12 +12,21 @@ import {
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
+import {
+  getLibraryVideoDurationsRevision,
+  readLibraryVideoDuration,
+  recordLibraryVideoDuration,
+  subscribeLibraryVideoDurations,
+} from '@/features/file-viewer/services/video-duration-observations';
 import { VideoArchiveViewerWrapper } from './style';
 import { useFileViewer } from '@/hooks/useFileViewer';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
-import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
+import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
+import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import type {
@@ -32,6 +41,9 @@ import {
   type VideoArchiveChildNode,
   type VideoArchiveSidecarIndex,
 } from './video-archive-sidecars';
+import { useCollectionVideoPreviews } from './use-collection-video-previews';
+import { CollectionPreviewCover } from './collection-preview-cover';
+import type { CollectionPreviewTile } from './collection-preview-tiles';
 import {
   ARCHIVE_CARD_SESSION_ESTIMATED_BYTES,
   ARCHIVE_CARD_SESSION_SCHEMA_VERSION,
@@ -67,12 +79,13 @@ interface VideoArchiveViewerProps {
 
 const PAGE_SIZE = 24;
 const COLLECTION_PLAYLIST_PAGE_SIZE = 80;
+const MAX_COLLECTION_PREVIEW_TILES = 9;
 const LINK_EXPIRY_MINUTES = 120;
 const VIDEO_PREVIEW_SAMPLE_TIME = 0.5;
 
 function normalizeArchiveTitle(fileName?: string | null): string {
   const raw = String(fileName || '').trim();
-  if (!raw) return 'VIDEO 归档';
+  if (!raw) return '视频归档';
   if (raw.startsWith('VIDEO 归档 ·')) {
     const stripped = raw.replace(/^VIDEO 归档 ·\s*/u, '').trim();
     if (stripped) return stripped;
@@ -137,6 +150,80 @@ function resolveArchivePageNextOffset(page: ArchiveCardsPageResult, fallbackOffs
   return pageOffset + page.items.length;
 }
 
+function sortCollectionMediaCards(items: ArchiveCardDTO[]): VideoArchiveCard[] {
+  return mapVideoArchiveCards(items, VIDEO_ARCHIVE_EMPTY_SIDECARS)
+    .filter(card => card.cardKind === 'media' && card.mediaNodeId > 0)
+    .sort((left, right) => left.sortOrder - right.sortOrder || left.id - right.id);
+}
+
+async function fetchFirstCollectionMediaPage(
+  collectionNodeId: number,
+  libraryId: number,
+  isCurrent: () => boolean = () => true,
+): Promise<{ page: ArchiveCardsPageResult; mediaCards: VideoArchiveCard[] } | null> {
+  let offset = 0;
+  while (isCurrent()) {
+    const page = await fetchCollectionArchiveCardsPage(collectionNodeId, libraryId, offset);
+    if (!isCurrent()) return null;
+    const mediaCards = sortCollectionMediaCards(page.items);
+    if (mediaCards.length > 0) return { page, mediaCards };
+    const nextOffset = resolveArchivePageNextOffset(page, offset);
+    if (!page.hasMore || page.items.length === 0 || nextOffset <= offset) return null;
+    offset = nextOffset;
+  }
+  return null;
+}
+
+async function resolveCollectionPreviewTiles(
+  collectionId: number,
+  libraryId: number,
+  isCurrent: () => boolean,
+): Promise<CollectionPreviewTile[]> {
+  const firstPage = await fetchFirstCollectionMediaPage(collectionId, libraryId, isCurrent);
+  if (!firstPage) return [];
+  let { page, mediaCards } = firstPage;
+  let offset = page.offset;
+  const candidates = new Map<number, VideoArchiveCard>();
+  while (isCurrent()) {
+    for (const card of mediaCards) {
+      if (!candidates.has(card.mediaNodeId)) candidates.set(card.mediaNodeId, card);
+      if (candidates.size === MAX_COLLECTION_PREVIEW_TILES) break;
+    }
+    const nextOffset = resolveArchivePageNextOffset(page, offset);
+    if (candidates.size === MAX_COLLECTION_PREVIEW_TILES || !page.hasMore || nextOffset <= offset) break;
+    offset = nextOffset;
+    page = await fetchCollectionArchiveCardsPage(collectionId, libraryId, offset);
+    if (!page.items.length) break;
+    mediaCards = sortCollectionMediaCards(page.items);
+  }
+  if (!isCurrent()) return [];
+
+  const cards = [...candidates.values()];
+  const resolveLinks = (nodeIds: number[]) => batchGetFileLinks({
+    libraryId,
+    nodeIds: [...new Set(nodeIds)],
+    expiry: LINK_EXPIRY_MINUTES,
+  });
+  const links = await resolveLinks(cards.map(card => card.coverNodeId ?? card.mediaNodeId));
+  if (!isCurrent()) return [];
+  const fallbackIds = cards
+    .filter(card => card.coverNodeId && !links.get(card.coverNodeId) && !links.get(card.mediaNodeId))
+    .map(card => card.mediaNodeId);
+  const fallbackLinks = fallbackIds.length > 0
+    ? await resolveLinks(fallbackIds).catch(error => {
+      if (isCurrent()) runtimeLogger.warn('加载合集拼图的视频帧失败:', error);
+      return null;
+    })
+    : null;
+  if (!isCurrent()) return [];
+  return cards.flatMap((card): CollectionPreviewTile[] => {
+    const image = card.coverNodeId ? links.get(card.coverNodeId) : null;
+    if (image) return [{ nodeId: card.mediaNodeId, kind: 'image', url: image }];
+    const video = links.get(card.mediaNodeId) || fallbackLinks?.get(card.mediaNodeId);
+    return video ? [{ nodeId: card.mediaNodeId, kind: 'video', url: video }] : [];
+  });
+}
+
 function buildSameLevelSubtitleSources(
   card: VideoArchiveCard,
   sidecarIndex: VideoArchiveSidecarIndex,
@@ -183,10 +270,10 @@ function seekVideoPreviewFrame(video: HTMLVideoElement) {
   }
 }
 
-function formatVideoDuration(durationSeconds?: number): string {
+function formatVideoDuration(durationSeconds?: number): string | null {
   const duration = Number(durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0) {
-    return '--:--';
+    return null;
   }
   const totalSeconds = Math.max(Math.floor(duration), 0);
   const hours = Math.floor(totalSeconds / 3600);
@@ -215,6 +302,15 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     baseCardWidth: 275,
     gridGap: 15,
   });
+  const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
+  const isList = viewMode === 'list';
+  const canSelectCard = viewMode !== 'grid';
+  useSyncExternalStore(
+    subscribeLibraryVideoDurations,
+    getLibraryVideoDurationsRevision,
+    getLibraryVideoDurationsRevision,
+  );
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
 
@@ -227,17 +323,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const [nextOffset, setNextOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [sessionRestoreRevision, setSessionRestoreRevision] = useState(0);
-  const [menuState, setMenuState] = useState<{
-    visible: boolean;
-    x: number;
-    y: number;
-    card: VideoArchiveCard | null;
-  }>({
-    visible: false,
-    x: 0,
-    y: 0,
-    card: null,
-  });
+  const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [renameDialogVisible, setRenameDialogVisible] = useState(false);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [renameTargetCard, setRenameTargetCard] = useState<VideoArchiveCard | null>(null);
@@ -245,7 +331,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
     setRenameDialogVisible(false);
     setRenameTargetCard(null);
   }, [active]);
@@ -260,12 +345,20 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const pendingSessionResourceNodeIdRef = useRef<number | null>(null);
   const restoreTriggeredLoadMoreRef = useRef(false);
   const persistScrollRafRef = useRef<number>(0);
+  const selectedCardIdRef = useRef(selectedCardId);
   cardsRef.current = cards;
   activeRef.current = active;
   hasLoadedListRef.current = hasLoadedList;
+  selectedCardIdRef.current = selectedCardId;
 
   const captureSessionSnapshot = useCallback((): ArchiveCardSessionSnapshot | null => {
-    if (pendingSessionRestoreRef.current) return pendingSessionRestoreRef.current;
+    if (pendingSessionRestoreRef.current) {
+      return {
+        ...pendingSessionRestoreRef.current,
+        selectedCardId: selectedCardIdRef.current,
+        viewMode: viewModeRef.current,
+      };
+    }
     if (!hasLoadedListRef.current) return null;
     const viewport = viewportRef.current;
     if (!viewport) return null;
@@ -290,17 +383,20 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       anchorOffsetRatio,
       scrollRatio: maxScrollable > 0 ? scrollTop / maxScrollable : null,
       scrollTop,
-      selectedCardId: null,
+      selectedCardId: selectedCardIdRef.current,
+      viewMode: viewModeRef.current,
     };
-  }, [viewportRef]);
+  }, [viewModeRef, viewportRef]);
 
   const restoreSessionSnapshot = useCallback((payload: ArchiveCardSessionSnapshot) => {
     const snapshot = parseArchiveCardSessionSnapshot(payload);
     if (!snapshot) return;
+    restoreViewMode(snapshot.viewMode);
+    setSelectedCardId(snapshot.selectedCardId);
     pendingSessionRestoreRef.current = snapshot;
     pendingSessionResourceNodeIdRef.current = folderNodeId;
     setSessionRestoreRevision(revision => revision + 1);
-  }, [folderNodeId]);
+  }, [folderNodeId, restoreViewMode]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<ArchiveCardSessionSnapshot>>(() => ({
     capture: captureSessionSnapshot,
@@ -323,21 +419,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     tabId,
     viewerKind: 'video_archive',
   });
-
-  const closeContextMenu = useCallback(() => {
-    setMenuState(prev => ({ ...prev, visible: false }));
-  }, []);
-
-  const openCardContextMenu = useCallback((e: React.MouseEvent, card: VideoArchiveCard) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setMenuState({
-      visible: true,
-      x: e.clientX,
-      y: e.clientY,
-      card,
-    });
-  }, []);
 
   const openRenameDialog = useCallback((card: VideoArchiveCard) => {
     setRenameTargetCard(card);
@@ -389,6 +470,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       Toast.error('当前库参数异常');
       return;
     }
+    const requestId = requestIdRef.current;
     openCompactConfirm({
       title: '确认删除',
       content: `确认将「${card.title || '未命名视频'}」移入回收站吗？`,
@@ -404,12 +486,12 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             libraryId,
           });
           result.deletedNodeIds.forEach(closeTabByNodeId);
-          const nextCards = cards.filter(item => item.id !== card.id);
-          const nextTotal = Math.max(total - 1, 0);
-          setCards(nextCards);
-          setTotal(nextTotal);
-          setNextOffset(nextCards.length);
-          setHasMore(nextCards.length < nextTotal);
+          if (requestId === requestIdRef.current) {
+            setCards(items => items.filter(item => item.id !== card.id));
+            setSelectedCardId(id => id === card.id ? null : id);
+            setTotal(count => Math.max(count - 1, 0));
+            setNextOffset(offset => Math.max(offset - 1, 0));
+          }
           if (
             result.draftCleanupFailed
             || result.viewerSessionCleanupFailed
@@ -425,25 +507,23 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         }
       },
     });
-  }, [accountScope, cards, closeTabByNodeId, libraryId, total]);
+  }, [accountScope, closeTabByNodeId, libraryId]);
 
-  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    const card = menuState.card;
-    if (!card || !libraryId) return [];
-    return [
+  const openCardContextMenu = useCallback((event: React.MouseEvent, card: VideoArchiveCard) => {
+    if (!libraryId) return;
+    if (canSelectCard) setSelectedCardId(card.id);
+    const items: ViewerMenuItem[] = [
       {
         key: 'rename',
         label: '重命名',
-        onClick: () => {
-          closeContextMenu();
-          openRenameDialog(card);
-        },
+        actionIcon: 'rename',
+        onClick: () => openRenameDialog(card),
       },
       {
         key: 'locate-in-tree',
         label: '在目录树中定位',
+        actionIcon: 'locate-in-tree',
         onClick: () => {
-          closeContextMenu();
           locateNodeInDirectoryTree({
             libraryId,
             nodeId: card.id,
@@ -453,9 +533,9 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       {
         key: 'props',
         label: '属性',
-        onClick: () => {
-          closeContextMenu();
-          void showNodeProperties({
+        actionIcon: 'props',
+        onClick: async () => {
+          await showNodeProperties({
             id: card.id,
             label: card.title,
           });
@@ -464,14 +544,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       {
         key: 'delete',
         label: '删除',
+        actionIcon: 'delete',
         danger: true,
-        onClick: () => {
-          closeContextMenu();
-          handleDeleteCard(card);
-        },
+        onClick: () => handleDeleteCard(card),
       },
     ];
-  }, [closeContextMenu, handleDeleteCard, libraryId, menuState.card, openRenameDialog, showNodeProperties]);
+    openMenu(event, items);
+  }, [canSelectCard, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
 
   const resolveCardCoverUrls = useCallback(async (
     inputCards: VideoArchiveCard[],
@@ -502,7 +581,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         return inputCards;
       }
       return inputCards.map((card) => {
-        if (card.coverUrl) return card;
+        if (card.coverUrl || (card.cardKind === 'collection' && !card.coverNodeId)) return card;
         const targetNodeId = card.coverNodeId && card.coverNodeId > 0
           ? card.coverNodeId
           : card.mediaNodeId || card.id;
@@ -519,6 +598,17 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       return inputCards;
     }
   }, [libraryId]);
+
+  const loadCollectionPreview = useCallback(async (collectionId: number, isCurrent: () => boolean) => {
+    return libraryId ? resolveCollectionPreviewTiles(collectionId, libraryId, isCurrent) : [];
+  }, [libraryId]);
+  const { previews: collectionPreviews, removePreviewTile } = useCollectionVideoPreviews(
+    viewportRef,
+    cards,
+    active && !listLoading && !error,
+    JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken, contentRevision]),
+    loadCollectionPreview,
+  );
 
   const loadPage = useCallback(async (offset: number, append: boolean) => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) return;
@@ -649,17 +739,9 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   } | null> => {
     if (!libraryId) return null;
 
-    const page = await fetchCollectionArchiveCardsPage(collectionCard.id, libraryId);
-    const mediaCards = mapVideoArchiveCards(page.items, VIDEO_ARCHIVE_EMPTY_SIDECARS)
-      .filter(card => card.cardKind === 'media' && (card.mediaNodeId || card.id))
-      .sort((left, right) => {
-        if (left.sortOrder !== right.sortOrder) return left.sortOrder - right.sortOrder;
-        return left.id - right.id;
-      });
-
-    if (mediaCards.length === 0) {
-      return null;
-    }
+    const firstPage = await fetchFirstCollectionMediaPage(collectionCard.id, libraryId);
+    if (!firstPage) return null;
+    const { page, mediaCards } = firstPage;
 
     const items = mediaCards.map(card => buildCollectionPlaylistItem(card, VIDEO_ARCHIVE_EMPTY_SIDECARS, libraryId));
     const firstItem = items[0];
@@ -787,6 +869,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId) {
       setHasLoadedList(false);
       setCards([]);
+      setSelectedCardId(null);
       setError('归档参数异常');
       setListLoading(false);
       setLoadingMore(false);
@@ -797,6 +880,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     }
     if (pendingSessionResourceNodeIdRef.current !== folderNodeId) {
       pendingSessionRestoreRef.current = null;
+      pendingSessionResourceNodeIdRef.current = null;
+      setSelectedCardId(null);
     }
 
     setHasLoadedList(false);
@@ -899,8 +984,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     return () => observer.disconnect();
   }, [loadMore, viewportRef]);
 
+  useEffect(() => {
+    if (!active || !hasLoadedList || pendingSessionRestoreRef.current) return;
+    flushSessionSnapshot();
+  }, [active, flushSessionSnapshot, hasLoadedList, selectedCardId, viewMode]);
+
   return (
-    <VideoArchiveViewerWrapper style={wrapperStyle}>
+    <VideoArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="landscape">
       <div className="table-surface" ref={viewportRef as React.RefObject<HTMLDivElement>} aria-busy={listLoading}>
         {listLoading ? (
           <div className="state-wrap" />
@@ -911,73 +1001,102 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         ) : (
           <>
             <div className="cards-grid">
-              {cards.map(card => (
-                <article
-                  key={card.id}
-                  ref={(element) => {
-                    if (element) {
-                      cardElementMapRef.current.set(card.id, element);
-                    } else {
-                      cardElementMapRef.current.delete(card.id);
-                    }
-                  }}
-                  className="archive-card"
-                  onContextMenu={(e) => openCardContextMenu(e, card)}
-                  onDoubleClick={() => {
-                    void handleOpenCard(card);
-                  }}
-                >
-                  <div className="card-cover">
-                    {card.coverUrl ? (
-                      <img src={card.coverUrl} alt={card.title} draggable={false} />
-                    ) : card.cardKind === 'collection' ? (
-                      <div className="card-cover-fallback collection" aria-hidden>
-                        <span className="card-cover-icon">合集</span>
-                      </div>
-                    ) : card.videoPreviewUrl ? (
-                      <video
-                        src={card.videoPreviewUrl}
-                        preload="metadata"
-                        muted
-                        playsInline
-                        aria-label={card.title}
-                        onLoadedMetadata={(event) => seekVideoPreviewFrame(event.currentTarget)}
-                      />
-                    ) : (
-                      <div className="card-cover-fallback" aria-hidden>
-                        <span className="card-cover-icon">VIDEO</span>
-                      </div>
-                    )}
-                  </div>
-                  <div className="card-meta">
-                    <div className="card-tag-row">
-                      <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
-                        {card.cardKind === 'collection' ? '合集' : 'VIDEO'}
-                      </span>
-                    </div>
-                    <p className="card-title" title={card.title}>{card.title}</p>
-                    <div className="card-footer">
-                      <span>
-                        {card.cardKind === 'collection'
-                          ? '双击播放合集'
-                          : (
-                            <>
-                              {card.coverUrl ? '已带封面' : (card.videoPreviewUrl ? '视频首帧' : '封面待补')}
-                              {card.subtitleCount > 0 ? ` · 字幕 ${card.subtitleCount}` : ''}
-                            </>
-                          )}
-                      </span>
-                      {card.cardKind === 'collection' ? (
-                        <span className="card-duration collection" title="合集">合集</span>
+              {cards.map(card => {
+                const isCollection = card.cardKind === 'collection';
+                const previewTiles = isCollection ? collectionPreviews.get(card.id) : undefined;
+                const observedDuration = isCollection
+                  ? undefined
+                  : readLibraryVideoDuration(accountScope, libraryId, card.mediaNodeId);
+                const summaryText = isCollection ? '合集' : formatVideoDuration(observedDuration ?? card.durationSeconds);
+                const summaryId = `${tabId}-video-summary-${card.id}`;
+                const summary = summaryText && (
+                  <span id={summaryId} className="card-summary" title={isCollection ? undefined : '视频时长'}>
+                    {summaryText}
+                  </span>
+                );
+                return (
+                  <article
+                    key={card.id}
+                    ref={(element) => {
+                      if (element) {
+                        cardElementMapRef.current.set(card.id, element);
+                      } else {
+                        cardElementMapRef.current.delete(card.id);
+                      }
+                    }}
+                    className={canSelectCard && selectedCardId === card.id ? 'archive-card is-selected' : 'archive-card'}
+                    data-card-kind={card.cardKind}
+                    data-collection-preview-id={isCollection && !card.coverUrl ? card.id : undefined}
+                    role={canSelectCard ? 'button' : undefined}
+                    tabIndex={canSelectCard ? 0 : undefined}
+                    aria-label={canSelectCard ? card.title : undefined}
+                    aria-pressed={canSelectCard ? selectedCardId === card.id : undefined}
+                    aria-describedby={canSelectCard && summaryText ? summaryId : undefined}
+                    onClick={canSelectCard ? () => setSelectedCardId(card.id) : undefined}
+                    onContextMenu={(e) => openCardContextMenu(e, card)}
+                    onDoubleClick={() => {
+                      void handleOpenCard(card);
+                    }}
+                    onKeyDown={canSelectCard ? (event) => {
+                      if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+                      event.preventDefault();
+                      if (event.repeat) return;
+                      setSelectedCardId(card.id);
+                      void handleOpenCard(card);
+                    } : undefined}
+                  >
+                    <div className="card-cover">
+                      {card.coverUrl ? (
+                        <img src={card.coverUrl} alt="" draggable={false} />
+                      ) : previewTiles?.length ? (
+                        <CollectionPreviewCover
+                          tiles={previewTiles}
+                          onError={tile => removePreviewTile(card.id, tile)}
+                          onVideoMetadata={seekVideoPreviewFrame}
+                        />
+                      ) : card.videoPreviewUrl ? (
+                        <video
+                          src={card.videoPreviewUrl}
+                          preload="metadata"
+                          muted
+                          playsInline
+                          aria-hidden="true"
+                          onLoadedMetadata={(event) => {
+                            const video = event.currentTarget;
+                            recordLibraryVideoDuration({
+                              accountScope, libraryId, nodeId: card.mediaNodeId, durationSeconds: video.duration,
+                            });
+                            seekVideoPreviewFrame(video);
+                          }}
+                        />
                       ) : (
-                        <span className="card-duration" title="视频时长">
-                          {formatVideoDuration(card.durationSeconds)}
-                        </span>
+                        <div className={isCollection ? 'card-cover-fallback collection' : 'card-cover-fallback'} aria-hidden>
+                          {isCollection ? <OutlineIcon name="video-list" inheritColor /> : <OutlineIcon name="play" variant="rounded" inheritColor />}
+                        </div>
+                      )}
+                      {!isList && summary}
+                      {viewMode === 'grid' && (
+                        <button
+                          type="button"
+                          className="card-play"
+                          aria-label={`播放 ${card.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (event.detail <= 1) void handleOpenCard(card);
+                          }}
+                          onDoubleClick={event => event.stopPropagation()}
+                        >
+                          <OutlineIcon name="play" variant="rounded" inheritColor />
+                        </button>
                       )}
                     </div>
-                  </div>
-                </article>
-              ))}
+                    <div className="card-meta">
+                      <p className="card-title" title={card.title}>{card.title}</p>
+                      {isList && summary}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
             {loadingMore && (
               <div className="state-wrap">
@@ -989,36 +1108,11 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         )}
       </div>
 
-      <FloatingViewerDock label="视频归档" title={title} icon="archive" detail={hasLoadedList ? <>共 {total} 项</> : null} />
+      <FloatingViewerDock label="视频归档" title={title} icon="archive" detail={hasLoadedList ? <>共 {total} 项</> : null}>
+        <ArchiveViewModeSwitch mode={viewMode} onChange={changeViewMode} />
+      </FloatingViewerDock>
 
-      <Popover
-        trigger="custom"
-        visible={menuState.visible}
-        onClickOutSide={closeContextMenu}
-        position="bottomLeft"
-        showArrow={false}
-        spacing={4}
-        getPopupContainer={() => document.body}
-        content={(
-          <ContextMenu
-            items={contextMenuItems}
-            className="directory-context-menu"
-            onItemClick={closeContextMenu}
-          />
-        )}
-      >
-        <div
-          style={{
-            position: 'fixed',
-            left: menuState.x,
-            top: menuState.y,
-            width: 1,
-            height: 1,
-            pointerEvents: 'none',
-            zIndex: 9999,
-          }}
-        />
-      </Popover>
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
 
       <Modal
         title="重命名视频"

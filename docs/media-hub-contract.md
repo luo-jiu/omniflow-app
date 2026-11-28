@@ -167,6 +167,8 @@ Document PiP / Electron 系统小窗只作为**用户主动点击**的优先路�
 
 部分 Electron / Chromium 环境会暴露 `documentPictureInPicture.requestWindow`，但返回尺寸为 `0x0` 的不可见窗口并立即 `pagehide`。这类情况视为 Document PiP 不可用，`requestSystemFloating()` 必须继续降级到 Electron 系统小窗；若系统小窗也不可用，最后才降级到可见的应用内浮窗，避免出现“视频继续播放但用户看不到任何小窗”的隐藏播放态。
 
+普通视频的标签页可以同时保活。主动打开小窗前，当前标签确保服务绑定的是自己的视频。Document PiP 窗口就绪后也要核对请求对应的视频仍由服务持有，再移动视频元素。
+
 ### 2.4 跨路由"待激活 tab"协调器
 
 文件：`src/contexts/file-viewer-pending-activation.ts`

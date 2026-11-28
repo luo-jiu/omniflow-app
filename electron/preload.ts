@@ -3,6 +3,7 @@ import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
 import type { AgentSessionDirectorySummary, AgentSessionGroup, AgentSessionGroupInput, AgentSessionOrganizationInput, AgentSessionListFilter } from '../src/shared/agent/agent-session-management';
 import type { EmbeddedBrowserCaptureRuleSet } from './service/embedded-browser/contracts/capture-settings'
+import type { EmbeddedBrowserStatePayload } from './service/embedded-browser/contracts/tab-state'
 import type {
   EmbeddedBrowserExternalToolDispatchRequest,
   EmbeddedBrowserExternalToolKey,
@@ -643,32 +644,8 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   ),
   resolveFavicon: (payload: { iconUrl?: string; pageUrl?: string }) =>
     ipcRenderer.invoke('embedded-browser:resolve-favicon', payload),
-  onStateChange: (listener: (payload: {
-    canGoBack?: boolean;
-    canGoForward?: boolean;
-    details?: string;
-    iconSourceUrl?: string;
-    iconUrl?: string;
-    message?: string;
-    meta?: string[];
-    state?: 'idle' | 'loading' | 'ready' | 'error';
-    tabId?: string;
-    title?: string;
-    url?: string;
-  }) => void) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, payload: {
-      canGoBack?: boolean;
-      canGoForward?: boolean;
-      details?: string;
-      iconSourceUrl?: string;
-      iconUrl?: string;
-      message?: string;
-      meta?: string[];
-      state?: 'idle' | 'loading' | 'ready' | 'error';
-      tabId?: string;
-      title?: string;
-      url?: string;
-    }) => {
+  onStateChange: (listener: (payload: EmbeddedBrowserStatePayload) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: EmbeddedBrowserStatePayload) => {
       listener(payload);
     };
     ipcRenderer.on('embedded-browser:state', wrapped);

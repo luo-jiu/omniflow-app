@@ -22,6 +22,24 @@ export function findNodeByKey(nodes: any[], targetKey: string): any | null {
   return null;
 }
 
+interface TreeBranch {
+  key: string;
+  children?: TreeBranch[];
+}
+
+export function collectTreeBranchKeys(nodes: TreeBranch[], roots: ReadonlySet<string>): Set<string> {
+  const keys = new Set<string>();
+  const visit = (branches: TreeBranch[], insideBranch: boolean) => {
+    for (const node of branches) {
+      const include = insideBranch || roots.has(node.key);
+      if (include) keys.add(node.key);
+      if (node.children) visit(node.children, include);
+    }
+  };
+  visit(nodes, false);
+  return keys;
+}
+
 export function buildNodeLogicalPath(
   nodes: any[],
   targetNode: any,

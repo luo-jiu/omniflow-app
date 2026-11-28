@@ -3,6 +3,7 @@ export type { DirectorySidebarHandle, SelectedTreeNode } from './DirectorySideba
 export { default as LibraryNodePickerModal } from './components/library-node-picker-modal';
 export type {
   LibraryNodePickerDisplayMode,
+  LibraryNodePickerModalProps,
   LibraryNodePickerNode,
   LibraryNodePickerSelection,
 } from './components/library-node-picker-modal';

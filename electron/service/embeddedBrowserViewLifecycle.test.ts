@@ -1,18 +1,126 @@
+import type { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({
-  app: { getPath: () => '/tmp/omniflow-view-lifecycle-test' },
-  BrowserWindow: class {
-    static getAllWindows() { return [] }
-    static getFocusedWindow() { return null }
-  },
-  dialog: { showMessageBox: vi.fn() },
-  Menu: { buildFromTemplate: vi.fn() },
-  session: { fromPartition: vi.fn() },
-  WebContentsView: class {},
-}))
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events')
+  return {
+    app: { getPath: () => '/tmp/omniflow-view-lifecycle-test' },
+    BrowserWindow: class {
+      static getAllWindows() { return [] }
+      static getFocusedWindow() { return null }
+    },
+    dialog: { showMessageBox: vi.fn() },
+    Menu: { buildFromTemplate: vi.fn() },
+    session: { fromPartition: vi.fn() },
+    WebContentsView: class {
+      webContents = Object.assign(new EventEmitter(), {
+        debugger: new EventEmitter(),
+        executeJavaScript: vi.fn().mockResolvedValue({ title: '测试网页' }),
+        getURL: vi.fn(() => 'https://page.example/'),
+        getUserAgent: () => 'Browser',
+        isDestroyed: () => false,
+        isLoading: vi.fn(() => true),
+        setWindowOpenHandler: vi.fn(),
+        setZoomFactor: vi.fn(),
+      })
+    },
+  }
+})
 
-import { installEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
+import { createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
+
+function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve(false)) {
+  const tabId = 'test-tab'
+  const emitTabState = vi.fn<Parameters<typeof createEmbeddedBrowserView>[0]['emitTabState']>()
+  const view = createEmbeddedBrowserView({
+    createIfMissingProbe: async () => false,
+    currentUrls: new Map(),
+    debugEnabled: true,
+    emitTabState,
+    iconSourceUrls: new Map(),
+    iconUrls: new Map(),
+    onAutoFillReady: vi.fn(),
+    onCredentialPayload: vi.fn(),
+    onDocumentNavigated: vi.fn(),
+    onLibraryFileDropPayload: vi.fn(),
+    onPageDragPayload: vi.fn(),
+    onViewDestroyed: vi.fn(),
+    onViewRenderProcessGone: vi.fn(),
+    syncBounds: vi.fn(),
+    tabId,
+    tryDispatchPendingOpenFile,
+    views: new Map(),
+  })
+  const webContents = view.webContents as unknown as EventEmitter & {
+    isLoading: ReturnType<typeof vi.fn<() => boolean>>
+  }
+  return { emitTabState, tabId, view, webContents }
+}
+
+describe('Embedded browser loading projection', () => {
+  it('updates loading on native events while title changes and deferred diagnostics keep their own state', async () => {
+    const { emitTabState, tabId, view, webContents } = createTabViewFixture()
+    webContents.emit('did-start-loading')
+    webContents.emit('page-title-updated', {}, '新标题')
+    expect(emitTabState).toHaveBeenNthCalledWith(1, tabId, view, expect.objectContaining({
+      isLoading: true,
+      state: 'loading',
+    }))
+    expect(emitTabState).toHaveBeenNthCalledWith(2, tabId, view, {
+      details: 'page-title-updated',
+      state: 'ready',
+      title: '新标题',
+      url: 'https://page.example/',
+    })
+
+    webContents.isLoading.mockReturnValue(false)
+    webContents.emit('did-stop-loading')
+    expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, { isLoading: false })
+    await vi.waitFor(() => {
+      expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, {
+        details: 'did-stop-loading',
+        meta: ['title=测试网页'],
+        state: 'ready',
+        url: 'https://page.example/',
+      })
+    })
+  })
+
+  it('ignores an overlapping stop and drops diagnostics from a stop superseded by another load', async () => {
+    let finishDispatch!: (value: boolean) => void
+    const pendingDispatch = new Promise<boolean>((resolve) => { finishDispatch = resolve })
+    const { emitTabState, tabId, view, webContents } = createTabViewFixture(() => pendingDispatch)
+    webContents.emit('did-start-loading')
+    webContents.emit('did-stop-loading')
+    expect(emitTabState).toHaveBeenCalledTimes(1)
+
+    webContents.isLoading.mockReturnValue(false)
+    webContents.emit('did-stop-loading')
+    expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, { isLoading: false })
+
+    webContents.isLoading.mockReturnValue(true)
+    webContents.emit('did-start-loading')
+    finishDispatch(false)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(emitTabState).toHaveBeenCalledTimes(3)
+    expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, expect.objectContaining({ isLoading: true }))
+  })
+
+  it('clears loading after a main-frame failure or a renderer crash', () => {
+    const { emitTabState, tabId, view, webContents } = createTabViewFixture()
+    webContents.emit('did-start-loading')
+    webContents.emit('did-fail-load', {}, -3, 'ABORTED', 'https://page.example/', true)
+    expect(emitTabState).toHaveBeenCalledTimes(1)
+    webContents.emit('did-fail-load', {}, -2, 'FAILED', 'https://frame.example/', false)
+    expect(emitTabState).toHaveBeenCalledTimes(1)
+    webContents.emit('did-fail-load', {}, -2, 'FAILED', 'https://page.example/', true)
+    expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, expect.objectContaining({ isLoading: false, state: 'error' }))
+
+    webContents.emit('did-start-loading')
+    webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, expect.objectContaining({ isLoading: false, state: 'error' }))
+  })
+})
 
 describe('Embedded browser document-start probe installer', () => {
   it('deep.frame-document-start', async () => {

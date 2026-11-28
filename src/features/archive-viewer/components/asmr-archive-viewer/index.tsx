@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Modal, Popover, Spin, Toast } from '@douyinfe/semi-ui';
+import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
-  batchGetFileLinks,
   fetchArchiveCardsPage,
   fetchNodeDetailById,
   renameNode,
@@ -18,9 +17,13 @@ import {
 } from '@/features/file-viewer/session';
 import { fetchTags, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
-import ContextMenu, { ContextMenuItem } from '@/components/ui/context-menu';
+import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
+import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
+import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import {
@@ -44,7 +47,6 @@ interface AsmrArchiveCard {
   title: string;
   sortOrder: number;
   coverNodeId: number | null;
-  coverUrl: string | null;
   tags: AsmrArchiveTag[];
   viewMeta: string;
 }
@@ -77,7 +79,6 @@ interface AsmrViewMetaPayload {
 }
 
 const PAGE_SIZE = 24;
-const LINK_EXPIRY_MINUTES = 120;
 const VIEW_META_VIEWER_STATE_KEY = '__omniflowViewerStateV1';
 const VIEW_META_VIEWER_STATE_LEGACY_KEY = '__omniflow_viewer_state_v1';
 const VIEW_META_ASMR_ARCHIVE_READER_KEY = 'asmrArchiveReader';
@@ -280,28 +281,33 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
 }) => {
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const { viewportRef, wrapperStyle } = useArchiveCardGrid({ baseCardWidth: 275, gridGap: 15 });
+  const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
+  const isCompact = viewMode === 'compact';
+  const canSelectCards = viewMode !== 'grid';
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cards, setCards] = useState<AsmrArchiveCard[]>([]);
+  const cardScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
+  const loadedCardsScope = useRef<string | null>(null);
+  const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
+    viewportRef,
+    libraryId,
+    accountScope,
+    folderNodeId,
+    reloadToken,
+    active: active && !listLoading && !error && loadedCardsScope.current === cardScopeKey,
+    cards,
+  });
   const [, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [restoreTick, setRestoreTick] = useState(0);
-  const [menuState, setMenuState] = useState<{
-    visible: boolean;
-    x: number;
-    y: number;
-    card: AsmrArchiveCard | null;
-  }>({
-    visible: false,
-    x: 0,
-    y: 0,
-    card: null,
-  });
+  const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [renameDialogVisible, setRenameDialogVisible] = useState(false);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [renameTargetCard, setRenameTargetCard] = useState<AsmrArchiveCard | null>(null);
@@ -314,13 +320,13 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setMenuState(prev => (prev.visible ? { ...prev, visible: false } : prev));
     setRenameDialogVisible(false);
     setRenameTargetCard(null);
   }, [active]);
 
   const cardRefs = useRef<Map<number, HTMLElement>>(new Map());
   const cardsRef = useRef(cards);
+  const selectedCardIdRef = useRef(selectedCardId);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
   const pendingRestoreRef = useRef<ArchiveReaderProgress | null>(null);
@@ -337,36 +343,27 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const lastRemoteSyncSignatureRef = useRef('');
   activeRef.current = active;
   cardsRef.current = cards;
+  selectedCardIdRef.current = selectedCardId;
 
-  const closeContextMenu = useCallback(() => {
-    setMenuState(prev => ({ ...prev, visible: false }));
-  }, []);
-
-  const openCardContextMenu = useCallback((e: React.MouseEvent, card: AsmrArchiveCard) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    const x = e.clientX;
-    const y = e.clientY;
-    if (menuState.visible) {
-      setMenuState(prev => ({ ...prev, visible: false }));
-      setTimeout(() => {
-        setMenuState({
-          visible: true,
-          x,
-          y,
-          card,
-        });
-      }, 0);
-      return;
-    }
-    setMenuState({
-      visible: true,
-      x,
-      y,
-      card,
-    });
-  }, [menuState.visible]);
+  const handleOpenCard = useCallback((card: AsmrArchiveCard) => {
+    if (!libraryId || !folderNodeId || !Number.isFinite(folderNodeId)) return;
+    setFileUrl(
+      `asmr://library/${libraryId}/node/${card.id}`,
+      card.title,
+      'asmr',
+      card.id,
+      {
+        tabTypeLabel: 'ASMR',
+        returnTarget: {
+          fileUrl,
+          fileName: fileName || title,
+          fileType: 'asmr_archive',
+          nodeId: folderNodeId,
+          tabTypeLabel: 'ASMR-ARCHIVE',
+        },
+      },
+    );
+  }, [fileName, fileUrl, folderNodeId, libraryId, setFileUrl, title]);
 
   const openRenameDialog = useCallback((card: AsmrArchiveCard) => {
     setRenameTargetCard(card);
@@ -433,6 +430,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
           });
           result.deletedNodeIds.forEach(closeTabByNodeId);
           setCards(prev => prev.filter(item => item.id !== card.id));
+          setSelectedCardId(prev => (prev === card.id ? null : prev));
           setTotal(prev => Math.max(prev - 1, 0));
           if (
             result.draftCleanupFailed
@@ -451,51 +449,39 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     });
   }, [accountScope, closeTabByNodeId, libraryId]);
 
-  const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    const card = menuState.card;
-    if (!card || !libraryId) return [];
-    return [
+  const openCardContextMenu = useCallback((event: React.MouseEvent, card: AsmrArchiveCard) => {
+    if (!libraryId) return;
+    if (canSelectCards) setSelectedCardId(card.id);
+    const items: ViewerMenuItem[] = [
       {
         key: 'rename',
         label: '重命名',
-        onClick: () => {
-          closeContextMenu();
-          openRenameDialog(card);
-        },
+        actionIcon: 'rename',
+        onClick: () => openRenameDialog(card),
       },
       {
         key: 'locate-in-tree',
         label: '在目录树中定位',
-        onClick: () => {
-          closeContextMenu();
-          locateNodeInDirectoryTree({
-            libraryId,
-            nodeId: card.id,
-          });
-        },
+        actionIcon: 'locate-in-tree',
+        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
       },
       {
         key: 'props',
         label: '属性',
-        onClick: () => {
-          closeContextMenu();
-          void showNodeProperties({
-            id: card.id,
-            label: card.title,
-          });
-        },
+        actionIcon: 'props',
+        onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); },
       },
+      { type: 'divider', key: 'before-delete' },
       {
         key: 'delete',
         label: '删除',
+        actionIcon: 'delete',
         danger: true,
-        onClick: () => {
-          closeContextMenu();
-          handleDeleteCard(card);
-        },
+        onClick: () => handleDeleteCard(card),
       },
     ];
-  }, [closeContextMenu, handleDeleteCard, libraryId, menuState.card, openRenameDialog, showNodeProperties]);
+    openMenu(event, items);
+  }, [canSelectCards, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -536,7 +522,8 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         anchorOffsetRatio: pending.anchorOffsetRatio,
         scrollRatio: pending.scrollRatio,
         scrollTop: pending.scrollTop,
-        selectedCardId: null,
+        selectedCardId: selectedCardIdRef.current,
+        viewMode: viewModeRef.current,
       };
     }
     const viewport = viewportRef.current;
@@ -549,13 +536,16 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
       anchorOffsetRatio: anchor.anchorOffsetRatio,
       scrollRatio: maxScrollable > 0 ? clamp(scrollTop / maxScrollable, 0, 1) : null,
       scrollTop,
-      selectedCardId: null,
+      selectedCardId: selectedCardIdRef.current,
+      viewMode: viewModeRef.current,
     };
-  }, [captureAnchorFromViewport, viewportRef]);
+  }, [captureAnchorFromViewport, viewModeRef, viewportRef]);
 
   const restoreSessionSnapshot = useCallback((payload: ArchiveCardSessionSnapshot) => {
     const snapshot = parseArchiveCardSessionSnapshot(payload);
     if (!snapshot) return;
+    restoreViewMode(snapshot.viewMode);
+    setSelectedCardId(snapshot.selectedCardId);
     pendingRestoreRef.current = {
       anchorCardId: snapshot.anchorCardId,
       anchorOffsetRatio: snapshot.anchorOffsetRatio,
@@ -565,7 +555,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     };
     pendingSessionResourceNodeIdRef.current = folderNodeId;
     setRestoreTick(prev => prev + 1);
-  }, [folderNodeId]);
+  }, [folderNodeId, restoreViewMode]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<ArchiveCardSessionSnapshot>>(() => ({
     capture: captureSessionSnapshot,
@@ -691,42 +681,6 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     }
   }, []);
 
-  const resolveCardCoverUrls = useCallback(async (inputCards: AsmrArchiveCard[]): Promise<AsmrArchiveCard[]> => {
-    if (!libraryId || inputCards.length === 0) {
-      return inputCards;
-    }
-
-    const unresolvedNodeIds = inputCards
-      .filter(card => !card.coverUrl && card.coverNodeId && card.coverNodeId > 0)
-      .map(card => card.coverNodeId as number);
-    if (unresolvedNodeIds.length === 0) {
-      return inputCards;
-    }
-
-    try {
-      const linkMap = await batchGetFileLinks({
-        libraryId,
-        nodeIds: unresolvedNodeIds,
-        expiry: LINK_EXPIRY_MINUTES,
-      });
-      if (linkMap.size === 0) {
-        return inputCards;
-      }
-      return inputCards.map((card) => {
-        if (!card.coverNodeId || card.coverUrl) return card;
-        const nextUrl = linkMap.get(card.coverNodeId);
-        if (!nextUrl) return card;
-        return {
-          ...card,
-          coverUrl: nextUrl,
-        };
-      });
-    } catch (coverError) {
-      runtimeLogger.warn('批量加载 ASMR 归档封面失败:', coverError);
-      return inputCards;
-    }
-  }, [libraryId]);
-
   const loadPage = useCallback(async (offset: number, append: boolean) => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) return;
     const requestId = requestIdRef.current;
@@ -761,29 +715,15 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
           coverNodeId: Number.isFinite(Number(item.coverNodeId)) && Number(item.coverNodeId) > 0
             ? Number(item.coverNodeId)
             : null,
-          coverUrl: null,
           tags,
           viewMeta,
         };
       });
-      const cardsWithUrl = await resolveCardCoverUrls(nextCards);
-      if (requestId !== requestIdRef.current) return;
+      loadedCardsScope.current = cardScopeKey;
 
       setCards((prev) => {
-        const merged = append ? [...prev, ...cardsWithUrl] : cardsWithUrl;
-        const byId = new Map<number, AsmrArchiveCard>();
-        merged.forEach((card) => {
-          const existing = byId.get(card.id);
-          if (!existing) {
-            byId.set(card.id, card);
-            return;
-          }
-          byId.set(card.id, {
-            ...existing,
-            ...card,
-            coverUrl: card.coverUrl || existing.coverUrl,
-          });
-        });
+        const merged = append ? [...prev, ...nextCards] : nextCards;
+        const byId = new Map(merged.map(card => [card.id, card]));
         return Array.from(byId.values()).sort((a, b) => {
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
           return a.id - b.id;
@@ -805,7 +745,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [folderNodeId, libraryId, resolveCardCoverUrls]);
+  }, [cardScopeKey, folderNodeId, libraryId]);
 
   useEffect(() => {
     setCards(prev => {
@@ -833,6 +773,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   useEffect(() => {
     requestIdRef.current += 1;
     const requestId = requestIdRef.current;
+    loadedCardsScope.current = null;
     restoreTriggeredLoadMoreRef.current = false;
     const hasWarmSessionRestore = pendingSessionResourceNodeIdRef.current === folderNodeId;
     if (!hasWarmSessionRestore) {
@@ -1020,7 +961,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   useEffect(() => {
     if (!active || cards.length === 0) return;
     flushSessionSnapshot();
-  }, [active, cards.length, flushSessionSnapshot]);
+  }, [active, cards.length, flushSessionSnapshot, selectedCardId, viewMode]);
 
   useEffect(() => () => {
     if (remoteSyncTimerRef.current) {
@@ -1031,7 +972,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   }, [flushRemoteProgress]);
 
   return (
-    <AsmrArchiveViewerWrapper style={wrapperStyle}>
+    <AsmrArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="landscape">
       <section className="table-surface" ref={viewportRef} aria-busy={listLoading}>
         {listLoading ? (
           <div className="state-wrap" />
@@ -1042,10 +983,16 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         ) : (
           <>
             <div className="cards-grid">
-              {cards.map(card => (
-                <article
+              {cards.map(card => {
+                const cover = getCover(card.coverNodeId);
+                return <article
                   key={card.id}
-                  className="archive-card"
+                  className={canSelectCards && selectedCardId === card.id ? 'archive-card is-selected' : 'archive-card'}
+                  data-cover-node-id={card.coverNodeId ?? undefined}
+                  role={canSelectCards ? 'button' : undefined}
+                  tabIndex={canSelectCards ? 0 : undefined}
+                  aria-label={canSelectCards ? card.title : undefined}
+                  aria-pressed={canSelectCards ? selectedCardId === card.id : undefined}
                   ref={(el) => {
                     if (el) {
                       cardRefs.current.set(card.id, el);
@@ -1053,59 +1000,63 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                       cardRefs.current.delete(card.id);
                     }
                   }}
+                  onClick={canSelectCards ? () => setSelectedCardId(card.id) : undefined}
                   onContextMenu={(e) => openCardContextMenu(e, card)}
-                  onDoubleClick={() => {
-                    if (!libraryId || !folderNodeId || !Number.isFinite(folderNodeId)) return;
-                    setFileUrl(
-                      `asmr://library/${libraryId}/node/${card.id}`,
-                      card.title,
-                      'asmr',
-                      card.id,
-                      {
-                        tabTypeLabel: 'ASMR',
-                        returnTarget: {
-                          fileUrl,
-                          fileName: fileName || title,
-                          fileType: 'asmr_archive',
-                          nodeId: folderNodeId,
-                          tabTypeLabel: 'ASMR-ARCHIVE',
-                        },
-                      },
-                    );
-                  }}
+                  onDoubleClick={() => handleOpenCard(card)}
+                  onKeyDown={canSelectCards ? (event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    if (event.repeat) return;
+                    setSelectedCardId(card.id);
+                    handleOpenCard(card);
+                  } : undefined}
                 >
                   <div className="card-cover">
-                    {card.coverUrl ? (
-                      <img src={card.coverUrl} alt={card.title} draggable={false} />
+                    {cover ? (
+                      <img
+                        src={cover.url}
+                        alt={card.title}
+                        draggable={false}
+                        loading="lazy"
+                        decoding="async"
+                        onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
+                      />
                     ) : (
-                      <div className="cover-empty" />
+                      <div className="cover-empty" aria-hidden="true">
+                        {canSelectCards && <OutlineIcon name="music" />}
+                      </div>
                     )}
                   </div>
-                  <div className="card-title" title={card.title}>
-                    {card.title}
-                  </div>
-                  <div className="card-tag-slot">
-                    {card.tags.length > 0 ? (
-                      card.tags.map((tag, index) => (
-                        <span
-                          key={`tag-${card.id}-${tag.id ?? tag.name}-${index}`}
-                          className={`card-tag-pill${tag.fallback ? ' fallback' : ''}`}
-                          style={tag.fallback ? undefined : {
-                            background: tag.color || 'var(--semi-color-fill-0)',
-                            color: tag.textColor || '#fff',
-                            borderColor: tag.color || 'var(--semi-color-border)',
-                          }}
-                          title={tag.name}
-                        >
-                          {tag.name}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="card-tag-empty">暂无标签</span>
+                  <div className="card-meta">
+                    <div className="card-title" title={card.title}>
+                      {card.title}
+                    </div>
+                    {(!isCompact || card.tags.length > 0) && (
+                      <div className="card-tag-slot">
+                        {card.tags.length > 0 ? (
+                          card.tags.map((tag, index) => (
+                            <span
+                              key={`tag-${card.id}-${tag.id ?? tag.name}-${index}`}
+                              className={`card-tag-pill${tag.fallback ? ' fallback' : ''}`}
+                              style={tag.fallback ? undefined : {
+                                background: tag.color || 'var(--semi-color-fill-0)',
+                                color: tag.textColor || '#fff',
+                                borderColor: tag.color || 'var(--semi-color-border)',
+                              }}
+                              title={tag.name}
+                            >
+                              {tag.name}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="card-tag-empty">暂无标签</span>
+                        )}
+                      </div>
                     )}
                   </div>
-                </article>
-              ))}
+                </article>;
+              })}
             </div>
             {loadingMore && (
               <div className="state-wrap">
@@ -1117,34 +1068,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         )}
       </section>
 
-      <Popover
-        trigger="custom"
-        visible={menuState.visible}
-        onClickOutSide={closeContextMenu}
-        position="bottomLeft"
-        showArrow={false}
-        spacing={4}
-        getPopupContainer={() => document.body}
-        content={(
-          <ContextMenu
-            items={contextMenuItems}
-            className="directory-context-menu"
-            onItemClick={closeContextMenu}
-          />
-        )}
-      >
-        <div
-          style={{
-            position: 'fixed',
-            left: menuState.x,
-            top: menuState.y,
-            width: 1,
-            height: 1,
-            pointerEvents: 'none',
-            zIndex: 9999,
-          }}
-        />
-      </Popover>
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
 
       <Modal
         title="重命名"
@@ -1176,7 +1100,9 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         />
       </Modal>
 
-      <FloatingViewerDock label="ASMR 归档" title={title} icon="archive" />
+      <FloatingViewerDock label="ASMR 归档" title={title} icon="archive">
+        <ArchiveViewModeSwitch mode={viewMode} onChange={changeViewMode} />
+      </FloatingViewerDock>
     </AsmrArchiveViewerWrapper>
   );
 };

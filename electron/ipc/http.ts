@@ -164,18 +164,22 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
     return new Promise((resolve, reject) => {
       const request = net.request({ url, method: options.method || "GET" });
       const maxBytes = Math.max(0, Number(options.maxBytes || 0));
+      const timeoutMs = Number(options.timeoutMs);
       const chunks: Buffer[] = [];
       let receivedBytes = 0;
       let settled = false;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
 
       const safeResolve = (payload: unknown) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timeout);
         resolve(payload);
       };
       const safeReject = (error: unknown) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timeout);
         reject(error);
       };
 
@@ -235,6 +239,12 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
         request.write(options.body);
       }
       request.end();
+      if (!settled && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        timeout = setTimeout(() => {
+          safeReject(new Error('Binary HTTP request timed out'));
+          request.abort();
+        }, timeoutMs);
+      }
     });
   });
 

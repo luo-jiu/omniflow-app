@@ -5,10 +5,11 @@ vi.mock('../services/file.api', () => ({ getChildrenByNodeId: mocks.children, ge
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
 vi.mock('@/features/workspace-resource-release', () => ({ isDisposingLibraryWorkspace: () => false }));
 vi.mock('../utils/file-node-icon', () => ({ getDirectoryBuiltInIcon: () => null, getFileNodeIconByParentBuiltInType: () => null }));
-import { useRepositoryTree } from './useRepositoryTree';
+import { markRepositoryTreeSnapshotDirty, useRepositoryTree } from './useRepositoryTree';
 import { clearAllRepositoryTreeSnapshots, saveRepositoryTreeSnapshot } from './use-repository-tree/snapshot-store';
 import { notifyLibraryNodesMutated } from '../services/node-mutation-events';
 import { API_CONFIG } from '@/config/api';
+import type { NodeRespDTO } from './use-repository-tree/types';
 
 let renderer: TestRenderer.ReactTestRenderer;
 let tree: ReturnType<typeof useRepositoryTree>;
@@ -64,4 +65,288 @@ it('does not let an older parent response overwrite a later mutation refresh', a
   await act(async () => { notifyLibraryNodesMutated(event); });
   await act(async () => { finish([{ id: 9, parentId: 100, libraryId: 3, name: 'stale', type: 'file' }]); });
   expect(tree.currentTreeData[0].name).toBe('latest');
+});
+
+function node(id: number, parentId: number, type: NodeRespDTO['type']): NodeRespDTO {
+  return { id, parentId, type, libraryId: 3, name: `${type}-${id}` };
+}
+
+function pendingChildren() {
+  let resolve!: (value: NodeRespDTO[]) => void;
+  const promise = new Promise<NodeRespDTO[]>(complete => { resolve = complete; });
+  return { promise, resolve };
+}
+
+it('joins the bootstrap root read and refreshes only a stale direct parent without expanding it', async () => {
+  const rootRead = pendingChildren();
+  mocks.children.mockReturnValueOnce(rootRead.promise).mockResolvedValueOnce([node(11, 9, 'file')]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  let locate!: Promise<void>;
+  act(() => { locate = tree.ensureTreeChildForLocate(100, 9, () => true); });
+  expect(mocks.children).toHaveBeenCalledTimes(1);
+  await act(async () => { rootRead.resolve([node(9, 100, 'dir')]); });
+  await locate;
+  expect(tree.currentTreeData[0].id).toBe(9);
+
+  await act(async () => { locate = tree.ensureTreeChildForLocate(9, 11, () => true); });
+  await locate;
+  expect(tree.currentTreeData[0].children?.[0].id).toBe(11);
+  mocks.children.mockResolvedValueOnce([node(12, 9, 'file')]);
+  await act(async () => { locate = tree.ensureTreeChildForLocate(9, 12, () => true); });
+  await locate;
+  expect(tree.currentTreeData[0].children?.map(child => child.id)).toEqual([12]);
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [9, 3], [9, 3]]);
+  expect(tree.expandedKeys).toEqual([]);
+});
+
+it('joins a directory arrow read already in flight and preserves other expanded branches', async () => {
+  vi.stubGlobal('window', {
+    requestAnimationFrame: (callback: FrameRequestCallback) => { queueMicrotask(() => callback(0)); return 1; },
+    cancelAnimationFrame: () => {},
+  });
+  const pending = pendingChildren();
+  mocks.children.mockResolvedValueOnce([node(9, 100, 'dir')]).mockReturnValueOnce(pending.promise);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const target = tree.currentTreeData[0];
+  let load!: Promise<void>;
+  let locate!: Promise<void>;
+  act(() => {
+    load = tree.loadChildren(target);
+    locate = tree.ensureTreeChildForLocate(9, 11, () => true);
+    tree.expandTreePathForLocate(['another-open-branch']);
+  });
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [9, 3]]);
+  await act(async () => { pending.resolve([node(11, 9, 'file')]); });
+  await Promise.all([load, locate]);
+  expect(tree.currentTreeData[0].children?.[0].id).toBe(11);
+  expect(tree.expandedKeys).toEqual(['another-open-branch', target.key]);
+});
+
+it('does not apply a late child read whose locate request was replaced', async () => {
+  const pending = pendingChildren();
+  mocks.children.mockResolvedValueOnce([node(9, 100, 'dir')]).mockReturnValueOnce(pending.promise);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  const original = tree.currentTreeData[0];
+  let current = true;
+  let locate!: Promise<void>;
+  act(() => { locate = tree.ensureTreeChildForLocate(9, 11, () => current); });
+  current = false;
+  await act(async () => { pending.resolve([node(11, 9, 'file')]); });
+  await locate;
+  expect(tree.currentTreeData[0]).toBe(original);
+  expect(tree.expandedKeys).toEqual([]);
+});
+
+function stubTreeAnimationFrames() {
+  vi.stubGlobal('window', {
+    requestAnimationFrame: (callback: FrameRequestCallback) => { queueMicrotask(() => callback(0)); return 1; },
+    cancelAnimationFrame: () => {},
+  });
+}
+
+async function expandLevel(options: Parameters<typeof tree.expandNextTreeLevel>[0]) {
+  let done!: Promise<void>;
+  await act(async () => { done = tree.expandNextTreeLevel(options); });
+  await done;
+}
+
+it('expands only the current visible frontier and clears all descendant keys on collapse', async () => {
+  stubTreeAnimationFrames();
+  const raw = { ...node(10, 100, 'dir'), builtInType: 'GALLERY' };
+  const archive = { ...node(11, 100, 'dir'), builtInType: 'VIDEO', archiveMode: 1 };
+  const childrenByParent: Record<number, NodeRespDTO[]> = {
+    100: [node(9, 100, 'dir'), raw, archive, node(12, 100, 'file')],
+    9: [node(13, 9, 'dir')],
+    10: [node(20, 10, 'dir')],
+    11: [node(14, 11, 'file')],
+    13: [node(15, 13, 'dir')],
+    20: [node(21, 20, 'file')],
+  };
+  mocks.children.mockImplementation(async (parentId: number) => childrenByParent[parentId]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const directoryKeys = ['100:9', '100:10', '100:11'];
+
+  await expandLevel({ directoryKeys });
+  expect(tree.expandedKeys).toEqual(['100:9', '100:11']);
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [9, 3], [11, 3]]);
+
+  await expandLevel({ directoryKeys });
+  expect(tree.expandedKeys).toEqual(['100:9', '100:11', '9:13']);
+  expect(mocks.children.mock.calls.at(-1)).toEqual([13, 3]);
+
+  act(() => tree.collapseTreeLevels());
+  expect(tree.expandedKeys).toEqual([]);
+  mocks.children.mockClear();
+  await expandLevel({ directoryKeys });
+  expect(tree.expandedKeys).toEqual(['100:9', '100:11']);
+  expect(mocks.children).not.toHaveBeenCalled();
+
+  let rawOpen!: Promise<void>;
+  await act(async () => { rawOpen = tree.loadChildren(tree.currentTreeData.find(item => item.id === raw.id)!); });
+  await rawOpen;
+  expect(tree.expandedKeys).toContain('100:10');
+  mocks.children.mockClear();
+  await expandLevel({ directoryKeys: ['100:10'], isRawDirectoryOpen: key => key === '100:10' });
+  expect(tree.expandedKeys).toContain('10:20');
+  expect(mocks.children).toHaveBeenCalledWith(20, 3);
+});
+
+it('advances only selected visible directory branches and keeps other siblings closed', async () => {
+  stubTreeAnimationFrames();
+  const childrenByParent: Record<number, NodeRespDTO[]> = {
+    100: [node(9, 100, 'dir'), node(10, 100, 'dir'), node(11, 100, 'dir')],
+    9: [node(13, 9, 'dir')],
+    10: [node(14, 10, 'file')],
+    11: [node(15, 11, 'file')],
+    13: [node(16, 13, 'file')],
+  };
+  mocks.children.mockImplementation(async (parentId: number) => childrenByParent[parentId]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  await expandLevel({ directoryKeys: ['100:9'] });
+  expect(tree.expandedKeys).toEqual(['100:9']);
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [9, 3]]);
+
+  await expandLevel({ directoryKeys: ['100:9'] });
+  expect(tree.expandedKeys).toEqual(['100:9', '9:13']);
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [9, 3], [13, 3]]);
+
+  act(() => tree.collapseTreeLevels());
+  mocks.children.mockClear();
+  await expandLevel({ directoryKeys: ['9:13'] });
+  await expandLevel({ directoryKeys: [] });
+  expect(tree.expandedKeys).toEqual([]);
+  expect(mocks.children).not.toHaveBeenCalled();
+
+  await expandLevel({ directoryKeys: ['100:9', '100:11'] });
+  expect(tree.expandedKeys).toEqual(['100:9', '100:11']);
+  expect(mocks.children.mock.calls).toEqual([[11, 3]]);
+
+  await expandLevel({ directoryKeys: ['100:9'] });
+  act(() => tree.collapseTreeLevels(new Set(['100:9', '9:13'])));
+  expect(tree.expandedKeys).toEqual(['100:11']);
+  await expandLevel({ directoryKeys: ['100:9'] });
+  expect(tree.expandedKeys).toEqual(['100:11', '100:9']);
+});
+
+it('bounds level loading and ignores both level and arrow reads after all levels collapse', async () => {
+  stubTreeAnimationFrames();
+  const folders = [9, 10, 11, 12, 13].map(id => node(id, 100, 'dir'));
+  const reads = folders.map(() => pendingChildren());
+  mocks.children.mockImplementation((parentId: number) => (
+    parentId === 100 ? Promise.resolve(folders) : reads[parentId - 9].promise
+  ));
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  let arrow!: Promise<void>;
+  let batch!: Promise<void>;
+  act(() => {
+    arrow = tree.loadChildren(tree.currentTreeData[0]);
+    batch = tree.expandNextTreeLevel({ directoryKeys: folders.map(folder => `100:${folder.id}`) });
+  });
+  expect(tree.expandingTreeLevel).toBe(true);
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [9, 3], [10, 3], [11, 3], [12, 3]]);
+
+  act(() => tree.collapseTreeLevels());
+  expect(tree.expandingTreeLevel).toBe(false);
+  await act(async () => {
+    reads.forEach((read, index) => read.resolve([node(20 + index, index + 9, 'file')]));
+  });
+  await Promise.all([arrow, batch]);
+  expect(tree.expandedKeys).toEqual([]);
+  expect(tree.currentTreeData.every(item => !item.loaded)).toBe(true);
+  expect(mocks.children).not.toHaveBeenCalledWith(13, 3);
+});
+
+it('does not restore old descendant expansion after all levels collapse during a dirty rebuild', async () => {
+  const oldRoot = node(9, 100, 'dir');
+  saveRepositoryTreeSnapshot(3, {
+    selectedRepository: '3', rootNodeId: 100, expandedKeys: ['100:9'], treesCache: { '3': [] },
+  });
+  markRepositoryTreeSnapshotDirty(3);
+  const pending = pendingChildren();
+  mocks.children.mockImplementation((parentId: number) => (
+    parentId === 100 ? Promise.resolve([oldRoot]) : pending.promise
+  ));
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  expect(mocks.children.mock.calls).toEqual([[100, 3], [100, 3], [9, 3]]);
+  act(() => tree.collapseTreeLevels());
+  await act(async () => { pending.resolve([node(15, 9, 'file')]); });
+  expect(tree.expandedKeys).toEqual([]);
+  expect(tree.currentTreeData[0].loaded).toBe(false);
+});
+
+it('keeps an explicit folder close when a level open is still loading another branch', async () => {
+  stubTreeAnimationFrames();
+  const first = pendingChildren();
+  const second = pendingChildren();
+  mocks.children
+    .mockResolvedValueOnce([node(9, 100, 'dir'), node(10, 100, 'dir')])
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  let batch!: Promise<void>;
+  let arrow!: Promise<void>;
+  act(() => {
+    batch = tree.expandNextTreeLevel({ directoryKeys: ['100:9', '100:10'] });
+    arrow = tree.loadChildren(tree.currentTreeData[0]);
+  });
+  await act(async () => { first.resolve([node(20, 9, 'file')]); });
+  await arrow;
+  expect(tree.expandedKeys).toEqual(['100:9']);
+  expect(tree.expandingTreeLevel).toBe(true);
+
+  act(() => tree.handleExpand([]));
+  await act(async () => { second.resolve([node(21, 10, 'file')]); });
+  await batch;
+  expect(tree.expandedKeys).toEqual([]);
+  expect(tree.expandingTreeLevel).toBe(false);
+});
+
+it('applies readable folders and reports a partial level read failure once', async () => {
+  stubTreeAnimationFrames();
+  mocks.children
+    .mockResolvedValueOnce([node(9, 100, 'dir'), node(10, 100, 'dir')])
+    .mockResolvedValueOnce([node(20, 9, 'file')])
+    .mockRejectedValueOnce(new Error('读取失败'));
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  let result!: PromiseLike<void>;
+  await act(async () => {
+    result = expect(tree.expandNextTreeLevel({ directoryKeys: ['100:9', '100:10'] })).rejects.toThrow('读取失败');
+  });
+  await result;
+  expect(tree.expandedKeys).toEqual(['100:9']);
+  expect(tree.expandingTreeLevel).toBe(false);
+});
+
+it('cancels reads in collapsed branches while honoring a pending open elsewhere', async () => {
+  stubTreeAnimationFrames();
+  const first = pendingChildren();
+  const second = pendingChildren();
+  mocks.children
+    .mockResolvedValueOnce([node(9, 100, 'dir'), node(10, 100, 'dir')])
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  let batch!: Promise<void>;
+  let arrow!: Promise<void>;
+  act(() => {
+    batch = tree.expandNextTreeLevel({ directoryKeys: ['100:9'] });
+    arrow = tree.loadChildren(tree.currentTreeData[1]);
+  });
+  act(() => tree.collapseTreeLevels(new Set(['100:9'])));
+  expect(tree.expandingTreeLevel).toBe(false);
+
+  await act(async () => {
+    first.resolve([node(20, 9, 'file')]);
+    second.resolve([node(21, 10, 'file')]);
+  });
+  await Promise.all([batch, arrow]);
+  expect(tree.expandedKeys).toEqual(['100:10']);
+  expect(tree.currentTreeData[0].loaded).toBe(false);
 });

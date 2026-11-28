@@ -11,6 +11,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { getDirectoryBuiltInIcon, getFileNodeIconByParentBuiltInType } from '../utils/file-node-icon';
 import type { AppendNodeBatchItem, Node, NodeRespDTO } from './use-repository-tree/types';
 import {
+  collectNextTreeLevel,
   findNodeById,
   findNodeByKey,
   isFileNodeType,
@@ -44,12 +45,32 @@ import { consumeLibraryNodeMutationDirty, matchesLibraryMutationScope, subscribe
 const PENDING_APPEND_RETRY_INTERVAL_MS = 420;
 const PENDING_APPEND_MAX_RETRY = 40;
 const PENDING_APPEND_MAX_AGE_MS = 2 * 60 * 1000;
+const TREE_LEVEL_READ_CONCURRENCY = 4;
 
 interface PendingTreeExpand {
   repositoryId: string;
   nodeKey: string;
+  isCurrent: () => boolean;
   resolve: () => void;
   animationFrameId: number | null;
+  cancelled: boolean;
+}
+
+interface TreeLevelExpansion {
+  candidateKeys: Set<string>;
+  cancelFrame?: () => void;
+}
+
+interface ParentChildrenRead {
+  isScopeCurrent: () => boolean;
+  interests: Array<() => boolean>;
+  promise: Promise<void>;
+}
+
+interface ParentChildrenReadOptions {
+  joinInFlight?: boolean;
+  isNeeded?: () => boolean;
+  preserveCollapsed?: boolean;
 }
 
 function buildPendingTreeExpandKey(repositoryId: string, nodeKey: string): string {
@@ -78,9 +99,13 @@ export function useRepositoryTree(
 ) {
   const accountScope = useViewerAccountScope();
   const refreshOwner = JSON.stringify([accountScope, API_CONFIG.BASE_URL, libraryId]);
-  const refreshOwnerRef = useRef(refreshOwner);
-  refreshOwnerRef.current = refreshOwner;
-  const refreshRequestsRef = useRef(new Map<number, number>());
+  const refreshOwnerRef = useRef({ key: refreshOwner });
+  if (refreshOwnerRef.current.key !== refreshOwner) refreshOwnerRef.current = { key: refreshOwner };
+  const parentChildrenReadsRef = useRef(new Map<string, ParentChildrenRead>());
+  const parentChildrenCommitSequence = useRef(0);
+  const parentChildrenCommitsRef = useRef(new Map<number, () => void>());
+  const [parentChildrenCommit, setParentChildrenCommit] = useState(0);
+  const repositorySelectionSequence = useRef(0);
   if (consumeLibraryNodeMutationDirty(accountScope, API_CONFIG.BASE_URL, libraryId)) {
     markRepositoryTreeSnapshotDirtyStore(libraryId);
   }
@@ -93,15 +118,19 @@ export function useRepositoryTree(
   );
   const [rootNodeId, setRootNodeId] = useState<number | null>(cachedSnapshot?.rootNodeId ?? null);
   const [expandedKeys, setExpandedKeys] = useState<string[]>(cachedSnapshot?.expandedKeys || []);
+  const [expandingTreeLevel, setExpandingTreeLevel] = useState(false);
   const [treesCache, setTreesCache] = useState<Record<string, Node[]>>(cachedSnapshot?.treesCache || {});
 
   // ref 追踪状态
-  const loadingNodes = useRef<Set<string>>(new Set());
+  const loadingNodes = useRef(new Map<string, Promise<void>>());
   const rootNodeIdRef = useRef<number | null>(cachedSnapshot?.rootNodeId ?? null);
   const expandedKeysRef = useRef<string[]>(cachedSnapshot?.expandedKeys || []);
   const treesCacheRef = useRef<Record<string, Node[]>>(cachedSnapshot?.treesCache || {});
   const selectedRepositoryRef = useRef(cachedSnapshot?.selectedRepository || defaultRepositoryId);
   const pendingTreeExpandsRef = useRef<Map<string, PendingTreeExpand>>(new Map());
+  const treeExpansionEpoch = useRef(0);
+  const treeCollapseRevision = useRef(0);
+  const activeLevelExpansionRef = useRef<TreeLevelExpansion | null>(null);
   const disposedRef = useRef(false);
   const pendingAppendByRepositoryRef = useRef<Map<string, AppendNodeBatchItem[]>>(new Map());
   const pendingAppendRetryTimerRef = useRef<number | null>(null);
@@ -125,11 +154,33 @@ export function useRepositoryTree(
     pending.resolve();
   }, []);
 
+  const cancelTreeLevelExpansion = useCallback(() => {
+    const expansion = activeLevelExpansionRef.current;
+    if (!expansion) return;
+    activeLevelExpansionRef.current = null;
+    expansion.cancelFrame?.();
+    setExpandingTreeLevel(false);
+  }, []);
+
+  const cancelTreeExpansions = useCallback(() => {
+    treeExpansionEpoch.current += 1;
+    pendingTreeExpandsRef.current.forEach((_pending, key) => settlePendingTreeExpand(key));
+    cancelTreeLevelExpansion();
+  }, [cancelTreeLevelExpansion, settlePendingTreeExpand]);
+
+  useLayoutEffect(() => {
+    cancelTreeExpansions();
+  }, [cancelTreeExpansions, refreshOwner]);
+
   useLayoutEffect(() => {
     selectedRepositoryRef.current = selectedRepository;
     treesCacheRef.current = treesCache;
 
     pendingTreeExpandsRef.current.forEach((pending, pendingKey) => {
+      if (!pending.isCurrent()) {
+        settlePendingTreeExpand(pendingKey);
+        return;
+      }
       const repositoryTree = treesCache[pending.repositoryId] || [];
       const node = findNodeByKey(repositoryTree, pending.nodeKey);
       const decision = resolvePendingTreeExpandDecision({
@@ -150,7 +201,11 @@ export function useRepositoryTree(
 
       pending.animationFrameId = window.requestAnimationFrame(() => {
         const activePending = pendingTreeExpandsRef.current.get(pendingKey);
-        if (activePending !== pending || disposedRef.current) {
+        if (activePending !== pending) {
+          return;
+        }
+        if (!pending.isCurrent()) {
+          settlePendingTreeExpand(pendingKey);
           return;
         }
         pending.animationFrameId = null;
@@ -166,6 +221,7 @@ export function useRepositoryTree(
         });
         if (currentDecision === 'expand') {
           setExpandedKeys(current => {
+            if (!pending.isCurrent()) return current;
             if (current.includes(pending.nodeKey)) {
               expandedKeysRef.current = current;
               return current;
@@ -178,7 +234,14 @@ export function useRepositoryTree(
         settlePendingTreeExpand(pendingKey);
       });
     });
-  }, [selectedRepository, settlePendingTreeExpand, treesCache]);
+
+    parentChildrenCommitsRef.current.forEach((resolve, sequence) => {
+      if (sequence <= parentChildrenCommit) {
+        parentChildrenCommitsRef.current.delete(sequence);
+        resolve();
+      }
+    });
+  }, [parentChildrenCommit, refreshOwner, selectedRepository, settlePendingTreeExpand, treesCache]);
 
   // 同步 expandedKeys
   useEffect(() => {
@@ -241,14 +304,102 @@ export function useRepositoryTree(
     return remoteRootNodeId;
   }, []);
 
+  // 深度更新子节点
+  const updateNodeChildren = useCallback((
+    nodes: Node[],
+    key: string,
+    children: Node[],
+    options?: { markLoaded?: boolean },
+  ): Node[] => {
+    const markLoaded = options?.markLoaded ?? true;
+    return replaceNodeChildren(nodes, key, children, { markLoaded });
+  }, []);
+
+  // 点击展开与定位可以共用一次读取。显式刷新仍可替换旧读取。
+  const refreshParentChildren = useCallback(async (
+    repositoryId: string,
+    parentId: number,
+    options?: ParentChildrenReadOptions,
+  ) => {
+    const owner = refreshOwnerRef.current;
+    const rootId = rootNodeIdRef.current;
+    const selection = repositorySelectionSequence.current;
+    const isScopeCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner
+      && repositorySelectionSequence.current === selection && selectedRepositoryRef.current === repositoryId
+      && rootNodeIdRef.current === rootId;
+    if (owner.key !== refreshOwner || !isScopeCurrent()) return;
+    const key = JSON.stringify([owner.key, repositoryId, rootId, parentId]);
+    const reads = parentChildrenReadsRef.current;
+    const isNeeded = options?.isNeeded ?? (() => true);
+    const waitForLatestRead = async (initial: ParentChildrenRead) => {
+      let pending = initial;
+      while (isScopeCurrent() && isNeeded()) {
+        await pending.promise;
+        const latest = reads.get(key);
+        if (!latest || latest === pending || !latest.isScopeCurrent()) return;
+        pending = latest;
+      }
+    };
+    const existing = reads.get(key);
+    if (options?.joinInFlight && existing?.isScopeCurrent()) {
+      existing.interests.push(isNeeded);
+      await waitForLatestRead(existing);
+      return;
+    }
+
+    const read: ParentChildrenRead = { interests: [isNeeded], isScopeCurrent, promise: Promise.resolve() };
+    reads.set(key, read);
+    const isActive = () => isScopeCurrent() && reads.get(key) === read && read.interests.some(interest => interest());
+    read.promise = (async () => {
+      let children: NodeRespDTO[];
+      try {
+        children = await getChildrenByNodeId(parentId, Number(repositoryId)) as NodeRespDTO[];
+      } catch (error) {
+        if (isActive()) throw error;
+        return;
+      }
+      if (!isActive()) return;
+      await new Promise<void>(resolve => {
+        const sequence = ++parentChildrenCommitSequence.current;
+        parentChildrenCommitsRef.current.set(sequence, resolve);
+        setTreesCache(previous => {
+          if (!isActive()) return previous;
+          const current = previous[repositoryId] || [];
+          const isRoot = parentId === rootId;
+          const parent = isRoot ? undefined : findNodeById(current, parentId) ?? undefined;
+          if (!isRoot && parent?.type !== 'dir') return previous;
+          const mapped = mapChildrenToTreeNodes(children, parent, {
+            showAllSubtitles: audioArchiveShownDirectoryIdsRef.current.has(parentId),
+            expandedAudioNodeIds: audioArchiveShownAudioNodeIdsRef.current,
+          });
+          const merged = isRoot || parent?.loaded
+            ? mergeNodesPreservingLoadedState(current, mapped, options?.preserveCollapsed ? undefined : new Set(expandedKeysRef.current))
+            : mapped;
+          return {
+            ...previous,
+            [repositoryId]: parent ? updateNodeChildren(current, parent.key, merged) : merged,
+          };
+        });
+        // Both updates share a React batch. The receipt is needed even when the directory disappeared.
+        setParentChildrenCommit(sequence);
+      });
+    })();
+
+    try {
+      await waitForLatestRead(read);
+    } finally {
+      if (reads.get(key) === read) reads.delete(key);
+    }
+  }, [updateNodeChildren, refreshOwner]);
+
   // 切换仓库
   const selectRepository = useCallback(async (id: string, options?: { resetExpanded?: boolean }) => {
+    const owner = refreshOwnerRef.current;
+    const sequence = ++repositorySelectionSequence.current;
+    const isCurrent = () => !disposedRef.current && owner === refreshOwnerRef.current
+      && sequence === repositorySelectionSequence.current && selectedRepositoryRef.current === id;
     selectedRepositoryRef.current = id;
-    pendingTreeExpandsRef.current.forEach((pending, pendingKey) => {
-      if (pending.repositoryId !== id) {
-        settlePendingTreeExpand(pendingKey);
-      }
-    });
+    cancelTreeExpansions();
     setSelectedRepository(id);
     if (options?.resetExpanded ?? true) {
       setExpandedKeys([]);
@@ -257,19 +408,15 @@ export function useRepositoryTree(
 
     const repoLibraryId = Number(id);
     const nextRootNodeId = await resolveLibraryRootNodeId(repoLibraryId);
+    if (!isCurrent()) return;
     setRootNodeId(nextRootNodeId);
     rootNodeIdRef.current = nextRootNodeId;
-
-    const rootNodes = (await getChildrenByNodeId(nextRootNodeId, repoLibraryId)) as NodeRespDTO[];
-    const mappedRoots = mapChildrenToTreeNodes(rootNodes);
-    setTreesCache(prev => {
-      const current = prev[id] || [];
-      return {
-        ...prev,
-        [id]: mergeNodesPreservingLoadedState(current, mappedRoots),
-      };
+    await refreshParentChildren(id, nextRootNodeId, {
+      joinInFlight: true,
+      isNeeded: isCurrent,
+      preserveCollapsed: true,
     });
-  }, [resolveLibraryRootNodeId, settlePendingTreeExpand]);
+  }, [cancelTreeExpansions, refreshParentChildren, resolveLibraryRootNodeId]);
 
   // 快照保存：切走页面后可恢复
   useEffect(() => {
@@ -287,26 +434,17 @@ export function useRepositoryTree(
   // 当前树数据（保持引用稳定）
   const currentTreeData = treesCache[selectedRepository] || [];
 
-  // 深度更新子节点
-  const updateNodeChildren = useCallback((
-    nodes: Node[],
-    key: string,
-    children: Node[],
-    options?: { markLoaded?: boolean },
-  ): Node[] => {
-    const markLoaded = options?.markLoaded ?? true;
-    return replaceNodeChildren(nodes, key, children, { markLoaded });
-  }, []);
-
   // 脏标记重建：保留展开状态，按可见展开分支重拉数据，避免“恢复后整树折叠”
   const rebuildTreeByExpandedState = useCallback(async (
     repoId: string,
     rootId: number,
     sourceExpandedKeys: string[],
+    isCurrent: () => boolean,
   ) => {
     let rebuiltTree = mapChildrenToTreeNodes(
       (await getChildrenByNodeId(rootId, Number(repoId))) as NodeRespDTO[],
     );
+    if (!isCurrent()) return null;
     let pendingKeys = Array.from(new Set(sourceExpandedKeys));
 
     while (pendingKeys.length > 0) {
@@ -324,6 +462,7 @@ export function useRepositoryTree(
           continue;
         }
         const children = (await getChildrenByNodeId(target.id, Number(repoId))) as NodeRespDTO[];
+        if (!isCurrent()) return null;
         rebuiltTree = updateNodeChildren(
           rebuiltTree,
           key,
@@ -352,26 +491,29 @@ export function useRepositoryTree(
     const shouldRebuildTree = isRepositoryTreeSnapshotDirty(libraryId);
 
     const bootstrap = async () => {
-      await selectRepository(repoId, { resetExpanded: !hasSnapshot });
-
-      if (!shouldRebuildTree) {
-        return;
-      }
+      const owner = refreshOwnerRef.current;
+      const selectionPromise = selectRepository(repoId, { resetExpanded: !hasSnapshot });
+      const selection = repositorySelectionSequence.current;
+      const expansionEpoch = treeExpansionEpoch.current;
+      const collapseRevision = treeCollapseRevision.current;
+      const isCurrent = () => !disposedRef.current && owner === refreshOwnerRef.current
+        && selection === repositorySelectionSequence.current && expansionEpoch === treeExpansionEpoch.current
+        && collapseRevision === treeCollapseRevision.current;
+      await selectionPromise;
+      if (!shouldRebuildTree || !isCurrent()) return;
 
       clearRepositoryTreeSnapshotDirty(libraryId);
       try {
         const currentRootNodeId = rootNodeIdRef.current ?? await resolveLibraryRootNodeId(Number(repoId));
-        const { rebuiltTree, filteredExpandedKeys } = await rebuildTreeByExpandedState(
-          repoId,
-          currentRootNodeId,
-          expandedKeysRef.current,
-        );
-        setTreesCache(prev => ({
-          ...prev,
-          [repoId]: rebuiltTree,
-        }));
-        setExpandedKeys(filteredExpandedKeys);
-        expandedKeysRef.current = filteredExpandedKeys;
+        if (!isCurrent()) return;
+        const result = await rebuildTreeByExpandedState(repoId, currentRootNodeId, expandedKeysRef.current, isCurrent);
+        if (!result || !isCurrent()) return;
+        setTreesCache(prev => isCurrent() ? { ...prev, [repoId]: result.rebuiltTree } : prev);
+        setExpandedKeys(current => {
+          if (!isCurrent()) return current;
+          expandedKeysRef.current = result.filteredExpandedKeys;
+          return result.filteredExpandedKeys;
+        });
       } catch (error) {
         runtimeLogger.warn('目录树脏重建失败，保留现有快照', error);
       }
@@ -618,15 +760,25 @@ export function useRepositoryTree(
   useEffect(() => {
     const pendingAppends = pendingAppendByRepositoryRef.current;
     const pendingTreeExpands = pendingTreeExpandsRef.current;
+    const parentChildrenReads = parentChildrenReadsRef.current;
+    const parentChildrenCommits = parentChildrenCommitsRef.current;
+    const activeLoads = loadingNodes.current;
     disposedRef.current = false;
     return () => {
       disposedRef.current = true;
+      refreshOwnerRef.current = { key: refreshOwnerRef.current.key };
+      activeLevelExpansionRef.current?.cancelFrame?.();
+      activeLevelExpansionRef.current = null;
       if (pendingAppendRetryTimerRef.current !== null) {
         window.clearTimeout(pendingAppendRetryTimerRef.current);
         pendingAppendRetryTimerRef.current = null;
       }
       pendingAppends.clear();
       Array.from(pendingTreeExpands.keys()).forEach(settlePendingTreeExpand);
+      parentChildrenReads.clear();
+      parentChildrenCommits.forEach(resolve => resolve());
+      parentChildrenCommits.clear();
+      activeLoads.clear();
     };
   }, [settlePendingTreeExpand]);
 
@@ -649,46 +801,36 @@ export function useRepositoryTree(
     });
   }, [selectedRepository, removeNodeFromTree]);
 
-  // 刷新某个父节点下的直接子节点（用于移动后同步排序/归属）
-  const refreshParentChildren = useCallback(async (parentId: number) => {
-    if (refreshOwnerRef.current !== refreshOwner) return;
-    const sequence = (refreshRequestsRef.current.get(parentId) || 0) + 1;
-    refreshRequestsRef.current.set(parentId, sequence);
-    const children = (await getChildrenByNodeId(parentId, Number(selectedRepository))) as NodeRespDTO[];
-    if (disposedRef.current || selectedRepositoryRef.current !== selectedRepository || refreshOwnerRef.current !== refreshOwner
-      || refreshRequestsRef.current.get(parentId) !== sequence) return;
-    const currentRootNodeId = rootNodeIdRef.current;
-    const current = treesCacheRef.current[selectedRepository] || [];
-    const parentNode = currentRootNodeId !== null && parentId === currentRootNodeId
-      ? undefined
-      : findNodeById(current, parentId) || undefined;
-    const mapped = mapChildrenToTreeNodes(children, parentNode, {
-      showAllSubtitles: audioArchiveShownDirectoryIdsRef.current.has(parentId),
-      expandedAudioNodeIds: audioArchiveShownAudioNodeIdsRef.current,
+  const ensureTreeChildForLocate = useCallback(async (parentId: number, childId: number, isCurrent: () => boolean) => {
+    const owner = refreshOwnerRef.current;
+    const rootId = rootNodeIdRef.current;
+    const selection = repositorySelectionSequence.current;
+    const isNeeded = () => owner === refreshOwnerRef.current && owner.key === refreshOwner && !disposedRef.current
+      && repositorySelectionSequence.current === selection && rootId === rootNodeIdRef.current
+      && selectedRepository === selectedRepositoryRef.current && isCurrent();
+    const hasChild = () => {
+      const tree = treesCacheRef.current[selectedRepository] || [];
+      const children = parentId === rootId ? tree : findNodeById(tree, parentId)?.children;
+      return children?.some(child => child.id === childId) ?? false;
+    };
+    if (!isNeeded() || hasChild()) return;
+    await refreshParentChildren(selectedRepository, parentId, { joinInFlight: true, isNeeded });
+    if (isNeeded() && !hasChild()) throw new Error('目标节点暂未加载到目录树');
+  }, [refreshOwner, refreshParentChildren, selectedRepository]);
+
+  const expandTreePathForLocate = useCallback((keys: string[]) => {
+    if (keys.length === 0) return;
+    const owner = refreshOwnerRef.current;
+    const selection = repositorySelectionSequence.current;
+    const expansionEpoch = treeExpansionEpoch.current;
+    setExpandedKeys(current => {
+      if (disposedRef.current || refreshOwnerRef.current !== owner || repositorySelectionSequence.current !== selection
+        || treeExpansionEpoch.current !== expansionEpoch) return current;
+      const next = Array.from(new Set([...current, ...keys]));
+      expandedKeysRef.current = next.length === current.length ? current : next;
+      return expandedKeysRef.current;
     });
-
-    setTreesCache(prev => {
-      const current = prev[selectedRepository] || [];
-
-      // 根目录：直接替换根列表
-      if (currentRootNodeId !== null && parentId === currentRootNodeId) {
-        return {
-          ...prev,
-          [selectedRepository]: mergeNodesPreservingLoadedState(current, mapped, new Set(expandedKeysRef.current)),
-        };
-      }
-
-      if (!current.length) return prev;
-      const parentNode = findNodeById(current, parentId);
-      if (!parentNode) return prev;
-      const mergedChildren = mergeNodesPreservingLoadedState(current, mapped, new Set(expandedKeysRef.current));
-
-      return {
-        ...prev,
-        [selectedRepository]: updateNodeChildren(current, parentNode.key, mergedChildren),
-      };
-    });
-  }, [selectedRepository, updateNodeChildren, refreshOwner]);
+  }, []);
 
   const refreshAfterMove = useCallback(async (affectedParentIds: number[]) => {
     const normalizedParentIds = Array.from(
@@ -699,9 +841,9 @@ export function useRepositoryTree(
       ),
     );
     for (const parentId of normalizedParentIds) {
-      await refreshParentChildren(parentId);
+      await refreshParentChildren(selectedRepository, parentId);
     }
-  }, [refreshParentChildren]);
+  }, [refreshParentChildren, selectedRepository]);
 
   const collectRefreshSubtreeIds = useCallback((parentId: number): number[] => {
     const current = treesCacheRef.current[selectedRepository] || [];
@@ -755,7 +897,7 @@ export function useRepositoryTree(
     for (const targetId of fallbackTargets) {
       const currentTree = treesCacheRef.current[selectedRepository] || [];
       if (currentRootNodeId !== null && targetId === currentRootNodeId) {
-        await refreshParentChildren(targetId);
+        await refreshParentChildren(selectedRepository, targetId);
         continue;
       }
 
@@ -763,7 +905,7 @@ export function useRepositoryTree(
       if (!targetNode || targetNode.type !== 'dir') {
         continue;
       }
-      await refreshParentChildren(targetId);
+      await refreshParentChildren(selectedRepository, targetId);
     }
   }, [collectRefreshSubtreeIds, refreshParentChildren, selectedRepository]);
 
@@ -782,47 +924,172 @@ export function useRepositoryTree(
     });
   }), [accountScope, libraryId, selectedRepository, refreshNodeSubtree, updateNodeName, updateNodeBuiltInConfig]);
 
+  const collapseTreeLevels = useCallback((branchKeys?: ReadonlySet<string>) => {
+    if (branchKeys === undefined) {
+      cancelTreeExpansions();
+    } else {
+      treeCollapseRevision.current += 1;
+      pendingTreeExpandsRef.current.forEach((pending, key) => {
+        if (pending.repositoryId === selectedRepositoryRef.current && branchKeys.has(pending.nodeKey)) {
+          pending.cancelled = true;
+          settlePendingTreeExpand(key);
+        }
+      });
+      const expansion = activeLevelExpansionRef.current;
+      if (expansion) {
+        branchKeys.forEach(key => expansion.candidateKeys.delete(key));
+        if (expansion.candidateKeys.size === 0) cancelTreeLevelExpansion();
+      }
+    }
+    const retain = (keys: string[]) => branchKeys === undefined ? [] : keys.filter(key => !branchKeys.has(key));
+    expandedKeysRef.current = retain(expandedKeysRef.current);
+    setExpandedKeys(current => {
+      const next = retain(current);
+      expandedKeysRef.current = next.length === current.length ? current : next;
+      return expandedKeysRef.current;
+    });
+  }, [cancelTreeExpansions, cancelTreeLevelExpansion, settlePendingTreeExpand]);
+
+  const expandNextTreeLevel = useCallback(async ({
+    directoryKeys,
+    isRawDirectoryOpen = () => false,
+  }: {
+    directoryKeys: readonly string[];
+    isRawDirectoryOpen?: (key: string) => boolean;
+  }) => {
+    if (directoryKeys.length === 0 || disposedRef.current || activeLevelExpansionRef.current) return;
+    const repositoryId = selectedRepositoryRef.current;
+    const rootId = rootNodeIdRef.current;
+    const owner = refreshOwnerRef.current;
+    if (rootId === null || owner.key !== refreshOwner) return;
+
+    const selection = repositorySelectionSequence.current;
+    const scope = new Set(directoryKeys);
+    const collectCandidates = (keys: string[]) => collectNextTreeLevel(
+      treesCacheRef.current[repositoryId] || [],
+      new Set(keys),
+      isRawDirectoryOpen,
+      scope,
+    );
+    const candidates = collectCandidates(expandedKeysRef.current);
+    if (candidates.length === 0) return;
+
+    const expansion: TreeLevelExpansion = { candidateKeys: new Set(candidates.map(node => node.key)) };
+    const isCurrent = () => !disposedRef.current && activeLevelExpansionRef.current === expansion
+      && owner === refreshOwnerRef.current && repositorySelectionSequence.current === selection
+      && selectedRepositoryRef.current === repositoryId && rootNodeIdRef.current === rootId;
+    activeLevelExpansionRef.current = expansion;
+    setExpandingTreeLevel(true);
+    try {
+      const unread = candidates.filter(node => !node.loaded);
+      let nextRead = 0;
+      const failedReads = new Map<string, Error>();
+      const readNext = async () => {
+        while (isCurrent() && nextRead < unread.length) {
+          const node = unread[nextRead++];
+          const isNeeded = () => isCurrent() && expansion.candidateKeys.has(node.key);
+          if (!isNeeded()) continue;
+          try {
+            await refreshParentChildren(repositoryId, node.id, { joinInFlight: true, isNeeded });
+          } catch (error) {
+            if (isNeeded()) {
+              failedReads.set(node.key, error instanceof Error ? error : new Error('逐级展开目录失败'));
+            }
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(TREE_LEVEL_READ_CONCURRENCY, unread.length) }, readNext));
+      if (!isCurrent()) return;
+
+      if (unread.length > 0) {
+        // refreshParentChildren 已确认数据提交，从下一帧开始目录展开动画。
+        await new Promise<void>(resolve => {
+          const frame = window.requestAnimationFrame(() => {
+            expansion.cancelFrame = undefined;
+            resolve();
+          });
+          expansion.cancelFrame = () => {
+            window.cancelAnimationFrame(frame);
+            resolve();
+          };
+        });
+      }
+      if (!isCurrent()) return;
+
+      const keys = expandedKeysRef.current;
+      const readyKeys = collectCandidates(keys)
+        .filter(node => expansion.candidateKeys.has(node.key) && node.loaded && node.children?.length)
+        .map(node => node.key);
+      if (readyKeys.length > 0) {
+        const next = [...keys, ...readyKeys];
+        expandedKeysRef.current = next;
+        setExpandedKeys(next);
+      }
+      for (const [key, error] of failedReads) {
+        if (expansion.candidateKeys.has(key)) throw error;
+      }
+    } finally {
+      if (activeLevelExpansionRef.current === expansion) cancelTreeLevelExpansion();
+    }
+  }, [cancelTreeLevelExpansion, refreshOwner, refreshParentChildren]);
+
   // 加载子节点；提交完成后由 useLayoutEffect 在下一帧展开。
   const loadChildren = useCallback(async (node: Node): Promise<void> => {
     if (node.loaded || node.type !== 'dir') return;
     const repositoryId = selectedRepositoryRef.current;
+    const rootId = rootNodeIdRef.current;
+    const owner = refreshOwnerRef.current;
+    const selection = repositorySelectionSequence.current;
+    const expansionEpoch = treeExpansionEpoch.current;
+    let expansion: PendingTreeExpand | undefined;
+    const isCurrent = () => !expansion?.cancelled && !disposedRef.current && owner === refreshOwnerRef.current
+      && repositorySelectionSequence.current === selection && repositoryId === selectedRepositoryRef.current
+      && rootId === rootNodeIdRef.current && treeExpansionEpoch.current === expansionEpoch;
+    if (owner.key !== refreshOwner || !isCurrent()) return;
     const loadingKey = buildPendingTreeExpandKey(repositoryId, node.key);
-    if (loadingNodes.current.has(loadingKey)) return;
-
-    loadingNodes.current.add(loadingKey);
-
-    try {
-      const children = await getChildrenByNodeId(node.id, Number(repositoryId));
-      if (disposedRef.current || selectedRepositoryRef.current !== repositoryId) {
-        return;
-      }
-      const mapped = mapChildrenToTreeNodes(children as NodeRespDTO[], node, {
-        showAllSubtitles: audioArchiveShownDirectoryIdsRef.current.has(node.id),
-        expandedAudioNodeIds: audioArchiveShownAudioNodeIdsRef.current,
-      });
-
-      await new Promise<void>(resolve => {
-        settlePendingTreeExpand(loadingKey);
-        pendingTreeExpandsRef.current.set(loadingKey, {
-          repositoryId,
-          nodeKey: node.key,
-          resolve,
-          animationFrameId: null,
-        });
-        setTreesCache(prev => ({
-          ...prev,
-          [repositoryId]: updateNodeChildren(prev[repositoryId] || [], node.key, mapped),
-        }));
-      });
-    } finally {
-      loadingNodes.current.delete(loadingKey);
+    const pending = pendingTreeExpandsRef.current.get(loadingKey);
+    const loads = loadingNodes.current;
+    const existing = loads.get(loadingKey);
+    if (existing && pending?.isCurrent()) return existing;
+    const getCurrentNode = () => findNodeByKey(treesCacheRef.current[repositoryId] || [], node.key);
+    if (getCurrentNode()?.loaded) {
+      expandTreePathForLocate([node.key]);
+      return;
     }
-  }, [settlePendingTreeExpand, updateNodeChildren]);
+
+    settlePendingTreeExpand(loadingKey);
+    const expanded = new Promise<void>(resolve => {
+      expansion = {
+        repositoryId,
+        nodeKey: node.key,
+        isCurrent,
+        resolve,
+        animationFrameId: null,
+        cancelled: false,
+      };
+      pendingTreeExpandsRef.current.set(loadingKey, expansion);
+    });
+    const task = (async () => {
+      await refreshParentChildren(repositoryId, node.id, { joinInFlight: true, isNeeded: isCurrent });
+      if (isCurrent() && getCurrentNode()?.loaded) await expanded;
+    })();
+    loads.set(loadingKey, task);
+    try {
+      await task;
+    } finally {
+      if (loads.get(loadingKey) === task) loads.delete(loadingKey);
+      if (pendingTreeExpandsRef.current.get(loadingKey) === expansion) settlePendingTreeExpand(loadingKey);
+    }
+  }, [expandTreePathForLocate, refreshOwner, refreshParentChildren, settlePendingTreeExpand]);
 
   // 处理展开事件（点击三角箭头）
   const handleExpand = useCallback((keys: string[]) => {
     // 找出新展开的 key，如果节点未加载则拦截（由 loadData 处理）
     const prevKeys = new Set(expandedKeysRef.current);
+    if (activeLevelExpansionRef.current) {
+      const nextKeys = new Set(keys);
+      if (expandedKeysRef.current.some(key => !nextKeys.has(key))) cancelTreeLevelExpansion();
+    }
     const newlyExpanded = keys.filter(k => !prevKeys.has(k));
 
     if (newlyExpanded.length > 0) {
@@ -845,7 +1112,7 @@ export function useRepositoryTree(
 
     setExpandedKeys(keys);
     expandedKeysRef.current = keys;
-  }, [selectedRepository]);
+  }, [cancelTreeLevelExpansion, selectedRepository]);
 
   // 双击事件
   const handleDoubleClick = useCallback(async (e: React.MouseEvent, node: Node) => {
@@ -916,6 +1183,7 @@ export function useRepositoryTree(
         if (!node.loaded) {
           await loadChildren(node);
         } else {
+          if (isExpanded) cancelTreeLevelExpansion();
           const newKeys = isExpanded
             ? expandedKeysRef.current.filter(k => k !== node.key)
             : [...expandedKeysRef.current, node.key];
@@ -1116,7 +1384,7 @@ export function useRepositoryTree(
         runtimeLogger.error('获取文件链接失败:', error);
       }
     }
-  }, [loadChildren, onFileOpen, selectedRepository]);
+  }, [cancelTreeLevelExpansion, loadChildren, onFileOpen, selectedRepository]);
 
   const toggleAudioArchiveSubtitles = useCallback(async (node: Node, visible: boolean) => {
     const nodeId = Number(node?.id);
@@ -1130,7 +1398,7 @@ export function useRepositoryTree(
       } else {
         audioArchiveShownDirectoryIdsRef.current.delete(nodeId);
       }
-      await refreshParentChildren(nodeId);
+      await refreshParentChildren(selectedRepository, nodeId);
       return;
     }
 
@@ -1143,8 +1411,8 @@ export function useRepositoryTree(
     } else {
       audioArchiveShownAudioNodeIdsRef.current.delete(nodeId);
     }
-    await refreshParentChildren(parentId);
-  }, [refreshParentChildren]);
+    await refreshParentChildren(selectedRepository, parentId);
+  }, [refreshParentChildren, selectedRepository]);
 
   const isAudioArchiveSubtitlesVisible = useCallback((node: Node): boolean => {
     const nodeId = Number(node?.id);
@@ -1161,11 +1429,16 @@ export function useRepositoryTree(
     selectedRepository,
     rootNodeId,
     expandedKeys,
+    expandingTreeLevel,
     currentTreeData,
     selectRepository,
     handleExpand,
     handleDoubleClick,
+    expandNextTreeLevel,
+    collapseTreeLevels,
     loadChildren,
+    ensureTreeChildForLocate,
+    expandTreePathForLocate,
     appendNodeUnderParent,
     appendNodesUnderParents,
     appendNodesUnderParentsByRepository,

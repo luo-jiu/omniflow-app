@@ -813,19 +813,9 @@ interface Window {
       dataUrl: string;
       iconUrl: string;
     }>;
-    onStateChange: (listener: (payload: {
-      canGoBack?: boolean;
-      canGoForward?: boolean;
-      details?: string;
-      iconSourceUrl?: string;
-      iconUrl?: string;
-      message?: string;
-      meta?: string[];
-      state?: 'idle' | 'loading' | 'ready' | 'error';
-      tabId?: string;
-      title?: string;
-      url?: string;
-    }) => void) => () => void;
+    onStateChange: (
+      listener: (payload: import('./service/embedded-browser/contracts/tab-state').EmbeddedBrowserStatePayload) => void,
+    ) => () => void;
     onDownload: (listener: (payload: {
       downloadId: string;
       error?: string;

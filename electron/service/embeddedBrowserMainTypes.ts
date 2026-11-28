@@ -1,24 +1,11 @@
 import type { BrowserWindow } from 'electron'
 import type { EmbeddedBrowserHlsDownloadPlan } from './embedded-browser/contracts/hls'
 import type { EmbeddedBrowserMpdDownloadPlan } from '@/features/embedded-browser/resources/model/embedded-browser-mpd-manifest'
+export type { EmbeddedBrowserStatePayload } from './embedded-browser/contracts/tab-state'
 
 export type EmbeddedBrowserMainControllerOptions = {
   debugEnabled: boolean
   getMainWindow: () => BrowserWindow | null
-}
-
-export type EmbeddedBrowserStatePayload = {
-  canGoBack?: boolean
-  canGoForward?: boolean
-  details?: string
-  iconSourceUrl?: string
-  iconUrl?: string
-  message?: string
-  meta?: string[]
-  state?: 'idle' | 'loading' | 'ready' | 'error'
-  tabId?: string
-  title?: string
-  url?: string
 }
 
 export type EmbeddedBrowserFaviconResolvePayload = {

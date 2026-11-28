@@ -11,8 +11,10 @@ interface ImageCropOverlayProps {
   applying?: boolean;
   bounds: CropBounds | null;
   selection: CropSelection | null;
-  onApply: () => void;
-  onCancel: () => void;
+  actions?: {
+    onApply: () => void;
+    onCancel: () => void;
+  };
   onSelectionChange: (selection: CropSelection) => void;
 }
 
@@ -71,8 +73,7 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
   applying = false,
   bounds,
   selection,
-  onApply,
-  onCancel,
+  actions,
   onSelectionChange,
 }) => {
   const dragRef = React.useRef<{
@@ -102,7 +103,7 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
 
   const handlePointerMove = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    if (!drag || !bounds) return;
+    if (!drag || !bounds || applying) return;
     event.preventDefault();
     event.stopPropagation();
     onSelectionChange(resizeSelection(
@@ -112,7 +113,7 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
       event.clientX - drag.startX,
       event.clientY - drag.startY,
     ));
-  }, [bounds, onSelectionChange]);
+  }, [applying, bounds, onSelectionChange]);
 
   const handlePointerUp = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -140,36 +141,38 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
     >
-      <div className="image-crop-toolbar">
-        <div className="image-crop-title">
-          <IconCrop />
-          <span>裁剪</span>
+      {actions && (
+        <div className="image-crop-toolbar">
+          <div className="image-crop-title">
+            <IconCrop />
+            <span>裁剪</span>
+          </div>
+          <div className="image-crop-actions">
+            <Tooltip content="取消" position="bottom">
+              <Button
+                className="image-crop-action"
+                theme="borderless"
+                type="tertiary"
+                icon={<IconClose />}
+                onClick={actions.onCancel}
+                aria-label="取消裁剪"
+                disabled={applying}
+              />
+            </Tooltip>
+            <Tooltip content="保存副本" position="bottom">
+              <Button
+                className="image-crop-action primary"
+                theme="solid"
+                type="primary"
+                icon={<IconTick />}
+                onClick={actions.onApply}
+                aria-label="保存裁剪副本"
+                loading={applying}
+              />
+            </Tooltip>
+          </div>
         </div>
-        <div className="image-crop-actions">
-          <Tooltip content="取消" position="bottom">
-            <Button
-              className="image-crop-action"
-              theme="borderless"
-              type="tertiary"
-              icon={<IconClose />}
-              onClick={onCancel}
-              aria-label="取消裁剪"
-              disabled={applying}
-            />
-          </Tooltip>
-          <Tooltip content="保存副本" position="bottom">
-            <Button
-              className="image-crop-action primary"
-              theme="solid"
-              type="primary"
-              icon={<IconTick />}
-              onClick={onApply}
-              aria-label="保存裁剪副本"
-              loading={applying}
-            />
-          </Tooltip>
-        </div>
-      </div>
+      )}
       <div className="image-crop-dim top" style={{ height: dimStyle.top }} />
       <div className="image-crop-dim right" style={{ left: selection.x + selection.width }} />
       <div className="image-crop-dim bottom" style={{ top: selection.y + selection.height }} />

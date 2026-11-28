@@ -1,5 +1,6 @@
 import styled, { css } from 'styled-components';
 import { focusVisibleStyles, surfaceStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { DIRECTORY_MENU_ICON_SIZE } from '@/shared/directory-menu';
 
 // 普通菜单画在行上，紧凑菜单画在外扩的伪元素上；两者消费同一份状态颜色。
 const menuItemStateStyles = css`
@@ -229,6 +230,12 @@ export const MenuContent = styled.div`
       height: 14px;
       flex-basis: 14px;
       font-size: 14px;
+    }
+
+    .menu-item-icon:has(> .directory-menu-action-icon) {
+      width: ${DIRECTORY_MENU_ICON_SIZE}px;
+      height: ${DIRECTORY_MENU_ICON_SIZE}px;
+      flex-basis: ${DIRECTORY_MENU_ICON_SIZE}px;
     }
 
     .menu-item-submenu-arrow {

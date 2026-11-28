@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTreeSelection, type TreeSelectionNode } from './tree-selection';
+import { getTreeSelectionPositions, resolveTreeSelection, type TreeSelectionNode } from './tree-selection';
 
 const visibleNodes: TreeSelectionNode[] = [
   { id: 1, key: 'root:1' },
@@ -7,6 +7,18 @@ const visibleNodes: TreeSelectionNode[] = [
   { id: 3, key: 'root:3' },
   { id: 4, key: 'root:4' },
 ];
+
+describe('getTreeSelectionPositions', () => {
+  it('marks the rendered target and groups adjacent visible selections', () => {
+    expect([...getTreeSelectionPositions(visibleNodes.slice(0, 2), [3])]).toEqual([]);
+    expect([...getTreeSelectionPositions(visibleNodes, [3])]).toEqual([['root:3', 'single']]);
+    expect([...getTreeSelectionPositions(visibleNodes, [2, 3, 4])]).toEqual([
+      ['root:2', 'start'],
+      ['root:3', 'middle'],
+      ['root:4', 'end'],
+    ]);
+  });
+});
 
 describe('resolveTreeSelection', () => {
   it('selects a range in either direction and includes both endpoints', () => {

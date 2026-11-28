@@ -2,6 +2,10 @@ import React from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import {
+  WORKSPACE_TOOLBAR_BUTTON_GAP as TOOLBAR_ACTION_GAP,
+  workspaceToolbarIconButtonStyles,
+} from '@/components/ui/workspace-toolbar-styles';
+import {
   BOOKMARK_FONT_SIZE,
   BOOKMARK_ICON_SIZE,
   BOOKMARK_ITEM_HEIGHT,
@@ -21,7 +25,6 @@ import {
   SIDE_PANEL_TOGGLE_SIZE,
   SIDE_PANEL_TOGGLE_TOP,
   SIDE_PANEL_TOGGLE_VISUAL_LEFT,
-  SIDE_PANEL_TRAFFIC_LIGHT_SAFE_HEIGHT,
   TOOLBAR_ACTION_BUTTON_SIZE,
   TOOLBAR_ACTION_ICON_SIZE,
   WINDOWS_CONTENT_TOOLBAR_COLLAPSED_SAFE_SPACE,
@@ -32,7 +35,6 @@ import {
   sidePanelIconButtonBaseStyles,
 } from './icon-button-styles';
 
-const TOOLBAR_ACTION_GAP = 3;
 const SIDE_PANEL_RESIZE_HANDLE_WIDTH = 6;
 
 export const ToolbarSidePanelMotionProperty = createGlobalStyle`
@@ -237,10 +239,8 @@ export const ResizeHandle = styled.div`
 `;
 
 export const SidePanelHeader = styled.div`
-  height: ${SIDE_PANEL_TRAFFIC_LIGHT_SAFE_HEIGHT}px;
-  min-height: ${SIDE_PANEL_TRAFFIC_LIGHT_SAFE_HEIGHT}px;
-  padding: 0 11px;
-  padding-left: 68px;
+  height: ${CONTENT_TOOLBAR_HEIGHT}px;
+  padding-left: var(--side-panel-toggle-drag-after-left);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -250,9 +250,13 @@ export const SidePanelHeader = styled.div`
   position: relative;
   z-index: 2;
 
-  html[data-platform="windows"] & {
-    height: ${CONTENT_TOOLBAR_HEIGHT}px;
-    min-height: ${CONTENT_TOOLBAR_HEIGHT}px;
+  > [role='group'] {
+    margin-right: 11px;
+    transform: translateY(1px);
+  }
+
+  html[data-platform="macos"] & > [role='group'] {
+    transform: none;
   }
 
   &::before {
@@ -261,16 +265,6 @@ export const SidePanelHeader = styled.div`
     left: 0;
     top: 0;
     width: var(--side-panel-toggle-drag-before-width);
-    height: 100%;
-    -webkit-app-region: drag;
-  }
-
-  &::after {
-    content: "";
-    position: absolute;
-    left: var(--side-panel-toggle-drag-after-left);
-    right: 0;
-    top: 0;
     height: 100%;
     -webkit-app-region: drag;
   }
@@ -284,6 +278,14 @@ export const SidePanelHeader = styled.div`
     color: var(--app-text);
     margin: 0;
   }
+`;
+
+// Keep the native drag region out of the action buttons' bounds.
+export const SidePanelHeaderDragSpace = styled.div`
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+  -webkit-app-region: drag;
 `;
 
 export const SidePanelTree = styled.div`
@@ -369,18 +371,7 @@ export const ContentArea = styled.div`
 
 const toolbarActionButtonStyles = css`
   .toolbar-action-btn {
-    width: ${TOOLBAR_ACTION_BUTTON_SIZE}px;
-    height: ${TOOLBAR_ACTION_BUTTON_SIZE}px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--app-text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    cursor: pointer;
-    -webkit-app-region: no-drag;
+    ${workspaceToolbarIconButtonStyles}
   }
 
   .toolbar-action-btn .semi-icon {
@@ -398,11 +389,6 @@ const toolbarActionButtonStyles = css`
     width: ${TOOLBAR_ACTION_ICON_SIZE}px;
     height: ${TOOLBAR_ACTION_ICON_SIZE}px;
     display: block;
-  }
-
-  .toolbar-action-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--app-text) 8%, transparent);
-    color: var(--app-text);
   }
 
   .toolbar-action-btn.is-active {
@@ -430,11 +416,6 @@ const toolbarActionButtonStyles = css`
   body[theme-mode="dark"] & .toolbar-action-btn.is-active,
   body[theme-mode="dark"] & .toolbar-action-btn.is-active * {
     color: var(--workspace-nav-accent);
-  }
-
-  .toolbar-action-btn:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
   }
 
   && .toolbar-action-btn.is-active .app-outline-icon,
@@ -619,23 +600,33 @@ export const ContentToolbar = styled.div`
     width: ${BROWSER_TAB_ICON_SIZE}px;
     height: ${BROWSER_TAB_ICON_SIZE}px;
     flex-shrink: 0;
-  }
-
-  .browser-tab-favicon {
     border-radius: 3px;
     object-fit: contain;
   }
 
-  .browser-tab-favicon.favicon-fallback {
+  .browser-tab-favicon.favicon-fallback,
+  .browser-tab-loading {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #8c9099;
-    background: rgba(140, 144, 153, 0.08);
+    color: var(--app-text-secondary);
   }
 
-  .browser-tab-favicon.favicon-fallback .semi-icon {
-    font-size: 11px;
+  .browser-tab-loading {
+    color: var(--app-accent);
+  }
+
+  .browser-tab-loading svg {
+    transform-origin: center;
+    animation: browser-tab-spin 900ms linear infinite;
+  }
+
+  @keyframes browser-tab-spin {
+    to { transform: rotate(360deg); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .browser-tab-loading svg { animation: none; }
   }
 
   .browser-tab-btn.active {

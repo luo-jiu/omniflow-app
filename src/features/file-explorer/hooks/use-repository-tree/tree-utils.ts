@@ -88,6 +88,30 @@ export function findNodeById(nodes: Node[], id: number): Node | null {
   return null;
 }
 
+export function collectNextTreeLevel(
+  nodes: Node[],
+  expandedKeys: ReadonlySet<string>,
+  isRawDirectoryOpen: (key: string) => boolean,
+  scope: ReadonlySet<string>,
+): Node[] {
+  const candidates: Node[] = [];
+  const visit = (children: Node[], withinScope: boolean) => {
+    for (const node of children) {
+      if (node.type !== 'dir') continue;
+      const inScope = withinScope || scope.has(node.key);
+      const isRawDirectory = String(node.builtInType || 'DEF').toUpperCase() !== 'DEF'
+        && normalizeArchiveMode(node.archiveMode) !== 1;
+      if (expandedKeys.has(node.key)) {
+        if (node.children && (!isRawDirectory || isRawDirectoryOpen(node.key))) visit(node.children, inScope);
+      } else if (inScope && !isRawDirectory && (!node.loaded || node.children?.length)) {
+        candidates.push(node);
+      }
+    }
+  };
+  visit(nodes, false);
+  return candidates;
+}
+
 export function mergeNodesPreservingLoadedState(previousTree: Node[], nextNodes: Node[], expandedKeys?: ReadonlySet<string>): Node[] {
   const retainVisibleChildren = (nodes: Node[]): Node[] => nodes.map(node => {
     if (node.type !== 'dir') return node;
@@ -197,19 +221,19 @@ interface TreeNodeMapOptions {
   audioArchiveSubtitleOwnerId?: number;
 }
 
-export function mapAudioArchiveChildrenForDisplay(
-  children: NodeRespDTO[],
+export function mapAudioArchiveChildrenForDisplay<T extends Pick<NodeRespDTO, 'id' | 'name' | 'type' | 'ext' | 'mimeType'>>(
+  children: T[],
   parentNode?: Pick<Node, 'builtInType' | 'archiveMode'>,
   visibility?: AudioArchiveSubtitleVisibility,
-): Array<{ item: NodeRespDTO; options?: TreeNodeMapOptions }> {
+): Array<{ item: T; options?: TreeNodeMapOptions }> {
   const parentBuiltInType = String(parentNode?.builtInType || 'DEF').toUpperCase();
   const parentArchiveMode = normalizeArchiveMode(parentNode?.archiveMode);
   if (parentBuiltInType !== 'AUDIO' || parentArchiveMode !== 1) {
     return children.map(item => ({ item }));
   }
 
-  const audioByName = new Map<string, NodeRespDTO[]>();
-  const subtitlesByName = new Map<string, NodeRespDTO[]>();
+  const audioByName = new Map<string, T[]>();
+  const subtitlesByName = new Map<string, T[]>();
 
   children.forEach((item) => {
     if (item.type !== 'file') {
@@ -234,7 +258,7 @@ export function mapAudioArchiveChildrenForDisplay(
 
   const consumedSubtitleIds = new Set<number>();
   const expandedAudioNodeIds = visibility?.expandedAudioNodeIds ?? new Set<number>();
-  const result: Array<{ item: NodeRespDTO; options?: TreeNodeMapOptions }> = [];
+  const result: Array<{ item: T; options?: TreeNodeMapOptions }> = [];
 
   children.forEach((item) => {
     if (consumedSubtitleIds.has(item.id)) {
