@@ -5,9 +5,9 @@ import { buttonStyles, surfaceStyles, textToneStyles } from '@/components/ui/the
 
 const SearchDialog = styled.dialog`
   box-sizing: border-box;
-  inset: 0;
+  inset: clamp(16px, 27vh, 300px) 0 auto;
   width: min(480px, calc(100vw - 28px));
-  margin: auto;
+  margin: 0 auto;
   padding: 0;
   border: 1px solid var(--app-border-strong);
   border-radius: var(--app-radius-large, 12px);
