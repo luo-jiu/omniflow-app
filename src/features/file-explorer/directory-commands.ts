@@ -8,6 +8,7 @@ const definitions = [
   { key: 'upload-folder', title: '上传文件夹', legacyAction: '上传文件夹', locations: ['root', 'folder'] },
   { key: 'rename', title: '重命名', legacyAction: '重命名', locations: ['folder', 'file'] },
   { key: 'props', title: '属性', legacyAction: '属性', locations: ['folder', 'file'] },
+  { key: 'file-labels', title: '标签…', legacyAction: '打标签', locations: ['folder', 'file'] },
   { key: 'download', title: '下载', legacyAction: '下载', locations: ['folder', 'file'] },
   { key: 'open-in-browser', title: '在浏览器打开', legacyAction: '在浏览器打开', locations: ['file'] },
   { key: 'open-media-tool', title: '在媒体工具打开', legacyAction: '在媒体工具打开', locations: ['file'] },
@@ -35,6 +36,7 @@ export const DIRECTORY_MENU_LAYOUT = Object.freeze({
   'folder.upload': ['upload-file', 'upload-folder'],
   'folder.download': ['download'],
   'folder.refresh': ['refresh'],
+  'common.labels': ['file-labels'],
   'common.migrate': ['migrate-storage'],
   'common.delete': ['delete'],
 } as const);

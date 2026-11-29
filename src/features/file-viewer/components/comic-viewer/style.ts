@@ -44,6 +44,7 @@ export const ComicViewerWrapper = styled.div`
   }
 
   .page-shell {
+    position: relative;
     margin: 0 auto;
     border-radius: 0;
     overflow: hidden;
@@ -121,12 +122,6 @@ export const ComicViewerWrapper = styled.div`
   .flip-stage:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: -2px; }
   html[data-app-input-modality='pointer'] & .flip-stage:focus-visible { outline: none; }
 
-  .comic-context-menu-layer {
-    position: absolute;
-    z-index: 9999;
-    transform: translate(0, 4px);
-  }
-
   .flip-canvas {
     width: 100%;
     height: 100%;
@@ -175,6 +170,8 @@ export const ComicViewerWrapper = styled.div`
   }
 
   .flip-page-panel {
+    position: relative;
+    container-type: size;
     flex: 1 1 0;
     min-width: 0;
     height: 100%;
@@ -192,11 +189,11 @@ export const ComicViewerWrapper = styled.div`
     justify-content: flex-start;
   }
 
-  .flip-canvas.double .flip-page-panel:first-child .flip-image {
+  .flip-canvas.double .flip-page-panel:first-child :is(.flip-image, .flip-label-layer) {
     transform-origin: right center;
   }
 
-  .flip-canvas.double .flip-page-panel:last-child .flip-image {
+  .flip-canvas.double .flip-page-panel:last-child :is(.flip-image, .flip-label-layer) {
     transform-origin: left center;
   }
 
@@ -209,7 +206,39 @@ export const ComicViewerWrapper = styled.div`
     will-change: transform;
   }
 
+  .flip-label-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .flip-label-page {
+    position: relative;
+    flex: none;
+  }
+
+  .page-corner-labels {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    pointer-events: none;
+  }
+
+  .comic-page-labels {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    display: flex;
+    padding: 5px;
+    transform-origin: right bottom;
+    pointer-events: none;
+  }
+
   .flip-image-skeleton {
+    position: relative;
     width: min(78vw, 656px);
     height: min(80vh, 509px);
     border-radius: 7px;

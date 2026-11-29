@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNodeLogicalPath } from './tree-node';
+import { areLoadedFileNodes, buildNodeLogicalPath } from './tree-node';
 
 const nestedTree = [
   {
@@ -28,5 +28,21 @@ describe('buildNodeLogicalPath', () => {
 
   it('keeps the known target name when an ancestor is not loaded', () => {
     expect(buildNodeLogicalPath([], { id: 12, parentId: 11, label: '提示词' }, 1)).toBe('/提示词');
+  });
+});
+
+describe('areLoadedFileNodes', () => {
+  const tree = [
+    { id: 1, type: 'dir', children: [{ id: 2, type: 'file' }] },
+    { id: 3, type: 'file' },
+  ];
+
+  it('allows a selection spanning loaded files in different branches', () => {
+    expect(areLoadedFileNodes(tree, [2, 3])).toBe(true);
+  });
+
+  it('rejects a selection containing a folder or a missing file', () => {
+    expect(areLoadedFileNodes(tree, [2, 1])).toBe(false);
+    expect(areLoadedFileNodes(tree, [2, 4])).toBe(false);
   });
 });

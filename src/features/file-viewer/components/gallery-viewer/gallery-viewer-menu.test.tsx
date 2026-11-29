@@ -115,6 +115,28 @@ it('downloads the original HEIC node instead of its displayed PNG preview', asyn
   expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith(originalUrl, '/downloads', '封面.heic');
 });
 
+it('opens file labels for the same source node from the grid and image detail', async () => {
+  const open = vi.fn();
+  const inLibrary = (libraryId: number) => (
+    <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker: { libraryId, open } }}>
+      {gallery()}
+    </LibraryWorkspaceControlsContext.Provider>
+  );
+
+  await act(async () => viewer.update(inLibrary(4)));
+  openThumbnailMenu();
+  expect((mocks.openMenu.mock.lastCall?.[1] as ViewerMenuItem[]).some(item => item.key === 'file-labels')).toBe(false);
+
+  act(() => viewer.update(inLibrary(3)));
+  openThumbnailMenu();
+  await menuAction('file-labels').onClick();
+  await act(async () => { await menuAction('preview').onClick(); });
+  act(() => viewer.root.findByProps({ className: 'gallery-detail-stage image ' }).props.onContextMenu({}));
+  await menuAction('file-labels').onClick();
+
+  expect(open.mock.calls).toEqual([[41, '封面.heic'], [41, '封面.heic']]);
+});
+
 it('uses the existing image actions and disables cropping until the image is ready and unrotated', async () => {
   openThumbnailMenu();
   await act(async () => { await menuAction('preview').onClick(); });

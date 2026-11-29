@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { Button, Popover, Spin } from '@douyinfe/semi-ui';
+import { Button, Spin } from '@douyinfe/semi-ui';
 import {
   IconMore,
   IconMusic,
@@ -23,7 +23,10 @@ import type { TimedTextCue } from '@/features/file-viewer/timed-text/subtitle';
 import type {
   FileViewerSubtitleSource,
 } from '@/contexts/file-viewer.context';
-import ContextMenu from '@/components/ui/context-menu';
+import { ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import {
   AUDIO_ARCHIVE_EMPTY_SIDECARS,
   buildBareAudioCard,
@@ -66,6 +69,8 @@ import {
   AudioPlayerBrief,
   ExpandedLyricsRoller,
 } from './audio-viewer-presenters';
+
+const getAudioCardMenuContainer = () => document.body;
 
 interface UnifiedAudioViewerProps {
   accountScope: string | null;
@@ -165,6 +170,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const viewerMode = resolveAudioViewerMode(fileUrl);
+  const archiveMode = viewerMode === 'archive';
   const singleFolderMode = viewerMode === 'folder';
   const bareAudioMode = viewerMode === 'bare';
   const audioOwnerKey = useMemo(() => {
@@ -194,6 +200,13 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const pendingMeteorRef = useRef<Omit<AudioDockMeteorEvent, 'id' | 'src'> | null>(null);
   const [expanded, setExpanded] = useState(singleFolderMode || bareAudioMode);
   useAudioExpandedLayout(viewerRootRef, active && expanded);
+  const { containerRef: fileLabelContainerRef, badgesByNode } = useViewerFileLabelBadges(
+    libraryId, active && archiveMode && !expanded && !listLoading && !error,
+  );
+  const setViewport = useCallback((element: HTMLDivElement | null) => {
+    viewportRef.current = element;
+    fileLabelContainerRef(element);
+  }, [fileLabelContainerRef]);
   const [seekingTime, setSeekingTime] = useState<number | null>(null);
   const [folderSubtitleSources, setFolderSubtitleSources] = useState<FileViewerSubtitleSource[] | undefined>(undefined);
 
@@ -868,6 +881,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     isPlaying: isCardPlaying,
     onPlaybackChange: handleMenuPlayback,
   });
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
 
   const handleLyricJump = useCallback((cue: TimedTextCue) => {
     const targetTime = Math.max(cue.start + 0.01, 0);
@@ -1163,7 +1177,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         </section>
       )}
 
-      <div className="archive-main" ref={viewportRef} aria-hidden={expanded} aria-busy={listLoading}>
+      <div className="archive-main" ref={setViewport} aria-hidden={expanded} aria-busy={listLoading}>
         <header className="archive-header">
           <div className="archive-title-wrap">
             <h2 title={title}>{title}</h2>
@@ -1226,7 +1240,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                 歌名/歌手
                 <IconSort className="song-header-sort" />
               </span>
-              <span>专辑</span>
+              {archiveMode && <span />}
+              <span className="song-header-album">专辑</span>
               <span />
               <span className="song-header-duration">时长</span>
             </div>
@@ -1247,8 +1262,10 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                     }}
                     role="listitem"
                     className={`song-row ${activeRow ? 'is-playing' : ''} ${selectedRow ? 'is-selected' : ''}`}
+                    data-file-label-node-id={archiveMode ? card.id : undefined}
                     onClick={() => setSelectedCardId(card.id)}
                     onDoubleClick={() => handleCardRestart(card)}
+                    onPointerEnter={() => prefetchFileLabels(card.id)}
                     onContextMenu={(event) => openCardContextMenu(event, card)}
                   >
                     <span className="song-index">{activeRow ? <IconMusic /> : index + 1}</span>
@@ -1276,6 +1293,11 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                       </div>
                       <span className="song-artist">{UNKNOWN_AUDIO_ARTIST}</span>
                     </div>
+                    {archiveMode && (
+                      <div className="song-labels">
+                        <FileLabelDots tags={badgesByNode.get(card.id)} />
+                      </div>
+                    )}
                     <span className="song-album" title={title}>{title}</span>
                     <button
                       type="button"
@@ -1367,7 +1389,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           </div>
         )}
         <AudioPlayerBrief
-          archiveMode={viewerMode === 'archive'}
+          archiveMode={archiveMode}
           bareAudioMode={bareAudioMode}
           coverUrl={effectiveCard?.coverUrl}
           expanded={expanded}
@@ -1408,34 +1430,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         </div>
       </footer>
 
-      {fallbackCardMenu && <Popover
-        trigger="custom"
-        visible
-        onClickOutSide={closeContextMenu}
-        position="bottomLeft"
-        showArrow={false}
-        spacing={4}
-        getPopupContainer={() => document.body}
-        content={(
-          <ContextMenu
-            items={fallbackCardMenu.items}
-            className="directory-context-menu"
-            onItemClick={closeContextMenu}
-          />
-        )}
-      >
-        <div
-          style={{
-            position: 'fixed',
-            left: fallbackCardMenu.x,
-            top: fallbackCardMenu.y,
-            width: 1,
-            height: 1,
-            pointerEvents: 'none',
-            zIndex: 9999,
-          }}
-        />
-      </Popover>}
+      <ViewerContextMenu
+        fallback={fallbackCardMenu}
+        onClose={closeContextMenu}
+        className="directory-context-menu"
+        getPopupContainer={getAudioCardMenuContainer}
+      />
     </UnifiedAudioViewerWrapper>
   );
 };

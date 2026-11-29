@@ -1,7 +1,9 @@
 import type { MouseEvent } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
+import { getFileLabelPresetAction } from '@/shared/file-label-presets';
 import { useAsmrFileMenu } from './use-asmr-file-menu';
 
 const mocks = vi.hoisted(() => ({
@@ -30,19 +32,22 @@ const event = {
   clientX: 21, clientY: 34, preventDefault: vi.fn(), stopPropagation: vi.fn(),
 } as unknown as MouseEvent;
 
-function mountMenu() {
+function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker) {
   let menu!: ReturnType<typeof useAsmrFileMenu>;
   let view!: TestRenderer.ReactTestRenderer;
   function Probe({ enabled = true, resourceScope = 3 }: { enabled?: boolean; resourceScope?: number }) {
     menu = useAsmrFileMenu({ enabled, libraryId: 7, resourceScope });
     return null;
   }
-  act(() => { view = TestRenderer.create(<Probe />); });
+  const render = (enabled = true, resourceScope = 3) => <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
+    <Probe enabled={enabled} resourceScope={resourceScope} />
+  </LibraryWorkspaceControlsContext.Provider>;
+  act(() => { view = TestRenderer.create(render()); });
   return {
     get fallback() { return menu.fallback; },
-    open: () => act(() => menu.open(event, file)),
-    changeDirectory: () => act(() => view.update(<Probe resourceScope={8} />)),
-    deactivate: () => act(() => view.update(<Probe enabled={false} />)),
+    open: (target: Parameters<typeof menu.open>[1] = file) => act(() => menu.open(event, target)),
+    changeDirectory: () => act(() => view.update(render(true, 8))),
+    deactivate: () => act(() => view.update(render(false))),
     unmount: () => act(() => view.unmount()),
   };
 }
@@ -125,6 +130,41 @@ describe('ASMR file row context menu', () => {
     menu.deactivate();
     await act(async () => { resolveUrl('https://test.invalid/file'); });
     expect(mocks.downloadUrlToDesktopPath).not.toHaveBeenCalled();
+    menu.unmount();
+  });
+
+  it('labels the actual folder or file row and ignores the previous path’s native color reply', async () => {
+    const openPicker = vi.fn();
+    const togglePreset = vi.fn();
+    const menu = mountMenu({ libraryId: 7, open: openPicker, togglePreset });
+    const session = nextNativeSelection();
+    const folder = { id: 14, label: '合集子目录', openFolder: vi.fn() };
+    menu.open(folder);
+    expect(mocks.openNativeMenu).toHaveBeenCalledWith(expect.objectContaining({
+      items: expect.arrayContaining([expect.objectContaining({ key: 'file-labels', label: '标签…', actionIcon: 'file-labels' })]),
+    }));
+    await session.select('file-labels');
+    expect(openPicker).toHaveBeenLastCalledWith(folder.id, folder.label);
+    expect(folder.openFolder).not.toHaveBeenCalled();
+
+    const nativeColor = nextNativeSelection();
+    menu.open(file);
+    await nativeColor.select(getFileLabelPresetAction('green'));
+    expect(togglePreset).toHaveBeenLastCalledWith(file.id, 'green');
+
+    menu.open(file);
+    const action = menu.fallback?.items.find(item => item.key === 'file-labels');
+    if (!action || !('onClick' in action)) throw new Error('Missing fallback file label action');
+    await act(async () => { action.onClick?.(); });
+    expect(openPicker).toHaveBeenLastCalledWith(file.id, file.label);
+
+    const stale = nextNativeSelection();
+    menu.open(folder);
+    menu.changeDirectory();
+    await stale.select(getFileLabelPresetAction('red'));
+    expect(stale.cancel).toHaveBeenCalledOnce();
+    expect(openPicker).toHaveBeenCalledTimes(2);
+    expect(togglePreset).toHaveBeenCalledOnce();
     menu.unmount();
   });
 });

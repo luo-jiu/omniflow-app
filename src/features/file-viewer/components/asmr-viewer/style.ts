@@ -299,7 +299,7 @@ export const AsmrViewerWrapper = styled.div`
   .row {
     ${stripedListRowStyles}
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 62px) minmax(max-content, 74px);
+    grid-template-columns: minmax(0, 1fr) 36px minmax(0, 62px) minmax(max-content, 74px);
     align-items: center;
     gap: 8px;
     padding-inline: 10px;
@@ -332,6 +332,11 @@ export const AsmrViewerWrapper = styled.div`
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .row-file-labels {
+    display: flex;
+    align-items: center;
   }
 
   .row-type,

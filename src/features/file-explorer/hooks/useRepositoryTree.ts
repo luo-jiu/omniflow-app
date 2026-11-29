@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
+  fetchNodeDetailById,
   getChildrenByNodeId,
   getFileLink,
   getLibraryRootNodeId,
@@ -19,6 +20,7 @@ import {
   isImageFileNode,
   isVideoFileNode,
   mapChildrenToTreeNodes,
+  mapToTreeNode,
   mergeNodesPreservingLoadedState,
   normalizeArchiveMode,
   removeTreeNodeByKey,
@@ -911,6 +913,7 @@ export function useRepositoryTree(
 
   useEffect(() => subscribeLibraryNodesMutated(event => {
     if (!matchesLibraryMutationScope(event, accountScope, API_CONFIG.BASE_URL, libraryId)) return;
+    if (event.fileLabelsChanged) return;
     markRepositoryTreeSnapshotDirtyStore(libraryId);
     const node = event.nodeId ? findNodeById(treesCacheRef.current[selectedRepository] || [], event.nodeId) : null;
     if (node && event.name !== undefined) updateNodeName(node.key, { name: event.name, ext: event.ext ?? node.ext });
@@ -1114,11 +1117,12 @@ export function useRepositoryTree(
     expandedKeysRef.current = keys;
   }, [cancelTreeLevelExpansion, selectedRepository]);
 
-  // 双击事件
-  const handleDoubleClick = useCallback(async (e: React.MouseEvent, node: Node) => {
-    e.preventDefault();
-    e.stopPropagation();
-
+  const openTreeNode = useCallback(async (node: Node, isPreviewCurrent?: () => boolean) => {
+    const owner = refreshOwnerRef.current;
+    const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && (isPreviewCurrent?.() ?? true);
+    const openFile: typeof onFileOpen = (...args) => {
+      if (isCurrent()) onFileOpen?.(...args);
+    };
     const isExpanded = expandedKeysRef.current.includes(node.key);
     const selectedLibraryId = Number(selectedRepository);
     const openFileByNodeInfo = async (payload: Pick<NodeRespDTO, 'id' | 'name' | 'ext' | 'mimeType'> & {
@@ -1136,6 +1140,7 @@ export function useRepositoryTree(
         parentBuiltInType: payload.parentBuiltInType,
         parentArchiveMode: payload.parentArchiveMode,
       });
+      if (isPreviewCurrent && fileType === 'other') throw new Error('该文件类型暂不支持预览');
 
       let fileUrl = fileType === 'text'
         ? ''
@@ -1145,9 +1150,10 @@ export function useRepositoryTree(
         try {
           fileUrl = await getFileLink(linkNodeId, selectedLibraryId, 60);
         } catch (error) {
-          if (fileType !== 'text') {
+          if (fileType !== 'text' || isPreviewCurrent) {
             throw error;
           }
+          if (!isCurrent()) return;
           runtimeLogger.warn('文本文件缺少存储对象，尝试初始化为空文件:', error);
           await updateNodeFileContent({
             nodeId: linkNodeId,
@@ -1168,11 +1174,7 @@ export function useRepositoryTree(
         throw new Error('无法获取文件访问链接');
       }
 
-      if (onFileOpen) {
-        onFileOpen(fileUrl, fileName, fileType, tabNodeId, {
-          tabTypeLabel: payload.tabTypeLabel ?? null,
-        });
-      }
+      openFile(fileUrl, fileName, fileType, tabNodeId, { tabTypeLabel: payload.tabTypeLabel ?? null });
     };
 
     if (node.type === 'dir') {
@@ -1180,6 +1182,7 @@ export function useRepositoryTree(
       const archiveMode = normalizeArchiveMode(node.archiveMode);
 
       const toggleDirectoryNodeExpand = async () => {
+        if (isPreviewCurrent) throw new Error('该目录没有可用预览');
         if (!node.loaded) {
           await loadChildren(node);
         } else {
@@ -1194,7 +1197,7 @@ export function useRepositoryTree(
 
       if (archiveMode === 1 && builtInType === 'ASMR') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `asmr-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'asmr_archive',
@@ -1207,7 +1210,7 @@ export function useRepositoryTree(
 
       if (archiveMode === 1 && builtInType === 'COMIC') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `comic-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'comic_archive',
@@ -1220,7 +1223,7 @@ export function useRepositoryTree(
 
       if (archiveMode === 1 && builtInType === 'VIDEO') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `video-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'video_archive',
@@ -1233,7 +1236,7 @@ export function useRepositoryTree(
 
       if (archiveMode === 1 && builtInType === 'AUDIO') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `audio-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'audio_archive',
@@ -1246,7 +1249,7 @@ export function useRepositoryTree(
 
       if (archiveMode === 1 && builtInType === 'GALLERY') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `gallery-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'gallery_archive',
@@ -1264,7 +1267,7 @@ export function useRepositoryTree(
 
       if (builtInType === 'COMIC') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `comic://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'comic',
@@ -1277,7 +1280,7 @@ export function useRepositoryTree(
 
       if (builtInType === 'ASMR') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `asmr://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'asmr',
@@ -1290,7 +1293,7 @@ export function useRepositoryTree(
 
       if (builtInType === 'AUDIO') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `audio-folder://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'audio_archive',
@@ -1303,7 +1306,7 @@ export function useRepositoryTree(
 
       if (builtInType === 'GALLERY') {
         if (onFileOpen) {
-          onFileOpen(
+          openFile(
             `gallery://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
             'gallery',
@@ -1326,6 +1329,7 @@ export function useRepositoryTree(
             })
           ));
           if (!firstVideoNode) {
+            if (isPreviewCurrent) throw new Error('该目录中没有可预览的视频');
             runtimeLogger.warn('视频目录无可打开视频:', node.name);
             return;
           }
@@ -1338,6 +1342,7 @@ export function useRepositoryTree(
             parentArchiveMode: archiveMode,
           });
         } catch (error) {
+          if (isPreviewCurrent) throw error;
           runtimeLogger.error('打开视频目录内容失败:', error);
         }
         return;
@@ -1352,6 +1357,7 @@ export function useRepositoryTree(
             && isImageFileNode(item)
           ));
           if (!firstImageNode) {
+            if (isPreviewCurrent) throw new Error('该目录中没有可预览的图片');
             runtimeLogger.warn('内置目录无可打开图片:', node.name);
             return;
           }
@@ -1362,6 +1368,7 @@ export function useRepositoryTree(
             tabTypeLabel: builtInType,
           });
         } catch (error) {
+          if (isPreviewCurrent) throw error;
           runtimeLogger.error('打开内置目录内容失败:', error);
         }
         return;
@@ -1381,10 +1388,37 @@ export function useRepositoryTree(
           parentArchiveMode: node.data?.parentArchiveMode,
         });
       } catch (error) {
+        if (isPreviewCurrent) throw error;
         runtimeLogger.error('获取文件链接失败:', error);
       }
     }
   }, [cancelTreeLevelExpansion, loadChildren, onFileOpen, selectedRepository]);
+
+  const handleDoubleClick = useCallback((event: React.MouseEvent, node: Node) => {
+    event.preventDefault();
+    event.stopPropagation();
+    return openTreeNode(node);
+  }, [openTreeNode]);
+
+  const openNodePreviewById = useCallback(async (nodeId: number, isRequestCurrent: () => boolean) => {
+    const owner = refreshOwnerRef.current;
+    const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && isRequestCurrent();
+    try {
+      const detail = await fetchNodeDetailById(nodeId);
+      if (!isCurrent() || detail.libraryId !== libraryId || detail.id !== nodeId) return;
+      if (detail.type === 'dir' && (detail.builtInType || 'DEF').toUpperCase() === 'DEF') {
+        throw new Error('此目录没有预览，请从标签结果中进入目录');
+      }
+      const tree = treesCacheRef.current[selectedRepository] || [];
+      const loadedParent = detail.type === 'file' ? findNodeById(tree, detail.parentId) : null;
+      const parent = loadedParent ?? (detail.type === 'file' && detail.parentId > 0
+        ? await fetchNodeDetailById(detail.parentId) : null);
+      if (!isCurrent() || (parent && parent.libraryId !== libraryId)) return;
+      await openTreeNode(mapToTreeNode(detail, parent ?? undefined), isCurrent);
+    } catch (error) {
+      if (isCurrent()) throw error;
+    }
+  }, [libraryId, openTreeNode, selectedRepository]);
 
   const toggleAudioArchiveSubtitles = useCallback(async (node: Node, visible: boolean) => {
     const nodeId = Number(node?.id);
@@ -1434,6 +1468,7 @@ export function useRepositoryTree(
     selectRepository,
     handleExpand,
     handleDoubleClick,
+    openNodePreviewById,
     expandNextTreeLevel,
     collapseTreeLevels,
     loadChildren,

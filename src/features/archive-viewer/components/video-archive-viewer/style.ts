@@ -1,6 +1,7 @@
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
 import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
 import { archiveListLayoutStyles } from '../archive-list-layout-styles';
@@ -158,12 +159,21 @@ export const VideoArchiveViewerWrapper = styled.div`
   &[data-view-mode='list'] {
     .card-meta {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr) minmax(7ch, max-content);
       align-items: center;
       gap: 8px;
     }
 
+    .card-title-line {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 30px;
+      align-items: center;
+      column-gap: 6px;
+      min-width: 0;
+    }
+
     .card-summary {
+      justify-self: end;
       position: static;
       padding: 0;
       background: none;
@@ -179,6 +189,10 @@ export const VideoArchiveViewerWrapper = styled.div`
   }
 
   ${archiveCompactLayoutStyles}
+
+  .archive-card:has(> [data-file-label-dots]) .card-meta {
+    padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
+  }
 
   &[data-view-mode='compact'] .card-summary {
     inset: auto 5px 5px auto;

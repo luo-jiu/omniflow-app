@@ -6,7 +6,8 @@ import type { OverlayBoundaryRect } from '@/components/ui/context-menu/overlay';
 import { getDirectoryBuiltInIcon } from '@/features/file-explorer/utils/file-node-icon';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu } from '@/service/overlay/types';
 import { DIRECTORY_MENU_ICON_SIZE } from '@/shared/directory-menu';
-import { buildDirectoryMenuItems, type DirectoryMenuItem } from './directory-menu-items';
+import { getFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
+import { buildDirectoryMenuItems, type DirectoryMenuStandardItem } from './directory-menu-items';
 
 interface DirectoryContextMenuProps {
   node: DirectoryContextMenuNodeSnapshot | null;
@@ -14,8 +15,8 @@ interface DirectoryContextMenuProps {
   onAction: (action: string, node: DirectoryContextMenuNodeSnapshot | null) => void;
   onClose?: () => void;
   boundaryRect?: OverlayBoundaryRect | null;
-  deleteCount?: number;
   pluginCommands?: Array<{ id: string; title: string }>;
+  checkedFileLabelPresets?: readonly FileLabelPresetKey[];
   tabMenu?: WorkspaceTabMenu;
   submenuPreferredHorizontal?: 'left' | 'right';
   getPopupContainer?: () => HTMLElement;
@@ -56,7 +57,7 @@ function createBuiltInMenuIcon(builtInType: string, archiveMode: number | undefi
   });
 }
 
-function createTrailingBuiltInTypeLabel(text: string, icon: React.ReactNode): React.ReactNode {
+function createTrailingIconLabel(text: string, icon: React.ReactNode): React.ReactNode {
   return (
     <span
       style={{
@@ -84,7 +85,7 @@ function createTrailingBuiltInTypeLabel(text: string, icon: React.ReactNode): Re
   );
 }
 
-function toOverlayMenuItem(item: DirectoryMenuItem, onAction: (action: string) => void): ContextMenuItem {
+function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: string) => void): ContextMenuItem {
   if ('type' in item) return item;
   const actionIcon = item.actionIcon && <MenuActionIcon name={item.actionIcon} />;
   if ('children' in item) {
@@ -102,7 +103,7 @@ function toOverlayMenuItem(item: DirectoryMenuItem, onAction: (action: string) =
     : undefined;
   return {
     key: item.key,
-    label: trailing && icon ? createTrailingBuiltInTypeLabel(label, icon) : label,
+    label: trailing && icon ? createTrailingIconLabel(label, icon) : label,
     icon: actionIcon ?? (trailing ? undefined : icon),
     danger: item.danger,
     disabled: item.disabled,
@@ -117,14 +118,22 @@ const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   onClose,
   boundaryRect,
   pluginCommands,
+  checkedFileLabelPresets,
   tabMenu,
   submenuPreferredHorizontal = 'left',
   getPopupContainer,
 }) => {
-  const items = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu });
+  const select = (action: string) => onAction(action, node);
+  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, checkedFileLabelPresets });
+  const items = entries.map((item): ContextMenuItem => {
+    if ('type' in item && item.type === 'file-label-palette') {
+      return { ...item, onSelect: (presetKey: FileLabelPresetKey) => select(getFileLabelPresetAction(presetKey)) };
+    }
+    return toOverlayMenuItem(item, select);
+  });
   return (
     <DirectoryMenu
-      items={items.map(item => toOverlayMenuItem(item, action => onAction(action, node)))}
+      items={items}
       className="directory-context-menu"
       onItemClick={onClose}
       submenuPosition="auto"

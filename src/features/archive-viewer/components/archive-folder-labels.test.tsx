@@ -1,0 +1,74 @@
+import TestRenderer, { act } from 'react-test-renderer';
+import { afterEach, expect, it, vi } from 'vitest';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
+import type { NativeDirectoryMenuRequest, NativeDirectoryMenuResult } from '@/shared/directory-menu';
+import ComicArchiveViewer from './comic-archive-viewer';
+import GalleryArchiveViewer from './gallery-archive-viewer';
+
+const folders = vi.hoisted(() => [
+  { id: 71, name: '同名目录', cardKind: 'media', coverNodeId: 910 },
+  { id: 72, name: '同名目录', cardKind: 'collection', coverNodeId: 911 },
+]);
+const session = vi.hoisted(() => ({ capture: vi.fn(), waitForInitialRestore: vi.fn(async () => 'none') }));
+vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => session }));
+vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), setFileUrl: vi.fn() }) }));
+vi.mock('@/features/file-explorer/services/file.api', () => ({
+  fetchNodeDetailById: async () => ({}),
+  fetchArchiveCardsPage: async () => ({ items: folders, offset: 0, total: folders.length, hasMore: false }),
+  getChildrenByNodeId: async () => folders.map(({ id, name, cardKind }) => ({
+    id, name, type: 'dir', builtInType: 'GALLERY', archiveMode: cardKind === 'collection' ? 1 : 0,
+  })),
+}));
+vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: vi.fn() }));
+vi.mock('@douyinfe/semi-icons', () => ({ IconCrossStroked: () => null }));
+vi.mock('@douyinfe/semi-ui', () => ({ Modal: () => null, Popover: () => null, Input: () => null, Spin: () => null }));
+vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({ useNodePropertiesOverlay: () => ({ showNodeProperties: vi.fn() }) }));
+
+let viewer: TestRenderer.ReactTestRenderer | undefined;
+afterEach(() => {
+  act(() => viewer?.unmount());
+  vi.unstubAllGlobals();
+});
+
+it.each([
+  ['漫画归档', ComicArchiveViewer, 'article'],
+  ['图集归档', GalleryArchiveViewer, 'button'],
+] as const)('%s labels each clicked folder or nested collection by its own ID', async (_name, Archive, cardElement) => {
+  const openPicker = vi.fn();
+  const prefetch = vi.fn();
+  const togglePreset = vi.fn();
+  const openMenu = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>()
+    .mockResolvedValue({ type: 'action', key: 'file-labels' });
+  vi.stubGlobal('window', { electronDirectoryMenu: { open: openMenu, cancel: vi.fn().mockResolvedValue(true) } });
+  await act(async () => {
+    viewer = TestRenderer.create(
+      <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker: {
+        libraryId: 42, open: openPicker, prefetch, togglePreset, getCheckedPresets: id => id === 71 ? ['red'] : [],
+      } }}>
+        <Archive accountScope="fixture" contentRevision={null} folderNodeId={70} libraryId={42} fileUrl="fixture://archive" tabId="archive" />
+      </LibraryWorkspaceControlsContext.Provider>,
+    );
+  });
+
+  const cards = viewer!.root.findAllByType(cardElement).filter(card => card.props.onContextMenu);
+  expect(cards).toHaveLength(2);
+  act(() => { cards[0].props.onPointerEnter(); cards[1].props.onFocus(); });
+  expect(prefetch.mock.calls).toEqual([[71], [72]]);
+  expect(openMenu).not.toHaveBeenCalled();
+  for (const [index, card] of cards.entries()) {
+    const openCardMenu = () => act(async () => card.props.onContextMenu({
+      clientX: 10, clientY: 20, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    }));
+    await openCardMenu();
+    const items = openMenu.mock.lastCall![0].items;
+    const paletteIndex = items.findIndex(item => item.key === 'quick-file-label-colors');
+    expect(items[paletteIndex]).toEqual({
+      key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: index === 0 ? ['red'] : [],
+    });
+    expect(items[paletteIndex + 1]).toMatchObject({ key: 'file-labels', label: '标签…', actionIcon: 'file-labels' });
+    openMenu.mockResolvedValueOnce({ type: 'action', key: 'file-label-preset:red' });
+    await openCardMenu();
+  }
+  expect(openPicker.mock.calls).toEqual([[71, '同名目录'], [72, '同名目录']]);
+  expect(togglePreset.mock.calls).toEqual([[71, 'red'], [72, 'red']]);
+});

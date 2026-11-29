@@ -1,6 +1,7 @@
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { focusVisibleStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
 import { archiveViewerThemeStyles } from '../archive-card-theme';
 
 export const GalleryArchiveViewerWrapper = styled.div`
@@ -40,7 +41,7 @@ export const GalleryArchiveViewerWrapper = styled.div`
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 2px;
     border: 0;
     padding: 0;
     background: transparent;
@@ -121,14 +122,18 @@ export const GalleryArchiveViewerWrapper = styled.div`
 
   .gallery-album-meta {
     min-width: 0;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
-    padding: 0 2px;
+    padding: 0 2px 6px;
     ${textToneStyles('secondary')}
     font-size: 11px;
     line-height: 16px;
+  }
+
+  .gallery-album-card:has(> [data-file-label-dots]) .gallery-album-meta {
+    padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
   }
 
   .gallery-album-card:not(:disabled):not([aria-disabled='true']):is(:hover, :active) .gallery-album-stack::after {

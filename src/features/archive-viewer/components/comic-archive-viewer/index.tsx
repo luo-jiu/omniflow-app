@@ -13,6 +13,9 @@ import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCa
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
 import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
+import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
@@ -89,6 +92,11 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     baseCardWidth: 224,
     gridGap: 15,
   });
+  const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
+  const setViewport = useCallback((element: HTMLElement | null) => {
+    viewportRef.current = element;
+    containerRef(element);
+  }, [containerRef, viewportRef]);
   const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
   const isCompact = viewMode === 'compact';
   const canSelectCards = viewMode !== 'grid';
@@ -111,6 +119,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     currentArchiveReturnTarget,
   });
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
+  const fileLabelMenuItems = useFileLabelMenuItems();
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
 
   const [listLoading, setListLoading] = useState(true);
@@ -266,6 +276,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
         actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
       },
+      ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
         label: '属性',
@@ -282,7 +293,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
       },
     ];
     openMenu(event, items);
-  }, [handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, viewModeRef]);
+  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, viewModeRef]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -775,7 +786,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   return (
     <>
       <ComicArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="portrait">
-        <section className="table-surface" ref={viewportRef} aria-busy={listLoading}>
+        <section className="table-surface" ref={setViewport} aria-busy={listLoading}>
           {listLoading ? (
             <div className="state-wrap" />
           ) : error ? (
@@ -787,10 +798,12 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
               <div className="cards-grid">
                 {cards.map(card => {
                   const cover = getCover(card.coverNodeId);
+                  const labels = badgesByNode.get(card.id);
                   return <article
                     key={card.id}
                     className={`archive-card${selectedCardId === card.id ? ' is-selected' : ''}`}
                     data-cover-node-id={card.coverNodeId ?? undefined}
+                    data-file-label-node-id={card.id}
                     role={canSelectCards ? 'button' : undefined}
                     tabIndex={canSelectCards ? 0 : undefined}
                     aria-label={canSelectCards ? (card.cardKind === 'collection' ? `${card.title}，合集` : card.title) : undefined}
@@ -811,9 +824,11 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                       setSelectedCardId(card.id);
                       handleOpenCard(card);
                     } : undefined}
+                    onPointerEnter={() => prefetchFileLabels(card.id)}
+                    onFocus={() => prefetchFileLabels(card.id)}
                     onContextMenu={(e) => openCardContextMenu(e, card)}
                   >
-                    <div className="card-cover" aria-hidden>
+                    <div className="card-cover">
                       {cover ? (
                         <img
                           className="card-bg-image"
@@ -825,7 +840,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                           onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
                         />
                       ) : (
-                        <div className="card-bg-empty">
+                        <div className="card-bg-empty" aria-hidden>
                           {canSelectCards && <OutlineIcon name="book" />}
                         </div>
                       )}
@@ -838,10 +853,12 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                           </span>
                         </div>
                       )}
-                      <div className="card-title" title={card.title}>
-                        {card.title}
+                      <div className="card-title-row">
+                        <div className="card-title" title={card.title}>{card.title}</div>
+                        {viewMode === 'list' && <FileLabelDots tags={labels} />}
                       </div>
                     </div>
+                    {viewMode !== 'list' && <CardFileLabelDots tags={labels} />}
                   </article>;
                 })}
               </div>

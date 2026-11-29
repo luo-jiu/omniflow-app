@@ -1,5 +1,6 @@
 import { ipcMain, Menu, type BrowserWindow, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebFrameMain } from 'electron';
 import {
+  DIRECTORY_MENU_FOLDER_ICONS,
   DIRECTORY_MENU_ICON_THEMES,
   DIRECTORY_MENU_CANCEL_CHANNEL,
   DIRECTORY_MENU_OPEN_CHANNEL,
@@ -10,7 +11,9 @@ import {
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
 import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-action-icons';
-import { getDirectoryMenuActionIcon, getDirectoryMenuIcon } from './directoryMenuIcons';
+import { FILE_LABEL_PRESETS, findFileLabelPreset, getFileLabelPresetAction, resolveFileLabelPresetAction } from '../../src/shared/file-label-presets';
+import { getDirectoryMenuActionIcon, getDirectoryMenuIcon, getFileLabelMenuIcon } from './directoryMenuIcons';
+import { preloadFileLabelMenu, prepareFileLabelMenu } from '../platform/macos/fileLabelMenu';
 
 const MAX_ITEMS = 256;
 const MAX_DEPTH = 5;
@@ -18,7 +21,7 @@ const MAX_LABEL_LENGTH = 256;
 const MAX_KEY_LENGTH = 160;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const CANCELLED: NativeDirectoryMenuResult = { type: 'cancel' };
-const ICONS: ReadonlySet<string> = new Set<DirectoryMenuIcon>(['DEF', 'COMIC', 'ASMR', 'VIDEO', 'AUDIO', 'GALLERY']);
+const ICONS: ReadonlySet<string> = new Set(DIRECTORY_MENU_FOLDER_ICONS);
 
 interface MenuOwner {
   window: BrowserWindow;
@@ -55,6 +58,7 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
     || !DIRECTORY_MENU_ICON_THEMES.some(theme => theme === value.iconTheme)) return false;
 
   let total = 0;
+  let hasPalette = false;
   const actions = new Set<string>();
   function validItems(items: unknown, depth: number): boolean {
     if (depth > MAX_DEPTH || !Array.isArray(items) || !items.length || items.length > MAX_ITEMS - total) return false;
@@ -63,6 +67,17 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
       if (!record(item) || !validText(item.key, MAX_KEY_LENGTH)) return false;
       if (item.type === 'divider') {
         if (!hasOnlyKeys(item, ['key', 'type'])) return false;
+        continue;
+      }
+      if (item.type === 'file-label-palette') {
+        if (hasPalette || depth !== 1 || item.key !== 'quick-file-label-colors'
+          || !hasOnlyKeys(item, ['key', 'type', 'checkedPresets']) || !Array.isArray(item.checkedPresets)
+          || item.checkedPresets.length > FILE_LABEL_PRESETS.length) return false;
+        const checked = new Set(item.checkedPresets);
+        if (checked.size !== item.checkedPresets.length || [...checked].some(key => !findFileLabelPreset(key))) return false;
+        total += FILE_LABEL_PRESETS.length;
+        if (total > MAX_ITEMS) return false;
+        hasPalette = true;
         continue;
       }
       if (!validText(item.label, MAX_LABEL_LENGTH)) return false;
@@ -76,21 +91,41 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
         || (item.checked !== undefined && typeof item.checked !== 'boolean')
         || (item.disabled !== undefined && typeof item.disabled !== 'boolean')
         || (item.icon !== undefined && !isDirectoryMenuIcon(item.icon))
-        || actions.has(item.key)) return false;
+        || actions.has(item.key) || resolveFileLabelPresetAction(item.key)) return false;
       actions.add(item.key);
     }
     return true;
   }
-  return validItems(value.items, 1) && actions.size > 0;
+  return validItems(value.items, 1) && (actions.size > 0 || hasPalette);
 }
 
 function menuTemplate(
   items: NativeDirectoryMenuItem[],
   iconTheme: DirectoryMenuIconTheme,
   onClick: (key: string) => void,
+  paletteMarker?: string,
 ): MenuItemConstructorOptions[] {
   return items.map(item => {
-    if ('type' in item) return { type: 'separator' };
+    if ('type' in item) {
+      if (item.type === 'divider') return { type: 'separator' };
+      const submenu = FILE_LABEL_PRESETS.map(preset => {
+        const checked = item.checkedPresets.includes(preset.presetKey);
+        return {
+          label: preset.name,
+          toolTip: preset.name,
+          type: 'checkbox' as const,
+          checked,
+          icon: getFileLabelMenuIcon(preset, checked),
+          click: () => onClick(getFileLabelPresetAction(preset.presetKey)),
+        };
+      });
+      // AppKit presents a palette inline on macOS 14+, or as a named submenu on older versions.
+      // A missing swatch still needs a visible name and click target.
+      return {
+        label: '标签颜色', type: submenu.every(child => child.icon) ? 'palette' : 'submenu', submenu,
+        ...(paletteMarker ? { toolTip: paletteMarker } : {}),
+      };
+    }
     const actionIcon = item.actionIcon && getDirectoryMenuActionIcon(item.actionIcon);
     if ('children' in item) {
       return {
@@ -112,6 +147,8 @@ function menuTemplate(
 
 export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWindow: () => BrowserWindow | null }) {
   if (process.platform !== 'darwin') return;
+  // Load the native palette while setting up IPC, before the first right-click.
+  preloadFileLabelMenu();
 
   let active: {
     requestId: string;
@@ -151,13 +188,23 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
     const y = Math.min(Math.max(0, height - 1), Math.max(0, Math.round(request.y * zoom)));
 
     return new Promise<NativeDirectoryMenuResult>((resolve) => {
-      const menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, key => {
+      const palette = request.items.find(item => 'type' in item && item.type === 'file-label-palette');
+      active?.finish(CANCELLED, true);
+      const nativePalette = palette && 'checkedPresets' in palette ? prepareFileLabelMenu(palette.checkedPresets) : undefined;
+      let menu: Menu;
+      const onClick = (key: string) => {
         if (!ownsMenu(event, owner)) {
           finish(CANCELLED, true);
         } else {
           finish({ type: 'action', key }, false);
         }
-      }));
+      };
+      try {
+        menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, onClick, nativePalette?.marker));
+      } catch (error) {
+        nativePalette?.release();
+        throw error;
+      }
       const cancel = () => finish(CANCELLED, true);
       const onNavigation = (details: { isMainFrame?: boolean }, _url: string, _inPlace: boolean, isMainFrame: boolean) => {
         if (details.isMainFrame ?? isMainFrame) cancel();
@@ -169,6 +216,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
       function finish(result: NativeDirectoryMenuResult, close: boolean) {
         if (active !== session) return;
         active = null;
+        nativePalette?.release();
         contents.removeListener('did-start-navigation', onNavigation);
         contents.removeListener('did-navigate-in-page', onNavigateInPage);
         contents.removeListener('render-process-gone', cancel);
@@ -180,7 +228,6 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
         }
       }
 
-      active?.finish(CANCELLED, true);
       active = session;
       contents.on('did-start-navigation', onNavigation);
       contents.on('did-navigate-in-page', onNavigateInPage);

@@ -5,10 +5,12 @@ import ContextMenu from './index';
 import MenuActionIcon from './menu-action-icon';
 import type { ViewerMenuFallback } from './viewer-context-menu';
 
-export default function ViewerContextMenu({ fallback, onClose, className }: {
+export default function ViewerContextMenu({ fallback, onClose, className, ariaLabel, getPopupContainer = getAppPopupContainer }: {
   fallback: ViewerMenuFallback | null;
   onClose: () => void;
   className?: string;
+  ariaLabel?: string;
+  getPopupContainer?: () => HTMLElement;
 }) {
   useEffect(() => {
     if (!fallback) return;
@@ -23,6 +25,7 @@ export default function ViewerContextMenu({ fallback, onClose, className }: {
   }, [fallback, onClose]);
 
   if (!fallback) return null;
+  const hasPalette = fallback.items.some(item => 'type' in item && item.type === 'file-label-palette');
   return (
     <Popover
       trigger="custom"
@@ -31,8 +34,8 @@ export default function ViewerContextMenu({ fallback, onClose, className }: {
       position="bottomLeft"
       showArrow={false}
       spacing={4}
-      getPopupContainer={getAppPopupContainer}
-      content={<ContextMenu className={className} items={fallback.items.map(item => 'type' in item ? item : {
+      getPopupContainer={getPopupContainer}
+      content={<ContextMenu aria-label={ariaLabel} className={[className, hasPalette && 'directory-context-menu'].filter(Boolean).join(' ')} items={fallback.items.map(item => 'type' in item ? item : {
         ...item,
         icon: item.actionIcon && <MenuActionIcon name={item.actionIcon} />,
       })} />}

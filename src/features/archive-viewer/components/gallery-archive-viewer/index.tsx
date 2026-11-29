@@ -9,6 +9,9 @@ import {
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
+import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { CardFileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
@@ -150,6 +153,13 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   const [cards, setCards] = useState<GalleryArchiveCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const fileLabelMenuItems = useFileLabelMenuItems();
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
+  const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
+  const setViewport = useCallback((element: HTMLElement | null) => {
+    viewportRef.current = element;
+    containerRef(element);
+  }, [containerRef, viewportRef]);
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const cardElementMapRef = useRef<Map<number, HTMLButtonElement>>(new Map());
   const loadingDetailIdsRef = useRef<Set<number>>(new Set());
@@ -305,6 +315,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
           locateNodeInDirectoryTree({ libraryId, nodeId: card.id });
         },
       },
+      ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
         label: '属性',
@@ -322,7 +333,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
       },
     ];
     openMenu(event, items);
-  }, [handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties]);
+  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties]);
 
   const createGalleryCard = useCallback((node: GalleryArchiveNode): GalleryArchiveCard => ({
     id: Number(node.id),
@@ -559,7 +570,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   return (
     <>
       <GalleryArchiveViewerWrapper style={wrapperStyle}>
-        <section className="gallery-archive-surface" ref={viewportRef} aria-busy={loading}>
+        <section className="gallery-archive-surface" ref={setViewport} aria-busy={loading}>
           {loading ? (
             <div className="state-wrap" />
           ) : error ? (
@@ -574,6 +585,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                   type="button"
                   className="gallery-album-card"
                   data-card-id={card.id}
+                  data-file-label-node-id={card.id}
                   ref={(element) => {
                     if (element) {
                       cardElementMapRef.current.set(card.id, element);
@@ -582,6 +594,8 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                     }
                   }}
                   onClick={() => openCard(card)}
+                  onPointerEnter={() => prefetchFileLabels(card.id)}
+                  onFocus={() => prefetchFileLabels(card.id)}
                   onContextMenu={(event) => openCardContextMenu(event, card)}
                   title={card.title}
                 >
@@ -606,6 +620,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                     <span>{card.imageCount === null ? '--' : card.imageCount} 图片</span>
                     <span>{card.videoCount === null ? '--' : card.videoCount} 视频</span>
                   </span>
+                  <CardFileLabelDots tags={badgesByNode.get(card.id)} />
                 </button>
               ))}
             </div>

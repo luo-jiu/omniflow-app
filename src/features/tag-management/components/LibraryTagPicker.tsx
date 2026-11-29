@@ -3,7 +3,7 @@ import { Button, Input, Popover, Tag } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
-import { queryLibraryTags, type TagItem } from '../services/tag.api';
+import { queryLibraryTags, type LibraryTagUsage, type TagItem } from '../services/tag.api';
 import { useDebouncedTagKeyword, useLibraryTagPage } from '../hooks/useLibraryTagPage';
 import { tagDimensionLabel } from '../constants/tag-dimensions';
 
@@ -32,13 +32,14 @@ export interface LibraryTagPickerProps {
   onChange: (ids: number[]) => void;
   disabled?: boolean;
   placeholder?: string;
+  usage?: LibraryTagUsage;
 }
 
-function ScopedLibraryTagPicker({ libraryId, valueIds, onChange, disabled = false, placeholder = '选择标签' }: LibraryTagPickerProps) {
+function ScopedLibraryTagPicker({ libraryId, valueIds, onChange, disabled = false, placeholder = '选择标签', usage }: LibraryTagPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const keyword = useDebouncedTagKeyword(search);
-  const page = useLibraryTagPage({ libraryId, keyword, enabled: true, active: open && !disabled });
+  const page = useLibraryTagPage({ libraryId, keyword, usage, enabled: true, active: open && !disabled });
   const [selectedTags, setSelectedTags] = React.useState<Map<number, TagItem>>(new Map());
   const [selectedError, setSelectedError] = React.useState('');
   const idsKey = [...new Set(valueIds)].sort((a, b) => a - b).join(',');
@@ -50,7 +51,7 @@ function ScopedLibraryTagPicker({ libraryId, valueIds, onChange, disabled = fals
     // Explicit selected IDs are bounded independently of the searchable catalog.
     const chunks: number[][] = [];
     for (let index = 0; index < ids.length; index += 100) chunks.push(ids.slice(index, index + 100));
-    Promise.all(chunks.map(chunk => queryLibraryTags({ libraryId, ids: chunk, limit: 100 })))
+    Promise.all(chunks.map(chunk => queryLibraryTags({ libraryId, ids: chunk, limit: 100, ...(usage ? { usage } : {}) })))
       .then(pages => {
         if (!disposed) {
           setSelectedTags(new Map(pages.flatMap(result => result.entries).map(tag => [tag.id, tag])));
@@ -61,7 +62,7 @@ function ScopedLibraryTagPicker({ libraryId, valueIds, onChange, disabled = fals
         if (!disposed) setSelectedError(error instanceof Error ? error.message : '标签名称加载失败');
       });
     return () => { disposed = true; };
-  }, [libraryId, idsKey]);
+  }, [libraryId, idsKey, usage]);
 
   const known = new Map([...selectedTags, ...page.entries.map(tag => [tag.id, tag] as const)]);
   const selected = new Set(valueIds);

@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Spin, Toast, Tooltip } from '@douyinfe/semi-ui';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
+import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
+import { CardFileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { GalleryViewerWrapper } from './style';
@@ -522,6 +525,11 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const mountedRef = useRef(false);
   const previewGenerationRef = useRef(0);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const { containerRef: labelViewportRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active && activeIndex === null);
+  const setGridScrollRef = useCallback((element: HTMLDivElement | null) => {
+    gridScrollRef.current = element;
+    labelViewportRef(element);
+  }, [labelViewportRef]);
   const gridScrollTopRef = useRef(0);
   const gridScrollRatioRef = useRef<number | null>(null);
   const gridScrollFrameRef = useRef<number | null>(null);
@@ -553,6 +561,12 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const activeItem = activeIndex === null ? null : items[activeIndex] ?? null;
   const activeImageAttempt = activeItem?.kind === 'image' ? imageLoadAttempts.get(activeItem.id) : undefined;
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, activeItem?.id ?? folderNodeId, libraryId, reloadToken);
+  const fileLabelMenuItems = useFileLabelMenuItems();
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
+  const activeImageId = activeItem?.kind === 'image' ? activeItem.id : undefined;
+  useEffect(() => {
+    if (active && activeImageId !== undefined) prefetchFileLabels(activeImageId);
+  }, [active, activeImageId, prefetchFileLabels]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const activeUrl = activeItem ? linkMap.get(activeItem.id) || '' : '';
   const activeImagePreview = activeItem ? imagePreviewMap.get(activeItem.id) || null : null;
@@ -1566,9 +1580,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         key: 'props', label: '属性', actionIcon: 'props',
         onClick: async () => { await showNodeProperties({ id: item.id, label: item.title }); },
       },
+      ...(!fromDetail || item.kind === 'image' ? fileLabelMenuItems(libraryId, item.id, item.title) : []),
     );
     openMenu(event, menuItems);
-  }, [activeDisplayUrl, enterCropMode, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties]);
+  }, [activeDisplayUrl, enterCropMode, fileLabelMenuItems, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties]);
 
   const applyCrop = useCallback(async () => {
     if (cropApplying || !activeItem || activeItem.kind !== 'image' || !activeDisplayUrl || !cropSelection || !folderNodeId || !libraryId) {
@@ -1726,7 +1741,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         <div className="gallery-empty">当前图集没有可展示的图片或视频</div>
       ) : (
         <div
-          ref={gridScrollRef}
+          ref={setGridScrollRef}
           className="gallery-grid"
           onScroll={(event) => {
             const grid = event.currentTarget;
@@ -1765,6 +1780,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     key={item.id}
                     type="button"
                     className="gallery-card"
+                    data-file-label-node-id={item.id}
                     hidden={index < gridWindow.startIndex || index >= gridWindow.endIndex}
                     aria-label={failed ? retryLabel : undefined}
                     aria-busy={thumbnail?.status === 'loading' || attempt?.status === 'requesting' || undefined}
@@ -1773,6 +1789,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                       else if (attempt?.status === 'failed') void retryImage(item);
                       else if (attempt?.status !== 'requesting') openDetail(index);
                     }}
+                    onPointerEnter={() => prefetchFileLabels(item.id)}
+                    onFocus={() => prefetchFileLabels(item.id)}
                     onContextMenu={event => openMediaContextMenu(event, item, false)}
                     title={failed ? retryLabel : item.title}
                   >
@@ -1802,6 +1820,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                         <span className="video-thumb-mark">HEIC</span>
                       ) : null}
                     </span>
+                    <CardFileLabelDots tags={badgesByNode.get(item.id)} />
                   </button>
                 );
               })}

@@ -6,7 +6,7 @@
   "scripts": {
     "agent:smoke-documents": "node tools/agent-documents-smoke/run.mjs",
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && tsc -p tsconfig.node.json && vite build",
     "build:mac": "npm run build && electron-builder --mac",
     "build:win": "npm run build && electron-builder --win",
     "cat-catch:validate": "node tools/cat-catch-sync/validate.mjs",
@@ -28,8 +28,8 @@
     "release:mac": "node tools/release-mac.mjs",
     "update:serve": "node tools/serve-update-feed.mjs",
     "preview": "vite preview",
-    "predev": "node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs",
-    "prebuild": "node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs"
+    "predev": "node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs && node tools/prepare-file-label-menu.mjs",
+    "prebuild": "node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs && node tools/prepare-file-label-menu.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.1",

@@ -3,20 +3,42 @@ import DirectoryContextMenu from '@/features/file-explorer/components/directory-
 import type {
   DirectoryContextMenuOverlayProps,
   DirectoryContextMenuResult,
-  OverlayContextMenuPosition,
 } from '@/service/overlay/types';
 import type { OverlayComponentProps } from '../registry';
-
-function getMenuTransform(position: OverlayContextMenuPosition): string {
-  const translateX = position.endsWith('Right') || position.startsWith('right') ? '-100%' : '0';
-  const translateY = position.startsWith('top') || position.endsWith('Top') ? '-100%' : '0';
-  return `translate(${translateX}, ${translateY})`;
-}
 
 export const DirectoryContextMenuOverlayAdapter: React.FC<
   OverlayComponentProps<DirectoryContextMenuOverlayProps, DirectoryContextMenuResult>
 > = ({ props, onResolve, onCancel }) => {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const { boundaryRect, position, x, y } = props;
+
+  React.useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const alignRight = position.endsWith('Right') || position.startsWith('right');
+    const alignBottom = position.startsWith('top') || position.endsWith('Top');
+    const placeMenu = () => {
+      const left = Math.max(0, boundaryRect?.left ?? 0);
+      const top = Math.max(0, boundaryRect?.top ?? 0);
+      const right = Math.min(window.innerWidth, boundaryRect?.right ?? window.innerWidth);
+      const bottom = Math.min(window.innerHeight, boundaryRect?.bottom ?? window.innerHeight);
+      const availableWidth = Math.max(0, right - left);
+      const availableHeight = Math.max(0, bottom - top);
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      menu.style.maxWidth = `${availableWidth}px`;
+      menu.style.maxHeight = `${availableHeight}px`;
+      menu.style.overflow = menu.scrollHeight > availableHeight || menu.scrollWidth > availableWidth ? 'auto' : 'visible';
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      menu.style.left = `${Math.max(left, Math.min(alignRight ? x - width : x, right - width))}px`;
+      menu.style.top = `${Math.max(top, Math.min(alignBottom ? y - height : y, bottom - height))}px`;
+    };
+    placeMenu();
+    window.addEventListener('resize', placeMenu);
+    return () => window.removeEventListener('resize', placeMenu);
+  }, [boundaryRect, position, x, y]);
 
   React.useEffect(() => {
     rootRef.current?.focus();
@@ -59,23 +81,19 @@ export const DirectoryContextMenuOverlayAdapter: React.FC<
       }}
     >
       <div
+        ref={menuRef}
         role="presentation"
         onContextMenu={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
-        style={{
-          position: 'fixed',
-          left: props.x,
-          top: props.y,
-          transform: getMenuTransform(props.position),
-        }}
+        style={{ position: 'fixed' }}
       >
         <DirectoryContextMenu
           node={props.node}
           isFolder={props.isFolder}
           onAction={(action) => onResolve({ type: 'action', action })}
           boundaryRect={props.boundaryRect}
-          deleteCount={props.deleteCount}
           pluginCommands={props.pluginCommands}
+          checkedFileLabelPresets={props.checkedFileLabelPresets}
           tabMenu={props.tabMenu}
           submenuPreferredHorizontal={props.submenuPreferredHorizontal}
           getPopupContainer={() => document.body}

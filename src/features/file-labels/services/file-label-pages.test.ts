@@ -1,0 +1,55 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLabelPages, labelPageKey } from './file-label-pages';
+import { queryFileLabelChildren, queryFileLabelResults, type FileLabelResult } from './file-label-results.api';
+
+vi.mock('./file-label-results.api', () => ({ queryFileLabelChildren: vi.fn(), queryFileLabelResults: vi.fn() }));
+const folder: FileLabelResult = { id: 91, libraryId: 42, parentId: 53, name: '目录', type: 'dir' };
+const child: FileLabelResult = { id: 92, libraryId: 42, parentId: 91, name: '文件', type: 'file', ext: 'txt' };
+
+describe('file label browse pages', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('keeps directory children when a direct tag is removed during pagination', async () => {
+    const pages = createLabelPages(42, 8);
+    vi.mocked(queryFileLabelResults).mockResolvedValueOnce({ entries: [folder, child], nextCursor: 'next' });
+    vi.mocked(queryFileLabelChildren).mockResolvedValueOnce({ entries: [child] });
+    await pages.load(null, '');
+    await pages.load(folder.id, '');
+    let complete!: (value: { entries: FileLabelResult[] }) => void;
+    vi.mocked(queryFileLabelResults).mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    const next = pages.load(null, '', true);
+    pages.removeLabel(child.id);
+    expect(pages.snapshot().get(labelPageKey(null, ''))?.entries).toEqual([folder]);
+    complete({ entries: [child] });
+    await next;
+    expect(pages.snapshot().get(labelPageKey(null, ''))?.entries).toEqual([folder]);
+    expect(pages.snapshot().get(labelPageKey(folder.id, ''))?.entries).toEqual([child]);
+  });
+
+  it('ignores a replaced search response and retries a failed page using its own cursor', async () => {
+    const pages = createLabelPages(42, 8);
+    let complete!: (value: { entries: FileLabelResult[] }) => void;
+    vi.mocked(queryFileLabelChildren)
+      .mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+      .mockResolvedValueOnce({ entries: [child], nextCursor: 'more' })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ entries: [] });
+    const old = pages.load(folder.id, 'a');
+    await pages.load(folder.id, 'ab');
+    complete({ entries: [] });
+    await old;
+    expect(pages.snapshot().has(labelPageKey(folder.id, 'a'))).toBe(false);
+    await pages.load(folder.id, 'ab', true);
+    expect(pages.snapshot().get(labelPageKey(folder.id, 'ab'))?.error).toBe('offline');
+    await pages.load(folder.id, 'ab');
+    expect(queryFileLabelChildren).toHaveBeenLastCalledWith(42, folder.id, 'more', 'ab');
+    expect(pages.snapshot().get(labelPageKey(folder.id, 'ab'))?.entries).toEqual([child]);
+  });
+
+  it('leaves an uncreated preset empty without querying for a synthetic label ID', async () => {
+    const pages = createLabelPages(42, -3);
+    await pages.load(null, '');
+    expect(queryFileLabelResults).not.toHaveBeenCalled();
+    expect(pages.snapshot().get(labelPageKey(null, ''))?.entries).toEqual([]);
+  });
+});

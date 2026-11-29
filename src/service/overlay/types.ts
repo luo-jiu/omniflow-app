@@ -1,4 +1,6 @@
 import type { BrowserDownloadDisplayItem } from '@/features/embedded-browser/downloads/components/browser-download-display';
+import type { FileLabelPickerResult, FileLabelPickerView } from '@/features/file-labels/components/FileLabelPickerDialog';
+import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
 export type OverlayFileSummary = {
   name: string;
@@ -141,9 +143,9 @@ export type WorkspaceTabMenu = {
 
 export type DirectoryContextMenuOverlayProps = {
   pluginCommands?: Array<{ id: string; title: string }>;
+  checkedFileLabelPresets?: readonly FileLabelPresetKey[];
   tabMenu?: WorkspaceTabMenu;
   boundaryRect: OverlayBoundaryRect | null;
-  deleteCount: number;
   isFolder: boolean;
   node: DirectoryContextMenuNodeSnapshot | null;
   position: OverlayContextMenuPosition;
@@ -175,6 +177,7 @@ export type OverlayResultMap = {
   'delete-confirm': DeleteConfirmResult;
   'directory-context-menu': DirectoryContextMenuResult;
   'directory-search': { type: 'cancel' };
+  'file-label-picker': FileLabelPickerResult | { type: 'cancel' };
   'node-properties': NodePropertiesOverlayResult;
   'upload-confirm': UploadConfirmResult;
 };
@@ -185,6 +188,7 @@ export type OverlayPropsMap = {
   'delete-confirm': DeleteConfirmOverlayProps;
   'directory-context-menu': DirectoryContextMenuOverlayProps;
   'directory-search': null;
+  'file-label-picker': FileLabelPickerView;
   'node-properties': NodePropertiesOverlayProps;
   'upload-confirm': UploadConfirmOverlayProps;
 };

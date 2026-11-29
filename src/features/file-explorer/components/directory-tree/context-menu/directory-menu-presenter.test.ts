@@ -3,10 +3,12 @@ import type { DirectoryContextMenuOverlayProps } from '@/service/overlay/types';
 import type { NativeDirectoryMenuRequest, NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import { openDirectoryContextMenu } from './directory-menu-presenter';
 
-const props: DirectoryContextMenuOverlayProps = {
-  x: 12, y: 34, position: 'rightBottom',
-  boundaryRect: null, deleteCount: 1, isFolder: true, node: null, submenuPreferredHorizontal: 'right',
-};
+const props = { x: 12, y: 34, isFolder: true, node: null };
+const placement = {
+  position: 'rightBottom', boundaryRect: null, submenuPreferredHorizontal: 'right',
+} satisfies Pick<DirectoryContextMenuOverlayProps, 'position' | 'boundaryRect' | 'submenuPreferredHorizontal'>;
+const getPlacement = () => placement;
+const folder = { key: '42', label: '目录', type: 'dir', builtInType: 'DEF', archiveMode: 0 };
 
 function setup() {
   const open = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>();
@@ -22,7 +24,8 @@ describe('directory menu session', () => {
   it('sends display data and resolves a selection through the captured commands', async () => {
     const { open, overlay } = setup();
     open.mockResolvedValue({ type: 'action', key: 'new-folder' });
-    const session = openDirectoryContextMenu(props, 'outline');
+    const measure = vi.fn(getPlacement);
+    const session = openDirectoryContextMenu(props, 'outline', measure);
     expect(open.mock.calls[0][0]).toMatchObject({
       x: 12,
       y: 34,
@@ -30,23 +33,59 @@ describe('directory menu session', () => {
       items: expect.arrayContaining([{ key: 'new-folder', label: '新建文件夹', actionIcon: 'new-folder' }]),
     });
     await expect(session.result).resolves.toEqual({ type: 'action', action: 'omniflow.node.new-folder' });
+    expect(measure).not.toHaveBeenCalled();
     expect(overlay.open).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('offers the inline palette before the label picker on a node (folder=%s)', async isFolder => {
+    const { open, overlay } = setup();
+    open.mockResolvedValue({ type: 'action', key: 'file-label-preset:blue' });
+    const session = openDirectoryContextMenu({
+      ...props, isFolder, node: { ...folder, type: isFolder ? 'dir' : 'file' },
+      checkedFileLabelPresets: ['red'],
+    }, 'outline', getPlacement);
+    const { items } = open.mock.calls[0][0];
+    const picker = items.findIndex(item => item.key === 'file-labels');
+    expect(items[picker - 1]).toEqual({ key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: ['red'] });
+    await expect(session.result).resolves.toEqual({ type: 'action', action: 'file-label-preset:blue' });
+    expect(overlay.open).not.toHaveBeenCalled();
+  });
+
+  it('ignores a preset returned for a menu without a palette', async () => {
+    const { open, overlay } = setup();
+    open.mockResolvedValue({ type: 'action', key: 'file-label-preset:red' });
+    await expect(openDirectoryContextMenu(props, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
+    expect(overlay.open).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first-level palette on hosts without a native bridge', async () => {
+    const { overlay } = setup();
+    vi.stubGlobal('window', { electronOverlay: overlay });
+    const target = { ...props, node: folder, checkedFileLabelPresets: [] };
+    await openDirectoryContextMenu(target, 'outline', getPlacement).result;
+    expect(overlay.open).toHaveBeenCalledWith('directory-context-menu', { ...target, ...placement }, expect.any(String));
   });
 
   it('falls back on a rejected native menu without losing the original props', async () => {
     const { open, overlay } = setup();
     open.mockRejectedValue(new Error('invalid directory menu request'));
-    await expect(openDirectoryContextMenu(props, 'material').result).resolves.toEqual({ type: 'cancel' });
-    expect(overlay.open).toHaveBeenCalledWith('directory-context-menu', props, expect.any(String));
+    const measure = vi.fn(getPlacement);
+    const { result } = openDirectoryContextMenu(props, 'material', measure);
+    expect(measure).not.toHaveBeenCalled();
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+    expect(measure).toHaveBeenCalledOnce();
+    expect(overlay.open).toHaveBeenCalledWith('directory-context-menu', { ...props, ...placement }, expect.any(String));
   });
 
   it('does not bring back a dismissed menu when the native request fails', async () => {
     const { open, cancel, overlay } = setup();
     open.mockRejectedValue(new Error('invalid directory menu request'));
-    const session = openDirectoryContextMenu(props, 'material');
+    const measure = vi.fn(getPlacement);
+    const session = openDirectoryContextMenu(props, 'material', measure);
     await session.cancel();
     await expect(session.result).resolves.toEqual({ type: 'cancel' });
     expect(cancel).toHaveBeenCalledWith(open.mock.calls[0][0].requestId);
+    expect(measure).not.toHaveBeenCalled();
     expect(overlay.open).not.toHaveBeenCalled();
   });
 });

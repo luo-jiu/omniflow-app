@@ -97,6 +97,7 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-card {
+    position: relative;
     align-self: start;
     min-width: 0;
     display: flex;

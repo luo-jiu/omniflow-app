@@ -29,6 +29,9 @@ import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
+import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import type {
   FileViewerSubtitleSource,
   FileViewerVideoPlaylist,
@@ -313,6 +316,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
+  const fileLabelMenuItems = useFileLabelMenuItems();
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
+  const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
+  const setViewport = useCallback((element: HTMLDivElement | null) => {
+    viewportRef.current = element;
+    containerRef(element);
+  }, [containerRef, viewportRef]);
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -530,6 +540,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           });
         },
       },
+      ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
         label: '属性',
@@ -550,7 +561,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       },
     ];
     openMenu(event, items);
-  }, [canSelectCard, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
+  }, [canSelectCard, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
 
   const resolveCardCoverUrls = useCallback(async (
     inputCards: VideoArchiveCard[],
@@ -991,7 +1002,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   return (
     <VideoArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="landscape">
-      <div className="table-surface" ref={viewportRef as React.RefObject<HTMLDivElement>} aria-busy={listLoading}>
+      <div className="table-surface" ref={setViewport} aria-busy={listLoading}>
         {listLoading ? (
           <div className="state-wrap" />
         ) : error ? (
@@ -1003,6 +1014,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             <div className="cards-grid">
               {cards.map(card => {
                 const isCollection = card.cardKind === 'collection';
+                const labels = badgesByNode.get(card.id);
                 const previewTiles = isCollection ? collectionPreviews.get(card.id) : undefined;
                 const observedDuration = isCollection
                   ? undefined
@@ -1026,6 +1038,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                     }}
                     className={canSelectCard && selectedCardId === card.id ? 'archive-card is-selected' : 'archive-card'}
                     data-card-kind={card.cardKind}
+                    data-file-label-node-id={card.id}
                     data-collection-preview-id={isCollection && !card.coverUrl ? card.id : undefined}
                     role={canSelectCard ? 'button' : undefined}
                     tabIndex={canSelectCard ? 0 : undefined}
@@ -1033,6 +1046,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                     aria-pressed={canSelectCard ? selectedCardId === card.id : undefined}
                     aria-describedby={canSelectCard && summaryText ? summaryId : undefined}
                     onClick={canSelectCard ? () => setSelectedCardId(card.id) : undefined}
+                    onPointerEnter={() => prefetchFileLabels(card.id)}
+                    onFocus={() => prefetchFileLabels(card.id)}
                     onContextMenu={(e) => openCardContextMenu(e, card)}
                     onDoubleClick={() => {
                       void handleOpenCard(card);
@@ -1091,9 +1106,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                       )}
                     </div>
                     <div className="card-meta">
-                      <p className="card-title" title={card.title}>{card.title}</p>
+                      <div className="card-title-line">
+                        <p className="card-title" title={card.title}>{card.title}</p>
+                        {isList && <FileLabelDots tags={labels} />}
+                      </div>
                       {isList && summary}
                     </div>
+                    {!isList && <CardFileLabelDots tags={labels} />}
                   </article>
                 );
               })}

@@ -2,6 +2,20 @@ import styled from 'styled-components'
 import { interactiveItemStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
 import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
 
+export const DIRECTORY_SECTION_FONT_SIZE = '13px';
+
+export const DirectorySectionHeading = styled.h2`
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--app-text-secondary);
+  font-size: ${DIRECTORY_SECTION_FONT_SIZE};
+  font-weight: 600;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
 export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   ${fileNodeIconStyles}
   position: relative;
@@ -48,6 +62,16 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   .tree-container::-webkit-scrollbar {
     width: 8px;
     height: 8px;
+  }
+
+  .tree-library-title {
+    padding: 0 10px 2px;
+  }
+
+  .tree-trailing-content {
+    position: sticky;
+    inset-inline-start: 0;
+    inline-size: 100%;
   }
 
   .tree-container::-webkit-scrollbar-track {
@@ -346,6 +370,10 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     text-overflow: initial;
     font-size: 13px !important;
     line-height: 17px;
+  }
+
+  .tree-node-label-dots {
+    margin-inline-start: 6px;
   }
 
   .tree-file-type-icon {

@@ -16,6 +16,7 @@ export const DIRECTORY_MENU_ACTION_PATHS = {
   'upload-folder': [ROUNDED_FOLDER_WITH_BADGE_PATH, uploadBadge],
   rename: ROUNDED_OUTLINE_PATHS.pencil,
   props: ROUNDED_OUTLINE_PATHS.info,
+  'file-labels': ['M2.8 7.15 7.27 2.7q.5-.5 1.21-.5h4.26q1.08 0 1.08 1.08v4.2q0 .72-.5 1.22l-4.46 4.48q-.78.78-1.56 0L2.8 8.71q-.78-.78 0-1.56Z', 'M10.95 5.06h.01'],
   download: ROUNDED_OUTLINE_PATHS.download,
   open: ['M6.75 3H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V9.25', 'M9 2.25h3.75a1 1 0 0 1 1 1V7m-.3-4.4L7 9'],
   'locate-in-tree': ['M1.75 7V5.25a2 2 0 0 1 2-2h2.4q.7 0 1.2.5l.65.65q.5.5 1.2.5H12a2 2 0 0 1 2 2v.35M1.75 7v4.6a2 2 0 0 0 2 2h4', 'M14.35 11.45a2.15 2.15 0 1 1-4.3 0 2.15 2.15 0 0 1 4.3 0ZM12.2 11.45h.02'],

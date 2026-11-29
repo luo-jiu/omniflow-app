@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
+import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import FileTabsBar from './FileTabsBar';
 
 const fileTab: FileViewerTab = {
@@ -17,6 +18,108 @@ const fileTab: FileViewerTab = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('updates a shared label tab in place and uses the same swatch in the overflow menu', () => {
+  const scrollTo = vi.fn();
+  const viewport = { clientWidth: 160, scrollWidth: 360, scrollLeft: 0, scrollTo, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+  const frameCallbacks: FrameRequestCallback[] = [];
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    setTimeout: vi.fn(() => 1),
+    clearTimeout: vi.fn(),
+    requestAnimationFrame: (callback: FrameRequestCallback) => frameCallbacks.push(callback),
+    cancelAnimationFrame: vi.fn(),
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+
+  const labelId = 'system:file-labels';
+  const settings = { id: 'system:settings', title: '设置', active: false, onActivate: vi.fn(), onClose: vi.fn() };
+  const onLabelClose = vi.fn();
+  const onLabelActivate = vi.fn();
+  const onFileAction = vi.fn();
+  const render = (title: string, color: string, showLabel = true) => {
+    const label = {
+      id: labelId,
+      title,
+      icon: <FileLabelSwatch color={color} />,
+      compactIcon: true,
+      active: true,
+      onActivate: onLabelActivate,
+      onClose: onLabelClose,
+    };
+    return <FileTabsBar
+      tabs={[]}
+      extraTabs={showLabel ? [settings, label] : [settings]}
+      activeTabId={null}
+      onActivate={onFileAction}
+      onClose={onFileAction}
+      onReorder={onFileAction}
+    />;
+  };
+
+  let labelWidth = 88;
+  let view!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    view = TestRenderer.create(render('红色', '#FF5E63'), {
+      createNodeMock: ({ type, props }) => {
+        if (props['data-file-tab-id'] === labelId) return { offsetLeft: 92, get offsetWidth() { return labelWidth; } };
+        if (props['data-file-tab-id'] === settings.id) return { offsetLeft: 0, offsetWidth: 88 };
+        if (props.className === 'tabs-top-scroll') return { scrollLeft: 0 };
+        return type === 'div' ? viewport : null;
+      },
+    });
+  });
+
+  const tab = (id: string) => view.root.find(node => node.type === 'div' && node.props['data-file-tab-id'] === id);
+  const swatch = (container: TestRenderer.ReactTestInstance, color: string) => container.findAll(node => (
+    node.type === 'span' && node.props.style?.['--file-label-fill'] === color && node.props['aria-hidden'] === 'true'
+  ));
+  const runFrames = () => act(() => frameCallbacks.splice(0).forEach(callback => callback(0)));
+
+  try {
+    expect(tab(labelId).props.title).toBe('红色');
+    expect(swatch(tab(labelId), '#FF5E63').map(node => node.props.style)).toEqual([
+      expect.objectContaining({ width: 12, height: 12 }),
+    ]);
+    expect(tab(settings.id).findAllByProps({ title: '系统' }).length).toBeGreaterThan(0);
+    runFrames();
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 70, behavior: 'smooth' });
+
+    const longTitle = '这是一个很长的自定义文件标签名称';
+    labelWidth = 178;
+    act(() => view.update(render(longTitle, '#3885DB')));
+    runFrames();
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 92, behavior: 'smooth' });
+    expect(tab(labelId).props.title).toBe(longTitle);
+    expect(swatch(tab(labelId), '#FF5E63')).toHaveLength(0);
+    expect(swatch(tab(labelId), '#3885DB')).toHaveLength(1);
+
+    act(() => view.root.find(node => node.type === 'button' && node.props['aria-label'] === '更多标签').props.onClick());
+    expect(swatch(view.root, '#3885DB')).toHaveLength(2);
+    expect(view.root.findAll(node => node.type === 'span' && node.props.title === longTitle)).toHaveLength(1);
+
+    const close = () => tab(labelId).find(node => node.type === 'button' && node.props['aria-label'] === '关闭标签');
+    act(() => {
+      close().props.onClick({ stopPropagation: vi.fn() });
+      view.update(render(longTitle, '#3885DB', false));
+    });
+    expect(onLabelClose).toHaveBeenCalledOnce();
+    expect(onFileAction).not.toHaveBeenCalled();
+    expect(close().props.disabled).toBe(true);
+
+    act(() => view.update(render('橙色', '#FF9F45')));
+    expect(tab(labelId).props.title).toBe('橙色');
+    expect(close().props.disabled).toBe(false);
+    expect(swatch(tab(labelId), '#FF9F45')).toHaveLength(1);
+    expect(swatch(tab(labelId), '#3885DB')).toHaveLength(0);
+  } finally {
+    act(() => view.unmount());
+  }
 });
 
 describe('workspace tab right-click routing', () => {

@@ -2,7 +2,9 @@ import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 
 import { Toast } from '@douyinfe/semi-ui';
 import { openNativeMenu } from '@/service/overlay/native-menu.api';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
+import { resolveFileLabelPresetAction } from '@/shared/file-label-presets';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import type { FileLabelMenuPaletteItem } from './file-label-menu-palette';
 
 export { default as ViewerContextMenu } from './viewer-context-menu-fallback';
 
@@ -15,7 +17,7 @@ type ViewerMenuAction = {
   onClick: () => void | Promise<void>;
 };
 
-export type ViewerMenuItem = ViewerMenuAction | { type: 'divider'; key: string };
+export type ViewerMenuItem = ViewerMenuAction | { type: 'divider'; key: string } | FileLabelMenuPaletteItem;
 
 export interface ViewerMenuFallback {
   x: number;
@@ -23,7 +25,7 @@ export interface ViewerMenuFallback {
   items: ViewerMenuItem[];
 }
 
-export function useViewerContextMenu(active: boolean, resourceKey: number | string | null, libraryId: number | null, reloadToken?: number) {
+export function useViewerContextMenu(active: boolean, resourceKey: unknown, libraryId: number | null, reloadToken?: number) {
   const nativeRef = useRef<ReturnType<typeof openNativeMenu>>(null);
   const menuVersionRef = useRef(0);
   const [fallback, setFallback] = useState<ViewerMenuFallback | null>(null);
@@ -45,19 +47,19 @@ export function useViewerContextMenu(active: boolean, resourceKey: number | stri
     setFallback(null);
   }, [cancelPendingMenu]);
 
-  const openMenu = useCallback((event: MouseEvent, items: ViewerMenuItem[]) => {
+  const openMenu = useCallback((event: MouseEvent, items: ViewerMenuItem[], position?: { x: number; y: number }) => {
     event.preventDefault();
     event.stopPropagation();
     if (!active || items.length === 0) return;
 
     closeMenu();
     const version = menuVersionRef.current;
-    const { clientX: x, clientY: y } = event;
-    const select = async (item: ViewerMenuAction) => {
-      if (menuVersionRef.current !== version || item.disabled) return;
+    const { x, y } = position ?? { x: event.clientX, y: event.clientY };
+    const select = async (action: ViewerMenuAction['onClick']) => {
+      if (menuVersionRef.current !== version) return;
       closeMenu();
       try {
-        await item.onClick();
+        await action();
       } catch (error) {
         runtimeLogger.error('查看器菜单操作失败:', error);
         Toast.error(error instanceof Error ? error.message : '操作失败');
@@ -66,13 +68,19 @@ export function useViewerContextMenu(active: boolean, resourceKey: number | stri
     const showFallback = () => {
       setFallback({
         x, y,
-        items: items.map(item => 'type' in item ? item : { ...item, onClick: () => select(item) }),
+        items: items.map(item => {
+          if (!('type' in item)) return { ...item, onClick: () => item.disabled ? undefined : select(item.onClick) };
+          if (item.type === 'divider') return item;
+          return { ...item, onSelect: presetKey => select(() => item.onSelect(presetKey)) };
+        }),
       });
     };
     const native = openNativeMenu({
       x, y, iconTheme: 'material',
-      items: items.map(item => 'type' in item ? item : {
-        key: item.key, label: item.label, actionIcon: item.actionIcon, disabled: item.disabled,
+      items: items.map(item => {
+        if (!('type' in item)) return { key: item.key, label: item.label, actionIcon: item.actionIcon, disabled: item.disabled };
+        if (item.type === 'divider') return item;
+        return { key: item.key, type: item.type, checkedPresets: item.checkedPresets };
       }),
     });
     if (!native) {
@@ -86,7 +94,15 @@ export function useViewerContextMenu(active: boolean, resourceKey: number | stri
       nativeRef.current = null;
       if (result.type !== 'action') return;
       const item = items.find(candidate => candidate.key === result.key);
-      if (item && !('type' in item)) void select(item);
+      if (item && !('type' in item) && !item.disabled) {
+        void select(item.onClick);
+        return;
+      }
+      const presetKey = resolveFileLabelPresetAction(result.key);
+      if (presetKey) {
+        const palette = items.find(candidate => 'type' in candidate && candidate.type === 'file-label-palette');
+        if (palette && 'type' in palette && palette.type === 'file-label-palette') void select(() => palette.onSelect(presetKey));
+      }
     }, error => {
       if (nativeRef.current !== native || menuVersionRef.current !== version) return;
       nativeRef.current = null;

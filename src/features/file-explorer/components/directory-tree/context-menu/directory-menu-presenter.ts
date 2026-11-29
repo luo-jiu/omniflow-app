@@ -6,9 +6,10 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { buildDirectoryMenuItems, resolveDirectoryMenuAction, type DirectoryMenuItem } from './directory-menu-items';
 
 const cancelledResult = { type: 'cancel' } as const;
+type OverlayPlacement = Pick<DirectoryContextMenuOverlayProps, 'boundaryRect' | 'position' | 'submenuPreferredHorizontal'>;
 
 function toNativeMenuItem(item: DirectoryMenuItem): NativeDirectoryMenuItem {
-  if ('type' in item) return { key: item.key, type: 'divider' };
+  if ('type' in item) return item;
   const actionIcon = item.actionIcon ? { actionIcon: item.actionIcon } : {};
   if ('children' in item) {
     return { key: item.key, label: item.label, children: item.children.map(toNativeMenuItem), ...actionIcon };
@@ -23,13 +24,18 @@ function toNativeMenuItem(item: DirectoryMenuItem): NativeDirectoryMenuItem {
   };
 }
 
-export function openDirectoryContextMenu(props: DirectoryContextMenuOverlayProps, iconTheme: DirectoryMenuIconTheme): {
+export function openDirectoryContextMenu(
+  props: Omit<DirectoryContextMenuOverlayProps, keyof OverlayPlacement>,
+  iconTheme: DirectoryMenuIconTheme,
+  getOverlayPlacement: () => OverlayPlacement,
+): {
   result: Promise<DirectoryContextMenuResult>;
   cancel: () => Promise<boolean>;
 } {
   const items = buildDirectoryMenuItems(props);
+  const openFallback = () => openOverlaySession('directory-context-menu', { ...props, ...getOverlayPlacement() });
   const nativeMenu = openNativeMenu({ x: props.x, y: props.y, iconTheme, items: items.map(toNativeMenuItem) });
-  if (!nativeMenu) return openOverlaySession('directory-context-menu', props);
+  if (!nativeMenu) return openFallback();
   let cancelled = false;
   let fallback: OverlaySession<'directory-context-menu'> | undefined;
   return {
@@ -43,7 +49,7 @@ export function openDirectoryContextMenu(props: DirectoryContextMenuOverlayProps
       }, (error: unknown) => {
         if (cancelled) return cancelledResult;
         runtimeLogger.warn('原生目录菜单打开失败，使用浮层菜单:', error);
-        fallback = openOverlaySession('directory-context-menu', props);
+        fallback = openFallback();
         return fallback.result;
       }),
     cancel: () => {

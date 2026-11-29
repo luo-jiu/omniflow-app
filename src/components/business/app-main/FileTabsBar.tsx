@@ -28,6 +28,8 @@ interface FileTabsBarProps {
 export type FileTabsBarExtraTab = {
   id: string;
   title: string;
+  icon?: React.ReactNode;
+  compactIcon?: boolean;
   active: boolean;
   onActivate: () => void;
   onClose: () => void;
@@ -357,7 +359,7 @@ const TabButton = styled.div<{
   }
 `;
 
-const TabIconSlot = styled.span`
+const TabIconSlot = styled.span<{ $compact?: boolean }>`
   ${fileNodeIconStyles}
   flex-shrink: 0;
   width: var(--tree-node-icon-size);
@@ -365,6 +367,11 @@ const TabIconSlot = styled.span`
   display: inline-flex;
   align-items: center;
   justify-content: center;
+
+  ${({ $compact }) => $compact ? `
+    width: auto;
+    padding-inline-end: 1px;
+  ` : ''}
 `;
 
 const TabSlot = styled.div`
@@ -474,10 +481,15 @@ function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; showTool
   );
 }
 
-function SystemTabIcon({ showTooltip = true }: { showTooltip?: boolean }) {
+function ExtraTabIcon({ tab, showTooltip = true }: { tab: FileTabsBarExtraTab; showTooltip?: boolean }) {
+  const hasCustomIcon = tab.icon != null;
   return (
-    <TabIconSlot title={showTooltip ? '系统' : undefined}>
-      {getFileNodeIcon('env', '.env')}
+    <TabIconSlot
+      $compact={hasCustomIcon && tab.compactIcon}
+      title={showTooltip && !hasCustomIcon ? '系统' : undefined}
+      aria-hidden={hasCustomIcon || undefined}
+    >
+      {tab.icon ?? getFileNodeIcon('env', '.env')}
     </TabIconSlot>
   );
 }
@@ -753,10 +765,11 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       ...baseTabItems.filter(item => !usedIds.has(item.id)),
     ];
   }, [baseTabItems, itemOrder]);
-  const activeExtraTabId = React.useMemo(() => (
-    extraTabs.find(tab => tab.active)?.id ?? null
+  const activeExtraTab = React.useMemo(() => (
+    extraTabs.find(tab => tab.active)
   ), [extraTabs]);
-  const activeScrollTargetId = activeTabId ?? activeExtraTabId;
+  const activeScrollTargetId = activeTabId ?? activeExtraTab?.id ?? null;
+  const activeExtraTabTitle = activeTabId === null ? activeExtraTab?.title : undefined;
   const overflowInset = tabItems.length > 1 ? TAB_OVERFLOW_BUTTON_WIDTH : 0;
   const tabEndPadding = overflowInset ? overflowInset + 5 : TAB_STRIP_START_PADDING;
   const blurMasks = React.useMemo(() => {
@@ -945,7 +958,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       updateScrollIndicators();
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [activeScrollTargetId, overflowInset, tabItems.length, updateScrollIndicators]);
+  }, [activeExtraTabTitle, activeScrollTargetId, overflowInset, tabItems.length, updateScrollIndicators]);
 
   const overflowItems = React.useMemo(() => {
     if (overflowMenuTabIds.length === 0) return [] as FileTabsBarItem[];
@@ -1276,7 +1289,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                   clearTabSampleTimer();
                 }}
               >
-                {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <SystemTabIcon showTooltip={showHoverHints} />}
+                {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <ExtraTabIcon tab={item.tab} showTooltip={showHoverHints} />}
                 <Name data-file-tab-name>{name}</Name>
                 <CloseButton
                   type="button"
@@ -1337,7 +1350,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                           setOverflowMenuOpen(false);
                         }}
                       >
-                        <SystemTabIcon />
+                        <ExtraTabIcon tab={item.tab} />
                         <Name title={item.tab.title}>{item.tab.title}</Name>
                       </OverflowMenuItem>
                     );
@@ -1373,7 +1386,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
           $suspendHover
           style={{ width: dragPreview.width }}
         >
-          {draggingItem.kind === 'file' ? <FileTabIcon tab={draggingItem.tab} showTooltip={false} /> : <SystemTabIcon showTooltip={false} />}
+          {draggingItem.kind === 'file' ? <FileTabIcon tab={draggingItem.tab} showTooltip={false} /> : <ExtraTabIcon tab={draggingItem.tab} showTooltip={false} />}
           <Name>{draggingItem.kind === 'file' ? getDisplayName(draggingItem.tab) : draggingItem.tab.title}</Name>
           <CloseButton as="span">
             <OutlineIcon name="close" variant="rounded" inheritColor />

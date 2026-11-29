@@ -87,6 +87,19 @@ export const resolveNodeType = (node: any): 'dir' | 'file' => {
   return type === 'file' || type === '1' || node?.isLeaf === true ? 'file' : 'dir';
 };
 
+export function areLoadedFileNodes(nodes: any[], nodeIds: readonly number[]): boolean {
+  const remaining = new Set(nodeIds);
+  const visit = (branch: any[]): boolean => {
+    for (const node of branch) {
+      if (remaining.size === 0) break;
+      if (remaining.delete(node.id) && resolveNodeType(node) !== 'file') return false;
+      if (node.children?.length && !visit(node.children)) return false;
+    }
+    return true;
+  };
+  return visit(nodes) && remaining.size === 0;
+}
+
 export const resolveNodeBaseName = (node: any): string =>
   String(node?.data?.rawName || node?.name || node?.label || '').trim();
 

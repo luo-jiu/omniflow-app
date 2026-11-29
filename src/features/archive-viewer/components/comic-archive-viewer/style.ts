@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
 import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
@@ -90,6 +91,10 @@ export const ComicArchiveViewerWrapper = styled.div`
     aspect-ratio: 4 / 3;
   }
 
+  .card-title-row {
+    display: contents;
+  }
+
   .card-title {
     min-height: 63px;
     max-height: 63px;
@@ -172,6 +177,10 @@ export const ComicArchiveViewerWrapper = styled.div`
     max-inline-size: 256px;
   }
 
+  .archive-card:has(> [data-file-label-dots]) .card-meta {
+    padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
+  }
+
   &:is([data-view-mode='list'], [data-view-mode='compact']) {
     .card-bg-empty {
       display: grid;
@@ -181,8 +190,18 @@ export const ComicArchiveViewerWrapper = styled.div`
   }
 
   &[data-view-mode='list'] {
-    .card-title {
+    .card-title-row {
       order: -1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 30px;
+      align-items: center;
+      align-self: stretch;
+      min-width: 0;
+      gap: 6px;
+    }
+
+    .card-title {
+      min-width: 0;
       min-height: 0;
       max-height: none;
       max-width: 100%;

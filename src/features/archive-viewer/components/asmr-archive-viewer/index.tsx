@@ -26,6 +26,9 @@ import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
+import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import {
   ARCHIVE_CARD_SESSION_ESTIMATED_BYTES,
   ARCHIVE_CARD_SESSION_SCHEMA_VERSION,
@@ -283,10 +286,13 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const { viewportRef, wrapperStyle } = useArchiveCardGrid({ baseCardWidth: 275, gridGap: 15 });
   const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
   const isCompact = viewMode === 'compact';
+  const isList = viewMode === 'list';
   const canSelectCards = viewMode !== 'grid';
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const fileLabelMenuItems = useFileLabelMenuItems();
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -294,13 +300,19 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const [cards, setCards] = useState<AsmrArchiveCard[]>([]);
   const cardScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
   const loadedCardsScope = useRef<string | null>(null);
+  const hasCurrentCards = active && !listLoading && !error && loadedCardsScope.current === cardScopeKey;
+  const { containerRef: fileLabelContainerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, hasCurrentCards);
+  const setViewport = useCallback((element: HTMLElement | null) => {
+    viewportRef.current = element;
+    fileLabelContainerRef(element);
+  }, [fileLabelContainerRef, viewportRef]);
   const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
     viewportRef,
     libraryId,
     accountScope,
     folderNodeId,
     reloadToken,
-    active: active && !listLoading && !error && loadedCardsScope.current === cardScopeKey,
+    active: hasCurrentCards,
     cards,
   });
   const [, setTotal] = useState(0);
@@ -465,6 +477,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
       },
+      ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
         label: '属性',
@@ -481,7 +494,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
       },
     ];
     openMenu(event, items);
-  }, [canSelectCards, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
+  }, [canSelectCards, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -973,7 +986,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
 
   return (
     <AsmrArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="landscape">
-      <section className="table-surface" ref={viewportRef} aria-busy={listLoading}>
+      <section className="table-surface" ref={setViewport} aria-busy={listLoading}>
         {listLoading ? (
           <div className="state-wrap" />
         ) : error ? (
@@ -985,10 +998,12 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
             <div className="cards-grid">
               {cards.map(card => {
                 const cover = getCover(card.coverNodeId);
+                const fileLabels = badgesByNode.get(card.id);
                 return <article
                   key={card.id}
                   className={canSelectCards && selectedCardId === card.id ? 'archive-card is-selected' : 'archive-card'}
                   data-cover-node-id={card.coverNodeId ?? undefined}
+                  data-file-label-node-id={card.id}
                   role={canSelectCards ? 'button' : undefined}
                   tabIndex={canSelectCards ? 0 : undefined}
                   aria-label={canSelectCards ? card.title : undefined}
@@ -1001,6 +1016,8 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                     }
                   }}
                   onClick={canSelectCards ? () => setSelectedCardId(card.id) : undefined}
+                  onPointerEnter={() => prefetchFileLabels(card.id)}
+                  onFocus={() => prefetchFileLabels(card.id)}
                   onContextMenu={(e) => openCardContextMenu(e, card)}
                   onDoubleClick={() => handleOpenCard(card)}
                   onKeyDown={canSelectCards ? (event) => {
@@ -1030,7 +1047,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                   </div>
                   <div className="card-meta">
                     <div className="card-title" title={card.title}>
-                      {card.title}
+                      <span>{card.title}</span>
                     </div>
                     {(!isCompact || card.tags.length > 0) && (
                       <div className="card-tag-slot">
@@ -1055,6 +1072,13 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                       </div>
                     )}
                   </div>
+                  {isList ? (
+                    <div className="card-file-labels">
+                      <FileLabelDots tags={fileLabels} />
+                    </div>
+                  ) : (
+                    <CardFileLabelDots tags={fileLabels} />
+                  )}
                 </article>;
               })}
             </div>

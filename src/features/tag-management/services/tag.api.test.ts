@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/service/request/ipcRequest', () => ({ ipcRequest: mocks.request }));
-import { createLibraryTag, deleteLibraryTag, queryLibraryTags, readNodeTags, updateLibraryTag, updateNodeTags } from './tag.api';
+import { createLibraryTag, deleteLibraryTag, queryLibraryTags, readNodeFileLabelBadges, readNodeTags, updateLibraryTag, updateNodeTags } from './tag.api';
 
 describe('library tag API', () => {
   beforeEach(() => { mocks.request.mockReset(); });
@@ -68,5 +68,31 @@ describe('library tag API', () => {
     expect(await updateNodeTags(9, { libraryId: 3, addTagIds: [8], removeTagIds: [], dryRun: true })).toEqual(state);
     expect(mocks.request.mock.calls[0][0]).toBe('/v1/nodes/9/tags?dryRun=true');
     expect(JSON.parse(mocks.request.mock.calls[0][1].body)).toEqual({ libraryId: 3, addTagIds: [8], removeTagIds: [] });
+  });
+  it('scopes preset definitions and rejects a content tag in a file-label page', async () => {
+    const entries = [{ id: 8, libraryId: 3, name: '红色', usage: 'file_label', presetKey: 'red' }];
+    mocks.request.mockResolvedValueOnce({ data: { entries, hasMore: false } });
+    await expect(queryLibraryTags({ libraryId: 3, usage: 'file_label', presetsOnly: true, limit: 7 })).resolves.toMatchObject({ entries });
+    expect(mocks.request.mock.calls[0][0]).toBe('/v1/tags?libraryId=3&limit=7&usage=file_label&presetsOnly=1');
+    mocks.request.mockResolvedValueOnce({ data: { entries: [{ ...entries[0], usage: 'content' }], hasMore: false } });
+    await expect(queryLibraryTags({ libraryId: 3, usage: 'file_label' })).rejects.toThrow('用途');
+    mocks.request.mockResolvedValueOnce({ data: entries[0] });
+    await createLibraryTag(3, { name: '红色', usage: 'file_label', presetKey: 'red', color: '#e34d59' });
+    expect(JSON.parse(mocks.request.mock.calls[2][1].body)).toMatchObject({ libraryId: 3, usage: 'file_label', presetKey: 'red' });
+  });
+  it('queries badges only for specified nodes and rejects an unrelated node in the response', async () => {
+    const entries = [{ nodeId: 12, tags: [{ id: 8, name: '红色', color: '#e34d59', presetKey: 'red' }] }];
+    mocks.request.mockResolvedValueOnce({ data: { entries } });
+    await expect(readNodeFileLabelBadges(3, [12, 13, 12])).resolves.toEqual(entries);
+    expect(mocks.request.mock.calls[0][0]).toBe('/v1/nodes/file-labels?libraryId=3&nodeIds=12%2C13');
+    await expect(readNodeFileLabelBadges(3, [])).resolves.toEqual([]);
+    mocks.request.mockResolvedValueOnce({ data: { entries } });
+    await expect(readNodeFileLabelBadges(3, [13])).rejects.toThrow('有效的文件标签');
+  });
+  it('passes an optional node read usage without changing the tag receipt', async () => {
+    const state = { nodeId: 9, libraryId: 3, parentId: 5, tagIds: [8], affectedParentIds: [5], dryRun: false };
+    mocks.request.mockResolvedValueOnce({ data: state });
+    await expect(readNodeTags(9, 3, 'content')).resolves.toEqual(state);
+    expect(mocks.request.mock.calls[0][0]).toBe('/v1/nodes/9/tags?libraryId=3&usage=content');
   });
 });

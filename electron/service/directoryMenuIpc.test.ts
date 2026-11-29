@@ -7,12 +7,16 @@ import {
   type NativeDirectoryMenuRequest,
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
+import { FILE_LABEL_PRESETS } from '../../src/shared/file-label-presets';
 
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>(),
   buildFromTemplate: vi.fn(),
   getDirectoryMenuIcon: vi.fn(),
   getDirectoryMenuActionIcon: vi.fn(),
+  getFileLabelMenuIcon: vi.fn(),
+  preloadFileLabelMenu: vi.fn(),
+  prepareFileLabelMenu: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -27,6 +31,11 @@ vi.mock('electron', () => ({
 vi.mock('./directoryMenuIcons', () => ({
   getDirectoryMenuActionIcon: electron.getDirectoryMenuActionIcon,
   getDirectoryMenuIcon: electron.getDirectoryMenuIcon,
+  getFileLabelMenuIcon: electron.getFileLabelMenuIcon,
+}));
+vi.mock('../platform/macos/fileLabelMenu', () => ({
+  preloadFileLabelMenu: electron.preloadFileLabelMenu,
+  prepareFileLabelMenu: electron.prepareFileLabelMenu,
 }));
 
 import { registerDirectoryMenuIpcHandlers } from './directoryMenuIpc';
@@ -99,6 +108,9 @@ describe('native directory context menu', () => {
     });
     electron.getDirectoryMenuIcon.mockReset().mockReturnValue({});
     electron.getDirectoryMenuActionIcon.mockReset().mockReturnValue({ template: true });
+    electron.getFileLabelMenuIcon.mockReset().mockImplementation((preset, checked) => ({ color: preset.color, checked }));
+    electron.preloadFileLabelMenu.mockClear();
+    electron.prepareFileLabelMenu.mockReset();
     registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow as unknown as BrowserWindow });
   });
 
@@ -117,6 +129,8 @@ describe('native directory context menu', () => {
   }
 
   it('opens in the owner window at local zoom-adjusted points without macOS Services', async () => {
+    expect(electron.preloadFileLabelMenu).toHaveBeenCalledOnce();
+    expect(electron.prepareFileLabelMenu).not.toHaveBeenCalled();
     const result = open();
     expect(popup()).toMatchObject({ window: owner, x: 150, y: 339 });
     expect(popup()).not.toHaveProperty('frame');
@@ -161,6 +175,55 @@ describe('native directory context menu', () => {
     await expect(result).resolves.toEqual({ type: 'action', key: 'audio' });
   });
 
+  it('builds an inline native palette and returns the selected preset through its original owner', async () => {
+    const release = vi.fn();
+    electron.prepareFileLabelMenu.mockReturnValue({ marker: 'this-palette', release });
+    const result = open({ ...request(), items: [
+      { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: ['green', 'blue'] },
+      { key: 'file-labels', label: '标签…' },
+    ] });
+    const [palette, manager] = menus[0].template;
+    expect(palette.type).toBe('palette');
+    expect(palette.toolTip).toBe('this-palette');
+    expect(manager.toolTip).toBeUndefined();
+    expect(electron.prepareFileLabelMenu).toHaveBeenCalledWith(['green', 'blue']);
+    expect(manager.label).toBe('标签…');
+    const colors = palette.submenu as MenuItemConstructorOptions[];
+    expect(colors.map(({ label, toolTip, checked, icon, type }) => ({ label, toolTip, checked, icon, type })))
+      .toEqual(FILE_LABEL_PRESETS.map(({ name, color, presetKey }) => {
+        const checked = presetKey === 'green' || presetKey === 'blue';
+        return { label: name, toolTip: name, checked, icon: { color, checked }, type: 'checkbox' };
+      }));
+    itemClick(colors[4]);
+    itemClick(colors[3]);
+    popup().callback?.();
+    await expect(result).resolves.toEqual({ type: 'action', key: 'file-label-preset:blue' });
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('disarms the color palette if menu construction fails', async () => {
+    const release = vi.fn();
+    electron.prepareFileLabelMenu.mockReturnValue({ marker: 'this-palette', release });
+    electron.buildFromTemplate.mockImplementationOnce(() => { throw Error('cannot build'); });
+    await expect(open({ ...request(), items: [
+      { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: [] },
+    ] })).rejects.toThrow('cannot build');
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves named color commands if native image rasterization fails', async () => {
+    electron.getFileLabelMenuIcon.mockReturnValueOnce(undefined);
+    const result = open({ ...request(), items: [
+      { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: [] },
+    ] });
+    const [palette] = menus[0].template;
+    expect(palette).toMatchObject({ type: 'submenu', label: '标签颜色' });
+    const colors = palette.submenu as MenuItemConstructorOptions[];
+    expect(colors[0].label).toBe('红色');
+    itemClick(colors[0]);
+    await expect(result).resolves.toEqual({ type: 'action', key: 'file-label-preset:red' });
+  });
+
   it.each([
     'minimal-colored-outline-light', 'minimal-colored-outline-dark',
     'minimal-soft-fill-light', 'minimal-soft-fill-dark',
@@ -188,6 +251,7 @@ describe('native directory context menu', () => {
     const result = open();
     let tooDeep: unknown = { key: 'leaf', label: 'Item' };
     for (let depth = 0; depth < 5; depth++) tooDeep = { key: 'branch', label: 'Branch', children: [tooDeep] };
+    const palette = { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: [] };
     const malformed = [
       { ...request('other'), x: Infinity },
       { ...request('other'), items: [{ key: 'x', label: 'x'.repeat(257) }] },
@@ -201,6 +265,15 @@ describe('native directory context menu', () => {
       { ...request('other'), items: [{ key: 'x', label: 'Item', icon: '/tmp/icon.png' }] },
       { ...request('other'), iconTheme: '/tmp/icons' },
       { ...request('other'), items: [{ key: 'x', label: 'One' }, { key: 'x', label: 'Two' }] },
+      { ...request('other'), items: [{ ...palette, key: 'other' }] },
+      { ...request('other'), items: [{ ...palette, checkedPresets: 'red' }] },
+      { ...request('other'), items: [{ ...palette, checkedPresets: ['red', 'red'] }] },
+      { ...request('other'), items: [{ ...palette, checkedPresets: ['red', '__proto__'] }] },
+      { ...request('other'), items: [{ ...palette, icon: '/tmp/path' }] },
+      { ...request('other'), items: [palette, palette] },
+      { ...request('other'), items: [{ key: 'file-label-preset:red', label: 'Item' }] },
+      { ...request('other'), items: [{ key: 'x', label: 'Group', children: [palette] }] },
+      { ...request('other'), items: [...Array.from({ length: 249 }, (_, n) => ({ key: String(n), label: 'Item' })), palette] },
     ];
     for (const input of malformed) expect(() => open(input)).toThrow('request');
     expect(() => open()).toThrow('already exists');

@@ -1,17 +1,19 @@
 # 标签管理前端说明
 
-更新时间：2026-10-02
+更新时间：2026-11-29
 
-适用范围：`src/features/tag-management`、`src/views/tag-management`、资源标签选择器与节点直接标签 API。
+适用范围：`src/features/tag-management`、`src/views/tag-management`、`src/features/file-labels`、资源标签选择器与节点直接标签 API。
 
 ## 1. 当前结构
 
-内容标签属于资料库。标签管理页面管理当前所选资料库的词表，节点标签以 `node_tag_rel` 为权威关系；标签与内置类型、归档模式分别表达内容分类和资源组织形式。
+文件标签和内容标签都属于资料库，节点标签以 `node_tag_rel` 为权威关系。标签与内置类型、归档模式分别表达条目标记、内容分类和资源组织形式。
 
 标签定义核心字段：
 
 - `id / libraryId`：稳定标识和所属资料库。
 - `name`：标签名称。
+- `usage` 区分文件标签（`file_label`）和内容标签（`content`）。旧标签默认为内容标签。
+- `presetKey` 是文件标签的可选预设标识。红、橙、黄、绿、蓝、靛、紫在侧栏和右键选择器中使用同一份顺序和色板。未创建的预设先显示为可选择的颜色，首次保存绑定时创建库内定义。
 - `dimension`：可选分类；`custom` 在界面显示为“未分类”。内置选项提供作者、语言、题材、系列等建议，也支持输入自定义分类（包括中文）。
 - `color / textColor`：标签自身的主色与可选文字色。
 - `description / sortOrder / enabled`：说明、排序和是否允许新选取。
@@ -28,11 +30,12 @@
 
 | 方法 | 契约 |
 | --- | --- |
-| `queryLibraryTags(input)` | `GET /v1/tags`，必传 `libraryId`，可传 `keyword / dimension / limit / cursor / ids / nodeId / enabled`；返回 `{ entries, hasMore, nextCursor? }` |
-| `createLibraryTag(libraryId, payload)` | `POST /v1/tags`，资料库和核心定义字段写入 body |
+| `queryLibraryTags(input)` | `GET /v1/tags`，必传 `libraryId`，可传 `keyword / dimension / usage / presetsOnly / limit / cursor / ids / nodeId / enabled`，返回 `{ entries, hasMore, nextCursor? }` |
+| `createLibraryTag(libraryId, payload)` | `POST /v1/tags`，资料库和核心定义字段写入 body。预设创建携带 `usage: file_label` 和 `presetKey` |
 | `updateLibraryTag(libraryId, id, patch)` | `PUT /v1/tags/:id`，真实补丁语义；启停仅发送 `libraryId + enabled`，避免覆盖其他窗口刚修改的字段 |
 | `deleteLibraryTag(libraryId, id)` | `DELETE /v1/tags/:id?libraryId=...` |
-| `readNodeTags(nodeId, libraryId)` | `GET /v1/nodes/:id/tags?libraryId=...`，返回权威直接标签 ID 与节点范围 |
+| `readNodeTags(nodeId, libraryId, usage?)` | `GET /v1/nodes/:id/tags?libraryId=...`，可传 `usage`，返回权威直接标签 ID 与节点范围 |
+| `readNodeFileLabelBadges(libraryId, nodeIds)` | `GET /v1/nodes/file-labels`，每次最多 100 个明确节点，返回带有文件标签的节点及其标签 ID、名称和颜色。每个节点的标签按绑定时间从新到旧返回，同一时间按绑定 ID 倒序 |
 | `updateNodeTags(nodeId, input)` | `PATCH /v1/nodes/:id/tags`，body 为 `libraryId / addTagIds / removeTagIds`；可选 `dryRun` 转为 query `?dryRun=true` 并解包预演回执，返回最终标签关系状态 |
 
 分页默认 50、最大 100。前端传递服务端游标，不推算总数，不自动循环读完词表。关键词由服务端筛选；前端输入仅做 250 ms 防抖。每页返回的标签必须属于请求资料库，继续分页必须有有效游标，错误响应不能降级为“空列表”。旧定义由服务端授权投影为当前库的 `libraryId + legacy:true`；前端拒绝空或其他资料库的归属，不将遗留定义放入新增候选词表。
@@ -70,6 +73,12 @@
 - 停用、删除或无法补齐名称的关系仍保留 ID 回显；只有显式移除才产生删除动作，不能因为词表过滤而自动丢弃。
 - 切换资料库重建选择器，过期的候选和名称响应被忽略。
 - 选择器只管理选择草稿，持久化与节点刷新由调用方负责。
+
+目录树右键提供七种预设文件标签。macOS 14 及以上通过系统菜单中的横排色点直接打标。首个色点与上下菜单图标共用中心线，末个色点收在分割线右端以内。色点常态直径 12pt。鼠标移到色点时放大至 14pt 并显示添加或移除符号，移开后恢复常态。选区内全部节点已有某颜色时，点击该颜色统一移除。选区内缺少该颜色时，点击后只给缺少的节点添加。原生色板使用系统语义色，其余文件标签视图为七个预设使用对应的亮色与同色描边。旧默认色按预设键显示为新配色。自定义标签保留所选底色并自动生成描边。色点样式复用到菜单、目录树、侧栏、结果页及选择器。同一菜单的「标签…」打开渐进式分页的选择器，显示选定目标、搜索和完整标签列表。未选、部分已选、全部已选分别显示。选择器保留跨页草稿，并在保存时对照最新绑定提交每个节点的增删差量。浮层只处理显示和草稿，主窗口发起读取和写入，并在资料库或账号切换时取消会话。批量保存可能部分成功，未取得明确回执的节点先通过读取核对，结果仍未知时保持待核对状态。侧栏的「所有标签…」让其余文件标签与预设标签在同一列显示，滚动到末尾续页。显示全部标签时提供新建入口，选择标签直接进入结果页。
+
+归档条目、漫画单页、图集媒体列表及图片详情、ASMR 集合文件列表复用目录树的一级七色和下方的「标签…」。点击色点直接增删右键命中节点的文件标签。「标签…」提供自定义标签和完整选择器。视频文件从归档或媒体列表打标。查看器色点与右键勾选共用文件标签摘要，工作区按账号、后端和资料库持有缓存。查看器优先读取当前视口附近的节点，每批最多 100 个。指针进入或焦点进入也可预读目标，菜单直接使用已读摘要。标签写入后重新读取受影响的摘要，过期响应不能覆盖新结果。点击颜色时按最新绑定状态增删。
+
+目录树、侧栏、页签、选择器、归档、查看器和标签结果中的文件标签色点以直径 12px 为基准。渲染端用同一径向渐变绘制填色、深描边和圆周过渡。条目的色点直接显示在各自的行、卡片或图片表面，按服务端返回的绑定顺序取最近三个。相邻色点重叠半个直径，较新的在左侧并盖在较旧的前面，两枚之间露出底下表面的细弧。悬停可读取完整标签名称。归档卡片上的色点位于右下角，标签结果卡片的色点位于文件名前。标签结果列表在名称之后留无标题的标签列，长名称单行省略。条目使用自身节点的文件标签，标签结果内展开的子项只显示自己拥有的标签。
 
 ## 5. 验证与后续边界
 

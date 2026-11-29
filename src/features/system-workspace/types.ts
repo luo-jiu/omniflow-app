@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
-export type SystemWorkspaceView = 'overview' | 'settings' | 'uploads' | 'recycle-bin' | 'profile' | 'resource-monitor';
+export type SystemWorkspaceView = 'overview' | 'settings' | 'uploads' | 'recycle-bin' | 'profile' | 'resource-monitor' | 'file-labels';
+export type StandardSystemWorkspaceView = Exclude<SystemWorkspaceView, 'file-labels'>;
 
 export type SettingsWorkspaceSection = 'home' | 'tags' | 'storage' | 'browser-mappings';
 

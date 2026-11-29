@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { queryLibraryTags, type LibraryTagPage } from '../services/tag.api';
+import { queryLibraryTags, type LibraryTagPage, type LibraryTagUsage } from '../services/tag.api';
 
 export function useDebouncedTagKeyword(value: string): string {
   const [keyword, setKeyword] = useState(value.trim());
@@ -14,10 +14,10 @@ const EMPTY_PAGE: LibraryTagPage = { entries: [], hasMore: false };
 
 /** A bounded page and cursor history; never materializes the complete library catalog. */
 export function useLibraryTagPage(input: {
-  libraryId?: number; keyword?: string; dimension?: string; enabled?: boolean; active?: boolean;
+  libraryId?: number; keyword?: string; dimension?: string; usage?: LibraryTagUsage; enabled?: boolean; active?: boolean;
 }) {
-  const { libraryId, keyword, dimension, enabled, active = true } = input;
-  const key = JSON.stringify([libraryId, keyword, dimension, enabled, active]);
+  const { libraryId, keyword, dimension, usage, enabled, active = true } = input;
+  const key = JSON.stringify([libraryId, keyword, dimension, usage, enabled, active]);
   const [navigation, setNavigation] = useState({ key, cursors: [''], index: 0 });
   useEffect(() => {
     setNavigation(current => current.key === key ? current : { key, cursors: [''], index: 0 });
@@ -35,7 +35,7 @@ export function useLibraryTagPage(input: {
     if (!libraryId || !active) return;
     let disposed = false;
     setState({ key: requestKey, page: EMPTY_PAGE, loading: true, error: '' });
-    queryLibraryTags({ libraryId, keyword, dimension, enabled, limit: 50, cursor: cursor || undefined })
+    queryLibraryTags({ libraryId, keyword, dimension, ...(usage ? { usage } : {}), enabled, limit: 50, cursor: cursor || undefined })
       .then(page => {
         if (!disposed && currentKey.current === requestKey) {
           setState({ key: requestKey, page, loading: false, error: '' });
@@ -48,7 +48,7 @@ export function useLibraryTagPage(input: {
         }
       });
     return () => { disposed = true; };
-  }, [libraryId, keyword, dimension, enabled, active, cursor, requestKey]);
+  }, [libraryId, keyword, dimension, usage, enabled, active, cursor, requestKey]);
 
   const current = state.key === requestKey ? state : { page: EMPTY_PAGE, loading: Boolean(libraryId && active), error: '' };
   const next = () => {

@@ -31,6 +31,7 @@ import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import DirectoryNodeIcon from './DirectoryNodeIcon';
 import { ExpandedDirectoryKeysContext } from './directory-icon.context';
+import { DirectorySectionHeading } from './style';
 import {
   downloadUrlToDesktopPath,
   ensureDesktopDirectory,
@@ -46,6 +47,7 @@ import {
   resolveVisibleTreeNodeAtPoint,
 } from './utils/external-upload';
 import {
+  areLoadedFileNodes,
   buildNodeLogicalPath,
   buildNodeFileName,
   collectTreeBranchKeys,
@@ -57,10 +59,11 @@ import {
 } from './utils/tree-node';
 import { getTreeSelectionPositions, resolveTreeSelection } from './utils/tree-selection';
 import { findLoadedTreeLocatePath, resolveTreeLocatePath } from './utils/tree-locate-path';
-import type { ContextMenuPosition, OverlayBoundaryRect } from '@/components/ui/context-menu';
+import type { OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
 import { isAllowedWorkspaceTabAction, isTabNodeAction } from './context-menu/directory-menu-items';
+import { FILE_LABEL_PRESETS, resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
 import type {
   DirectoryContextMenuNodeSnapshot,
   DirectoryContextMenuResult,
@@ -84,6 +87,8 @@ import {
 } from '@/features/file-transfer/model/file-transfer';
 import { containTreeExpandDoubleClick } from '@/features/file-explorer/utils/tree-expand-behavior';
 import { useCreateFileOverlay } from '@/features/file-explorer/hooks/useCreateFileOverlay';
+import { useDirectoryFileLabelBadges } from '@/features/file-explorer/hooks/useDirectoryFileLabelBadges';
+import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useLibraryTreeDeletionSelection } from '../../hooks/useLibraryTreeDeletionSelection';
 
 export interface TabContextMenuRequest {
@@ -105,6 +110,8 @@ export interface DirectoryTreeHandle {
 interface DirectoryTreeProps {
   treeRef?: React.Ref<DirectoryTreeHandle>;
   renderToolbar?: (selectedDirectoryKeys: readonly string[] | undefined) => ReactNode;
+  libraryTitle?: string;
+  trailingContent?: ReactNode;
   treeData: any[];
   expandedKeys: string[];
   onExpand: (keys: string[]) => void;
@@ -138,6 +145,8 @@ interface DirectoryTreeProps {
   }) => void | Promise<void>;
   onOpenMediaTool?: (node: any) => void | Promise<void>;
   onOpenPluginCommand?: (request: PluginCommandOpenRequest) => void;
+  onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
+  onToggleFileLabelPreset?: (request: { nodeIds: number[]; presetKey: FileLabelPresetKey }) => Promise<void>;
   onSelectionChange?: (payload: {
     firstNode: any | null;
     primaryNode: any | null;
@@ -213,6 +222,8 @@ function isBuiltInFolderNode(node: any): boolean {
 export default function DirectoryTree({
   treeRef,
   renderToolbar,
+  libraryTitle,
+  trailingContent,
   treeData,
   expandedKeys,
   onExpand,
@@ -229,6 +240,8 @@ export default function DirectoryTree({
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
+  onEditFileLabels,
+  onToggleFileLabelPreset,
   onSelectionChange,
   loadData,
   ensureTreeChildForLocate,
@@ -713,6 +726,7 @@ export default function DirectoryTree({
     collectVisibleTreeNodes(renderTreeData, new Set(expandedKeys), acc);
     return acc;
   }, [expandedKeys, renderTreeData]);
+  const fileLabelBadges = useDirectoryFileLabelBadges(treeContainerRef, libraryId, viewerAccountScope, sidePanelReady);
   const visibleNodesByKey = React.useMemo(() => new Map(
     visibleNodesLinear.map(node => [String(node.key || ''), node]),
   ), [visibleNodesLinear]);
@@ -886,6 +900,10 @@ export default function DirectoryTree({
     if (event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (!target) return;
+    if (target.closest('[data-directory-tree-section]')) {
+      event.stopPropagation();
+      return;
+    }
     if (target.closest('.semi-tree-option-expand-icon, .semi-tree-option-spin-icon, .semi-tree-option-empty-icon')) {
       return;
     }
@@ -1489,7 +1507,7 @@ export default function DirectoryTree({
     clientX: number,
     clientY: number,
     boundaryRect: OverlayBoundaryRect | null,
-  ): ContextMenuPosition => {
+  ): OverlayContextMenuPosition => {
     const MENU_WIDTH = 280;
     const MENU_HEIGHT = 420;
     const MARGIN = 12;
@@ -1507,7 +1525,7 @@ export default function DirectoryTree({
       : (spaceRight >= MENU_WIDTH ? 'Left' : 'Right');
 
     const vertical = (boundaryBottom - clientY - MARGIN) >= MENU_HEIGHT ? 'bottom' : 'top';
-    return `${vertical}${horizontal}` as ContextMenuPosition;
+    return `${vertical}${horizontal}`;
   };
 
   const createContextMenuNodeSnapshot = (node: any | null): DirectoryContextMenuNodeSnapshot | null => {
@@ -2058,17 +2076,20 @@ export default function DirectoryTree({
   };
 
   const showContextMenu = (x: number, y: number, node: any, isFolder: boolean, tabRequest?: TabContextMenuRequest) => {
-    const boundaryRect = tabRequest ? null : resolveTreeBoundaryRect();
-    const position = resolveMenuPosition(x, y, boundaryRect);
-    const deleteCount = tabRequest ? 1 : Math.max(1, resolveDeleteSelection(node).length);
     const menuScope = menuScopeRef.current;
-    const commandNodeIds = !tabRequest && node && !isFolder
-      ? [...new Set(selectedNodeIds.includes(Number(node.id)) ? selectedNodeIds : [Number(node.id)])]
-      : [];
-    const fileCount = commandNodeIds.every(id => resolveNodeType(findNodeById(treeDataRef.current || [], id)) === 'file')
-      ? commandNodeIds.length : 0;
-    const pluginCommands = onOpenPluginCommand
-      ? getPluginCommandMenuItems(pluginManagementApi.getSnapshot(), fileCount) : [];
+    const targetNodeId = Number(node?.id);
+    const selection = selectedNodeIdsRef.current;
+    const targetNodeIds = selection.includes(targetNodeId) ? [...new Set(selection)] : node ? [targetNodeId] : [];
+    const checkedFileLabelPresets = !tabRequest && targetNodeId > 0 && onToggleFileLabelPreset
+      ? FILE_LABEL_PRESETS.filter(({ presetKey }) => targetNodeIds.every(id => (
+        fileLabelBadges.get(id)?.some(tag => tag.presetKey === presetKey)
+      ))).map(({ presetKey }) => presetKey)
+      : undefined;
+    const commandNodeCount = !tabRequest && node && !isFolder && resolveNodeType(node) === 'file' ? targetNodeIds.length : 0;
+    const availableCommands = onOpenPluginCommand && commandNodeCount > 0
+      ? getPluginCommandMenuItems(pluginManagementApi.getSnapshot(), commandNodeCount) : [];
+    const pluginCommands = availableCommands.length > 0 && commandNodeCount > 1 && !areLoadedFileNodes(treeDataRef.current, targetNodeIds)
+      ? [] : availableCommands;
 
     void (async () => {
       let result: DirectoryContextMenuResult;
@@ -2076,17 +2097,21 @@ export default function DirectoryTree({
 
       try {
         session = openDirectoryContextMenu({
-          boundaryRect,
-          deleteCount,
           pluginCommands,
+          checkedFileLabelPresets,
           tabMenu: tabRequest?.tabMenu,
           isFolder,
           node: createContextMenuNodeSnapshot(node),
-          position: position as OverlayContextMenuPosition,
-          submenuPreferredHorizontal: browserModeOpen ? 'left' : 'right',
           x,
           y,
-        }, resolveDirectoryMenuIconTheme(appearance));
+        }, resolveDirectoryMenuIconTheme(appearance), () => {
+          const boundaryRect = tabRequest ? null : resolveTreeBoundaryRect();
+          return {
+            boundaryRect,
+            position: resolveMenuPosition(x, y, boundaryRect),
+            submenuPreferredHorizontal: browserModeOpen ? 'left' : 'right',
+          };
+        });
         menuSessionRef.current = session;
         result = await session.result;
       } catch (error: any) {
@@ -2111,15 +2136,26 @@ export default function DirectoryTree({
           }
           if (!node || !isTabNodeAction(result.action)) return;
         }
+        const presetKey = resolveFileLabelPresetAction(result.action);
+        if (presetKey) {
+          if (checkedFileLabelPresets) await onToggleFileLabelPreset?.({ nodeIds: targetNodeIds, presetKey });
+          return;
+        }
         const pluginCommandId = resolvePluginCommandMenuAction(result.action, pluginCommands,
-          getPluginCommandMenuItems(pluginManagementApi.getSnapshot(), fileCount));
+          getPluginCommandMenuItems(pluginManagementApi.getSnapshot(), commandNodeCount));
         if (pluginCommandId) {
-          onOpenPluginCommand?.({ id: crypto.randomUUID(), commandId: pluginCommandId, nodeIds: commandNodeIds });
+          onOpenPluginCommand?.({ id: crypto.randomUUID(), commandId: pluginCommandId, nodeIds: targetNodeIds });
         } else if (directoryCommands.get(result.action)) {
           await directoryCommands.executeHost(result.action, undefined, {
             location: node === null ? 'root' : isFolder ? 'folder' : 'file',
             isMediaFile: isDirectoryMediaFile(node),
-            dispatchLegacyAction: action => handleAction(action, node),
+            dispatchLegacyAction: async action => {
+              if (action === '打标签' && targetNodeId > 0) {
+                onEditFileLabels?.({ nodeIds: targetNodeIds, targetName: targetNodeIds.length === 1 ? buildNodeFileName(node) : undefined });
+                return;
+              }
+              await handleAction(action, node);
+            },
           });
         } else if (isNamespacedContributionId(result.action)) {
           throw new Error('此菜单命令当前不可用');
@@ -2211,6 +2247,7 @@ export default function DirectoryTree({
     if (!treeNode) return label;
     const isFolder = String(treeNode.type) === 'dir';
     const isArchiveFolder = isFolder && Number(treeNode.archiveMode ?? 0) === 1;
+    const labels = fileLabelBadges.get(Number(treeNode.id));
     const externalUpload = resolveExternalUpload(treeNode, treeDataRef.current || []);
 
     // 拖拽悬停：外部文件和内部树节点都支持延时自动展开目录
@@ -2284,6 +2321,7 @@ export default function DirectoryTree({
           className="tree-node-label editing" 
           ref={bindLabelRef(treeNode.key)}
           data-node-key={String(treeNode.key || '')}
+          data-file-label-node-id={treeNode.id}
           data-node-folder={isFolder ? 'true' : 'false'}
           data-tree-selection={selectionPositions.get(treeNode.key)}
           onClick={e => e.stopPropagation()}
@@ -2346,6 +2384,7 @@ export default function DirectoryTree({
         className={`tree-node-label ${dragOverKey === treeNode.key ? 'drag-over' : ''}`}
         ref={bindLabelRef(treeNode.key)}
         data-node-key={String(treeNode.key || '')}
+        data-file-label-node-id={treeNode.id}
         data-node-folder={isFolder ? 'true' : 'false'}
         data-tree-selection={selectionPositions.get(treeNode.key)}
         onDragEnter={onDragEnter}
@@ -2360,6 +2399,7 @@ export default function DirectoryTree({
           ref={bindTextRef(treeNode.key)}
         >
           {label}
+          <FileLabelDots className="tree-node-label-dots" tags={labels} />
         </ResourceLabel>
       </div>
     );
@@ -2459,7 +2499,13 @@ export default function DirectoryTree({
       style={{ height: '100%', width: '100%' }}
       onClick={handleTreeSelectionClick}
       onContextMenu={(e) => {
-        const optionElement = (e.target as HTMLElement | null)?.closest('.semi-tree-option');
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-directory-tree-section]')) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        const optionElement = target?.closest('.semi-tree-option');
         if (optionElement) {
           const labelElement = optionElement.querySelector<HTMLElement>('.tree-node-label[data-node-key]');
           const nodeKey = String(labelElement?.dataset.nodeKey || '').trim();
@@ -2475,6 +2521,11 @@ export default function DirectoryTree({
         openMenu(e, null, true);
       }}
     >
+      {libraryTitle && (
+        <DirectorySectionHeading className="tree-library-title" data-directory-tree-section title={libraryTitle}>
+          {libraryTitle}
+        </DirectorySectionHeading>
+      )}
       <div
         className="custom-tree-wrapper"
         ref={wrapperRef}
@@ -2557,6 +2608,12 @@ export default function DirectoryTree({
           </ExpandedDirectoryKeysContext.Provider>
         )}
       </div>
+
+      {trailingContent && (
+        <div className="tree-trailing-content" data-directory-tree-section>
+          {trailingContent}
+        </div>
+      )}
 
       {/* 目录树右键菜单已迁移至 overlay 子窗口（见 docs/overlay-window-architecture.md） */}
       {/* 上传确认弹框已迁移至 overlay 子窗口（见 docs/overlay-window-architecture.md） */}

@@ -76,7 +76,8 @@ describe('directory menu presentation', () => {
     });
     expect(items.map(item => item.key)).toEqual([
       'rename', 'props', 'download', 'open-in-browser', 'open-media-tool', 'plugin-commands', 'built-in-type',
-      'divider-audio-subtitles', 'toggle-audio-file-subtitles', 'divider-migrate-storage', 'migrate-storage', 'divider-delete', 'delete',
+      'divider-audio-subtitles', 'toggle-audio-file-subtitles', 'divider-file-labels', 'file-labels',
+      'divider-migrate-storage', 'migrate-storage', 'divider-delete', 'delete',
     ]);
     expect(resolveDirectoryMenuAction(items, 'built-in-type-audio')).toBeUndefined();
     expect(items.find(item => item.key === 'plugin-commands')).toMatchObject({
@@ -85,6 +86,7 @@ describe('directory menu presentation', () => {
     });
     expect(resolveDirectoryMenuAction(items, 'plugin-command:example.plugin.command')).toBe('plugin-command:example.plugin.command');
     expect(resolveDirectoryMenuAction(items, 'toggle-audio-file-subtitles')).toBe('显示音频字幕文件');
+    expect(resolveDirectoryMenuAction(items, 'file-labels')).toBe('omniflow.node.file-labels');
     expect(items.find(item => item.key === 'toggle-audio-file-subtitles')).toMatchObject({ actionIcon: 'show-hidden' });
     expect(items.every(item => 'type' in item || item.actionIcon)).toBe(true);
   });

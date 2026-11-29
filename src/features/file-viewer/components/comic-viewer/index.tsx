@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Slider } from '@douyinfe/semi-ui';
 import {
   batchGetFileLinks,
@@ -8,8 +8,12 @@ import {
 } from '@/features/file-explorer/services/file.api';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { ComicViewerWrapper } from './style';
-import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
-import MenuActionIcon from '@/components/ui/context-menu/menu-action-icon';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
+import { ComicFlipImage } from './ComicFlipImage';
+import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import ComicReaderDock from './ComicReaderDock';
 import ViewerOptionsButton from '../ViewerOptionsButton';
@@ -333,25 +337,20 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const [flipDragAnchor, setFlipDragAnchor] = useState({ x: 0, y: 0 });
   const [flipPanMode, setFlipPanMode] = useState(false);
   const [flipDragging, setFlipDragging] = useState(false);
-  const [viewerMenu, setViewerMenu] = useState<{ x: number; y: number; pageNodeId: number | null } | null>(null);
-  const viewerMenuVisible = viewerMenu !== null;
+  const { fallback: viewerMenu, openMenu, closeMenu } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const fileLabelMenuItems = useFileLabelMenuItems();
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const [viewerSettingsVisible, setViewerSettingsVisible] = useState(false);
   const [scrollPageGapPx, setScrollPageGapPx] = useState(DEFAULT_SCROLL_PAGE_GAP_PX);
   const scrollRowGap = scrollPageGapPx;
   const hotCostUnits = estimateComicViewerHotCostUnits(layoutMode, visibleCount);
 
-  useEffect(() => {
-    if (!viewerMenuVisible) return;
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest('.comic-context-menu-layer')) return;
-      setViewerMenu(null);
-    };
-    document.addEventListener('pointerdown', closeOnOutsidePointer, true);
-    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer, true);
-  }, [viewerMenuVisible]);
-
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const flipStageRef = useRef<HTMLDivElement | null>(null);
+  const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
+  const setScrollViewport = useCallback((element: HTMLDivElement | null) => {
+    scrollRef.current = element;
+    containerRef(element);
+  }, [containerRef]);
   const flipDragStartRef = useRef({ x: 0, y: 0 });
   const flipDragMovedRef = useRef(false);
   const suppressNextFlipClickRef = useRef(false);
@@ -415,7 +414,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setViewerMenu(null);
     setViewerSettingsVisible(false);
     setFlipPanMode(false);
     setFlipDragging(false);
@@ -1352,8 +1350,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     primeScrollZoomAnchor,
   ]);
 
-  const viewerMenuItems = useMemo<ContextMenuItem[]>(() => {
-    const items: ContextMenuItem[] = [];
+  const buildViewerMenuItems = useCallback((page: ComicPageItem | undefined): ViewerMenuItem[] => {
+    const items: ViewerMenuItem[] = [];
     if (isFlipMode) {
       items.push({
         key: 'reset-view',
@@ -1374,14 +1372,14 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         onClick: resetScrollZoom,
       });
     }
-    const pageNodeId = viewerMenu?.pageNodeId;
-    if (pageNodeId != null && libraryId != null) {
+    if (page && libraryId != null) {
       items.push({
         key: 'locate-in-tree',
         label: '在目录树中定位',
-        icon: <MenuActionIcon name="locate-in-tree" />,
-        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: pageNodeId }),
+        actionIcon: 'locate-in-tree',
+        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: page.id }),
       });
+      items.push(...fileLabelMenuItems(libraryId, page.id, buildFileFullName(page.name, page.ext)));
     }
     items.push({ key: 'd-settings', type: 'divider' });
     items.push({
@@ -1390,7 +1388,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       onClick: openViewerSettings,
     });
     return items;
-  }, [isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, viewerMenu?.pageNodeId]);
+  }, [fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode]);
 
   useEffect(() => {
     if (isFlipMode) return;
@@ -1564,9 +1562,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   }, []);
 
   const handleViewerContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const bounds = event.currentTarget.getBoundingClientRect();
     const page = event.target instanceof Element
       ? event.target.closest<HTMLElement>('[data-comic-page-node-id]')
       : null;
@@ -1574,12 +1569,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     const hitsPage = Number.isSafeInteger(nodeId) && nodeId > 0
       && (!isFlipMode || !(page instanceof HTMLImageElement)
         || isPointerOverFittedPage(page, event.clientX, event.clientY, flipRotateSteps));
-    setViewerMenu({
-      x: event.clientX - bounds.left,
-      y: event.clientY - bounds.top,
-      pageNodeId: hitsPage ? nodeId : null,
-    });
-  }, [flipRotateSteps, isFlipMode]);
+    openMenu(event, buildViewerMenuItems(hitsPage ? pages.find(item => item.id === nodeId) : undefined));
+  }, [buildViewerMenuItems, flipRotateSteps, isFlipMode, openMenu, pages]);
 
   const handleFlipStageClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!isFlipMode) return;
@@ -1815,9 +1806,10 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setFlipDragging(false);
   }, [scrollColumnMode]);
 
-  useEffect(() => {
-    setViewerMenu(null);
-  }, [folderNodeId, isFlipMode, libraryId, reloadToken]);
+  const menuPage = isFlipMode ? flipPrimaryIndex : currentPageNumber;
+  useLayoutEffect(() => {
+    closeMenu();
+  }, [accountScope, closeMenu, isFlipMode, menuPage, scrollColumnMode]);
 
   useEffect(() => {
     if (!isFlipMode) return;
@@ -1911,7 +1903,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       {isFlipMode ? (
         <div
           className={`flip-stage ${flipPanMode && scrollColumnMode === 1 ? 'can-pan space-pan' : ''} ${flipDragging && scrollColumnMode === 1 ? 'is-panning' : ''}`}
-          ref={flipStageRef}
+          ref={containerRef}
           tabIndex={0}
           role="group"
           aria-label="漫画阅读区域"
@@ -1925,23 +1917,23 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         >
           <div className={`flip-canvas ${scrollColumnMode === 2 ? 'double' : 'single'}`}>
             {flipDisplayPages.map((page, index) => (
-              <div className="flip-page-panel" key={`flip-page-${index}`}>
+              <div className="flip-page-panel" data-file-label-node-id={page?.id} key={`flip-page-${index}`}>
                 {page?.status === 'ready' && page.url ? (
-                  <img
-                    className="flip-image"
-                    data-comic-page-node-id={page.id}
+                  <ComicFlipImage
+                    key={page.id}
+                    nodeId={page.id}
                     src={page.url}
-                    alt={page.name}
-                    loading="eager"
-                    decoding="async"
-                    draggable={false}
-                    style={{
-                      transform: `translate(${scrollColumnMode === 1 ? flipOffset.x : 0}px, ${scrollColumnMode === 1 ? flipOffset.y : 0}px) scale(${effectiveFlipZoom}) rotate(${-90 * flipRotateSteps}deg)`,
-                    }}
+                    name={page.name}
+                    offsetX={scrollColumnMode === 1 ? flipOffset.x : 0}
+                    offsetY={scrollColumnMode === 1 ? flipOffset.y : 0}
+                    zoom={effectiveFlipZoom}
+                    quarterTurns={flipRotateSteps}
+                    labels={badgesByNode.get(page.id)}
                   />
                 ) : page ? (
                   <div className="flip-image-skeleton" aria-busy={page.status !== 'error'} data-comic-page-node-id={page.id}>
                     {page.status === 'error' ? '加载失败' : null}
+                    <FileLabelDots className="page-corner-labels" tags={badgesByNode.get(page.id)} />
                   </div>
                 ) : (
                   <div className="flip-image-empty" />
@@ -1951,7 +1943,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           </div>
         </div>
       ) : (
-        <div className="pages-scroll" ref={scrollRef} onScroll={handleScroll} onContextMenu={handleViewerContextMenu}>
+        <div className="pages-scroll" ref={setScrollViewport} onScroll={handleScroll} onContextMenu={handleViewerContextMenu}>
           <div
             className={`pages-grid column-${scrollColumnMode}`}
             style={{
@@ -1964,9 +1956,11 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
             {renderedPages.map((page) => (
               <article
                 className="page-shell"
+                data-file-label-node-id={page.id}
                 data-comic-page-node-id={page.id}
                 style={{ width: `${pageWidth}px` }}
                 key={page.id}
+                onPointerEnter={() => prefetchFileLabels(page.id)}
                 ref={(el) => {
                   if (el) {
                     pageRefs.current.set(page.id, el);
@@ -1994,6 +1988,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                     {page.status === 'error' ? '加载失败' : null}
                   </div>
                 )}
+                <FileLabelDots className="page-corner-labels" tags={badgesByNode.get(page.id)} />
               </article>
             ))}
             <div ref={sentinelRef} className="load-more-sentinel" />
@@ -2003,10 +1998,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           </div>
         </div>
       )}
-      {viewerMenu && <div className="comic-context-menu-layer" style={{ left: viewerMenu.x, top: viewerMenu.y }}>
-        <ContextMenu items={viewerMenuItems} className="directory-context-menu"
-          onItemClick={() => setViewerMenu(null)} />
-      </div>}
+      <ViewerContextMenu fallback={viewerMenu} onClose={closeMenu} className="directory-context-menu" />
       <Modal
         visible={viewerSettingsVisible}
         title="视图设置"

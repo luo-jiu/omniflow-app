@@ -1,15 +1,24 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { ArchiveCardDTO, ArchiveCardsPageResult } from '@/features/file-explorer/services/file.api';
+import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import VideoArchiveViewer from './index';
 
-const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink } = vi.hoisted(() => ({
+const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink, openMenu } = vi.hoisted(() => ({
   batchGetFileLinks: vi.fn(),
   fetchArchiveCardsPage: vi.fn(),
   getFileLink: vi.fn(),
+  openMenu: vi.fn(),
 }));
+const visibleLabels = vi.hoisted(() => ({
+  containerRef: vi.fn(),
+  badgesByNode: new Map([[23, [{ id: 9, name: '红色', color: '#ff6566', enabled: 1 }]]]),
+}));
+vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({ useViewerFileLabelBadges: () => visibleLabels }));
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Input: () => null,
@@ -32,7 +41,7 @@ vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
   useNodePropertiesOverlay: () => ({ showNodeProperties: vi.fn() }),
 }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
-  useViewerContextMenu: () => ({ openMenu: vi.fn(), closeMenu: vi.fn(), fallback: null }),
+  useViewerContextMenu: () => ({ openMenu, closeMenu: vi.fn(), fallback: null }),
   ViewerContextMenu: () => null,
 }));
 
@@ -94,7 +103,7 @@ function archive(reloadToken = 0) {
   );
 }
 
-async function renderArchive() {
+async function renderArchive(fileLabelPicker?: WorkspaceFileLabelPicker) {
   const viewport = Object.assign(new EventTarget(), {
     querySelectorAll: (selector: string) => {
       expect(selector).toBe('[data-collection-preview-id]');
@@ -105,7 +114,9 @@ async function renderArchive() {
     },
   });
   await act(async () => {
-    viewer = TestRenderer.create(archive(), {
+    viewer = TestRenderer.create(<LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
+      {archive()}
+    </LibraryWorkspaceControlsContext.Provider>, {
       createNodeMock: ({ props }) => props.className === 'table-surface' ? viewport : null,
     });
   });
@@ -142,6 +153,44 @@ beforeEach(() => {
   batchGetFileLinks.mockReset().mockResolvedValue(new Map([[900, coverUrl]]));
   fetchArchiveCardsPage.mockReset();
   getFileLink.mockReset().mockResolvedValue(previewUrl);
+  openMenu.mockReset();
+});
+
+it('labels the video archive entry itself when it represents a file or a collection', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20), clip(23, 1)]));
+  const openPicker = vi.fn();
+  await renderArchive({ libraryId, open: openPicker });
+
+  for (const [kind, id, title] of [['collection', 20, 'Collection 20'], ['media', 23, 'Clip 23']] as const) {
+    const row = viewer.root.findAllByType('article').find(article => article.props['data-card-kind'] === kind);
+    if (!row) throw new Error(`Missing ${kind} archive card`);
+    act(() => row.props.onContextMenu({}));
+    const menu = openMenu.mock.lastCall?.[1] as ViewerMenuItem[];
+    const action = menu.find(item => item.key === 'file-labels');
+    if (!action || 'type' in action) throw new Error('Missing file label action');
+    await act(async () => { await action.onClick(); });
+    expect(openPicker).toHaveBeenLastCalledWith(id, title);
+  }
+
+  expect(getFileLink).not.toHaveBeenCalled();
+});
+
+it('anchors labels to the whole video card and uses the title column in list rows', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([{ ...clip(23, 1), durationSeconds: 45 }]));
+  await renderArchive();
+  for (const layout of ['卡片视图', '紧凑网格', '列表视图']) {
+    const button = viewer.root.findAllByType('button').find(item => item.props['aria-label'] === layout);
+    act(() => button!.props.onClick());
+    const card = viewer.root.findByType('article');
+    expect(card.props['data-file-label-node-id']).toBe(23);
+    const isList = layout === '列表视图';
+    const labels = card.findByType(isList ? FileLabelDots : CardFileLabelDots);
+    const labelParent = isList ? card.findByProps({ className: 'card-title-line' }) : card;
+    expect(labels.parent).toBe(labelParent);
+    expect(labels.props.tags).toEqual(visibleLabels.badgesByNode.get(23));
+    expect(card.findByProps({ className: 'card-summary' }).parent?.props.className)
+      .toBe(isList ? 'card-meta' : 'card-cover');
+  }
 });
 
 afterEach(() => {

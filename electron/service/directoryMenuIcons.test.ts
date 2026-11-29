@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AddRepresentationOptions } from 'electron';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 vi.mock('electron', () => ({
   nativeImage: {
@@ -17,9 +18,48 @@ vi.mock('electron', () => ({
 
 import { DIRECTORY_MENU_ACTION_PATHS, type DirectoryMenuActionIcon } from '../../src/shared/directory-menu-action-icons';
 import { DIRECTORY_MENU_ICON_THEMES } from '../../src/shared/directory-menu';
-import { getDirectoryMenuActionIcon, getDirectoryMenuIcon } from './directoryMenuIcons';
+import { FILE_LABEL_PRESETS } from '../../src/shared/file-label-presets';
+import { FILE_LABEL_SWATCH_SIZE, getFileLabelSwatchColors } from '../../src/shared/file-label-swatch';
+import { getDirectoryMenuActionIcon, getDirectoryMenuIcon, getFileLabelMenuIcon } from './directoryMenuIcons';
 
 describe('native directory menu icons', () => {
+  it('keeps palette images in color with a darker outline and adds a check only for selected presets', async () => {
+    for (const preset of FILE_LABEL_PRESETS) {
+      for (const checked of [false, true]) {
+        const image = getFileLabelMenuIcon(preset, checked) as unknown as {
+          representations: AddRepresentationOptions[];
+          setTemplateImage: ReturnType<typeof vi.fn>;
+        };
+        expect(getFileLabelMenuIcon(preset, checked)).toBe(image);
+        expect(image.setTemplateImage).not.toHaveBeenCalled();
+        expect(image.representations.map(({ buffer, scaleFactor }) => [
+          scaleFactor, buffer?.readUInt32BE(16), buffer?.readUInt32BE(20),
+        ])).toEqual([[1, 24, 24], [2, 48, 48]]);
+        for (const { buffer, scaleFactor = 1 } of image.representations) {
+          const bitmap = await loadImage(buffer!);
+          const context = createCanvas(bitmap.width, bitmap.height).getContext('2d');
+          context.drawImage(bitmap, 0, 0);
+          const edge = ((24 - FILE_LABEL_SWATCH_SIZE) / 2) * scaleFactor;
+          const center = bitmap.width / 2;
+          const pixel = (x: number, y: number) => context.getImageData(x, y, 1, 1).data;
+          expect(pixel(center, edge - 1)[3]).toBe(0);
+          expect(pixel(center, edge)[3]).toBeGreaterThan(0);
+          expect(pixel(center, bitmap.height - edge - 1)[3]).toBeGreaterThan(0);
+          expect(pixel(center, bitmap.height - edge)[3]).toBe(0);
+          const rgba = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+          expect(rgba.some((channel, i) => i % 4 === 3 && channel > 0 && channel < 255)).toBe(true);
+          if (scaleFactor === 2) {
+            const colorAt = (x: number, y: number) => `#${Buffer.from(pixel(x, y)).toString('hex')}`;
+            const { fill, outline } = getFileLabelSwatchColors(preset.color);
+            expect(colorAt(24, edge + 1)).toBe(`${outline}ff`);
+            expect(colorAt(24, 16)).toBe(`${fill.toLowerCase()}ff`);
+            expect(colorAt(22, 27)).toBe(checked ? '#ffffffff' : `${fill.toLowerCase()}ff`);
+          }
+        }
+      }
+    }
+  });
+
   it('rasterizes folder icons by theme at both backing scales and keeps default folders neutral', () => {
     for (const icon of ['DEF', 'COMIC', 'ASMR', 'VIDEO', 'AUDIO', 'GALLERY'] as const) {
       const bitmapsByTheme = new Map(DIRECTORY_MENU_ICON_THEMES.map(theme => {

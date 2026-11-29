@@ -1,12 +1,13 @@
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
-import type { DirectoryMenuIcon } from '@/shared/directory-menu';
+import type { DirectoryMenuIcon, NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
+import { resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
 
-export type DirectoryMenuItem =
+export type DirectoryMenuStandardItem =
   | { key: string; type: 'divider' }
-  | { key: string; label: string; children: DirectoryMenuItem[]; actionIcon?: DirectoryMenuActionIcon }
+  | { key: string; label: string; children: DirectoryMenuStandardItem[]; actionIcon?: DirectoryMenuActionIcon }
   | {
     key: string;
     label: string;
@@ -19,6 +20,8 @@ export type DirectoryMenuItem =
     iconPlacement?: 'trailing';
     archiveMode?: 0 | 1;
   };
+
+export type DirectoryMenuItem = DirectoryMenuStandardItem | NativeFileLabelPaletteItem;
 
 const folderTypeChoices = [
   { type: 'DEF', label: '默认' },
@@ -52,11 +55,12 @@ const TAB_NODE_ACTIONS = new Set(
 
 export const isTabNodeAction = (action: string): boolean => TAB_NODE_ACTIONS.has(action);
 
-export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu }: {
+export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu, checkedFileLabelPresets }: {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
   pluginCommands?: Array<{ id: string; title: string }>;
   tabMenu?: WorkspaceTabMenu;
+  checkedFileLabelPresets?: readonly FileLabelPresetKey[];
 }): DirectoryMenuItem[] {
   const context = {
     location: node === null ? 'root' : isFolder ? 'folder' : 'file',
@@ -187,7 +191,12 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     );
   }
 
+  items.push({ type: 'divider', key: 'divider-file-labels' });
+  if (checkedFileLabelPresets) {
+    items.push({ key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: checkedFileLabelPresets });
+  }
   items.push(
+    ...commandItems('common.labels'),
     { type: 'divider', key: 'divider-migrate-storage' },
     ...commandItems('common.migrate'),
     { type: 'divider', key: 'divider-delete' },
@@ -199,7 +208,9 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
 
 export function resolveDirectoryMenuAction(items: DirectoryMenuItem[], key: string): string | undefined {
   for (const item of items) {
-    if ('children' in item) {
+    if ('type' in item && item.type === 'file-label-palette') {
+      if (resolveFileLabelPresetAction(key)) return key;
+    } else if ('children' in item) {
       const action = resolveDirectoryMenuAction(item.children, key);
       if (action) return action;
     } else if (item.key === key && 'action' in item && !item.disabled) {

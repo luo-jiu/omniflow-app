@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserDownloadsPopover } from '@/features/embedded-browser/downloads/components/BrowserDownloadsPopover';
+import { FileLabelPickerDialog } from '@/features/file-labels/components/FileLabelPickerDialog';
 import { CreateFileOverlayAdapter } from './components/CreateFileOverlayAdapter';
 import { DeleteConfirmOverlayAdapter } from './components/DeleteConfirmOverlayAdapter';
 import { DirectoryContextMenuOverlayAdapter } from './components/DirectoryContextMenuOverlayAdapter';
@@ -23,6 +24,7 @@ export const overlayRegistry: Record<string, OverlayRegistryEntry> = {
   'delete-confirm': { component: DeleteConfirmOverlayAdapter },
   'directory-context-menu': { component: DirectoryContextMenuOverlayAdapter },
   'directory-search': { component: DirectorySearchOverlayAdapter },
+  'file-label-picker': { component: FileLabelPickerDialog },
   'node-properties': { component: NodePropertiesOverlayAdapter },
   'upload-confirm': { component: UploadConfirmOverlayAdapter },
 };

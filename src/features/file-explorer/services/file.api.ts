@@ -176,6 +176,14 @@ export async function fetchRepositories(lastId?: number, size = 10): Promise<Lib
   return extractLibraryArray(listSource).map(item => normalizeLibrary(item as Record<string, unknown>));
 }
 
+export async function fetchLibrary(libraryId: number): Promise<Library> {
+  const body = await request<{ data?: unknown }>(`/v1/libraries/${libraryId}`, { method: 'GET' });
+  if (!body?.data || typeof body.data !== 'object') throw new Error('资料库详情响应数据异常');
+  const library = normalizeLibrary(body.data as Record<string, unknown>);
+  if (library.id !== libraryId || !library.name) throw new Error('资料库详情响应数据异常');
+  return library;
+}
+
 // 创建仓库
 export async function createLibrary(payload: { userId: number; name: string }) {
   const body = await request('/v1/libraries', {

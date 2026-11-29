@@ -13,10 +13,13 @@ import { TREE_REFRESH_DIRECTORY_EVENT, type TreeRefreshDirectoryDetail } from '.
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
+import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
 interface Props {
   libraryId: number;
+  libraryTitle?: string;
   headerTarget?: HTMLElement | null;
+  trailingContent?: React.ReactNode;
   onFileOpen?: (
     fileUrl: string,
     fileName: string,
@@ -31,6 +34,8 @@ interface Props {
   }) => void | Promise<void>;
   onOpenMediaTool?: (node: SelectedTreeNode) => void | Promise<void>;
   onOpenPluginCommand?: (request: PluginCommandOpenRequest) => void;
+  onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
+  onToggleFileLabelPreset?: (request: { nodeIds: number[]; presetKey: FileLabelPresetKey }) => Promise<void>;
   onSelectionChange?: (payload: {
     firstNode: SelectedTreeNode | null;
     primaryNode: SelectedTreeNode | null;
@@ -45,6 +50,7 @@ interface Props {
 
 export interface DirectorySidebarHandle {
   openTabContextMenu: DirectoryTreeHandle['openTabContextMenu'];
+  openNodePreviewById: (nodeId: number, isRequestCurrent: () => boolean) => Promise<void>;
   refreshNodeSubtree: (nodeId: number) => Promise<void>;
 }
 
@@ -77,11 +83,15 @@ function isNodeRespDTO(value: unknown): value is NodeRespDTO {
 
 const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   libraryId,
+  libraryTitle,
   headerTarget,
+  trailingContent,
   onFileOpen,
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
+  onEditFileLabels,
+  onToggleFileLabelPreset,
   onRootNodeIdChange,
   onSelectionChange,
   revealSidePanel,
@@ -98,6 +108,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     currentTreeData,
     handleExpand,
     handleDoubleClick,
+    openNodePreviewById,
     loadChildren,
     expandNextTreeLevel,
     collapseTreeLevels,
@@ -137,7 +148,8 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
       restoredFocusTarget = null;
       // Moving from the tree to its toolbar keeps the scope of the current operation.
       if (restoringFocus || !(target instanceof Node) || toolbarRef.current?.contains(target)) return;
-      setDirectorySelectionActive(treeRegionRef.current?.contains(target) === true);
+      const insideSection = target instanceof Element && target.closest('[data-directory-tree-section]') !== null;
+      setDirectorySelectionActive(!insideSection && treeRegionRef.current?.contains(target) === true);
     };
 
     document.addEventListener('pointerdown', handleInteraction, true);
@@ -158,8 +170,9 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
 
   React.useImperativeHandle(ref, () => ({
     refreshNodeSubtree,
+    openNodePreviewById,
     openTabContextMenu: (request) => directoryTreeRef.current?.openTabContextMenu(request),
-  }), [refreshNodeSubtree]);
+  }), [openNodePreviewById, refreshNodeSubtree]);
 
   React.useEffect(() => {
     const handler = (event: Event) => {
@@ -302,7 +315,11 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           treeRef={directoryTreeRef}
           renderToolbar={renderToolbar}
           treeData={currentTreeData}
+          libraryTitle={libraryTitle}
+          trailingContent={trailingContent}
           onOpenPluginCommand={onOpenPluginCommand}
+          onEditFileLabels={onEditFileLabels}
+          onToggleFileLabelPreset={onToggleFileLabelPreset}
           expandedKeys={expandedKeys}
           onExpand={handleExpand}
           onDoubleClick={handleDoubleClick}

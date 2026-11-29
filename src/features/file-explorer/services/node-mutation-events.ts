@@ -11,6 +11,7 @@ export interface LibraryNodeMutation {
   type?: 'dir' | 'file';
   parentId?: number;
   configChanged?: boolean;
+  fileLabelsChanged?: boolean;
   builtInType?: import('@/shared/agent/agent-node-config').AgentBuiltInType;
   archiveMode?: 0 | 1;
 }
@@ -36,7 +37,7 @@ export function consumeLibraryNodeMutationDirty(accountScope: string | null, bac
 
 /** Publish committed facts only; refresh failures must never undo business success. */
 export function notifyLibraryNodesMutated(event: LibraryNodeMutation): void {
-  dirtyScopes.add(scopeKey(event));
+  if (!event.fileLabelsChanged) dirtyScopes.add(scopeKey(event));
   for (const listener of listeners) {
     try {
       void Promise.resolve(listener(event)).catch(error => runtimeLogger.warn('节点变更同步失败', error));

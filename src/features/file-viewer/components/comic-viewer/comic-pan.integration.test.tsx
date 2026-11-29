@@ -1,6 +1,7 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 import ComicViewer from './index';
 import ComicReaderDock from './ComicReaderDock';
 
@@ -14,11 +15,21 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
   batchGetFileLinks: async () => new Map([1, 2].map(id => [id, `https://fixture.invalid/${id}.png`])),
   updateNodeConfig: vi.fn(async () => undefined),
 }));
-vi.mock('@douyinfe/semi-ui', () => ({ Modal: () => null, Popover: () => null, Slider: () => null, Spin: () => null }));
+vi.mock('@douyinfe/semi-ui', () => ({ Modal: () => null, Popover: ({ content }: { content: React.ReactNode }) => content, Slider: () => null, Spin: () => null }));
 vi.mock('@/components/ui/context-menu', () => ({ default: () => null }));
 vi.mock('./ComicReaderDock', () => ({ default: () => null }));
 vi.mock('../ViewerOptionsButton', () => ({ default: () => null }));
 
+const openLabels = vi.fn();
+const togglePreset = vi.fn();
+const workspace = { fileLabelPicker: { libraryId: 42, open: openLabels, togglePreset } };
+function reader(active = true) {
+  return (
+    <LibraryWorkspaceControlsContext.Provider value={workspace}>
+      <ComicViewer active={active} accountScope="test" contentRevision={null} folderNodeId={12} fileUrl="comic://test" libraryId={42} tabId="test" />
+    </LibraryWorkspaceControlsContext.Provider>
+  );
+}
 let renderer: TestRenderer.ReactTestRenderer;
 const listeners = new Map<string, Set<(event: unknown) => void>>();
 const key = (type: string, code: string) => act(() => {
@@ -68,12 +79,14 @@ function rightClick(viewport: TestRenderer.ReactTestInstance, target: FixtureEle
 function clickMenuItem(items: ContextMenuItem[], key: string) {
   const item = items.find(candidate => candidate.key === key);
   if (!item || !('onClick' in item) || !item.onClick) throw new Error(`Missing menu item ${key}`);
-  act(() => item.onClick?.());
+  act(() => { item.onClick?.(); });
 }
 
 beforeEach(async () => {
   listeners.clear();
   locateNodeInDirectoryTree.mockClear();
+  openLabels.mockClear();
+  togglePreset.mockClear();
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal('Element', FixtureElement);
   vi.stubGlobal('HTMLImageElement', FixturePageImage);
@@ -84,7 +97,7 @@ beforeEach(async () => {
     removeEventListener: (type: string, handler: (event: unknown) => void) => listeners.get(type)?.delete(handler),
     requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(), setTimeout: () => 1, clearTimeout: vi.fn(),
   });
-  await act(async () => { renderer = TestRenderer.create(<ComicViewer accountScope="test" contentRevision={null} folderNodeId={12} fileUrl="comic://test" libraryId={3} tabId="test" />); });
+  await act(async () => { renderer = TestRenderer.create(reader()); });
   act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('flip'));
 });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
@@ -136,10 +149,13 @@ it('locates each right-clicked scroll page including an image error placeholder'
   expect(pages[2].findByProps({ className: 'page-skeleton' }).props['aria-busy']).toBe(false);
 
   clickMenuItem(rightClick(scroll, new FixtureElement(pages[1])), 'locate-in-tree');
-  clickMenuItem(rightClick(scroll, new FixtureElement(pages[2])), 'locate-in-tree');
+  const errorPageMenu = rightClick(scroll, new FixtureElement(pages[2]));
+  clickMenuItem(errorPageMenu, 'locate-in-tree');
+  clickMenuItem(rightClick(scroll, new FixtureElement(pages[2])), 'file-labels');
+  expect(openLabels).toHaveBeenLastCalledWith(3, '3.png');
   expect(locateNodeInDirectoryTree.mock.calls).toEqual([
-    [{ libraryId: 3, nodeId: 2 }],
-    [{ libraryId: 3, nodeId: 3 }],
+    [{ libraryId: 42, nodeId: 2 }],
+    [{ libraryId: 42, nodeId: 3 }],
   ]);
 
   const backgroundMenu = rightClick(scroll, new FixtureElement());
@@ -150,9 +166,10 @@ it('locates the correct flip page and omits locating for letterboxes or the empt
   const firstImage = () => stage().findAllByType('img')[0];
   const singleMenu = rightClick(stage(), new FixturePageImage(firstImage()));
   clickMenuItem(singleMenu, 'locate-in-tree');
-  expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 3, nodeId: 1 });
+  expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 42, nodeId: 1 });
   const letterboxMenu = rightClick(stage(), new FixturePageImage(firstImage()), 20);
-  expect(letterboxMenu.some(item => item.key === 'locate-in-tree')).toBe(false);
+  expect(letterboxMenu.map(item => item.key)).not.toContain('locate-in-tree');
+  expect(letterboxMenu.map(item => item.key)).not.toContain('file-labels');
 
   clickMenuItem(letterboxMenu, 'rotate-ccw-90');
   expect(rightClick(stage(), new FixturePageImage(firstImage()), 20).some(item => item.key === 'locate-in-tree')).toBe(true);
@@ -160,18 +177,43 @@ it('locates the correct flip page and omits locating for letterboxes or the empt
 
   act(() => renderer.root.findByType(ComicReaderDock).props.onColumnsChange(2));
   const [left, right] = stage().findAllByType('img');
-  clickMenuItem(rightClick(stage(), new FixturePageImage(left)), 'locate-in-tree');
-  clickMenuItem(rightClick(stage(), new FixturePageImage(right)), 'locate-in-tree');
+  for (const image of [left, right]) {
+    const target = new FixturePageImage(image);
+    clickMenuItem(rightClick(stage(), target), 'locate-in-tree');
+    const menu = rightClick(stage(), target);
+    const paletteIndex = menu.findIndex(item => item.type === 'file-label-palette');
+    const palette = menu[paletteIndex];
+    expect(menu[paletteIndex + 1]?.key).toBe('file-labels');
+    if (palette?.type !== 'file-label-palette') throw new Error('Missing file label palette');
+    act(() => { void palette.onSelect('blue'); });
+    clickMenuItem(rightClick(stage(), target), 'file-labels');
+  }
+  expect(togglePreset.mock.calls).toEqual([[1, 'blue'], [2, 'blue']]);
+  expect(openLabels.mock.calls).toEqual([[1, '1.png'], [2, '2.png']]);
   expect(locateNodeInDirectoryTree.mock.calls.slice(-2)).toEqual([
-    [{ libraryId: 3, nodeId: 1 }],
-    [{ libraryId: 3, nodeId: 2 }],
+    [{ libraryId: 42, nodeId: 1 }],
+    [{ libraryId: 42, nodeId: 2 }],
   ]);
   expect(renderer.root.findByType(ComicReaderDock).props.page).toBe(1);
 
   key('keydown', 'ArrowRight');
+  expect(renderer.root.findAllByType(ContextMenu)).toHaveLength(0);
   const skeleton = stage().findByProps({ className: 'flip-image-skeleton' });
   clickMenuItem(rightClick(stage(), new FixtureElement(skeleton)), 'locate-in-tree');
-  expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 3, nodeId: 3 });
+  expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 42, nodeId: 3 });
   const emptyHalf = stage().findByProps({ className: 'flip-image-empty' });
-  expect(rightClick(stage(), new FixtureElement(emptyHalf)).some(item => item.key === 'locate-in-tree')).toBe(false);
+  const emptyMenu = rightClick(stage(), new FixtureElement(emptyHalf));
+  expect(emptyMenu.map(item => item.key)).not.toContain('locate-in-tree');
+  expect(emptyMenu.map(item => item.key)).not.toContain('file-labels');
+});
+
+it('dismisses the page menu when the comic tab becomes inactive or switches layout', () => {
+  rightClick(stage(), new FixturePageImage(stage().findByType('img')));
+  act(() => renderer.update(reader(false)));
+  expect(renderer.root.findAllByType(ContextMenu)).toHaveLength(0);
+  act(() => renderer.update(reader(true)));
+  rightClick(stage(), new FixturePageImage(stage().findByType('img')));
+  act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('scroll'));
+  expect(renderer.root.findAllByType(ContextMenu)).toHaveLength(0);
+  expect(openLabels).not.toHaveBeenCalled();
 });

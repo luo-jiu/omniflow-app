@@ -10,6 +10,13 @@ const require = createRequire(import.meta.url);
 const preparedBinary = process.platform === 'darwin' ? await resolveAgentRipgrepExecutable() : null;
 const helper = path.resolve('build/native/computer-use/darwin-arm64/omniflow-click');
 const hasHelper = process.platform === 'darwin' && await access(helper).then(() => true, () => false);
+const paletteBinary = 'file-label-menu.node';
+const paletteBuild = 'build/native/file-label-menu';
+const hasPaletteBuild = process.platform === 'darwin' && await access(paletteBuild).then(() => true, () => false);
+
+function architectures(file: string) {
+  return execFileSync('/usr/bin/lipo', ['-archs', file], { encoding: 'utf8' }).trim().split(/\s+/).sort();
+}
 
 describe('macOS bundled ripgrep universal packaging', () => {
   it.skipIf(!preparedBinary || !hasHelper)('requires precise rules for both premerged resources and preserves their executable universal bytes', async () => {
@@ -20,6 +27,10 @@ describe('macOS bundled ripgrep universal packaging', () => {
       const { parse } = require('json5');
       const { build: buildPlist } = require('plist');
       const configuration = parse(await readFile(path.resolve('electron-builder.json5'), 'utf8'));
+      const paletteRule = configuration.mac.extraResources.find((rule: { to: string }) => rule.to === 'file-label-menu');
+      const packagedPalette = path.join('Contents/Resources/file-label-menu', paletteBinary);
+      expect(paletteRule).toEqual({ from: paletteBuild + '/darwin-${arch}', to: 'file-label-menu', filter: [paletteBinary] });
+      expect(configuration.mac.binaries).toContain(packagedPalette);
       const source = path.join(root, 'source');
       await mkdir(source);
       await writeFile(path.join(source, 'package.json'), '{"name":"universal-rg-fixture","version":"1.0.0","main":"index.js"}');
@@ -39,6 +50,14 @@ describe('macOS bundled ripgrep universal packaging', () => {
         await copyFile(commonAsar, path.join(contents, 'Resources/app.asar'));
         await copyFile(preparedBinary!, path.join(contents, 'Resources/ripgrep/rg'));
         await copyFile(helper, path.join(contents, 'Resources/computer-use/omniflow-click'));
+        if (hasPaletteBuild) {
+          const arch = architecture === 'x86_64' ? 'x64' : architecture;
+          const input = path.join(paletteRule.from.replace('${arch}', arch), paletteRule.filter[0]);
+          expect(architectures(input)).toEqual([architecture]);
+          const directory = path.join(contents, 'Resources', paletteRule.to);
+          await mkdir(directory);
+          await copyFile(input, path.join(directory, paletteRule.filter[0]));
+        }
         await copyFile(path.join(path.dirname(preparedBinary!), 'LICENSE'), path.join(contents, 'Resources/ripgrep/LICENSE'));
         // The fake app's executable is a real thin Mach-O, so universal also exercises
         // its ordinary lipo merge while the already universal resource is preserved.
@@ -50,11 +69,13 @@ describe('macOS bundled ripgrep universal packaging', () => {
       await expect(makeUniversalApp({ ...options, x64ArchFiles: 'Contents/Resources/ripgrep/rg' }))
         .rejects.toThrow(/Contents\/Resources\/computer-use\/omniflow-click.*x64ArchFiles/s);
       await makeUniversalApp({ ...options, x64ArchFiles: configuration.mac.x64ArchFiles });
+      if (hasPaletteBuild) {
+        expect(architectures(path.join(options.outAppPath, packagedPalette))).toEqual(['arm64', 'x86_64']);
+      }
       const merged = path.join(options.outAppPath, 'Contents/Resources/ripgrep/rg');
       for (const [output, input] of [[merged, preparedBinary!],
         [path.join(options.outAppPath, 'Contents/Resources/computer-use/omniflow-click'), helper]]) {
-        expect(execFileSync('/usr/bin/lipo', ['-archs', output], { encoding: 'utf8' }).trim().split(/\s+/).sort())
-          .toEqual(['arm64', 'x86_64']);
+        expect(architectures(output)).toEqual(['arm64', 'x86_64']);
         expect(await readFile(output)).toEqual(await readFile(input));
       }
       expect(await readFile(path.join(path.dirname(merged), 'LICENSE')))

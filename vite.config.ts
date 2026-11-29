@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import electron from 'vite-plugin-electron/simple'
 import react from '@vitejs/plugin-react'
+import { directoryMenuBitmaps } from './tools/directory-menu-bitmaps'
 
 function normalizeBaseUrl(url: string): string {
   return String(url || '').replace(/\/+$/, '');
@@ -90,6 +91,7 @@ export default defineConfig(({ mode }) => {
   return {
   cacheDir: resolveViteCacheDir(),
   plugins: [
+    directoryMenuBitmaps(),
     {
       name: 'omniflow-csp-network-origins',
       transformIndexHtml(html) {
@@ -104,6 +106,7 @@ export default defineConfig(({ mode }) => {
         entry: { main: 'electron/main.ts', 'agent-document-worker': 'electron/service/agent/documents/document-worker.ts',
           'agent-file-diff-worker': 'electron/service/agent/agent-file-diff-worker.ts' },
         vite: {
+          plugins: [directoryMenuBitmaps()],
           define: {
             __OMNIFLOW_API_BASE_URL__: JSON.stringify(apiBaseUrl),
             __OMNIFLOW_STORAGE_ORIGINS__: JSON.stringify(parseHttpOrigins(env.VITE_STORAGE_ORIGINS || 'http://localhost:9000 http://127.0.0.1:9000', 'VITE_STORAGE_ORIGINS')),

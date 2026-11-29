@@ -1,6 +1,7 @@
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { surfaceStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
 import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
 import { archiveListLayoutStyles } from '../archive-list-layout-styles';
@@ -96,6 +97,7 @@ export const AsmrArchiveViewerWrapper = styled.div`
   }
 
   .card-title {
+    min-width: 0;
     min-height: 59px;
     max-height: 59px;
     padding: 8px 9px 7px;
@@ -104,9 +106,6 @@ export const AsmrArchiveViewerWrapper = styled.div`
     font-weight: 700;
     ${textToneStyles('primary')}
     overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
   }
 
   .card-tag-slot {
@@ -161,9 +160,48 @@ export const AsmrArchiveViewerWrapper = styled.div`
     }
   }
 
+  &[data-view-mode='grid'] {
+    .card-title > span {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      overflow: hidden;
+    }
+
+    .card-tag-slot {
+      padding-block: 4px 2px;
+    }
+
+    .card-tag-pill {
+      display: block;
+      padding-block: 1px;
+    }
+
+    .archive-card:has(> [data-file-label-dots]) .card-tag-slot {
+      padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
+    }
+  }
+
+  &[data-view-mode='compact'] .archive-card:has(> [data-file-label-dots]) {
+    .card-tag-slot,
+    .card-meta:not(:has(.card-tag-slot)) .card-title {
+      margin-inline-end: ${CARD_FILE_LABEL_TEXT_INSET - 8}px;
+    }
+  }
+
   &[data-view-mode='list'] {
+    .archive-card {
+      grid-template-columns: min(var(--archive-list-cover-width), 38%) minmax(0, 1fr) 36px;
+    }
+
+    .card-file-labels {
+      display: flex;
+      align-items: center;
+    }
+
     .card-title {
       display: block;
+      align-self: stretch;
       max-width: 100%;
       min-height: 0;
       max-height: none;

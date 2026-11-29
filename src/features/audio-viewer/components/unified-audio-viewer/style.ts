@@ -37,6 +37,10 @@ export const UnifiedAudioViewerWrapper = styled.div`
     > * { flex-shrink: 0; }
   }
 
+  &[data-viewer-mode='archive'] .archive-main {
+    --song-columns: 34px 44px minmax(0, 1.4fr) 36px minmax(0, 0.8fr) 30px 64px;
+  }
+
   .archive-header {
     min-height: 44px;
     display: flex;
@@ -322,6 +326,11 @@ export const UnifiedAudioViewerWrapper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .song-labels {
+    display: flex;
+    align-items: center;
   }
 
   .song-title {
@@ -777,8 +786,12 @@ export const UnifiedAudioViewerWrapper = styled.div`
       --song-gap: 8px;
     }
 
+    &[data-viewer-mode='archive'] .archive-main {
+      --song-columns: 28px 40px minmax(0, 1fr) 36px 28px 54px;
+    }
+
     .song-album,
-    .song-list-header > span:nth-child(4) {
+    .song-header-album {
       display: none;
     }
   }

@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveAppearanceTheme } from '@/features/appearance/appearance-theme';
 import type { ThemeView } from '@/features/appearance/theme-view';
+import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
 import AsmrViewer from './index';
@@ -81,6 +82,12 @@ vi.mock('@/features/tag-management/services/tag.api', () => ({
   readNodeTags: async () => ({ tagIds: [] }),
 }));
 vi.mock('@/features/tag-management/components/LibraryTagPicker', () => ({ LibraryTagPicker: () => null }));
+vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
+  useViewerFileLabelBadges: () => ({
+    containerRef: () => undefined,
+    badgesByNode: new Map<number, FileLabelBadge[]>([[101, [{ id: 1, name: '待整理', color: '#FF6566' }]]]),
+  }),
+}));
 vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ setFileUrl: mocks.setFileUrl }) }));
 vi.mock('@/features/file-viewer/session', () => {
@@ -141,6 +148,19 @@ function findInlineButton(label: string) {
 }
 
 describe('ASMR directory interactions', () => {
+  it('reserves a label column between filenames and file types', () => {
+    const labeled = row('第一首.mp3');
+    const unlabeled = row('第二首.mp3');
+    expect(labeled.props['data-file-label-node-id']).toBe(101);
+    expect(unlabeled.props['data-file-label-node-id']).toBe(102);
+    const labels = labeled.findByProps({ className: 'row-file-labels' });
+    expect(labeled.children[0]).toMatchObject({ props: { className: 'row-main' } });
+    expect(labeled.children[1]).toBe(labels);
+    expect(labeled.children[2]).toMatchObject({ props: { className: 'row-type' } });
+    expect(labels.findAllByProps({ title: '待整理' })).not.toHaveLength(0);
+    expect(unlabeled.findByProps({ className: 'row-file-labels' }).findAllByType('span')).toHaveLength(0);
+  });
+
   it('pauses and resumes the current audio on a double-click without reloading the source', async () => {
     await doubleClickRow('第一首.mp3');
     act(() => globalAudioPlayer.seekTo(42));

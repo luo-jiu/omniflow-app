@@ -1,6 +1,7 @@
 import React from 'react';
 import { Divider, Popover } from '@douyinfe/semi-ui';
 import MenuContent from '../menu-content';
+import FileLabelMenuPalette, { type FileLabelMenuPaletteItem } from './file-label-menu-palette';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import {
   resolveOverlayPlacement,
@@ -37,7 +38,8 @@ export interface MenuTitle extends BaseMenuItem {
 export type ContextMenuItem =
   | MenuItem
   | MenuDivider
-  | MenuTitle;
+  | MenuTitle
+  | FileLabelMenuPaletteItem;
 
 interface ContextMenuProps {
   items: ContextMenuItem[];
@@ -168,6 +170,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   boundaryRect = null,
   getPopupContainer: getPopupContainerProp,
 }) => {
+  const [colorPreview, setColorPreview] = React.useState<string>();
   return (
     <MenuContent
       style={style}
@@ -180,6 +183,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     >
       {title && <div className="menu-title">{title}</div>}
       {items.map((item, index) => {
+        if (item.type === 'file-label-palette') {
+          return <FileLabelMenuPalette
+            key={item.key}
+            checkedPresets={item.checkedPresets}
+            onPreview={setColorPreview}
+            onSelect={presetKey => {
+              void item.onSelect(presetKey);
+              onItemClick?.();
+            }}
+          />;
+        }
+
         if (item.type === 'divider') {
           return <div key={`divider-${index}`} role="separator"><Divider style={{ margin: '4px 0' }} /></div>;
         }
@@ -213,7 +228,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               }}
             >
               {item.icon && <span className="menu-item-icon" aria-hidden="true">{item.icon}</span>}
-              <span className="menu-item-label">{item.label}</span>
+              <span className="menu-item-label">{item.key === 'file-labels' && colorPreview ? colorPreview : item.label}</span>
               {item.children?.length ? (
                 <svg className="menu-item-submenu-arrow" width="10" height="12" viewBox="0 0 10 12" fill="none" aria-hidden="true">
                   <path d="M3 2 L7 6 L3 10" stroke="currentColor" strokeWidth="1" />

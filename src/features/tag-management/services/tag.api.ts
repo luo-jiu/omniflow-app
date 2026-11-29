@@ -1,7 +1,11 @@
 import { ipcRequest as request } from '@/service/request/ipcRequest';
+import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+
+export type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
 export type TagType = 'ASMR' | 'FILE_TAB' | 'COMIC' | 'AUDIO' | 'VIDEO' | 'FILE' | 'FOLDER' | 'GENERAL' | string;
 export type TagScope = 'resource' | 'ui' | string;
+export type LibraryTagUsage = 'file_label' | 'content';
 export type TagDimension =
   | 'genre'
   | 'creator'
@@ -31,6 +35,8 @@ export interface TagItem {
   type?: TagType;
   scope?: TagScope;
   dimension?: TagDimension;
+  usage?: LibraryTagUsage;
+  presetKey?: FileLabelPresetKey | null;
   resourceKind?: string | null;
   targetKinds?: string[];
   targetKey?: string | null;
@@ -48,6 +54,8 @@ export interface LibraryTagQuery {
   libraryId: number;
   keyword?: string;
   dimension?: string;
+  usage?: LibraryTagUsage;
+  presetsOnly?: boolean;
   limit?: number;
   cursor?: string;
   ids?: number[];
@@ -64,6 +72,8 @@ export interface LibraryTagPage {
 export interface LibraryTagPayload {
   name: string;
   dimension?: string;
+  usage?: LibraryTagUsage;
+  presetKey?: FileLabelPresetKey;
   color: string;
   textColor?: string | null;
   description?: string | null;
@@ -80,6 +90,19 @@ export interface NodeTagState {
   dryRun: boolean;
 }
 
+export interface FileLabelBadge {
+  id: number;
+  name: string;
+  color: string;
+  presetKey?: FileLabelPresetKey | null;
+  enabled?: number;
+}
+
+export interface NodeFileLabelBadgesEntry {
+  nodeId: number;
+  tags: FileLabelBadge[];
+}
+
 function assertPositiveId(value: number, label: string): void {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${label}无效`);
 }
@@ -92,6 +115,8 @@ export async function queryLibraryTags(input: LibraryTagQuery): Promise<LibraryT
   const query = new URLSearchParams({ libraryId: String(input.libraryId), limit: String(limit) });
   if (input.keyword?.trim()) query.set('keyword', input.keyword.trim());
   if (input.dimension?.trim()) query.set('dimension', input.dimension.trim().toLowerCase());
+  if (input.usage) query.set('usage', input.usage);
+  if (input.presetsOnly) query.set('presetsOnly', '1');
   if (input.cursor) query.set('cursor', input.cursor);
   if (input.enabled !== undefined) query.set('enabled', input.enabled ? '1' : '0');
   if (input.nodeId !== undefined) {
@@ -113,6 +138,9 @@ export async function queryLibraryTags(input: LibraryTagQuery): Promise<LibraryT
   if (page.entries.some(tag => tag.libraryId !== input.libraryId)) {
     throw new Error('标签不属于当前资料库');
   }
+  if (input.usage && page.entries.some(tag => (tag.usage ?? 'content') !== input.usage)) {
+    throw new Error('后端返回了其他用途的标签');
+  }
   return page;
 }
 
@@ -122,6 +150,8 @@ function libraryPayload(libraryId: number, payload: Partial<LibraryTagPayload>) 
     libraryId,
     name: payload.name?.trim(),
     dimension: payload.dimension === undefined ? undefined : payload.dimension.trim().toLowerCase() || 'custom',
+    usage: payload.usage,
+    presetKey: payload.presetKey,
     color: payload.color,
     textColor: payload.textColor === null ? '' : payload.textColor,
     description: payload.description === null ? '' : payload.description,
@@ -158,13 +188,37 @@ function validateNodeTagState(state: NodeTagState | undefined, nodeId: number, l
   return state;
 }
 
-export async function readNodeTags(nodeId: number, libraryId: number): Promise<NodeTagState> {
+export async function readNodeTags(nodeId: number, libraryId: number, usage?: LibraryTagUsage): Promise<NodeTagState> {
   assertPositiveId(libraryId, '资料库');
   assertPositiveId(nodeId, '节点');
-  const body = await request(`/v1/nodes/${nodeId}/tags?libraryId=${libraryId}`, { method: 'GET' });
+  const query = new URLSearchParams({ libraryId: String(libraryId) });
+  if (usage) query.set('usage', usage);
+  const body = await request(`/v1/nodes/${nodeId}/tags?${query}`, { method: 'GET' });
   const state = validateNodeTagState(body?.data, nodeId, libraryId);
   if (state.dryRun) throw new Error('后端未返回真实节点标签状态');
   return state;
+}
+
+/** 只读取调用方指定节点的文件标签，每批由后端限制为 100 个节点。 */
+export async function readNodeFileLabelBadges(libraryId: number, nodeIds: readonly number[]): Promise<NodeFileLabelBadgesEntry[]> {
+  assertPositiveId(libraryId, '资料库');
+  const ids = new Set(nodeIds);
+  if (ids.size === 0) return [];
+  if (ids.size > 100) throw new Error('每次最多读取 100 个节点的文件标签');
+  ids.forEach(id => assertPositiveId(id, '节点'));
+  const query = new URLSearchParams({ libraryId: String(libraryId), nodeIds: [...ids].join(',') });
+  const body = await request('/v1/nodes/file-labels?' + query, { method: 'GET' });
+  const entries = body?.data?.entries as NodeFileLabelBadgesEntry[] | undefined;
+  const seen = new Set<number>();
+  if (!Array.isArray(entries) || entries.some(entry => {
+    if (!entry || !ids.has(entry.nodeId) || seen.has(entry.nodeId) || !Array.isArray(entry.tags)) return true;
+    seen.add(entry.nodeId);
+    return entry.tags.some(tag => !tag || !Number.isSafeInteger(tag.id) || tag.id <= 0
+      || typeof tag.name !== 'string' || typeof tag.color !== 'string');
+  })) {
+    throw new Error('后端未返回有效的文件标签');
+  }
+  return entries;
 }
 
 export async function updateNodeTags(nodeId: number, input: {

@@ -33,12 +33,15 @@ import { useAudioSpectrumColors } from '@/features/file-viewer/components/audio-
 import { AudioDockMeteor, type AudioDockMeteorEvent } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { API_CONFIG } from '@/config/api';
 import { matchesLibraryMutationScope, notifyLibraryNodesMutated, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { LibraryTagPicker } from '@/features/tag-management/components/LibraryTagPicker';
 import { saveAsmrMetadata, type AsmrMetadataDraft } from './asmr-metadata-editor';
 import AsmrPlaybackMarker from './AsmrPlaybackMarker';
-import AsmrFileContextMenu from './AsmrFileContextMenu';
 import { useAsmrFileMenu } from './use-asmr-file-menu';
 
 interface AsmrViewerProps {
@@ -217,11 +220,15 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const [collectionSn, setCollectionSn] = useState<string>('');
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  const { containerRef: fileLabelContainerRef, badgesByNode } = useViewerFileLabelBadges(
+    libraryId, active && !listLoading && !listError,
+  );
   const { open: openFileMenu, close: closeFileMenu, fallback: fileMenu } = useAsmrFileMenu({
     enabled: active && !listLoading && !listError,
     libraryId,
     resourceScope: pathStack,
   });
+  const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const [coverLoading, setCoverLoading] = useState(true);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [audioQueue, setAudioQueue] = useState<AsmrNodeItem[]>([]);
@@ -284,6 +291,10 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const audioUrlCacheRef = useRef<Map<number, string>>(new Map());
   const activePlaybackRequestIdRef = useRef<number | null>(null);
   const listViewportRef = useRef<HTMLDivElement | null>(null);
+  const setListViewport = useCallback((element: HTMLDivElement | null) => {
+    listViewportRef.current = element;
+    fileLabelContainerRef(element);
+  }, [fileLabelContainerRef]);
   const rowElementMapRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const pathStackRef = useRef(pathStack);
   const itemsRef = useRef(items);
@@ -658,7 +669,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const loadCollectionMeta = useCallback(async (targetNodeId: number) => {
     if (!libraryId) throw new Error('资料库参数异常');
     const [detail, tags] = await Promise.all([
-      fetchNodeDetailById(targetNodeId), readNodeTags(targetNodeId, libraryId),
+      fetchNodeDetailById(targetNodeId), readNodeTags(targetNodeId, libraryId, 'content'),
     ]);
     if (detail.id !== targetNodeId || detail.libraryId !== libraryId) throw new Error('集合所属资料库已变化');
     const viewMeta = parseViewMeta(detail.viewMeta);
@@ -681,7 +692,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     const refresh = async () => {
       const current = ++requestId;
       try {
-        const state = await readNodeTags(rootNodeId, libraryId);
+        const state = await readNodeTags(rootNodeId, libraryId, 'content');
         if (disposed || current !== requestId) return;
         const detail = state.tagIds.length === 0 ? await fetchNodeDetailById(rootNodeId) : null;
         if (disposed || current !== requestId) return;
@@ -691,7 +702,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       } catch (error) { if (!disposed) runtimeLogger.warn('加载集合标签关系失败:', error); }
     };
     const unsubscribe = subscribeLibraryNodesMutated(event => {
-      if (event.nodeId !== rootNodeId || !matchesLibraryMutationScope(event, accountScope, API_CONFIG.BASE_URL, libraryId)) return;
+      if (event.fileLabelsChanged || event.nodeId !== rootNodeId || !matchesLibraryMutationScope(event, accountScope, API_CONFIG.BASE_URL, libraryId)) return;
       void refresh();
     });
     void refresh();
@@ -705,7 +716,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     void (async () => {
       const tags: TagItem[] = [];
       for (let offset = 0; offset < collectionTagIds.length; offset += 100) {
-        const page = await queryLibraryTags({ libraryId, ids: collectionTagIds.slice(offset, offset + 100), limit: 100 });
+        const page = await queryLibraryTags({ libraryId, usage: 'content', ids: collectionTagIds.slice(offset, offset + 100), limit: 100 });
         if (canceled) return;
         tags.push(...page.entries);
       }
@@ -1041,10 +1052,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     editorBaselineRef.current = result.baseline;
     if (result.savedParts.includes('名称')) setCollectionName(result.baseline.name);
     if (result.savedParts.includes('元信息')) setCollectionSn(result.baseline.sn);
-    if (result.savedParts.includes('标签')) {
-      setCollectionTagIds(result.baseline.tagIds);
-      setLegacyTagText('');
-    }
+    if (result.savedParts.includes('标签')) setLegacyTagText('');
     if (accountScope && result.savedParts.length > 0) {
       notifyLibraryNodesMutated({ accountScope, backendScope: API_CONFIG.BASE_URL, libraryId, nodeId: rootNodeId,
         affectedParentIds: result.affectedParentIds, ...(result.savedParts.includes('名称') ? { name: result.baseline.name, type: 'dir' } : {}) });
@@ -1057,6 +1065,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         const [children, meta] = await Promise.all([getChildrenByNodeId(rootNodeId, libraryId), loadCollectionMeta(rootNodeId)]);
         assertCurrent();
         setCollectionName(meta.name);
+        setCollectionTagIds(meta.tagIds);
         setCollectionSn(meta.sn);
         await resolveCover(sortNodes(children as AsmrNodeItem[]), meta.preferredCoverNodeId);
       } catch (error) { runtimeLogger.warn('ASMR 信息已保存，但封面刷新未完成:', error); }
@@ -1161,7 +1170,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           </nav>
         </div>
 
-        <div className="list-shell" ref={listViewportRef} aria-busy={listLoading}>
+        <div className="list-shell" ref={setListViewport} aria-busy={listLoading}>
           {listLoading ? null : listError ? (
             <div className="state-error">{listError}</div>
           ) : items.length === 0 ? (
@@ -1184,7 +1193,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                         }
                       }}
                       className={`row${selectedId === item.id ? ' is-selected' : ''}`}
+                      data-file-label-node-id={item.id}
                       onClick={() => setSelectedId(item.id)}
+                      onPointerEnter={() => prefetchFileLabels(item.id)}
                       onContextMenu={event => openFileMenu(event, {
                         id: item.id,
                         label: displayName,
@@ -1208,6 +1219,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                         {isCurrentAudioRow ? (
                           <AsmrPlaybackMarker playing={playerState.isPlaying} active={active} onToggle={toggleCurrentAudio} />
                         ) : null}
+                      </div>
+                      <div className="row-file-labels">
+                        <FileLabelDots tags={badgesByNode.get(item.id)} />
                       </div>
                       <span className="row-type">{resolveRowType(item)}</span>
                       <span className="row-size">{isDir ? '-' : formatFileSize(item.fileSize)}</span>
@@ -1284,7 +1298,12 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         ) : null}
       </section>
 
-      <AsmrFileContextMenu menu={fileMenu} onClose={closeFileMenu} />
+      <ViewerContextMenu
+        fallback={fileMenu}
+        onClose={closeFileMenu}
+        className="directory-context-menu"
+        ariaLabel="ASMR 列表操作"
+      />
       <Modal
         title="编辑 ASMR 集合"
         visible={editorVisible}
@@ -1327,6 +1346,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                 <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>标签</div>
                 {libraryId && <LibraryTagPicker
                   libraryId={libraryId}
+                  usage="content"
                   valueIds={editorTagIds}
                   onChange={setEditorTagIds}
                   disabled={editorSaving}
