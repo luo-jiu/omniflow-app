@@ -102,10 +102,14 @@ import {
   type EmbeddedBrowserResourcePreviewPayload,
 } from './embeddedBrowserResourcePageBridge'
 import {
+  cancelEmbeddedBrowserDownload,
   cleanupEmbeddedBrowserDownloadFile,
   cleanupStaleEmbeddedBrowserDownloadFiles,
   getEmbeddedBrowserSession,
   getEmbeddedBrowserDownloadStagingRoot,
+  listActiveEmbeddedBrowserDownloads,
+  matchesLastEmbeddedBrowserDownload,
+  setLastEmbeddedBrowserDownload,
   type EmbeddedBrowserDownloadPayload,
 } from './embeddedBrowserService'
 import {
@@ -422,9 +426,10 @@ export function createEmbeddedBrowserMainController(
     mainWindow.webContents.send('embedded-browser:state', payload)
   }
 
-  function emitEmbeddedBrowserDownload(payload: EmbeddedBrowserDownloadPayload) {
+  function emitEmbeddedBrowserDownload(payload: EmbeddedBrowserDownloadPayload, downloadUrls?: string[]) {
     if (payload.state === 'completed') {
-      getEmbeddedBrowserDownloadHandoffStore().record(payload)
+      const expiresAt = getEmbeddedBrowserDownloadHandoffStore().record(payload, downloadUrls)
+      if (expiresAt) payload = { ...payload, expiresAt }
     }
     const mainWindow = options.getMainWindow()
     if (!mainWindow || mainWindow.isDestroyed()) {
@@ -3571,6 +3576,8 @@ export function createEmbeddedBrowserMainController(
         })
       },
       onDocumentNavigated: (navigatedTabId) => {
+        const navigatedView = getEmbeddedBrowserView(navigatedTabId)
+        if (navigatedView) setLastEmbeddedBrowserDownload(navigatedView.webContents)
         cancelEmbeddedBrowserLibraryFileDropRequests(navigatedTabId)
         cleanupEmbeddedBrowserDroppedFilesForTab(navigatedTabId)
         void enqueueEmbeddedBrowserMseControl(navigatedTabId, async () => {
@@ -3694,6 +3701,23 @@ export function createEmbeddedBrowserMainController(
       return
     }
     const currentUrl = embeddedBrowserLastCommittedUrls.get(normalizedTabId) || view.webContents.getURL()
+    if (activateOnly) {
+      let matchesDownload = matchesLastEmbeddedBrowserDownload(view.webContents, normalizedUrl)
+      if (!matchesDownload && (!currentUrl || currentUrl === 'about:blank')) {
+        const version = embeddedBrowserOpenFileRequestVersions.get(normalizedTabId)
+        matchesDownload = await getEmbeddedBrowserDownloadHandoffStore().matchesNavigation(normalizedTabId, normalizedUrl)
+          .catch(() => false)
+        if (embeddedBrowserViews.get(normalizedTabId) !== view || view.webContents.isDestroyed()
+          || embeddedBrowserOpenFileRequestVersions.get(normalizedTabId) !== version) return
+        if (matchesDownload) setLastEmbeddedBrowserDownload(view.webContents, [normalizedUrl])
+      }
+      if (matchesDownload) {
+        emitEmbeddedBrowserTabState(normalizedTabId, view, {
+          details: 'download-handoff', isLoading: false, state: 'ready', url: normalizedUrl,
+        })
+        return
+      }
+    }
     if (activateOnly && currentUrl === normalizedUrl) {
       emitEmbeddedBrowserTabState(normalizedTabId, view, {
         isLoading: view.webContents.isLoading(),
@@ -3702,6 +3726,7 @@ export function createEmbeddedBrowserMainController(
       })
       return
     }
+    setLastEmbeddedBrowserDownload(view.webContents)
     emitEmbeddedBrowserTabState(normalizedTabId, view, {
       details: 'load-url',
       state: 'loading',
@@ -4443,6 +4468,12 @@ export function createEmbeddedBrowserMainController(
 
   function registerIpcHandlers() {
     registerEmbeddedBrowserMainIpcHandlers({
+      getMainWebContents: () => {
+        const mainWindow = options.getMainWindow()
+        return mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
+      },
+      listActiveDownloads: listActiveEmbeddedBrowserDownloads,
+      cancelDownload: cancelEmbeddedBrowserDownload,
       activateTab: handleActivateTab,
       cleanupDownloadFile: handleCleanupDownloadFile,
       acknowledgeDownloadHandoff: handleAcknowledgeDownloadHandoff,

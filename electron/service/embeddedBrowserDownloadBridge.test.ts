@@ -21,7 +21,11 @@ vi.mock('electron', () => ({
 }))
 
 import {
+  cancelEmbeddedBrowserDownload,
   initializeEmbeddedBrowserDownloadBridge,
+  listActiveEmbeddedBrowserDownloads,
+  matchesLastEmbeddedBrowserDownload,
+  setLastEmbeddedBrowserDownload,
 } from './embeddedBrowserService'
 import { defaultProcessingTaskRegistry } from './embedded-browser/processing/task-registry'
 
@@ -39,6 +43,7 @@ function createDownloadItem() {
     getReceivedBytes: () => 7,
     getTotalBytes: () => 7,
     getURL: () => 'https://media.example/capture.mp4',
+    getURLChain: () => ['https://media.example/redirect', 'https://media.example/capture.mp4'],
     on: vi.fn((event: 'updated', listener: (_event: unknown, state: string) => void) => {
       listeners.set(event, listener)
     }),
@@ -85,12 +90,18 @@ describe('embedded browser native download bridge', () => {
     expect(completed.getSavePath()).toContain(path.join(testUserDataRoot, 'embedded-browser-downloads'))
     expect(defaultProcessingTaskRegistry.getSnapshot()).toMatchObject([{
       kind: 'native-download',
-      tabId: 'tab-bridge',
+      requestId: expect.any(String),
+      tabId: undefined,
     }])
     expect(emitDownload).toHaveBeenCalledWith(expect.objectContaining({ state: 'started', tabId: 'tab-bridge' }))
 
     completed.emitUpdated('progressing')
     expect(emitDownload).toHaveBeenCalledWith(expect.objectContaining({ state: 'progress', tabId: 'tab-bridge' }))
+    expect(listActiveEmbeddedBrowserDownloads()).toMatchObject([{ fileName: 'capture.mp4', state: 'progress' }])
+    const source = webContents as Electron.WebContents
+    expect(matchesLastEmbeddedBrowserDownload(source, 'https://media.example/redirect')).toBe(true)
+    setLastEmbeddedBrowserDownload(source)
+    expect(matchesLastEmbeddedBrowserDownload(source, 'https://media.example/redirect')).toBe(false)
     completed.emitDone('completed')
     await Promise.resolve()
     expect(emitDownload).toHaveBeenCalledWith(expect.objectContaining({
@@ -99,17 +110,26 @@ describe('embedded browser native download bridge', () => {
       state: 'completed',
       totalBytes: 7,
       url: 'https://media.example/capture.mp4',
-    }))
+    }), expect.arrayContaining(['https://media.example/redirect']))
     expect(defaultProcessingTaskRegistry.getSnapshot()).toEqual([])
+    expect(listActiveEmbeddedBrowserDownloads()).toEqual([])
 
     const cancelled = createDownloadItem()
     handleWillDownload({}, cancelled.item, webContents)
     await mkdir(path.dirname(cancelled.getSavePath()), { recursive: true })
     await writeFile(cancelled.getSavePath(), 'partial')
-    await expect(defaultProcessingTaskRegistry.cancel({ tabId: 'tab-bridge' })).resolves.toBe(1)
+    const [first] = listActiveEmbeddedBrowserDownloads()
+    const other = createDownloadItem()
+    handleWillDownload({}, other.item, webContents)
+    await expect(defaultProcessingTaskRegistry.cancel({ tabId: 'tab-bridge' })).resolves.toBe(0)
+    await expect(cancelEmbeddedBrowserDownload('')).resolves.toBe(false)
+    await expect(cancelEmbeddedBrowserDownload(first.downloadId)).resolves.toBe(true)
     expect(cancelled.item.cancel).toHaveBeenCalledOnce()
+    expect(other.item.cancel).not.toHaveBeenCalled()
+    await expect(cancelEmbeddedBrowserDownload(first.downloadId)).resolves.toBe(false)
     await expect(readFile(cancelled.getSavePath())).rejects.toMatchObject({ code: 'ENOENT' })
     expect(emitDownload).toHaveBeenCalledWith(expect.objectContaining({ state: 'cancelled', tabId: 'tab-bridge' }))
-    expect(defaultProcessingTaskRegistry.getSnapshot()).toEqual([])
+    await expect(defaultProcessingTaskRegistry.cancel({ all: true })).resolves.toBe(1)
+    expect(listActiveEmbeddedBrowserDownloads()).toEqual([])
   })
 })

@@ -988,7 +988,7 @@ const UploadCenterBody: React.FC = () => {
                         中断
                       </Button>
                     )}
-                    {group.failed > 0 && (
+                    {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
                       <Button
                         size="default"
                         theme="borderless"

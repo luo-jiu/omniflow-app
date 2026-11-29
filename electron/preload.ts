@@ -4,6 +4,7 @@ import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type Native
 import type { AgentSessionDirectorySummary, AgentSessionGroup, AgentSessionGroupInput, AgentSessionOrganizationInput, AgentSessionListFilter } from '../src/shared/agent/agent-session-management';
 import type { EmbeddedBrowserCaptureRuleSet } from './service/embedded-browser/contracts/capture-settings'
 import type { EmbeddedBrowserStatePayload } from './service/embedded-browser/contracts/tab-state'
+import type { NativeDownloadSessionPayload } from './service/embedded-browser/processing/native-download-session'
 import type {
   EmbeddedBrowserExternalToolDispatchRequest,
   EmbeddedBrowserExternalToolKey,
@@ -626,6 +627,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   },
   activateTab: (tabId: string | null) => ipcRenderer.invoke('embedded-browser:activate-tab', tabId),
   acknowledgeDownloadHandoff: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download-handoff:acknowledge', downloadId),
+  cancelDownload: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download:cancel', downloadId),
   cleanupDownloadFile: (tempPath: string) => ipcRenderer.invoke('embedded-browser:cleanup-download-file', tempPath),
   closeAll: () => ipcRenderer.invoke('embedded-browser:close-all'),
   closeTab: (tabId: string) => ipcRenderer.invoke('embedded-browser:close-tab', tabId),
@@ -658,32 +660,8 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.on('embedded-browser:library-file-drop-result', wrapped);
     return () => ipcRenderer.removeListener('embedded-browser:library-file-drop-result', wrapped);
   },
-  onDownload: (listener: (payload: {
-    downloadId: string;
-    error?: string;
-    fileName: string;
-    mimeType?: string;
-    pageUrl?: string;
-    receivedBytes: number;
-    state: 'started' | 'progress' | 'completed' | 'cancelled' | 'failed';
-    tabId?: string;
-    tempPath?: string;
-    totalBytes: number;
-    url: string;
-  }) => void) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, payload: {
-      downloadId: string;
-      error?: string;
-      fileName: string;
-      mimeType?: string;
-      pageUrl?: string;
-      receivedBytes: number;
-      state: 'started' | 'progress' | 'completed' | 'cancelled' | 'failed';
-      tabId?: string;
-      tempPath?: string;
-      totalBytes: number;
-      url: string;
-    }) => {
+  onDownload: (listener: (payload: NativeDownloadSessionPayload) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: NativeDownloadSessionPayload) => {
       listener(payload);
     };
     ipcRenderer.on('embedded-browser:download', wrapped);
@@ -715,6 +693,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.invoke('embedded-browser:resource:export', tabId, resourceId),
   listCapturedResources: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:list', tabId) as Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>,
   listDownloadHandoff: () => ipcRenderer.invoke('embedded-browser:download-handoff:list'),
+  listActiveDownloads: () => ipcRenderer.invoke('embedded-browser:download:list-active'),
   listHlsTaskSnapshots: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:list-hls-task-snapshots', tabId) as Promise<EmbeddedBrowserHlsTaskEventPayload[]>,
   listDashTaskSnapshots: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:list-dash-task-snapshots', tabId) as Promise<EmbeddedBrowserDashTaskEventPayload[]>,
   openCapturedResource: (tabId: string, resourceId: string) =>

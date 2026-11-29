@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrowserDownloadsPopover } from '@/features/embedded-browser/downloads/components/BrowserDownloadsPopover';
 import { CreateFileOverlayAdapter } from './components/CreateFileOverlayAdapter';
 import { DeleteConfirmOverlayAdapter } from './components/DeleteConfirmOverlayAdapter';
 import { DirectoryContextMenuOverlayAdapter } from './components/DirectoryContextMenuOverlayAdapter';
@@ -17,6 +18,7 @@ export type OverlayRegistryEntry = {
 };
 
 export const overlayRegistry: Record<string, OverlayRegistryEntry> = {
+  'browser-downloads': { component: BrowserDownloadsPopover },
   'create-file': { component: CreateFileOverlayAdapter },
   'delete-confirm': { component: DeleteConfirmOverlayAdapter },
   'directory-context-menu': { component: DirectoryContextMenuOverlayAdapter },

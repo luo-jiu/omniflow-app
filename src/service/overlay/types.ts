@@ -1,3 +1,5 @@
+import type { BrowserDownloadDisplayItem } from '@/features/embedded-browser/downloads/components/browser-download-display';
+
 export type OverlayFileSummary = {
   name: string;
   size: number;
@@ -154,7 +156,21 @@ export type DirectoryContextMenuResult =
   | { type: 'action'; action: string }
   | { type: 'cancel' };
 
+export type BrowserDownloadsOverlayProps = {
+  anchor: { rightFraction: number; bottomFraction: number };
+  items: BrowserDownloadDisplayItem[];
+};
+
+export type BrowserDownloadAction =
+  | 'choose-directory' | 'clear-target' | 'save-local' | 'discard'
+  | 'cancel-download' | 'retry-import' | 'reveal';
+
+export type BrowserDownloadsOverlayResult =
+  | { type: 'action'; action: BrowserDownloadAction; downloadId: string }
+  | { type: 'cancel' };
+
 export type OverlayResultMap = {
+  'browser-downloads': BrowserDownloadsOverlayResult;
   'create-file': CreateFileResult;
   'delete-confirm': DeleteConfirmResult;
   'directory-context-menu': DirectoryContextMenuResult;
@@ -164,6 +180,7 @@ export type OverlayResultMap = {
 };
 
 export type OverlayPropsMap = {
+  'browser-downloads': BrowserDownloadsOverlayProps;
   'create-file': CreateFileOverlayProps;
   'delete-confirm': DeleteConfirmOverlayProps;
   'directory-context-menu': DirectoryContextMenuOverlayProps;

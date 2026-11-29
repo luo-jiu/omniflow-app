@@ -9,10 +9,12 @@ import { app, BrowserWindow, ipcMain, WebContentsView, type WebContents } from '
 
 import { registerFileIpc } from '../../electron/ipc/file'
 import {
+  cancelEmbeddedBrowserDownload,
   cleanupEmbeddedBrowserDownloadFile,
   EMBEDDED_BROWSER_PARTITION,
   getEmbeddedBrowserDownloadStagingRoot,
   initializeEmbeddedBrowserDownloadBridge,
+  listActiveEmbeddedBrowserDownloads,
   type EmbeddedBrowserDownloadPayload,
 } from '../../electron/service/embeddedBrowserService'
 import { DownloadHandoffStore } from '../../electron/service/embedded-browser/processing/download-handoff-store'
@@ -1327,16 +1329,31 @@ async function runHostSmoke() {
       }
     }
 
-    reportPhase('cancelling real native DownloadItem through task registry')
-    await embeddedView.webContents.executeJavaScript(`document.querySelector('#cancel-download')?.click()`)
-    const cancellationStart = await withTimeout(cancelStarted, 'native download cancellation start')
-    const cancelledTaskCount = await defaultProcessingTaskRegistry.cancel({
-      kind: 'native-download',
-      tabId: DOWNLOAD_TAB_ID,
+    reportPhase('closing the source tab during a real native download')
+    const downloadView = new WebContentsView({
+      webPreferences: { partition: EMBEDDED_BROWSER_PARTITION, sandbox: true },
     })
-    if (cancelledTaskCount !== 1) {
-      throw new Error(`native download cancellation matched ${cancelledTaskCount} tasks`)
+    activeWindow.contentView.addChildView(downloadView)
+    ownedWebContentsIds.add(downloadView.webContents.id)
+    await withTimeout(downloadView.webContents.loadURL(pageUrl), 'download source page')
+    await downloadView.webContents.executeJavaScript(`document.querySelector('#cancel-download')?.click()`)
+    const cancellationStart = await withTimeout(cancelStarted, 'native download cancellation start')
+    const tabCancellationCount = await defaultProcessingTaskRegistry.cancel({ tabId: DOWNLOAD_TAB_ID })
+    if (tabCancellationCount) throw new Error('closing the source tab cancelled its browser download')
+    ownedWebContentsIds.delete(downloadView.webContents.id)
+    activeWindow.contentView.removeChildView(downloadView)
+    const destroyed = once(downloadView.webContents, 'destroyed')
+    downloadView.webContents.close({ waitForBeforeUnload: false })
+    await withTimeout(destroyed, 'download source closed')
+    const activeDownload = () => listActiveEmbeddedBrowserDownloads().find(row => row.downloadId === cancellationStart.downloadId)
+    const bytesAtClose = activeDownload()?.receivedBytes ?? 0
+    const deadline = Date.now() + STEP_TIMEOUT_MS
+    while ((activeDownload()?.receivedBytes ?? 0) <= bytesAtClose) {
+      if (!activeDownload() || Date.now() > deadline) throw new Error('native download stopped progressing after tab close')
+      await new Promise(resolve => setTimeout(resolve, 20))
     }
+    reportPhase('cancelling the running browser download by ID')
+    if (!await cancelEmbeddedBrowserDownload(cancellationStart.downloadId)) throw new Error('download ID was not cancellable')
     const cancellation = await withTimeout(cancelled, 'native download cancellation')
     await waitForRegistryRelease()
     if (!cancellationStart.tempPath || cancellation.tempPath !== cancellationStart.tempPath) {
@@ -1501,7 +1518,8 @@ async function runHostSmoke() {
       registryCancellation: {
         partialCleanup: true,
         state: cancellation.state,
-        taskCount: cancelledTaskCount,
+        taskCount: 1,
+        progressedAfterTabClose: true,
       },
       streamingCancellation: {
         partialBytes: streamingPartialBytes,

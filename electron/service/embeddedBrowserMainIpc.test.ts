@@ -108,8 +108,12 @@ describe('EmbeddedBrowser main IPC', () => {
       url: 'https://media.example/video.mp4',
     }])
     const acknowledgeDownloadHandoff = vi.fn(async () => true)
+    const sender = { mainFrame: {} }
+    const ownerEvent = { sender, senderFrame: sender.mainFrame }
+    const listActiveDownloads = vi.fn(() => [{ downloadId: 'active-1' }])
+    const cancelDownload = vi.fn(async () => true)
     const fallbackHandler = vi.fn()
-    const handlers = new Proxy({ acknowledgeDownloadHandoff, listDownloadHandoff }, {
+    const handlers = new Proxy({ acknowledgeDownloadHandoff, listDownloadHandoff, listActiveDownloads, cancelDownload, getMainWebContents: () => sender }, {
       get: (target, property, receiver) => (
         Reflect.has(target, property)
           ? Reflect.get(target, property, receiver)
@@ -118,11 +122,20 @@ describe('EmbeddedBrowser main IPC', () => {
     }) as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0]
     registerEmbeddedBrowserMainIpcHandlers(handlers)
 
-    await expect(electronMock.handlers.get('embedded-browser:download-handoff:list')?.({}))
+    await expect(electronMock.handlers.get('embedded-browser:download-handoff:list')?.(ownerEvent))
       .resolves.toMatchObject([{ downloadId: 'download-1', state: 'completed' }])
-    await expect(electronMock.handlers.get('embedded-browser:download-handoff:acknowledge')?.({}, 'download-1'))
+    await expect(electronMock.handlers.get('embedded-browser:download-handoff:acknowledge')?.(ownerEvent, 'download-1'))
       .resolves.toBe(true)
     expect(listDownloadHandoff).toHaveBeenCalledOnce()
     expect(acknowledgeDownloadHandoff).toHaveBeenCalledWith('download-1')
+    const listActive = electronMock.handlers.get('embedded-browser:download:list-active')
+    const cancel = electronMock.handlers.get('embedded-browser:download:cancel')
+    expect(listActive?.(ownerEvent)).toEqual([{ downloadId: 'active-1' }])
+    expect(listActive?.({ sender: {}, senderFrame: {} })).toEqual([])
+    expect(cancel?.({ sender, senderFrame: {} }, 'active-1')).toBe(false)
+    expect(cancel?.(ownerEvent, '')).toBe(false)
+    await expect(cancel?.(ownerEvent, 'active-1')).resolves.toBe(true)
+    expect(cancelDownload).toHaveBeenCalledTimes(1)
+    expect(cancelDownload).toHaveBeenCalledWith('active-1')
   })
 })

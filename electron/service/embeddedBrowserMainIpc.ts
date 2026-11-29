@@ -47,6 +47,9 @@ import type {
 } from '@/features/file-transfer/model/browser-drag-transfer'
 
 type EmbeddedBrowserMainIpcHandlers = {
+  getMainWebContents: () => Electron.WebContents | null
+  listActiveDownloads: () => unknown
+  cancelDownload: (downloadId: string) => Promise<boolean>
   activateTab: (sender: Electron.WebContents, tabId: string | null) => void | Promise<void>
   cleanupDownloadFile: (tempPath: string) => Promise<boolean>
   acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>
@@ -189,6 +192,9 @@ type EmbeddedBrowserMainIpcHandlers = {
 }
 
 export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowserMainIpcHandlers) {
+  const isDownloadOwner = (event: Electron.IpcMainInvokeEvent) => (
+    event.sender === handlers.getMainWebContents() && event.senderFrame === event.sender.mainFrame
+  )
   ipcMain.handle('embedded-browser:open-tab', async (event, tabId: string, url?: string) => (
     handlers.openTab(event.sender, tabId, url)
   ))
@@ -385,14 +391,21 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   ipcMain.handle('embedded-browser:close-tab', (event, tabId: string) => (
     handlers.closeTab(event.sender, tabId)
   ))
-  ipcMain.handle('embedded-browser:download-handoff:list', async () => (
-    handlers.listDownloadHandoff()
+  ipcMain.handle('embedded-browser:download:list-active', event => (
+    isDownloadOwner(event) ? handlers.listActiveDownloads() : []
   ))
-  ipcMain.handle('embedded-browser:download-handoff:acknowledge', async (_event, downloadId: string) => (
-    handlers.acknowledgeDownloadHandoff(downloadId)
+  ipcMain.handle('embedded-browser:download:cancel', (event, downloadId: string) => (
+    isDownloadOwner(event) && typeof downloadId === 'string' && downloadId.length > 0 && downloadId.length <= 200
+      ? handlers.cancelDownload(downloadId) : false
   ))
-  ipcMain.handle('embedded-browser:cleanup-download-file', async (_event, tempPath: string) => (
-    handlers.cleanupDownloadFile(tempPath)
+  ipcMain.handle('embedded-browser:download-handoff:list', async event => (
+    isDownloadOwner(event) ? handlers.listDownloadHandoff() : []
+  ))
+  ipcMain.handle('embedded-browser:download-handoff:acknowledge', async (event, downloadId: string) => (
+    isDownloadOwner(event) && handlers.acknowledgeDownloadHandoff(downloadId)
+  ))
+  ipcMain.handle('embedded-browser:cleanup-download-file', async (event, tempPath: string) => (
+    isDownloadOwner(event) && handlers.cleanupDownloadFile(tempPath)
   ))
   ipcMain.handle('embedded-browser:deactivate', (event) => handlers.deactivate(event.sender))
   ipcMain.handle('embedded-browser:close-all', (event) => handlers.closeAll(event.sender))

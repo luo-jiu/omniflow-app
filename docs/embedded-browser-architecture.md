@@ -83,7 +83,7 @@ library detail page
 - 地址栏输入草稿
 - 书签栏和资源面板是否显示
 - 浏览器设置入口和内部 settings tab
-- 下载导入 modal 的展示与目标目录选择
+- 地址栏下载入口、下载气泡与通用目录选择器的展示。下载任务由应用级协调器持有。
 
 它可以编排浏览器行为，但不应该直接理解 main 里的 view 生命周期细节。
 
@@ -98,7 +98,7 @@ library detail page
 `EmbeddedBrowserPanel.tsx` 的职责很专一：
 
 - 提供一个 DOM host 作为原生 view 的 bounds 参考。
-- 根据 `activeTabId/currentUrl/pendingFileOpen/suspendForDownload` 决定当前面板处于：
+- 根据 `activeTabId/currentUrl/pendingFileOpen/suspendForDownloadPicker` 决定当前面板处于：
   - `idle`
   - `blank`
   - `attached`
@@ -121,9 +121,8 @@ library detail page
   - 拉取捕捉诊断信息
   - 执行清缓存、重捕、保存、合并、自动导出
 - `useEmbeddedBrowserDownloadImport`
-  - 订阅下载完成事件
-  - 维护导入队列
-  - 把下载结果导入资源库，或保存到桌面
+  - 订阅应用级下载快照，按任务 ID 选择目录、取消、存入资料库或另存本机
+  - 上传由共享上传中心执行，下载气泡显示同一批次的进度和提交结果
 
 当前资源面板与工具区的协作补充：
 
@@ -186,7 +185,7 @@ library detail page
 - staged output 发布到已有目标时先尝试同文件系统原子 `rename`；Windows 或其他不允许覆盖的场景使用同目录临时备份，替换失败会恢复旧目标，跨设备复制路径复用同一回滚逻辑，避免交付失败造成用户已有文件丢失。
 - 当前 `master playlist + 手动 key` 已要求先明确选择具体 variant，再回到现有本地主链。
 - main 侧会给每次 HLS 执行阶段事件分配单调 `revision`，先写入有界安全投影再回推 renderer；工具区先订阅实时事件，再通过只读 IPC 获取当前 tab 的 snapshot，只接受当前 manifest、variant 或 rendition 且 revision 更新的投影。snapshot 是 main 任务真相的恢复视图，不是 renderer 的第二份任务 owner。
-- MSE 深度捕捉当前已补第一版增量写盘：`cat-catch-port/mse/runtime.ts` 在 `appendBuffer` 累积超过阈值后由 `capture/adapters/mse-page.ts` 通过 tokenized probe relay 把 chunk flush 给 main，`processing/mse-spool.ts#MseSpoolStore` 以 per-track queue、单轨/总量预算和 TTL 落到 temp spool file；后续 `save / merge / transcode` 以及 MSE 下载动作优先逐轨读取 file-backed 资源，而不是再次整段 base64 提取。自动下载会在 main 侧优先合并音视频，使用 tab-scoped `mse-download` task 和共享 AbortSignal，随后通过 `processing/mse-download-output.ts#stageMseDownloadResource` 写入现有 embedded-browser download staging root；写入、取消或完成事件交付失败时清理 owned file，成功后发布完成事件并登记到 `processing/download-handoff-store.ts#DownloadHandoffStore`。renderer 通过 `embedded-browser:download-handoff:list/acknowledge` replay/确认接口取得跨 listener/app restart 仍存在的完成文件，`src/features/embedded-browser/workflows/captured-output-workflow-coordinator.ts#CapturedOutputWorkflowCoordinator` 继续持有应用级 `pending/importing/saving` 交付状态和单一下载订阅；完成队列把非敏感完成元数据写入带 24 小时年龄上限的 versioned journal，renderer/app 重启后恢复有效输出并把不可恢复的 in-flight 状态复位为 `pending`；auth-session cleared 会删除 renderer journal、清理非活动排队暂存并确认旧 main handoff，避免旧会话完成事件再次进入队列；活动交付不在登出时强行删文件，避免破坏上传竞态；失败/取消交付回到 pending，只有成功终态才清理临时文件，同一下载的并发交付会被拒绝。浏览器下载导入通过共享 UploadManager delivery adapter 分类 `completed/failed/cancelled/unknown`，并在创建 batch 时冻结 `libraryId`、`parentId`、文件名和相对路径。页面导航、view/process 销毁、tab close 和 controller dispose 会清理 spool。浏览器初始化还会回收超过 24 小时的 download staging 遗留文件。条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe fixture 已验证 output merge，失败会清理 partial output，零退出也要求非空文件，flush 与最终 drain 也统一了初始化头裁剪；显式大媒体 smoke 已通过同一 production merge/transcode owner 验证大于 128 MiB 的合并与大于 192 MiB 的解码输入。固定上游 parity、外部网站真实播放器页面、library target 冻结的真实宿主验证、crash quarantine 和完整应用重启宿主 smoke 仍待验证。
+- MSE 深度捕捉当前已补第一版增量写盘：`cat-catch-port/mse/runtime.ts` 在 `appendBuffer` 累积超过阈值后由 `capture/adapters/mse-page.ts` 通过 tokenized probe relay 把 chunk flush 给 main，`processing/mse-spool.ts#MseSpoolStore` 以 per-track queue、单轨/总量预算和 TTL 落到 temp spool file；后续 `save / merge / transcode` 以及 MSE 下载动作优先逐轨读取 file-backed 资源，而不是再次整段 base64 提取。自动下载会在 main 侧优先合并音视频，使用 tab-scoped `mse-download` task 和共享 AbortSignal，随后通过 `processing/mse-download-output.ts#stageMseDownloadResource` 写入现有 embedded-browser download staging root；写入、取消或完成事件交付失败时清理 owned file，成功后发布完成事件并登记到 `processing/download-handoff-store.ts#DownloadHandoffStore`。暂存文件随后进入第 5.3 节的下载列表，由用户决定存入资料库或另存到本机。页面导航、view/process 销毁、tab close 和 controller dispose 会清理 spool。浏览器初始化还会回收超过 24 小时的 download staging 遗留文件。条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe fixture 已验证 output merge，失败会清理 partial output，零退出也要求非空文件，flush 与最终 drain 也统一了初始化头裁剪；显式大媒体 smoke 已通过同一 production merge/transcode owner 验证大于 128 MiB 的合并与大于 192 MiB 的解码输入。固定上游 parity、外部网站真实播放器页面、library target 冻结的真实宿主验证、crash quarantine 和完整应用重启宿主 smoke 仍待验证。
 
 当前恢复边界补充：`DownloadHandoffStore.ensureReady()` 会在 renderer 第一次 replay 前剔除过期、缺失或越界 journal 记录并持久化结果；`StagedOutputLeaseStore.ensureReady()` 由 session 初始化主动触发，正常退出再由 controller `dispose()` 释放进程内 lease。两类软件启动/退出恢复已经接线，隔离 Electron 中的 renderer crash/replacement smoke 也已通过；完整登录态应用与跨平台宿主仍需验证。Lease path 和 claim token 只在 main 内用于原子发布；renderer 继续只消费最终路径或 download handoff，不新增 lease IPC。
 
@@ -229,7 +228,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - `tabId -> WebContentsView` 的真实映射
 - 当前激活 view 的 attach / detach
 - state / download / resource 事件向 renderer 投影
-- 完成下载 handoff 的重放快照与一次性确认
+- 普通下载的活动快照与按 ID 取消，以及完成下载 handoff 的重放快照与一次性确认
 - 资源捕捉规则的持久化读取，以及网络捕捉 / probe 捕捉前的过滤判定
 - 深度捕捉启动、probe 安装和 reload
 - MSE 读取、导出、保存、合并、manifest 下载
@@ -390,25 +389,13 @@ EmbeddedBrowserPanel host DOM
 
 ### 5.3 下载导入链路
 
-下载链路的关键事实：
+普通网页附件由原浏览器会话接收，主进程通过 `NativeDownloadSession` 写入本机暂存，并发布开始、字节进度和终态。地址栏右侧的下载按钮显示活动状态。点击按钮后，下载列表沿按钮右缘向下弹出。桌面版在透明 Overlay 子窗口中展示气泡，网页继续显示在原位置，资源捕获面板可以同时保留。窗口缩小时，气泡收窄，超长列表在卡片内滚动。
 
-- download 事件由 main 发给 renderer。
-- `useEmbeddedBrowserDownloadImport` 只把 `completed` 事件放进队列。
-- 下载导入弹框显示时暂卸载原生网页表面。弹框关闭后原 tab 使用 `activateTab` 重新挂载已有页面，避免再次请求触发下载的 URL。恢复的下载交接只有源 tab 和 URL 均匹配才跳过首次导航。
-- 失败、取消会优先清理临时文件。
-- 成功后有两条出口：
-  - 导入资源库
-  - 保存到本地桌面
-
-当前导入链路并不是浏览器自己写库，而是：
-
-```text
-tempPath
-  -> uploadManager.createBatch(...)
-    -> 走现有上传体系进入资源库
-```
-
-这意味着 embedded browser download import 依赖当前上传中心，不应单独造第二套导入状态机。
+- 「存入资料库」打开 `LibraryNodePickerModal` 的目录模式。此时才暂时移开原生网页。确认或取消选择后回到下载气泡。在账号、服务端和资料库范围内记住上次确认的目录。
+- 可以在下载期间选择目标。确认后记录资料库、目录和文件名，在下载结束前可以更改目录或取消自动存入。下载完成时，应用级协调器将已选目标的文件加入 UploadManager。还没选目录的文件进入「待保存」，用户可以稍后处理或通过系统保存框另存到本机。
+- 列表按 downloadId 操作。明确入库失败可以复用暂存文件重试。提交结果待核实需保留暂存，防止重复创建节点。上传成功后通过回执中的节点 ID 定位。
+- 点击气泡外或按 Esc 收起列表。用户可以切换工作区、关闭来源标签，普通下载仍继续接收。列表支持单独取消进行中的普通下载。依赖网页的捕获及分片处理遵循各自的生命周期。
+- 活动下载快照来自主进程当前会话。已完成待交付文件可在 24 小时暂存期内恢复。应用重启后，列表保留已中断的下载记录，并区分暂存过期、文件缺失和需要核对的入库结果。
 
 ### 5.4 资源捕捉链路
 
@@ -570,10 +557,12 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 以下情况必须 `deactivate()`：
 
-- 存在 `suspendForDownload`
+- 用户打开下载目录选择器，`suspendForDownloadPicker` 为 true
 - `panelMode = idle`
 - `panelMode = blank`
 - 组件卸载
+
+面板清理时同时记录原生 view 已脱离窗口。React 重启同一组 effect 或下载目录选择器关闭后，如果该标签的打开请求已经发出，面板通过 `activateTab(tabId)` 恢复原 view，保留网页现场并避免重复派发下载或映射文件。
 
 这条规则非常重要，因为它保证：
 

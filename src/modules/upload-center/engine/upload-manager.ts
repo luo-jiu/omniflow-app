@@ -16,6 +16,9 @@ export interface UploadTaskInput {
   parentId: number;
   libraryId: number;
   localPath?: string;
+  /** Browser downloads own retry while their staged file awaits delivery. */
+  retryInUploadCenter?: boolean;
+  beforeCommit?: DirectUploadInput['beforeCommit'];
   relativePath?: string;
   storageProvider?: string;
   conflictPolicy?: DirectUploadInput['conflictPolicy'];
@@ -325,7 +328,7 @@ export class UploadManager {
 
   retryTask(taskId: string, options?: UploadBatchOptions): UploadBatchHandle | null {
     const task = this.getTask(taskId);
-    if (!task || task.status !== UPLOAD_TASK_STATUS.FAILED) return null;
+    if (!task || task.status !== UPLOAD_TASK_STATUS.FAILED || task.error?.retriable === false) return null;
 
     const input = this.taskInputMap.get(taskId);
     if (!input) return null;
@@ -392,7 +395,12 @@ export class UploadManager {
       taskId,
       input: runtime.input,
       setAbort: (aborter) => {
-        runtime.aborter = aborter;
+        // Cancellation can arrive while the executor is still initializing its upload session.
+        if (this.getTask(taskId)?.status === UPLOAD_TASK_STATUS.CANCELED) {
+          void Promise.resolve(aborter()).catch(error => runtimeLogger.warn('abort cancelled upload failed', error));
+        } else {
+          runtime.aborter = aborter;
+        }
       },
       onProgress: (uploadedBytes, speedBps) => {
         const current = this.getTask(taskId);
@@ -454,7 +462,7 @@ export class UploadManager {
           type: 'FAIL',
           error: {
             message: toError(reason).message,
-            retriable: true,
+            retriable: runtime.input.retryInUploadCenter !== false,
           },
         });
 
@@ -509,7 +517,7 @@ export class UploadManager {
         taskRuntime.onSingleSuccess = undefined;
       }
       // 失败任务要保留输入上下文，支持后续重试；其余状态释放。
-      if (!task || task.status !== UPLOAD_TASK_STATUS.FAILED) {
+      if (!task || task.status !== UPLOAD_TASK_STATUS.FAILED || task.error?.retriable === false) {
         this.taskRuntimeMap.delete(id);
         this.taskInputMap.delete(id);
       }

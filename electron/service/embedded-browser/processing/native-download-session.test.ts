@@ -83,6 +83,7 @@ describe('NativeDownloadSession', () => {
     expect(harness.cleanup).toHaveBeenCalledWith('/tmp/embedded-browser-downloads/video.mp4')
     expect(harness.events.map(event => event.state)).toEqual(['failed'])
     expect(harness.events.at(-1)?.error).toBe('cannot stage download')
+    expect(harness.item.cancel).toHaveBeenCalledOnce()
     expect(harness.onSettled).toHaveBeenCalledTimes(1)
   })
 })

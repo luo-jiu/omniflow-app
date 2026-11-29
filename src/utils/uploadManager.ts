@@ -26,6 +26,7 @@ const defaultExecutor: UploadTaskExecutor = async (payload: UploadTaskExecutorPa
     parentId: payload.input.parentId,
     storageProvider: payload.input.storageProvider,
     conflictPolicy: payload.input.conflictPolicy,
+    beforeCommit: payload.input.beforeCommit,
     onProgress: (uploadedBytes) => payload.onProgress(uploadedBytes),
     setAbort: payload.setAbort,
   });

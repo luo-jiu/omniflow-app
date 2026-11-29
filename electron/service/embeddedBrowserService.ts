@@ -17,6 +17,26 @@ const EMBEDDED_BROWSER_DOWNLOAD_STALE_AFTER_MS = 24 * 60 * 60 * 1000
 
 let embeddedBrowserSessionInstance: Session | null = null
 let embeddedBrowserDownloadBridgeInitialized = false
+const activeDownloads = new Map<string, EmbeddedBrowserDownloadPayload>()
+const lastDownloadUrls = new WeakMap<WebContents, string[]>()
+
+export function listActiveEmbeddedBrowserDownloads() {
+  return [...activeDownloads.values()]
+}
+
+export async function cancelEmbeddedBrowserDownload(downloadId: string) {
+  if (!activeDownloads.has(downloadId)) return false
+  return (await defaultProcessingTaskRegistry.cancel({ kind: 'native-download', requestId: downloadId })) > 0
+}
+
+export function matchesLastEmbeddedBrowserDownload(contents: WebContents, url: string) {
+  return lastDownloadUrls.get(contents)?.includes(url) ?? false
+}
+
+export function setLastEmbeddedBrowserDownload(contents: WebContents, urls?: string[]) {
+  if (urls?.length) lastDownloadUrls.set(contents, urls)
+  else lastDownloadUrls.delete(contents)
+}
 
 export function getEmbeddedBrowserDownloadStagingRoot() {
   return path.join(app.getPath('userData'), EMBEDDED_BROWSER_DOWNLOAD_DIRNAME)
@@ -93,7 +113,7 @@ export async function cleanupEmbeddedBrowserDownloadFile(tempPath?: string): Pro
 }
 
 export function initializeEmbeddedBrowserDownloadBridge(options: {
-  emitDownload: (payload: EmbeddedBrowserDownloadPayload) => void
+  emitDownload: (payload: EmbeddedBrowserDownloadPayload, downloadUrls?: string[]) => void
   resolveTabIdByWebContents: (webContents: WebContents) => string | null
 }) {
   if (embeddedBrowserDownloadBridgeInitialized) {
@@ -106,19 +126,39 @@ export function initializeEmbeddedBrowserDownloadBridge(options: {
     if (!tabId) {
       return
     }
-    const downloadRoot = ensureEmbeddedBrowserDownloadRoot()
     const downloadId = buildDownloadId()
     const fileName = item.getFilename() || 'download'
     const url = item.getURL() || ''
     const pageUrl = webContents.getURL() || undefined
-    const tempPath = path.join(downloadRoot, buildStagedDownloadName(fileName))
+    let tempPath: string
+    try {
+      tempPath = path.join(ensureEmbeddedBrowserDownloadRoot(), buildStagedDownloadName(fileName))
+    } catch {
+      const totalBytes = item.getTotalBytes()
+      _event.preventDefault()
+      options.emitDownload({
+        downloadId, fileName, pageUrl, tabId, url, receivedBytes: 0,
+        totalBytes, state: 'failed', error: '无法创建下载暂存目录',
+      })
+      return
+    }
+    const downloadUrls = [...new Set([url, ...item.getURLChain()])]
+    setLastEmbeddedBrowserDownload(webContents, downloadUrls)
     let registration: ReturnType<typeof defaultProcessingTaskRegistry.register> | undefined
     const downloadSession = new NativeDownloadSession({
       cleanup: async (stagedPath) => {
         await cleanupEmbeddedBrowserDownloadFile(stagedPath)
       },
       downloadId,
-      emit: options.emitDownload,
+      emit: payload => {
+        if (payload.state === 'started' || payload.state === 'progress') {
+          activeDownloads.set(downloadId, payload)
+        } else {
+          activeDownloads.delete(downloadId)
+        }
+        if (payload.state === 'completed') options.emitDownload(payload, downloadUrls)
+        else options.emitDownload(payload)
+      },
       fileName,
       item,
       onSettled: () => registration?.release(),
@@ -132,16 +172,22 @@ export function initializeEmbeddedBrowserDownloadBridge(options: {
         cancel: () => downloadSession.cancel(),
         kind: 'native-download',
         settled: downloadSession.settled,
-        tabId,
+        // The source tab is display metadata. A browser transfer lives until it
+        // finishes, its own download ID is cancelled, or the app shuts down.
+        requestId: downloadId,
       })
       downloadSession.start()
     } catch (error) {
       registration?.release()
+      _event.preventDefault()
       void cleanupEmbeddedBrowserDownloadFile(tempPath).catch(() => undefined)
+      options.emitDownload({
+        downloadId, fileName, pageUrl, tabId, url, receivedBytes: 0, totalBytes: 0,
+        state: 'failed', error: '未能启动下载任务',
+      })
       runtimeLogger.warn('embedded browser native download session failed to start', {
         error: error instanceof Error ? error.message : String(error),
         tabId,
-        url,
       })
     }
   }

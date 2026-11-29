@@ -24,7 +24,7 @@ type ConfigureEmbeddedBrowserSessionOptions = {
 }
 
 type InitializeEmbeddedBrowserMainBridgesOptions = {
-  emitDownload: (payload: EmbeddedBrowserDownloadPayload) => void
+  emitDownload: (payload: EmbeddedBrowserDownloadPayload, downloadUrls?: string[]) => void
   resolveTabIdByWebContents: (targetContents: Electron.WebContents) => string | null
 }
 

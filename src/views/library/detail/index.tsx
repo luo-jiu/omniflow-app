@@ -7,7 +7,7 @@ import {
   type SelectedTreeNode,
 } from "@/features/file-explorer";
 import React from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { FileViewerProvider } from "@/contexts/FileViewerContext";
 import { LibraryWorkspaceControlsContext, type GalleryGridReturnAction } from "@/contexts/library-workspace-controls.context";
 import { MediaRegistryProvider } from "@/contexts/MediaRegistryContext";
@@ -31,8 +31,7 @@ import { normalizeWebUrl } from '@/shared/web-url';
 import EmbeddedBrowserAutoFillBar from "@/features/embedded-browser/passwords/components/EmbeddedBrowserAutoFillBar";
 import EmbeddedBrowserPasswordSaveBar from "@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSaveBar";
 import { subscribeCredentialAutoFilled, subscribeCredentialCaptured } from "@/features/embedded-browser/passwords/services/embedded-browser-password.api";
-import EmbeddedBrowserDownloadImportModal from "@/features/embedded-browser/downloads/components/EmbeddedBrowserDownloadImportModal";
-import { useEmbeddedBrowserDownloadImport } from "@/features/embedded-browser/downloads/hooks/useEmbeddedBrowserDownloadImport";
+import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
 import EmbeddedBrowserResourcePanel from "@/features/embedded-browser/resources/components/EmbeddedBrowserResourcePanel";
 import type {
   EmbeddedBrowserHlsDownloadPlan,
@@ -81,7 +80,7 @@ import { AGENT_WORKSPACE_MIN_WIDTH } from '@/features/agent/agent-session-direct
 import type { AgentFileLink } from '@/shared/agent/agent-file-link';
 import { resolveAgentLibraryPath } from '@/features/agent/services/agent-library.api';
 import { localPreviewUrl } from '@/features/file-viewer/services/local-preview';
-import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { locateNodeInDirectoryTree, type TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
 import { resolvePreviewFileType } from '@/utils/preview-file-type';
 import { createAgentOwnerScope } from '@/shared/agent/agent-owner-scope';
 import { subscribeLibraryFilesDeleted } from '@/features/file-viewer/services/file-deletion-events';
@@ -211,6 +210,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const mediaEntries = useMediaEntries();
   const mediaRegistry = useMediaRegistry();
   const navigate = useNavigate();
+  const location = useLocation();
   const sidePanelRef = React.useRef<HTMLDivElement>(null);
   const browserResourcePanelRef = React.useRef<HTMLDivElement>(null);
   const directorySidebarRef = React.useRef<DirectorySidebarHandle | null>(null);
@@ -218,16 +218,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const handleBrowserDownloadImportSuccess = React.useCallback(async ({ targetFolder }: { targetFolder: { id: number } }) => {
     await directorySidebarRef.current?.refreshNodeSubtree(targetFolder.id);
   }, []);
-  const {
-    activeDownload: activeBrowserDownload,
-    closeActiveDownload,
-    importActiveDownload,
-    importLoading: importingBrowserDownload,
-    saveActiveDownloadToDesktop,
-    savingLoading: savingBrowserDownload,
-  } = useEmbeddedBrowserDownloadImport(libraryId, {
-    onImportSuccess: handleBrowserDownloadImportSuccess,
-  });
+  const [downloadButtonHost, setDownloadButtonHost] = React.useState<HTMLSpanElement | null>(null);
+  const [downloadPickerId, setDownloadPickerId] = React.useState<string | null>(null);
   const workspaceCacheKey = React.useMemo(() => `library:${libraryId}`, [libraryId]);
   const initialWorkspaceState = React.useMemo(
     () => loadLibraryDetailWorkspaceState(workspaceCacheKey),
@@ -264,7 +256,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const [sidePanelVisualWidth, setSidePanelVisualWidthState] = React.useState<number>(() => (
     loadSidePanelWidth(libraryId)
   ));
-  const [browserResourcePanelVisible, setBrowserResourcePanelVisible] = React.useState<boolean>(false);
+  const [browserResourcePanelVisible, setBrowserResourcePanelVisible] = React.useState(false);
   const [browserResourcePanelWidth, setBrowserResourcePanelWidth] = React.useState<number>(() => (
     loadBrowserResourcePanelWidth(libraryId)
   ));
@@ -1010,7 +1002,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, [activeBrowserTab, bookmarkMatch.matched, browserInput, reloadBookmarks]);
 
   const toggleBrowserResourcePanel = React.useCallback(() => {
-    setBrowserResourcePanelVisible((current) => !current);
+    setBrowserResourcePanelVisible(current => !current);
   }, []);
 
   const openBookmarkURL = React.useCallback((item: BrowserBookmarkItem) => {
@@ -2689,6 +2681,24 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     ));
   };
 
+  const downloadPreferenceKey = agentOwnerScope
+    ? JSON.stringify(['browser-download-directory', agentOwnerScope.backendScope, agentOwnerScope.accountScope, libraryId])
+    : null;
+  const revealBrowserDownload = React.useCallback((target: TreeLocateNodeDetail) => {
+    if (target.libraryId === libraryId) {
+      locateNodeInDirectoryTree(target);
+      return;
+    }
+    navigate(`/libraries/${target.libraryId}`, { state: { revealBrowserDownload: target } });
+  }, [libraryId, navigate]);
+
+  React.useEffect(() => {
+    const target = location.state?.revealBrowserDownload;
+    if (!treeRootNodeId || target?.libraryId !== libraryId || !Number.isSafeInteger(target.nodeId)) return;
+    locateNodeInDirectoryTree(target);
+    navigate(location.pathname + location.search + location.hash, { replace: true, state: null });
+  }, [libraryId, location, navigate, treeRootNodeId]);
+
   const handleAgentOpenFileLink = React.useCallback((link: AgentFileLink) => {
     const requestedLibrary = libraryId;
     void (async () => {
@@ -3054,7 +3064,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         ) : null}
         {browserModeOpen && !activeBrowserTabIsSettings ? (
           <>
-            <ContentToolbar className="browser-url-toolbar">
+            <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label="浏览器工具栏">
               <div className="toolbar-left">
                 <button
                   type="button"
@@ -3107,6 +3117,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 >
                   <OutlineIcon name="star" selected={bookmarkMatch.matched} />
                 </button>
+                <span ref={setDownloadButtonHost} style={{ display: 'contents' }} />
                 <button
                   type="button"
                   className={`toolbar-action-btn ${browserResourcePanelVisible ? 'is-active' : ''}`}
@@ -3210,7 +3221,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                           : null
                       }
                       onPendingFileOpenHandled={clearPendingBrowserFileOpen}
-                      suspendForDownload={activeBrowserDownload}
+                      suspendForDownloadPicker={downloadPickerId !== null}
                       onSubmitDraft={submitBrowserDraft}
                     />
                   )}
@@ -3405,20 +3416,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           {renderBookmarkManagerRows(bookmarks)}
         </BookmarkManagerContent>
       </Modal>
-      <EmbeddedBrowserDownloadImportModal
-        download={activeBrowserDownload}
-        importLoading={importingBrowserDownload}
-        savingLoading={savingBrowserDownload}
+      <BrowserWorkspaceDownloads
         libraryId={libraryId}
-        onCancel={() => {
-          void closeActiveDownload({ discardFile: true });
-        }}
-        onConfirm={(targetFolder) => {
-          void importActiveDownload(targetFolder);
-        }}
-        onSaveToDesktop={() => {
-          void saveActiveDownloadToDesktop();
-        }}
+        preferenceKey={downloadPreferenceKey}
+        buttonHost={workspaceDisplayMode === 'browser' ? downloadButtonHost : null}
+        pickerId={downloadPickerId}
+        onPickerChange={setDownloadPickerId}
+        onReveal={revealBrowserDownload}
+        onImportSuccess={handleBrowserDownloadImportSuccess}
       />
         </DetailWrapper>
       </LibraryWorkspaceControlsContext.Provider>

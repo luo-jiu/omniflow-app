@@ -141,6 +141,8 @@ C2 第一方 CSV 的 native view 沿用此 overlay 边界：已在真实 CSV 表
 
 目录树工具栏的搜索入口使用 `directory-search` overlay。请求参数为空，关闭时只返回取消结果。搜索输入在独立窗口内自动聚焦，Esc、点击遮罩或关闭按钮结束会话。侧栏收起、切换资料库或账号时取消当前搜索。浏览器环境没有原生桥接时，使用主文档中的同一个居中输入框。关键词目前仅留在输入框中。
 
+浏览器地址栏通过 `openOverlaySession('browser-downloads', props)` 打开下载气泡。主窗口发送按钮右下角相对于视口宽高的比例，以及文件名、来源主机、状态、进度等展示字段。气泡通过 `updateProps` 接收进度和锚点变化，保留列表的滚动位置和已展开的操作。点击操作返回 `{type: 'action', action, downloadId}`，由主窗口调用下载协调器执行。关闭气泡返回 `{type: 'cancel'}`。资料库目录选择器确认或取消后重新显示下载气泡。
+
 ### 2.6 主题同步
 
 主题由主窗口 ThemeContext 唯一解析，overlay 通过 `electronAppearance` 获取并订阅 main 校验后的完整快照，不再订阅 localStorage 或自行持续解析系统主题。

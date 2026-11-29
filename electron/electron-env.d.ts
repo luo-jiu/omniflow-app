@@ -599,6 +599,8 @@ interface Window {
     onOpenWebUrl: (listener: (payload: { url: string }) => void) => () => void;
     activateTab: (tabId: string | null) => Promise<void>;
     acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>;
+    cancelDownload: (downloadId: string) => Promise<boolean>;
+    listActiveDownloads: () => Promise<import('./service/embedded-browser/processing/native-download-session').NativeDownloadSessionPayload[]>;
     cleanupDownloadFile: (tempPath: string) => Promise<boolean>;
     clearCapturedResources: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => Promise<{
@@ -619,6 +621,7 @@ interface Window {
     listCapturedResources: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     listDownloadHandoff: () => Promise<Array<{
       downloadId: string;
+      expiresAt?: number;
       error?: string;
       fileName: string;
       mimeType?: string;
@@ -816,19 +819,7 @@ interface Window {
     onStateChange: (
       listener: (payload: import('./service/embedded-browser/contracts/tab-state').EmbeddedBrowserStatePayload) => void,
     ) => () => void;
-    onDownload: (listener: (payload: {
-      downloadId: string;
-      error?: string;
-      fileName: string;
-      mimeType?: string;
-      pageUrl?: string;
-      receivedBytes: number;
-      state: 'started' | 'progress' | 'completed' | 'cancelled' | 'failed';
-      tabId?: string;
-      tempPath?: string;
-      totalBytes: number;
-      url: string;
-    }) => void) => () => void;
+    onDownload: (listener: (payload: import('./service/embedded-browser/processing/native-download-session').NativeDownloadSessionPayload) => void) => () => void;
     onHlsTask: (
       listener: (payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserHlsTaskEventPayload) => void,
     ) => () => void;

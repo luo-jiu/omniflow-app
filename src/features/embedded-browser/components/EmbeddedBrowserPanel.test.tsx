@@ -1,4 +1,4 @@
-import { createRef } from 'react';
+import React, { createRef } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,7 @@ function setupBrowserBridge() {
       return () => { stateListener = undefined; };
     }),
     navigate: vi.fn(async () => undefined),
+    openMappedFile: vi.fn(async () => undefined),
     openTab: vi.fn(async () => undefined),
     reload: vi.fn(async () => undefined),
     emitState: (payload: Parameters<StateListener>[0]) => stateListener?.(payload),
@@ -28,11 +29,11 @@ function setupBrowserBridge() {
   return bridge;
 }
 
-function panel(tabId: string, url: string, download: { tabId: string; url: string } | null = null) {
+function panel(tabId: string, url: string, pickerOpen = false) {
   return <EmbeddedBrowserPanel
     activeTabId={tabId}
     currentUrl={url}
-    suspendForDownload={download}
+    suspendForDownloadPicker={pickerOpen}
     onSubmitDraft={() => undefined}
   />;
 }
@@ -40,7 +41,47 @@ function panel(tabId: string, url: string, download: { tabId: string; url: strin
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  { entry: 'ordinary page', file: null },
+  { entry: 'mapped file', file: { sourceUrl: 'https://files.test/chapter.pdf', fileName: 'chapter.pdf' } },
+])('restores the native view for a returning $entry when mount effects replay', async ({ file }) => {
+  const bridge = setupBrowserBridge();
+  const tabId = 'returning-tab';
+  const url = 'https://example.test/page';
+  const onFileHandled = vi.fn();
+  const tree = () => (
+    <EmbeddedBrowserPanel activeTabId={tabId} currentUrl={url} pendingFileOpen={file}
+      onPendingFileOpenHandled={onFileHandled} onSubmitDraft={() => undefined} />
+  );
+
+  // React 18's test renderer omits StrictMode's mount replay. Invalidate every
+  // passive effect together so React cleans them all up before setting them up again.
+  let generation = 0;
+  const originalEffect = React.useEffect;
+  vi.spyOn(React, 'useEffect').mockImplementation((setup, deps) => {
+    originalEffect(setup, deps && [...deps, generation]);
+  });
+  act(() => { renderer = TestRenderer.create(tree()); });
+  generation++;
+  await act(async () => { renderer!.update(tree()); });
+
+  expect(bridge.deactivate).toHaveBeenCalledOnce();
+  expect(bridge.activateTab.mock.calls).toEqual([[tabId]]);
+  expect(bridge.activateTab.mock.invocationCallOrder[0]).toBeGreaterThan(
+    bridge.deactivate.mock.invocationCallOrder[0],
+  );
+  if (file) {
+    expect(bridge.openMappedFile.mock.calls).toEqual([[tabId, url, file.sourceUrl, file.fileName]]);
+    expect(bridge.openTab).not.toHaveBeenCalled();
+    expect(onFileHandled.mock.calls).toEqual([[tabId]]);
+  } else {
+    expect(bridge.openTab.mock.calls).toEqual([[tabId, url]]);
+    expect(bridge.openMappedFile).not.toHaveBeenCalled();
+  }
 });
 
 it('keeps the page surface clear during open, navigation and reload, and shows actual errors', async () => {
@@ -81,7 +122,7 @@ describe('embedded browser download modal suspension', () => {
     });
     expect(bridge.openTab.mock.calls).toEqual([['browser-tab', downloadUrl]]);
 
-    await act(async () => renderer?.update(panel('browser-tab', downloadUrl, { tabId: 'browser-tab', url: downloadUrl })));
+    await act(async () => renderer?.update(panel('browser-tab', downloadUrl, true)));
     expect(bridge.deactivate).toHaveBeenCalledOnce();
     await act(async () => renderer?.update(panel('browser-tab', downloadUrl)));
 
@@ -89,20 +130,25 @@ describe('embedded browser download modal suspension', () => {
     expect(bridge.openTab).toHaveBeenCalledOnce();
   });
 
-  it('does not load the completed download URL when its handoff was restored before the browser tab', async () => {
+  it('shows the native download handoff without detaching the page or repeating navigation', async () => {
     const bridge = setupBrowserBridge();
-    const downloadUrl = 'https://example.test/download.pdf';
-    await act(async () => {
-      renderer = TestRenderer.create(panel('browser-tab', downloadUrl, {
-        tabId: 'browser-tab',
-        url: downloadUrl,
-      }));
-    });
+    const url = 'https://example.test/download.pdf';
+    await act(async () => { renderer = TestRenderer.create(panel('source', url)); });
+    await act(async () => bridge.emitState({ tabId: 'source', state: 'ready', details: 'download-handoff' }));
     expect(JSON.stringify(renderer!.toJSON())).toContain('此网址返回了下载文件');
-    await act(async () => renderer?.update(panel('browser-tab', downloadUrl)));
+    expect(bridge.deactivate).not.toHaveBeenCalled();
+    expect(bridge.openTab).toHaveBeenCalledTimes(1);
+    await act(async () => bridge.emitState({ tabId: 'source', state: 'loading' }));
+    expect(JSON.stringify(renderer!.toJSON())).not.toContain('此网址返回了下载文件');
+  });
 
-    expect(bridge.activateTab.mock.calls).toEqual([['browser-tab']]);
+  it('defers an initial native attach while the picker is open', async () => {
+    const bridge = setupBrowserBridge();
+    const url = 'https://example.test/page';
+    await act(async () => { renderer = TestRenderer.create(panel('source', url, true)); });
     expect(bridge.openTab).not.toHaveBeenCalled();
+    await act(async () => renderer?.update(panel('source', url)));
+    expect(bridge.openTab.mock.calls).toEqual([['source', url]]);
   });
 
   it('opens a newly selected browser tab after suspension ends', async () => {
@@ -112,7 +158,7 @@ describe('embedded browser download modal suspension', () => {
     await act(async () => {
       renderer = TestRenderer.create(panel('previous-tab', downloadUrl));
     });
-    await act(async () => renderer?.update(panel('new-tab', newUrl, { tabId: 'previous-tab', url: downloadUrl })));
+    await act(async () => renderer?.update(panel('new-tab', newUrl, true)));
     expect(bridge.openTab).toHaveBeenCalledOnce();
 
     await act(async () => renderer?.update(panel('new-tab', newUrl)));

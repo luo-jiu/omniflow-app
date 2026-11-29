@@ -1,457 +1,435 @@
-import {
-  cleanupEmbeddedBrowserDownloadedFile,
-  acknowledgeEmbeddedBrowserDownloadHandoff,
-  listEmbeddedBrowserDownloadHandoff,
-  subscribeEmbeddedBrowserDownloads,
-} from '../downloads/services/embedded-browser-download.api';
-import type { EmbeddedBrowserDownloadEvent } from '../downloads/types';
 import { listenAuthSessionCleared } from '@/service/auth-session-release';
+import { auth } from '@/utils/auth';
+import { API_CONFIG } from '@/config/api';
 import {
-  resolveUploadBatchTerminal,
-  type UploadBatchLike,
-} from '@/modules/upload-center/services/upload-delivery-adapter';
+  acknowledgeEmbeddedBrowserDownloadHandoff, cancelEmbeddedBrowserDownload,
+  cleanupEmbeddedBrowserDownloadedFile, listActiveEmbeddedBrowserDownloads,
+  listEmbeddedBrowserDownloadHandoff, saveEmbeddedBrowserDownloadToDesktop, subscribeEmbeddedBrowserDownloads,
+} from '../downloads/services/embedded-browser-download.api';
+import { startBrowserDownloadUpload } from '../downloads/services/browser-download-upload';
+import type { BrowserDownloadItem, BrowserDownloadTarget, EmbeddedBrowserDownloadEvent } from '../downloads/types';
+import {
+  DOWNLOAD_HISTORY_LIMIT, DOWNLOAD_RETENTION_MS, isHistory, missingDownloadMessage, readDownloadJournal, writeDownloadJournal,
+  type CapturedOutputWorkflowStorage,
+} from './download-workflow-journal';
 
-type DownloadListener = (payload: EmbeddedBrowserDownloadEvent) => void;
-type SnapshotListener = () => void;
+export type { CapturedOutputWorkflowStorage } from './download-workflow-journal';
 
-export type CapturedOutputWorkflowStorage = {
-  getItem: (key: string) => string | null;
-  removeItem: (key: string) => void;
-  setItem: (key: string, value: string) => void;
-};
-
-const CAPTURED_OUTPUT_WORKFLOW_STORAGE_KEY = 'omniflow:embedded-browser:captured-output-workflow:v1';
-const CAPTURED_OUTPUT_WORKFLOW_STORAGE_VERSION = 1;
-const DEFAULT_PERSISTED_OUTPUT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const MAX_PERSISTED_OUTPUTS = 64;
-
-export type CapturedOutputWorkflowStatus = 'importing' | 'pending' | 'saving';
-
-export type CapturedOutputWorkflowItem = {
-  download: EmbeddedBrowserDownloadEvent;
-  status: CapturedOutputWorkflowStatus;
-};
-
-export type UploadTaskBatchLike = UploadBatchLike;
-
-type PersistedCapturedOutputWorkflowItem = {
-  download: EmbeddedBrowserDownloadEvent;
-  queuedAt: number;
-  status: CapturedOutputWorkflowStatus;
-};
-
-type PersistedCapturedOutputWorkflow = {
-  items: PersistedCapturedOutputWorkflowItem[];
-  version: number;
-};
-
-function getDefaultStorage(): CapturedOutputWorkflowStorage | undefined {
-  if (typeof window === 'undefined') {
-    return undefined;
-  }
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function normalizePersistedDownload(input: unknown): EmbeddedBrowserDownloadEvent | null {
-  if (!input || typeof input !== 'object') return null;
-  const value = input as Partial<EmbeddedBrowserDownloadEvent>;
-  const downloadId = String(value.downloadId || '').trim();
-  const fileName = String(value.fileName || '').trim();
-  const tempPath = String(value.tempPath || '').trim();
-  const url = String(value.url || '').trim();
-  if (!downloadId || !fileName || !tempPath || value.state !== 'completed') {
-    return null;
-  }
-  const receivedBytes = Number(value.receivedBytes);
-  const totalBytes = Number(value.totalBytes);
-  if (!Number.isFinite(receivedBytes) || receivedBytes < 0 || !Number.isFinite(totalBytes) || totalBytes < 0) {
-    return null;
-  }
-  return {
-    downloadId,
-    fileName,
-    mimeType: String(value.mimeType || '').trim() || undefined,
-    pageUrl: String(value.pageUrl || '').trim() || undefined,
-    receivedBytes,
-    state: 'completed',
-    tabId: String(value.tabId || '').trim() || undefined,
-    tempPath,
-    totalBytes,
-    url,
-  };
-}
-
-function parsePersistedWorkflow(
-  raw: string | null,
-  now: number,
-  maxAgeMs: number,
-): { items: CapturedOutputWorkflowItem[]; queuedAtByDownloadId: Map<string, number> } {
-  const queuedAtByDownloadId = new Map<string, number>();
-  if (!raw) return { items: [], queuedAtByDownloadId };
-  try {
-    const parsed = JSON.parse(raw) as Partial<PersistedCapturedOutputWorkflow>;
-    if (parsed.version !== CAPTURED_OUTPUT_WORKFLOW_STORAGE_VERSION || !Array.isArray(parsed.items)) {
-      return { items: [], queuedAtByDownloadId };
-    }
-    const unique = new Map<string, CapturedOutputWorkflowItem>();
-    parsed.items.forEach((item) => {
-      if (!item || typeof item !== 'object') return;
-      const queuedAt = Number((item as PersistedCapturedOutputWorkflowItem).queuedAt);
-      if (!Number.isFinite(queuedAt) || queuedAt <= 0 || now - queuedAt > maxAgeMs) return;
-      const download = normalizePersistedDownload((item as PersistedCapturedOutputWorkflowItem).download);
-      if (!download || unique.has(download.downloadId)) return;
-      // An in-flight import/save cannot be resumed after a renderer restart.
-      unique.set(download.downloadId, { download, status: 'pending' });
-      queuedAtByDownloadId.set(download.downloadId, queuedAt);
-    });
-    const items = [...unique.values()].slice(-MAX_PERSISTED_OUTPUTS);
-    const retainedIds = new Set(items.map(item => item.download.downloadId));
-    queuedAtByDownloadId.forEach((_queuedAt, downloadId) => {
-      if (!retainedIds.has(downloadId)) queuedAtByDownloadId.delete(downloadId);
-    });
-    return { items, queuedAtByDownloadId };
-  } catch {
-    return { items: [], queuedAtByDownloadId };
-  }
-}
-
-function readPersistedWorkflow(storage?: CapturedOutputWorkflowStorage) {
-  try {
-    return storage?.getItem(CAPTURED_OUTPUT_WORKFLOW_STORAGE_KEY) || null;
-  } catch {
-    return null;
-  }
+function defaultStorage() {
+  try { return typeof window === 'undefined' ? undefined : window.localStorage; } catch { return undefined; }
 }
 
 export interface CapturedOutputWorkflowCoordinatorOptions {
-  acknowledgeDownload?: (downloadId: string) => Promise<boolean>;
-  cleanupDownload?: (tempPath?: string) => Promise<boolean>;
-  listPendingDownloads?: () => Promise<EmbeddedBrowserDownloadEvent[]>;
+  acknowledgeDownload?: typeof acknowledgeEmbeddedBrowserDownloadHandoff;
+  cancelDownload?: typeof cancelEmbeddedBrowserDownload;
+  cleanupDownload?: typeof cleanupEmbeddedBrowserDownloadedFile;
+  listActiveDownloads?: typeof listActiveEmbeddedBrowserDownloads;
+  getOwner?: () => string;
+  listPendingDownloads?: typeof listEmbeddedBrowserDownloadHandoff;
+  saveFile?: typeof saveEmbeddedBrowserDownloadToDesktop;
+  startUpload?: typeof startBrowserDownloadUpload;
   now?: () => number;
   persistedOutputMaxAgeMs?: number;
   storage?: CapturedOutputWorkflowStorage;
-  subscribeDownloads?: (listener: DownloadListener) => () => void;
+  subscribeDownloads?: typeof subscribeEmbeddedBrowserDownloads;
 }
 
-/**
- * Keeps completed browser outputs alive independently of any workspace view.
- * The renderer still owns the user decision, while this coordinator owns the
- * application-scoped queue and the one native download subscription.
- */
+/** App-scoped owner of download presentation and delivery decisions across workspace and tab changes. */
 export class CapturedOutputWorkflowCoordinator {
-  private readonly acknowledgeDownload: (downloadId: string) => Promise<boolean>;
-
-  private readonly cleanupDownload: (tempPath?: string) => Promise<boolean>;
-
-  private readonly listPendingDownloads: () => Promise<EmbeddedBrowserDownloadEvent[]>;
-
-  private readonly now: () => number;
-
-  private readonly persistedOutputMaxAgeMs: number;
-
-  private readonly storage?: CapturedOutputWorkflowStorage;
-
-  private readonly eventListeners = new Set<DownloadListener>();
-
-  private readonly listeners = new Set<SnapshotListener>();
-
-  private readonly subscribeDownloads: (listener: DownloadListener) => () => void;
-
-  private downloads: CapturedOutputWorkflowItem[] = [];
-
-  private readonly activeDeliveries = new Set<string>();
-
-  private readonly queuedAtByDownloadId = new Map<string, number>();
-
-  private authSessionCleared = false;
-
-  private sourceUnsubscribe: (() => void) | null = null;
-
-  private handoffHydrationPromise: Promise<void> | null = null;
+  private readonly source;
+  private readonly listeners = new Set<() => void>();
+  private readonly importListeners = new Set<(row: BrowserDownloadItem) => void>();
+  private readonly queuedAt = new Map<string, number>();
+  private readonly pendingRecovery = new Map<string, BrowserDownloadItem>();
+  private readonly uploadCancellations = new Map<string, () => void>();
+  private readonly retiredIds = new Set<string>();
+  private rows: BrowserDownloadItem[] = [];
+  private unsubscribe: (() => void) | undefined;
+  private hydratingSnapshot?: ReturnType<CapturedOutputWorkflowCoordinator['readHostSnapshots']>;
+  private clearing?: Promise<void>;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
+  private progressTimer?: ReturnType<typeof setTimeout>;
+  private session = 0;
+  private sessionActive = false;
+  private owner = '';
 
   constructor(options: CapturedOutputWorkflowCoordinatorOptions = {}) {
-    this.acknowledgeDownload = options.acknowledgeDownload || acknowledgeEmbeddedBrowserDownloadHandoff;
-    this.cleanupDownload = options.cleanupDownload || cleanupEmbeddedBrowserDownloadedFile;
-    this.listPendingDownloads = options.listPendingDownloads || listEmbeddedBrowserDownloadHandoff;
-    this.now = options.now || Date.now;
-    this.persistedOutputMaxAgeMs = Number.isFinite(options.persistedOutputMaxAgeMs)
-      && Number(options.persistedOutputMaxAgeMs) > 0
-      ? Number(options.persistedOutputMaxAgeMs)
-      : DEFAULT_PERSISTED_OUTPUT_MAX_AGE_MS;
-    this.storage = options.storage || getDefaultStorage();
-    this.subscribeDownloads = options.subscribeDownloads || subscribeEmbeddedBrowserDownloads;
-    const persisted = parsePersistedWorkflow(
-      readPersistedWorkflow(this.storage),
-      this.now(),
-      this.persistedOutputMaxAgeMs,
-    );
-    this.downloads = persisted.items;
-    persisted.queuedAtByDownloadId.forEach((queuedAt, downloadId) => {
-      this.queuedAtByDownloadId.set(downloadId, queuedAt);
-    });
-    this.persistSnapshot();
-    listenAuthSessionCleared(() => {
-      void this.clearForAuthSession();
-    });
+    this.source = {
+      acknowledge: options.acknowledgeDownload ?? acknowledgeEmbeddedBrowserDownloadHandoff,
+      cancel: options.cancelDownload ?? cancelEmbeddedBrowserDownload,
+      clean: options.cleanupDownload ?? cleanupEmbeddedBrowserDownloadedFile,
+      active: options.listActiveDownloads ?? listActiveEmbeddedBrowserDownloads,
+      owner: options.getOwner ?? (() => {
+        const id = Number(auth.getUserInfo()?.id);
+        const account = Number.isSafeInteger(id) && id > 0 ? ['id', id] : ['username', auth.getUsername() || ''];
+        return JSON.stringify([API_CONFIG.BASE_URL, ...account]);
+      }),
+      pending: options.listPendingDownloads ?? listEmbeddedBrowserDownloadHandoff,
+      save: options.saveFile ?? saveEmbeddedBrowserDownloadToDesktop,
+      upload: options.startUpload ?? startBrowserDownloadUpload,
+      now: options.now ?? Date.now,
+      maxAge: options.persistedOutputMaxAgeMs ?? DOWNLOAD_RETENTION_MS,
+      storage: options.storage ?? defaultStorage(),
+      subscribe: options.subscribeDownloads ?? ((listener: (event: EmbeddedBrowserDownloadEvent) => void) => (
+        typeof window !== 'undefined' && window.electronEmbeddedBrowser
+          ? subscribeEmbeddedBrowserDownloads(listener) : () => undefined
+      )),
+    };
+    listenAuthSessionCleared(() => { void this.clearForAuthSession(); });
   }
 
-  getSnapshot = () => this.downloads;
+  getSnapshot = () => this.rows;
 
-  subscribe = (listener: SnapshotListener) => {
-    this.authSessionCleared = false;
+  subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    this.ensureSourceSubscription();
-    listener();
-    return () => {
-      this.listeners.delete(listener);
-    };
+    if (!this.sessionActive) this.startSession();
+    return () => { this.listeners.delete(listener); };
   };
 
-  subscribeEvents = (listener: DownloadListener) => {
-    this.eventListeners.add(listener);
-    this.ensureSourceSubscription();
-    return () => {
-      this.eventListeners.delete(listener);
-    };
+  subscribeImports = (listener: (row: BrowserDownloadItem) => void) => {
+    this.importListeners.add(listener);
+    return () => { this.importListeners.delete(listener); };
   };
 
-  dismiss(downloadId: string) {
-    const normalizedId = String(downloadId || '').trim();
-    if (!normalizedId) {
+  private startSession() {
+    this.sessionActive = true;
+    this.owner = this.source.owner();
+    const restored = readDownloadJournal(
+      this.source.storage, this.owner, this.source.now(), this.source.maxAge, id => this.retire(id),
+    );
+    for (const { row, queuedAt } of restored) {
+      const id = row.download.downloadId;
+      this.queuedAt.set(id, queuedAt);
+      if (isHistory(row)) this.rows.push(row);
+      else this.pendingRecovery.set(id, row);
+    }
+    this.rows = this.rows.slice().sort((a, b) => this.queuedAt.get(b.download.downloadId)! - this.queuedAt.get(a.download.downloadId)!);
+    const session = this.session;
+    const live = new Map<string, EmbeddedBrowserDownloadEvent>();
+    let hydrating = true;
+    let waitingForSignOut = Boolean(this.clearing);
+    this.unsubscribe?.();
+    this.unsubscribe = this.source.subscribe((payload) => {
+      if (hydrating) live.set(payload.downloadId, payload);
+      if (!waitingForSignOut) this.accept(payload);
+    });
+    const hydrate = () => {
+      if (this.session !== session) return;
+      if (waitingForSignOut) {
+        waitingForSignOut = false;
+        live.forEach(payload => this.accept(payload));
+      }
+      // Subscribe before reading both snapshots. A live update always beats an older snapshot for that ID.
+      const snapshot = this.readHostSnapshots();
+      this.hydratingSnapshot = snapshot;
+      void snapshot.then(([active, pending]) => {
+        hydrating = false;
+        if (this.session !== session) return;
+        this.hydratingSnapshot = undefined;
+        for (const result of [active, pending]) {
+          if (result.status === 'fulfilled') {
+            for (const payload of result.value) {
+              if (!live.has(payload.downloadId)) this.accept(payload);
+            }
+          }
+        }
+        live.clear();
+        if (active.status === 'fulfilled' && pending.status === 'fulfilled') this.finishMissingRecovery();
+        this.publish(true);
+      });
+    };
+    if (this.clearing) void this.clearing.then(hydrate);
+    else hydrate();
+    this.publish(false);
+  }
+
+  private finishMissingRecovery() {
+    const now = this.source.now();
+    const missing: BrowserDownloadItem[] = [];
+    for (const row of this.pendingRecovery.values()) {
+      const from = row.status;
+      if (from !== 'downloading' && from !== 'pending' && from !== 'unknown' && from !== 'import-failed') continue;
+      const id = row.download.downloadId;
+      const deadline = row.download.expiresAt ?? (this.queuedAt.get(id) ?? now) + this.source.maxAge;
+      const status = from === 'downloading' ? 'failed' : deadline <= now ? 'expired' : 'unavailable';
+      missing.push({ ...row, status, unavailableFrom: from, error: missingDownloadMessage(from) });
+      this.queuedAt.set(id, now);
+    }
+    this.pendingRecovery.clear();
+    if (missing.length) {
+      this.rows = [...missing, ...this.rows];
+      this.trimHistory();
+    }
+  }
+
+  clearTarget = (id: string) => {
+    const row = this.find(id);
+    if (row?.status !== 'downloading' || !row.target) return false;
+    this.put({ ...row, target: undefined });
+    return true;
+  };
+
+  chooseTarget = (id: string, target: BrowserDownloadTarget) => {
+    const row = this.find(id);
+    if (!row || this.expireIfNeeded(row) || !['downloading', 'pending', 'import-failed'].includes(row.status)
+      || !Number.isSafeInteger(target.id) || target.id <= 0
+      || !Number.isSafeInteger(target.libraryId) || target.libraryId <= 0) return false;
+    const next = { ...row, target: { ...target }, error: undefined };
+    this.put(next);
+    if (next.status !== 'downloading') void this.importToTarget(next);
+    return true;
+  };
+
+  retryImport = (id: string) => {
+    const row = this.find(id);
+    return row?.status === 'import-failed' && row.target ? this.importToTarget(row) : Promise.resolve(false);
+  };
+
+  private async importToTarget(row: BrowserDownloadItem) {
+    if (!row.target || !row.download.tempPath || this.expireIfNeeded(row)) return false;
+    const { downloadId: id } = row.download;
+    const session = this.session;
+    this.put({ ...row, status: 'importing', uploadPercent: 0, error: undefined });
+    let cancel: (() => void) | undefined;
+    try {
+      const batch = this.source.upload(row.download, row.target, (percent) => {
+        const active = this.find(id);
+        if (session === this.session && active?.status === 'importing' && active.uploadPercent !== percent) {
+          this.put({ ...active, uploadPercent: percent }, false);
+        }
+      });
+      cancel = batch.cancel;
+      this.uploadCancellations.set(id, cancel);
+      const outcome = await batch.result;
+      if (session !== this.session) return false;
+      const result = { ...row, ...outcome };
+      this.put(result);
+      if (result.status === 'imported') {
+        await this.releaseFile(row.download);
+        if (session === this.session) this.importListeners.forEach(fn => fn(result));
+        return true;
+      }
+    } catch (error) {
+      if (session === this.session && this.find(id)?.status === 'importing') {
+        // A rejected transfer promise without a terminal receipt does not prove the commit failed.
+        this.put({ ...row, status: cancel ? 'unknown' : 'import-failed', error: error instanceof Error ? error.message : '存入失败' });
+      }
+    } finally {
+      if (this.uploadCancellations.get(id) === cancel) this.uploadCancellations.delete(id);
+      if (session !== this.session) await this.releaseFile(row.download);
+    }
+    return false;
+  }
+
+  saveToDesktop = async (id: string) => {
+    const row = this.find(id);
+    if (!row?.download.tempPath || this.expireIfNeeded(row) || !['pending', 'import-failed', 'unknown'].includes(row.status)) return false;
+    const session = this.session;
+    this.put({ ...row, status: 'saving', statusBeforeSave: row.status });
+    try {
+      const result = await this.source.save(row.download.tempPath, row.download.fileName);
+      if (session !== this.session) return false;
+      if (result.canceled) {
+        this.put(row);
+        return false;
+      }
+      this.put({ ...row, status: 'saved', error: undefined });
+      await this.releaseFile(row.download);
+      return true;
+    } catch (error) {
+      if (session === this.session) {
+        this.put({ ...row, error: error instanceof Error ? error.message : '另存失败' });
+      }
+      return false;
+    } finally {
+      if (session !== this.session) await this.releaseFile(row.download);
+    }
+  };
+
+  cancelDownload = async (id: string) => {
+    if (this.find(id)?.status !== 'downloading') return false;
+    try { return await this.source.cancel(id); }
+    catch {
+      const row = this.find(id);
+      if (row?.status === 'downloading') this.put({ ...row, error: '取消失败，请重试' });
       return false;
     }
-    const current = this.downloads.find((item) => item.download.downloadId === normalizedId);
-    if (!current || current.status !== 'pending') {
+  };
+
+  discard = async (id: string) => {
+    const row = this.find(id);
+    if (!row || ['saving', 'importing', 'downloading'].includes(row.status)) return false;
+    this.retire(id);
+    this.rows = this.rows.filter(item => item.download.downloadId !== id);
+    this.queuedAt.delete(id);
+    this.publish(true);
+    if (!isHistory(row)) await this.releaseFile(row.download);
+    return true;
+  };
+
+  private readHostSnapshots() {
+    return Promise.allSettled([this.source.active(), this.source.pending()]);
+  }
+
+  clearForAuthSession(): Promise<void> {
+    if (this.clearing && !this.sessionActive) return this.clearing;
+    this.session++;
+    this.sessionActive = false;
+    const abandoned = [...this.rows, ...this.pendingRecovery.values()];
+    const previous = this.hydratingSnapshot;
+    this.hydratingSnapshot = undefined;
+    // Capture host-owned transfers now, before allowing the next account to consume either snapshot.
+    const snapshotAtSignOut = this.readHostSnapshots();
+    const inDelivery = new Set(abandoned.filter(row => row.status === 'saving' || row.status === 'importing')
+      .map(row => row.download.downloadId));
+    for (const row of abandoned) this.retire(row.download.downloadId);
+    this.rows = [];
+    this.pendingRecovery.clear();
+    this.queuedAt.clear();
+    this.publish(true);
+    for (const cancel of this.uploadCancellations.values()) cancel();
+    const cleanKnown = abandoned.map(({ status, download }) => {
+      if (status === 'downloading') return this.source.cancel(download.downloadId);
+      if (inDelivery.has(download.downloadId) || isHistory({ status, download })) return;
+      return this.releaseFile(download);
+    });
+    const cleanUnseen = async () => {
+      const snapshots = await Promise.all([previous, snapshotAtSignOut]);
+      const staged = new Map<string, EmbeddedBrowserDownloadEvent>();
+      for (const results of snapshots) {
+        for (const result of results ?? []) {
+          if (result.status !== 'fulfilled') continue;
+          for (const download of result.value) {
+            this.retire(download.downloadId);
+            staged.set(download.downloadId, download);
+          }
+        }
+      }
+      // In-flight delivery owns its file until its terminal callback finishes.
+      await Promise.allSettled([...staged.values()].map(download => {
+        if (inDelivery.has(download.downloadId)) return;
+        return download.state === 'completed' ? this.releaseFile(download) : this.source.cancel(download.downloadId);
+      }));
+    };
+    const clearing = Promise.allSettled([...cleanKnown, cleanUnseen()]).then(() => {
+      if (this.clearing === clearing) this.clearing = undefined;
+    });
+    this.clearing = clearing;
+    return clearing;
+  }
+
+  private find(id: string) {
+    return this.rows.find(row => row.download.downloadId === id);
+  }
+
+  private accept(download: EmbeddedBrowserDownloadEvent) {
+    const id = download.downloadId;
+    if (!id) return;
+    if (!this.sessionActive || this.retiredIds.has(id)) {
+      this.retire(id);
+      if (download.state === 'completed') void this.releaseFile(download);
+      if (download.state === 'started' || download.state === 'progress') void this.source.cancel(id).catch(() => undefined);
+      return;
+    }
+    const current = this.find(id);
+    // A native completion can be published immediately after both host snapshots were taken.
+    const missingStage = current?.status !== 'expired' ? current?.unavailableFrom : undefined;
+    if (current && current.status !== 'downloading' && !missingStage) {
+      if (download.state === 'completed' && isHistory(current)) void this.releaseFile(download);
+      return;
+    }
+    const recovered = this.pendingRecovery.get(id);
+    this.pendingRecovery.delete(id);
+    const previous = missingStage && current ? { ...current, status: missingStage, error: undefined } : current ?? recovered;
+    this.queuedAt.set(id, this.queuedAt.get(id) ?? this.source.now());
+
+    if (download.state === 'progress' || download.state === 'started') {
+      if (current?.status === 'downloading' && (current.download.receivedBytes > download.receivedBytes
+        || (current.download.receivedBytes === download.receivedBytes && current.download.totalBytes === download.totalBytes))) return;
+      this.put({ download, status: 'downloading', target: previous?.target }, current?.status !== 'downloading');
+      return;
+    }
+    if (download.state !== 'completed') {
+      this.put({ download, status: download.state === 'cancelled' ? 'cancelled' : 'failed', target: previous?.target, error: download.error });
+      return;
+    }
+    const status = previous?.status === 'unknown' || previous?.status === 'import-failed'
+      ? previous.status : 'pending';
+    const now = this.source.now();
+    this.queuedAt.set(id, now);
+    const completedDownload = { ...download, expiresAt: download.expiresAt ?? now + this.source.maxAge };
+    const row: BrowserDownloadItem = { download: completedDownload, status, target: previous?.target, error: previous?.error };
+    if (this.expireIfNeeded(row)) return;
+    this.put(row);
+    if (previous?.status === 'downloading' && row.target) void this.importToTarget(row);
+  }
+
+  private expireIfNeeded(row: BrowserDownloadItem) {
+    const expiresAt = row.download.expiresAt;
+    if (!expiresAt || expiresAt > this.source.now() || !['pending', 'import-failed', 'unknown'].includes(row.status)) {
       return false;
     }
-    const nextDownloads = this.downloads.filter((item) => item.download.downloadId !== normalizedId);
-    if (nextDownloads.length === this.downloads.length) {
-      return false;
-    }
-    this.downloads = nextDownloads;
-    this.queuedAtByDownloadId.delete(normalizedId);
-    this.persistSnapshot();
-    this.notifySnapshotListeners();
-    void this.acknowledgeDownload(normalizedId).catch(() => undefined);
+    this.put({ ...row, status: 'expired', unavailableFrom: row.status === 'unknown' ? 'unknown' : 'pending',
+      error: row.status === 'unknown' ? missingDownloadMessage('unknown') : undefined });
+    void this.releaseFile(row.download);
     return true;
   }
 
-  async runDelivery(
-    downloadId: string,
-    status: Exclude<CapturedOutputWorkflowStatus, 'pending'>,
-    deliver: () => Promise<boolean>,
-  ) {
-    const normalizedId = String(downloadId || '').trim();
-    const current = this.downloads.find((item) => item.download.downloadId === normalizedId);
-    if (!current || current.status !== 'pending') {
-      return false;
-    }
-    if (this.activeDeliveries.has(normalizedId)) {
-      return false;
-    }
-    this.activeDeliveries.add(normalizedId);
-    this.updateStatus(normalizedId, status);
-    try {
-      const completed = await deliver();
-      if (!completed) {
-        if (this.authSessionCleared) {
-          await this.discardAuthClearedDelivery(normalizedId, current.download.tempPath);
-          return false;
-        }
-        this.updateStatus(normalizedId, 'pending');
-        return false;
-      }
-      await this.cleanupDownload(current.download.tempPath).catch(() => false);
-      await this.acknowledgeDownload(normalizedId).catch(() => false);
-      this.removeCompletedDelivery(normalizedId);
-      return true;
-    } catch (error) {
-      if (this.authSessionCleared) {
-        await this.discardAuthClearedDelivery(normalizedId, current.download.tempPath);
-        return false;
-      }
-      this.updateStatus(normalizedId, 'pending');
-      throw error;
-    } finally {
-      this.activeDeliveries.delete(normalizedId);
+  private scheduleExpiry() {
+    clearTimeout(this.expiryTimer);
+    const expiries = this.rows.filter(row => ['pending', 'import-failed', 'unknown'].includes(row.status))
+      .map(row => row.download.expiresAt).filter((time): time is number => Boolean(time));
+    if (expiries.length) {
+      const delay = Math.max(0, Math.min(...expiries) - this.source.now());
+      this.expiryTimer = setTimeout(() => {
+        this.rows.forEach(row => this.expireIfNeeded(row));
+        this.scheduleExpiry();
+      }, delay);
     }
   }
 
-  /** Keeps the upload terminal associated with the queued output after a view unmounts. */
-  linkUploadTask(downloadId: string, batch: UploadTaskBatchLike) {
-    return this.runDelivery(downloadId, 'importing', async () => {
-      return (await resolveUploadBatchTerminal(batch)) === 'completed';
-    });
+  private async releaseFile(download: EmbeddedBrowserDownloadEvent) {
+    await this.source.clean(download.tempPath).catch(() => false);
+    await this.source.acknowledge(download.downloadId).catch(() => false);
   }
 
-  resetForTests() {
-    this.sourceUnsubscribe?.();
-    this.sourceUnsubscribe = null;
-    this.downloads = [];
-    this.activeDeliveries.clear();
-    this.queuedAtByDownloadId.clear();
-    this.authSessionCleared = false;
-    try {
-      this.storage?.removeItem(CAPTURED_OUTPUT_WORKFLOW_STORAGE_KEY);
-    } catch {
-      // Storage may be unavailable in a restricted renderer/test environment.
+  private retire(id: string) {
+    this.retiredIds.add(id);
+    if (this.retiredIds.size > 2048) this.retiredIds.delete(this.retiredIds.values().next().value!);
+  }
+
+  private put(row: BrowserDownloadItem, persist = true) {
+    const id = row.download.downloadId;
+    const index = this.rows.findIndex(item => item.download.downloadId === id);
+    if (index < 0) this.rows = [row, ...this.rows];
+    else {
+      this.rows = [...this.rows];
+      this.rows[index] = row;
     }
-    this.listeners.clear();
-    this.eventListeners.clear();
-  }
-
-  async clearForAuthSession() {
-    this.authSessionCleared = true;
-    const queuedDownloadIds = this.downloads.map(item => item.download.downloadId);
-    const pendingPaths = this.downloads
-      .filter(item => !this.activeDeliveries.has(item.download.downloadId))
-      .map(item => item.download.tempPath)
-      .filter((tempPath): tempPath is string => Boolean(tempPath));
-    this.downloads = [];
-    this.activeDeliveries.clear();
-    this.queuedAtByDownloadId.clear();
-    try {
-      this.storage?.removeItem(CAPTURED_OUTPUT_WORKFLOW_STORAGE_KEY);
-    } catch {
-      // Storage may be unavailable in a restricted renderer environment.
-    }
-    await Promise.allSettled(pendingPaths.map(tempPath => this.cleanupDownload(tempPath)));
-    await Promise.allSettled(queuedDownloadIds.map(downloadId => this.acknowledgeDownload(downloadId)));
-    this.notifySnapshotListeners();
-  }
-
-  private ensureSourceSubscription() {
-    if (this.sourceUnsubscribe) {
+    if (isHistory(row)) this.trimHistory();
+    if (!persist) {
+      // Upload parts and native progress can arrive faster than a person can read the counters.
+      this.progressTimer ??= setTimeout(() => this.publish(false), 100);
       return;
     }
-    const persistedDownloadIds = new Set(
-      this.downloads.map(item => item.download.downloadId),
-    );
-    this.sourceUnsubscribe = this.subscribeDownloads((payload) => {
-      this.handleDownload(payload);
-    });
-    this.handoffHydrationPromise ||= this.listPendingDownloads()
-      .then((payloads) => {
-        const handoffIds = new Set(
-          payloads
-            .map(payload => payload.downloadId)
-            .filter((downloadId): downloadId is string => Boolean(downloadId)),
-        );
-        payloads.forEach((payload) => this.handleDownload(payload));
-
-        // Main is authoritative after restart. Only reconcile entries that
-        // existed before hydration, so a completion arriving during this
-        // async window cannot be removed by an older handoff snapshot.
-        const staleDownloads = this.downloads.filter((item) => (
-          persistedDownloadIds.has(item.download.downloadId)
-          && !handoffIds.has(item.download.downloadId)
-        ));
-        if (!staleDownloads.length) {
-          return;
-        }
-        const staleIds = new Set(staleDownloads.map(item => item.download.downloadId));
-        this.downloads = this.downloads.filter(item => !staleIds.has(item.download.downloadId));
-        staleDownloads.forEach((item) => {
-          this.queuedAtByDownloadId.delete(item.download.downloadId);
-        });
-        this.persistSnapshot();
-        this.notifySnapshotListeners();
-        void Promise.allSettled(
-          staleDownloads.map(item => this.cleanupDownload(item.download.tempPath)),
-        );
-      })
-      .catch(() => undefined);
+    this.publish(true);
   }
 
-  private handleDownload(payload: EmbeddedBrowserDownloadEvent) {
-    this.eventListeners.forEach((listener) => {
-      listener(payload);
-    });
+  private trimHistory() {
+    const obsolete = new Set(this.rows.filter(isHistory).slice(DOWNLOAD_HISTORY_LIMIT).map(row => row.download.downloadId));
+    if (!obsolete.size) return;
+    this.rows = this.rows.filter(row => !obsolete.has(row.download.downloadId));
+    obsolete.forEach(key => this.queuedAt.delete(key));
+  }
 
-    if (payload.state === 'completed') {
-      if (this.authSessionCleared) {
-        void this.cleanupDownload(payload.tempPath).catch(() => undefined);
-        void this.acknowledgeDownload(payload.downloadId).catch(() => undefined);
-        return;
-      }
-      if (!payload.downloadId || this.downloads.some((item) => item.download.downloadId === payload.downloadId)) {
-        return;
-      }
-      this.downloads = [...this.downloads, { download: payload, status: 'pending' }];
-      this.queuedAtByDownloadId.set(payload.downloadId, this.now());
-      this.persistSnapshot();
-      this.notifySnapshotListeners();
-      return;
+  private publish(persist: boolean) {
+    clearTimeout(this.progressTimer);
+    this.progressTimer = undefined;
+    if (persist) {
+      this.scheduleExpiry();
+      writeDownloadJournal(this.source.storage, this.owner, [...this.rows, ...this.pendingRecovery.values()], this.queuedAt);
     }
-
-    if (payload.downloadId && (payload.state === 'cancelled' || payload.state === 'failed')) {
-      const nextDownloads = this.downloads.filter((item) => item.download.downloadId !== payload.downloadId);
-      if (nextDownloads.length !== this.downloads.length) {
-        this.downloads = nextDownloads;
-        this.queuedAtByDownloadId.delete(payload.downloadId);
-        this.persistSnapshot();
-        this.notifySnapshotListeners();
-      }
-    }
-
-    if ((payload.state === 'cancelled' || payload.state === 'failed') && payload.tempPath) {
-      void this.cleanupDownload(payload.tempPath).catch(() => undefined);
-    }
-  }
-
-  private notifySnapshotListeners() {
-    this.listeners.forEach((listener) => {
-      listener();
-    });
-  }
-
-  private removeCompletedDelivery(downloadId: string) {
-    this.downloads = this.downloads.filter((item) => item.download.downloadId !== downloadId);
-    this.queuedAtByDownloadId.delete(downloadId);
-    this.persistSnapshot();
-    this.notifySnapshotListeners();
-  }
-
-  private async discardAuthClearedDelivery(downloadId: string, tempPath?: string) {
-    await this.cleanupDownload(tempPath).catch(() => false);
-    await this.acknowledgeDownload(downloadId).catch(() => false);
-    this.removeCompletedDelivery(downloadId);
-  }
-
-  private updateStatus(downloadId: string, status: CapturedOutputWorkflowStatus) {
-    this.downloads = this.downloads.map((item) => (
-      item.download.downloadId === downloadId
-        ? { ...item, status }
-        : item
-    ));
-    this.persistSnapshot();
-    this.notifySnapshotListeners();
-  }
-
-  private persistSnapshot() {
-    if (!this.storage) return;
-    try {
-      const payload: PersistedCapturedOutputWorkflow = {
-        items: this.downloads.slice(-MAX_PERSISTED_OUTPUTS).map((item) => ({
-          // Persist only completed payloads; progress events and in-flight states are not recoverable.
-          download: { ...item.download, state: 'completed' },
-          queuedAt: this.queuedAtByDownloadId.get(item.download.downloadId) || this.now(),
-          status: item.status,
-        })),
-        version: CAPTURED_OUTPUT_WORKFLOW_STORAGE_VERSION,
-      };
-      if (!payload.items.length) {
-        this.storage.removeItem(CAPTURED_OUTPUT_WORKFLOW_STORAGE_KEY);
-        return;
-      }
-      this.storage.setItem(CAPTURED_OUTPUT_WORKFLOW_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Storage can be unavailable or quota-limited; the in-memory queue remains authoritative.
-    }
+    this.listeners.forEach(fn => fn());
   }
 }
 

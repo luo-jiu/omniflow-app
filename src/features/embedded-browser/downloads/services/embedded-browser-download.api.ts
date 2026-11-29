@@ -18,6 +18,16 @@ export async function listEmbeddedBrowserDownloadHandoff(): Promise<EmbeddedBrow
   return window.electronEmbeddedBrowser.listDownloadHandoff();
 }
 
+export async function listActiveEmbeddedBrowserDownloads(): Promise<EmbeddedBrowserDownloadEvent[]> {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.listActiveDownloads();
+}
+
+export async function cancelEmbeddedBrowserDownload(downloadId: string): Promise<boolean> {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.cancelDownload(downloadId);
+}
+
 export async function acknowledgeEmbeddedBrowserDownloadHandoff(downloadId: string) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.acknowledgeDownloadHandoff(downloadId);

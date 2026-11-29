@@ -12,6 +12,7 @@ export type NativeDownloadItem = {
 
 export type NativeDownloadSessionPayload = {
   downloadId: string
+  expiresAt?: number
   error?: string
   fileName: string
   mimeType?: string
@@ -74,16 +75,18 @@ export class NativeDownloadSession {
       if (state !== 'progressing' || this.settledState) {
         return
       }
-      this.emit('progress')
+      this.options.emit(this.payload('progress'))
     })
     this.options.item.once('done', (_event, state) => {
       void this.finish(state).catch(() => undefined)
     })
     try {
       this.options.item.setSavePath(this.options.tempPath)
-      this.emit('started')
+      this.options.emit(this.payload('started'))
     } catch (error) {
       void this.finish('failed', error).catch(() => undefined)
+      // Avoid falling back to Chromium's save dialog after staging failed.
+      try { this.options.item.cancel() } catch { /* Native item already released. */ }
     }
     return this
   }
@@ -99,13 +102,13 @@ export class NativeDownloadSession {
     }
   }
 
-  private emit(
+  private payload(
     state: NativeDownloadSessionPayload['state'],
     error?: unknown,
-  ) {
+  ): NativeDownloadSessionPayload {
     const item = this.options.item
     const message = error instanceof Error ? error.message : String(error || '')
-    this.options.emit({
+    return {
       downloadId: this.options.downloadId,
       fileName: this.options.fileName,
       mimeType: item.getMimeType() || undefined,
@@ -117,7 +120,7 @@ export class NativeDownloadSession {
       totalBytes: normalizeByteCount(item.getTotalBytes()),
       url: this.options.url,
       ...(message ? { error: message } : {}),
-    })
+    }
   }
 
   private async finish(state: string, cause?: unknown) {
@@ -128,14 +131,16 @@ export class NativeDownloadSession {
     try {
       const completed = state === 'completed' && !cause
       if (completed) {
-        this.emit('completed')
+        this.options.emit(this.payload('completed'))
       } else {
-        await this.options.cleanup(this.options.tempPath).catch(() => undefined)
         const cancelled = state === 'cancelled'
-        this.emit(
+        // Chromium can destroy the DownloadItem after returning from its done event.
+        const terminal = this.payload(
           cancelled ? 'cancelled' : 'failed',
           cause || (cancelled ? '下载已取消' : `下载失败：${state}`),
         )
+        await this.options.cleanup(this.options.tempPath).catch(() => undefined)
+        this.options.emit(terminal)
       }
     } finally {
       this.settlePromise?.()

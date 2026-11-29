@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -18,6 +18,7 @@ export type DownloadHandoffPayload = {
 
 type DownloadHandoffRecord = {
   download: DownloadHandoffPayload
+  urlHashes: string[]
   queuedAt: number
 }
 
@@ -34,9 +35,8 @@ export type DownloadHandoffStoreOptions = {
   stagingRootPath: string
 }
 
-const DOWNLOAD_HANDOFF_VERSION = 1
+const DOWNLOAD_HANDOFF_VERSION = 2
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000
-const MAX_ITEMS = 64
 
 function normalizeText(value: unknown) {
   return String(value ?? '').trim()
@@ -89,7 +89,21 @@ function isPathInside(filePath: string, directoryPath: string) {
     && resolvedFilePath.startsWith(`${resolvedDirectoryPath}${path.sep}`)
 }
 
-function parseRecord(value: unknown): DownloadHandoffRecord | null {
+function urlHash(url: string) {
+  return createHash('sha256').update(url).digest('hex')
+}
+
+function safeSource(url: string) {
+  try {
+    const origin = new URL(url).origin
+    if (origin !== 'null') return origin
+  } catch {
+    // Captured media may only provide an opaque source.
+  }
+  return 'about:blank'
+}
+
+function parseRecord(value: unknown, version: number): DownloadHandoffRecord | null {
   if (!value || typeof value !== 'object') return null
   const input = value as Partial<DownloadHandoffRecord>
   const queuedAt = Number(input.queuedAt)
@@ -97,7 +111,10 @@ function parseRecord(value: unknown): DownloadHandoffRecord | null {
     return null
   }
   const download = normalizePayload(input.download)
-  return download ? { download, queuedAt } : null
+  if (!download) return null
+  const urlHashes = version === 1 ? [urlHash(download.url)] : (Array.isArray(input.urlHashes)
+    ? input.urlHashes.filter(hash => typeof hash === 'string' && /^[\da-f]{64}$/.test(hash)) : [])
+  return { download, queuedAt, urlHashes }
 }
 
 /** Main-only durable handoff for completed browser outputs that outlive a renderer view. */
@@ -143,15 +160,16 @@ export class DownloadHandoffStore {
     await this.flushPendingRecords()
   }
 
-  record(payload: unknown) {
+  record(payload: unknown, downloadUrls?: string[]) {
     const download = normalizePayload(payload)
     if (!download || !isPathInside(download.tempPath, this.stagingRootPath)) {
       return false
     }
-    const record = { download, queuedAt: this.now() }
+    const hashes = new Set((downloadUrls?.length ? downloadUrls : [download.url]).map(urlHash))
+    const record = { download, queuedAt: this.now(), urlHashes: [...hashes] }
     this.pendingRecords.set(download.downloadId, record)
     void this.ensureReady().then(() => this.persist()).catch(() => undefined)
-    return true
+    return record.queuedAt + this.maxAgeMs
   }
 
   async list() {
@@ -159,7 +177,16 @@ export class DownloadHandoffStore {
     if (await this.pruneUnavailableRecords()) {
       await this.persist()
     }
-    return [...this.records.values()].map(record => ({ ...record.download }))
+    return [...this.records.values()].map(record => ({
+      ...record.download, expiresAt: record.queuedAt + this.maxAgeMs,
+    }))
+  }
+
+  async matchesNavigation(tabId: string, url: string) {
+    await this.ensureReady()
+    const hash = urlHash(url)
+    return [...this.records.values()].some(record => record.download.tabId === tabId
+      && this.now() - record.queuedAt <= this.maxAgeMs && record.urlHashes.includes(hash))
   }
 
   async acknowledge(downloadId: string) {
@@ -178,8 +205,8 @@ export class DownloadHandoffStore {
   }
 
   private async initialize() {
-    await this.load()
-    if (await this.pruneUnavailableRecords()) {
+    const requiresMigration = await this.load()
+    if (await this.pruneUnavailableRecords() || requiresMigration) {
       await this.persist()
     }
   }
@@ -189,15 +216,16 @@ export class DownloadHandoffStore {
     if (!raw) return
     try {
       const parsed = JSON.parse(raw) as Partial<PersistedDownloadHandoff>
-      if (parsed.version !== DOWNLOAD_HANDOFF_VERSION || !Array.isArray(parsed.items)) return
+      if ((parsed.version !== DOWNLOAD_HANDOFF_VERSION && parsed.version !== 1) || !Array.isArray(parsed.items)) return
+      const version = parsed.version
       parsed.items.forEach((item) => {
-        const record = parseRecord(item)
+        const record = parseRecord(item, version)
         if (!record || !isPathInside(record.download.tempPath, this.stagingRootPath)) return
         if (!this.records.has(record.download.downloadId)) {
           this.records.set(record.download.downloadId, record)
         }
       })
-      this.trim()
+      return version === 1
     } catch {
       // A corrupt handoff journal is disposable; the staging TTL remains the final cleanup boundary.
     }
@@ -209,7 +237,6 @@ export class DownloadHandoffStore {
       this.records.set(downloadId, record)
     })
     this.pendingRecords.clear()
-    this.trim()
   }
 
   private async pruneUnavailableRecords() {
@@ -232,22 +259,20 @@ export class DownloadHandoffStore {
     return invalidRecords.length
   }
 
-  private trim() {
-    if (this.records.size <= MAX_ITEMS) return
-    const retained = [...this.records.entries()]
-      .sort(([, left], [, right]) => left.queuedAt - right.queuedAt)
-      .slice(-MAX_ITEMS)
-    this.records.clear()
-    retained.forEach(([downloadId, record]) => this.records.set(downloadId, record))
-  }
-
   private persist() {
     this.persistPromise = this.persistPromise
       .catch(() => undefined)
       .then(async () => {
         await mkdir(path.dirname(this.journalPath), { recursive: true })
         const payload: PersistedDownloadHandoff = {
-          items: [...this.records.values()],
+          items: [...this.records.values()].map(record => ({
+            ...record,
+            download: {
+              ...record.download,
+              url: safeSource(record.download.url),
+              pageUrl: record.download.pageUrl && safeSource(record.download.pageUrl),
+            },
+          })),
           version: DOWNLOAD_HANDOFF_VERSION,
         }
         if (!payload.items.length) {

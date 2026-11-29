@@ -1,7 +1,6 @@
 import React from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
-import type { EmbeddedBrowserDownloadEvent } from '../downloads/types';
 
 type EmbeddedBrowserPanelProps = {
   activeTabId: string | null;
@@ -14,7 +13,7 @@ type EmbeddedBrowserPanelProps = {
     fileName: string;
     sourceUrl: string;
   } | null;
-  suspendForDownload?: Pick<EmbeddedBrowserDownloadEvent, 'tabId' | 'url'> | null;
+  suspendForDownloadPicker?: boolean;
 };
 
 export type EmbeddedBrowserHandle = {
@@ -167,7 +166,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     onPendingFileOpenHandled,
     onSubmitDraft,
     pendingFileOpen = null,
-    suspendForDownload = null,
+    suspendForDownloadPicker = false,
   }, ref) => {
     const hostRef = React.useRef<HTMLDivElement | null>(null);
     const nativeViewSuspendedRef = React.useRef(false);
@@ -235,7 +234,9 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
             details: payload.details,
             meta: payload.meta,
           });
-        } else if (payload.state === 'loading') {
+        } else if (payload.state === 'ready' && payload.details === 'download-handoff') {
+          setNotice({ tabId: payload.tabId, message: '此网址返回了下载文件' });
+        } else if (payload.state === 'loading' || payload.state === 'ready') {
           setNotice(null);
         }
       })
@@ -258,15 +259,8 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
 
     React.useEffect(() => {
       const wasSuspended = nativeViewSuspendedRef.current;
-      nativeViewSuspendedRef.current = Boolean(suspendForDownload);
-      if (suspendForDownload) {
-        if (activeTabId && lastNativeAttachRef.current.tabId !== activeTabId
-          && !pendingFileOpen && suspendForDownload.tabId === activeTabId
-          && suspendForDownload.url === currentUrl) {
-          // The handoff may have been restored before its browser view was mounted.
-          lastNativeAttachRef.current = { pendingKey: null, tabId: activeTabId };
-          setNotice({ tabId: activeTabId, message: '此网址返回了下载文件' });
-        }
+      nativeViewSuspendedRef.current = suspendForDownloadPicker;
+      if (suspendForDownloadPicker) {
         void window.electronEmbeddedBrowser.deactivate();
         return;
       }
@@ -290,13 +284,15 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       const needsTabAttach = lastNativeAttachRef.current.tabId !== activeTabId;
       if (!needsPendingDispatch && !needsTabAttach) {
         if (wasSuspended) {
-          // Reattach without reopening an aborted navigation that produced the download.
+          // Restore the live view without replaying navigation or a mapped file request.
           void window.electronEmbeddedBrowser.activateTab(activeTabId);
         }
         return;
       }
       setEmptyDraftValue('');
       setNotice(null);
+      // Reserve this attachment before navigation can publish a download event or tab update.
+      lastNativeAttachRef.current = { pendingKey, tabId: activeTabId };
       const openCurrentTab = async () => {
         try {
           if (pendingFileOpen) {
@@ -309,10 +305,6 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           } else {
             await window.electronEmbeddedBrowser.openTab(activeTabId, currentUrl);
           }
-          lastNativeAttachRef.current = {
-            pendingKey,
-            tabId: activeTabId,
-          };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           setNotice({ tabId: activeTabId, message: '页面加载失败', details: message });
@@ -324,7 +316,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       };
 
       void openCurrentTab();
-    }, [activeTabId, currentUrl, onPendingFileOpenHandled, panelMode, pendingFileOpen, suspendForDownload]);
+    }, [activeTabId, currentUrl, onPendingFileOpenHandled, panelMode, pendingFileOpen, suspendForDownloadPicker]);
 
     React.useLayoutEffect(() => {
       const host = hostRef.current;
@@ -395,6 +387,8 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
 
     React.useEffect(() => {
       return () => {
+        // React can restart effects while keeping the tab's dispatch record.
+        nativeViewSuspendedRef.current = true;
         void window.electronEmbeddedBrowser.deactivate();
       };
     }, []);
