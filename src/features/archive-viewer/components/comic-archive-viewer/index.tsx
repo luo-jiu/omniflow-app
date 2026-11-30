@@ -11,14 +11,12 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { ComicArchiveViewerWrapper } from './style';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
-import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
-import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
@@ -88,16 +86,16 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   tabId,
 }) => {
   const { closeTabByNodeId } = useFileViewer();
-  const { viewportRef, wrapperStyle } = useArchiveCardGrid({
+  const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 224,
     gridGap: 15,
+    zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'comic_archive' },
   });
   const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
   const setViewport = useCallback((element: HTMLElement | null) => {
     viewportRef.current = element;
     containerRef(element);
   }, [containerRef, viewportRef]);
-  const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
   const isCompact = viewMode === 'compact';
   const canSelectCards = viewMode !== 'grid';
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
@@ -872,9 +870,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           )}
         </section>
 
-        <FloatingViewerDock label="漫画归档" title={title} icon="book" placement="right">
-          <ArchiveViewModeSwitch mode={viewMode} onChange={changeViewMode} />
-        </FloatingViewerDock>
+        <ArchiveViewModeSwitch active={active} label="漫画归档" title={title} mode={viewMode} onChange={changeViewMode} placement="right" />
       </ComicArchiveViewerWrapper>
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
 

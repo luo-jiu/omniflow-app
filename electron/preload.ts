@@ -1,5 +1,6 @@
 // 渲染进程中的Bridge API
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
 import type { AgentSessionDirectorySummary, AgentSessionGroup, AgentSessionGroupInput, AgentSessionOrganizationInput, AgentSessionListFilter } from '../src/shared/agent/agent-session-management';
 import type { EmbeddedBrowserCaptureRuleSet } from './service/embedded-browser/contracts/capture-settings'
@@ -484,6 +485,18 @@ if (process.platform === 'darwin') {
     cancel: requestId => ipcRenderer.invoke(DIRECTORY_MENU_CANCEL_CHANNEL, requestId),
   } satisfies NativeDirectoryMenuBridge);
 }
+
+contextBridge.exposeInMainWorld('electronLibraryAccess', {
+  status: request => ipcRenderer.invoke('library-access:status', request),
+  verify: (request, action) => ipcRenderer.invoke('library-access:verify', request, action),
+  lock: request => ipcRenderer.invoke('library-access:lock', request),
+  clear: () => ipcRenderer.invoke('library-access:clear'),
+  onRelock: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, ids: number[]) => listener(ids);
+    ipcRenderer.on('library-access:relock', receive);
+    return () => ipcRenderer.removeListener('library-access:relock', receive);
+  },
+} satisfies LibraryAccessLockBridge);
 
 contextBridge.exposeInMainWorld('electronOverlay', {
   open: (type: string, props: unknown, requestId?: string) =>

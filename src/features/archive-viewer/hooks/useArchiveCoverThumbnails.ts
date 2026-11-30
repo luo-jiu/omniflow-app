@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react';
 import { API_CONFIG } from '@/config/api';
 import { useImageThumbnails } from '@/features/file-viewer/hooks/use-image-thumbnails';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
@@ -10,34 +10,45 @@ interface ArchiveCoverThumbnailOptions {
   folderNodeId: number | null;
   reloadToken: number;
   active: boolean;
+  retainPreviews?: boolean;
   cards: readonly { coverNodeId?: number | null }[];
+  artworkCovers?: ReadonlyMap<number, readonly number[]>;
+  allowOriginalFallback?: boolean;
+  onlyRenderNearby?: boolean;
+  variant?: 'cover' | 'grid';
 }
 
 const EMPTY_IDS: readonly number[] = [];
 
 export function useArchiveCoverThumbnails({
-  viewportRef, libraryId, accountScope, folderNodeId, reloadToken, active, cards,
+  viewportRef, libraryId, accountScope, folderNodeId, reloadToken, active, retainPreviews, cards,
+  allowOriginalFallback = true, onlyRenderNearby = false, artworkCovers, variant = 'cover',
 }: ArchiveCoverThumbnailOptions) {
   const backendScope = API_CONFIG.BASE_URL;
-  const scopeKey = JSON.stringify([backendScope, accountScope, libraryId, folderNodeId, reloadToken]);
+  const scopeKey = JSON.stringify([backendScope, accountScope, libraryId, folderNodeId, reloadToken, variant]);
   const shouldObserve = active && libraryId !== null && folderNodeId !== null;
   const [viewportTargets, setViewportTargets] = useState<{ scopeKey: string; ids: readonly number[] }>();
-  const targetIds = shouldObserve && viewportTargets?.scopeKey === scopeKey ? viewportTargets.ids : EMPTY_IDS;
+  const keepViewport = shouldObserve || retainPreviews === true;
+  const targetIds = keepViewport && viewportTargets?.scopeKey === scopeKey ? viewportTargets.ids : EMPTY_IDS;
+  const nearbyIds = useMemo(() => onlyRenderNearby ? new Set(targetIds) : null, [onlyRenderNearby, targetIds]);
   const { thumbnails, thumbnailLoadFailed: retryCoverAfterError, invalidateThumbnail } = useImageThumbnails({
     scopeKey,
-    libraryId,
+    libraryId: !active && retainPreviews === false ? null : libraryId,
     targetIds,
-    variant: 'cover',
+    paused: !active,
+    variant,
+    allowOriginalFallback,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!shouldObserve) {
-      setViewportTargets(undefined);
+      if (!keepViewport) setViewportTargets(undefined);
       return;
     }
     if (!viewport || typeof IntersectionObserver === 'undefined') return;
-    const coverCards = viewport.querySelectorAll<HTMLElement>('[data-cover-node-id]');
+    const selector = artworkCovers?.size ? '[data-cover-node-id], [data-artwork-node-id]' : '[data-cover-node-id]';
+    const coverCards = viewport.querySelectorAll<HTMLElement>(selector);
     const visibleCards = new Set<Element>();
     let observing = true;
     const observer = new IntersectionObserver(entries => {
@@ -46,7 +57,11 @@ export function useArchiveCoverThumbnails({
         if (entry.isIntersecting) visibleCards.add(entry.target);
         else visibleCards.delete(entry.target);
       }
-      const ids = [...new Set(Array.from(visibleCards, card => Number((card as HTMLElement).dataset.coverNodeId)))];
+      const ids = [...new Set(Array.from(visibleCards).flatMap(card => {
+        const { artworkNodeId, coverNodeId } = (card as HTMLElement).dataset;
+        if (coverNodeId) return [Number(coverNodeId)];
+        return artworkCovers?.get(Number(artworkNodeId)) ?? [];
+      }))];
       setViewportTargets(current => (
         current?.scopeKey === scopeKey && current.ids.length === ids.length
         && ids.every((id, index) => current.ids[index] === id) ? current : { scopeKey, ids }
@@ -58,9 +73,13 @@ export function useArchiveCoverThumbnails({
       observing = false;
       observer.disconnect();
     };
-  }, [cards, scopeKey, shouldObserve, viewportRef]);
+  }, [artworkCovers, cards, keepViewport, scopeKey, shouldObserve, viewportRef]);
 
-  const coverNodeIds = useMemo(() => new Set(cards.map(card => card.coverNodeId)), [cards]);
+  const coverNodeIds = useMemo(() => {
+    const ids = new Set(cards.map(card => card.coverNodeId));
+    artworkCovers?.forEach(covers => covers.forEach(id => ids.add(id)));
+    return ids;
+  }, [artworkCovers, cards]);
   useEffect(() => subscribeLibraryFileContentChanged(change => {
     if (change.accountScope === accountScope && change.backendScope === backendScope
       && change.libraryId === libraryId && coverNodeIds.has(change.nodeId)) {
@@ -69,7 +88,8 @@ export function useArchiveCoverThumbnails({
   }), [accountScope, backendScope, coverNodeIds, invalidateThumbnail, libraryId]);
 
   const getCover = (nodeId: number | null | undefined) => {
-    const thumbnail = nodeId == null ? undefined : thumbnails.get(nodeId);
+    if (nodeId == null || (nearbyIds && !nearbyIds.has(nodeId))) return null;
+    const thumbnail = thumbnails.get(nodeId);
     return thumbnail?.status === 'ready' ? thumbnail : null;
   };
   const thumbnailLoadFailed = useCallback((nodeId: number | null | undefined, url: string) => {

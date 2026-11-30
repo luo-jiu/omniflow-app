@@ -6,6 +6,7 @@ import http from 'node:http';
 import https from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { runtimeLogger } from '../runtimeLogger';
+import type { registerLibraryAccessLockIpc } from '../service/libraryAccessLockIpc';
 
 const SENSITIVE_QUERY_PARAM = /(?:authorization|credential|password|secret|signature|token|api[-_]?key)/i;
 
@@ -44,7 +45,7 @@ function buildFileContentDisposition(fileName: string): string {
   return `Content-Disposition: form-data; name="file"; filename="${escaped}"; filename*=UTF-8''${encoded}\r\n`;
 }
 
-export function registerHttpIpc(ipcMain: Electron.IpcMain) {
+export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: ReturnType<typeof registerLibraryAccessLockIpc>) {
   const consumeHttpFault = createHttpFaultInjector(!app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL), process.env.OMNIFLOW_HTTP_FAULT || '');
   type PresignedPutRuntime = {
     uploadId: string;
@@ -99,7 +100,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
     });
   };
 
-  ipcMain.handle("http:fetch", async (_event, url: string, options: any = {}) => {
+  ipcMain.handle("http:fetch", async (event, url: string, options: any = {}) => {
     runtimeLogger.debug("http:fetch start");
     runtimeLogger.debug("http:fetch request:", {
       method: options.method || "GET",
@@ -108,15 +109,18 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
       hasBody: Boolean(options.body),
     });
     return new Promise((resolve, reject) => {
-      const request = net.request({ url, method: options.method || "GET" });
+      const unlockHeader = libraryAccess?.headerFor(event, url, options.headers);
+      const request = net.request({ url, method: options.method || "GET", ...(unlockHeader && { redirect: 'error' }) });
 
       if (options.headers) {
         Object.entries(options.headers).forEach(([key, value]) => {
           request.setHeader(key, value as string);
         });
       }
+      if (unlockHeader) request.setHeader(...unlockHeader);
       let body = "";
       request.on("response", (response) => {
+        if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
         runtimeLogger.debug("http:fetch response");
         runtimeLogger.debug("http:fetch status:", response.statusCode);
         runtimeLogger.debug("http:fetch headers:", response.headers);
@@ -154,7 +158,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
     });
   });
 
-  ipcMain.handle("http:fetch-binary", async (_event, url: string, options: any = {}) => {
+  ipcMain.handle("http:fetch-binary", async (event, url: string, options: any = {}) => {
     runtimeLogger.debug("http:fetch-binary start");
     runtimeLogger.debug("http:fetch-binary request:", {
       method: options.method || "GET",
@@ -162,7 +166,8 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
       headerNames: Object.keys(options.headers || {}),
     });
     return new Promise((resolve, reject) => {
-      const request = net.request({ url, method: options.method || "GET" });
+      const unlockHeader = libraryAccess?.headerFor(event, url, options.headers);
+      const request = net.request({ url, method: options.method || "GET", ...(unlockHeader && { redirect: 'error' }) });
       const maxBytes = Math.max(0, Number(options.maxBytes || 0));
       const timeoutMs = Number(options.timeoutMs);
       const chunks: Buffer[] = [];
@@ -188,7 +193,9 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain) {
           request.setHeader(key, value as string);
         });
       }
+      if (unlockHeader) request.setHeader(...unlockHeader);
       request.on("response", (response) => {
+        if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
         response.on("data", (chunk: Buffer) => {
           if (settled) {
             return;

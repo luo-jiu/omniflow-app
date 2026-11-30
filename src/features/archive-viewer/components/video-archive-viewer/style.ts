@@ -25,9 +25,11 @@ export const VideoArchiveViewerWrapper = styled.div`
     min-height: 0;
     overflow: auto;
     scrollbar-gutter: stable;
-    padding: 13px 13px 64px;
+    padding: 13px;
     ${workspaceScrollbarStyles}
   }
+
+  &:has(> [data-placement='bottom']) > .table-surface { padding-block-end: 64px; }
 
   .state-wrap {
     min-height: 121px;
@@ -60,7 +62,7 @@ export const VideoArchiveViewerWrapper = styled.div`
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 212px;
+    contain-intrinsic-size: 0 calc(212px * var(--archive-card-zoom, 1));
   }
 
   .card-cover {
@@ -82,6 +84,13 @@ export const VideoArchiveViewerWrapper = styled.div`
 
   .card-cover > video {
     pointer-events: none;
+  }
+
+  .card-cover > .card-inline-video {
+    object-fit: contain;
+    background: #000;
+
+    &[data-has-frame='false'] { visibility: hidden; }
   }
 
   .card-cover-fallback {
@@ -126,6 +135,7 @@ export const VideoArchiveViewerWrapper = styled.div`
   }
 
   .archive-card:hover .card-play,
+  .card-inline-controls:focus-within .card-play,
   .card-play:focus-visible {
     opacity: 1;
     pointer-events: auto;
@@ -134,6 +144,16 @@ export const VideoArchiveViewerWrapper = styled.div`
   .card-play:focus-visible {
     outline: 2px solid #fff;
     outline-offset: -3px;
+  }
+
+  .card-inline-seek {
+    position: absolute;
+    inset: auto 57px 5px 8px;
+    inline-size: calc(100% - 65px);
+    block-size: 20px;
+    margin: 0;
+    accent-color: var(--app-accent);
+    cursor: pointer;
   }
 
   .card-meta {
@@ -152,6 +172,43 @@ export const VideoArchiveViewerWrapper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  &[data-view-mode='grid'] {
+    .archive-card {
+      contain-intrinsic-size: 0 auto calc(212px * var(--archive-card-zoom, 1) + 38px);
+    }
+
+    .card-meta {
+      display: grid;
+      grid-template-rows: 36px 15px;
+      row-gap: 5px;
+    }
+
+    .card-title {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      max-height: 36px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .card-watch-status {
+    min-width: 0;
+    margin: 0;
+    font-size: 11px;
+    line-height: 15px;
+    font-variant-numeric: tabular-nums;
+    ${textToneStyles('muted')}
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &[data-resumable='true'] {
+      ${textToneStyles('secondary')}
+    }
   }
 
   ${archiveListLayoutStyles}

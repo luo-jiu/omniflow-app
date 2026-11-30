@@ -24,9 +24,10 @@ export function libraryResourceApi(options: LibraryResourceOptions) {
   const signalFor = (signal: AbortSignal) => AbortSignal.any([signal, options.signal, AbortSignal.timeout(10000)]);
   async function api(route: string, signal: AbortSignal, maximum = 262144): Promise<any> {
     options.onStage?.(route.split('?')[0].replace(/\d+/g, ':id'));
+    const proof = options.unlockProof?.();
     const response = await request(new URL(route, base), { signal: signalFor(signal), redirect: 'error', cache: 'no-store', credentials: 'omit',
-      headers: { Authorization: `Bearer ${options.token}`, username: options.username } });
-    if (!response.ok) { await response.body?.cancel(); fail(response.status === 401 || response.status === 403 ? 'FORBIDDEN' : response.status === 404 ? 'UNAVAILABLE' : 'INTERNAL'); }
+      headers: { Authorization: `Bearer ${options.token}`, username: options.username, ...(proof && { 'X-OmniFlow-Library-Unlock': proof }) } });
+    if (!response.ok) { await response.body?.cancel(); fail([401, 403, 423].includes(response.status) ? 'FORBIDDEN' : response.status === 404 ? 'UNAVAILABLE' : 'INTERNAL'); }
     const bytes = await collect(response, maximum, signal);
     let body; try { body = JSON.parse(new TextDecoder().decode(bytes)); } catch { fail('INTERNAL'); }
     if (String(body?.code) !== '0') fail('FORBIDDEN');

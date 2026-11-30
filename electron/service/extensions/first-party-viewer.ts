@@ -7,10 +7,11 @@ import { openLibraryResource } from './library-resource';
 import { openLibraryDirectory } from './library-directory';
 import type { PluginViewerOpen, PluginViewerEvent, PluginViewerSnapshot } from '../../../src/shared/plugin-viewer';
 import type { ThemeSnapshot } from '../../../packages/plugin-sdk/index.js';
+import type { LibraryAccessRequest } from '../../../src/shared/library-access-lock';
 
 declare const __OMNIFLOW_STORAGE_ORIGINS__: string[];
 /** 第一方固定包入口；不接受 renderer 提供包路径或正文 URL。 */
-export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | null, options: { apiBaseUrl?: string; storageOrigins?: readonly string[]; packageDirectory?: string; preloadPath?: string; manager?: PluginManager } = {}) {
+export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | null, options: { apiBaseUrl?: string; storageOrigins?: readonly string[]; packageDirectory?: string; preloadPath?: string; manager?: PluginManager; libraryUnlockProof?: (owner: LibraryAccessRequest) => string | undefined } = {}) {
   let host: PluginDevelopmentHost | undefined;
   const entries = new Map<string, { controller: AbortController; instance?: IsolatedPluginInstance; bounds: Electron.Rectangle | null; pluginId: string; counted: boolean }>();
   const stop = (id: string) => { const entry = entries.get(id); if (!entry) return; entries.delete(id); entry.controller.abort(); entry.instance?.stop('closed'); if (entry.counted) options.manager?.stopped(entry.pluginId,'closed'); };
@@ -40,7 +41,9 @@ export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | nu
       const selectedViewer = spec?.plugin.viewers.find(viewer => viewer.id === input.viewerId);
       const openResource = selectedViewer?.directoryTypes ? openLibraryDirectory : openLibraryResource;
       const resource = await openResource({ apiBaseUrl: options.apiBaseUrl ?? __OMNIFLOW_API_BASE_URL__, storageOrigins: options.storageOrigins ?? __OMNIFLOW_STORAGE_ORIGINS__,
-        token: input.token, username: input.username, libraryId: input.libraryId, nodeId: input.nodeId, signal: entry.controller.signal, onStage: next => { stage = next; } });
+        token: input.token, username: input.username, libraryId: input.libraryId, nodeId: input.nodeId, signal: entry.controller.signal,
+        unlockProof: () => options.libraryUnlockProof?.({ libraryId: input.libraryId, username: input.username, token: input.token }),
+        onStage: next => { stage = next; } });
       if (entries.get(input.clientId) !== entry || (spec && !options.manager!.stillAllowed(input.viewerId,spec.plugin.fingerprint))) throw new PluginFault('CANCELLED', 'Closed');
       const state = new PluginReadingStateMemory();
       let seeded = false;

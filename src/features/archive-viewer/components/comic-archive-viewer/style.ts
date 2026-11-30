@@ -8,6 +8,7 @@ import { archiveListLayoutStyles } from '../archive-list-layout-styles';
 export const ComicArchiveViewerWrapper = styled.div`
   --archive-card-min-width: 224px;
   --archive-card-gap: 15px;
+  --archive-grid-card-max-width: 256px;
 
   position: relative;
   width: 100%;
@@ -24,9 +25,11 @@ export const ComicArchiveViewerWrapper = styled.div`
     min-height: 0;
     overflow: auto;
     scrollbar-gutter: stable;
-    padding: 13px 64px 15px 13px;
+    padding: 13px 13px 15px;
     ${workspaceScrollbarStyles}
   }
+
+  &:has(> [data-placement='right']) > .table-surface { padding-inline-end: 64px; }
 
   .state-wrap {
     min-height: 121px;
@@ -62,7 +65,7 @@ export const ComicArchiveViewerWrapper = styled.div`
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 303px;
+    contain-intrinsic-size: 0 calc(303px * var(--archive-card-zoom, 1));
   }
 
   .card-bg-image,
@@ -172,10 +175,6 @@ export const ComicArchiveViewerWrapper = styled.div`
 
   ${archiveListLayoutStyles}
   ${archiveCompactLayoutStyles}
-
-  &[data-view-mode='grid'] .archive-card {
-    max-inline-size: 256px;
-  }
 
   .archive-card:has(> [data-file-label-dots]) .card-meta {
     padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;

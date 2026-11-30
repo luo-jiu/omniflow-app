@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button, Spin } from '@douyinfe/semi-ui';
 import {
@@ -9,6 +10,8 @@ import {
   IconSort,
 } from '@douyinfe/semi-icons';
 import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
+import { WorkspaceToolbarSearch } from '@/components/ui/workspace-toolbar-search';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
@@ -173,6 +176,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const archiveMode = viewerMode === 'archive';
   const singleFolderMode = viewerMode === 'folder';
   const bareAudioMode = viewerMode === 'bare';
+  const { archiveViewToolbarHost } = useLibraryWorkspaceControls();
   const audioOwnerKey = useMemo(() => {
     if (!folderNodeId) return null;
     if (bareAudioMode) return `audio:node:${folderNodeId}`;
@@ -1126,12 +1130,21 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     };
   }, [clearPendingCoverClick]);
 
+  const showArchiveSearch = active && archiveMode && !expanded;
+  const archiveSearch = showArchiveSearch && (
+    <WorkspaceToolbarSearch label="搜索歌曲" value={searchQuery} onChange={updateSearchQuery} clearOnEscape />
+  );
+  const songCount = searchTerm
+    ? `${hasMore ? '已匹配' : '匹配'} ${visibleRows.length} 首`
+    : `共 ${total} 首`;
+
   return (
     <UnifiedAudioViewerWrapper
       ref={viewerRootRef}
       className={expanded ? 'is-expanded' : ''}
       data-viewer-mode={viewerMode}
     >
+      {archiveViewToolbarHost && archiveSearch && createPortal(archiveSearch, archiveViewToolbarHost)}
       {expanded && (
         <section className="expanded-player" aria-label="展开播放器" aria-busy={listLoading}>
           {listLoading ? (
@@ -1178,7 +1191,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       )}
 
       <div className="archive-main" ref={setViewport} aria-hidden={expanded} aria-busy={listLoading}>
-        <header className="archive-header">
+        {archiveViewToolbarHost === undefined && archiveSearch && <div className="archive-search-fallback">{archiveSearch}</div>}
+        {!archiveMode && <header className="archive-header">
           <div className="archive-title-wrap">
             <h2 title={title}>{title}</h2>
             <span className="badge">音乐</span>
@@ -1216,14 +1230,24 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
               )}
             </div>
             {hasLoadedList && (
-              <span className="archive-count" role="status">
-                {searchTerm
-                  ? `${hasMore ? '已匹配' : '匹配'} ${visibleRows.length} 首`
-                  : `共 ${total} 首`}
-              </span>
+              <span className="archive-count" role="status">{songCount}</span>
             )}
           </div>
-        </header>
+        </header>}
+
+        {hasLoadedList && !listLoading && !error && (archiveMode || cards.length > 0) && (
+          <div className="song-list-header" aria-hidden={!archiveMode || undefined}>
+            {archiveMode ? <span className="song-header-count" role="status">{songCount}</span> : <><span /><span /></>}
+            <span className="song-header-title">
+              歌名/歌手
+              <IconSort className="song-header-sort" />
+            </span>
+            {archiveMode && <span />}
+            <span className="song-header-album">专辑</span>
+            <span />
+            <span className="song-header-duration">时长</span>
+          </div>
+        )}
 
         {listLoading ? (
           <div className="state-wrap" />
@@ -1233,19 +1257,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           <div className="state-wrap">当前归档下暂无可播放歌曲</div>
         ) : (
           <>
-            <div className="song-list-header" aria-hidden="true">
-              <span />
-              <span />
-              <span className="song-header-title">
-                歌名/歌手
-                <IconSort className="song-header-sort" />
-              </span>
-              {archiveMode && <span />}
-              <span className="song-header-album">专辑</span>
-              <span />
-              <span className="song-header-duration">时长</span>
-            </div>
-            <div className="song-list" role="list">
+            <div className="song-list" role="list" aria-label={archiveMode ? title : undefined}>
               {visibleRows.map(({ card, index }) => {
                 const activeRow = card.id === currentCardId && isCurrentAudioSource;
                 const playingRow = activeRow && playerState.isPlaying;

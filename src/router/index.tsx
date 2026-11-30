@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router-dom'
 import { lazy, type ComponentType } from 'react'
 import { RequireAuth, RootRedirect } from './require-auth'
+import { LibraryAccessGate } from './library-access-gate'
 
 const CHUNK_RECOVERY_KEY = 'omniflow:chunk-load-recovery'
 const CHUNK_RECOVERY_COOLDOWN_MS = 15_000;
@@ -62,7 +63,7 @@ const routes: RouteObject[] = [
     path: '/libraries/:id',
     element: (
       <RequireAuth>
-        <LibraryDetail />
+        <LibraryAccessGate><LibraryDetail /></LibraryAccessGate>
       </RequireAuth>
     )
   },
@@ -126,7 +127,7 @@ const routes: RouteObject[] = [
     path: '/libraries/:id/recycle-bin',
     element: (
       <RequireAuth>
-        <RecycleBin />
+        <LibraryAccessGate><RecycleBin /></LibraryAccessGate>
       </RequireAuth>
     )
   },

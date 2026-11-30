@@ -43,7 +43,7 @@ import {
 } from '@/features/file-viewer/services/global-video-elements';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
-import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
+import { beginLibraryVideoResumeObservation, recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import {
   FLOATING_VIDEO_RETENTION_PIP_MASK,
   FLOATING_VIDEO_RETENTION_PLAYING_MASK,
@@ -579,6 +579,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     }, VIDEO_THUMBNAIL_CAPTURE_DELAY_MS);
   }, [captureVideoThumbnail, thumbnailUrl]);
 
+  const scheduleVideoThumbnailCaptureRef = useRef(scheduleVideoThumbnailCapture);
+  useEffect(() => {
+    scheduleVideoThumbnailCaptureRef.current = scheduleVideoThumbnailCapture;
+  }, [scheduleVideoThumbnailCapture]);
+
   // MediaHub 注册由 floatingVideoService 服务层完成；详见 docs/media-hub-contract.md。
   // 关闭视频 tab 时由 FileViewerContext.releaseForTab 释放，不依赖组件卸载。
 
@@ -640,11 +645,16 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
     let shouldFlushLatest = false;
     remoteProgressSyncInFlightRef.current = true;
+    const finishResumeObservation = beginLibraryVideoResumeObservation({ accountScope, libraryId, nodeId });
     try {
       const nextMeta = buildNextViewMetaWithVideoProgress(viewMetaBaseRef.current, pending);
       await updateNodeConfig({
         id: nodeId,
         viewMeta: JSON.stringify(nextMeta),
+      });
+      finishResumeObservation?.({
+        positionSeconds: resolveRestorableTime(pending),
+        updatedAt: Date.parse(pending.updatedAt),
       });
       if (requestId !== remoteProgressRequestIdRef.current) return;
       viewMetaBaseRef.current = nextMeta;
@@ -653,6 +663,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     } catch (error) {
       runtimeLogger.warn('同步视频观看进度失败:', error);
     } finally {
+      finishResumeObservation?.();
       if (requestId === remoteProgressRequestIdRef.current) {
         remoteProgressSyncInFlightRef.current = false;
         if (shouldFlushLatest && pendingRemoteProgressRef.current && (activeRef.current || force)) {
@@ -666,7 +677,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         }
       }
     }
-  }, [nodeId]);
+  }, [accountScope, libraryId, nodeId]);
 
   const queueRemoteVideoProgressSync = useCallback((progress: VideoPlaybackProgress, force = false) => {
     pendingRemoteProgressRef.current = progress;
@@ -924,7 +935,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       setIsPlaying(!video.paused && !video.ended);
       const waitingForData = !video.paused && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
       setLoadingPhase(waitingForData ? (video.played.length > 0 ? 'buffering' : 'opening') : null);
-      scheduleVideoThumbnailCapture();
+      scheduleVideoThumbnailCaptureRef.current();
       return;
     }
 
@@ -947,7 +958,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setDuration(0);
     setIsPlaying(false);
     setLoadingPhase('opening');
-  }, [nodeId, scheduleVideoThumbnailCapture, url]);
+  }, [nodeId, url]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -1045,7 +1056,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
         runtimeLogger.warn('加载视频观看进度失败:', error);
       });
-  }, [applyPendingRestoreTime, flushRemoteVideoProgress, nodeId, waitForInitialRestore]);
+  }, [applyPendingRestoreTime, flushRemoteVideoProgress, nodeId, url, waitForInitialRestore]);
 
   useEffect(() => {
     if (active) return;

@@ -1,19 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
-import { DIRECTORY_SECTION_FONT_SIZE, DirectorySectionHeading } from '@/features/file-explorer/components/directory-tree/style';
+import { DIRECTORY_SECTION_FONT_SIZE, DirectorySectionBody, DirectorySectionHeading } from '@/features/file-explorer/components/directory-tree/DirectorySection';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
+import { useViewerContextMenu, ViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 
 const LabelSection = styled.section`
   margin-top: 4px;
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
   padding: 4px 10px 7px;
+
+  > ${DirectorySectionBody} { margin-top: 2px; }
 `;
 
 const LabelList = styled.div`
@@ -21,6 +20,8 @@ const LabelList = styled.div`
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+
+  &[hidden] { display: none; }
 `;
 
 const LabelButton = styled.button`
@@ -63,34 +64,49 @@ function AllLabelsIcon() {
   );
 }
 
-export function FileLabelSidebar({ labels, activeLabelId, onSelect, onCreate, hasMore, onLoadMore }: {
+export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, onCreate, onRename, onProperties, onDelete, hasMore, onLoadMore }: {
+  libraryId: number;
   labels: readonly TagItem[];
   activeLabelId: number | null;
   onSelect: (label: TagItem) => void;
   onCreate: () => void;
+  onRename: (label: TagItem) => void | Promise<void>;
+  onProperties: (label: TagItem) => void | Promise<void>;
+  onDelete: (label: TagItem) => void | Promise<void>;
   hasMore?: boolean;
   onLoadMore?: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [sectionOpen, setSectionOpen] = useState(true);
+  const bodyId = useId();
+  const customId = useId();
   const moreRef = useRef<HTMLDivElement>(null);
+  const rowLeft = useRef(0);
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(sectionOpen, showAll, libraryId);
   const presets = labels.filter(label => label.presetKey);
-  const custom = labels.filter(label => !label.presetKey);
-  const activeCustom = custom.find(label => label.id === activeLabelId);
-  const defaultCustom = activeCustom
-    ? [activeCustom, ...custom.filter(label => label !== activeCustom).slice(0, 1)]
-    : custom.slice(0, 2);
-  const visibleLabels = [...presets, ...(showAll ? custom : defaultCustom)];
+  const custom = labels.filter(label => !label.presetKey).sort((left, right) => left.id - right.id);
 
   const observeMore = showAll && Boolean(hasMore && onLoadMore);
   useEffect(() => {
     const sentinel = moreRef.current;
-    if (!observeMore || !sentinel || !onLoadMore || typeof IntersectionObserver === 'undefined') return;
+    if (!sectionOpen || !observeMore || !sentinel || !onLoadMore || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) onLoadMore();
     }, { root: sentinel.closest('.tree-container'), rootMargin: '100px 0px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [observeMore, onLoadMore]);
+  }, [sectionOpen, observeMore, onLoadMore]);
+
+  const showLabelMenu = (event: MouseEvent<HTMLButtonElement>, label: TagItem) => {
+    rowLeft.current = event.currentTarget.getBoundingClientRect().left;
+    const properties: ViewerMenuItem = { key: 'properties', label: '属性', actionIcon: 'props', onClick: () => onProperties(label) };
+    openMenu(event, label.presetKey ? [properties] : [
+      { key: 'rename', label: '重命名', actionIcon: 'rename', onClick: () => onRename(label) },
+      properties,
+      { type: 'divider', key: 'before-delete' },
+      { key: 'delete', label: '删除', actionIcon: 'delete', danger: true, onClick: () => onDelete(label) },
+    ]);
+  };
 
   const renderLabel = (label: TagItem) => (
     <LabelButton
@@ -100,6 +116,7 @@ export function FileLabelSidebar({ labels, activeLabelId, onSelect, onCreate, ha
       aria-pressed={label.id === activeLabelId}
       data-selected={label.id === activeLabelId}
       onClick={() => onSelect(label)}
+      onContextMenu={event => showLabelMenu(event, label)}
     >
       <span className="label-icon">
         <FileLabelSwatch color={label.color} presetKey={label.presetKey} />
@@ -110,21 +127,32 @@ export function FileLabelSidebar({ labels, activeLabelId, onSelect, onCreate, ha
 
   return (
     <LabelSection aria-label="文件标签">
-      <DirectorySectionHeading>标签</DirectorySectionHeading>
-      <LabelList>
-        {visibleLabels.map(renderLabel)}
-        <LabelButton type="button" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
-          <span className="label-icon"><AllLabelsIcon /></span>
-          <span className="label-name">所有标签…</span>
-        </LabelButton>
-        {showAll && (
-          <LabelButton type="button" onClick={onCreate}>
-            <span className="label-icon"><OutlineIcon name="plus" inheritColor /></span>
-            新建标签
+      <DirectorySectionHeading title="标签" expanded={sectionOpen} controls={bodyId} onToggle={() => setSectionOpen(open => !open)} />
+      <DirectorySectionBody id={bodyId} data-expanded={sectionOpen} {...(sectionOpen ? {} : { inert: '' })}>
+        <LabelList>
+          {presets.map(renderLabel)}
+          <LabelButton type="button" aria-expanded={showAll} aria-controls={customId} onClick={() => setShowAll(value => !value)}>
+            <span className="label-icon"><AllLabelsIcon /></span>
+            <span className="label-name">所有标签…</span>
           </LabelButton>
-        )}
-      </LabelList>
-      {observeMore && <div ref={moreRef} style={{ height: 1 }} aria-hidden="true" />}
+          <LabelList id={customId} hidden={!showAll}>
+            {showAll && <>
+              {custom.map(renderLabel)}
+              {observeMore && <div ref={moreRef} style={{ height: 1 }} aria-hidden="true" />}
+              <LabelButton type="button" onClick={onCreate}>
+                <span className="label-icon"><OutlineIcon name="plus" inheritColor /></span>
+                新建标签
+              </LabelButton>
+            </>}
+          </LabelList>
+        </LabelList>
+      </DirectorySectionBody>
+      <ViewerContextMenu
+        fallback={fallback && { ...fallback, x: rowLeft.current }}
+        onClose={closeMenu}
+        className="directory-context-menu"
+        ariaLabel="文件标签操作"
+      />
     </LabelSection>
   );
 }

@@ -5,6 +5,7 @@ import { FileLabelSidebar } from '@/features/file-labels/components/FileLabelSid
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { FILE_LABEL_PRESETS } from '@/shared/file-label-presets';
 import { useFileLabelPicker } from '@/features/file-labels/hooks/useFileLabelPicker';
+import { useFileLabelManagementDialogs } from '@/features/file-labels/hooks/useFileLabelManagementDialogs';
 import { useWorkspaceFileLabelBadges } from '@/features/file-labels/hooks/useWorkspaceFileLabelBadges';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
@@ -16,6 +17,7 @@ import {
   type SelectedTreeNode,
 } from "@/features/file-explorer";
 import React from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { FileViewerProvider } from "@/contexts/FileViewerContext";
 import { LibraryWorkspaceControlsContext, type GalleryGridReturnAction, type WorkspaceFileLabelPicker } from "@/contexts/library-workspace-controls.context";
@@ -1549,6 +1551,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const fileLabelBadges = useWorkspaceFileLabelBadges(libraryId, fileLabels.accountScope, API_CONFIG.BASE_URL);
   const activeFileLabel = fileLabels.activeLabel;
   const fileLabelResultsActive = workspaceDisplayMode === 'system' && activeSystemWorkspaceView === 'file-labels';
+  const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
   const pendingLabelPreview = React.useRef<symbol>();
   const cancelLabelPreview = React.useCallback(() => {
     pendingLabelPreview.current = undefined;
@@ -1572,6 +1575,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     libraryId,
     scopeKey: fileLabels.scopeKey,
     onChanged: fileLabels.onChanged,
+    onCreated: fileLabels.onCreated,
     onSelect: openFileLabelResults,
   });
   const viewerFileLabelScope = React.useRef<string | null>(null);
@@ -1609,10 +1613,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const libraryWorkspaceControls = React.useMemo(() => ({
     openWebUrl,
     registerGalleryGridReturn,
+    archiveViewToolbarHost: viewToolbarHost,
     setVideoWideMode,
     fileLabelPicker: viewerFileLabelPicker,
     fileLabelBadges,
-  }), [fileLabelBadges, openWebUrl, registerGalleryGridReturn, setVideoWideMode, viewerFileLabelPicker]);
+  }), [fileLabelBadges, openWebUrl, registerGalleryGridReturn, setVideoWideMode, viewerFileLabelPicker, viewToolbarHost]);
 
   const activateWorkspaceFileTab = React.useCallback((tabId: string) => {
     activateTab(tabId);
@@ -1699,6 +1704,23 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     closeSystemWorkspaceView();
   }, [closeSystemWorkspaceView]);
 
+  const fileLabelTab = React.useRef({ scopeKey: fileLabels.scopeKey, id: activeFileLabel?.id, close: closeSystemWorkspaceView });
+  React.useLayoutEffect(() => {
+    fileLabelTab.current = { scopeKey: fileLabels.scopeKey, id: activeFileLabel?.id, close: closeSystemWorkspaceView };
+  }, [activeFileLabel?.id, closeSystemWorkspaceView, fileLabels.scopeKey]);
+  const { renameLabel, showLabelProperties, confirmDeleteLabel, fileLabelManagementFallback } = useFileLabelManagementDialogs({
+    scopeKey: fileLabels.scopeKey,
+    libraryTitle,
+    onRename: fileLabels.renameLabel,
+    onDelete: async tag => {
+      if (!await fileLabels.deleteLabel(tag)) return;
+      const tab = fileLabelTab.current;
+      if (tab.scopeKey !== fileLabels.scopeKey || tab.id !== tag.id) return;
+      fileLabels.clearLabel(tag.id);
+      tab.close('file-labels');
+    },
+  });
+
   const systemWorkspaceTabItems = React.useMemo<FileTabsBarExtraTab[]>(() => (
     systemWorkspaceTabs.map((view) => {
       const meta = systemWorkspaceMeta[view];
@@ -1727,9 +1749,41 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     ...systemWorkspaceTabs.map(view => `system:${view}`),
   ], [systemWorkspaceTabs, tabs]);
 
+  const activeWorkspaceTabId = workspaceDisplayMode === 'file-viewer' ? activeTabId
+    : workspaceDisplayMode === 'system' && activeSystemWorkspaceView ? `system:${activeSystemWorkspaceView}`
+      : null;
+  const recentWorkspaceTabs = React.useRef<{ scopeKey: string; ids: string[] }>();
+  React.useLayoutEffect(() => {
+    const previous = recentWorkspaceTabs.current;
+    const open = new Set(workspaceTabIds);
+    const ids = previous?.scopeKey === fileLabels.scopeKey
+      ? previous.ids.filter(id => id !== activeWorkspaceTabId && open.has(id))
+      : [];
+    if (activeWorkspaceTabId && open.has(activeWorkspaceTabId)) ids.unshift(activeWorkspaceTabId);
+    recentWorkspaceTabs.current = { scopeKey: fileLabels.scopeKey, ids };
+  }, [activeWorkspaceTabId, fileLabels.scopeKey, workspaceTabIds]);
+
+  const closeWorkspaceFileTab = React.useCallback((tabId: string) => {
+    closeTab(tabId);
+    if (workspaceDisplayMode !== 'file-viewer' || activeTabId !== tabId) return;
+
+    const recent = recentWorkspaceTabs.current;
+    if (recent?.scopeKey !== fileLabels.scopeKey) return;
+    const previousId = recent.ids.find(id => id !== tabId && (id !== 'system:file-labels' || activeFileLabel));
+    if (!previousId) return;
+
+    const systemView = systemWorkspaceTabs.find(view => `system:${view}` === previousId);
+    if (systemView) {
+      setActiveSystemWorkspaceView(systemView);
+      setWorkspaceDisplayMode('system');
+    } else {
+      activateTab(previousId);
+    }
+  }, [activateTab, activeFileLabel, activeTabId, closeTab, fileLabels.scopeKey, systemWorkspaceTabs, workspaceDisplayMode]);
+
   const closeWorkspaceTabsFromMenu = React.useCallback((action: WorkspaceTabMenuAction, item: FileTabsBarItem | null) => {
     if (action === 'close-tab') {
-      if (item?.kind === 'file') closeTab(item.id);
+      if (item?.kind === 'file') closeWorkspaceFileTab(item.id);
       else if (item?.kind === 'extra') systemWorkspaceTabItems.find(tab => tab.id === item.id)?.onClose();
       return;
     }
@@ -1758,6 +1812,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     activateSystemWorkspaceTab,
     activateWorkspaceFileTab,
     closeTab,
+    closeWorkspaceFileTab,
     restoreAfterSystemWorkspaceClose,
     systemWorkspaceTabItems,
     systemWorkspaceTabs,
@@ -2861,10 +2916,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             trailingContent={fileLabels.accountScope && (
               <FileLabelSidebar
                 key={fileLabels.scopeKey}
+                libraryId={libraryId}
                 labels={fileLabels.labels}
                 activeLabelId={fileLabelResultsActive ? activeFileLabel?.id ?? null : null}
                 onSelect={openFileLabelResults}
                 onCreate={() => openFileLabelPicker({ nodeIds: [], startCreating: true })}
+                onRename={renameLabel}
+                onProperties={showLabelProperties}
+                onDelete={confirmDeleteLabel}
                 hasMore={fileLabels.hasMore}
                 onLoadMore={fileLabels.loadMore}
               />
@@ -3136,6 +3195,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 </button>
               </Popover>
             ) : null}
+            <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
             {!isWindows ? fileRefreshButton : null}
           </div>
         </ContentToolbar>
@@ -3146,7 +3206,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             extraTabs={systemWorkspaceTabItems}
             itemOrder={workspaceTabOrder}
             onActivate={activateWorkspaceFileTab}
-            onClose={closeTab}
+            onClose={closeWorkspaceFileTab}
             onContextMenu={openWorkspaceTabContextMenu}
             onItemReorder={reorderWorkspaceTabItems}
             onReorder={reorderTabs}
@@ -3390,6 +3450,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 accountScope={fileLabels.accountScope}
                 label={activeFileLabel}
                 revision={fileLabels.revision}
+                renderToolbar={controls => fileLabelResultsActive && viewToolbarHost && createPortal(controls, viewToolbarHost)}
                 onOpen={node => openFileLabelPreview(node.id)}
                 onNavigate={cancelLabelPreview}
                 onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
@@ -3400,6 +3461,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         </ContentBody>
       </ContentArea>
       {fileLabelPickerFallback}
+      {fileLabelManagementFallback}
       {/* Electron applies app regions in document order, so this guard follows the toolbar. */}
       <TitlebarSidePanelToggleDragGuard aria-hidden="true" />
       {bookmarkContextMenu ? (

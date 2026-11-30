@@ -1,11 +1,11 @@
 import { useId, useRef, useState } from 'react';
+import { ColorPicker } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { CompactModal } from '@/components/ui/compact-modal';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { ThemeButton, ThemeInput } from '@/components/ui/theme-foundation';
-import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { ThemeButton, ThemeInput, ThemeSurface } from '@/components/ui/theme-foundation';
+import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
-import { getFileLabelSwatchColors } from '@/shared/file-label-swatch';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 
@@ -113,8 +113,6 @@ const Panel = styled.div`
   .actions {
     justify-content: space-between;
     min-height: 28px;
-    border-top: 1px solid var(--app-border);
-    padding-top: 4px;
   }
 
   .new-label {
@@ -138,6 +136,10 @@ const Panel = styled.div`
     ${workspaceScrollbarStyles}
   }
 
+  &[data-color-picker-open='true'] .choices {
+    max-height: min(280px, max(72px, calc(100dvh - 434px)));
+  }
+
   .empty {
     padding: 8px;
     color: var(--app-text-secondary);
@@ -148,30 +150,34 @@ const Panel = styled.div`
     color: var(--app-text-secondary);
   }
 
-  .new-label input[type='color'] {
+  .new-label-color {
+    flex: none;
     width: 28px;
     height: 28px;
-    padding: 2px;
-    border: 1px solid var(--app-border);
-    border-radius: 6px;
-    background: var(--app-bg-raised);
-    cursor: pointer;
-    ${focusVisibleStyles}
-
-    &::-webkit-color-swatch {
-      border: 1px solid currentColor;
-      border-radius: 3px;
-    }
-
-    &::-moz-color-swatch {
-      border: 1px solid currentColor;
-      border-radius: 3px;
-    }
+    padding: 0;
   }
 
   .error {
     color: var(--semi-color-danger);
     overflow-wrap: anywhere;
+  }
+`;
+
+const ColorEditor = styled(ThemeSurface)`
+  justify-self: end;
+  padding: 10px;
+  border-radius: var(--app-radius-medium);
+
+  .semi-colorPicker-colorChooseArea {
+    border-radius: var(--app-radius-small);
+  }
+
+  .semi-colorPicker-colorSlider {
+    margin-block-start: 10px;
+  }
+
+  .semi-colorPicker-formatSelect {
+    display: none;
   }
 `;
 
@@ -251,11 +257,14 @@ function choiceState(choice: FileLabelChoice, draft: FileLabelPickerDraft) {
 export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelPickerDialogProps) {
   const [draft, setDraft] = useState(props.draft);
   const [keyword, setKeyword] = useState(props.keyword);
+  const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const [showAll, setShowAll] = useState(
     props.count === 0 || props.pageIndex > 0 || Boolean(props.keyword || props.error) || props.draft.creating,
   );
   const choiceListId = useId();
+  const colorEditorId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
+  const colorButtonRef = useRef<HTMLButtonElement>(null);
   const settled = useRef(false);
   const assign = props.count > 0;
   const target = props.count === 1 ? props.targetName || '所选项目' : `已选 ${props.count} 项`;
@@ -321,7 +330,13 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
     onOk={() => { if (hasChanges) finish({ type: 'confirm', draft }); }}
     onCancel={() => { if (!settled.current) { settled.current = true; onCancel(); } }}
   >
-    <Panel>
+    <Panel data-color-picker-open={colorPickerOpen} onKeyDown={event => {
+      if (event.key !== 'Escape' || !colorPickerOpen || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setColorPickerOpen(false);
+      colorButtonRef.current?.focus({ preventScroll: true });
+    }}>
       <form className="search" onSubmit={event => {
         event.preventDefault();
         browse(keyword, 'search');
@@ -377,11 +392,28 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
         {draft.creating && <div className="new-label">
           <ThemeInput type="text" aria-label="新标签名称" placeholder="新标签名称" value={draft.customName} autoFocus
             onChange={event => setDraft(current => ({ ...current, customName: Array.from(event.target.value).slice(0, 64).join('') }))} />
-          <input type="color" aria-label="新标签颜色" value={draft.customColor}
-            style={{ color: getFileLabelSwatchColors(draft.customColor).outline }}
-            onChange={event => setDraft(current => ({ ...current, customColor: event.target.value }))} />
+          <ThemeButton ref={colorButtonRef} className="new-label-color" aria-label="新标签颜色" title="新标签颜色"
+            aria-expanded={colorPickerOpen} aria-controls={colorPickerOpen ? colorEditorId : undefined}
+            onClick={() => setColorPickerOpen(current => !current)}>
+            <FileLabelSwatch color={draft.customColor} />
+          </ThemeButton>
         </div>}
       </div>
+      {draft.creating && colorPickerOpen && <ColorEditor $surface="popover" id={colorEditorId} role="group" aria-label="自定义颜色">
+        <ColorPicker
+          value={ColorPicker.colorStringToValue(draft.customColor)}
+          onChange={({ hex }) => {
+            if (/^#[\da-f]{6}$/i.test(hex)) {
+              setDraft(current => ({ ...current, customColor: hex.toUpperCase() }));
+            }
+          }}
+          width={220}
+          height={108}
+          alpha={false}
+          eyeDropper={false}
+          defaultFormat="hex"
+        />
+      </ColorEditor>}
     </Panel>
   </CompactModal>;
 }

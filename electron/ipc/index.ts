@@ -11,16 +11,19 @@ import { registerFileTransferIpc } from './fileTransfer'
 import { registerAIServiceIpc } from './aiService'
 import { registerAgentIpc } from './agent'
 import { registerQQMusicLyricsIpc } from './qqMusicLyrics'
+import { registerLibraryAccessLockIpc } from '../service/libraryAccessLockIpc'
 
 export default function registerIpcHandlers(options: { getMainWindow: () => BrowserWindow | null }) {
   registerFileIpc(ipcMain)
   // registerConfigIpc(ipcMain)
   registerSystemIpc(ipcMain)
-  registerHttpIpc(ipcMain)
+  const libraryAccess = registerLibraryAccessLockIpc(options.getMainWindow, __OMNIFLOW_API_BASE_URL__)
+  registerHttpIpc(ipcMain, libraryAccess)
   registerMediaToolIpc(ipcMain)
   registerImagePreviewIpc(ipcMain)
   registerFileTransferIpc()
   registerAIServiceIpc(ipcMain, options)
   registerAgentIpc(ipcMain, options)
   registerQQMusicLyricsIpc(ipcMain, options)
+  return { revokeLibraryUnlocks: libraryAccess.clear, libraryUnlockProof: libraryAccess.proofFor }
 }

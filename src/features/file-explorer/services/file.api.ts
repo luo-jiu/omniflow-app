@@ -10,6 +10,7 @@ export type Library = {
   name: string;
   delFlag: number;
   starred: boolean;
+  accessLocked?: boolean;
 };
 
 const LIST_KEYS = ['list', 'records', 'items', 'libraries', 'content', 'result', 'data'] as const;
@@ -80,6 +81,7 @@ function normalizeLibrary(raw: Record<string, unknown>): Library {
     name: String(raw.name || ''),
     delFlag: Number(raw.delFlag || 0),
     starred: starredValue === true || starredValue === 1 || starredValue === '1',
+    ...(typeof raw.accessLocked === 'boolean' && { accessLocked: raw.accessLocked }),
   };
 }
 
@@ -519,6 +521,8 @@ export interface ArchiveCardDTO {
   mediaNodeId?: number;
   subtitleCount?: number;
   durationSeconds?: number;
+  resumePositionSeconds?: number;
+  playbackProgressUpdatedAt?: string;
 }
 
 export interface ArchiveCardsPageResult {
@@ -560,6 +564,8 @@ export async function fetchArchiveCardsPage(payload: {
       mediaNodeId: toOptionalNumber(item.mediaNodeId ?? item.media_node_id),
       subtitleCount: toOptionalNumber(item.subtitleCount ?? item.subtitle_count),
       durationSeconds: toOptionalNumber(item.durationSeconds ?? item.duration_seconds),
+      resumePositionSeconds: toOptionalNumber(item.resumePositionSeconds ?? item.resume_position_seconds),
+      playbackProgressUpdatedAt: toOptionalString(item.playbackProgressUpdatedAt ?? item.playback_progress_updated_at),
     }))
     .filter(item => item.id > 0);
 
@@ -586,6 +592,7 @@ export async function batchGetFileLinks(payload: {
 
   const body = await request('/v1/directory/links/batch', {
     method: 'POST',
+    sensitiveResponse: true,
     body: JSON.stringify({
       libraryId: payload.libraryId,
       nodeIds: normalizedNodeIds,

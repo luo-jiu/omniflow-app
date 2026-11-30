@@ -1,0 +1,132 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Toast } from '@douyinfe/semi-ui';
+import { API_CONFIG } from '@/config/api';
+import type { TagItem } from '@/features/tag-management/services/tag.api';
+import { openOverlaySession } from '@/service/overlay/overlay.api';
+import { auth } from '@/utils/auth';
+import {
+  FILE_LABEL_NAME_LIMIT,
+  FileLabelManagementDialog,
+  type FileLabelManagementResult,
+  type FileLabelManagementView,
+} from '../components/FileLabelManagementDialog';
+
+type Options = {
+  scopeKey: string;
+  libraryTitle?: string;
+  onRename: (tag: TagItem, name: string) => Promise<void>;
+  onDelete: (tag: TagItem) => Promise<void>;
+};
+
+type Operation = { cancelPresentation?: () => void };
+type Fallback = {
+  key: number;
+  scopeKey: string;
+  view: FileLabelManagementView;
+  resolve: (result: FileLabelManagementResult) => void;
+};
+
+export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename, onDelete }: Options) {
+  const [fallback, setFallback] = useState<Fallback | null>(null);
+  const active = useRef<Operation | null>(null);
+  const nextFallbackKey = useRef(0);
+  const callbacks = useRef({ onRename, onDelete });
+  useLayoutEffect(() => { callbacks.current = { onRename, onDelete }; }, [onRename, onDelete]);
+
+  useLayoutEffect(() => () => {
+    const operation = active.current;
+    active.current = null;
+    operation?.cancelPresentation?.();
+  }, [scopeKey]);
+
+  const present = useCallback((operation: Operation, view: FileLabelManagementView): Promise<FileLabelManagementResult> => {
+    if (window.electronOverlay) {
+      const session = openOverlaySession('file-label-management', view);
+      operation.cancelPresentation = () => { void session.cancel().catch(() => false); };
+      return session.result.finally(() => { operation.cancelPresentation = undefined; });
+    }
+
+    return new Promise(resolve => {
+      const key = nextFallbackKey.current++;
+      const finish = (result: FileLabelManagementResult) => {
+        operation.cancelPresentation = undefined;
+        setFallback(previous => previous?.key === key ? null : previous);
+        resolve(result);
+      };
+      operation.cancelPresentation = () => finish({ type: 'cancel' });
+      setFallback({ key, scopeKey, view, resolve: finish });
+    });
+  }, [scopeKey]);
+
+  const open = useCallback(async (mode: FileLabelManagementView['mode'], tag: TagItem) => {
+    if (active.current || (mode !== 'properties' && (tag.presetKey || tag.id <= 0 || tag.legacy || tag.deleted))) return;
+    const operation: Operation = {};
+    active.current = operation;
+    const token = auth.getToken();
+    const username = auth.getUsername();
+    const backend = API_CONFIG.BASE_URL;
+    const isCurrent = () => active.current === operation && backend === API_CONFIG.BASE_URL
+      && token === auth.getToken() && username === auth.getUsername();
+    let view: FileLabelManagementView = mode === 'properties' ? {
+      mode,
+      name: tag.name,
+      color: tag.color,
+      presetKey: tag.presetKey,
+      library: libraryTitle ?? (tag.libraryId == null ? undefined : String(tag.libraryId)),
+      createdAt: tag.createdAt,
+      updatedAt: tag.updatedAt,
+    } : { mode, name: tag.name };
+
+    try {
+      while (isCurrent()) {
+        const result = await present(operation, view);
+        if (!isCurrent() || result?.type !== view.mode) return;
+        if (view.mode === 'rename' && result.type === 'rename') {
+          if (typeof result.name !== 'string') return;
+          const name = result.name.trim();
+          if (!name || name === tag.name || Array.from(name).length > FILE_LABEL_NAME_LIMIT) return;
+          try {
+            await callbacks.current.onRename(tag, name);
+          } catch (error) {
+            view = { ...view, draft: name, error: error instanceof Error ? error.message : '无法重命名标签' };
+            continue;
+          }
+          if (isCurrent()) Toast.success('标签已重命名');
+          return;
+        }
+
+        if (view.mode === 'delete' && result.type === 'delete') {
+          try {
+            await callbacks.current.onDelete(tag);
+          } catch (error) {
+            view = { ...view, error: error instanceof Error ? error.message : '无法删除标签' };
+            continue;
+          }
+          if (isCurrent()) Toast.success('标签已删除');
+          return;
+        }
+      }
+    } catch (error) {
+      if (isCurrent()) Toast.error(error instanceof Error ? error.message : '无法打开标签管理窗口');
+    } finally {
+      if (active.current === operation) active.current = null;
+    }
+  }, [libraryTitle, present]);
+
+  const renameLabel = useCallback((tag: TagItem) => open('rename', tag), [open]);
+  const showLabelProperties = useCallback((tag: TagItem) => open('properties', tag), [open]);
+  const confirmDeleteLabel = useCallback((tag: TagItem) => open('delete', tag), [open]);
+
+  return {
+    renameLabel,
+    showLabelProperties,
+    confirmDeleteLabel,
+    fileLabelManagementFallback: fallback?.scopeKey === scopeKey && createPortal(<FileLabelManagementDialog
+      key={fallback.key}
+      props={fallback.view}
+      onResolve={fallback.resolve}
+      onCancel={() => fallback.resolve({ type: 'cancel' })}
+    />, document.body),
+  };
+}

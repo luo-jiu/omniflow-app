@@ -96,14 +96,15 @@ function createPreviewQueue() {
   };
 }
 
-export function useFileLabelDocumentPreviews({ scopeKey, libraryId, accountScope, nodes, active }: {
+export function useFileLabelDocumentPreviews({ scopeKey, libraryId, accountScope, nodes, active, retainPreviews = false }: {
   scopeKey: string;
   libraryId: number;
   accountScope?: string | null;
   nodes: readonly FileLabelResult[];
   active: boolean;
+  retainPreviews?: boolean;
 }): ReadonlyMap<number, FileLabelDocumentPreview> {
-  const scope = JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, scopeKey]);
+  const scope = active || retainPreviews ? JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, scopeKey]) : undefined;
   const [queue] = useState(createPreviewQueue);
   const snapshot = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   useLayoutEffect(() => () => queue.update(undefined, null, []), [queue]);
@@ -114,5 +115,5 @@ export function useFileLabelDocumentPreviews({ scopeKey, libraryId, accountScope
     if (change.accountScope === accountScope && change.libraryId === libraryId
       && change.backendScope === API_CONFIG.BASE_URL) queue.invalidate(change.nodeId);
   }), [accountScope, libraryId, queue]);
-  return active && snapshot.scope === scope ? snapshot.previews : EMPTY;
+  return scope !== undefined && snapshot.scope === scope ? snapshot.previews : EMPTY;
 }

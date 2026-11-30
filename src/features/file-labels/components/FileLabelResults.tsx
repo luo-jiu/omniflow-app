@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
@@ -6,11 +6,12 @@ import { resolveNodeFileIdentity } from '@/features/file-identity';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { API_CONFIG } from '@/config/api';
-import { useArchiveCoverThumbnails } from '@/features/archive-viewer/hooks/useArchiveCoverThumbnails';
 import { matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { useDebouncedTagKeyword } from '@/features/tag-management/hooks/useLibraryTagPage';
 import { readNodeFileLabelBadges, type TagItem } from '@/features/tag-management/services/tag.api';
+import { useFileLabelArtworkCovers } from '../hooks/useFileLabelArtworkCovers';
+import { FileLabelVideoPoster } from './FileLabelVideoPoster';
 import { useFileLabelDocumentPreviews } from '../hooks/useFileLabelDocumentPreviews';
 import { useFileLabelGridSize, useFileLabelGridZoom } from '../hooks/useFileLabelGridSize';
 import { isFileLabelVideoPreviewSupported, useFileLabelVideoSources } from '../hooks/useFileLabelVideoSources';
@@ -20,11 +21,13 @@ import type { FileLabelResult } from '../services/file-label-results.api';
 import { createLabelPages, labelPageKey, type LabelPage } from '../services/file-label-pages';
 import { observeFileLabelNodes } from '../services/observe-file-label-nodes';
 import {
-  IconButton, PreviewSlot, ResultCard, ResultColumns, ResultIconSlot, ResultRow,
-  ResultsBreadcrumb, ResultsFrame, ResultsList, ResultsScroll, ResultsStatus, ResultsToolbar, ResultSearch, StatusButton, ViewModeGroup,
+  PreviewSlot, ResultCard, ResultColumns, ResultIconSlot, ResultRow,
+  ResultsBreadcrumb, ResultsFrame, ResultsList, ResultsPathBar, ResultsScroll, ResultsStatus, StatusButton,
 } from './file-label-results.styles';
 import { FileLabelDots } from './FileLabelDots';
 import { FileLabelDocumentThumbnail } from './FileLabelDocumentThumbnail';
+import { getFileLabelFolderArtwork } from './FileLabelFolderArtwork';
+import { FileLabelToolbarControls } from './FileLabelToolbarControls';
 import { FileLabelVideoCard } from './FileLabelVideoCard';
 
 export type { FileLabelResult } from '../services/file-label-results.api';
@@ -34,6 +37,7 @@ interface FileLabelResultsProps {
   accountScope?: string | null;
   label: TagItem;
   revision?: number;
+  renderToolbar: (controls: ReactNode) => ReactNode;
   onOpen: (result: FileLabelResult) => void;
   onReveal: (result: FileLabelResult) => void;
   onRemove: (result: FileLabelResult) => Promise<void> | void;
@@ -115,6 +119,7 @@ type NodeRow = { key: string; parentKey?: string; depth: number; node: FileLabel
 type PageEnd = { key: string; depth: number; parentId: number | null; keyword: string; page?: LabelPage };
 
 const EMPTY_NODE_IDS: ReadonlySet<number> = new Set();
+const skipPageUpdates = () => () => {};
 
 function useVisibleDocuments(viewportRef: RefObject<HTMLDivElement>, nodes: readonly FileLabelResult[], active: boolean) {
   const [visibleIds, setVisibleIds] = useState(EMPTY_NODE_IDS);
@@ -162,7 +167,6 @@ function ScopedFileLabelResults(props: FileLabelResultsProps & { scopeKey: strin
   const [mode, setMode] = useState<ViewMode>(() => readViewMode(storageKey));
   useFileLabelGridZoom(visible && mode === 'grid', gridSize.changeSize);
   const [history, setHistory] = useState(() => ({ locations: [newLocation(null)], index: 0 }));
-  const current = history.locations[history.index];
   const labelEntryId = history.locations[1]?.labelEntryId;
   const pages = useMemo(() => createLabelPages(libraryId, label.id, revision), [libraryId, label.id, revision]);
   const currentPages = useRef(pages);
@@ -195,46 +199,71 @@ function ScopedFileLabelResults(props: FileLabelResultsProps & { scopeKey: strin
     try { localStorage.setItem(storageKey, next); } catch { /* Optional display preference. */ }
   }
 
-  return <LocationResults
-    key={current.folder?.id ?? 'label'}
-    {...props}
-    pages={pages} location={current} mode={mode} onMode={changeView} gridStyle={gridSize.style}
-    history={history.locations} currentIndex={history.index}
-    onEnter={(folder, previous, entryId) => {
-      onNavigate?.();
-      setHistory(({ locations, index }) => {
-        const next = locations.slice();
-        next[index] = previous;
-        if (next[index + 1]?.folder?.id === folder.id) return { locations: next, index: index + 1 };
-        next.length = index + 1;
-        next.push(newLocation(folder, entryId));
-        return { locations: next, index: index + 1 };
-      });
-    }}
-    onJump={(target, previous) => {
-      if (target === history.index) return;
-      onNavigate?.();
-      setHistory(({ locations, index }) => {
-        if (target === 0) return { locations: [locations[0]], index: 0 };
-        const next = locations.slice();
-        next[index] = previous;
-        return { locations: next, index: target };
-      });
-    }}
-  />;
+  function enterFolder(folder: FileLabelResult, previous: BrowseLocation, entryId?: number) {
+    onNavigate?.();
+    setHistory(({ locations, index }) => {
+      const next = locations.slice();
+      next[index] = previous;
+      if (next[index + 1]?.folder?.id === folder.id) return { locations: next, index: index + 1 };
+      next.length = index + 1;
+      next.push(newLocation(folder, entryId));
+      return { locations: next, index: index + 1 };
+    });
+  }
+
+  function jumpTo(target: number, previous: BrowseLocation) {
+    if (target === history.index) return;
+    onNavigate?.();
+    setHistory(({ locations, index }) => {
+      if (target === 0) return { locations: [locations[0]], index: 0 };
+      const next = locations.slice();
+      next[index] = previous;
+      return { locations: next, index: target };
+    });
+  }
+
+  return history.locations.map((location, index) => {
+    const current = index === history.index;
+    // Keep the two common Back destinations warm without mounting the entire trail.
+    if (!current && index !== 0 && index !== history.index - 1) return null;
+    return <LocationResults key={location.folder?.id ?? 'label'} {...props}
+      current={current} pages={pages} location={location} mode={mode} onMode={changeView} gridStyle={gridSize.style}
+      history={history.locations} currentIndex={history.index} onEnter={enterFolder} onJump={jumpTo} />;
+  });
 }
 
-function LocationResults({
-  location, pages, mode, onMode, history, currentIndex, onEnter, onJump, gridStyle, libraryId, accountScope = null, label, onOpen, onReveal, onRemove,
-}: FileLabelResultsProps & {
+interface LocationResultsProps extends FileLabelResultsProps {
+  current: boolean;
   location: BrowseLocation; pages: LabelPages; mode: ViewMode; onMode: (mode: ViewMode) => void;
   gridStyle: CSSProperties;
   history: readonly BrowseLocation[];
   currentIndex: number;
   onEnter: (folder: FileLabelResult, previous: BrowseLocation, labelEntryId?: number) => void;
   onJump: (index: number, previous: BrowseLocation) => void;
-}) {
-  const visible = useContext(WorkspaceVisibilityContext);
+}
+
+function LocationResults(props: LocationResultsProps) {
+  const workspaceVisible = useContext(WorkspaceVisibilityContext);
+  const visible = props.current && workspaceVisible;
+  const [retainWhileHidden, setRetainWhileHidden] = useState(visible);
+  useEffect(() => {
+    if (visible) {
+      setRetainWhileHidden(true);
+      return;
+    }
+    if (retainWhileHidden) {
+      const timeout = setTimeout(() => setRetainWhileHidden(false), 120_000);
+      return () => clearTimeout(timeout);
+    }
+  }, [retainWhileHidden, visible]);
+  if (!props.current && !retainWhileHidden) return null;
+  return <LocationContent {...props} visible={visible} retainPreviews={visible || retainWhileHidden} />;
+}
+
+function LocationContent({
+  current, visible, retainPreviews, location, pages, mode, onMode, history, currentIndex, onEnter, onJump, gridStyle,
+  libraryId, accountScope = null, label, renderToolbar, onOpen, onReveal, onRemove,
+}: LocationResultsProps & { visible: boolean; retainPreviews: boolean }) {
   const [selected, setSelected] = useState(location.selected);
   const [expanded, setExpanded] = useState(location.expanded);
   const [filter, setFilter] = useState(location.filter);
@@ -249,24 +278,11 @@ function LocationResults({
     containerRef(node);
   }, [containerRef]);
   const activeCrumb = useRef<HTMLButtonElement>(null);
-  const searchField = useRef<HTMLInputElement>(null);
+  const searchField = useRef<HTMLButtonElement | HTMLInputElement | null>(null);
   const restored = useRef(false);
-  const snapshot = useSyncExternalStore(pages.subscribe, pages.snapshot);
+  const snapshot = useSyncExternalStore(visible ? pages.subscribe : skipPageUpdates, pages.snapshot);
   const top = snapshot.get(labelPageKey(folderId, keyword));
   const { fallback, closeMenu, openMenu } = useViewerContextMenu(visible, JSON.stringify([label.id, folderId, keyword, mode]), libraryId, pages.revision);
-  const gridActive = visible && isGrid;
-  const videoSources = useFileLabelVideoSources(libraryId, gridActive);
-  const documents = useMemo(() => (top?.entries ?? []).filter(isFileLabelDocumentPreviewSupported), [top?.entries]);
-  const visibleDocuments = useVisibleDocuments(viewport, documents, gridActive);
-  const documentPreviews = useFileLabelDocumentPreviews({
-    scopeKey: JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, pages.revision]),
-    accountScope, libraryId, nodes: visibleDocuments, active: gridActive,
-  });
-  const cards = useMemo(() => (top?.entries ?? []).filter(isThumbnailSupported).map(node => ({ coverNodeId: node.id })), [top]);
-  const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
-    viewportRef: viewport, libraryId, accountScope, folderNodeId: folderId ?? label.id, active: gridActive, reloadToken: pages.revision, cards,
-  });
-
   const rows = useMemo(() => {
     const flat: Array<NodeRow | PageEnd> = [];
     const ancestors = new Set(folderId === null ? [] : [folderId]);
@@ -289,9 +305,26 @@ function LocationResults({
     return flat;
   }, [expanded, folderId, isGrid, keyword, snapshot]);
   const nodeRows = useMemo(() => rows.filter((row): row is NodeRow => 'node' in row), [rows]);
+  const videoSources = useFileLabelVideoSources(libraryId, visible, pages.revision, retainPreviews);
+  const documents = useMemo(() => nodeRows.map(row => row.node).filter(isFileLabelDocumentPreviewSupported), [nodeRows]);
+  const visibleDocuments = useVisibleDocuments(viewport, documents, visible);
+  const documentPreviews = useFileLabelDocumentPreviews({
+    scopeKey: JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, pages.revision]),
+    accountScope, libraryId, nodes: visibleDocuments, active: visible, retainPreviews,
+  });
+  const cards = useMemo(() => nodeRows.filter(row => isThumbnailSupported(row.node)).map(row => ({ coverNodeId: row.node.id })), [nodeRows]);
+  const { getCover, thumbnailLoadFailed, getCoverUrls, coverLoadFailed } = useFileLabelArtworkCovers({
+    viewportRef: viewport, libraryId, accountScope, folderNodeId: folderId ?? label.id,
+    reloadToken: pages.revision, active: visible, retainPreviews, cards, variant: isGrid ? 'cover' : 'grid',
+    nodes: isGrid ? top?.entries : undefined,
+  });
   const focused = nodeRows.some(row => row.key === selected) ? selected : nodeRows[0]?.key;
 
   useLayoutEffect(() => {
+    if (!current) {
+      restored.current = false;
+      return;
+    }
     if (!visible || restored.current || !viewport.current) return;
     if ((location.scroll || location.selected) && (!top || top.loading)) return;
     restored.current = true;
@@ -301,7 +334,7 @@ function LocationResults({
     else if (location.folder || location.selected) {
       (activeCrumb.current ?? searchField.current)?.focus({ preventScroll: true });
     }
-  }, [location, top, visible]);
+  }, [current, location, top, visible]);
 
   useLayoutEffect(() => {
     if (visible) activeCrumb.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -381,38 +414,31 @@ function LocationResults({
   }
 
   return (
-    <ResultsFrame aria-label={folder ? `${label.name} · ${folder.name}` : `${label.name}标签的文件`}>
-      <ResultsToolbar>
-        {folder && <ResultsBreadcrumb aria-label="标签浏览路径">
-          <ol>
-            {history.map(({ folder: item }, index) => {
-              const isCurrent = index === currentIndex;
-              return <li key={item?.id ?? 'label'}>
-                {index > 0 && <span className="file-label-path-separator" aria-hidden="true">/</span>}
-                <button type="button" className={item ? undefined : 'file-label-path-root'}
-                  title={item?.name ?? label.name} aria-label={item ? undefined : `标签：${label.name}`}
-                  aria-current={isCurrent ? 'location' : undefined} data-forward={index > currentIndex || undefined}
-                  ref={isCurrent ? activeCrumb : undefined} onClick={() => onJump(index, readLocation())}>
-                  {item ? <span>{item.name}</span> : <FileLabelSwatch color={label.color} presetKey={label.presetKey} />}
-                </button>
-              </li>;
-            })}
-          </ol>
-        </ResultsBreadcrumb>}
-        <ResultSearch>
-          <OutlineIcon name="search" />
-          <input ref={searchField} type="search" aria-label={folder ? '在此目录中搜索' : '在此标签中搜索'} placeholder="筛选名称"
-            maxLength={512} value={filter} onChange={event => setFilter(event.target.value)} />
-        </ResultSearch>
-        <ViewModeGroup role="group" aria-label="标签结果显示方式">
-          <IconButton type="button" title="列表" aria-label="列表" aria-pressed={!isGrid} data-selected={!isGrid} onClick={() => onMode('list')}>
-            <OutlineIcon name="archive-list" variant="rounded" inheritColor />
-          </IconButton>
-          <IconButton type="button" title="紧凑网格" aria-label="紧凑网格" aria-pressed={isGrid} data-selected={isGrid} onClick={() => onMode('grid')}>
-            <OutlineIcon name="archive-compact" variant="rounded" inheritColor />
-          </IconButton>
-        </ViewModeGroup>
-      </ResultsToolbar>
+    <ResultsFrame hidden={!current} aria-label={folder ? `${label.name} · ${folder.name}` : `${label.name}标签的文件`}>
+      {visible && renderToolbar(
+        <FileLabelToolbarControls mode={mode} onMode={onMode} filter={filter} onFilter={setFilter}
+          folder={Boolean(folder)} focusRef={searchField} />
+      )}
+      {current && folder && (
+        <ResultsPathBar>
+          <ResultsBreadcrumb aria-label="标签浏览路径">
+            <ol>
+              {history.map(({ folder: item }, index) => {
+                const isCurrent = index === currentIndex;
+                return <li key={item?.id ?? 'label'}>
+                  {index > 0 && <span className="file-label-path-separator" aria-hidden="true">/</span>}
+                  <button type="button" className={item ? undefined : 'file-label-path-root'}
+                    title={item?.name ?? label.name} aria-label={item ? undefined : `标签：${label.name}`}
+                    aria-current={isCurrent ? 'location' : undefined} data-forward={index > currentIndex || undefined}
+                    ref={isCurrent ? activeCrumb : undefined} onClick={() => onJump(index, readLocation())}>
+                    {item ? <span>{item.name}</span> : <FileLabelSwatch color={label.color} presetKey={label.presetKey} />}
+                  </button>
+                </li>;
+              })}
+            </ol>
+          </ResultsBreadcrumb>
+        </ResultsPathBar>
+      )}
       <ResultsScroll ref={setViewport} aria-busy={top?.loading}>
         {!isGrid && nodeRows.length > 0 && <ResultColumns aria-hidden="true">
           <span>名称</span><span /><span>所在目录</span><span className="file-label-column-kind">类型</span><span className="file-label-column-date">更新时间</span>
@@ -436,29 +462,34 @@ function LocationResults({
               onContextMenu: (event: MouseEvent<HTMLElement>) => showMenu(event, row),
               onKeyDown: (event: KeyboardEvent<HTMLElement>) => handleKey(event, row),
             };
+            const thumbnail = getCover(result.id);
+            const documentPreview = documentPreviews.get(result.id);
+            const preview = thumbnail
+              ? <img className="file-label-thumbnail" src={thumbnail.url} alt="" decoding="async" draggable={false} onError={() => thumbnailLoadFailed(result.id, thumbnail.url)} />
+              : documentPreview && <FileLabelDocumentThumbnail preview={documentPreview} />;
             if (isGrid) {
               const caption = <span className="file-label-card-caption">
                 <FileLabelDots tags={tags} />
                 <span className="file-label-card-title" title={name}>{name}</span>
               </span>;
               if (isFileLabelVideoPreviewSupported(result)) {
-                return <FileLabelVideoCard key={row.key} {...props} nodeId={result.id} name={name}
-                  sources={videoSources} selected={selected === row.key} caption={caption} fallback={icon} />;
+                return <FileLabelVideoCard key={JSON.stringify([row.key, result.updatedAt, pages.revision])} retainPreviews={retainPreviews} {...props} nodeId={result.id} name={name}
+                  sources={visible ? videoSources : null} selected={selected === row.key} caption={caption} fallback={icon}
+                  onSelect={() => setSelected(row.key)} onOpen={() => activate(row, true)} />;
               }
-              const thumbnail = getCover(result.id);
-              const documentPreview = documentPreviews.get(result.id);
+              const openOnDoubleClick = isDirectory || resolveNodeFileIdentity(result).previewKind === 'video';
+              const folderArtwork = isDirectory ? getFileLabelFolderArtwork(result.builtInType, result.archiveMode, getCoverUrls(result.id), url => coverLoadFailed(result.id, url)) : undefined;
               return <ResultCard key={row.key} {...props} type="button" aria-pressed={selected === row.key} data-selected={selected === row.key}
                 onClick={event => {
                   if (event.detail >= 2) return;
-                  if (isDirectory && event.detail > 0) setSelected(row.key);
+                  if (openOnDoubleClick && event.detail > 0) setSelected(row.key);
                   else activate(row, true);
                 }}
-                onDoubleClick={isDirectory ? () => activate(row, true) : undefined}
+                onDoubleClick={openOnDoubleClick ? () => activate(row, true) : undefined}
+                data-artwork-node-id={isBuiltInDirectory(result) ? result.id : undefined}
                 data-cover-node-id={isThumbnailSupported(result) ? result.id : undefined}>
                 <PreviewSlot>
-                  {thumbnail ? <img className="file-label-thumbnail" src={thumbnail.url} alt="" draggable={false} onError={() => thumbnailLoadFailed(result.id, thumbnail.url)} />
-                    : documentPreview ? <FileLabelDocumentThumbnail preview={documentPreview} />
-                      : <span className="file-label-preview-icon" aria-hidden="true">{icon}</span>}
+                  {preview ?? folderArtwork ?? <span className="file-label-preview-icon" aria-hidden="true">{icon}</span>}
                 </PreviewSlot>
                 {caption}
               </ResultCard>;
@@ -466,6 +497,7 @@ function LocationResults({
             const kind = result.type === 'dir' ? '文件夹' : result.ext?.replace(/^\./, '').toUpperCase() || '文件';
             const updatedAt = getDisplayDate(result.updatedAt);
             return <ResultRow key={row.key} {...props} role="treeitem" aria-level={row.depth + 1} aria-selected={selected === row.key}
+              data-cover-node-id={isThumbnailSupported(result) ? result.id : undefined}
               aria-expanded={isDirectory ? isExpanded : undefined} className={selected === row.key ? 'is-selected' : undefined}
               style={{ '--result-depth': row.depth } as CSSProperties} onClick={() => setSelected(row.key)}>
               <span className="file-label-row-name">
@@ -475,7 +507,9 @@ function LocationResults({
                 </button> : <span className="file-label-disclosure" aria-hidden="true" />}
                 <button type="button" tabIndex={-1} className="file-label-node" title={name}
                   onClick={event => { event.stopPropagation(); if (event.detail < 2) activate(row); }}>
-                  <ResultIconSlot aria-hidden="true">{icon}</ResultIconSlot><span className="file-label-cell">{name}</span>
+                  <ResultIconSlot aria-hidden="true">{isFileLabelVideoPreviewSupported(result)
+                    ? <FileLabelVideoPoster nodeId={result.id} updatedAt={result.updatedAt} sources={videoSources} fallback={icon} />
+                    : preview ?? icon}</ResultIconSlot><span className="file-label-cell">{name}</span>
                 </button>
               </span>
               <span className="file-label-column-dots"><FileLabelDots tags={tags} /></span>

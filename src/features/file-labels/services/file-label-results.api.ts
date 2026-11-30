@@ -10,6 +10,7 @@ export interface FileLabelResult {
   ext?: string;
   mimeType?: string;
   fileSize?: number;
+  coverNodeIds?: number[];
   builtInType?: string;
   archiveMode?: number;
   updatedAt?: string;
@@ -41,6 +42,9 @@ function readResult(input: unknown, libraryId: number): FileLabelResult {
     ext: typeof item.ext === 'string' ? item.ext : undefined,
     mimeType: typeof item.mimeType === 'string' ? item.mimeType : undefined,
     fileSize: Number.isSafeInteger(item.fileSize) && Number(item.fileSize) >= 0 ? item.fileSize : undefined,
+    coverNodeIds: item.type === 'dir' && Array.isArray(item.coverNodeIds)
+      ? [...new Set(item.coverNodeIds.filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, 3)
+      : undefined,
     builtInType: typeof item.builtInType === 'string' ? item.builtInType : undefined,
     archiveMode: typeof item.archiveMode === 'number' ? item.archiveMode : undefined,
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
@@ -57,7 +61,7 @@ async function queryPage(libraryId: number, query: LabelNodeQuery, cursor?: stri
   }
   const data = (await ipcRequest('/v1/nodes/metadata/query', {
     method: 'POST',
-    body: JSON.stringify({ libraryId, ...query, keyword: keyword?.trim() || undefined, cursor, limit: PAGE_SIZE }),
+    body: JSON.stringify({ libraryId, ...query, includeCovers: true, keyword: keyword?.trim() || undefined, cursor, limit: PAGE_SIZE }),
   }))?.data;
   if (!data || !Array.isArray(data.entries) || data.entries.length > PAGE_SIZE
     || typeof data.hasMore !== 'boolean'

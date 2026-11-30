@@ -266,7 +266,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     onNodeCreated: handleAutoImportNodeCreated,
   });
 
-  const renderToolbar = (directoryKeys: readonly string[] | undefined) => {
+  const renderToolbar = (directoryKeys: readonly string[] | undefined, sectionOpen: boolean) => {
     if (!headerTarget || !controlsVisible) return null;
     const collapseDirectoryKeys = directorySelectionActive ? directoryKeys : undefined;
     return createPortal(
@@ -299,9 +299,9 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           collapseTreeLevels(branchKeys);
         }}
         expanding={expandingTreeLevel || selectedRawExpansion !== null}
-        expandDisabled={!directoryKeys?.length}
+        expandDisabled={!sectionOpen || !directoryKeys?.length}
         collapseAll={collapseDirectoryKeys === undefined}
-        collapseDisabled={collapseDirectoryKeys?.length === 0 || currentTreeData.length === 0}
+        collapseDisabled={!sectionOpen || collapseDirectoryKeys?.length === 0 || currentTreeData.length === 0}
       />,
       headerTarget,
     );

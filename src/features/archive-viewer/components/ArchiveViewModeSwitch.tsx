@@ -1,44 +1,48 @@
-import styled from 'styled-components';
-import { FloatingViewerDockButton } from '@/components/ui/floating-viewer-dock';
+import { createPortal } from 'react-dom';
+import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { selectedItemStyles } from '@/components/ui/theme-foundation-styles';
+import { WorkspaceViewModeButton, WorkspaceViewModeGroup } from '@/components/ui/workspace-view-mode-controls';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import type { ArchiveViewMode } from '../session/archive-card-session';
 
-const SwitchGroup = styled.div`
-  display: inline-flex;
-  flex-direction: inherit;
-  flex: none;
-  gap: 2px;
-  border-radius: var(--app-radius-medium);
-  background: color-mix(in srgb, var(--app-text) 5%, transparent);
-`;
-
-const ViewButton = styled(FloatingViewerDockButton)`
-  color: var(--app-text-secondary);
-
-  &:hover { color: var(--app-text); }
-
-  &[aria-pressed='true'] {
-    ${selectedItemStyles}
-    color: var(--app-accent);
-  }
-`;
-
-export default function ArchiveViewModeSwitch({ mode, onChange }: {
+export default function ArchiveViewModeSwitch({ active, label, title, mode, onChange, placement = 'bottom', total }: {
+  active: boolean;
+  label: string;
+  title: string;
   mode: ArchiveViewMode;
   onChange: (mode: ArchiveViewMode) => void;
+  placement?: 'bottom' | 'right';
+  total?: number;
 }) {
-  return (
-    <SwitchGroup role="group" aria-label="归档显示方式">
-      <ViewButton title="紧凑网格" aria-label="紧凑网格" aria-pressed={mode === 'compact'} onClick={() => onChange('compact')}>
+  const { archiveViewToolbarHost } = useLibraryWorkspaceControls();
+  const standalone = archiveViewToolbarHost === undefined;
+  if (!standalone && (!active || !archiveViewToolbarHost)) return null;
+
+  const count = total === undefined ? undefined : `共 ${total} 项`;
+  const controls = (
+    <WorkspaceViewModeGroup
+      role="group"
+      aria-label="归档显示方式"
+      aria-description={standalone ? undefined : count}
+      title={standalone ? undefined : count}
+      data-orientation={standalone && placement === 'right' ? 'vertical' : undefined}
+    >
+      <WorkspaceViewModeButton title="紧凑网格" aria-label="紧凑网格" aria-pressed={mode === 'compact'} onClick={() => onChange('compact')}>
         <OutlineIcon name="archive-compact" variant="rounded" inheritColor />
-      </ViewButton>
-      <ViewButton title="卡片视图" aria-label="卡片视图" aria-pressed={mode === 'grid'} onClick={() => onChange('grid')}>
+      </WorkspaceViewModeButton>
+      <WorkspaceViewModeButton title="卡片视图" aria-label="卡片视图" aria-pressed={mode === 'grid'} onClick={() => onChange('grid')}>
         <OutlineIcon name="archive-cards" variant="rounded" inheritColor />
-      </ViewButton>
-      <ViewButton title="列表视图" aria-label="列表视图" aria-pressed={mode === 'list'} onClick={() => onChange('list')}>
+      </WorkspaceViewModeButton>
+      <WorkspaceViewModeButton title="列表视图" aria-label="列表视图" aria-pressed={mode === 'list'} onClick={() => onChange('list')}>
         <OutlineIcon name="archive-list" variant="rounded" inheritColor />
-      </ViewButton>
-    </SwitchGroup>
+      </WorkspaceViewModeButton>
+    </WorkspaceViewModeGroup>
+  );
+
+  if (archiveViewToolbarHost) return createPortal(controls, archiveViewToolbarHost);
+  return (
+    <FloatingViewerDock label={label} title={title} icon={placement === 'right' ? 'book' : 'archive'} placement={placement} detail={count}>
+      {controls}
+    </FloatingViewerDock>
   );
 }

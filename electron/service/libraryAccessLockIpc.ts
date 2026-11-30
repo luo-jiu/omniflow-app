@@ -1,0 +1,257 @@
+import { ipcMain, net, powerMonitor, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import type { LibraryAccessAction, LibraryAccessRequest, LibraryAccessState } from '../../src/shared/library-access-lock';
+import { loadMacLibraryKey, MacLibraryKeyError, signMacLibraryChallenge } from '../platform/macos/library-access-key';
+
+const HEADER = 'X-OmniFlow-Library-Unlock';
+const GRANT = /^[A-Za-z0-9_-]{43}$/;
+const MAX_GRANTS_PER_REQUEST = 16;
+const HTTP_TIMEOUT = 10_000;
+
+type Grant = { identity: LibraryAccessRequest; token: string; expiresAt: number; timer?: ReturnType<typeof setTimeout> };
+type LibraryAccessResponse = { id?: unknown; accessLocked?: unknown; unlocked?: unknown; unlockToken?: unknown; expiresAt?: unknown; challengeId?: unknown; challenge?: unknown };
+
+function sameSession(left: LibraryAccessRequest | undefined, right: LibraryAccessRequest | undefined) {
+  return Boolean(left && right && left.token === right.token && left.username === right.username);
+}
+
+export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow | null, backendUrl: string) {
+  const api = new URL(backendUrl);
+  const base = api.href.replace(/\/+$/, '');
+  const grants = new Map<number, Grant>();
+  let identity: LibraryAccessRequest | undefined;
+  let operation: AbortController | undefined;
+  let screenLocked = false;
+  let sessionInactive = false;
+
+  function isOwner(event: IpcMainInvokeEvent) {
+    const window = getMainWindow();
+    const frame = event.senderFrame;
+    return Boolean(window && !window.isDestroyed() && !event.sender.isDestroyed()
+      && event.sender === window.webContents && frame && frame === event.sender.mainFrame && !frame.detached && !frame.isDestroyed());
+  }
+
+  function notify(libraryIds: readonly number[]) {
+    if (!libraryIds.length) return;
+    const window = getMainWindow();
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send('library-access:relock', libraryIds);
+    }
+  }
+
+  async function request(
+    owner: LibraryAccessRequest, path: string, method: string,
+    options: { token?: string; body?: object; signal?: AbortSignal } = {},
+  ): Promise<{ status: number; data?: LibraryAccessResponse }> {
+    const timeout = AbortSignal.timeout(HTTP_TIMEOUT);
+    const result = await net.fetch(`${base}/v1/libraries/${owner.libraryId}${path}`, {
+      method, redirect: 'error', credentials: 'omit',
+      signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        username: owner.username,
+        'Content-Type': 'application/json',
+        ...(options.token ? { [HEADER]: options.token } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+    if (!result.ok || method === 'DELETE') return { status: result.status };
+    const json = await result.json() as { data?: LibraryAccessResponse };
+    return { status: result.status, data: json?.data };
+  }
+
+  function revoke(grant: Grant) {
+    return request(grant.identity, '/access-lock/unlock', 'DELETE', { token: grant.token }).catch(() => undefined);
+  }
+
+  function forget(libraryId: number, signal = true) {
+    const grant = grants.get(libraryId);
+    if (!grant) return;
+    grants.delete(libraryId);
+    clearTimeout(grant.timer);
+    if (signal) notify([libraryId]);
+    return revoke(grant);
+  }
+
+  function clear() {
+    operation?.abort();
+    operation = undefined;
+    identity = undefined;
+    const libraryIds = [...grants.keys()];
+    const pending = libraryIds.map(libraryId => forget(libraryId, false));
+    notify(libraryIds);
+    return Promise.allSettled(pending);
+  }
+
+  function verifyOwner(event: IpcMainInvokeEvent, input: LibraryAccessRequest) {
+    if (!isOwner(event) || !input || !Number.isSafeInteger(input.libraryId) || input.libraryId < 1
+      || typeof input.username !== 'string' || !input.username || input.username.length > 256
+      || typeof input.token !== 'string' || !input.token || input.token.length > 512
+      || Array.from(input.token).some(char => char.charCodeAt(0) <= 32 || char.charCodeAt(0) >= 127)
+      || Array.from(input.username).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
+      throw new Error('无效的仓库访问请求');
+    }
+    if (!sameSession(identity, input)) void clear();
+    identity = input;
+    return input;
+  }
+
+  function liveGrant(owner: LibraryAccessRequest) {
+    const grant = grants.get(owner.libraryId);
+    if (!grant || !sameSession(grant.identity, owner)) return undefined;
+    if (grant.expiresAt > Date.now() && !screenLocked && !sessionInactive) return grant;
+    void forget(owner.libraryId);
+    return undefined;
+  }
+
+  function schedule(grant: Grant) {
+    const libraryId = grant.identity.libraryId;
+    clearTimeout(grant.timer);
+    grant.timer = setTimeout(async () => {
+      if (grants.get(libraryId) !== grant) return;
+      if (!liveGrant(grant.identity)) return;
+      try {
+        const result = await request(grant.identity, '/access-lock/renew', 'POST', { token: grant.token });
+        if (grants.get(libraryId) !== grant) return;
+        const expiry = readGrantExpiry(result.data, grant.token);
+        if (result.status !== 200 || !expiry) {
+          void forget(libraryId);
+          return;
+        }
+        grant.expiresAt = expiry;
+        schedule(grant);
+      } catch {
+        if (grants.get(libraryId) === grant) void forget(libraryId);
+      }
+    }, Math.max(0, grant.expiresAt - Date.now() - 60_000));
+    grant.timer.unref?.();
+  }
+
+  function readGrantExpiry(data: LibraryAccessResponse | undefined, token: string) {
+    if (data?.accessLocked !== true || data.unlockToken !== token || typeof data.expiresAt !== 'string') return null;
+    const expiry = Date.parse(data.expiresAt);
+    return expiry > Date.now() + 60_000 && expiry <= Date.now() + 10 * 60_000 ? expiry : null;
+  }
+
+  function state(accessLocked: boolean, unlocked: boolean): LibraryAccessState {
+    return { supported: process.platform === 'darwin', accessLocked, unlocked };
+  }
+
+  // The idle reading can still reflect the old screen state during wake events.
+  powerMonitor.on('lock-screen', () => {
+    screenLocked = true;
+    void clear();
+  });
+  powerMonitor.on('unlock-screen', () => { screenLocked = false; });
+  powerMonitor.on('user-did-resign-active', () => {
+    sessionInactive = true;
+    void clear();
+  });
+  powerMonitor.on('user-did-become-active', () => { sessionInactive = false; });
+  powerMonitor.on('suspend', () => { void clear(); });
+
+  ipcMain.handle('library-access:status', async (event, input: LibraryAccessRequest): Promise<LibraryAccessState> => {
+    const owner = verifyOwner(event, input);
+    const grant = liveGrant(owner);
+    const result = await request(owner, '/access-lock', 'GET', { token: grant?.token });
+    if (result.status === 404) {
+      // A previous backend can still open its ordinary library after the ownership check.
+      const legacy = await request(owner, '', 'GET');
+      if (legacy.status === 200 && legacy.data?.id === owner.libraryId
+        && (legacy.data.accessLocked === undefined || legacy.data.accessLocked === false)
+        && isOwner(event) && sameSession(identity, owner)) {
+        return { supported: false, accessLocked: false, unlocked: true };
+      }
+    }
+    if (result.status !== 200 || typeof result.data?.accessLocked !== 'boolean' || typeof result.data.unlocked !== 'boolean'
+      || !isOwner(event) || !sameSession(identity, owner)) throw new Error('无法确认仓库访问状态');
+    if (grant && grants.get(owner.libraryId) === grant && (!result.data.accessLocked || !result.data.unlocked)) {
+      void forget(owner.libraryId, result.data.accessLocked);
+    }
+    return state(result.data.accessLocked, !result.data.accessLocked || (result.data.unlocked && liveGrant(owner) === grant && Boolean(grant)));
+  });
+
+  ipcMain.handle('library-access:verify', async (event, input: LibraryAccessRequest, action: LibraryAccessAction): Promise<LibraryAccessState | null> => {
+    const owner = verifyOwner(event, input);
+    if (process.platform !== 'darwin' || !['enable', 'unlock', 'disable'].includes(action)) throw new Error('此设备不支持仓库系统验证');
+    if (screenLocked || sessionInactive || powerMonitor.getSystemIdleState(1) === 'locked') throw new Error('请先解锁 Mac');
+    if (operation) throw new Error('请完成当前系统验证后重试');
+    const verification = new AbortController();
+    operation = verification;
+    const { signal } = verification;
+    const scope = JSON.stringify([base, owner.libraryId]);
+    const current = () => !signal.aborted && operation === verification && isOwner(event) && sameSession(identity, owner) && !screenLocked && !sessionInactive;
+    try {
+      const key = action === 'enable' ? await loadMacLibraryKey(scope) : null;
+      if (!current()) throw new Error('系统验证已取消');
+      const challenge = await request(owner, '/access-lock/challenge', 'POST', { body: { action, ...key }, signal });
+      const data = challenge.data;
+      if (challenge.status !== 200 || !data || typeof data.challengeId !== 'string' || data.challengeId.length > 128
+        || typeof data.challenge !== 'string' || data.challenge.length > 2_048) throw new Error('无法发起仓库系统验证');
+      const signature = await signMacLibraryChallenge(scope, Buffer.from(data.challenge, 'base64'), signal);
+      if (!current()) throw new Error('系统验证已取消');
+      // If the screen relocks during commit, revoke a returned grant before exposing its result.
+      const result = await request(owner, '/access-lock/verify', 'POST', { body: { challengeId: data.challengeId, signature } });
+      const token = result.data?.unlockToken;
+      const expiry = typeof token === 'string' && GRANT.test(token) ? readGrantExpiry(result.data, token) : null;
+      if (!current()) {
+        if (typeof token === 'string' && expiry) void revoke({ identity: owner, token, expiresAt: expiry });
+        throw new Error('验证已结束，请重新确认仓库状态');
+      }
+      if (result.status !== 200 || result.data?.accessLocked !== (action !== 'disable')) throw new Error('仓库系统验证失败，请重试');
+      if (action === 'unlock') {
+        if (typeof token !== 'string' || !expiry) throw new Error('无法确认仓库解锁授权');
+        void forget(owner.libraryId, false);
+        const grant = { identity: owner, token, expiresAt: expiry };
+        grants.set(owner.libraryId, grant);
+        schedule(grant);
+      } else if (action === 'enable') {
+        void forget(owner.libraryId, false);
+        notify([owner.libraryId]);
+      } else {
+        void forget(owner.libraryId, false);
+      }
+      return state(action !== 'disable', action !== 'enable');
+    } catch (error) {
+      if (current() && error instanceof MacLibraryKeyError && error.code === 'authentication-cancelled') return null;
+      throw error;
+    } finally {
+      if (operation === verification) operation = undefined;
+    }
+  });
+
+  ipcMain.handle('library-access:lock', async (event, input: LibraryAccessRequest) => {
+    const owner = verifyOwner(event, input);
+    operation?.abort();
+    await forget(owner.libraryId);
+  });
+  ipcMain.handle('library-access:clear', async event => {
+    if (isOwner(event)) await clear();
+  });
+
+  return {
+    clear,
+    proofFor(owner: LibraryAccessRequest) {
+      return liveGrant(owner)?.token;
+    },
+    headerFor(event: IpcMainInvokeEvent, rawUrl: string, inputHeaders: Record<string, unknown> | undefined) {
+      if (!grants.size || !isOwner(event) || screenLocked || sessionInactive || !identity || !inputHeaders) return undefined;
+      let url: URL;
+      try { url = new URL(rawUrl); } catch { return undefined; }
+      if (url.origin !== api.origin || !url.pathname.startsWith(`${api.pathname.replace(/\/+$/, '')}/v1/`)
+        || url.username || url.password) return undefined;
+      const headers = new Headers(Object.entries(inputHeaders).filter((pair): pair is [string, string] => typeof pair[1] === 'string'));
+      if (headers.get('authorization') !== `Bearer ${identity.token}` || headers.get('username') !== identity.username) return undefined;
+      const activeGrant = liveGrant(identity);
+      const tokens = [...grants.values()].filter(entry => entry !== activeGrant && entry.expiresAt > Date.now())
+        .slice(-(MAX_GRANTS_PER_REQUEST - Number(Boolean(activeGrant)))).map(entry => entry.token);
+      if (activeGrant) tokens.push(activeGrant.token);
+      if (tokens.length > 0) return [HEADER, tokens.join(',')] as const;
+      return undefined;
+    },
+    observeStatus(status: number, appliedGrants: string) {
+      if (status !== 401) return;
+      const sent = new Set(appliedGrants.split(','));
+      if ([...grants.values()].some(entry => sent.has(entry.token))) void clear();
+    },
+  };
+}

@@ -4,6 +4,8 @@
 
 2026-10-21 新增固定版本随包 rg：构建阶段校验锁定 npm 平台归档，再以 lipo 制备 / 验证 arm64 + x86_64 universal binary。mac 打包将 rg 与 LICENSE 复制到 `Contents/Resources/ripgrep/`，rg 列入 `mac.binaries`，仍走本文签名流程；不在运行时下载或依赖其他 App。rg 和既有 `omniflow-click` 都预合并为 universal，两架构 app 中对应字节相同；`mac.x64ArchFiles` 用精确列表 `Contents/Resources/{ripgrep/rg,computer-use/omniflow-click}` 允许 merger 保留这两份双片资源，不是 x64-only 豁免。真实无 GUI merger 夹具已验证缺规则拒绝、仅 rg 规则仍拒 helper、完整配置成功且双片 / 字节保留；helper 未执行 GUI 能力。双片与 ASAR 外资源布局已验证，尚未生成 / 签名完整发行包，见[桌面平台契约](desktop-platform-architecture.md#43-agent-随包-ripgrep)。
 
+资料库系统验证的 `library-access-key.node` 在 `predev` 和 `prebuild` 各编译 arm64 与 x86_64，随对应架构复制到 `Contents/Resources/library-access-key/`，由 `mac.binaries` 纳入当前签名流程。设备证明使用当前应用签名身份受信的 Keychain P-256 私钥，登记时只传公钥。每次签名由新建的 `LAContext` 验证用户，Touch ID 和登录密码都由 macOS 系统弹窗处理。开发和发行版的密钥标记独立，保留现有正式签名身份和本机 Keychain 条目有助于更新后继续解锁。新设备或设备密钥丢失时需要按资料库恢复流程处理。已验证两架构编译和无交互输入检查，正式签名应用的 Keychain 访问及 Touch ID、密码回退待实机确认。
+
 更新时间：2026-08-18
 
 适用范围：OmniFlow 个人长期使用的 macOS 自签名身份、bootstrap 安装、Tailscale 更新源、后续版本发布和证书恢复。

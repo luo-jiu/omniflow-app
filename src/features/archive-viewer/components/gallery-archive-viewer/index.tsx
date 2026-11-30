@@ -135,6 +135,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   const { viewportRef, wrapperStyle } = useArchiveCardGrid({
     baseCardWidth: 220,
     gridGap: 18,
+    zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'gallery_archive' },
   });
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);

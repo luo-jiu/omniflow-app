@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { PluginFault, type OpenedResourceAuthority } from './resource-broker';
 import { libraryResourceApi, collect } from './library-resource-api';
 import { LIMITS } from '../../../packages/plugin-sdk/index.js';
+import { isLibraryContentUrl } from '../libraryContentUrl';
 
 type NodeFact = { id: number; libraryId: number; name: string; type: string; fileSize?: number; storageKey: string; storageBucket: string; storageProvider: string; updatedAt: string };
 export interface LibraryResourceOptions {
   expectedParentId?: number;
   apiBaseUrl: string; storageOrigins: readonly string[]; token: string; username: string;
+  unlockProof?: () => string | undefined;
   libraryId: number; nodeId: number; signal: AbortSignal; fetch?: typeof fetch; onStage?: (stage: string) => void;
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -34,6 +36,7 @@ export async function openLibraryResource(options: LibraryResourceOptions): Prom
     const result = await api(`v1/directory/link?libraryId=${options.libraryId}&nodeId=${options.nodeId}&expiry=1`, signal);
     if (typeof result !== 'string' || result.length > 32768) fail('UNAVAILABLE');
     const url = new URL(result);
+    if (isLibraryContentUrl(url, base)) return url;
     if (!options.storageOrigins.includes(url.origin) || url.username || url.password || url.hash || !['http:', 'https:'].includes(url.protocol)) fail('FORBIDDEN');
     let pathname; try { pathname = decodeURIComponent(url.pathname); } catch { fail('FORBIDDEN'); }
     if (pathname !== `/${initial.storageBucket}/${initial.storageKey}`) fail('FORBIDDEN');

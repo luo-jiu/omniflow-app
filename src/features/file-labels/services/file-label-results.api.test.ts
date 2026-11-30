@@ -17,7 +17,7 @@ describe('file label results', () => {
     expect(page.nextCursor).toBe('next');
     expect(request.mock.calls[0][0]).toBe('/v1/nodes/metadata/query');
     expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
-      libraryId: 3, mode: 'search', tagIds: [18], keyword: 'Notes%', cursor: 'current', limit: 60,
+      libraryId: 3, mode: 'search', tagIds: [18], keyword: 'Notes%', cursor: 'current', limit: 60, includeCovers: true,
     });
   });
 
@@ -25,10 +25,20 @@ describe('file label results', () => {
     request.mockResolvedValueOnce({ data: { entries: [entry], hasMore: false } });
     expect((await queryFileLabelChildren(3, 7, 'continue', 'Notes')).entries).toEqual([entry]);
     expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
-      libraryId: 3, mode: 'children', parentId: 7, keyword: 'Notes', cursor: 'continue', limit: 60,
+      libraryId: 3, mode: 'children', parentId: 7, keyword: 'Notes', cursor: 'continue', limit: 60, includeCovers: true,
     });
     request.mockResolvedValueOnce({ data: { entries: [{ ...entry, parentId: 8 }], hasMore: false } });
     await expect(queryFileLabelChildren(3, 7)).rejects.toThrow('其他目录');
+  });
+
+  it('accepts only three distinct positive cover IDs on directories', async () => {
+    const coverNodeIds = [4, 0, 4, 6, '9', 8, 12];
+    request.mockResolvedValue({ data: {
+      entries: [{ ...entry, type: 'dir', coverNodeIds }, { ...entry, id: 26, coverNodeIds }], hasMore: false,
+    } });
+    const { entries } = await queryFileLabelResults(3, 18);
+    expect(entries[0].coverNodeIds).toEqual([4, 6, 8]);
+    expect(entries[1].coverNodeIds).toBeUndefined();
   });
 
   it('rejects another library and never loops on an unchanged page cursor', async () => {

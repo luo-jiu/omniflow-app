@@ -19,6 +19,7 @@ export interface WorkspaceFileLabelPicker {
 interface LibraryWorkspaceControlsContextValue {
   openWebUrl?: (url: string) => void;
   registerGalleryGridReturn?: (action: GalleryGridReturnAction) => () => void;
+  archiveViewToolbarHost?: HTMLDivElement | null;
   setVideoWideMode?: (enabled: boolean) => void;
   fileLabelPicker?: WorkspaceFileLabelPicker;
   fileLabelBadges?: { libraryId: number; store: FileLabelBadgeStore };

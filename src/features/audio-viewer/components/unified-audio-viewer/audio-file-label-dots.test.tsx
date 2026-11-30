@@ -39,9 +39,10 @@ vi.mock('@douyinfe/semi-icons', () => ({
 afterAll(() => vi.unstubAllGlobals());
 
 it('places file labels between name and album only for archive song rows', async () => {
-  const render = (kind: 'archive' | 'folder') => (
+  const render = (kind: 'archive' | 'folder', active = true) => (
     <UnifiedAudioViewer
       accountScope={null}
+      active={active}
       contentRevision={null}
       folderNodeId={12}
       libraryId={3}
@@ -61,7 +62,27 @@ it('places file labels between name and album only for archive song rows', async
     expect(children[children.indexOf(dotColumn) + 1]).toMatchObject({ props: { className: 'song-album' } });
     expect(dotColumn.findAllByProps({ title: '待整理' })).not.toHaveLength(0);
     const header = viewer.root.findByProps({ className: 'song-list-header' });
-    expect(header.children[3]).toMatchObject({ children: [] });
+    expect(header.children[0]).toMatchObject({ props: { role: 'status' }, children: ['共 1 首'] });
+    expect(header.children[1]).toMatchObject({ props: { className: 'song-header-title' } });
+    expect(header.children[2]).toMatchObject({ children: [] });
+    expect(viewer.root.findAllByProps({ className: 'archive-header' })).toHaveLength(0);
+
+    const searchControl = viewer.root.findByProps({ role: 'search', 'aria-label': '搜索歌曲' });
+    act(() => searchControl.findByType('button').props.onClick());
+    const search = searchControl.findByType('input');
+    act(() => search.props.onChange({ target: { value: '其他歌曲' } }));
+    expect(header.findByProps({ role: 'status' }).children).toEqual(['匹配 0 首']);
+    expect(viewer.root.findAllByProps({ role: 'listitem' })).toHaveLength(0);
+
+    await act(async () => { viewer.update(render('archive', false)); });
+    expect(viewer.root.findAllByProps({ role: 'search' })).toHaveLength(0);
+    await act(async () => { viewer.update(render('archive')); });
+    const restoredSearch = viewer.root.findByProps({ role: 'search' }).findByType('input');
+    expect(restoredSearch.props.value).toBe('其他歌曲');
+    act(() => restoredSearch.props.onKeyDown({
+      key: 'Escape', nativeEvent: { isComposing: false }, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    }));
+    expect(header.findByProps({ role: 'status' }).children).toEqual(['共 1 首']);
 
     await act(async () => { viewer.update(render('folder')); });
     expect(mocks.fileLabels).toHaveBeenLastCalledWith(3, false);

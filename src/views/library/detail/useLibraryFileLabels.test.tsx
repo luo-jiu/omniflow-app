@@ -1,6 +1,6 @@
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
-import { queryLibraryTags, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
+import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 
 vi.mock('@/features/file-viewer/session/useViewerAccountScope', () => ({ useViewerAccountScope: () => 'user:12' }));
@@ -10,6 +10,8 @@ vi.mock('@/features/file-labels/services/file-label-presets', () => ({
 }));
 vi.mock('@/features/tag-management/services/tag.api', () => ({
   queryLibraryTags: vi.fn(),
+  updateLibraryTag: vi.fn(),
+  deleteLibraryTag: vi.fn(),
   updateNodeTags: vi.fn(),
 }));
 
@@ -70,6 +72,48 @@ it('keeps loaded labels and stops paging after a failed page', async () => {
 
     await act(async () => { await sidebar.loadMore(); });
     expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+it('retains loaded labels and committed edits when a pending page returns stale definitions', async () => {
+  const custom = label(42, 1);
+  const other = label(42, 2);
+  const created = label(42, 5);
+  const renamed = { ...custom, name: '改名后' };
+  let resolvePage!: (page: LibraryTagPage) => void;
+  vi.mocked(queryLibraryTags).mockReset()
+    .mockResolvedValueOnce({ entries: [custom, other], hasMore: true, nextCursor: 'older' })
+    .mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
+  vi.mocked(updateLibraryTag).mockResolvedValueOnce(renamed);
+  vi.mocked(deleteLibraryTag).mockResolvedValueOnce(undefined);
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() {
+    sidebar = useLibraryFileLabels(42);
+    return null;
+  }
+
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe />); });
+  try {
+    act(() => {
+      sidebar.selectLabel(custom);
+      void sidebar.loadMore();
+    });
+    await act(async () => {
+      await sidebar.renameLabel(custom, renamed.name);
+      await sidebar.deleteLabel(other);
+      sidebar.onCreated(created);
+    });
+    expect(sidebar.activeLabel).toEqual(renamed);
+    expect(sidebar.labels).toEqual([renamed, created]);
+
+    const paged = label(42, 3);
+    await act(async () => { resolvePage({ entries: [custom, other, paged], hasMore: false }); });
+    expect(sidebar.labels).toEqual([renamed, created, paged]);
+    expect(updateLibraryTag).toHaveBeenCalledWith(42, 1, { name: renamed.name });
+    expect(deleteLibraryTag).toHaveBeenCalledWith(42, 2);
   } finally {
     act(() => view.unmount());
   }

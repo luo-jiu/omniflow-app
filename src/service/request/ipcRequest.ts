@@ -2,6 +2,7 @@ import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { clearAuthSessionAndDisposeWorkspaces } from '@/service/auth-session-release';
+import { LIBRARY_ACCESS_RECHECK_EVENT } from '@/shared/library-access-lock';
 
 interface IpcHttpResponse<T = unknown> {
   status?: number;
@@ -59,6 +60,7 @@ export async function ipcRequestBinary(path: string, maxBytes: number) {
       redirectToLogin: true,
     });
   }
+  if (response.status === 423) window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
   return response;
 }
 
@@ -90,6 +92,8 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
     const body = res?.body as unknown;
     const code = getApiCode(body);
     const businessSuccess = isBusinessSuccess(body);
+
+    if (status === 423 && code === 'LIBRARY_LOCKED') window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
 
     if (status === 401 || code === 'A00200') {
       await clearAuthSessionAndDisposeWorkspaces({

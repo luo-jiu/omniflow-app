@@ -63,6 +63,11 @@
   "mac": {
     "extraResources": [
       {
+        "from": "build/native/library-access-key/darwin-${arch}",
+        "to": "library-access-key",
+        "filter": ["library-access-key.node"]
+      },
+      {
         "from": "build/native/file-label-menu/darwin-${arch}",
         "to": "file-label-menu",
         "filter": ["file-label-menu.node"]
@@ -78,7 +83,7 @@
         "filter": ["omniflow-click"]
       }
     ],
-    "binaries": ["Contents/Resources/computer-use/omniflow-click", "Contents/Resources/ripgrep/rg", "Contents/Resources/file-label-menu/file-label-menu.node"],
+    "binaries": ["Contents/Resources/computer-use/omniflow-click", "Contents/Resources/ripgrep/rg", "Contents/Resources/file-label-menu/file-label-menu.node", "Contents/Resources/library-access-key/library-access-key.node"],
     "x64ArchFiles": "Contents/Resources/{ripgrep/rg,computer-use/omniflow-click}",
     "files": [
       {

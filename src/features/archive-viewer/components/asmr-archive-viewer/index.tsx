@@ -18,11 +18,9 @@ import {
 import { fetchTags, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
-import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
-import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
@@ -283,8 +281,11 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   tabId,
 }) => {
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
-  const { viewportRef, wrapperStyle } = useArchiveCardGrid({ baseCardWidth: 275, gridGap: 15 });
-  const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
+  const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
+    baseCardWidth: 275,
+    gridGap: 15,
+    zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'asmr_archive' },
+  });
   const isCompact = viewMode === 'compact';
   const isList = viewMode === 'list';
   const canSelectCards = viewMode !== 'grid';
@@ -1124,9 +1125,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         />
       </Modal>
 
-      <FloatingViewerDock label="ASMR 归档" title={title} icon="archive">
-        <ArchiveViewModeSwitch mode={viewMode} onChange={changeViewMode} />
-      </FloatingViewerDock>
+      <ArchiveViewModeSwitch active={active} label="ASMR 归档" title={title} mode={viewMode} onChange={changeViewMode} />
     </AsmrArchiveViewerWrapper>
   );
 };

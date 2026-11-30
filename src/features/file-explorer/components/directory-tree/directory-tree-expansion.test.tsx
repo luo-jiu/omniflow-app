@@ -68,6 +68,7 @@ function TreeFixture({ comic = false, treeRef, renderToolbar }: {
     <DirectoryTree
       treeRef={treeRef}
       renderToolbar={renderToolbar}
+      libraryTitle="联测资料库"
       treeData={[node]}
       expandedKeys={expandedKeys}
       onExpand={keys => setExpandedKeys(node.loaded ? keys : keys.filter(key => key !== node.key))}
@@ -200,16 +201,24 @@ it('opens a hidden original directory only when explicitly selected and releases
 it('distinguishes a selected directory from file-only or empty selection for expansion', async () => {
   const renderToolbar = vi.fn(() => null);
   await act(async () => { view = create(<TreeFixture renderToolbar={renderToolbar} />); });
-  expect(renderToolbar).toHaveBeenLastCalledWith(undefined);
+  expect(renderToolbar).toHaveBeenLastCalledWith(undefined, true);
 
   selectRow(folder.key);
-  expect(renderToolbar).toHaveBeenLastCalledWith([folder.key]);
+  expect(renderToolbar).toHaveBeenLastCalledWith([folder.key], true);
   await clickArrow();
   selectRow(child.key);
-  expect(renderToolbar).toHaveBeenLastCalledWith([]);
+  expect(renderToolbar).toHaveBeenLastCalledWith([], true);
+
+  const sectionToggle = (name: string) => view!.root.find(node => node.type === 'button' && node.props['aria-label'] === name);
+  act(() => sectionToggle('折叠联测资料库').props.onClick());
+  expect(renderToolbar).toHaveBeenLastCalledWith([], false);
+  act(() => sectionToggle('展开联测资料库').props.onClick());
+  expect(renderToolbar).toHaveBeenLastCalledWith([], true);
+  expect(visibleChildCount()).toBe(1);
+
   await clickArrow();
-  expect(renderToolbar).toHaveBeenLastCalledWith([]);
+  expect(renderToolbar).toHaveBeenLastCalledWith([], true);
 
   selectRow();
-  expect(renderToolbar).toHaveBeenLastCalledWith(undefined);
+  expect(renderToolbar).toHaveBeenLastCalledWith(undefined, true);
 });

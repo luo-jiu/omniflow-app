@@ -418,6 +418,12 @@ export const CardName = styled.div`
   font-weight: 500;
   color: var(--app-text);
   line-height: 15px;
+
+  .library-lock-status {
+    display: inline-flex;
+    vertical-align: -4px;
+    margin-inline-end: 3px;
+  }
   pointer-events: none;
 `
 

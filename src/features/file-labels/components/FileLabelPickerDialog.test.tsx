@@ -3,6 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { FileLabelPickerDialog, type FileLabelPickerView } from './FileLabelPickerDialog';
 
+vi.mock('@douyinfe/semi-ui', () => ({
+  ColorPicker: Object.assign(
+    ({ value, onChange }: { value: { hex: string }; onChange: (color: { hex: string }) => void }) =>
+      <input aria-label="HEX" value={value.hex} onChange={event => onChange({ hex: event.target.value })} />,
+    { colorStringToValue: (hex: string) => ({ hex }) },
+  ),
+}));
+
 vi.mock('@/components/ui/compact-modal', () => ({
   CompactModal: ({ children, title, onOk, onCancel }: {
     children: ReactNode; title: ReactNode; onOk: () => void; onCancel: () => void;
@@ -68,6 +76,33 @@ describe('FileLabelPickerDialog', () => {
     act(() => picker.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
     expect(done).toHaveBeenCalledWith({
       type: 'browse', keyword: '待整理', page: 'search', draft: { ...view.draft, desired: { 9: true } },
+    });
+  });
+
+  it('keeps the selected color in the draft after collapsing the editor', () => {
+    const done = vi.fn();
+    const cancel = vi.fn();
+    const picker = create(<FileLabelPickerDialog props={{ ...view, count: 0, draft: { ...view.draft, creating: true } }}
+      onResolve={done} onCancel={cancel} />);
+    const input = (label: string) => picker.root.find(node => node.type === 'input' && node.props['aria-label'] === label);
+    const trigger = () => picker.root.find(node => node.type === 'button' && node.props['aria-label'] === '新标签颜色');
+
+    act(() => input('新标签名称').props.onChange({ target: { value: '归档检查' } }));
+    act(() => trigger().props.onClick());
+    expect(trigger().props['aria-expanded']).toBe(true);
+    act(() => input('HEX').props.onChange({ target: { value: '#a2b3c4' } }));
+    act(() => input('HEX').props.onChange({ target: { value: '#foo' } }));
+    expect(input('HEX').props.value).toBe('#A2B3C4');
+
+    const panel = picker.root.find(node => node.type === 'div' && node.props['data-color-picker-open'] === true);
+    const stopPropagation = vi.fn();
+    act(() => panel.props.onKeyDown({ key: 'Escape', nativeEvent: {}, preventDefault: vi.fn(), stopPropagation }));
+    expect(stopPropagation).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(trigger().props['aria-expanded']).toBe(false);
+    act(() => picker.root.find(node => node.type === 'button' && node.props.children === '提交').props.onClick());
+    expect(done).toHaveBeenCalledWith({
+      type: 'confirm', draft: { ...view.draft, creating: true, customName: '归档检查', customColor: '#A2B3C4' },
     });
   });
 });

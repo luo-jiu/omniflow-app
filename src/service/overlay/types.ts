@@ -1,4 +1,5 @@
 import type { BrowserDownloadDisplayItem } from '@/features/embedded-browser/downloads/components/browser-download-display';
+import type { FileLabelManagementResult, FileLabelManagementView } from '@/features/file-labels/components/FileLabelManagementDialog';
 import type { FileLabelPickerResult, FileLabelPickerView } from '@/features/file-labels/components/FileLabelPickerDialog';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
@@ -177,6 +178,7 @@ export type OverlayResultMap = {
   'delete-confirm': DeleteConfirmResult;
   'directory-context-menu': DirectoryContextMenuResult;
   'directory-search': { type: 'cancel' };
+  'file-label-management': FileLabelManagementResult;
   'file-label-picker': FileLabelPickerResult | { type: 'cancel' };
   'node-properties': NodePropertiesOverlayResult;
   'upload-confirm': UploadConfirmResult;
@@ -188,6 +190,7 @@ export type OverlayPropsMap = {
   'delete-confirm': DeleteConfirmOverlayProps;
   'directory-context-menu': DirectoryContextMenuOverlayProps;
   'directory-search': null;
+  'file-label-management': FileLabelManagementView;
   'file-label-picker': FileLabelPickerView;
   'node-properties': NodePropertiesOverlayProps;
   'upload-confirm': UploadConfirmOverlayProps;

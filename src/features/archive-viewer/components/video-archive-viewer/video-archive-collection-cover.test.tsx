@@ -4,7 +4,7 @@ import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context
 import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { ArchiveCardDTO, ArchiveCardsPageResult } from '@/features/file-explorer/services/file.api';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
-import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
+import { beginLibraryVideoResumeObservation, recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import VideoArchiveViewer from './index';
 
@@ -103,7 +103,7 @@ function archive(reloadToken = 0) {
   );
 }
 
-async function renderArchive(fileLabelPicker?: WorkspaceFileLabelPicker) {
+async function renderArchive(fileLabelPicker?: WorkspaceFileLabelPicker, inlineVideo?: object) {
   const viewport = Object.assign(new EventTarget(), {
     querySelectorAll: (selector: string) => {
       expect(selector).toBe('[data-collection-preview-id]');
@@ -117,7 +117,11 @@ async function renderArchive(fileLabelPicker?: WorkspaceFileLabelPicker) {
     viewer = TestRenderer.create(<LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
       {archive()}
     </LibraryWorkspaceControlsContext.Provider>, {
-      createNodeMock: ({ props }) => props.className === 'table-surface' ? viewport : null,
+      createNodeMock: ({ props }) => {
+        if (props.className === 'table-surface') return viewport;
+        if (props.className === 'card-inline-video') return inlineVideo ?? null;
+        return null;
+      },
     });
   });
 }
@@ -191,6 +195,98 @@ it('anchors labels to the whole video card and uses the title column in list row
     expect(card.findByProps({ className: 'card-summary' }).parent?.props.className)
       .toBe(isList ? 'card-meta' : 'card-cover');
   }
+});
+
+it('shows a single watch status on detailed video cards without adding it to collections or other modes', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([
+    { ...clip(23, 1), durationSeconds: 183, resumePositionSeconds: 83, subtitleCount: 2 },
+    { ...clip(25, 2), subtitleCount: 1 },
+    { ...clip(26, 3), playbackProgressUpdatedAt: '2026-11-28T10:00:00Z' },
+    { ...collection(27), resumePositionSeconds: 83, subtitleCount: 2 },
+  ]));
+  await renderArchive();
+  const cards = viewer.root.findAllByType('article');
+  const findCard = (id: number) => cards.find(card => card.props['data-file-label-node-id'] === id)!;
+  const details = findCard(23).findByProps({ className: 'card-meta' });
+  expect(details.children).toHaveLength(2);
+  expect(details.findByProps({ className: 'card-watch-status' }).children).toEqual(['看到 1:23']);
+  expect(findCard(25).findByProps({ title: '未观看' }).children).toEqual(['未观看']);
+  expect(findCard(26).findByProps({ title: '暂无续播' }).children).toEqual(['暂无续播']);
+  expect(findCard(27).findAllByProps({ className: 'card-watch-status' })).toHaveLength(0);
+  expect(viewer.root.findAllByType('progress')).toHaveLength(0);
+
+  for (const layout of ['紧凑网格', '列表视图']) {
+    const button = viewer.root.find(node => node.type === 'button' && node.props['aria-label'] === layout);
+    act(() => button.props.onClick());
+    expect(viewer.root.findAllByProps({ className: 'card-watch-status' })).toHaveLength(0);
+  }
+});
+
+it('uses newer saved playback positions and removes a cleared position without reloading the page', async () => {
+  const card = { ...clip(85, 1), durationSeconds: 183, resumePositionSeconds: 83, playbackProgressUpdatedAt: '2026-11-28T10:00:00Z' };
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([card]));
+  await renderArchive();
+  const saveProgress = (positionSeconds: number | null, timestamp: string) => act(() => {
+    beginLibraryVideoResumeObservation({ accountScope: 'fixture', libraryId, nodeId: card.mediaNodeId })?.({
+      positionSeconds,
+      updatedAt: Date.parse(timestamp),
+    });
+  });
+
+  saveProgress(10, '2026-11-28T09:00:00Z');
+  expect(viewer.root.findByProps({ className: 'card-watch-status' }).children).toEqual(['看到 1:23']);
+  saveProgress(123, '2026-11-28T11:00:00Z');
+  expect(viewer.root.findByProps({ className: 'card-watch-status' }).children).toEqual(['看到 2:03']);
+  saveProgress(null, '2026-11-28T12:00:00Z');
+  expect(viewer.root.findAllByType('progress')).toHaveLength(0);
+  expect(viewer.root.findByProps({ title: '暂无续播' }).children).toEqual(['暂无续播']);
+  expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(1);
+});
+
+it('plays one card in place, ignores an older source request and only seeks in detailed view', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(31, 1, 900), clip(32, 2)]));
+  let resolveFirstLink!: (url: string) => void;
+  getFileLink.mockReturnValueOnce(new Promise<string>(resolve => { resolveFirstLink = resolve; }));
+  const video = { currentTime: 0, duration: 200, pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn() };
+  await renderArchive(undefined, video);
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
+
+  const click = async (label: string) => {
+    const button = viewer.root.find(node => node.type === 'button' && node.props['aria-label'] === label);
+    await act(async () => button.props.onClick({ detail: 1, currentTarget: { focus: vi.fn() } }));
+  };
+  const inlineMedia = () => viewer.root.findAllByType('video').filter(video => video.props.className === 'card-inline-video');
+  const seekControls = () => viewer.root.findAllByType('input').filter(input => input.props['aria-label'] === '预览进度');
+  await click('播放预览 Clip 31');
+  expect(inlineMedia()).toHaveLength(0);
+  await click('播放预览 Clip 32');
+  await act(async () => resolveFirstLink(sourceUrl(131)));
+  expect(getFileLink.mock.calls.map(([nodeId]) => nodeId)).toEqual([131, 132]);
+  expect(inlineMedia()).toHaveLength(1);
+  expect(inlineMedia()[0].props).toMatchObject({ src: previewUrl, muted: true, autoPlay: true });
+  act(() => {
+    inlineMedia()[0].props.onLoadedMetadata({ currentTarget: video });
+    inlineMedia()[0].props.onLoadedData({ currentTarget: video });
+  });
+  expect(seekControls()).toHaveLength(1);
+  expect(viewer.root.findAllByType('progress')).toHaveLength(0);
+  const previewCover = viewer.root.findAllByProps({ className: 'card-cover' })[1];
+  expect(previewCover.findByProps({ 'aria-label': '预览进度' })).toBe(seekControls()[0]);
+  act(() => seekControls()[0].props.onChange({ currentTarget: { valueAsNumber: 108 } }));
+  expect(video.currentTime).toBe(108);
+
+  await click('紧凑网格');
+  expect(inlineMedia()).toHaveLength(0);
+  expect(video.pause).toHaveBeenCalled();
+  await click('播放预览 Clip 32');
+  act(() => {
+    inlineMedia()[0].props.onLoadedMetadata({ currentTarget: video });
+    inlineMedia()[0].props.onLoadedData({ currentTarget: video });
+  });
+  expect(seekControls()).toHaveLength(0);
+  act(() => { window.dispatchEvent(new Event('blur')); });
+  expect(inlineMedia()).toHaveLength(0);
 });
 
 afterEach(() => {
@@ -355,5 +451,5 @@ it('shows a duration read from a video frame without adding cover-source labels'
   const text = row.findAll(node => typeof node.type === 'string')
     .flatMap(node => node.children.filter(child => typeof child === 'string'))
     .join(' ');
-  expect(text).toBe('0:45 Uncovered video');
+  expect(text).toBe('0:45 Uncovered video 未观看');
 });

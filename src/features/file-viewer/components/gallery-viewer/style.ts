@@ -110,7 +110,7 @@ export const GalleryViewerWrapper = styled.div`
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 160px;
+    contain-intrinsic-size: 0 var(--gallery-grid-card-width, 160px);
   }
 
   .gallery-card[hidden] {

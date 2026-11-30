@@ -19,6 +19,7 @@ type PickerOptions = {
   libraryId: number;
   scopeKey: string;
   onChanged?: (nodeIds: readonly number[]) => void;
+  onCreated: (tag: TagItem) => void;
   onSelect?: (tag: TagItem) => void;
 };
 
@@ -55,14 +56,14 @@ function captureOperationScope(controller: AbortController) {
   return () => !controller.signal.aborted && token === auth.getToken() && username === auth.getUsername();
 }
 
-export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onSelect }: PickerOptions) {
+export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, onSelect }: PickerOptions) {
   const [fallback, setFallback] = useState<Fallback | null>(null);
   const active = useRef<AbortController | null>(null);
   const overlay = useRef<OverlaySession<'file-label-picker'> | null>(null);
   const fallbackRef = useRef<Fallback | null>(null);
   const nextFallbackKey = useRef(0);
-  const callbacks = useRef({ onChanged, onSelect });
-  useLayoutEffect(() => { callbacks.current = { onChanged, onSelect }; }, [onChanged, onSelect]);
+  const callbacks = useRef({ onChanged, onCreated, onSelect });
+  useLayoutEffect(() => { callbacks.current = { onChanged, onCreated, onSelect }; }, [onChanged, onCreated, onSelect]);
 
   useLayoutEffect(() => () => {
     active.current?.abort();
@@ -169,7 +170,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onSelect }:
               if (!checked || !tag.presetKey || nodeIds.length === 0) continue;
               const materializedTag = await createFileLabel(libraryId, tag);
               if (!isCurrent()) return;
-              callbacks.current.onChanged?.([]);
+              callbacks.current.onCreated(materializedTag);
               tag = materializedTag;
               presets = presets.map(preset => preset.presetKey === materializedTag.presetKey ? materializedTag : preset);
               known.set(tag.id, tag);
@@ -185,7 +186,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onSelect }:
               color: draft.customColor,
             });
             if (!isCurrent()) return;
-            callbacks.current.onChanged?.([]);
+            callbacks.current.onCreated(tag);
             if (nodeIds.length === 0) {
               Toast.success('标签已创建');
               return;
@@ -238,7 +239,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onSelect }:
       if (preset.id < 0) {
         preset = await createFileLabel(libraryId, preset);
         if (!isCurrent()) return;
-        callbacks.current.onChanged?.([]);
+        callbacks.current.onCreated(preset);
       }
 
       const { updated, unresolved } = await applyFileLabelChanges(

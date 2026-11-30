@@ -39,7 +39,11 @@ it.each([
   const togglePreset = vi.fn();
   const openMenu = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>()
     .mockResolvedValue({ type: 'action', key: 'file-labels' });
-  vi.stubGlobal('window', { electronDirectoryMenu: { open: openMenu, cancel: vi.fn().mockResolvedValue(true) } });
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    electronDirectoryMenu: { open: openMenu, cancel: vi.fn().mockResolvedValue(true) },
+  });
   await act(async () => {
     viewer = TestRenderer.create(
       <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker: {

@@ -2,20 +2,6 @@ import styled from 'styled-components'
 import { interactiveItemStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
 import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
 
-export const DIRECTORY_SECTION_FONT_SIZE = '13px';
-
-export const DirectorySectionHeading = styled.h2`
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--app-text-secondary);
-  font-size: ${DIRECTORY_SECTION_FONT_SIZE};
-  font-weight: 600;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
 export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   ${fileNodeIconStyles}
   position: relative;
@@ -135,6 +121,10 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     min-width: max(100%, var(--tree-content-min-width, 0px));
     width: auto;
     font-size: 13px;
+  }
+
+  .custom-tree-wrapper[data-expanded='false'] {
+    min-width: 100%;
   }
 
   /* 全局覆盖 Semi Tree 的字体大小 */

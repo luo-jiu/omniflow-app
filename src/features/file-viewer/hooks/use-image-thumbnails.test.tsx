@@ -29,8 +29,9 @@ async function show(
   scopeKey = 'gallery:40:session:1',
   libraryId = 3,
   variant?: Parameters<typeof useImageThumbnails>[0]['variant'],
+  allowOriginalFallback?: boolean,
 ) {
-  const view = <Probe scopeKey={scopeKey} libraryId={libraryId} targetIds={targetIds} variant={variant} />;
+  const view = <Probe scopeKey={scopeKey} libraryId={libraryId} targetIds={targetIds} variant={variant} allowOriginalFallback={allowOriginalFallback} />;
   await act(async () => {
     if (renderer) renderer.update(view);
     else renderer = TestRenderer.create(view);
@@ -82,6 +83,19 @@ describe('useImageThumbnails', () => {
     await complete(13);
     expect(fetchThumbnail).toHaveBeenLastCalledWith(3, 20);
     expect(fetchThumbnail.mock.calls.map(([, nodeId]) => nodeId)).toEqual([11, 12, 13, 14, 21, 20]);
+  });
+
+  it('keeps a completed frame while paused and defers queued loads until the view returns', async () => {
+    const complete = pendingRequests();
+    const props = { scopeKey: 'labels:42', libraryId: 3, targetIds: [11, 12, 13, 14, 15] };
+    await act(async () => { renderer = TestRenderer.create(<Probe {...props} />); });
+    await act(async () => { renderer!.update(<Probe {...props} paused />); });
+    await complete(11);
+    const url = readyUrl(11);
+    expect(fetchThumbnail).toHaveBeenCalledTimes(4);
+    await act(async () => { renderer!.update(<Probe {...props} />); });
+    expect(fetchThumbnail).toHaveBeenLastCalledWith(3, 15);
+    expect(readyUrl(11)).toBe(url);
   });
 
   it('keeps successful thumbnails across scroll and a paused range and revokes them when the scope changes', async () => {
@@ -157,6 +171,16 @@ describe('useImageThumbnails', () => {
     await show([1], 'other archive', 3, 'grid');
     expect(result.thumbnails.get(1)?.status).toBe('fallback');
     expect(revokeUrl).not.toHaveBeenCalled();
+  });
+
+  it('keeps aspect-preserving thumbnails without serving the original when fallback is disabled', async () => {
+    fetchThumbnail.mockResolvedValueOnce(null).mockResolvedValueOnce(thumbnail);
+    await show([1, 2], 'label results', 3, 'cover', false);
+
+    expect(result.thumbnails.get(1)?.status).toBe('fallback');
+    expect(readyUrl(2)).toBe('blob:thumbnail-1');
+    expect(fetchThumbnail.mock.calls).toEqual([[3, 1, 'cover'], [3, 2, 'cover']]);
+    expect(getFileLink).not.toHaveBeenCalled();
   });
 
   it('rejects errors from replaced URLs and stops after one automatic decode retry', async () => {

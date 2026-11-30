@@ -4,6 +4,7 @@ export const TREE_REFRESH_DIRECTORY_EVENT = 'omniflow:tree-refresh-directory';
 export interface TreeLocateNodeDetail {
   libraryId: number;
   nodeId: number;
+  expandDirectory?: boolean;
 }
 
 export interface TreeRefreshDirectoryDetail {
@@ -18,6 +19,7 @@ export function locateNodeInDirectoryTree(detail: TreeLocateNodeDetail) {
     detail: {
       libraryId: Number(detail.libraryId),
       nodeId: Number(detail.nodeId),
+      ...(detail.expandDirectory ? { expandDirectory: true } : {}),
     },
   }));
 }

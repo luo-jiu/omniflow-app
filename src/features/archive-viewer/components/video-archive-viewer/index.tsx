@@ -15,17 +15,17 @@ import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-vie
 import {
   getLibraryVideoDurationsRevision,
   readLibraryVideoDuration,
+  readLibraryVideoResumeObservation,
   recordLibraryVideoDuration,
   subscribeLibraryVideoDurations,
 } from '@/features/file-viewer/services/video-duration-observations';
 import { VideoArchiveViewerWrapper } from './style';
+import { VideoArchiveInlinePreview } from './VideoArchiveInlinePreview';
 import { useFileViewer } from '@/hooks/useFileViewer';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
-import { useArchiveViewMode } from '../../hooks/useArchiveViewMode';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
-import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
@@ -66,6 +66,8 @@ interface VideoArchiveCard {
   videoPreviewUrl: string | null;
   subtitleCount: number;
   durationSeconds?: number;
+  resumePositionSeconds?: number;
+  playbackProgressUpdatedAt?: string;
 }
 
 interface VideoArchiveViewerProps {
@@ -119,6 +121,8 @@ function mapVideoArchiveCards(
       Number(item.subtitleCount ?? 0),
       matchName ? sidecarIndex.subtitlesByName.get(matchName)?.length ?? 0 : 0,
     );
+    const durationSeconds = Number(item.durationSeconds);
+    const resumePositionSeconds = Number(item.resumePositionSeconds);
     return {
       id: cardId,
       mediaNodeId,
@@ -129,7 +133,9 @@ function mapVideoArchiveCards(
       coverUrl: null,
       videoPreviewUrl: null,
       subtitleCount,
-      durationSeconds: Number(item.durationSeconds ?? 0) > 0 ? Number(item.durationSeconds) : undefined,
+      durationSeconds: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : undefined,
+      resumePositionSeconds: Number.isFinite(resumePositionSeconds) && resumePositionSeconds >= 2 ? resumePositionSeconds : undefined,
+      playbackProgressUpdatedAt: item.playbackProgressUpdatedAt,
     };
   });
 }
@@ -301,15 +307,19 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   tabId,
 }) => {
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
-  const { viewportRef, wrapperStyle } = useArchiveCardGrid({
+  const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 275,
     gridGap: 15,
+    zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'video_archive' },
   });
-  const { viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveViewMode(viewportRef);
   const isList = viewMode === 'list';
-  const canSelectCard = viewMode !== 'grid';
+  const isDetailed = viewMode === 'grid';
+  const canSelectCard = !isDetailed;
+  const subscribeVideoObservations = useCallback((listener: () => void) => (
+    active ? subscribeLibraryVideoDurations(listener) : () => undefined
+  ), [active]);
   useSyncExternalStore(
-    subscribeLibraryVideoDurations,
+    subscribeVideoObservations,
     getLibraryVideoDurationsRevision,
     getLibraryVideoDurationsRevision,
   );
@@ -334,10 +344,19 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const [hasMore, setHasMore] = useState(false);
   const [sessionRestoreRevision, setSessionRestoreRevision] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
+  const [inlinePreviewCardId, setInlinePreviewCardId] = useState<number | null>(null);
   const [renameDialogVisible, setRenameDialogVisible] = useState(false);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [renameTargetCard, setRenameTargetCard] = useState<VideoArchiveCard | null>(null);
   const [renameInput, setRenameInput] = useState('');
+
+  const changeInlinePreview = useCallback((cardId: number, shouldPlay: boolean) => {
+    setInlinePreviewCardId(current => shouldPlay ? cardId : current === cardId ? null : current);
+  }, []);
+
+  useEffect(() => {
+    setInlinePreviewCardId(null);
+  }, [accountScope, active, contentRevision, folderNodeId, libraryId, reloadToken, viewMode]);
 
   useEffect(() => {
     if (active) return;
@@ -786,6 +805,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   }, [libraryId, loadPlaylistItemSubtitleSources]);
 
   const handleOpenCard = useCallback(async (card: VideoArchiveCard) => {
+    setInlinePreviewCardId(null);
     if (!libraryId) {
       Toast.error('当前库参数异常');
       return;
@@ -1019,7 +1039,19 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                 const observedDuration = isCollection
                   ? undefined
                   : readLibraryVideoDuration(accountScope, libraryId, card.mediaNodeId);
-                const summaryText = isCollection ? '合集' : formatVideoDuration(observedDuration ?? card.durationSeconds);
+                const durationSeconds = observedDuration ?? card.durationSeconds;
+                const summaryText = isCollection ? '合集' : formatVideoDuration(durationSeconds);
+                const showDetails = isDetailed && !isCollection;
+                const observedResume = showDetails ? readLibraryVideoResumeObservation(accountScope, libraryId, card.mediaNodeId) : undefined;
+                const pageProgressTime = showDetails ? Date.parse(card.playbackProgressUpdatedAt ?? '') : Number.NaN;
+                const resumePosition = observedResume && (Number.isNaN(pageProgressTime) || observedResume.updatedAt >= pageProgressTime)
+                  ? observedResume.positionSeconds ?? undefined
+                  : showDetails ? card.resumePositionSeconds : undefined;
+                const resumeText = durationSeconds !== undefined && resumePosition !== undefined && resumePosition >= durationSeconds
+                  ? null
+                  : formatVideoDuration(resumePosition);
+                const hasWatchHistory = observedResume !== undefined || Number.isFinite(pageProgressTime);
+                const watchStatus = resumeText ? `看到 ${resumeText}` : hasWatchHistory ? '暂无续播' : '未观看';
                 const summaryId = `${tabId}-video-summary-${card.id}`;
                 const summary = summaryText && (
                   <span id={summaryId} className="card-summary" title={isCollection ? undefined : '视频时长'}>
@@ -1089,8 +1121,18 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                           {isCollection ? <OutlineIcon name="video-list" inheritColor /> : <OutlineIcon name="play" variant="rounded" inheritColor />}
                         </div>
                       )}
-                      {!isList && summary}
-                      {viewMode === 'grid' && (
+                      {!isCollection && libraryId && card.mediaNodeId > 0 ? (
+                        <VideoArchiveInlinePreview
+                          accountScope={accountScope}
+                          libraryId={libraryId}
+                          cardId={card.id}
+                          mediaNodeId={card.mediaNodeId}
+                          title={card.title}
+                          active={active && inlinePreviewCardId === card.id}
+                          seekEnabled={isDetailed}
+                          onChange={changeInlinePreview}
+                        />
+                      ) : isCollection && isDetailed && (
                         <button
                           type="button"
                           className="card-play"
@@ -1104,12 +1146,18 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                           <OutlineIcon name="play" variant="rounded" inheritColor />
                         </button>
                       )}
+                      {!isList && summary}
                     </div>
                     <div className="card-meta">
                       <div className="card-title-line">
                         <p className="card-title" title={card.title}>{card.title}</p>
                         {isList && <FileLabelDots tags={labels} />}
                       </div>
+                      {showDetails && (
+                        <p className="card-watch-status" data-resumable={Boolean(resumeText)} title={watchStatus}>
+                          {watchStatus}
+                        </p>
+                      )}
                       {isList && summary}
                     </div>
                     {!isList && <CardFileLabelDots tags={labels} />}
@@ -1127,9 +1175,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         )}
       </div>
 
-      <FloatingViewerDock label="视频归档" title={title} icon="archive" detail={hasLoadedList ? <>共 {total} 项</> : null}>
-        <ArchiveViewModeSwitch mode={viewMode} onChange={changeViewMode} />
-      </FloatingViewerDock>
+      <ArchiveViewModeSwitch active={active} label="视频归档" title={title} mode={viewMode} onChange={changeViewMode} total={hasLoadedList ? total : undefined} />
 
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
 

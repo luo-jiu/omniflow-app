@@ -15,6 +15,8 @@ interface ImageThumbnailOptions {
   libraryId: number | null;
   targetIds: readonly number[];
   variant?: ImageThumbnailVariant;
+  allowOriginalFallback?: boolean;
+  paused?: boolean;
 }
 
 type ThumbnailEntry =
@@ -38,6 +40,8 @@ function createThumbnailQueue() {
   let scopeKey: string | null = null;
   let libraryId: number | null = null;
   let variant: ImageThumbnailVariant = 'grid';
+  let allowOriginalFallback = false;
+  let paused = false;
   let generation = 0;
   let dirty = false;
   let snapshot: ThumbnailSnapshot = { scopeKey, libraryId, thumbnails: EMPTY_THUMBNAILS };
@@ -101,7 +105,7 @@ function createThumbnailQueue() {
           objectUrl: true,
           canRetry,
         });
-      } else if (requestVariant === 'cover') {
+      } else if (requestVariant === 'cover' && allowOriginalFallback) {
         // 兼容旧版服务端和不支持生成小图的封面，沿用同一队列的并发和缓存上限。
         const url = await getFileLink(nodeId, requestLibraryId, 120);
         if (entries.get(nodeId) !== entry) return;
@@ -124,7 +128,7 @@ function createThumbnailQueue() {
   }
 
   function pump() {
-    if (libraryId !== null) {
+    if (libraryId !== null && !paused) {
       for (const nodeId of targets) {
         if (inFlight.size >= MAX_REQUESTS) break;
         const entry = entries.get(nodeId);
@@ -155,13 +159,15 @@ function createThumbnailQueue() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    update({ scopeKey: key, libraryId: id, targetIds, variant: nextVariant = 'grid' }: ImageThumbnailOptions) {
+    update({ scopeKey: key, libraryId: id, targetIds, variant: nextVariant = 'grid', allowOriginalFallback: originalFallback = false, paused: nextPaused = false }: ImageThumbnailOptions) {
       if (!hasScope(key, id)) {
         clear();
         scopeKey = key;
         libraryId = id;
         variant = nextVariant;
+        allowOriginalFallback = originalFallback;
       }
+      paused = nextPaused;
       const previousTargets = targets;
       targets = new Set(id === null ? [] : targetIds);
       for (const [nodeId, entry] of entries) {
@@ -203,12 +209,14 @@ function createThumbnailQueue() {
   };
 }
 
-export function useImageThumbnails({ scopeKey: key, libraryId, targetIds, variant = 'grid' }: ImageThumbnailOptions) {
-  const scopeKey = JSON.stringify([key, variant]);
+export function useImageThumbnails({ scopeKey: key, libraryId, targetIds, variant = 'grid', allowOriginalFallback = variant === 'cover', paused = false }: ImageThumbnailOptions) {
+  const scopeKey = JSON.stringify([key, variant, allowOriginalFallback]);
   const [queue] = useState(createThumbnailQueue);
   const snapshot = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   useEffect(() => () => queue.dispose(), [queue]);
-  useEffect(() => { queue.update({ scopeKey, libraryId, targetIds, variant }); }, [queue, scopeKey, libraryId, targetIds, variant]);
+  useEffect(() => {
+    queue.update({ scopeKey, libraryId, targetIds, variant, allowOriginalFallback, paused });
+  }, [queue, scopeKey, libraryId, targetIds, variant, allowOriginalFallback, paused]);
 
   const retryThumbnail = useCallback((nodeId: number) => queue.retry(scopeKey, libraryId, nodeId), [queue, scopeKey, libraryId]);
   const thumbnailLoadFailed = useCallback((nodeId: number, url: string) => queue.loadFailed(scopeKey, libraryId, nodeId, url), [queue, scopeKey, libraryId]);

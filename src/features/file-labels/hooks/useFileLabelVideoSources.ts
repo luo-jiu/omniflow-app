@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import { batchGetFileLinks } from '@/features/file-explorer/services/file.api';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 import type { FileLabelResult } from '../services/file-label-results.api';
@@ -14,7 +14,7 @@ export function isFileLabelVideoPreviewSupported(node: FileLabelResult) {
     && (VIDEO_EXTENSIONS.has(extension?.toLowerCase() ?? '') || VIDEO_TYPES.has(node.mimeType?.split(';')[0].trim().toLowerCase() ?? ''));
 }
 
-export type VideoSourceUpdate = { visible: boolean; url?: string; failed?: boolean };
+export type VideoSourceUpdate = { visible: boolean; url?: string; failed?: boolean; poster?: HTMLCanvasElement };
 type ObservedCard = {
   element: HTMLElement;
   id: number;
@@ -23,9 +23,10 @@ type ObservedCard = {
   loading: boolean;
   url?: string;
   expires: number;
+  posterKey?: string;
 };
 
-function createVideoSources(libraryId: number) {
+function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasElement>, active: boolean) {
   const cards = new Map<Element, ObservedCard>();
   const waiting = new Set<ObservedCard>();
   const decoding = new Map<ObservedCard, ReturnType<typeof setTimeout>>();
@@ -47,11 +48,22 @@ function createVideoSources(libraryId: number) {
     }, COVER_TIMEOUT_MS));
     card.update({ visible: true, url: card.url });
   }
+  function showCachedPoster(card: ObservedCard) {
+    if (!card.posterKey) return false;
+    const poster = posters.get(card.posterKey);
+    if (!poster) return false;
+    posters.delete(card.posterKey);
+    posters.set(card.posterKey, poster);
+    card.update({ visible: true, poster });
+    return true;
+  }
   function pump() {
     // Reserve one extra decoder for a user pressing play while other posters load.
     if (preferred && waiting.has(preferred) && decoding.size < COVER_CONCURRENCY + 1) startFrame(preferred);
     for (const card of waiting) {
       if (decoding.size >= COVER_CONCURRENCY) break;
+      // Expanded folders can show the same tagged file in two visible rows.
+      if (card.posterKey && [...decoding.keys()].some(active => active.posterKey === card.posterKey)) continue;
       startFrame(card);
     }
   }
@@ -60,22 +72,24 @@ function createVideoSources(libraryId: number) {
     if (!missing.length) return;
     missing.forEach(card => { card.loading = true; });
     const expires = Date.now() + 55 * 60_000;
-    const links = await batchGetFileLinks({ libraryId, nodeIds: missing.map(card => card.id), expiry: 60 })
+    const links = await batchGetFileLinks({ libraryId, nodeIds: [...new Set(missing.map(card => card.id))], expiry: 60 })
       .catch(() => new Map<number, string>());
     for (const card of missing) {
       if (cards.get(card.element) !== card) continue;
       card.loading = false;
       card.url = links.get(card.id);
       card.expires = expires;
-      if (!card.visible) continue;
+      if (!card.visible || showCachedPoster(card)) continue;
       if (card.url) waiting.add(card);
       else card.update({ visible: true, failed: true });
     }
     pump();
   }
   return {
-    observe(element: HTMLElement, id: number, update: ObservedCard['update']) {
-      cards.set(element, { element, id, update, loading: false, expires: 0 });
+    getPoster(key: string) { return posters.get(key); },
+    observe(element: HTMLElement, id: number, update: ObservedCard['update'], posterKey?: string) {
+      if (!active) return;
+      cards.set(element, { element, id, update, posterKey, loading: false, expires: 0 });
       if (!observer && typeof IntersectionObserver !== 'undefined') {
         observer = new IntersectionObserver(entries => {
           const missing: ObservedCard[] = [];
@@ -86,8 +100,10 @@ function createVideoSources(libraryId: number) {
             if (!card.visible) {
               release(card);
               card.update({ visible: false });
-            } else if (card.url && card.expires > Date.now()) waiting.add(card);
-            else missing.push(card);
+            } else if (!showCachedPoster(card)) {
+              if (card.url && card.expires > Date.now()) waiting.add(card);
+              else missing.push(card);
+            }
           }
           pump();
           for (let i = 0; i < missing.length; i += 100) void load(missing.slice(i, i + 100));
@@ -112,6 +128,21 @@ function createVideoSources(libraryId: number) {
         void load([card]);
       } else pump();
     },
+    cachePoster(element: HTMLElement, poster: HTMLCanvasElement) {
+      const card = cards.get(element);
+      if (!card?.visible || !card.posterKey || !decoding.has(card)) return;
+      posters.set(card.posterKey, poster);
+      if (posters.size > 64) posters.delete(posters.keys().next().value!);
+      release(card);
+      card.update({ visible: true, poster });
+      for (const queued of waiting) {
+        if (queued.posterKey === card.posterKey) {
+          waiting.delete(queued);
+          queued.update({ visible: true, poster });
+        }
+      }
+      pump();
+    },
     frameSettled(element: HTMLElement) {
       const card = cards.get(element);
       if (!card) return;
@@ -121,6 +152,11 @@ function createVideoSources(libraryId: number) {
   };
 }
 
-export function useFileLabelVideoSources(libraryId: number, active: boolean) {
-  return useMemo(() => active ? createVideoSources(libraryId) : null, [libraryId, active]);
+export function useFileLabelVideoSources(libraryId: number, active: boolean, revision = 0, retainPreviews = active) {
+  // A refreshed result set can contain replaced media under the same node ID.
+  const posters = useMemo(() => retainPreviews ? new Map<string, HTMLCanvasElement>() : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [libraryId, revision, retainPreviews]);
+  useLayoutEffect(() => () => posters?.clear(), [posters]);
+  return useMemo(() => posters ? createVideoSources(libraryId, posters, active) : null, [libraryId, posters, active]);
 }

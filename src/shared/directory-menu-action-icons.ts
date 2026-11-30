@@ -15,6 +15,8 @@ export const DIRECTORY_MENU_ACTION_PATHS = {
   'upload-file': [...ROUNDED_FILE_WITH_BADGE_PATHS, uploadBadge],
   'upload-folder': [ROUNDED_FOLDER_WITH_BADGE_PATH, uploadBadge],
   rename: ROUNDED_OUTLINE_PATHS.pencil,
+  lock: ROUNDED_OUTLINE_PATHS.lock,
+  unlock: ROUNDED_OUTLINE_PATHS.unlock,
   props: ROUNDED_OUTLINE_PATHS.info,
   'file-labels': ['M2.8 7.15 7.27 2.7q.5-.5 1.21-.5h4.26q1.08 0 1.08 1.08v4.2q0 .72-.5 1.22l-4.46 4.48q-.78.78-1.56 0L2.8 8.71q-.78-.78 0-1.56Z', 'M10.95 5.06h.01'],
   download: ROUNDED_OUTLINE_PATHS.download,
@@ -34,6 +36,7 @@ export const DIRECTORY_MENU_ACTION_PATHS = {
     'M6.3 5.95q0-.6.5-.28l3 1.98q.54.35 0 .7l-3 1.98q-.5.32-.5-.28z',
   ],
   refresh: ROUNDED_OUTLINE_PATHS['rotate-right'],
+  'release-workspace': ROUNDED_OUTLINE_PATHS.close,
   'migrate-storage': [
     'M3.25 2.05h9.1a1.5 1.5 0 0 1 1.5 1.5v1.45a1.5 1.5 0 0 1-1.5 1.5h-9.1A1.5 1.5 0 0 1 1.75 5V3.55a1.5 1.5 0 0 1 1.5-1.5z',
     'M7.25 8.2h-4a1.5 1.5 0 0 0-1.5 1.5v1.45a1.5 1.5 0 0 0 1.5 1.5h4M4.2 4.28h.01m-.01 6.15h.01',

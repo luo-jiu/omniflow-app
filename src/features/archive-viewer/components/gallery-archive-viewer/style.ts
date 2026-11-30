@@ -50,7 +50,7 @@ export const GalleryArchiveViewerWrapper = styled.div`
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 220px;
+    contain-intrinsic-size: 0 calc(220px * var(--archive-card-zoom, 1));
     ${focusVisibleStyles}
   }
 

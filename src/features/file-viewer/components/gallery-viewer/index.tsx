@@ -50,6 +50,7 @@ import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { useImageWheelGesture } from '@/features/file-viewer/hooks/use-image-wheel-gesture';
+import { useCardGridZoom } from '@/hooks/useCardGridZoom';
 import { API_CONFIG } from '@/config/api';
 
 interface GalleryViewerProps {
@@ -454,17 +455,18 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function resolveGridLayout(viewportWidth: number) {
+function resolveGridLayout(viewportWidth: number, scale: number) {
   const contentWidth = Math.max(Math.floor(viewportWidth - GRID_HORIZONTAL_PADDING), 0);
-  const minCardWidth = Math.ceil(GRID_BASE_CARD_WIDTH * GRID_MIN_CARD_SCALE);
+  const targetCardWidth = Math.round(GRID_BASE_CARD_WIDTH * scale);
+  const minCardWidth = Math.ceil(targetCardWidth * GRID_MIN_CARD_SCALE);
   if (contentWidth <= 0) {
-    return { cardWidth: GRID_BASE_CARD_WIDTH, columns: 1 };
+    return { cardWidth: targetCardWidth, columns: 1 };
   }
   const columns = Math.max(1, Math.floor((contentWidth + GRID_GAP) / (minCardWidth + GRID_GAP)));
   const computedWidth = (contentWidth - (columns - 1) * GRID_GAP) / columns;
   const cardWidth = columns === 1
-    ? Math.max(1, Math.min(GRID_BASE_CARD_WIDTH, contentWidth))
-    : clamp(Math.floor(computedWidth), minCardWidth, GRID_BASE_CARD_WIDTH);
+    ? Math.max(1, Math.min(targetCardWidth, contentWidth))
+    : clamp(Math.floor(computedWidth), minCardWidth, targetCardWidth);
   return { cardWidth, columns };
 }
 
@@ -694,7 +696,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     },
   }), [captureGallerySnapshot, libraryId, restoreGallerySnapshot, tabId]);
 
-  const { notifyRetentionChanged } = useViewerSession({
+  const { markInteracted, notifyRetentionChanged } = useViewerSession({
     accountScope,
     active,
     adapter: sessionAdapter,
@@ -706,6 +708,19 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     tabId,
     viewerKind: 'gallery',
   });
+
+  const preserveGridAnchorForZoom = useCallback(() => {
+    markInteracted();
+    pendingGridRestoreRef.current ??= captureGallerySnapshot();
+    if (gridRestoreFrameRef.current !== null) {
+      window.cancelAnimationFrame(gridRestoreFrameRef.current);
+      gridRestoreFrameRef.current = null;
+    }
+  }, [captureGallerySnapshot, markInteracted]);
+  const gridZoomScale = useCardGridZoom({
+    active: active && activeIndex === null && !loading && !error && !fallback,
+    accountScope, libraryId, folderNodeId, viewerKind: 'gallery',
+  }, 'grid', preserveGridAnchorForZoom);
 
   useEffect(() => {
     let pinMask = readOwnedFloatingVideoRetentionPinMask(
@@ -1103,7 +1118,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     if (activeIndex !== null) return;
     const grid = gridScrollRef.current;
     if (!grid) return;
-    const layout = resolveGridLayout(grid.clientWidth);
+    const layout = resolveGridLayout(grid.clientWidth, gridZoomScale);
     const viewportHeight = grid.clientHeight;
     gridCardWidthRef.current = layout.cardWidth;
     gridColumnCountRef.current = layout.columns;
@@ -1143,13 +1158,13 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       gridScrollRatioRef.current = maxScrollable > 0 ? nextScrollTop / maxScrollable : null;
       setGridScrollTop(nextScrollTop);
     });
-  }, [activeIndex, gridCardWidth, gridColumnCount, gridViewportHeight, items]);
+  }, [activeIndex, gridCardWidth, gridColumnCount, gridViewportHeight, gridZoomScale, items]);
 
   useEffect(() => {
     const grid = gridScrollRef.current;
     if (!grid || activeIndex !== null) return undefined;
     const updateMetrics = () => {
-      const { cardWidth, columns } = resolveGridLayout(grid.clientWidth);
+      const { cardWidth, columns } = resolveGridLayout(grid.clientWidth, gridZoomScale);
       gridCardWidthRef.current = cardWidth;
       gridColumnCountRef.current = columns;
       setGridViewportHeight(grid.clientHeight);
@@ -1162,7 +1177,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [activeIndex, items.length]);
+  }, [activeIndex, gridZoomScale, items.length]);
 
   useEffect(() => () => {
     if (gridScrollFrameRef.current !== null) {
@@ -1760,9 +1775,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             <div
               className="gallery-grid-content"
               style={{
+                '--gallery-grid-card-width': `${gridCardWidth}px`,
                 gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, ${gridCardWidth}px))`,
                 transform: `translateY(${gridWindow.offsetTop}px)`,
-              }}
+              } as React.CSSProperties}
             >
               {gridCardIndices.map((index) => {
                 const item = items[index];

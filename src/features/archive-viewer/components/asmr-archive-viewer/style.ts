@@ -25,9 +25,11 @@ export const AsmrArchiveViewerWrapper = styled.div`
     min-height: 0;
     overflow: auto;
     scrollbar-gutter: stable;
-    padding: 13px 13px 64px;
+    padding: 13px;
     ${workspaceScrollbarStyles}
   }
+
+  &:has(> [data-placement='bottom']) > .table-surface { padding-block-end: 64px; }
 
   .state-wrap {
     min-height: 121px;
@@ -63,7 +65,7 @@ export const AsmrArchiveViewerWrapper = styled.div`
     cursor: pointer;
     contain: layout paint style;
     content-visibility: auto;
-    contain-intrinsic-size: 0 300px;
+    contain-intrinsic-size: 0 calc(300px * var(--archive-card-zoom, 1));
   }
 
   .card-cover {

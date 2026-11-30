@@ -9,17 +9,18 @@ export const archiveCompactLayoutStyles = css`
 
     .archive-card {
       box-sizing: border-box;
-      max-inline-size: 320px;
+      max-inline-size: calc(var(--archive-grid-card-max-width, 320px) * var(--archive-card-zoom, 1));
     }
   }
 
   &[data-view-mode='compact'] {
-    --archive-compact-card-width: 168px;
+    --archive-compact-base-width: 168px;
+    --archive-compact-card-width: calc(var(--archive-compact-base-width) * var(--archive-card-zoom, 1));
     --archive-compact-cover-ratio: 16 / 9;
     --archive-compact-meta-height: 46px;
 
     &[data-cover-orientation='portrait'] {
-      --archive-compact-card-width: 132px;
+      --archive-compact-base-width: 132px;
       --archive-compact-cover-ratio: 2 / 3;
     }
 

@@ -437,8 +437,10 @@ function createWindow() {
   return win
 }
 
+let mainIpc: ReturnType<typeof registerIpcHandlers> | undefined
 const appGracefulShutdown = createAppGracefulShutdown({
   cleanup: async () => {
+    const revokingLibraryUnlocks = mainIpc?.revokeLibraryUnlocks()
     agentWorkspaceRendering.shutdown()
     appUpdateService.dispose()
     await embeddedBrowserMainController.dispose()
@@ -453,6 +455,7 @@ const appGracefulShutdown = createAppGracefulShutdown({
     disposePluginCommandService()
     disposeAgentPluginService()
     await clearFileTransferRuntime()
+    await revokingLibraryUnlocks
     await disposeAgentShellServiceRuntime()
     if (!agentSettled) {
       agentSettled = await agentOrchestrator.shutdown(1_000)
@@ -523,7 +526,7 @@ app.whenReady().then(async () => {
   await agentMediaArtifactStore.sweepExpired().catch((error) => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
-  registerIpcHandlers({ getMainWindow: () => mainWindow })
+  mainIpc = registerIpcHandlers({ getMainWindow: () => mainWindow })
   registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow })
   registerPdfFileActions({
     getMainWindow: () => mainWindow,
@@ -533,7 +536,7 @@ app.whenReady().then(async () => {
     const manager = new PluginManager(path.join(app.getPath('userData'), 'plugins-v1'), path.join(process.env.APP_ROOT, 'dist-plugins/csv'), process.env.OMNIFLOW_DISABLE_THIRD_PARTY === '1' || app.commandLine.hasSwitch('disable-third-party-plugins'))
     await manager.initialize()
     registerPluginManagementIpc(manager, () => mainWindow)
-    registerFirstPartyViewer(() => mainWindow, { manager })
+    registerFirstPartyViewer(() => mainWindow, { manager, libraryUnlockProof: mainIpc.libraryUnlockProof })
     configureAgentPluginService({ manager, getMainWindow: () => mainWindow })
     registerPluginCommandIpc(manager, () => mainWindow, path.join(app.getPath('userData'), 'plugin-command-history-v1.json'))
     registerPluginWorkspaceIpc(manager, () => mainWindow)

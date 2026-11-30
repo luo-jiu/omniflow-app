@@ -1,6 +1,6 @@
 import styled from 'styled-components';
 import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
-import { focusVisibleStyles, interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { focusVisibleStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 
 export const ResultsFrame = styled.section`
@@ -12,24 +12,18 @@ export const ResultsFrame = styled.section`
   block-size: 100%;
   container: file-label-results / inline-size;
   color: var(--app-text);
+
+  &[hidden] { display: none; }
 `;
 
-export const ResultsToolbar = styled.header`
+export const ResultsPathBar = styled.header`
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  height: 45px;
+  height: 36px;
   padding: 0 12px 0 8px;
   box-sizing: border-box;
   border-bottom: 1px solid var(--app-border);
-
-  @container file-label-results (width < 350px) {
-    height: auto;
-    min-height: 45px;
-    flex-wrap: wrap;
-    padding-block: 6px;
-  }
 `;
 
 export const ResultsBreadcrumb = styled.nav`
@@ -96,70 +90,6 @@ export const ResultsBreadcrumb = styled.nav`
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-`;
-
-export const ResultSearch = styled.label`
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 1 168px;
-  margin-inline-start: auto;
-  min-width: 84px;
-  height: 28px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-small);
-  background: var(--app-bg-input);
-
-  input {
-    width: 100%;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--app-text);
-    font: inherit;
-    font-size: 12px;
-  }
-
-  &:focus-within { border-color: var(--app-focus-border); }
-
-  @container file-label-results (width < 350px) {
-    order: 1;
-    flex-basis: 100%;
-  }
-`;
-
-export const ViewModeGroup = styled.div`
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--app-radius-medium);
-  background: color-mix(in srgb, var(--app-text) 5%, transparent);
-
-  @container file-label-results (width < 350px) {
-    margin-inline-start: auto;
-  }
-`;
-
-export const IconButton = styled.button`
-  ${selectableItemStyles}
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--app-radius-small);
-  color: var(--app-text-secondary);
-  cursor: pointer;
-
-  &[data-selected='true'] { color: var(--app-accent); }
 `;
 
 export const ResultsScroll = styled.div`
@@ -363,10 +293,12 @@ export const PreviewSlot = styled.span`
 export const ResultIconSlot = styled.span`
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  --file-label-preview-size: 20px;
+  width: 20px;
+  height: 20px;
   flex: none;
-
+  .file-label-thumbnail, canvas { max-width: 20px; max-height: 20px; object-fit: contain; border-radius: 3px; }
+  .file-label-video-poster { display: grid; place-items: center; }
   .tree-file-type-icon { width: 16px; height: 16px; object-fit: contain; }
 `;
 

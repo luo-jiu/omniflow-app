@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, Popover, Toast } from '@douyinfe/semi-ui'
 import OutlineIcon from '@/components/ui/outline-icon'
+import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu'
 
 import LibraryWrapper, {
   ContentRow,
@@ -22,7 +23,6 @@ import { useAuth } from '@/hooks/useAuth'
 import QuickAccessSidebar from './components/quick-access-sidebar'
 import type { QuickAccessMode } from './components/quick-access-sidebar'
 import LibraryCard from './components/library-card'
-import LibraryContextMenu from './components/library-context-menu'
 import LibraryCreateModal from './components/library-create-modal'
 import type { Library } from "@/features/file-explorer/services/file.api"
 import { useMediaEntries } from '@/hooks/useMediaRegistry'
@@ -38,18 +38,9 @@ import type {
 import { disposeLibraryWorkspace } from '@/features/workspace-resource-release'
 import { useViewerAccountScope } from '@/features/file-viewer/session'
 import { openCompactConfirm } from '@/components/ui/compact-confirm'
+import { API_CONFIG } from '@/config/api'
+import { libraryAccessApi } from '@/service/library-access.api'
 
-type MenuState = {
-  visible: boolean
-  x: number
-  y: number
-  mode: 'library' | 'blank'
-  library: Library | null
-}
-
-const MENU_WIDTH = 300
-const MENU_HEIGHT = 200
-const PADDING = 10
 type LibrarySystemView = Extract<SystemWorkspaceView, 'settings' | 'profile' | 'resource-monitor'>
 
 const LibraryPage: React.FC = () => {
@@ -70,13 +61,6 @@ const LibraryPage: React.FC = () => {
 
   const [createVisible, setCreateVisible] = useState(false)
   const [createName, setCreateName] = useState('')
-  const [menu, setMenu] = useState<MenuState>({
-    visible: false,
-    x: 0,
-    y: 0,
-    mode: 'blank',
-    library: null,
-  })
   const [editingLibraryId, setEditingLibraryId] = useState<number | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [renamingLibraryId, setRenamingLibraryId] = useState<number | null>(null)
@@ -84,8 +68,9 @@ const LibraryPage: React.FC = () => {
   const [librarySystemView, setLibrarySystemView] = useState<LibrarySystemView | null>(null)
   const [librarySettingsSection, setLibrarySettingsSection] = useState<SettingsWorkspaceSection>('home')
 
-  const wrapperRef = useRef<HTMLDivElement>(null)
   const renameSubmitRef = useRef<number | null>(null)
+  const accessIntent = useRef(0)
+  useLayoutEffect(() => () => { accessIntent.current += 1 }, [viewerAccountScope, librarySystemView])
 
   const clearRenameDraft = () => {
     setEditingLibraryId(null)
@@ -144,35 +129,6 @@ const LibraryPage: React.FC = () => {
     setLibrarySettingsSection('home')
   }
 
-  // 关闭右键菜单：点击空白或 ESC
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      const menuEl = document.getElementById('library-context-menu')
-      if (menuEl && !menuEl.contains(e.target as Node)) {
-        setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))
-      }
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))
-      }
-    }
-    document.addEventListener('mousedown', onClick)
-    document.addEventListener('keydown', onEsc)
-    return () => {
-      document.removeEventListener('mousedown', onClick)
-      document.removeEventListener('keydown', onEsc)
-    }
-  }, [])
-
-  const preventSystemMenu = (e: React.MouseEvent) => e.preventDefault()
-
-  const clampToViewport = (x: number, y: number) => {
-    const maxX = window.innerWidth - MENU_WIDTH - PADDING
-    const maxY = window.innerHeight - MENU_HEIGHT - PADDING
-    return { x: Math.min(x, maxX), y: Math.min(y, maxY) }
-  }
-
   const editingLibrary = editingLibraryId === null
     ? null
     : libraries.find(library => library.id === editingLibraryId) ?? null
@@ -180,37 +136,13 @@ const LibraryPage: React.FC = () => {
     && editingLibrary !== null
     && (quickAccessMode !== 'favorites' || editingLibrary.starred)
 
-  const handleContextMenu = (e: React.MouseEvent, library: Library) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (isInlineRenameVisible || renameSubmitRef.current !== null) return
-    const { x, y } = clampToViewport(e.clientX, e.clientY)
-
-    if (menu.visible) {
-      setMenu(m => ({ ...m, visible: false }));
-      setTimeout(() => {
-        setMenu({ visible: true, x, y, mode: 'library', library });
-      }, 0);
-    } else {
-      setMenu({ visible: true, x, y, mode: 'library', library });
-    }
-  }
-
-  const handleBlankContextMenu = (e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (isInlineRenameVisible || renameSubmitRef.current !== null) return
-    const { x, y } = clampToViewport(e.clientX, e.clientY)
-    setMenu({ visible: true, x, y, mode: 'blank', library: null })
-  }
-
-  const handleMoreClick = (e: React.MouseEvent, library: Library) => {
-    e.stopPropagation()
-    if (isInlineRenameVisible || renameSubmitRef.current !== null) return
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const { x, y } = clampToViewport(rect.right, rect.bottom)
-    setMenu({ visible: true, x, y, mode: 'library', library })
-  }
+  const backendScope = API_CONFIG.BASE_URL
+  const menuScope = useMemo(() => ({ viewerAccountScope, backendScope, quickAccessMode, libraries }), [viewerAccountScope, backendScope, quickAccessMode, libraries])
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(
+    librarySystemView === null && !createVisible && !isInlineRenameVisible && renamingLibraryId === null,
+    menuScope,
+    null,
+  )
 
   const handleCreate = async () => {
     const success = await handleCreateLibrary(createName)
@@ -220,12 +152,10 @@ const LibraryPage: React.FC = () => {
     }
   }
 
-  const enterRename = () => {
+  const enterRename = (library: Library) => {
     if (renameSubmitRef.current !== null) return
-    if (menu.mode !== 'library' || !menu.library) return
-    setEditingLibraryId(menu.library.id)
-    setRenameValue(menu.library.name)
-    setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))
+    setEditingLibraryId(library.id)
+    setRenameValue(library.name)
   }
 
   const cancelRename = () => {
@@ -270,9 +200,7 @@ const LibraryPage: React.FC = () => {
     }
   }
 
-  const doDelete = () => {
-    const library = menu.library;
-    if (!library) return;
+  const doDelete = (library: Library) => {
     openCompactConfirm({
       title: '确认删除？',
       content: `确定要删除库「${library.name}」吗？`,
@@ -281,10 +209,7 @@ const LibraryPage: React.FC = () => {
       okType: 'danger',
       async onOk() {
         const success = await handleDeleteLibrary(library.id)
-        if (success) {
-          await releaseLibraryWorkspace(library)
-          setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))
-        }
+        if (success) await releaseLibraryWorkspace(library)
       },
     });
   };
@@ -312,10 +237,7 @@ const LibraryPage: React.FC = () => {
     }
   }, [viewerAccountScope])
 
-  const doReleaseWorkspace = () => {
-    const library = menu.library
-    if (!library) return
-    setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))
+  const doReleaseWorkspace = (library: Library) => {
     openCompactConfirm({
       title: '释放仓库工作区？',
       content: `会清空「${library.name}」的文件页签、浏览器页签和搜索工作区状态，下次进入将从默认状态开始。`,
@@ -328,9 +250,66 @@ const LibraryPage: React.FC = () => {
     })
   }
 
-  const openCreateModalFromMenu = () => {
-    setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))
-    setCreateVisible(true)
+  const withLibraryAccess = async (library: Library, action: () => void | Promise<unknown>, opening = false) => {
+    const intent = ++accessIntent.current
+    if (opening || library.accessLocked) {
+      try {
+        const access = await libraryAccessApi.status(library.id)
+        if (intent !== accessIntent.current) return
+        if (!access.unlocked) {
+          if (access.supported && libraryAccessApi.canVerify()) {
+            if (!(await libraryAccessApi.verify(library.id, 'unlock'))?.unlocked) return
+          } else if (!opening) {
+            Toast.warning('请在设置此仓库锁的 Mac 上解锁')
+            return
+          }
+        }
+      } catch (error) {
+        if (intent === accessIntent.current) {
+          Toast.error(error instanceof Error ? error.message : '无法确认仓库访问状态')
+        }
+        return
+      }
+    }
+    if (intent === accessIntent.current) await action()
+  }
+
+  const openLibrary = (library: Library) => {
+    void withLibraryAccess(library, () => navigate(`/libraries/${library.id}`), true)
+  }
+
+  const changeLibraryLock = async (library: Library, enabled: boolean) => {
+    try {
+      if (!(await libraryAccessApi.verify(library.id, enabled ? 'enable' : 'disable'))) return
+    } catch (error) {
+      Toast.error(error instanceof Error ? error.message : '仓库系统验证失败')
+    }
+    await loadLibraries()
+  }
+
+  const handleBlankContextMenu = (event: React.MouseEvent) => {
+    openMenu(event, [{ key: 'create', label: '新建库', actionIcon: 'new-folder', onClick: () => setCreateVisible(true) }])
+  }
+
+  const openLibraryMenu = (event: React.MouseEvent, library: Library, position?: { x: number; y: number }) => {
+    openMenu(event, [
+      ...(library.accessLocked === false && libraryAccessApi.canVerify() ? [
+        { key: 'enable-lock', label: '加锁…', actionIcon: 'lock' as const, onClick: () => changeLibraryLock(library, true) },
+      ] : []),
+      ...(library.accessLocked === true && libraryAccessApi.canVerify() ? [
+        { key: 'lock-now', label: '立即锁定', actionIcon: 'lock' as const, onClick: async () => { await libraryAccessApi.lock(library.id) } },
+        { key: 'remove-lock', label: '移除仓库锁…', actionIcon: 'unlock' as const, onClick: () => changeLibraryLock(library, false) },
+      ] : []),
+      { key: 'rename', label: '重命名', actionIcon: 'rename', onClick: () => withLibraryAccess(library, () => enterRename(library)) },
+      { key: 'release-workspace', label: '释放工作区', actionIcon: 'release-workspace', onClick: () => doReleaseWorkspace(library) },
+      { type: 'divider', key: 'before-delete' },
+      { key: 'delete', label: '删除', actionIcon: 'delete', danger: true, onClick: () => withLibraryAccess(library, () => doDelete(library)) },
+    ], position)
+  }
+
+  const handleMoreClick = (event: React.MouseEvent, library: Library) => {
+    const anchor = event.currentTarget.getBoundingClientRect()
+    openLibraryMenu(event, library, { x: anchor.right, y: anchor.bottom })
   }
 
   const visibleLibraries = useMemo(() => {
@@ -361,7 +340,7 @@ const LibraryPage: React.FC = () => {
     : librarySystemView === 'settings' ? 'settings' : 'normal'
 
   return (
-    <LibraryWrapper ref={wrapperRef} onContextMenu={preventSystemMenu}>
+    <LibraryWrapper onContextMenu={event => event.preventDefault()}>
       <ContentRow>
         <QuickAccessSidebar
           mode={quickAccessMode}
@@ -448,7 +427,7 @@ const LibraryPage: React.FC = () => {
           ) : isEmpty ? (
             <EmptyTip>{emptyTip}</EmptyTip>
           ) : (
-            <CardScroll onContextMenu={handleBlankContextMenu}>
+            <CardScroll>
               <CardGrid>
                 {visibleLibraries.map(library => (
                   <LibraryCard
@@ -460,10 +439,10 @@ const LibraryPage: React.FC = () => {
                     onRenameChange={setRenameValue}
                     onRenameSubmit={submitRename}
                     onRenameCancel={cancelRename}
-                    onContextMenu={(e) => handleContextMenu(e, library)}
+                    onContextMenu={event => openLibraryMenu(event, library)}
                     onMoreClick={(e) => handleMoreClick(e, library)}
-                    onDoubleClick={() => navigate(`/libraries/${library.id}`)}
-                    onToggleStar={() => toggleStar(library)}
+                    onDoubleClick={() => openLibrary(library)}
+                    onToggleStar={() => void withLibraryAccess(library, () => toggleStar(library))}
                   />
                 ))}
               </CardGrid>
@@ -472,18 +451,7 @@ const LibraryPage: React.FC = () => {
         </CardArea>
       </ContentRow>
 
-      <LibraryContextMenu
-        visible={menu.visible}
-        x={menu.x}
-        y={menu.y}
-        mode={menu.mode}
-        library={menu.library}
-        onCreate={openCreateModalFromMenu}
-        onEdit={enterRename}
-        onReleaseWorkspace={doReleaseWorkspace}
-        onDelete={doDelete}
-        onClose={() => setMenu(m => ({ ...m, visible: false, mode: 'blank', library: null }))}
-      />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" ariaLabel="仓库操作" />
 
       <LibraryCreateModal
         visible={createVisible}

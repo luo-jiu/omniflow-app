@@ -28,6 +28,7 @@ declare namespace NodeJS {
 
 // Used in Renderer process, expose in `preload.ts`
 interface Window {
+  electronLibraryAccess?: import('../src/shared/library-access-lock').LibraryAccessLockBridge;
   electronPluginWorkspace: import('../src/shared/plugins/workspace.types').PluginWorkspaceBridge;
   electronPluginCommands: import('../src/shared/plugins/manual-command.types').PluginCommandsBridge;
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;

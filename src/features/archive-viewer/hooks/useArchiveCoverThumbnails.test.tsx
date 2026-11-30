@@ -16,11 +16,12 @@ let renderer: TestRenderer.ReactTestRenderer | undefined;
 
 afterEach(() => {
   act(() => renderer?.unmount());
+  renderer = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-it('loads nearby cover nodes once, reuses them when scrolling back and ignores old observations', async () => {
+it('can hide offscreen covers, reuse them when scrolling back and ignore old observations', async () => {
   const cards = [101, 101, 202, 303].map(coverNodeId => ({ coverNodeId }));
   const elements = cards.map(({ coverNodeId }) => ({ dataset: { coverNodeId: String(coverNodeId) } }));
   const viewport = { querySelectorAll: () => elements } as unknown as HTMLElement;
@@ -50,6 +51,7 @@ it('loads nearby cover nodes once, reuses them when scrolling back and ignores o
   function Probe({ reloadToken = 0, active = true }) {
     result = useArchiveCoverThumbnails({
       viewportRef, libraryId: 3, accountScope: 'fixture', folderNodeId: 12, reloadToken, active, cards,
+      onlyRenderNearby: true,
     });
     return null;
   }
@@ -62,12 +64,15 @@ it('loads nearby cover nodes once, reuses them when scrolling back and ignores o
   expect(firstCover).toMatch(/^blob:/);
 
   await act(async () => observers[0].emit([[0, false], [1, false], [2, true]]));
+  expect(result.getCover(101)).toBeNull();
+  expect(revoke).not.toHaveBeenCalledWith(firstCover);
   await act(async () => observers[0].emit([[0, true], [1, true], [2, false]]));
   expect(result.getCover(101)?.url).toBe(firstCover);
   expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, 101, 'cover'], [3, 202, 'cover']]);
   expect(getFileLink).not.toHaveBeenCalled();
 
   await act(async () => renderer?.update(<Probe active={false} />));
+  expect(result.getCover(101)).toBeNull();
   expect(observers[0].disconnect).toHaveBeenCalledOnce();
   await act(async () => observers[0].emit([[3, true]]));
   expect(fetchGalleryThumbnail).toHaveBeenCalledTimes(2);
@@ -85,4 +90,97 @@ it('loads nearby cover nodes once, reuses them when scrolling back and ignores o
   expect(fetchGalleryThumbnail.mock.calls).toEqual([
     [3, 101, 'cover'], [3, 202, 'cover'], [3, 202, 'cover'], [3, 202, 'cover'],
   ]);
+});
+
+it('retains the last painted label thumbnails across a short switch, then releases them on expiry', async () => {
+  fetchGalleryThumbnail.mockReset().mockResolvedValue(new Blob(['preview']));
+  const cards = [{ coverNodeId: 101 }];
+  const artworkCovers = new Map([[20, [102]]]);
+  const elements = [{ dataset: { coverNodeId: '101' } }, { dataset: { artworkNodeId: '20' } }];
+  const viewportRef = { current: { querySelectorAll: () => elements } as unknown as HTMLElement };
+  const observers: IntersectionObserverCallback[] = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect() {}
+    constructor(callback: IntersectionObserverCallback) { observers.push(callback); }
+  });
+  const announce = (observer: number, visible: boolean) => observers[observer](elements.map(target => ({
+    target, isIntersecting: visible,
+  })) as unknown as IntersectionObserverEntry[], {} as IntersectionObserver);
+  const revoked = vi.spyOn(URL, 'revokeObjectURL');
+  let result!: ReturnType<typeof useArchiveCoverThumbnails>;
+  function Probe({ active, retainPreviews }: { active: boolean; retainPreviews: boolean }) {
+    result = useArchiveCoverThumbnails({
+      viewportRef, libraryId: 3, accountScope: 'fixture', folderNodeId: 12, reloadToken: 0, active, retainPreviews,
+      cards, artworkCovers, onlyRenderNearby: true, allowOriginalFallback: false,
+    });
+    return null;
+  }
+  const show = async (active: boolean, retainPreviews: boolean) => {
+    const view = <Probe active={active} retainPreviews={retainPreviews} />;
+    await act(async () => { if (renderer) renderer.update(view); else renderer = TestRenderer.create(view); });
+  };
+  await show(true, true);
+  await act(async () => announce(0, true));
+  const urls = [result.getCover(101)?.url, result.getCover(102)?.url];
+  expect(urls).toEqual([expect.stringMatching(/^blob:/), expect.stringMatching(/^blob:/)]);
+  await show(false, true);
+  await act(async () => announce(0, false));
+  await show(true, true);
+  // No new observation has fired yet on the first frame back.
+  expect([result.getCover(101)?.url, result.getCover(102)?.url]).toEqual(urls);
+  await act(async () => announce(1, true));
+  expect(fetchGalleryThumbnail).toHaveBeenCalledTimes(2);
+  await show(false, true);
+  await show(false, false);
+  for (const url of urls) expect(revoked).toHaveBeenCalledWith(url);
+  await show(true, true);
+  expect(result.getCover(101)).toBeNull();
+  await act(async () => announce(2, true));
+  expect(fetchGalleryThumbnail).toHaveBeenCalledTimes(4);
+});
+
+it('loads the distinct images belonging to visible folder artwork and keeps missing covers off the original-file path', async () => {
+  fetchGalleryThumbnail.mockReset().mockResolvedValue(new Blob(['view'], { type: 'image/png' }));
+  fetchGalleryThumbnail.mockResolvedValueOnce(null);
+  getFileLink.mockClear();
+  const elements = [
+    { dataset: { artworkNodeId: '17' } }, { dataset: { artworkNodeId: '22' } }, { dataset: { coverNodeId: '102' } },
+  ];
+  const viewport = { querySelectorAll: vi.fn(() => elements) } as unknown as HTMLElement;
+  const viewportRef = { current: viewport };
+  const artworkCovers = new Map([[17, [101, 102]], [22, [102, 103]]]);
+  const cards = [{ coverNodeId: 102 }];
+  let observe!: IntersectionObserverCallback;
+  vi.stubGlobal('IntersectionObserver', class {
+    observe = vi.fn();
+    disconnect = vi.fn();
+    constructor(callback: IntersectionObserverCallback) { observe = callback; }
+  });
+  let result!: ReturnType<typeof useArchiveCoverThumbnails>;
+  function Probe() {
+    result = useArchiveCoverThumbnails({
+      viewportRef, libraryId: 3, accountScope: 'test', folderNodeId: 50, reloadToken: 0, active: true,
+      artworkCovers, cards, onlyRenderNearby: true, allowOriginalFallback: false,
+    });
+    return null;
+  }
+
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  expect(viewport.querySelectorAll).toHaveBeenCalledWith('[data-cover-node-id], [data-artwork-node-id]');
+  expect(fetchGalleryThumbnail).not.toHaveBeenCalled();
+  async function show(index: number) {
+    await act(async () => observe(
+      [{ target: elements[index], isIntersecting: true }] as unknown as IntersectionObserverEntry[],
+      {} as IntersectionObserver,
+    ));
+  }
+  await show(0);
+  expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, 101, 'cover'], [3, 102, 'cover']]);
+  expect(result.getCover(101)).toBeNull();
+  expect(result.getCover(102)?.url).toMatch(/^blob:/);
+  await show(1);
+  await show(2);
+  expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, 101, 'cover'], [3, 102, 'cover'], [3, 103, 'cover']]);
+  expect(getFileLink).not.toHaveBeenCalled();
 });

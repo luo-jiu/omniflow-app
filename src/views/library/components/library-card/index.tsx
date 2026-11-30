@@ -103,7 +103,7 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
     <CardItem
       ref={cardItemRef}
       tabIndex={-1}
-      title={isEditing ? undefined : library.name}
+      title={isEditing ? undefined : library.accessLocked ? `${library.name}（设有仓库锁）` : library.name}
       onContextMenu={onContextMenu}
       onDoubleClick={isEditing ? undefined : onDoubleClick}
     >
@@ -169,7 +169,10 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
             />
           </CardNameEdit>
         ) : (
-          <CardName>{library.name}</CardName>
+          <CardName>
+            {library.accessLocked && <span className="library-lock-status" role="img" aria-label="设有仓库锁"><OutlineIcon name="lock" variant="rounded" /></span>}
+            {library.name}
+          </CardName>
         )}
       </div>
     </CardItem>

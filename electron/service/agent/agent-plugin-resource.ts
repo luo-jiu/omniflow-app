@@ -6,6 +6,7 @@ import { normalizeAgentOwnerScope } from '../../../src/shared/agent/agent-owner-
 import { LIMITS } from '../../../packages/plugin-sdk/index.js';
 import { PluginFault, type OpenedResourceAuthority } from '../extensions/resource-broker';
 import { agentFileAuthorityBroker, type AgentFileAuthorityBrokerRequestInput } from './agent-file-authority-broker';
+import { isLibraryContentUrl } from '../libraryContentUrl';
 
 declare const __OMNIFLOW_STORAGE_ORIGINS__: readonly string[];
 
@@ -42,6 +43,7 @@ export async function openAgentPluginResource(
   const fetchRange = options.fetch ?? net.fetch;
   const origins = new Set(options.storageOrigins ?? (typeof __OMNIFLOW_STORAGE_ORIGINS__ === 'undefined'
     ? [] : __OMNIFLOW_STORAGE_ORIGINS__));
+  const apiBase = typeof __OMNIFLOW_API_BASE_URL__ === 'string' ? __OMNIFLOW_API_BASE_URL__ : 'http://127.0.0.1:8850/api';
 
   async function bounded<T>(callerSignal: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const controller = new AbortController();
@@ -94,12 +96,14 @@ export async function openAgentPluginResource(
     if (includeDownloadUrl) {
       if (!boundedString(result.downloadUrl, 32 * 1024)) fail('UNAVAILABLE');
       try { url = new URL(result.downloadUrl!); } catch { fail('FORBIDDEN'); }
-      if (!['http:', 'https:'].includes(url!.protocol) || !origins.has(url!.origin)
-        || url!.username || url!.password || url!.hash) fail('FORBIDDEN');
-      let pathname: string;
-      try { pathname = decodeURIComponent(url!.pathname); } catch { fail('FORBIDDEN'); }
-      // The broker has no bucket field; constrain the signed object's key and pin its full path below.
-      if (!pathname!.endsWith('/' + fact.storageKey) || /[\0\r\n]/u.test(pathname!)) fail('FORBIDDEN');
+      if (!isLibraryContentUrl(url!, apiBase)) {
+        if (!['http:', 'https:'].includes(url!.protocol) || !origins.has(url!.origin)
+          || url!.username || url!.password || url!.hash) fail('FORBIDDEN');
+        let pathname: string;
+        try { pathname = decodeURIComponent(url!.pathname); } catch { fail('FORBIDDEN'); }
+        // The broker has no bucket field; constrain the direct object's key and pin its full path below.
+        if (!pathname!.endsWith('/' + fact.storageKey) || /[\0\r\n]/u.test(pathname!)) fail('FORBIDDEN');
+      }
     }
     await assertCurrent(signal);
     signal.throwIfAborted();

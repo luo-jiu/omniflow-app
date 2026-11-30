@@ -1,13 +1,15 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
+import { useArchiveCoverThumbnails } from '@/features/archive-viewer/hooks/useArchiveCoverThumbnails';
 import { API_CONFIG } from '@/config/api';
 import { notifyLibraryNodesMutated, type LibraryNodeMutation } from '@/features/file-explorer/services/node-mutation-events';
 import { readNodeFileLabelBadges, type NodeFileLabelBadgesEntry } from '@/features/tag-management/services/tag.api';
 import { queryFileLabelChildren, queryFileLabelResults } from '../services/file-label-results.api';
 import { FileLabelResults, type FileLabelResult } from './FileLabelResults';
 
-const { openMenu } = vi.hoisted(() => ({
+const { openMenu, thumbnails } = vi.hoisted(() => ({
+  thumbnails: new Map<number, string>(),
   openMenu: vi.fn<(_event: unknown, _items: { key: string; actionIcon?: string; onClick: () => void }[]) => void>(),
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronRightStroked: () => null }));
@@ -16,7 +18,10 @@ vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
   ViewerContextMenu: () => null,
 }));
 vi.mock('@/features/archive-viewer/hooks/useArchiveCoverThumbnails', () => ({
-  useArchiveCoverThumbnails: () => ({ getCover: () => null, thumbnailLoadFailed: vi.fn() }),
+  useArchiveCoverThumbnails: vi.fn(() => ({
+    getCover: (id: number) => thumbnails.has(id) ? { url: thumbnails.get(id) } : null,
+    thumbnailLoadFailed: vi.fn(),
+  })),
 }));
 vi.mock('@/features/file-explorer/utils/file-node-icon', () => ({
   getDirectoryBuiltInIcon: () => null, getFileNodeIcon: () => null,
@@ -31,6 +36,7 @@ let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  thumbnails.clear();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -40,8 +46,18 @@ function textContent(node: ReactTestInstance | string): string {
   return typeof node === 'string' ? node : node.children.map(textContent).join('');
 }
 
+function activeSection(root: ReactTestInstance) {
+  const sections = root.findAll(item => item.type === 'section' && !item.props.hidden);
+  expect(sections).toHaveLength(1);
+  return sections[0];
+}
+
+function resultRow(root: ReactTestInstance, id: number) {
+  return activeSection(root).find(item => item.type === 'div' && item.props['data-file-label-result'] === id);
+}
+
 function breadcrumbNavigation(root: ReactTestInstance) {
-  return root.findAll(node => node.type === 'nav' && node.props['aria-label'] === '标签浏览路径')[0];
+  return activeSection(root).findAll(node => node.type === 'nav' && node.props['aria-label'] === '标签浏览路径')[0];
 }
 
 function breadcrumbButtons(root: ReactTestInstance) {
@@ -58,6 +74,23 @@ function currentBreadcrumbName(root: ReactTestInstance) {
   return breadcrumbName(current[0]);
 }
 
+function nameFilterButton(root: ReactTestInstance) {
+  return root.findAll(node => node.type === 'button' && node.props['aria-label'] === '筛选名称' && !node.props['aria-hidden'])[0];
+}
+
+function searchFields(root: ReactTestInstance) {
+  return root.findAll(node => node.type === 'input' && node.props.type === 'search' && !node.props['aria-hidden']);
+}
+
+function openNameFilter(root: ReactTestInstance) {
+  if (searchFields(root).length === 0) {
+    const opener = nameFilterButton(root);
+    expect(opener?.props['aria-expanded']).toBe(false);
+    act(() => opener.props.onClick());
+  }
+  return searchFields(root)[0];
+}
+
 it.each([
   { name: '音乐', builtInType: 'AUDIO', archiveMode: 0 },
   { name: '图集归档', builtInType: 'GALLERY', archiveMode: 1 },
@@ -69,11 +102,11 @@ it.each([
   const onOpen = vi.fn();
   await act(async () => {
     renderer = create(<FileLabelResults libraryId={42} accountScope="fixture" label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
-      onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
+      renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
-  const button = (label: string) => tree.find(item => item.type === 'button' && item.props['aria-label'] === label);
-  const row = (id: number) => tree.find(item => item.type === 'div' && item.props['data-file-label-result'] === id);
+  const button = (label: string) => activeSection(tree).find(item => item.type === 'button' && item.props['aria-label'] === label);
+  const row = (id: number) => resultRow(tree, id);
   const expectFolderPath = () => {
     expect(breadcrumbButtons(tree).map(breadcrumbName)).toEqual(['标签：红色', dir.name]);
     expect(currentBreadcrumbName(tree)).toBe(dir.name);
@@ -83,6 +116,8 @@ it.each([
   const click = { detail: 1, stopPropagation() {} };
 
   expect(breadcrumbNavigation(tree)).toBeUndefined();
+  expect(tree.findAllByType('header')).toHaveLength(0);
+  expect(row(12).findAll(item => Boolean(item.props['data-folder-tone']))).toHaveLength(0);
   await act(async () => button(`展开 ${dir.name}`).props.onClick(click));
   expect(queryFileLabelChildren).toHaveBeenCalledWith(42, 12, undefined, '');
   expect(row(13).props['aria-level']).toBe(2);
@@ -96,7 +131,9 @@ it.each([
   expect(onOpen).toHaveBeenCalledWith(dir);
 
   act(() => button('紧凑网格').props.onClick());
-  const card = () => tree.find(item => item.type === 'button' && item.props['data-file-label-result'] === 12);
+  const card = () => activeSection(tree).find(item => item.type === 'button' && item.props['data-file-label-result'] === 12);
+  const artwork = card().find(item => item.type === 'span' && item.props.className?.includes('file-label-folder-artwork'));
+  expect(artwork.props['data-folder-tone']).toBe(metadata.builtInType.toLowerCase());
   const caption = card().findByProps({ className: 'file-label-card-caption' });
   expect(caption.findByProps({ 'data-file-label-dots': '' })).toBeTruthy();
   expect(caption.findByProps({ className: 'file-label-card-title' }).props.title).toBe(dir.name);
@@ -114,7 +151,7 @@ it.each([
   expect(raw?.actionIcon).toBe('open-raw-folder');
   act(() => raw!.onClick());
   expectFolderPath();
-  expect(tree.find(item => item.type === 'button' && item.props['data-file-label-result'] === 13)).toBeTruthy();
+  expect(activeSection(tree).find(item => item.type === 'button' && item.props['data-file-label-result'] === 13)).toBeTruthy();
   expect(queryFileLabelChildren).toHaveBeenCalledTimes(1);
   act(() => button('标签：红色').props.onClick());
   act(() => button('列表').props.onClick());
@@ -139,11 +176,11 @@ it('keeps forward history within folders and clears it when returning to the tag
   const onNavigate = vi.fn();
   await act(async () => {
     renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
-      onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />);
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />);
   });
   const tree = renderer!.root;
-  const row = (id: number) => tree.find(item => item.type === 'div' && item.props['data-file-label-result'] === id);
-  const search = () => tree.findByType('input');
+  const row = (id: number) => resultRow(tree, id);
+  const search = () => activeSection(tree).findByType('input');
   const crumbs = () => breadcrumbButtons(tree).map(breadcrumbName);
   const current = () => currentBreadcrumbName(tree);
   const click = { detail: 1, stopPropagation() {} };
@@ -153,7 +190,8 @@ it('keeps forward history within folders and clears it when returning to the tag
   });
   const goTo = (label: string) => act(async () => breadcrumbButtons(tree).find(item => breadcrumbName(item) === label)!.props.onClick(click));
   const filter = async (value: string) => {
-    act(() => search().props.onChange({ target: { value } }));
+    const input = openNameFilter(tree);
+    act(() => input.props.onChange({ target: { value } }));
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   };
 
@@ -162,6 +200,7 @@ it('keeps forward history within folders and clears it when returning to the tag
   await openFolder(parent.id);
   expect(crumbs()).toEqual(['标签：红色', parent.name]);
   expect(current()).toBe(parent.name);
+  expect(searchFields(tree)).toHaveLength(0);
   await filter('归档');
   await openFolder(olderChild.id);
   await filter('文档');
@@ -214,11 +253,11 @@ it('returns to the searched tag root only after confirming the opened branch los
   const onNavigate = vi.fn();
   await act(async () => {
     renderer = create(<FileLabelResults libraryId={42} accountScope="fixture" label={label}
-      onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />);
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />);
   });
   const tree = renderer!.root;
-  const row = (id: number) => tree.find(item => item.type === 'div' && item.props['data-file-label-result'] === id);
-  const search = () => tree.findByType('input');
+  const row = (id: number) => resultRow(tree, id);
+  const search = () => activeSection(tree).findByType('input');
   const click = { detail: 1, stopPropagation() {} };
   const mutate = (change: Partial<LibraryNodeMutation> = {}) => act(async () => {
     notifyLibraryNodesMutated({
@@ -226,7 +265,8 @@ it('returns to the searched tag root only after confirming the opened branch los
       nodeId: entry.id, fileLabelsChanged: true, ...change,
     });
   });
-  act(() => search().props.onChange({ target: { value: '资料' } }));
+  const input = openNameFilter(tree);
+  act(() => input.props.onChange({ target: { value: '资料' } }));
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   await act(async () => row(entry.id).findByProps({ 'aria-label': `展开 ${entry.name}` }).props.onClick(click));
   expect(row(nested.id).props['aria-level']).toBe(2);
@@ -256,31 +296,216 @@ it('returns to the searched tag root only after confirming the opened branch los
   await mutate();
   expect(breadcrumbNavigation(tree)).toBeUndefined();
   expect(search().props.value).toBe('资料');
-  expect(tree.findAll(item => item.type === 'div' && item.props['data-file-label-result'] === entry.id)).toHaveLength(0);
+  expect(tree.findAll(item => item.type === 'div' && [entry.id, nested.id].includes(item.props['data-file-label-result']))).toHaveLength(0);
   expect(row(survivor.id).props.tabIndex).toBe(0);
   expect(onNavigate).toHaveBeenCalledTimes(2);
 });
 
-it('keeps the full video viewer available from the list and the grid card menu', async () => {
+async function openPhotoFolders() {
+  const dir: FileLabelResult = { id: 80, parentId: 1, libraryId: 42, name: '父目录', type: 'dir' };
+  const nested: FileLabelResult = { ...dir, id: 81, parentId: dir.id, name: '子目录' };
+  const deepest = { ...nested, id: 82, parentId: nested.id, name: '第三级目录' };
+  const rootImage: FileLabelResult = { ...dir, id: 90, type: 'file', name: '根照片', ext: 'png' };
+  const parentImage = { ...rootImage, id: 91, parentId: dir.id, name: '目录照片' };
+  const currentImage = { ...rootImage, id: 92, parentId: nested.id, name: '子目录照片' };
+  for (const image of [rootImage, parentImage, currentImage]) thumbnails.set(image.id, `blob:photo-${image.id}`);
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir, rootImage] });
+  vi.mocked(queryFileLabelChildren).mockImplementation(async (_library, id) => ({
+    entries: id === dir.id ? [nested, parentImage] : id === nested.id ? [deepest, currentImage] : [],
+  }));
+  const view = (revision = 0) => <FileLabelResults libraryId={42} accountScope="fixture" revision={revision}
+    label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />;
+  await act(async () => { renderer = create(view()); });
+  const tree = renderer!.root;
+  act(() => activeSection(tree).findByProps({ 'aria-label': '紧凑网格' }).props.onClick());
+  const card = (id: number) => activeSection(tree).find(item => item.type === 'button' && item.props['data-file-label-result'] === id);
+  const enter = (id: number) => act(async () => card(id).props.onDoubleClick());
+  const jump = (label: string) => act(async () => {
+    breadcrumbButtons(tree).find(item => breadcrumbName(item) === label)!.props.onClick();
+  });
+  return { tree, view, card, enter, jump, dir, nested, deepest, rootImage, parentImage };
+}
+
+it('returns from nested folders to the same parent and root thumbnails with only one visible set of controls', async () => {
+  const { tree, card, enter, jump, dir, nested, rootImage, parentImage } = await openPhotoFolders();
+  const rootSection = activeSection(tree);
+  const rootPhoto = card(rootImage.id).findByType('img');
+  await enter(dir.id);
+  const parentSection = activeSection(tree);
+  const parentPhoto = card(parentImage.id).findByType('img');
+  await enter(nested.id);
+  expect(rootSection.props.hidden).toBe(true);
+  expect(parentSection.props.hidden).toBe(true);
+  expect(rootSection.findAllByType('input')).toHaveLength(0);
+  expect(parentSection.findAllByType('nav')).toHaveLength(0);
+  expect(tree.findAllByType('input')).toHaveLength(1);
+  expect(currentBreadcrumbName(tree)).toBe(nested.name);
+
+  await jump(dir.name);
+  expect(activeSection(tree)).toBe(parentSection);
+  expect(card(parentImage.id).findByType('img')).toBe(parentPhoto);
+  await jump('标签：红色');
+  expect(activeSection(tree)).toBe(rootSection);
+  expect(card(rootImage.id).findByType('img')).toBe(rootPhoto);
+  expect(tree.findAllByType('nav')).toHaveLength(0);
+  expect(queryFileLabelResults).toHaveBeenCalledOnce();
+});
+
+it('unmounts each ancestor two minutes after leaving it and remounts its thumbnail on return', async () => {
+  vi.useFakeTimers();
+  const { tree, card, enter, jump, dir, nested, parentImage } = await openPhotoFolders();
+  const rootSection = activeSection(tree);
+  await enter(dir.id);
+  act(() => { vi.advanceTimersByTime(60_000); });
+  const parentSection = activeSection(tree);
+  const oldPhoto = card(parentImage.id).findByType('img');
+  await enter(nested.id);
+  act(() => { vi.advanceTimersByTime(59_999); });
+  expect(tree.findAllByType('section')).toContain(rootSection);
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(tree.findAllByType('section')).not.toContain(rootSection);
+  expect(tree.findAllByType('section')).toContain(parentSection);
+  act(() => { vi.advanceTimersByTime(60_000); });
+  expect(tree.findAllByType('section')).toHaveLength(1);
+  expect(currentBreadcrumbName(tree)).toBe(nested.name);
+  await jump(dir.name);
+  expect(card(parentImage.id).findByType('img')).not.toBe(oldPhoto);
+});
+
+it('invalidates retained rows on refresh before the replacement root result arrives', async () => {
+  const { tree, view, card, enter, jump, dir, rootImage } = await openPhotoFolders();
+  expect(card(rootImage.id).findByType('img')).toBeDefined();
+  await enter(dir.id);
+  let finish!: (page: { entries: FileLabelResult[] }) => void;
+  vi.mocked(queryFileLabelResults).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => renderer!.update(view(1)));
+  await jump('标签：红色');
+  expect(activeSection(tree).findAllByType('img')).toHaveLength(0);
+  await act(async () => finish({ entries: [dir] }));
+  expect(card(dir.id)).toBeDefined();
+  expect(activeSection(tree).findAllByType('img')).toHaveLength(0);
+});
+
+it('keeps only the tag root and the immediate parent alongside a deeply nested grid', async () => {
+  const { tree, enter, dir, nested, deepest } = await openPhotoFolders();
+  const rootSection = activeSection(tree);
+  await enter(dir.id);
+  const firstLevel = activeSection(tree);
+  await enter(nested.id);
+  const secondLevel = activeSection(tree);
+  await enter(deepest.id);
+  const retained = tree.findAllByType('section');
+  expect(retained).toHaveLength(3);
+  expect(retained).toEqual(expect.arrayContaining([rootSection, secondLevel, activeSection(tree)]));
+  expect(retained).not.toContain(firstLevel);
+  expect(currentBreadcrumbName(tree)).toBe(deepest.name);
+});
+
+it('mounts the compact toolbar only for the active label view and restores a nonempty filter', async () => {
+  vi.useFakeTimers();
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
+  const render = (visible: boolean) => (
+    <WorkspaceVisibilityContext.Provider value={visible}>
+      <FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+        renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
+    </WorkspaceVisibilityContext.Provider>
+  );
+  await act(async () => { renderer = create(render(false)); });
+  const tree = renderer!.root;
+  const modeButtons = () => tree.findAll(node => node.type === 'button'
+    && ['列表', '紧凑网格'].includes(node.props['aria-label']));
+  expect(nameFilterButton(tree)).toBeUndefined();
+  expect(modeButtons()).toHaveLength(0);
+
+  await act(async () => { renderer!.update(render(true)); });
+  expect(tree.findAllByType('header')).toHaveLength(0);
+  expect(modeButtons()).toHaveLength(2);
+  expect(searchFields(tree)).toHaveLength(0);
+  const mountedSearch = tree.findByType('input');
+  expect(mountedSearch.props.tabIndex).toBe(-1);
+  const initialSearch = openNameFilter(tree);
+  expect(initialSearch).toBe(mountedSearch);
+  expect(initialSearch.props['aria-label']).toBe('在此标签中搜索');
+  expect(nameFilterButton(tree)).toBeUndefined();
+  act(() => initialSearch.props.onBlur({ relatedTarget: null }));
+  expect(searchFields(tree)).toHaveLength(0);
+  expect(tree.findByType('input')).toBe(mountedSearch);
+  expect(mountedSearch.props.tabIndex).toBe(-1);
+
+  const filter = openNameFilter(tree);
+  act(() => filter.props.onChange({ target: { value: '预览' } }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(queryFileLabelResults).toHaveBeenLastCalledWith(42, 32, undefined, '预览');
+  const preventDefault = vi.fn();
+  act(() => filter.props.onKeyDown({
+    key: 'Escape', nativeEvent: { isComposing: false }, preventDefault, stopPropagation: vi.fn(),
+  }));
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(searchFields(tree)[0]?.props.value).toBe('预览');
+
+  act(() => renderer!.update(render(false)));
+  expect(nameFilterButton(tree)).toBeUndefined();
+  expect(searchFields(tree)).toHaveLength(0);
+  expect(modeButtons()).toHaveLength(0);
+  act(() => renderer!.update(render(true)));
+  expect(searchFields(tree)[0]?.props.value).toBe('预览');
+});
+
+it('starts a fresh two-minute preview retention window on each workspace switch', async () => {
+  vi.useFakeTimers();
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
+  const render = (active: boolean) => <WorkspaceVisibilityContext.Provider value={active}>
+    <FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
+  </WorkspaceVisibilityContext.Provider>;
+  const retained = () => vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].retainPreviews;
+  await act(async () => { renderer = create(render(true)); });
+  act(() => renderer!.update(render(false)));
+  act(() => { vi.advanceTimersByTime(90_000); });
+  expect(retained()).toBe(true);
+  act(() => renderer!.update(render(true)));
+  act(() => renderer!.update(render(false)));
+  act(() => { vi.advanceTimersByTime(119_999); });
+  expect(retained()).toBe(true);
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(retained()).toBe(false);
+  act(() => renderer!.update(render(true)));
+  expect(retained()).toBe(true);
+});
+
+it('opens videos from the list, menu or grid double-click and keeps other previews clickable', async () => {
   const video: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'file', name: '片段', ext: 'mp4' };
   const image: FileLabelResult = { ...video, id: 13, name: '照片', ext: 'png' };
+  const pdf: FileLabelResult = { ...video, id: 14, name: '版式文件', ext: 'pdf' };
+  const text: FileLabelResult = { ...video, id: 15, name: '记录', ext: 'txt' };
+  const audio: FileLabelResult = { ...video, id: 16, name: '音乐', ext: 'mp3' };
+  const otherVideo: FileLabelResult = { ...video, id: 17, name: '完整视频', ext: 'mkv' };
   const onOpen = vi.fn();
-  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [video, image] });
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [video, image, pdf, text, audio, otherVideo] });
   await act(async () => {
     renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
-      onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
+      renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
-  const click = { detail: 1, stopPropagation() {} };
+  const click = { detail: 1, currentTarget: { focus: vi.fn() }, stopPropagation() {} };
   act(() => tree.findAllByProps({ className: 'file-label-node' })[0].props.onClick(click));
   expect(onOpen).toHaveBeenCalledWith(video);
   act(() => tree.find(item => item.type === 'button' && item.props['aria-label'] === '紧凑网格').props.onClick());
-  const card = (id: number) => tree.find(item => item.type === 'button' && item.props['data-file-label-result'] === id);
+  const card = (id: number) => tree.find(item => (item.type === 'div' || item.type === 'button') && item.props['data-file-label-result'] === id);
+  expect(card(video.id).findAllByType('button')).toHaveLength(0);
+  act(() => card(video.id).props.onClick(click));
+  expect(card(video.id).props['data-selected']).toBe(true);
+  act(() => card(otherVideo.id).props.onClick(click));
+  expect(onOpen.mock.calls).toEqual([[video]]);
+
+  act(() => card(video.id).props.onDoubleClick());
+  act(() => card(otherVideo.id).props.onDoubleClick());
   act(() => card(video.id).props.onContextMenu({}));
   const open = openMenu.mock.lastCall?.[1].find(item => item.key === 'open');
   act(() => open!.onClick());
-  act(() => card(image.id).props.onClick(click));
-  expect(onOpen.mock.calls).toEqual([[video], [video], [image]]);
+  for (const file of [image, pdf, text, audio]) act(() => card(file.id).props.onClick(click));
+  expect(onOpen.mock.calls).toEqual([[video], [video], [otherVideo], [video], [image], [pdf], [text], [audio]]);
 });
 
 it('shares the bounded desktop grid size across tags and restores it when reopened', async () => {
@@ -299,7 +524,7 @@ it('shares the bounded desktop grid size across tags and restores it when reopen
   const render = (tag: number, visible = true) => (
     <WorkspaceVisibilityContext.Provider value={visible}>
       <FileLabelResults libraryId={42} label={{ id: tag, name: '测试标签', color: '#FF6566', enabled: 1, sortOrder: 1 }}
-        onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
+        renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
     </WorkspaceVisibilityContext.Provider>
   );
   const button = (label: string) => renderer!.root.find(item => item.type === 'button' && item.props['aria-label'] === label);

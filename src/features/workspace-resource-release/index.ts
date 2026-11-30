@@ -59,7 +59,7 @@ function hasWindow() {
   return typeof window !== 'undefined';
 }
 
-async function closeEmbeddedBrowserTabs(tabIds: string[]): Promise<DisposeLibraryWorkspaceResult> {
+async function closeEmbeddedBrowserTabs(tabIds: string[], deactivate = true): Promise<DisposeLibraryWorkspaceResult> {
   if (!hasWindow() || !window.electronEmbeddedBrowser) {
     return {
       closedBrowserTabCount: 0,
@@ -81,9 +81,11 @@ async function closeEmbeddedBrowserTabs(tabIds: string[]): Promise<DisposeLibrar
       });
       return item.tabId;
     });
-  await window.electronEmbeddedBrowser.deactivate().catch((error: unknown) => {
-    runtimeLogger.warn('deactivate embedded browser after workspace release failed', error);
-  });
+  if (deactivate) {
+    await window.electronEmbeddedBrowser.deactivate().catch((error: unknown) => {
+      runtimeLogger.warn('deactivate embedded browser after workspace release failed', error);
+    });
+  }
   return {
     closedBrowserTabCount: uniqueTabIds.length - failedBrowserTabIds.length,
     failedBrowserTabIds,
@@ -143,6 +145,26 @@ export async function disposeLibraryWorkspace(
     };
   } finally {
     endLibraryDisposing();
+  }
+}
+
+export async function suspendLibraryWorkspaceAccess(libraryId: number) {
+  const end = beginLibraryDisposing(libraryId);
+  try {
+    const cacheKey = workspaceCacheKey(libraryId);
+    const browserTabIds = loadLibraryDetailWorkspaceState(cacheKey).browserTabs.map(tab => tab.id);
+    clearPendingActivationForLibrary(libraryId);
+    globalAudioPlayer.releaseForLibrary(libraryId);
+    floatingVideoService.releaseForLibrary(libraryId);
+    viewerSessionRuntime.disposeLibrary(libraryId);
+    clearFileViewerStateCache(cacheKey);
+    await Promise.allSettled([
+      closeEmbeddedBrowserTabs(browserTabIds, false),
+      pluginWorkspaceApi.releaseLibrary(libraryId),
+      pluginCommandApi.releaseLibrary(libraryId),
+    ]);
+  } finally {
+    end();
   }
 }
 

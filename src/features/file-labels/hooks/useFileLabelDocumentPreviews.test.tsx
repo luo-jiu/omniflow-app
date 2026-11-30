@@ -44,3 +44,45 @@ it('limits concurrent previews and discards the previous scope’s completion fo
     act(() => viewer?.unmount());
   }
 });
+
+it('keeps a ready page during brief tab switches, cancels hidden reads and releases the idle cache', async () => {
+  const nodes: FileLabelResult[] = [8, 9].map(id => ({ id, libraryId: 42, parentId: 4, type: 'file', name: `${id}.pdf` }));
+  const page: FileLabelDocumentPreview = { kind: 'pdf', url: 'data:image/png;base64,AA==' };
+  const reads: number[] = [];
+  let pending!: { signal: AbortSignal; finish: (preview: FileLabelDocumentPreview) => void };
+  load.mockImplementation((node: FileLabelResult, _id: number, _current: () => boolean, signal: AbortSignal) => {
+    reads.push(node.id);
+    if (node.id === 8) return Promise.resolve(page);
+    return new Promise<FileLabelDocumentPreview>(finish => { pending = { signal, finish }; });
+  });
+  let result!: ReturnType<typeof useFileLabelDocumentPreviews>;
+  function View({ active, retainPreviews = false, scopeKey = 'a' }: { active: boolean; retainPreviews?: boolean; scopeKey?: string }) {
+    result = useFileLabelDocumentPreviews({ nodes, active, retainPreviews, scopeKey, libraryId: 42 });
+    return null;
+  }
+  let viewer!: TestRenderer.ReactTestRenderer;
+  try {
+    await act(async () => { viewer = TestRenderer.create(<View active />); });
+    const ready = result;
+    expect(ready.get(8)).toBe(page);
+    await act(async () => { viewer.update(<View active={false} retainPreviews />); });
+    expect(result).toBe(ready);
+    expect(pending.signal.aborted).toBe(true);
+    await act(async () => { pending.finish(page); });
+    expect(result.has(9)).toBe(false);
+    expect(reads).toEqual([8, 9]);
+
+    await act(async () => { viewer.update(<View active />); });
+    expect(result).toBe(ready);
+    expect(reads).toEqual([8, 9, 9]);
+    await act(async () => { viewer.update(<View active={false} />); pending.finish(page); });
+    expect(result.size).toBe(0);
+    await act(async () => { viewer.update(<View active />); });
+    expect(reads).toEqual([8, 9, 9, 8, 9]);
+    await act(async () => { viewer.update(<View active={false} retainPreviews scopeKey="b" />); pending.finish(page); });
+    expect(result.size).toBe(0);
+    expect(reads).toEqual([8, 9, 9, 8, 9]);
+  } finally {
+    act(() => viewer?.unmount());
+  }
+});

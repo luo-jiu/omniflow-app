@@ -3,7 +3,7 @@ import { isNamespacedContributionId } from '@/features/extensions/contribution-r
 import { pluginManagementApi } from '@/service/plugins/plugin-management.api';
 import { getPluginCommandMenuItems, resolvePluginCommandMenuAction } from '@/features/plugin-commands/command-menu';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
-import React, { ReactNode, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { ReactNode, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
@@ -31,7 +31,7 @@ import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import DirectoryNodeIcon from './DirectoryNodeIcon';
 import { ExpandedDirectoryKeysContext } from './directory-icon.context';
-import { DirectorySectionHeading } from './style';
+import { DirectorySectionBody, DirectorySectionHeading } from './DirectorySection';
 import {
   downloadUrlToDesktopPath,
   ensureDesktopDirectory,
@@ -109,7 +109,7 @@ export interface DirectoryTreeHandle {
 
 interface DirectoryTreeProps {
   treeRef?: React.Ref<DirectoryTreeHandle>;
-  renderToolbar?: (selectedDirectoryKeys: readonly string[] | undefined) => ReactNode;
+  renderToolbar?: (selectedDirectoryKeys: readonly string[] | undefined, sectionOpen: boolean) => ReactNode;
   libraryTitle?: string;
   trailingContent?: ReactNode;
   treeData: any[];
@@ -255,6 +255,13 @@ export default function DirectoryTree({
   const { closeTabByNodeId, tabs } = useFileViewer();
   const appearance = useContext(AppearanceViewContext);
   const viewerAccountScope = useViewerAccountScope();
+  const [sectionOpen, setSectionOpen] = useState(true);
+  const bodyId = useId();
+
+  React.useLayoutEffect(() => {
+    setSectionOpen(true);
+  }, [libraryId, viewerAccountScope]);
+
   const menuScopeRef = useRef(0);
   const menuRequestRef = useRef(0);
   const menuSessionRef = useRef<ReturnType<typeof openDirectoryContextMenu> | null>(null);
@@ -553,7 +560,7 @@ export default function DirectoryTree({
   const recomputeRequiredWidth = useCallback(() => {
     const wrapper = wrapperRef.current;
     const container = wrapper?.parentElement;
-    if (!wrapper || !container) return;
+    if (!wrapper || wrapper.inert || !container) return;
 
     const wrapperRect = wrapper.getBoundingClientRect();
     let maxRightEdge = 0;
@@ -593,12 +600,13 @@ export default function DirectoryTree({
   }, [recomputeRequiredWidth]);
 
   useEffect(() => {
+    if (!sectionOpen) return;
     scheduleRecompute();
     return () => {
       if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
     };
-  }, [scheduleRecompute]);
+  }, [scheduleRecompute, sectionOpen]);
 
   // 处理文件放置逻辑
   // 外部文件拖拽
@@ -620,7 +628,7 @@ export default function DirectoryTree({
     locateRequestRef.current += 1;
   }, [libraryId, rootNodeId, viewerAccountScope]);
 
-  const locateNodeInTreeById = useCallback(async (nodeId: number) => {
+  const locateNodeInTreeById = useCallback(async (nodeId: number, expandDirectory = false) => {
     const requestId = ++locateRequestRef.current;
     const isCurrent = () => locateRequestRef.current === requestId;
     setPendingLocate(null);
@@ -636,6 +644,7 @@ export default function DirectoryTree({
         readNode: fetchNodeDetailById,
       });
       if (!isCurrent() || !ids?.length) return;
+      setSectionOpen(true);
 
       let parentId = ROOT_PARENT_ID;
       for (const id of ids) {
@@ -653,13 +662,18 @@ export default function DirectoryTree({
         if (isBuiltInFolderNode(ancestor)) allowRawOpen(ancestor.key);
       }
       expandTreePathForLocate(ancestors.map(node => node.key));
+      if (expandDirectory && resolveNodeType(targetNode) === 'dir') {
+        await loadData?.(targetNode);
+        if (!isCurrent()) return;
+        expandTreePathForLocate([targetNode.key]);
+      }
       setPendingLocate({ requestId, nodeId, key: targetNode.key });
     } catch (error) {
       if (!isCurrent()) return;
       runtimeLogger.warn('目录树定位节点失败:', error);
       Toast.warning('无法在目录树中找到该节点，请稍后重试');
     }
-  }, [ROOT_PARENT_ID, allowRawOpen, ensureTreeChildForLocate, expandTreePathForLocate, libraryId, revealSidePanel]);
+  }, [ROOT_PARENT_ID, allowRawOpen, ensureTreeChildForLocate, expandTreePathForLocate, libraryId, loadData, revealSidePanel]);
 
   const handleLoadData = async (node: any) => {
     if (!loadData) return;
@@ -726,7 +740,7 @@ export default function DirectoryTree({
     collectVisibleTreeNodes(renderTreeData, new Set(expandedKeys), acc);
     return acc;
   }, [expandedKeys, renderTreeData]);
-  const fileLabelBadges = useDirectoryFileLabelBadges(treeContainerRef, libraryId, viewerAccountScope, sidePanelReady);
+  const fileLabelBadges = useDirectoryFileLabelBadges(treeContainerRef, libraryId, viewerAccountScope, sidePanelReady && sectionOpen);
   const visibleNodesByKey = React.useMemo(() => new Map(
     visibleNodesLinear.map(node => [String(node.key || ''), node]),
   ), [visibleNodesLinear]);
@@ -756,13 +770,14 @@ export default function DirectoryTree({
   }, [pendingLocate]);
 
   React.useLayoutEffect(() => {
-    if (!pendingLocate || !locateTargetVisible || !sidePanelReady) return;
+    if (!pendingLocate || !locateTargetVisible || !sidePanelReady || !sectionOpen) return;
 
     const revealRow = () => {
       if (locateRequestRef.current !== pendingLocate.requestId) return;
       const container = treeContainerRef.current;
       const label = rowRefs.current.get(pendingLocate.key)?.label;
-      if (!container || !label || !container.contains(label) || !container.clientWidth || !container.clientHeight) {
+      if (!container || !label || !container.contains(label) || !container.clientWidth || !container.clientHeight
+        || wrapperRef.current?.getAnimations().some(animation => animation.playState === 'running')) {
         frame = window.requestAnimationFrame(revealRow);
         return;
       }
@@ -787,7 +802,7 @@ export default function DirectoryTree({
     };
     let frame = window.requestAnimationFrame(revealRow);
     return () => window.cancelAnimationFrame(frame);
-  }, [commitSelection, locateTargetVisible, pendingLocate, sidePanelReady]);
+  }, [commitSelection, locateTargetVisible, pendingLocate, sidePanelReady, sectionOpen]);
 
   const getVisibleNodesLinear = (): any[] => visibleNodesLinear;
 
@@ -2414,7 +2429,7 @@ export default function DirectoryTree({
       const nodeId = Number(detail.nodeId);
       if (!Number.isSafeInteger(nodeId) || nodeId <= 0) return;
 
-      void locateNodeInTreeById(nodeId);
+      void locateNodeInTreeById(nodeId, detail.expandDirectory);
     };
 
     window.addEventListener(TREE_LOCATE_NODE_EVENT, handleLocate as EventListener);
@@ -2522,12 +2537,21 @@ export default function DirectoryTree({
       }}
     >
       {libraryTitle && (
-        <DirectorySectionHeading className="tree-library-title" data-directory-tree-section title={libraryTitle}>
-          {libraryTitle}
-        </DirectorySectionHeading>
+        <DirectorySectionHeading className="tree-library-title" title={libraryTitle} expanded={sectionOpen} controls={bodyId}
+          onToggle={() => {
+            if (sectionOpen) {
+              locateRequestRef.current += 1;
+              setPendingLocate(null);
+              dismissDirectoryMenu();
+            }
+            setSectionOpen(!sectionOpen);
+          }} />
       )}
-      <div
+      <DirectorySectionBody
         className="custom-tree-wrapper"
+        id={bodyId}
+        data-expanded={sectionOpen}
+        {...(sectionOpen ? {} : { inert: '' })}
         ref={wrapperRef}
         onDragOverCapture={handleTreeContainerExternalDragOverCapture}
         onDragLeaveCapture={handleTreeContainerExternalDragLeaveCapture}
@@ -2607,7 +2631,7 @@ export default function DirectoryTree({
           />
           </ExpandedDirectoryKeysContext.Provider>
         )}
-      </div>
+      </DirectorySectionBody>
 
       {trailingContent && (
         <div className="tree-trailing-content" data-directory-tree-section>
@@ -2635,5 +2659,5 @@ export default function DirectoryTree({
       />
     </div>
   );
-  return <>{renderToolbar?.(selectedDirectoryKeys)}{tree}</>;
+  return <>{renderToolbar?.(selectedDirectoryKeys, sectionOpen)}{tree}</>;
 }

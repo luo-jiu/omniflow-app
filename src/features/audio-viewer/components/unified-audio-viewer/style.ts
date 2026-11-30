@@ -50,6 +50,12 @@ export const UnifiedAudioViewerWrapper = styled.div`
     padding: 1px 6px 9px;
   }
 
+  .archive-search-fallback {
+    display: flex;
+    justify-content: flex-end;
+    padding-inline: 6px;
+  }
+
   .archive-title-wrap {
     min-width: 0;
     display: flex;
@@ -215,6 +221,18 @@ export const UnifiedAudioViewerWrapper = styled.div`
     display: inline-flex;
     align-items: center;
     gap: 4px;
+  }
+
+  .song-header-count {
+    grid-column: 1 / span 2;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+    color: var(--app-text-secondary);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
   }
 
   .song-header-sort {

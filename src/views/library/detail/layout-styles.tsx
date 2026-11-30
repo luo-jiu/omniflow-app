@@ -713,6 +713,17 @@ export const ContentToolbar = styled.div`
     margin-right: 4px;
     -webkit-app-region: no-drag;
   }
+  .toolbar-right:has(> .workspace-view-toolbar-host:not(:empty)) {
+    min-width: 0;
+
+    > .toolbar-action-btn { flex-shrink: 0; }
+  }
+  .workspace-view-toolbar-host {
+    display: flex;
+    min-width: 0;
+
+    &:empty { display: none; }
+  }
   ${toolbarBackButtonStyles}
   .agent-toolbar-actions { gap: 2px; margin-right: 0; }
   ${toolbarActionButtonStyles}
