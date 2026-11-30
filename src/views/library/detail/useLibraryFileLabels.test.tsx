@@ -1,11 +1,13 @@
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import { readFileLabelPresets } from '@/features/file-labels/services/file-label-presets';
+import { FILE_LABEL_PRESETS } from '@/shared/file-label-presets';
 import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 
 vi.mock('@/features/file-viewer/session/useViewerAccountScope', () => ({ useViewerAccountScope: () => 'user:12' }));
 vi.mock('@/features/file-labels/services/file-label-presets', () => ({
-  readFileLabelPresets: async () => [],
+  readFileLabelPresets: vi.fn(async () => []),
   resolveFileLabelPresets: () => [],
 }));
 vi.mock('@/features/tag-management/services/tag.api', () => ({
@@ -111,10 +113,63 @@ it('retains loaded labels and committed edits when a pending page returns stale 
 
     const paged = label(42, 3);
     await act(async () => { resolvePage({ entries: [custom, other, paged], hasMore: false }); });
-    expect(sidebar.labels).toEqual([renamed, created, paged]);
+    expect(sidebar.labels).toEqual([renamed, paged, created]);
     expect(updateLibraryTag).toHaveBeenCalledWith(42, 1, { name: renamed.name });
     expect(deleteLibraryTag).toHaveBeenCalledWith(42, 2);
   } finally {
     act(() => view.unmount());
+  }
+});
+
+it('promotes a custom label into the same seven shortcuts after reopening and leaves another library in its own order', async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  const custom = label(42, 88);
+  const first = label(42, 12);
+  const read = vi.mocked(queryLibraryTags).mockReset();
+  read.mockImplementation(async ({ libraryId, ids, cursor }) => ({
+    entries: libraryId !== 42 ? [] : ids || cursor ? [custom] : [first],
+    hasMore: libraryId === 42 && !ids && !cursor,
+    ...(libraryId === 42 && !ids && !cursor && { nextCursor: 'older' }),
+  }));
+  vi.mocked(readFileLabelPresets).mockImplementation(async (libraryId) => FILE_LABEL_PRESETS.map((preset, index) => ({
+    ...label(libraryId, -(index + 1)), ...preset,
+  })));
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe({ libraryId }: { libraryId: number }) {
+    sidebar = useLibraryFileLabels(libraryId);
+    return null;
+  }
+
+  let view: ReturnType<typeof create> | undefined;
+  const keys = (tags: readonly TagItem[]) => tags.map(tag => tag.presetKey ?? tag.id);
+  try {
+    await act(async () => { view = create(<Probe libraryId={42} />); });
+    await act(async () => { await sidebar.loadMore(); });
+    act(() => sidebar.reorderLabel(custom.id, 'red'));
+    const expected = [88, 'red', 'orange', 'yellow', 'green', 'blue', 'indigo'];
+    expect(keys(sidebar.quickLabels)).toEqual(expected);
+    expect(keys(sidebar.labels).slice(7)).toEqual(['violet', 12]);
+    act(() => sidebar.onCreated({ ...sidebar.labels[1], id: 101 }));
+    expect(keys(sidebar.quickLabels)).toEqual(expected);
+    act(() => view!.unmount());
+    view = undefined;
+
+    await act(async () => { view = create(<Probe libraryId={42} />); });
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ libraryId: 42, ids: expect.arrayContaining([88]) }));
+    expect(keys(sidebar.quickLabels)).toEqual(expected);
+    expect(sidebar.hasMore).toBe(true);
+    await act(async () => { await sidebar.loadMore(); });
+    expect(sidebar.labels.filter(tag => tag.id === custom.id)).toHaveLength(1);
+
+    await act(async () => view!.update(<Probe libraryId={43} />));
+    expect(keys(sidebar.quickLabels)).toEqual(FILE_LABEL_PRESETS.map(tag => tag.presetKey));
+  } finally {
+    act(() => view?.unmount());
+    vi.mocked(readFileLabelPresets).mockReset();
+    vi.unstubAllGlobals();
   }
 });

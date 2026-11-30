@@ -1,5 +1,5 @@
 import type { DirectoryMenuActionIcon } from './directory-menu-action-icons';
-import type { FileLabelPresetKey } from './file-label-presets';
+import { FILE_LABEL_PRESETS, getFileLabelPresetAction, type FileLabelPresetKey } from './file-label-presets';
 
 export { ROUNDED_OUTLINE_ICON_SIZE as DIRECTORY_MENU_ICON_SIZE } from './rounded-outline-icons';
 
@@ -27,10 +27,30 @@ export const DIRECTORY_MENU_ICON_THEMES = [
 ] as const;
 export type DirectoryMenuIconTheme = typeof DIRECTORY_MENU_ICON_THEMES[number];
 
-export interface NativeFileLabelPaletteItem {
+export const FILE_LABEL_PALETTE_LIMIT = FILE_LABEL_PRESETS.length;
+
+export interface FileLabelPaletteEntry {
+  key: string;
+  name: string;
+  color: string;
+  presetKey?: FileLabelPresetKey;
+  checked: boolean;
+}
+
+export type NativeFileLabelPaletteItem = {
   key: 'quick-file-label-colors';
   type: 'file-label-palette';
-  checkedPresets: readonly FileLabelPresetKey[];
+} & ({ entries: readonly FileLabelPaletteEntry[] } | { checkedPresets: readonly FileLabelPresetKey[] });
+
+export function getFileLabelPaletteEntries(item: NativeFileLabelPaletteItem): readonly FileLabelPaletteEntry[] {
+  if ('entries' in item) return item.entries;
+  return FILE_LABEL_PRESETS.map(({ presetKey, name, color }) => ({
+    key: getFileLabelPresetAction(presetKey),
+    presetKey,
+    name,
+    color,
+    checked: item.checkedPresets.includes(presetKey),
+  }));
 }
 
 export type NativeDirectoryMenuItem =

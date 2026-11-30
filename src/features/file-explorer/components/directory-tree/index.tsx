@@ -63,7 +63,7 @@ import type { OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
 import { isAllowedWorkspaceTabAction, isTabNodeAction } from './context-menu/directory-menu-items';
-import { FILE_LABEL_PRESETS, resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
+import type { TagItem } from '@/features/tag-management/services/tag.api';
 import type {
   DirectoryContextMenuNodeSnapshot,
   DirectoryContextMenuResult,
@@ -89,6 +89,7 @@ import { containTreeExpandDoubleClick } from '@/features/file-explorer/utils/tre
 import { useCreateFileOverlay } from '@/features/file-explorer/hooks/useCreateFileOverlay';
 import { useDirectoryFileLabelBadges } from '@/features/file-explorer/hooks/useDirectoryFileLabelBadges';
 import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { buildQuickFileLabelEntries, getQuickFileLabelAction } from '@/features/file-labels/services/file-label-quick-actions';
 import { useLibraryTreeDeletionSelection } from '../../hooks/useLibraryTreeDeletionSelection';
 
 export interface TabContextMenuRequest {
@@ -109,7 +110,11 @@ export interface DirectoryTreeHandle {
 
 interface DirectoryTreeProps {
   treeRef?: React.Ref<DirectoryTreeHandle>;
-  renderToolbar?: (selectedDirectoryKeys: readonly string[] | undefined, sectionOpen: boolean) => ReactNode;
+  renderToolbar?: (
+    selectedDirectoryKeys: readonly string[] | undefined,
+    sectionOpen: boolean,
+    openRootContextMenu: React.MouseEventHandler<HTMLElement>,
+  ) => ReactNode;
   libraryTitle?: string;
   trailingContent?: ReactNode;
   treeData: any[];
@@ -145,8 +150,10 @@ interface DirectoryTreeProps {
   }) => void | Promise<void>;
   onOpenMediaTool?: (node: any) => void | Promise<void>;
   onOpenPluginCommand?: (request: PluginCommandOpenRequest) => void;
+  onCreateFileLabel?: () => void;
   onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
-  onToggleFileLabelPreset?: (request: { nodeIds: number[]; presetKey: FileLabelPresetKey }) => Promise<void>;
+  quickFileLabels?: readonly TagItem[];
+  onToggleQuickFileLabel?: (request: { nodeIds: readonly number[]; label: TagItem }) => Promise<void>;
   onSelectionChange?: (payload: {
     firstNode: any | null;
     primaryNode: any | null;
@@ -240,8 +247,10 @@ export default function DirectoryTree({
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
+  onCreateFileLabel,
   onEditFileLabels,
-  onToggleFileLabelPreset,
+  quickFileLabels,
+  onToggleQuickFileLabel,
   onSelectionChange,
   loadData,
   ensureTreeChildForLocate,
@@ -2095,10 +2104,10 @@ export default function DirectoryTree({
     const targetNodeId = Number(node?.id);
     const selection = selectedNodeIdsRef.current;
     const targetNodeIds = selection.includes(targetNodeId) ? [...new Set(selection)] : node ? [targetNodeId] : [];
-    const checkedFileLabelPresets = !tabRequest && targetNodeId > 0 && onToggleFileLabelPreset
-      ? FILE_LABEL_PRESETS.filter(({ presetKey }) => targetNodeIds.every(id => (
-        fileLabelBadges.get(id)?.some(tag => tag.presetKey === presetKey)
-      ))).map(({ presetKey }) => presetKey)
+    const fileLabelEntries = !tabRequest && targetNodeId > 0 && onToggleQuickFileLabel && quickFileLabels
+      ? buildQuickFileLabelEntries(quickFileLabels, label => targetNodeIds.every(id => (
+        fileLabelBadges.get(id)?.some(tag => label.presetKey ? tag.presetKey === label.presetKey : tag.id === label.id)
+      )))
       : undefined;
     const commandNodeCount = !tabRequest && node && !isFolder && resolveNodeType(node) === 'file' ? targetNodeIds.length : 0;
     const availableCommands = onOpenPluginCommand && commandNodeCount > 0
@@ -2113,7 +2122,8 @@ export default function DirectoryTree({
       try {
         session = openDirectoryContextMenu({
           pluginCommands,
-          checkedFileLabelPresets,
+          canCreateFileLabel: Boolean(onCreateFileLabel),
+          fileLabelEntries,
           tabMenu: tabRequest?.tabMenu,
           isFolder,
           node: createContextMenuNodeSnapshot(node),
@@ -2151,9 +2161,9 @@ export default function DirectoryTree({
           }
           if (!node || !isTabNodeAction(result.action)) return;
         }
-        const presetKey = resolveFileLabelPresetAction(result.action);
-        if (presetKey) {
-          if (checkedFileLabelPresets) await onToggleFileLabelPreset?.({ nodeIds: targetNodeIds, presetKey });
+        if (fileLabelEntries?.some(entry => entry.key === result.action)) {
+          const label = quickFileLabels?.find(tag => getQuickFileLabelAction(tag) === result.action);
+          if (label) await onToggleQuickFileLabel?.({ nodeIds: targetNodeIds, label });
           return;
         }
         const pluginCommandId = resolvePluginCommandMenuAction(result.action, pluginCommands,
@@ -2165,6 +2175,10 @@ export default function DirectoryTree({
             location: node === null ? 'root' : isFolder ? 'folder' : 'file',
             isMediaFile: isDirectoryMediaFile(node),
             dispatchLegacyAction: async action => {
+              if (action === '新建标签') {
+                onCreateFileLabel?.();
+                return;
+              }
               if (action === '打标签' && targetNodeId > 0) {
                 onEditFileLabels?.({ nodeIds: targetNodeIds, targetName: targetNodeIds.length === 1 ? buildNodeFileName(node) : undefined });
                 return;
@@ -2189,8 +2203,16 @@ export default function DirectoryTree({
     event.preventDefault();
     event.stopPropagation();
     dismissDirectoryMenu();
-    showContextMenu(event.clientX, event.clientY, node, isFolder);
+    let { clientX, clientY } = event;
+    if (clientX === 0 && clientY === 0 && event.currentTarget.tagName === 'BUTTON') {
+      // Keyboard activation of the toolbar button has no pointer coordinates.
+      const bounds = event.currentTarget.getBoundingClientRect();
+      clientX = bounds.left;
+      clientY = bounds.bottom;
+    }
+    showContextMenu(clientX, clientY, node, isFolder);
   };
+  const openRootContextMenu: React.MouseEventHandler<HTMLElement> = event => openMenu(event, null, true);
 
   useImperativeHandle(treeRef, () => ({
     isRawDirectoryOpen: isRawOpenAllowed,
@@ -2533,7 +2555,7 @@ export default function DirectoryTree({
           }
         }
         // 空白区域右键：打开根目录菜单
-        openMenu(e, null, true);
+        openRootContextMenu(e);
       }}
     >
       {libraryTitle && (
@@ -2659,5 +2681,5 @@ export default function DirectoryTree({
       />
     </div>
   );
-  return <>{renderToolbar?.(selectedDirectoryKeys, sectionOpen)}{tree}</>;
+  return <>{renderToolbar?.(selectedDirectoryKeys, sectionOpen, openRootContextMenu)}{tree}</>;
 }

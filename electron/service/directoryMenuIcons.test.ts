@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AddRepresentationOptions } from 'electron';
+import type { AddRepresentationOptions, CreateFromBitmapOptions } from 'electron';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 vi.mock('electron', () => ({
   nativeImage: {
+    createFromBitmap: (buffer: Buffer, options: CreateFromBitmapOptions) => ({ buffer, options, isEmpty: () => false }),
     createEmpty: () => {
       const representations: AddRepresentationOptions[] = [];
       return {
@@ -23,6 +24,18 @@ import { FILE_LABEL_SWATCH_SIZE, getFileLabelSwatchColors } from '../../src/shar
 import { getDirectoryMenuActionIcon, getDirectoryMenuIcon, getFileLabelMenuIcon } from './directoryMenuIcons';
 
 describe('native directory menu icons', () => {
+  it('rasterizes a custom label into its own color and outline without an opaque background', () => {
+    const color = '#D0A0B0';
+    const { buffer, options } = getFileLabelMenuIcon({ color }, false) as unknown as {
+      buffer: Buffer; options: CreateFromBitmapOptions;
+    };
+    expect(options).toEqual({ width: 48, height: 48, scaleFactor: 2 });
+    const pixel = (x: number, y: number) => [...buffer.subarray((y * options.width + x) * 4, (y * options.width + x) * 4 + 4)];
+    expect(pixel(24, 24)).toEqual([0xb0, 0xa0, 0xd0, 255]);
+    expect(pixel(24, 13)).toEqual([Math.round(0xb0 * 0.82), Math.round(0xa0 * 0.82), Math.round(0xd0 * 0.82), 255]);
+    expect(pixel(0, 0)).toEqual([0, 0, 0, 0]);
+  });
+
   it('keeps palette images in color with a darker outline and adds a check only for selected presets', async () => {
     for (const preset of FILE_LABEL_PRESETS) {
       for (const checked of [false, true]) {
@@ -82,7 +95,7 @@ describe('native directory menu icons', () => {
     }
   });
 
-  it('rasterizes the complete outline set at both backing scales as cached system templates', () => {
+  it('rasterizes menu icons at both backing scales and uses system templates for the outline set', () => {
     const glyphs = Object.keys(DIRECTORY_MENU_ACTION_PATHS) as DirectoryMenuActionIcon[];
     for (const glyph of glyphs) {
       const image = getDirectoryMenuActionIcon(glyph) as unknown as {
@@ -92,8 +105,26 @@ describe('native directory menu icons', () => {
       expect(image.representations.map(({ buffer, scaleFactor }) => [
         scaleFactor, buffer?.readUInt32BE(16), buffer?.readUInt32BE(20),
       ])).toEqual([[1, 16, 16], [2, 32, 32]]);
-      expect(image.setTemplateImage.mock.calls).toEqual([[true]]);
+      expect(image.setTemplateImage.mock.calls).toEqual(glyph === 'new-label' ? [] : [[true]]);
       expect(getDirectoryMenuActionIcon(glyph)).toBe(image);
+    }
+  });
+
+  it('renders a 12-point red dot for the new label command', async () => {
+    const red = FILE_LABEL_PRESETS[0];
+    const { representations } = getDirectoryMenuActionIcon('new-label') as unknown as {
+      representations: AddRepresentationOptions[];
+    };
+    for (const { buffer, scaleFactor = 1 } of representations) {
+      const bitmap = await loadImage(buffer!);
+      const context = createCanvas(bitmap.width, bitmap.height).getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      const center = 8 * scaleFactor;
+      const edge = center - FILE_LABEL_SWATCH_SIZE * scaleFactor / 2;
+      const pixel = (y: number) => context.getImageData(center, y, 1, 1).data;
+      expect(`#${Buffer.from(pixel(center)).toString('hex')}`).toBe(`${red.color.toLowerCase()}ff`);
+      expect(pixel(edge - 1)[3]).toBe(0);
+      expect(pixel(edge)[3]).toBeGreaterThan(0);
     }
   });
 });

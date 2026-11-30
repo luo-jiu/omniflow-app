@@ -44,6 +44,19 @@ describe('directory menu presentation', () => {
     expect(items.every(item => 'type' in item || item.actionIcon === item.key)).toBe(true);
   });
 
+  it('offers the red-dot label creation command only in the blank tree area', () => {
+    const blank = buildDirectoryMenuItems({ node: null, isFolder: true, canCreateFileLabel: true });
+    expect(blank.map(item => item.key)).toEqual([
+      'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder',
+    ]);
+    expect(blank[2]).toMatchObject({ label: '新建标签', actionIcon: 'new-label' });
+    expect(resolveDirectoryMenuAction(blank, 'new-label')).toBe('omniflow.node.new-label');
+    for (const isFolder of [true, false]) {
+      const occupied = buildDirectoryMenuItems({ node, isFolder, canCreateFileLabel: true });
+      expect(resolveDirectoryMenuAction(occupied, 'new-label')).toBeUndefined();
+    }
+  });
+
   it('shows the selected modes and inherited audio controls for a music archive', () => {
     const items = buildDirectoryMenuItems({
       node: { ...node, type: 'dir', builtInType: 'AUDIO', archiveMode: 1, data: { audioArchiveSubtitlesVisible: true } },

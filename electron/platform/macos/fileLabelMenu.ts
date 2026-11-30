@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { app } from 'electron';
-import { FILE_LABEL_PRESETS, type FileLabelPresetKey } from '../../../src/shared/file-label-presets';
+import { getFileLabelPaletteEntries, type NativeFileLabelPaletteItem } from '../../../src/shared/directory-menu';
+import { getFileLabelSwatchColors } from '../../../src/shared/file-label-swatch';
 
 interface FileLabelMenuAddon {
-  arm(marker: string, checkedMask: number): boolean;
+  arm(marker: string, swatches: readonly (readonly [string, string])[]): boolean;
   disarm(marker: string): void;
 }
 
@@ -34,13 +35,16 @@ export function preloadFileLabelMenu() {
   loadFileLabelMenuAddon();
 }
 
-export function prepareFileLabelMenu(checked: readonly FileLabelPresetKey[]) {
+export function prepareFileLabelMenu(item: NativeFileLabelPaletteItem) {
   const native = loadFileLabelMenuAddon();
   if (!native) return;
   try {
     const marker = 'omniflow-file-labels-' + randomUUID();
-    const checkedMask = FILE_LABEL_PRESETS.reduce((mask, { presetKey }, i) => checked.includes(presetKey) ? mask | (1 << i) : mask, 0);
-    if (native.arm(marker, checkedMask)) {
+    const swatches = getFileLabelPaletteEntries(item).map(({ color, presetKey }) => {
+      const { fill, outline } = getFileLabelSwatchColors(color, presetKey);
+      return [fill, outline] as const;
+    });
+    if (native.arm(marker, swatches)) {
       return { marker, release: () => native.disarm(marker) };
     }
   } catch (error) {

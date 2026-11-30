@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 #include <node_api.h>
 
-static const NSUInteger kColorCount = 7;
+static const NSUInteger kMaxColorCount = 7;
 static const CGFloat kSwatchRadius = 6; // Same 12 pt diameter as FILE_LABEL_SWATCH_SIZE.
 static NSString *activeMarker;
 static id insertionObserver;
@@ -28,6 +28,7 @@ static void Disarm() {
 
 @interface OFLabelSwatch : NSButton
 @property(nonatomic, strong) NSColor *color;
+@property(nonatomic, strong) NSColor *outlineColor;
 @property(nonatomic) BOOL emphasized;
 @property(nonatomic) BOOL checked;
 @property(nonatomic, strong) NSTrackingArea *hoverArea;
@@ -70,9 +71,9 @@ static void Disarm() {
   const NSPoint center = self.swatchCenter;
   const CGFloat radius = self.swatchRadius;
   const NSRect circle = NSMakeRect(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
-  [self.color setFill];
+  [self.outlineColor setFill];
   [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
-  [[self.color blendedColorWithFraction:0.23 ofColor:NSColor.whiteColor] setFill];
+  [self.color setFill];
   [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(circle, 1, 1)] fill];
 
   if (!self.checked && !self.emphasized) return;
@@ -152,22 +153,15 @@ static void Disarm() {
 // Only a menu built for this exact request can carry the one-use marker. Forward
 // selection to its original Electron item to preserve the menu's ownership checks.
 API_AVAILABLE(macos(14.0))
-static void InstallColors(NSMenuItem *parent, NSString *marker, NSUInteger checkedMask) {
+static void InstallColors(NSMenuItem *parent, NSString *marker, NSArray<NSArray<NSColor *> *> *colors) {
   NSMenu *commands = parent.submenu;
   parent.toolTip = nil;
   if (commands.presentationStyle != NSMenuPresentationStylePalette ||
-      commands.numberOfItems != kColorCount) return;
-  NSMutableSet<NSString *> *names = [NSMutableSet setWithCapacity:kColorCount];
+      commands.numberOfItems != colors.count) return;
   for (NSMenuItem *command in commands.itemArray) {
-    if (command.submenu || !command.target || !command.action || !command.title.length ||
-        [names containsObject:command.title]) return;
-    [names addObject:command.title];
+    if (command.submenu || !command.target || !command.action || !command.title.length) return;
   }
 
-  // Keep this semantic color order aligned with FILE_LABEL_PRESETS in the renderer.
-  NSArray<NSColor *> *colors = @[NSColor.systemRedColor, NSColor.systemOrangeColor,
-      NSColor.systemYellowColor, NSColor.systemGreenColor, NSColor.systemBlueColor,
-      NSColor.systemIndigoColor, NSColor.systemPurpleColor];
   OFLabelPalette *palette = [[OFLabelPalette alloc] initWithTitle:commands.title];
   palette.presentationStyle = NSMenuPresentationStylePalette;
   palette.font = [NSFont menuFontOfSize:6.5];
@@ -175,7 +169,7 @@ static void InstallColors(NSMenuItem *parent, NSString *marker, NSUInteger check
   palette.delegate = palette;
   palette.commands = commands;
   palette.marker = marker;
-  for (NSInteger index = 0; index < (NSInteger)kColorCount; index++) {
+  for (NSInteger index = 0; index < commands.numberOfItems; index++) {
     NSMenuItem *command = [commands itemAtIndex:index];
     OFLabelMenuItem *item = [[OFLabelMenuItem alloc] initWithTitle:command.title action:@selector(choose:) keyEquivalent:@""];
     item.tag = index;
@@ -185,8 +179,9 @@ static void InstallColors(NSMenuItem *parent, NSString *marker, NSUInteger check
     swatch.focusRingType = NSFocusRingTypeNone;
     swatch.title = command.title;
     swatch.accessibilityElement = NO; // The menu item exposes the name, checkmark and press action.
-    swatch.color = colors[index];
-    swatch.checked = (checkedMask & (1u << index)) != 0;
+    swatch.color = colors[index][0];
+    swatch.outlineColor = colors[index][1];
+    swatch.checked = command.state == NSControlStateValueOn;
     swatch.tag = index;
     swatch.target = palette;
     swatch.action = @selector(choose:);
@@ -207,6 +202,38 @@ static NSString *ReadString(napi_env env, napi_value value, size_t maxBytes) {
   return [[NSString alloc] initWithBytes:buffer length:length encoding:NSUTF8StringEncoding];
 }
 
+static NSColor *ReadColor(napi_env env, napi_value value) {
+  NSString *hex = ReadString(env, value, 9);
+  if (![hex hasPrefix:@"#"] || (hex.length != 7 && hex.length != 9)) return nil;
+  NSString *digits = [hex substringFromIndex:1];
+  NSScanner *scanner = [NSScanner scannerWithString:digits];
+  scanner.charactersToBeSkipped = nil;
+  unsigned int rgba;
+  if (![scanner scanHexInt:&rgba] || !scanner.isAtEnd) return nil;
+  if (digits.length == 6) rgba = rgba << 8 | 0xff;
+  return [NSColor colorWithSRGBRed:((rgba >> 24) & 0xff) / 255.0 green:((rgba >> 16) & 0xff) / 255.0
+                              blue:((rgba >> 8) & 0xff) / 255.0 alpha:(rgba & 0xff) / 255.0];
+}
+
+static NSArray<NSArray<NSColor *> *> *ReadColors(napi_env env, napi_value values) {
+  uint32_t count = 0;
+  if (napi_get_array_length(env, values, &count) != napi_ok || !count || count > kMaxColorCount) return nil;
+  NSMutableArray<NSArray<NSColor *> *> *colors = [NSMutableArray arrayWithCapacity:count];
+  for (uint32_t i = 0; i < count; ++i) {
+    napi_value pair, fillValue, outlineValue;
+    uint32_t length = 0;
+    if (napi_get_element(env, values, i, &pair) != napi_ok ||
+        napi_get_array_length(env, pair, &length) != napi_ok || length != 2 ||
+        napi_get_element(env, pair, 0, &fillValue) != napi_ok ||
+        napi_get_element(env, pair, 1, &outlineValue) != napi_ok) return nil;
+    NSColor *fill = ReadColor(env, fillValue);
+    NSColor *outline = ReadColor(env, outlineValue);
+    if (!fill || !outline) return nil;
+    [colors addObject:@[fill, outline]];
+  }
+  return colors;
+}
+
 static bool ArmRequest(napi_env env, napi_callback_info info) {
   if (![NSThread isMainThread]) return false;
   if (@available(macOS 14.0, *)) {
@@ -214,10 +241,8 @@ static bool ArmRequest(napi_env env, napi_callback_info info) {
     size_t count = 2;
     if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok || count != 2) return false;
     NSString *marker = ReadString(env, args[0], 128);
-    double mask = 0;
-    if (![marker hasPrefix:@"omniflow-file-labels-"] ||
-        napi_get_value_double(env, args[1], &mask) != napi_ok || !(mask >= 0 && mask < (1u << kColorCount)) ||
-        mask != (NSUInteger)mask) return false;
+    NSArray<NSArray<NSColor *> *> *colors = ReadColors(env, args[1]);
+    if (![marker hasPrefix:@"omniflow-file-labels-"] || !colors) return false;
     Disarm();
     activeMarker = marker;
     insertionObserver = [[NSNotificationCenter defaultCenter]
@@ -230,7 +255,7 @@ static bool ArmRequest(napi_env env, napi_callback_info info) {
       NSMenuItem *item = [menu itemAtIndex:index.integerValue];
       if (![item.toolTip isEqualToString:marker]) return;
       StopObserving();
-      InstallColors(item, marker, (NSUInteger)mask);
+      InstallColors(item, marker, colors);
     }];
     return true;
   }

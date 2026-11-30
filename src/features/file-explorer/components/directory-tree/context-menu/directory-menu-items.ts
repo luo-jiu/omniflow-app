@@ -1,9 +1,9 @@
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
-import type { DirectoryMenuIcon, NativeFileLabelPaletteItem } from '@/shared/directory-menu';
+import { getFileLabelPaletteEntries, type DirectoryMenuIcon, type FileLabelPaletteEntry, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
-import { resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
+import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
 export type DirectoryMenuStandardItem =
   | { key: string; type: 'divider' }
@@ -55,11 +55,13 @@ const TAB_NODE_ACTIONS = new Set(
 
 export const isTabNodeAction = (action: string): boolean => TAB_NODE_ACTIONS.has(action);
 
-export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu, checkedFileLabelPresets }: {
+export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel }: {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
   pluginCommands?: Array<{ id: string; title: string }>;
   tabMenu?: WorkspaceTabMenu;
+  canCreateFileLabel?: boolean;
+  fileLabelEntries?: readonly FileLabelPaletteEntry[];
   checkedFileLabelPresets?: readonly FileLabelPresetKey[];
 }): DirectoryMenuItem[] {
   const context = {
@@ -68,6 +70,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   } as const;
   const commandItems = (slot: DirectoryMenuSlot): DirectoryMenuItem[] => getDirectoryMenuCommands(slot, context)
     .filter(command => !tabMenu || isTabNodeAction(command.id))
+    .filter(command => command.key !== 'new-label' || canCreateFileLabel)
     .map(command => ({
       key: command.key, label: command.title, danger: command.danger, action: command.id,
       ...(tabMenu ? {} : { actionIcon: command.key }),
@@ -192,7 +195,9 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   }
 
   items.push({ type: 'divider', key: 'divider-file-labels' });
-  if (checkedFileLabelPresets) {
+  if (fileLabelEntries?.length) {
+    items.push({ key: 'quick-file-label-colors', type: 'file-label-palette', entries: fileLabelEntries });
+  } else if (checkedFileLabelPresets) {
     items.push({ key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: checkedFileLabelPresets });
   }
   items.push(
@@ -209,7 +214,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
 export function resolveDirectoryMenuAction(items: DirectoryMenuItem[], key: string): string | undefined {
   for (const item of items) {
     if ('type' in item && item.type === 'file-label-palette') {
-      if (resolveFileLabelPresetAction(key)) return key;
+      if (getFileLabelPaletteEntries(item).some(entry => entry.key === key)) return key;
     } else if ('children' in item) {
       const action = resolveDirectoryMenuAction(item.children, key);
       if (action) return action;

@@ -186,12 +186,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         if (item.type === 'file-label-palette') {
           return <FileLabelMenuPalette
             key={item.key}
-            checkedPresets={item.checkedPresets}
+            item={item}
             onPreview={setColorPreview}
-            onSelect={presetKey => {
-              void item.onSelect(presetKey);
-              onItemClick?.();
-            }}
+            onItemClick={onItemClick}
           />;
         }
 

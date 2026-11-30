@@ -1,5 +1,5 @@
 import styled from 'styled-components';
-import type { Ref } from 'react';
+import type { MouseEventHandler, Ref } from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { WORKSPACE_TOOLBAR_BUTTON_GAP, workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
 
@@ -7,7 +7,8 @@ const ToolbarGroup = styled.div`
   position: relative;
   z-index: 1;
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   align-items: center;
   gap: ${WORKSPACE_TOOLBAR_BUTTON_GAP}px;
   margin-inline-start: auto;
@@ -20,10 +21,12 @@ const ToolbarGroup = styled.div`
 
 const ToolbarButton = styled.button.attrs({ type: 'button' })`
   ${workspaceToolbarIconButtonStyles}
+  min-inline-size: 24px;
 `;
 
 export function DirectoryTreeToolbar({
   groupRef,
+  onOpenCreateMenu,
   onSearch,
   onExpand,
   onCollapse,
@@ -33,6 +36,7 @@ export function DirectoryTreeToolbar({
   collapseDisabled,
 }: {
   groupRef: Ref<HTMLDivElement>;
+  onOpenCreateMenu: MouseEventHandler<HTMLButtonElement>;
   onSearch: () => void;
   onExpand: () => void;
   onCollapse: () => void;
@@ -44,6 +48,10 @@ export function DirectoryTreeToolbar({
   const collapseLabel = collapseAll ? '收起全部目录' : '收起选中目录';
   return (
     <ToolbarGroup ref={groupRef} role="group" aria-label="目录树操作">
+      <ToolbarButton title="新建菜单" aria-label="新建菜单" aria-haspopup="menu"
+        onClick={onOpenCreateMenu} onContextMenu={onOpenCreateMenu}>
+        <OutlineIcon name="plus" variant="rounded" />
+      </ToolbarButton>
       <ToolbarButton title="搜索" aria-label="搜索目录" aria-haspopup="dialog" onClick={onSearch}>
         <OutlineIcon name="search" variant="rounded" />
       </ToolbarButton>

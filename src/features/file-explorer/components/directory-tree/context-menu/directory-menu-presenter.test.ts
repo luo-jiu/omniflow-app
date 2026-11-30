@@ -9,6 +9,7 @@ const placement = {
 } satisfies Pick<DirectoryContextMenuOverlayProps, 'position' | 'boundaryRect' | 'submenuPreferredHorizontal'>;
 const getPlacement = () => placement;
 const folder = { key: '42', label: '目录', type: 'dir', builtInType: 'DEF', archiveMode: 0 };
+const customLabel = { key: 'file-label-custom:5', name: '封面样例', color: '#22A4AB', checked: true };
 
 function setup() {
   const open = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>();
@@ -37,6 +38,14 @@ describe('directory menu session', () => {
     expect(overlay.open).not.toHaveBeenCalled();
   });
 
+  it('passes the new-label icon to the native blank menu and resolves its host command', async () => {
+    const { open } = setup();
+    open.mockResolvedValue({ type: 'action', key: 'new-label' });
+    const session = openDirectoryContextMenu({ ...props, canCreateFileLabel: true }, 'outline', getPlacement);
+    expect(open.mock.calls[0][0].items[2]).toEqual({ key: 'new-label', label: '新建标签', actionIcon: 'new-label' });
+    await expect(session.result).resolves.toEqual({ type: 'action', action: 'omniflow.node.new-label' });
+  });
+
   it.each([false, true])('offers the inline palette before the label picker on a node (folder=%s)', async isFolder => {
     const { open, overlay } = setup();
     open.mockResolvedValue({ type: 'action', key: 'file-label-preset:blue' });
@@ -56,6 +65,18 @@ describe('directory menu session', () => {
     open.mockResolvedValue({ type: 'action', key: 'file-label-preset:red' });
     await expect(openDirectoryContextMenu(props, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
     expect(overlay.open).not.toHaveBeenCalled();
+  });
+
+  it('accepts only actions from the displayed ordered palette', async () => {
+    const { open } = setup();
+    const target = { ...props, node: folder, fileLabelEntries: [customLabel] };
+    open.mockResolvedValueOnce({ type: 'action', key: 'file-label-preset:red' });
+    open.mockResolvedValueOnce({ type: 'action', key: customLabel.key });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({ type: 'action', action: customLabel.key });
+    expect(open.mock.calls[0][0].items).toContainEqual({
+      key: 'quick-file-label-colors', type: 'file-label-palette', entries: [customLabel],
+    });
   });
 
   it('keeps the first-level palette on hosts without a native bridge', async () => {

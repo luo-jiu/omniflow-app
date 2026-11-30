@@ -4,10 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DIRECTORY_MENU_CANCEL_CHANNEL,
   DIRECTORY_MENU_OPEN_CHANNEL,
+  type FileLabelPaletteEntry,
   type NativeDirectoryMenuRequest,
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
 import { FILE_LABEL_PRESETS } from '../../src/shared/file-label-presets';
+
+const customLabel = { key: 'file-label-custom:43', name: '封面样例', color: '#5432ab', checked: true } satisfies FileLabelPaletteEntry;
+const greenLabel = { key: 'file-label-preset:green', presetKey: 'green', name: '绿色', color: '#69D27D', checked: false } satisfies FileLabelPaletteEntry;
 
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>(),
@@ -186,7 +190,9 @@ describe('native directory context menu', () => {
     expect(palette.type).toBe('palette');
     expect(palette.toolTip).toBe('this-palette');
     expect(manager.toolTip).toBeUndefined();
-    expect(electron.prepareFileLabelMenu).toHaveBeenCalledWith(['green', 'blue']);
+    expect(electron.prepareFileLabelMenu).toHaveBeenCalledWith({
+      key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: ['green', 'blue'],
+    });
     expect(manager.label).toBe('标签…');
     const colors = palette.submenu as MenuItemConstructorOptions[];
     expect(colors.map(({ label, toolTip, checked, icon, type }) => ({ label, toolTip, checked, icon, type })))
@@ -199,6 +205,19 @@ describe('native directory context menu', () => {
     popup().callback?.();
     await expect(result).resolves.toEqual({ type: 'action', key: 'file-label-preset:blue' });
     expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('presents ordered custom and preset entries in the same palette and returns the exact custom action', async () => {
+    const entries = [greenLabel, customLabel];
+    const palette = { key: 'quick-file-label-colors', type: 'file-label-palette', entries } as const;
+    const result = open({ ...request(), items: [palette] });
+    expect(electron.prepareFileLabelMenu).toHaveBeenCalledWith(palette);
+    const colors = menus[0].template[0].submenu as MenuItemConstructorOptions[];
+    expect(colors.map(({ label, checked, icon }) => ({ label, checked, icon }))).toEqual(entries.map(entry => ({
+      label: entry.name, checked: entry.checked, icon: { color: entry.color, checked: entry.checked },
+    })));
+    itemClick(colors[1]);
+    await expect(result).resolves.toEqual({ type: 'action', key: customLabel.key });
   });
 
   it('disarms the color palette if menu construction fails', async () => {
@@ -281,6 +300,26 @@ describe('native directory context menu', () => {
     expect(menus[0].closePopup).not.toHaveBeenCalled();
     cancel();
     await expect(result).resolves.toEqual({ type: 'cancel' });
+  });
+
+  it('rejects invalid ordered color entries and reserved actions on ordinary commands', () => {
+    const palette = { key: 'quick-file-label-colors', type: 'file-label-palette' };
+    for (const entries of [
+      [],
+      [customLabel, customLabel],
+      [null],
+      [{ ...customLabel, key: 'file-label-custom:9007199254740992' }],
+      [{ ...customLabel, key: 'file-label-custom:0' }],
+      [{ ...customLabel, style: {} }],
+      [{ ...customLabel, color: '#F0' }],
+      [{ ...customLabel, name: 'wrong\nname' }],
+      [{ ...greenLabel, presetKey: 'red' }],
+      Array.from({ length: 8 }, (_, i) => ({ ...customLabel, key: `file-label-custom:${i + 1}` })),
+    ]) {
+      expect(() => open({ ...request(), items: [{ ...palette, entries }] })).toThrow('request');
+    }
+    expect(() => open({ ...request(), items: [{ key: customLabel.key, label: customLabel.name }] })).toThrow('request');
+    expect(electron.buildFromTemplate).not.toHaveBeenCalled();
   });
 
   it('cancels only the matching request from the original frame generation', async () => {

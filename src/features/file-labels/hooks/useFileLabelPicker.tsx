@@ -10,10 +10,9 @@ import {
 } from '../components/FileLabelPickerDialog';
 import { applyFileLabelChanges, createFileLabel, readFileLabelMembership } from '../services/file-label-edits';
 import { FILE_LABEL_PRESETS, readFileLabelPresets } from '../services/file-label-presets';
-import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
 type OpenPickerInput = { nodeIds: readonly number[]; targetName?: string; startCreating?: boolean };
-type TogglePresetInput = { nodeIds: readonly number[]; presetKey: FileLabelPresetKey };
+type ToggleQuickLabelInput = { nodeIds: readonly number[]; label: TagItem };
 type Fallback = { key: number; view: FileLabelPickerView; resolve: (result: FileLabelPickerResult) => void };
 type PickerOptions = {
   libraryId: number;
@@ -107,7 +106,30 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
     active.current = controller;
     const isCurrent = captureOperationScope(controller);
     const nodeIds = [...new Set(requestedIds)];
+    const createOnly = nodeIds.length === 0 && startCreating === true;
     try {
+      if (createOnly) {
+        let draft = { ...EMPTY_DRAFT, creating: true };
+        let error: string | undefined;
+        while (isCurrent()) {
+          const result = await present({
+            createOnly, count: 0, presets: [], entries: [], keyword: '', pageIndex: 0, hasMore: false, draft, error,
+          });
+          if (!isCurrent() || result.type !== 'confirm') return;
+          const { customName, customColor } = result.draft;
+          draft = { ...draft, customName, customColor };
+          try {
+            const tag = await createFileLabel(libraryId, { name: customName.trim(), color: customColor });
+            if (!isCurrent()) return;
+            callbacks.current.onCreated(tag);
+            Toast.success('标签已创建');
+            return;
+          } catch (cause) {
+            error = getError(cause, '无法创建标签');
+          }
+        }
+        return;
+      }
       const [initialPresets, firstPage, initialMembership] = await Promise.all([
         readFileLabelPresets(libraryId),
         readPickerPage(libraryId, ''),
@@ -219,31 +241,34 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
     }
   }, [libraryId, present]);
 
-  const toggleFileLabelPreset = useCallback(async ({ nodeIds: requestedIds, presetKey }: TogglePresetInput) => {
+  const toggleQuickFileLabel = useCallback(async ({ nodeIds: requestedIds, label: target }: ToggleQuickLabelInput) => {
     if (active.current || requestedIds.length === 0) return;
+    if (target.libraryId !== libraryId || target.usage !== 'file_label'
+      || (!target.presetKey && (!Number.isSafeInteger(target.id) || target.id <= 0))) return;
     const controller = new AbortController();
     active.current = controller;
     const isCurrent = captureOperationScope(controller);
     const nodeIds = [...new Set(requestedIds)];
     try {
+      const presetKey = target.presetKey;
       const [presets, membership] = await Promise.all([
-        readFileLabelPresets(libraryId),
+        presetKey ? readFileLabelPresets(libraryId) : [],
         readFileLabelMembership(libraryId, nodeIds, isCurrent),
       ]);
-      let preset = presets.find(label => label.presetKey === presetKey);
-      if (!isCurrent() || !preset) return;
-      const presetId = preset.id;
-      const taggedIds = new Set(membership.filter(entry => entry.tags.some(tag => tag.id === presetId)).map(entry => entry.nodeId));
+      let label = presetKey ? presets.find(label => label.presetKey === presetKey) : target;
+      if (!isCurrent() || !label) return;
+      const id = label.id;
+      const taggedIds = new Set(membership.filter(entry => entry.tags.some(tag => tag.id === id)).map(entry => entry.nodeId));
       const add = nodeIds.some(nodeId => !taggedIds.has(nodeId));
-      if (add && (preset.enabled === 0 || preset.deleted)) throw new Error(`「${preset.name}」已停用`);
-      if (preset.id < 0) {
-        preset = await createFileLabel(libraryId, preset);
+      if (add && (label.enabled === 0 || label.deleted)) throw new Error(`「${label.name}」已停用`);
+      if (label.id < 0) {
+        label = await createFileLabel(libraryId, label);
         if (!isCurrent()) return;
-        callbacks.current.onCreated(preset);
+        callbacks.current.onCreated(label);
       }
 
       const { updated, unresolved } = await applyFileLabelChanges(
-        libraryId, nodeIds, new Map([[preset.id, add]]), membership, isCurrent,
+        libraryId, nodeIds, new Map([[label.id, add]]), membership, isCurrent,
       );
       if (!isCurrent()) return;
       if (updated.length || unresolved.length) callbacks.current.onChanged?.([...updated, ...unresolved]);
@@ -257,7 +282,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
 
   return {
     openFileLabelPicker,
-    toggleFileLabelPreset,
+    toggleQuickFileLabel,
     fileLabelPickerFallback: fallback && createPortal(<FileLabelPickerDialog
       key={fallback.key}
       props={fallback.view}

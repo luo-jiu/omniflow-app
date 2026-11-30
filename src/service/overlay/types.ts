@@ -1,6 +1,7 @@
 import type { BrowserDownloadDisplayItem } from '@/features/embedded-browser/downloads/components/browser-download-display';
 import type { FileLabelManagementResult, FileLabelManagementView } from '@/features/file-labels/components/FileLabelManagementDialog';
 import type { FileLabelPickerResult, FileLabelPickerView } from '@/features/file-labels/components/FileLabelPickerDialog';
+import type { FileLabelPaletteEntry } from '@/shared/directory-menu';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
 export type OverlayFileSummary = {
@@ -143,7 +144,9 @@ export type WorkspaceTabMenu = {
 };
 
 export type DirectoryContextMenuOverlayProps = {
+  canCreateFileLabel?: boolean;
   pluginCommands?: Array<{ id: string; title: string }>;
+  fileLabelEntries?: readonly FileLabelPaletteEntry[];
   checkedFileLabelPresets?: readonly FileLabelPresetKey[];
   tabMenu?: WorkspaceTabMenu;
   boundaryRect: OverlayBoundaryRect | null;

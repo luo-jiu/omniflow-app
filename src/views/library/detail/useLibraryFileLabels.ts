@@ -1,15 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { arrayMove } from '@dnd-kit/sortable';
 import { API_CONFIG } from '@/config/api';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { useViewerAccountScope } from '@/features/file-viewer/session/useViewerAccountScope';
 import { readFileLabelPresets, resolveFileLabelPresets } from '@/features/file-labels/services/file-label-presets';
-import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, updateNodeTags, type FileLabelPresetKey, type TagItem } from '@/features/tag-management/services/tag.api';
+import { getFileLabelOrderKey, QUICK_FILE_LABEL_COUNT, type FileLabelOrderKey } from '@/features/file-labels/services/file-label-quick-actions';
+import { findFileLabelPreset } from '@/shared/file-label-presets';
+import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, updateNodeTags, type TagItem } from '@/features/tag-management/services/tag.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 
 type CatalogState = { scopeKey: string; tags: TagItem[]; nextCursor?: string };
-type LabelKey = FileLabelPresetKey | number;
+type LabelKey = FileLabelOrderKey;
 type CatalogChanges = Map<LabelKey, TagItem | null>;
 const SIDEBAR_PAGE_SIZE = 24;
+const EMPTY_ORDER: readonly LabelKey[] = [];
+
+function readLabelOrder(storageKey: string): readonly LabelKey[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    if (Array.isArray(stored)) return [...new Set(stored.filter((key): key is LabelKey =>
+      typeof key === 'number' ? Number.isSafeInteger(key) && key > 0 : Boolean(findFileLabelPreset(key))))];
+  } catch { /* Local display preferences are optional. */ }
+  return EMPTY_ORDER;
+}
 
 function readCustomLabels(libraryId: number, cursor?: string) {
   return queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, limit: SIDEBAR_PAGE_SIZE, cursor });
@@ -32,6 +45,10 @@ export function useLibraryFileLabels(libraryId: number) {
   const accountScope = useViewerAccountScope();
   const backendScope = API_CONFIG.BASE_URL;
   const scopeKey = JSON.stringify([accountScope, backendScope, libraryId]);
+  const orderStorageKey = `omniflow:file-label-order:v1:${scopeKey}`;
+  const savedOrder = useMemo(() => accountScope ? readLabelOrder(orderStorageKey) : EMPTY_ORDER, [accountScope, orderStorageKey]);
+  const [orderChange, setOrderChange] = useState<{ scopeKey: string; keys: readonly LabelKey[] }>();
+  const order = orderChange?.scopeKey === scopeKey ? orderChange.keys : savedOrder;
   const [selection, setSelection] = useState<{ scopeKey: string; tag: TagItem }>();
   const [catalog, setCatalog] = useState<CatalogState>();
   const [revision, refresh] = useReducer((current: number) => current + 1, 0);
@@ -51,14 +68,21 @@ export function useLibraryFileLabels(libraryId: number) {
     if (!accountScope) return;
     const changes: CatalogChanges = new Map();
     pendingRead.current = changes;
+    // Restore promoted labels even when their IDs are outside the first catalog page.
+    const savedIds = savedOrder.filter((key): key is number => typeof key === 'number').slice(0, SIDEBAR_PAGE_SIZE);
     void Promise.all([
       readFileLabelPresets(libraryId),
       readCustomLabels(libraryId),
-    ]).then(([presets, page]) => {
+      savedIds.length ? queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, ids: savedIds, limit: savedIds.length })
+        .then(page => page.entries).catch(error => {
+          runtimeLogger.warn('资料库标签顺序读取失败:', error);
+          return [];
+        }) : [],
+    ]).then(([presets, page, savedTags]) => {
       if (pendingRead.current !== changes) return;
       const tags = [
         ...presets.filter(tag => tag.enabled !== 0),
-        ...page.entries.filter(isCustomFileLabel),
+        ...[...page.entries, ...savedTags].filter(isCustomFileLabel),
       ];
       setCatalog({ scopeKey, tags: mergeCatalog(tags, changes), nextCursor: page.hasMore ? page.nextCursor : undefined });
     }).catch(error => {
@@ -69,7 +93,7 @@ export function useLibraryFileLabels(libraryId: number) {
     return () => {
       if (pendingRead.current === changes) pendingRead.current = null;
     };
-  }, [accountScope, libraryId, scopeKey]);
+  }, [accountScope, libraryId, savedOrder, scopeKey]);
 
   const nextCursor = catalog?.scopeKey === scopeKey ? catalog.nextCursor : undefined;
   const loadMore = useCallback(async () => {
@@ -101,7 +125,24 @@ export function useLibraryFileLabels(libraryId: number) {
   const chosen = selection?.scopeKey === scopeKey ? selection.tag : null;
   const currentLabel = chosen && catalogLabels.find(tag => chosen.presetKey ? tag.presetKey === chosen.presetKey : tag.id === chosen.id);
   const activeLabel = currentLabel || chosen;
-  const labels = chosen && !chosen.presetKey && !currentLabel ? [...catalogLabels, chosen] : catalogLabels;
+  const labels = useMemo(() => {
+    const ranks = new Map(order.map((key, index) => [key, index]));
+    const tags = chosen && !chosen.presetKey && !currentLabel ? [...catalogLabels, chosen] : [...catalogLabels];
+    return tags.sort((left, right) => (ranks.get(getFileLabelOrderKey(left)) ?? order.length) - (ranks.get(getFileLabelOrderKey(right)) ?? order.length)
+      || Number(Boolean(right.presetKey)) - Number(Boolean(left.presetKey))
+      || (left.presetKey ? 0 : left.id - right.id));
+  }, [catalogLabels, chosen, currentLabel, order]);
+  const quickLabels = useMemo(() => labels.slice(0, QUICK_FILE_LABEL_COUNT), [labels]);
+  const reorderLabel = useCallback((source: LabelKey, target: LabelKey) => {
+    if (!accountScope || source === target) return;
+    const keys = [...new Set([...order, ...labels.map(getFileLabelOrderKey)])];
+    const from = keys.indexOf(source);
+    const to = keys.indexOf(target);
+    if (from < 0 || to < 0) return;
+    const next = arrayMove(keys, from, to);
+    setOrderChange({ scopeKey, keys: next });
+    try { localStorage.setItem(orderStorageKey, JSON.stringify(next)); } catch { /* Keep the current session order. */ }
+  }, [accountScope, labels, order, orderStorageKey, scopeKey]);
   const selectLabel = useCallback((tag: TagItem) => {
     if (tag.libraryId === libraryId) setSelection({ scopeKey, tag });
   }, [libraryId, scopeKey]);
@@ -168,7 +209,7 @@ export function useLibraryFileLabels(libraryId: number) {
 
   return {
     accountScope, scopeKey,
-    activeLabel, labels, clearLabel, deleteLabel, onChanged, onCreated, removeLabel, renameLabel, revision, selectLabel,
+    activeLabel, labels, quickLabels, reorderLabel, clearLabel, deleteLabel, onChanged, onCreated, removeLabel, renameLabel, revision, selectLabel,
     hasMore: Boolean(nextCursor), loadMore,
   };
 }

@@ -106,7 +106,7 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
           <FileLabelSwatch color={props.color} presetKey={props.presetKey} />
           {props.color.toUpperCase()}
         </dd>
-        <dt>类型</dt><dd>{props.presetKey ? '预设标签' : '自建标签'}</dd>
+        <dt>类型</dt><dd>{props.presetKey ? '系统标签' : '自建标签'}</dd>
         {props.library && <><dt>资料库</dt><dd>{props.library}</dd></>}
         {createdAt && <><dt>创建时间</dt><dd>{createdAt}</dd></>}
         {updatedAt && <><dt>更新时间</dt><dd>{updatedAt}</dd></>}

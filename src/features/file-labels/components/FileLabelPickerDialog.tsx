@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { CompactModal } from '@/components/ui/compact-modal';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ThemeButton, ThemeInput, ThemeSurface } from '@/components/ui/theme-foundation';
-import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
@@ -26,6 +26,7 @@ export type FileLabelPickerDraft = {
 };
 
 export type FileLabelPickerView = {
+  createOnly?: boolean;
   targetName?: string;
   count: number;
   presets: FileLabelChoice[];
@@ -150,13 +151,6 @@ const Panel = styled.div`
     color: var(--app-text-secondary);
   }
 
-  .new-label-color {
-    flex: none;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-  }
-
   .error {
     color: var(--semi-color-danger);
     overflow-wrap: anywhere;
@@ -249,6 +243,20 @@ const ChoiceButton = styled.button`
   }
 `;
 
+const ColorButton = styled.button`
+  ${focusVisibleStyles}
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--app-radius-medium);
+  background: transparent;
+  cursor: pointer;
+`;
+
 function choiceState(choice: FileLabelChoice, draft: FileLabelPickerDraft) {
   const desired = draft.desired[choice.id];
   return desired === undefined ? choice.state : desired ? 'all' : 'none';
@@ -268,7 +276,7 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
   const settled = useRef(false);
   const assign = props.count > 0;
   const target = props.count === 1 ? props.targetName || '所选项目' : `已选 ${props.count} 项`;
-  const title = assign ? `标签 · ${target}` : '全部标签';
+  const title = props.createOnly ? '新建标签' : assign ? `标签 · ${target}` : '全部标签';
   const hasChanges = Object.keys(draft.desired).length > 0 || draft.customName.trim().length > 0;
   const activeKeyword = props.keyword.toLocaleLowerCase();
   const presets = activeKeyword ? props.presets.filter(choice => choice.name.toLocaleLowerCase().includes(activeKeyword)) : props.presets;
@@ -324,7 +332,7 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
     centered
     title={<Heading title={title}>{title}</Heading>}
     okText={assign ? '应用' : '创建标签'}
-    cancelText={assign ? '取消' : '关闭'}
+    cancelText={assign || props.createOnly ? '取消' : '关闭'}
     cancelButtonProps={{ autoFocus: false }}
     okButtonProps={{ disabled: !hasChanges }}
     onOk={() => { if (hasChanges) finish({ type: 'confirm', draft }); }}
@@ -337,7 +345,7 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
       setColorPickerOpen(false);
       colorButtonRef.current?.focus({ preventScroll: true });
     }}>
-      <form className="search" onSubmit={event => {
+      {!props.createOnly && <form className="search" onSubmit={event => {
         event.preventDefault();
         browse(keyword, 'search');
       }}>
@@ -360,9 +368,9 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
           </ThemeButton>}
         </div>
         <ThemeButton $variant="quiet" type="submit">搜索</ThemeButton>
-      </form>
+      </form>}
       {props.error && <div className="error" role="alert">{props.error}</div>}
-      <div className="choices" id={choiceListId}>
+      {!props.createOnly && <div className="choices" id={choiceListId}>
         {presets.length > 0 && <div role="group" aria-label="颜色标签">{presets.map(renderChoice)}</div>}
         {entries.length > 0 && <div role="group" aria-label="自定义标签">
           {presets.length > 0 && <span className="section-label">自定义标签</span>}
@@ -371,8 +379,8 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
         {showAll && entries.length === 0 && presets.length === 0 && (
           <div className="empty" role="status">{props.keyword ? '没有匹配的标签' : '暂无标签'}</div>
         )}
-      </div>
-      {showAll && (props.hasMore || props.pageIndex > 0) && <div className="pager">
+      </div>}
+      {!props.createOnly && showAll && (props.hasMore || props.pageIndex > 0) && <div className="pager">
         <ThemeButton $variant="quiet" disabled={props.pageIndex === 0}
           onClick={() => browse(props.keyword, 'previous')}>上一页</ThemeButton>
         <span>第 {props.pageIndex + 1} 页</span>
@@ -391,12 +399,17 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
         }}><OutlineIcon name="plus" />新建标签</ThemeButton>}
         {draft.creating && <div className="new-label">
           <ThemeInput type="text" aria-label="新标签名称" placeholder="新标签名称" value={draft.customName} autoFocus
+            onKeyDown={event => {
+              if (!props.createOnly || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              if (hasChanges) finish({ type: 'confirm', draft });
+            }}
             onChange={event => setDraft(current => ({ ...current, customName: Array.from(event.target.value).slice(0, 64).join('') }))} />
-          <ThemeButton ref={colorButtonRef} className="new-label-color" aria-label="新标签颜色" title="新标签颜色"
+          <ColorButton ref={colorButtonRef} type="button" aria-label="新标签颜色" title="新标签颜色"
             aria-expanded={colorPickerOpen} aria-controls={colorPickerOpen ? colorEditorId : undefined}
             onClick={() => setColorPickerOpen(current => !current)}>
             <FileLabelSwatch color={draft.customColor} />
-          </ThemeButton>
+          </ColorButton>
         </div>}
       </div>
       {draft.creating && colorPickerOpen && <ColorEditor $surface="popover" id={colorEditorId} role="group" aria-label="自定义颜色">

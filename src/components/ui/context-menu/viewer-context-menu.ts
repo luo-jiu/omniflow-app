@@ -2,7 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 
 import { Toast } from '@douyinfe/semi-ui';
 import { openNativeMenu } from '@/service/overlay/native-menu.api';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
-import { resolveFileLabelPresetAction } from '@/shared/file-label-presets';
+import { getFileLabelPaletteEntries } from '@/shared/directory-menu';
+import { resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import type { FileLabelMenuPaletteItem } from './file-label-menu-palette';
 
@@ -71,7 +72,9 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
         items: items.map(item => {
           if (!('type' in item)) return { ...item, onClick: () => item.disabled ? undefined : select(item.onClick) };
           if (item.type === 'divider') return item;
-          return { ...item, onSelect: presetKey => select(() => item.onSelect(presetKey)) };
+          return 'entries' in item
+            ? { ...item, onSelect: (key: string) => select(() => item.onSelect(key)) }
+            : { ...item, onSelect: (presetKey: FileLabelPresetKey) => select(() => item.onSelect(presetKey)) };
         }),
       });
     };
@@ -80,7 +83,9 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
       items: items.map(item => {
         if (!('type' in item)) return { key: item.key, label: item.label, actionIcon: item.actionIcon, disabled: item.disabled };
         if (item.type === 'divider') return item;
-        return { key: item.key, type: item.type, checkedPresets: item.checkedPresets };
+        return 'entries' in item
+          ? { key: item.key, type: item.type, entries: item.entries }
+          : { key: item.key, type: item.type, checkedPresets: item.checkedPresets };
       }),
     });
     if (!native) {
@@ -98,10 +103,14 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
         void select(item.onClick);
         return;
       }
-      const presetKey = resolveFileLabelPresetAction(result.key);
-      if (presetKey) {
-        const palette = items.find(candidate => 'type' in candidate && candidate.type === 'file-label-palette');
-        if (palette && 'type' in palette && palette.type === 'file-label-palette') void select(() => palette.onSelect(presetKey));
+      const palette = items.find(candidate => 'type' in candidate && candidate.type === 'file-label-palette');
+      if (palette && 'type' in palette && palette.type === 'file-label-palette' &&
+        getFileLabelPaletteEntries(palette).some(entry => entry.key === result.key)) {
+        if ('entries' in palette) void select(() => palette.onSelect(result.key));
+        else {
+          const presetKey = resolveFileLabelPresetAction(result.key);
+          if (presetKey) void select(() => palette.onSelect(presetKey));
+        }
       }
     }, error => {
       if (nativeRef.current !== native || menuVersionRef.current !== version) return;

@@ -1,4 +1,5 @@
 import { ROUNDED_FILE_WITH_BADGE_PATHS, ROUNDED_FOLDER_WITH_BADGE_PATH, ROUNDED_OUTLINE_PATHS } from './rounded-outline-icons';
+import { FILE_LABEL_PRESETS } from './file-label-presets';
 
 export {
   ROUNDED_OUTLINE_ICON_VIEW_BOX as DIRECTORY_MENU_ACTION_ICON_VIEW_BOX,
@@ -12,6 +13,7 @@ const uploadBadge = 'M12.15 14.15V10m-2.08 2 1.75-1.75q.33-.33.66 0l1.75 1.75';
 export const DIRECTORY_MENU_ACTION_PATHS = {
   'new-file': ROUNDED_OUTLINE_PATHS['file-plus'],
   'new-folder': ROUNDED_OUTLINE_PATHS['folder-plus'],
+  'new-label': ['M13.375 8a5.375 5.375 0 1 1-10.75 0a5.375 5.375 0 1 1 10.75 0z'],
   'upload-file': [...ROUNDED_FILE_WITH_BADGE_PATHS, uploadBadge],
   'upload-folder': [ROUNDED_FOLDER_WITH_BADGE_PATH, uploadBadge],
   rename: ROUNDED_OUTLINE_PATHS.pencil,
@@ -65,3 +67,8 @@ export const DIRECTORY_MENU_ACTION_PATHS = {
 } as const;
 
 export type DirectoryMenuActionIcon = keyof typeof DIRECTORY_MENU_ACTION_PATHS;
+
+const [redLabel] = FILE_LABEL_PRESETS;
+export const DIRECTORY_MENU_ACTION_PAINT: Partial<Record<DirectoryMenuActionIcon, { fill: string; stroke: string }>> = {
+  'new-label': { fill: redLabel.color, stroke: redLabel.outline },
+};

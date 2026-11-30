@@ -6,7 +6,8 @@ import {
   DIRECTORY_MENU_FOLDER_ICONS, DIRECTORY_MENU_ICON_SIZE, DIRECTORY_MENU_ICON_THEMES, MINIMAL_DIRECTORY_MENU_ICON_STYLES,
 } from '../src/shared/directory-menu';
 import {
-  DIRECTORY_MENU_ACTION_ICON_STROKE_WIDTH, DIRECTORY_MENU_ACTION_ICON_VIEW_BOX, DIRECTORY_MENU_ACTION_PATHS,
+  DIRECTORY_MENU_ACTION_ICON_STROKE_WIDTH, DIRECTORY_MENU_ACTION_ICON_VIEW_BOX, DIRECTORY_MENU_ACTION_PAINT, DIRECTORY_MENU_ACTION_PATHS,
+  type DirectoryMenuActionIcon,
 } from '../src/shared/directory-menu-action-icons';
 import { FILE_LABEL_PRESETS } from '../src/shared/file-label-presets';
 import { FILE_LABEL_SWATCH_SIZE } from '../src/shared/file-label-swatch';
@@ -38,7 +39,8 @@ export function directoryMenuBitmaps(): Plugin {
       const bitmaps: Record<string, string[]> = {};
       for (const [key, paths] of Object.entries(DIRECTORY_MENU_ACTION_PATHS)) {
         const shapes = paths.map(path => `<path d="${path}"/>`).join('');
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${DIRECTORY_MENU_ICON_SIZE}" height="${DIRECTORY_MENU_ICON_SIZE}" viewBox="${DIRECTORY_MENU_ACTION_ICON_VIEW_BOX}" fill="none" stroke="black" stroke-width="${DIRECTORY_MENU_ACTION_ICON_STROKE_WIDTH}" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
+        const paint = DIRECTORY_MENU_ACTION_PAINT[key as DirectoryMenuActionIcon];
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${DIRECTORY_MENU_ICON_SIZE}" height="${DIRECTORY_MENU_ICON_SIZE}" viewBox="${DIRECTORY_MENU_ACTION_ICON_VIEW_BOX}" fill="${paint?.fill ?? 'none'}" stroke="${paint?.stroke ?? 'black'}" stroke-width="${DIRECTORY_MENU_ACTION_ICON_STROKE_WIDTH}" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
         bitmaps[`action:${key}`] = representations(svg, DIRECTORY_MENU_ICON_SIZE);
       }
       for (const theme of DIRECTORY_MENU_ICON_THEMES) {

@@ -90,10 +90,12 @@ export const DirectoryContextMenuOverlayAdapter: React.FC<
         <DirectoryContextMenu
           node={props.node}
           isFolder={props.isFolder}
+          canCreateFileLabel={props.canCreateFileLabel}
           onAction={(action) => onResolve({ type: 'action', action })}
           boundaryRect={props.boundaryRect}
           pluginCommands={props.pluginCommands}
           checkedFileLabelPresets={props.checkedFileLabelPresets}
+          fileLabelEntries={props.fileLabelEntries}
           tabMenu={props.tabMenu}
           submenuPreferredHorizontal={props.submenuPreferredHorizontal}
           getPopupContainer={() => document.body}

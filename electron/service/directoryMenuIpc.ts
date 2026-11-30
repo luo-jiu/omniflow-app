@@ -4,6 +4,8 @@ import {
   DIRECTORY_MENU_ICON_THEMES,
   DIRECTORY_MENU_CANCEL_CHANNEL,
   DIRECTORY_MENU_OPEN_CHANNEL,
+  FILE_LABEL_PALETTE_LIMIT,
+  getFileLabelPaletteEntries,
   type DirectoryMenuIcon,
   type DirectoryMenuIconTheme,
   type NativeDirectoryMenuItem,
@@ -11,7 +13,7 @@ import {
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
 import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-action-icons';
-import { FILE_LABEL_PRESETS, findFileLabelPreset, getFileLabelPresetAction, resolveFileLabelPresetAction } from '../../src/shared/file-label-presets';
+import { findFileLabelPreset, getFileLabelPresetAction } from '../../src/shared/file-label-presets';
 import { getDirectoryMenuActionIcon, getDirectoryMenuIcon, getFileLabelMenuIcon } from './directoryMenuIcons';
 import { preloadFileLabelMenu, prepareFileLabelMenu } from '../platform/macos/fileLabelMenu';
 
@@ -22,6 +24,9 @@ const MAX_KEY_LENGTH = 160;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const CANCELLED: NativeDirectoryMenuResult = { type: 'cancel' };
 const ICONS: ReadonlySet<string> = new Set(DIRECTORY_MENU_FOLDER_ICONS);
+const LABEL_COLOR = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/iu;
+const PRESET_LABEL_ACTION = /^file-label-preset:/u;
+const CUSTOM_LABEL_ACTION = /^file-label-custom:([1-9][0-9]{0,15})$/u;
 
 interface MenuOwner {
   window: BrowserWindow;
@@ -51,6 +56,31 @@ function isRequestId(value: unknown): value is string {
   return typeof value === 'string' && REQUEST_ID.test(value);
 }
 
+function validPaletteEntry(value: unknown): boolean {
+  if (!record(value) || !hasOnlyKeys(value, ['key', 'name', 'color', 'checked', 'presetKey'])
+    || typeof value.key !== 'string' || !validText(value.name, MAX_LABEL_LENGTH)
+    || typeof value.color !== 'string' || !LABEL_COLOR.test(value.color) || typeof value.checked !== 'boolean') return false;
+  if (value.presetKey !== undefined) {
+    const preset = findFileLabelPreset(value.presetKey);
+    return !!preset && value.key === getFileLabelPresetAction(preset.presetKey);
+  }
+  const match = CUSTOM_LABEL_ACTION.exec(value.key);
+  return !!match && Number.isSafeInteger(Number(match[1]));
+}
+
+function paletteItemCount(item: Record<string, unknown>): number {
+  if ('entries' in item) {
+    const entries = item.entries;
+    if (!hasOnlyKeys(item, ['key', 'type', 'entries']) || !Array.isArray(entries)
+      || entries.length < 1 || entries.length > FILE_LABEL_PALETTE_LIMIT || !entries.every(validPaletteEntry)) return 0;
+    return new Set(entries.map(entry => entry.key)).size === entries.length ? entries.length : 0;
+  }
+  if (!hasOnlyKeys(item, ['key', 'type', 'checkedPresets']) || !Array.isArray(item.checkedPresets)
+    || item.checkedPresets.length > FILE_LABEL_PALETTE_LIMIT) return 0;
+  const checked = new Set(item.checkedPresets);
+  return checked.size === item.checkedPresets.length && [...checked].every(findFileLabelPreset) ? FILE_LABEL_PALETTE_LIMIT : 0;
+}
+
 function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
   if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items'])
     || !isRequestId(value.requestId) || typeof value.x !== 'number' || !Number.isFinite(value.x)
@@ -70,12 +100,10 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
         continue;
       }
       if (item.type === 'file-label-palette') {
-        if (hasPalette || depth !== 1 || item.key !== 'quick-file-label-colors'
-          || !hasOnlyKeys(item, ['key', 'type', 'checkedPresets']) || !Array.isArray(item.checkedPresets)
-          || item.checkedPresets.length > FILE_LABEL_PRESETS.length) return false;
-        const checked = new Set(item.checkedPresets);
-        if (checked.size !== item.checkedPresets.length || [...checked].some(key => !findFileLabelPreset(key))) return false;
-        total += FILE_LABEL_PRESETS.length;
+        if (hasPalette || depth !== 1 || item.key !== 'quick-file-label-colors') return false;
+        const count = paletteItemCount(item);
+        if (!count) return false;
+        total += count;
         if (total > MAX_ITEMS) return false;
         hasPalette = true;
         continue;
@@ -91,7 +119,7 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
         || (item.checked !== undefined && typeof item.checked !== 'boolean')
         || (item.disabled !== undefined && typeof item.disabled !== 'boolean')
         || (item.icon !== undefined && !isDirectoryMenuIcon(item.icon))
-        || actions.has(item.key) || resolveFileLabelPresetAction(item.key)) return false;
+        || actions.has(item.key) || PRESET_LABEL_ACTION.test(item.key) || item.key.startsWith('file-label-custom:')) return false;
       actions.add(item.key);
     }
     return true;
@@ -108,17 +136,14 @@ function menuTemplate(
   return items.map(item => {
     if ('type' in item) {
       if (item.type === 'divider') return { type: 'separator' };
-      const submenu = FILE_LABEL_PRESETS.map(preset => {
-        const checked = item.checkedPresets.includes(preset.presetKey);
-        return {
-          label: preset.name,
-          toolTip: preset.name,
-          type: 'checkbox' as const,
-          checked,
-          icon: getFileLabelMenuIcon(preset, checked),
-          click: () => onClick(getFileLabelPresetAction(preset.presetKey)),
-        };
-      });
+      const submenu = getFileLabelPaletteEntries(item).map(entry => ({
+        label: entry.name,
+        toolTip: entry.name,
+        type: 'checkbox' as const,
+        checked: entry.checked,
+        icon: getFileLabelMenuIcon(entry, entry.checked),
+        click: () => onClick(entry.key),
+      }));
       // AppKit presents a palette inline on macOS 14+, or as a named submenu on older versions.
       // A missing swatch still needs a visible name and click target.
       return {
@@ -190,7 +215,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
     return new Promise<NativeDirectoryMenuResult>((resolve) => {
       const palette = request.items.find(item => 'type' in item && item.type === 'file-label-palette');
       active?.finish(CANCELLED, true);
-      const nativePalette = palette && 'checkedPresets' in palette ? prepareFileLabelMenu(palette.checkedPresets) : undefined;
+      const nativePalette = palette?.type === 'file-label-palette' ? prepareFileLabelMenu(palette) : undefined;
       let menu: Menu;
       const onClick = (key: string) => {
         if (!ownsMenu(event, owner)) {

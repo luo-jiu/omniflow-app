@@ -5,17 +5,19 @@ import MenuActionIcon from '@/components/ui/context-menu/menu-action-icon';
 import type { OverlayBoundaryRect } from '@/components/ui/context-menu/overlay';
 import { getDirectoryBuiltInIcon } from '@/features/file-explorer/utils/file-node-icon';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu } from '@/service/overlay/types';
-import { DIRECTORY_MENU_ICON_SIZE } from '@/shared/directory-menu';
+import { DIRECTORY_MENU_ICON_SIZE, type FileLabelPaletteEntry } from '@/shared/directory-menu';
 import { getFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
 import { buildDirectoryMenuItems, type DirectoryMenuStandardItem } from './directory-menu-items';
 
 interface DirectoryContextMenuProps {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
+  canCreateFileLabel?: boolean;
   onAction: (action: string, node: DirectoryContextMenuNodeSnapshot | null) => void;
   onClose?: () => void;
   boundaryRect?: OverlayBoundaryRect | null;
   pluginCommands?: Array<{ id: string; title: string }>;
+  fileLabelEntries?: readonly FileLabelPaletteEntry[];
   checkedFileLabelPresets?: readonly FileLabelPresetKey[];
   tabMenu?: WorkspaceTabMenu;
   submenuPreferredHorizontal?: 'left' | 'right';
@@ -114,20 +116,23 @@ function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: s
 const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   node,
   isFolder,
+  canCreateFileLabel,
   onAction,
   onClose,
   boundaryRect,
   pluginCommands,
+  fileLabelEntries,
   checkedFileLabelPresets,
   tabMenu,
   submenuPreferredHorizontal = 'left',
   getPopupContainer,
 }) => {
   const select = (action: string) => onAction(action, node);
-  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, checkedFileLabelPresets });
+  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel });
   const items = entries.map((item): ContextMenuItem => {
     if ('type' in item && item.type === 'file-label-palette') {
-      return { ...item, onSelect: (presetKey: FileLabelPresetKey) => select(getFileLabelPresetAction(presetKey)) };
+      return 'entries' in item ? { ...item, onSelect: select }
+        : { ...item, onSelect: (presetKey: FileLabelPresetKey) => select(getFileLabelPresetAction(presetKey)) };
     }
     return toOverlayMenuItem(item, select);
   });

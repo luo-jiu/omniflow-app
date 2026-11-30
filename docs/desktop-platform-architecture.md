@@ -22,7 +22,7 @@
 
 macOS 目录树优先使用 Electron 主窗口的原生上下文菜单。目录菜单回退到 Overlay 时，`agent-computer-overlay.ts` 读取 Overlay IPC 原请求 owner 的 main-only 投影，将当前精确子窗冻结为菜单 helper 的第二 AX 根；请求 / frame / host 代或几何变化撤销。一次右键仅在正常 down 后允许该隐藏子窗的精确焦点交接以完成原配对 up，native 回执仍需 main 的新 promotion 复验，不泛化同 PID 授权。截图只加这一关联 surface，菜单真实 AX bounds 与全窗透明 surface 分开；普通输入与菜单光标层序没有因此扩权。当前 Chromium 未处理自定义菜单的 AXCancel，取消须经完整关联子树及动作前唯一性证明，再由原请求 token 的 owner 确认；准备证明不算派发。详见[自身菜单关联](agent-computer-use.md#自身右键-overlay-关联2026-10-19)。
 
-macOS 14 及以上的目录树和查看器文件标签行共用 AppKit 横向色板菜单。每个色点使用单独的菜单项及原生按钮视图，复用系统菜单的键盘焦点。鼠标悬停跟随按钮内的圆形范围，离开后清除放大及加号或移除符号。主进程在注册菜单 IPC 时提前加载随包的 Node-API 模块。首次载入原生模块的耗时发生在窗口创建前。其作用域限于当前请求标记的色板，操作仍由原菜单选区执行。开发与构建通过 `tools/prepare-file-label-menu.mjs` 分别编译 arm64、x86_64，使用 Xcode 命令行工具及当前 Node 安装的头文件。打包时按目标架构将模块放入 `Contents/Resources/file-label-menu/file-label-menu.node` 并纳入签名。通用包按常规流程合并两个薄架构。`tools/ripgrep-universal.test.ts` 通过真实打包合并器验证资源路径和产物的双架构，并检查签名配置。
+macOS 14 及以上的目录树和查看器文件标签行共用 AppKit 横向色板菜单。色点按侧栏快捷标签的顺序展示，接受 1～7 个预设或自建标签。主进程校验动作标识、名称、十六进制颜色和勾选状态，把每个色点的填充色与描边色传给本次 AppKit 色板。每个色点使用单独的菜单项及原生按钮视图，复用系统菜单的键盘焦点。鼠标悬停跟随按钮内的圆形范围，离开后清除放大及加号或移除符号。主进程在注册菜单 IPC 时提前加载随包的 Node-API 模块。首次载入原生模块的耗时发生在窗口创建前。其作用域限于当前请求标记的色板，操作仍由原菜单选区执行。原生菜单回退时使用同一顺序、名称和颜色。开发与构建通过 `tools/prepare-file-label-menu.mjs` 分别编译 arm64、x86_64，使用 Xcode 命令行工具及当前 Node 安装的头文件。打包时按目标架构将模块放入 `Contents/Resources/file-label-menu/file-label-menu.node` 并纳入签名。通用包按常规流程合并两个薄架构。`tools/ripgrep-universal.test.ts` 通过真实打包合并器验证资源路径和产物的双架构，并检查签名配置。
 
 OmniFlow 自有 Agent 输入 / 对话区另走有限第一方 owner 桥，复用 React 草稿 / 滚动 owner，固定可信 mainFrame 注册与回执，不用任意 selector、脚本、CDP 或系统键鼠。可见工作区、active Run 与获准自有目标观察共用 WebContents 绘制引用计数，临时关闭该窗 backgroundThrottling，最后引用归零有250ms收尾；导航 / crash / owner释放清理，不改全局默认或第三方App，不保证 compositor 最后帧。固定 `--parent-activity` 诊断只读布尔活动状态，不授能力。
 

@@ -4,6 +4,7 @@ export type DirectoryCommandLocation = 'root' | 'folder' | 'file';
 const definitions = [
   { key: 'new-file', title: '新建文件', legacyAction: '新建文件', locations: ['root', 'folder'] },
   { key: 'new-folder', title: '新建文件夹', legacyAction: '新建文件夹', locations: ['root', 'folder'] },
+  { key: 'new-label', title: '新建标签', legacyAction: '新建标签', locations: ['root'] },
   { key: 'upload-file', title: '上传文件', legacyAction: '上传文件', locations: ['root', 'folder'] },
   { key: 'upload-folder', title: '上传文件夹', legacyAction: '上传文件夹', locations: ['root', 'folder'] },
   { key: 'rename', title: '重命名', legacyAction: '重命名', locations: ['folder', 'file'] },
@@ -28,7 +29,7 @@ export interface DirectoryCommandContext {
 }
 // Stable host-owned insertion slots. Dividers and mode-specific nested menus stay in the host.
 export const DIRECTORY_MENU_LAYOUT = Object.freeze({
-  'root.create': ['new-file', 'new-folder'],
+  'root.create': ['new-file', 'new-folder', 'new-label'],
   'root.upload': ['upload-file', 'upload-folder'],
   'folder.create': ['new-file', 'new-folder'],
   'file.basic': ['rename', 'props', 'download', 'open-in-browser', 'open-media-tool'],

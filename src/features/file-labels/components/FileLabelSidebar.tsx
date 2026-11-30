@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import styled from 'styled-components';
-import OutlineIcon from '@/components/ui/outline-icon';
 import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { DIRECTORY_SECTION_FONT_SIZE, DirectorySectionBody, DirectorySectionHeading } from '@/features/file-explorer/components/directory-tree/DirectorySection';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { useViewerContextMenu, ViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { getFileLabelOrderKey, QUICK_FILE_LABEL_COUNT, type FileLabelOrderKey } from '../services/file-label-quick-actions';
 
 const LabelSection = styled.section`
   margin-top: 4px;
@@ -41,6 +44,14 @@ const LabelButton = styled.button`
   text-align: left;
   cursor: pointer;
 
+  &[data-label-dragging='true'] {
+    position: relative;
+    z-index: 1;
+    background: var(--app-bg-popover);
+    box-shadow: var(--app-shadow);
+    cursor: grabbing;
+  }
+
   .label-name {
     min-width: 0;
     overflow: hidden;
@@ -64,12 +75,50 @@ function AllLabelsIcon() {
   );
 }
 
-export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, onCreate, onRename, onProperties, onDelete, hasMore, onLoadMore }: {
+function SortableLabel({ label, selected, onSelect, onMenu, onMove }: {
+  label: TagItem;
+  selected: boolean;
+  onSelect: () => void;
+  onMenu: (event: MouseEvent<HTMLButtonElement>) => void;
+  onMove: (step: number) => void;
+}) {
+  const { isDragging, listeners, setNodeRef, transform, transition } = useSortable({ id: getFileLabelOrderKey(label) });
+  return (
+    <LabelButton
+      ref={setNodeRef}
+      type="button"
+      title={label.name}
+      aria-pressed={selected}
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+      data-selected={selected}
+      data-label-dragging={isDragging || undefined}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      onPointerDown={event => listeners?.onPointerDown?.(event)}
+      onClick={onSelect}
+      onContextMenu={onMenu}
+      onKeyDown={event => {
+        if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onMove(event.key === 'ArrowUp' ? -1 : 1);
+      }}
+    >
+      <span className="label-icon">
+        <FileLabelSwatch color={label.color} presetKey={label.presetKey} />
+      </span>
+      <span className="label-name">{label.name}</span>
+    </LabelButton>
+  );
+}
+
+export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, onReorder, onCreate, onRename, onProperties, onDelete, hasMore, onLoadMore }: {
   libraryId: number;
   labels: readonly TagItem[];
   activeLabelId: number | null;
   onSelect: (label: TagItem) => void;
-  onCreate: () => void;
+  onReorder: (source: FileLabelOrderKey, target: FileLabelOrderKey) => void;
+  onCreate: () => void | Promise<void>;
   onRename: (label: TagItem) => void | Promise<void>;
   onProperties: (label: TagItem) => void | Promise<void>;
   onDelete: (label: TagItem) => void | Promise<void>;
@@ -78,13 +127,13 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
 }) {
   const [showAll, setShowAll] = useState(false);
   const [sectionOpen, setSectionOpen] = useState(true);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const bodyId = useId();
-  const customId = useId();
   const moreRef = useRef<HTMLDivElement>(null);
   const rowLeft = useRef(0);
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(sectionOpen, showAll, libraryId);
-  const presets = labels.filter(label => label.presetKey);
-  const custom = labels.filter(label => !label.presetKey).sort((left, right) => left.id - right.id);
+  const visibleLabels = showAll ? labels : labels.slice(0, QUICK_FILE_LABEL_COUNT);
+  const visibleKeys = visibleLabels.map(getFileLabelOrderKey);
 
   const observeMore = showAll && Boolean(hasMore && onLoadMore);
   useEffect(() => {
@@ -99,8 +148,10 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
 
   const showLabelMenu = (event: MouseEvent<HTMLButtonElement>, label: TagItem) => {
     rowLeft.current = event.currentTarget.getBoundingClientRect().left;
+    const create: ViewerMenuItem = { key: 'new-label', label: '新建标签', actionIcon: 'new-label', onClick: onCreate };
     const properties: ViewerMenuItem = { key: 'properties', label: '属性', actionIcon: 'props', onClick: () => onProperties(label) };
-    openMenu(event, label.presetKey ? [properties] : [
+    openMenu(event, label.presetKey ? [create, properties] : [
+      create,
       { key: 'rename', label: '重命名', actionIcon: 'rename', onClick: () => onRename(label) },
       properties,
       { type: 'divider', key: 'before-delete' },
@@ -108,44 +159,39 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
     ]);
   };
 
-  const renderLabel = (label: TagItem) => (
-    <LabelButton
-      key={label.presetKey || label.id}
-      type="button"
-      title={label.name}
-      aria-pressed={label.id === activeLabelId}
-      data-selected={label.id === activeLabelId}
-      onClick={() => onSelect(label)}
-      onContextMenu={event => showLabelMenu(event, label)}
-    >
-      <span className="label-icon">
-        <FileLabelSwatch color={label.color} presetKey={label.presetKey} />
-      </span>
-      <span className="label-name">{label.name}</span>
-    </LabelButton>
-  );
+  function dropLabel({ active, over }: DragEndEvent) {
+    const source = visibleKeys.find(key => key === active.id);
+    const target = visibleKeys.find(key => key === over?.id);
+    if (source !== undefined && target !== undefined) onReorder(source, target);
+  }
+
+  const rows = visibleLabels.map((label, index) => {
+    const key = getFileLabelOrderKey(label);
+    return <SortableLabel key={key} label={label} selected={label.id === activeLabelId}
+      onSelect={() => onSelect(label)} onMenu={event => showLabelMenu(event, label)}
+      onMove={step => {
+        const target = visibleKeys[index + step];
+        if (target !== undefined) onReorder(key, target);
+      }} />;
+  });
+  rows.splice(QUICK_FILE_LABEL_COUNT, 0, <LabelButton key="all-labels" type="button" aria-expanded={showAll}
+    onClick={() => setShowAll(value => !value)}>
+    <span className="label-icon"><AllLabelsIcon /></span>
+    <span className="label-name">所有标签…</span>
+  </LabelButton>);
 
   return (
     <LabelSection aria-label="文件标签">
       <DirectorySectionHeading title="标签" expanded={sectionOpen} controls={bodyId} onToggle={() => setSectionOpen(open => !open)} />
       <DirectorySectionBody id={bodyId} data-expanded={sectionOpen} {...(sectionOpen ? {} : { inert: '' })}>
-        <LabelList>
-          {presets.map(renderLabel)}
-          <LabelButton type="button" aria-expanded={showAll} aria-controls={customId} onClick={() => setShowAll(value => !value)}>
-            <span className="label-icon"><AllLabelsIcon /></span>
-            <span className="label-name">所有标签…</span>
-          </LabelButton>
-          <LabelList id={customId} hidden={!showAll}>
-            {showAll && <>
-              {custom.map(renderLabel)}
+        <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={dropLabel}>
+          <SortableContext items={visibleKeys} strategy={verticalListSortingStrategy}>
+            <LabelList>
+              {rows}
               {observeMore && <div ref={moreRef} style={{ height: 1 }} aria-hidden="true" />}
-              <LabelButton type="button" onClick={onCreate}>
-                <span className="label-icon"><OutlineIcon name="plus" inheritColor /></span>
-                新建标签
-              </LabelButton>
-            </>}
-          </LabelList>
-        </LabelList>
+            </LabelList>
+          </SortableContext>
+        </DndContext>
       </DirectorySectionBody>
       <ViewerContextMenu
         fallback={fallback && { ...fallback, x: rowLeft.current }}

@@ -2,6 +2,8 @@ import React, { createRef, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TREE_LOCATE_NODE_EVENT } from '@/features/file-explorer/services/tree-locate';
+import type { NativeDirectoryMenuRequest, NativeDirectoryMenuResult } from '@/shared/directory-menu';
+import { DirectoryTreeToolbar } from './DirectoryTreeToolbar';
 import DirectoryTree, { type DirectoryTreeHandle } from './index';
 
 const { fetchNodeDetailById, toastError } = vi.hoisted(() => ({
@@ -52,10 +54,11 @@ const selectionChanged = vi.fn();
 let resetChildren: () => void;
 let view: ReactTestRenderer | undefined;
 
-function TreeFixture({ comic = false, treeRef, renderToolbar }: {
+function TreeFixture({ comic = false, treeRef, renderToolbar, onCreateFileLabel }: {
   comic?: boolean;
   treeRef?: React.Ref<DirectoryTreeHandle>;
   renderToolbar?: React.ComponentProps<typeof DirectoryTree>['renderToolbar'];
+  onCreateFileLabel?: () => void;
 }) {
   const initial = comic
     ? { ...folder, name: 'Comic', builtInType: 'COMIC', children: [child], loaded: true }
@@ -68,6 +71,7 @@ function TreeFixture({ comic = false, treeRef, renderToolbar }: {
     <DirectoryTree
       treeRef={treeRef}
       renderToolbar={renderToolbar}
+      onCreateFileLabel={onCreateFileLabel}
       libraryTitle="联测资料库"
       treeData={[node]}
       expandedKeys={expandedKeys}
@@ -201,24 +205,76 @@ it('opens a hidden original directory only when explicitly selected and releases
 it('distinguishes a selected directory from file-only or empty selection for expansion', async () => {
   const renderToolbar = vi.fn(() => null);
   await act(async () => { view = create(<TreeFixture renderToolbar={renderToolbar} />); });
-  expect(renderToolbar).toHaveBeenLastCalledWith(undefined, true);
+  expect(renderToolbar).toHaveBeenLastCalledWith(undefined, true, expect.any(Function));
 
   selectRow(folder.key);
-  expect(renderToolbar).toHaveBeenLastCalledWith([folder.key], true);
+  expect(renderToolbar).toHaveBeenLastCalledWith([folder.key], true, expect.any(Function));
   await clickArrow();
   selectRow(child.key);
-  expect(renderToolbar).toHaveBeenLastCalledWith([], true);
+  expect(renderToolbar).toHaveBeenLastCalledWith([], true, expect.any(Function));
 
   const sectionToggle = (name: string) => view!.root.find(node => node.type === 'button' && node.props['aria-label'] === name);
   act(() => sectionToggle('折叠联测资料库').props.onClick());
-  expect(renderToolbar).toHaveBeenLastCalledWith([], false);
+  expect(renderToolbar).toHaveBeenLastCalledWith([], false, expect.any(Function));
   act(() => sectionToggle('展开联测资料库').props.onClick());
-  expect(renderToolbar).toHaveBeenLastCalledWith([], true);
+  expect(renderToolbar).toHaveBeenLastCalledWith([], true, expect.any(Function));
   expect(visibleChildCount()).toBe(1);
 
   await clickArrow();
-  expect(renderToolbar).toHaveBeenLastCalledWith([], true);
+  expect(renderToolbar).toHaveBeenLastCalledWith([], true, expect.any(Function));
 
   selectRow();
-  expect(renderToolbar).toHaveBeenLastCalledWith(undefined, true);
+  expect(renderToolbar).toHaveBeenLastCalledWith(undefined, true, expect.any(Function));
+});
+
+it('opens the same root menu from the toolbar and blank space at the event coordinates', async () => {
+  const open = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>()
+    .mockResolvedValue({ type: 'cancel' });
+  window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
+  const onCreateFileLabel = vi.fn();
+  const noop = () => {};
+  await act(async () => {
+    view = create(<TreeFixture onCreateFileLabel={onCreateFileLabel}
+      renderToolbar={(_selection, _expanded, openRootMenu) => <DirectoryTreeToolbar
+        groupRef={null}
+        onOpenCreateMenu={openRootMenu}
+        onSearch={noop}
+        onExpand={noop}
+        onCollapse={noop}
+        expanding={false}
+        expandDisabled={false}
+        collapseAll={true}
+        collapseDisabled={false}
+      />} />);
+  });
+
+  const plus = view!.root.find(node => node.type === 'button' && node.props['aria-label'] === '新建菜单');
+  const tree = view!.root.findByProps({ className: 'tree-container' });
+  const event = {
+    clientX: 127, clientY: 18, target: { closest: () => null },
+    preventDefault: vi.fn(), stopPropagation: vi.fn(),
+  };
+  await act(async () => plus.props.onClick(event));
+  await act(async () => plus.props.onContextMenu(event));
+  await act(async () => tree.props.onContextMenu(event));
+
+  const menu = open.mock.calls[0][0];
+  expect(open).toHaveBeenCalledTimes(3);
+  expect(menu).toMatchObject({ x: 127, y: 18 });
+  expect(menu.items.map(item => item.key)).toEqual([
+    'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder',
+  ]);
+  expect(open.mock.calls[1][0]).toEqual({ ...menu, requestId: expect.any(String) });
+  expect(open.mock.calls[2][0]).toEqual({ ...menu, requestId: expect.any(String) });
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+  expect(event.stopPropagation).toHaveBeenCalledTimes(3);
+  expect(onCreateFileLabel).not.toHaveBeenCalled();
+
+  open.mockResolvedValueOnce({ type: 'action', key: 'new-label' });
+  await act(async () => plus.props.onClick({
+    ...event, clientX: 0, clientY: 0,
+    currentTarget: { tagName: 'BUTTON', getBoundingClientRect: () => ({ left: 120, bottom: 32 }) },
+  }));
+  expect(open.mock.lastCall?.[0]).toMatchObject({ x: 120, y: 32 });
+  expect(onCreateFileLabel).toHaveBeenCalledOnce();
 });

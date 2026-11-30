@@ -3,7 +3,8 @@ import { DIRECTORY_MENU_COMMANDS, directoryCommands, getDirectoryMenuCommands, i
 
 describe('directory command compatibility', () => {
   it('keeps root/file order and media availability declarative', () => {
-    expect(getDirectoryMenuCommands('root.create', { location: 'root', isMediaFile: false }).map(item => item.title)).toEqual(['新建文件', '新建文件夹']);
+    expect(getDirectoryMenuCommands('root.create', { location: 'root', isMediaFile: false }).map(item => item.title))
+      .toEqual(['新建文件', '新建文件夹', '新建标签']);
     expect(getDirectoryMenuCommands('file.basic', { location: 'file', isMediaFile: false }).map(item => item.title)).toEqual(['重命名', '属性', '下载', '在浏览器打开']);
     expect(getDirectoryMenuCommands('file.basic', { location: 'file', isMediaFile: true }).at(-1)?.title).toBe('在媒体工具打开');
   });

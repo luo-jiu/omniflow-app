@@ -3,7 +3,6 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import { FileLabelResults } from '@/features/file-labels/components/FileLabelResults';
 import { FileLabelSidebar } from '@/features/file-labels/components/FileLabelSidebar';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
-import { FILE_LABEL_PRESETS } from '@/shared/file-label-presets';
 import { useFileLabelPicker } from '@/features/file-labels/hooks/useFileLabelPicker';
 import { useFileLabelManagementDialogs } from '@/features/file-labels/hooks/useFileLabelManagementDialogs';
 import { useWorkspaceFileLabelBadges } from '@/features/file-labels/hooks/useWorkspaceFileLabelBadges';
@@ -1571,13 +1570,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     fileLabels.selectLabel(tag);
     openSystemWorkspace('file-labels');
   };
-  const { openFileLabelPicker, toggleFileLabelPreset, fileLabelPickerFallback } = useFileLabelPicker({
+  const { openFileLabelPicker, toggleQuickFileLabel, fileLabelPickerFallback } = useFileLabelPicker({
     libraryId,
     scopeKey: fileLabels.scopeKey,
     onChanged: fileLabels.onChanged,
     onCreated: fileLabels.onCreated,
     onSelect: openFileLabelResults,
   });
+  const createFileLabel = React.useCallback(() => openFileLabelPicker({ nodeIds: [], startCreating: true }), [openFileLabelPicker]);
   const viewerFileLabelScope = React.useRef<string | null>(null);
   React.useLayoutEffect(() => {
     viewerFileLabelScope.current = fileLabels.accountScope && workspaceDisplayMode === 'file-viewer'
@@ -1590,10 +1590,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const isActive = () => viewerFileLabelScope.current === fileLabels.scopeKey;
     return {
       libraryId,
-      getCheckedPresets(nodeId) {
-        const tags = isActive() ? store.badgesByNode.get(nodeId) : undefined;
-        return FILE_LABEL_PRESETS.filter(({ presetKey }) => tags?.some(tag => tag.presetKey === presetKey))
-          .map(({ presetKey }) => presetKey);
+      quickLabels: fileLabels.quickLabels,
+      isQuickLabelChecked(nodeId, label) {
+        return isActive() && Boolean(store.badgesByNode.get(nodeId)?.some(tag => label.presetKey
+          ? tag.presetKey === label.presetKey : tag.id === label.id));
+      },
+      async toggleQuickLabel(nodeId, label) {
+        if (!isActive()) return;
+        await toggleQuickFileLabel({ nodeIds: [nodeId], label });
+        if (isActive()) store.ensure([nodeId]);
       },
       prefetch(nodeId) {
         if (isActive()) store.ensure([nodeId]);
@@ -1602,13 +1607,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         if (!isActive()) return;
         return openFileLabelPicker({ nodeIds: [nodeId], targetName });
       },
-      async togglePreset(nodeId, presetKey) {
-        if (!isActive()) return;
-        await toggleFileLabelPreset({ nodeIds: [nodeId], presetKey });
-        if (isActive()) store.ensure([nodeId]);
-      },
     };
-  }, [fileLabelBadges, fileLabels.scopeKey, libraryId, openFileLabelPicker, toggleFileLabelPreset]);
+  }, [fileLabelBadges, fileLabels.quickLabels, fileLabels.scopeKey, libraryId, openFileLabelPicker, toggleQuickFileLabel]);
 
   const libraryWorkspaceControls = React.useMemo(() => ({
     openWebUrl,
@@ -2906,7 +2906,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             onOpenMediaTool={openLibraryMediaProcessingWorkspace}
             onOpenPluginCommand={openPluginCommandWorkspace}
             onEditFileLabels={openFileLabelPicker}
-            onToggleFileLabelPreset={toggleFileLabelPreset}
+            onCreateFileLabel={fileLabels.accountScope ? createFileLabel : undefined}
+            quickFileLabels={fileLabels.quickLabels}
+            onToggleQuickFileLabel={toggleQuickFileLabel}
             onRootNodeIdChange={setTreeRootNodeId}
             onSelectionChange={({ firstNode, primaryNode, selectedNodeIds }) => {
               setTreeSelection({ firstNode, primaryNode, selectedNodeIds });
@@ -2920,7 +2922,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 labels={fileLabels.labels}
                 activeLabelId={fileLabelResultsActive ? activeFileLabel?.id ?? null : null}
                 onSelect={openFileLabelResults}
-                onCreate={() => openFileLabelPicker({ nodeIds: [], startCreating: true })}
+                onReorder={fileLabels.reorderLabel}
+                onCreate={createFileLabel}
                 onRename={renameLabel}
                 onProperties={showLabelProperties}
                 onDelete={confirmDeleteLabel}

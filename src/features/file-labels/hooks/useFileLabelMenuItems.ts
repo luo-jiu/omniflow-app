@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
+import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+import { buildQuickFileLabelEntries, getQuickFileLabelAction } from '../services/file-label-quick-actions';
 
 function isFileLabelTarget(nodeId: number | null | undefined): nodeId is number {
   return typeof nodeId === 'number' && Number.isSafeInteger(nodeId) && nodeId > 0;
@@ -21,16 +23,30 @@ export function useFileLabelMenuItems() {
     targetName?: string,
   ): ViewerMenuItem[] => {
     if (!fileLabelPicker || fileLabelPicker.libraryId !== libraryId || !isFileLabelTarget(nodeId)) return [];
-    const { getCheckedPresets, open, prefetch, togglePreset } = fileLabelPicker;
+    const { open, prefetch, getCheckedPresets, togglePreset, quickLabels, isQuickLabelChecked, toggleQuickLabel } = fileLabelPicker;
     prefetch?.(nodeId);
     const items: ViewerMenuItem[] = [];
-    if (togglePreset) items.push(
+    if (quickLabels && toggleQuickLabel) {
+      const entries = buildQuickFileLabelEntries(quickLabels, label => isQuickLabelChecked?.(nodeId, label) ?? false);
+      if (entries.length) items.push(
+        { key: 'divider-file-labels', type: 'divider' },
+        {
+          key: 'quick-file-label-colors',
+          type: 'file-label-palette',
+          entries,
+          onSelect: (key: string) => {
+            const label = quickLabels.find(label => getQuickFileLabelAction(label) === key);
+            if (label) return toggleQuickLabel(nodeId, label);
+          },
+        },
+      );
+    } else if (togglePreset) items.push(
       { key: 'divider-file-labels', type: 'divider' },
       {
         key: 'quick-file-label-colors',
         type: 'file-label-palette',
         checkedPresets: getCheckedPresets?.(nodeId) ?? [],
-        onSelect: presetKey => togglePreset(nodeId, presetKey),
+        onSelect: (presetKey: FileLabelPresetKey) => togglePreset(nodeId, presetKey),
       },
     );
     items.push({

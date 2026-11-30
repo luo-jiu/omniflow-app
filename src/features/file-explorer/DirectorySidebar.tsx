@@ -13,7 +13,7 @@ import { TREE_REFRESH_DIRECTORY_EVENT, type TreeRefreshDirectoryDetail } from '.
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
-import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+import type { TagItem } from '@/features/tag-management/services/tag.api';
 
 interface Props {
   libraryId: number;
@@ -34,8 +34,10 @@ interface Props {
   }) => void | Promise<void>;
   onOpenMediaTool?: (node: SelectedTreeNode) => void | Promise<void>;
   onOpenPluginCommand?: (request: PluginCommandOpenRequest) => void;
+  onCreateFileLabel?: () => void;
   onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
-  onToggleFileLabelPreset?: (request: { nodeIds: number[]; presetKey: FileLabelPresetKey }) => Promise<void>;
+  quickFileLabels?: readonly TagItem[];
+  onToggleQuickFileLabel?: (request: { nodeIds: readonly number[]; label: TagItem }) => Promise<void>;
   onSelectionChange?: (payload: {
     firstNode: SelectedTreeNode | null;
     primaryNode: SelectedTreeNode | null;
@@ -90,8 +92,10 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
+  onCreateFileLabel,
   onEditFileLabels,
-  onToggleFileLabelPreset,
+  quickFileLabels,
+  onToggleQuickFileLabel,
   onRootNodeIdChange,
   onSelectionChange,
   revealSidePanel,
@@ -266,12 +270,17 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     onNodeCreated: handleAutoImportNodeCreated,
   });
 
-  const renderToolbar = (directoryKeys: readonly string[] | undefined, sectionOpen: boolean) => {
+  const renderToolbar = (
+    directoryKeys: readonly string[] | undefined,
+    sectionOpen: boolean,
+    openRootContextMenu: React.MouseEventHandler<HTMLElement>,
+  ) => {
     if (!headerTarget || !controlsVisible) return null;
     const collapseDirectoryKeys = directorySelectionActive ? directoryKeys : undefined;
     return createPortal(
       <DirectoryTreeToolbar
         groupRef={toolbarRef}
+        onOpenCreateMenu={openRootContextMenu}
         onSearch={openSearch}
         onExpand={() => {
           const tree = directoryTreeRef.current;
@@ -318,8 +327,10 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           libraryTitle={libraryTitle}
           trailingContent={trailingContent}
           onOpenPluginCommand={onOpenPluginCommand}
+          onCreateFileLabel={onCreateFileLabel}
           onEditFileLabels={onEditFileLabels}
-          onToggleFileLabelPreset={onToggleFileLabelPreset}
+          quickFileLabels={quickFileLabels}
+          onToggleQuickFileLabel={onToggleQuickFileLabel}
           expandedKeys={expandedKeys}
           onExpand={handleExpand}
           onDoubleClick={handleDoubleClick}
