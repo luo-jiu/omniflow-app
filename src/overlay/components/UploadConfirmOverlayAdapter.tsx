@@ -4,11 +4,36 @@ import type {
   UploadConfirmOverlayProps,
   UploadConfirmResult,
 } from '@/service/overlay/types';
+import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckResult } from '@/shared/upload-confirm-overlay';
 import type { OverlayComponentProps } from '../registry';
 
 export const UploadConfirmOverlayAdapter: React.FC<
   OverlayComponentProps<UploadConfirmOverlayProps, UploadConfirmResult>
-> = ({ props, onResolve, onCancel }) => {
+> = ({ props, onCancel, onCheckUploadProvider }) => {
+  const pending = React.useRef<symbol | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<{ storageProvider: string; message: string }>();
+  React.useEffect(() => () => { pending.current = null; }, []);
+
+  const handleConfirm = async (storageProvider: string) => {
+    if (pending.current) return;
+    const attempt = Symbol();
+    pending.current = attempt;
+    setError(undefined);
+    setLoading(true);
+
+    let result: UploadProviderCheckResult = { available: false, message: UPLOAD_PROVIDER_CHECK_FAILED };
+    try {
+      if (onCheckUploadProvider) result = await onCheckUploadProvider(storageProvider);
+    } catch {
+      // Keep the same form open when the check cannot reach its owner.
+    }
+    if (pending.current !== attempt || result.available) return;
+    pending.current = null;
+    setLoading(false);
+    setError({ storageProvider, message: result.message });
+  };
+
   return (
     <UploadConfirmModal
       visible
@@ -20,8 +45,14 @@ export const UploadConfirmOverlayAdapter: React.FC<
       targetLabel={props.targetLabel}
       targetNode={props.targetNode}
       title={props.title}
-      onConfirm={(storageProvider) => onResolve({ type: 'confirm', storageProvider })}
-      onCancel={onCancel}
+      loading={loading}
+      error={error}
+      onProviderChange={() => setError(undefined)}
+      onConfirm={handleConfirm}
+      onCancel={() => {
+        pending.current = null;
+        onCancel();
+      }}
     />
   );
 };

@@ -2,6 +2,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginCommandExecution } from '@/shared/plugins/manual-command.types';
 import type { PluginWorkspaceEvent } from '@/shared/plugins/workspace.types';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 const mocks = vi.hoisted(() => ({
   catalog: null as any, list: vi.fn(), approve: vi.fn(), cancel: vi.fn(), reconcile: vi.fn(),
   open: vi.fn(), close: vi.fn(), layout: vi.fn(), destination: vi.fn(), theme: vi.fn(),
@@ -35,9 +36,16 @@ function execution(status: PluginCommandExecution['status'], revision = 1): Plug
 let tree: ReactTestRenderer | undefined;
 function button(label: string) { return tree!.root.findAllByType('button').find(node => node.children.includes(label))!; }
 async function mount() {
-  await act(async () => { tree = create(<PluginWorkspace workspaceId={workspaceId} libraryId={3} rootNodeId={8}
-    selectedNodeIds={[12]} selectedTreeNode={{ id: 12, key: '12', libraryId: 3, parentId: 9, type: 'file', name: 'source', ext: 'json' }} />,
-  { createNodeMock: () => ({ getBoundingClientRect: () => ({ x: 20, y: 120, width: 700, height: 400 }) }) }); });
+  const view = (obscured: boolean) => (
+    <LibraryWorkspaceControlsContext.Provider value={{ nativeViewsObscured: obscured }}>
+      <PluginWorkspace workspaceId={workspaceId} libraryId={3} rootNodeId={8} selectedNodeIds={[12]}
+        selectedTreeNode={{ id: 12, key: '12', libraryId: 3, parentId: 9, type: 'file', name: 'source', ext: 'json' }} />
+    </LibraryWorkspaceControlsContext.Provider>
+  );
+  await act(async () => { tree = create(view(false), {
+    createNodeMock: () => ({ getBoundingClientRect: () => ({ x: 20, y: 120, width: 700, height: 400 }) }),
+  }); });
+  return async (obscured: boolean) => act(async () => tree!.update(view(obscured)));
 }
 beforeEach(() => {
   vi.clearAllMocks(); mocks.commandEvent = undefined; mocks.workspaceEvent = undefined;
@@ -66,12 +74,16 @@ describe('plugin workspace host boundary', () => {
     expect(mocks.close).toHaveBeenCalledWith(clientId); expect(mocks.cancel).not.toHaveBeenCalled();
   });
   it('hides the native view for the host picker and restores it after dismissal', async () => {
-    await mount(); await act(async () => button('打开工具').props.onClick());
+    const obscure = await mount(); await act(async () => button('打开工具').props.onClick());
     const clientId = mocks.open.mock.calls[0][0].clientId;
     await act(async () => button('选择目录').props.onClick());
     expect(mocks.layout).toHaveBeenLastCalledWith(clientId, null);
+    await obscure(true);
     await act(async () => tree!.root.findByProps({ 'data-testid': 'file-picker' }).props.onCancel());
+    expect(mocks.layout).toHaveBeenLastCalledWith(clientId, null);
+    await obscure(false);
     expect(mocks.layout).toHaveBeenLastCalledWith(clientId, expect.objectContaining({ width: 700 }));
+    expect(mocks.open).toHaveBeenCalledTimes(1);
   });
   it('shows main-owned approval outside the native view and permits return only after the task settles', async () => {
     await mount(); await act(async () => button('打开工具').props.onClick());

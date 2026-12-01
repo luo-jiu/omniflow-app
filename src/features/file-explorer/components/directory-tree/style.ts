@@ -1,6 +1,20 @@
-import styled from 'styled-components'
+import styled, { createGlobalStyle } from 'styled-components';
 import { interactiveItemStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
 import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
+
+// Animate the shared lengths on the tree so rows inserted during a transition use its current spacing.
+export const DirectoryTreeIndentProperties = createGlobalStyle`
+  @property --tree-indent-step {
+    syntax: '<length>';
+    inherits: true;
+    initial-value: 20px;
+  }
+  @property --tree-shallow-indent {
+    syntax: '<length>';
+    inherits: true;
+    initial-value: 20px;
+  }
+`;
 
 export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   ${fileNodeIconStyles}
@@ -33,15 +47,17 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
   .tree-container {
     flex: 1;
+    container-type: inline-size;
     overflow-y: auto;
-    overflow-x: auto;
+    overflow-x: hidden;
+    box-sizing: border-box;
     position: relative;
     padding: 3px 1px 7px 1px;
     overscroll-behavior: contain;
     font-size: 13px;
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
-    /* Keep both thumbs visible briefly after the last interaction ends. */
+    /* Keep the thumb visible briefly after the last interaction ends. */
     transition: scrollbar-color 0s linear 500ms;
   }
 
@@ -55,8 +71,6 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .tree-trailing-content {
-    position: sticky;
-    inset-inline-start: 0;
     inline-size: 100%;
   }
 
@@ -117,14 +131,8 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
   .custom-tree-wrapper {
     display: block;
-    /* 内容宽度独立测量，视口下限随布局实时变化，不冻结拖动前的宽度。 */
-    min-width: max(100%, var(--tree-content-min-width, 0px));
-    width: auto;
+    min-width: 0;
     font-size: 13px;
-  }
-
-  .custom-tree-wrapper[data-expanded='false'] {
-    min-width: 100%;
   }
 
   /* 全局覆盖 Semi Tree 的字体大小 */
@@ -135,6 +143,12 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
   .custom-tree {
     user-select: none;
+    --tree-fixed-levels: 2;
+    --tree-indent-budget: min(40cqi, max(0px, calc(100cqi - 120px)));
+    --tree-flexible-levels: max(1, calc(var(--tree-visible-depth) - var(--tree-fixed-levels)));
+    --tree-step-target: clamp(0px, calc((var(--tree-indent-budget) - var(--tree-fixed-levels) * 20px) / var(--tree-flexible-levels)), 20px);
+    --tree-indent-step: var(--tree-step-target);
+    --tree-shallow-indent: min(20px, calc(var(--tree-indent-budget) / 2));
 
     .semi-tree-option-list .semi-tree-option {
       box-sizing: border-box;
@@ -144,6 +158,20 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
       font-size: 13px !important;
       line-height: 17px !important;
       color: var(--app-text);
+    }
+  }
+
+  .custom-tree-wrapper[data-indent-mode='uniform'] .custom-tree {
+    --tree-fixed-levels: 0;
+    --tree-shallow-indent: var(--tree-step-target);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .custom-tree {
+      transition: --tree-indent-step 280ms ease-in-out, --tree-shallow-indent 280ms ease-in-out;
+    }
+    .is-side-panel-resizing & .custom-tree {
+      transition: none;
     }
   }
 
@@ -208,12 +236,25 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
     .semi-tree-option-label,
     .semi-tree-option-label-text {
+      min-width: 0;
       font-size: 13px !important;
     }
 
+    /* Keep room for the toggle, icon, filename and swatches at deep levels. */
+    .semi-tree-option-indent {
+      max-inline-size: var(--tree-indent-budget);
+      overflow: hidden;
+    }
+
+    .custom-tree .semi-tree-option-indent-unit {
+      width: var(--tree-indent-step);
+    }
+
+    .custom-tree .semi-tree-option-indent-unit:nth-child(-n + 2) {
+      width: var(--tree-shallow-indent);
+    }
+
     .semi-tree-option-label {
-      width: 100%;
-      min-width: 0;
       flex: 1;
     }
 
@@ -318,6 +359,7 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .custom-tree .tree-node-rename-input.semi-input-wrapper {
+    min-width: 0;
     height: 20px;
     line-height: 18px !important;
     vertical-align: middle;
@@ -343,7 +385,6 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     min-width: 0;
     box-sizing: border-box;
     gap: 5px;
-    padding-right: 4px;
   }
 
   .tree-node-label.drag-over {
@@ -353,17 +394,26 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .tree-node-text {
-    display: inline-block;
-    flex: 0 0 auto;
+    display: flex;
+    flex: 1;
+    min-width: 0;
     white-space: nowrap;
-    overflow: visible;
-    text-overflow: initial;
     font-size: 13px !important;
     line-height: 17px;
   }
 
+  .tree-node-name, .tree-node-suffix {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tree-node-suffix {
+    flex: none;
+    max-width: max(50%, calc(100% - 3ch));
+  }
+
   .tree-node-label-dots {
-    margin-inline-start: 6px;
+    margin-inline-start: auto;
   }
 
   .tree-file-type-icon {

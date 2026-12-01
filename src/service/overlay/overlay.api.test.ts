@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openOverlay, openOverlaySession } from './overlay.api';
+import type { UploadProviderCheckAttempt } from '@/shared/upload-confirm-overlay';
+import { openOverlay, openOverlaySession, openUploadConfirmOverlaySession } from './overlay.api';
 
 describe('overlay api', () => {
   afterEach(() => {
@@ -80,5 +81,45 @@ describe('overlay api', () => {
     cancel.mockResolvedValue(false);
     await expect(session.cancel()).resolves.toBe(false);
     expect(cancel).toHaveBeenLastCalledWith(requestId);
+  });
+
+  it('checks providers only for the owning upload session and discards work after cancellation', async () => {
+    let settle!: (result: { type: 'cancel' }) => void;
+    const open = vi.fn().mockImplementation(() => new Promise(resolve => { settle = resolve; }));
+    let dispatch!: (attempt: UploadProviderCheckAttempt) => void;
+    const unsubscribe = vi.fn();
+    const onUploadProviderCheck = vi.fn().mockImplementation(listener => {
+      dispatch = listener;
+      return unsubscribe;
+    });
+    const reply = vi.fn().mockResolvedValue(true);
+    const check = vi.fn().mockResolvedValueOnce({ available: false, message: '离线' });
+    vi.stubGlobal('window', {
+      electronOverlay: { open, onUploadProviderCheck, replyUploadProviderCheck: reply },
+    });
+
+    const session = openUploadConfirmOverlaySession({
+      defaultProvider: 'offline',
+      fileSummaries: [],
+      providers: [],
+      targetNode: { id: 1, key: 'dir', label: '素材', libraryId: 9, path: '/素材' },
+    }, check);
+    const requestId = open.mock.calls[0]?.[2];
+    expect(onUploadProviderCheck.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0]);
+    dispatch({ requestId: 'other', attemptId: 'wrong', storageProvider: 'other' });
+    dispatch({ requestId, attemptId: 'first', storageProvider: 'offline' });
+    await Promise.resolve();
+    expect(check.mock.calls).toEqual([['offline']]);
+    expect(reply).toHaveBeenCalledWith({ requestId, attemptId: 'first', result: { available: false, message: '离线' } });
+
+    let complete!: (result: { available: true }) => void;
+    check.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    dispatch({ requestId, attemptId: 'second', storageProvider: 'online' });
+    settle({ type: 'cancel' });
+    await expect(session.result).resolves.toEqual({ type: 'cancel' });
+    complete({ available: true });
+    await Promise.resolve();
+    expect(reply).toHaveBeenCalledOnce();
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 });

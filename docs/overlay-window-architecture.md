@@ -98,9 +98,8 @@ M2 独立插件工具页沿用原生隔离视图；宿主文件/目录选择器�
 
 ```ts
 import { openOverlay } from '@/service/overlay/overlay.api';
-import type { UploadConfirmResult } from '@/service/overlay/types';
 
-const result = await openOverlay('upload-confirm', { fileSummaries, targetNode });
+const result = await openOverlay('delete-confirm', { deleteCount, isFolder, nodeName });
 // result: { type: 'confirm' } | { type: 'cancel' }
 ```
 
@@ -131,6 +130,12 @@ src/overlay/main.tsx
 
 C2 第一方 CSV 的 native view 沿用此 overlay 边界：已在真实 CSV 表格上验证文件属性弹框与遮罩覆盖、Escape 关闭。宿主窗口共享 preload 产物为 `preload.cjs`，开发启动不依赖全局 `--no-sandbox`；详情见 [C2](plugin-system-c2-csv-viewer.md)。
 
+### 上传确认
+
+目录树通过 `openUploadConfirmOverlaySession` 打开浮层。主 renderer 冻结目标路径和待上传文件，浮层持有当前选中的存储桶，健康状态通过 `updateProps` 更新。
+
+点击「上传」时，浮层经 `overlay:host:check-upload-provider` 请求探活。主进程校验当前浮层会话和存储桶选项，经 `overlay:check-upload-provider` 将本次请求发给所属主 renderer。主 renderer 重新检查存储，使用 `overlay:upload-provider-checked` 返回结果。主进程核对请求、校验尝试及所属窗口后，才允许结算。失败结果返回浮层并保留当前的文件清单和存储选项。探活通过后，主进程关闭浮层并返回已经验证的 provider。普通结果通道只用于取消该浮层，文件对象和实际上传保留在主 renderer。
+
 ### 2.5 新建文件表单
 
 目录树“新建文件”使用 `create-file` overlay，由 `useCreateFileOverlay` 在主 renderer 编排。不能把 fixed 弹框直接放进目录树：侧栏的 `backdrop-filter` 会创建 fixed containing block，结合 `overflow: hidden` 将弹框居中并裁切在侧栏内；改成主窗口 body portal 仍无法覆盖原生浏览器。
@@ -148,6 +153,8 @@ C2 第一方 CSV 的 native view 沿用此 overlay 边界：已在真实 CSV 表
 侧栏标签右键菜单复用原生菜单。DOM 回退使用目录树的紧凑菜单样式，菜单左边缘对齐标签行，在侧栏内显示。属性、重命名和删除确认共用 `file-label-management` overlay；浏览器环境渲染同一弹框组件。主窗口持有目标标签和资料库作用域。浮窗只返回名称草稿、删除确认或取消。切换资料库或账号时关闭会话并忽略迟到结果。
 
 浏览器地址栏通过 `openOverlaySession('browser-downloads', props)` 打开下载气泡。主窗口发送按钮右下角相对于视口宽高的比例，以及文件名、来源主机、状态、进度等展示字段。气泡通过 `updateProps` 接收进度和锚点变化，保留列表的滚动位置和已展开的操作。点击操作返回 `{type: 'action', action, downloadId}`，由主窗口调用下载协调器执行。关闭气泡返回 `{type: 'cancel'}`。资料库目录选择器确认或取消后重新显示下载气泡。
+
+目录树的「复制到...」和「移动到...」复用主窗口的资料库目录选择器。弹框可见期间，工作区暂停嵌入浏览器和插件原生视图的展示，关闭后恢复当前视图。主窗口以账号、后端和资料库标识绑定本次选择，切换作用域或卸载时取消。
 
 ### 2.6 主题同步
 
@@ -357,15 +364,13 @@ export const overlayRegistry: Record<string, OverlayRegistryEntry> = {
 const [modalState, setModalState] = useState({ visible: false, ... });
 <MyModal visible={modalState.visible} onConfirm={handleConfirm} onCancel={handleCancel} />
 
-// 改造后:没有 state,没有 JSX
-const result = await openOverlay('upload-confirm', {
-  fileSummaries: files.map(f => ({ name: f.name, size: f.size, relativePath: f.relativePath })),
-  targetNode,
-});
+// 改造后由受控会话请求业务校验
+const session = openUploadConfirmOverlaySession(uploadSummary, validateProvider);
+const result = await session.result;
 if (result.type === 'confirm') {
   // 原 handleConfirm 的逻辑
   Toast.info('正在准备上传队列');
-  void startUploadInBackground(files, targetNode);
+  void startUploadInBackground(files, targetNode, result.storageProvider);
 }
 // cancel 分支:什么都不做,丢弃 await 的闭包
 ```

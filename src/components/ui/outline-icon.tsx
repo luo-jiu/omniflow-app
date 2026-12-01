@@ -1,7 +1,8 @@
 import {
   Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpToLine, BookOpen, Bookmark,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp,
-  CloudUpload, Columns2, Copy, FastForward, FilePenLine, FileText, FolderClosed, FolderInput, FolderOpen,
+  CloudUpload, Columns2, Copy, Database, FastForward, File, FileArchive, FileAudio, FileImage, FilePenLine, FileText, FileVideo,
+  FolderClosed, FolderInput, FolderOpen,
   FolderPlus, GalleryVertical, Globe, History, House, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
   Music2, PanelRight, Pause, PictureInPicture2, Play, Plus, RectangleVertical, Repeat, Repeat1, Rewind,
   RotateCw, Search, Settings, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Sparkles, SquareTerminal,
@@ -17,13 +18,14 @@ import {
 
 const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: History, home: House, plus: Plus, settings: Settings, trash: Trash2, star: Star, activity: Activity, wrench: Wrench, agent: Sparkles, folder: FolderClosed, tools: SlidersHorizontal, browser: Globe, refresh: RotateCw, back: ArrowLeft, forward: ArrowRight, loading: LoaderCircle,
   archive: Archive, 'archive-restore': ArchiveRestore, play: Play, book: BookOpen, edit: FilePenLine, file: FileText, search: Search, terminal: SquareTerminal,
+  'file-generic': File, 'file-image': FileImage, 'file-video': FileVideo, 'file-audio': FileAudio, 'file-archive': FileArchive,
   move: FolderInput, 'folder-plus': FolderPlus, 'folder-open': FolderOpen, check: CircleCheck, alert: CircleAlert, help: CircleHelp, tags: Tags,
   'back-to-top': ArrowUpToLine, 'scroll-pages': GalleryVertical, 'single-page': RectangleVertical, 'double-page': Columns2,
   pause: Pause, 'skip-back': SkipBack, 'skip-forward': SkipForward, rewind: Rewind, 'fast-forward': FastForward,
   list: List, 'video-list': ListVideo, repeat: Repeat, 'repeat-one': Repeat1, shuffle: Shuffle,
   'volume-low': Volume1, 'volume-high': Volume2, muted: VolumeX, 'panel-right': PanelRight,
   'picture-in-picture': PictureInPicture2, 'wide-enter': ChevronsLeftRight, 'wide-exit': ChevronsRightLeft,
-  maximize: Maximize, minimize: Minimize, minus: Minus, music: Music2,
+  maximize: Maximize, minimize: Minimize, minus: Minus, music: Music2, database: Database,
   'chevron-down': ChevronDown, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'chevron-up': ChevronUp };
 
 export type OutlineIconName = keyof typeof icons;

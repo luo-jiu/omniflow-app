@@ -45,6 +45,11 @@ export interface AppendNodeBatchItem {
   firstQueuedAt?: number;
 }
 
+export interface AudioArchiveSubtitleMenuState {
+  visible: boolean;
+  enabled: boolean;
+}
+
 export interface RepositoryTreeSnapshot {
   selectedRepository: string;
   rootNodeId: number | null;

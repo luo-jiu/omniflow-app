@@ -180,7 +180,7 @@ export const ComicArchiveViewerWrapper = styled.div`
     padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
   }
 
-  &:is([data-view-mode='list'], [data-view-mode='compact']) {
+  &[data-view-mode='list'] {
     .card-bg-empty {
       display: grid;
       place-items: center;

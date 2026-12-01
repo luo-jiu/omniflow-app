@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { checkOverlayUploadProvider } from '@/service/overlay/overlay.api';
 import { overlayRegistry } from './registry';
 
 type ActiveSpec = {
@@ -65,6 +66,9 @@ export const OverlayHost: React.FC = () => {
       props={current.props}
       onResolve={handleResolve}
       onCancel={handleCancel}
+      onCheckUploadProvider={current.type === 'upload-confirm'
+        ? storageProvider => checkOverlayUploadProvider(current.requestId, storageProvider)
+        : undefined}
     />
   );
 };

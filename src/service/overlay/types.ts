@@ -120,6 +120,7 @@ export type DirectoryContextMenuNodeSnapshot = {
   builtInType: string;
   data?: {
     audioArchiveAudio?: boolean;
+    audioArchiveCanToggleSubtitles?: boolean;
     audioArchiveSubtitlesVisible?: boolean;
     parentArchiveMode?: number;
     parentBuiltInType?: string;
@@ -145,6 +146,7 @@ export type WorkspaceTabMenu = {
 
 export type DirectoryContextMenuOverlayProps = {
   canCreateFileLabel?: boolean;
+  quickBuiltInTypes?: boolean;
   pluginCommands?: Array<{ id: string; title: string }>;
   fileLabelEntries?: readonly FileLabelPaletteEntry[];
   checkedFileLabelPresets?: readonly FileLabelPresetKey[];

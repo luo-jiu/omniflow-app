@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { CompactModal } from '@/components/ui/compact-modal';
 import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
@@ -6,10 +7,74 @@ import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
 
 export const PICKER_ROW_HEIGHT = 24;
 
-export const PickerBody = styled.div`
+export const PickerModal = styled(CompactModal)`
+  && .semi-modal-header {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    padding: 8px 44px 8px 18px !important;
+  }
+
+  .semi-modal-title {
+    flex: 1;
+    min-width: 0;
+  }
+`;
+
+export const PickerHeaderRow = styled.span`
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+`;
+
+export const PickerTitle = styled.span`
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+export const PickerLibraryLabel = styled.span`
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(320px, 65vw);
+
+  .picker-library-lock, .picker-library-check {
+    display: inline-flex;
+    flex: 0 0 16px;
+    align-items: center;
+    justify-content: center;
+    color: var(--app-text-secondary);
+  }
+  .picker-library-check {
+    margin-inline-start: auto;
+    color: var(--app-accent);
+    visibility: hidden;
+  }
+  [aria-selected='true'] & .picker-library-check {
+    visibility: visible;
+  }
+  > .picker-library-name {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+`;
+
+export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
   ${stripedListStyles}
   ${fileNodeIconStyles}
   --striped-list-row-height: ${PICKER_ROW_HEIGHT}px;
+  --picker-indent: ${({ $hasPathNavigation }) => $hasPathNavigation ? 20 : 16}px;
   --picker-tree-height: clamp(84px, calc(100dvh - 172px), ${PICKER_ROW_HEIGHT * 12 + 2}px);
 
   min-width: 0;
@@ -34,7 +99,7 @@ export const PickerBody = styled.div`
     box-sizing: border-box;
     width: 100%;
     padding: 0 8px;
-    padding-inline-start: calc(4px + min(calc(var(--picker-depth, 0) * 16px), 45%));
+    padding-inline-start: calc(4px + min(calc(var(--picker-depth, 0) * var(--picker-indent)), 45%));
     border: 0;
     background-color: transparent;
     color: var(--app-text);
@@ -91,6 +156,11 @@ export const PickerBody = styled.div`
     height: var(--tree-node-icon-size);
   }
 
+  .picker-row[aria-disabled='true'] .picker-name,
+  .picker-row[aria-disabled='true'] .picker-icon {
+    opacity: 0.55;
+  }
+
   .picker-name,
   .picker-crumb {
     min-width: 0;
@@ -99,17 +169,99 @@ export const PickerBody = styled.div`
     white-space: nowrap;
   }
 
-  .picker-path {
-    ${textToneStyles('secondary')}
+  .picker-location {
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
+    min-height: 32px;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
     margin-bottom: 4px;
     box-shadow: inset 0 -0.5px 0 var(--app-border);
+  }
+
+  .picker-path-entry {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .picker-path-entry input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .picker-path-entry button {
+    flex: none;
+  }
+
+  && .picker-library.semi-select {
+    width: auto;
+    height: 28px;
+    max-width: min(42%, 180px);
+    min-width: 0;
+    flex: none;
+  }
+
+  .picker-relative-path {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+  }
+
+  .picker-path-root,
+  .picker-path-display {
+    ${focusVisibleStyles}
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-small);
+    background: transparent;
+    color: var(--app-text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .picker-path-root {
+    flex: none;
+    padding-inline: 3px;
+  }
+
+  .picker-path-display {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: text;
+  }
+
+  .picker-path-error {
+    color: var(--app-danger-text);
+    padding: 3px 0;
+    overflow-wrap: anywhere;
+  }
+
+  .picker-path {
+    ${textToneStyles('secondary')}
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .picker-reason {
+    ${textToneStyles('secondary')}
+    max-width: 60%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .picker-path .picker-crumb-separator {

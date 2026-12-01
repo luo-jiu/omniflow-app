@@ -67,6 +67,46 @@ describe('directory menu session', () => {
     expect(overlay.open).not.toHaveBeenCalled();
   });
 
+  it('projects the available folder types before the archive toggle and resolves both actions', async () => {
+    const { open } = setup();
+    const target = { ...props, quickBuiltInTypes: true, node: { ...folder, builtInType: 'COMIC', archiveMode: 1 } };
+    open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-audio' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({
+      type: 'action', action: '设置内置类型:AUDIO',
+    });
+    const items = open.mock.calls[0][0].items;
+    const index = items.findIndex(item => item.key === 'quick-built-in-types');
+    const palette = items[index];
+    expect(palette).toMatchObject({ type: 'built-in-type-palette' });
+    if (!('type' in palette) || palette.type !== 'built-in-type-palette') throw new Error('Missing built-in type palette');
+    expect(palette.entries.map(entry => entry.icon)).toEqual(['DEF', 'COMIC', 'ASMR', 'VIDEO', 'AUDIO', 'GALLERY']);
+    expect(palette.entries.filter(entry => entry.checked).map(entry => entry.label)).toEqual(['漫画']);
+    expect(items[index + 1]).toMatchObject({
+      key: 'archive-mode-off', label: '关闭归档', actionIcon: 'archive-mode', archiveIconType: 'COMIC',
+    });
+    open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-comic' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({
+      type: 'action', action: '设置内置类型:DEF',
+    });
+    open.mockResolvedValueOnce({ type: 'action', key: 'archive-mode-off' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({
+      type: 'action', action: '设置归档模式:0',
+    });
+  });
+
+  it('only accepts available inline choices for files and the current folder', async () => {
+    const { open } = setup();
+    const target = { ...props, node: folder, quickBuiltInTypes: true };
+    open.mockResolvedValue({ type: 'action', key: 'archive-mode-on' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
+    await expect(openDirectoryContextMenu({ ...target, node: { ...folder, builtInType: 'ASMR' } }, 'outline', getPlacement).result)
+      .resolves.toEqual({ type: 'action', action: '设置归档模式:1' });
+    open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-gallery' });
+    await expect(openDirectoryContextMenu({ ...target, isFolder: false, node: { ...folder, type: 'file' } }, 'outline', getPlacement).result)
+      .resolves.toEqual({ type: 'cancel' });
+    expect(open.mock.calls[2][0].items.map(item => item.key)).not.toContain('archive-mode-on');
+  });
+
   it('accepts only actions from the displayed ordered palette', async () => {
     const { open } = setup();
     const target = { ...props, node: folder, fileLabelEntries: [customLabel] };

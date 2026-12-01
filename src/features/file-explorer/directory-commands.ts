@@ -9,11 +9,15 @@ const definitions = [
   { key: 'upload-folder', title: '上传文件夹', legacyAction: '上传文件夹', locations: ['root', 'folder'] },
   { key: 'rename', title: '重命名', legacyAction: '重命名', locations: ['folder', 'file'] },
   { key: 'props', title: '属性', legacyAction: '属性', locations: ['folder', 'file'] },
+  { key: 'copy-path', title: '复制相对路径', legacyAction: '复制路径', locations: ['folder', 'file'] },
+  { key: 'copy-library-path', title: '复制仓库路径', legacyAction: '复制仓库路径', locations: ['folder', 'file'] },
+  { key: 'copy-to', title: '复制到...', legacyAction: '复制到', locations: ['folder', 'file'] },
+  { key: 'move-to', title: '移动到...', legacyAction: '移动到', locations: ['folder', 'file'] },
   { key: 'file-labels', title: '标签…', legacyAction: '打标签', locations: ['folder', 'file'] },
   { key: 'download', title: '下载', legacyAction: '下载', locations: ['folder', 'file'] },
   { key: 'open-in-browser', title: '在浏览器打开', legacyAction: '在浏览器打开', locations: ['file'] },
   { key: 'open-media-tool', title: '在媒体工具打开', legacyAction: '在媒体工具打开', locations: ['file'] },
-  { key: 'refresh', title: '刷新', legacyAction: '刷新', locations: ['folder'] },
+  { key: 'refresh', title: '刷新', legacyAction: '刷新', locations: ['root', 'folder'] },
   { key: 'migrate-storage', title: '迁移到其他存储...', legacyAction: '迁移到其他存储', locations: ['folder', 'file'] },
   { key: 'delete', title: '删除', legacyAction: 'delete', locations: ['folder', 'file'] },
 ] as const;
@@ -27,13 +31,19 @@ export interface DirectoryCommandContext {
   readonly isMediaFile: boolean;
   readonly dispatchLegacyAction: (action: string) => Promise<void>;
 }
+const organizeCommands = ['copy-path', 'copy-library-path', 'copy-to', 'move-to'] as const;
 // Stable host-owned insertion slots. Dividers and mode-specific nested menus stay in the host.
 export const DIRECTORY_MENU_LAYOUT = Object.freeze({
   'root.create': ['new-file', 'new-folder', 'new-label'],
   'root.upload': ['upload-file', 'upload-folder'],
+  'root.refresh': ['refresh'],
   'folder.create': ['new-file', 'new-folder'],
-  'file.basic': ['rename', 'props', 'download', 'open-in-browser', 'open-media-tool'],
+  'file.basic': ['rename', 'props'],
+  'file.organize': organizeCommands,
+  'file.open': ['open-in-browser', 'open-media-tool'],
+  'file.download': ['download'],
   'folder.info': ['rename', 'props'],
+  'folder.organize': organizeCommands,
   'folder.upload': ['upload-file', 'upload-folder'],
   'folder.download': ['download'],
   'folder.refresh': ['refresh'],

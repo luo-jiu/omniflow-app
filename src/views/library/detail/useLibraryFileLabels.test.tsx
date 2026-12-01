@@ -2,7 +2,7 @@ import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { readFileLabelPresets } from '@/features/file-labels/services/file-label-presets';
 import { FILE_LABEL_PRESETS } from '@/shared/file-label-presets';
-import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
+import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, updateNodeTags, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 
 vi.mock('@/features/file-viewer/session/useViewerAccountScope', () => ({ useViewerAccountScope: () => 'user:12' }));
@@ -100,7 +100,7 @@ it('retains loaded labels and committed edits when a pending page returns stale 
   await act(async () => { view = create(<Probe />); });
   try {
     act(() => {
-      sidebar.selectLabel(custom);
+      sidebar.rememberLabel(custom);
       void sidebar.loadMore();
     });
     await act(async () => {
@@ -108,7 +108,6 @@ it('retains loaded labels and committed edits when a pending page returns stale 
       await sidebar.deleteLabel(other);
       sidebar.onCreated(created);
     });
-    expect(sidebar.activeLabel).toEqual(renamed);
     expect(sidebar.labels).toEqual([renamed, created]);
 
     const paged = label(42, 3);
@@ -171,5 +170,98 @@ it('promotes a custom label into the same seven shortcuts after reopening and le
     act(() => view?.unmount());
     vi.mocked(readFileLabelPresets).mockReset();
     vi.unstubAllGlobals();
+  }
+});
+
+it('reconciles a CLI rename and deletion while preserving pages already loaded in the sidebar', async () => {
+  const read = vi.mocked(queryLibraryTags).mockReset();
+  vi.mocked(readFileLabelPresets).mockResolvedValue([]);
+  const first = label(42, 6), second = label(42, 7);
+  const renamed = { ...second, name: '改名后' };
+  let pageTwo = [second];
+  read.mockImplementation(async ({ cursor, ids }) => cursor || ids
+    ? { entries: pageTwo, hasMore: false }
+    : { entries: [first], hasMore: true, nextCursor: 'p2' });
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() {
+    sidebar = useLibraryFileLabels(42, [first.id, second.id]);
+    return null;
+  }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe />); });
+  try {
+    await act(async () => { await sidebar.loadMore(); });
+    pageTwo = [renamed];
+    await act(async () => { expect(await sidebar.refreshFromServer()).toEqual([]); });
+    expect(sidebar.labels).toEqual([first, renamed]);
+    pageTwo = [];
+    await act(async () => {
+      expect(await sidebar.refreshFromServer()).toEqual([second.id]);
+    });
+    expect(sidebar.labels).toEqual([first]);
+    expect(sidebar.hasMore).toBe(false);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+it('checks every open off-page custom label in bounded batches and reports only verified missing tabs', async () => {
+  const ids = Array.from({ length: 105 }, (_, index) => index + 1);
+  const missing = new Set([18, 104]);
+  const read = vi.mocked(queryLibraryTags).mockReset();
+  read.mockImplementation(async ({ ids: batch = [] }) => ({
+    entries: batch.filter(id => !missing.has(id)).map(id => label(42, id)),
+    hasMore: false,
+  }));
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() {
+    sidebar = useLibraryFileLabels(42, ['red', ...ids]);
+    return null;
+  }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe />); });
+  try {
+    read.mockClear();
+    await act(async () => { expect(await sidebar.refreshFromServer()).toEqual([18, 104]); });
+    const lookups = read.mock.calls.flatMap(([input]) => input.ids ? [input.ids] : []);
+    expect(lookups.map(batch => batch.length)).toEqual([100, 5]);
+    expect(lookups.flat()).toEqual(ids);
+    expect(sidebar.labels.map(tag => tag.id)).toEqual(ids.filter(id => !missing.has(id)));
+    await act(async () => { await sidebar.removeLabel(87, 103); });
+    expect(updateNodeTags).toHaveBeenCalledWith(87, { libraryId: 42, addTagIds: [], removeTagIds: [103] });
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+it('keeps a newly opened picker result during a refresh and ignores a missing tab closed while it ran', async () => {
+  const first = label(42, 7), second = label(42, 8), newTag = label(42, 9);
+  const read = vi.mocked(queryLibraryTags).mockReset();
+  read.mockImplementation(async ({ ids }) => ({ entries: ids ? [first, second] : [], hasMore: false }));
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe({ open }: { open: number[] }) {
+    sidebar = useLibraryFileLabels(42, open);
+    return null;
+  }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe open={[7, 8]} />); });
+  try {
+    let resolveIds!: (value: LibraryTagPage) => void;
+    read.mockImplementation(({ ids }) => ids ? new Promise(resolve => { resolveIds = resolve; })
+      : Promise.resolve({ entries: [], hasMore: false }));
+    let pending!: ReturnType<typeof sidebar.refreshFromServer>;
+    act(() => { pending = sidebar.refreshFromServer(); });
+    act(() => {
+      sidebar.rememberLabel(newTag);
+      view.update(<Probe open={[8, 9]} />);
+    });
+    expect(sidebar.labels).toContainEqual(newTag);
+    await act(async () => {
+      resolveIds({ entries: [], hasMore: false });
+      expect(await pending).toEqual([second.id]);
+    });
+    expect(sidebar.labels).toEqual([newTag]);
+  } finally {
+    act(() => view.unmount());
   }
 });

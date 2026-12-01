@@ -2,6 +2,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { UploadCandidateFile } from '@/features/file-explorer/services/desktop-upload-picker.api';
+import type { UploadConfirmResult } from '@/service/overlay/types';
 import { UploadCommitUnknownError } from '@/modules/upload-center/services/upload-direct';
 import { UploadSessionRequestError } from '@/modules/upload-center/services/upload-session.api';
 import { uploadManager } from '@/utils/uploadManager.ts';
@@ -14,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
+  ensureAvailable: vi.fn(),
+  openUploadConfirm: vi.fn(),
+  cleanup: vi.fn(),
 }));
 
 vi.mock('@douyinfe/semi-ui', () => ({
@@ -39,27 +43,28 @@ vi.mock('@/features/file-explorer/services/external-browser-resource-upload.api'
 }));
 
 vi.mock('@/features/storage-config/services/storage-config.api', () => ({
-  fetchProviders: async () => ({ defaultProvider: 'fixture-provider', providers: [] }),
+  fetchProviders: async () => ({
+    defaultProvider: 'fixture-provider',
+    providers: [{ alias: 'fixture-provider' }, { alias: 'fallback-provider' }],
+  }),
 }));
 
 vi.mock('@/features/resource-monitor/services/resource-monitor-runtime', () => ({
   resourceMonitorProbeRuntime: {
     start: vi.fn(),
+    getState: () => ({ snapshot: null }),
     subscribe: () => () => undefined,
     refresh: async () => undefined,
   },
 }));
 
 vi.mock('@/features/resource-monitor/services/storage-provider-health', () => ({
-  ensureStorageProviderAvailable: async () => ({ available: true }),
+  ensureStorageProviderAvailable: mocks.ensureAvailable,
   getStorageProviderProbeStatus: vi.fn(),
 }));
 
 vi.mock('@/service/overlay/overlay.api', () => ({
-  openOverlaySession: () => ({
-    result: Promise.resolve({ type: 'confirm', storageProvider: 'fixture-provider' }),
-    updateProps: async () => true,
-  }),
+  openUploadConfirmOverlaySession: mocks.openUploadConfirm,
 }));
 
 vi.mock('@/modules/upload-center/services/upload-direct', async (importOriginal) => ({
@@ -89,6 +94,7 @@ function mountUpload() {
   const onUploadSuccess = vi.fn();
   function Probe() {
     actions = useDirectoryUpload({
+      accountScope: 'viewer:1',
       libraryId: target.libraryId,
       onUploadSuccess,
       resolveParentNodeForAppend: () => target,
@@ -112,7 +118,14 @@ function readToastText(toast: unknown): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubGlobal('window', { setTimeout });
+  mocks.ensureAvailable.mockResolvedValue({ available: true });
+  mocks.cleanup.mockResolvedValue(true);
+  mocks.openUploadConfirm.mockImplementation((_props, check) => ({
+    result: check('fixture-provider').then(() => ({ type: 'confirm', storageProvider: 'fixture-provider' })),
+    updateProps: async () => true,
+    cancel: async () => true,
+  }));
+  vi.stubGlobal('window', { setTimeout, electronAPI: { cleanupTempImportPath: mocks.cleanup } });
 });
 
 afterEach(() => {
@@ -123,6 +136,79 @@ afterEach(() => {
 });
 
 describe('directory drop upload', () => {
+  it('retains a staged file on failed confirmation and uploads it once after switching storage', async () => {
+    const staged: UploadCandidateFile = {
+      cleanupPath: '/tmp/fixture-retry',
+      relativePath: 'photo.jpg',
+      file: makeFile('/tmp/fixture-retry/photo.jpg'),
+    };
+    let finish: (result: UploadConfirmResult) => void = () => {};
+    mocks.openUploadConfirm.mockReturnValueOnce({
+      result: new Promise<UploadConfirmResult>(resolve => { finish = resolve; }),
+      updateProps: async () => true,
+      cancel: async () => true,
+    });
+    mocks.ensureAvailable.mockResolvedValueOnce({ available: false, message: '存储桶不可用' });
+    mocks.stageResources.mockResolvedValueOnce([staged]);
+    mocks.runDirectUpload.mockResolvedValueOnce({ id: 36, parentId: target.id, name: 'photo', ext: 'jpg' });
+    const { actions } = mountUpload();
+    act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
+
+    await vi.waitFor(() => expect(mocks.openUploadConfirm).toHaveBeenCalledOnce());
+    const [props, check] = mocks.openUploadConfirm.mock.calls[0];
+    expect(props.fileSummaries).toEqual([{ name: 'photo.jpg', size: staged.file.size, relativePath: 'photo.jpg' }]);
+    await expect(check('fixture-provider')).resolves.toEqual({ available: false, message: '存储桶不可用' });
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+    expect(mocks.cleanup).not.toHaveBeenCalled();
+    await expect(check('fallback-provider')).resolves.toEqual({ available: true });
+    expect(mocks.ensureAvailable.mock.calls).toEqual([
+      ['fixture-provider', { forceRefresh: true }],
+      ['fallback-provider', { forceRefresh: true }],
+    ]);
+    finish({ type: 'confirm', storageProvider: 'fallback-provider' });
+
+    await vi.waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+    expect(mocks.runDirectUpload).toHaveBeenCalledOnce();
+    expect(mocks.runDirectUpload).toHaveBeenCalledWith(expect.objectContaining({ storageProvider: 'fallback-provider' }));
+    expect(mocks.cleanup).toHaveBeenCalledWith(staged.cleanupPath);
+  });
+
+  it('cancels the confirmation and ignores a successful probe after the directory workspace unmounts', async () => {
+    const staged: UploadCandidateFile = {
+      cleanupPath: '/tmp/fixture-canceled',
+      relativePath: 'photo.jpg',
+      file: makeFile('/tmp/fixture-canceled/photo.jpg'),
+    };
+    let finish: (result: UploadConfirmResult) => void = () => {};
+    let finishProbe: (result: { available: boolean }) => void = () => {};
+    const cancel = vi.fn(async () => {
+      finish({ type: 'cancel' });
+      return true;
+    });
+    mocks.openUploadConfirm.mockReturnValueOnce({
+      result: new Promise<UploadConfirmResult>(resolve => { finish = resolve; }),
+      updateProps: async () => true,
+      cancel,
+    });
+    mocks.ensureAvailable.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
+    mocks.stageResources.mockResolvedValueOnce([staged]);
+    const { actions } = mountUpload();
+    act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
+    await vi.waitFor(() => expect(mocks.openUploadConfirm).toHaveBeenCalledOnce());
+    const check = mocks.openUploadConfirm.mock.calls[0][1];
+    const pending = check('fixture-provider');
+    act(() => {
+      renderer?.unmount();
+      renderer = undefined;
+    });
+    finishProbe({ available: true });
+
+    await expect(pending).resolves.toMatchObject({ available: false });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+    expect(mocks.cleanup).toHaveBeenCalledOnce();
+  });
+
   it('keeps both same-named web images and reports the server-assigned name', async () => {
     const staged: UploadCandidateFile = {
       cleanupPath: '/tmp/fixture-web-drag',

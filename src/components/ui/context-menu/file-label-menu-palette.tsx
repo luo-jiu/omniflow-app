@@ -3,20 +3,13 @@ import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { getFileLabelPaletteEntries, type FileLabelPaletteEntry, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import { resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
-
-const QuickLabelColors = styled.div`
-  display: flex;
-  padding-block: 3px 2px;
-  /* A 24px color target shares its center with the 16px icons inset by 7px. */
-  padding-inline: 3px 7px;
-`;
+import { MenuPaletteRow } from './menu-palette-row';
 
 const QuickLabelButton = styled.button`
   ${focusVisibleStyles}
   display: grid;
   position: relative;
   place-items: center;
-  flex: 0 0 24px;
   height: 25px;
   padding: 0;
   border: 0;
@@ -62,7 +55,7 @@ export default function FileLabelMenuPalette({ item, onItemClick, onPreview }: {
   onPreview: (name: string | undefined) => void;
 }) {
   return (
-    <QuickLabelColors role="group" aria-label="快捷标签颜色">
+    <MenuPaletteRow role="group" aria-label="快捷标签颜色">
       {getFileLabelPaletteEntries(item).map(({ key, presetKey, name, color, checked }) => (
         <QuickLabelButton
           key={key}
@@ -92,6 +85,6 @@ export default function FileLabelMenuPalette({ item, onItemClick, onPreview }: {
           )}
         </QuickLabelButton>
       ))}
-    </QuickLabelColors>
+    </MenuPaletteRow>
   );
 }

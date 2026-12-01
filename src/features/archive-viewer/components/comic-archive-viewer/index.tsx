@@ -9,9 +9,14 @@ import {
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { ComicArchiveViewerWrapper } from './style';
+import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
+import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
+import { queryFolderArtworkCoverIds } from '@/features/file-labels/services/file-label-results.api';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
+import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
@@ -125,16 +130,37 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cards, setCards] = useState<ComicArchiveCard[]>([]);
-  const cardScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
+  const cardScopeKey = JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, folderNodeId, reloadToken]);
   const loadedCardsScope = useRef<string | null>(null);
+  const cardsReady = active && !listLoading && !error && loadedCardsScope.current === cardScopeKey;
+  const collectionIds = useMemo(() => new Set(cards
+    .filter(card => card.cardKind === 'collection')
+    .map(card => card.id)), [cards]);
+  const loadCollectionCoverIds = useCallback(async (id: number) => (
+    libraryId ? queryFolderArtworkCoverIds(libraryId, id) : []
+  ), [libraryId]);
+  const { previews: collectionCovers } = useViewportCollectionPreviews(
+    viewportRef, collectionIds, cardsReady && isCompact, JSON.stringify([cardScopeKey, contentRevision]), loadCollectionCoverIds,
+  );
+  const artworkCovers = useMemo(() => {
+    const result = new Map<number, number[]>();
+    if (isCompact && collectionCovers.size) {
+      for (const card of cards) {
+        const ids = collectionCovers.get(card.id);
+        if (ids) result.set(card.id, [...new Set(card.coverNodeId ? [card.coverNodeId, ...ids] : ids)].slice(0, 3));
+      }
+    }
+    return result;
+  }, [cards, collectionCovers, isCompact]);
   const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
     viewportRef,
     libraryId,
     accountScope,
     folderNodeId,
     reloadToken,
-    active: active && !listLoading && !error && loadedCardsScope.current === cardScopeKey,
+    active: cardsReady,
     cards,
+    artworkCovers,
   });
   const [, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
@@ -796,11 +822,15 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
               <div className="cards-grid">
                 {cards.map(card => {
                   const cover = getCover(card.coverNodeId);
+                  const sampled = artworkCovers.get(card.id);
+                  const iconCoverIds = sampled ?? (card.coverNodeId ? [card.coverNodeId] : []);
                   const labels = badgesByNode.get(card.id);
                   return <article
                     key={card.id}
                     className={`archive-card${selectedCardId === card.id ? ' is-selected' : ''}`}
-                    data-cover-node-id={card.coverNodeId ?? undefined}
+                    data-collection-preview-id={isCompact && collectionIds.has(card.id) ? card.id : undefined}
+                    data-artwork-node-id={sampled ? card.id : undefined}
+                    data-cover-node-id={sampled ? undefined : card.coverNodeId ?? undefined}
                     data-file-label-node-id={card.id}
                     role={canSelectCards ? 'button' : undefined}
                     tabIndex={canSelectCards ? 0 : undefined}
@@ -826,37 +856,50 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                     onFocus={() => prefetchFileLabels(card.id)}
                     onContextMenu={(e) => openCardContextMenu(e, card)}
                   >
-                    <div className="card-cover">
-                      {cover ? (
-                        <img
-                          className="card-bg-image"
-                          src={cover.url}
-                          alt=""
-                          draggable={false}
-                          loading="lazy"
-                          decoding="async"
-                          onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
-                        />
-                      ) : (
-                        <div className="card-bg-empty" aria-hidden>
-                          {canSelectCards && <OutlineIcon name="book" />}
+                    {isCompact ? (
+                      <>
+                        <div className="archive-icon-preview">
+                          {getFileLabelFolderArtwork(
+                            'COMIC', card.cardKind === 'collection' ? 1 : 0,
+                            iconCoverIds.flatMap(id => getCover(id)?.url ?? []),
+                            url => thumbnailLoadFailed(iconCoverIds.find(id => getCover(id)?.url === url), url),
+                          )}
                         </div>
-                      )}
-                    </div>
-                    <div className="card-meta">
-                      {(!isCompact || card.cardKind === 'collection') && (
-                        <div className="card-tag-slot">
-                          <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
-                            {card.cardKind === 'collection' ? '合集' : 'COMIC'}
-                          </span>
+                        <FileGridCaption title={card.title} tags={labels} />
+                      </>
+                    ) : (
+                      <>
+                        <div className="card-cover">
+                          {cover ? (
+                            <img
+                              className="card-bg-image"
+                              src={cover.url}
+                              alt=""
+                              draggable={false}
+                              loading="lazy"
+                              decoding="async"
+                              onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
+                            />
+                          ) : (
+                            <div className="card-bg-empty" aria-hidden>
+                              {canSelectCards && <OutlineIcon name="book" />}
+                            </div>
+                          )}
                         </div>
-                      )}
-                      <div className="card-title-row">
-                        <div className="card-title" title={card.title}>{card.title}</div>
-                        {viewMode === 'list' && <FileLabelDots tags={labels} />}
-                      </div>
-                    </div>
-                    {viewMode !== 'list' && <CardFileLabelDots tags={labels} />}
+                        <div className="card-meta">
+                          <div className="card-tag-slot">
+                            <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
+                              {card.cardKind === 'collection' ? '合集' : 'COMIC'}
+                            </span>
+                          </div>
+                          <div className="card-title-row">
+                            <div className="card-title" title={card.title}>{card.title}</div>
+                            {viewMode === 'list' && <FileLabelDots tags={labels} />}
+                          </div>
+                        </div>
+                        {viewMode !== 'list' && <CardFileLabelDots tags={labels} />}
+                      </>
+                    )}
                   </article>;
                 })}
               </div>

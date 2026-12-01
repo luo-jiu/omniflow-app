@@ -10,7 +10,7 @@ import { fileCache } from '@/utils/fileCache.ts';
 import { buildFileFullName, buildTreeNodeLabel } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { getDirectoryBuiltInIcon, getFileNodeIconByParentBuiltInType } from '../utils/file-node-icon';
-import type { AppendNodeBatchItem, Node, NodeRespDTO } from './use-repository-tree/types';
+import type { AppendNodeBatchItem, AudioArchiveSubtitleMenuState, Node, NodeRespDTO } from './use-repository-tree/types';
 import {
   collectNextTreeLevel,
   findNodeById,
@@ -19,6 +19,7 @@ import {
   isHiddenNodeName,
   isImageFileNode,
   isVideoFileNode,
+  mapAudioArchiveChildrenForDisplay,
   mapChildrenToTreeNodes,
   mapToTreeNode,
   mergeNodesPreservingLoadedState,
@@ -107,6 +108,8 @@ export function useRepositoryTree(
   const parentChildrenCommitSequence = useRef(0);
   const parentChildrenCommitsRef = useRef(new Map<number, () => void>());
   const [parentChildrenCommit, setParentChildrenCommit] = useState(0);
+  const bootstrapRead = useRef<Promise<void>>();
+  const localTreeWrite = useRef(0);
   const repositorySelectionSequence = useRef(0);
   if (consumeLibraryNodeMutationDirty(accountScope, API_CONFIG.BASE_URL, libraryId)) {
     markRepositoryTreeSnapshotDirtyStore(libraryId);
@@ -521,11 +524,14 @@ export function useRepositoryTree(
       }
     };
 
-    void bootstrap();
+    const pending = bootstrap().catch(error => runtimeLogger.warn('目录树初始化失败:', error));
+    bootstrapRead.current = pending;
+    return () => { if (bootstrapRead.current === pending) bootstrapRead.current = undefined; };
   }, [libraryId, rebuildTreeByExpandedState, resolveLibraryRootNodeId, selectRepository]);
 
   // 更新节点名称
   const updateNodeName = useCallback((nodeKey: string, payload: { name: string; ext?: string }) => {
+    localTreeWrite.current += 1;
     const newName = payload.name;
     const nextExt = payload.ext ?? '';
 
@@ -586,6 +592,7 @@ export function useRepositoryTree(
     builtInType?: string;
     archiveMode?: number;
   }) => {
+    localTreeWrite.current += 1;
     const nextBuiltInType = payload.builtInType ? payload.builtInType.toUpperCase() : undefined;
 
     setTreesCache(prev => {
@@ -648,6 +655,7 @@ export function useRepositoryTree(
     repositoryId: string | number,
     items: AppendNodeBatchItem[],
   ) => {
+    localTreeWrite.current += 1;
     if (!items.length) {
       return;
     }
@@ -791,6 +799,7 @@ export function useRepositoryTree(
 
   // 删除节点（删除成功后调用）
   const removeNode = useCallback((nodeKey: string) => {
+    localTreeWrite.current += 1;
     setTreesCache(prev => {
       const current = prev[selectedRepository] || [];
       if (!current.length) return prev;
@@ -886,7 +895,7 @@ export function useRepositoryTree(
   }, [selectedRepository]);
 
   // 刷新当前目录，并继续刷新其下已展开的子目录，避免局部刷新后可见树状态过旧。
-  const refreshNodeSubtree = useCallback(async (parentId: number) => {
+  const refreshNodeSubtree = useCallback(async (parentId: number, isNeeded?: () => boolean) => {
     const normalizedParentId = Number(parentId);
     if (!Number.isFinite(normalizedParentId) || normalizedParentId <= 0) {
       return;
@@ -897,9 +906,10 @@ export function useRepositoryTree(
     const fallbackTargets = refreshTargets.length > 0 ? refreshTargets : [normalizedParentId];
 
     for (const targetId of fallbackTargets) {
+      if (isNeeded && !isNeeded()) return;
       const currentTree = treesCacheRef.current[selectedRepository] || [];
       if (currentRootNodeId !== null && targetId === currentRootNodeId) {
-        await refreshParentChildren(selectedRepository, targetId);
+        await refreshParentChildren(selectedRepository, targetId, { isNeeded });
         continue;
       }
 
@@ -907,9 +917,19 @@ export function useRepositoryTree(
       if (!targetNode || targetNode.type !== 'dir') {
         continue;
       }
-      await refreshParentChildren(selectedRepository, targetId);
+      await refreshParentChildren(selectedRepository, targetId, { isNeeded });
     }
   }, [collectRefreshSubtreeIds, refreshParentChildren, selectedRepository]);
+
+  const refreshVisibleTree = useCallback(async (isNeeded: () => boolean) => {
+    await bootstrapRead.current;
+    const rootId = rootNodeIdRef.current;
+    const write = localTreeWrite.current;
+    const isCurrent = () => isNeeded() && write === localTreeWrite.current;
+    if (!rootId || !isCurrent()) return false;
+    await refreshNodeSubtree(rootId, isCurrent);
+    return isCurrent();
+  }, [refreshNodeSubtree]);
 
   useEffect(() => subscribeLibraryNodesMutated(event => {
     if (!matchesLibraryMutationScope(event, accountScope, API_CONFIG.BASE_URL, libraryId)) return;
@@ -1448,15 +1468,36 @@ export function useRepositoryTree(
     await refreshParentChildren(selectedRepository, parentId);
   }, [refreshParentChildren, selectedRepository]);
 
-  const isAudioArchiveSubtitlesVisible = useCallback((node: Node): boolean => {
-    const nodeId = Number(node?.id);
-    if (!Number.isFinite(nodeId) || nodeId <= 0) {
-      return false;
-    }
-    if (node.type === 'dir') {
-      return audioArchiveShownDirectoryIdsRef.current.has(nodeId);
-    }
-    return audioArchiveShownAudioNodeIdsRef.current.has(nodeId);
+  const getAudioArchiveSubtitleMenuState = useCallback((node: Node): Promise<AudioArchiveSubtitleMenuState> | undefined => {
+    const isTrack = node.type === 'file' && node.data?.audioArchiveAudio === true;
+    const isArchive = node.type === 'dir' && node.builtInType?.toUpperCase() === 'AUDIO'
+      && normalizeArchiveMode(node.archiveMode) === 1;
+    if (!isTrack && !isArchive) return;
+
+    const folderId = isTrack ? node.parentId : node.id;
+    const isFolderShowingSubtitles = () => audioArchiveShownDirectoryIdsRef.current.has(folderId);
+    const isTrackShowingSubtitles = (id: number) => audioArchiveShownAudioNodeIdsRef.current.has(id);
+    // 读取原始直属项以匹配当前文件名，隐藏的字幕可能不在树快照里。
+    return getChildrenByNodeId(folderId, Number(selectedRepositoryRef.current)).then(children => {
+      const folderShowsSubtitles = isFolderShowingSubtitles();
+      const matches = mapAudioArchiveChildrenForDisplay(children as NodeRespDTO[], { builtInType: 'AUDIO', archiveMode: 1 });
+      if (isTrack) {
+        return {
+          visible: folderShowsSubtitles || isTrackShowingSubtitles(node.id),
+          enabled: !folderShowsSubtitles && matches.some(
+            ({ item, options }) => item.id === node.id && options?.audioArchiveHasSubtitle === true,
+          ),
+        };
+      }
+      return {
+        visible: folderShowsSubtitles,
+        enabled: matches.some(({ item, options }) => options?.audioArchiveHasSubtitle === true
+          && (folderShowsSubtitles || !isTrackShowingSubtitles(item.id))),
+      };
+    }, error => {
+      runtimeLogger.warn('读取音频归档字幕状态失败:', error);
+      return { visible: isFolderShowingSubtitles() || isTrack && isTrackShowingSubtitles(node.id), enabled: false };
+    });
   }, []);
 
   return {
@@ -1482,7 +1523,8 @@ export function useRepositoryTree(
     updateNodeBuiltInConfig,
     refreshAfterMove,
     refreshNodeSubtree,
+    refreshVisibleTree,
     toggleAudioArchiveSubtitles,
-    isAudioArchiveSubtitlesVisible,
+    getAudioArchiveSubtitleMenuState,
   };
 }

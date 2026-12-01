@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 
 import type { ViewerZoomAction } from '@/hooks/useViewerZoomShortcuts';
 export { useViewerZoomShortcuts as useFileLabelGridZoom } from '@/hooks/useViewerZoomShortcuts';
@@ -44,9 +44,11 @@ export function useFileLabelGridSize() {
     }
   }, [previewSize]);
 
-  const style = {
-    '--file-label-preview-size': `${previewSize}px`,
-    '--file-label-fallback-size': `${iconSize}px`,
-  } as CSSProperties;
-  return { style, changeSize };
+  return useMemo(() => ({
+    style: {
+      '--file-label-preview-size': `${previewSize}px`,
+      '--file-label-fallback-size': `${iconSize}px`,
+    } as CSSProperties,
+    changeSize,
+  }), [previewSize, iconSize, changeSize]);
 }

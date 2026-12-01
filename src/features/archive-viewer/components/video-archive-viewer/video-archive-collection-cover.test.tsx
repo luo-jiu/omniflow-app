@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { ArchiveCardDTO, ArchiveCardsPageResult } from '@/features/file-explorer/services/file.api';
+import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { beginLibraryVideoResumeObservation, recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import { runtimeLogger } from '@/utils/runtimeLogger';
@@ -179,14 +180,22 @@ it('labels the video archive entry itself when it represents a file or a collect
   expect(getFileLink).not.toHaveBeenCalled();
 });
 
-it('anchors labels to the whole video card and uses the title column in list rows', async () => {
+it('places labels with the filename in icon mode, on the detailed card and in the list title column', async () => {
   fetchArchiveCardsPage.mockResolvedValueOnce(page([{ ...clip(23, 1), durationSeconds: 45 }]));
   await renderArchive();
-  for (const layout of ['卡片视图', '紧凑网格', '列表视图']) {
+  for (const layout of ['卡片视图', '封面图标', '列表视图']) {
     const button = viewer.root.findAllByType('button').find(item => item.props['aria-label'] === layout);
     act(() => button!.props.onClick());
     const card = viewer.root.findByType('article');
     expect(card.props['data-file-label-node-id']).toBe(23);
+    if (layout === '封面图标') {
+      const caption = card.findByType(FileGridCaption);
+      expect(caption.props.title).toBe('Clip 23');
+      expect(caption.props.tags).toEqual(visibleLabels.badgesByNode.get(23));
+      expect(card.props['aria-description']).toBe('0:45');
+      expect(card.findAllByType(CardFileLabelDots)).toHaveLength(0);
+      continue;
+    }
     const isList = layout === '列表视图';
     const labels = card.findByType(isList ? FileLabelDots : CardFileLabelDots);
     const labelParent = isList ? card.findByProps({ className: 'card-title-line' }) : card;
@@ -215,7 +224,7 @@ it('shows a single watch status on detailed video cards without adding it to col
   expect(findCard(27).findAllByProps({ className: 'card-watch-status' })).toHaveLength(0);
   expect(viewer.root.findAllByType('progress')).toHaveLength(0);
 
-  for (const layout of ['紧凑网格', '列表视图']) {
+  for (const layout of ['封面图标', '列表视图']) {
     const button = viewer.root.find(node => node.type === 'button' && node.props['aria-label'] === layout);
     act(() => button.props.onClick());
     expect(viewer.root.findAllByProps({ className: 'card-watch-status' })).toHaveLength(0);
@@ -276,7 +285,7 @@ it('plays one card in place, ignores an older source request and only seeks in d
   act(() => seekControls()[0].props.onChange({ currentTarget: { valueAsNumber: 108 } }));
   expect(video.currentTime).toBe(108);
 
-  await click('紧凑网格');
+  await click('封面图标');
   expect(inlineMedia()).toHaveLength(0);
   expect(video.pause).toHaveBeenCalled();
   await click('播放预览 Clip 32');
@@ -390,7 +399,7 @@ it('keeps placeholders for empty collections and failed reads or video previews'
   await emitVisibility(30, true);
   expectCollectionPlaceholder(20);
   expectCollectionPlaceholder(30);
-  expect(warn).toHaveBeenCalledWith('加载视频合集封面失败:', requestError);
+  expect(warn).toHaveBeenCalledWith('加载归档合集封面失败:', requestError);
   expect(batchGetFileLinks).not.toHaveBeenCalled();
 
   await emitVisibility(40, true);
@@ -421,6 +430,39 @@ it('ignores delayed collage links from the previous reload scope', async () => {
 
   await act(async () => finishOldLinks(new Map([[301, 'https://fixtures.invalid/stale.webm']])));
   expect(collectionCard(20).findByType('video').props.src).toBe(previewUrl);
+});
+
+it('layers real ordered images and video frames behind the supplied disc cover only in icon mode', async () => {
+  fetchArchiveCardsPage
+    .mockResolvedValueOnce(page([collection(10, 900)]))
+    .mockResolvedValueOnce(page([clip(31, 1, 900), clip(32, 2), clip(33, 3, 901), clip(34, 4)]));
+  batchGetFileLinks
+    .mockResolvedValueOnce(new Map([[900, coverUrl]]))
+    .mockResolvedValueOnce(new Map([[900, coverUrl + '?second-signature'], [132, previewUrl], [901, sourceUrl(901)], [134, sourceUrl(134)]]));
+
+  await renderArchive();
+  const switchMode = (name: string) => act(() => viewer.root.findByProps({ 'aria-label': name }).props.onClick());
+  switchMode('封面图标');
+  expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(1);
+  await emitVisibility(10, true);
+  const layers = () => collectionCard(10).findAllByProps({ className: 'video-case' });
+  const media = (index: number) => layers().find(layer => layer.props['data-layer'] === index)!
+    .find(node => node.type === 'img' || node.type === 'video');
+  expect(layers()).toHaveLength(3);
+  expect(media(0).props.src).toBe(coverUrl);
+  expect(media(1).type).toBe('video');
+  expect(media(1).props.src).toBe(previewUrl);
+  expect(media(2).props.src).toBe(sourceUrl(901));
+  await act(async () => media(1).props.onError());
+  expect(media(1).props.src).toBe(sourceUrl(901));
+  expect(media(2).props.src).toBe(sourceUrl(134));
+  switchMode('卡片视图');
+  expect(viewer.root.findAllByProps({ className: 'video-case' })).toHaveLength(0);
+  expect(viewer.root.findByType('img').props.src).toBe(coverUrl);
+  switchMode('封面图标');
+  await emitVisibility(10, true);
+  expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(2);
+  expect(layers()).toHaveLength(3);
 });
 
 it('shows the measured playback duration under the video card’s media ID, including after reopening the archive', async () => {

@@ -2,6 +2,14 @@
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
+import {
+  DISPATCH_UPLOAD_PROVIDER_CHECK,
+  REPLY_UPLOAD_PROVIDER_CHECK,
+  REQUEST_UPLOAD_PROVIDER_CHECK,
+  type UploadProviderCheckAttempt,
+  type UploadProviderCheckReply,
+  type UploadProviderCheckRequest,
+} from '../src/shared/upload-confirm-overlay'
 import type { AgentSessionDirectorySummary, AgentSessionGroup, AgentSessionGroupInput, AgentSessionOrganizationInput, AgentSessionListFilter } from '../src/shared/agent/agent-session-management';
 import type { EmbeddedBrowserCaptureRuleSet } from './service/embedded-browser/contracts/capture-settings'
 import type { EmbeddedBrowserStatePayload } from './service/embedded-browser/contracts/tab-state'
@@ -505,6 +513,13 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.invoke('overlay:update', { requestId, props }),
   cancel: (requestId: string) =>
     ipcRenderer.invoke('overlay:cancel', { requestId }),
+  onUploadProviderCheck: (listener: (attempt: UploadProviderCheckAttempt) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, attempt: UploadProviderCheckAttempt) => listener(attempt);
+    ipcRenderer.on(DISPATCH_UPLOAD_PROVIDER_CHECK, wrapped);
+    return () => ipcRenderer.removeListener(DISPATCH_UPLOAD_PROVIDER_CHECK, wrapped);
+  },
+  replyUploadProviderCheck: (reply: UploadProviderCheckReply) =>
+    ipcRenderer.invoke(REPLY_UPLOAD_PROVIDER_CHECK, reply),
 });
 
 contextBridge.exposeInMainWorld('electronOverlayHost', {
@@ -533,6 +548,8 @@ contextBridge.exposeInMainWorld('electronOverlayHost', {
     ipcRenderer.send('overlay:host:resolve', { requestId, result }),
   dismiss: (requestId: string, reason?: string) =>
     ipcRenderer.send('overlay:host:dismiss', { requestId, reason }),
+  checkUploadProvider: (request: UploadProviderCheckRequest) =>
+    ipcRenderer.invoke(REQUEST_UPLOAD_PROVIDER_CHECK, request),
   reportReady: () => ipcRenderer.send('overlay:host:ready'),
 });
 

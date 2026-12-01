@@ -1,5 +1,6 @@
 import PluginManagement from '@/features/plugin-management/PluginManagement';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
+import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { Button, Input, Select, Switch, Toast } from '@douyinfe/semi-ui';
@@ -33,6 +34,8 @@ import StorageSettings from '@/views/storage-settings';
 import TagManagement from '@/views/tag-management';
 import type { SystemWorkspaceViewProps } from '../../types';
 import AppUpdateSettings from '@/features/app-update/components/AppUpdateSettings';
+import FileLabelOpenSetting from './FileLabelOpenSetting';
+import BuiltInMenuSetting from './BuiltInMenuSetting';
 import SettingsSections from './SettingsSections';
 import { buttonStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 
@@ -441,8 +444,15 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       </div>
       </section>
 
+      <section data-settings-section="personalization" aria-labelledby="settings-personalization-title">
+        <h2 className="settings-section-title" id="settings-personalization-title">个性化</h2>
+        <FileLabelOpenSetting />
+        <BuiltInMenuSetting />
+      </section>
+
       <section data-settings-section="files" aria-labelledby="settings-files-title">
       <h2 className="settings-section-title" id="settings-files-title">文件与存储</h2>
+      <DirectoryTreeIndentSetting />
       <div className="setting-item">
         <div>
           <div className="setting-title">目录树显示文件后缀</div>

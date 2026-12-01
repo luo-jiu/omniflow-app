@@ -37,8 +37,9 @@ describe('directory menu presentation', () => {
   it('keeps the root create and upload groups', () => {
     const items = buildDirectoryMenuItems({ node: null, isFolder: true });
     expect(items.map(item => item.key)).toEqual([
-      'new-file', 'new-folder', 'root-divider-create-upload', 'upload-file', 'upload-folder',
+      'new-file', 'new-folder', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'refresh',
     ]);
+    expect(resolveDirectoryMenuAction(items, 'refresh')).toBe('omniflow.node.refresh');
     expect(resolveDirectoryMenuAction(items, 'upload-file')).toBe('omniflow.node.upload-file');
     expect(resolveDirectoryMenuAction(items, 'root-divider-create-upload')).toBeUndefined();
     expect(items.every(item => 'type' in item || item.actionIcon === item.key)).toBe(true);
@@ -47,7 +48,7 @@ describe('directory menu presentation', () => {
   it('offers the red-dot label creation command only in the blank tree area', () => {
     const blank = buildDirectoryMenuItems({ node: null, isFolder: true, canCreateFileLabel: true });
     expect(blank.map(item => item.key)).toEqual([
-      'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder',
+      'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'refresh',
     ]);
     expect(blank[2]).toMatchObject({ label: '新建标签', actionIcon: 'new-label' });
     expect(resolveDirectoryMenuAction(blank, 'new-label')).toBe('omniflow.node.new-label');
@@ -59,7 +60,10 @@ describe('directory menu presentation', () => {
 
   it('shows the selected modes and inherited audio controls for a music archive', () => {
     const items = buildDirectoryMenuItems({
-      node: { ...node, type: 'dir', builtInType: 'AUDIO', archiveMode: 1, data: { audioArchiveSubtitlesVisible: true } },
+      node: {
+        ...node, type: 'dir', builtInType: 'AUDIO', archiveMode: 1,
+        data: { audioArchiveSubtitlesVisible: true, audioArchiveCanToggleSubtitles: true },
+      },
       isFolder: true,
     });
     expect(items.find(item => item.key === 'built-in-type')).toMatchObject({
@@ -81,18 +85,63 @@ describe('directory menu presentation', () => {
     expect(resolveDirectoryMenuAction(items, 'toggle-audio-subtitles')).toBe('隐藏音频字幕文件');
   });
 
+  it.each([
+    ['DEF', 0, false], ['GALLERY', 0, true], ['COMIC', 1, false],
+  ] as const)('groups path and transfer commands between folder info and uploads for %s/%i', (builtInType, archiveMode, quickBuiltInTypes) => {
+    const target = { node: { ...node, type: 'dir', builtInType, archiveMode }, isFolder: true, quickBuiltInTypes };
+    const items = buildDirectoryMenuItems(target);
+    const start = items.findIndex(item => item.key === 'rename');
+    expect(items.slice(start, start + 9).map(item => item.key)).toEqual([
+      'rename', 'props', 'divider-folder-organize', 'copy-path', 'copy-library-path', 'copy-to', 'move-to', 'divider-upload', 'upload-file',
+    ]);
+    const tabItems = buildDirectoryMenuItems({ ...target, tabMenu: { hasTarget: true, hasOtherTabs: true } });
+    for (const key of ['copy-path', 'copy-library-path', 'copy-to', 'move-to']) {
+      expect(resolveDirectoryMenuAction(items, key)).toBe(`omniflow.node.${key}`);
+      expect(resolveDirectoryMenuAction(tabItems, key)).toBeUndefined();
+    }
+  });
+
+  it.each([
+    { builtInType: 'DEF', archiveMode: 0, label: '开启归档...', nextAction: 'rename' },
+    { builtInType: 'COMIC', archiveMode: 0, label: '开启归档...', nextAction: 'open-raw-folder' },
+    { builtInType: 'COMIC', archiveMode: 1, label: '关闭归档', nextAction: 'batch-set-built-in-type' },
+  ])('keeps one divider below the quick archive action for $builtInType/$archiveMode', ({ builtInType, archiveMode, label, nextAction }) => {
+    const items = buildDirectoryMenuItems({
+      node: { ...node, type: 'dir', builtInType, archiveMode }, isFolder: true, quickBuiltInTypes: true,
+    });
+    const index = items.findIndex(item => item.key === 'quick-built-in-types');
+    expect(items.slice(index + 1, index + 4)).toMatchObject([
+      { label }, { type: 'divider' }, { key: nextAction },
+    ]);
+    const archiveItem = items[index + 1];
+    if (archiveMode === 1) {
+      expect(archiveItem).toMatchObject({ actionIcon: 'archive-mode', archiveIconType: builtInType });
+    } else {
+      expect(archiveItem).not.toHaveProperty('archiveIconType');
+    }
+  });
+
   it('projects file-specific media, plugin and hidden-file actions', () => {
     const items = buildDirectoryMenuItems({
-      node: { ...node, ext: 'flac', data: { audioArchiveAudio: true, parentBuiltInType: 'AUDIO', parentArchiveMode: 1 } },
+      node: {
+        ...node, ext: 'flac',
+        data: { audioArchiveAudio: true, audioArchiveCanToggleSubtitles: true, parentBuiltInType: 'AUDIO', parentArchiveMode: 1 },
+      },
       isFolder: false,
       pluginCommands: [{ id: 'example.plugin.command', title: '插件命令' }],
     });
     expect(items.map(item => item.key)).toEqual([
-      'rename', 'props', 'download', 'open-in-browser', 'open-media-tool', 'plugin-commands', 'built-in-type',
-      'divider-audio-subtitles', 'toggle-audio-file-subtitles', 'divider-file-labels', 'file-labels',
+      'built-in-type', 'divider-audio-subtitles', 'toggle-audio-file-subtitles',
+      'divider-rename-props', 'rename', 'props',
+      'divider-file-organize', 'copy-path', 'copy-library-path', 'copy-to', 'move-to', 'download',
+      'divider-file-open', 'open-in-browser', 'open-media-tool', 'plugin-commands',
+      'divider-file-labels', 'file-labels',
       'divider-migrate-storage', 'migrate-storage', 'divider-delete', 'delete',
     ]);
     expect(resolveDirectoryMenuAction(items, 'built-in-type-audio')).toBeUndefined();
+    for (const key of ['copy-path', 'copy-library-path', 'copy-to', 'move-to']) {
+      expect(resolveDirectoryMenuAction(items, key)).toBe(`omniflow.node.${key}`);
+    }
     expect(items.find(item => item.key === 'plugin-commands')).toMatchObject({
       actionIcon: 'plugin-commands',
       children: [{ key: 'plugin-command:example.plugin.command', label: '插件命令' }],
@@ -102,5 +151,29 @@ describe('directory menu presentation', () => {
     expect(resolveDirectoryMenuAction(items, 'file-labels')).toBe('omniflow.node.file-labels');
     expect(items.find(item => item.key === 'toggle-audio-file-subtitles')).toMatchObject({ actionIcon: 'show-hidden' });
     expect(items.every(item => 'type' in item || item.actionIcon)).toBe(true);
+  });
+
+  it.each([true, false])('disables subtitle commands with no available change (folder=%s)', isFolder => {
+    const items = buildDirectoryMenuItems({
+      node: isFolder
+        ? { ...node, type: 'dir', builtInType: 'AUDIO', archiveMode: 1 }
+        : { ...node, data: { audioArchiveAudio: true, parentBuiltInType: 'AUDIO', parentArchiveMode: 1 } },
+      isFolder,
+    });
+    const key = isFolder ? 'toggle-audio-subtitles' : 'toggle-audio-file-subtitles';
+    expect(items.find(item => item.key === key)).toMatchObject({ label: '显示隐藏文件', disabled: true });
+    expect(resolveDirectoryMenuAction(items, key)).toBeUndefined();
+  });
+
+  it('groups a plain file with quick types first and only the applicable open action', () => {
+    const items = buildDirectoryMenuItems({
+      node: { ...node, ext: 'txt' }, isFolder: false, quickBuiltInTypes: true, checkedFileLabelPresets: [],
+    });
+    expect(items.map(item => item.key)).toEqual([
+      'quick-built-in-types', 'divider-rename-props', 'rename', 'props',
+      'divider-file-organize', 'copy-path', 'copy-library-path', 'copy-to', 'move-to', 'download',
+      'divider-file-open', 'open-in-browser', 'divider-file-labels', 'quick-file-label-colors', 'file-labels',
+      'divider-migrate-storage', 'migrate-storage', 'divider-delete', 'delete',
+    ]);
   });
 });

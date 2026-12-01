@@ -20,7 +20,7 @@ const Dock = styled.div`
   min-width: 0;
   min-height: 40px;
   padding: 5px 10px;
-  border-radius: 16px;
+  border-radius: var(--app-radius-surface-large);
   font-size: 12px;
   line-height: 1.4;
 

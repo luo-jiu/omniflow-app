@@ -5,8 +5,9 @@ import { useArchiveCoverThumbnails } from '@/features/archive-viewer/hooks/useAr
 import { API_CONFIG } from '@/config/api';
 import { notifyLibraryNodesMutated, type LibraryNodeMutation } from '@/features/file-explorer/services/node-mutation-events';
 import { readNodeFileLabelBadges, type NodeFileLabelBadgesEntry } from '@/features/tag-management/services/tag.api';
+import { setFileLabelOpenMode } from '../hooks/useFileLabelOpenMode';
 import { queryFileLabelChildren, queryFileLabelResults } from '../services/file-label-results.api';
-import { FileLabelResults, type FileLabelResult } from './FileLabelResults';
+import { FileLabelDisplayPreferences, FileLabelResults, type FileLabelResult } from './FileLabelResults';
 
 const { openMenu, thumbnails } = vi.hoisted(() => ({
   thumbnails: new Map<number, string>(),
@@ -160,6 +161,67 @@ it.each([
   expect(row(13).props['aria-level']).toBe(2);
 });
 
+it('applies the opening preference immediately to list, grid, keyboard and context menu actions', async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+  });
+  const dir: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'dir', name: '视频归档', builtInType: 'VIDEO', archiveMode: 1 };
+  const unknown: FileLabelResult = { ...dir, id: 13, name: '其他目录', builtInType: 'UNRECOGNIZED' };
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir, unknown] });
+  vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [] });
+  const onOpen = vi.fn();
+  await act(async () => {
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
+  });
+  const tree = renderer!.root;
+  const button = (label: string) => activeSection(tree).find(item => item.type === 'button' && item.props['aria-label'] === label);
+  const card = (id = dir.id) => activeSection(tree).find(item => item.type === 'button' && item.props['data-file-label-result'] === id);
+  const menu = (item: ReactTestInstance) => {
+    act(() => item.props.onContextMenu({}));
+    return openMenu.mock.lastCall![1];
+  };
+  const expectFolderAndReturn = (name = dir.name) => {
+    expect(currentBreadcrumbName(tree)).toBe(name);
+    act(() => button('标签：红色').props.onClick());
+  };
+  const click = { detail: 1, stopPropagation() {} };
+  const enter = { key: 'Enter', preventDefault() {} };
+  act(() => button('紧凑网格').props.onClick());
+  act(() => setFileLabelOpenMode('built-in'));
+  act(() => card().props.onClick(click));
+  expect(onOpen).not.toHaveBeenCalled();
+  act(() => card().props.onDoubleClick());
+  act(() => card().props.onKeyDown(enter));
+  const actions = menu(card());
+  act(() => actions.find(item => item.key === 'open')!.onClick());
+  expect(onOpen.mock.calls).toEqual([[dir], [dir], [dir]]);
+  await act(async () => actions.find(item => item.key === 'open-raw-folder')!.onClick());
+  expectFolderAndReturn();
+
+  expect(menu(card(unknown.id)).map(item => item.key)).not.toContain('open-raw-folder');
+  await act(async () => card(unknown.id).props.onDoubleClick());
+  expectFolderAndReturn(unknown.name);
+  act(() => setFileLabelOpenMode('folder'));
+  act(() => card().props.onKeyDown(enter));
+  expectFolderAndReturn();
+  act(() => button('列表').props.onClick());
+  const row = () => resultRow(tree, dir.id);
+  act(() => row().findByProps({ className: 'file-label-node' }).props.onClick(click));
+  expectFolderAndReturn();
+  const folderActions = menu(row());
+  expect(folderActions.map(item => item.key)).not.toContain('open-raw-folder');
+  act(() => folderActions.find(item => item.key === 'open')!.onClick());
+  expectFolderAndReturn();
+  expect(onOpen).toHaveBeenCalledTimes(3);
+  act(() => menu(row()).find(item => item.key === 'open-built-in')!.onClick());
+  expect(onOpen).toHaveBeenCalledTimes(4);
+  expect(onOpen).toHaveBeenLastCalledWith(dir);
+  expect(queryFileLabelResults).toHaveBeenCalledTimes(1);
+});
+
 it('keeps forward history within folders and clears it when returning to the tag root', async () => {
   vi.useFakeTimers();
   const node = (id: number, parentId: number, name: string, type: FileLabelResult['type'] = 'dir'): FileLabelResult => (
@@ -239,7 +301,7 @@ it('keeps forward history within folders and clears it when returning to the tag
   expect(onNavigate).toHaveBeenCalledTimes(8);
 });
 
-it('returns to the searched tag root only after confirming the opened branch lost the active tag', async () => {
+it.each([true, false])('confirms the removed entry and only notifies navigation in the foreground (visible: %s)', async visibleOnRemoval => {
   vi.useFakeTimers();
   const label = { id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 };
   const otherLabel = { id: 33, name: '蓝色', color: '#4CA0FF' };
@@ -251,10 +313,11 @@ it('returns to the searched tag root only after confirming the opened branch los
   const readBadges = vi.mocked(readNodeFileLabelBadges);
   readBadges.mockResolvedValue([{ nodeId: entry.id, tags: [label] }]);
   const onNavigate = vi.fn();
-  await act(async () => {
-    renderer = create(<FileLabelResults libraryId={42} accountScope="fixture" label={label}
-      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />);
-  });
+  const render = (visible: boolean) => <WorkspaceVisibilityContext.Provider value={visible}>
+    <FileLabelResults libraryId={42} accountScope="fixture" label={label}
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} onNavigate={onNavigate} />
+  </WorkspaceVisibilityContext.Provider>;
+  await act(async () => { renderer = create(render(true)); });
   const tree = renderer!.root;
   const row = (id: number) => resultRow(tree, id);
   const search = () => activeSection(tree).findByType('input');
@@ -292,13 +355,15 @@ it('returns to the searched tag root only after confirming the opened branch los
   await act(async () => { resolveOldResult([]); });
   expect(currentBreadcrumbName(tree)).toBe(nested.name);
 
+  act(() => renderer!.update(render(visibleOnRemoval)));
   readBadges.mockResolvedValueOnce([{ nodeId: entry.id, tags: [otherLabel] }]);
-  await mutate();
+  await mutate({ nodeId: undefined });
+  act(() => renderer!.update(render(true)));
   expect(breadcrumbNavigation(tree)).toBeUndefined();
   expect(search().props.value).toBe('资料');
   expect(tree.findAll(item => item.type === 'div' && [entry.id, nested.id].includes(item.props['data-file-label-result']))).toHaveLength(0);
   expect(row(survivor.id).props.tabIndex).toBe(0);
-  expect(onNavigate).toHaveBeenCalledTimes(2);
+  expect(onNavigate).toHaveBeenCalledTimes(visibleOnRemoval ? 2 : 1);
 });
 
 async function openPhotoFolders() {
@@ -508,7 +573,7 @@ it('opens videos from the list, menu or grid double-click and keeps other previe
   expect(onOpen.mock.calls).toEqual([[video], [video], [otherVideo], [video], [image], [pdf], [text], [audio]]);
 });
 
-it('shares the bounded desktop grid size across tags and restores it when reopened', async () => {
+it('shares layout and bounded desktop zoom across retained tabs and restores them when reopened', async () => {
   type ZoomListener = Parameters<Window['electronAPI']['onViewerZoomShortcut']>[0];
   let listener: ZoomListener | undefined;
   const storage = new Map<string, string>();
@@ -522,14 +587,21 @@ it('shares the bounded desktop grid size across tags and restores it when reopen
   } } });
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
   const render = (tag: number, visible = true) => (
-    <WorkspaceVisibilityContext.Provider value={visible}>
-      <FileLabelResults libraryId={42} label={{ id: tag, name: '测试标签', color: '#FF6566', enabled: 1, sortOrder: 1 }}
-        renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
-    </WorkspaceVisibilityContext.Provider>
+    <FileLabelDisplayPreferences libraryId={42}>
+      {[32, 33, 34].map(id => <WorkspaceVisibilityContext.Provider key={id} value={id === tag && visible}>
+        <FileLabelResults libraryId={42} label={{ id, name: '测试标签', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+          renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />
+      </WorkspaceVisibilityContext.Provider>)}
+    </FileLabelDisplayPreferences>
   );
   const button = (label: string) => renderer!.root.find(item => item.type === 'button' && item.props['aria-label'] === label);
-  const size = () => renderer!.root.find(item => item.type === 'div' && item.props.className?.includes('file-label-results-grid'))
-    .props.style['--file-label-preview-size'];
+  const size = () => {
+    const grids = renderer!.root.findAll(item => item.type === 'div' && item.props.className?.includes('file-label-results-grid'));
+    expect(grids).toHaveLength(3);
+    const sizes = new Set(grids.map(grid => grid.props.style['--file-label-preview-size']));
+    expect(sizes.size).toBe(1);
+    return [...sizes][0];
+  };
   const zoom = (action: Parameters<ZoomListener>[0]['action'], count = 1) => {
     act(() => { for (let step = 0; step < count; step += 1) listener?.({ action }); });
   };
@@ -558,4 +630,20 @@ it('shares the bounded desktop grid size across tags and restores it when reopen
   expect(size()).toBe('60px');
   act(() => button('列表').props.onClick());
   expect(listener).toBeUndefined();
+});
+
+it('keeps the typed filter while the provisional preset resolves to its real ID', async () => {
+  vi.useFakeTimers();
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [] });
+  const render = (id: number) => <FileLabelResults libraryId={42}
+    label={{ id, presetKey: 'red', name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+    renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />;
+  await act(async () => { renderer = create(render(-1)); });
+  const field = openNameFilter(renderer!.root);
+  act(() => field.props.onChange({ target: { value: '漫画' } }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(queryFileLabelResults).not.toHaveBeenCalled();
+  await act(async () => { renderer!.update(render(33)); });
+  expect(searchFields(renderer!.root)[0].props.value).toBe('漫画');
+  expect(queryFileLabelResults).toHaveBeenCalledWith(42, 33, undefined, '漫画');
 });

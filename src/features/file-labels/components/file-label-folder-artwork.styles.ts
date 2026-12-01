@@ -1,4 +1,6 @@
 import styled from 'styled-components';
+import cassetteShell from '@/assets/images/file-label-cassette-shell.webp';
+import cassetteLabelMask from '@/assets/images/file-label-cassette-label-mask.svg';
 
 // The 118 × 86 illustration scales as one object, including the spines, shadows and grooves.
 export const MediaArtwork = styled.span`
@@ -15,11 +17,11 @@ export const MediaArtwork = styled.span`
     font-size: calc(100cqi / 118);
     filter: drop-shadow(0 1.5em 1.4em rgb(0 0 0 / 24%));
   }
-  .artwork-stage span, .artwork-stage img {
+  .artwork-stage span, .artwork-stage img, .video-case video {
     position: absolute;
     box-sizing: border-box;
   }
-  img {
+  img, .video-case video {
     display: block;
     inset: 0;
     width: 100%;
@@ -28,22 +30,44 @@ export const MediaArtwork = styled.span`
   }
   img[hidden] { display: none; }
 
+  &[data-folder-tone='comic'] .artwork-stage { scale: 1.08; }
+  &[data-folder-tone='comic'][data-archive] .artwork-stage { scale: 1.04; }
   .book {
     --binding: #49665a;
     --jacket: #9abaad;
-    left: 32em; top: 4em; width: 57em; height: 74em;
+    --page-depth: 4em;
+    left: 27em; top: 1em; width: 61em; height: 79em;
+    isolation: isolate;
     transform-origin: 50% 60%;
   }
   .book::before {
     content: '';
     position: absolute;
-    inset: 1em -3em -4em 1em;
+    inset: 1em -3em calc(-1 * var(--page-depth)) 3em;
     border: 1em solid var(--binding);
     border-bottom-width: 2em;
     border-radius: 2em 4em 4em 2em;
     background: repeating-linear-gradient(0deg, #e2dcc9 0 1em, #f5f1df 1em 2em);
   }
+  /* The cloth wraps diagonally from the front spine to the lower cover. */
+  .book::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: calc(-1 * var(--page-depth));
+    width: 5em;
+    height: calc(var(--page-depth) + 2em);
+    transform: skewX(26deg);
+    transform-origin: left top;
+    border-bottom-left-radius: 1em;
+    background: linear-gradient(90deg,
+      color-mix(in srgb, var(--binding), black 48%),
+      color-mix(in srgb, var(--binding), black 22%) 42%,
+      color-mix(in srgb, var(--binding), var(--jacket) 14%));
+    box-shadow: .4em 0 .45em rgb(17 24 20 / 20%);
+  }
   .book-cover {
+    z-index: 1;
     inset: 0;
     overflow: hidden;
     background: linear-gradient(125deg, var(--jacket), var(--binding));
@@ -59,11 +83,11 @@ export const MediaArtwork = styled.span`
   }
   &[data-archive] .book { left: 32em; top: 13em; width: 54em; height: 65em; }
   &[data-archive] .book[data-layer='1'] {
-    left: 23em; top: 7em; transform: rotate(-7deg);
+    left: 25em; top: 7em; transform: rotate(-7deg);
     --binding: #546a76; --jacket: #a6c2c6;
   }
   &[data-archive] .book[data-layer='2'] {
-    left: 42em; top: 6em; transform: rotate(8deg);
+    left: 40em; top: 6em; transform: rotate(8deg);
     --binding: #64634e; --jacket: #dad1af;
   }
 
@@ -123,33 +147,28 @@ export const MediaArtwork = styled.span`
     box-shadow: 0 0 0 1em #ffffffb3;
   }
 
+  &[data-folder-tone='asmr'] .artwork-stage { filter: none; }
   .cassette {
-    left: 11em; top: 16em; width: 94em; height: 61em;
-    border: 1em solid #8e666f; border-radius: 6em;
-    background: linear-gradient(145deg, #d7b7b6, #996e79);
+    left: 12em; top: 13em; width: 94em;
+    aspect-ratio: 640 / 408;
+    filter: drop-shadow(0 .7em .65em rgb(0 0 0 / 22%));
   }
-  &[data-archive] .cassette { top: 23em; }
-  .cassette[data-layer='2'] { transform: translate(6em, -10em); }
-  .cassette[data-layer='1'] { transform: translate(3em, -5em); }
+  &[data-archive] .cassette { left: 8em; top: 22em; width: 90em; }
+  .cassette[data-layer='1'] { transform: translate(7em, -8em); }
+  .cassette[data-layer='2'] { transform: translate(12em, -15em); }
+
+  /* The label and its reel holes follow the projection of the rendered shell. */
   .cassette-label {
-    inset: 5em 6em 15em;
-    overflow: hidden;
-    border-radius: 2em;
-    background: linear-gradient(145deg, #dfc3bd, #a37a88);
+    left: 5.7764%; top: 9.7338%; width: 88.4472%; height: 60.7742%;
+    background: #e1dac6;
+    mask: url("${cassetteLabelMask}") center / 100% 100% no-repeat;
   }
-  .cassette-label img { object-position: center 40%; }
-  .reels {
-    left: 16em; right: 16em; bottom: 2em; height: 14em;
-    border-radius: 8em;
-    background: radial-gradient(circle at 16% 50%, #4d3945 0 2em, #e4dad0 2.5em 5em, transparent 5.5em),
-      radial-gradient(circle at 84% 50%, #4d3945 0 2em, #e4dad0 2.5em 5em, transparent 5.5em), #654e5b;
-  }
+  .cassette-label img { object-position: 50% 60%; }
   .cassette::after {
     content: '';
     position: absolute;
-    bottom: 1em; left: 21em; right: 21em; height: 9em;
-    background: #c69fa0;
-    clip-path: polygon(10% 0,90% 0,100% 100%,0 100%);
+    inset: 0;
+    background: url("${cassetteShell}") center / 100% 100% no-repeat;
   }
 
   .photo {

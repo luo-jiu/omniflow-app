@@ -33,7 +33,7 @@ function panel(tabId: string, url: string, pickerOpen = false) {
   return <EmbeddedBrowserPanel
     activeTabId={tabId}
     currentUrl={url}
-    suspendForDownloadPicker={pickerOpen}
+    suspendForLibraryPicker={pickerOpen}
     onSubmitDraft={() => undefined}
   />;
 }

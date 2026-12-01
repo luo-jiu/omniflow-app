@@ -29,6 +29,36 @@ export type PickerBranch =
   | { state: 'ready'; nodes: PickerNode[] }
   | { state: 'error'; message: string };
 
+export interface PickerDirectoryAddress {
+  libraryId: number;
+  segments: readonly string[];
+}
+
+export async function resolvePickerDirectory(
+  root: PickerNode,
+  segments: readonly string[],
+  readBranch: (directoryId: number) => Promise<PickerBranch>,
+  isCurrent: () => boolean,
+) {
+  const reads = new Map<number, PickerBranch>();
+  const expanded = new Set<number>([root.id]);
+  let target = root;
+  for (const segment of segments) {
+    if (!isCurrent()) return null;
+    const branch = await readBranch(target.id);
+    if (!isCurrent()) return null;
+    if (branch.state !== 'ready') {
+      throw new Error(branch.state === 'error' ? branch.message : '目录加载失败');
+    }
+    reads.set(target.id, branch);
+    expanded.add(target.id);
+    const child = branch.nodes.find(node => node.type === 'dir' && node.name === segment);
+    if (!child) throw new Error(`找不到目录「${segment}」`);
+    target = child;
+  }
+  return { target, reads, expanded };
+}
+
 function normalizeNode(input: unknown, libraryId: number, fallbackParentId = 0): PickerNode | null {
   if (!input || typeof input !== 'object') return null;
   const raw = input as Record<string, unknown>;
@@ -66,6 +96,7 @@ export async function readPickerBranch(
   folderId: number,
   libraryId: number,
   mode: LibraryNodePickerDisplayMode,
+  preserveTreeOrder = false,
 ): Promise<PickerBranch> {
   try {
     const children = await getChildrenByNodeId(folderId, libraryId);
@@ -76,12 +107,13 @@ export async function readPickerBranch(
         nodes.set(node.id, node);
       }
     }
-    return {
-      state: 'ready',
-      nodes: [...nodes.values()].sort((a, b) => (
+    const entries = [...nodes.values()];
+    if (!preserveTreeOrder) {
+      entries.sort((a, b) => (
         a.type === b.type ? pickerNodeName(a).localeCompare(pickerNodeName(b), 'zh-Hans-CN') : a.type === 'dir' ? -1 : 1
-      )),
-    };
+      ));
+    }
+    return { state: 'ready', nodes: entries };
   } catch (error) {
     return { state: 'error', message: pickerErrorMessage(error) };
   }

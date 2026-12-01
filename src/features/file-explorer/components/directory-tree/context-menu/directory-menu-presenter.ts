@@ -21,6 +21,7 @@ function toNativeMenuItem(item: DirectoryMenuItem): NativeDirectoryMenuItem {
     ...(item.checked !== undefined && { checked: item.checked }),
     ...(item.disabled !== undefined && { disabled: item.disabled }),
     ...(item.icon && { icon: item.icon }),
+    ...(item.archiveIconType && { archiveIconType: item.archiveIconType }),
   };
 }
 

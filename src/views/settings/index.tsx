@@ -1,5 +1,8 @@
 import PluginManagement from '@/features/plugin-management/PluginManagement';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
+import FileLabelOpenSetting from '@/features/system-workspace/views/settings/FileLabelOpenSetting';
+import BuiltInMenuSetting from '@/features/system-workspace/views/settings/BuiltInMenuSetting';
+import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import { Typography, Divider, Switch, Select, Button, Input, Toast } from '@douyinfe/semi-ui';
@@ -452,6 +455,7 @@ const Settings: React.FC = () => {
           </Select>
         </div>
 
+        <DirectoryTreeIndentSetting />
         <div className="setting-item">
           <div>
             <div className="setting-title">目录树显示文件后缀</div>
@@ -581,6 +585,14 @@ const Settings: React.FC = () => {
             </Button>
           </div>
         </div>
+
+        <Divider style={{ margin: '16px 0' }} />
+
+        <section aria-labelledby="standalone-personalization-title">
+          <Title id="standalone-personalization-title" heading={3} style={{ fontSize: 16, marginBottom: 7, lineHeight: 1.2 }}>个性化</Title>
+          <FileLabelOpenSetting />
+          <BuiltInMenuSetting />
+        </section>
 
         <Divider style={{ margin: '16px 0' }} />
 

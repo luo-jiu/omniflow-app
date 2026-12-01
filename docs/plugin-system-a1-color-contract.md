@@ -36,7 +36,7 @@
 | blur | 有限数值，0～64 px | default 亮 3 / 暗 4；soft 为 2 |
 | spread | 有限数值，-16～16 px | 默认 0 |
 | color | 与颜色 token 相同的受限颜色语法 | 沿用现有阴影黑色及透明度 |
-| radius.small / medium | 有限数值，0～24 px，可为小数 | 默认 5 / 10 |
+| radius.small / radius.medium / radius.surfaceLarge | 有限数值，0～24 px，可为小数 | 小、中、大容器默认 5 / 10 / 16 |
 | radius.large | 0～24 px 或显式 pill | 默认 pill，映射为既有 999px |
 
 不接受任意 box-shadow 字符串、单位字符串、inset 或额外字段，不静默截断越界值。每组效果 token 最多 256 项。校验后的阴影层逐层复制并冻结，调用方修改原始输入不会改变解析结果。
@@ -68,7 +68,7 @@
 | 编辑器 | editor.background/text/gutter/cursor/selection/activeLine | 通过宿主扩展应用到 CodeMirror |
 | 语法 | syntax.keyword/string/number/comment/function/type/operator/invalid | 语义色，不暴露 Lezer 内部类型 |
 
-当前共 67 个颜色 token、2 个阴影 token 和 3 个圆角 token。内置森林/海蓝保持原 62 个解析色值；新增导航默认值沿用原紫色，选中控件三态沿用原 Semi 明暗蓝色，`accent.foreground` 默认白色。新增紫罗兰（`omniflow.violet`）显式定义完整亮暗 67 色，但默认主题 ID 仍为 `omniflow.default`，不改已保存用户选择。完整颜色数据不代表所有组件已经消费，也不保证任意用户覆盖满足对比度；内置目录图标已接入，第三方图标包安装和用户自定义命名空间 token 尚未开放。
+当前共 67 个颜色 token、2 个阴影 token 和 4 个圆角 token（三档容器与一种胶囊形状）。内置森林/海蓝保持原 62 个解析色值；新增导航默认值沿用原紫色，选中控件三态沿用原 Semi 明暗蓝色，`accent.foreground` 默认白色。新增紫罗兰（`omniflow.violet`）显式定义完整亮暗 67 色，但默认主题 ID 仍为 `omniflow.default`，不改已保存用户选择。完整颜色数据不代表所有组件已经消费，也不保证任意用户覆盖满足对比度；内置目录图标已接入，第三方图标包安装和用户自定义命名空间 token 尚未开放。
 
 强调色设置目前只覆盖 `accent.default`、`text.link` 和 `focus.border`，不会自动推导导航、前景、hover/active 或选中控件三态。已有用户覆盖优先于新选配色，不随切换配色自动清除。
 

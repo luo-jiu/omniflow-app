@@ -1,7 +1,7 @@
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
-import { getFileLabelPaletteEntries, type DirectoryMenuIcon, type FileLabelPaletteEntry, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
+import { getFileLabelPaletteEntries, type ArchiveFolderIconType, type DirectoryMenuIcon, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
@@ -16,12 +16,13 @@ export type DirectoryMenuStandardItem =
     checked?: boolean;
     disabled?: boolean;
     actionIcon?: DirectoryMenuActionIcon;
+    archiveIconType?: ArchiveFolderIconType;
     icon?: DirectoryMenuIcon;
     iconPlacement?: 'trailing';
     archiveMode?: 0 | 1;
   };
 
-export type DirectoryMenuItem = DirectoryMenuStandardItem | NativeFileLabelPaletteItem;
+export type DirectoryMenuItem = DirectoryMenuStandardItem | NativeFileLabelPaletteItem | NativeBuiltInTypePaletteItem;
 
 const folderTypeChoices = [
   { type: 'DEF', label: '默认' },
@@ -33,7 +34,7 @@ const folderTypeChoices = [
 ] as const;
 const fileTypeChoices = folderTypeChoices.slice(0, 3);
 
-function isDirectoryMenuIcon(type: string): type is DirectoryMenuIcon {
+function isBuiltInFolderIcon(type: string): type is ArchiveFolderIconType {
   return folderTypeChoices.some(choice => choice.type !== 'DEF' && choice.type === type);
 }
 
@@ -55,12 +56,13 @@ const TAB_NODE_ACTIONS = new Set(
 
 export const isTabNodeAction = (action: string): boolean => TAB_NODE_ACTIONS.has(action);
 
-export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel }: {
+export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }: {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
   pluginCommands?: Array<{ id: string; title: string }>;
   tabMenu?: WorkspaceTabMenu;
   canCreateFileLabel?: boolean;
+  quickBuiltInTypes?: boolean;
   fileLabelEntries?: readonly FileLabelPaletteEntry[];
   checkedFileLabelPresets?: readonly FileLabelPresetKey[];
 }): DirectoryMenuItem[] {
@@ -87,7 +89,9 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     return [
       ...closeItems,
       { type: 'divider', key: 'tab-node-divider' },
-      ...(isFolder ? [...commandItems('folder.info'), ...commandItems('folder.download')] : commandItems('file.basic')),
+      ...commandItems(isFolder ? 'folder.info' : 'file.basic'),
+      ...commandItems(isFolder ? 'folder.download' : 'file.download'),
+      ...(!isFolder ? commandItems('file.open') : []),
     ];
   }
 
@@ -96,6 +100,8 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
       ...commandItems('root.create'),
       { type: 'divider', key: 'root-divider-create-upload' },
       ...commandItems('root.upload'),
+      { type: 'divider', key: 'root-divider-refresh' },
+      ...commandItems('root.refresh'),
     ];
   }
 
@@ -111,38 +117,39 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   const subtitleLabel = audioSubtitleVisible ? '隐藏文件' : '显示隐藏文件';
   const subtitleAction = audioSubtitleVisible ? '隐藏音频字幕文件' : '显示音频字幕文件';
   const subtitleIcon = audioSubtitleVisible ? 'hide-hidden' : 'show-hidden';
+  const subtitleToggle = {
+    label: subtitleLabel,
+    action: subtitleAction,
+    actionIcon: subtitleIcon,
+    disabled: node.data?.audioArchiveCanToggleSubtitles !== true,
+  } as const;
 
-  const items = commandItems(isFolder ? 'folder.create' : 'file.basic');
-  if (!isFolder && pluginCommands.length) {
-    items.push({
-      key: 'plugin-commands',
-      label: '插件工具',
-      actionIcon: 'plugin-commands',
-      children: pluginCommands.map(command => {
-        const action = `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`;
-        return { key: action, label: command.title, action };
-      }),
-    });
-  }
-
+  const items: DirectoryMenuItem[] = [];
   if (isFolder) {
-    items.push({ type: 'divider', key: 'divider-basic-mode' });
+    items.push(...commandItems('folder.create'), { type: 'divider', key: 'divider-basic-mode' });
   }
-  items.push({
-    key: 'built-in-type',
-    label: '内置类型',
-    actionIcon: 'built-in-type',
-    children: (isFolder ? folderTypeChoices : fileTypeChoices).map(({ type, label }) => ({
-      key: `built-in-type-${type.toLowerCase()}`,
-      label,
-      action: `设置内置类型:${type}`,
-      checked: currentBuiltInType === type,
-      icon: type,
-    })),
+  const typeEntries = (isFolder ? folderTypeChoices : fileTypeChoices).map(({ type, label }) => ({
+    key: `built-in-type-${type.toLowerCase()}`,
+    icon: type,
+    label,
+    checked: currentBuiltInType === type,
+  }));
+  items.push(quickBuiltInTypes ? {
+    key: 'quick-built-in-types', type: 'built-in-type-palette', entries: typeEntries,
+  } : {
+    key: 'built-in-type', label: '内置类型', actionIcon: 'built-in-type',
+    children: typeEntries.map(entry => ({ ...entry, action: `设置内置类型:${entry.icon}` })),
   });
 
   if (isFolder) {
-    items.push({
+    items.push(quickBuiltInTypes ? {
+      key: currentArchiveMode ? 'archive-mode-off' : 'archive-mode-on',
+      label: currentArchiveMode ? '关闭归档' : '开启归档...',
+      action: currentArchiveMode ? '设置归档模式:0' : '设置归档模式:1',
+      actionIcon: 'archive-mode',
+      ...(currentArchiveMode && isBuiltInFolderIcon(currentBuiltInType) && { archiveIconType: currentBuiltInType }),
+      disabled: !currentArchiveMode && currentBuiltInType === 'DEF',
+    } : {
       key: 'archive-mode',
       label: '归档模式',
       actionIcon: 'archive-mode',
@@ -151,6 +158,9 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
         { key: 'archive-mode-on', label: '开启', action: '设置归档模式:1', checked: currentArchiveMode === 1 },
       ],
     });
+    if (quickBuiltInTypes && isBuiltInFolder) {
+      items.push({ type: 'divider', key: 'divider-built-in-actions' });
+    }
   }
 
   if (isArchiveFolder) {
@@ -159,7 +169,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
       label: '批量设置内置类型',
       action: '批量设置内置类型',
       actionIcon: 'batch-set-built-in-type',
-      icon: isDirectoryMenuIcon(currentBuiltInType) ? currentBuiltInType : undefined,
+      icon: isBuiltInFolderIcon(currentBuiltInType) ? currentBuiltInType : undefined,
       iconPlacement: 'trailing',
       archiveMode: currentArchiveMode,
     });
@@ -172,26 +182,47 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
       items.push({ key: 'sort-by-name', label: '按名称排序', action: '按名称排序', actionIcon: 'sort-by-name' });
     }
     if (currentBuiltInType === 'AUDIO' && currentArchiveMode === 1) {
-      items.push({ key: 'toggle-audio-subtitles', label: subtitleLabel, action: subtitleAction, actionIcon: subtitleIcon });
+      items.push({ key: 'toggle-audio-subtitles', ...subtitleToggle });
     }
   }
   if (isAudioArchiveAudioFile) {
     items.push(
       { type: 'divider', key: 'divider-audio-subtitles' },
-      { key: 'toggle-audio-file-subtitles', label: subtitleLabel, action: subtitleAction, actionIcon: subtitleIcon },
+      { key: 'toggle-audio-file-subtitles', ...subtitleToggle },
     );
   }
 
+  items.push(
+    { type: 'divider', key: 'divider-rename-props' },
+    ...commandItems(isFolder ? 'folder.info' : 'file.basic'),
+    { type: 'divider', key: isFolder ? 'divider-folder-organize' : 'divider-file-organize' },
+    ...commandItems(isFolder ? 'folder.organize' : 'file.organize'),
+  );
   if (isFolder) {
     items.push(
-      { type: 'divider', key: 'divider-rename-props' },
-      ...commandItems('folder.info'),
       { type: 'divider', key: 'divider-upload' },
       ...commandItems('folder.upload'),
       ...commandItems('folder.download'),
       { type: 'divider', key: 'divider-refresh' },
       ...commandItems('folder.refresh'),
     );
+  } else {
+    items.push(
+      ...commandItems('file.download'),
+      { type: 'divider', key: 'divider-file-open' },
+      ...commandItems('file.open'),
+    );
+    if (pluginCommands.length) {
+      items.push({
+        key: 'plugin-commands',
+        label: '插件工具',
+        actionIcon: 'plugin-commands',
+        children: pluginCommands.map(command => {
+          const action = `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`;
+          return { key: action, label: command.title, action };
+        }),
+      });
+    }
   }
 
   items.push({ type: 'divider', key: 'divider-file-labels' });
@@ -215,6 +246,9 @@ export function resolveDirectoryMenuAction(items: DirectoryMenuItem[], key: stri
   for (const item of items) {
     if ('type' in item && item.type === 'file-label-palette') {
       if (getFileLabelPaletteEntries(item).some(entry => entry.key === key)) return key;
+    } else if ('type' in item && item.type === 'built-in-type-palette') {
+      const entry = item.entries.find(choice => choice.key === key && !choice.disabled);
+      if (entry) return `设置内置类型:${entry.checked ? 'DEF' : entry.icon}`;
     } else if ('children' in item) {
       const action = resolveDirectoryMenuAction(item.children, key);
       if (action) return action;

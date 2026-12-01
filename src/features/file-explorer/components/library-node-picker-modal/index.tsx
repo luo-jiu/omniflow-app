@@ -1,9 +1,9 @@
 import React from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import { Spin } from '@douyinfe/semi-ui';
-import { CompactModal } from '@/components/ui/compact-modal';
+import type { ListGridMode } from '@/components/ui/list-grid-switch';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { ThemeButton } from '@/components/ui/theme-foundation';
+import { ThemeButton, ThemeInput } from '@/components/ui/theme-foundation';
 import { getLibraryRootNodeId } from '../../services/file.api';
 import { mapAudioArchiveChildrenForDisplay } from '../../hooks/use-repository-tree/tree-utils';
 import { getDirectoryBuiltInIcon, getFileNodeIconByParentBuiltInType } from '../../utils/file-node-icon';
@@ -13,13 +13,17 @@ import {
   pickerErrorMessage,
   pickerNodeName,
   readPickerBranch,
+  resolvePickerDirectory,
   resolvePickerStartPath,
   type LibraryNodePickerDisplayMode,
   type LibraryNodePickerSelection,
   type PickerBranch,
+  type PickerDirectoryAddress,
   type PickerNode,
 } from './model';
-import { PICKER_ROW_HEIGHT, PickerBody } from './style';
+import { PickerGrid } from './PickerGrid';
+import { PickerHeader, PickerLibrarySelect, type PickerLibrary } from './PickerControls';
+import { PICKER_ROW_HEIGHT, PickerBody, PickerModal } from './style';
 
 export type {
   LibraryNodePickerDisplayMode,
@@ -28,19 +32,32 @@ export type {
 } from './model';
 
 export interface LibraryNodePickerModalProps {
+  selectionDisabledReason?: (selection: LibraryNodePickerSelection) => string | undefined;
+  unavailableSubtreeId?: number;
   cancelText?: string;
   confirmText?: string;
   displayMode: LibraryNodePickerDisplayMode;
   initialNodeId?: number | null;
   libraryId: number;
+  pathNavigation?: {
+    libraries: readonly PickerLibrary[];
+    onLibrarySelect: (libraryId: number) => void;
+    parsePath: (input: string) => PickerDirectoryAddress;
+    deferTree?: boolean;
+    onConfirmDeferred?: (selection: PickerDirectoryAddress & { pathLabel: string }) => void;
+    confirmationError?: string;
+    confirming?: boolean;
+  };
   title?: string;
   visible: boolean;
   onCancel: () => void;
   onConfirm: (selection: LibraryNodePickerSelection) => void;
 }
 
-type PickerRow = { node: PickerNode; depth: number; fileIcon?: React.ReactNode };
-type PickerSession = { pendingBranches: Set<number> };
+type PickerRow = { node: PickerNode; depth: number; unavailable: boolean; fileIcon?: React.ReactNode };
+type PickerSession = { pendingBranches: Map<number, Promise<PickerBranch>> };
+type PathEdit = { draft: string; pending: boolean; error?: string };
+type PendingLibraryPath = PickerDirectoryAddress & { draft: string; request: number };
 
 const ROOT_LABEL = '资料库根目录';
 const DEFAULT_TITLES: Record<LibraryNodePickerDisplayMode, string> = {
@@ -50,6 +67,8 @@ const DEFAULT_TITLES: Record<LibraryNodePickerDisplayMode, string> = {
 };
 
 function LibraryNodePickerDialog({
+  selectionDisabledReason,
+  unavailableSubtreeId,
   cancelText = '取消',
   confirmText = '确认',
   displayMode,
@@ -57,6 +76,7 @@ function LibraryNodePickerDialog({
   libraryId,
   onCancel,
   onConfirm,
+  pathNavigation,
   title = DEFAULT_TITLES[displayMode],
   visible,
 }: LibraryNodePickerModalProps) {
@@ -67,22 +87,51 @@ function LibraryNodePickerDialog({
   const [focusedId, setFocusedId] = React.useState<number | null>(null);
   const [initialError, setInitialError] = React.useState('');
   const [retry, setRetry] = React.useState(0);
+  const [viewMode, setViewMode] = React.useState<ListGridMode>('list');
+  const [gridFolderId, setGridFolderId] = React.useState<number | null>(null);
+  const [pathEdit, setPathEdit] = React.useState<PathEdit | null>(null);
+  const [deferredAddress, setDeferredAddress] = React.useState<PickerDirectoryAddress | null>(null);
   const sessionRef = React.useRef<PickerSession | null>(null);
+  const pathRequestRef = React.useRef(0);
+  const pendingLibraryPathRef = React.useRef<PendingLibraryPath | null>(null);
+  const pathDisplayRef = React.useRef<HTMLButtonElement | null>(null);
+  const restorePathFocusRef = React.useRef(false);
   const treeRef = React.useRef<HTMLDivElement | null>(null);
+  const focusGridEntryRef = React.useRef(false);
+  const parentButtonRef = React.useRef<HTMLButtonElement>(null);
   const revealIdRef = React.useRef<number | null>(null);
   const previousRowsRef = React.useRef<PickerRow[]>([]);
+  const rootInBreadcrumb = Boolean(pathNavigation);
+  const deferTree = pathNavigation?.deferTree === true;
+  const confirming = pathNavigation?.confirming === true;
 
   React.useEffect(() => {
     setRoot(null);
+    setGridFolderId(null);
     setBranches(new Map());
     setExpandedIds(new Set());
     setSelectedId(null);
     setFocusedId(null);
     setInitialError('');
     revealIdRef.current = null;
-    if (!visible) return undefined;
+    focusGridEntryRef.current = false;
+    if (!visible) {
+      pendingLibraryPathRef.current = null;
+      setPathEdit(null);
+      return undefined;
+    }
 
-    const session: PickerSession = { pendingBranches: new Set() };
+    const queuedPath = pendingLibraryPathRef.current;
+    const requestedPath = queuedPath?.libraryId === libraryId ? queuedPath : null;
+    if (deferTree) {
+      setDeferredAddress(requestedPath);
+      setPathEdit(null);
+      return undefined;
+    }
+    setDeferredAddress(null);
+    setPathEdit(requestedPath ? { draft: requestedPath.draft, pending: true } : null);
+
+    const session: PickerSession = { pendingBranches: new Map() };
     sessionRef.current = session;
     const isCurrent = () => sessionRef.current === session;
 
@@ -92,7 +141,7 @@ function LibraryNodePickerDialog({
         if (!isCurrent()) return;
         if (!Number.isSafeInteger(rootId) || rootId <= 0) throw new Error('未找到资料库根目录');
         const rootNode: PickerNode = { id: rootId, libraryId, name: 'root', parentId: 0, type: 'dir' };
-        const path = await resolvePickerStartPath(rootNode, initialNodeId, displayMode, isCurrent);
+        const path = await resolvePickerStartPath(rootNode, requestedPath ? null : initialNodeId, displayMode, isCurrent);
         if (!isCurrent()) return;
 
         const nextBranches = new Map<number, PickerBranch>();
@@ -100,7 +149,7 @@ function LibraryNodePickerDialog({
         let target = rootNode;
         for (const [index, node] of path.entries()) {
           if (node.type !== 'dir') break;
-          const branch = await readPickerBranch(node.id, libraryId, displayMode);
+          const branch = await readPickerBranch(node.id, libraryId, displayMode, rootInBreadcrumb);
           if (!isCurrent()) return;
           nextBranches.set(node.id, branch);
           nextExpanded.add(node.id);
@@ -110,11 +159,33 @@ function LibraryNodePickerDialog({
           if (!nextChild) break;
           target = nextChild;
         }
+        let nextPathError: string | undefined;
+        if (requestedPath && nextBranches.get(rootId)?.state === 'ready') {
+          const isRequestCurrent = () => isCurrent() && pathRequestRef.current === requestedPath.request;
+          try {
+            const resolved = await resolvePickerDirectory(rootNode, requestedPath.segments, async id => (
+              nextBranches.get(id) ?? await readPickerBranch(id, libraryId, displayMode, rootInBreadcrumb)
+            ), isRequestCurrent);
+            if (resolved && isRequestCurrent()) {
+              target = resolved.target;
+              for (const [id, branch] of resolved.reads) nextBranches.set(id, branch);
+              for (const id of resolved.expanded) nextExpanded.add(id);
+            }
+          } catch (error) {
+            nextPathError = pickerErrorMessage(error);
+          }
+          if (!isCurrent()) return;
+          if (isRequestCurrent()) {
+            pendingLibraryPathRef.current = null;
+            setPathEdit(nextPathError ? { draft: requestedPath.draft, pending: false, error: nextPathError } : null);
+          }
+        }
         setBranches(nextBranches);
         setExpandedIds(nextExpanded);
         setSelectedId(canSelectNode(target, displayMode) && (displayMode === 'folders' || target.id !== rootId)
           ? target.id
           : null);
+        setGridFolderId(target.parentId || rootId);
         setFocusedId(target.id);
         revealIdRef.current = target.id;
         setRoot(rootNode);
@@ -126,15 +197,22 @@ function LibraryNodePickerDialog({
     return () => {
       sessionRef.current = null;
     };
-  }, [displayMode, initialNodeId, libraryId, retry, visible]);
+  }, [deferTree, displayMode, initialNodeId, libraryId, retry, rootInBreadcrumb, visible]);
+
+  function readBranch(session: PickerSession, nodeId: number) {
+    const pending = session.pendingBranches.get(nodeId);
+    if (pending) return pending;
+    const request = readPickerBranch(nodeId, libraryId, displayMode, rootInBreadcrumb)
+      .finally(() => session.pendingBranches.delete(nodeId));
+    session.pendingBranches.set(nodeId, request);
+    return request;
+  }
 
   async function loadBranch(nodeId: number) {
     const session = sessionRef.current;
-    if (!session || session.pendingBranches.has(nodeId)) return;
-    session.pendingBranches.add(nodeId);
+    if (!session) return;
     setBranches(previous => new Map(previous).set(nodeId, { state: 'loading' }));
-    const branch = await readPickerBranch(nodeId, libraryId, displayMode);
-    session.pendingBranches.delete(nodeId);
+    const branch = await readBranch(session, nodeId);
     if (sessionRef.current === session) {
       setBranches(previous => new Map(previous).set(nodeId, branch));
     }
@@ -143,10 +221,11 @@ function LibraryNodePickerDialog({
   const { rows, nodesById } = React.useMemo(() => {
     const rows: PickerRow[] = [];
     const nodesById = new Map<number, PickerNode>();
-    function visit(node: PickerNode, depth: number, fileIcon?: React.ReactNode) {
+    function visit(node: PickerNode, depth: number, insideUnavailableSubtree: boolean, fileIcon?: React.ReactNode) {
       if (nodesById.has(node.id)) return;
       nodesById.set(node.id, node);
-      rows.push({ node, depth, fileIcon });
+      const unavailable = insideUnavailableSubtree || node.id === unavailableSubtreeId;
+      if (!rootInBreadcrumb || node.id !== root?.id) rows.push({ node, depth, fileIcon, unavailable });
       const branch = branches.get(node.id);
       if (expandedIds.has(node.id) && branch?.state === 'ready') {
         const children = mapAudioArchiveChildrenForDisplay(branch.nodes, node, { showAllSubtitles: true });
@@ -158,19 +237,96 @@ function LibraryNodePickerDialog({
               mimeType: item.mimeType,
             })
             : undefined;
-          visit(item, depth + 1, childIcon);
+          visit(item, depth + 1, unavailable, childIcon);
         }
       }
     }
-    if (root) visit(root, 0);
+    if (root?.libraryId === libraryId && !deferTree) visit(root, rootInBreadcrumb ? -1 : 0, false);
     return { rows, nodesById };
-  }, [branches, expandedIds, root]);
+  }, [branches, deferTree, expandedIds, libraryId, root, rootInBreadcrumb, unavailableSubtreeId]);
 
+  const gridFolder = gridFolderId === null ? root : nodesById.get(gridFolderId) ?? root;
+  const gridBranch = gridFolder && branches.get(gridFolder.id);
+  const gridRows = React.useMemo(() => viewMode === 'grid' && gridFolder
+    ? rows.filter(row => row.node.parentId === gridFolder.id)
+    : [], [rows, gridFolder, viewMode]);
   const selectedNode = selectedId === null ? undefined : nodesById.get(selectedId);
   const selection = selectedNode && canSelectNode(selectedNode, displayMode)
     ? buildPickerSelection(selectedNode, nodesById)
     : null;
-  const confirmable = visible && selection && root && branches.get(root.id)?.state === 'ready';
+  const breadcrumbTarget = selection ?? (viewMode === 'grid' && gridFolder ? buildPickerSelection(gridFolder, nodesById) : null);
+  const parentFolder = gridFolder ? nodesById.get(gridFolder.parentId) : undefined;
+  const disabledReason = selection && (selectionDisabledReason?.(selection) || (
+    unavailableSubtreeId !== undefined && selection.breadcrumb.some(crumb => crumb.id === unavailableSubtreeId)
+      ? '此目录不可作为目标' : undefined
+  ));
+  const rootBranch = root?.libraryId === libraryId ? branches.get(root.id) : undefined;
+  const pathReady = deferTree || root?.libraryId === libraryId && rootBranch?.state === 'ready';
+  const deferredSegments = deferredAddress?.libraryId === libraryId ? deferredAddress.segments : [];
+  const selectionPath = deferTree ? `/${deferredSegments.join('/')}` : selection?.pathLabel ?? '/';
+  const confirmable = visible && !confirming && !pathEdit && (
+    deferTree ? Boolean(pathNavigation?.onConfirmDeferred) : selection && rootBranch?.state === 'ready' && !disabledReason
+  );
+  const pathInput = pathEdit?.draft ?? selectionPath;
+
+  function beginPathEdit() {
+    if (!confirming && pathReady) setPathEdit({ draft: selectionPath, pending: false });
+  }
+
+  function closePathEdit() {
+    pathRequestRef.current += 1;
+    pendingLibraryPathRef.current = null;
+    restorePathFocusRef.current = true;
+    setPathEdit(null);
+  }
+
+  React.useLayoutEffect(() => {
+    if (!pathEdit && restorePathFocusRef.current) {
+      restorePathFocusRef.current = false;
+      pathDisplayRef.current?.focus();
+    }
+  }, [pathEdit]);
+
+  async function locatePath(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const session = sessionRef.current;
+    if (!pathNavigation || confirming) return;
+    const request = ++pathRequestRef.current;
+    const isCurrent = () => sessionRef.current === session && pathRequestRef.current === request;
+    setPathEdit({ draft: pathInput, pending: true });
+
+    try {
+      const address = pathNavigation.parsePath(pathInput);
+      if (address.libraryId !== libraryId) {
+        pendingLibraryPathRef.current = { ...address, draft: pathInput, request };
+        restorePathFocusRef.current = true;
+        pathNavigation.onLibrarySelect(address.libraryId);
+        return;
+      }
+      if (deferTree) {
+        setDeferredAddress(address);
+        closePathEdit();
+        return;
+      }
+      if (!root || !session || root.libraryId !== libraryId) throw new Error('正在读取目录');
+      const resolved = await resolvePickerDirectory(root, address.segments, id => {
+        const cached = branches.get(id);
+        return cached?.state === 'ready' ? Promise.resolve(cached) : readBranch(session, id);
+      }, isCurrent);
+      if (!resolved || !isCurrent()) return;
+      const { target, reads, expanded } = resolved;
+      revealIdRef.current = target.id;
+      setBranches(previous => new Map([...previous, ...reads]));
+      setExpandedIds(previous => new Set([...previous, ...expanded]));
+      setGridFolderId(target.parentId || root.id);
+      setSelectedId(target.id);
+      setFocusedId(target.id);
+      closePathEdit();
+    } catch (error) {
+      if (isCurrent()) setPathEdit({ draft: pathInput, pending: false, error: pickerErrorMessage(error) });
+    }
+  }
 
   function getRowElement(id: number) {
     return treeRef.current?.querySelector<HTMLElement>(`[data-picker-node-id="${id}"]`);
@@ -179,15 +335,19 @@ function LibraryNodePickerDialog({
   React.useLayoutEffect(() => {
     const revealId = revealIdRef.current;
     if (!visible || !root || revealId === null) return;
-    getRowElement(revealId)?.scrollIntoView?.({ block: 'nearest' });
+    if (rootInBreadcrumb && revealId === root.id) {
+      if (treeRef.current) treeRef.current.scrollTop = 0;
+    } else {
+      getRowElement(revealId)?.scrollIntoView?.({ block: 'nearest' });
+    }
     revealIdRef.current = null;
-  }, [root, visible]);
+  }, [root, rootInBreadcrumb, rows, viewMode, visible]);
 
   React.useLayoutEffect(() => {
     const previous = previousRowsRef.current;
-    previousRowsRef.current = visible ? rows : [];
+    previousRowsRef.current = visible && viewMode === 'list' ? rows : [];
     const tree = treeRef.current;
-    if (!visible || !tree || previous.length === 0 || rows.length === 0
+    if (!visible || viewMode !== 'list' || !tree || previous.length === 0 || rows.length === 0
       || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
 
     const oldIndices = new Map(previous.map(({ node }, index) => [node.id, index]));
@@ -207,16 +367,23 @@ function LibraryNodePickerDialog({
       ));
     }
     return () => animations.forEach(animation => animation.cancel());
-  }, [rows, visible]);
+  }, [rows, viewMode, visible]);
 
   function focusRow(node: PickerNode, select: boolean) {
+    if (confirming) return;
     setFocusedId(node.id);
-    if (select) setSelectedId(canSelectNode(node, displayMode) ? node.id : null);
-    getRowElement(node.id)?.focus();
+    if (select) {
+      setGridFolderId(node.parentId || node.id);
+      pathRequestRef.current += 1;
+      setPathEdit(null);
+      setSelectedId(canSelectNode(node, displayMode) ? node.id : null);
+    }
+    if (rootInBreadcrumb && node.id === root?.id) pathDisplayRef.current?.focus();
+    else getRowElement(node.id)?.focus();
   }
 
   function setBranchExpanded(node: PickerNode, expanded: boolean) {
-    if (node.type !== 'dir') return;
+    if (confirming || node.type !== 'dir') return;
     const branch = branches.get(node.id);
     if (branch?.state === 'ready' && branch.nodes.length === 0) return;
     setExpandedIds(previous => {
@@ -226,9 +393,40 @@ function LibraryNodePickerDialog({
       return next;
     });
     if (expanded && (!branch || branch.state === 'error')) void loadBranch(node.id);
+    if (!expanded && gridFolder && buildPickerSelection(gridFolder, nodesById).breadcrumb.some(crumb => crumb.id === node.id)) {
+      setGridFolderId(node.parentId || node.id);
+    }
     if (!expanded && selection?.breadcrumb.slice(0, -1).some(crumb => crumb.id === node.id)) {
       setSelectedId(canSelectNode(node, displayMode) ? node.id : null);
     }
+  }
+
+  function openGridFolder(node: PickerNode) {
+    if (confirming || node.type !== 'dir') return;
+    focusRow(node, true);
+    setGridFolderId(node.id);
+    setBranchExpanded(node, true);
+    if (treeRef.current) {
+      focusGridEntryRef.current = true;
+      treeRef.current.scrollTop = 0;
+      treeRef.current.focus();
+    }
+  }
+
+  React.useLayoutEffect(() => {
+    if (!focusGridEntryRef.current || gridBranch?.state === 'loading' || !gridBranch) return;
+    focusGridEntryRef.current = false;
+    const host = treeRef.current;
+    if (!host || document.activeElement !== host) return;
+    const entry = host.querySelector<HTMLElement>('[data-picker-node-id][tabindex="0"], button');
+    (entry ?? parentButtonRef.current ?? pathDisplayRef.current)?.focus();
+  }, [gridFolder, gridBranch]);
+
+  function changeView(mode: ListGridMode) {
+    if (mode === viewMode) return;
+    if (mode === 'grid' && gridFolder && !expandedIds.has(gridFolder.id)) setBranchExpanded(gridFolder, true);
+    revealIdRef.current = selectedId ?? focusedId;
+    setViewMode(mode);
   }
 
   function toggleBranch(node: PickerNode) {
@@ -269,119 +467,225 @@ function LibraryNodePickerDialog({
     if (target) focusRow(target, true);
   }
 
+  function renderContents() {
+    if (deferTree) {
+      return (
+        <div className="picker-status" role="status">
+          <OutlineIcon name="lock" variant="rounded" />
+          确认时检查仓库访问权限
+        </div>
+      );
+    }
+    if (!root || root.libraryId !== libraryId || (rootInBreadcrumb && rootBranch?.state === 'error')) {
+      const error = initialError || (rootBranch?.state === 'error' && rootBranch.message);
+      return (
+        <div className="picker-status" role={error ? 'alert' : 'status'}>
+          {error ? <>
+            <span>{error}</span>
+            <ThemeButton onClick={() => setRetry(value => value + 1)}>重试</ThemeButton>
+          </> : <Spin aria-label="正在加载目录" />}
+        </div>
+      );
+    }
+    if (viewMode === 'grid' && gridFolder) {
+      return (
+        <div className="picker-tree" ref={treeRef} tabIndex={-1}>
+          <PickerGrid rows={gridRows} selectedId={selectedId} focusedId={focusedId}
+            displayMode={displayMode} label={title} branch={gridBranch} onRetry={() => void loadBranch(gridFolder.id)}
+            onFocusNode={setFocusedId} onSelect={node => focusRow(node, true)} onOpenFolder={openGridFolder} />
+        </div>
+      );
+    }
+    return (
+      <div className="picker-tree" role="tree" aria-label={title} ref={treeRef}>
+        {rows.map((row, index) => {
+          const { node, depth } = row;
+          const name = node.id === root.id ? ROOT_LABEL : pickerNodeName(node);
+          const branch = branches.get(node.id);
+          const expandable = node.type === 'dir' && (branch?.state !== 'ready' || branch.nodes.length > 0);
+          const expanded = expandable && expandedIds.has(node.id);
+          const selectable = canSelectNode(node, displayMode);
+          const selected = selectable && node.id === selectedId;
+          const branchError = branch?.state === 'error' ? branch.message : '';
+          const loading = branch?.state === 'loading';
+          const disclosureLabel = branchError ? `重试加载 ${name}` : `${expanded ? '折叠' : '展开'} ${name}`;
+          return (
+            <div
+              key={node.id}
+              role="treeitem"
+              aria-label={name}
+              aria-level={depth + 1}
+              aria-expanded={expandable ? expanded : undefined}
+              aria-selected={selectable ? selected : undefined}
+              aria-disabled={row.unavailable || undefined}
+              title={row.unavailable ? '此目录不可作为目标' : undefined}
+              aria-busy={loading || undefined}
+              className={`picker-row${selected ? ' is-selected' : ''}`}
+              data-picker-node-id={node.id}
+              tabIndex={focusedId === node.id || (rootInBreadcrumb && focusedId === root.id && index === 0) ? 0 : -1}
+              style={{ '--picker-depth': depth } as React.CSSProperties}
+              onClick={() => focusRow(node, true)}
+              onDoubleClick={() => toggleBranch(node)}
+              onFocus={() => setFocusedId(node.id)}
+              onKeyDown={event => handleRowKeyDown(event, row, index)}
+            >
+              {expandable ? (
+                <button
+                  type="button"
+                  className="picker-disclosure"
+                  data-expanded={expanded}
+                  tabIndex={-1}
+                  aria-label={disclosureLabel}
+                  aria-disabled={row.unavailable ? false : undefined}
+                  title={branchError || disclosureLabel}
+                  onClick={event => {
+                    event.stopPropagation();
+                    focusRow(node, false);
+                    toggleBranch(node);
+                  }}
+                  onDoubleClick={event => event.stopPropagation()}
+                >
+                  {loading ? (
+                    <span className="picker-branch-state"><Spin size="small" /></span>
+                  ) : branchError ? (
+                    <span className="picker-branch-state" data-error="true"><OutlineIcon name="alert" inheritColor /></span>
+                  ) : <IconChevronRightStroked className="picker-disclosure-glyph" aria-hidden="true" />}
+                </button>
+              ) : <span className="picker-disclosure" aria-hidden="true" />}
+              <span className="picker-icon" aria-hidden="true">
+                {node.type === 'dir'
+                  ? getDirectoryBuiltInIcon(node.builtInType, node.archiveMode, expanded) ?? getDirectoryBuiltInIcon(undefined, undefined, expanded)
+                  : row.fileIcon}
+              </span>
+              <span className="picker-name" title={name}>{name}</span>
+            </div>
+          );
+        })}
+        {rootInBreadcrumb && rows.length === 0 && <div className="picker-status" role="status">暂无子目录</div>}
+      </div>
+    );
+  }
+
   return (
-    <CompactModal
+    <PickerModal
       centered
-      title={title}
+      title={<PickerHeader title={title} mode={viewMode} onModeChange={changeView} disabled={confirming} />}
       visible={visible}
       width={700}
       style={{ maxWidth: 'calc(100vw - 32px)' }}
       okText={confirmText}
       cancelText={cancelText}
-      okButtonProps={{ disabled: !confirmable }}
+      okButtonProps={{ disabled: !confirmable, loading: confirming }}
       onCancel={onCancel}
       onOk={() => {
-        if (confirmable && selection) onConfirm(selection);
+        if (!confirmable) return;
+        if (deferTree) {
+          pathNavigation?.onConfirmDeferred?.({ libraryId, segments: deferredSegments, pathLabel: selectionPath });
+        } else if (selection) {
+          onConfirm(selection);
+        }
       }}
     >
-      <PickerBody>
-        <nav className="picker-path" aria-label="所选路径" title={selection?.pathLabel}>
-          {selection ? selection.breadcrumb.map((crumb, index) => {
-            const ancestor = nodesById.get(crumb.id);
-            const current = crumb.id === selection.node.id;
-            const name = crumb.id === root?.id ? ROOT_LABEL : ancestor ? pickerNodeName(ancestor) : crumb.name;
-            return (
-              <React.Fragment key={crumb.id}>
-                {index > 0 && <IconChevronRightStroked className="picker-crumb-separator" aria-hidden="true" />}
-                {current ? (
-                  <span className="picker-crumb picker-crumb-current" aria-current="location">{name}</span>
-                ) : ancestor && canSelectNode(ancestor, displayMode) ? (
-                  <button type="button" className="picker-crumb" onClick={() => focusRow(ancestor, true)}>{name}</button>
-                ) : (
-                  <span className="picker-crumb">{name}</span>
-                )}
-              </React.Fragment>
-            );
-          }) : <span className="picker-crumb">未选择</span>}
-        </nav>
-        {root ? (
-          <div className="picker-tree" role="tree" aria-label={title} ref={treeRef}>
-            {rows.map((row, index) => {
-              const { node, depth } = row;
-              const name = node.id === root.id ? ROOT_LABEL : pickerNodeName(node);
-              const branch = branches.get(node.id);
-              const expandable = node.type === 'dir' && (branch?.state !== 'ready' || branch.nodes.length > 0);
-              const expanded = expandable && expandedIds.has(node.id);
-              const selectable = canSelectNode(node, displayMode);
-              const selected = selectable && node.id === selectedId;
-              const branchError = branch?.state === 'error' ? branch.message : '';
-              const loading = branch?.state === 'loading';
-              const disclosureLabel = branchError ? `重试加载 ${name}` : `${expanded ? '折叠' : '展开'} ${name}`;
-              return (
-                <div
-                  key={node.id}
-                  role="treeitem"
-                  aria-label={name}
-                  aria-level={depth + 1}
-                  aria-expanded={expandable ? expanded : undefined}
-                  aria-selected={selectable ? selected : undefined}
-                  aria-busy={loading || undefined}
-                  className={`picker-row${selected ? ' is-selected' : ''}`}
-                  data-picker-node-id={node.id}
-                  tabIndex={focusedId === node.id ? 0 : -1}
-                  style={{ '--picker-depth': depth } as React.CSSProperties}
-                  onClick={() => focusRow(node, true)}
-                  onDoubleClick={() => toggleBranch(node)}
-                  onFocus={() => setFocusedId(node.id)}
-                  onKeyDown={event => handleRowKeyDown(event, row, index)}
-                >
-                  {expandable ? (
-                    <button
-                      type="button"
-                      className="picker-disclosure"
-                      data-expanded={expanded}
-                      tabIndex={-1}
-                      aria-label={disclosureLabel}
-                      title={branchError || disclosureLabel}
-                      onClick={event => {
-                        event.stopPropagation();
-                        focusRow(node, false);
-                        toggleBranch(node);
-                      }}
-                      onDoubleClick={event => event.stopPropagation()}
-                    >
-                      {loading ? (
-                        <span className="picker-branch-state"><Spin size="small" /></span>
-                      ) : branchError ? (
-                        <span className="picker-branch-state" data-error="true"><OutlineIcon name="alert" inheritColor /></span>
-                      ) : <IconChevronRightStroked className="picker-disclosure-glyph" aria-hidden="true" />}
-                    </button>
-                  ) : <span className="picker-disclosure" aria-hidden="true" />}
-                  <span className="picker-icon" aria-hidden="true">
-                    {node.type === 'dir'
-                      ? getDirectoryBuiltInIcon(node.builtInType, node.archiveMode, expanded) ?? getDirectoryBuiltInIcon(undefined, undefined, expanded)
-                      : row.fileIcon}
-                  </span>
-                  <span className="picker-name" title={name}>{name}</span>
+      <PickerBody $hasPathNavigation={rootInBreadcrumb}>
+        <div className="picker-location">
+          {viewMode === 'grid' && parentFolder && !deferTree && !pathEdit && (
+            <button ref={parentButtonRef} type="button" className="picker-crumb" aria-label="返回上一级目录" title="返回上一级目录"
+              disabled={confirming} onClick={() => openGridFolder(parentFolder)}>
+              <OutlineIcon name="chevron-left" inheritColor />
+            </button>
+          )}
+          {pathNavigation ? (
+            <>
+              <PickerLibrarySelect libraries={pathNavigation.libraries} value={libraryId} disabled={confirming}
+                onChange={id => {
+                  pathRequestRef.current += 1;
+                  pendingLibraryPathRef.current = null;
+                  setPathEdit(null);
+                  pathNavigation.onLibrarySelect(id);
+                }}
+              />
+              {pathEdit ? (
+                <form className="picker-path-entry" onSubmit={event => void locatePath(event)}>
+                  <ThemeInput
+                    aria-label="目标目录路径"
+                    aria-invalid={Boolean(pathEdit.error)}
+                    autoFocus
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="/目录"
+                    value={pathInput}
+                    disabled={confirming || !pathReady}
+                    onChange={event => {
+                      pathRequestRef.current += 1;
+                      pendingLibraryPathRef.current = null;
+                      setPathEdit({ draft: event.currentTarget.value, pending: false });
+                    }}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        closePathEdit();
+                      }
+                    }}
+                  />
+                  <ThemeButton type="submit" disabled={pathEdit.pending || confirming || !pathReady}>
+                    {pathEdit.pending ? '正在定位…' : '定位'}
+                  </ThemeButton>
+                </form>
+              ) : (
+                <div className="picker-relative-path">
+                  {selection && selectionPath !== '/' && root && (
+                    <button className="picker-path-root" type="button" aria-label="选择仓库根目录" title="选择仓库根目录" onClick={() => viewMode === 'grid' ? openGridFolder(root) : focusRow(root, true)}>/</button>
+                  )}
+                  <button
+                    ref={pathDisplayRef}
+                    className="picker-path-display"
+                    type="button"
+                    aria-label="编辑目标路径"
+                    title={`${selectionPath} · 双击编辑路径`}
+                    disabled={confirming || !pathReady}
+                    onDoubleClick={beginPathEdit}
+                    onKeyDown={event => {
+                      if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'F2') return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      beginPathEdit();
+                    }}
+                  >{selection && selectionPath !== '/' ? selectionPath.slice(1) : selectionPath}</button>
                 </div>
+              )}
+            </>
+          ) : (
+            <nav className="picker-path" aria-label="所选路径" title={breadcrumbTarget?.pathLabel}>
+            {breadcrumbTarget ? breadcrumbTarget.breadcrumb.map((crumb, index) => {
+              const ancestor = nodesById.get(crumb.id);
+              const current = crumb.id === breadcrumbTarget.node.id;
+              const name = crumb.id === root?.id ? ROOT_LABEL : ancestor ? pickerNodeName(ancestor) : crumb.name;
+              return (
+                <React.Fragment key={crumb.id}>
+                  {index > 0 && <IconChevronRightStroked className="picker-crumb-separator" aria-hidden="true" />}
+                  {current ? (
+                    <span className="picker-crumb picker-crumb-current" aria-current="location">{name}</span>
+                  ) : ancestor && (viewMode === 'grid' || canSelectNode(ancestor, displayMode)) ? (
+                    <button type="button" className="picker-crumb" onClick={() => viewMode === 'grid' ? openGridFolder(ancestor) : focusRow(ancestor, true)}>{name}</button>
+                  ) : (
+                    <span className="picker-crumb">{name}</span>
+                  )}
+                </React.Fragment>
               );
-            })}
-          </div>
-        ) : (
-          <div className="picker-status" role={initialError ? 'alert' : 'status'}>
-            {initialError ? (
-              <>
-                <span>{initialError}</span>
-                <ThemeButton onClick={() => setRetry(value => value + 1)}>重试</ThemeButton>
-              </>
-            ) : <Spin aria-label="正在加载目录" />}
-          </div>
-        )}
+            }) : <span className="picker-crumb">未选择</span>}
+            </nav>
+          )}
+          {disabledReason && !pathEdit && <span className="picker-reason" role="status" title={disabledReason}>{disabledReason}</span>}
+        </div>
+        {pathEdit?.error && <div className="picker-path-error" role="alert">{pathEdit.error}</div>}
+        {pathNavigation?.confirmationError && <div className="picker-path-error" role="alert">{pathNavigation.confirmationError}</div>}
+        {renderContents()}
       </PickerBody>
-    </CompactModal>
+    </PickerModal>
   );
 }
 
 export default function LibraryNodePickerModal(props: LibraryNodePickerModalProps) {
-  return <LibraryNodePickerDialog key={props.libraryId} {...props} />;
+  return <LibraryNodePickerDialog key={props.pathNavigation ? 'transfer' : props.libraryId} {...props} />;
 }

@@ -251,9 +251,16 @@ export const VideoArchiveViewerWrapper = styled.div`
     padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
   }
 
-  &[data-view-mode='compact'] .card-summary {
-    inset: auto 5px 5px auto;
-    padding: 1px 5px;
-    font-size: 10px;
+  &[data-view-mode='compact'] .card-cover {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: transparent;
+
+    > img, > video { object-fit: contain; }
+    .card-cover-fallback :is(img, .app-outline-icon) {
+      width: 48%;
+      height: 80%;
+      object-fit: contain;
+    }
   }
 `;

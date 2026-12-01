@@ -1,6 +1,8 @@
 import { DirectorySidebarWrapper } from './components/directory-tree/style';
 import DirectoryTree, { type DirectoryTreeHandle } from './components/directory-tree';
 import { DirectoryTreeToolbar } from './components/directory-tree/DirectoryTreeToolbar';
+import { getLibraryTreeRevision } from './services/file.api';
+import { watchLibraryTreeRevision } from './services/watch-library-tree-revision';
 import { useRepositoryTree } from './hooks/useRepositoryTree';
 import type { NodeRespDTO } from './hooks/useRepositoryTree';
 import React from 'react';
@@ -14,6 +16,7 @@ import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
+import type { PickFileDestination } from './hooks/useFileDestinationPicker';
 
 interface Props {
   libraryId: number;
@@ -34,8 +37,11 @@ interface Props {
   }) => void | Promise<void>;
   onOpenMediaTool?: (node: SelectedTreeNode) => void | Promise<void>;
   onOpenPluginCommand?: (request: PluginCommandOpenRequest) => void;
+  onPickFileDestination?: PickFileDestination;
   onCreateFileLabel?: () => void;
   onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
+  fileLabelScope?: string;
+  onRefreshFileLabels?: () => Promise<void>;
   quickFileLabels?: readonly TagItem[];
   onToggleQuickFileLabel?: (request: { nodeIds: readonly number[]; label: TagItem }) => Promise<void>;
   onSelectionChange?: (payload: {
@@ -92,8 +98,11 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
+  onPickFileDestination,
   onCreateFileLabel,
   onEditFileLabels,
+  fileLabelScope,
+  onRefreshFileLabels,
   quickFileLabels,
   onToggleQuickFileLabel,
   onRootNodeIdChange,
@@ -126,12 +135,22 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     updateNodeBuiltInConfig,
     refreshAfterMove,
     refreshNodeSubtree,
+    refreshVisibleTree,
     toggleAudioArchiveSubtitles,
-    isAudioArchiveSubtitlesVisible,
+    getAudioArchiveSubtitleMenuState,
   } = useRepositoryTree(libraryId, onFileOpen);
   const controlsVisible = sidePanelReady !== false;
   const { openSearch, searchFallback } = useDirectorySearchOverlay(libraryId, controlsVisible);
   const [selectedRawExpansion, setSelectedRawExpansion] = React.useState<{ key: string; operation: Promise<void> } | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (!fileLabelScope || !onRefreshFileLabels || !rootNodeId) return;
+    return watchLibraryTreeRevision({
+      readRevision: () => getLibraryTreeRevision(libraryId),
+      refreshTree: isCurrent => refreshVisibleTree(() => isCurrent() && !directoryTreeRef.current?.isEditingNode()),
+      refreshLabels: onRefreshFileLabels,
+    });
+  }, [fileLabelScope, libraryId, onRefreshFileLabels, refreshVisibleTree, rootNodeId]);
 
   React.useLayoutEffect(() => {
     setDirectorySelectionActive(false);
@@ -327,6 +346,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           libraryTitle={libraryTitle}
           trailingContent={trailingContent}
           onOpenPluginCommand={onOpenPluginCommand}
+          onPickFileDestination={onPickFileDestination}
           onCreateFileLabel={onCreateFileLabel}
           onEditFileLabels={onEditFileLabels}
           quickFileLabels={quickFileLabels}
@@ -367,15 +387,15 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           onMoveSuccess={({ affectedParentIds }) => {
             void refreshAfterMove(affectedParentIds);
           }}
-          onRefreshNode={(node) => {
+          onRefreshNode={async (node) => {
             const targetNodeId = Number(node?.id);
             if (!Number.isFinite(targetNodeId) || targetNodeId <= 0) {
-              return Promise.resolve();
+              return;
             }
-            return refreshNodeSubtree(targetNodeId);
+            await Promise.all([refreshNodeSubtree(targetNodeId), targetNodeId === rootNodeId && onRefreshFileLabels?.()]);
           }}
           onToggleAudioArchiveSubtitles={toggleAudioArchiveSubtitles}
-          isAudioArchiveSubtitlesVisible={isAudioArchiveSubtitlesVisible}
+          getAudioArchiveSubtitleMenuState={getAudioArchiveSubtitleMenuState}
           onOpenFileInBrowser={onOpenFileInBrowser}
           onOpenMediaTool={(node) => {
             onOpenMediaTool?.({

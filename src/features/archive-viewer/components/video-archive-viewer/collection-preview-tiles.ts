@@ -1,5 +1,6 @@
 export interface CollectionPreviewTile {
   nodeId: number;
+  sourceNodeId: number;
   kind: 'image' | 'video';
   url: string;
 }

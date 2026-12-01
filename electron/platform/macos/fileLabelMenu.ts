@@ -6,7 +6,7 @@ import { getFileLabelPaletteEntries, type NativeFileLabelPaletteItem } from '../
 import { getFileLabelSwatchColors } from '../../../src/shared/file-label-swatch';
 
 interface FileLabelMenuAddon {
-  arm(marker: string, swatches: readonly (readonly [string, string])[]): boolean;
+  armPalettes(marker: string, swatches: readonly (readonly [string, string])[], folderCount: number): boolean;
   disarm(marker: string): void;
 }
 
@@ -35,16 +35,16 @@ export function preloadFileLabelMenu() {
   loadFileLabelMenuAddon();
 }
 
-export function prepareFileLabelMenu(item: NativeFileLabelPaletteItem) {
+export function prepareDirectoryMenuPalettes(item: NativeFileLabelPaletteItem | undefined, folderCount: number) {
   const native = loadFileLabelMenuAddon();
   if (!native) return;
   try {
     const marker = 'omniflow-file-labels-' + randomUUID();
-    const swatches = getFileLabelPaletteEntries(item).map(({ color, presetKey }) => {
+    const swatches = (item ? getFileLabelPaletteEntries(item) : []).map(({ color, presetKey }) => {
       const { fill, outline } = getFileLabelSwatchColors(color, presetKey);
       return [fill, outline] as const;
     });
-    if (native.arm(marker, swatches)) {
+    if (native.armPalettes(marker, swatches, folderCount)) {
       return { marker, release: () => native.disarm(marker) };
     }
   } catch (error) {

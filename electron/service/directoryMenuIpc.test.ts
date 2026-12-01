@@ -17,10 +17,12 @@ const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>(),
   buildFromTemplate: vi.fn(),
   getDirectoryMenuIcon: vi.fn(),
+  getDirectoryMenuPaletteIcon: vi.fn(),
   getDirectoryMenuActionIcon: vi.fn(),
+  getDirectoryMenuArchiveIcon: vi.fn(),
   getFileLabelMenuIcon: vi.fn(),
   preloadFileLabelMenu: vi.fn(),
-  prepareFileLabelMenu: vi.fn(),
+  prepareDirectoryMenuPalettes: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -34,12 +36,14 @@ vi.mock('electron', () => ({
 
 vi.mock('./directoryMenuIcons', () => ({
   getDirectoryMenuActionIcon: electron.getDirectoryMenuActionIcon,
+  getDirectoryMenuArchiveIcon: electron.getDirectoryMenuArchiveIcon,
   getDirectoryMenuIcon: electron.getDirectoryMenuIcon,
+  getDirectoryMenuPaletteIcon: electron.getDirectoryMenuPaletteIcon,
   getFileLabelMenuIcon: electron.getFileLabelMenuIcon,
 }));
 vi.mock('../platform/macos/fileLabelMenu', () => ({
   preloadFileLabelMenu: electron.preloadFileLabelMenu,
-  prepareFileLabelMenu: electron.prepareFileLabelMenu,
+  prepareDirectoryMenuPalettes: electron.prepareDirectoryMenuPalettes,
 }));
 
 import { registerDirectoryMenuIpcHandlers } from './directoryMenuIpc';
@@ -111,10 +115,12 @@ describe('native directory context menu', () => {
       return menu;
     });
     electron.getDirectoryMenuIcon.mockReset().mockReturnValue({});
+    electron.getDirectoryMenuPaletteIcon.mockReset().mockImplementation((icon, theme, checked) => ({ icon, theme, checked }));
     electron.getDirectoryMenuActionIcon.mockReset().mockReturnValue({ template: true });
+    electron.getDirectoryMenuArchiveIcon.mockReset().mockImplementation((type, theme) => ({ type, theme }));
     electron.getFileLabelMenuIcon.mockReset().mockImplementation((preset, checked) => ({ color: preset.color, checked }));
     electron.preloadFileLabelMenu.mockClear();
-    electron.prepareFileLabelMenu.mockReset();
+    electron.prepareDirectoryMenuPalettes.mockReset().mockReturnValue({ marker: 'aligned-row', release: vi.fn() });
     registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow as unknown as BrowserWindow });
   });
 
@@ -134,7 +140,7 @@ describe('native directory context menu', () => {
 
   it('opens in the owner window at local zoom-adjusted points without macOS Services', async () => {
     expect(electron.preloadFileLabelMenu).toHaveBeenCalledOnce();
-    expect(electron.prepareFileLabelMenu).not.toHaveBeenCalled();
+    expect(electron.prepareDirectoryMenuPalettes).not.toHaveBeenCalled();
     const result = open();
     expect(popup()).toMatchObject({ window: owner, x: 150, y: 339 });
     expect(popup()).not.toHaveProperty('frame');
@@ -179,9 +185,36 @@ describe('native directory context menu', () => {
     await expect(result).resolves.toEqual({ type: 'action', key: 'audio' });
   });
 
+  it('colors the close archive action using the active icon theme', async () => {
+    const result = open({ ...request(), items: [{
+      key: 'archive-mode-off', label: '关闭归档', actionIcon: 'archive-mode', archiveIconType: 'COMIC',
+    }] });
+    const [item] = menus[0].template;
+    expect(item).toMatchObject({ label: '关闭归档', icon: { type: 'COMIC', theme: 'outline' } });
+    expect(electron.getDirectoryMenuArchiveIcon.mock.calls).toEqual([['COMIC', 'outline']]);
+    expect(electron.getDirectoryMenuActionIcon).not.toHaveBeenCalled();
+    itemClick(item);
+    await expect(result).resolves.toEqual({ type: 'action', key: 'archive-mode-off' });
+  });
+
+  it('rejects archive colors outside a close archive action with a built-in folder type', () => {
+    const archive = { key: 'archive-mode-off', label: '关闭归档', actionIcon: 'archive-mode', archiveIconType: 'COMIC' };
+    for (const item of [
+      { ...archive, archiveIconType: 'DEF' },
+      { ...archive, archiveIconType: '#008073' },
+      { ...archive, key: 'archive-mode-on' },
+      { ...archive, actionIcon: 'props' },
+      { ...archive, children: [{ key: 'leaf', label: 'Leaf' }] },
+      { key: 'branch', label: 'Branch', children: [archive] },
+    ]) {
+      expect(() => open({ ...request(), items: [item] })).toThrow('request');
+    }
+    expect(electron.buildFromTemplate).not.toHaveBeenCalled();
+  });
+
   it('builds an inline native palette and returns the selected preset through its original owner', async () => {
     const release = vi.fn();
-    electron.prepareFileLabelMenu.mockReturnValue({ marker: 'this-palette', release });
+    electron.prepareDirectoryMenuPalettes.mockReturnValue({ marker: 'this-palette', release });
     const result = open({ ...request(), items: [
       { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: ['green', 'blue'] },
       { key: 'file-labels', label: '标签…' },
@@ -190,9 +223,9 @@ describe('native directory context menu', () => {
     expect(palette.type).toBe('palette');
     expect(palette.toolTip).toBe('this-palette');
     expect(manager.toolTip).toBeUndefined();
-    expect(electron.prepareFileLabelMenu).toHaveBeenCalledWith({
+    expect(electron.prepareDirectoryMenuPalettes).toHaveBeenCalledWith({
       key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: ['green', 'blue'],
-    });
+    }, 0);
     expect(manager.label).toBe('标签…');
     const colors = palette.submenu as MenuItemConstructorOptions[];
     expect(colors.map(({ label, toolTip, checked, icon, type }) => ({ label, toolTip, checked, icon, type })))
@@ -207,11 +240,60 @@ describe('native directory context menu', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  const typePalette = {
+    type: 'built-in-type-palette', key: 'quick-built-in-types', entries: [
+      { key: 'built-in-type-def', label: '默认', icon: 'DEF', checked: false, disabled: true },
+      { key: 'built-in-type-comic', label: '漫画', icon: 'COMIC', checked: true },
+      { key: 'built-in-type-asmr', label: 'ASMR', icon: 'ASMR', checked: false },
+    ],
+  } as const;
+
+  it('renders the current type within its artwork and preserves action ownership beside a label palette', async () => {
+    const result = open({ ...request(), items: [
+      typePalette, { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: [] },
+    ] });
+    const [types, labels] = menus[0].template;
+    expect(types).toMatchObject({ type: 'palette', toolTip: 'aligned-row-types' });
+    expect(electron.prepareDirectoryMenuPalettes).toHaveBeenCalledWith({ key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: [] }, 3);
+    expect(labels.type).toBe('palette');
+    const choices = types.submenu as MenuItemConstructorOptions[];
+    expect(choices.map(({ label, toolTip, icon, enabled, type }) => ({ label, toolTip, icon, enabled, type }))).toEqual(
+      typePalette.entries.map(entry => {
+        const label = entry.checked ? `${entry.label}（当前）` : entry.label;
+        return { label, toolTip: label, icon: { icon: entry.icon, theme: 'outline', checked: entry.checked }, enabled: entry.icon !== 'DEF', type: undefined };
+      }),
+    );
+    itemClick(choices[0]);
+    itemClick(choices[2]);
+    await expect(result).resolves.toEqual({ type: 'action', key: 'built-in-type-asmr' });
+  });
+
+  it('falls back to the overlay when the system cannot show an inline type palette or its icon', async () => {
+    electron.prepareDirectoryMenuPalettes.mockReturnValueOnce(undefined);
+    await expect(open({ ...request(), items: [typePalette] })).rejects.toThrow('native menu palettes');
+    electron.getDirectoryMenuPaletteIcon.mockReturnValueOnce(undefined);
+    await expect(open({ ...request(), items: [typePalette] })).rejects.toThrow('folder icon');
+    expect(menus).toHaveLength(0);
+  });
+
+  it('rejects malformed, nested, repeated and ambiguous type palette entries', () => {
+    const [entry, selected] = typePalette.entries;
+    for (const items of [
+      [{ ...typePalette, key: 'other' }], [typePalette, typePalette], [{ key: 'x', label: 'Nested', children: [typePalette] }],
+      [typePalette, { key: entry.key, label: 'Duplicate action' }], [{ ...typePalette, entries: [] }],
+      ...[[entry, entry], [{ ...entry, icon: 'OTHER' }], [{ ...entry, key: 'delete' }], [{ ...entry, role: 'quit' }],
+        [{ ...entry, disabled: 'yes' }], [{ ...entry, checked: true }, selected]].map(entries => [{ ...typePalette, entries }]),
+    ]) {
+      expect(() => open({ ...request(), items })).toThrow('request');
+    }
+    expect(menus).toHaveLength(0);
+  });
+
   it('presents ordered custom and preset entries in the same palette and returns the exact custom action', async () => {
     const entries = [greenLabel, customLabel];
     const palette = { key: 'quick-file-label-colors', type: 'file-label-palette', entries } as const;
     const result = open({ ...request(), items: [palette] });
-    expect(electron.prepareFileLabelMenu).toHaveBeenCalledWith(palette);
+    expect(electron.prepareDirectoryMenuPalettes).toHaveBeenCalledWith(palette, 0);
     const colors = menus[0].template[0].submenu as MenuItemConstructorOptions[];
     expect(colors.map(({ label, checked, icon }) => ({ label, checked, icon }))).toEqual(entries.map(entry => ({
       label: entry.name, checked: entry.checked, icon: { color: entry.color, checked: entry.checked },
@@ -222,7 +304,7 @@ describe('native directory context menu', () => {
 
   it('disarms the color palette if menu construction fails', async () => {
     const release = vi.fn();
-    electron.prepareFileLabelMenu.mockReturnValue({ marker: 'this-palette', release });
+    electron.prepareDirectoryMenuPalettes.mockReturnValue({ marker: 'this-palette', release });
     electron.buildFromTemplate.mockImplementationOnce(() => { throw Error('cannot build'); });
     await expect(open({ ...request(), items: [
       { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: [] },

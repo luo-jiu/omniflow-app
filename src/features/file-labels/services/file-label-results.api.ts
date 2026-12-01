@@ -51,20 +51,25 @@ function readResult(input: unknown, libraryId: number): FileLabelResult {
   };
 }
 
-type LabelNodeQuery = { mode: 'children'; parentId: number } | { mode: 'search'; tagIds: [number] };
+type LabelNodeQuery =
+  | { mode: 'children'; parentId: number }
+  | { mode: 'search'; tagIds: [number] }
+  | { mode: 'node'; nodeId: number };
 
 async function queryPage(libraryId: number, query: LabelNodeQuery, cursor?: string, keyword?: string): Promise<FileLabelResultPage> {
-  const targetId = query.mode === 'children' ? query.parentId : query.tagIds[0];
+  const targetId = query.mode === 'search' ? query.tagIds[0]
+    : query.mode === 'children' ? query.parentId : query.nodeId;
+  const limit = query.mode === 'node' ? 1 : PAGE_SIZE;
   if (!Number.isSafeInteger(libraryId) || libraryId <= 0
     || !Number.isSafeInteger(targetId) || targetId <= 0) {
     throw new Error('资料库或标签无效');
   }
   const data = (await ipcRequest('/v1/nodes/metadata/query', {
     method: 'POST',
-    body: JSON.stringify({ libraryId, ...query, includeCovers: true, keyword: keyword?.trim() || undefined, cursor, limit: PAGE_SIZE }),
+    body: JSON.stringify({ libraryId, ...query, includeCovers: true, keyword: keyword?.trim() || undefined, cursor, limit }),
   }))?.data;
-  if (!data || !Array.isArray(data.entries) || data.entries.length > PAGE_SIZE
-    || typeof data.hasMore !== 'boolean'
+  if (!data || !Array.isArray(data.entries) || data.entries.length > limit
+    || typeof data.hasMore !== 'boolean' || (query.mode === 'node' && data.hasMore)
     || (data.hasMore && (!data.entries.length || typeof data.nextCursor !== 'string'
       || !data.nextCursor || data.nextCursor.length > 256 || data.nextCursor === cursor))) {
     throw new Error('标签结果的分页数据无效');
@@ -85,4 +90,12 @@ export function queryFileLabelResults(libraryId: number, labelId: number, cursor
 
 export function queryFileLabelChildren(libraryId: number, parentId: number, cursor?: string, keyword?: string) {
   return queryPage(libraryId, { mode: 'children', parentId }, cursor, keyword);
+}
+
+export async function queryFolderArtworkCoverIds(libraryId: number, nodeId: number): Promise<number[]> {
+  const { entries } = await queryPage(libraryId, { mode: 'node', nodeId });
+  const folder = entries[0];
+  if (!folder) return [];
+  if (folder.id !== nodeId || folder.type !== 'dir') throw new Error('封面响应与目录不匹配');
+  return folder.coverNodeIds ?? [];
 }

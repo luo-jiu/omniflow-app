@@ -1,18 +1,23 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import styled from 'styled-components';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import MenuActionIcon from '@/components/ui/context-menu/menu-action-icon';
+import { MenuPaletteRow } from '@/components/ui/context-menu/menu-palette-row';
 import type { OverlayBoundaryRect } from '@/components/ui/context-menu/overlay';
+import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { getDirectoryBuiltInIcon } from '@/features/file-explorer/utils/file-node-icon';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu } from '@/service/overlay/types';
-import { DIRECTORY_MENU_ICON_SIZE, type FileLabelPaletteEntry } from '@/shared/directory-menu';
+import { DIRECTORY_MENU_ICON_SIZE, DIRECTORY_MENU_TYPE_OUTLINE_SIZE, FILE_LABEL_PALETTE_LIMIT, getDirectoryArchiveIconColor, type DirectoryMenuIconTheme, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem } from '@/shared/directory-menu';
 import { getFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
-import { buildDirectoryMenuItems, type DirectoryMenuStandardItem } from './directory-menu-items';
+import { buildDirectoryMenuItems, resolveDirectoryMenuAction, type DirectoryMenuStandardItem } from './directory-menu-items';
 
 interface DirectoryContextMenuProps {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
   canCreateFileLabel?: boolean;
+  quickBuiltInTypes?: boolean;
   onAction: (action: string, node: DirectoryContextMenuNodeSnapshot | null) => void;
   onClose?: () => void;
   boundaryRect?: OverlayBoundaryRect | null;
@@ -27,6 +32,8 @@ interface DirectoryContextMenuProps {
 const TRAILING_TYPE_ICON_SIZE = 13;
 
 const DirectoryMenu = styled(ContextMenu)`
+  &.quick-built-in-types { --menu-palette-slots: ${FILE_LABEL_PALETTE_LIMIT}; }
+
   && .menu-item-icon:has(> .directory-menu-action-icon, > img.tree-file-type-icon) {
     width: ${DIRECTORY_MENU_ICON_SIZE}px;
     height: ${DIRECTORY_MENU_ICON_SIZE}px;
@@ -37,6 +44,35 @@ const DirectoryMenu = styled(ContextMenu)`
     display: block;
     flex: none;
   }
+`;
+
+const TypeChoices = styled(MenuPaletteRow)`
+  button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 25px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-small);
+    background: transparent;
+    color: var(--app-text);
+    cursor: pointer;
+    ${interactiveItemStyles}
+  }
+
+  button[aria-checked='true']::after {
+    content: '';
+    position: absolute;
+    box-sizing: border-box;
+    width: ${DIRECTORY_MENU_TYPE_OUTLINE_SIZE}px;
+    height: ${DIRECTORY_MENU_TYPE_OUTLINE_SIZE}px;
+    border: 1px solid color-mix(in srgb, var(--app-text) 45%, transparent);
+    border-radius: 5px;
+    pointer-events: none;
+  }
+
+  button:disabled img { opacity: 0.45; }
 `;
 
 function createBuiltInMenuIcon(builtInType: string, archiveMode: number | undefined, size: number): React.ReactNode {
@@ -57,6 +93,32 @@ function createBuiltInMenuIcon(builtInType: string, archiveMode: number | undefi
       flex: '0 0 auto',
     },
   });
+}
+
+function BuiltInTypePalette({ entries, onSelect }: {
+  entries: NativeBuiltInTypePaletteItem['entries'];
+  onSelect: (key: string) => void;
+}) {
+  return (
+    <TypeChoices role="group" aria-label="内置类型" onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+      const current = choices.indexOf(event.target as HTMLButtonElement);
+      if (current < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = event.key === 'ArrowLeft' ? -1 : 1;
+      choices[(current + step + choices.length) % choices.length].focus();
+    }}>
+      {entries.map(entry => (
+        <button key={entry.key} type="button" role="menuitemradio" aria-label={entry.label}
+          title={entry.checked ? `${entry.label}（当前）` : entry.label} aria-checked={entry.checked}
+          disabled={entry.disabled} onClick={() => onSelect(entry.key)}>
+          <span aria-hidden="true">{createBuiltInMenuIcon(entry.icon, undefined, DIRECTORY_MENU_ICON_SIZE)}</span>
+        </button>
+      ))}
+    </TypeChoices>
+  );
 }
 
 function createTrailingIconLabel(text: string, icon: React.ReactNode): React.ReactNode {
@@ -87,15 +149,14 @@ function createTrailingIconLabel(text: string, icon: React.ReactNode): React.Rea
   );
 }
 
-function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: string) => void): ContextMenuItem {
+function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: string) => void, iconTheme: DirectoryMenuIconTheme): ContextMenuItem {
   if ('type' in item) return item;
-  const actionIcon = item.actionIcon && <MenuActionIcon name={item.actionIcon} />;
   if ('children' in item) {
     return {
       key: item.key,
       label: item.label,
-      icon: actionIcon,
-      children: item.children.map(child => toOverlayMenuItem(child, onAction)),
+      icon: item.actionIcon && <MenuActionIcon name={item.actionIcon} />,
+      children: item.children.map(child => toOverlayMenuItem(child, onAction, iconTheme)),
     };
   }
   const label = item.checked ? `${item.label}（当前）` : item.label;
@@ -103,6 +164,10 @@ function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: s
   const icon = item.icon
     ? createBuiltInMenuIcon(item.icon, item.archiveMode, trailing ? TRAILING_TYPE_ICON_SIZE : DIRECTORY_MENU_ICON_SIZE)
     : undefined;
+  const actionIcon = item.actionIcon && <MenuActionIcon
+    name={item.actionIcon}
+    stroke={item.archiveIconType ? getDirectoryArchiveIconColor(item.archiveIconType, iconTheme) : undefined}
+  />;
   return {
     key: item.key,
     label: trailing && icon ? createTrailingIconLabel(label, icon) : label,
@@ -117,6 +182,7 @@ const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   node,
   isFolder,
   canCreateFileLabel,
+  quickBuiltInTypes,
   onAction,
   onClose,
   boundaryRect,
@@ -127,19 +193,33 @@ const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   submenuPreferredHorizontal = 'left',
   getPopupContainer,
 }) => {
+  const iconTheme = resolveDirectoryMenuIconTheme(useContext(AppearanceViewContext));
   const select = (action: string) => onAction(action, node);
-  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel });
+  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes });
   const items = entries.map((item): ContextMenuItem => {
+    if ('type' in item && item.type === 'built-in-type-palette') {
+      return {
+        key: item.key,
+        label: '内置类型',
+        render: () => <BuiltInTypePalette entries={item.entries} onSelect={key => {
+          const action = resolveDirectoryMenuAction(entries, key);
+          if (action) {
+            select(action);
+            onClose?.();
+          }
+        }} />,
+      };
+    }
     if ('type' in item && item.type === 'file-label-palette') {
       return 'entries' in item ? { ...item, onSelect: select }
         : { ...item, onSelect: (presetKey: FileLabelPresetKey) => select(getFileLabelPresetAction(presetKey)) };
     }
-    return toOverlayMenuItem(item, select);
+    return toOverlayMenuItem(item, select, iconTheme);
   });
   return (
     <DirectoryMenu
       items={items}
-      className="directory-context-menu"
+      className={quickBuiltInTypes ? 'directory-context-menu quick-built-in-types' : 'directory-context-menu'}
       onItemClick={onClose}
       submenuPosition="auto"
       submenuPreferredHorizontal={submenuPreferredHorizontal}

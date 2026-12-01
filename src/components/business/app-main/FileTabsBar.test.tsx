@@ -20,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('updates a shared label tab in place and uses the same swatch in the overflow menu', () => {
+it('updates a renamed label tab in place and uses the same swatch in the overflow menu', () => {
   const scrollTo = vi.fn();
   const viewport = { clientWidth: 160, scrollWidth: 360, scrollLeft: 0, scrollTo, addEventListener: vi.fn(), removeEventListener: vi.fn() };
   const frameCallbacks: FrameRequestCallback[] = [];
@@ -37,7 +37,7 @@ it('updates a shared label tab in place and uses the same swatch in the overflow
     disconnect() {}
   });
 
-  const labelId = 'system:file-labels';
+  const labelId = 'file-label:17';
   const settings = { id: 'system:settings', title: '设置', active: false, onActivate: vi.fn(), onClose: vi.fn() };
   const onLabelClose = vi.fn();
   const onLabelActivate = vi.fn();

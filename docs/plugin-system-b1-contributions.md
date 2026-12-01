@@ -35,9 +35,9 @@
 
 ## 4. 目录命令与菜单
 
-[directory-commands.ts](../src/features/file-explorer/directory-commands.ts) 集中定义 12 个基础命令、稳定 ID 和原动作映射，覆盖新建、上传、重命名、属性、下载、浏览器打开、媒体工具、刷新、迁移与删除。
+[directory-commands.ts](../src/features/file-explorer/directory-commands.ts) 集中定义基础命令、稳定 ID 和原动作映射，覆盖新建、上传、重命名、属性、下载、复制路径、复制、移动、浏览器打开、媒体工具、标签、刷新、迁移与删除。
 
-菜单通过稳定插入位置声明顺序：root.create/upload、folder.create/info/upload/download/refresh、file.basic、common.migrate/delete。位置内顺序来自只读声明，可用条件限定 root/folder/file 和媒体文件事实，不解析任意表达式。分隔线和复杂类型/归档子菜单继续由原宿主编排。
+菜单通过稳定插入位置声明顺序，包括 root.create/upload/refresh、folder.create/info/organize/upload/download/refresh、file.basic/organize/download/open 和 common.labels/migrate/delete。目录树文件菜单首行是内置类型，之后依次展示重命名和属性、两种复制路径和复制移动及下载、打开方式及可用插件工具、标签、迁移和删除。各组由一条分隔线分开。位置内顺序来自只读声明，可用条件限定 root/folder/file 和媒体文件事实，不解析任意表达式。分隔线和复杂类型/归档子菜单继续由原宿主编排。
 
 Overlay 菜单回传 `omniflow.node.*` 命令 ID，macOS 系统菜单回传条目键，由 renderer 查找打开时对应的命令 ID。DirectoryTree 使用原先捕获的节点上下文，通过 registry 转回原 `handleAction`，沿用原确认、后端事务和错误处理。
 

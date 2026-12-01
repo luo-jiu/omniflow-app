@@ -27,7 +27,7 @@ export default function ArchiveViewModeSwitch({ active, label, title, mode, onCh
       title={standalone ? undefined : count}
       data-orientation={standalone && placement === 'right' ? 'vertical' : undefined}
     >
-      <WorkspaceViewModeButton title="紧凑网格" aria-label="紧凑网格" aria-pressed={mode === 'compact'} onClick={() => onChange('compact')}>
+      <WorkspaceViewModeButton title="封面图标" aria-label="封面图标" aria-pressed={mode === 'compact'} onClick={() => onChange('compact')}>
         <OutlineIcon name="archive-compact" variant="rounded" inheritColor />
       </WorkspaceViewModeButton>
       <WorkspaceViewModeButton title="卡片视图" aria-label="卡片视图" aria-pressed={mode === 'grid'} onClick={() => onChange('grid')}>

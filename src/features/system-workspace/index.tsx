@@ -11,13 +11,12 @@ import {
 } from './style';
 import type {
   SettingsWorkspaceSection,
-  StandardSystemWorkspaceView,
   SystemWorkspaceActionRoute,
   SystemWorkspaceView,
 } from './types';
 
 type SystemWorkspaceProps = {
-  activeView: StandardSystemWorkspaceView | null;
+  activeView: SystemWorkspaceView | null;
   libraryId: number;
   onClose: () => void;
   onOpenLegacyRoute: (route: SystemWorkspaceActionRoute) => void;

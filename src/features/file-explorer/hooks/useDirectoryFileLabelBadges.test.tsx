@@ -70,6 +70,7 @@ it('batches near rows, invalidates changed badges, and discards reads from the p
   act(() => notifyLibraryNodesMutated({ accountScope: 'user:12', backendScope: API_CONFIG.BASE_URL,
     libraryId: 42, fileLabelsChanged: true, affectedParentIds: [], nodeId: 15 }));
   expect(read).toHaveBeenCalledTimes(2);
+  expect(view!.root.findByType('span').children).toEqual(['红色']);
   act(() => view?.update(<TestBadges libraryId={43} />));
   expect(view!.root.findByType('span').children).toEqual([]);
   await act(async () => intersect(node, true));
@@ -122,4 +123,23 @@ it('reads the new label when a visible page slot is reused without moving', asyn
   reusedSlot.dataset.fileLabelNodeId = '17';
   await act(async () => reportMutation([{ type: 'attributes', target: reusedSlot } as unknown as MutationRecord], {} as MutationObserver));
   expect(read).toHaveBeenLastCalledWith(42, [17]);
+});
+
+it('retains displayed dots and retries a failed visible-row read after an external change', async () => {
+  vi.useFakeTimers();
+  const red = { nodeId: 15, tags: [{ id: 3, name: '红色', color: '#de4444', enabled: 1 }] };
+  const read = vi.mocked(readNodeFileLabelBadges).mockResolvedValueOnce([red])
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([]);
+  try {
+    act(() => { view = create(<TestBadges libraryId={42} />); });
+    await act(async () => intersect(node, true));
+    await act(async () => notifyLibraryNodesMutated({ accountScope: 'user:12', backendScope: API_CONFIG.BASE_URL,
+      libraryId: 42, fileLabelsChanged: true, affectedParentIds: [] }));
+    expect(view!.root.findByType('span').children).toEqual(['红色']);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(view!.root.findByType('span').children).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

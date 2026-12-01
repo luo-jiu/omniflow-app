@@ -1,5 +1,6 @@
 import React from 'react';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import { toPluginThemeSnapshot } from '@/features/appearance/plugin-theme';
 import { LibraryNodePickerModal, type LibraryNodePickerSelection, type SelectedTreeNode } from '@/features/file-explorer';
 import { fetchNodeDetailById } from '@/features/file-explorer/services/file.api';
@@ -35,6 +36,7 @@ const failureMessage = (code?: string) => code === 'CONTENT_CHANGED' ? '来源�
 function PluginWorkspaceInner({ workspaceId, libraryId, rootNodeId, selectedTreeNode, selectedNodeIds, onRefreshDirectory }: PluginWorkspaceProps) {
   const catalog = React.useSyncExternalStore(pluginManagementApi.subscribe, pluginManagementApi.getSnapshot);
   const appearance = React.useContext(AppearanceViewContext);
+  const { nativeViewsObscured } = useLibraryWorkspaceControls();
   const initialSource = selectedTreeNode?.libraryId === libraryId && selectedTreeNode.type === 'file'
     && (!selectedNodeIds?.length || selectedNodeIds.length === 1 && selectedNodeIds[0] === selectedTreeNode.id) ? selectedTreeNode : null;
   const [source, setSource] = React.useState<Source | null>(initialSource);
@@ -74,7 +76,7 @@ function PluginWorkspaceInner({ workspaceId, libraryId, rootNodeId, selectedTree
   const sourceId = source?.id;
   const active = executions.some(item => commandIsActive(item.status));
   const locked = Boolean(preparing || pending || active);
-  const hidden = showReview || picker !== null || !ready;
+  const hidden = Boolean(nativeViewsObscured) || showReview || picker !== null || !ready;
   const hiddenRef = React.useRef(hidden); hiddenRef.current = hidden;
   const latestDestination = React.useRef<PluginWorkspaceDestination | null>(null);
   const syncedDestination = React.useRef('');

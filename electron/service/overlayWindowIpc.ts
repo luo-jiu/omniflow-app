@@ -1,5 +1,15 @@
 import { ipcMain, type BrowserWindow, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
+import {
+  DISPATCH_UPLOAD_PROVIDER_CHECK,
+  REPLY_UPLOAD_PROVIDER_CHECK,
+  REQUEST_UPLOAD_PROVIDER_CHECK,
+  UPLOAD_PROVIDER_CHECK_FAILED,
+  type UploadProviderCheckAttempt,
+  type UploadProviderCheckReply,
+  type UploadProviderCheckRequest,
+  type UploadProviderCheckResult,
+} from '../../src/shared/upload-confirm-overlay';
 import type { OverlayWindowController } from './overlayWindowController';
 import type {
   OverlayCancelPayload,
@@ -12,6 +22,14 @@ import type {
 
 const OVERLAY_REQUEST_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 const OVERLAY_REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UPLOAD_PROVIDER_CHECK_TIMEOUT_MS = 20_000;
+const UPLOAD_PROVIDER_ALIAS_LIMIT = 256;
+const UPLOAD_PROVIDER_ERROR_LIMIT = 1_000;
+
+type UploadProviderCheck = UploadProviderCheckAttempt & {
+  resolve: (result: UploadProviderCheckResult) => void;
+  timeout: ReturnType<typeof setTimeout>;
+};
 
 type Pending = {
   requestId: string;
@@ -28,6 +46,7 @@ type Pending = {
   senderGoneListener: () => void;
   hostWindow?: BrowserWindow;
   timeoutTimer: ReturnType<typeof setTimeout>;
+  uploadProviderCheck?: UploadProviderCheck;
 };
 
 /** Main-only access to the existing request owner, never renderer IPC. */
@@ -71,8 +90,17 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
   let promotion = 0;
   let host: NonNullable<ReturnType<OverlayWindowMainAccess['read']>['host']> & { cleanup(): void } | undefined;
 
+  function finishUploadProviderCheck(pending: Pending, result: UploadProviderCheckResult) {
+    const check = pending.uploadProviderCheck;
+    if (!check) return;
+    pending.uploadProviderCheck = undefined;
+    clearTimeout(check.timeout);
+    check.resolve(result);
+  }
+
   function cleanupPending(pending: Pending) {
     clearTimeout(pending.timeoutTimer);
+    finishUploadProviderCheck(pending, { available: false, message: UPLOAD_PROVIDER_CHECK_FAILED });
     pending.senderContents.removeListener('destroyed', pending.senderDestroyedListener);
     pending.senderContents.removeListener('did-start-navigation', pending.senderNavigationListener);
     pending.senderContents.removeListener('render-process-gone', pending.senderGoneListener);
@@ -301,9 +329,70 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     return cancelPending(pending);
   });
 
+  ipcMain.handle(REQUEST_UPLOAD_PROVIDER_CHECK, (event, payload: UploadProviderCheckRequest): UploadProviderCheckResult | Promise<UploadProviderCheckResult> => {
+    const pending = currentRequest;
+    const provider = payload?.storageProvider;
+    if (!pending || pending.type !== 'upload-confirm' || pending.requestId !== payload?.requestId
+      || !isHost(event) || pending.hostWindow !== host?.window
+      || !isOwner(pending, { sender: pending.senderContents, senderFrame: pending.senderFrame })
+      || pending.uploadProviderCheck
+      || typeof provider !== 'string' || !provider || provider !== provider.trim() || provider.length > UPLOAD_PROVIDER_ALIAS_LIMIT) {
+      return { available: false, message: UPLOAD_PROVIDER_CHECK_FAILED };
+    }
+    const providers = (pending.props as { providers?: Array<{ alias?: unknown }> } | null | undefined)?.providers;
+    if (!Array.isArray(providers) || !providers.some(item => item?.alias === provider)) {
+      return { available: false, message: '请重新选择存储桶' };
+    }
+
+    return new Promise(resolve => {
+      const attempt: UploadProviderCheckAttempt = {
+        requestId: pending.requestId,
+        attemptId: randomUUID(),
+        storageProvider: provider,
+      };
+      pending.uploadProviderCheck = {
+        ...attempt,
+        resolve,
+        timeout: setTimeout(() => finishUploadProviderCheck(pending, {
+          available: false,
+          message: '检查存储桶超时，请重试',
+        }), UPLOAD_PROVIDER_CHECK_TIMEOUT_MS),
+      };
+      try {
+        pending.senderFrame.send(DISPATCH_UPLOAD_PROVIDER_CHECK, attempt);
+      } catch {
+        finishUploadProviderCheck(pending, { available: false, message: UPLOAD_PROVIDER_CHECK_FAILED });
+      }
+    });
+  });
+
+  ipcMain.handle(REPLY_UPLOAD_PROVIDER_CHECK, (event, payload: UploadProviderCheckReply) => {
+    const pending = currentRequest;
+    const check = pending?.uploadProviderCheck;
+    const result = payload?.result;
+    if (!pending || !check || !host || pending.requestId !== payload?.requestId || check.attemptId !== payload?.attemptId
+      || !isOwner(pending, event) || pending.hostWindow !== host.window
+      || !isHost({ sender: host.contents, senderFrame: host.frame }) || typeof result?.available !== 'boolean') return false;
+
+    if (!result.available) {
+      const message = typeof result.message === 'string' ? result.message.slice(0, UPLOAD_PROVIDER_ERROR_LIMIT).trim() : '';
+      finishUploadProviderCheck(pending, { available: false, message: message || UPLOAD_PROVIDER_CHECK_FAILED });
+      return true;
+    }
+
+    epoch++;
+    finishUploadProviderCheck(pending, { available: true });
+    cleanupPending(pending);
+    controller.dismissSpec({ requestId: pending.requestId });
+    pending.resolve({ type: 'confirm', storageProvider: check.storageProvider });
+    advanceQueueOrIdle();
+    return true;
+  });
+
   ipcMain.on('overlay:host:resolve', (event, payload: OverlayResolvePayload) => {
     if (!currentRequest || currentRequest.requestId !== payload?.requestId || !isHost(event)
       || currentRequest.hostWindow !== host?.window) return;
+    if (currentRequest.type === 'upload-confirm' && (payload.result as { type?: string } | null)?.type !== 'cancel') return;
     epoch++;
     const pending = currentRequest;
     cleanupPending(pending);

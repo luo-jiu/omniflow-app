@@ -13,7 +13,7 @@ type EmbeddedBrowserPanelProps = {
     fileName: string;
     sourceUrl: string;
   } | null;
-  suspendForDownloadPicker?: boolean;
+  suspendForLibraryPicker?: boolean;
 };
 
 export type EmbeddedBrowserHandle = {
@@ -166,7 +166,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     onPendingFileOpenHandled,
     onSubmitDraft,
     pendingFileOpen = null,
-    suspendForDownloadPicker = false,
+    suspendForLibraryPicker = false,
   }, ref) => {
     const hostRef = React.useRef<HTMLDivElement | null>(null);
     const nativeViewSuspendedRef = React.useRef(false);
@@ -259,8 +259,8 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
 
     React.useEffect(() => {
       const wasSuspended = nativeViewSuspendedRef.current;
-      nativeViewSuspendedRef.current = suspendForDownloadPicker;
-      if (suspendForDownloadPicker) {
+      nativeViewSuspendedRef.current = suspendForLibraryPicker;
+      if (suspendForLibraryPicker) {
         void window.electronEmbeddedBrowser.deactivate();
         return;
       }
@@ -316,7 +316,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       };
 
       void openCurrentTab();
-    }, [activeTabId, currentUrl, onPendingFileOpenHandled, panelMode, pendingFileOpen, suspendForDownloadPicker]);
+    }, [activeTabId, currentUrl, onPendingFileOpenHandled, panelMode, pendingFileOpen, suspendForLibraryPicker]);
 
     React.useLayoutEffect(() => {
       const host = hostRef.current;

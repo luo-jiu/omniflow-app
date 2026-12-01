@@ -8,12 +8,15 @@ import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { Tree, Toast, Input } from '@douyinfe/semi-ui';
+import { API_CONFIG } from '@/config/api';
 import { ResourceLabel } from '@/components/business/resource-label';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import {
   batchSetArchiveChildrenBuiltInType,
+  copyLibraryNode,
   createNode,
   getAllDescendantsByNodeId,
+  fetchLibrary,
   fetchNodeDetailById,
   getFileLink,
   moveNodesBatch,
@@ -25,13 +28,20 @@ import { buildFileFullName, splitFileBaseNameAndExt } from '@/utils/fileTreeSett
 import { validateWindowsLikeFileName } from '@/utils/windowsFileName';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { resolveTreeRefreshTargetId } from '../../utils/tree-refresh-target';
+import { formatLibraryPath } from '../../utils/library-path';
 import { useFileViewer } from '@/hooks/useFileViewer';
 import { useViewerAccountScope } from '@/features/file-viewer/session';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
+import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
+import type { PickFileDestination } from '@/features/file-explorer/hooks/useFileDestinationPicker';
+import type { AudioArchiveSubtitleMenuState, Node as RepositoryNode } from '@/features/file-explorer/hooks/use-repository-tree/types';
 import DirectoryNodeIcon from './DirectoryNodeIcon';
 import { ExpandedDirectoryKeysContext } from './directory-icon.context';
 import { DirectorySectionBody, DirectorySectionHeading } from './DirectorySection';
+import { DirectoryTreeIndentProperties } from './style';
+import { useDirectoryTreeIndentMode } from '../../hooks/useDirectoryTreeIndentMode';
+import { useBuiltInMenuMode } from '../../hooks/useBuiltInMenuMode';
 import {
   downloadUrlToDesktopPath,
   ensureDesktopDirectory,
@@ -102,6 +112,7 @@ export interface TabContextMenuRequest {
 }
 
 export interface DirectoryTreeHandle {
+  isEditingNode: () => boolean;
   openTabContextMenu: (request: TabContextMenuRequest) => void;
   isRawDirectoryOpen: (nodeKey: string) => boolean;
   expandSelectedRawDirectory: () => Promise<void> | undefined;
@@ -140,9 +151,10 @@ interface DirectoryTreeProps {
   onConfigSuccess?: (nodeKey: string, payload: { builtInType?: string; archiveMode?: number }) => void;
   // 拖拽移动成功后，通知父组件刷新受影响父目录
   onMoveSuccess?: (payload: { affectedParentIds: number[] }) => void | Promise<void>;
+  onPickFileDestination?: PickFileDestination;
   onRefreshNode?: (node: any) => void | Promise<void>;
   onToggleAudioArchiveSubtitles?: (node: any, visible: boolean) => void | Promise<void>;
-  isAudioArchiveSubtitlesVisible?: (node: any) => boolean;
+  getAudioArchiveSubtitleMenuState?: (node: RepositoryNode) => Promise<AudioArchiveSubtitleMenuState> | undefined;
   onOpenFileInBrowser?: (payload: {
     fileExt: string;
     fileName: string;
@@ -202,15 +214,17 @@ function removeStaleTreeDragPreviews() {
     .forEach(element => element.remove());
 }
 
-function collectVisibleTreeNodes(nodes: any[], expandedKeySet: Set<string>, acc: any[]) {
+function collectVisibleTreeNodes(nodes: any[], expandedKeySet: ReadonlySet<string>, acc: any[], depth = 0): number {
+  let maxDepth = depth;
   nodes.forEach((node) => {
     acc.push(node);
     const children = Array.isArray(node.children) ? node.children : [];
     if (children.length === 0) return;
     if (String(node.type) === 'file') return;
     if (!expandedKeySet.has(String(node.key))) return;
-    collectVisibleTreeNodes(children, expandedKeySet, acc);
+    maxDepth = Math.max(maxDepth, collectVisibleTreeNodes(children, expandedKeySet, acc, depth + 1));
   });
+  return maxDepth;
 }
 
 function isBuiltInFolderNode(node: any): boolean {
@@ -219,13 +233,6 @@ function isBuiltInFolderNode(node: any): boolean {
   return builtInType !== 'DEF' && Number(node.archiveMode ?? 0) !== 1;
 }
 
-/**
- * 计算目录树内容所需的最小宽度：
- * - 以整棵树中已经渲染的节点为准（不局限于当前可视范围）
- * - 使用真实文字宽度（而非容器）来决定 custom wrapper 的 min-width
- * - 一旦文字被遮挡，立刻提供横向滚动条，拖到最右刚好露出全部文字
- * - 分割线继续左拖时，文字宽度保持不动，仅拖拽条范围加大
- */
 export default function DirectoryTree({
   treeRef,
   renderToolbar,
@@ -241,9 +248,10 @@ export default function DirectoryTree({
   onRenameSuccess,
   onConfigSuccess,
   onMoveSuccess,
+  onPickFileDestination,
   onRefreshNode,
   onToggleAudioArchiveSubtitles,
-  isAudioArchiveSubtitlesVisible,
+  getAudioArchiveSubtitleMenuState,
   onOpenFileInBrowser,
   onOpenMediaTool,
   onOpenPluginCommand,
@@ -343,23 +351,13 @@ export default function DirectoryTree({
   const rawOpenAllowedKeysRef = useRef<Set<string>>(new Set());
   const [rawOpenVersion, setRawOpenVersion] = useState(0);
 
-  // 为每个“可见行”的 label 与其内部文字 span 保持引用
-  type RowRefs = { label: HTMLElement | null; text: HTMLElement | null };
-  const rowRefs = useRef<Map<string, RowRefs>>(new Map());
   const treeDataRef = useRef<any[]>(treeData);
   const locateRequestRef = useRef(0);
   const pendingRawDirectoryOpensRef = useRef(new Map<string, symbol>());
   const [pendingLocate, setPendingLocate] = useState<{ requestId: number; nodeId: number; key: string } | null>(null);
 
-  // 只记录名称所需宽度；视口下限由 CSS 的 100% 实时计算。
-  const lastAppliedWidthRef = useRef<number>(0);
-
-  // 记录上一次的 expandedKeys
-  const prevExpandedKeysRef = useRef<string[]>(expandedKeys);
   const expandedKeysRef = useRef<string[]>(expandedKeys);
 
-  const H_REDUNDANCY_PX = 3;        // 极小冗余，避免边界像素抖动
-  const MAX_TEXT_WIDTH_CAP = 40000; // 兜底，避免异常节点导致极大宽度
   const ROOT_PARENT_ID = Number.isFinite(rootNodeId) && Number(rootNodeId) > 0 ? Number(rootNodeId) : null;
 
   const resolveRootParentId = () => {
@@ -374,6 +372,7 @@ export default function DirectoryTree({
     handleExternalDropOnFolder,
     handlePickUploadFromDesktop,
   } = useDirectoryUpload({
+    accountScope: viewerAccountScope,
     libraryId,
     onUploadSuccess,
     resolveParentNodeForAppend: (parentId: number) => {
@@ -470,8 +469,6 @@ export default function DirectoryTree({
     Toast.success(`下载完成：${folderName}`);
   };
 
-  /** rAF 合并调度 */
-  const rafIdRef = useRef<number | null>(null);
   React.useLayoutEffect(() => {
     treeDataRef.current = treeData;
   }, [treeData]);
@@ -564,58 +561,6 @@ export default function DirectoryTree({
   }, [selectedNodeIds, treeData]);
 
   useLibraryTreeDeletionSelection(viewerAccountScope, libraryId, setSelectedNodeIds, setSelectionAnchorKey);
-
-  /** 基于当前已经渲染的所有节点，计算内容所需的最小宽度 */
-  const recomputeRequiredWidth = useCallback(() => {
-    const wrapper = wrapperRef.current;
-    const container = wrapper?.parentElement;
-    if (!wrapper || wrapper.inert || !container) return;
-
-    const wrapperRect = wrapper.getBoundingClientRect();
-    let maxRightEdge = 0;
-
-    rowRefs.current.forEach(({ label, text }) => {
-      if (!label || !text) return;
-      if (!label.isConnected || !text.isConnected) return;
-
-      // 文字起点已包含缩进、箭头和图标，不再重复加图标缓冲。
-      const leftInWrapper = text.getBoundingClientRect().left - wrapperRect.left;
-
-      // 文字天然宽度（不受容器 100% 影响），设置一个极端上限保险
-      const contentWidth = Math.min(Math.ceil(text.scrollWidth), MAX_TEXT_WIDTH_CAP);
-
-      // 给一点 label 的右侧 padding 余量（避免 1px 抖动）
-      let padRight = 0;
-      try {
-        padRight = parseFloat(getComputedStyle(label).paddingRight || '0') || 0;
-      } catch { /* empty */ }
-
-      const rightEdge = leftInWrapper + contentWidth + padRight;
-      if (rightEdge > maxRightEdge) {
-        maxRightEdge = rightEdge;
-      }
-    });
-
-    // 只测量内容本身，不把当时的视口宽度冻结进像素 min-width。
-    applyMinWidth(Math.ceil(maxRightEdge + H_REDUNDANCY_PX), container);
-  }, []);
-
-  const scheduleRecompute = useCallback(() => {
-    if (rafIdRef.current != null) return;
-    rafIdRef.current = requestAnimationFrame(() => {
-      rafIdRef.current = null;
-      recomputeRequiredWidth();
-    });
-  }, [recomputeRequiredWidth]);
-
-  useEffect(() => {
-    if (!sectionOpen) return;
-    scheduleRecompute();
-    return () => {
-      if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    };
-  }, [scheduleRecompute, sectionOpen]);
 
   // 处理文件放置逻辑
   // 外部文件拖拽
@@ -744,11 +689,13 @@ export default function DirectoryTree({
     return { renderTreeData: patchNodes(treeData), loadedKeys };
   }, [rawOpenVersion, treeData]);
 
-  const visibleNodesLinear = React.useMemo(() => {
-    const acc: any[] = [];
-    collectVisibleTreeNodes(renderTreeData, new Set(expandedKeys), acc);
-    return acc;
-  }, [expandedKeys, renderTreeData]);
+  const indentMode = useDirectoryTreeIndentMode();
+  const quickBuiltInTypes = useBuiltInMenuMode() === 'inline';
+  const { visibleNodesLinear, maxVisibleDepth } = React.useMemo(() => {
+    const visibleNodesLinear: any[] = [];
+    const maxVisibleDepth = collectVisibleTreeNodes(renderTreeData, expandedDirectoryKeys, visibleNodesLinear);
+    return { visibleNodesLinear, maxVisibleDepth };
+  }, [expandedDirectoryKeys, renderTreeData]);
   const fileLabelBadges = useDirectoryFileLabelBadges(treeContainerRef, libraryId, viewerAccountScope, sidePanelReady && sectionOpen);
   const visibleNodesByKey = React.useMemo(() => new Map(
     visibleNodesLinear.map(node => [String(node.key || ''), node]),
@@ -784,7 +731,9 @@ export default function DirectoryTree({
     const revealRow = () => {
       if (locateRequestRef.current !== pendingLocate.requestId) return;
       const container = treeContainerRef.current;
-      const label = rowRefs.current.get(pendingLocate.key)?.label;
+      const label = wrapperRef.current?.querySelector<HTMLElement>(
+        `[data-file-label-node-id="${pendingLocate.nodeId}"]`,
+      );
       if (!container || !label || !container.contains(label) || !container.clientWidth || !container.clientHeight
         || wrapperRef.current?.getAnimations().some(animation => animation.playState === 'running')) {
         frame = window.requestAnimationFrame(revealRow);
@@ -799,15 +748,12 @@ export default function DirectoryTree({
 
       const viewport = container.getBoundingClientRect();
       const top = container.scrollTop + labelRect.top - viewport.top - (container.clientHeight - labelRect.height) / 2;
-      const left = labelRect.left < viewport.left + 6 || labelRect.left >= viewport.left + container.clientWidth - 16
-        ? container.scrollLeft + labelRect.left - viewport.left - 8
-        : container.scrollLeft;
       const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
       locateRequestRef.current += 1;
       commitSelection([pendingLocate.nodeId], pendingLocate.key);
       setPendingLocate(null);
-      container.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: reducedMotion ? 'instant' : 'smooth' });
+      container.scrollTo({ top: Math.max(0, top), behavior: reducedMotion ? 'instant' : 'smooth' });
     };
     let frame = window.requestAnimationFrame(revealRow);
     return () => window.cancelAnimationFrame(frame);
@@ -963,11 +909,7 @@ export default function DirectoryTree({
   const applyTemporaryExpandedKeys = useCallback((keys: string[]) => {
     expandedKeysRef.current = keys;
     onExpand(keys);
-    requestAnimationFrame(() => {
-      scheduleRecompute();
-    });
-    prevExpandedKeysRef.current = keys;
-  }, [onExpand, scheduleRecompute]);
+  }, [onExpand]);
 
   const collapseConfiguredDirectory = useCallback((targetNode: any) => {
     if (!targetNode || String(targetNode.type) === 'file' || !targetNode.key) {
@@ -1382,66 +1324,6 @@ export default function DirectoryTree({
     }
   };
 
-  /** 应用 minWidth 并夹紧 scrollLeft */
-  const applyMinWidth = (targetWidth: number, container: HTMLElement) => {
-    const wrapper = wrapperRef.current;
-    if (!wrapper) return;
-
-    const target = Math.max(0, Math.ceil(targetWidth));
-    if (Math.abs(target - lastAppliedWidthRef.current) < 1) return;
-
-    lastAppliedWidthRef.current = target;
-    wrapper.style.setProperty('--tree-content-min-width', `${target}px`);
-
-    // 夹紧 scrollLeft，防止宽度缩小后残留在越界位置
-    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
-    if (container.scrollLeft > maxScroll) {
-      container.scrollLeft = maxScroll;
-    }
-  };
-
-  /**
-   * 进入重命名前，仅在“名称开头被左侧遮挡”时向前滚动。
-   * 不做向后跳转，避免视觉抖动和定位丢失。
-   */
-  const alignNodeStartForRename = (nodeKey: string) => {
-    requestAnimationFrame(() => {
-      const wrapper = wrapperRef.current;
-      const container = wrapper?.parentElement;
-      const label = rowRefs.current.get(nodeKey)?.label;
-      if (!wrapper || !container || !label || !label.isConnected) return;
-
-      const wrapperRect = wrapper.getBoundingClientRect();
-      const labelRect = label.getBoundingClientRect();
-      const labelLeftInWrapper = labelRect.left - wrapperRect.left;
-      const currentScrollLeft = container.scrollLeft;
-
-      if (labelLeftInWrapper < currentScrollLeft) {
-        container.scrollLeft = Math.max(0, Math.floor(labelLeftInWrapper - 8));
-      }
-    });
-  };
-
-  /** 绑定 label & text 的 ref */
-  const bindLabelRef = (key: string) => (el: HTMLElement | null) => {
-    const text = rowRefs.current.get(key)?.text ?? null;
-    if (!el && !text) {
-      rowRefs.current.delete(key);
-      return;
-    }
-    rowRefs.current.set(key, { label: el, text });
-    scheduleRecompute();
-  };
-  const bindTextRef = (key: string) => (el: HTMLElement | null) => {
-    const label = rowRefs.current.get(key)?.label ?? null;
-    if (!el && !label) {
-      rowRefs.current.delete(key);
-      return;
-    }
-    rowRefs.current.set(key, { label, text: el });
-    scheduleRecompute();
-  };
-
   // 懒加载展开修复：先触发 onDoubleClick 再展开
   const ensureLazyLoadThenExpand = (treeNode: any) => {
     if (isBuiltInFolderNode(treeNode) && !isRawOpenAllowed(treeNode.key)) {
@@ -1461,7 +1343,6 @@ export default function DirectoryTree({
     }
   };
 
-  // 包装后的 onExpand：触发父回调后，下一帧仅以视口重算
   const handleExpand: NonNullable<React.ComponentProps<typeof Tree>['onExpand']> = (keys, { expanded, node }) => {
     const currentExpandedKeys = expandedKeysRef.current;
     if (!expanded && rawOpenAllowedKeysRef.current.delete(String(node.key))) {
@@ -1492,12 +1373,6 @@ export default function DirectoryTree({
 
     expandedKeysRef.current = filteredKeys;
     onExpand(filteredKeys);
-
-    requestAnimationFrame(() => {
-      scheduleRecompute(); // 只看视口，不会被未见内容影响
-    });
-
-    prevExpandedKeysRef.current = filteredKeys;
   };
 
   const handleTreeDoubleClick = (e: React.MouseEvent, node: any) => {
@@ -1552,7 +1427,7 @@ export default function DirectoryTree({
     return `${vertical}${horizontal}`;
   };
 
-  const createContextMenuNodeSnapshot = (node: any | null): DirectoryContextMenuNodeSnapshot | null => {
+  const createContextMenuNodeSnapshot = (node: any | null, subtitleMenu?: AudioArchiveSubtitleMenuState): DirectoryContextMenuNodeSnapshot | null => {
     if (!node) {
       return null;
     }
@@ -1567,7 +1442,8 @@ export default function DirectoryTree({
       builtInType: String(node.builtInType || 'DEF').toUpperCase(),
       data: {
         audioArchiveAudio: node.data?.audioArchiveAudio === true,
-        audioArchiveSubtitlesVisible: isAudioArchiveSubtitlesVisible?.(node) === true,
+        audioArchiveCanToggleSubtitles: subtitleMenu?.enabled,
+        audioArchiveSubtitlesVisible: subtitleMenu?.visible,
         parentArchiveMode: Number(node.data?.parentArchiveMode ?? 0) === 1 ? 1 : 0,
         parentBuiltInType: String(node.data?.parentBuiltInType || 'DEF').toUpperCase(),
         rawExt,
@@ -1586,6 +1462,57 @@ export default function DirectoryTree({
 
   // 菜单行为
   const handleAction = async (action: string, node: any) => {
+    if (action === '复制路径' || action === '复制仓库路径' || action === '复制到' || action === '移动到') {
+      const source = node && findNodeByKey(treeDataRef.current, node.key);
+      if (!source || source.id === ROOT_PARENT_ID) return;
+      const backendScope = API_CONFIG.BASE_URL;
+      const scope = menuScopeRef.current;
+      const isCurrent = () => scope === menuScopeRef.current && API_CONFIG.BASE_URL === backendScope;
+      if (action === '复制路径' || action === '复制仓库路径') {
+        let path = buildNodeLogicalPath(treeDataRef.current, source, ROOT_PARENT_ID);
+        if (action === '复制仓库路径') {
+          const name = libraryTitle || (await fetchLibrary(libraryId)).name;
+          if (!isCurrent()) return;
+          path = formatLibraryPath(name, path);
+        }
+        await navigator.clipboard.writeText(path);
+        if (isCurrent()) Toast.success(action === '复制仓库路径' ? '已复制仓库路径' : '已复制相对路径');
+        return;
+      }
+      if (!viewerAccountScope || !onPickFileDestination) return;
+      const operation = action === '复制到' ? 'copy' : 'move';
+      const nodeId = source.id;
+      const isFolder = resolveNodeType(source) === 'dir';
+      const destination = await onPickFileDestination({
+        operation,
+        currentParentId: source.parentId,
+        sourceName: buildNodeFileName(source),
+        ...(isFolder && { sourceFolderId: nodeId }),
+      });
+      if (!destination || !isCurrent()) return;
+      const parentId = destination.id;
+      const mutationScope = { accountScope: viewerAccountScope, backendScope, libraryId };
+      try {
+        if (operation === 'copy') {
+          const result = await copyLibraryNode({
+            libraryId, nodeId, parentId, conflictPolicy: 'auto_rename', ...(isFolder && { recursive: true }),
+          });
+          notifyLibraryNodesMutated({ ...mutationScope, nodeId: result.node.id, parentId, affectedParentIds: [parentId] });
+        } else {
+          if (parentId === source.parentId) return;
+          const result = await moveNodesBatch({ libraryId, newParentId: parentId, items: [{ nodeId }] });
+          if (result.movedCount !== 1 || !result.movedNodeIds.includes(nodeId)) {
+            throw new Error('移动回执无法确认，请检查目标目录');
+          }
+          notifyLibraryNodesMutated({ ...mutationScope, nodeId, parentId, affectedParentIds: result.affectedParentIds });
+        }
+        if (isCurrent()) Toast.success(`${operation === 'copy' ? '已复制到' : '已移动到'} ${destination.pathLabel}`);
+      } catch (error) {
+        if (isCurrent()) throw error;
+      }
+      return;
+    }
+
     if (action === '显示音频字幕文件' || action === '隐藏音频字幕文件') {
       if (!node || !onToggleAudioArchiveSubtitles) {
         return;
@@ -1695,6 +1622,10 @@ export default function DirectoryTree({
       const nextArchiveMode = nextBuiltInType === 'DEF'
         ? 0
         : (currentArchiveMode === 1 ? 1 : 0);
+      const currentBuiltInType = String(node.builtInType || 'DEF').toUpperCase();
+      if (currentBuiltInType === nextBuiltInType && currentArchiveMode === nextArchiveMode) {
+        return;
+      }
       try {
         await updateNodeConfig({
           id: node.id,
@@ -1708,11 +1639,11 @@ export default function DirectoryTree({
         if (String(node.type) === 'dir' && nextBuiltInType !== 'DEF') {
           collapseConfiguredDirectory(node);
         }
-        Toast.success(
-          nextBuiltInType === 'DEF' && currentArchiveMode === 1
-            ? '已设置为 DEF，并自动关闭归档模式'
-            : `已设置为 ${nextBuiltInType}`,
-        );
+        if (nextBuiltInType === 'DEF') {
+          Toast.success(currentArchiveMode === 1 ? '已恢复默认类型，并关闭归档' : '已恢复默认类型');
+        } else {
+          Toast.success(`已设置为 ${nextBuiltInType}`);
+        }
       } catch (error: any) {
         runtimeLogger.error('设置内置类型失败:', error);
         Toast.error(error?.message || '设置内置类型失败');
@@ -1842,7 +1773,6 @@ export default function DirectoryTree({
         if (!id || !onRefreshNode) throw new Error('目录尚未就绪，暂时无法刷新');
         await onRefreshNode(node || { id, type: 'dir', key: 'root' });
         Toast.success('目录已刷新');
-        scheduleRecompute();
       } catch (error: any) {
         runtimeLogger.error('刷新目录失败:', error);
         Toast.error(error?.message || '刷新目录失败');
@@ -1856,7 +1786,6 @@ export default function DirectoryTree({
       const newFile = await showCreateFile(parentId);
       if (newFile && menuScopeRef.current === scope) {
         onUploadSuccess?.(node || { id: parentId, key: 'root' }, newFile);
-        scheduleRecompute();
       }
     } else if (action === '新建文件夹') {
       if (creatingDirectoryRef.current) {
@@ -1889,8 +1818,6 @@ export default function DirectoryTree({
         }
         setEditingName(String(newDirectory.name || '新建文件夹'));
         setEditingKey(newDirectoryKey);
-        alignNodeStartForRename(newDirectoryKey);
-        scheduleRecompute();
       } catch (error: any) {
         runtimeLogger.error('新建文件夹失败:', error);
         Toast.error(error?.message || '新建文件夹失败');
@@ -1904,7 +1831,6 @@ export default function DirectoryTree({
         ? buildFileFullName(currentBaseName, currentExt)
         : currentBaseName;
 
-      alignNodeStartForRename(node.key);
       setEditingKey(node.key);
       setEditingName(editingFullName);
     } else if (action === '属性') {
@@ -2011,7 +1937,6 @@ export default function DirectoryTree({
           } else {
             Toast.error('删除失败');
           }
-          scheduleRecompute();
           return;
         }
 
@@ -2020,7 +1945,6 @@ export default function DirectoryTree({
         } else {
           Toast.success(deleteTargets.length > 1 ? `已移入回收站 ${deleteTargets.length} 项` : '已移入回收站');
         }
-        scheduleRecompute();
       } catch (error) {
         runtimeLogger.error('删除节点失败:', error);
         Toast.error('删除失败');
@@ -2086,7 +2010,6 @@ export default function DirectoryTree({
       }
       setEditingKey(null);
       setEditingName('');
-      scheduleRecompute();
     } catch (error: any) {
       runtimeLogger.error('重命名失败:', error);
       Toast.error(error.message || '重命名失败');
@@ -2101,6 +2024,8 @@ export default function DirectoryTree({
 
   const showContextMenu = (x: number, y: number, node: any, isFolder: boolean, tabRequest?: TabContextMenuRequest) => {
     const menuScope = menuScopeRef.current;
+    const opening = menuRequestRef.current;
+    const backendScope = API_CONFIG.BASE_URL;
     const targetNodeId = Number(node?.id);
     const selection = selectedNodeIdsRef.current;
     const targetNodeIds = selection.includes(targetNodeId) ? [...new Set(selection)] : node ? [targetNodeId] : [];
@@ -2120,13 +2045,17 @@ export default function DirectoryTree({
       let session: ReturnType<typeof openDirectoryContextMenu> | null = null;
 
       try {
+        const subtitleState = !tabRequest && node ? getAudioArchiveSubtitleMenuState?.(node) : undefined;
+        const subtitleMenu = subtitleState ? await subtitleState : undefined;
+        if (menuRequestRef.current !== opening || API_CONFIG.BASE_URL !== backendScope) return;
         session = openDirectoryContextMenu({
           pluginCommands,
           canCreateFileLabel: Boolean(onCreateFileLabel),
+          quickBuiltInTypes,
           fileLabelEntries,
           tabMenu: tabRequest?.tabMenu,
           isFolder,
-          node: createContextMenuNodeSnapshot(node),
+          node: createContextMenuNodeSnapshot(node, subtitleMenu),
           x,
           y,
         }, resolveDirectoryMenuIconTheme(appearance), () => {
@@ -2140,7 +2069,7 @@ export default function DirectoryTree({
         menuSessionRef.current = session;
         result = await session.result;
       } catch (error: any) {
-        if (menuSessionRef.current !== session) return;
+        if (menuRequestRef.current !== opening || menuSessionRef.current !== session) return;
         menuSessionRef.current = null;
         runtimeLogger.error('打开目录右键菜单失败:', error);
         Toast.error(error?.message || '打开右键菜单失败');
@@ -2215,6 +2144,7 @@ export default function DirectoryTree({
   const openRootContextMenu: React.MouseEventHandler<HTMLElement> = event => openMenu(event, null, true);
 
   useImperativeHandle(treeRef, () => ({
+    isEditingNode: () => editingKey !== null || creatingDirectoryRef.current,
     isRawDirectoryOpen: isRawOpenAllowed,
     expandSelectedRawDirectory() {
       const selectedIds = selectedNodeIdsRef.current;
@@ -2250,7 +2180,6 @@ export default function DirectoryTree({
       }
       clearExternalUploadHover();
       expandedKeysRef.current = expandedKeysRef.current.filter(retain);
-      scheduleRecompute();
       return branchKeys;
     },
     openTabContextMenu(request) {
@@ -2284,6 +2213,7 @@ export default function DirectoryTree({
     if (!treeNode) return label;
     const isFolder = String(treeNode.type) === 'dir';
     const isArchiveFolder = isFolder && Number(treeNode.archiveMode ?? 0) === 1;
+    const fileName = !isFolder && typeof label === 'string' ? splitFileBaseNameAndExt(label) : null;
     const labels = fileLabelBadges.get(Number(treeNode.id));
     const externalUpload = resolveExternalUpload(treeNode, treeDataRef.current || []);
 
@@ -2356,7 +2286,6 @@ export default function DirectoryTree({
       return (
         <div 
           className="tree-node-label editing" 
-          ref={bindLabelRef(treeNode.key)}
           data-node-key={String(treeNode.key || '')}
           data-file-label-node-id={treeNode.id}
           data-node-folder={isFolder ? 'true' : 'false'}
@@ -2412,6 +2341,7 @@ export default function DirectoryTree({
               });
             }}
           />
+          <FileLabelDots className="tree-node-label-dots" tags={labels} />
         </div>
       );
     }
@@ -2419,7 +2349,6 @@ export default function DirectoryTree({
     return (
       <div
         className={`tree-node-label ${dragOverKey === treeNode.key ? 'drag-over' : ''}`}
-        ref={bindLabelRef(treeNode.key)}
         data-node-key={String(treeNode.key || '')}
         data-file-label-node-id={treeNode.id}
         data-node-folder={isFolder ? 'true' : 'false'}
@@ -2433,11 +2362,12 @@ export default function DirectoryTree({
         <ResourceLabel
           className={`tree-node-text ${isArchiveFolder ? 'tree-node-text-archive' : ''}`}
           $archived={isArchiveFolder}
-          ref={bindTextRef(treeNode.key)}
+          title={typeof label === 'string' ? label : undefined}
         >
-          {label}
-          <FileLabelDots className="tree-node-label-dots" tags={labels} />
+          <span className="tree-node-name">{fileName?.name ?? label}</span>
+          {fileName?.ext && <span className="tree-node-suffix">.{fileName.ext}</span>}
         </ResourceLabel>
+        <FileLabelDots className="tree-node-label-dots" tags={labels} />
       </div>
     );
   };
@@ -2573,6 +2503,8 @@ export default function DirectoryTree({
         className="custom-tree-wrapper"
         id={bodyId}
         data-expanded={sectionOpen}
+        data-indent-mode={indentMode}
+        style={{ '--tree-visible-depth': maxVisibleDepth } as React.CSSProperties}
         {...(sectionOpen ? {} : { inert: '' })}
         ref={wrapperRef}
         onDragOverCapture={handleTreeContainerExternalDragOverCapture}
@@ -2681,5 +2613,9 @@ export default function DirectoryTree({
       />
     </div>
   );
-  return <>{renderToolbar?.(selectedDirectoryKeys, sectionOpen, openRootContextMenu)}{tree}</>;
+  return <>
+    <DirectoryTreeIndentProperties />
+    {renderToolbar?.(selectedDirectoryKeys, sectionOpen, openRootContextMenu)}
+    {tree}
+  </>;
 }

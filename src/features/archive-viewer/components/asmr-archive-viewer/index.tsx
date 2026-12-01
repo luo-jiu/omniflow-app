@@ -19,6 +19,8 @@ import { fetchTags, type TagItem } from '@/features/tag-management/services/tag.
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
+import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -1030,55 +1032,67 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                     handleOpenCard(card);
                   } : undefined}
                 >
-                  <div className="card-cover">
-                    {cover ? (
-                      <img
-                        src={cover.url}
-                        alt={card.title}
-                        draggable={false}
-                        loading="lazy"
-                        decoding="async"
-                        onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
-                      />
-                    ) : (
-                      <div className="cover-empty" aria-hidden="true">
-                        {canSelectCards && <OutlineIcon name="music" />}
-                      </div>
-                    )}
-                  </div>
-                  <div className="card-meta">
-                    <div className="card-title" title={card.title}>
-                      <span>{card.title}</span>
-                    </div>
-                    {(!isCompact || card.tags.length > 0) && (
-                      <div className="card-tag-slot">
-                        {card.tags.length > 0 ? (
-                          card.tags.map((tag, index) => (
-                            <span
-                              key={`tag-${card.id}-${tag.id ?? tag.name}-${index}`}
-                              className={`card-tag-pill${tag.fallback ? ' fallback' : ''}`}
-                              style={tag.fallback ? undefined : {
-                                background: tag.color || 'var(--semi-color-fill-0)',
-                                color: tag.textColor || '#fff',
-                                borderColor: tag.color || 'var(--semi-color-border)',
-                              }}
-                              title={tag.name}
-                            >
-                              {tag.name}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="card-tag-empty">暂无标签</span>
+                  {isCompact ? (
+                    <>
+                      <div className="archive-icon-preview">
+                        {getFileLabelFolderArtwork(
+                          'ASMR', 0, cover ? [cover.url] : [],
+                          url => thumbnailLoadFailed(card.coverNodeId, url),
                         )}
                       </div>
-                    )}
-                  </div>
-                  {isList ? (
-                    <div className="card-file-labels">
-                      <FileLabelDots tags={fileLabels} />
-                    </div>
+                      <FileGridCaption title={card.title} tags={fileLabels} />
+                    </>
                   ) : (
-                    <CardFileLabelDots tags={fileLabels} />
+                    <>
+                      <div className="card-cover">
+                        {cover ? (
+                          <img
+                            src={cover.url}
+                            alt={card.title}
+                            draggable={false}
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
+                          />
+                        ) : (
+                          <div className="cover-empty" aria-hidden="true">
+                            {canSelectCards && <OutlineIcon name="music" />}
+                          </div>
+                        )}
+                      </div>
+                      <div className="card-meta">
+                        <div className="card-title" title={card.title}>
+                          <span>{card.title}</span>
+                        </div>
+                        <div className="card-tag-slot">
+                          {card.tags.length > 0 ? (
+                            card.tags.map((tag, index) => (
+                              <span
+                                key={`tag-${card.id}-${tag.id ?? tag.name}-${index}`}
+                                className={`card-tag-pill${tag.fallback ? ' fallback' : ''}`}
+                                style={tag.fallback ? undefined : {
+                                  background: tag.color || 'var(--semi-color-fill-0)',
+                                  color: tag.textColor || '#fff',
+                                  borderColor: tag.color || 'var(--semi-color-border)',
+                                }}
+                                title={tag.name}
+                              >
+                                {tag.name}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="card-tag-empty">暂无标签</span>
+                          )}
+                        </div>
+                      </div>
+                      {isList ? (
+                        <div className="card-file-labels">
+                          <FileLabelDots tags={fileLabels} />
+                        </div>
+                      ) : (
+                        <CardFileLabelDots tags={fileLabels} />
+                      )}
+                    </>
                   )}
                 </article>;
               })}

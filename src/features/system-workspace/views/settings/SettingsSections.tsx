@@ -7,6 +7,7 @@ import { focusVisibleStyles, interactiveItemStyles, selectedItemStyles, textTone
 const categories: { id: string; label: string; icon: OutlineIconName }[] = [
   { id: 'appearance', label: '外观', icon: 'tools' },
   { id: 'general', label: '通用', icon: 'settings' },
+  { id: 'personalization', label: '个性化', icon: 'star' },
   { id: 'files', label: '文件与存储', icon: 'folder' },
   { id: 'browser', label: '浏览器', icon: 'browser' },
   { id: 'plugins', label: '插件', icon: 'wrench' },

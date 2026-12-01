@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactModal } from '@/components/ui/compact-modal';
 import LibraryNodePickerModal, { type LibraryNodePickerNode } from './index';
+import { useFileDestinationPicker, type PickFileDestination } from '../../hooks/useFileDestinationPicker';
 
 const api = vi.hoisted(() => ({
   children: vi.fn(),
@@ -11,9 +12,14 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/file-explorer/services/file.api', () => ({
+  fetchRepositories: async () => [{ id: 3, name: 'win', accessLocked: false }],
   fetchNodeDetailById: api.detail,
   getChildrenByNodeId: api.children,
   getLibraryRootNodeId: api.root,
+}));
+
+vi.mock('@/service/library-access.api', () => ({
+  libraryAccessApi: { status: vi.fn(), verify: vi.fn(), canVerify: () => true },
 }));
 
 vi.mock('@/components/ui/compact-modal', () => ({
@@ -28,6 +34,10 @@ vi.mock('@/components/ui/compact-modal', () => ({
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Spin: () => null,
+  Select: Object.assign(
+    ({ children, ...props }: ComponentProps<'div'>) => <div {...props}>{children}</div>,
+    { Option: ({ children, value }: { children: React.ReactNode; value: number }) => <div role="option" data-id={value}>{children}</div> },
+  ),
 }));
 
 vi.mock('@douyinfe/semi-icons', () => ({
@@ -74,6 +84,15 @@ function confirmButton() {
   return renderer!.root.findByProps({ 'data-testid': 'picker-confirm' });
 }
 
+async function clickButton(label: string) {
+  const button = renderer!.root.find(node => node.type === 'button' && node.props['aria-label'] === label);
+  await act(async () => button.props.onClick());
+}
+
+function gridTile(id: number) {
+  return renderer!.root.find(node => node.type === 'button' && node.props['data-picker-node-id'] === id);
+}
+
 async function select(name: string) {
   await act(async () => row(name).props.onClick());
 }
@@ -85,6 +104,33 @@ async function expand(name: string) {
 
 async function confirm() {
   await act(async () => confirmButton().props.onClick());
+}
+
+const pathNavigation = {
+  libraries: [{ id: libraryId, name: 'win' }, { id: 4, name: '私有', locked: true }],
+  onLibrarySelect: vi.fn(),
+  parsePath: (input: string) => ({
+    libraryId: input.startsWith('私有:///') ? 4 : libraryId,
+    segments: input.replace(/^(win|私有):\/\//, '').split('/').filter(Boolean),
+  }),
+};
+
+function displayedPath() {
+  return renderer!.root.findByProps({ 'aria-label': '编辑目标路径' });
+}
+
+function pathInput() {
+  return renderer!.root.findByProps({ 'aria-label': '目标目录路径' });
+}
+
+async function typePath(value: string) {
+  const display = renderer!.root.findAllByProps({ 'aria-label': '编辑目标路径' })[0];
+  if (display) await act(async () => display.props.onDoubleClick());
+  await act(async () => pathInput().props.onChange({ currentTarget: { value } }));
+}
+
+async function locate() {
+  await act(async () => renderer!.root.findByType('form').props.onSubmit({ preventDefault: vi.fn(), stopPropagation: vi.fn() }));
 }
 
 beforeEach(() => {
@@ -192,5 +238,276 @@ describe('LibraryNodePickerModal', () => {
     expect(findRow(staleNode.name)).toBeUndefined();
     expect(row(nested.name)).toBeDefined();
     expect(api.children.mock.calls.filter(([id]) => id === collection.id)).toHaveLength(2);
+  });
+
+  it('starts the transfer list at the first directory level, in tree order, with the root in the breadcrumb', async () => {
+    const earlierName = { ...collection, id: 18, name: 'A目录' };
+    api.children.mockResolvedValueOnce([collection, readme, earlierName]);
+    await renderPicker({ pathNavigation });
+
+    const rows = renderer!.root.findAllByProps({ role: 'treeitem' });
+    expect(rows.map(item => [item.props['aria-label'], item.props['aria-level']])).toEqual([[collection.name, 1], [earlierName.name, 1]]);
+    expect(textContent(displayedPath())).toBe('/');
+    expect(renderer!.root.findAllByProps({ 'aria-label': '目标目录路径' })).toHaveLength(0);
+    await select(earlierName.name);
+    await act(async () => renderer!.root.findByProps({ 'aria-label': '选择仓库根目录' }).props.onClick());
+    await confirm();
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ node: expect.objectContaining({ id: rootId }), pathLabel: '/' }));
+  });
+
+  it('lazily opens a typed destination and requires a separate confirmation', async () => {
+    await renderPicker({ pathNavigation });
+    await typePath('win:///素材/歌词');
+    expect(confirmButton().props.disabled).toBe(true);
+    expect(findRow(nested.name)).toBeUndefined();
+    await locate();
+
+    expect(row(collection.name).props['aria-expanded']).toBe(true);
+    expect(row(nested.name).props['aria-selected']).toBe(true);
+    expect(row(nested.name).props['aria-level']).toBe(2);
+    expect(textContent(displayedPath())).toBe('素材/歌词');
+    expect(onConfirm).not.toHaveBeenCalled();
+    await confirm();
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ node: nested, pathLabel: '/素材/歌词' }));
+  });
+
+  it('keeps confirmation unavailable for an invalid typed directory and discards a superseded lookup', async () => {
+    let resolveChildren!: (nodes: LibraryNodePickerNode[]) => void;
+    const delayed = new Promise<LibraryNodePickerNode[]>(resolve => { resolveChildren = resolve; });
+    api.children.mockImplementationOnce(async () => [collection]).mockImplementationOnce(() => delayed);
+    await renderPicker({ pathNavigation });
+
+    await typePath('win:///素材/歌词');
+    await locate();
+    await typePath('win:///不存在');
+    await locate();
+    await act(async () => resolveChildren([nested]));
+    expect(textContent(renderer!.root.findByProps({ role: 'alert' }))).toBe('找不到目录「不存在」');
+    expect(findRow(nested.name)).toBeUndefined();
+    await confirm();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('switches to the library named in a path and defers the locked path until confirmation', async () => {
+    const onConfirmDeferred = vi.fn();
+    await renderPicker({ pathNavigation });
+    expect(renderer!.root.findAllByProps({ 'aria-label': '已上锁' })).toHaveLength(1);
+    await typePath('私有:///未公开/录音');
+    await locate();
+    expect(pathNavigation.onLibrarySelect).toHaveBeenCalledWith(4);
+    expect(onConfirmDeferred).not.toHaveBeenCalled();
+    await renderPicker({
+      libraryId: 4,
+      pathNavigation: { ...pathNavigation, deferTree: true, onConfirmDeferred },
+    });
+    expect(api.root).toHaveBeenCalledTimes(1);
+    expect(textContent(displayedPath())).toBe('/未公开/录音');
+    expect(onConfirmDeferred).not.toHaveBeenCalled();
+    await confirm();
+    expect(onConfirmDeferred).toHaveBeenCalledWith({ libraryId: 4, segments: ['未公开', '录音'], pathLabel: '/未公开/录音' });
+  });
+
+  it('keeps a locked destination deferred when using the dropdown and changing views', async () => {
+    const onConfirmDeferred = vi.fn();
+    await renderPicker({ pathNavigation });
+    await clickButton('紧凑网格');
+    const select = renderer!.root.find(node => node.type === 'div' && node.props['aria-labelledby'] !== undefined
+      && typeof node.props.onChange === 'function');
+    await act(async () => select.props.onChange(4));
+    expect(pathNavigation.onLibrarySelect).toHaveBeenCalledWith(4);
+    await renderPicker({ libraryId: 4, pathNavigation: { ...pathNavigation, deferTree: true, onConfirmDeferred } });
+    await clickButton('列表');
+    await clickButton('紧凑网格');
+    expect(textContent(renderer!.root.findByProps({ role: 'status' }))).toContain('确认时检查仓库访问权限');
+    expect(api.root).toHaveBeenCalledTimes(1);
+    expect(api.children).toHaveBeenCalledTimes(1);
+    expect(onConfirmDeferred).not.toHaveBeenCalled();
+    await confirm();
+    expect(onConfirmDeferred).toHaveBeenCalledWith({ libraryId: 4, segments: [], pathLabel: '/' });
+  });
+
+  it('selects the typed nested directory after switching to an unlocked library', async () => {
+    const otherRootId = 21;
+    const folder = { id: 22, libraryId: 4, parentId: otherRootId, name: '素材', type: 'dir' };
+    const destination = { ...folder, id: 23, parentId: folder.id, name: '片段' };
+    api.root.mockImplementation(async (id: number) => id === 4 ? otherRootId : rootId);
+    api.children.mockImplementation(async (id: number) => {
+      if (id === otherRootId) return [folder];
+      if (id === folder.id) return [destination];
+      return [collection];
+    });
+    const navigation = { ...pathNavigation, libraries: [{ id: libraryId, name: 'win' }, { id: 4, name: '私有' }] };
+    await renderPicker({ pathNavigation: navigation });
+    await typePath('私有:///素材/片段');
+    await locate();
+    await renderPicker({ libraryId: 4 });
+
+    expect(row(folder.name).props['aria-expanded']).toBe(true);
+    expect(row(destination.name).props['aria-selected']).toBe(true);
+    expect(textContent(displayedPath())).toBe('素材/片段');
+    expect(onConfirm).not.toHaveBeenCalled();
+    await confirm();
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ node: destination, pathLabel: '/素材/片段' }));
+  });
+});
+
+describe('file destination picker', () => {
+  let pick: PickFileDestination;
+
+  function Host({ owner }: { owner: string }) {
+    const { destinationPicker, pickFileDestination } = useFileDestinationPicker(libraryId, owner, 'win');
+    pick = pickFileDestination;
+    return destinationPicker;
+  }
+
+  async function mount(owner = 'account A') {
+    await act(async () => {
+      if (renderer) renderer.update(<Host owner={owner} />);
+      else renderer = create(<Host owner={owner} />);
+    });
+  }
+
+  async function open(operation: 'copy' | 'move', currentParentId: number | null, sourceFolderId?: number) {
+    let result!: ReturnType<PickFileDestination>;
+    await act(async () => { result = pick({ operation, currentParentId, sourceFolderId, sourceName: sourceFolderId ? '素材' : 'readme.txt' }); });
+    return { result };
+  }
+
+  it('starts at the source folder, blocks a no-op move, and accepts the root by ID', async () => {
+    await mount();
+    const { result } = await open('move', collection.id);
+    expect(textContent(renderer!.root.findByType('h2'))).toBe('将「readme.txt」移动到…');
+    expect(textContent(confirmButton())).toBe('移动');
+    expect(row(collection.name).props['aria-selected']).toBe(true);
+    expect(textContent(displayedPath())).toBe('素材');
+    expect(confirmButton().props.disabled).toBe(true);
+    await confirm();
+    await act(async () => renderer!.root.findByProps({ 'aria-label': '选择仓库根目录' }).props.onClick());
+    expect(confirmButton().props.disabled).toBe(false);
+    await confirm();
+    expect(await result).toEqual({ id: rootId, pathLabel: '/' });
+  });
+
+  it('can copy into the same folder and can move from root into a child', async () => {
+    await mount();
+    const copy = await open('copy', collection.id);
+    await confirm();
+    expect(await copy.result).toEqual({ id: collection.id, pathLabel: '/素材' });
+
+    const move = await open('move', null);
+    expect(confirmButton().props.disabled).toBe(true);
+    await select(collection.name);
+    await confirm();
+    expect(await move.result).toEqual({ id: collection.id, pathLabel: '/素材' });
+  });
+
+  it.each(['copy', 'move'] as const)('preserves the chosen %s destination while switching between list and grid', async operation => {
+    await mount();
+    const { result } = await open(operation, rootId);
+    await select(collection.name);
+    await clickButton('紧凑网格');
+    expect(gridTile(collection.id).props['aria-pressed']).toBe(true);
+    await act(async () => gridTile(collection.id).props.onClick());
+    expect(api.children).not.toHaveBeenCalledWith(collection.id, libraryId);
+    expect(textContent(displayedPath())).toBe('素材');
+
+    await act(async () => gridTile(collection.id).props.onDoubleClick());
+    expect(gridTile(nested.id).props['aria-label']).toBe(nested.name);
+    await clickButton('返回上一级目录');
+    expect(textContent(displayedPath())).toBe('/');
+    await act(async () => gridTile(collection.id).props.onDoubleClick());
+    await act(async () => gridTile(nested.id).props.onClick());
+    await clickButton('列表');
+    expect(row(nested.name).props['aria-selected']).toBe(true);
+    await clickButton('紧凑网格');
+    expect(gridTile(nested.id).props['aria-pressed']).toBe(true);
+    expect(api.children.mock.calls.filter(([id]) => id === collection.id)).toHaveLength(1);
+    await confirm();
+    expect(await result).toEqual({ id: nested.id, pathLabel: '/素材/歌词' });
+  });
+
+  it.each(['copy', 'move'] as const)('blocks the source folder and every descendant for %s', async operation => {
+    const sibling = { ...collection, id: 15, name: '素材二' };
+    const grandchild = { ...nested, id: 16, parentId: nested.id, name: '封面' };
+    api.children.mockImplementation(async (id: number) => {
+      if (id === rootId) return [collection, sibling];
+      if (id === collection.id) return [nested];
+      if (id === nested.id) return [grandchild];
+      return [];
+    });
+    await mount();
+    const { result } = await open(operation, rootId, collection.id);
+    expect(textContent(displayedPath())).toBe('/');
+    expect(confirmButton().props.disabled).toBe(operation === 'move');
+    expect(row(collection.name).props['aria-disabled']).toBe(true);
+    expect(row(sibling.name).props['aria-disabled']).toBeUndefined();
+
+    for (const directory of [collection, nested, grandchild]) {
+      if (directory !== collection) await expand(directory === nested ? collection.name : nested.name);
+      await select(directory.name);
+      expect(row(directory.name).props['aria-disabled']).toBe(true);
+      expect(textContent(renderer!.root.findByProps({ role: 'status' }))).toBe('请选择源文件夹以外的目录');
+      expect(confirmButton().props.disabled).toBe(true);
+      await confirm();
+    }
+
+    await clickButton('紧凑网格');
+    expect(gridTile(grandchild.id).props['aria-disabled']).toBe(true);
+    expect(confirmButton().props.disabled).toBe(true);
+    await confirm();
+    await clickButton('返回上一级目录');
+    expect(gridTile(nested.id).props['aria-disabled']).toBe(true);
+    await act(async () => gridTile(nested.id).props.onClick());
+    await clickButton('列表');
+    expect(row(nested.name).props['aria-selected']).toBe(true);
+    expect(confirmButton().props.disabled).toBe(true);
+
+    await select(sibling.name);
+    expect(renderer!.root.findAllByProps({ role: 'status' })).toHaveLength(0);
+    await confirm();
+    expect(await result).toEqual({ id: sibling.id, pathLabel: '/素材二' });
+  });
+
+  it.each(['copy', 'move'] as const)('honors destination rules after navigating by path for %s', async operation => {
+    const sibling = { ...collection, id: 15, name: '整理' };
+    api.children.mockResolvedValueOnce([collection, sibling]);
+    await mount();
+    const { result } = await open(operation, rootId, collection.id);
+
+    await typePath('win:///素材/歌词');
+    await locate();
+    expect(row(nested.name).props['aria-selected']).toBe(true);
+    expect(confirmButton().props.disabled).toBe(true);
+
+    await typePath('WIN:///整理');
+    await locate();
+    expect(confirmButton().props.disabled).toBe(false);
+    expect(textContent(displayedPath())).toBe('整理');
+    await confirm();
+    expect(await result).toEqual({ id: sibling.id, pathLabel: '/整理' });
+  });
+
+  it('cancels superseded requests, owner changes and dismissal without accepting stale actions', async () => {
+    await mount();
+    const first = await open('copy', collection.id);
+    const oldCancel = renderer!.root.findByType(LibraryNodePickerModal).props.onCancel;
+    const second = await open('move', collection.id);
+    expect(await first.result).toBeNull();
+    await act(async () => oldCancel());
+    expect(textContent(confirmButton())).toBe('移动');
+
+    const oldPick = pick;
+    await mount('account B');
+    expect(await second.result).toBeNull();
+    expect(await oldPick({ operation: 'copy', currentParentId: null, sourceName: 'readme.txt' })).toBeNull();
+    expect(renderer!.root.findAllByProps({ role: 'dialog' })).toHaveLength(0);
+
+    const third = await open('copy', collection.id);
+    await act(async () => renderer!.root.findByType(LibraryNodePickerModal).props.onCancel());
+    expect(await third.result).toBeNull();
+    const fourth = await open('copy', collection.id);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    expect(await fourth.result).toBeNull();
   });
 });

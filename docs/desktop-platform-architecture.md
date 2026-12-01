@@ -24,6 +24,8 @@ macOS 目录树优先使用 Electron 主窗口的原生上下文菜单。目录�
 
 macOS 14 及以上的目录树和查看器文件标签行共用 AppKit 横向色板菜单。色点按侧栏快捷标签的顺序展示，接受 1～7 个预设或自建标签。主进程校验动作标识、名称、十六进制颜色和勾选状态，把每个色点的填充色与描边色传给本次 AppKit 色板。每个色点使用单独的菜单项及原生按钮视图，复用系统菜单的键盘焦点。鼠标悬停跟随按钮内的圆形范围，离开后清除放大及加号或移除符号。主进程在注册菜单 IPC 时提前加载随包的 Node-API 模块。首次载入原生模块的耗时发生在窗口创建前。其作用域限于当前请求标记的色板，操作仍由原菜单选区执行。原生菜单回退时使用同一顺序、名称和颜色。开发与构建通过 `tools/prepare-file-label-menu.mjs` 分别编译 arm64、x86_64，使用 Xcode 命令行工具及当前 Node 安装的头文件。打包时按目标架构将模块放入 `Contents/Resources/file-label-menu/file-label-menu.node` 并纳入签名。通用包按常规流程合并两个薄架构。`tools/ripgrep-universal.test.ts` 通过真实打包合并器验证资源路径和产物的双架构，并检查签名配置。
 
+目录树开启「内置类型快捷菜单」时，AppKit 将类型图标行和标签色点行放在相同的七列上。空列只占布局空间，点击、键盘与辅助功能均以实际条目为准。原生类型行不可用时由 Overlay 显示同样的布局。
+
 OmniFlow 自有 Agent 输入 / 对话区另走有限第一方 owner 桥，复用 React 草稿 / 滚动 owner，固定可信 mainFrame 注册与回执，不用任意 selector、脚本、CDP 或系统键鼠。可见工作区、active Run 与获准自有目标观察共用 WebContents 绘制引用计数，临时关闭该窗 backgroundThrottling，最后引用归零有250ms收尾；导航 / crash / owner释放清理，不改全局默认或第三方App，不保证 compositor 最后帧。固定 `--parent-activity` 诊断只读布尔活动状态，不授能力。
 
 限定内部 Agent 已验证 AppKit 混合输入、Unicode / 像素滚轮和部分真实软件闭环；WebStorm已有结构面板往返，仍含unknown与目标成为前台的兼容限制。最新层级修正后 AppKit 的四次输入及规范图回归成功，但 focusCleanup=unconfirmed；连续桌面帧遮挡尚未确认，不以单窗截图或较早released的Run覆盖。当前173项专项、全量lint / 6206项测试 / build通过不替代这些实机边界。后续复现遵守测试启动器单实例 / 进程总量 / 父退出 / 总时限监督，复用已有开发入口，禁止递归启动；不为排查偶发问题自动扩大功能范围。

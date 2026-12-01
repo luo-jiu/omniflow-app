@@ -98,7 +98,7 @@ library detail page
 `EmbeddedBrowserPanel.tsx` 的职责很专一：
 
 - 提供一个 DOM host 作为原生 view 的 bounds 参考。
-- 根据 `activeTabId/currentUrl/pendingFileOpen/suspendForDownloadPicker` 决定当前面板处于：
+- 根据 `activeTabId/currentUrl/pendingFileOpen/suspendForLibraryPicker` 决定当前面板处于：
   - `idle`
   - `blank`
   - `attached`
@@ -557,12 +557,12 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 以下情况必须 `deactivate()`：
 
-- 用户打开下载目录选择器，`suspendForDownloadPicker` 为 true
+- 用户为浏览器下载、文件复制或移动选择资料库目标目录时，`suspendForLibraryPicker` 为 true
 - `panelMode = idle`
 - `panelMode = blank`
 - 组件卸载
 
-面板清理时同时记录原生 view 已脱离窗口。React 重启同一组 effect 或下载目录选择器关闭后，如果该标签的打开请求已经发出，面板通过 `activateTab(tabId)` 恢复原 view，保留网页现场并避免重复派发下载或映射文件。
+面板清理时同时记录原生 view 已脱离窗口。React 重启同一组 effect 或资料库目标目录选择器关闭后，如果该标签的打开请求已经发出，面板通过 `activateTab(tabId)` 恢复原 view，保留网页现场并避免重复派发下载或映射文件。
 
 这条规则非常重要，因为它保证：
 

@@ -2,6 +2,11 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OverlayWindowController } from './overlayWindowController';
 import type { BrowserWindow } from 'electron';
+import {
+  DISPATCH_UPLOAD_PROVIDER_CHECK,
+  REPLY_UPLOAD_PROVIDER_CHECK,
+  REQUEST_UPLOAD_PROVIDER_CHECK,
+} from '../../src/shared/upload-confirm-overlay';
 
 const ipc = vi.hoisted(() => ({
   handlers: new Map<string, (event: any, payload: any) => any>(),
@@ -23,7 +28,11 @@ const REQUEST_C = '00000000-0000-4000-8000-000000000003';
 let nextSenderId = 0;
 function createSender() {
   const id = ++nextSenderId;
-  return Object.assign(new EventEmitter(), { id, mainFrame: { processId: id + 100, routingId: id + 200 }, isDestroyed: () => false });
+  return Object.assign(new EventEmitter(), {
+    id,
+    mainFrame: { processId: id + 100, routingId: id + 200, send: vi.fn() },
+    isDestroyed: () => false,
+  });
 }
 
 function createWindow() {
@@ -89,6 +98,84 @@ describe('overlay session cancellation IPC', () => {
   function resolve(requestId: string) {
     ipc.listeners.get('overlay:host:resolve')!(hostEvent(), { requestId, result: { type: 'confirm' } });
   }
+
+  function openUpload(requestId = REQUEST_A) {
+    return ipc.handlers.get('overlay:open')!(eventFor(sender), {
+      requestId,
+      type: 'upload-confirm',
+      props: { providers: [{ alias: 'offline' }, { alias: 'online' }] },
+    }) as Promise<unknown>;
+  }
+
+  it('only settles upload confirmation after the original owner validates the frozen selected provider', async () => {
+    const result = openUpload();
+    ipc.listeners.get('overlay:host:resolve')!(hostEvent(), {
+      requestId: REQUEST_A, result: { type: 'confirm', storageProvider: 'online' },
+    });
+    expect(access.read().current?.requestId).toBe(REQUEST_A);
+
+    const check = ipc.handlers.get(REQUEST_UPLOAD_PROVIDER_CHECK)!;
+    const reply = ipc.handlers.get(REPLY_UPLOAD_PROVIDER_CHECK)!;
+    // A sender outside the trusted overlay or an alias absent from the request cannot initiate a check.
+    expect(check(eventFor(sender), { requestId: REQUEST_A, storageProvider: 'offline' })).toMatchObject({ available: false });
+    expect(check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'other' })).toMatchObject({ available: false });
+    expect(sender.mainFrame.send).not.toHaveBeenCalled();
+
+    const unavailable = check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'offline' });
+    const [channel, first] = sender.mainFrame.send.mock.lastCall!;
+    expect(channel).toBe(DISPATCH_UPLOAD_PROVIDER_CHECK);
+    expect(first).toMatchObject({ requestId: REQUEST_A, storageProvider: 'offline' });
+    expect(check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'online' })).toMatchObject({ available: false });
+    expect(reply(eventFor(createSender()), { ...first, result: { available: true } })).toBe(false);
+    expect(reply(eventFor(sender), {
+      ...first, result: { available: false, message: '存储桶连接失败' },
+    })).toBe(true);
+    await expect(unavailable).resolves.toEqual({ available: false, message: '存储桶连接失败' });
+    expect(access.read().current?.requestId).toBe(REQUEST_A);
+    expect(controller.dismissSpec).not.toHaveBeenCalled();
+
+    const available = check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'online' });
+    const [, second] = sender.mainFrame.send.mock.lastCall!;
+    expect(second.attemptId).not.toBe(first.attemptId);
+    expect(reply(eventFor(sender), { ...first, result: { available: true } })).toBe(false);
+    expect(reply(eventFor(sender), { ...second, storageProvider: 'offline', result: { available: true } })).toBe(true);
+    await expect(available).resolves.toEqual({ available: true });
+    await expect(result).resolves.toEqual({ type: 'confirm', storageProvider: 'online' });
+    expect(controller.dismissSpec).toHaveBeenCalledWith({ requestId: REQUEST_A });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cancels in-progress upload validation and prevents a delayed reply from settling the next request', async () => {
+    const result = openUpload();
+    const queued = openUpload(REQUEST_B);
+    const check = ipc.handlers.get(REQUEST_UPLOAD_PROVIDER_CHECK)!;
+    const reply = ipc.handlers.get(REPLY_UPLOAD_PROVIDER_CHECK)!;
+    const checkResult = check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'offline' });
+    const [, attempt] = sender.mainFrame.send.mock.lastCall!;
+    expect(cancel(REQUEST_A)).toBe(true);
+    await expect(result).resolves.toEqual({ type: 'cancel' });
+    await expect(checkResult).resolves.toMatchObject({ available: false });
+    expect(reply(eventFor(sender), { ...attempt, result: { available: true } })).toBe(false);
+    expect(access.read().current?.requestId).toBe(REQUEST_B);
+    expect(cancel(REQUEST_B)).toBe(true);
+    await queued;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('allows another attempt when an upload provider validation expires', async () => {
+    const result = openUpload();
+    const check = ipc.handlers.get(REQUEST_UPLOAD_PROVIDER_CHECK)!;
+    const reply = ipc.handlers.get(REPLY_UPLOAD_PROVIDER_CHECK)!;
+    const first = check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'offline' });
+    const [, attempt] = sender.mainFrame.send.mock.lastCall!;
+    vi.advanceTimersByTime(20_000);
+    await expect(first).resolves.toMatchObject({ available: false, message: expect.stringContaining('超时') });
+    expect(reply(eventFor(sender), { ...attempt, result: { available: true } })).toBe(false);
+    const second = check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'online' });
+    expect(cancel(REQUEST_A)).toBe(true);
+    await expect(second).resolves.toMatchObject({ available: false });
+    await result;
+  });
 
   it('dismisses an active request, settles it as cancel and releases its timer and sender listener', async () => {
     const result = open(REQUEST_A);

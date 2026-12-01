@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { runtimeLogger } from '@/utils/runtimeLogger';
-import type { CollectionPreviewTile } from './collection-preview-tiles';
 
 const MAX_PREVIEW_REQUESTS = 3;
-const EMPTY_PREVIEWS: ReadonlyMap<number, readonly CollectionPreviewTile[]> = new Map();
+const EMPTY_PREVIEWS: ReadonlyMap<number, readonly never[]> = new Map();
 
 interface PreviewRequests {
   started: Set<number>;
@@ -11,12 +10,12 @@ interface PreviewRequests {
   pump?: () => void;
 }
 
-export function useCollectionVideoPreviews(
+export function useViewportCollectionPreviews<T>(
   viewportRef: RefObject<HTMLElement | null>,
-  cards: readonly { cardKind: string; coverUrl: string | null }[],
+  collectionIds: ReadonlySet<number>,
   active: boolean,
   scopeKey: string,
-  loadPreview: (id: number, isCurrent: () => boolean) => Promise<readonly CollectionPreviewTile[]>,
+  loadPreview: (id: number, isCurrent: () => boolean) => Promise<readonly T[]>,
 ) {
   const requests = useMemo<PreviewRequests>(() => {
     // 换库、切换目录或刷新后重新解析合集封面。
@@ -24,7 +23,7 @@ export function useCollectionVideoPreviews(
     return { started: new Set(), inFlight: 0 };
   }, [scopeKey]);
   const currentRequests = useRef<PreviewRequests | null>(requests);
-  const [previews, setPreviews] = useState<{ requests: PreviewRequests; tiles: typeof EMPTY_PREVIEWS }>();
+  const [previews, setPreviews] = useState<{ requests: PreviewRequests; tiles: ReadonlyMap<number, readonly T[]> }>();
 
   useLayoutEffect(() => {
     currentRequests.current = requests;
@@ -33,7 +32,7 @@ export function useCollectionVideoPreviews(
 
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!active || !viewport || !cards.some(card => card.cardKind === 'collection' && !card.coverUrl)) return;
+    if (!active || !viewport || collectionIds.size === 0) return;
     if (typeof IntersectionObserver === 'undefined') return;
     const queue = new Set<number>();
     const isCurrent = () => currentRequests.current === requests;
@@ -53,7 +52,7 @@ export function useCollectionVideoPreviews(
             return { requests, tiles: next };
           });
         }).catch(error => {
-          if (isCurrent()) runtimeLogger.warn('加载视频合集封面失败:', error);
+          if (isCurrent()) runtimeLogger.warn('加载归档合集封面失败:', error);
         }).finally(() => {
           requests.inFlight -= 1;
           requests.pump?.();
@@ -67,7 +66,7 @@ export function useCollectionVideoPreviews(
       if (!observing) return;
       for (const entry of entries) {
         const id = Number((entry.target as HTMLElement).dataset.collectionPreviewId);
-        if (entry.isIntersecting && !requests.started.has(id)) queue.add(id);
+        if (entry.isIntersecting && collectionIds.has(id) && !requests.started.has(id)) queue.add(id);
         else queue.delete(id);
       }
       pump();
@@ -78,9 +77,9 @@ export function useCollectionVideoPreviews(
       observer.disconnect();
       requests.pump = undefined;
     };
-  }, [active, cards, loadPreview, requests, viewportRef]);
+  }, [active, collectionIds, loadPreview, requests, viewportRef]);
 
-  const removePreviewTile = (id: number, tile: CollectionPreviewTile) => {
+  const removePreviewTile = (id: number, tile: T) => {
     setPreviews(previous => {
       if (previous?.requests !== requests) return previous;
       const current = previous.tiles.get(id);

@@ -22,6 +22,7 @@ import {
 import { VideoArchiveViewerWrapper } from './style';
 import { VideoArchiveInlinePreview } from './VideoArchiveInlinePreview';
 import { useFileViewer } from '@/hooks/useFileViewer';
+import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
@@ -30,6 +31,8 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
+import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import type {
@@ -44,8 +47,8 @@ import {
   type VideoArchiveChildNode,
   type VideoArchiveSidecarIndex,
 } from './video-archive-sidecars';
-import { useCollectionVideoPreviews } from './use-collection-video-previews';
-import { CollectionPreviewCover } from './collection-preview-cover';
+import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
+import { CollectionDiscCover, CollectionPreviewCover } from './collection-preview-cover';
 import type { CollectionPreviewTile } from './collection-preview-tiles';
 import {
   ARCHIVE_CARD_SESSION_ESTIMATED_BYTES,
@@ -227,9 +230,9 @@ async function resolveCollectionPreviewTiles(
   if (!isCurrent()) return [];
   return cards.flatMap((card): CollectionPreviewTile[] => {
     const image = card.coverNodeId ? links.get(card.coverNodeId) : null;
-    if (image) return [{ nodeId: card.mediaNodeId, kind: 'image', url: image }];
+    if (image && card.coverNodeId) return [{ nodeId: card.mediaNodeId, sourceNodeId: card.coverNodeId, kind: 'image', url: image }];
     const video = links.get(card.mediaNodeId) || fallbackLinks?.get(card.mediaNodeId);
-    return video ? [{ nodeId: card.mediaNodeId, kind: 'video', url: video }] : [];
+    return video ? [{ nodeId: card.mediaNodeId, sourceNodeId: card.mediaNodeId, kind: 'video', url: video }] : [];
   });
 }
 
@@ -313,6 +316,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'video_archive' },
   });
   const isList = viewMode === 'list';
+  const isIconMode = viewMode === 'compact';
   const isDetailed = viewMode === 'grid';
   const canSelectCard = !isDetailed;
   const subscribeVideoObservations = useCallback((listener: () => void) => (
@@ -632,11 +636,14 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const loadCollectionPreview = useCallback(async (collectionId: number, isCurrent: () => boolean) => {
     return libraryId ? resolveCollectionPreviewTiles(collectionId, libraryId, isCurrent) : [];
   }, [libraryId]);
-  const { previews: collectionPreviews, removePreviewTile } = useCollectionVideoPreviews(
+  const collectionPreviewIds = useMemo(() => new Set(cards
+    .filter(card => card.cardKind === 'collection' && (isIconMode || !card.coverUrl))
+    .map(card => card.id)), [cards, isIconMode]);
+  const { previews: collectionPreviews, removePreviewTile } = useViewportCollectionPreviews(
     viewportRef,
-    cards,
+    collectionPreviewIds,
     active && !listLoading && !error,
-    JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken, contentRevision]),
+    JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, folderNodeId, reloadToken, contentRevision]),
     loadCollectionPreview,
   );
 
@@ -1058,6 +1065,76 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                     {summaryText}
                   </span>
                 );
+                const cover = isIconMode && isCollection ? (
+                  <CollectionDiscCover
+                    coverNodeId={card.coverNodeId}
+                    coverUrl={card.coverUrl}
+                    tiles={previewTiles}
+                    onError={tile => removePreviewTile(card.id, tile)}
+                    onVideoMetadata={seekVideoPreviewFrame}
+                  />
+                ) : (
+                  <div className="card-cover">
+                    {card.coverUrl ? (
+                      <img src={card.coverUrl} alt="" loading={isIconMode ? "lazy" : undefined} draggable={false} />
+                    ) : previewTiles?.length ? (
+                      <CollectionPreviewCover
+                        tiles={previewTiles}
+                        onError={tile => removePreviewTile(card.id, tile)}
+                        onVideoMetadata={seekVideoPreviewFrame}
+                      />
+                    ) : card.videoPreviewUrl ? (
+                      <video
+                        src={card.videoPreviewUrl}
+                        preload="metadata"
+                        muted
+                        playsInline
+                        aria-hidden="true"
+                        onLoadedMetadata={(event) => {
+                          const video = event.currentTarget;
+                          recordLibraryVideoDuration({
+                            accountScope, libraryId, nodeId: card.mediaNodeId, durationSeconds: video.duration,
+                          });
+                          seekVideoPreviewFrame(video);
+                        }}
+                      />
+                    ) : (
+                      <div className={isCollection ? 'card-cover-fallback collection' : 'card-cover-fallback'} aria-hidden>
+                        {isIconMode
+                          ? getFileNodeIcon('mp4', card.title)
+                          : isCollection
+                            ? <OutlineIcon name="video-list" inheritColor />
+                            : <OutlineIcon name="play" variant="rounded" inheritColor />}
+                      </div>
+                    )}
+                    {!isCollection && libraryId && card.mediaNodeId > 0 ? (
+                      <VideoArchiveInlinePreview
+                        accountScope={accountScope}
+                        libraryId={libraryId}
+                        cardId={card.id}
+                        mediaNodeId={card.mediaNodeId}
+                        title={card.title}
+                        active={active && inlinePreviewCardId === card.id}
+                        seekEnabled={isDetailed}
+                        onChange={changeInlinePreview}
+                      />
+                    ) : isCollection && isDetailed && (
+                      <button
+                        type="button"
+                        className="card-play"
+                        aria-label={`播放 ${card.title}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (event.detail <= 1) void handleOpenCard(card);
+                        }}
+                        onDoubleClick={event => event.stopPropagation()}
+                      >
+                        <OutlineIcon name="play" variant="rounded" inheritColor />
+                      </button>
+                    )}
+                    {isDetailed && summary}
+                  </div>
+                );
                 return (
                   <article
                     key={card.id}
@@ -1071,12 +1148,14 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                     className={canSelectCard && selectedCardId === card.id ? 'archive-card is-selected' : 'archive-card'}
                     data-card-kind={card.cardKind}
                     data-file-label-node-id={card.id}
-                    data-collection-preview-id={isCollection && !card.coverUrl ? card.id : undefined}
+                    data-collection-preview-id={collectionPreviewIds.has(card.id) ? card.id : undefined}
                     role={canSelectCard ? 'button' : undefined}
                     tabIndex={canSelectCard ? 0 : undefined}
                     aria-label={canSelectCard ? card.title : undefined}
                     aria-pressed={canSelectCard ? selectedCardId === card.id : undefined}
-                    aria-describedby={canSelectCard && summaryText ? summaryId : undefined}
+                    aria-describedby={isList && summaryText ? summaryId : undefined}
+                    aria-description={isIconMode && summaryText ? summaryText : undefined}
+                    title={isIconMode ? [card.title, summaryText].filter(Boolean).join(' · ') : undefined}
                     onClick={canSelectCard ? () => setSelectedCardId(card.id) : undefined}
                     onPointerEnter={() => prefetchFileLabels(card.id)}
                     onFocus={() => prefetchFileLabels(card.id)}
@@ -1092,75 +1171,29 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                       void handleOpenCard(card);
                     } : undefined}
                   >
-                    <div className="card-cover">
-                      {card.coverUrl ? (
-                        <img src={card.coverUrl} alt="" draggable={false} />
-                      ) : previewTiles?.length ? (
-                        <CollectionPreviewCover
-                          tiles={previewTiles}
-                          onError={tile => removePreviewTile(card.id, tile)}
-                          onVideoMetadata={seekVideoPreviewFrame}
-                        />
-                      ) : card.videoPreviewUrl ? (
-                        <video
-                          src={card.videoPreviewUrl}
-                          preload="metadata"
-                          muted
-                          playsInline
-                          aria-hidden="true"
-                          onLoadedMetadata={(event) => {
-                            const video = event.currentTarget;
-                            recordLibraryVideoDuration({
-                              accountScope, libraryId, nodeId: card.mediaNodeId, durationSeconds: video.duration,
-                            });
-                            seekVideoPreviewFrame(video);
-                          }}
-                        />
-                      ) : (
-                        <div className={isCollection ? 'card-cover-fallback collection' : 'card-cover-fallback'} aria-hidden>
-                          {isCollection ? <OutlineIcon name="video-list" inheritColor /> : <OutlineIcon name="play" variant="rounded" inheritColor />}
+                    {isIconMode ? (
+                      <>
+                        <div className="archive-icon-preview">{cover}</div>
+                        <FileGridCaption title={card.title} tags={labels} />
+                      </>
+                    ) : (
+                      <>
+                        {cover}
+                        <div className="card-meta">
+                          <div className="card-title-line">
+                            <p className="card-title" title={card.title}>{card.title}</p>
+                            {isList && <FileLabelDots tags={labels} />}
+                          </div>
+                          {showDetails && (
+                            <p className="card-watch-status" data-resumable={Boolean(resumeText)} title={watchStatus}>
+                              {watchStatus}
+                            </p>
+                          )}
+                          {isList && summary}
                         </div>
-                      )}
-                      {!isCollection && libraryId && card.mediaNodeId > 0 ? (
-                        <VideoArchiveInlinePreview
-                          accountScope={accountScope}
-                          libraryId={libraryId}
-                          cardId={card.id}
-                          mediaNodeId={card.mediaNodeId}
-                          title={card.title}
-                          active={active && inlinePreviewCardId === card.id}
-                          seekEnabled={isDetailed}
-                          onChange={changeInlinePreview}
-                        />
-                      ) : isCollection && isDetailed && (
-                        <button
-                          type="button"
-                          className="card-play"
-                          aria-label={`播放 ${card.title}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (event.detail <= 1) void handleOpenCard(card);
-                          }}
-                          onDoubleClick={event => event.stopPropagation()}
-                        >
-                          <OutlineIcon name="play" variant="rounded" inheritColor />
-                        </button>
-                      )}
-                      {!isList && summary}
-                    </div>
-                    <div className="card-meta">
-                      <div className="card-title-line">
-                        <p className="card-title" title={card.title}>{card.title}</p>
-                        {isList && <FileLabelDots tags={labels} />}
-                      </div>
-                      {showDetails && (
-                        <p className="card-watch-status" data-resumable={Boolean(resumeText)} title={watchStatus}>
-                          {watchStatus}
-                        </p>
-                      )}
-                      {isList && summary}
-                    </div>
-                    {!isList && <CardFileLabelDots tags={labels} />}
+                        {isDetailed && <CardFileLabelDots tags={labels} />}
+                      </>
+                    )}
                   </article>
                 );
               })}

@@ -7,7 +7,6 @@ import {
 import type { ComponentType } from 'react';
 import type {
   SystemWorkspaceView,
-  StandardSystemWorkspaceView,
   SystemWorkspaceViewMeta,
   SystemWorkspaceViewProps,
 } from './types';
@@ -50,14 +49,9 @@ export const systemWorkspaceMeta: Record<SystemWorkspaceView, SystemWorkspaceVie
     description: '查看物理存储分布和资源占用快照',
     icon: <IconPulse />,
   },
-  'file-labels': {
-    title: '标签',
-    description: '浏览标记的文件和文件夹',
-    icon: <OutlineIcon name="folder" />,
-  },
 };
 
-export const systemWorkspaceViews: Record<StandardSystemWorkspaceView, ComponentType<SystemWorkspaceViewProps>> = {
+export const systemWorkspaceViews: Record<SystemWorkspaceView, ComponentType<SystemWorkspaceViewProps>> = {
   overview: OverviewWorkspace,
   settings: SettingsWorkspace,
   uploads: UploadsWorkspace,

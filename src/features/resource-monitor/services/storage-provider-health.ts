@@ -90,6 +90,7 @@ export function isStorageProviderProbeFresh(
 export async function ensureStorageProviderAvailable(
   providerAlias: string,
   options: {
+    forceRefresh?: boolean;
     maxAgeMs?: number;
     now?: () => number;
     runtime?: ProbeRuntime;
@@ -106,7 +107,8 @@ export async function ensureStorageProviderAvailable(
   runtime.start();
 
   let probe = findStorageProviderProbe(runtime.getState().snapshot, alias);
-  if (!isStorageProviderProbeFresh(probe, getNow(), maxAgeMs)) {
+  const previousProbe = probe;
+  if (options.forceRefresh || !isStorageProviderProbeFresh(probe, getNow(), maxAgeMs)) {
     try {
       await runtime.refresh();
     } catch {
@@ -117,7 +119,7 @@ export async function ensureStorageProviderAvailable(
       };
     }
     probe = findStorageProviderProbe(runtime.getState().snapshot, alias);
-    if (!isStorageProviderProbeFresh(probe, getNow(), maxAgeMs)) {
+    if ((options.forceRefresh && probe === previousProbe) || !isStorageProviderProbeFresh(probe, getNow(), maxAgeMs)) {
       return {
         available: false,
         message: `无法确认存储桶「${alias}」是否可用，请稍后重试`,

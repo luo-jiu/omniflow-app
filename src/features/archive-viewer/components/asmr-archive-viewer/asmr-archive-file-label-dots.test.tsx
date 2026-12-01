@@ -24,7 +24,7 @@ vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
   }),
 }));
 
-it('uses the label column in list view and keeps corner dots separate from card text', async () => {
+it('shows cassette artwork and caption dots in icon view, preserving the detailed card and list layouts', async () => {
   let viewer!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {
@@ -39,12 +39,21 @@ it('uses the label column in list view and keeps corner dots separate from card 
         />,
       );
     });
-    for (const mode of ['卡片视图', '紧凑网格', '列表视图']) {
+    for (const mode of ['卡片视图', '封面图标', '列表视图']) {
       const layoutButton = viewer.root.findAllByType('button').find(button => button.props['aria-label'] === mode)!;
       act(() => layoutButton.props.onClick());
       expect(layoutButton.props['aria-pressed']).toBe(true);
       const card = viewer.root.findByType('article');
       expect(card.props['data-file-label-node-id']).toBe(71);
+      if (mode === '封面图标') {
+        const preview = card.findByProps({ className: 'archive-icon-preview' });
+        expect(preview.findAllByProps({ className: 'cassette' })).toHaveLength(1);
+        const caption = card.findByProps({ className: 'file-label-card-caption' });
+        expect(caption.findByProps({ className: 'file-label-card-title' }).children).toEqual(['长标题的 ASMR 集合']);
+        expect(caption.findAllByType('span').find(span => span.props['data-file-label-dots'] === '')?.props.title).toBe('待归档');
+        expect(card.findAllByProps({ className: 'card-tag-slot' })).toHaveLength(0);
+        continue;
+      }
       const labels = mode === '列表视图' ? card.findByProps({ className: 'card-file-labels' }) : card;
       expect(labels.findAllByType('span').find(span => span.props['data-file-label-dots'] === '')?.props.title).toBe('待归档');
       expect(card.findByProps({ className: 'card-meta' }).findAllByProps({ 'data-file-label-dots': '' })).toHaveLength(0);

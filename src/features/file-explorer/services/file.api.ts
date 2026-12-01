@@ -219,6 +219,20 @@ export async function deleteLibrary(id: number) {
   });
 }
 
+export interface LibraryTreeRevision {
+  treeRevision: string;
+  labelRevision: string;
+}
+
+export async function getLibraryTreeRevision(libraryId: number): Promise<LibraryTreeRevision> {
+  const { data } = await request(`/v1/libraries/${libraryId}/tree-revision`);
+  if (!data || typeof data.treeRevision !== 'string' || !data.treeRevision
+    || typeof data.labelRevision !== 'string' || !data.labelRevision) {
+    throw new Error('资料库版本数据无效');
+  }
+  return { treeRevision: data.treeRevision, labelRevision: data.labelRevision };
+}
+
 // 获取直接子节点
 export async function getChildrenByNodeId(nodeId: number, libraryId: number) {
   const body = await request(`/v1/nodes/${nodeId}/children?libraryId=${libraryId}`, {
@@ -429,6 +443,28 @@ export async function updateNodeConfig(payload: {
 export interface MoveNodesBatchItemPayload {
   nodeId: number;
   name?: string;
+}
+
+export async function copyLibraryNode({ nodeId, ...body }: {
+  nodeId: number;
+  libraryId: number;
+  parentId: number;
+  name?: string;
+  recursive?: boolean;
+  conflictPolicy?: 'error' | 'auto_rename';
+}) {
+  const response = await request<{ data: { node: NodeDetailDTO; copiedCount: number } }>(`/v1/nodes/${nodeId}/copy`, {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  const result = response?.data;
+  const node = result?.node;
+  if (!node || !Number.isSafeInteger(node.id) || node.id <= 0 || node.id === nodeId
+    || node.libraryId !== body.libraryId || node.parentId !== body.parentId
+    || (node.type !== 'dir' && node.type !== 'file') || typeof node.name !== 'string' || !node.name
+    || !Number.isSafeInteger(result.copiedCount) || result.copiedCount < 1 || result.copiedCount > 1000) {
+    throw new Error('复制回执无法确认，请检查目标目录');
+  }
+  return result;
 }
 
 export interface MoveNodesBatchResult {

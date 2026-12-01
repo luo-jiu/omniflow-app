@@ -140,6 +140,31 @@ describe('storage provider health', () => {
     expect(runtime.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('checks again on upload confirmation even when the cached status is recent', async () => {
+    const state = { snapshot: snapshot('error', '2026-08-26T03:59:55.000Z') };
+    const runtime = {
+      getState: () => state,
+      refresh: vi.fn(async () => { state.snapshot = snapshot('ok', '2026-08-26T04:00:00.000Z'); }),
+      start: vi.fn(),
+    };
+    await expect(ensureStorageProviderAvailable('win-minio', {
+      now: () => NOW, runtime: runtime as any, forceRefresh: true,
+    })).resolves.toMatchObject({ available: true, status: 'ok' });
+    expect(runtime.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a cached green result if a forced silent refresh returned no new probe', async () => {
+    const state = { snapshot: snapshot('ok', '2026-08-26T03:59:55.000Z') };
+    const runtime = {
+      getState: () => state,
+      refresh: vi.fn(async () => undefined),
+      start: vi.fn(),
+    };
+    await expect(ensureStorageProviderAvailable('win-minio', {
+      now: () => NOW, runtime: runtime as any, forceRefresh: true,
+    })).resolves.toMatchObject({ available: false, status: 'unknown' });
+  });
+
   it('fails closed when a required refresh cannot complete', async () => {
     const runtime = {
       getState: () => ({ snapshot: null }),

@@ -63,7 +63,8 @@ export function buildNodeLogicalPath(
       visited.add(currentId);
     }
 
-    const name = resolveNodeBaseName(currentNode);
+    const baseName = String(currentNode.data?.rawName ?? currentNode.name ?? currentNode.label ?? '');
+    const name = resolveNodeType(currentNode) === 'file' ? buildFileFullName(baseName, resolveNodeExt(currentNode)) : baseName;
     if (name) {
       segments.unshift(name);
     }

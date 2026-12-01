@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AddRepresentationOptions, CreateFromBitmapOptions } from 'electron';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
+const theme = vi.hoisted(() => ({ shouldUseDarkColors: false }));
 vi.mock('electron', () => ({
+  nativeTheme: theme,
   nativeImage: {
     createFromBitmap: (buffer: Buffer, options: CreateFromBitmapOptions) => ({ buffer, options, isEmpty: () => false }),
     createEmpty: () => {
@@ -18,10 +20,12 @@ vi.mock('electron', () => ({
 }));
 
 import { DIRECTORY_MENU_ACTION_PATHS, type DirectoryMenuActionIcon } from '../../src/shared/directory-menu-action-icons';
-import { DIRECTORY_MENU_ICON_THEMES } from '../../src/shared/directory-menu';
+import { DIRECTORY_MENU_FOLDER_ICONS, DIRECTORY_MENU_ICON_THEMES, getDirectoryArchiveIconColor } from '../../src/shared/directory-menu';
 import { FILE_LABEL_PRESETS } from '../../src/shared/file-label-presets';
 import { FILE_LABEL_SWATCH_SIZE, getFileLabelSwatchColors } from '../../src/shared/file-label-swatch';
-import { getDirectoryMenuActionIcon, getDirectoryMenuIcon, getFileLabelMenuIcon } from './directoryMenuIcons';
+import {
+  getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
+} from './directoryMenuIcons';
 
 describe('native directory menu icons', () => {
   it('rasterizes a custom label into its own color and outline without an opaque background', () => {
@@ -95,6 +99,34 @@ describe('native directory menu icons', () => {
     }
   });
 
+  it('draws just the rounded selection outline outside the same folder artwork at both scales', async () => {
+    type Bitmap = { representations: AddRepresentationOptions[] };
+    for (const dark of [true, false]) {
+      theme.shouldUseDarkColors = dark;
+      const unchecked = getDirectoryMenuPaletteIcon('COMIC', 'outline', false) as unknown as Bitmap;
+      const checked = getDirectoryMenuPaletteIcon('COMIC', 'outline', true) as unknown as Bitmap;
+      for (const scale of [1, 2]) {
+        const size = 22 * scale;
+        const [plain, selected] = await Promise.all([unchecked, checked].map(async bitmap => {
+          const image = await loadImage(bitmap.representations[scale - 1].buffer!);
+          expect([image.width, image.height]).toEqual([size, size]);
+          const context = createCanvas(size, size).getContext('2d');
+          context.drawImage(image, 0, 0);
+          return context;
+        }));
+        const inner = [4 * scale, 4 * scale, 14 * scale, 14 * scale] as const;
+        expect(selected.getImageData(...inner).data).toEqual(plain.getImageData(...inner).data);
+        expect(plain.getImageData(size / 2, 0, 1, 1).data[3]).toBe(0);
+        expect(selected.getImageData(size / 2, 0, 1, 1).data[3]).toBe(0);
+        const stroke = selected.getImageData(size / 2, scale, 1, 1).data;
+        expect(stroke[3]).toBeGreaterThan(80);
+        expect(stroke[3]).toBeLessThan(160);
+        expect(stroke[0] > 200).toBe(dark);
+        expect(selected.getImageData(0, 0, 1, 1).data[3]).toBe(0);
+      }
+    }
+  });
+
   it('rasterizes menu icons at both backing scales and uses system templates for the outline set', () => {
     const glyphs = Object.keys(DIRECTORY_MENU_ACTION_PATHS) as DirectoryMenuActionIcon[];
     for (const glyph of glyphs) {
@@ -125,6 +157,39 @@ describe('native directory menu icons', () => {
       expect(`#${Buffer.from(pixel(center)).toString('hex')}`).toBe(`${red.color.toLowerCase()}ff`);
       expect(pixel(edge - 1)[3]).toBe(0);
       expect(pixel(edge)[3]).toBeGreaterThan(0);
+    }
+  });
+
+  it('paints the active archive box with its folder accent at both backing scales', async () => {
+    type Bitmap = { representations: AddRepresentationOptions[]; setTemplateImage: ReturnType<typeof vi.fn> };
+    const template = getDirectoryMenuActionIcon('archive-mode') as unknown as Bitmap;
+    for (const iconTheme of DIRECTORY_MENU_ICON_THEMES) {
+      for (const type of DIRECTORY_MENU_FOLDER_ICONS) {
+        if (type === 'DEF') continue;
+        const { representations, setTemplateImage } = getDirectoryMenuArchiveIcon(type, iconTheme) as unknown as Bitmap;
+        expect(setTemplateImage).not.toHaveBeenCalled();
+        for (const [index, { buffer, scaleFactor = 1 }] of representations.entries()) {
+          const [neutral, active] = await Promise.all([template.representations[index].buffer!, buffer!].map(async source => {
+            const bitmap = await loadImage(source);
+            expect([bitmap.width, bitmap.height]).toEqual([16 * scaleFactor, 16 * scaleFactor]);
+            const context = createCanvas(bitmap.width, bitmap.height).getContext('2d');
+            context.drawImage(bitmap, 0, 0);
+            return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+          }));
+          expect(active.filter((_, offset) => offset % 4 === 3)).toEqual(neutral.filter((_, offset) => offset % 4 === 3));
+          const lid = (6 * 16 * scaleFactor + 8) * scaleFactor * 4;
+          expect(Buffer.from(active.subarray(lid, lid + 4)).toString('hex')).toBe(`${getDirectoryArchiveIconColor(type, iconTheme).slice(1).toLowerCase()}ff`);
+        }
+      }
+    }
+  });
+
+  it('uses distinct glyphs for the relative and qualified copy paths at both menu scales', () => {
+    type Bitmap = { representations: AddRepresentationOptions[] };
+    const relative = getDirectoryMenuActionIcon('copy-path') as unknown as Bitmap;
+    const qualified = getDirectoryMenuActionIcon('copy-library-path') as unknown as Bitmap;
+    for (const [index, representation] of relative.representations.entries()) {
+      expect(qualified.representations[index].buffer).not.toEqual(representation.buffer);
     }
   });
 });

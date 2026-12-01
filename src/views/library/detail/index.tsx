@@ -1,11 +1,14 @@
 import AppMain from "@/components/business/app-main";
 import OutlineIcon from '@/components/ui/outline-icon';
-import { FileLabelResults } from '@/features/file-labels/components/FileLabelResults';
+import { FileLabelDisplayPreferences, FileLabelResults } from '@/features/file-labels/components/FileLabelResults';
 import { FileLabelSidebar } from '@/features/file-labels/components/FileLabelSidebar';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { useFileLabelPicker } from '@/features/file-labels/hooks/useFileLabelPicker';
+import { useFileDestinationPicker } from '@/features/file-explorer/hooks/useFileDestinationPicker';
 import { useFileLabelManagementDialogs } from '@/features/file-labels/hooks/useFileLabelManagementDialogs';
 import { useWorkspaceFileLabelBadges } from '@/features/file-labels/hooks/useWorkspaceFileLabelBadges';
+import { getFileLabelOrderKey, type FileLabelOrderKey } from '@/features/file-labels/services/file-label-quick-actions';
+import { findFileLabelPreset } from '@/shared/file-label-presets';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 import { useLibraryTitle } from './useLibraryTitle';
@@ -173,6 +176,16 @@ import {
   type BookmarkIconDisplayEntry,
 } from './bookmark-visual-helpers';
 
+type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey;
+
+function isLabelTab(tab: LibraryPanelTab | null): tab is FileLabelOrderKey {
+  return typeof tab === 'number' || Boolean(findFileLabelPreset(tab));
+}
+
+function panelTabId(tab: LibraryPanelTab) {
+  return isLabelTab(tab) ? `file-label:${tab}` : `system:${tab}`;
+}
+
 type BookmarkContextMenuState = {
   item: BrowserBookmarkItem | null;
   x: number;
@@ -335,8 +348,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const [workspaceDisplayMode, setWorkspaceDisplayMode] = React.useState<WorkspaceDisplayMode>(initialWorkspaceState.workspaceDisplayMode);
   // 文件与系统 tab 共用资源库导航入口，内容模式仍由各自的 owner 管理。
   const isFileWorkspaceActive = workspaceDisplayMode === 'file-viewer' || workspaceDisplayMode === 'system';
-  const [systemWorkspaceTabs, setSystemWorkspaceTabs] = React.useState<SystemWorkspaceView[]>([]);
-  const [activeSystemWorkspaceView, setActiveSystemWorkspaceView] = React.useState<SystemWorkspaceView | null>(null);
+  const [panelTabs, setPanelTabs] = React.useState<LibraryPanelTab[]>([]);
+  const [activePanel, setActivePanel] = React.useState<LibraryPanelTab | null>(null);
   const [systemWorkspaceReturnMode, setSystemWorkspaceReturnMode] = React.useState<SystemWorkspaceReturnMode>('search-home');
   const [workspaceTabOrder, setWorkspaceTabOrder] = React.useState<string[]>([]);
   const [mediaProcessingRequest, setMediaProcessingRequest] = React.useState<ToolWorkspaceMediaRequest | null>(null);
@@ -1530,26 +1543,32 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
-  const openSystemWorkspace = React.useCallback((view: SystemWorkspaceView) => {
+  const openPanelTab = React.useCallback((view: LibraryPanelTab) => {
     setSystemWorkspaceReturnMode((currentReturnMode) => {
       if (workspaceDisplayMode === 'system') {
         return currentReturnMode;
       }
       return workspaceDisplayMode;
     });
-    setSystemWorkspaceTabs((currentTabs) => (
+    setPanelTabs((currentTabs) => (
       currentTabs.includes(view) ? currentTabs : [...currentTabs, view]
     ));
-    setActiveSystemWorkspaceView(view);
+    setActivePanel(view);
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('system');
     void window.electronEmbeddedBrowser.deactivate();
   }, [workspaceDisplayMode]);
 
-  const fileLabels = useLibraryFileLabels(libraryId);
+  const openLabelKeys = React.useMemo(() => panelTabs.filter(isLabelTab), [panelTabs]);
+  const fileLabels = useLibraryFileLabels(libraryId, openLabelKeys);
+  const { destinationPicker, pickFileDestination } = useFileDestinationPicker(
+    libraryId, fileLabels.accountScope ? fileLabels.scopeKey : null, libraryTitle,
+  );
+  const nativeViewsObscured = downloadPickerId !== null || destinationPicker !== null;
+  const labelsByKey = React.useMemo(() => new Map(fileLabels.labels.map(tag => [getFileLabelOrderKey(tag), tag])), [fileLabels.labels]);
   const fileLabelBadges = useWorkspaceFileLabelBadges(libraryId, fileLabels.accountScope, API_CONFIG.BASE_URL);
-  const activeFileLabel = fileLabels.activeLabel;
-  const fileLabelResultsActive = workspaceDisplayMode === 'system' && activeSystemWorkspaceView === 'file-labels';
+  const activeFileLabel = isLabelTab(activePanel) ? labelsByKey.get(activePanel) : undefined;
+  const fileLabelResultsActive = workspaceDisplayMode === 'system' && !!activeFileLabel;
   const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
   const pendingLabelPreview = React.useRef<symbol>();
   const cancelLabelPreview = React.useCallback(() => {
@@ -1567,8 +1586,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   };
   const openFileLabelResults = (tag: TagItem) => {
     if (tag.libraryId !== libraryId) return;
-    fileLabels.selectLabel(tag);
-    openSystemWorkspace('file-labels');
+    fileLabels.rememberLabel(tag);
+    openPanelTab(getFileLabelOrderKey(tag));
   };
   const { openFileLabelPicker, toggleQuickFileLabel, fileLabelPickerFallback } = useFileLabelPicker({
     libraryId,
@@ -1611,13 +1630,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, [fileLabelBadges, fileLabels.quickLabels, fileLabels.scopeKey, libraryId, openFileLabelPicker, toggleQuickFileLabel]);
 
   const libraryWorkspaceControls = React.useMemo(() => ({
+    nativeViewsObscured,
     openWebUrl,
     registerGalleryGridReturn,
     archiveViewToolbarHost: viewToolbarHost,
     setVideoWideMode,
     fileLabelPicker: viewerFileLabelPicker,
     fileLabelBadges,
-  }), [fileLabelBadges, openWebUrl, registerGalleryGridReturn, setVideoWideMode, viewerFileLabelPicker, viewToolbarHost]);
+  }), [fileLabelBadges, nativeViewsObscured, openWebUrl, registerGalleryGridReturn, setVideoWideMode, viewerFileLabelPicker, viewToolbarHost]);
 
   const activateWorkspaceFileTab = React.useCallback((tabId: string) => {
     activateTab(tabId);
@@ -1626,20 +1646,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, [activateTab]);
 
-  const activateSystemWorkspaceTab = React.useCallback((view: SystemWorkspaceView) => {
-    setSystemWorkspaceReturnMode((currentReturnMode) => {
-      if (workspaceDisplayMode === 'system') {
-        return currentReturnMode;
-      }
-      return workspaceDisplayMode;
-    });
-    setActiveSystemWorkspaceView(view);
-    setBrowserModeOpen(false);
-    setWorkspaceDisplayMode('system');
-    void window.electronEmbeddedBrowser.deactivate();
-  }, [workspaceDisplayMode]);
-
-  const restoreAfterSystemWorkspaceClose = React.useCallback(() => {
+  const restoreAfterSystemWorkspaceClose = React.useCallback((hasFileTabs = tabs.length > 0) => {
     if (systemWorkspaceReturnMode === 'browser' && browserTabs.length > 0) {
       openEmbeddedBrowser();
       return;
@@ -1650,7 +1657,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       void window.electronEmbeddedBrowser.deactivate();
       return;
     }
-    if (systemWorkspaceReturnMode === 'file-viewer') {
+    if (systemWorkspaceReturnMode === 'file-viewer' && hasFileTabs) {
       openFileWorkspace();
       return;
     }
@@ -1661,97 +1668,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     openFileWorkspace,
     showSearchHome,
     systemWorkspaceReturnMode,
-  ]);
-
-  const closeSystemWorkspaceView = React.useCallback((view?: SystemWorkspaceView) => {
-    const targetView = view ?? activeSystemWorkspaceView;
-    if (!targetView) {
-      setSystemWorkspaceTabs([]);
-      setActiveSystemWorkspaceView(null);
-      if (workspaceDisplayMode === 'system') {
-        restoreAfterSystemWorkspaceClose();
-      }
-      return;
-    }
-
-    const currentTabs = systemWorkspaceTabs;
-    const targetIndex = currentTabs.indexOf(targetView);
-    const nextTabs = currentTabs.filter(tab => tab !== targetView);
-
-    setSystemWorkspaceTabs(nextTabs);
-    if (nextTabs.length > 0) {
-      setActiveSystemWorkspaceView((currentActiveView) => {
-        if (currentActiveView && currentActiveView !== targetView && nextTabs.includes(currentActiveView)) {
-          return currentActiveView;
-        }
-        return nextTabs[Math.min(Math.max(targetIndex, 0), nextTabs.length - 1)];
-      });
-      return;
-    }
-
-    setActiveSystemWorkspaceView(null);
-    if (workspaceDisplayMode === 'system') {
-      restoreAfterSystemWorkspaceClose();
-    }
-  }, [
-    activeSystemWorkspaceView,
-    restoreAfterSystemWorkspaceClose,
-    systemWorkspaceTabs,
-    workspaceDisplayMode,
-  ]);
-
-  const closeSystemWorkspace = React.useCallback(() => {
-    closeSystemWorkspaceView();
-  }, [closeSystemWorkspaceView]);
-
-  const fileLabelTab = React.useRef({ scopeKey: fileLabels.scopeKey, id: activeFileLabel?.id, close: closeSystemWorkspaceView });
-  React.useLayoutEffect(() => {
-    fileLabelTab.current = { scopeKey: fileLabels.scopeKey, id: activeFileLabel?.id, close: closeSystemWorkspaceView };
-  }, [activeFileLabel?.id, closeSystemWorkspaceView, fileLabels.scopeKey]);
-  const { renameLabel, showLabelProperties, confirmDeleteLabel, fileLabelManagementFallback } = useFileLabelManagementDialogs({
-    scopeKey: fileLabels.scopeKey,
-    libraryTitle,
-    onRename: fileLabels.renameLabel,
-    onDelete: async tag => {
-      if (!await fileLabels.deleteLabel(tag)) return;
-      const tab = fileLabelTab.current;
-      if (tab.scopeKey !== fileLabels.scopeKey || tab.id !== tag.id) return;
-      fileLabels.clearLabel(tag.id);
-      tab.close('file-labels');
-    },
-  });
-
-  const systemWorkspaceTabItems = React.useMemo<FileTabsBarExtraTab[]>(() => (
-    systemWorkspaceTabs.map((view) => {
-      const meta = systemWorkspaceMeta[view];
-      const label = view === 'file-labels' ? activeFileLabel : null;
-      return {
-        id: `system:${view}`,
-        title: label?.name ?? meta.title,
-        icon: label ? <FileLabelSwatch color={label.color} presetKey={label.presetKey} /> : undefined,
-        compactIcon: Boolean(label),
-        active: workspaceDisplayMode === 'system' && activeSystemWorkspaceView === view,
-        onActivate: () => activateSystemWorkspaceTab(view),
-        onClose: () => closeSystemWorkspaceView(view),
-      };
-    })
-  ), [
-    activeFileLabel,
-    activateSystemWorkspaceTab,
-    activeSystemWorkspaceView,
-    closeSystemWorkspaceView,
-    systemWorkspaceTabs,
-    workspaceDisplayMode,
+    tabs.length,
   ]);
 
   const workspaceTabIds = React.useMemo(() => [
     ...tabs.map(tab => tab.id),
-    ...systemWorkspaceTabs.map(view => `system:${view}`),
-  ], [systemWorkspaceTabs, tabs]);
-
+    ...panelTabs.map(panelTabId),
+  ], [panelTabs, tabs]);
   const activeWorkspaceTabId = workspaceDisplayMode === 'file-viewer' ? activeTabId
-    : workspaceDisplayMode === 'system' && activeSystemWorkspaceView ? `system:${activeSystemWorkspaceView}`
-      : null;
+    : workspaceDisplayMode === 'system' && activePanel !== null ? panelTabId(activePanel) : null;
   const recentWorkspaceTabs = React.useRef<{ scopeKey: string; ids: string[] }>();
   React.useLayoutEffect(() => {
     const previous = recentWorkspaceTabs.current;
@@ -1763,23 +1688,87 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     recentWorkspaceTabs.current = { scopeKey: fileLabels.scopeKey, ids };
   }, [activeWorkspaceTabId, fileLabels.scopeKey, workspaceTabIds]);
 
+  const closePanelTabs = React.useCallback((targets: readonly LibraryPanelTab[]) => {
+    const remaining = panelTabs.filter(tab => !targets.includes(tab));
+    if (remaining.length === panelTabs.length) return;
+    setPanelTabs(current => current.filter(tab => !targets.includes(tab)));
+    if (activePanel === null || !targets.includes(activePanel)) return;
+    const recent = recentWorkspaceTabs.current;
+    const history = recent?.scopeKey === fileLabels.scopeKey ? recent.ids : [];
+    const remainingPanels = new Map(remaining.map(tab => [panelTabId(tab), tab]));
+    const openFiles = new Set(tabs.map(tab => tab.id));
+    const previous = history.find(id => remainingPanels.has(id) || openFiles.has(id));
+    const nextPanel = (previous ? remainingPanels.get(previous) : undefined) ?? remaining[0] ?? null;
+    setActivePanel(nextPanel);
+    if (workspaceDisplayMode !== 'system') return;
+    if (previous && openFiles.has(previous) && (remaining.length > 0 || systemWorkspaceReturnMode === 'file-viewer')) {
+      activateWorkspaceFileTab(previous);
+    } else if (nextPanel === null) {
+      restoreAfterSystemWorkspaceClose();
+    }
+  }, [activePanel, activateWorkspaceFileTab, fileLabels.scopeKey, panelTabs, restoreAfterSystemWorkspaceClose, systemWorkspaceReturnMode, tabs, workspaceDisplayMode]);
+
+  const closeSystemWorkspace = () => {
+    if (activePanel !== null) closePanelTabs([activePanel]);
+    else restoreAfterSystemWorkspaceClose();
+  };
+
+  // Catalog changes may settle after the user has switched tabs or left the library.
+  const livePanelCloser = React.useRef<{ scope: string; close: typeof closePanelTabs }>();
+  React.useLayoutEffect(() => {
+    livePanelCloser.current = { scope: fileLabels.scopeKey, close: closePanelTabs };
+    return () => { livePanelCloser.current = undefined; };
+  }, [fileLabels.scopeKey, closePanelTabs]);
+  const { scopeKey: labelScopeKey, refreshFromServer } = fileLabels;
+  const closeDeletedLabels = React.useCallback((ids: readonly number[]) => {
+    const live = livePanelCloser.current;
+    if (live?.scope === labelScopeKey) live.close(ids);
+  }, [labelScopeKey]);
+  const refreshFileLabels = React.useCallback(async () => {
+    const removed = await refreshFromServer();
+    if (removed?.length) closeDeletedLabels(removed);
+  }, [closeDeletedLabels, refreshFromServer]);
+  const { renameLabel, showLabelProperties, confirmDeleteLabel, fileLabelManagementFallback } = useFileLabelManagementDialogs({
+    scopeKey: fileLabels.scopeKey,
+    libraryTitle,
+    onRename: fileLabels.renameLabel,
+    onDelete: async tag => {
+      if (await fileLabels.deleteLabel(tag)) closeDeletedLabels([tag.id]);
+    },
+  });
+
+  const systemWorkspaceTabItems = React.useMemo<FileTabsBarExtraTab[]>(() => (
+    panelTabs.flatMap(tab => {
+      const label = isLabelTab(tab) ? labelsByKey.get(tab) : undefined;
+      const title = isLabelTab(tab) ? label?.name : systemWorkspaceMeta[tab].title;
+      if (!title) return [];
+      return [{
+        id: panelTabId(tab),
+        title,
+        icon: label ? <FileLabelSwatch color={label.color} presetKey={label.presetKey} /> : undefined,
+        compactIcon: Boolean(label),
+        active: workspaceDisplayMode === 'system' && activePanel === tab,
+        onActivate: () => openPanelTab(tab),
+        onClose: () => closePanelTabs([tab]),
+      }];
+    })
+  ), [activePanel, closePanelTabs, labelsByKey, openPanelTab, panelTabs, workspaceDisplayMode]);
+
   const closeWorkspaceFileTab = React.useCallback((tabId: string) => {
     closeTab(tabId);
     if (workspaceDisplayMode !== 'file-viewer' || activeTabId !== tabId) return;
-
     const recent = recentWorkspaceTabs.current;
     if (recent?.scopeKey !== fileLabels.scopeKey) return;
-    const previousId = recent.ids.find(id => id !== tabId && (id !== 'system:file-labels' || activeFileLabel));
+    const previousId = recent.ids.find(id => id !== tabId && workspaceTabIds.includes(id));
     if (!previousId) return;
-
-    const systemView = systemWorkspaceTabs.find(view => `system:${view}` === previousId);
-    if (systemView) {
-      setActiveSystemWorkspaceView(systemView);
-      setWorkspaceDisplayMode('system');
-    } else {
+    const panel = panelTabs.find(tab => panelTabId(tab) === previousId);
+    if (panel === undefined) {
       activateTab(previousId);
+    } else {
+      setActivePanel(panel);
+      setWorkspaceDisplayMode('system');
     }
-  }, [activateTab, activeFileLabel, activeTabId, closeTab, fileLabels.scopeKey, systemWorkspaceTabs, workspaceDisplayMode]);
+  }, [activateTab, activeTabId, closeTab, fileLabels.scopeKey, panelTabs, workspaceDisplayMode, workspaceTabIds]);
 
   const closeWorkspaceTabsFromMenu = React.useCallback((action: WorkspaceTabMenuAction, item: FileTabsBarItem | null) => {
     if (action === 'close-tab') {
@@ -1790,32 +1779,32 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
     const keep = action === 'close-other-tabs' ? item : null;
     if (action === 'close-other-tabs' && !keep) return;
-    const keptSystemView = keep?.kind === 'extra'
-      ? systemWorkspaceTabs.find(view => `system:${view}` === keep.id)
+    const keptPanel = keep?.kind === 'extra'
+      ? panelTabs.find(view => panelTabId(view) === keep.id)
       : undefined;
 
     tabs.forEach(tab => {
       if (tab.id !== keep?.id) closeTab(tab.id);
     });
-    setSystemWorkspaceTabs(keptSystemView ? [keptSystemView] : []);
-    if (keptSystemView) {
-      activateSystemWorkspaceTab(keptSystemView);
+    setPanelTabs(keptPanel === undefined ? [] : [keptPanel]);
+    if (keptPanel !== undefined) {
+      openPanelTab(keptPanel);
       return;
     }
-    setActiveSystemWorkspaceView(null);
+    setActivePanel(null);
     if (keep?.kind === 'file') {
       activateWorkspaceFileTab(keep.id);
     } else if (workspaceDisplayMode === 'system') {
-      restoreAfterSystemWorkspaceClose();
+      restoreAfterSystemWorkspaceClose(false);
     }
   }, [
-    activateSystemWorkspaceTab,
+    openPanelTab,
     activateWorkspaceFileTab,
     closeTab,
     closeWorkspaceFileTab,
     restoreAfterSystemWorkspaceClose,
     systemWorkspaceTabItems,
-    systemWorkspaceTabs,
+    panelTabs,
     tabs,
     workspaceDisplayMode,
   ]);
@@ -2905,8 +2894,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             onFileOpen={handleFileOpen}
             onOpenMediaTool={openLibraryMediaProcessingWorkspace}
             onOpenPluginCommand={openPluginCommandWorkspace}
+            onPickFileDestination={pickFileDestination}
             onEditFileLabels={openFileLabelPicker}
             onCreateFileLabel={fileLabels.accountScope ? createFileLabel : undefined}
+            fileLabelScope={fileLabels.accountScope ? fileLabels.scopeKey : undefined}
+            onRefreshFileLabels={refreshFileLabels}
             quickFileLabels={fileLabels.quickLabels}
             onToggleQuickFileLabel={toggleQuickFileLabel}
             onRootNodeIdChange={setTreeRootNodeId}
@@ -2945,21 +2937,21 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             </button>
             <button
               className="footer-btn"
-              onClick={() => openSystemWorkspace('uploads')}
+              onClick={() => openPanelTab('uploads')}
               title="上传中心"
             >
               <OutlineIcon name="upload" variant="rounded" />
             </button>
             <button
               className="footer-btn"
-              onClick={() => openSystemWorkspace('recycle-bin')}
+              onClick={() => openPanelTab('recycle-bin')}
               title="回收站"
             >
               <OutlineIcon name="trash" variant="rounded" />
             </button>
             <button
               className="footer-btn"
-              onClick={() => openSystemWorkspace('settings')}
+              onClick={() => openPanelTab('settings')}
               title="设置"
             >
               <OutlineIcon name="settings" variant="rounded" />
@@ -2968,7 +2960,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           <div className="footer-right">
             <button
               className="footer-btn footer-avatar-btn"
-              onClick={() => openSystemWorkspace('profile')}
+              onClick={() => openPanelTab('profile')}
               title={displayName}
             >
               <Avatar
@@ -3374,7 +3366,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                           : null
                       }
                       onPendingFileOpenHandled={clearPendingBrowserFileOpen}
-                      suspendForDownloadPicker={downloadPickerId !== null}
+                      suspendForLibraryPicker={nativeViewsObscured}
                       onSubmitDraft={submitBrowserDraft}
                     />
                   )}
@@ -3435,35 +3427,41 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 selectedTreeNode={selectedTreeNode}
               />
             </div>
-          ) : workspaceDisplayMode === 'system' && activeSystemWorkspaceView !== 'file-labels' ? (
+          ) : workspaceDisplayMode === 'system' && !isLabelTab(activePanel) ? (
             <div className="workspace-pane active">
               <SystemWorkspace
-                activeView={activeSystemWorkspaceView}
+                activeView={activePanel}
                 libraryId={libraryId}
                 onClose={closeSystemWorkspace}
                 onOpenLegacyRoute={openLegacySystemRoute}
-                onOpenView={openSystemWorkspace}
+                onOpenView={openPanelTab}
               />
             </div>
           ) : null}
-          {activeFileLabel && systemWorkspaceTabs.includes('file-labels') && (
-            <RetainedWorkspacePane key={fileLabels.scopeKey} active={fileLabelResultsActive}>
-              <FileLabelResults
-                libraryId={libraryId}
-                accountScope={fileLabels.accountScope}
-                label={activeFileLabel}
-                revision={fileLabels.revision}
-                renderToolbar={controls => fileLabelResultsActive && viewToolbarHost && createPortal(controls, viewToolbarHost)}
-                onOpen={node => openFileLabelPreview(node.id)}
-                onNavigate={cancelLabelPreview}
-                onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
-                onRemove={node => fileLabels.removeLabel(node.id)}
-              />
-            </RetainedWorkspacePane>
-          )}
+          {openLabelKeys.length > 0 && <FileLabelDisplayPreferences libraryId={libraryId} accountScope={fileLabels.accountScope}>
+            {openLabelKeys.map(key => {
+              const label = labelsByKey.get(key);
+              if (!label) return null;
+              const active = workspaceDisplayMode === 'system' && activePanel === key;
+              return <RetainedWorkspacePane key={JSON.stringify([fileLabels.scopeKey, key])} active={active}>
+                <FileLabelResults
+                  libraryId={libraryId}
+                  accountScope={fileLabels.accountScope}
+                  label={label}
+                  revision={fileLabels.revision}
+                  renderToolbar={controls => active && viewToolbarHost && createPortal(controls, viewToolbarHost)}
+                  onOpen={node => openFileLabelPreview(node.id)}
+                  onNavigate={cancelLabelPreview}
+                  onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
+                  onRemove={node => fileLabels.removeLabel(node.id, label.id)}
+                />
+              </RetainedWorkspacePane>;
+            })}
+          </FileLabelDisplayPreferences>}
         </ContentBody>
       </ContentArea>
       {fileLabelPickerFallback}
+      {destinationPicker}
       {fileLabelManagementFallback}
       {/* Electron applies app regions in document order, so this guard follows the toolbar. */}
       <TitlebarSidePanelToggleDragGuard aria-hidden="true" />

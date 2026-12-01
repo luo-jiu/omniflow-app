@@ -4,6 +4,7 @@ const mocks=vi.hoisted(()=>({ open:vi.fn(), close:vi.fn(), layout:vi.fn(), theme
 vi.mock('@/service/plugins/plugin-viewer.api',()=>({pluginViewerApi:mocks}));
 vi.mock('../../session/useViewerSession',()=>({useViewerSession:()=>({capture:mocks.capture,waitForInitialRestore:mocks.wait})}));
 import { PluginViewer } from './index';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 const props={accountScope:'a',libraryId:3,nodeId:99,fileUrl:'https://never-forward.test/file',fileName:'test.csv',fileType:'text' as const,tabId:'node:99',viewerId:'example.csv.table',contentRevision:'v1',loading:false,active:true};
 function render(input=props) { return create(<PluginViewer {...input}/>,{createNodeMock:()=>({getBoundingClientRect:()=>({x:0,y:0,width:500,height:400})})}); }
 function button(tree:ReactTestRenderer,label:string) { return tree.root.findAllByType('button').find(node=>node.children.includes(label))!; }
@@ -12,6 +13,26 @@ beforeEach(()=>{
  vi.stubGlobal('window',{addEventListener:vi.fn(),removeEventListener:vi.fn()});vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
 });
 describe('first-party viewer lifecycle',()=>{
+ it('hides behind the destination picker and restores the same granted client', async () => {
+  const view = (obscured: boolean) => (
+   <LibraryWorkspaceControlsContext.Provider value={{ nativeViewsObscured: obscured }}>
+    <PluginViewer {...props} />
+   </LibraryWorkspaceControlsContext.Provider>
+  );
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(view(false), {
+   createNodeMock: () => ({ getBoundingClientRect: () => ({ x: 0, y: 0, width: 500, height: 400 }) }),
+  }); });
+  await act(async () => button(tree, '允许读取此文件').props.onClick());
+  const id = mocks.open.mock.calls[0][0].clientId;
+  await act(async () => tree.update(view(true)));
+  expect(mocks.layout).toHaveBeenLastCalledWith(id, null);
+  await act(async () => tree.update(view(false)));
+  expect(mocks.layout).toHaveBeenLastCalledWith(id, expect.objectContaining({ width: 500 }));
+  expect(mocks.open).toHaveBeenCalledTimes(1);
+  expect(mocks.close).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+ });
  it('requires explicit file grant and never passes a file URL',async()=>{
   let tree!:ReactTestRenderer;await act(async()=>{tree=render()});expect(mocks.open).not.toHaveBeenCalled();
   await act(async()=>button(tree,'允许读取此文件').props.onClick());expect(mocks.open).toHaveBeenCalledTimes(1);expect(mocks.open.mock.calls[0][0]).not.toHaveProperty('fileUrl');

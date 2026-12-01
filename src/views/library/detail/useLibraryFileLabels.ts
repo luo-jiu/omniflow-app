@@ -9,10 +9,12 @@ import { findFileLabelPreset } from '@/shared/file-label-presets';
 import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, updateNodeTags, type TagItem } from '@/features/tag-management/services/tag.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 
-type CatalogState = { scopeKey: string; tags: TagItem[]; nextCursor?: string };
+type CatalogState = { scopeKey: string; tags: TagItem[]; pagesRead?: number; nextCursor?: string };
 type LabelKey = FileLabelOrderKey;
 type CatalogChanges = Map<LabelKey, TagItem | null>;
+type CatalogRead = { changes: CatalogChanges; openedDuringReload?: Map<number, TagItem> };
 const SIDEBAR_PAGE_SIZE = 24;
+const MAX_QUERY_IDS = 100;
 const EMPTY_ORDER: readonly LabelKey[] = [];
 
 function readLabelOrder(storageKey: string): readonly LabelKey[] {
@@ -28,6 +30,16 @@ function readCustomLabels(libraryId: number, cursor?: string) {
   return queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, limit: SIDEBAR_PAGE_SIZE, cursor });
 }
 
+async function readCustomLabelsById(libraryId: number, ids: number[], isCurrent: () => boolean) {
+  const tags: TagItem[] = [];
+  for (let start = 0; start < ids.length && isCurrent(); start += MAX_QUERY_IDS) {
+    const batch = ids.slice(start, start + MAX_QUERY_IDS);
+    const page = await queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, ids: batch, limit: batch.length });
+    tags.push(...page.entries);
+  }
+  return tags;
+}
+
 function isCustomFileLabel(tag: TagItem) {
   return tag.usage === 'file_label' && !tag.presetKey && !tag.deleted;
 }
@@ -41,7 +53,7 @@ function mergeCatalog(tags: readonly TagItem[], changes: CatalogChanges) {
   return [...merged.values()];
 }
 
-export function useLibraryFileLabels(libraryId: number) {
+export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly LabelKey[] = EMPTY_ORDER) {
   const accountScope = useViewerAccountScope();
   const backendScope = API_CONFIG.BASE_URL;
   const scopeKey = JSON.stringify([accountScope, backendScope, libraryId]);
@@ -49,89 +61,102 @@ export function useLibraryFileLabels(libraryId: number) {
   const savedOrder = useMemo(() => accountScope ? readLabelOrder(orderStorageKey) : EMPTY_ORDER, [accountScope, orderStorageKey]);
   const [orderChange, setOrderChange] = useState<{ scopeKey: string; keys: readonly LabelKey[] }>();
   const order = orderChange?.scopeKey === scopeKey ? orderChange.keys : savedOrder;
-  const [selection, setSelection] = useState<{ scopeKey: string; tag: TagItem }>();
   const [catalog, setCatalog] = useState<CatalogState>();
   const [revision, refresh] = useReducer((current: number) => current + 1, 0);
   const liveScope = useRef<{ key: string }>();
   // Replay writes that finish while a catalog request is in flight over that request's snapshot.
-  const pendingRead = useRef<CatalogChanges | null>(null);
+  const serverRefresh = useRef<Promise<number[] | undefined>>();
+  const pendingRead = useRef<CatalogRead | null>(null);
 
   useLayoutEffect(() => {
     liveScope.current = { key: scopeKey };
     return () => {
       liveScope.current = undefined;
+      serverRefresh.current = undefined;
       pendingRead.current = null;
     };
   }, [scopeKey]);
 
+  const readContext = useRef({ order, openLabelKeys, catalog });
+  useLayoutEffect(() => { readContext.current = { order, openLabelKeys, catalog }; }, [order, openLabelKeys, catalog]);
+
+  const reloadCatalog = useCallback(async (restorePages = false) => {
+    if (!accountScope || liveScope.current?.key !== scopeKey) return;
+    const context = readContext.current;
+    const pagesWanted = restorePages && context.catalog?.scopeKey === scopeKey ? context.catalog.pagesRead ?? 1 : 1;
+    const openIds = context.openLabelKeys.filter((key): key is number => typeof key === 'number');
+    const promoted = context.order.filter((key): key is number => typeof key === 'number').slice(0, SIDEBAR_PAGE_SIZE);
+    const lookupIds = new Set([...openIds, ...promoted]);
+    const read = { changes: new Map<LabelKey, TagItem | null>(), openedDuringReload: new Map<number, TagItem>() };
+    pendingRead.current = read;
+    const isCurrent = () => pendingRead.current === read;
+    try {
+      const [presets, first, saved] = await Promise.all([
+        readFileLabelPresets(libraryId),
+        readCustomLabels(libraryId),
+        readCustomLabelsById(libraryId, [...lookupIds], isCurrent),
+      ]);
+      let page = first;
+      const custom = [...page.entries];
+      let pagesRead = 1;
+      while (pagesRead < pagesWanted && page.hasMore && page.nextCursor && isCurrent()) {
+        const cursor = page.nextCursor;
+        page = await readCustomLabels(libraryId, cursor);
+        if (page.hasMore && page.nextCursor === cursor) throw new Error('标签列表分页没有前进');
+        custom.push(...page.entries);
+        pagesRead += 1;
+      }
+      if (!isCurrent()) return;
+      // A picker can open an off-page tag after this reload captured the IDs to verify.
+      const newOpens = [...read.openedDuringReload.values()].filter(tag => !lookupIds.has(tag.id));
+      const tags = mergeCatalog([...newOpens, ...presets.filter(tag => tag.enabled !== 0), ...custom.filter(isCustomFileLabel), ...saved.filter(isCustomFileLabel)], read.changes);
+      setCatalog({ scopeKey, tags, pagesRead, nextCursor: page.hasMore ? page.nextCursor : undefined });
+      const present = new Set(tags.map(tag => tag.id));
+      const stillOpen = new Set(readContext.current.openLabelKeys);
+      return openIds.filter(id => stillOpen.has(id) && !present.has(id));
+    } finally {
+      if (isCurrent()) pendingRead.current = null;
+    }
+  }, [accountScope, libraryId, scopeKey]);
+
   useEffect(() => {
-    if (!accountScope) return;
-    const changes: CatalogChanges = new Map();
-    pendingRead.current = changes;
-    // Restore promoted labels even when their IDs are outside the first catalog page.
-    const savedIds = savedOrder.filter((key): key is number => typeof key === 'number').slice(0, SIDEBAR_PAGE_SIZE);
-    void Promise.all([
-      readFileLabelPresets(libraryId),
-      readCustomLabels(libraryId),
-      savedIds.length ? queryLibraryTags({ libraryId, usage: 'file_label', enabled: true, ids: savedIds, limit: savedIds.length })
-        .then(page => page.entries).catch(error => {
-          runtimeLogger.warn('资料库标签顺序读取失败:', error);
-          return [];
-        }) : [],
-    ]).then(([presets, page, savedTags]) => {
-      if (pendingRead.current !== changes) return;
-      const tags = [
-        ...presets.filter(tag => tag.enabled !== 0),
-        ...[...page.entries, ...savedTags].filter(isCustomFileLabel),
-      ];
-      setCatalog({ scopeKey, tags: mergeCatalog(tags, changes), nextCursor: page.hasMore ? page.nextCursor : undefined });
-    }).catch(error => {
-      if (pendingRead.current === changes) runtimeLogger.warn('资料库文件标签加载失败:', error);
-    }).finally(() => {
-      if (pendingRead.current === changes) pendingRead.current = null;
-    });
-    return () => {
-      if (pendingRead.current === changes) pendingRead.current = null;
-    };
-  }, [accountScope, libraryId, savedOrder, scopeKey]);
+    void reloadCatalog().catch(error => runtimeLogger.warn('资料库文件标签加载失败:', error));
+  }, [reloadCatalog]);
 
   const nextCursor = catalog?.scopeKey === scopeKey ? catalog.nextCursor : undefined;
   const loadMore = useCallback(async () => {
-    if (!accountScope || !nextCursor || pendingRead.current) return;
+    if (!accountScope || liveScope.current?.key !== scopeKey || !nextCursor || pendingRead.current) return;
     const changes: CatalogChanges = new Map();
-    pendingRead.current = changes;
+    const read = { changes };
+    pendingRead.current = read;
     try {
       const page = await readCustomLabels(libraryId, nextCursor);
-      if (pendingRead.current !== changes) return;
+      if (pendingRead.current !== read) return;
       if (page.hasMore && page.nextCursor === nextCursor) throw new Error('标签列表分页没有前进');
       setCatalog(previous => {
         if (previous?.scopeKey !== scopeKey || previous.nextCursor !== nextCursor) return previous;
         const tags = mergeCatalog([...previous.tags, ...page.entries.filter(isCustomFileLabel)], changes);
-        return { ...previous, tags, nextCursor: page.hasMore ? page.nextCursor : undefined };
+        return { ...previous, tags, pagesRead: (previous.pagesRead ?? 1) + 1, nextCursor: page.hasMore ? page.nextCursor : undefined };
       });
     } catch (error) {
-      if (pendingRead.current !== changes) return;
+      if (pendingRead.current !== read) return;
       runtimeLogger.warn('资料库文件标签续页失败:', error);
       setCatalog(previous => {
         if (previous?.scopeKey !== scopeKey || previous.nextCursor !== nextCursor) return previous;
         return { ...previous, nextCursor: undefined };
       });
     } finally {
-      if (pendingRead.current === changes) pendingRead.current = null;
+      if (pendingRead.current === read) pendingRead.current = null;
     }
   }, [accountScope, libraryId, nextCursor, scopeKey]);
 
-  const catalogLabels = catalog?.scopeKey === scopeKey ? catalog.tags : resolveFileLabelPresets(libraryId);
-  const chosen = selection?.scopeKey === scopeKey ? selection.tag : null;
-  const currentLabel = chosen && catalogLabels.find(tag => chosen.presetKey ? tag.presetKey === chosen.presetKey : tag.id === chosen.id);
-  const activeLabel = currentLabel || chosen;
   const labels = useMemo(() => {
     const ranks = new Map(order.map((key, index) => [key, index]));
-    const tags = chosen && !chosen.presetKey && !currentLabel ? [...catalogLabels, chosen] : [...catalogLabels];
+    const tags = catalog?.scopeKey === scopeKey ? [...catalog.tags] : resolveFileLabelPresets(libraryId);
     return tags.sort((left, right) => (ranks.get(getFileLabelOrderKey(left)) ?? order.length) - (ranks.get(getFileLabelOrderKey(right)) ?? order.length)
       || Number(Boolean(right.presetKey)) - Number(Boolean(left.presetKey))
       || (left.presetKey ? 0 : left.id - right.id));
-  }, [catalogLabels, chosen, currentLabel, order]);
+  }, [catalog, scopeKey, libraryId, order]);
   const quickLabels = useMemo(() => labels.slice(0, QUICK_FILE_LABEL_COUNT), [labels]);
   const reorderLabel = useCallback((source: LabelKey, target: LabelKey) => {
     if (!accountScope || source === target) return;
@@ -143,14 +168,6 @@ export function useLibraryFileLabels(libraryId: number) {
     setOrderChange({ scopeKey, keys: next });
     try { localStorage.setItem(orderStorageKey, JSON.stringify(next)); } catch { /* Keep the current session order. */ }
   }, [accountScope, labels, order, orderStorageKey, scopeKey]);
-  const selectLabel = useCallback((tag: TagItem) => {
-    if (tag.libraryId === libraryId) setSelection({ scopeKey, tag });
-  }, [libraryId, scopeKey]);
-
-  const clearLabel = useCallback((id: number) => {
-    setSelection(previous => previous?.scopeKey === scopeKey && previous.tag.id === id ? undefined : previous);
-  }, [scopeKey]);
-
   const publishChange = useCallback((nodeIds: readonly number[]) => {
     if (!accountScope) return;
     const event = { accountScope, backendScope, libraryId, affectedParentIds: [], fileLabelsChanged: true };
@@ -163,8 +180,26 @@ export function useLibraryFileLabels(libraryId: number) {
     publishChange(nodeIds);
   }, [publishChange]);
 
+  const refreshFromServer = useCallback(() => {
+    const scope = liveScope.current;
+    // A manual refresh in flight may predate the version just observed. Read again after it settles.
+    const previous = serverRefresh.current;
+    const pending = (async () => {
+      if (previous) await previous.catch(() => undefined);
+      if (scope?.key !== scopeKey || liveScope.current !== scope) return;
+      const removedIds = await reloadCatalog(true);
+      if (!scope || liveScope.current !== scope) return;
+      onChanged([]);
+      return removedIds;
+    })().finally(() => {
+      if (serverRefresh.current === pending) serverRefresh.current = undefined;
+    });
+    serverRefresh.current = pending;
+    return pending;
+  }, [onChanged, reloadCatalog, scopeKey]);
+
   const editCatalog = useCallback((key: LabelKey, tag: TagItem | null) => {
-    pendingRead.current?.set(key, tag);
+    pendingRead.current?.changes.set(key, tag);
     const changes: CatalogChanges = new Map([[key, tag]]);
     setCatalog(previous => {
       const current = previous?.scopeKey === scopeKey ? previous : { scopeKey, tags: resolveFileLabelPresets(libraryId) };
@@ -172,11 +207,23 @@ export function useLibraryFileLabels(libraryId: number) {
     });
   }, [libraryId, scopeKey]);
 
+  const rememberLabel = useCallback((tag: TagItem) => {
+    if (liveScope.current?.key !== scopeKey || !accountScope || tag.libraryId !== libraryId) return;
+    const key = getFileLabelOrderKey(tag);
+    if (isCustomFileLabel(tag)) pendingRead.current?.openedDuringReload?.set(tag.id, tag);
+    setCatalog(previous => {
+      const current = previous?.scopeKey === scopeKey ? previous : { scopeKey, tags: resolveFileLabelPresets(libraryId) };
+      const known = current.tags.find(item => getFileLabelOrderKey(item) === key);
+      if (known && (known.id > 0 || tag.id <= 0)) return previous;
+      return { ...current, tags: mergeCatalog(current.tags, new Map([[key, tag]])) };
+    });
+  }, [accountScope, libraryId, scopeKey]);
+
   const onCreated = useCallback((tag: TagItem) => {
-    if (tag.libraryId !== libraryId) return;
+    if (tag.libraryId !== libraryId || liveScope.current?.key !== scopeKey) return;
     editCatalog(tag.presetKey ?? tag.id, tag);
     onChanged([]);
-  }, [editCatalog, libraryId, onChanged]);
+  }, [editCatalog, libraryId, onChanged, scopeKey]);
 
   const renameLabel = useCallback(async (tag: TagItem, name: string) => {
     const scope = liveScope.current;
@@ -187,7 +234,6 @@ export function useLibraryFileLabels(libraryId: number) {
       throw new Error('无法核对标签名称，请刷新后确认');
     }
     editCatalog(tag.id, updated);
-    setSelection(previous => previous?.scopeKey === scopeKey && previous.tag.id === tag.id ? { scopeKey, tag: updated } : previous);
     publishChange([]);
   }, [accountScope, editCatalog, libraryId, publishChange, scopeKey]);
 
@@ -201,15 +247,16 @@ export function useLibraryFileLabels(libraryId: number) {
     return true;
   }, [accountScope, editCatalog, libraryId, publishChange, scopeKey]);
 
-  const removeLabel = useCallback(async (nodeId: number) => {
-    if (!activeLabel || activeLabel.id <= 0) return;
-    await updateNodeTags(nodeId, { libraryId, addTagIds: [], removeTagIds: [activeLabel.id] });
-    publishChange([nodeId]);
-  }, [activeLabel, libraryId, publishChange]);
+  const removeLabel = useCallback(async (nodeId: number, tagId: number) => {
+    const scope = liveScope.current;
+    if (scope?.key !== scopeKey || !accountScope || tagId <= 0) return;
+    await updateNodeTags(nodeId, { libraryId, addTagIds: [], removeTagIds: [tagId] });
+    if (liveScope.current === scope) publishChange([nodeId]);
+  }, [accountScope, libraryId, publishChange, scopeKey]);
 
   return {
-    accountScope, scopeKey,
-    activeLabel, labels, quickLabels, reorderLabel, clearLabel, deleteLabel, onChanged, onCreated, removeLabel, renameLabel, revision, selectLabel,
+    accountScope, scopeKey, refreshFromServer,
+    labels, quickLabels, reorderLabel, rememberLabel, deleteLabel, onChanged, onCreated, removeLabel, renameLabel, revision,
     hasMore: Boolean(nextCursor), loadMore,
   };
 }

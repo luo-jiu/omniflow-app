@@ -6,6 +6,7 @@ export const EFFECT_CSS_VARIABLES = Object.freeze({
   'shadow.soft': '--app-shadow-soft',
   'radius.small': '--app-radius-small',
   'radius.medium': '--app-radius-medium',
+  'radius.surfaceLarge': '--app-radius-surface-large',
   'radius.large': '--app-radius-large',
 } as const);
 export interface ShadowLayer {
@@ -20,6 +21,7 @@ export interface ThemeEffects {
   readonly 'shadow.soft': readonly ShadowLayer[];
   readonly 'radius.small': number;
   readonly 'radius.medium': number;
+  readonly 'radius.surfaceLarge': number;
   readonly 'radius.large': number | 'pill';
 }
 export type EffectToken = keyof ThemeEffects;
@@ -33,7 +35,7 @@ function defaultEffects(mode: ResolvedThemeMode): ThemeEffects {
   return Object.freeze({
     'shadow.default': layer(dark ? 4 : 3, dark ? 0.3 : 0.06),
     'shadow.soft': layer(2, dark ? 0.2 : 0.04),
-    'radius.small': 5, 'radius.medium': 10, 'radius.large': 'pill',
+    'radius.small': 5, 'radius.medium': 10, 'radius.surfaceLarge': 16, 'radius.large': 'pill',
   });
 }
 export const DEFAULT_THEME_EFFECTS = Object.freeze({ light: defaultEffects('light'), dark: defaultEffects('dark') });
@@ -85,6 +87,7 @@ export function effectsToCss(effects: ThemeEffects): Readonly<Record<string, str
     '--app-shadow-soft': shadow(effects['shadow.soft']),
     '--app-radius-small': `${effects['radius.small']}px`,
     '--app-radius-medium': `${effects['radius.medium']}px`,
+    '--app-radius-surface-large': `${effects['radius.surfaceLarge']}px`,
     '--app-radius-large': effects['radius.large'] === 'pill' ? '999px' : `${effects['radius.large']}px`,
   });
 }

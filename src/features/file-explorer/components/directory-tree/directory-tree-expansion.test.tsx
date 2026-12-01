@@ -6,7 +6,8 @@ import type { NativeDirectoryMenuRequest, NativeDirectoryMenuResult } from '@/sh
 import { DirectoryTreeToolbar } from './DirectoryTreeToolbar';
 import DirectoryTree, { type DirectoryTreeHandle } from './index';
 
-const { fetchNodeDetailById, toastError } = vi.hoisted(() => ({
+const { copyLibraryNode, fetchNodeDetailById, toastError } = vi.hoisted(() => ({
+  copyLibraryNode: vi.fn(),
   fetchNodeDetailById: vi.fn(),
   toastError: vi.fn(),
 }));
@@ -34,6 +35,7 @@ vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNode
 vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: {} }));
 vi.mock('../../services/file.api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/file.api')>(),
+  copyLibraryNode,
   fetchNodeDetailById,
 }));
 vi.mock('@/utils/runtimeLogger', () => ({
@@ -43,7 +45,7 @@ vi.mock('@/features/file-explorer/components/migration-dialog', () => ({ default
 
 const libraryId = 3;
 const rootNodeId = 100;
-const child = { id: 11, key: '9:11', parentId: 9, name: 'Page 1', type: 'file', isLeaf: true };
+const child = { id: 11, key: '9:11', parentId: 9, name: 'Page 1', type: 'file', ext: 'txt', isLeaf: true };
 const folder = {
   id: 9, key: '100:9', parentId: rootNodeId, type: 'dir', name: 'Folder', isLeaf: false,
   builtInType: 'DEF', archiveMode: 0, children: [] as Array<typeof child>, loaded: false,
@@ -54,11 +56,13 @@ const selectionChanged = vi.fn();
 let resetChildren: () => void;
 let view: ReactTestRenderer | undefined;
 
-function TreeFixture({ comic = false, treeRef, renderToolbar, onCreateFileLabel }: {
+function TreeFixture({ comic = false, treeRef, renderToolbar, onCreateFileLabel, onRefreshNode, onPickFileDestination }: {
   comic?: boolean;
   treeRef?: React.Ref<DirectoryTreeHandle>;
   renderToolbar?: React.ComponentProps<typeof DirectoryTree>['renderToolbar'];
   onCreateFileLabel?: () => void;
+  onRefreshNode?: React.ComponentProps<typeof DirectoryTree>['onRefreshNode'];
+  onPickFileDestination?: React.ComponentProps<typeof DirectoryTree>['onPickFileDestination'];
 }) {
   const initial = comic
     ? { ...folder, name: 'Comic', builtInType: 'COMIC', children: [child], loaded: true }
@@ -72,6 +76,8 @@ function TreeFixture({ comic = false, treeRef, renderToolbar, onCreateFileLabel 
       treeRef={treeRef}
       renderToolbar={renderToolbar}
       onCreateFileLabel={onCreateFileLabel}
+      onRefreshNode={onRefreshNode}
+      onPickFileDestination={onPickFileDestination}
       libraryTitle="联测资料库"
       treeData={[node]}
       expandedKeys={expandedKeys}
@@ -165,6 +171,26 @@ it('restores the arrow and permits a retry after the folder read fails', async (
   expect(mockRead).toHaveBeenCalledTimes(2);
 });
 
+it('uses the deepest expanded branch for indentation even when folded descendants retain their keys', async () => {
+  const deepChild = { ...folder, id: 12, parentId: 10, key: '10:12', loaded: true, children: [{ ...child, parentId: 12, key: '12:11' }] };
+  const deepRoot = { ...folder, id: 10, key: '100:10', loaded: true, children: [deepChild] };
+  const shallowRoot = { ...folder, loaded: true, children: [{ ...child, key: '9:13', id: 13 }] };
+  const treeData = [shallowRoot, deepRoot];
+  const render = (expandedKeys: string[]) => <DirectoryTree
+    treeData={treeData} expandedKeys={expandedKeys} libraryId={libraryId} rootNodeId={rootNodeId}
+    onExpand={vi.fn()} onDoubleClick={openViewer} ensureTreeChildForLocate={vi.fn()} expandTreePathForLocate={vi.fn()}
+    sidePanelReady={false}
+  />;
+  const visibleDepth = () => view!.root.findByProps({ className: 'custom-tree-wrapper' }).props.style['--tree-visible-depth'];
+
+  await act(async () => { view = create(render([shallowRoot.key, deepRoot.key, deepChild.key])); });
+  expect(visibleDepth()).toBe(2);
+  act(() => view!.update(render([shallowRoot.key, deepChild.key])));
+  expect(visibleDepth()).toBe(1);
+  act(() => view!.update(render([deepChild.key])));
+  expect(visibleDepth()).toBe(0);
+});
+
 it('hides the original tree and the arrow again after collapsing a built-in folder opened by locate', async () => {
   fetchNodeDetailById
     .mockResolvedValueOnce({ ...child, libraryId })
@@ -232,9 +258,10 @@ it('opens the same root menu from the toolbar and blank space at the event coord
     .mockResolvedValue({ type: 'cancel' });
   window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
   const onCreateFileLabel = vi.fn();
+  const onRefreshNode = vi.fn();
   const noop = () => {};
   await act(async () => {
-    view = create(<TreeFixture onCreateFileLabel={onCreateFileLabel}
+    view = create(<TreeFixture onRefreshNode={onRefreshNode} onCreateFileLabel={onCreateFileLabel}
       renderToolbar={(_selection, _expanded, openRootMenu) => <DirectoryTreeToolbar
         groupRef={null}
         onOpenCreateMenu={openRootMenu}
@@ -262,7 +289,7 @@ it('opens the same root menu from the toolbar and blank space at the event coord
   expect(open).toHaveBeenCalledTimes(3);
   expect(menu).toMatchObject({ x: 127, y: 18 });
   expect(menu.items.map(item => item.key)).toEqual([
-    'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder',
+    'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'refresh',
   ]);
   expect(open.mock.calls[1][0]).toEqual({ ...menu, requestId: expect.any(String) });
   expect(open.mock.calls[2][0]).toEqual({ ...menu, requestId: expect.any(String) });
@@ -277,4 +304,63 @@ it('opens the same root menu from the toolbar and blank space at the event coord
   }));
   expect(open.mock.lastCall?.[0]).toMatchObject({ x: 120, y: 32 });
   expect(onCreateFileLabel).toHaveBeenCalledOnce();
+
+  open.mockResolvedValueOnce({ type: 'action', key: 'refresh' });
+  await act(async () => tree.props.onContextMenu(event));
+  expect(onRefreshNode).toHaveBeenCalledWith(expect.objectContaining({ id: rootNodeId, key: 'root' }));
+});
+
+it('copies a collapsed folder recursively without loading its children into the tree', async () => {
+  const open = vi.fn().mockResolvedValue({ type: 'action', key: 'copy-to' });
+  window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
+  const pick = vi.fn().mockResolvedValue({ id: rootNodeId, pathLabel: '/' });
+  copyLibraryNode.mockResolvedValueOnce({ node: { id: 55 } });
+  await act(async () => { view = create(<TreeFixture onPickFileDestination={pick} />); });
+  const row = view!.root.findByProps({ 'data-node-key': folder.key });
+  await act(async () => row.props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  expect(pick).toHaveBeenCalledWith({
+    operation: 'copy', sourceFolderId: folder.id, currentParentId: rootNodeId, sourceName: folder.name,
+  });
+  expect(copyLibraryNode).toHaveBeenCalledWith({
+    libraryId, nodeId: folder.id, parentId: rootNodeId, conflictPolicy: 'auto_rename', recursive: true,
+  });
+  expect(mockRead).not.toHaveBeenCalled();
+});
+
+it('copies a nested file path with or without the repository namespace', async () => {
+  const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+  vi.stubGlobal('navigator', { clipboard });
+  const open = vi.fn()
+    .mockResolvedValueOnce({ type: 'action', key: 'copy-path' })
+    .mockResolvedValueOnce({ type: 'action', key: 'copy-library-path' });
+  window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
+  await act(async () => { view = create(<TreeFixture />); });
+  await clickArrow();
+  const row = view!.root.findByProps({ 'data-node-key': child.key });
+  const event = { clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {} };
+  await act(async () => row.props.onContextMenu(event));
+  await act(async () => row.props.onContextMenu(event));
+  expect(clipboard.writeText.mock.calls).toEqual([
+    ['/Folder/Page 1.txt'],
+    ['联测资料库:///Folder/Page 1.txt'],
+  ]);
+});
+
+it('discards a destination confirmed after the source tree unmounts', async () => {
+  const open = vi.fn().mockResolvedValue({ type: 'action', key: 'copy-to' });
+  window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
+  let confirm!: (destination: { id: number; pathLabel: string }) => void;
+  const pick = vi.fn(() => new Promise<{ id: number; pathLabel: string }>(resolve => { confirm = resolve; }));
+  await act(async () => { view = create(<TreeFixture onPickFileDestination={pick} />); });
+  await clickArrow();
+  const row = view!.root.findByProps({ 'data-node-key': child.key });
+  await act(async () => row.props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  expect(pick).toHaveBeenCalledWith({ operation: 'copy', currentParentId: folder.id, sourceName: 'Page 1.txt' });
+  act(() => { view!.unmount(); view = undefined; });
+  await act(async () => confirm({ id: rootNodeId, pathLabel: '/' }));
+  expect(copyLibraryNode).not.toHaveBeenCalled();
 });

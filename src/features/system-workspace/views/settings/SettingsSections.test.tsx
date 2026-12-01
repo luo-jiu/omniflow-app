@@ -5,7 +5,7 @@ import SettingsSections from './SettingsSections';
 afterEach(() => vi.unstubAllGlobals());
 
 function mount(initialCategory = 'appearance', reducedMotion = false) {
-  const ids = ['appearance', 'general', 'files', 'browser', 'plugins', 'about'];
+  const ids = ['appearance', 'general', 'personalization', 'files', 'browser', 'plugins', 'about'];
   const positions = ids.map((_, index) => 24 + index * 300);
   let resize!: () => void;
   let scrollListener!: () => void;
@@ -24,7 +24,7 @@ function mount(initialCategory = 'appearance', reducedMotion = false) {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   vi.stubGlobal('window', { matchMedia: () => ({ matches: reducedMotion }) });
   const scroller = {
-    scrollTop: 0, clientHeight: 600, scrollHeight: 2100,
+    scrollTop: 0, clientHeight: 600, scrollHeight: 2400,
     style: { setProperty: vi.fn() },
     scrollTo: vi.fn(),
     getBoundingClientRect: () => ({ top: 100 }),
@@ -58,11 +58,13 @@ function mount(initialCategory = 'appearance', reducedMotion = false) {
 describe('Settings continuous navigation', () => {
   it('keeps every section mounted and follows scrolling in both directions, including the bottom', () => {
     const view = mount();
-    expect(view.renderer.root.findAllByType('section')).toHaveLength(6);
+    expect(view.renderer.root.findAllByType('section')).toHaveLength(7);
     expect(view.active()).toBe('外观');
     view.scroll(620);
+    expect(view.active()).toBe('个性化');
+    view.scroll(920);
     expect(view.active()).toBe('文件与存储');
-    view.scroll(1500);
+    view.scroll(1800);
     expect(view.active()).toBe('关于与更新');
     view.scroll(300);
     expect(view.active()).toBe('通用');
@@ -71,20 +73,20 @@ describe('Settings continuous navigation', () => {
 
   it('scrolls only the content pane and respects reduced motion', () => {
     const view = mount('appearance', true);
-    act(() => view.renderer.root.findAllByType('button')[3].props.onClick());
-    expect(view.scroller.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: 'auto' });
-    expect(view.renderer.root.findAllByType('section')).toHaveLength(6);
+    act(() => view.renderer.root.findAllByType('button')[2].props.onClick());
+    expect(view.scroller.scrollTo).toHaveBeenCalledWith({ top: 600, behavior: 'auto' });
+    expect(view.renderer.root.findAllByType('section')).toHaveLength(7);
     act(() => view.renderer.unmount());
   });
 
   it('restores the category after a management page and remeasures changed section heights', () => {
     const view = mount('files');
-    expect(view.scroller.scrollTop).toBe(600);
+    expect(view.scroller.scrollTop).toBe(900);
     expect(view.active()).toBe('文件与存储');
-    view.positions[3] += 100;
+    view.positions[4] += 100;
     view.resize();
-    act(() => view.renderer.root.findAllByType('button')[3].props.onClick());
-    expect(view.scroller.scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' });
+    act(() => view.renderer.root.findAllByType('button')[4].props.onClick());
+    expect(view.scroller.scrollTo).toHaveBeenCalledWith({ top: 1300, behavior: 'smooth' });
     act(() => view.renderer.unmount());
   });
 

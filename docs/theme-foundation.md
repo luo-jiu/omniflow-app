@@ -34,7 +34,9 @@
 
 ## 3. 新页面使用方式
 
-新页面优先复用已有业务控件；需要原生基础控件时直接使用以下入口：
+新增或调整常用控件时，先在 `components/ui` 和现有同类入口查找可复用的实现。相同交互直接复用。业务选项、图标或状态通过已有扩展点传入。需要独立实现时，沿用同类控件的尺寸、间距、圆角、图标槽与交互反馈，并复用共享主题样式。下拉选择的具体样式见[显示基线](ui-display-readability-baseline.md#69-下拉选择)。
+
+需要原生基础控件时，从通用主题基础导入：
 
 ```tsx
 import { ThemeSurface, ThemeText, ThemeSelectableButton } from '@/components/ui/theme-foundation';

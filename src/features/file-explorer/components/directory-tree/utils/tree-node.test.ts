@@ -29,6 +29,11 @@ describe('buildNodeLogicalPath', () => {
   it('keeps the known target name when an ancestor is not loaded', () => {
     expect(buildNodeLogicalPath([], { id: 12, parentId: 11, label: '提示词' }, 1)).toBe('/提示词');
   });
+
+  it('includes the stored extension when the tree hides it', () => {
+    const file = { id: 13, parentId: 12, type: 'file', label: '草稿', data: { rawName: '草稿', rawExt: 'md' } };
+    expect(buildNodeLogicalPath(nestedTree, file, 1)).toBe('/文档/提示词/草稿.md');
+  });
 });
 
 describe('areLoadedFileNodes', () => {

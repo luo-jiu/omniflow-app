@@ -110,6 +110,10 @@ const dark: Palette = {
   },
 };
 
+export function getMinimalFolderAccent(kind: typeof folderBadges[number], mode: IconMode): string {
+  return (mode === 'dark' ? dark : light).accents[kind];
+}
+
 function renderPaths(paths: readonly string[]): string {
   return paths.map(path => `<path d="${path}"/>`).join('');
 }

@@ -1,4 +1,5 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import { pluginViewerApi } from '@/service/plugins/plugin-viewer.api';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { toPluginThemeSnapshot } from '@/features/appearance/plugin-theme';
@@ -9,6 +10,13 @@ import type { PluginViewerSnapshot } from '@/shared/plugin-viewer';
 export function PluginViewer(props: FileDispatcherProps) {
   const directory = props.fileType === 'comic';
   const appearance = useContext(AppearanceViewContext);
+  const { nativeViewsObscured = false } = useLibraryWorkspaceControls();
+  const obscured = useRef(nativeViewsObscured);
+  const layoutView = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    obscured.current = nativeViewsObscured;
+    layoutView.current?.();
+  }, [nativeViewsObscured]);
   const scopeKey = JSON.stringify([props.accountScope, props.libraryId, props.nodeId, props.viewerId, props.contentRevision]);
   const [grantScope, setGrantScope] = useState<string | null>(null);
   const granted = grantScope === scopeKey; const [retry, setRetry] = useState(0);
@@ -38,8 +46,12 @@ export function PluginViewer(props: FileDispatcherProps) {
       if (event.type === 'state') { snapshot.current = event.snapshot; capture.current(); }
       else if (event.reason !== 'closed') setFatal(true);
     });
-    const layout = () => { if (cancelled || !container.current) return; const rect = container.current.getBoundingClientRect();
-      void pluginViewerApi.layout(id, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }); };
+    const layout = () => {
+      if (cancelled || !container.current) return;
+      const rect = container.current.getBoundingClientRect();
+      void pluginViewerApi.layout(id, obscured.current ? null : { x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    };
+    layoutView.current = layout;
     const observer = new ResizeObserver(layout); if (container.current) observer.observe(container.current);
     window.addEventListener('resize', layout); window.addEventListener('scroll', layout, true);
     void waitForInitialRestore().then(async () => {
@@ -50,7 +62,7 @@ export function PluginViewer(props: FileDispatcherProps) {
       if (!result.ok) setStatus(result.code === 'FORBIDDEN' ? '当前文件读取被拒绝，请检查账号和资料库权限。' : result.code === 'CONTENT_CHANGED' ? '文件已变化，请重新打开。' : '插件查看器暂不可用，请重试或切回内置查看器。');
       else { setStatus(''); layout(); }
     }).catch(() => { if (!cancelled) setStatus('无法启动插件查看器，请重试。'); });
-    return () => { cancelled = true; observer.disconnect(); window.removeEventListener('resize', layout); window.removeEventListener('scroll', layout, true); unsubscribe(); capture.current(); void pluginViewerApi.close(id); if (clientId.current === id) clientId.current = null; };
+    return () => { cancelled = true; layoutView.current = null; observer.disconnect(); window.removeEventListener('resize', layout); window.removeEventListener('scroll', layout, true); unsubscribe(); capture.current(); void pluginViewerApi.close(id); if (clientId.current === id) clientId.current = null; };
   }, [granted, active, retry, props.accountScope, props.libraryId, props.nodeId, props.viewerId, props.reloadToken, props.contentRevision, waitForInitialRestore]);
   useEffect(() => { if (clientId.current) void pluginViewerApi.theme(clientId.current, theme); }, [theme]);
   if (fatal) throw new Error('Isolated viewer stopped');

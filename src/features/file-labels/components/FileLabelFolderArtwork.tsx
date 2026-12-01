@@ -1,6 +1,6 @@
-import { Fragment } from 'react';
 import styled from 'styled-components';
 import libraryFolderImage from '@/assets/images/library-folder-windows11.png';
+import { VideoCollectionArtwork } from './VideoCollectionArtwork';
 import { MediaArtwork } from './file-label-folder-artwork.styles';
 
 const OrdinaryFolder = styled.span`
@@ -63,14 +63,10 @@ export function getFileLabelFolderArtwork(
       </span>);
       break;
     case 'VIDEO':
-      artwork = (archive ? photoLayers : [0]).map(index => <Fragment key={index}>
-        {index === 0 && <span className="optical-disc" />}
-        <span className="video-case" data-layer={index}>{cover(index)}</span>
-      </Fragment>);
-      break;
+      return <VideoCollectionArtwork archive={archive} covers={urls.map((_, index) => cover(index))} />;
     case 'ASMR':
       artwork = collectionLayers.map(index => <span key={index} className="cassette" data-layer={index}>
-        <span className="cassette-label">{cover(index)}<span className="reels" /></span>
+        <span className="cassette-label">{cover(index)}</span>
       </span>);
       break;
     case 'GALLERY':

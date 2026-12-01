@@ -6,6 +6,7 @@ import {
   DIRECTORY_MENU_OPEN_CHANNEL,
   FILE_LABEL_PALETTE_LIMIT,
   getFileLabelPaletteEntries,
+  type BuiltInTypePaletteEntry,
   type DirectoryMenuIcon,
   type DirectoryMenuIconTheme,
   type NativeDirectoryMenuItem,
@@ -14,8 +15,10 @@ import {
 } from '../../src/shared/directory-menu';
 import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-action-icons';
 import { findFileLabelPreset, getFileLabelPresetAction } from '../../src/shared/file-label-presets';
-import { getDirectoryMenuActionIcon, getDirectoryMenuIcon, getFileLabelMenuIcon } from './directoryMenuIcons';
-import { preloadFileLabelMenu, prepareFileLabelMenu } from '../platform/macos/fileLabelMenu';
+import {
+  getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
+} from './directoryMenuIcons';
+import { preloadFileLabelMenu, prepareDirectoryMenuPalettes } from '../platform/macos/fileLabelMenu';
 
 const MAX_ITEMS = 256;
 const MAX_DEPTH = 5;
@@ -81,6 +84,13 @@ function paletteItemCount(item: Record<string, unknown>): number {
   return checked.size === item.checkedPresets.length && [...checked].every(findFileLabelPreset) ? FILE_LABEL_PALETTE_LIMIT : 0;
 }
 
+function isBuiltInTypeEntry(value: unknown): value is BuiltInTypePaletteEntry {
+  return record(value) && hasOnlyKeys(value, ['key', 'label', 'icon', 'checked', 'disabled'])
+    && isDirectoryMenuIcon(value.icon) && value.key === `built-in-type-${value.icon.toLowerCase()}`
+    && validText(value.label, MAX_LABEL_LENGTH) && typeof value.checked === 'boolean'
+    && (value.disabled === undefined || typeof value.disabled === 'boolean');
+}
+
 function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
   if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items'])
     || !isRequestId(value.requestId) || typeof value.x !== 'number' || !Number.isFinite(value.x)
@@ -89,6 +99,7 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
 
   let total = 0;
   let hasPalette = false;
+  let hasBuiltInTypePalette = false;
   const actions = new Set<string>();
   function validItems(items: unknown, depth: number): boolean {
     if (depth > MAX_DEPTH || !Array.isArray(items) || !items.length || items.length > MAX_ITEMS - total) return false;
@@ -108,6 +119,20 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
         hasPalette = true;
         continue;
       }
+      if (item.type === 'built-in-type-palette') {
+        if (hasBuiltInTypePalette || depth !== 1 || item.key !== 'quick-built-in-types'
+          || !hasOnlyKeys(item, ['key', 'type', 'entries']) || !Array.isArray(item.entries)
+          || !item.entries.length || item.entries.length > DIRECTORY_MENU_FOLDER_ICONS.length
+          || !item.entries.every(isBuiltInTypeEntry)) return false;
+        total += item.entries.length;
+        if (total > MAX_ITEMS || item.entries.filter(entry => entry.checked).length > 1) return false;
+        for (const { key } of item.entries) {
+          if (actions.has(key)) return false;
+          actions.add(key);
+        }
+        hasBuiltInTypePalette = true;
+        continue;
+      }
       if (!validText(item.label, MAX_LABEL_LENGTH)) return false;
       if (item.actionIcon !== undefined && (depth !== 1 || typeof item.actionIcon !== 'string'
         || !Object.prototype.hasOwnProperty.call(DIRECTORY_MENU_ACTION_PATHS, item.actionIcon))) return false;
@@ -115,10 +140,12 @@ function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
         if (!hasOnlyKeys(item, ['key', 'label', 'children', 'actionIcon']) || !validItems(item.children, depth + 1)) return false;
         continue;
       }
-      if (!hasOnlyKeys(item, ['key', 'label', 'checked', 'disabled', 'icon', 'actionIcon'])
+      if (!hasOnlyKeys(item, ['key', 'label', 'checked', 'disabled', 'icon', 'actionIcon', 'archiveIconType'])
         || (item.checked !== undefined && typeof item.checked !== 'boolean')
         || (item.disabled !== undefined && typeof item.disabled !== 'boolean')
         || (item.icon !== undefined && !isDirectoryMenuIcon(item.icon))
+        || (item.archiveIconType !== undefined && (item.key !== 'archive-mode-off' || item.actionIcon !== 'archive-mode'
+          || !isDirectoryMenuIcon(item.archiveIconType) || item.archiveIconType === 'DEF'))
         || actions.has(item.key) || PRESET_LABEL_ACTION.test(item.key) || item.key.startsWith('file-label-custom:')) return false;
       actions.add(item.key);
     }
@@ -136,6 +163,17 @@ function menuTemplate(
   return items.map(item => {
     if ('type' in item) {
       if (item.type === 'divider') return { type: 'separator' };
+      if (item.type === 'built-in-type-palette') {
+        // Older AppKit versions turn palettes into submenus. Let the presenter use its inline overlay.
+        if (!paletteMarker) throw new Error('native menu palettes unavailable');
+        const submenu = item.entries.map(entry => {
+          const icon = getDirectoryMenuPaletteIcon(entry.icon, iconTheme, entry.checked);
+          if (!icon) throw new Error('inline folder icon unavailable');
+          const label = entry.checked ? `${entry.label}（当前）` : entry.label;
+          return { label, toolTip: label, icon, enabled: !entry.disabled, click: () => { if (!entry.disabled) onClick(entry.key); } };
+        });
+        return { label: '内置类型', type: 'palette', toolTip: paletteMarker + '-types', submenu };
+      }
       const submenu = getFileLabelPaletteEntries(item).map(entry => ({
         label: entry.name,
         toolTip: entry.name,
@@ -151,7 +189,10 @@ function menuTemplate(
         ...(paletteMarker ? { toolTip: paletteMarker } : {}),
       };
     }
-    const actionIcon = item.actionIcon && getDirectoryMenuActionIcon(item.actionIcon);
+    const archiveIcon = 'archiveIconType' in item && item.archiveIconType
+      ? getDirectoryMenuArchiveIcon(item.archiveIconType, iconTheme)
+      : undefined;
+    const actionIcon = archiveIcon || (item.actionIcon && getDirectoryMenuActionIcon(item.actionIcon));
     if ('children' in item) {
       return {
         label: item.label,
@@ -214,8 +255,12 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
 
     return new Promise<NativeDirectoryMenuResult>((resolve) => {
       const palette = request.items.find(item => 'type' in item && item.type === 'file-label-palette');
+      const folders = request.items.find(item => 'type' in item && item.type === 'built-in-type-palette');
       active?.finish(CANCELLED, true);
-      const nativePalette = palette?.type === 'file-label-palette' ? prepareFileLabelMenu(palette) : undefined;
+      const nativePalette = (palette || folders) && prepareDirectoryMenuPalettes(
+        palette?.type === 'file-label-palette' ? palette : undefined,
+        folders?.type === 'built-in-type-palette' ? folders.entries.length : 0,
+      );
       let menu: Menu;
       const onClick = (key: string) => {
         if (!ownsMenu(event, owner)) {

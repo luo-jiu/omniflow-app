@@ -443,6 +443,8 @@ interface Window {
     open: <T = unknown>(type: string, props: unknown, requestId?: string) => Promise<T>;
     update: (requestId: string, props: unknown) => Promise<boolean>;
     cancel: (requestId: string) => Promise<boolean>;
+    onUploadProviderCheck: (listener: (attempt: import('../src/shared/upload-confirm-overlay').UploadProviderCheckAttempt) => void) => () => void;
+    replyUploadProviderCheck: (reply: import('../src/shared/upload-confirm-overlay').UploadProviderCheckReply) => Promise<boolean>;
   };
 
   electronOverlayHost: {
@@ -451,6 +453,7 @@ interface Window {
     onUpdate: (listener: (payload: { requestId: string; props: unknown }) => void) => () => void;
     resolve: (requestId: string, result: unknown) => void;
     dismiss: (requestId: string, reason?: string) => void;
+    checkUploadProvider: (request: import('../src/shared/upload-confirm-overlay').UploadProviderCheckRequest) => Promise<import('../src/shared/upload-confirm-overlay').UploadProviderCheckResult>;
     reportReady: () => void;
   };
 

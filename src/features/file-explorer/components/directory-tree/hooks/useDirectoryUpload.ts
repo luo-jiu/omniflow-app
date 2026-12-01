@@ -1,5 +1,6 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
+import { API_CONFIG } from '@/config/api';
 import { requestDesktopWindowActivation } from '@/utils/windowActivation';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { uploadManager, type UploadResult, type UploadTask } from '@/utils/uploadManager.ts';
@@ -19,7 +20,7 @@ import {
 } from '@/features/file-explorer/services/external-browser-resource-upload.api';
 import { normalizeUploadRelativePath, UploadPathResolver } from '@/features/file-explorer/services/upload-path-resolver';
 import { fetchProviders } from '@/features/storage-config/services/storage-config.api';
-import { openOverlaySession } from '@/service/overlay/overlay.api';
+import { openUploadConfirmOverlaySession } from '@/service/overlay/overlay.api';
 import type {
   OverlayStorageProvider,
   OverlayTargetNode,
@@ -34,6 +35,7 @@ import {
 type UploadModalTargetNode = OverlayTargetNode;
 
 type UseDirectoryUploadArgs = {
+  accountScope: string | null;
   libraryId: number;
   onUploadSuccess?: (parentNode: any, newNode: any) => void;
   resolveParentNodeForAppend: (parentId: number) => any | null;
@@ -109,6 +111,7 @@ async function cleanupUploadCandidateTempPaths(files: UploadCandidateFile[]) {
 }
 
 export function useDirectoryUpload({
+  accountScope,
   libraryId,
   onUploadSuccess,
   resolveParentNodeForAppend,
@@ -116,6 +119,21 @@ export function useDirectoryUpload({
   resolveTargetPath,
   rootNodeId,
 }: UseDirectoryUploadArgs) {
+  const backendScope = API_CONFIG.BASE_URL;
+  const uploadScope = useMemo(
+    () => ({ accountScope, backendScope, libraryId, activeSessions: new Set<() => void>() }),
+    [accountScope, backendScope, libraryId],
+  );
+  const currentUploadScope = useRef<typeof uploadScope | null>(null);
+  useLayoutEffect(() => {
+    currentUploadScope.current = uploadScope;
+    return () => {
+      currentUploadScope.current = null;
+      for (const cancel of uploadScope.activeSessions) cancel();
+      uploadScope.activeSessions.clear();
+    };
+  }, [uploadScope]);
+
   const toUploadModalTargetNode = useCallback((node: any | null): UploadModalTargetNode | null => {
     if (!node) {
       const rootParentId = resolveRootParentId();
@@ -247,6 +265,11 @@ export function useDirectoryUpload({
     files: UploadCandidateFile[],
     conflictPolicy?: UploadTask['conflictPolicy'],
   ) => {
+    const isCurrent = () => currentUploadScope.current === uploadScope && uploadScope.backendScope === API_CONFIG.BASE_URL;
+    if (!isCurrent()) {
+      void cleanupUploadCandidateTempPaths(files);
+      return;
+    }
     if (!files.length) {
       Toast.warning('未选择可上传文件');
       return;
@@ -275,7 +298,11 @@ export function useDirectoryUpload({
         ),
       }));
     } catch (error) {
-      runtimeLogger.warn('加载存储 Provider 失败，上传确认弹框将使用后端默认分配:', error);
+      runtimeLogger.warn('加载上传存储桶列表失败:', error);
+    }
+    if (!isCurrent()) {
+      void cleanupUploadCandidateTempPaths(files);
+      return;
     }
 
     const buildOverlayProps = () => ({
@@ -293,10 +320,30 @@ export function useDirectoryUpload({
 
     let result: UploadConfirmResult;
     let stopHealthUpdates: (() => void) | null = null;
+    let cancelSession: (() => void) | undefined;
     try {
-      const session = openOverlaySession('upload-confirm', buildOverlayProps());
+      const initialProps = buildOverlayProps();
+      const session = openUploadConfirmOverlaySession(initialProps, async (storageProvider) => {
+        if (!isCurrent() || !providers.some(provider => provider.alias === storageProvider)) {
+          return { available: false, message: '请选择可用的存储桶' };
+        }
+        const availability = await ensureStorageProviderAvailable(storageProvider, { forceRefresh: true });
+        if (!isCurrent()) return { available: false, message: '上传目标已切换，请重新选择' };
+        return availability.available
+          ? { available: true }
+          : { available: false, message: availability.message };
+      });
+      cancelSession = () => {
+        void session.cancel().catch(error => runtimeLogger.warn('关闭上传确认弹框失败:', error));
+      };
+      uploadScope.activeSessions.add(cancelSession);
+      let displayedProviders = initialProps.providers;
       stopHealthUpdates = resourceMonitorProbeRuntime.subscribe(() => {
-        void session.updateProps(buildOverlayProps()).catch((error) => {
+        if (!isCurrent()) return;
+        const nextProps = buildOverlayProps();
+        if (nextProps.providers.every((provider, index) => provider.healthStatus === displayedProviders[index].healthStatus)) return;
+        displayedProviders = nextProps.providers;
+        void session.updateProps(nextProps).catch((error) => {
           runtimeLogger.warn('上传确认弹框未能同步存储探活状态:', error);
         });
       });
@@ -305,20 +352,15 @@ export function useDirectoryUpload({
       result = await session.result;
     } catch (error) {
       runtimeLogger.error('上传确认弹框无法打开:', error);
-      Toast.error('上传确认弹框无法打开');
+      if (isCurrent()) Toast.error('上传确认弹框无法打开');
       void cleanupUploadCandidateTempPaths(files);
       return;
     } finally {
       stopHealthUpdates?.();
+      if (cancelSession) uploadScope.activeSessions.delete(cancelSession);
     }
 
-    if (result.type !== 'confirm') {
-      void cleanupUploadCandidateTempPaths(files);
-      return;
-    }
-    const availability = await ensureStorageProviderAvailable(result.storageProvider);
-    if (!availability.available) {
-      Toast.warning(availability.message);
+    if (!isCurrent() || result.type !== 'confirm') {
       void cleanupUploadCandidateTempPaths(files);
       return;
     }
@@ -342,7 +384,7 @@ export function useDirectoryUpload({
         void cleanupUploadCandidateTempPaths(files);
       })
       .finally(closePreparingToast);
-  }, [startUploadInBackground]);
+  }, [startUploadInBackground, uploadScope]);
 
   const handleExternalDropOnFolder = useCallback((treeNode: any, e: React.DragEvent) => {
     const files = Array.from(e.dataTransfer.files || []);

@@ -154,7 +154,7 @@ export const AsmrArchiveViewerWrapper = styled.div`
   ${archiveListLayoutStyles}
   ${archiveCompactLayoutStyles}
 
-  &:is([data-view-mode='list'], [data-view-mode='compact']) {
+  &[data-view-mode='list'] {
     .cover-empty {
       display: grid;
       place-items: center;
@@ -181,13 +181,6 @@ export const AsmrArchiveViewerWrapper = styled.div`
 
     .archive-card:has(> [data-file-label-dots]) .card-tag-slot {
       padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
-    }
-  }
-
-  &[data-view-mode='compact'] .archive-card:has(> [data-file-label-dots]) {
-    .card-tag-slot,
-    .card-meta:not(:has(.card-tag-slot)) .card-title {
-      margin-inline-end: ${CARD_FILE_LABEL_TEXT_INSET - 8}px;
     }
   }
 

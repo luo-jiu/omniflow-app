@@ -4,7 +4,11 @@ const mocks = vi.hoisted(() => ({ children: vi.fn(), account: 'user:7' }));
 vi.mock('../services/file.api', () => ({ getChildrenByNodeId: mocks.children, getLibraryRootNodeId: async () => 100 }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
 vi.mock('@/features/workspace-resource-release', () => ({ isDisposingLibraryWorkspace: () => false }));
-vi.mock('../utils/file-node-icon', () => ({ getDirectoryBuiltInIcon: () => null, getFileNodeIconByParentBuiltInType: () => null }));
+vi.mock('../utils/file-node-icon', async importOriginal => ({
+  ...await importOriginal<typeof import('../utils/file-node-icon')>(),
+  getDirectoryBuiltInIcon: () => null,
+  getFileNodeIconByParentBuiltInType: () => null,
+}));
 import { markRepositoryTreeSnapshotDirty, useRepositoryTree } from './useRepositoryTree';
 import { clearAllRepositoryTreeSnapshots, saveRepositoryTreeSnapshot } from './use-repository-tree/snapshot-store';
 import { notifyLibraryNodesMutated } from '../services/node-mutation-events';
@@ -70,6 +74,33 @@ it('does not let an older parent response overwrite a later mutation refresh', a
 function node(id: number, parentId: number, type: NodeRespDTO['type']): NodeRespDTO {
   return { id, parentId, type, libraryId: 3, name: `${type}-${id}` };
 }
+
+it('enables only matched subtitle toggles and respects the whole-archive override', async () => {
+  const archive = { ...node(9, 100, 'dir'), builtInType: 'AUDIO', archiveMode: 1 };
+  const track = { ...node(10, 9, 'file'), name: 'Track', ext: 'mp3' };
+  const otherTrack = { ...node(11, 9, 'file'), ext: 'mp3' };
+  const lyric = { ...node(12, 9, 'file'), name: 'track', ext: 'lrc' };
+  mocks.children.mockImplementation(async (id: number) => id === 100 ? [archive] : [track, otherTrack, lyric]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+
+  let folder = tree.currentTreeData[0];
+  expect(folder.loaded).toBe(false);
+  await expect(tree.getAudioArchiveSubtitleMenuState(folder)).resolves.toEqual({ visible: false, enabled: true });
+  expect(tree.currentTreeData[0].loaded).toBe(false);
+  expect(tree.expandedKeys).toEqual([]);
+  await act(async () => { void tree.refreshNodeSubtree(folder.id); });
+  folder = tree.currentTreeData[0];
+  const matchingFile = folder.children!.find(item => item.id === track.id)!;
+  const loneFile = folder.children!.find(item => item.id === otherTrack.id)!;
+  await expect(tree.getAudioArchiveSubtitleMenuState(matchingFile)).resolves.toEqual({ visible: false, enabled: true });
+  await expect(tree.getAudioArchiveSubtitleMenuState(loneFile)).resolves.toEqual({ visible: false, enabled: false });
+
+  await act(async () => { void tree.toggleAudioArchiveSubtitles(folder, true); });
+  await expect(tree.getAudioArchiveSubtitleMenuState(matchingFile)).resolves.toEqual({ visible: true, enabled: false });
+  await expect(tree.getAudioArchiveSubtitleMenuState(folder)).resolves.toEqual({ visible: true, enabled: true });
+  mocks.children.mockResolvedValue([track, otherTrack, { ...lyric, name: 'Different title' }]);
+  await expect(tree.getAudioArchiveSubtitleMenuState(folder)).resolves.toEqual({ visible: true, enabled: false });
+});
 
 function pendingChildren() {
   let resolve!: (value: NodeRespDTO[]) => void;
@@ -349,4 +380,28 @@ it('cancels reads in collapsed branches while honoring a pending open elsewhere'
   await Promise.all([batch, arrow]);
   expect(tree.expandedKeys).toEqual(['100:10']);
   expect(tree.currentTreeData[0].loaded).toBe(false);
+});
+
+it('defers the server reconciliation during editing and protects commits made while children were in flight', async () => {
+  const original = node(9, 100, 'file');
+  mocks.children.mockResolvedValue([original]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  mocks.children.mockClear();
+  expect(await tree.refreshVisibleTree(() => false)).toBe(false);
+  expect(mocks.children).not.toHaveBeenCalled();
+
+  const pending = pendingChildren();
+  mocks.children.mockReturnValueOnce(pending.promise);
+  let done!: Promise<boolean>;
+  await act(async () => { done = tree.refreshVisibleTree(() => true); });
+  expect(mocks.children).toHaveBeenCalledWith(100, 3);
+  act(() => { tree.updateNodeName(tree.currentTreeData[0].key, { name: '本地新名称' }); });
+  await act(async () => { pending.resolve([original]); });
+  expect(await done).toBe(false);
+  expect(tree.currentTreeData[0].name).toBe('本地新名称');
+
+  mocks.children.mockResolvedValue([{ ...original, name: '本地新名称' }, node(10, 100, 'dir')]);
+  await act(async () => { done = tree.refreshVisibleTree(() => true); });
+  expect(await done).toBe(true);
+  expect(tree.currentTreeData.map(item => item.id)).toEqual([9, 10]);
 });

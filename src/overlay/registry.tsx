@@ -8,11 +8,13 @@ import { DirectoryContextMenuOverlayAdapter } from './components/DirectoryContex
 import { DirectorySearchOverlayAdapter } from './components/DirectorySearchOverlayAdapter';
 import { NodePropertiesOverlayAdapter } from './components/NodePropertiesOverlayAdapter';
 import { UploadConfirmOverlayAdapter } from './components/UploadConfirmOverlayAdapter';
+import type { UploadProviderCheckResult } from '@/shared/upload-confirm-overlay';
 
 export type OverlayComponentProps<TProps = unknown, TResult = unknown> = {
   props: TProps;
   onResolve: (result: TResult) => void;
   onCancel: () => void;
+  onCheckUploadProvider?: (storageProvider: string) => Promise<UploadProviderCheckResult>;
 };
 
 export type OverlayRegistryEntry = {

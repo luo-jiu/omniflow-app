@@ -1,4 +1,5 @@
-import type { OverlayPropsMap, OverlayResultMap, OverlayType } from './types';
+import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckResult } from '@/shared/upload-confirm-overlay';
+import type { OverlayPropsMap, OverlayResultMap, OverlayType, UploadConfirmOverlayProps } from './types';
 
 function assertDesktopSupport() {
   if (!window.electronOverlay) {
@@ -26,9 +27,55 @@ export function openOverlaySession<T extends OverlayType>(
 ): OverlaySession<T> {
   assertDesktopSupport();
   const requestId = globalThis.crypto.randomUUID();
+  return createOverlaySession(type, props, requestId);
+}
+
+function createOverlaySession<T extends OverlayType>(
+  type: T,
+  props: OverlayPropsMap[T],
+  requestId: string,
+): OverlaySession<T> {
+  const bridge = window.electronOverlay;
   return {
-    result: window.electronOverlay.open<OverlayResultMap[T]>(type, props, requestId),
-    updateProps: (nextProps) => window.electronOverlay.update(requestId, nextProps),
-    cancel: () => window.electronOverlay.cancel(requestId),
+    result: bridge.open<OverlayResultMap[T]>(type, props, requestId),
+    updateProps: (nextProps) => bridge.update(requestId, nextProps),
+    cancel: () => bridge.cancel(requestId),
   };
+}
+
+export function openUploadConfirmOverlaySession(
+  props: UploadConfirmOverlayProps,
+  validate: (storageProvider: string) => Promise<UploadProviderCheckResult>,
+): OverlaySession<'upload-confirm'> {
+  assertDesktopSupport();
+  const bridge = window.electronOverlay;
+  const requestId = globalThis.crypto.randomUUID();
+  let active = true;
+  const unsubscribe = bridge.onUploadProviderCheck((attempt) => {
+    if (!active || attempt.requestId !== requestId) return;
+    void (async () => {
+      let result: UploadProviderCheckResult;
+      try {
+        result = await validate(attempt.storageProvider);
+      } catch {
+        result = { available: false, message: UPLOAD_PROVIDER_CHECK_FAILED };
+      }
+      if (active) await bridge.replyUploadProviderCheck({ requestId, attemptId: attempt.attemptId, result });
+    })().catch(() => undefined);
+  });
+  const cleanup = () => {
+    active = false;
+    unsubscribe();
+  };
+  try {
+    const session = createOverlaySession('upload-confirm', props, requestId);
+    return { ...session, result: session.result.finally(cleanup) };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+export function checkOverlayUploadProvider(requestId: string, storageProvider: string): Promise<UploadProviderCheckResult> {
+  return window.electronOverlayHost.checkUploadProvider({ requestId, storageProvider });
 }

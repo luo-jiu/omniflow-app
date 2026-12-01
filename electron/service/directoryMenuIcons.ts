@@ -1,6 +1,8 @@
-import { nativeImage, type NativeImage } from 'electron';
+import { nativeImage, nativeTheme, type NativeImage } from 'electron';
 import bitmaps from 'virtual:omniflow-directory-menu-bitmaps';
-import type { DirectoryMenuIcon, DirectoryMenuIconTheme, FileLabelPaletteEntry } from '../../src/shared/directory-menu';
+import {
+  getDirectoryArchiveIconColor, type ArchiveFolderIconType, type DirectoryMenuIcon, type DirectoryMenuIconTheme, type FileLabelPaletteEntry,
+} from '../../src/shared/directory-menu';
 import { DIRECTORY_MENU_ACTION_PAINT, type DirectoryMenuActionIcon } from '../../src/shared/directory-menu-action-icons';
 import { FILE_LABEL_SWATCH_SIZE, getFileLabelSwatchColors } from '../../src/shared/file-label-swatch';
 
@@ -31,8 +33,17 @@ export function getDirectoryMenuIcon(icon: DirectoryMenuIcon, theme: DirectoryMe
   return getMenuImage(`folder:${theme}:${icon}`);
 }
 
+export function getDirectoryMenuPaletteIcon(icon: DirectoryMenuIcon, theme: DirectoryMenuIconTheme, checked: boolean) {
+  const mark = checked ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : 'plain';
+  return getMenuImage(`folder-palette:${theme}:${icon}:${mark}`);
+}
+
 export function getDirectoryMenuActionIcon(icon: DirectoryMenuActionIcon): NativeImage | undefined {
   return getMenuImage(`action:${icon}`, !DIRECTORY_MENU_ACTION_PAINT[icon]);
+}
+
+export function getDirectoryMenuArchiveIcon(type: ArchiveFolderIconType, theme: DirectoryMenuIconTheme): NativeImage | undefined {
+  return getMenuImage(`action:archive-mode:${getDirectoryArchiveIconColor(type, theme)}`);
 }
 
 export function getFileLabelMenuIcon({ color, presetKey }: Pick<FileLabelPaletteEntry, 'color' | 'presetKey'>, checked: boolean): NativeImage | undefined {

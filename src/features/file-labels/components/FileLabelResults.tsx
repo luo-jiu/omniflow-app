@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
@@ -6,6 +6,7 @@ import { resolveNodeFileIdentity } from '@/features/file-identity';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { API_CONFIG } from '@/config/api';
+import { isMediaDirectoryType } from '@/shared/file-viewer-types';
 import { matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { useDebouncedTagKeyword } from '@/features/tag-management/hooks/useLibraryTagPage';
@@ -14,16 +15,19 @@ import { useFileLabelArtworkCovers } from '../hooks/useFileLabelArtworkCovers';
 import { FileLabelVideoPoster } from './FileLabelVideoPoster';
 import { useFileLabelDocumentPreviews } from '../hooks/useFileLabelDocumentPreviews';
 import { useFileLabelGridSize, useFileLabelGridZoom } from '../hooks/useFileLabelGridSize';
+import { useFileLabelOpenMode, type FileLabelOpenMode } from '../hooks/useFileLabelOpenMode';
 import { isFileLabelVideoPreviewSupported, useFileLabelVideoSources } from '../hooks/useFileLabelVideoSources';
 import { useViewerFileLabelBadges } from '../hooks/useViewerFileLabelBadges';
 import { isFileLabelDocumentPreviewSupported } from '../services/file-label-document-preview';
 import type { FileLabelResult } from '../services/file-label-results.api';
 import { createLabelPages, labelPageKey, type LabelPage } from '../services/file-label-pages';
+import { getFileLabelOrderKey } from '../services/file-label-quick-actions';
 import { observeFileLabelNodes } from '../services/observe-file-label-nodes';
 import {
   PreviewSlot, ResultCard, ResultColumns, ResultIconSlot, ResultRow,
   ResultsBreadcrumb, ResultsFrame, ResultsList, ResultsPathBar, ResultsScroll, ResultsStatus, StatusButton,
 } from './file-label-results.styles';
+import { FileGridCaption } from './FileGridCaption';
 import { FileLabelDots } from './FileLabelDots';
 import { FileLabelDocumentThumbnail } from './FileLabelDocumentThumbnail';
 import { getFileLabelFolderArtwork } from './FileLabelFolderArtwork';
@@ -87,10 +91,36 @@ function readViewMode(key: string): ViewMode {
   return 'list';
 }
 
-export function FileLabelResults(props: FileLabelResultsProps) {
-  const scopeKey = JSON.stringify([API_CONFIG.BASE_URL, props.accountScope, props.libraryId]);
+type DisplayPreferencesProps = Pick<FileLabelResultsProps, 'libraryId' | 'accountScope'> & { children: ReactNode };
+const DisplayContext = createContext<{
+  mode: ViewMode;
+  openMode: FileLabelOpenMode;
+  changeView: (mode: ViewMode) => void;
+  gridSize: ReturnType<typeof useFileLabelGridSize>;
+} | null>(null);
+
+export function FileLabelDisplayPreferences({ libraryId, accountScope, children }: DisplayPreferencesProps) {
+  const scope = JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId]);
+  return <ScopedDisplayPreferences key={scope} storageKey={`file-label-results-view:${scope}`}>{children}</ScopedDisplayPreferences>;
+}
+
+function ScopedDisplayPreferences({ storageKey, children }: { storageKey: string; children: ReactNode }) {
   const gridSize = useFileLabelGridSize();
-  return <ScopedFileLabelResults key={`${scopeKey}:${props.label.id}`} {...props} scopeKey={scopeKey} gridSize={gridSize} />;
+  const openMode = useFileLabelOpenMode();
+  const [mode, setMode] = useState<ViewMode>(() => readViewMode(storageKey));
+  const changeView = useCallback((next: ViewMode) => {
+    setMode(next);
+    try { localStorage.setItem(storageKey, next); } catch { /* Optional display preference. */ }
+  }, [storageKey]);
+  const display = useMemo(() => ({ mode, openMode, changeView, gridSize }), [mode, openMode, changeView, gridSize]);
+  return <DisplayContext.Provider value={display}>{children}</DisplayContext.Provider>;
+}
+
+export function FileLabelResults(props: FileLabelResultsProps) {
+  const shared = useContext(DisplayContext);
+  const content = <ScopedFileLabelResults key={getFileLabelOrderKey(props.label)} {...props} />;
+  if (shared) return content;
+  return <FileLabelDisplayPreferences libraryId={props.libraryId} accountScope={props.accountScope}>{content}</FileLabelDisplayPreferences>;
 }
 
 interface BrowseLocation {
@@ -107,7 +137,7 @@ function newLocation(folder: FileLabelResult | null, labelEntryId?: number): Bro
 }
 
 function isBuiltInDirectory(node: FileLabelResult) {
-  return node.type === 'dir' && (node.builtInType || 'DEF').toUpperCase() !== 'DEF';
+  return node.type === 'dir' && isMediaDirectoryType(node.builtInType?.toUpperCase());
 }
 
 function canOpen(node: FileLabelResult) {
@@ -160,30 +190,31 @@ function PageFooter({ end, pages, visible, viewport, automatic }: {
   </ResultsStatus>;
 }
 
-function ScopedFileLabelResults(props: FileLabelResultsProps & { scopeKey: string; gridSize: ReturnType<typeof useFileLabelGridSize> }) {
-  const { scopeKey, libraryId, accountScope = null, label, revision, onNavigate, gridSize } = props;
+function ScopedFileLabelResults(props: FileLabelResultsProps) {
+  const { libraryId, accountScope = null, label, revision, onNavigate } = props;
+  const { mode, changeView, gridSize } = useContext(DisplayContext)!;
   const visible = useContext(WorkspaceVisibilityContext);
-  const storageKey = `file-label-results-view:${scopeKey}`;
-  const [mode, setMode] = useState<ViewMode>(() => readViewMode(storageKey));
   useFileLabelGridZoom(visible && mode === 'grid', gridSize.changeSize);
   const [history, setHistory] = useState(() => ({ locations: [newLocation(null)], index: 0 }));
   const labelEntryId = history.locations[1]?.labelEntryId;
   const pages = useMemo(() => createLabelPages(libraryId, label.id, revision), [libraryId, label.id, revision]);
-  const currentPages = useRef(pages);
-  useLayoutEffect(() => { currentPages.current = pages; }, [pages]);
+  const currentTab = useRef({ pages, onNavigate: visible ? onNavigate : undefined });
+  useLayoutEffect(() => {
+    currentTab.current = { pages, onNavigate: visible ? onNavigate : undefined };
+  }, [pages, visible, onNavigate]);
 
   useLayoutEffect(() => {
     if (labelEntryId === undefined || label.id <= 0 || !accountScope) return;
     let latestRead = 0;
     const backendScope = API_CONFIG.BASE_URL;
     const unsubscribe = subscribeLibraryNodesMutated(async event => {
-      if (!event.fileLabelsChanged || event.nodeId !== labelEntryId
+      if (!event.fileLabelsChanged || (event.nodeId !== undefined && event.nodeId !== labelEntryId)
         || !matchesLibraryMutationScope(event, accountScope, backendScope, libraryId)) return;
       const read = ++latestRead;
       const entries = await readNodeFileLabelBadges(libraryId, [labelEntryId]);
       if (read !== latestRead || entries.some(entry => entry.tags.some(tag => tag.id === label.id))) return;
-      currentPages.current.removeLabel(labelEntryId);
-      onNavigate?.();
+      currentTab.current.pages.removeLabel(labelEntryId);
+      currentTab.current.onNavigate?.();
       setHistory(previous => previous.locations[1]?.labelEntryId === labelEntryId
         ? { locations: [previous.locations[0]], index: 0 }
         : previous);
@@ -192,12 +223,7 @@ function ScopedFileLabelResults(props: FileLabelResultsProps & { scopeKey: strin
       latestRead += 1;
       unsubscribe();
     };
-  }, [accountScope, label.id, labelEntryId, libraryId, onNavigate]);
-
-  function changeView(next: ViewMode) {
-    setMode(next);
-    try { localStorage.setItem(storageKey, next); } catch { /* Optional display preference. */ }
-  }
+  }, [accountScope, label.id, labelEntryId, libraryId]);
 
   function enterFolder(folder: FileLabelResult, previous: BrowseLocation, entryId?: number) {
     onNavigate?.();
@@ -264,6 +290,7 @@ function LocationContent({
   current, visible, retainPreviews, location, pages, mode, onMode, history, currentIndex, onEnter, onJump, gridStyle,
   libraryId, accountScope = null, label, renderToolbar, onOpen, onReveal, onRemove,
 }: LocationResultsProps & { visible: boolean; retainPreviews: boolean }) {
+  const { openMode } = useContext(DisplayContext)!;
   const [selected, setSelected] = useState(location.selected);
   const [expanded, setExpanded] = useState(location.expanded);
   const [filter, setFilter] = useState(location.filter);
@@ -282,7 +309,7 @@ function LocationContent({
   const restored = useRef(false);
   const snapshot = useSyncExternalStore(visible ? pages.subscribe : skipPageUpdates, pages.snapshot);
   const top = snapshot.get(labelPageKey(folderId, keyword));
-  const { fallback, closeMenu, openMenu } = useViewerContextMenu(visible, JSON.stringify([label.id, folderId, keyword, mode]), libraryId, pages.revision);
+  const { fallback, closeMenu, openMenu } = useViewerContextMenu(visible, JSON.stringify([label.id, folderId, keyword, mode, openMode]), libraryId, pages.revision);
   const rows = useMemo(() => {
     const flat: Array<NodeRow | PageEnd> = [];
     const ancestors = new Set(folderId === null ? [] : [folderId]);
@@ -348,9 +375,10 @@ function LocationContent({
     onEnter(row.node, readLocation(row.key), row.labelEntryId);
   }
 
-  function activate(row: NodeRow, fromGrid = false) {
+  function activate(row: NodeRow, gridGesture = false) {
     setSelected(row.key);
-    if (row.node.type === 'dir' && (fromGrid || !isBuiltInDirectory(row.node))) enterDirectory(row);
+    const browseFolder = openMode === 'folder' || (openMode === 'view-default' && gridGesture);
+    if (row.node.type === 'dir' && (browseFolder || !isBuiltInDirectory(row.node))) enterDirectory(row);
     else if (canOpen(row.node)) onOpen(row.node);
   }
 
@@ -370,7 +398,9 @@ function LocationContent({
     const tagged = Array.from(snapshot.values()).some(page => page.parentId === null && page.entries.some(entry => entry.id === result.id));
     openMenu(event, [
       ...(canOpen(result) ? [{ key: 'open', label: '打开', actionIcon: 'open' as const, onClick: () => activate(row) }] : []),
-      ...(isBuiltInDirectory(result) ? [{
+      ...(isBuiltInDirectory(result) ? [openMode === 'folder' ? {
+        key: 'open-built-in', label: '用内置查看器打开', actionIcon: 'open' as const, onClick: () => onOpen(result),
+      } : {
         key: 'open-raw-folder', label: '打开原始目录', actionIcon: 'open-raw-folder' as const, onClick: () => enterDirectory(row),
       }] : []),
       { key: 'locate', label: '在目录树中定位', actionIcon: 'locate-in-tree', onClick: () => onReveal(result) },
@@ -468,10 +498,7 @@ function LocationContent({
               ? <img className="file-label-thumbnail" src={thumbnail.url} alt="" decoding="async" draggable={false} onError={() => thumbnailLoadFailed(result.id, thumbnail.url)} />
               : documentPreview && <FileLabelDocumentThumbnail preview={documentPreview} />;
             if (isGrid) {
-              const caption = <span className="file-label-card-caption">
-                <FileLabelDots tags={tags} />
-                <span className="file-label-card-title" title={name}>{name}</span>
-              </span>;
+              const caption = <FileGridCaption title={name} tags={tags} />;
               if (isFileLabelVideoPreviewSupported(result)) {
                 return <FileLabelVideoCard key={JSON.stringify([row.key, result.updatedAt, pages.revision])} retainPreviews={retainPreviews} {...props} nodeId={result.id} name={name}
                   sources={visible ? videoSources : null} selected={selected === row.key} caption={caption} fallback={icon}

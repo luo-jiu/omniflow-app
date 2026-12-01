@@ -2,6 +2,7 @@ import styled from 'styled-components';
 import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { fileIconGridStyles, fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
 
 export const ResultsFrame = styled.section`
   display: flex;
@@ -115,11 +116,7 @@ export const ResultsList = styled.div`
   --striped-list-row-height: 32px;
 
   &.file-label-results-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, min(100%, calc(var(--file-label-preview-size, 60px) + 36px)));
-    justify-content: start;
-    align-items: start;
-    gap: 7px;
+    ${fileIconGridStyles}
     padding: 10px 3px 3px;
   }
 `;
@@ -220,34 +217,7 @@ export const ResultRow = styled.div`
 
 export const ResultCard = styled.button`
   ${focusVisibleStyles}
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 7px;
-  border: 0;
-  border-radius: var(--app-radius-medium);
-  background: transparent;
-  color: var(--app-text);
-  font: inherit;
-  font-size: 12px;
-  text-align: start;
-  cursor: pointer;
-
-  .file-label-card-caption {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-  }
-
-  .file-label-card-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  ${fileIconItemStyles}
 
   &[data-selected='true'] .file-label-card-title {
     color: var(--app-accent);
@@ -255,11 +225,7 @@ export const ResultCard = styled.button`
 `;
 
 export const PreviewSlot = styled.span`
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  place-items: center;
-  inline-size: min(100%, var(--file-label-preview-size, 60px));
-  block-size: var(--file-label-preview-size, 60px);
+  ${fileIconPreviewStyles}
 
   .file-label-thumbnail {
     width: 100%;

@@ -48,6 +48,7 @@
 
 - 上传引擎仅消费状态机，不允许直接改任务对象字段。
 - `UploadTaskInput.storageProvider` 是用户在上传确认 overlay 中选择的目标 provider 别名，只由上传执行器透传给后端，不进入状态机派生逻辑。
+- 目录树上传在确认弹框内重新探活。失败时保留同一批文件和目标，成功结算后才创建任务并使用已验证的 provider。
 - `UploadTaskInput.conflictPolicy` 由调用方按上传来源提供，执行器在提交时透传给后端，失败重试沿用原任务参数。浏览器下载入库使用 `auto_rename`。
 - 浏览器下载列表持有暂存文件以及重试入口，通过 `retryInUploadCenter: false` 告知上传中心该批次由调用方处理重试。两处界面显示同一笔上传的进度。下载列表只有拿到有效节点回执才显示「已存入资料库」。
 - 若未来支持断点续传，可新增 `sessionId/chunkIndex` 字段，但不破坏当前事件模型。
