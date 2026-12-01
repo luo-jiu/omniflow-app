@@ -9,7 +9,7 @@ export interface WorkspaceGestureWindow {
 export interface WorkspaceTabGestureHost {
   /** Visible candidates in front-to-back order. The primary window has id "main". */
   windows(): readonly WorkspaceGestureWindow[];
-  open(): WorkspaceGestureWindow | null;
+  open(pointer: Point): WorkspaceGestureWindow | null;
   begin(): void;
   moveTab(tabId: string, targetId: string, beforeId: string | null): void;
   finish(cancel: boolean): void;
@@ -186,7 +186,7 @@ export function beginWorkspaceTabGesture(
     const rail = getRail(owner);
     const reuseSource = owner.id === sourceId && sourceId !== 'main'
       && rail?.querySelectorAll('[data-workspace-tab-id]').length === 1;
-    const nextCarrier = reuseSource ? source : carrier ?? host.open();
+    const nextCarrier = reuseSource ? source : carrier ?? host.open(point);
     if (!nextCarrier) return false;
     clearFeedback();
     carrier = nextCarrier;

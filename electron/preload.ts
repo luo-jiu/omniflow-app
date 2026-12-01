@@ -95,7 +95,7 @@ contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
     ipcRenderer.on(WORKSPACE_WINDOW_STACK, callback)
     return () => { ipcRenderer.off(WORKSPACE_WINDOW_STACK, callback) }
   },
-  prepare: id => ipcRenderer.sendSync(WORKSPACE_WINDOW_PREPARE, id),
+  prepare: (id, opening) => ipcRenderer.sendSync(WORKSPACE_WINDOW_PREPARE, id, opening),
   control: (id, action, point) => ipcRenderer.send(WORKSPACE_WINDOW_CONTROL, id, action, point),
   onClosed: listener => {
     const callback = (_event: Electron.IpcRendererEvent, id: string, reason: WorkspaceWindowCloseReason) => listener(id, reason)

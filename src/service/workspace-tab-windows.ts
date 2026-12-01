@@ -1,11 +1,11 @@
-import type { WorkspaceWindowLayer, WorkspaceWindowAction, WorkspaceWindowCloseReason, WorkspaceWindowPoint } from '@/shared/workspace-tab-window'
+import type { WorkspaceWindowLayer, WorkspaceWindowAction, WorkspaceWindowCloseReason, WorkspaceWindowOpening, WorkspaceWindowPoint } from '@/shared/workspace-tab-window'
 
 export function supportsWorkspaceTabWindows(): boolean {
   return typeof window !== 'undefined' && Boolean(window.electronWorkspaceTabWindows)
 }
 
-export function openWorkspaceTabWindow(id: string): Window | null {
-  const frameName = window.electronWorkspaceTabWindows?.prepare(id)
+export function openWorkspaceTabWindow(id: string, opening: WorkspaceWindowOpening): Window | null {
+  const frameName = window.electronWorkspaceTabWindows?.prepare(id, opening)
   return frameName ? window.open('about:blank', frameName) : null
 }
 

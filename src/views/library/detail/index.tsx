@@ -2955,7 +2955,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         {sidePanelVisualWidth > 0 ? <ResizeHandle onMouseDown={handleResizeMouseDown} /> : null}
       </SidePanel>
 
-      <ContentArea>
+      <ContentArea ref={workspace.primaryContentRef}>
         <ContentToolbar className="primary-content-toolbar">
           <div className="toolbar-left">
             <button
@@ -3442,14 +3442,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             routeOpen(resolveFileTabId(target.fileUrl, target.nodeId), id);
             setFileUrl(target.fileUrl, target.fileName, target.fileType, target.nodeId, options);
           } : undefined)}
-          onToolbar={setAuxToolbar}
-          onShowDirectory={() => { controlWorkspaceTabWindow('main', 'focus'); revealSidePanel(); }}
-          onPrimaryMode={mode => {
-            controlWorkspaceTabWindow('main', 'focus');
-            if (mode === 'agent') showSearchHome();
-            else if (mode === 'tools') openToolsWorkspace();
-            else openEmbeddedBrowser();
-          }}/>;
+          onToolbar={setAuxToolbar}/>;
       })}
       {fileLabelPickerFallback}
       {destinationPicker}

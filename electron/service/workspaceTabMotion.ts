@@ -9,6 +9,12 @@ function validPosition(x: number, y: number) {
   return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= 1000000 && Math.abs(y) <= 1000000
 }
 
+export function workspaceDisplayPoint(point?: Point) {
+  if (!point || !validPosition(point.x, point.y)) return undefined
+  // Keep a fractional pointer just above or left of a seam on that display.
+  return { x: Math.floor(point.x) || 0, y: Math.floor(point.y) || 0 }
+}
+
 export function createWorkspaceTabMotion(win: BrowserWindow, screen: Pick<Screen, 'getDisplayNearestPoint' | 'getDisplayMatching'>, platform = process.platform) {
   let desired: { x: number; y: number; queued: boolean; corrections: number } | null = null
   let settle: ReturnType<typeof setTimeout> | null = null
@@ -52,9 +58,8 @@ export function createWorkspaceTabMotion(win: BrowserWindow, screen: Pick<Screen
 
   function finish(releasedAt?: Point) {
     if (!desired || settle) return
-    if (releasedAt && validPosition(releasedAt.x, releasedAt.y) && !win.isFullScreen()) {
-      // Keep a fractional drop just above or left of a seam on that display.
-      const pointer = { x: Math.floor(releasedAt.x) || 0, y: Math.floor(releasedAt.y) || 0 }
+    const pointer = workspaceDisplayPoint(releasedAt)
+    if (pointer && !win.isFullScreen()) {
       const { id, workArea: area } = screen.getDisplayNearestPoint(pointer)
       const [width, height] = win.getSize()
       const { x, y } = desired

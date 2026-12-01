@@ -27,12 +27,19 @@ interface FileTabsBarProps {
   extraTabs?: FileTabsBarExtraTab[];
 }
 
+type SplitTabMember = {
+  title: string;
+  icon?: React.ReactNode;
+  closeLabel: string;
+  onClose: () => void;
+};
+
 export type FileTabsBarExtraTab = {
   id: string;
   title: string;
   icon?: React.ReactNode;
   compactIcon?: boolean;
-  titleContent?: React.ReactNode;
+  splitMembers?: readonly [SplitTabMember, SplitTabMember];
   active: boolean;
   onActivate: () => void;
   onClose: () => void;
@@ -247,7 +254,28 @@ const Name = styled.span`
   text-align: left;
 `;
 
+// A split has one activation target for keyboard and dragging; the two
+// independently focusable close buttons sit above it next to their labels.
+const SplitTabActivator = styled.button`
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  padding: 0;
+  background: transparent;
+  cursor: inherit;
+  ${focusVisibleStyles}
+  &:focus-visible { outline-offset: -2px; }
+`;
+
+const SplitTabSeparator = styled.span`
+  flex: 0 0 1px;
+  height: 14px;
+  background: var(--app-border-strong);
+`;
+
 const CloseButton = styled.button`
+  position: relative;
   flex-shrink: 0;
   width: ${TAB_CLOSE_SIZE}px;
   height: ${TAB_CLOSE_SIZE}px;
@@ -275,6 +303,36 @@ const CloseButton = styled.button`
 
   ${focusVisibleStyles}
 `;
+
+function TabCloseControl({ label, onClose, disabled }: { label: string; onClose: () => void; disabled: boolean }) {
+  return (
+    <CloseButton
+      type="button" disabled={disabled} aria-label={label} title={label}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => {
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <OutlineIcon name="close" variant="rounded" inheritColor />
+    </CloseButton>
+  );
+}
+
+function SplitTabContents({ members: [left, right], title, disabled }: {
+  members: readonly [SplitTabMember, SplitTabMember];
+  title: string;
+  disabled: boolean;
+}) {
+  return <>
+    <SplitTabActivator type="button" disabled={disabled} aria-label={title} />
+    {left.icon}<Name data-file-tab-name>{left.title}</Name>
+    <TabCloseControl label={left.closeLabel} onClose={left.onClose} disabled={disabled} />
+    <SplitTabSeparator aria-hidden="true" />
+    {right.icon}<Name data-file-tab-name>{right.title}</Name>
+    <TabCloseControl label={right.closeLabel} onClose={right.onClose} disabled={disabled} />
+  </>;
+}
 
 const TabButton = styled.div<{
   $external?: boolean;
@@ -312,6 +370,10 @@ const TabButton = styled.div<{
     opacity ${({ $closing }) => ($closing ? '0.15s' : '0s')} ease;
   user-select: none;
   position: relative;
+
+  &[role='group'] {
+    max-width: min(100%, ${TAB_MAX_WIDTH}px);
+  }
 
   /* Cap the intrinsic flex basis, including for unusually long names. */
   & > ${Name} {
@@ -484,7 +546,8 @@ export function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; s
   );
 }
 
-function ExtraTabIcon({ tab, showTooltip = true }: { tab: FileTabsBarExtraTab; showTooltip?: boolean }) {
+export function ExtraTabIcon({ tab, showTooltip = true }: { tab: FileTabsBarExtraTab; showTooltip?: boolean }) {
+  if (tab.splitMembers) return <>{tab.splitMembers[0].icon}</>;
   const hasCustomIcon = tab.icon != null;
   return (
     <TabIconSlot
@@ -1206,6 +1269,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
               );
             }
             const name = item.kind === 'file' ? getDisplayName(item.tab) : item.tab.title;
+            const members = item.kind === 'extra' ? item.tab.splitMembers : undefined;
             const active = item.kind === 'file' ? item.id === activeTabId : item.tab.active;
             const local = item.kind === 'file' && item.tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX);
             const memoryBytes = item.kind === 'file'
@@ -1223,8 +1287,9 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 ref={setElement}
                 data-file-tab-id={item.id}
                 data-workspace-tab-id={!isClosing && onWorkspaceTabPointerDown ? item.id : undefined}
-                role="button"
-                tabIndex={isClosing ? -1 : 0}
+                role={members ? 'group' : 'button'}
+                aria-label={members ? name : undefined}
+                tabIndex={members ? undefined : isClosing ? -1 : 0}
                 $active={active}
                 $external={local}
                 $closing={isClosing}
@@ -1279,20 +1344,12 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                   clearTabSampleTimer();
                 }}
               >
-                {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <ExtraTabIcon tab={item.tab} showTooltip={showHoverHints} />}
-                <Name data-file-tab-name>{item.kind === 'extra' ? item.tab.titleContent ?? name : name}</Name>
-                <CloseButton
-                  type="button"
-                  disabled={isClosing}
-                  aria-label="关闭标签"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    requestCloseItem(item.id, item.kind === 'file' ? () => onClose(item.id) : item.tab.onClose);
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                >
-                  <OutlineIcon name="close" variant="rounded" inheritColor />
-                </CloseButton>
+                {members ? <SplitTabContents members={members} title={name} disabled={isClosing} /> : <>
+                  {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <ExtraTabIcon tab={item.tab} showTooltip={showHoverHints} />}
+                  <Name data-file-tab-name>{name}</Name>
+                  <TabCloseControl label="关闭标签" disabled={isClosing}
+                    onClose={() => requestCloseItem(item.id, item.kind === 'file' ? () => onClose(item.id) : item.tab.onClose)} />
+                </>}
               </TabButton>
             );
           })}
@@ -1376,11 +1433,13 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
           $suspendHover
           style={{ width: dragPreview.width }}
         >
-          {draggingItem.kind === 'file' ? <FileTabIcon tab={draggingItem.tab} showTooltip={false} /> : <ExtraTabIcon tab={draggingItem.tab} showTooltip={false} />}
-          <Name>{draggingItem.kind === 'file' ? getDisplayName(draggingItem.tab) : draggingItem.tab.title}</Name>
-          <CloseButton as="span">
-            <OutlineIcon name="close" variant="rounded" inheritColor />
-          </CloseButton>
+          {draggingItem.kind === 'extra' && draggingItem.tab.splitMembers
+            ? <SplitTabContents members={draggingItem.tab.splitMembers} title={draggingItem.tab.title} disabled />
+            : <>
+              {draggingItem.kind === 'file' ? <FileTabIcon tab={draggingItem.tab} showTooltip={false} /> : <ExtraTabIcon tab={draggingItem.tab} showTooltip={false} />}
+              <Name>{draggingItem.kind === 'file' ? getDisplayName(draggingItem.tab) : draggingItem.tab.title}</Name>
+              <CloseButton as="span"><OutlineIcon name="close" variant="rounded" inheritColor /></CloseButton>
+            </>}
         </DragGhost>
       ) : null}
       </TabsFrame>

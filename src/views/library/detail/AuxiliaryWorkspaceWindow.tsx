@@ -1,9 +1,9 @@
-import { useCallback, type ReactNode } from 'react';
+import { useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
-import { ContentToolbar, SidebarCollapseIcon } from './layout-styles';
+import { ContentToolbar } from './layout-styles';
 
 const Shell = styled.div`
   position: fixed; inset: 0; display: flex; flex-direction: column;
@@ -18,28 +18,25 @@ const Shell = styled.div`
 
 export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
   target: Window;
-  onShowDirectory: () => void;
-  onPrimaryMode: (mode: 'agent' | 'tools' | 'browser') => void;
   onRefresh?: () => void;
   onReturn?: () => void;
   onToolbar: (id: string, node: HTMLDivElement | null) => void;
 }) {
   const { onToolbar, windowId } = props;
   const toolbarRef = useCallback((node: HTMLDivElement | null) => onToolbar(windowId, node), [windowId, onToolbar]);
-  const toolbar = (label: string, icon: ReactNode, click?: () => void) =>
-    <button type="button" className="toolbar-action-btn" title={label} aria-label={label} disabled={!click} onClick={click}>{icon}</button>;
   return createPortal(<Shell data-workspace-window={props.windowId}>
     <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label="工作区工具">
-      <div className="toolbar-left">
-        {toolbar('在主窗口查看目录树', <SidebarCollapseIcon />, props.onShowDirectory)}
-        {toolbar('在主窗口打开 Agent', <OutlineIcon name="agent" />, () => props.onPrimaryMode('agent'))}
-        {toolbar(props.onReturn ? '返回上一级' : '文件工作区', <OutlineIcon name={props.onReturn ? 'back' : 'folder'} selected />, props.onReturn ?? (() => props.target.focus()))}
-        {toolbar('在主窗口打开工具区', <OutlineIcon name="tools" />, () => props.onPrimaryMode('tools'))}
-        {toolbar('在主窗口打开内置浏览器', <OutlineIcon name="browser" />, () => props.onPrimaryMode('browser'))}
-      </div>
+      {props.onReturn && <div className="toolbar-left">
+        <button type="button" className="toolbar-action-btn" title="返回上一级" aria-label="返回上一级" onClick={props.onReturn}>
+          <OutlineIcon name="back" />
+        </button>
+      </div>}
+      <div className="toolbar-spacer" />
       <div className="toolbar-right">
         <div className="workspace-view-toolbar-host" ref={toolbarRef}/>
-        {toolbar('刷新当前标签页', <OutlineIcon name="refresh" />, props.onRefresh)}
+        <button type="button" className="toolbar-action-btn" title="刷新当前标签页" aria-label="刷新当前标签页" disabled={!props.onRefresh} onClick={props.onRefresh}>
+          <OutlineIcon name="refresh" />
+        </button>
       </div>
     </ContentToolbar>
     <div className="workspace-body">

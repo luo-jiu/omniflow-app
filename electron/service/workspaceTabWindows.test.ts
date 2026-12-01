@@ -2,20 +2,26 @@ import { EventEmitter } from 'node:events'
 import type { BrowserWindow, HandlerDetails } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WORKSPACE_WINDOW_STACK, WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE } from '../../src/shared/workspace-tab-window'
-const mocks = vi.hoisted(() => ({ on: vi.fn(), off: vi.fn() }))
-vi.mock('electron', () => ({ ipcMain: mocks, screen: { getDisplayMatching: () => ({ workArea: { width: 900, height: 700 } }) } }))
+const mocks = vi.hoisted(() => ({
+  on: vi.fn(), off: vi.fn(),
+  getDisplayNearestPoint: vi.fn(() => ({ workArea: { x: 0, y: -920, width: 1440, height: 920 } })),
+}))
+vi.mock('electron', () => ({ ipcMain: mocks, screen: {
+  getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 900, height: 700 } }), getDisplayNearestPoint: mocks.getDisplayNearestPoint,
+} }))
 vi.mock('../platform', () => ({ applyMainWindowPlatformBehavior: vi.fn(), getMainWindowPlatformOptions: () => ({}) }))
 import { installWorkspaceTabWindows } from './workspaceTabWindows'
 
 function fixtureWindow() {
   const frame = { url: 'file:///app/index.html#/libraries/3', detached: false, isDestroyed: () => false }
   const webContents = Object.assign(new EventEmitter(), {
-    mainFrame: frame, send: vi.fn(), isDestroyed: () => false, getZoomFactor: () => 1, setZoomFactor: vi.fn(), setWindowOpenHandler: vi.fn(),
+    mainFrame: frame, send: vi.fn(), isDestroyed: () => false, getZoomFactor: vi.fn(() => 1), setZoomFactor: vi.fn(), setWindowOpenHandler: vi.fn(),
   })
   const base = new EventEmitter()
   let visible = false, closed = false, minimized = false, fullscreen = false, opacity = 1
   return Object.assign(base, {
     webContents, isDestroyed: () => closed, getBounds: () => ({ x: 0, y: 0, width: 800, height: 500 }),
+    getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 500 }),
     isVisible: () => visible, isMinimized: () => minimized, isFullScreen: () => fullscreen,
     setFullScreen: (value: boolean) => { fullscreen = value; base.emit(value ? 'enter-full-screen' : 'leave-full-screen') },
     minimize: () => { minimized = true; base.emit('minimize') },
@@ -45,6 +51,22 @@ function setup() {
 }
 beforeEach(() => vi.clearAllMocks())
 describe('workspace tab native window ownership', () => {
+  it('opens at the primary content area size in native DIP, bounded by the tear-off display', () => {
+    const { owner, event, prepare, host, request } = setup()
+    owner.webContents.getZoomFactor.mockReturnValue(1.25)
+    const dimensions = (width: number, height: number) => {
+      prepare(event, 'child', { pointer: { x: 480.5, y: -0.25 }, contentSize: { width, height } })
+      return host.handlePopup(request(event.returnValue!))?.overrideBrowserWindowOptions
+    }
+    expect(dimensions(1032, 600)).toMatchObject({ x: 75, y: -835, width: 1290, height: 750 })
+    expect(mocks.getDisplayNearestPoint).toHaveBeenLastCalledWith({ x: 480, y: -1 })
+    expect(dimensions(1600, 1100)).toMatchObject({ width: 1440, height: 920 })
+    expect(dimensions(240, 180)).toMatchObject({ width: 400, height: 280 })
+    mocks.getDisplayNearestPoint.mockReturnValueOnce({ workArea: { x: 0, y: 0, width: 350, height: 240 } })
+    expect(dimensions(900, 640)).toMatchObject({ width: 350, height: 240, minWidth: 350, minHeight: 240 })
+    expect(dimensions(0, NaN)).toMatchObject({ width: 800, height: 500 })
+  })
+
   it('binds a one-shot blank popup permit to the app library and the main frame', () => {
     const { owner, host, event, prepare, request } = setup()
     const subframe = { ...event, senderFrame: { ...event.senderFrame } }

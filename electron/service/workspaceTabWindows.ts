@@ -3,10 +3,10 @@ import {
   ipcMain, screen, type BrowserWindow, type HandlerDetails, type IpcMainEvent, type Point, type WindowOpenHandlerResponse,
 } from 'electron'
 import {
-  isWorkspaceChildId, WORKSPACE_WINDOW_STACK, WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE,
+  isWorkspaceChildId, WORKSPACE_WINDOW_STACK, WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE, type WorkspaceWindowOpening,
 } from '../../src/shared/workspace-tab-window'
 import { handleViewerZoomShortcut } from './viewerZoomShortcut'
-import { createWorkspaceTabMotion } from './workspaceTabMotion'
+import { createWorkspaceTabMotion, workspaceDisplayPoint } from './workspaceTabMotion'
 import { applyMainWindowPlatformBehavior, getMainWindowPlatformOptions } from '../platform'
 
 function libraryScope(rawUrl: string, appDocument: string): string | null {
@@ -18,6 +18,25 @@ function libraryScope(rawUrl: string, appDocument: string): string | null {
   } catch { return null }
 }
 
+function openingBounds(owner: BrowserWindow, opening?: WorkspaceWindowOpening) {
+  const pointer = workspaceDisplayPoint(opening?.pointer)
+  const { workArea } = pointer ? screen.getDisplayNearestPoint(pointer) : screen.getDisplayMatching(owner.getBounds())
+  const size = opening?.contentSize
+  const zoom = owner.webContents.getZoomFactor()
+  const measured = size && Number.isFinite(size.width) && size.width > 0 && Number.isFinite(size.height) && size.height > 0
+  const preferred = measured ? { width: size.width * zoom, height: size.height * zoom } : owner.getContentBounds()
+  const minWidth = Math.min(workArea.width, 400)
+  const minHeight = Math.min(workArea.height, 280)
+  const width = Math.min(workArea.width, Math.max(minWidth, Math.round(preferred.width)))
+  const height = Math.min(workArea.height, Math.max(minHeight, Math.round(preferred.height)))
+  // Create the hidden carrier on its destination display before the first pointer-anchored move.
+  return {
+    x: workArea.x + Math.floor((workArea.width - width) / 2),
+    y: workArea.y + Math.floor((workArea.height - height) / 2),
+    width, height, minWidth, minHeight,
+  }
+}
+
 export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl: string) {
   const contents = owner.webContents
   const documentUrl = new URL(appDocumentUrl).href
@@ -25,7 +44,7 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
   const motion = new WeakMap<BrowserWindow, ReturnType<typeof createWorkspaceTabMotion>>()
   const invalidated = new WeakSet<BrowserWindow>()
   let scope: string | null = null
-  let pending: { name: string; id: string; expires: number } | null = null
+  let pending: { name: string; id: string; expires: number; bounds: ReturnType<typeof openingBounds> } | null = null
 
   let admitted: { name: string; id: string } | null = null
 
@@ -79,14 +98,14 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     return !owner.isDestroyed() && event.sender === contents && !contents.isDestroyed() && event.senderFrame != null
       && event.senderFrame === contents.mainFrame && !event.senderFrame.detached && !event.senderFrame.isDestroyed()
   }
-  function prepare(event: IpcMainEvent, id: unknown) {
+  function prepare(event: IpcMainEvent, id: unknown, opening?: WorkspaceWindowOpening) {
     const current = trusted(event) && libraryScope(contents.mainFrame.url, documentUrl)
     if (!current || (scope && current !== scope) || !isWorkspaceChildId(id) || windows.has(id)) {
       event.returnValue = null
       return
     }
     scope = current
-    pending = { name: 'omniflow-workspace-' + randomUUID(), id, expires: Date.now() + 3000 }
+    pending = { name: 'omniflow-workspace-' + randomUUID(), id, expires: Date.now() + 3000, bounds: openingBounds(owner, opening) }
     event.returnValue = pending.name
   }
   function handlePopup(request: HandlerDetails): WindowOpenHandlerResponse | null {
@@ -97,7 +116,6 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
       || !scope || scope !== libraryScope(contents.mainFrame.url, documentUrl)) return { action: 'deny' }
 
     admitted = ticket
-    const { workArea } = screen.getDisplayMatching(owner.getBounds())
     // Chrome supplies the opener relationship and browsing instance for this blank document.
     return {
       action: 'allow',
@@ -107,8 +125,7 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
         // while this window straddles a seam between stacked displays.
         ...(process.platform === 'darwin' ? { enableLargerThanScreen: true } : {}),
         ...(process.platform === 'linux' ? { titleBarStyle: 'hidden', titleBarOverlay: { height: 38 } } : {}),
-        width: Math.min(workArea.width, 880), height: Math.min(workArea.height, 620),
-        minWidth: 400, minHeight: 280, autoHideMenuBar: true, show: false, title: 'OmniFlow',
+        ...ticket.bounds, autoHideMenuBar: true, show: false, title: 'OmniFlow',
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, navigateOnDragDrop: false },
       },
     }

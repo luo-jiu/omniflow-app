@@ -1,5 +1,5 @@
 import React from 'react';
-import FileTabsBar, { FileTabIcon, type FileTabsBarExtraTab, type FileTabsBarItem } from '@/components/business/app-main/FileTabsBar';
+import FileTabsBar, { ExtraTabIcon, FileTabIcon, type FileTabsBarExtraTab, type FileTabsBarItem } from '@/components/business/app-main/FileTabsBar';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { getDisplayName } from '@/components/business/app-main/file-tab-name';
 import { removeWorkspaceSplit, focusedContent, activateWorkspaceTab, focusWorkspacePane, openWorkspaceContent, resizeWorkspaceSplit } from './layout';
@@ -26,7 +26,9 @@ function useWindowItems(props: WorkspaceWindowProps) {
   function describe(id: string) {
     const file = filesById.get(id);
     const panel = panelsById.get(id);
-    return { id, title: file ? getDisplayName(file) : panel?.title ?? '', icon: file ? <FileTabIcon tab={file} showTooltip={false} /> : panel?.icon };
+    const icon = file ? <FileTabIcon tab={file} showTooltip={false} />
+      : panel && <ExtraTabIcon tab={panel} showTooltip={false} />;
+    return { id, title: file ? getDisplayName(file) : panel?.title ?? '', icon };
   }
   return { windowLayout, filesById, panelsById, describe };
 }
@@ -53,14 +55,20 @@ export function WorkspaceRail(props: WorkspaceWindowProps) {
     const start = describe(group.left);
     const end = group.right ? describe(group.right) : undefined;
     const panel = panelsById.get(group.left);
+    const active = group.id === windowLayout?.activeId;
+    const closeMember = (id: string, survivor: string | null) => {
+      onCloseContents([id]);
+      if (active && survivor) onSelect(survivor, windowId);
+    };
     extraTabs.push({
       id: group.id,
-      title: end ? start.title + ' ｜ ' + end.title : start.title,
-      titleContent: group.split ? <>
-        {start.title}<span aria-hidden="true" style={{ margin: '0 5px', opacity: 0.5 }}>│</span>
-        {end?.icon}{end?.title ?? '选择页签'}
-      </> : undefined,
-      icon: start.icon, compactIcon: panel?.compactIcon, active: group.id === windowLayout?.activeId,
+      title: group.split ? start.title + ' ｜ ' + (end?.title ?? '选择页签') : start.title,
+      splitMembers: group.split ? [
+        { ...start, closeLabel: '关闭左侧：' + start.title, onClose: () => closeMember(start.id, group.right) },
+        end ? { ...end, closeLabel: '关闭右侧：' + end.title, onClose: () => closeMember(end.id, start.id) }
+          : { title: '选择页签', closeLabel: '取消分屏', onClose: () => owner.change(value => removeWorkspaceSplit(value, windowId, group.id)) },
+      ] : undefined,
+      icon: panel?.icon, compactIcon: panel?.compactIcon, active,
       onActivate: () => activate(group.id), onClose: () => close(group.id),
     });
   }

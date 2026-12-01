@@ -6,12 +6,17 @@ export const WORKSPACE_WINDOW_CLOSED = 'workspace-tab-window:closed'
 export type WorkspaceWindowAction = 'move' | 'show' | 'show-passive' | 'hide' | 'park' | 'raise' | 'drop' | 'focus' | 'close'
 export type WorkspaceWindowCloseReason = 'closed' | 'invalidated'
 export interface WorkspaceWindowPoint { x: number; y: number }
+export interface WorkspaceWindowOpening {
+  /** Cursor in global screen DIP; primary content area in renderer CSS pixels. */
+  pointer: WorkspaceWindowPoint
+  contentSize?: { width: number; height: number }
+}
 
 export interface WorkspaceWindowLayer { id: string; visible: boolean; fullscreen: boolean }
 
 export interface WorkspaceTabWindowBridge {
   onStack(listener: (frontToBack: WorkspaceWindowLayer[]) => void): () => void
-  prepare(id: string): string | null
+  prepare(id: string, opening: WorkspaceWindowOpening): string | null
   control(id: string, action: WorkspaceWindowAction, point?: WorkspaceWindowPoint): void
   onClosed(listener: (id: string, reason: WorkspaceWindowCloseReason) => void): () => void
 }

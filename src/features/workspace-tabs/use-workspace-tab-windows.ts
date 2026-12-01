@@ -13,6 +13,7 @@ export function useWorkspaceTabWindows(
   const [surfaces] = useState(() => new WorkspaceSurfaces());
   const [layout, setLayout] = useState(() => createWorkspaceTabLayout(ids, initialActive));
   const current = useRef(layout);
+  const primaryContentRef = useRef<HTMLDivElement>(null);
   const auxiliary = useRef(new Map<string, { id: string; window: Window; dispose: () => void }>());
   const layers = useRef([{ id: 'main', visible: true, fullscreen: false }]);
   const [focusedWindow, setFocusedWindow] = useState('main');
@@ -107,9 +108,10 @@ export function useWorkspaceTabWindows(
         const win = id === 'main' ? window : auxiliary.current.get(id)?.window;
         return win && !win.closed ? [{ id, window: win, visible }] : [];
       }),
-      open: () => {
+      open: pointer => {
         const id = crypto.randomUUID();
-        const win = openWorkspaceTabWindow(id);
+        const rect = primaryContentRef.current?.getBoundingClientRect();
+        const win = openWorkspaceTabWindow(id, { pointer, contentSize: rect && { width: rect.width, height: rect.height } });
         if (!win) return null;
         const releaseStyles = prepareAuxiliaryDocument(win);
         const activated = () => focus(id);
@@ -139,5 +141,5 @@ export function useWorkspaceTabWindows(
       },
     });
   }, [change, closeEmptyWindows, commitOrder, focus]);
-  return { layout, current, change, reorder, surfaces, windowIds, auxiliary, focusedWindow, focus, start, desktop: supportsWorkspaceTabWindows() };
+  return { layout, current, change, reorder, surfaces, windowIds, auxiliary, focusedWindow, focus, start, primaryContentRef, desktop: supportsWorkspaceTabWindows() };
 }
