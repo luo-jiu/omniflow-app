@@ -1,3 +1,10 @@
+import WelcomeView from '@/features/file-viewer/components/welcome-view';
+import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
+import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
+import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
+import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit } from '@/features/workspace-tabs/layout';
+import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
+import AuxiliaryWorkspaceWindow from './AuxiliaryWorkspaceWindow';
 import AppMain from "@/components/business/app-main";
 import OutlineIcon from '@/components/ui/outline-icon';
 import { FileLabelDisplayPreferences, FileLabelResults } from '@/features/file-labels/components/FileLabelResults';
@@ -12,7 +19,7 @@ import { findFileLabelPreset } from '@/shared/file-label-presets';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 import { useLibraryTitle } from './useLibraryTitle';
-import FileTabsBar, { type FileTabsBarExtraTab, type FileTabsBarItem } from "@/components/business/app-main/FileTabsBar";
+import type { FileTabsBarExtraTab } from "@/components/business/app-main/FileTabsBar";
 import {
   DirectorySidebar,
   type DirectorySidebarHandle,
@@ -119,7 +126,7 @@ import {
   type WorkspaceDisplayMode,
 } from "@/features/library-workspace/workspace-state";
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
-import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
+import { resolveFileTabId, type FileViewerOpenOptions } from '@/contexts/file-viewer.context';
 import { resolveFileViewerReturnOptions } from '@/contexts/file-viewer-return-target';
 import {
   BOOKMARK_TOOLBAR_HORIZONTAL_PADDING,
@@ -221,16 +228,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     () => createAgentOwnerScope(API_CONFIG.BASE_URL, user?.id),
     [user?.id],
   );
+  const fileOwner = useFileViewer();
   const {
     setFileUrl,
     tabs,
     activeTabId,
-    fileState,
     reloadActiveTab,
     activateTab,
     closeTab,
-    reorderTabs,
-  } = useFileViewer();
+  } = fileOwner;
   const mediaEntries = useMediaEntries();
   const mediaRegistry = useMediaRegistry();
   const navigate = useNavigate();
@@ -349,9 +355,23 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   // 文件与系统 tab 共用资源库导航入口，内容模式仍由各自的 owner 管理。
   const isFileWorkspaceActive = workspaceDisplayMode === 'file-viewer' || workspaceDisplayMode === 'system';
   const [panelTabs, setPanelTabs] = React.useState<LibraryPanelTab[]>([]);
-  const [activePanel, setActivePanel] = React.useState<LibraryPanelTab | null>(null);
   const [systemWorkspaceReturnMode, setSystemWorkspaceReturnMode] = React.useState<SystemWorkspaceReturnMode>('search-home');
-  const [workspaceTabOrder, setWorkspaceTabOrder] = React.useState<string[]>([]);
+  const workspaceTabIds = React.useMemo(() => [
+    ...tabs.map(tab => tab.id),
+    ...panelTabs.map(panelTabId),
+  ], [panelTabs, tabs]);
+  const closeContentsRef = React.useRef<(ids: string[]) => void>(() => {});
+  const workspace = useWorkspaceTabWindows(workspaceTabIds, activeTabId, ids => closeContentsRef.current(ids), fileOwner.commitTabOrder);
+  const { current: layoutRef, change: changeLayout } = workspace;
+  const routeOpen = React.useCallback((id: string, windowId = 'main', replaceId?: string | null) => {
+    changeLayout(layout => replaceId ? replaceWorkspaceContent(layout, windowId, replaceId, id) : openWorkspaceContent(layout, windowId, id));
+    const target = locateWorkspaceTab(layoutRef.current, id)?.windowId ?? windowId;
+    if (target !== windowId) controlWorkspaceTabWindow(target, 'focus');
+    return target;
+  }, [changeLayout, layoutRef]);
+  const mainGroup = workspace.layout.windows.main.tabs.find(group => group.id === workspace.layout.windows.main.activeId);
+  const mainContentId = mainGroup ? focusedContent(mainGroup) : null;
+
   const [mediaProcessingRequest, setMediaProcessingRequest] = React.useState<ToolWorkspaceMediaRequest | null>(null);
   const [libraryMediaProcessingRequest, setLibraryMediaProcessingRequest] = React.useState<ToolWorkspaceLibraryMediaRequest | null>(null);
   const [videoWideModeActive, setVideoWideModeActive] = React.useState(false);
@@ -650,10 +670,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   React.useEffect(() => subscribeWebUrlRequests(openWebUrl), [openWebUrl]);
 
-  const [galleryGridReturn, setGalleryGridReturn] = React.useState<GalleryGridReturnAction | null>(null);
+  const [galleryReturns, setGalleryReturns] = React.useState<Record<string, GalleryGridReturnAction>>({});
   const registerGalleryGridReturn = React.useCallback((action: GalleryGridReturnAction) => {
-    setGalleryGridReturn(action);
-    return () => setGalleryGridReturn(current => current === action ? null : current);
+    setGalleryReturns(current => ({ ...current, [action.tabId]: action }));
+    return () => setGalleryReturns(current => {
+      if (current[action.tabId] !== action) return current;
+      const next = { ...current };
+      delete next[action.tabId];
+      return next;
+    });
   }, []);
 
   React.useEffect(() => {
@@ -799,29 +824,30 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     fileType: FileViewerFileType,
     nodeId: number,
     options?: FileViewerOpenOptions,
+    origin = 'main',
   ) => {
-    setBrowserModeOpen(false);
-    setWorkspaceDisplayMode('file-viewer');
-    void window.electronEmbeddedBrowser.deactivate();
+    const windowId = routeOpen(resolveFileTabId(fileUrl, nodeId), origin);
+    if (windowId === 'main') {
+      setBrowserModeOpen(false);
+      setWorkspaceDisplayMode('file-viewer');
+      void window.electronEmbeddedBrowser.deactivate();
+    }
     setFileUrl(fileUrl, fileName, fileType, nodeId, options);
   };
 
   const activeTab = React.useMemo(() => {
-    if (!activeTabId) return null;
-    return tabs.find(tab => tab.id === activeTabId) || null;
-  }, [activeTabId, tabs]);
+    return tabs.find(tab => tab.id === mainContentId) ?? null;
+  }, [mainContentId, tabs]);
 
   const archiveReturnTarget = activeTab?.returnTarget ?? null;
-  const activeGalleryGridReturn = fileState.fileType === 'gallery' && galleryGridReturn?.tabId === activeTabId
-    ? galleryGridReturn
-    : null;
+  const activeGalleryGridReturn = mainContentId ? galleryReturns[mainContentId] : null;
   const showBackToArchive = (
-    (fileState.fileType === 'asmr' && archiveReturnTarget?.fileType === 'asmr_archive')
-    || (fileState.fileType === 'comic' && archiveReturnTarget?.fileType === 'comic_archive')
-    || (fileState.fileType === 'comic_archive' && archiveReturnTarget?.fileType === 'comic_archive')
-    || (fileState.fileType === 'video' && archiveReturnTarget?.fileType === 'video_archive')
-    || (fileState.fileType === 'video_archive' && archiveReturnTarget?.fileType === 'video_archive')
-    || ((fileState.fileType === 'gallery' || fileState.fileType === 'gallery_archive')
+    (activeTab?.fileType === 'asmr' && archiveReturnTarget?.fileType === 'asmr_archive')
+    || (activeTab?.fileType === 'comic' && archiveReturnTarget?.fileType === 'comic_archive')
+    || (activeTab?.fileType === 'comic_archive' && archiveReturnTarget?.fileType === 'comic_archive')
+    || (activeTab?.fileType === 'video' && archiveReturnTarget?.fileType === 'video_archive')
+    || (activeTab?.fileType === 'video_archive' && archiveReturnTarget?.fileType === 'video_archive')
+    || ((activeTab?.fileType === 'gallery' || activeTab?.fileType === 'gallery_archive')
       && archiveReturnTarget?.fileType === 'gallery_archive')
   );
   const viewerReturnLabel = activeGalleryGridReturn ? '返回图集' : '返回上一级';
@@ -830,14 +856,16 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (!archiveReturnTarget) {
       return;
     }
+    const options = resolveFileViewerReturnOptions(archiveReturnTarget, tabs);
+    routeOpen(resolveFileTabId(archiveReturnTarget.fileUrl, archiveReturnTarget.nodeId), 'main');
     setFileUrl(
       archiveReturnTarget.fileUrl,
       archiveReturnTarget.fileName,
       archiveReturnTarget.fileType,
       archiveReturnTarget.nodeId,
-      resolveFileViewerReturnOptions(archiveReturnTarget, tabs),
+      options,
     );
-  }, [archiveReturnTarget, setFileUrl, tabs]);
+  }, [archiveReturnTarget, routeOpen, setFileUrl, tabs]);
 
   const showSearchHome = React.useCallback((nextMode?: SearchWorkspaceMode) => {
     setBrowserModeOpen(false);
@@ -1543,21 +1571,20 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
-  const openPanelTab = React.useCallback((view: LibraryPanelTab) => {
+  const openPanelTab = React.useCallback((view: LibraryPanelTab, windowId = 'main') => {
+    const targetWindow = routeOpen(panelTabId(view), windowId);
+    setPanelTabs(current => current.includes(view) ? current : [...current, view]);
+    if (targetWindow !== 'main') return;
     setSystemWorkspaceReturnMode((currentReturnMode) => {
       if (workspaceDisplayMode === 'system') {
         return currentReturnMode;
       }
       return workspaceDisplayMode;
     });
-    setPanelTabs((currentTabs) => (
-      currentTabs.includes(view) ? currentTabs : [...currentTabs, view]
-    ));
-    setActivePanel(view);
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('system');
     void window.electronEmbeddedBrowser.deactivate();
-  }, [workspaceDisplayMode]);
+  }, [routeOpen, workspaceDisplayMode]);
 
   const openLabelKeys = React.useMemo(() => panelTabs.filter(isLabelTab), [panelTabs]);
   const fileLabels = useLibraryFileLabels(libraryId, openLabelKeys);
@@ -1567,8 +1594,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const nativeViewsObscured = downloadPickerId !== null || destinationPicker !== null;
   const labelsByKey = React.useMemo(() => new Map(fileLabels.labels.map(tag => [getFileLabelOrderKey(tag), tag])), [fileLabels.labels]);
   const fileLabelBadges = useWorkspaceFileLabelBadges(libraryId, fileLabels.accountScope, API_CONFIG.BASE_URL);
-  const activeFileLabel = isLabelTab(activePanel) ? labelsByKey.get(activePanel) : undefined;
-  const fileLabelResultsActive = workspaceDisplayMode === 'system' && !!activeFileLabel;
+  const activeFileLabel = fileLabels.labels.find(label => panelTabId(getFileLabelOrderKey(label)) === mainContentId);
+  const fileLabelResultsActive = isFileWorkspaceActive && !!activeFileLabel;
   const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
   const pendingLabelPreview = React.useRef<symbol>();
   const cancelLabelPreview = React.useCallback(() => {
@@ -1576,11 +1603,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, []);
   React.useLayoutEffect(() => cancelLabelPreview, [cancelLabelPreview, fileLabelResultsActive, fileLabels.scopeKey, activeFileLabel?.id]);
 
-  const openFileLabelPreview = (nodeId: number) => {
+  const openFileLabelPreview = (nodeId: number, windowId: string) => {
     const request = Symbol();
     pendingLabelPreview.current = request;
     const isCurrent = () => pendingLabelPreview.current === request;
-    void directorySidebarRef.current?.openNodePreviewById(nodeId, isCurrent).catch(error => {
+    void directorySidebarRef.current?.openNodePreviewById(nodeId, isCurrent, (url, name, type, id, options) =>
+      handleFileOpen(url, name, type, id, options, windowId)).catch(error => {
       if (isCurrent()) Toast.error(error instanceof Error ? error.message : '无法打开，请确认文件仍在资料库中');
     });
   };
@@ -1599,10 +1627,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const createFileLabel = React.useCallback(() => openFileLabelPicker({ nodeIds: [], startCreating: true }), [openFileLabelPicker]);
   const viewerFileLabelScope = React.useRef<string | null>(null);
   React.useLayoutEffect(() => {
-    viewerFileLabelScope.current = fileLabels.accountScope && workspaceDisplayMode === 'file-viewer'
+    viewerFileLabelScope.current = fileLabels.accountScope && (isFileWorkspaceActive || workspace.windowIds.length > 0)
       ? fileLabels.scopeKey : null;
     return () => { viewerFileLabelScope.current = null; };
-  }, [fileLabels.accountScope, fileLabels.scopeKey, workspaceDisplayMode]);
+  }, [fileLabels.accountScope, fileLabels.scopeKey, isFileWorkspaceActive, workspace.windowIds.length]);
   const viewerFileLabelPicker = React.useMemo<WorkspaceFileLabelPicker | undefined>(() => {
     if (!fileLabelBadges) return undefined;
     const { store } = fileLabelBadges;
@@ -1646,7 +1674,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, [activateTab]);
 
-  const restoreAfterSystemWorkspaceClose = React.useCallback((hasFileTabs = tabs.length > 0) => {
+  const restoreAfterSystemWorkspaceClose = React.useCallback((hasFileTabs: boolean) => {
     if (systemWorkspaceReturnMode === 'browser' && browserTabs.length > 0) {
       openEmbeddedBrowser();
       return;
@@ -1668,15 +1696,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     openFileWorkspace,
     showSearchHome,
     systemWorkspaceReturnMode,
-    tabs.length,
   ]);
 
-  const workspaceTabIds = React.useMemo(() => [
-    ...tabs.map(tab => tab.id),
-    ...panelTabs.map(panelTabId),
-  ], [panelTabs, tabs]);
-  const activeWorkspaceTabId = workspaceDisplayMode === 'file-viewer' ? activeTabId
-    : workspaceDisplayMode === 'system' && activePanel !== null ? panelTabId(activePanel) : null;
+  const activeWorkspaceTabId = isFileWorkspaceActive ? mainContentId : null;
   const recentWorkspaceTabs = React.useRef<{ scopeKey: string; ids: string[] }>();
   React.useLayoutEffect(() => {
     const previous = recentWorkspaceTabs.current;
@@ -1688,30 +1710,24 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     recentWorkspaceTabs.current = { scopeKey: fileLabels.scopeKey, ids };
   }, [activeWorkspaceTabId, fileLabels.scopeKey, workspaceTabIds]);
 
-  const closePanelTabs = React.useCallback((targets: readonly LibraryPanelTab[]) => {
+  const closePanelTabs = React.useCallback((targets: readonly LibraryPanelTab[], closing = new Set(targets.map(panelTabId))) => {
     const remaining = panelTabs.filter(tab => !targets.includes(tab));
     if (remaining.length === panelTabs.length) return;
     setPanelTabs(current => current.filter(tab => !targets.includes(tab)));
-    if (activePanel === null || !targets.includes(activePanel)) return;
+    if (workspaceDisplayMode !== 'system' || !mainContentId || !closing.has(mainContentId)) return;
+    const mainIds = new Set(layoutRef.current.windows.main.tabs.flatMap(group => group.right ? [group.left, group.right] : [group.left]));
     const recent = recentWorkspaceTabs.current;
     const history = recent?.scopeKey === fileLabels.scopeKey ? recent.ids : [];
-    const remainingPanels = new Map(remaining.map(tab => [panelTabId(tab), tab]));
-    const openFiles = new Set(tabs.map(tab => tab.id));
-    const previous = history.find(id => remainingPanels.has(id) || openFiles.has(id));
-    const nextPanel = (previous ? remainingPanels.get(previous) : undefined) ?? remaining[0] ?? null;
-    setActivePanel(nextPanel);
-    if (workspaceDisplayMode !== 'system') return;
-    if (previous && openFiles.has(previous) && (remaining.length > 0 || systemWorkspaceReturnMode === 'file-viewer')) {
+    const remainingPanels = remaining.map(panelTabId).filter(id => mainIds.has(id));
+    const openFiles = new Set(tabs.map(tab => tab.id).filter(id => mainIds.has(id) && !closing.has(id)));
+    const sibling = mainGroup?.right && (mainGroup.left === mainContentId ? mainGroup.right : mainGroup.left);
+    const previous = sibling && !closing.has(sibling) ? sibling : history.find(id => remainingPanels.includes(id) || openFiles.has(id));
+    if (previous && openFiles.has(previous) && (previous === sibling || remainingPanels.length > 0 || systemWorkspaceReturnMode === 'file-viewer')) {
       activateWorkspaceFileTab(previous);
-    } else if (nextPanel === null) {
-      restoreAfterSystemWorkspaceClose();
+    } else if (remainingPanels.length === 0) {
+      restoreAfterSystemWorkspaceClose(openFiles.size > 0);
     }
-  }, [activePanel, activateWorkspaceFileTab, fileLabels.scopeKey, panelTabs, restoreAfterSystemWorkspaceClose, systemWorkspaceReturnMode, tabs, workspaceDisplayMode]);
-
-  const closeSystemWorkspace = () => {
-    if (activePanel !== null) closePanelTabs([activePanel]);
-    else restoreAfterSystemWorkspaceClose();
-  };
+  }, [mainContentId, mainGroup, layoutRef, activateWorkspaceFileTab, fileLabels.scopeKey, panelTabs, restoreAfterSystemWorkspaceClose, systemWorkspaceReturnMode, tabs, workspaceDisplayMode]);
 
   // Catalog changes may settle after the user has switched tabs or left the library.
   const livePanelCloser = React.useRef<{ scope: string; close: typeof closePanelTabs }>();
@@ -1747,153 +1763,78 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         title,
         icon: label ? <FileLabelSwatch color={label.color} presetKey={label.presetKey} /> : undefined,
         compactIcon: Boolean(label),
-        active: workspaceDisplayMode === 'system' && activePanel === tab,
+        active: workspaceDisplayMode === 'system' && mainContentId === panelTabId(tab),
         onActivate: () => openPanelTab(tab),
         onClose: () => closePanelTabs([tab]),
       }];
     })
-  ), [activePanel, closePanelTabs, labelsByKey, openPanelTab, panelTabs, workspaceDisplayMode]);
+  ), [mainContentId, closePanelTabs, labelsByKey, openPanelTab, panelTabs, workspaceDisplayMode]);
 
-  const closeWorkspaceFileTab = React.useCallback((tabId: string) => {
-    closeTab(tabId);
-    if (workspaceDisplayMode !== 'file-viewer' || activeTabId !== tabId) return;
+  const closeContents = (ids: string[]) => {
+    const closing = new Set(ids);
+    tabs.filter(tab => closing.has(tab.id)).forEach(tab => closeTab(tab.id));
+    const panels = panelTabs.filter(tab => closing.has(panelTabId(tab)));
+    if (panels.length) closePanelTabs(panels, closing);
     const recent = recentWorkspaceTabs.current;
-    if (recent?.scopeKey !== fileLabels.scopeKey) return;
-    const previousId = recent.ids.find(id => id !== tabId && workspaceTabIds.includes(id));
-    if (!previousId) return;
-    const panel = panelTabs.find(tab => panelTabId(tab) === previousId);
+    if (closing.has(mainContentId ?? '') && recent?.scopeKey === fileLabels.scopeKey) {
+      const surviving = recent.ids.find(id => !closing.has(id) && locateWorkspaceTab(layoutRef.current, id)?.windowId === 'main');
+      if (surviving && !mainGroup?.split) {
+        const located = locateWorkspaceTab(layoutRef.current, surviving);
+        if (located) changeLayout(layout => activateWorkspaceTab(layout, 'main', located.tab.id));
+      }
+    }
+  };
+  closeContentsRef.current = closeContents;
+
+  const onSelectContent = (id: string, windowId: string) => {
+    const panel = panelTabs.find(tab => panelTabId(tab) === id);
     if (panel === undefined) {
-      activateTab(previousId);
-    } else {
-      setActivePanel(panel);
+      if (windowId === 'main') activateWorkspaceFileTab(id);
+      else activateTab(id);
+    } else if (windowId === 'main') {
+      setBrowserModeOpen(false);
       setWorkspaceDisplayMode('system');
+      void window.electronEmbeddedBrowser.deactivate();
     }
-  }, [activateTab, activeTabId, closeTab, fileLabels.scopeKey, panelTabs, workspaceDisplayMode, workspaceTabIds]);
-
-  const closeWorkspaceTabsFromMenu = React.useCallback((action: WorkspaceTabMenuAction, item: FileTabsBarItem | null) => {
-    if (action === 'close-tab') {
-      if (item?.kind === 'file') closeWorkspaceFileTab(item.id);
-      else if (item?.kind === 'extra') systemWorkspaceTabItems.find(tab => tab.id === item.id)?.onClose();
-      return;
-    }
-
-    const keep = action === 'close-other-tabs' ? item : null;
-    if (action === 'close-other-tabs' && !keep) return;
-    const keptPanel = keep?.kind === 'extra'
-      ? panelTabs.find(view => panelTabId(view) === keep.id)
-      : undefined;
-
-    tabs.forEach(tab => {
-      if (tab.id !== keep?.id) closeTab(tab.id);
-    });
-    setPanelTabs(keptPanel === undefined ? [] : [keptPanel]);
-    if (keptPanel !== undefined) {
-      openPanelTab(keptPanel);
-      return;
-    }
-    setActivePanel(null);
-    if (keep?.kind === 'file') {
-      activateWorkspaceFileTab(keep.id);
-    } else if (workspaceDisplayMode === 'system') {
-      restoreAfterSystemWorkspaceClose(false);
-    }
-  }, [
-    openPanelTab,
-    activateWorkspaceFileTab,
-    closeTab,
-    closeWorkspaceFileTab,
-    restoreAfterSystemWorkspaceClose,
-    systemWorkspaceTabItems,
-    panelTabs,
-    tabs,
-    workspaceDisplayMode,
-  ]);
-
-  const tabMenuScope = React.useMemo(() => ({
-    libraryId,
-    accountScope: agentOwnerScope?.accountScope,
-    visible: isFileWorkspaceActive && !browserModeOpen,
-  }), [agentOwnerScope, browserModeOpen, isFileWorkspaceActive, libraryId]);
-  const liveTabMenuRef = React.useRef<{
-    scope: typeof tabMenuScope;
-    tabs: typeof tabs;
-    tabIds: typeof workspaceTabIds;
-    closeFromMenu: typeof closeWorkspaceTabsFromMenu;
-  } | null>(null);
+  };
+  const liveTabMenu = React.useRef({ open: true, onSelectContent });
+  liveTabMenu.current = { open: true, onSelectContent };
   React.useLayoutEffect(() => {
-    liveTabMenuRef.current = {
-      scope: tabMenuScope,
-      tabs,
-      tabIds: workspaceTabIds,
-      closeFromMenu: closeWorkspaceTabsFromMenu,
-    };
-    return () => { liveTabMenuRef.current = null; };
-  }, [closeWorkspaceTabsFromMenu, tabMenuScope, tabs, workspaceTabIds]);
-
-  const openWorkspaceTabContextMenu = React.useCallback((event: React.MouseEvent<HTMLDivElement>, item: FileTabsBarItem | null) => {
-    const opening = liveTabMenuRef.current;
-    if (!opening?.scope.visible || opening.tabIds.length === 0) return;
+    liveTabMenu.current.open = true;
+    return () => { liveTabMenu.current.open = false; };
+  }, []);
+  const openWorkspaceTabContextMenu: WorkspaceWindowProps['onContextMenu'] = (event, item, windowId) => {
+    const original = layoutRef.current.windows[windowId];
+    const group = original?.tabs.find(tab => tab.id === item?.id);
+    if (!original?.tabs.length) return;
     const isCurrent = () => {
-      const live = liveTabMenuRef.current;
-      if (!live || live.scope !== opening.scope) return false;
-      if (!item) return live.tabIds.length > 0;
-      if (item.kind === 'extra') return live.tabIds.includes(item.id);
-      return live.tabs.some(tab => (
-        tab.id === item.id && tab.libraryId === item.tab.libraryId && tab.nodeId === item.tab.nodeId
-      ));
+      if (!liveTabMenu.current.open) return false;
+      const current = layoutRef.current.windows[windowId];
+      if (!group) return Boolean(current?.tabs.length);
+      const match = current?.tabs.find(tab => tab.id === group.id);
+      return !!match && match.left === group.left && match.right === group.right && match.split === group.split;
+    };
+    const act = (action: WorkspaceTabMenuAction) => {
+      if (!isCurrent()) return;
+      if (group && (action === 'split-tab' || action === 'unsplit-tab' || action === 'swap-split')) {
+        const update = action === 'split-tab' ? beginWorkspaceSplit : action === 'swap-split' ? swapWorkspaceSplit : removeWorkspaceSplit;
+        changeLayout(layout => update(layout, windowId, group.id));
+        const win = layoutRef.current.windows[windowId];
+        const active = win.tabs.find(tab => tab.id === win.activeId);
+        if (active) liveTabMenu.current.onSelectContent(focusedContent(active), windowId);
+        return;
+      }
+      const selected = layoutRef.current.windows[windowId].tabs.filter(tab =>
+        action === 'close-all-tabs' || (action === 'close-other-tabs' ? tab.id !== group?.id : tab.id === group?.id));
+      closeContentsRef.current(selected.flatMap(tab => tab.right ? [tab.left, tab.right] : [tab.left]));
     };
     void directorySidebarRef.current?.openTabContextMenu({
-      x: event.clientX,
-      y: event.clientY,
-      tab: item?.kind === 'file' ? item.tab : null,
-      tabMenu: { hasTarget: Boolean(item), hasOtherTabs: opening.tabIds.length > 1 },
-      isCurrent,
-      onTabAction: (action: WorkspaceTabMenuAction) => {
-        if (isCurrent()) liveTabMenuRef.current?.closeFromMenu(action, item);
-      },
+      x: event.clientX, y: event.clientY, workspaceWindowId: windowId === 'main' ? undefined : windowId,
+      tab: group && !group.split ? tabs.find(tab => tab.id === group.left) ?? null : null,
+      tabMenu: { hasTarget: !!group, hasOtherTabs: original.tabs.length > 1, splitState: group && getWorkspaceSplitState(group) },
+      isCurrent, onTabAction: act,
     });
-  }, []);
-
-  React.useLayoutEffect(() => {
-    setWorkspaceTabOrder((currentOrder) => {
-      const validIds = new Set(workspaceTabIds);
-      const normalizedOrder = [
-        ...currentOrder.filter(id => validIds.has(id)),
-        ...workspaceTabIds.filter(id => !currentOrder.includes(id)),
-      ];
-      if (
-        normalizedOrder.length === currentOrder.length
-        && normalizedOrder.every((id, index) => id === currentOrder[index])
-      ) {
-        return currentOrder;
-      }
-      return normalizedOrder;
-    });
-  }, [workspaceTabIds]);
-
-  const reorderWorkspaceTabItems = React.useCallback((
-    draggedItemId: string,
-    targetItemId: string,
-    position: 'before' | 'after',
-  ) => {
-    setWorkspaceTabOrder((currentOrder) => {
-      const validIds = new Set(workspaceTabIds);
-      const orderedIds = [
-        ...currentOrder.filter(id => validIds.has(id)),
-        ...workspaceTabIds.filter(id => !currentOrder.includes(id)),
-      ];
-      if (!validIds.has(draggedItemId) || !validIds.has(targetItemId) || draggedItemId === targetItemId) {
-        return orderedIds;
-      }
-      const withoutDragged = orderedIds.filter(id => id !== draggedItemId);
-      const targetIndex = withoutDragged.indexOf(targetItemId);
-      if (targetIndex < 0) {
-        return orderedIds;
-      }
-      withoutDragged.splice(position === 'after' ? targetIndex + 1 : targetIndex, 0, draggedItemId);
-      return withoutDragged;
-    });
-  }, [workspaceTabIds]);
+  };
 
   const openLegacySystemRoute = React.useCallback((route: string) => {
     navigate(route);
@@ -2137,8 +2078,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       browserRef.current?.reload();
       return;
     }
-    reloadActiveTab();
-  }, [activeBrowserTab?.url, browserModeOpen, reloadActiveTab]);
+    if (mainContentId) reloadActiveTab(mainContentId);
+  }, [activeBrowserTab?.url, browserModeOpen, mainContentId, reloadActiveTab]);
 
   const fileRefreshButton = !browserModeOpen && workspaceDisplayMode !== 'search-home'
     && workspaceDisplayMode !== 'tools' ? (
@@ -2147,7 +2088,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       className="toolbar-action-btn"
       onClick={handleToolbarRefresh}
       title="刷新当前标签页"
-      disabled={!activeTabId || workspaceDisplayMode === 'system'}
+      disabled={!activeTab}
     >
       <OutlineIcon name="refresh" />
     </button>
@@ -2825,6 +2766,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void (async () => {
       try {
         if (link.scope === 'local') {
+          routeOpen(resolveFileTabId(localPreviewUrl(link.path)));
           setFileUrl(localPreviewUrl(link.path), link.path.split(/[\\/]/u).pop() || link.path, 'other', null, { tabTypeLabel: '本机' });
         } else {
           const node = await resolveAgentLibraryPath(requestedLibrary, link.path);
@@ -2839,6 +2781,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             const url = await getFileLink(node.id, requestedLibrary);
             if (Number(window.location.hash.match(/libraries\/(\d+)/u)?.[1]) !== requestedLibrary) return;
             const name = node.ext && !node.name.endsWith(`.${node.ext}`) ? `${node.name}.${node.ext}` : node.name;
+            routeOpen(resolveFileTabId(url, node.id));
             setFileUrl(url, name, resolvePreviewFileType(undefined, node.ext, name), node.id);
           }
         }
@@ -2847,11 +2790,45 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         void window.electronEmbeddedBrowser.deactivate();
       } catch { Toast.error('无法打开文件：目标不存在或当前不可访问'); }
     })();
-  }, [libraryId, setFileUrl, setSidePanelVisualWidth]);
+  }, [libraryId, routeOpen, setFileUrl, setSidePanelVisualWidth]);
 
   const refreshAgentDirectory = React.useCallback((directoryId: number) => (
     directorySidebarRef.current?.refreshNodeSubtree(directoryId)
   ), []);
+
+  const [auxToolbars, setAuxToolbars] = React.useState<Record<string, HTMLDivElement | null>>({});
+  const visibleContents = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, win] of Object.entries(workspace.layout.windows)) {
+      if (id === 'main' && !isFileWorkspaceActive) continue;
+      const tab = win.tabs.find(item => item.id === win.activeId);
+      if (tab) { ids.add(tab.left); if (tab.right) ids.add(tab.right); }
+    }
+    return ids;
+  }, [isFileWorkspaceActive, workspace.layout]);
+  const toolbarForContent = (id: string) => {
+    const place = locateWorkspaceTab(workspace.layout, id);
+    if (!place || !visibleContents.has(id) || focusedContent(place.tab) !== id) return null;
+    return place.windowId === 'main' ? viewToolbarHost : auxToolbars[place.windowId] ?? null;
+  };
+  const renderSurface = (id: string, children: React.ReactNode) => {
+    const place = locateWorkspaceTab(workspace.layout, id);
+    const win = place?.windowId ?? 'main';
+    return <WorkspaceContent id={id} windowId={win} host={workspace.auxiliary.current.get(win)?.window ?? window}
+      focused={visibleContents.has(id) && !!place && focusedContent(place.tab) === id}
+      surfaces={workspace.surfaces} toolbar={toolbarForContent(id)} routeOpen={routeOpen}>{children}</WorkspaceContent>;
+  };
+  const primaryWindowProps: WorkspaceWindowProps = { owner: workspace, windowId: 'main', files: tabs,
+    panels: systemWorkspaceTabItems, onCloseContents: closeContents, onSelect: onSelectContent, onContextMenu: openWorkspaceTabContextMenu };
+  const setAuxToolbar = React.useCallback((id: string, node: HTMLDivElement | null) => {
+    setAuxToolbars(state => {
+      if (state[id] === node || (!state[id] && !node)) return state;
+      const next = { ...state };
+      if (node) next[id] = node;
+      else delete next[id];
+      return next;
+    });
+  }, []);
 
   const detailWrapperStyle = {
     '--side-panel-visual-width': `${sidePanelVisualWidth}px`,
@@ -3162,8 +3139,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   <MediaHubPopover
                     entries={mediaEntries}
                     onActivate={(tabId) => {
+                      const win = routeOpen(tabId);
                       activateTab(tabId);
-                      openFileWorkspace();
+                      if (win === 'main') openFileWorkspace();
                     }}
                     onToggle={(entry) => {
                       if (entry.isPlaying) {
@@ -3194,19 +3172,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             {!isWindows ? fileRefreshButton : null}
           </div>
         </ContentToolbar>
-        {!browserModeOpen && isFileWorkspaceActive ? (
-          <FileTabsBar
-            tabs={tabs}
-            activeTabId={workspaceDisplayMode === 'file-viewer' ? activeTabId : null}
-            extraTabs={systemWorkspaceTabItems}
-            itemOrder={workspaceTabOrder}
-            onActivate={activateWorkspaceFileTab}
-            onClose={closeWorkspaceFileTab}
-            onContextMenu={openWorkspaceTabContextMenu}
-            onItemReorder={reorderWorkspaceTabItems}
-            onReorder={reorderTabs}
-          />
-        ) : null}
+        {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&
+          <WorkspaceRail {...primaryWindowProps} />}
         {browserModeOpen && !activeBrowserTabIsSettings ? (
           <>
             <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label="浏览器工具栏">
@@ -3336,12 +3303,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           />
         ) : null}
         <ContentBody>
-          <div
-            className={`workspace-pane ${workspaceDisplayMode === 'file-viewer' ? 'active' : 'inactive'}`}
-            aria-hidden={workspaceDisplayMode !== 'file-viewer'}
-          >
-            <AppMain hideTabsBar workspaceActive={workspaceDisplayMode === 'file-viewer'} />
+          <div className={`workspace-pane ${isFileWorkspaceActive ? 'active' : 'inactive'}`} aria-hidden={!isFileWorkspaceActive}>
+            <WorkspaceWindowBody {...primaryWindowProps} empty={<WelcomeView />} />
           </div>
+          <div hidden style={{ display: 'none' }} ref={workspace.surfaces.setParking} />
+          <AppMain hideTabsBar presentation={{ visible: visibleContents, render: renderSurface }} />
           {workspaceDisplayMode === 'browser' ? (
             <div className="workspace-pane active">
               <BrowserWorkspace>
@@ -3427,39 +3393,64 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 selectedTreeNode={selectedTreeNode}
               />
             </div>
-          ) : workspaceDisplayMode === 'system' && !isLabelTab(activePanel) ? (
-            <div className="workspace-pane active">
-              <SystemWorkspace
-                activeView={activePanel}
-                libraryId={libraryId}
-                onClose={closeSystemWorkspace}
-                onOpenLegacyRoute={openLegacySystemRoute}
-                onOpenView={openPanelTab}
-              />
-            </div>
           ) : null}
+          {panelTabs.filter(tab => !isLabelTab(tab)).map(view =>
+            <React.Fragment key={panelTabId(view)}>{renderSurface(panelTabId(view),
+              <RetainedWorkspacePane active={visibleContents.has(panelTabId(view))}>
+                <SystemWorkspace activeView={view as SystemWorkspaceView} libraryId={libraryId}
+                  onClose={() => closeContents([panelTabId(view)])} onOpenLegacyRoute={openLegacySystemRoute}
+                  onOpenView={next => openPanelTab(next, locateWorkspaceTab(layoutRef.current, panelTabId(view))?.windowId)} />
+              </RetainedWorkspacePane>)}</React.Fragment>)}
           {openLabelKeys.length > 0 && <FileLabelDisplayPreferences libraryId={libraryId} accountScope={fileLabels.accountScope}>
             {openLabelKeys.map(key => {
               const label = labelsByKey.get(key);
               if (!label) return null;
-              const active = workspaceDisplayMode === 'system' && activePanel === key;
-              return <RetainedWorkspacePane key={JSON.stringify([fileLabels.scopeKey, key])} active={active}>
+              const id = panelTabId(key);
+              const visible = visibleContents.has(id);
+              const windowId = locateWorkspaceTab(workspace.layout, id)?.windowId ?? 'main';
+              const toolbar = toolbarForContent(id);
+              return <React.Fragment key={id}>{renderSurface(id, <RetainedWorkspacePane active={visible}>
                 <FileLabelResults
                   libraryId={libraryId}
                   accountScope={fileLabels.accountScope}
                   label={label}
                   revision={fileLabels.revision}
-                  renderToolbar={controls => active && viewToolbarHost && createPortal(controls, viewToolbarHost)}
-                  onOpen={node => openFileLabelPreview(node.id)}
+                  renderToolbar={controls => visible && toolbar && createPortal(controls, toolbar)}
+                  onOpen={node => openFileLabelPreview(node.id, windowId)}
                   onNavigate={cancelLabelPreview}
                   onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
                   onRemove={node => fileLabels.removeLabel(node.id, label.id)}
                 />
-              </RetainedWorkspacePane>;
+              </RetainedWorkspacePane>)}</React.Fragment>;
             })}
           </FileLabelDisplayPreferences>}
         </ContentBody>
       </ContentArea>
+      {workspace.windowIds.map(id => {
+        const win = workspace.auxiliary.current.get(id)?.window;
+        if (!win || win.closed) return null;
+        const strip = workspace.layout.windows[id];
+        const selected = strip?.tabs.find(group => group.id === strip.activeId);
+        const currentId = selected && focusedContent(selected);
+        const file = tabs.find(tab => tab.id === currentId);
+        const goBack = currentId ? galleryReturns[currentId]?.onReturn : undefined;
+        return <AuxiliaryWorkspaceWindow key={id} {...primaryWindowProps} windowId={id} target={win}
+          onRefresh={file ? () => reloadActiveTab(file.id) : undefined}
+          onReturn={goBack ?? (file?.returnTarget ? () => {
+            const target = file.returnTarget!;
+            const options = resolveFileViewerReturnOptions(target, tabs);
+            routeOpen(resolveFileTabId(target.fileUrl, target.nodeId), id);
+            setFileUrl(target.fileUrl, target.fileName, target.fileType, target.nodeId, options);
+          } : undefined)}
+          onToolbar={setAuxToolbar}
+          onShowDirectory={() => { controlWorkspaceTabWindow('main', 'focus'); revealSidePanel(); }}
+          onPrimaryMode={mode => {
+            controlWorkspaceTabWindow('main', 'focus');
+            if (mode === 'agent') showSearchHome();
+            else if (mode === 'tools') openToolsWorkspace();
+            else openEmbeddedBrowser();
+          }}/>;
+      })}
       {fileLabelPickerFallback}
       {destinationPicker}
       {fileLabelManagementFallback}

@@ -1,3 +1,6 @@
+import { keyboardTargetElement } from '@/features/file-viewer/utils/media-keyboard-target';
+import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Slider } from '@douyinfe/semi-ui';
 import {
@@ -337,6 +340,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const [flipDragAnchor, setFlipDragAnchor] = useState({ x: 0, y: 0 });
   const [flipPanMode, setFlipPanMode] = useState(false);
   const [flipDragging, setFlipDragging] = useState(false);
+  const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { fallback: viewerMenu, openMenu, closeMenu } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
@@ -1562,13 +1566,11 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   }, []);
 
   const handleViewerContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    const page = event.target instanceof Element
-      ? event.target.closest<HTMLElement>('[data-comic-page-node-id]')
-      : null;
+    const page = keyboardTargetElement(event.target)?.closest<HTMLElement>('[data-comic-page-node-id]');
     const nodeId = Number(page?.dataset.comicPageNodeId);
     const hitsPage = Number.isSafeInteger(nodeId) && nodeId > 0
-      && (!isFlipMode || !(page instanceof HTMLImageElement)
-        || isPointerOverFittedPage(page, event.clientX, event.clientY, flipRotateSteps));
+      && (!isFlipMode || page?.tagName !== 'IMG'
+        || isPointerOverFittedPage(page as HTMLImageElement, event.clientX, event.clientY, flipRotateSteps));
     openMenu(event, buildViewerMenuItems(hitsPage ? pages.find(item => item.id === nodeId) : undefined));
   }, [buildViewerMenuItems, flipRotateSteps, isFlipMode, openMenu, pages]);
 
@@ -1594,14 +1596,14 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   }, [flipDragging, flipPanMode, goToNextFlipPage, goToPrevFlipPage, isFlipMode]);
 
   useEffect(() => {
-    if (!active || !isFlipMode) {
+    if (!active || !inputFocused || !inputWindow || !isFlipMode) {
       setFlipPanMode(false);
       setFlipDragging(false);
       return;
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+      if (keyboardTargetElement(event.target)?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
       if (event.code === 'Space' && !event.repeat) {
         event.preventDefault();
         if (scrollColumnMode !== 1) return;
@@ -1632,15 +1634,15 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       setFlipDragging(false);
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', cancelPan);
+    inputWindow.addEventListener('keydown', handleKeyDown);
+    inputWindow.addEventListener('keyup', handleKeyUp);
+    inputWindow.addEventListener('blur', cancelPan);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', cancelPan);
+      inputWindow.removeEventListener('keydown', handleKeyDown);
+      inputWindow.removeEventListener('keyup', handleKeyUp);
+      inputWindow.removeEventListener('blur', cancelPan);
     };
-  }, [active, goToNextFlipPage, goToPrevFlipPage, isFlipMode, markComicSessionInteracted, scrollColumnMode]);
+  }, [active, inputFocused, inputWindow, goToNextFlipPage, goToPrevFlipPage, isFlipMode, markComicSessionInteracted, scrollColumnMode]);
 
   const applyViewerZoomShortcut = useCallback((action: ViewerZoomShortcutAction) => {
     if (!active) return;
@@ -1678,56 +1680,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     zoomScrollByDirection,
   ]);
 
-  useEffect(() => {
-    const isEditableTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      const tag = target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-      return target.isContentEditable;
-    };
-
-    const handleZoomShortcut = (event: KeyboardEvent) => {
-      if (!active) return;
-      if (!(event.ctrlKey || event.metaKey)) return;
-      if (isEditableTarget(event.target)) return;
-
-      const code = event.code;
-      const key = event.key;
-      const isPlus = key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd';
-      const isMinus = key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract';
-      const isReset = key === '0' || code === 'Digit0' || code === 'Numpad0';
-      if (!isPlus && !isMinus && !isReset) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-
-      if (isPlus) {
-        applyViewerZoomShortcut('zoom-in');
-        return;
-      }
-
-      if (isMinus) {
-        applyViewerZoomShortcut('zoom-out');
-        return;
-      }
-
-      applyViewerZoomShortcut('reset');
-    };
-
-    window.addEventListener('keydown', handleZoomShortcut, { capture: true });
-    return () => {
-      window.removeEventListener('keydown', handleZoomShortcut, { capture: true } as EventListenerOptions);
-    };
-  }, [active, applyViewerZoomShortcut]);
-
-  useEffect(() => {
-    const off = window.electronAPI?.onViewerZoomShortcut?.(({ action }) => {
-      applyViewerZoomShortcut(action);
-    });
-    return () => {
-      off?.();
-    };
-  }, [applyViewerZoomShortcut]);
+  useViewerZoomShortcuts(active, applyViewerZoomShortcut, true);
 
   const flipPrimaryIndex = useMemo(
     () => normalizeFlipIndexForPageMode(clamp(flipPageIndex, 0, Math.max(pages.length - 1, 0))),

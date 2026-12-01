@@ -20,6 +20,10 @@ interface IProps {
   children?: ReactNode;
   hideTabsBar?: boolean;
   workspaceActive?: boolean;
+  presentation?: {
+    visible: ReadonlySet<string>;
+    render: (tabId: string, viewer: React.ReactNode) => React.ReactNode;
+  };
 }
 
 const subscribeViewerHotRetention = (listener: () => void) => (
@@ -32,7 +36,7 @@ const getViewerHotRetentionRevision = () => viewerSessionRegistry.getRetentionRe
  * 主工作区容器
  * 负责在“欢迎页”和“文件预览页”之间切换
  */
-const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true }) => {
+const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true, presentation }) => {
   const { fileState, tabs, activeTabId, activateTab, closeTab, reorderTabs, selectViewer } = useFileViewer();
   const { user } = useAuth();
   const hotRetentionRevision = React.useSyncExternalStore(
@@ -69,32 +73,24 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true }) =>
   React.useEffect(() => {
     setKeepAliveTabIds((prev) => {
       const survived = prev.filter((tabId) => tabMap.has(tabId));
-      if (!activeTabId || !tabMap.has(activeTabId)) {
-        return survived;
-      }
-      if (survived.includes(activeTabId)) {
-        return survived;
-      }
-      return [...survived, activeTabId];
+      const wanted = presentation?.visible ?? (activeTabId ? [activeTabId] : []);
+      for (const id of wanted) if (tabMap.has(id) && !survived.includes(id)) survived.push(id);
+      return survived.length === prev.length && survived.every((id, i) => id === prev[i]) ? prev : survived;
     });
-  }, [activeTabId, tabMap]);
+  }, [activeTabId, tabMap, presentation?.visible]);
 
   const keepAliveTabs = React.useMemo(() => {
     const cached = keepAliveTabIds
       .map((tabId) => tabMap.get(tabId))
       .filter((tab): tab is NonNullable<typeof tab> => Boolean(tab));
-    if (!activeTabId) {
-      return cached;
+    const wanted = presentation?.visible ?? (activeTabId ? [activeTabId] : []);
+    const retained = new Set(cached.map(tab => tab.id));
+    for (const id of wanted) {
+      const tab = tabMap.get(id);
+      if (tab && !retained.has(id)) cached.push(tab);
     }
-    const activeTab = tabMap.get(activeTabId);
-    if (!activeTab) {
-      return cached;
-    }
-    if (cached.some((tab) => tab.id === activeTabId)) {
-      return cached;
-    }
-    return [...cached, activeTab];
-  }, [activeTabId, keepAliveTabIds, tabMap]);
+    return cached;
+  }, [activeTabId, keepAliveTabIds, presentation?.visible, tabMap]);
 
   React.useEffect(() => {
     if (!VIEWER_HOT_RETENTION_ENFORCEMENT_ENABLED || !workspaceActive) return;
@@ -106,7 +102,7 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true }) =>
     );
     const liveProjections = viewerSessionRegistry.getLiveRetentionProjections();
     const tabProjections = keepAliveTabs.map(tab => ({
-      active: tab.id === activeTabId,
+      active: presentation ? presentation.visible.has(tab.id) : tab.id === activeTabId,
       lastAccessOrder: accessOrders.get(tab.id) ?? null,
       libraryId: tab.libraryId,
       tabId: tab.id,
@@ -128,10 +124,10 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true }) =>
     if (prepared.evictedTabIds.length === 0) return;
     const evictedTabIds = new Set(prepared.evictedTabIds);
     setKeepAliveTabIds(prev => prev.filter(tabId => !evictedTabIds.has(tabId)));
-  }, [activeTabId, hotRetentionRevision, keepAliveTabs, workspaceActive]);
+  }, [activeTabId, hotRetentionRevision, keepAliveTabs, presentation, workspaceActive]);
 
   // 如果没有文件在查看，显示欢迎视图
-  if (!fileState.fileUrl && !fileState.loading) {
+  if (!presentation && !fileState.fileUrl && !fileState.loading) {
     return (
       <MainWrapper>
         {hideTabsBar ? null : (
@@ -150,29 +146,9 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true }) =>
     );
   }
 
-  // 否则显示文件分发器（处理图片、视频等预览）
-  return (
-    <MainWrapper className="viewer-mode">
-      {hideTabsBar ? null : (
-        <FileTabsBar
-          tabs={tabs}
-          activeTabId={activeTabId}
-          onActivate={activateTab}
-          onClose={closeTab}
-          onReorder={reorderTabs}
-        />
-      )}
-      <div className="main-content">
-        <div className="tab-stage-stack">
-          {keepAliveTabs.map((tab) => {
-            const isActive = workspaceActive && tab.id === activeTabId;
-            return (
-              <div
-                key={tab.id}
-                className={`tab-stage ${isActive ? 'active' : 'inactive'}`}
-                data-viewer-interaction-root
-                aria-hidden={!isActive}
-              >
+  const stages = keepAliveTabs.map(tab => {
+    const isActive = presentation ? presentation.visible.has(tab.id) : workspaceActive && tab.id === activeTabId;
+    const viewer = (
                 <FileDispatcher
                   key={`${tab.id}:${tab.reloadToken ?? 0}:${tab.viewerGeneration ?? 0}`}
                   viewerId={tab.viewerId}
@@ -195,13 +171,18 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true }) =>
                   contentRevision={tab.contentRevision}
                   tabId={tab.id}
                 />
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </MainWrapper>
-  );
+    );
+    if (presentation) return <React.Fragment key={tab.id}>{presentation.render(tab.id, viewer)}</React.Fragment>;
+    return <div key={tab.id} className={`tab-stage ${isActive ? 'active' : 'inactive'}`}
+      data-viewer-interaction-root aria-hidden={!isActive}>{viewer}</div>;
+  });
+
+  if (presentation) return <>{stages}</>;
+  return <MainWrapper className="viewer-mode">
+    {!hideTabsBar && <FileTabsBar tabs={tabs} activeTabId={activeTabId} onActivate={activateTab}
+      onClose={closeTab} onReorder={reorderTabs} />}
+    <div className="main-content"><div className="tab-stage-stack">{stages}</div></div>
+  </MainWrapper>;
 }
 
 export default AppMain;

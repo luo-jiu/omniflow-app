@@ -151,6 +151,21 @@ describe('native directory context menu', () => {
     expect(owner.webContents.listenerCount('did-start-navigation')).toBe(0);
   });
 
+  it('anchors a trusted auxiliary menu to that window and cancels when it closes', async () => {
+    const child = new FixtureWindow();
+    registerDirectoryMenuIpcHandlers({
+      getMainWindow: () => owner as unknown as BrowserWindow,
+      getWorkspaceWindow: id => id === 'aux-1' ? child as unknown as BrowserWindow : null,
+    });
+    expect(await open({ ...request(), workspaceWindowId: 'absent' })).toEqual({ type: 'cancel' });
+    expect(menus).toHaveLength(0);
+    const pending = open({ ...request(), workspaceWindowId: 'aux-1' });
+    expect(menus[0].popup).toHaveBeenCalledWith(expect.objectContaining({ window: child }));
+    expect(() => open({ ...request(), workspaceWindowId: 'aux-1' }, from(child.webContents))).toThrow('invalid directory menu sender');
+    child.emit('closed');
+    await expect(pending).resolves.toEqual({ type: 'cancel' });
+  });
+
   it('builds declarative submenus and returns the chosen leaf key once', async () => {
     const result = open();
     const items = menus[0].template;

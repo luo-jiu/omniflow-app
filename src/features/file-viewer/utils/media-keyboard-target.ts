@@ -15,11 +15,18 @@ const VIEWER_INTERACTIVE_SELECTOR = [
   '[tabindex]',
 ].join(',');
 
+// Adopted viewer nodes may still have their original document's prototypes.
+export function keyboardTargetElement(target: EventTarget | null): HTMLElement | null {
+  const element = target as HTMLElement | null;
+  return element?.nodeType === 1 && typeof element.closest === 'function' ? element : null;
+}
+
 export function isTextEditingKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tagName = target.tagName.toLowerCase();
+  const element = keyboardTargetElement(target);
+  if (!element) return false;
+  const tagName = element.tagName.toLowerCase();
   return (
-    target.isContentEditable
+    element.isContentEditable
     || tagName === 'input'
     || tagName === 'textarea'
     || tagName === 'select'
@@ -30,10 +37,11 @@ export function isViewerInteractiveKeyboardTarget(
   target: EventTarget | null,
   viewerRoot: HTMLElement | null,
 ): boolean {
-  if (!(target instanceof HTMLElement) || !viewerRoot?.contains(target)) {
+  const element = keyboardTargetElement(target);
+  if (!element || !viewerRoot?.contains(element)) {
     return false;
   }
-  const interactiveTarget = target.closest(VIEWER_INTERACTIVE_SELECTOR);
+  const interactiveTarget = element.closest(VIEWER_INTERACTIVE_SELECTOR);
   return Boolean(
     interactiveTarget
     && viewerRoot.contains(interactiveTarget)
@@ -45,7 +53,6 @@ export function releaseExternalKeyboardFocus(
   target: EventTarget | null,
   viewerRoot: HTMLElement | null,
 ) {
-  if (!(target instanceof HTMLElement)) return;
-  if (viewerRoot?.contains(target)) return;
-  target.blur();
+  const element = keyboardTargetElement(target);
+  if (element && !viewerRoot?.contains(element)) element.blur?.();
 }

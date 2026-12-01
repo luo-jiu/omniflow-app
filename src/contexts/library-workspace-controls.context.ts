@@ -21,6 +21,7 @@ export interface WorkspaceFileLabelPicker {
 }
 
 interface LibraryWorkspaceControlsContextValue {
+  workspaceWindowId?: string;
   nativeViewsObscured?: boolean;
   openWebUrl?: (url: string) => void;
   registerGalleryGridReturn?: (action: GalleryGridReturnAction) => () => void;

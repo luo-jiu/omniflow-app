@@ -78,6 +78,13 @@ describe('isolated plugin host cleanup and source routing', () => {
     const bounds = { x: 10, y: 20, width: 500, height: 300 };
     instance.setBounds(bounds); expect(instance.view.setBounds).toHaveBeenLastCalledWith(bounds);
     expect(instance.view.setVisible).toHaveBeenLastCalledWith(true);
+    const auxiliary = parent();
+    instance.setBounds(bounds, auxiliary as unknown as BrowserWindow);
+    expect(owner.contentView.removeChildView).toHaveBeenCalledWith(instance.view);
+    expect(auxiliary.contentView.addChildView).toHaveBeenCalledWith(instance.view);
+    instance.setBounds(bounds);
+    expect(auxiliary.contentView.removeChildView).toHaveBeenCalledWith(instance.view);
+    expect(owner.contentView.addChildView).toHaveBeenCalledTimes(2);
     instance.setActive(false);
     expect(instance.view.webContents.send).toHaveBeenCalledWith('omniflow-plugin:event', JSON.stringify({ version: 1, type: 'activity', active: false }));
     instance.setTheme({ ...theme, revision: 2, mode: 'dark' });

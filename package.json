@@ -21,6 +21,7 @@
     "cat-catch:smoke-save-dialog": "node tools/cat-catch-host-smoke/run.mjs --save-dialog",
     "cat-catch:test-sync": "node --test tools/cat-catch-sync/validate.test.mjs",
     "dev:drag-drop-lab": "electron tools/drag-drop-lab/main.cjs",
+    "dev:workspace-tabs": "electron tools/workspace-tabs-prototype/main.cjs",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "test": "vitest run",
     "theme:audit": "node tools/theme-audit/audit.mjs --check",

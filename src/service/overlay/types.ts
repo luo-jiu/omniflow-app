@@ -137,9 +137,11 @@ export type DirectoryContextMenuNodeSnapshot = {
   type: string;
 };
 
-export type WorkspaceTabMenuAction = 'close-tab' | 'close-other-tabs' | 'close-all-tabs';
+export type WorkspaceTabMenuAction = 'close-tab' | 'close-other-tabs' | 'close-all-tabs'
+  | 'split-tab' | 'unsplit-tab' | 'swap-split';
 
 export type WorkspaceTabMenu = {
+  splitState?: 'single' | 'pending' | 'paired';
   hasTarget: boolean;
   hasOtherTabs: boolean;
 };

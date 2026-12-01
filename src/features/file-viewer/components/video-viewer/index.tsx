@@ -1,3 +1,4 @@
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -15,6 +16,7 @@ import {
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import {
   isTextEditingKeyboardTarget,
+  keyboardTargetElement,
   isViewerInteractiveKeyboardTarget,
   releaseExternalKeyboardFocus,
 } from '@/features/file-viewer/utils/media-keyboard-target';
@@ -228,6 +230,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   transition,
   reloadToken = 0,
 }) => {
+  const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { setFileUrl, consumeVideoTransition } = useFileViewer();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoHostRef = useRef<HTMLDivElement>(null);
@@ -911,12 +914,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [applyPendingRestoreTime, cancelMeteor, persistVideoProgress, scheduleVideoThumbnailCapture, startMeteor]);
 
   useEffect(() => {
+    const doc = inputWindow?.document;
+    if (!doc) return;
     const onFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      setIsFullscreen(doc.fullscreenElement === containerRef.current && Boolean(containerRef.current));
     };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, []);
+    onFullscreenChange();
+    doc.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => doc.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, [inputWindow]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -1095,9 +1101,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       }
     };
 
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, []);
+    inputWindow?.document?.addEventListener('mousedown', handlePointerDown);
+    return () => inputWindow?.document?.removeEventListener('mousedown', handlePointerDown);
+  }, [inputWindow]);
 
   useEffect(() => {
     return () => {
@@ -1337,9 +1343,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   ]);
 
   const toggleConsole = useCallback(async () => {
-    if (document.fullscreenElement) {
+    if (inputWindow?.document.fullscreenElement) {
       try {
-        await document.exitFullscreen();
+        await inputWindow.document.exitFullscreen();
       } catch (error) {
         runtimeLogger.warn('打开视频工具台前退出全屏失败:', error);
         return;
@@ -1357,19 +1363,19 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       return;
     }
     setIsConsoleOpen(prev => !prev);
-  }, [isWideMode]);
+  }, [inputWindow, isWideMode]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
+      if (inputWindow?.document.fullscreenElement) {
+        await inputWindow.document.exitFullscreen();
         return;
       }
       await containerRef.current?.requestFullscreen();
     } catch (error) {
       runtimeLogger.warn('切换全屏失败:', error);
     }
-  }, []);
+  }, [inputWindow]);
 
   const toggleWideMode = useCallback(() => {
     setIsWideMode(prev => !prev);
@@ -1410,7 +1416,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [setVideoWideMode]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !inputFocused || !inputWindow) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1478,9 +1484,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [active, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
+    inputWindow.addEventListener('keydown', handleKeyDown, true);
+    return () => inputWindow.removeEventListener('keydown', handleKeyDown, true);
+  }, [active, inputWindow, inputFocused, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
 
   const visibleCurrentTime = seekingTime ?? currentTime;
   const controlsVisible = active && (areControlsVisible || Boolean(meteor));
@@ -1572,8 +1578,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   scheduleControlsHide();
                 }}
                 onFocusCapture={(event) => {
-                  controlsFocusedRef.current = event.target instanceof Element
-                    && event.target.matches(':focus-visible');
+                  controlsFocusedRef.current = Boolean(keyboardTargetElement(event.target)?.matches(':focus-visible'));
                   setAreControlsVisible(true);
                   if (controlsFocusedRef.current) {
                     clearControlsHideTimer();

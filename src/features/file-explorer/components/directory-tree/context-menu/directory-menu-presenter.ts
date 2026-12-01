@@ -26,7 +26,7 @@ function toNativeMenuItem(item: DirectoryMenuItem): NativeDirectoryMenuItem {
 }
 
 export function openDirectoryContextMenu(
-  props: Omit<DirectoryContextMenuOverlayProps, keyof OverlayPlacement>,
+  props: Omit<DirectoryContextMenuOverlayProps, keyof OverlayPlacement> & { workspaceWindowId?: string },
   iconTheme: DirectoryMenuIconTheme,
   getOverlayPlacement: () => OverlayPlacement,
 ): {
@@ -35,7 +35,7 @@ export function openDirectoryContextMenu(
 } {
   const items = buildDirectoryMenuItems(props);
   const openFallback = () => openOverlaySession('directory-context-menu', { ...props, ...getOverlayPlacement() });
-  const nativeMenu = openNativeMenu({ x: props.x, y: props.y, iconTheme, items: items.map(toNativeMenuItem) });
+  const nativeMenu = openNativeMenu({ x: props.x, y: props.y, ...(props.workspaceWindowId && { workspaceWindowId: props.workspaceWindowId }), iconTheme, items: items.map(toNativeMenuItem) });
   if (!nativeMenu) return openFallback();
   let cancelled = false;
   let fallback: OverlaySession<'directory-context-menu'> | undefined;

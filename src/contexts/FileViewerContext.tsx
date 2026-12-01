@@ -1,3 +1,4 @@
+import { orderFileTabs } from './file-viewer-tab-order';
 import { builtInViewerId, isViewerContributionId } from '@/shared/viewer-contribution-id';
 import { viewerRegistry, viewerMatches, resolveViewerContribution } from '@/features/file-viewer/contributions/viewer-registry';
 import { readViewerAssociation, saveViewerAssociation } from '@/features/file-viewer/contributions/viewer-associations';
@@ -5,6 +6,7 @@ import { viewerSessionRegistry } from '@/features/file-viewer/session/viewer-ses
 import React, { useState, useEffect, ReactNode } from 'react';
 import {
   FileViewerContext,
+  resolveFileTabId,
   type FileViewerState,
   type FileViewerTab,
   type FileViewerOpenOptions,
@@ -75,13 +77,6 @@ function toFileState(tab: FileViewerTab | null): FileViewerState {
     videoAutoPlay: tab.videoAutoPlay ?? false,
     loading: tab.loading,
   };
-}
-
-function resolveTabId(url: string, nodeId?: number | null): string {
-  if (nodeId !== null && nodeId !== undefined) {
-    return `node:${nodeId}`;
-  }
-  return `url:${url}`;
 }
 
 function normalizeVideoSubtitleSources(
@@ -362,7 +357,7 @@ export const FileViewerProvider: React.FC<{
       return;
     }
 
-    const tabId = resolveTabId(url, nodeId);
+    const tabId = resolveFileTabId(url, nodeId);
     const replaceTabId = options?.replaceTabId || null;
     const videoTransition = fileType === 'video' && replaceTabId && replaceTabId !== tabId
       && typeof options?.videoTransitionRatio === 'number' && Number.isFinite(options.videoTransitionRatio)
@@ -458,9 +453,10 @@ export const FileViewerProvider: React.FC<{
     });
   };
 
-  const setLoading = (loading: boolean) => {
+  const setLoading = (loading: boolean, targetId?: string) => {
     setViewerState(prev => {
-      if (!prev.activeTabId) {
+      const id = targetId ?? prev.activeTabId;
+      if (!id) {
         return {
           ...prev,
           fileState: { ...prev.fileState, loading },
@@ -468,7 +464,7 @@ export const FileViewerProvider: React.FC<{
       }
 
       const nextTabs = prev.tabs.map(tab => (
-        tab.id === prev.activeTabId
+        tab.id === id
           ? { ...tab, loading }
           : tab
       ));
@@ -596,9 +592,9 @@ export const FileViewerProvider: React.FC<{
     });
   };
 
-  const reloadActiveTab = () => {
+  const reloadActiveTab = (targetId?: string) => {
     setViewerState(prev => {
-      const activeId = prev.activeTabId;
+      const activeId = targetId ?? prev.activeTabId;
       if (!activeId) {
         return prev;
       }
@@ -614,10 +610,17 @@ export const FileViewerProvider: React.FC<{
       return {
         ...prev,
         tabs: nextTabs,
-        fileState: toFileState(activeTab),
+        fileState: activeId === prev.activeTabId ? toFileState(activeTab) : prev.fileState,
       };
     });
   };
+
+  const commitTabOrder = React.useCallback((contentIds: readonly string[]) => {
+    setViewerState(prev => {
+      const tabs = orderFileTabs(prev.tabs, contentIds);
+      return tabs === prev.tabs ? prev : { ...prev, tabs };
+    });
+  }, []);
 
   const reorderTabs = (draggedTabId: string, targetTabId: string, position: 'before' | 'after') => {
     setViewerState(prev => reorderTabsInState(prev, draggedTabId, targetTabId, position));
@@ -672,6 +675,7 @@ export const FileViewerProvider: React.FC<{
         selectViewer,
         consumeVideoTransition,
         reorderTabs,
+        commitTabOrder,
       }}
     >
       {children}

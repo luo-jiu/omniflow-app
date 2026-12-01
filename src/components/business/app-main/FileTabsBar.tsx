@@ -1,3 +1,4 @@
+import { getDisplayName } from './file-tab-name';
 import React from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -19,7 +20,8 @@ interface FileTabsBarProps {
   onActivate: (tabId: string) => void;
   onClose: (tabId: string) => void;
   onContextMenu?: (event: React.MouseEvent<HTMLDivElement>, item: FileTabsBarItem | null) => void;
-  onReorder: (draggedTabId: string, targetTabId: string, position: 'before' | 'after') => void;
+  onReorder?: (draggedTabId: string, targetTabId: string, position: 'before' | 'after') => void;
+  onWorkspaceTabPointerDown?: (event: PointerEvent, tabId: string) => void;
   onItemReorder?: (draggedItemId: string, targetItemId: string, position: 'before' | 'after') => void;
   itemOrder?: string[];
   extraTabs?: FileTabsBarExtraTab[];
@@ -30,6 +32,7 @@ export type FileTabsBarExtraTab = {
   title: string;
   icon?: React.ReactNode;
   compactIcon?: boolean;
+  titleContent?: React.ReactNode;
   active: boolean;
   onActivate: () => void;
   onClose: () => void;
@@ -473,7 +476,7 @@ function getFileTabIcon(tab: FileViewerTab): React.ReactNode {
   });
 }
 
-function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; showTooltip?: boolean }) {
+export function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; showTooltip?: boolean }) {
   return (
     <TabIconSlot title={showTooltip ? getTabTypeLabel(tab) : undefined}>
       {getFileTabIcon(tab)}
@@ -625,26 +628,6 @@ function getTabTypeLabel(tab: FileViewerTab) {
   return 'FILE';
 }
 
-function getDisplayName(tab: FileViewerTab) {
-  const raw = tab.fileName?.trim() || '';
-  if (!raw) return '未命名文件';
-  const trimmed = raw
-    .replace(/^VIDEO\s*归档\s*·\s*/iu, '')
-    .replace(/^ASMR\s*归档\s*·\s*/iu, '')
-    .replace(/^COMIC\s*归档\s*·\s*/iu, '')
-    .replace(/^AUDIO\s*归档\s*·\s*/iu, '')
-    .replace(/^VIDEO\s*·\s*/iu, '')
-    .replace(/^ASMR\s*·\s*/iu, '')
-    .replace(/^COMIC\s*·\s*/iu, '')
-    .replace(/^AUDIO\s*·\s*/iu, '')
-    .replace(/\s*[【[]\s*VIDEO\s*·\s*归档\s*[】\]]\s*$/iu, '')
-    .replace(/\s*[【[]\s*ASMR\s*·\s*归档\s*[】\]]\s*$/iu, '')
-    .replace(/\s*[【[]\s*COMIC\s*·\s*归档\s*[】\]]\s*$/iu, '')
-    .replace(/\s*[【[]\s*AUDIO\s*·\s*归档\s*[】\]]\s*$/iu, '')
-    .trim();
-  return trimmed || '未命名文件';
-}
-
 function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '未知';
   const kb = 1024;
@@ -709,6 +692,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   onContextMenu,
   onReorder,
   onItemReorder,
+  onWorkspaceTabPointerDown,
   itemOrder,
   extraTabs = [],
 }) => {
@@ -784,6 +768,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     const next = moveFileTab(tabItems, tabId, target);
     if (next === tabItems) return;
     onItemReorder?.(tabId, target.tabId, target.position);
+    if (!onReorder) return;
     const fileOrder = next.filter(item => item.kind === 'file');
     const fileIndex = fileOrder.findIndex(item => item.id === tabId);
     if (fileIndex === -1 || tabs[fileIndex]?.id === tabId) return;
@@ -898,8 +883,9 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   }, [hasRenderedTabs, updateScrollIndicators]);
 
   React.useEffect(() => {
-    window.addEventListener('resize', updateScrollIndicators);
-    return () => window.removeEventListener('resize', updateScrollIndicators);
+    const host = tabsWrapperRef.current?.ownerDocument?.defaultView ?? window;
+    host.addEventListener('resize', updateScrollIndicators);
+    return () => host.removeEventListener('resize', updateScrollIndicators);
   }, [updateScrollIndicators]);
 
   React.useEffect(() => {
@@ -1002,8 +988,9 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
       if (overflowTriggerRef.current?.contains(target)) return;
       setOverflowMenuOpen(false);
     };
-    window.addEventListener('mousedown', onClickOutside);
-    return () => window.removeEventListener('mousedown', onClickOutside);
+    const host = tabsWrapperRef.current?.ownerDocument?.defaultView ?? window;
+    host.addEventListener('mousedown', onClickOutside);
+    return () => host.removeEventListener('mousedown', onClickOutside);
   }, [overflowMenuOpen]);
 
   const requestCloseItem = React.useCallback((itemId: string, closeItem: () => void) => {
@@ -1176,7 +1163,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     onContextMenu(event, null);
   };
 
-  if (!hasRenderedTabs) return null;
+  if (!hasRenderedTabs && !onWorkspaceTabPointerDown) return null;
   const draggingItem = dragPreview ? tabItems.find(item => item.id === dragPreview.tabId) : undefined;
 
   return (
@@ -1196,6 +1183,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
         {blurMasks && <TabScrollBlurFilter id={scrollBlurId} masks={blurMasks} />}
         <TabsWrapper
           ref={tabsWrapperRef}
+          data-workspace-tab-rail={onWorkspaceTabPointerDown ? '' : undefined}
           $endPadding={tabEndPadding}
           style={blurMasks ? { filter: `url("#${scrollBlurId}")` } : undefined}
         >
@@ -1234,6 +1222,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 key={item.id}
                 ref={setElement}
                 data-file-tab-id={item.id}
+                data-workspace-tab-id={!isClosing && onWorkspaceTabPointerDown ? item.id : undefined}
                 role="button"
                 tabIndex={isClosing ? -1 : 0}
                 $active={active}
@@ -1255,7 +1244,8 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                     clearTabSampleTimer();
                     setHoverHintsSuspended(true);
                   }
-                  handleTabPointerDown(event, item.id);
+                  if (onWorkspaceTabPointerDown) onWorkspaceTabPointerDown(event.nativeEvent, item.id);
+                  else handleTabPointerDown(event, item.id);
                 }}
                 onPointerMove={(event) => {
                   // Releasing capture can cause a hover without moving the pointer.
@@ -1290,7 +1280,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 }}
               >
                 {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <ExtraTabIcon tab={item.tab} showTooltip={showHoverHints} />}
-                <Name data-file-tab-name>{name}</Name>
+                <Name data-file-tab-name>{item.kind === 'extra' ? item.tab.titleContent ?? name : name}</Name>
                 <CloseButton
                   type="button"
                   disabled={isClosing}

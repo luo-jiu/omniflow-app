@@ -58,7 +58,7 @@ interface Props {
 
 export interface DirectorySidebarHandle {
   openTabContextMenu: DirectoryTreeHandle['openTabContextMenu'];
-  openNodePreviewById: (nodeId: number, isRequestCurrent: () => boolean) => Promise<void>;
+  openNodePreviewById: (nodeId: number, isRequestCurrent: () => boolean, openInWindow?: Props['onFileOpen']) => Promise<void>;
   refreshNodeSubtree: (nodeId: number) => Promise<void>;
 }
 

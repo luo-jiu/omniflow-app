@@ -13,6 +13,7 @@ import {
   type NativeDirectoryMenuRequest,
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
+import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window';
 import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-action-icons';
 import { findFileLabelPreset, getFileLabelPresetAction } from '../../src/shared/file-label-presets';
 import {
@@ -92,7 +93,8 @@ function isBuiltInTypeEntry(value: unknown): value is BuiltInTypePaletteEntry {
 }
 
 function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
-  if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items'])
+  if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items', 'workspaceWindowId'])
+    || (value.workspaceWindowId !== undefined && !isWorkspaceChildId(value.workspaceWindowId))
     || !isRequestId(value.requestId) || typeof value.x !== 'number' || !Number.isFinite(value.x)
     || typeof value.y !== 'number' || !Number.isFinite(value.y)
     || !DIRECTORY_MENU_ICON_THEMES.some(theme => theme === value.iconTheme)) return false;
@@ -211,7 +213,10 @@ function menuTemplate(
   });
 }
 
-export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWindow: () => BrowserWindow | null }) {
+export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWindow }: {
+  getMainWindow: () => BrowserWindow | null;
+  getWorkspaceWindow?: (id: string) => BrowserWindow | null;
+}) {
   if (process.platform !== 'darwin') return;
   // Load the native palette while setting up IPC, before the first right-click.
   preloadFileLabelMenu();
@@ -245,11 +250,14 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
     if (!owner) throw new Error('invalid directory menu sender');
     if (!isRequest(request)) throw new Error('invalid directory menu request');
     if (active?.requestId === request.requestId) throw new Error('directory menu request already exists');
-    const { window } = owner;
+    const workspaceWindowId = request.workspaceWindowId;
+    const targetWindow = workspaceWindowId ? getWorkspaceWindow?.(workspaceWindowId) : owner.window;
+    if (!targetWindow || targetWindow.isDestroyed()) return CANCELLED;
+    const window = targetWindow;
     const contents = event.sender;
     const { width, height } = window.getContentBounds();
     // macOS positions the menu in content-view points, independent of backing scale.
-    const zoom = contents.getZoomFactor();
+    const zoom = window.webContents.getZoomFactor();
     const x = Math.min(Math.max(0, width - 1), Math.max(0, Math.round(request.x * zoom)));
     const y = Math.min(Math.max(0, height - 1), Math.max(0, Math.round(request.y * zoom)));
 
@@ -263,7 +271,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
       );
       let menu: Menu;
       const onClick = (key: string) => {
-        if (!ownsMenu(event, owner)) {
+        if (!ownsMenu(event, owner) || (workspaceWindowId && getWorkspaceWindow?.(workspaceWindowId) !== window)) {
           finish(CANCELLED, true);
         } else {
           finish({ type: 'action', key }, false);
@@ -292,6 +300,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
         contents.removeListener('render-process-gone', cancel);
         contents.removeListener('destroyed', cancel);
         window.removeListener('closed', cancel);
+        if (workspaceWindowId) window.removeListener('hide', cancel);
         resolve(result);
         if (close && !window.isDestroyed()) {
           try { menu.closePopup(window); } catch { /* Window can close while the native menu unwinds. */ }
@@ -304,6 +313,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow }: { getMainWin
       contents.once('render-process-gone', cancel);
       contents.once('destroyed', cancel);
       window.once('closed', cancel);
+      if (workspaceWindowId) window.once('hide', cancel);
       try {
         // Passing a frame opts into macOS Services, Writing Tools and AutoFill.
         menu.popup({ window, x, y, callback: () => finish(CANCELLED, false) });

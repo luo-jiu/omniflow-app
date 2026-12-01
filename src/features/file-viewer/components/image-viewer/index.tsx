@@ -1,3 +1,6 @@
+import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
+import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useState, MouseEvent, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { ImageViewerWrapper } from './style';
@@ -90,6 +93,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const [cropBounds, setCropBounds] = useState<CropBounds | null>(null);
   const [cropSelection, setCropSelection] = useState<CropSelection | null>(null);
   const [cropApplying, setCropApplying] = useState(false);
+  const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, `${nodeId ?? ''}:${url}`, libraryId, reloadToken);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -481,15 +485,13 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   // 空格键平移 + 快捷键缩放
   useEffect(() => {
-    const isEditableTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false;
-      const tag = target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-      return target.isContentEditable;
-    };
-
+    if (!active || !inputFocused || !inputWindow) {
+      setIsPanMode(false);
+      setIsDragging(false);
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!active || fallback || e.defaultPrevented) return;
+      if (fallback || e.defaultPrevented || isTextEditingKeyboardTarget(e.target)) return;
       if (e.code === 'Space' && !e.repeat) {
         if (!cropMode) {
           e.preventDefault();
@@ -504,30 +506,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !cropMode) {
-        if (isEditableTarget(e.target)) {
-          return;
-        }
-
-        const code = e.code;
-        const key = e.key;
-        const isPlus = key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd';
-        const isMinus = key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract';
-        const isReset = key === '0' || code === 'Digit0' || code === 'Numpad0';
-        if (!isPlus && !isMinus && !isReset) {
-          return;
-        }
-
-        e.preventDefault();
-        e.stopPropagation();
-        if (isPlus) {
-          applyViewerZoomShortcut('zoom-in');
-        } else if (isMinus) {
-          applyViewerZoomShortcut('zoom-out');
-        } else if (isReset) {
-          applyViewerZoomShortcut('reset');
-        }
-      }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -538,22 +516,15 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown, { capture: true });
-    window.addEventListener('keyup', handleKeyUp);
+    inputWindow.addEventListener('keydown', handleKeyDown, { capture: true });
+    inputWindow.addEventListener('keyup', handleKeyUp);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown, { capture: true } as EventListenerOptions);
-      window.removeEventListener('keyup', handleKeyUp);
+      inputWindow.removeEventListener('keydown', handleKeyDown, { capture: true } as EventListenerOptions);
+      inputWindow.removeEventListener('keyup', handleKeyUp);
     };
-  }, [active, applyViewerZoomShortcut, cancelCropMode, cropMode, fallback]);
+  }, [active, inputFocused, inputWindow, cancelCropMode, cropMode, fallback]);
 
-  useEffect(() => {
-    const off = window.electronAPI?.onViewerZoomShortcut?.(({ action }) => {
-      applyViewerZoomShortcut(action);
-    });
-    return () => {
-      off?.();
-    };
-  }, [applyViewerZoomShortcut]);
+  useViewerZoomShortcuts(active && !cropMode, applyViewerZoomShortcut, true);
 
   return (
     <ImageViewerWrapper

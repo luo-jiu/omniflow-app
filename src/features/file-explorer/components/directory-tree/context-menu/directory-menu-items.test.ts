@@ -34,6 +34,16 @@ describe('directory menu presentation', () => {
     expect(resolveDirectoryMenuAction(local, 'close-other-tabs')).toBeUndefined();
   });
 
+  it.each([
+    ['single', ['split-tab']], ['pending', ['unsplit-tab']], ['paired', ['swap-split', 'unsplit-tab']],
+  ] as const)('exposes actions for the %s split state', (splitState, actions) => {
+    const items = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { hasTarget: true, hasOtherTabs: false, splitState } });
+    expect(items.map(item => item.key)).toEqual([...actions, 'tab-split-divider', 'close-tab', 'close-other-tabs', 'close-all-tabs']);
+    for (const action of actions) expect(resolveDirectoryMenuAction(items, action)).toBe(action);
+    const blank = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { hasTarget: false, hasOtherTabs: true, splitState } });
+    expect(blank.map(item => item.key)).toEqual(['close-all-tabs']);
+  });
+
   it('keeps the root create and upload groups', () => {
     const items = buildDirectoryMenuItems({ node: null, isFolder: true });
     expect(items.map(item => item.key)).toEqual([

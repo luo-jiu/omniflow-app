@@ -10,7 +10,7 @@ export interface PluginViewerBridge {
   open(input: PluginViewerOpen): Promise<{ ok: boolean; code?: string }>;
   close(clientId: string): Promise<void>;
   release(): Promise<void>;
-  layout(clientId: string, bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>;
+  layout(clientId: string, bounds: { x: number; y: number; width: number; height: number } | null, workspaceWindowId?: string): Promise<void>;
   theme(clientId: string, theme: ThemeSnapshot): Promise<void>;
   subscribe(listener: (event: PluginViewerEvent) => void): () => void;
 }

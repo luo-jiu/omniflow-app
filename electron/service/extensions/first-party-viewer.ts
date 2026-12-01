@@ -7,13 +7,18 @@ import { openLibraryResource } from './library-resource';
 import { openLibraryDirectory } from './library-directory';
 import type { PluginViewerOpen, PluginViewerEvent, PluginViewerSnapshot } from '../../../src/shared/plugin-viewer';
 import type { ThemeSnapshot } from '../../../packages/plugin-sdk/index.js';
+import { isWorkspaceChildId } from '../../../src/shared/workspace-tab-window';
 import type { LibraryAccessRequest } from '../../../src/shared/library-access-lock';
 
 declare const __OMNIFLOW_STORAGE_ORIGINS__: string[];
 /** 第一方固定包入口；不接受 renderer 提供包路径或正文 URL。 */
-export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | null, options: { apiBaseUrl?: string; storageOrigins?: readonly string[]; packageDirectory?: string; preloadPath?: string; manager?: PluginManager; libraryUnlockProof?: (owner: LibraryAccessRequest) => string | undefined } = {}) {
+export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | null, options: { apiBaseUrl?: string; storageOrigins?: readonly string[]; packageDirectory?: string; preloadPath?: string; manager?: PluginManager; getLayoutWindow?: (id: string, libraryId: number) => BrowserWindow | null; libraryUnlockProof?: (owner: LibraryAccessRequest) => string | undefined } = {}) {
   let host: PluginDevelopmentHost | undefined;
-  const entries = new Map<string, { controller: AbortController; instance?: IsolatedPluginInstance; bounds: Electron.Rectangle | null; pluginId: string; counted: boolean }>();
+  interface Entry {
+    controller: AbortController; instance?: IsolatedPluginInstance; bounds: Electron.Rectangle | null;
+    pluginId: string; counted: boolean; libraryId: number; surface?: BrowserWindow;
+  }
+  const entries = new Map<string, Entry>();
   const stop = (id: string) => { const entry = entries.get(id); if (!entry) return; entries.delete(id); entry.controller.abort(); entry.instance?.stop('closed'); if (entry.counted) options.manager?.stopped(entry.pluginId,'closed'); };
   options.manager?.attachRuntime(id => { for (const [clientId, entry] of entries) if (!id || entry.pluginId === id) stop(clientId); });
   const release = () => { for (const id of [...entries.keys()]) stop(id); };
@@ -34,7 +39,7 @@ export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | nu
       parent.webContents.on('render-process-gone', release);
       parent.once('closed', () => { release(); host = undefined; });
     }
-    const entry = { pluginId: spec?.plugin.id ?? 'example.csv', counted: false, controller: new AbortController(), instance: undefined as IsolatedPluginInstance | undefined, bounds: null as Electron.Rectangle | null };
+    const entry: Entry = { libraryId: input.libraryId, pluginId: spec?.plugin.id ?? 'example.csv', counted: false, controller: new AbortController(), instance: undefined as IsolatedPluginInstance | undefined, bounds: null as Electron.Rectangle | null };
     entries.set(input.clientId, entry);
     let stage = 'resource.open';
     try {
@@ -65,19 +70,32 @@ export function registerFirstPartyViewer(getMainWindow: () => BrowserWindow | nu
         },
       });
       if (entries.get(input.clientId) !== entry || (spec && !options.manager!.stillAllowed(input.viewerId,spec.plugin.fingerprint))) { instance.stop(); throw new PluginFault('CANCELLED', 'Closed'); }
-      entry.instance = instance; entry.counted = true; options.manager?.started(entry.pluginId); instance.setBounds(entry.bounds);
+      entry.instance = instance; entry.counted = true; options.manager?.started(entry.pluginId); instance.setBounds(entry.surface?.isDestroyed() ? null : entry.bounds, entry.surface);
       return { ok: true };
     } catch (error) { stop(input.clientId); return { ok: false, code: error instanceof PluginFault ? error.code : 'UNAVAILABLE', diagnostic: stage + ':' + (error instanceof Error && ["Invalid plugin manifest", "Unsupported plugin platform or entry", "Incompatible host version", "Invalid or duplicate viewer id", "Invalid activation conditions", "Plugin root must be a real directory", "Asset escaped package", "Oversized package asset", "Package changed during loading", "Plugin directory depth exceeded", "Package entry limit exceeded", "Invalid package asset path", "Package symlinks are not permitted", "Unsupported or oversized package asset", "Package byte limit exceeded", "Unsafe SVG asset", "Missing or oversized manifest", "Manifest changed during loading", "Plugin entry not found", "Development host instance limit reached", "Host unavailable", "Plugin id already bound to another source", "Stop previous package version before reload", "Unknown viewer contribution", "Selected viewer does not match resource", "Plugin stopped while loading", "Renderer process isolation unavailable", "Invalid plugin theme", "Invalid host resource scope"].includes(error.message) ? error.message : error instanceof Error && 'code' in error && ['ENOENT','EACCES'].includes(String(error.code)) ? String(error.code) : error instanceof TypeError ? 'TypeError' : error instanceof PluginFault ? error.code : 'Error') }; }
   });
   bind('close', (id: string) => stop(id)); bind('release', release);
   bind('theme', (id: string, theme: ThemeSnapshot) => entries.get(id)?.instance?.setTheme(theme));
-  bind('layout', (id: string, input: Electron.Rectangle | null) => {
-    const entry = entries.get(id); if (!entry) return;
-    const parent = getMainWindow()!; const [width, height] = parent.getContentSize();
+  bind('layout', (id: string, input: Electron.Rectangle | null, workspaceWindowId?: unknown) => {
+    const entry = entries.get(id);
+    if (!entry) return;
+    const surface = workspaceWindowId === undefined ? getMainWindow()
+      : isWorkspaceChildId(workspaceWindowId) ? options.getLayoutWindow?.(workspaceWindowId, entry.libraryId) : null;
     if (input && (!['x','y','width','height'].every(key => Number.isFinite(input[key as keyof Electron.Rectangle])) || input.width < 0 || input.height < 0)) return;
-    const bounds = input ? { x: Math.max(0, Math.round(input.x)), y: Math.max(0, Math.round(input.y)), width: Math.max(0, Math.min(Math.round(input.width), width - Math.max(0, Math.round(input.x)))), height: Math.max(0, Math.min(Math.round(input.height), height - Math.max(0, Math.round(input.y)))) } : null;
+    let bounds: Electron.Rectangle | null = null;
+    if (surface && !surface.isDestroyed() && input) {
+      const [width, height] = surface.getContentSize();
+      const zoom = surface.webContents.getZoomFactor();
+      const x = Math.max(0, Math.round(input.x * zoom));
+      const y = Math.max(0, Math.round(input.y * zoom));
+      const right = Math.min(width, Math.round((input.x + input.width) * zoom));
+      const bottom = Math.min(height, Math.round((input.y + input.height) * zoom));
+      if (right > x && bottom > y) bounds = { x, y, width: right - x, height: bottom - y };
+    }
     const wasVisible = Boolean(entry.bounds);
-    entry.bounds = bounds && bounds.width > 0 && bounds.height > 0 ? bounds : null;
-    entry.instance?.setBounds(entry.bounds); if (wasVisible !== Boolean(entry.bounds)) entry.instance?.setActive(Boolean(entry.bounds));
+    entry.surface = surface ?? undefined;
+    entry.bounds = bounds;
+    entry.instance?.setBounds(bounds, entry.surface);
+    if (wasVisible !== Boolean(bounds)) entry.instance?.setActive(Boolean(bounds));
   });
 }

@@ -103,6 +103,7 @@ import { buildQuickFileLabelEntries, getQuickFileLabelAction } from '@/features/
 import { useLibraryTreeDeletionSelection } from '../../hooks/useLibraryTreeDeletionSelection';
 
 export interface TabContextMenuRequest {
+  workspaceWindowId?: string;
   x: number;
   y: number;
   tab: FileViewerTab | null;
@@ -2054,6 +2055,7 @@ export default function DirectoryTree({
           quickBuiltInTypes,
           fileLabelEntries,
           tabMenu: tabRequest?.tabMenu,
+          workspaceWindowId: tabRequest?.workspaceWindowId,
           isFolder,
           node: createContextMenuNodeSnapshot(node, subtitleMenu),
           x,

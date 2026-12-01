@@ -3,6 +3,10 @@ import styled from 'styled-components';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 
 const Pane = styled.div`
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
   &[aria-hidden='true'], &[aria-hidden='true'] * {
     visibility: hidden !important;
     pointer-events: none !important;

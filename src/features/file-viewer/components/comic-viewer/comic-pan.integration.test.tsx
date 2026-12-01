@@ -43,6 +43,8 @@ const drag = () => {
 const transform = () => renderer.root.findAllByType('img')[0].props.style.transform as string;
 
 class FixtureElement {
+  nodeType = 1;
+  tagName = 'DIV';
   dataset: { comicPageNodeId?: string };
 
   constructor(node?: TestRenderer.ReactTestInstance) {
@@ -56,6 +58,7 @@ class FixtureElement {
 }
 
 class FixturePageImage extends FixtureElement {
+  tagName = 'IMG';
   clientWidth = 200;
   clientHeight = 200;
   naturalWidth = 100;

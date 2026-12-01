@@ -1,3 +1,4 @@
+import { moveWorkspaceSurface } from './move-workspace-surface';
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
 import {
@@ -723,7 +724,7 @@ class FloatingVideoService {
     if (!key || !host) return;
     const el = getGlobalVideoElement(key);
     if (el.parentElement !== host) {
-      host.appendChild(el);
+      moveWorkspaceSurface(host, el);
     }
   }
 
@@ -780,7 +781,7 @@ class FloatingVideoService {
       currentParentClass: el.parentElement?.className,
     });
     if (el.parentElement !== host) {
-      host.appendChild(el);
+      moveWorkspaceSurface(host, el);
     }
     dbg('moveElementToFloatingHost.after', {
       pausedAfter: el.paused,

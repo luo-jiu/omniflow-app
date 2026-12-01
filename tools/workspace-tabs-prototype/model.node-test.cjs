@@ -1,0 +1,113 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createModel, MAIN_ID } = require('./model.cjs')
+
+function scene() {
+  const model = createModel()
+  const { tabs: [comic, note, image] } = model.snapshot(MAIN_ID)
+  const state = (id = MAIN_ID) => model.snapshot(id)
+  const act = action => model.act(MAIN_ID, action)
+  model.createWindow('aux')
+  return { model, state, act, comic, note, image }
+}
+
+test('one gesture commits before a tab or at the end and activates the arriving page', () => {
+  const { model, state, comic, note, image } = scene()
+  assert.ok(model.move(MAIN_ID, comic.id, MAIN_ID, image.id))
+  assert.deepEqual(state().tabs.map(tab => tab.id), [note.id, comic.id, image.id])
+  assert.ok(model.move(MAIN_ID, comic.id, MAIN_ID, null))
+  assert.deepEqual(state().tabs.map(tab => tab.id), [note.id, image.id, comic.id])
+  assert.ok(model.move(MAIN_ID, comic.id, 'aux', null))
+  assert.equal(state().activeId, image.id)
+  assert.deepEqual(state('aux').tabs, [comic])
+  assert.ok(model.move('aux', comic.id, MAIN_ID, note.id))
+  assert.equal(state('aux').activeId, null)
+  assert.deepEqual(state().tabs.map(tab => tab.id), [comic.id, note.id, image.id])
+  assert.equal(state().activeId, comic.id)
+})
+
+test('a rejected or repeated drop leaves the source and the destination intact', () => {
+  const { model, state, comic } = scene()
+  const initial = state()
+  assert.equal(model.move(MAIN_ID, comic.id, 'closed', null), false)
+  assert.equal(model.move(MAIN_ID, comic.id, 'aux', 'missing-anchor'), false)
+  assert.deepEqual(state(), initial)
+  assert.ok(model.move(MAIN_ID, comic.id, 'aux', null))
+  assert.equal(model.move(MAIN_ID, comic.id, 'aux', null), false)
+  assert.deepEqual(state('aux').tabs, [comic])
+})
+
+test('a pair moves as one tab, retaining drafts, page and focus through swap and unpair', () => {
+  const { model, state, act, comic, note } = scene()
+  act({ type: 'page', resourceId: comic.left, page: 4 })
+  act({ type: 'split', tabId: comic.id })
+  act({ type: 'choose', tabId: comic.id, otherTabId: comic.id })
+  assert.equal(state().tabs[0].right, null)
+  act({ type: 'choose', tabId: comic.id, otherTabId: note.id })
+  act({ type: 'edit', resourceId: note.left, text: '尚未结束的笔记' })
+  act({ type: 'resize', tabId: comic.id, ratio: 61 })
+  assert.equal(state().tabs.length, 2)
+  model.move(MAIN_ID, comic.id, 'aux', null)
+  act({ type: 'edit', resourceId: note.left, text: '已移走的页面' })
+  model.act('aux', { type: 'swap', tabId: comic.id })
+  const pair = state('aux').tabs[0]
+  assert.deepEqual([pair.left, pair.right, pair.focus], [note.left, comic.left, 'left'])
+  assert.equal(pair.ratio, 61)
+  model.act('aux', { type: 'unsplit', tabId: comic.id })
+  const detached = state('aux')
+  assert.deepEqual(detached.tabs.map(t => t.left), [note.left, comic.left])
+  assert.ok(detached.tabs.every(t => !t.split && t.right === null))
+  assert.equal(detached.resources.find(r => r.id === note.left).text, '尚未结束的笔记')
+  assert.equal(detached.resources.find(r => r.id === comic.left).page, 4)
+})
+
+test('pending split can be canceled without changing the strip', () => {
+  const { state, act, comic } = scene()
+  const initial = state()
+  act({ type: 'split', tabId: comic.id })
+  act({ type: 'unsplit', tabId: comic.id })
+  assert.deepEqual(state(), initial)
+})
+
+test('selecting another resource from the tree replaces the right and returns the old page to the strip', () => {
+  const { state, act, comic, note, image } = scene()
+  act({ type: 'split', tabId: comic.id })
+  act({ type: 'open', resourceId: note.left })
+  act({ type: 'edit', resourceId: note.left, text: '草稿' })
+  act({ type: 'open', resourceId: image.left })
+  assert.deepEqual(state().tabs.map(t => [t.left, t.right]), [[comic.left, image.left], [note.left, null]])
+  assert.equal(state().activeId, comic.id)
+  assert.equal(state().resources.find(r => r.id === note.left).text, '草稿')
+  act({ type: 'open', resourceId: comic.left })
+  assert.equal(state().tabs[0].focus, 'left')
+  assert.equal(state().tabs[0].right, image.left)
+})
+
+test('a normal tree open reveals the owning window, an explicit split can take one page from another pair', () => {
+  const { model, state, act, comic, note, image } = scene()
+  model.move(MAIN_ID, note.id, 'aux', null)
+  model.move(MAIN_ID, image.id, 'aux', null)
+  model.act('aux', { type: 'split', tabId: note.id })
+  model.act('aux', { type: 'choose', tabId: note.id, otherTabId: image.id })
+  assert.equal(act({ type: 'open', resourceId: image.left }), 'aux')
+  assert.equal(state('aux').tabs[0].focus, 'right')
+  act({ type: 'split', tabId: comic.id })
+  act({ type: 'open', resourceId: note.left })
+  assert.equal(state().tabs[0].right, note.left)
+  assert.deepEqual(state('aux').tabs.map(t => [t.left, t.split]), [[image.left, false]])
+  model.removeWindow('aux')
+  assert.equal(state('aux'), null)
+  assert.equal(state().activeId, comic.id)
+})
+
+test('deleting a multi-tab auxiliary window does not close or clear tabs in the main window', () => {
+  const { model, state, note, image } = scene()
+  model.move(MAIN_ID, note.id, 'aux', null)
+  model.move(MAIN_ID, image.id, 'aux', null)
+  const main = state()
+  model.removeWindow('aux')
+  assert.equal(state('aux'), null)
+  assert.deepEqual(state(), main)
+})

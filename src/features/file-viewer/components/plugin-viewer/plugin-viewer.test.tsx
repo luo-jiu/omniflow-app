@@ -33,6 +33,25 @@ describe('first-party viewer lifecycle',()=>{
   expect(mocks.close).not.toHaveBeenCalled();
   await act(async () => tree.unmount());
  });
+ it('moves a granted native instance to the destination window and back', async () => {
+  const view = (workspaceWindowId?: string) => (
+   <LibraryWorkspaceControlsContext.Provider value={{ workspaceWindowId }}>
+    <PluginViewer {...props} />
+   </LibraryWorkspaceControlsContext.Provider>
+  );
+  let tree!: ReactTestRenderer;
+  const rect = { x: 0, y: 72, width: 600, height: 280 };
+  await act(async () => { tree = create(view(), { createNodeMock: () => ({ getBoundingClientRect: () => rect }) }); });
+  await act(async () => button(tree, '允许读取此文件').props.onClick());
+  const id = mocks.open.mock.calls[0][0].clientId;
+  await act(async () => tree.update(view('child-1')));
+  expect(mocks.layout).toHaveBeenLastCalledWith(id, rect, 'child-1');
+  await act(async () => tree.update(view()));
+  expect(mocks.layout).toHaveBeenLastCalledWith(id, rect);
+  expect(mocks.open).toHaveBeenCalledTimes(1);
+  expect(mocks.close).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+ });
  it('requires explicit file grant and never passes a file URL',async()=>{
   let tree!:ReactTestRenderer;await act(async()=>{tree=render()});expect(mocks.open).not.toHaveBeenCalled();
   await act(async()=>button(tree,'允许读取此文件').props.onClick());expect(mocks.open).toHaveBeenCalledTimes(1);expect(mocks.open.mock.calls[0][0]).not.toHaveProperty('fileUrl');

@@ -1,3 +1,4 @@
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { openNativeMenu } from '@/service/overlay/native-menu.api';
@@ -27,6 +28,7 @@ export interface ViewerMenuFallback {
 }
 
 export function useViewerContextMenu(active: boolean, resourceKey: unknown, libraryId: number | null, reloadToken?: number) {
+  const { windowId } = useWorkspaceViewerInput();
   const nativeRef = useRef<ReturnType<typeof openNativeMenu>>(null);
   const menuVersionRef = useRef(0);
   const [fallback, setFallback] = useState<ViewerMenuFallback | null>(null);
@@ -41,7 +43,7 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
   useLayoutEffect(() => {
     setFallback(null);
     return cancelPendingMenu;
-  }, [active, cancelPendingMenu, libraryId, reloadToken, resourceKey]);
+  }, [active, cancelPendingMenu, libraryId, reloadToken, resourceKey, windowId]);
 
   const closeMenu = useCallback(() => {
     cancelPendingMenu();
@@ -80,6 +82,7 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
     };
     const native = openNativeMenu({
       x, y, iconTheme: 'material',
+      ...(windowId === 'main' ? {} : { workspaceWindowId: windowId }),
       items: items.map(item => {
         if (!('type' in item)) return { key: item.key, label: item.label, actionIcon: item.actionIcon, disabled: item.disabled };
         if (item.type === 'divider') return item;
@@ -118,7 +121,7 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
       runtimeLogger.warn('打开查看器系统菜单失败:', error);
       showFallback();
     });
-  }, [active, closeMenu]);
+  }, [active, closeMenu, windowId]);
 
   return { openMenu, closeMenu, fallback };
 }

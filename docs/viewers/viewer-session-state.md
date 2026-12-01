@@ -1,9 +1,18 @@
 # Viewer Session 状态架构
 
-更新时间：2026-08-13
+更新时间：2026-12-01
 适用范围：`src/components/business/app-main/`、`src/contexts/FileViewerContext.tsx`、`src/features/file-viewer/`、`src/features/archive-viewer/`、`src/features/workspace-resource-release/` 中与 viewer tab 保活、阅读现场、编辑草稿、缓存恢复和资源释放相关的代码。
 
 状态：阶段 0 到阶段 5 的核心链路已完成。全部 Warm-capable viewer 已迁移到公共 registry，有限 Hot 保活与 device Cold 跨重启恢复均已启用；10/30 个混合 viewer 的性能基线、Cold 真实重启样本和本轮 Electron 人工验收明确后补。
+
+
+在同一窗口调整页签顺序后，松手时将该窗口的文件相对顺序一次交回 FileViewerContext，沿用现有资料库页签恢复流程。其他窗口的文件保留各自在缓存中的位置。分屏只投影左右文件的顺序，窗口归属、配对和分割比例仅在当前工作区有效。撤销拖动保留此前的缓存顺序。
+
+## 多窗口与分屏的输入归属
+
+拆合页签时，工作区把同一个查看器容器移入目标窗口。CodeMirror 同步更新所属文档，继续使用原编辑器实例。分屏的两个查看器都可见，各窗的页签栏分别记录其当前页。播放、阅读现场和恢复逻辑使用查看器的可见状态。
+
+快捷键取当前窗口中获得焦点的一侧。查看器通过输入上下文取得宿主窗口及焦点状态，切换窗口时重新绑定 DOM 监听。原生缩放消息携带发起窗口 ID，主窗口兼容既有的无 ID 消息。查看器会话在转移时仅重新绑定输入监听，保留同一份恢复状态。[多窗口与分屏](../workspace-tab-windows-and-split-view.md) · [查看器输入上下文](../../src/contexts/viewer-input.context.ts)
 
 ## 1. 目标
 

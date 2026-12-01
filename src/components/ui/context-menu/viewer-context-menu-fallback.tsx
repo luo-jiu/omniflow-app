@@ -1,3 +1,4 @@
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { useEffect } from 'react';
 import { Popover } from '@douyinfe/semi-ui';
 import { getAppPopupContainer } from '@/utils/popup-container';
@@ -5,24 +6,26 @@ import ContextMenu from './index';
 import MenuActionIcon from './menu-action-icon';
 import type { ViewerMenuFallback } from './viewer-context-menu';
 
-export default function ViewerContextMenu({ fallback, onClose, className, ariaLabel, getPopupContainer = getAppPopupContainer }: {
+export default function ViewerContextMenu({ fallback, onClose, className, ariaLabel, getPopupContainer }: {
   fallback: ViewerMenuFallback | null;
   onClose: () => void;
   className?: string;
   ariaLabel?: string;
   getPopupContainer?: () => HTMLElement;
 }) {
+  const { window: inputWindow, windowId, focused } = useWorkspaceViewerInput();
+  const popup = getPopupContainer ?? (windowId !== 'main' && inputWindow ? () => inputWindow.document.body : getAppPopupContainer);
   useEffect(() => {
-    if (!fallback) return;
+    if (!fallback || !focused || !inputWindow) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [fallback, onClose]);
+    inputWindow.addEventListener('keydown', onKeyDown, true);
+    return () => inputWindow.removeEventListener('keydown', onKeyDown, true);
+  }, [fallback, focused, inputWindow, onClose]);
 
   if (!fallback) return null;
   const hasPalette = fallback.items.some(item => 'type' in item && item.type === 'file-label-palette');
@@ -34,8 +37,8 @@ export default function ViewerContextMenu({ fallback, onClose, className, ariaLa
       position="bottomLeft"
       showArrow={false}
       spacing={4}
-      getPopupContainer={getPopupContainer}
-      content={<ContextMenu aria-label={ariaLabel} className={[className, hasPalette && 'directory-context-menu'].filter(Boolean).join(' ')} items={fallback.items.map(item => 'type' in item ? item : {
+      getPopupContainer={popup}
+      content={<ContextMenu getPopupContainer={popup} aria-label={ariaLabel} className={[className, hasPalette && 'directory-context-menu'].filter(Boolean).join(' ')} items={fallback.items.map(item => 'type' in item ? item : {
         ...item,
         icon: item.actionIcon && <MenuActionIcon name={item.actionIcon} />,
       })} />}

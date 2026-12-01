@@ -1,3 +1,5 @@
+import { moveWorkspaceSurface } from './move-workspace-surface';
+
 type GlobalVideoRecord = {
   element: HTMLVideoElement;
   mountToken: number;
@@ -73,7 +75,7 @@ export function mountGlobalVideoElement(
   record.mountToken += 1;
   prepareVideoElement(record.element);
   if (record.element.parentElement !== container) {
-    container.appendChild(record.element);
+    moveWorkspaceSurface(container, record.element);
   }
   return {
     element: record.element,
@@ -86,7 +88,7 @@ export function parkGlobalVideoElement(key: string, mountToken?: number) {
   if (!record || (mountToken !== undefined && mountToken !== record.mountToken)) {
     return;
   }
-  ensureParkingHost().appendChild(record.element);
+  moveWorkspaceSurface(ensureParkingHost(), record.element);
 }
 
 export function releaseGlobalVideoElement(key: string, mountToken?: number) {

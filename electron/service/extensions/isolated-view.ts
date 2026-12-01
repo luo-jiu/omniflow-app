@@ -21,7 +21,7 @@ export interface IsolatedPluginInstance {
   stop(reason?: string): void;
   setTheme(theme: ThemeSnapshot): void;
   setActive(active: boolean): void;
-  setBounds(bounds: Electron.Rectangle | null): void;
+  setBounds(bounds: Electron.Rectangle | null, surface?: BrowserWindow): void;
 }
 
 
@@ -115,6 +115,7 @@ export class PluginDevelopmentHost {
     const partition = lease.partition;
     const origin = `${SCHEME}://${id}`;
     let view: WebContentsView | undefined;
+    let surface = this.parent;
     let contents: Electron.WebContents | undefined;
     let contentsId: number | undefined;
     let instance: IsolatedPluginInstance | undefined;
@@ -145,7 +146,7 @@ export class PluginDevelopmentHost {
         if (!contents || contents.isDestroyed()) releaseSession();
         else {
           contents.once('destroyed', releaseSession);
-          try { if (view) this.parent.contentView.removeChildView(view); } catch { /* parent already closed or view never attached */ }
+          try { if (view && !surface.isDestroyed()) surface.contentView.removeChildView(view); } catch { /* parent already closed or view never attached */ }
           // Reuse a session only after its renderer can no longer access it.
           try {
             const pid = contents.getOSProcessId();
@@ -193,7 +194,17 @@ export class PluginDevelopmentHost {
       activeContents.setAudioMuted(true);
       instance = {
         id, view: activeView, broker, package: loaded, partition, stop,
-        setBounds: bounds => { if (stopped || execution) return; activeView.setVisible(Boolean(bounds)); if (bounds) activeView.setBounds(bounds); },
+        setBounds: (bounds, nextSurface = this.parent) => {
+          if (stopped || execution) return;
+          if (nextSurface !== surface && !nextSurface.isDestroyed()) {
+            activeView.setVisible(false);
+            if (!surface.isDestroyed()) surface.contentView.removeChildView(activeView);
+            nextSurface.contentView.addChildView(activeView);
+            surface = nextSurface;
+          }
+          if (bounds) activeView.setBounds(bounds);
+          activeView.setVisible(Boolean(bounds) && !surface.isDestroyed());
+        },
         setTheme: next => {
           const accepted = broker.setTheme(next);
           if (!stopped && accepted) activeContents.send('omniflow-plugin:event', JSON.stringify({ version: 1, type: 'theme', theme: next }));

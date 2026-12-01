@@ -1,3 +1,5 @@
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
+import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { editorAppearanceExtension } from '@/features/appearance/editor-theme';
 import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -161,6 +163,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   url,
 }) => {
   const { resolvedTheme } = useTheme();
+  const { window: inputWindow } = useWorkspaceViewerInput();
   const { updateFileTabResource } = useFileViewer();
   const [content, setContent] = useState<string | null>(null);
   const [cursorPosition, setCursorPosition] = useState<CursorPosition>({ column: 1, line: 1 });
@@ -460,6 +463,11 @@ const TextViewer: React.FC<TextViewerProps> = ({
       captureSessionSnapshot();
     });
   }, [captureSessionSnapshot]);
+
+  useEffect(() => {
+    const editor = editorViewRef.current;
+    if (editor && inputWindow?.document && editor.root !== inputWindow.document) editor.setRoot(inputWindow.document);
+  }, [inputWindow]);
 
   const handleEditorCreate = useCallback((view: EditorView) => {
     editorViewRef.current = view;
@@ -866,12 +874,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setFontSize(DEFAULT_FONT_SIZE);
   }, [active]);
 
-  useEffect(() => {
-    const off = window.electronAPI?.onViewerZoomShortcut?.(({ action }) => {
-      applyViewerZoomShortcut(action);
-    });
-    return () => off?.();
-  }, [applyViewerZoomShortcut]);
+  useViewerZoomShortcuts(active, applyViewerZoomShortcut);
 
   const saveKeymap = useMemo(
     () => keymap.of([

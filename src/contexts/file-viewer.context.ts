@@ -113,13 +113,14 @@ export interface FileViewerContextType {
     tabId: string,
     update: FileViewerTabResourceUpdate,
   ) => void;
-  setLoading: (loading: boolean) => void;
+  setLoading: (loading: boolean, targetId?: string) => void;
   activateTab: (tabId: string) => void;
   closeTab: (tabId: string) => void;
   closeTabByNodeId: (nodeId: number) => void;
-  reloadActiveTab: () => void;
+  reloadActiveTab: (targetId?: string) => void;
   selectViewer: (tabId: string, viewerId: string, remember?: boolean) => void;
   consumeVideoTransition: (tabId: string, transitionId: string) => void;
+  commitTabOrder: (contentIds: readonly string[]) => void;
   reorderTabs: (
     draggedTabId: string,
     targetTabId: string,
@@ -128,3 +129,10 @@ export interface FileViewerContextType {
 }
 
 export const FileViewerContext = createContext<FileViewerContextType | undefined>(undefined);
+
+export function resolveFileTabId(url: string, nodeId?: number | null): string {
+  if (nodeId !== null && nodeId !== undefined) {
+    return `node:${nodeId}`;
+  }
+  return `url:${url}`;
+}

@@ -1,4 +1,6 @@
 import { useLayoutEffect } from 'react';
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
+import { keyboardTargetElement } from '@/features/file-viewer/utils/media-keyboard-target';
 
 export type ViewerZoomAction = 'zoom-in' | 'zoom-out' | 'reset';
 
@@ -10,18 +12,19 @@ function getZoomAction(event: KeyboardEvent): ViewerZoomAction | undefined {
 }
 
 function editingText(target: EventTarget | null) {
-  return typeof HTMLElement !== 'undefined' && target instanceof HTMLElement
-    && (target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="dialog"]')));
+  const element = keyboardTargetElement(target);
+  return element?.isContentEditable || Boolean(element?.closest('input, textarea, select, [role="dialog"]'));
 }
 
 export function useViewerZoomShortcuts(active: boolean, onZoom: (action: ViewerZoomAction) => void, ignoreTextEntry = false) {
+  const { window: inputWindow, windowId, focused } = useWorkspaceViewerInput();
   useLayoutEffect(() => {
-    if (!active || typeof window === 'undefined') return;
+    if (!active || !focused || !inputWindow || typeof window === 'undefined') return;
     // Electron consumes the original key before notifying the renderer.
     if (window.electronAPI?.onViewerZoomShortcut) {
       let listening = true;
-      const off = window.electronAPI.onViewerZoomShortcut(({ action }) => {
-        if (!listening || (ignoreTextEntry && typeof document !== 'undefined' && editingText(document.activeElement))) return;
+      const off = window.electronAPI.onViewerZoomShortcut(({ action, workspaceWindowId = 'main' }) => {
+        if (!listening || workspaceWindowId !== windowId || (ignoreTextEntry && editingText(inputWindow.document?.activeElement ?? null))) return;
         onZoom(action);
       });
       return () => { listening = false; off(); };
@@ -35,7 +38,7 @@ export function useViewerZoomShortcuts(active: boolean, onZoom: (action: ViewerZ
       onZoom(action);
     }
     const capture = { capture: true };
-    window.addEventListener('keydown', onKeyDown, capture);
-    return () => window.removeEventListener('keydown', onKeyDown, capture);
-  }, [active, onZoom, ignoreTextEntry]);
+    inputWindow.addEventListener('keydown', onKeyDown, capture);
+    return () => inputWindow.removeEventListener('keydown', onKeyDown, capture);
+  }, [active, focused, inputWindow, windowId, onZoom, ignoreTextEntry]);
 }

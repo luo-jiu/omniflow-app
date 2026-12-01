@@ -38,13 +38,19 @@ function isBuiltInFolderIcon(type: string): type is ArchiveFolderIconType {
   return folderTypeChoices.some(choice => choice.type !== 'DEF' && choice.type === type);
 }
 
-const TAB_CLOSE_LABELS: Record<WorkspaceTabMenuAction, string> = {
+const TAB_LABELS: Record<WorkspaceTabMenuAction, string> = {
+  'split-tab': '分屏',
+  'unsplit-tab': '取消合并',
+  'swap-split': '交换左右',
   'close-tab': '关闭',
   'close-other-tabs': '关闭其他标签',
   'close-all-tabs': '关闭全部标签',
 };
 
 export function isAllowedWorkspaceTabAction(action: string, menu: WorkspaceTabMenu): action is WorkspaceTabMenuAction {
+  if (action === 'split-tab') return menu.hasTarget && menu.splitState === 'single';
+  if (action === 'swap-split') return menu.hasTarget && menu.splitState === 'paired';
+  if (action === 'unsplit-tab') return menu.hasTarget && (menu.splitState === 'pending' || menu.splitState === 'paired');
   return action === 'close-all-tabs'
     || action === 'close-tab' && menu.hasTarget
     || action === 'close-other-tabs' && menu.hasTarget && menu.hasOtherTabs;
@@ -82,12 +88,20 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     const closeActions: WorkspaceTabMenuAction[] = tabMenu.hasTarget
       ? ['close-tab', 'close-other-tabs', 'close-all-tabs']
       : ['close-all-tabs'];
-    const closeItems: DirectoryMenuItem[] = closeActions.map(action => ({
-      key: action, label: TAB_CLOSE_LABELS[action], action, disabled: !isAllowedWorkspaceTabAction(action, tabMenu),
+    const splitActions: WorkspaceTabMenuAction[] = ['split-tab', 'swap-split', 'unsplit-tab'];
+    const splitItems = splitActions.filter(action => isAllowedWorkspaceTabAction(action, tabMenu)).map(action => ({
+      key: action, label: action === 'unsplit-tab' && tabMenu.splitState === 'pending' ? '取消分屏' : TAB_LABELS[action], action,
     }));
-    if (!node || !tabMenu.hasTarget) return closeItems;
+    const tabItems: DirectoryMenuItem[] = [
+      ...splitItems,
+      ...(splitItems.length ? [{ type: 'divider' as const, key: 'tab-split-divider' }] : []),
+      ...closeActions.map(action => ({
+        key: action, label: TAB_LABELS[action], action, disabled: !isAllowedWorkspaceTabAction(action, tabMenu),
+      })),
+    ];
+    if (!node || !tabMenu.hasTarget) return tabItems;
     return [
-      ...closeItems,
+      ...tabItems,
       { type: 'divider', key: 'tab-node-divider' },
       ...commandItems(isFolder ? 'folder.info' : 'file.basic'),
       ...commandItems(isFolder ? 'folder.download' : 'file.download'),

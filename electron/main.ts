@@ -16,6 +16,8 @@ import { registerAppearanceIpc } from './service/appearanceIpc'
 import { registerWindowControlIpcHandlers } from './service/windowControlIpc'
 import { registerDirectoryMenuIpcHandlers } from './service/directoryMenuIpc'
 import { registerPdfFileActions } from './service/pdfFileActions'
+import { handleViewerZoomShortcut } from './service/viewerZoomShortcut'
+import { installWorkspaceTabWindows } from './service/workspaceTabWindows'
 import { installMainWindowNavigationGuard } from './service/mainWindowNavigation'
 import {
   getMainWindowBackgroundColor,
@@ -237,25 +239,6 @@ function scheduleSaveWindowState(win: BrowserWindow) {
   }, WINDOW_STATE_SAVE_DEBOUNCE_MS)
 }
 
-function getChromiumPageZoomShortcutAction(input: Electron.Input): 'zoom-in' | 'zoom-out' | 'reset' | null {
-  if (input.type !== 'keyDown' || !(input.meta || input.control)) {
-    return null
-  }
-
-  const key = (input.key || '').toLowerCase()
-  const code = input.code || ''
-  if (key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd') {
-    return 'zoom-in'
-  }
-  if (key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract') {
-    return 'zoom-out'
-  }
-  if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
-    return 'reset'
-  }
-  return null
-}
-
 const embeddedBrowserMainController = createEmbeddedBrowserMainController({
   debugEnabled: ENABLE_EMBEDDED_BROWSER_DEBUG,
   getMainWindow: () => mainWindow,
@@ -274,6 +257,8 @@ const systemVideoWindowController = createSystemVideoWindowController({
   rendererDist: RENDERER_DIST,
   devServerUrl: VITE_DEV_SERVER_URL,
 })
+
+let workspaceTabWindows: ReturnType<typeof installWorkspaceTabWindows> | undefined
 
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -309,10 +294,9 @@ function createWindow() {
   mainWindow = win
   applyMainWindowPlatformBehavior(win)
   syncMainWindowBackground(win)
-  const disposeNavigationGuard = installMainWindowNavigationGuard(
-    win.webContents,
-    VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
-  )
+  const documentUrl = VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href
+  workspaceTabWindows = installWorkspaceTabWindows(win, documentUrl)
+  const disposeNavigationGuard = installMainWindowNavigationGuard(win.webContents, documentUrl, workspaceTabWindows.handlePopup)
   win.once('closed', disposeNavigationGuard)
 
   if (persistedWindowState?.maximized) {
@@ -391,6 +375,7 @@ function createWindow() {
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null
+      workspaceTabWindows = undefined
     }
     overlayWindowController.destroy()
     systemVideoWindowController.destroy()
@@ -402,11 +387,8 @@ function createWindow() {
       return
     }
 
-    const zoomShortcutAction = getChromiumPageZoomShortcutAction(input)
-    if (zoomShortcutAction) {
+    if (handleViewerZoomShortcut(input, win, win)) {
       event.preventDefault()
-      win.webContents.setZoomFactor(1)
-      win.webContents.send('app:viewer-zoom-shortcut', { action: zoomShortcutAction })
       return
     }
 
@@ -475,6 +457,7 @@ const appGracefulShutdown = createAppGracefulShutdown({
 
 app.on('before-quit', (event) => {
   isQuitting = true
+  workspaceTabWindows?.destroyChildren()
   appGracefulShutdown.handleBeforeQuit(event)
 })
 
@@ -526,8 +509,8 @@ app.whenReady().then(async () => {
   await agentMediaArtifactStore.sweepExpired().catch((error) => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
-  mainIpc = registerIpcHandlers({ getMainWindow: () => mainWindow })
-  registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow })
+  mainIpc = registerIpcHandlers({ getMainWindow: () => mainWindow, onLibraryRelock: ids => workspaceTabWindows?.relockLibraries(ids) })
+  registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow, getWorkspaceWindow: id => workspaceTabWindows?.getWindow(id) ?? null })
   registerPdfFileActions({
     getMainWindow: () => mainWindow,
     appDocumentUrl: VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
@@ -536,7 +519,10 @@ app.whenReady().then(async () => {
     const manager = new PluginManager(path.join(app.getPath('userData'), 'plugins-v1'), path.join(process.env.APP_ROOT, 'dist-plugins/csv'), process.env.OMNIFLOW_DISABLE_THIRD_PARTY === '1' || app.commandLine.hasSwitch('disable-third-party-plugins'))
     await manager.initialize()
     registerPluginManagementIpc(manager, () => mainWindow)
-    registerFirstPartyViewer(() => mainWindow, { manager, libraryUnlockProof: mainIpc.libraryUnlockProof })
+    registerFirstPartyViewer(() => mainWindow, {
+      manager, libraryUnlockProof: mainIpc.libraryUnlockProof,
+      getLayoutWindow: (id, libraryId) => workspaceTabWindows?.getLayoutWindow(id, libraryId) ?? null,
+    })
     configureAgentPluginService({ manager, getMainWindow: () => mainWindow })
     registerPluginCommandIpc(manager, () => mainWindow, path.join(app.getPath('userData'), 'plugin-command-history-v1.json'))
     registerPluginWorkspaceIpc(manager, () => mainWindow)

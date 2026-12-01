@@ -1,3 +1,4 @@
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -172,6 +173,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const durationAbortRef = useRef<AbortController | null>(null);
 
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
+  const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const viewerMode = resolveAudioViewerMode(fileUrl);
   const archiveMode = viewerMode === 'archive';
   const singleFolderMode = viewerMode === 'folder';
@@ -774,7 +776,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   }, [effectiveCard, isCurrentAudioSource, playCard, toggleOwnedPlay]);
 
   useEffect(() => {
-    if (!active || !bareAudioMode) return;
+    if (!active || !inputFocused || !inputWindow || !bareAudioMode) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (isTextEditingKeyboardTarget(event.target)) return;
@@ -815,10 +817,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       event.stopPropagation();
       releaseExternalKeyboardFocus(event.target, viewerRootRef.current);
     };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
+    inputWindow.addEventListener('keydown', handleKeyDown, true);
+    return () => inputWindow.removeEventListener('keydown', handleKeyDown, true);
   }, [
     active,
+    inputWindow,
+    inputFocused,
     adjustVolumeBy,
     bareAudioMode,
     playerState.isMuted,

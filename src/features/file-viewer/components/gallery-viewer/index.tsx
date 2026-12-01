@@ -1,3 +1,6 @@
+import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
+import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Spin, Toast, Tooltip } from '@douyinfe/semi-ui';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
@@ -562,6 +565,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   } | null>(null);
   const activeItem = activeIndex === null ? null : items[activeIndex] ?? null;
   const activeImageAttempt = activeItem?.kind === 'image' ? imageLoadAttempts.get(activeItem.id) : undefined;
+  const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, activeItem?.id ?? folderNodeId, libraryId, reloadToken);
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
@@ -1406,35 +1410,16 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, [cropApplying]);
 
   useEffect(() => {
-    if (!active || activeIndex === null) return undefined;
+    if (!active || !inputFocused || !inputWindow || activeIndex === null) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (fallback || event.defaultPrevented) return;
-      const target = event.target;
-      if (target instanceof HTMLElement) {
-        const tagName = target.tagName;
-        if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT' || target.isContentEditable) {
-          return;
-        }
-      }
+      if (isTextEditingKeyboardTarget(event.target)) return;
       if (cropMode) {
         if (event.key === 'Escape') {
           event.preventDefault();
           cancelCropMode();
         }
         return;
-      }
-      if ((event.metaKey || event.ctrlKey) && activeItem?.kind === 'image') {
-        const code = event.code;
-        const key = event.key;
-        const isPlus = key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd';
-        const isMinus = key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract';
-        const isReset = key === '0' || code === 'Digit0' || code === 'Numpad0';
-        if (isPlus || isMinus || isReset) {
-          event.preventDefault();
-          event.stopPropagation();
-          applyImageZoomShortcut(isPlus ? 'zoom-in' : isMinus ? 'zoom-out' : 'reset');
-          return;
-        }
       }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
@@ -1459,9 +1444,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, activeIndex, activeItem?.kind, applyImageZoomShortcut, cancelCropMode, closeDetail, cropMode, fallback, moveDetail]);
+    inputWindow.addEventListener('keydown', handleKeyDown);
+    return () => inputWindow.removeEventListener('keydown', handleKeyDown);
+  }, [active, inputWindow, inputFocused, activeIndex, activeItem?.kind, cancelCropMode, closeDetail, cropMode, fallback, moveDetail]);
 
   const toggleVideoPlay = useCallback(() => {
     const video = videoRef.current;
@@ -1513,14 +1498,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     });
   }, [cropMode, imageDragAnchor, isImageDragging]);
 
-  useEffect(() => {
-    const off = window.electronAPI?.onViewerZoomShortcut?.(({ action }) => {
-      applyImageZoomShortcut(action);
-    });
-    return () => {
-      off?.();
-    };
-  }, [applyImageZoomShortcut]);
+  useViewerZoomShortcuts(active && activeIndex !== null && activeItem?.kind === 'image' && !cropMode, applyImageZoomShortcut, true);
 
   const enterCropMode = useCallback(() => {
     if (!activeItem || activeItem.kind !== 'image' || !activeDisplayUrl) {

@@ -1137,11 +1137,11 @@ export function useRepositoryTree(
     expandedKeysRef.current = keys;
   }, [cancelTreeLevelExpansion, selectedRepository]);
 
-  const openTreeNode = useCallback(async (node: Node, isPreviewCurrent?: () => boolean) => {
+  const openTreeNode = useCallback(async (node: Node, isPreviewCurrent?: () => boolean, openInWindow = onFileOpen) => {
     const owner = refreshOwnerRef.current;
     const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && (isPreviewCurrent?.() ?? true);
     const openFile: typeof onFileOpen = (...args) => {
-      if (isCurrent()) onFileOpen?.(...args);
+      if (isCurrent()) openInWindow?.(...args);
     };
     const isExpanded = expandedKeysRef.current.includes(node.key);
     const selectedLibraryId = Number(selectedRepository);
@@ -1216,7 +1216,7 @@ export function useRepositoryTree(
       };
 
       if (archiveMode === 1 && builtInType === 'ASMR') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `asmr-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1229,7 +1229,7 @@ export function useRepositoryTree(
       }
 
       if (archiveMode === 1 && builtInType === 'COMIC') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `comic-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1242,7 +1242,7 @@ export function useRepositoryTree(
       }
 
       if (archiveMode === 1 && builtInType === 'VIDEO') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `video-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1255,7 +1255,7 @@ export function useRepositoryTree(
       }
 
       if (archiveMode === 1 && builtInType === 'AUDIO') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `audio-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1268,7 +1268,7 @@ export function useRepositoryTree(
       }
 
       if (archiveMode === 1 && builtInType === 'GALLERY') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `gallery-archive://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1286,7 +1286,7 @@ export function useRepositoryTree(
       }
 
       if (builtInType === 'COMIC') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `comic://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1299,7 +1299,7 @@ export function useRepositoryTree(
       }
 
       if (builtInType === 'ASMR') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `asmr://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1312,7 +1312,7 @@ export function useRepositoryTree(
       }
 
       if (builtInType === 'AUDIO') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `audio-folder://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1325,7 +1325,7 @@ export function useRepositoryTree(
       }
 
       if (builtInType === 'GALLERY') {
-        if (onFileOpen) {
+        if (openInWindow) {
           openFile(
             `gallery://library/${selectedLibraryId}/node/${node.id}`,
             node.name,
@@ -1420,7 +1420,7 @@ export function useRepositoryTree(
     return openTreeNode(node);
   }, [openTreeNode]);
 
-  const openNodePreviewById = useCallback(async (nodeId: number, isRequestCurrent: () => boolean) => {
+  const openNodePreviewById = useCallback(async (nodeId: number, isRequestCurrent: () => boolean, openInWindow?: typeof onFileOpen) => {
     const owner = refreshOwnerRef.current;
     const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && isRequestCurrent();
     try {
@@ -1434,7 +1434,7 @@ export function useRepositoryTree(
       const parent = loadedParent ?? (detail.type === 'file' && detail.parentId > 0
         ? await fetchNodeDetailById(detail.parentId) : null);
       if (!isCurrent() || (parent && parent.libraryId !== libraryId)) return;
-      await openTreeNode(mapToTreeNode(detail, parent ?? undefined), isCurrent);
+      await openTreeNode(mapToTreeNode(detail, parent ?? undefined), isCurrent, openInWindow);
     } catch (error) {
       if (isCurrent()) throw error;
     }

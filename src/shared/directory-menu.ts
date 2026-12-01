@@ -97,6 +97,7 @@ export type NativeDirectoryMenuItem =
   };
 
 export interface NativeDirectoryMenuRequest {
+  workspaceWindowId?: string;
   requestId: string;
   x: number;
   y: number;

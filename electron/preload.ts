@@ -85,6 +85,25 @@ import type {
   QQMusicLyricsStatus,
 } from '@/shared/qqmusic-lyrics/qqmusic-lyrics.types'
 
+import {
+  WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE, WORKSPACE_WINDOW_STACK, type WorkspaceWindowLayer, type WorkspaceTabWindowBridge, type WorkspaceWindowCloseReason,
+} from '../src/shared/workspace-tab-window'
+
+contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
+  onStack: listener => {
+    const callback = (_event: Electron.IpcRendererEvent, layers: WorkspaceWindowLayer[]) => listener(layers)
+    ipcRenderer.on(WORKSPACE_WINDOW_STACK, callback)
+    return () => { ipcRenderer.off(WORKSPACE_WINDOW_STACK, callback) }
+  },
+  prepare: id => ipcRenderer.sendSync(WORKSPACE_WINDOW_PREPARE, id),
+  control: (id, action, point) => ipcRenderer.send(WORKSPACE_WINDOW_CONTROL, id, action, point),
+  onClosed: listener => {
+    const callback = (_event: Electron.IpcRendererEvent, id: string, reason: WorkspaceWindowCloseReason) => listener(id, reason)
+    ipcRenderer.on(WORKSPACE_WINDOW_CLOSED, callback)
+    return () => { ipcRenderer.off(WORKSPACE_WINDOW_CLOSED, callback) }
+  },
+} satisfies WorkspaceTabWindowBridge)
+
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
   on(...args: Parameters<typeof ipcRenderer.on>) {
@@ -197,10 +216,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     fileSize?: number;
     sourceVersion?: string;
   }) => ipcRenderer.invoke('image-preview:prepare', payload),
-  onViewerZoomShortcut: (listener: (payload: { action: 'zoom-in' | 'zoom-out' | 'reset' }) => void) => {
+  onViewerZoomShortcut: (listener: (payload: { action: 'zoom-in' | 'zoom-out' | 'reset'; workspaceWindowId?: string }) => void) => {
     const wrapped = (
       _event: Electron.IpcRendererEvent,
-      payload: { action: 'zoom-in' | 'zoom-out' | 'reset' },
+      payload: { action: 'zoom-in' | 'zoom-out' | 'reset'; workspaceWindowId?: string },
     ) => {
       listener(payload);
     };
@@ -985,7 +1004,7 @@ contextBridge.exposeInMainWorld('electronPluginViewer', {
   open: (input: import('../src/shared/plugin-viewer').PluginViewerOpen) => ipcRenderer.invoke('plugin-viewer:open', input),
   close: (id: string) => ipcRenderer.invoke('plugin-viewer:close', id),
   release: () => ipcRenderer.invoke('plugin-viewer:release'),
-  layout: (id: string, bounds: Electron.Rectangle | null) => ipcRenderer.invoke('plugin-viewer:layout', id, bounds),
+  layout: (id: string, bounds: Electron.Rectangle | null, workspaceWindowId?: string) => ipcRenderer.invoke('plugin-viewer:layout', id, bounds, workspaceWindowId),
   theme: (id: string, theme: import('../packages/plugin-sdk/index.js').ThemeSnapshot) => ipcRenderer.invoke('plugin-viewer:theme', id, theme),
   subscribe: (listener: (event: import('../src/shared/plugin-viewer').PluginViewerEvent) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, value: import('../src/shared/plugin-viewer').PluginViewerEvent) => listener(value);

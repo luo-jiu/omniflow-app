@@ -78,6 +78,8 @@ B2 在同一 tab 显式切换查看器时，也由 FileViewerContext 捕获旧�
 - 视频：`mountGlobalVideoElement(key, host)` 把元素从 floating host 搬回 inline host；`floatingVideoService.bindInline()` 收起浮窗。
 - 音频：`ensureSource` 看到同一 url 时只更新 metadata，不重建 audio。
 
+同一工作区页签在主窗、副窗和分屏之间移动时保留播放器实例。音频单例一直由主文档持有。视频元素在同一文档使用保留状态的节点移动；跨文档时 Chromium 会重新选择媒体资源，工作区在同一次移动中设置原来的时间、倍速和播放意图。之后的手动暂停与跳转直接作用于新宿主的同一元素。原资源可能重新缓冲。[媒体元素交接](../src/features/file-viewer/services/move-workspace-surface.ts)
+
 ### 1.6 音频音量状态
 
 - 普通 audio、ASMR 和音频归档播放器的音量唯一 owner 是 `mediaVolumePreference`，本机持久化 key 为 `omniflow:media-volume-preference:v1`。

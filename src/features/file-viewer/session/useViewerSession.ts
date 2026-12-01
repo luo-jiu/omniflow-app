@@ -1,3 +1,4 @@
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { ViewerContributionContext } from './viewer-contribution.context';
 import { useContext, useCallback, useEffect, useMemo, useRef } from 'react';
 import { runtimeLogger } from '@/utils/runtimeLogger';
@@ -42,17 +43,11 @@ export interface ViewerSessionHandle<TPayload> {
   waitForInitialRestore: () => Promise<ViewerInitialRestoreSource>;
 }
 
-function isViewerContentInteraction(event: Event): boolean {
-  const target = event.target;
-  return typeof Element !== 'undefined'
-    && target instanceof Element
-    && target.closest('[data-viewer-interaction-root]') !== null;
-}
-
 export function useViewerSession<TPayload>(
   options: UseViewerSessionOptions<TPayload>,
 ): ViewerSessionHandle<TPayload> {
   const viewerId = useContext(ViewerContributionContext);
+  const { window: inputWindow } = useWorkspaceViewerInput();
   const activeRef = useRef(options.active);
   const hasRestorableSnapshotRef = useRef(false);
   const initialRestoreGateRef = useRef<ViewerSessionRestoreGate | null>(null);
@@ -191,27 +186,9 @@ export function useViewerSession<TPayload>(
       });
     }
 
-    const markInteracted = (event: Event) => {
-      if (activeRef.current && isViewerContentInteraction(event)) {
-        restoreGate.markInteracted();
-      }
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', markInteracted, true);
-      window.addEventListener('pointerdown', markInteracted, true);
-      window.addEventListener('touchstart', markInteracted, true);
-      window.addEventListener('wheel', markInteracted, true);
-    }
-
     return () => {
       const shouldCaptureOnCleanup = restoreGate.getSettledSource() !== null;
       restoreGate.dispose();
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('keydown', markInteracted, true);
-        window.removeEventListener('pointerdown', markInteracted, true);
-        window.removeEventListener('touchstart', markInteracted, true);
-        window.removeEventListener('wheel', markInteracted, true);
-      }
       try {
         if (shouldCaptureOnCleanup) {
           viewerSessionRegistry.captureLiveInstance(liveKey);
@@ -238,6 +215,23 @@ export function useViewerSession<TPayload>(
     options.schemaVersion,
     options.tabId,
   ]);
+
+  // Moving an open viewer rebinds its input without reopening its restore gate.
+  useEffect(() => {
+    if (!inputWindow || !identity || !options.active) return;
+    const interacted = (event: Event) => {
+      const target = event.target as Element | null;
+      const root = target?.closest?.('[data-viewer-interaction-root]');
+      if (!root) return;
+      const slot = root.closest<HTMLElement>('[data-workspace-content-slot]');
+      if (!slot || slot.dataset.workspaceContentSlot === options.tabId) markInteracted();
+    };
+    const kinds = ['keydown', 'pointerdown', 'touchstart', 'wheel'] as const;
+    for (const kind of kinds) inputWindow.addEventListener(kind, interacted, true);
+    return () => {
+      for (const kind of kinds) inputWindow.removeEventListener(kind, interacted, true);
+    };
+  }, [identity, inputWindow, markInteracted, options.active, options.tabId]);
 
   useEffect(() => {
     if (!identity || hasRestorableSnapshotRef.current) return;

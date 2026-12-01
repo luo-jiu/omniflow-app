@@ -14,7 +14,7 @@ function sameSession(left: LibraryAccessRequest | undefined, right: LibraryAcces
   return Boolean(left && right && left.token === right.token && left.username === right.username);
 }
 
-export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow | null, backendUrl: string) {
+export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow | null, backendUrl: string, onRelock?: (ids: readonly number[]) => void) {
   const api = new URL(backendUrl);
   const base = api.href.replace(/\/+$/, '');
   const grants = new Map<number, Grant>();
@@ -32,6 +32,7 @@ export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow 
 
   function notify(libraryIds: readonly number[]) {
     if (!libraryIds.length) return;
+    onRelock?.(libraryIds);
     const window = getMainWindow();
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
       window.webContents.send('library-access:relock', libraryIds);
