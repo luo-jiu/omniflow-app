@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { LIMITS, type ThemeSnapshot } from '../../../packages/plugin-sdk/index.js';
 import { loadPluginPackage, type LoadedPluginPackage } from './manifest';
 import { PluginResourceBroker, PluginSettingsMemory, PluginReadingStateMemory, validateTheme, isMetadataResourceAuthority, type PluginSettingsAccess, type PluginReadingStateStore, type PluginResourceAuthority, type PluginToolExecution, type PluginWorkspaceExecution } from './resource-broker';
+import { observeWorkspaceLanguage } from '../workspaceLanguage';
 
 const SCHEME = 'omniflow-extension';
 const CHANNEL = 'omniflow-plugin:rpc';
@@ -122,6 +123,7 @@ export class PluginDevelopmentHost {
     let stopped = false; let sessionReleased = false; let protocolBound = false;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let startup: ReturnType<typeof setTimeout> | undefined;
+    let stopLanguage: (() => void) | undefined;
     const denyDownload = (event: Electron.Event) => { event.preventDefault(); this.record({ type: 'download-denied', instanceId: id }); };
     const resize = () => { if (view && !execution && !options.externalLayout && !stopped && !this.parent.isDestroyed()) view.setBounds({ x: 20, y: 90, width: Math.max(1, this.parent.getContentSize()[0] - 40), height: Math.max(1, this.parent.getContentSize()[1] - 110) }); };
     const abort = () => stop('cancelled');
@@ -137,6 +139,7 @@ export class PluginDevelopmentHost {
       stopped = true;
       clearTimeout(startup); clearInterval(heartbeat);
       options.signal?.removeEventListener('abort', abort);
+      stopLanguage?.();
       this.parent.removeListener('resize', resize);
       broker.dispose();
       if (contentsId !== undefined) { this.instances.delete(contentsId); routedInstances.delete(contentsId); }
@@ -192,6 +195,12 @@ export class PluginDevelopmentHost {
       const activeContents = contents = activeView.webContents;
       contentsId = activeContents.id;
       activeContents.setAudioMuted(true);
+      stopLanguage = observeWorkspaceLanguage(this.parent, locale => {
+        if (stopped || activeContents.isDestroyed() || !broker.setLocale(locale)) return;
+        if (broker.isReady && broker.wantsLocaleEvents) {
+          activeContents.send('omniflow-plugin:event', JSON.stringify({ version: 1, type: 'locale', locale }));
+        }
+      });
       instance = {
         id, view: activeView, broker, package: loaded, partition, stop,
         setBounds: (bounds, nextSurface = this.parent) => {

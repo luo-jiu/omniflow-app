@@ -26,7 +26,10 @@ import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
-import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { MessageKey } from '@/shared/i18n';
+import { useLiveI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
@@ -90,16 +93,6 @@ const COLLECTION_PLAYLIST_PAGE_SIZE = 80;
 const MAX_COLLECTION_PREVIEW_TILES = 9;
 const LINK_EXPIRY_MINUTES = 120;
 const VIDEO_PREVIEW_SAMPLE_TIME = 0.5;
-
-function normalizeArchiveTitle(fileName?: string | null): string {
-  const raw = String(fileName || '').trim();
-  if (!raw) return '视频归档';
-  if (raw.startsWith('VIDEO 归档 ·')) {
-    const stripped = raw.replace(/^VIDEO 归档 ·\s*/u, '').trim();
-    if (stripped) return stripped;
-  }
-  return raw;
-}
 
 function normalizeVideoArchiveCardKind(input?: string | null): VideoArchiveCard['cardKind'] {
   return String(input || '').trim().toLowerCase() === 'collection' ? 'collection' : 'media';
@@ -309,6 +302,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
+  const { t, translate } = useLiveI18n();
+  const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 275,
@@ -328,7 +323,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     getLibraryVideoDurationsRevision,
   );
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
-  const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
+  const title = fileName || t('viewer.kind.videoArchive');
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
@@ -340,7 +335,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   const [hasLoadedList, setHasLoadedList] = useState(false);
   const [cards, setCards] = useState<VideoArchiveCard[]>([]);
   const [total, setTotal] = useState(0);
@@ -355,8 +350,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const [renameTargetCard, setRenameTargetCard] = useState<VideoArchiveCard | null>(null);
   const [renameInput, setRenameInput] = useState('');
 
-  transferGuardRef.current = inlinePreviewCardId !== null ? '请先停止卡片预览，再移动此页'
-    : renameDialogVisible || renameSubmitting ? '请先完成重命名' : null;
+  transferGuardRef.current = inlinePreviewCardId !== null ? t('archive.video.finishPreview')
+    : renameDialogVisible || renameSubmitting ? t('archive.video.finishRename') : null;
 
   const changeInlinePreview = useCallback((cardId: number, shouldPlay: boolean) => {
     setInlinePreviewCardId(current => shouldPlay ? cardId : current === cardId ? null : current);
@@ -472,7 +467,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
     const nextName = renameInput.trim();
     if (!nextName) {
-      Toast.warning('名称不能为空');
+      Toast.warning(t('files.feedback.nameRequired'));
       return;
     }
     if (nextName === renameTargetCard.title) {
@@ -493,60 +488,52 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           ? { ...card, title: nextName }
           : card
       )));
-      Toast.success('重命名成功');
+      Toast.success(translate('request.rename.succeeded'));
       setRenameDialogVisible(false);
       setRenameTargetCard(null);
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error('视频归档卡片重命名失败:', error);
-      Toast.error(error?.message || '重命名失败');
+      Toast.error(localizeApiError(error, translate, translate('request.rename.failed')));
     } finally {
       setRenameSubmitting(false);
     }
-  }, [libraryId, renameInput, renameTargetCard]);
+  }, [libraryId, renameInput, renameTargetCard, t, translate]);
 
   const handleDeleteCard = useCallback((card: VideoArchiveCard) => {
     if (!libraryId) {
-      Toast.error('当前库参数异常');
+      Toast.error(t('files.properties.libraryInvalid'));
       return;
     }
     const requestId = requestIdRef.current;
-    openCompactConfirm({
-      title: '确认删除',
-      content: `确认将「${card.title || '未命名视频'}」移入回收站吗？`,
-      okButtonProps: { theme: 'solid', type: 'danger' },
-      okText: '删除',
-      cancelText: '取消',
-      centered: true,
-      onOk: async () => {
-        try {
-          const result = await softDeleteNodeSubtree({
-            accountScope,
-            ancestorId: card.id,
-            libraryId,
-          });
-          result.deletedNodeIds.forEach(closeTabByNodeId);
-          if (requestId === requestIdRef.current) {
-            setCards(items => items.filter(item => item.id !== card.id));
-            setSelectedCardId(id => id === card.id ? null : id);
-            setTotal(count => Math.max(count - 1, 0));
-            setNextOffset(offset => Math.max(offset - 1, 0));
-          }
-          if (
-            result.draftCleanupFailed
-            || result.viewerSessionCleanupFailed
-            || result.subtreeCollectionFailed
-          ) {
-            Toast.warning('已移入回收站，但本地恢复数据可能未完整清理');
-          } else {
-            Toast.success('已移入回收站');
-          }
-        } catch (error: any) {
-          runtimeLogger.error('删除视频归档卡片失败:', error);
-          Toast.error(error?.message || '删除失败');
+    confirmTrash({ name: card.title, emptyName: 'archive.delete.unnamedVideo' }, async () => {
+      try {
+        const result = await softDeleteNodeSubtree({
+          accountScope,
+          ancestorId: card.id,
+          libraryId,
+        });
+        result.deletedNodeIds.forEach(closeTabByNodeId);
+        if (requestId === requestIdRef.current) {
+          setCards(items => items.filter(item => item.id !== card.id));
+          setSelectedCardId(id => id === card.id ? null : id);
+          setTotal(count => Math.max(count - 1, 0));
+          setNextOffset(offset => Math.max(offset - 1, 0));
         }
-      },
+        if (
+          result.draftCleanupFailed
+          || result.viewerSessionCleanupFailed
+          || result.subtreeCollectionFailed
+        ) {
+          Toast.warning(translate('files.feedback.trashLocalCleanup'));
+        } else {
+          Toast.success(translate('files.feedback.trashOne'));
+        }
+      } catch (error) {
+        runtimeLogger.error('删除视频归档卡片失败:', error);
+        Toast.error(localizeApiError(error, translate, translate('archive.delete.failed')));
+      }
     });
-  }, [accountScope, closeTabByNodeId, libraryId]);
+  }, [accountScope, closeTabByNodeId, confirmTrash, libraryId, t, translate]);
 
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: VideoArchiveCard) => {
     if (!libraryId) return;
@@ -554,13 +541,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     const items: ViewerMenuItem[] = [
       {
         key: 'rename',
-        label: '重命名',
+        label: t('files.menu.rename'),
         actionIcon: 'rename',
         onClick: () => openRenameDialog(card),
       },
       {
         key: 'locate-in-tree',
-        label: '在目录树中定位',
+        label: t('tags.results.reveal'),
         actionIcon: 'locate-in-tree',
         onClick: () => {
           locateNodeInDirectoryTree({
@@ -572,7 +559,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
-        label: '属性',
+        label: t('files.menu.properties'),
         actionIcon: 'props',
         onClick: async () => {
           await showNodeProperties({
@@ -583,14 +570,14 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       },
       {
         key: 'delete',
-        label: '删除',
+        label: t('files.menu.delete'),
         actionIcon: 'delete',
         danger: true,
         onClick: () => handleDeleteCard(card),
       },
     ];
     openMenu(event, items);
-  }, [canSelectCard, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
+  }, [canSelectCard, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
 
   const resolveCardCoverUrls = useCallback(async (
     inputCards: VideoArchiveCard[],
@@ -708,7 +695,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     } catch (loadError) {
       runtimeLogger.error('加载视频归档分页失败:', loadError);
       if (requestId !== requestIdRef.current) return;
-      setError('加载归档失败');
+      setError('archive.state.loadFailed');
       if (!append) {
         setCards([]);
       }
@@ -802,7 +789,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     return {
       playlist: {
         id: `video-collection:${libraryId}:${collectionCard.id}`,
-        title: collectionCard.title || '视频合集',
+        title: collectionCard.title,
         items: playlistItems,
         total: page.total,
         nextOffset: resolveArchivePageNextOffset(page, 0),
@@ -820,14 +807,14 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const handleOpenCard = useCallback(async (card: VideoArchiveCard) => {
     setInlinePreviewCardId(null);
     if (!libraryId) {
-      Toast.error('当前库参数异常');
+      Toast.error(translate('files.properties.libraryInvalid'));
       return;
     }
     if (card.cardKind === 'collection') {
       try {
         const collection = await buildCollectionPlaylist(card);
         if (!collection) {
-          Toast.warning('该合集下暂无可播放视频');
+          Toast.warning(translate('archive.video.collectionEmpty'));
           return;
         }
         const nextUrl = await getFileLink(
@@ -836,7 +823,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           LINK_EXPIRY_MINUTES,
         );
         if (!nextUrl) {
-          throw new Error('未获取到视频访问链接');
+          Toast.error(translate('archive.video.linkMissing'));
+          return;
         }
         setFileUrl(
           nextUrl,
@@ -847,7 +835,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             tabTypeLabel: 'VIDEO',
             returnTarget: {
               fileUrl,
-              fileName: fileName || title,
+              fileName: fileName ?? null,
               fileType: 'video_archive',
               nodeId: folderNodeId,
               tabTypeLabel: 'VIDEO-ARCHIVE',
@@ -857,16 +845,17 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             videoAutoPlay: true,
           },
         );
-      } catch (error: any) {
+      } catch (error) {
         runtimeLogger.error('打开视频合集失败:', error);
-        Toast.error(error?.message || '打开合集失败');
+        Toast.error(localizeApiError(error, translate, translate('archive.video.collectionOpenFailed')));
       }
       return;
     }
     try {
       const nextUrl = await getFileLink(card.mediaNodeId || card.id, libraryId, LINK_EXPIRY_MINUTES);
       if (!nextUrl) {
-        throw new Error('未获取到视频访问链接');
+        Toast.error(translate('archive.video.linkMissing'));
+        return;
       }
       const videoSubtitleSources = await loadCardSubtitleSources(card);
       setFileUrl(
@@ -878,7 +867,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           tabTypeLabel: 'VIDEO',
           returnTarget: {
             fileUrl,
-            fileName: fileName || title,
+            fileName: fileName ?? null,
             fileType: 'video_archive',
             nodeId: folderNodeId,
             tabTypeLabel: 'VIDEO-ARCHIVE',
@@ -886,9 +875,9 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           videoSubtitleSources,
         },
       );
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error('打开视频归档卡片失败:', error);
-      Toast.error(error?.message || '打开视频失败');
+      Toast.error(localizeApiError(error, translate, translate('archive.video.openFailed')));
     }
   }, [
     fileName,
@@ -898,7 +887,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     libraryId,
     loadCardSubtitleSources,
     setFileUrl,
-    title,
+    translate,
   ]);
 
   useEffect(() => {
@@ -914,7 +903,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       setHasLoadedList(false);
       setCards([]);
       setSelectedCardId(null);
-      setError('归档参数异常');
+      setError('archive.state.invalid');
       setListLoading(false);
       setLoadingMore(false);
       setTotal(0);
@@ -1039,9 +1028,9 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         {listLoading ? (
           <div className="state-wrap" />
         ) : error ? (
-          <div className="state-wrap state-error">{error}</div>
+          <div className="state-wrap state-error">{t(error)}</div>
         ) : cards.length === 0 ? (
-          <div className="state-wrap">当前归档下暂无可展示的视频资源</div>
+          <div className="state-wrap">{t('archive.state.emptyVideo')}</div>
         ) : (
           <>
             <div className="cards-grid">
@@ -1053,7 +1042,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                   ? undefined
                   : readLibraryVideoDuration(accountScope, libraryId, card.mediaNodeId);
                 const durationSeconds = observedDuration ?? card.durationSeconds;
-                const summaryText = isCollection ? '合集' : formatVideoDuration(durationSeconds);
+                const summaryText = isCollection ? t('archive.card.collection') : formatVideoDuration(durationSeconds);
                 const showDetails = isDetailed && !isCollection;
                 const observedResume = showDetails ? readLibraryVideoResumeObservation(accountScope, libraryId, card.mediaNodeId) : undefined;
                 const pageProgressTime = showDetails ? Date.parse(card.playbackProgressUpdatedAt ?? '') : Number.NaN;
@@ -1064,10 +1053,10 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                   ? null
                   : formatVideoDuration(resumePosition);
                 const hasWatchHistory = observedResume !== undefined || Number.isFinite(pageProgressTime);
-                const watchStatus = resumeText ? `看到 ${resumeText}` : hasWatchHistory ? '暂无续播' : '未观看';
+                const watchStatus = resumeText ? t('archive.video.resume', { position: resumeText }) : t(hasWatchHistory ? 'archive.video.noResume' : 'archive.video.unwatched');
                 const summaryId = `${tabId}-video-summary-${card.id}`;
                 const summary = summaryText && (
-                  <span id={summaryId} className="card-summary" title={isCollection ? undefined : '视频时长'}>
+                  <span id={summaryId} className="card-summary" title={isCollection ? undefined : t('archive.video.duration')}>
                     {summaryText}
                   </span>
                 );
@@ -1128,7 +1117,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                       <button
                         type="button"
                         className="card-play"
-                        aria-label={`播放 ${card.title}`}
+                        aria-label={t('archive.video.play', { name: card.title })}
                         onClick={(event) => {
                           event.stopPropagation();
                           if (event.detail <= 1) void handleOpenCard(card);
@@ -1206,7 +1195,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             </div>
             {loadingMore && (
               <div className="state-wrap">
-                <Spin size="large" tip="正在加载更多..." />
+                <Spin size="large" tip={t('archive.state.loadingMore')} />
               </div>
             )}
             <div ref={sentinelRef} style={{ height: 1, width: '100%' }} />
@@ -1214,12 +1203,12 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         )}
       </div>
 
-      <ArchiveViewModeSwitch active={active} label="视频归档" title={title} mode={viewMode} onChange={changeViewMode} total={hasLoadedList ? total : undefined} />
+      <ArchiveViewModeSwitch active={active} label={t('viewer.kind.videoArchive')} title={title} mode={viewMode} onChange={changeViewMode} total={hasLoadedList ? total : undefined} />
 
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('archive.menu.actions')} />
 
       <Modal
-        title="重命名视频"
+        title={t('archive.rename.video')}
         visible={renameDialogVisible}
         onCancel={() => {
           if (renameSubmitting) return;
@@ -1229,8 +1218,10 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         onOk={() => {
           void handleRenameSubmit();
         }}
-        okText="保存"
-        cancelText="取消"
+        okText={t('viewer.action.save')}
+        cancelText={t('common.cancel')}
+        okButtonProps={{ 'aria-label': t('viewer.action.save') }}
+        cancelButtonProps={{ 'aria-label': t('common.cancel') }}
         confirmLoading={renameSubmitting}
         centered
         width={420}
@@ -1238,7 +1229,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         <Input
           value={renameInput}
           onChange={(value) => setRenameInput(String(value ?? ''))}
-          placeholder="请输入视频名称"
+          placeholder={t('archive.rename.videoName')}
+          aria-label={t('archive.rename.videoName')}
           maxLength={120}
           disabled={renameSubmitting}
           autoFocus

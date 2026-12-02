@@ -1,4 +1,5 @@
 import type { WindowMenuOperation } from '@/shared/computer-use/window-menu-contract';
+import type { Translate } from '@/shared/i18n';
 import type { WindowInputOperation, WindowInputShortcut } from '@/shared/computer-use/window-input-contract';
 
 export const COMPUTER_INPUT_LABELS: Record<WindowInputOperation, string> = {
@@ -15,7 +16,9 @@ const KEY_LABELS: Record<string, string> = {
 };
 const MODIFIER_LABELS = { command: 'Command', shift: 'Shift', option: 'Option', control: 'Control' };
 
-export function formatComputerInputShortcut(shortcut: WindowInputShortcut): string {
+export function formatComputerInputShortcut(shortcut: WindowInputShortcut, t?: Translate): string {
+  const keyLabel = t && (shortcut.key === 'space' || shortcut.key === 'backspace')
+    ? t(`agent.computerApproval.key.${shortcut.key}`) : KEY_LABELS[shortcut.key];
   return [...shortcut.modifiers.map(modifier => MODIFIER_LABELS[modifier]),
-    KEY_LABELS[shortcut.key] || shortcut.key.toUpperCase()].join(' + ');
+    keyLabel || shortcut.key.toUpperCase()].join(' + ');
 }

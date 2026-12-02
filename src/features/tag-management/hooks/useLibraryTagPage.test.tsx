@@ -50,7 +50,7 @@ describe('bounded library tag pages', () => {
     await act(async () => { renderer = TestRenderer.create(<Probe libraryId={3} keyword="old" />); });
     await act(async () => { renderer!.update(<Probe libraryId={3} keyword="new" />); });
     await act(async () => rejectOld(new Error('stale failure')));
-    expect(page!.error).toBe('');
+    expect(page!.failure).toBeNull();
     expect(page!.entries.map(tag => tag.id)).toEqual([20]);
   });
 

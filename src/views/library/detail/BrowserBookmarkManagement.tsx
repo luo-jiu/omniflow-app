@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { IconArrowRight, IconEdit } from '@douyinfe/semi-icons';
 import { Input, Modal, Select } from '@douyinfe/semi-ui';
@@ -34,6 +35,7 @@ interface Props extends Omit<BrowserBookmarkBarProps, 'onOpen'> {
 
 export default function BrowserBookmarkManagement({ bookmarks, currentPage, ownerDocument, context,
   onCloseContext, getDisplayIcon, invalidateDisplayIcon, faviconCacheOwnerKey, reloadBookmarks }: Props) {
+  const { t } = useI18n();
   const { toast } = useBrowserWindowFeedback();
   const getPopupContainer = React.useCallback(() => getDocumentPopupContainer(ownerDocument), [ownerDocument]);
   const [bookmarkEditDraft, setBookmarkEditDraft] = React.useState<BookmarkEditDraft>(null);
@@ -54,8 +56,9 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
   const [collapsedBookmarkFolderIds, setCollapsedBookmarkFolderIds] = React.useState<number[]>([]);
   const bookmarkFolderIds = React.useMemo(() => collectBookmarkFolderIds(bookmarks), [bookmarks]);
   const bookmarkParentOptions = React.useMemo(
-    () => buildBookmarkParentOptions(bookmarks, bookmarkEditDraft?.item ?? null),
-    [bookmarkEditDraft?.item, bookmarks],
+    () => buildBookmarkParentOptions(bookmarks, bookmarkEditDraft?.item ?? null, t)
+      .map(option => ({ ...option, key: option.value })),
+    [bookmarkEditDraft?.item, bookmarks, t],
   );
   React.useEffect(() => {
     setCollapsedBookmarkFolderIds((current) => current.filter((id) => bookmarkFolderIds.includes(id)));
@@ -93,13 +96,13 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     }
     const title = bookmarkEditDraft.title.trim();
     if (!title) {
-      toast.warning('请输入书签名称');
+      toast.warning(t('browser.bookmark.nameRequired'));
       return;
     }
     const normalizedUrl = bookmarkEditDraft.url.trim();
     const normalizedIconUrl = getPersistableBookmarkIconUrl(bookmarkEditDraft.iconUrl);
     if (bookmarkEditDraft.kind === 'url' && !normalizedUrl) {
-      toast.warning('请输入网址');
+      toast.warning(t('browser.bookmark.urlRequired'));
       return;
     }
     const shouldInvalidateDisplayIcon = Boolean(
@@ -123,7 +126,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
             parentId: bookmarkEditDraft.parentId,
           });
         }
-        toast.success('书签已更新');
+        toast.success(t('browser.bookmark.updated'));
       } else {
         await createBrowserBookmark({
           parentId: bookmarkEditDraft.parentId,
@@ -132,53 +135,53 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
           url: bookmarkEditDraft.kind === 'url' ? normalizedUrl : null,
           iconUrl: normalizedIconUrl || null,
         });
-        toast.success(bookmarkEditDraft.kind === 'folder' ? '文件夹已创建' : '书签已创建');
+        toast.success(bookmarkEditDraft.kind === 'folder' ? t('browser.bookmark.folderCreated') : t('browser.bookmark.created'));
       }
       if (shouldInvalidateDisplayIcon && bookmarkEditDraft.item) {
         invalidateDisplayIcon(bookmarkEditDraft.item.id);
       }
       setBookmarkEditDraft(null);
       await reloadBookmarks();
-    } catch (error: any) {
-      toast.error(error?.message || '书签保存失败');
+    } catch {
+      toast.error(t('browser.bookmark.saveFailed'));
     }
-  }, [bookmarkEditDraft, invalidateDisplayIcon, reloadBookmarks, toast]);
+  }, [bookmarkEditDraft, invalidateDisplayIcon, reloadBookmarks, t, toast]);
 
   const removeBookmark = React.useCallback(async (item: BrowserBookmarkItem) => {
     try {
       await deleteBrowserBookmark(item.id);
-      toast.success('书签已删除');
+      toast.success(t('browser.bookmark.deleted'));
       await reloadBookmarks();
-    } catch (error: any) {
-      toast.error(error?.message || '书签删除失败');
+    } catch {
+      toast.error(t('browser.bookmark.deleteFailed'));
     }
-  }, [reloadBookmarks, toast]);
+  }, [reloadBookmarks, t, toast]);
 
   const buildBookmarkContextMenuItems = React.useCallback((item: BrowserBookmarkItem | null): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [];
     if (item) {
       items.push({
         key: 'edit',
-        label: '编辑',
+        label: t('browser.bookmark.edit'),
         icon: <IconEdit />,
         onClick: () => openBookmarkEdit(item),
       });
       if (item.kind === 'folder') {
         items.push({
           key: 'new-url-inside',
-          label: '新建书签',
+          label: t('browser.bookmark.add'),
           onClick: () => openBookmarkCreate('url', item.id),
         });
         items.push({
           key: 'new-folder-inside',
-          label: '新建文件夹',
+          label: t('browser.bookmark.addFolder'),
           onClick: () => openBookmarkCreate('folder', item.id),
         });
       }
       items.push({ key: 'divider-item', type: 'divider' });
       items.push({
         key: 'delete',
-        label: '删除',
+        label: t('browser.bookmark.delete'),
         danger: true,
         onClick: () => {
           void removeBookmark(item);
@@ -187,23 +190,23 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     } else {
       items.push({
         key: 'new-url',
-        label: '新建书签',
+        label: t('browser.bookmark.add'),
         onClick: () => openBookmarkCreate('url'),
       });
       items.push({
         key: 'new-folder',
-        label: '新建文件夹',
+        label: t('browser.bookmark.addFolder'),
         onClick: () => openBookmarkCreate('folder'),
       });
     }
     items.push({ key: 'divider-manager', type: 'divider' });
     items.push({
       key: 'manager',
-      label: '书签管理',
+      label: t('browser.bookmark.manage'),
       onClick: () => setBookmarkManagerOpen(true),
     });
     return items;
-  }, [openBookmarkCreate, openBookmarkEdit, removeBookmark]);
+  }, [openBookmarkCreate, openBookmarkEdit, removeBookmark, t]);
 
   const toggleBookmarkFolderCollapsed = React.useCallback((folderId: number) => {
     setCollapsedBookmarkFolderIds((current) => (
@@ -238,8 +241,8 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
         afterId: direction === 'down' ? target.id : null,
       });
       await reloadBookmarks();
-    } catch (error: any) {
-      toast.error(error?.message || '书签移动失败');
+    } catch {
+      toast.error(t('browser.bookmark.moveFailed'));
     }
   };
 
@@ -249,7 +252,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     parentId: number | null = null,
   ): React.ReactNode => {
     if (!items.length && depth === 0) {
-      return <div className="bookmark-manager-empty">暂无书签</div>;
+      return <div className="bookmark-manager-empty">{t('browser.bookmark.empty')}</div>;
     }
     return items.map((item, index) => (
       <React.Fragment key={item.id}>
@@ -259,7 +262,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
               type="button"
               className="bookmark-manager-disclosure"
               onClick={() => toggleBookmarkFolderCollapsed(item.id)}
-              title={collapsedBookmarkFolderIds.includes(item.id) ? '展开文件夹' : '收起文件夹'}
+              title={collapsedBookmarkFolderIds.includes(item.id) ? t('browser.bookmark.expandFolder') : t('browser.bookmark.collapseFolder')}
             >
               <span className={`bookmark-manager-disclosure-icon ${collapsedBookmarkFolderIds.includes(item.id) ? '' : 'expanded'}`}>
                 <IconArrowRight size="small" />
@@ -271,7 +274,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
           <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />
           <div className="bookmark-manager-body">
             <span className="bookmark-manager-title" title={item.title || item.url || ''}>
-              {item.title || item.url || '未命名'}
+              {item.title || item.url || t('browser.bookmark.unnamed')}
             </span>
             <span className="bookmark-manager-meta" title={item.kind === 'folder' ? '' : item.url || ''}>
               {getBookmarkManagerMeta(item)}
@@ -285,14 +288,14 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
                   className="bookmark-manager-action"
                   onClick={() => openBookmarkCreate('url', item.id)}
                 >
-                  新建书签
+                  {t('browser.bookmark.add')}
                 </button>
                 <button
                   type="button"
                   className="bookmark-manager-action"
                   onClick={() => openBookmarkCreate('folder', item.id)}
                 >
-                  新建文件夹
+                  {t('browser.bookmark.addFolder')}
                 </button>
               </>
             ) : null}
@@ -304,7 +307,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
                 void moveBookmarkInManager(item, items, index, 'up', parentId);
               }}
             >
-              上移
+              {t('browser.bookmark.up')}
             </button>
             <button
               type="button"
@@ -314,14 +317,14 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
                 void moveBookmarkInManager(item, items, index, 'down', parentId);
               }}
             >
-              下移
+              {t('browser.bookmark.down')}
             </button>
             <button
               type="button"
               className="bookmark-manager-action"
               onClick={() => openBookmarkEdit(item)}
             >
-              编辑
+              {t('browser.bookmark.edit')}
             </button>
             <button
               type="button"
@@ -330,7 +333,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
                 void removeBookmark(item);
               }}
             >
-              删除
+              {t('browser.bookmark.delete')}
             </button>
           </span>
         </div>
@@ -349,16 +352,16 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
       closeOnEsc={false}
       title={
         bookmarkEditDraft?.item
-          ? (bookmarkEditDraft.kind === 'folder' ? '编辑文件夹' : '编辑书签')
-          : (bookmarkEditDraft?.kind === 'folder' ? '新建文件夹' : '新建书签')
+          ? (bookmarkEditDraft.kind === 'folder' ? t('browser.bookmark.editFolder') : t('browser.bookmark.editBookmark'))
+          : (bookmarkEditDraft?.kind === 'folder' ? t('browser.bookmark.addFolder') : t('browser.bookmark.add'))
       }
       visible={Boolean(bookmarkEditDraft)}
       onCancel={() => setBookmarkEditDraft(null)}
       onOk={() => {
         void saveBookmarkEditDraft();
       }}
-      okText="保存"
-      cancelText="取消"
+      okText={t('browser.bookmark.save')}
+      cancelText={t('common.cancel')}
     >
       {bookmarkEditDraft ? (
         <form
@@ -370,11 +373,12 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
         >
           <Input
             value={bookmarkEditDraft.title}
-            placeholder="名称"
+            placeholder={t('browser.bookmark.name')}
             onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, title: value } : draft)}
           />
           <Select
             getPopupContainer={getPopupContainer}
+            optionList={bookmarkParentOptions}
             value={bookmarkEditDraft.parentId == null ? ROOT_BOOKMARK_PARENT_VALUE : String(bookmarkEditDraft.parentId)}
             onChange={(value) => {
               const nextValue = String(value);
@@ -383,23 +387,17 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
                 parentId: nextValue === ROOT_BOOKMARK_PARENT_VALUE ? null : Number(nextValue),
               } : draft);
             }}
-          >
-            {bookmarkParentOptions.map((option) => (
-              <Select.Option key={option.value} value={option.value}>
-                {option.label}
-              </Select.Option>
-            ))}
-          </Select>
+          />
           {bookmarkEditDraft.kind === 'url' ? (
             <>
               <Input
                 value={bookmarkEditDraft.url}
-                placeholder="网址"
+                placeholder={t('browser.bookmark.url')}
                 onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, url: value } : draft)}
               />
               <Input
                 value={bookmarkEditDraft.iconUrl}
-                placeholder="图标地址"
+                placeholder={t('browser.bookmark.icon')}
                 onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, iconUrl: value } : draft)}
               />
             </>
@@ -410,7 +408,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     <Modal
       getPopupContainer={getPopupContainer}
       closeOnEsc={false}
-      title="书签管理"
+      title={t('browser.bookmark.manage')}
       visible={bookmarkManagerOpen}
       onCancel={() => setBookmarkManagerOpen(false)}
       footer={null}
@@ -424,14 +422,14 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
               className="bookmark-manager-action"
               onClick={() => openBookmarkCreate('url')}
             >
-              新建书签
+              {t('browser.bookmark.add')}
             </button>
             <button
               type="button"
               className="bookmark-manager-action"
               onClick={() => openBookmarkCreate('folder')}
             >
-              新建文件夹
+              {t('browser.bookmark.addFolder')}
             </button>
           </div>
           <div className="bookmark-manager-toolbar-right">
@@ -441,7 +439,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
               onClick={expandAllBookmarkFolders}
               disabled={!bookmarkFolderIds.length || collapsedBookmarkFolderIds.length === 0}
             >
-              展开全部
+              {t('browser.bookmark.expandAll')}
             </button>
             <button
               type="button"
@@ -449,7 +447,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
               onClick={collapseAllBookmarkFolders}
               disabled={!bookmarkFolderIds.length || collapsedBookmarkFolderIds.length === bookmarkFolderIds.length}
             >
-              收起全部
+              {t('browser.bookmark.collapseAll')}
             </button>
           </div>
         </div>

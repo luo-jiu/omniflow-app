@@ -1,17 +1,19 @@
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey } from '@/shared/i18n';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { focusVisibleStyles, interactiveItemStyles, selectedItemStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 
-const categories: { id: string; label: string; icon: OutlineIconName }[] = [
-  { id: 'appearance', label: '外观', icon: 'tools' },
-  { id: 'general', label: '通用', icon: 'settings' },
-  { id: 'personalization', label: '个性化', icon: 'star' },
-  { id: 'files', label: '文件与存储', icon: 'folder' },
-  { id: 'browser', label: '浏览器', icon: 'browser' },
-  { id: 'plugins', label: '插件', icon: 'wrench' },
-  { id: 'about', label: '关于与更新', icon: 'help' },
+const categories: { id: string; label: MessageKey; icon: OutlineIconName }[] = [
+  { id: 'appearance', label: 'shell.settings.appearance', icon: 'tools' },
+  { id: 'general', label: 'shell.settings.general', icon: 'settings' },
+  { id: 'personalization', label: 'shell.settings.personalization', icon: 'star' },
+  { id: 'files', label: 'shell.settings.files', icon: 'folder' },
+  { id: 'browser', label: 'shell.settings.browser', icon: 'browser' },
+  { id: 'plugins', label: 'shell.settings.plugins', icon: 'wrench' },
+  { id: 'about', label: 'shell.settings.aboutUpdates', icon: 'help' },
 ];
 
 const Layout = styled.div`
@@ -131,8 +133,9 @@ export default function SettingsSections({ children, initialCategory, onCategory
     };
   }, [onCategoryChange]);
 
+  const { t } = useI18n();
   return <Layout>
-    <nav className="settings-navigation" aria-label="设置分类">
+    <nav className="settings-navigation" aria-label={t('shell.settings.categories')}>
       {categories.map(category => <button
         key={category.id}
         type="button"
@@ -142,9 +145,9 @@ export default function SettingsSections({ children, initialCategory, onCategory
           const top = offsets.current.find(item => item.id === category.id)?.top ?? 0;
           scrollRef.current?.scrollTo({ top: Math.max(0, top - 24), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
         }}
-      ><OutlineIcon name={category.icon} selected={active === category.id} /><span>{category.label}</span></button>)}
+      ><OutlineIcon name={category.icon} selected={active === category.id} /><span>{t(category.label)}</span></button>)}
     </nav>
-    <div className="settings-content-scroll" ref={scrollRef} tabIndex={0} role="region" aria-label="设置内容">
+    <div className="settings-content-scroll" ref={scrollRef} tabIndex={0} role="region" aria-label={t('shell.settings.content')}>
       <div className="settings-content-inner">{children}</div>
     </div>
   </Layout>;

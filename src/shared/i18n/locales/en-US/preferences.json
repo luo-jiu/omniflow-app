@@ -1,0 +1,6 @@
+{
+  "preferences.language.title": "Display language",
+  "preferences.language.description": "Choose the language used in the app.",
+  "preferences.language.saveFailed": "Couldn’t save your language. Your previous language was restored.",
+  "preferences.saveFailed": "Your device setting changed, but it couldn’t be saved to your account."
+}

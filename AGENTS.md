@@ -26,6 +26,7 @@
 - 前端交接说明：`.agent-docs/frontend-handoff.md`
 - 前端文档规范：`.agent-docs/frontend-documentation-standard.md`
 - 前端架构基线：`docs/frontend-architecture-baseline.md`
+- [产品国际化规范](docs/internationalization.md)规定日常功能的翻译与验收要求。存量英语迁移进度见[派工与验收清单](docs/internationalization-rollout.md)。
 - 插件系统与主题扩展方针（长期方向、阶段路线与验收标准，非已实现能力）：`docs/plugin-system-and-theming-policy.md`
 - 插件化实施计划（调研依据、批次依赖、迁移与验收门槛；推进时核对批次状态）：`docs/plugin-system-implementation-plan.md`
 - 内置外观系统（主题 owner、账号本机存储、目录图标、CodeMirror 与 overlay 快照）：`docs/appearance-system.md`
@@ -71,6 +72,7 @@
 - 涉及整体分层、状态 owner、API / IPC、Electron、工作区模式、文件树 / 文件预览、embedded browser、资源捕捉、上传或验证时，必须继续查阅对应专题文档。
 - 涉及字号、排版、控件密度、目录树宽度、工具栏高度、弹框观感、亮暗主题可见性时，必须先阅读 `docs/ui-display-readability-baseline.md`。
 - 新做界面直接复用通用组件和[容器圆角规范](docs/ui-display-readability-baseline.md#容器圆角与胶囊)。维护旧界面时将本次涉及的控件逐步对齐。
+- 新增或修改用户可见文案时，必须在同一功能改动中更新所有已支持语言的资源，并按[国际化交付要求](docs/internationalization.md#日常开发的交付要求)验证受影响入口。右键菜单、悬停提示、读屏名称和失败反馈也在范围内。
 - OmniFlow 的「图标基础风格」指目录树一级右键菜单的圆角线条样式。新增或重绘通用线条图标时，按[小尺寸图标清晰度规范](docs/small-icon-rendering-guidelines.md)制作，优先复用相同图形语义的共享路径。
 - 涉及内置 Agent 的页面、组件、时间线、Composer、会话 / 记忆管理或 Tool 展示时，必须同时阅读 `docs/built-in-agent-architecture.md` 和 `docs/built-in-agent-ui-contract.md`；UI 改动不得新增 Session / Run / ToolRun / Workflow 状态源，也不得绕过受控展示协议直连执行能力。
 - 涉及 Agent Shell、命令权限、本地进程、Run 工作区、日志或资料库暂存 / 回传时，必须继续阅读 `docs/built-in-agent-shell-architecture.md`；在其实现与双平台验收完成前，不得把目标设计写成当前能力，也不得直接向模型或 renderer 暴露 `AgentLocalProcessRunner`。

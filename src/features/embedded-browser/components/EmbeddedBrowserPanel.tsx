@@ -1,3 +1,6 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import React from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
@@ -28,7 +31,8 @@ export type EmbeddedBrowserHandle = {
 
 type BrowserNotice = {
   details?: string;
-  message: string;
+  kind: 'load-failed' | 'download';
+  diagnostic?: string;
   meta?: string[];
   tabId: string;
 };
@@ -176,6 +180,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     pendingFileOpen = null,
     suspendForLibraryPicker = false,
   }, ref) => {
+    const { locale, t } = useI18n();
     const hostRef = React.useRef<HTMLDivElement | null>(null);
     const nativeViewSuspendedRef = React.useRef(false);
     const lastNativeAttachRef = React.useRef<{
@@ -209,7 +214,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           if (message.includes('ERR_ABORTED')) {
             return;
           }
-          setNotice({ tabId: nextTabId, message: '页面加载失败', details: message });
+          setNotice({ tabId: nextTabId, kind: 'load-failed', details: message });
         }
       },
       [openedTabs, windowHost],
@@ -239,12 +244,13 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         if (payload.state === 'error') {
           setNotice({
             tabId: payload.tabId,
-            message: payload.message || '页面加载失败',
+            kind: 'load-failed',
+            diagnostic: payload.message,
             details: payload.details,
             meta: payload.meta,
           });
         } else if (payload.state === 'ready' && payload.details === 'download-handoff') {
-          setNotice({ tabId: payload.tabId, message: '此网址返回了下载文件' });
+          setNotice({ tabId: payload.tabId, kind: 'download' });
         } else if (payload.state === 'loading' || payload.state === 'ready') {
           setNotice(null);
         }
@@ -254,15 +260,18 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     React.useEffect(() => {
       return window.electronEmbeddedBrowser.onLibraryFileDropResult((payload) => {
         if (payload.tabId !== activeTabId) return;
+        const locale = getCurrentAppLanguage();
+        const translate = getTranslator(locale);
+        const file = { name: payload.fileName };
         if (payload.status === 'preparing') {
-          Toast.info(`正在准备 ${payload.fileName}`);
+          Toast.info(translate('browser.panel.preparing', file));
           return;
         }
         if (payload.status === 'delivered') {
-          Toast.success(`已将 ${payload.fileName} 交给网页`);
+          Toast.success(translate('browser.panel.delivered', file));
           return;
         }
-        Toast.error(payload.error || `无法将 ${payload.fileName} 交给网页`);
+        Toast.error((locale === 'zh-CN' && payload.error) || translate('browser.panel.deliveryFailed', file));
       });
     }, [activeTabId]);
 
@@ -324,7 +333,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          setNotice({ tabId: activeTabId, message: '页面加载失败', details: message });
+          setNotice({ tabId: activeTabId, kind: 'load-failed', details: message });
         } finally {
           if (pendingFileOpen) {
             onPendingFileOpenHandled?.(activeTabId);
@@ -412,7 +421,11 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
     }, [windowHost]);
 
     const activeNotice = notice?.tabId === activeTabId ? notice : null;
-    const statusMessage = activeNotice?.message || (panelMode === 'idle' ? '输入网址后回车' : '');
+    const statusMessage = activeNotice?.kind === 'load-failed'
+      ? (locale === 'zh-CN' && activeNotice.diagnostic) || t('browser.panel.loadFailed')
+      : activeNotice?.kind === 'download'
+        ? t('browser.panel.download')
+        : panelMode === 'idle' ? t('browser.navigation.placeholder') : '';
     return (
       <BrowserSurface
         style={
@@ -427,7 +440,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
             <div className="embedded-browser-empty-anchor">
               <div className="embedded-browser-empty-header">
                 <h1 className="embedded-browser-empty-title">Omniflow</h1>
-                <p className="embedded-browser-empty-subtitle">输入网址或关键词开始</p>
+                <p className="embedded-browser-empty-subtitle">{t('browser.panel.subtitle')}</p>
               </div>
               <form
                 className="embedded-browser-empty-form"
@@ -442,10 +455,10 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
                   className="embedded-browser-empty-input"
                   value={emptyDraftValue}
                   onChange={(event) => setEmptyDraftValue(event.target.value)}
-                  placeholder="输入网址或关键词"
+                  placeholder={t('browser.panel.placeholder')}
                 />
                 <button type="submit" className="embedded-browser-empty-submit">
-                  进入
+                  {t('browser.panel.open')}
                 </button>
               </form>
             </div>

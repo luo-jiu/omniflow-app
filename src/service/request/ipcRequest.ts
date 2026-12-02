@@ -1,16 +1,17 @@
 import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import { runtimeLogger } from '@/utils/runtimeLogger';
-import { clearAuthSessionAndDisposeWorkspaces } from '@/service/auth-session-release';
+import { clearAuthSessionAndDisposeWorkspaces, type ClearAuthSessionOptions } from '@/service/auth-session-release';
 import { LIBRARY_ACCESS_RECHECK_EVENT } from '@/shared/library-access-lock';
+import { ApiResponseError, readApiErrorDetails } from './api-error';
 
 interface IpcHttpResponse<T = unknown> {
   status?: number;
   body?: T;
 }
 
-export class IpcRequestError extends Error {
-  constructor(message: string, readonly status: number, readonly apiCode?: string) { super(message); this.name = 'IpcRequestError'; }
+export class IpcRequestError extends ApiResponseError {
+  override name = 'IpcRequestError';
 }
 
 type ApiBody = {
@@ -41,6 +42,20 @@ const getErrorMessage = (body: unknown, fallback: string): string => {
   return String(msg);
 };
 
+function readBinaryApiError(response: Awaited<ReturnType<Window['electronAPI']['fetchBinary']>>) {
+  if (response.status < 400 || response.truncated || response.receivedBytes > 64 * 1024) return;
+  const header = response.headers?.['content-type'];
+  const contentType = Array.isArray(header) ? header[0] : header;
+  if (!contentType?.toLowerCase().startsWith('application/json')) return;
+  try {
+    const bytes = Uint8Array.from(atob(response.base64), character => character.charCodeAt(0));
+    const body: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return readApiErrorDetails(body);
+  } catch {
+    return undefined;
+  }
+}
+
 /** 通过现有二进制桥读取小型、需要登录的 API 响应。 */
 export async function ipcRequestBinary(path: string, maxBytes: number) {
   const token = auth.getToken();
@@ -58,10 +73,12 @@ export async function ipcRequestBinary(path: string, maxBytes: number) {
     await clearAuthSessionAndDisposeWorkspaces({
       reason: `ipc binary auth expired ${path}`,
       redirectToLogin: true,
+      expectedSession: { token, username },
     });
   }
   if (response.status === 423) window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
-  return response;
+  const apiDetails = readBinaryApiError(response);
+  return { ...response, apiDetails };
 }
 
 /**
@@ -99,18 +116,19 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
       await clearAuthSessionAndDisposeWorkspaces({
         reason: `ipc auth expired ${path}`,
         redirectToLogin: true,
+        expectedSession: { token, username },
       });
-      throw new Error(`登录状态已失效，请重新登录 (${path})`);
+      throw new ApiResponseError(`登录状态已失效，请重新登录 (${path})`, status, code, readApiErrorDetails(body));
     }
 
     if (status >= 400 && !businessSuccess) {
       const message = getErrorMessage(body, `HTTP error! status: ${status}`);
-      throw new IpcRequestError(`${message} (${path})`, status, code);
+      throw new IpcRequestError(`${message} (${path})`, status, code, readApiErrorDetails(body));
     }
 
     if (isObject(body) && (body as ApiBody).success === false && !businessSuccess) {
       const message = getErrorMessage(body, 'Request failed');
-      throw new Error(`${message} (${path})`);
+      throw new ApiResponseError(`${message} (${path})`, status, code, readApiErrorDetails(body));
     }
 
     runtimeLogger.debug(
@@ -124,18 +142,21 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
   }
 }
 
-async function validateIpcUploadResponse<T>(res: IpcHttpResponse, label: string): Promise<T> {
+async function validateIpcUploadResponse<T>(res: IpcHttpResponse, label: string, expectedSession: ClearAuthSessionOptions['expectedSession']): Promise<T> {
   const status = Number(res?.status ?? 0);
   const body = res?.body as unknown;
   const code = getApiCode(body);
   const businessSuccess = isBusinessSuccess(body);
 
+  if (status === 423 && code === 'LIBRARY_LOCKED') window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
+
   if (status === 401 || code === 'A00200') {
     await clearAuthSessionAndDisposeWorkspaces({
       reason: `ipc upload auth expired ${label}`,
       redirectToLogin: true,
+      expectedSession,
     });
-    throw new Error(`登录状态已失效，请重新登录 (${label})`);
+    throw new ApiResponseError(`登录状态已失效，请重新登录 (${label})`, status, code, readApiErrorDetails(body));
   }
 
   if (status >= 400 && !businessSuccess) {
@@ -143,12 +164,12 @@ async function validateIpcUploadResponse<T>(res: IpcHttpResponse, label: string)
       ? '上传失败：文件体积超过服务端限制（HTTP 413）'
       : `HTTP error! status: ${status}`;
     const message = getErrorMessage(body, fallback);
-    throw new Error(`${message} (${label})`);
+    throw new ApiResponseError(`${message} (${label})`, status, code, readApiErrorDetails(body));
   }
 
   if (isObject(body) && (body as ApiBody).success === false && !businessSuccess) {
     const message = getErrorMessage(body, 'Upload failed');
-    throw new Error(`${message} (${label})`);
+    throw new ApiResponseError(`${message} (${label})`, status, code, readApiErrorDetails(body));
   }
 
   runtimeLogger.debug("📦 IPC Upload 收到数据:", body);
@@ -178,7 +199,7 @@ export async function ipcUpload<T = any>(
       formDataParams,
       headers,
     ) as IpcHttpResponse;
-    return await validateIpcUploadResponse<T>(res, path);
+    return await validateIpcUploadResponse<T>(res, path, { token, username });
   } catch (err) {
     runtimeLogger.error('❌ IPC Upload 请求失败:', err);
     throw err;

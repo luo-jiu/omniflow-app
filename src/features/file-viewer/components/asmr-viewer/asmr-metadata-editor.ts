@@ -12,9 +12,9 @@ export interface AsmrMetadataDraft {
 export interface AsmrMetadataSaveResult {
   status: 'saved' | 'failed' | 'partial' | 'unknown';
   baseline: AsmrMetadataDraft;
-  savedParts: string[];
+  savedFields: Array<'name' | 'serialNumber' | 'cover' | 'tags'>;
   affectedParentIds: number[];
-  message?: string;
+  error?: unknown;
 }
 
 interface Dependencies {
@@ -31,7 +31,7 @@ export async function saveAsmrMetadata(
   deps: Dependencies = {},
 ): Promise<AsmrMetadataSaveResult> {
   let current = { ...baseline, tagIds: [...baseline.tagIds] };
-  const savedParts: string[] = [];
+  const savedFields: AsmrMetadataSaveResult['savedFields'] = [];
   const affectedParentIds = new Set<number>([nodeId]);
   let dispatched = false;
   try {
@@ -60,7 +60,8 @@ export async function saveAsmrMetadata(
         viewMeta: JSON.stringify(meta) });
       dispatched = false;
       current = { ...current, sn: desired.sn, coverNodeId: desired.coverNodeId };
-      savedParts.push('元信息');
+      if (snChanged) savedFields.push('serialNumber');
+      if (coverChanged) savedFields.push('cover');
       if (fresh.parentId > 0) affectedParentIds.add(fresh.parentId);
     }
     if (desired.name !== baseline.name) {
@@ -74,7 +75,7 @@ export async function saveAsmrMetadata(
       await (deps.rename || renameNode)({ id: nodeId, name: desired.name });
       dispatched = false;
       current = { ...current, name: desired.name };
-      savedParts.push('名称');
+      savedFields.push('name');
       if (fresh.parentId > 0) affectedParentIds.add(fresh.parentId);
     }
     if (addTagIds.length || removeTagIds.length) {
@@ -86,18 +87,15 @@ export async function saveAsmrMetadata(
       }
       dispatched = false;
       current = { ...current, tagIds: state.tagIds };
-      savedParts.push('标签');
+      savedFields.push('tags');
       state.affectedParentIds.forEach(id => affectedParentIds.add(id));
     }
-    return { status: 'saved', baseline: current, savedParts, affectedParentIds: [...affectedParentIds] };
+    return { status: 'saved', baseline: current, savedFields, affectedParentIds: [...affectedParentIds] };
   } catch (error) {
     const rejected = error instanceof IpcRequestError && error.status >= 400 && error.status < 500
       && ![408, 429].includes(error.status);
     const unknown = dispatched && !rejected;
-    const status = unknown ? 'unknown' : savedParts.length ? 'partial' : 'failed';
-    const detail = error instanceof Error ? error.message : '保存失败';
-    return { status, baseline: current, savedParts, affectedParentIds: [...affectedParentIds], message: unknown
-      ? `${savedParts.length ? `${savedParts.join('、')}已保存；` : ''}其余保存结果尚未确认，请重新打开核对，不要重复提交`
-      : `${savedParts.length ? `${savedParts.join('、')}已保存；` : ''}${detail}` };
+    const status = unknown ? 'unknown' : savedFields.length ? 'partial' : 'failed';
+    return { status, baseline: current, savedFields, affectedParentIds: [...affectedParentIds], error };
   }
 }

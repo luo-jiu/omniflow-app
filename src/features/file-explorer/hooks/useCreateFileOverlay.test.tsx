@@ -272,7 +272,7 @@ describe('useCreateFileOverlay', () => {
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.write).not.toHaveBeenCalled();
     expect(sessions[1].props).toMatchObject({
-      initialName: ' draft.ts ', initialStorageProvider: 'local-minio', errorMessage: 'Storage is offline',
+      initialName: ' draft.ts ', initialStorageProvider: 'local-minio', error: { key: 'files.create.bucketConnectionFailed', values: { bucket: 'local-minio' } },
     });
     expect(subscriptions[0].unsubscribe).toHaveBeenCalledOnce();
     await act(async () => { sessions[1].resolve(confirmed); await pending; });
@@ -296,7 +296,7 @@ describe('useCreateFileOverlay', () => {
     expect(mocks.hardDelete).toHaveBeenCalledWith(31, 3);
     expect(mocks.softDelete.mock.invocationCallOrder[0]).toBeLessThan(mocks.hardDelete.mock.invocationCallOrder[0]);
     expect(sessions[1].props).toMatchObject({
-      initialName: ' draft.ts ', initialStorageProvider: 'local-minio', errorMessage: 'Initial content write failed',
+      initialName: ' draft.ts ', initialStorageProvider: 'local-minio', error: { key: 'files.create.failed' },
     });
     expect(mocks.success).not.toHaveBeenCalled();
 

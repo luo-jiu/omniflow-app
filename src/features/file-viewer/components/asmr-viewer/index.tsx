@@ -43,6 +43,11 @@ import { LibraryTagPicker } from '@/features/tag-management/components/LibraryTa
 import { saveAsmrMetadata, type AsmrMetadataDraft } from './asmr-metadata-editor';
 import AsmrPlaybackMarker from './AsmrPlaybackMarker';
 import { useAsmrFileMenu } from './use-asmr-file-menu';
+import { useI18n } from '@/shared/i18n/react';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { describeAsmrMetadataSave } from './asmr-metadata-feedback';
 
 interface AsmrViewerProps {
   accountScope: string | null;
@@ -190,6 +195,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
+  const { t } = useI18n();
   const { setFileUrl } = useFileViewer();
   const routeInfo = useMemo(() => parseAsmrRouteInfo(fileUrl), [fileUrl]);
   const libraryId = useMemo(() => {
@@ -219,7 +225,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const [collectionTagIds, setCollectionTagIds] = useState<number[]>([]);
   const [collectionSn, setCollectionSn] = useState<string>('');
   const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<'media.asmr.directoryInvalid' | 'media.asmr.directoryLoadFailed' | null>(null);
   const { containerRef: fileLabelContainerRef, badgesByNode } = useViewerFileLabelBadges(
     libraryId, active && !listLoading && !listError,
   );
@@ -461,7 +467,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
   const loadDirectory = useCallback(async (targetNodeId: number, nextPathStack: AsmrPathItem[]) => {
     if (!libraryId) {
-      setListError('ASMR 目录参数异常');
+      setListError('media.asmr.directoryInvalid');
       setItems([]);
       return { items: [] as AsmrNodeItem[], success: false };
     }
@@ -483,7 +489,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     } catch (error) {
       runtimeLogger.error('加载 ASMR 目录失败:', error);
       if (requestId === listRequestIdRef.current) {
-        setListError('加载目录失败');
+        setListError('media.asmr.directoryLoadFailed');
       }
       return { items: [] as AsmrNodeItem[], success: false };
     } finally {
@@ -735,7 +741,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       hasLoadedListRef.current = false;
       setPathStack([]);
       setItems([]);
-      setListError('ASMR 目录参数异常');
+      setListError('media.asmr.directoryInvalid');
       setListLoading(false);
       setCollectionName(fallbackTitle);
       setCollectionTagIds([]);
@@ -1013,7 +1019,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       } catch (error) {
         if (requestId !== editorRequestIdRef.current) return;
         runtimeLogger.error('加载 ASMR 编辑信息失败:', error);
-        Toast.error(error instanceof Error ? error.message : '加载编辑信息失败');
+        const t = getTranslator(getCurrentAppLanguage());
+        Toast.error(localizeApiError(error, t, t('media.asmr.loadFailed')));
         setEditorVisible(false);
       } finally {
         if (requestId === editorRequestIdRef.current) setEditorLoading(false);
@@ -1038,7 +1045,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     const baseline = editorBaselineRef.current;
     if (!rootNodeId || !libraryId || !baseline || editorSavingRef.current || editorLoading) return;
     const nextName = sanitizeMetaText(editorName);
-    if (!nextName) { Toast.error('名称不能为空'); return; }
+    if (!nextName) { Toast.error(getTranslator(getCurrentAppLanguage())('media.asmr.nameRequired')); return; }
     const requestId = editorRequestIdRef.current;
     const assertCurrent = () => {
       if (requestId !== editorRequestIdRef.current) throw new Error('编辑目标已变化');
@@ -1050,16 +1057,16 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     }, { assertCurrent });
     if (requestId !== editorRequestIdRef.current) return;
     editorBaselineRef.current = result.baseline;
-    if (result.savedParts.includes('名称')) setCollectionName(result.baseline.name);
-    if (result.savedParts.includes('元信息')) setCollectionSn(result.baseline.sn);
-    if (result.savedParts.includes('标签')) setLegacyTagText('');
-    if (accountScope && result.savedParts.length > 0) {
+    if (result.savedFields.includes('name')) setCollectionName(result.baseline.name);
+    if (result.savedFields.includes('serialNumber')) setCollectionSn(result.baseline.sn);
+    if (result.savedFields.includes('tags')) setLegacyTagText('');
+    if (accountScope && result.savedFields.length > 0) {
       notifyLibraryNodesMutated({ accountScope, backendScope: API_CONFIG.BASE_URL, libraryId, nodeId: rootNodeId,
-        affectedParentIds: result.affectedParentIds, ...(result.savedParts.includes('名称') ? { name: result.baseline.name, type: 'dir' } : {}) });
+        affectedParentIds: result.affectedParentIds, ...(result.savedFields.includes('name') ? { name: result.baseline.name, type: 'dir' } : {}) });
     }
     if (result.status === 'saved') {
       setEditorVisible(false);
-      Toast.success('ASMR 信息已更新');
+      Toast.success(describeAsmrMetadataSave(result, getCurrentAppLanguage()));
       // 展示刷新失败不能把已提交的保存变成失败，更不能再次提交。
       try {
         const [children, meta] = await Promise.all([getChildrenByNodeId(rootNodeId, libraryId), loadCollectionMeta(rootNodeId)]);
@@ -1070,7 +1077,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         await resolveCover(sortNodes(children as AsmrNodeItem[]), meta.preferredCoverNodeId);
       } catch (error) { runtimeLogger.warn('ASMR 信息已保存，但封面刷新未完成:', error); }
     } else {
-      Toast.error(result.message || '保存失败');
+      runtimeLogger.warn('ASMR 保存未完成:', result.error);
+      Toast.error(describeAsmrMetadataSave(result, getCurrentAppLanguage()));
       if (result.status === 'unknown') {
         setEditorVisible(false);
         editorBaselineRef.current = null;
@@ -1097,8 +1105,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
             <img src={coverUrl} alt={title} className="cover-image" draggable={false} />
           ) : (
             <div className="cover-placeholder">
-              <span>暂无封面</span>
-              <span>将自动使用目录中的首张图片</span>
+              <span>{t('media.asmr.noCover')}</span>
+              <span>{t('media.asmr.autoCover')}</span>
             </div>
           )}
         </div>
@@ -1109,8 +1117,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
               type="tertiary"
               theme="borderless"
               icon={<OutlineIcon name="pencil" variant="rounded" inheritColor />}
-              aria-label="编辑 ASMR"
-              title="编辑 ASMR"
+              aria-label={t('media.asmr.edit')}
+              title={t('media.asmr.edit')}
               onClick={openEditor}
             />
           </div>
@@ -1172,7 +1180,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
         <div className="list-shell" ref={setListViewport} aria-busy={listLoading}>
           {listLoading ? null : listError ? (
-            <div className="state-error">{listError}</div>
+            <div className="state-error">{t(listError)}</div>
           ) : items.length === 0 ? (
             <div className="state-empty">当前目录为空</div>
           ) : (
@@ -1302,10 +1310,10 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         fallback={fileMenu}
         onClose={closeFileMenu}
         className="directory-context-menu"
-        ariaLabel="ASMR 列表操作"
+        ariaLabel={t('media.menu.asmrActions')}
       />
       <Modal
-        title="编辑 ASMR 集合"
+        title={t('media.asmr.editCollection')}
         visible={editorVisible}
         centered
         width={660}
@@ -1319,57 +1327,57 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         onOk={() => {
           void handleSaveEditor();
         }}
-        okText="保存"
-        cancelText="取消"
+        okText={t('media.asmr.save')}
+        cancelText={t('media.asmr.cancel')}
         confirmLoading={editorSaving}
         okButtonProps={{ disabled: editorLoading }}
       >
         {editorLoading ? (
           <div style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Spin size="middle" tip="加载编辑信息..." />
+            <Spin size="middle" tip={t('media.asmr.loading')} />
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: '250px 1fr', gap: 12, minHeight: 300 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
-                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>名称</div>
+                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>{t('media.asmr.name')}</div>
                 <Input
                   disabled={editorSaving}
                   value={editorName}
                   maxLength={255}
                   onChange={(value) => setEditorName(value)}
-                  placeholder="请输入 ASMR 集合名称"
+                  placeholder={t('media.asmr.namePlaceholder')}
                   size="small"
                 />
               </div>
               <div>
-                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>标签</div>
+                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>{t('media.asmr.tags')}</div>
                 {libraryId && <LibraryTagPicker
                   libraryId={libraryId}
                   usage="content"
                   valueIds={editorTagIds}
                   onChange={setEditorTagIds}
                   disabled={editorSaving}
-                  placeholder="搜索资料库标签"
+                  placeholder={t('media.asmr.searchTags')}
                 />}
               </div>
               <div>
-                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>SN</div>
+                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>{t('media.asmr.sn')}</div>
                 <Input
                   disabled={editorSaving}
                   value={editorSn}
                   maxLength={128}
                   onChange={(value) => setEditorSn(value)}
-                  placeholder="例如：ASMR-2026-0001"
+                  placeholder={t('media.asmr.snPlaceholder')}
                   size="small"
                 />
               </div>
               <div>
-                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>封面节点</div>
+                <div style={{ marginBottom: 4, color: 'var(--semi-color-text-1)', fontSize: 11 }}>{t('media.asmr.cover')}</div>
                 <Input
                   value={editorCoverNodeId ? String(editorCoverNodeId) : ''}
                   readOnly
-                  placeholder="未选择（默认自动取首张图片）"
+                  placeholder={t('media.asmr.coverDefault')}
                   size="small"
                 />
               </div>
@@ -1380,7 +1388,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                   disabled={editorSaving}
                   onClick={() => setEditorCoverNodeId(null)}
                 >
-                  清除自定义封面
+                  {t('media.asmr.clearCover')}
                 </Button>
               </div>
             </div>
@@ -1442,7 +1450,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                   </div>
                 ) : coverPickerItems.length === 0 ? (
                   <div style={{ height: 190, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--semi-color-text-2)', fontSize: 11 }}>
-                    当前目录为空
+                    {t('media.asmr.empty')}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -1496,7 +1504,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                             </span>
                           </div>
                           <span style={{ color: 'var(--semi-color-text-2)', fontSize: 10 }}>
-                            {isDir ? '目录（双击进入）' : isImage ? '图片（可选封面）' : '不可作为封面'}
+                            {isDir ? t('media.asmr.folder') : isImage ? t('media.asmr.selectImage') : t('media.asmr.coverUnavailable')}
                           </span>
                         </div>
                       );

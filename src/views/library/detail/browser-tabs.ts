@@ -3,6 +3,7 @@ import {
 } from './layout-constants';
 import type { BrowserTab } from './workspace-state';
 import type { EmbeddedBrowserStatePayload } from '../../../../electron/service/embedded-browser/contracts/tab-state';
+import type { Translate } from '@/shared/i18n';
 
 function createBrowserTabId() {
   return `browser-tab:${crypto.randomUUID()}`;
@@ -14,7 +15,8 @@ export function createBrowserTab(): BrowserTab {
     canGoForward: false,
     id: createBrowserTabId(),
     kind: 'page',
-    title: '新标签页',
+    title: '',
+    titleSource: 'system',
     url: '',
   };
 }
@@ -25,7 +27,8 @@ export function createBrowserSettingsTab(): BrowserTab {
     canGoForward: false,
     id: `${BROWSER_SETTINGS_TAB_ID}:${crypto.randomUUID()}`,
     kind: 'settings',
-    title: '设置',
+    title: '',
+    titleSource: 'system',
     url: '',
   };
 }
@@ -35,6 +38,8 @@ export function isBrowserSettingsTab(tab: BrowserTab | null | undefined) {
 }
 
 export function applyBrowserPageState(tab: BrowserTab, payload: EmbeddedBrowserStatePayload): BrowserTab {
+  const url = payload.url ?? tab.url;
+  const systemTitle = payload.titleSource === 'system' && !url;
   return {
     ...tab,
     canGoBack: payload.canGoBack ?? tab.canGoBack,
@@ -42,9 +47,20 @@ export function applyBrowserPageState(tab: BrowserTab, payload: EmbeddedBrowserS
     iconSourceUrl: payload.iconSourceUrl ?? tab.iconSourceUrl,
     iconUrl: payload.iconUrl ?? tab.iconUrl,
     isLoading: payload.isLoading ?? tab.isLoading,
-    title: payload.title || tab.title || tab.url || '新标签页',
-    url: payload.url ?? tab.url,
+    title: systemTitle ? '' : payload.title || tab.title,
+    titleSource: systemTitle ? 'system' : payload.title ? 'page' : tab.titleSource,
+    url,
   };
+}
+
+export function getBrowserContentTitle(tab: BrowserTab | null | undefined): string | undefined {
+  if (!tab || tab.kind === 'settings' || tab.titleSource === 'system' || tab.titleSource === 'url') return undefined;
+  return tab.title || undefined;
+}
+
+export function getBrowserTabTitle(tab: BrowserTab, t: Translate): string {
+  if (isBrowserSettingsTab(tab)) return t('browser.settings.title');
+  return getBrowserContentTitle(tab) || tab.url || t('browser.tab.blank');
 }
 
 export function updateBrowserTabList(

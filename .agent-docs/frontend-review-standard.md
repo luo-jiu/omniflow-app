@@ -144,6 +144,7 @@ views -> features -> components / hooks -> service / bridge -> backend or electr
 - 是否执行了 `npm test`
 - 是否执行了 `npm run build`
 - 是否按 `docs/frontend-validation-matrix.md` 覆盖本次改动对应的主路径和边界路径
+- 涉及产品文案时，按[国际化交付要求](../docs/internationalization.md#日常开发的交付要求)核对同一改动中的各语言资源和对应界面。缺译、硬编码或漏掉菜单后的确认与反馈时，退回本次改动补齐。
 - 是否同步更新了真正受影响的文档
 - 随包原生程序须验证真实打包器的资源路径、架构合并与签名接线；两个架构目录复制同一份预合并二进制时，不能用源码构建或 lipo 自检替代合并验证。需要跳过重复合并时只允许精确资源路径，并反验无关二进制仍被拒绝。
 

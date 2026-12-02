@@ -3,7 +3,11 @@ import { createPortal } from 'react-dom';
 import { Toast } from '@douyinfe/semi-ui';
 import { API_CONFIG } from '@/config/api';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { openOverlaySession } from '@/service/overlay/overlay.api';
+import { ApiResponseError } from '@/service/request/api-error';
+import { getApiFailureMessageKey, localizeApiError } from '@/service/request/localize-api-error';
+import { getTranslator, type MessageKey } from '@/shared/i18n';
 import { auth } from '@/utils/auth';
 import {
   FILE_LABEL_NAME_LIMIT,
@@ -26,6 +30,12 @@ type Fallback = {
   view: FileLabelManagementView;
   resolve: (result: FileLabelManagementResult) => void;
 };
+
+function summarizeError(error: unknown, fallback: MessageKey) {
+  return error instanceof ApiResponseError
+    ? { key: getApiFailureMessageKey(error) ?? fallback, requestId: error.apiDetails?.requestId }
+    : { key: fallback };
+}
 
 export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename, onDelete }: Options) {
   const [fallback, setFallback] = useState<Fallback | null>(null);
@@ -89,10 +99,10 @@ export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename
           try {
             await callbacks.current.onRename(tag, name);
           } catch (error) {
-            view = { ...view, draft: name, error: error instanceof Error ? error.message : '无法重命名标签' };
+            view = { ...view, draft: name, error: summarizeError(error, 'tags.management.renameFailed') };
             continue;
           }
-          if (isCurrent()) Toast.success('标签已重命名');
+          if (isCurrent()) Toast.success(getTranslator(getCurrentAppLanguage())('tags.management.renamed'));
           return;
         }
 
@@ -100,15 +110,18 @@ export function useFileLabelManagementDialogs({ scopeKey, libraryTitle, onRename
           try {
             await callbacks.current.onDelete(tag);
           } catch (error) {
-            view = { ...view, error: error instanceof Error ? error.message : '无法删除标签' };
+            view = { ...view, error: summarizeError(error, 'tags.management.deleteFailed') };
             continue;
           }
-          if (isCurrent()) Toast.success('标签已删除');
+          if (isCurrent()) Toast.success(getTranslator(getCurrentAppLanguage())('tags.management.deleted'));
           return;
         }
       }
     } catch (error) {
-      if (isCurrent()) Toast.error(error instanceof Error ? error.message : '无法打开标签管理窗口');
+      if (isCurrent()) {
+        const t = getTranslator(getCurrentAppLanguage());
+        Toast.error(localizeApiError(error, t, t('tags.management.openFailed')));
+      }
     } finally {
       if (active.current === operation) active.current = null;
     }

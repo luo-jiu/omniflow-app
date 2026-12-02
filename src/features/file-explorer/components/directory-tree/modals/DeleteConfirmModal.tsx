@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import styled from 'styled-components';
 
@@ -125,10 +126,11 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   onConfirm,
   visible,
 }) => {
+  const { t } = useI18n();
   const isBatch = deleteCount > 1;
   const targetText = isBatch
-    ? `选中的 ${deleteCount} 项`
-    : `「${nodeName || (isFolder ? '文件夹' : '文件')}」`;
+    ? t('files.delete.targetMany', { count: deleteCount })
+    : t('files.delete.targetOne', { name: nodeName || t(isFolder ? 'tags.results.folder' : 'tags.results.file') });
 
   React.useEffect(() => {
     if (!visible) {
@@ -152,21 +154,21 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
   return (
     <Overlay role="presentation">
-      <Panel role="dialog" aria-modal="true" aria-label="确认删除">
+      <Panel role="dialog" aria-modal="true" aria-label={t('files.delete.title')}>
         <div className="delete-header">
-          <div className="delete-title">确认删除</div>
-          <button className="delete-close" type="button" aria-label="关闭" onClick={onCancel}>
+          <div className="delete-title">{t('files.delete.title')}</div>
+          <button className="delete-close" type="button" aria-label={t('files.dialog.close')} onClick={onCancel}>
             ×
           </button>
         </div>
-        <div className="delete-desc">删除后内容会进入回收站，可以在回收站中恢复或彻底删除。</div>
+        <div className="delete-desc">{t('files.delete.details')}</div>
         <div className="delete-target">{targetText}</div>
         <div className="delete-actions">
           <button className="delete-action delete-action-secondary" type="button" onClick={onCancel}>
-            取消
+            {t('common.cancel')}
           </button>
           <button className="delete-action delete-action-danger" type="button" onClick={onConfirm}>
-            移入回收站
+            {t('files.delete.move')}
           </button>
         </div>
       </Panel>

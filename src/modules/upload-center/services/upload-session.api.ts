@@ -2,6 +2,8 @@ import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { clearAuthSessionAndDisposeWorkspaces } from '@/service/auth-session-release';
+import { LIBRARY_ACCESS_RECHECK_EVENT } from '@/shared/library-access-lock';
+import { ApiResponseError, readApiErrorDetails, type ApiErrorDetails } from '@/service/request/api-error';
 
 // 后端 7 端点 + 直传 MinIO 的客户端封装；统一走 electronAPI.fetch（主进程，避免 CORS）。
 // 失败语义：404 → session 不存在/无权（统一防 uploadId 枚举）；410 Gone → lease 过期需重新 init。
@@ -84,13 +86,11 @@ export class UploadSessionNotFoundError extends Error {
   }
 }
 
-export class UploadSessionRequestError extends Error {
-  readonly status: number;
+export class UploadSessionRequestError extends ApiResponseError {
+  override name = 'UploadSessionRequestError';
 
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'UploadSessionRequestError';
-    this.status = status;
+  constructor(status: number, message: string, details?: ApiErrorDetails) {
+    super(message, status, details?.code, details);
   }
 }
 
@@ -130,13 +130,14 @@ async function requestJson<T>(path: string, init: { method: string; body?: unkno
   }) as IpcHttpResponse;
 
   const status = Number(res?.status ?? 0);
+  const details = status >= 400 ? readApiErrorDetails(res?.body) : undefined;
 
   if (status === 401) {
     await clearAuthSessionAndDisposeWorkspaces({
       reason: `upload session auth expired ${path}`,
       redirectToLogin: true,
     });
-    throw new UploadSessionRequestError(401, `登录状态已失效，请重新登录 (${path})`);
+    throw new UploadSessionRequestError(401, `登录状态已失效，请重新登录 (${path})`, details);
   }
   if (status === 404) {
     throw new UploadSessionNotFoundError(`upload session not found (${path})`);
@@ -150,7 +151,8 @@ async function requestJson<T>(path: string, init: { method: string; body?: unkno
   if (status >= 400) {
     const body = res?.body as unknown;
     const msg = isObject(body) ? String((body as ApiEnvelope<T>).message ?? '') : '';
-    throw new UploadSessionRequestError(status, `upload session HTTP ${status}: ${msg || path}`);
+    if (status === 423 && details?.code === 'LIBRARY_LOCKED') window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
+    throw new UploadSessionRequestError(status, `upload session HTTP ${status}: ${msg || path}`, details);
   }
 
   return unwrapData<T>(res?.body);

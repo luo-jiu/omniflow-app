@@ -4,12 +4,13 @@ import {
   createUploadTaskInput,
   freezeUploadDeliveryTarget,
 } from '@/modules/upload-center/services/upload-delivery-adapter';
-import type { BrowserDownloadTarget, EmbeddedBrowserDownloadEvent } from '../types';
+import type { BrowserDownloadItem, BrowserDownloadTarget, EmbeddedBrowserDownloadEvent } from '../types';
 
 export type BrowserDownloadUploadResult = {
   status: 'imported' | 'unknown' | 'import-failed';
   nodeId?: number;
   error?: string;
+  errorReason?: BrowserDownloadItem['errorReason'];
 };
 
 /** One local staged file goes through the ordinary upload queue and yields its actual node receipt. */
@@ -52,7 +53,7 @@ export function startBrowserDownloadUpload(
       || reason instanceof UploadReceiptError || (outcome.taskStatus === 'canceled' && commitStarted)) {
       return { status: 'unknown', error: '请先到目标目录核对存入结果' };
     }
-    if (outcome.taskStatus === 'canceled') return { status: 'import-failed', error: '已取消存入，可重试' };
+    if (outcome.taskStatus === 'canceled') return { status: 'import-failed', errorReason: 'import-cancelled' };
     return { status: 'import-failed', error: reason instanceof Error ? reason.message : '存入失败，可重试' };
   });
   return { cancel: batch.cancelAll, result };

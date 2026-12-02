@@ -1,7 +1,10 @@
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey } from '@/shared/i18n';
+import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import { PluginViewer } from '../plugin-viewer';
 import { installManagedViewerContributions } from '../../contributions/installed-viewers';
 import { viewerRegistry, resolveViewerContribution } from '../../contributions/viewer-registry';
-import { resourceViewerId } from '@/shared/viewer-contribution-id';
+import { isBuiltInViewerId, resourceViewerId } from '@/shared/viewer-contribution-id';
 import { ViewerContributionContext } from '../../session/viewer-contribution.context';
 import React from 'react';
 import { LOCAL_PREVIEW_PREFIX, readLocalPreview } from '../../services/local-preview';
@@ -88,6 +91,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
   contentRevision,
   tabId,
 }) => {
+  const { t } = useI18n();
   if (fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) return <LocalFilePreview
     source={fileUrl} tabId={tabId} active={active} reloadToken={reloadToken} />;
   if (loading || !fileUrl) return null;
@@ -298,10 +302,10 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
       return (
         <DispatcherWrapper>
           <div className="unsupported-container">
-            <p>该文件类型暂不支持预览</p>
+            <p>{t('viewer.dispatcher.unsupported')}</p>
             <p className="filename">{fileName}</p>
             <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="download-btn">
-              下载文件
+              {t('viewer.dispatcher.downloadFile')}
             </a>
           </div>
         </DispatcherWrapper>
@@ -320,13 +324,36 @@ class ViewerBoundary extends React.Component<React.PropsWithChildren<{ onError: 
   componentDidCatch() { this.props.onError(); }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
+const viewerKindMessage = {
+  image: 'viewer.kind.image',
+  video: 'viewer.kind.video',
+  audio: 'viewer.kind.audio',
+  pdf: 'viewer.kind.pdf',
+  text: 'viewer.kind.text',
+  comic: 'viewer.kind.comic',
+  gallery: 'viewer.kind.gallery',
+  asmr: 'viewer.kind.asmr',
+  asmr_archive: 'viewer.kind.asmrArchive',
+  comic_archive: 'viewer.kind.comicArchive',
+  video_archive: 'viewer.kind.videoArchive',
+  audio_archive: 'viewer.kind.audioArchive',
+  gallery_archive: 'viewer.kind.galleryArchive',
+  other: 'viewer.kind.other',
+} satisfies Record<FileViewerFileType, MessageKey>;
+
 const FileDispatcher: React.FC<FileDispatcherProps> = props => {
+  const { t } = useI18n();
   React.useSyncExternalStore(viewerRegistry.subscribe, viewerRegistry.getSnapshot);
   const [failedId, setFailedId] = React.useState<string | null>(null);
-  const [error, setError] = React.useState('');
+  const [failedChoice, setFailedChoice] = React.useState(false);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
   React.useEffect(() => { if (props.active === false) setOptionsOpen(false); }, [props.active]);
   const choice = resolveViewerContribution(props, props.viewerId);
+  const candidates = choice.candidates.map((viewer) => ({
+    id: viewer.id,
+    title: isBuiltInViewerId(viewer.id) ? t(viewerKindMessage[viewer.fileTypes[0]]) : viewer.title,
+  }));
+  const choiceError = failedChoice ? t('viewer.dispatcher.choiceFailed') : '';
   const requested = choice.selected;
   const failed = Boolean(requested && failedId === requested.id);
   const selected = failed ? viewerRegistry.get(choice.fallbackId) : requested;
@@ -337,31 +364,31 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   const comicOptions = props.fileType === 'comic';
   const externalComic = comicOptions && effectiveId !== choice.fallbackId;
   const choose = (id: string, remember = false) => {
-    try { props.onSelectViewer?.(id, remember); setError(''); setOptionsOpen(false); }
-    catch { setError('无法切换或保存打开方式，请重试。'); }
+    try { props.onSelectViewer?.(id, remember); setFailedChoice(false); setOptionsOpen(false); }
+    catch { setFailedChoice(true); }
   };
-  const fallback = <div role="alert">查看器无法显示此文件。<a href={props.fileUrl ?? undefined} target="_blank" rel="noopener noreferrer">访问原始文件</a>{comicOptions && <ViewerOptionsButton />}</div>;
+  const fallback = <div role="alert">{t('viewer.dispatcher.crashed')}<a href={props.fileUrl ?? undefined} target="_blank" rel="noopener noreferrer">{t('viewer.dispatcher.openOriginal')}</a>{comicOptions && <ViewerOptionsButton />}</div>;
   return <ViewerOptionsContext.Provider value={comicOptions && canChoose ? { open: () => setOptionsOpen(true), unavailable } : null}>
   <DispatcherWrapper aria-busy={props.loading || undefined}>
     {!comicOptions && canChoose && <div className="viewer-selector">
-      <label>查看器 <select aria-label="查看器打开方式" value={props.viewerId ?? choice.fallbackId} onChange={event => choose(event.target.value)}>
-        {choice.missingRequested && <option value={props.viewerId}>不可用的查看器</option>}
-        {choice.candidates.map(viewer => <option key={viewer.id} value={viewer.id}>{viewer.title}</option>)}
+      <label>{t('viewer.dispatcher.viewer')} <select aria-label={t('viewer.dispatcher.choose')} value={props.viewerId ?? choice.fallbackId} onChange={event => choose(event.target.value)}>
+        {choice.missingRequested && <option value={props.viewerId}>{t('viewer.dispatcher.unavailable')}</option>}
+        {candidates.map(viewer => <option key={viewer.id} value={viewer.id}>{viewer.title}</option>)}
       </select></label>
-      <button onClick={() => choose(effectiveId, true)}>设为此类文件默认</button>
-      {failed && <button onClick={() => setFailedId(null)}>重试查看器</button>}
+      <button onClick={() => choose(effectiveId, true)}>{t('viewer.dispatcher.setDefault')}</button>
+      {failed && <button onClick={() => setFailedId(null)}>{t('viewer.dispatcher.retry')}</button>}
     </div>}
-    {!comicOptions && unavailable && <div role="status">所选查看器不可用，已回退到内置查看器；原选择与恢复状态保留。</div>}
-    {!comicOptions && error && <div role="alert">{error}</div>}
+    {!comicOptions && unavailable && <div role="status">{t('viewer.dispatcher.fallback')}</div>}
+    {!comicOptions && choiceError && <div role="alert">{choiceError}</div>}
     <ViewerContributionContext.Provider value={resourceViewerId(effectiveId, props.fileType ?? 'other') ?? undefined}>
       <ViewerBoundary key={`${effectiveId}:${props.viewerGeneration ?? 0}`} fallback={fallback} onError={() => { if (effectiveId !== choice.fallbackId) setFailedId(effectiveId); }}>
         {externalComic ? <div className="comic-plugin-content"><View {...props} active={props.active !== false && !optionsOpen} /></div>
           : <View {...props} active={props.active !== false && !(comicOptions && optionsOpen)} />}
       </ViewerBoundary>
     </ViewerContributionContext.Provider>
-    {externalComic && canChoose && <FloatingViewerDock label="漫画" title={props.fileName || '漫画'} icon="book" placement="right" hideIdentity><ViewerOptionsButton /></FloatingViewerDock>}
+    {externalComic && canChoose && <FloatingViewerDock label={t('viewer.dispatcher.comic')} title={props.fileName || t('viewer.dispatcher.comic')} icon="book" placement="right" hideIdentity><ViewerOptionsButton /></FloatingViewerDock>}
     {comicOptions && canChoose && <ViewerOptionsDialog visible={optionsOpen && props.active !== false}
-      currentId={effectiveId} candidates={choice.candidates} unavailable={unavailable} failed={failed} error={error}
+      currentId={effectiveId} candidates={candidates} unavailable={unavailable} failed={failed} error={choiceError}
       onChoose={choose} onClose={() => setOptionsOpen(false)} onRetry={() => { setFailedId(null); setOptionsOpen(false); }} />}
   </DispatcherWrapper>
   </ViewerOptionsContext.Provider>;
@@ -369,16 +396,17 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
 
 function LocalFilePreview({ source, tabId, active, reloadToken }: { source: string; tabId: string; active: boolean; reloadToken: number }) {
   const [result, setResult] = React.useState<Awaited<ReturnType<typeof readLocalPreview>> | null>(null);
-  const [error, setError] = React.useState('');
+  const { t } = useI18n();
+  const [failed, setFailed] = React.useState(false);
   React.useEffect(() => {
     let cancelled = false;
-    setResult(null); setError('');
+    setResult(null); setFailed(false);
     void readLocalPreview(source).then(value => { if (!cancelled) setResult(value); }, () => {
-      if (!cancelled) setError('无法预览本机文件：文件不存在、不可读、格式不支持或超过 32 MiB。');
+      if (!cancelled) setFailed(true);
     });
     return () => { cancelled = true; };
   }, [source, reloadToken]);
-  if (error) return <div role="alert">{error}</div>;
+  if (failed) return <div role="alert">{t('viewer.dispatcher.localFailed')}</div>;
   if (!result) return <div aria-busy="true" />;
   return <FileDispatcher accountScope={null} libraryId={null} nodeId={null} fileUrl={result.dataUrl}
     fileName={result.name} fileType={result.type} contentRevision={null} tabId={tabId}

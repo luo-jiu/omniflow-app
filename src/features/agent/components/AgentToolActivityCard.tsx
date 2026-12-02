@@ -15,6 +15,8 @@ import type {
   AgentToolApprovalSnapshot,
 } from '@/shared/agent/agent.types';
 import type { AgentShellOutputFrameV1 } from '@/shared/agent/shell/agent-shell.types';
+import type { MessageKey, Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import {
   buildAgentToolPresentation,
   buildAgentToolSummary,
@@ -528,18 +530,29 @@ const ShellActivity = styled.section`
   }
 `;
 
-const STATUS_LABELS: Record<AgentToolActivitySnapshot['status'], string> = {
-  preparing: '准备中',
-  awaiting_approval: '等待确认',
-  awaiting_interaction: '等待输入',
-  cancelled: '已取消',
-  completed: '已完成',
-  failed: '失败',
-  interrupted: '已中断',
-  running: '执行中',
+const STATUS_LABELS: Record<AgentToolActivitySnapshot['status'], MessageKey> = {
+  preparing: 'agent.activity.preparing',
+  awaiting_approval: 'agent.activity.awaitingApproval',
+  awaiting_interaction: 'agent.interaction.pending',
+  cancelled: 'agent.timeline.canceled',
+  completed: 'agent.activity.completed',
+  failed: 'agent.timeline.failed',
+  interrupted: 'agent.timeline.interrupted',
+  running: 'agent.activity.running',
 };
 
+function AgentDetailEntry({ entry }: { entry: Extract<AgentPresentationBlock, { type: 'details' }>['entries'][number] }) {
+  const { t } = useI18n();
+  // Old entry descriptions may have only the label. Canonical Shell frames use stream directly.
+  const stream = entry.outputStream ?? (entry.label === '标准输出' ? 'stdout' : entry.label === '错误输出' ? 'stderr' : undefined);
+  return <>
+    <dt>{stream === 'stdout' ? t('agent.shell.stdout') : stream === 'stderr' ? t('agent.shell.stderr') : entry.label}</dt>
+    <dd data-output-preview={stream ? true : undefined} data-output-stream={stream}>{entry.value}</dd>
+  </>;
+}
+
 function renderBlock(
+  t: Translate,
   block: AgentPresentationBlock,
   index: number,
   interactive: boolean,
@@ -580,7 +593,7 @@ function renderBlock(
     if (!interactive) {
       return (
         <p className="agent-activity-message" key={`${block.type}:${block.interactionId}`}>
-          请在当前任务栏中完成输入
+          {t('agent.activity.completeInput')}
         </p>
       );
     }
@@ -600,7 +613,7 @@ function renderBlock(
         <p className="agent-activity-message">{block.label}</p>
         {percent !== null ? (
           <div
-            aria-label={`${block.label} ${Math.round(percent)}%`}
+            aria-label={t('agent.activity.progress', { label: block.label, percent: Math.round(percent) })}
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={Math.round(percent)}
@@ -617,21 +630,11 @@ function renderBlock(
     const details = (
       <dl className="agent-activity-details" key={`details:${index}`}>
         {block.entries.map(entry => (
-          <React.Fragment key={`${entry.label}:${entry.value}`}>
-            <dt>{entry.label}</dt>
-            <dd
-              data-output-preview={
-                entry.label === '标准输出' || entry.label === '错误输出' ? true : undefined
-              }
-              data-output-stream={entry.label === '错误输出' ? 'stderr' : undefined}
-            >
-              {entry.value}
-            </dd>
-          </React.Fragment>
+          <AgentDetailEntry key={`${entry.label}:${entry.value}`} entry={entry} />
         ))}
         {interactive && onAction ? block.actions?.map(action => <div key={`${action.action}:${action.label}`}>
           <button className="agent-activity-action" type="button" disabled={receiptBusy} onClick={() => onAction(action)}>
-            {receiptBusy ? '正在查询回执…' : action.label}
+            {receiptBusy ? t('agent.activity.readingReceipt') : action.label}
           </button>
         </div>) : null}
       </dl>
@@ -643,7 +646,7 @@ function renderBlock(
         key={JSON.stringify([imageContext.ownerScope.accountScope, imageContext.ownerScope.backendScope,
           imageContext.libraryId, imageContext.sessionId, imageContext.toolRunId, 'details', index])}
         onExpand={imageContext.onExpand}
-        title={block.title || '详情'}
+        title={block.title || t('agent.activity.details')}
       >
         {details}
       </AgentToolDetailsPreview>
@@ -709,16 +712,16 @@ interface AgentShellActivityProps {
   ownerScope: AgentOwnerScope | null;
 }
 
-const SHELL_ACTIVITY_LABELS: Record<AgentToolActivitySnapshot['status'], string> = {
-  preparing: '准备执行',
-  awaiting_approval: '等待执行',
-  awaiting_interaction: '等待执行',
-  cancelled: '已取消',
-  completed: '执行了',
-  failed: '执行失败',
-  interrupted: '执行中断',
-  running: '正在执行',
-};
+const SHELL_ACTIVITY_LABELS = {
+  preparing: 'agent.shell.preparing',
+  awaiting_approval: 'agent.shell.waiting',
+  awaiting_interaction: 'agent.shell.waiting',
+  cancelled: 'agent.shell.cancelled',
+  completed: 'agent.shell.completed',
+  failed: 'agent.shell.failed',
+  interrupted: 'agent.shell.interrupted',
+  running: 'agent.shell.running',
+} satisfies Record<AgentToolActivitySnapshot['status'], MessageKey>;
 
 function shellCommand(activity: AgentToolActivitySnapshot): string {
   try {
@@ -730,6 +733,7 @@ function shellCommand(activity: AgentToolActivitySnapshot): string {
 }
 
 function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, ownerScope }: AgentShellActivityProps) {
+  const { t } = useI18n();
   const [open, setOpen] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
@@ -737,12 +741,13 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
   const [nextCursor, setNextCursor] = React.useState<string | undefined>();
   const [expired, setExpired] = React.useState(false);
   const [unavailableThrough, setUnavailableThrough] = React.useState<number | null>(null);
-  const [error, setError] = React.useState('');
+  const [readFailed, setReadFailed] = React.useState(false);
   const requestGenerationRef = React.useRef(0);
   const loadingRef = React.useRef(false);
   const command = shellCommand(activity);
   const displayCommand = formatAgentShellCommandForDisplay(command);
-  const commandSummary = displayCommand || 'Shell 命令';
+  const commandSummary = displayCommand || t('agent.shell.command');
+  const statusLabel = t(SHELL_ACTIVITY_LABELS[activity.status]);
   const canExpand = Boolean(activity.result && ownerScope);
 
   React.useLayoutEffect(() => {
@@ -755,7 +760,7 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
     setNextCursor(undefined);
     setExpired(false);
     setUnavailableThrough(null);
-    setError('');
+    setReadFailed(false);
     return () => {
       requestGenerationRef.current += 1;
       loadingRef.current = false;
@@ -774,7 +779,7 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
     const requestOwnerScope = { ...ownerScope };
     loadingRef.current = true;
     setLoading(true);
-    setError('');
+    setReadFailed(false);
     try {
       const page = await readAgentShellLogPage({
         ...(cursor ? { cursor } : {}),
@@ -803,7 +808,7 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
       setLoaded(true);
     } catch {
       if (generation !== requestGenerationRef.current) return;
-      setError('详细输出读取失败');
+      setReadFailed(true);
     } finally {
       if (generation === requestGenerationRef.current) {
         loadingRef.current = false;
@@ -824,8 +829,8 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
     <>
       <AgentToolIcon activity={activity} />
       <span className="agent-shell-summary-label">{activity.status === 'running' || activity.status === 'preparing'
-        ? <AgentActivityText $active>{SHELL_ACTIVITY_LABELS[activity.status]}</AgentActivityText>
-        : SHELL_ACTIVITY_LABELS[activity.status]}</span>
+        ? <AgentActivityText $active>{statusLabel}</AgentActivityText>
+        : statusLabel}</span>
       <code className="agent-shell-summary-command" title={commandSummary}>
         {commandSummary}
       </code>
@@ -837,7 +842,7 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
       {canExpand ? (
         <button
           aria-expanded={open}
-          aria-label={`${SHELL_ACTIVITY_LABELS[activity.status]} ${commandSummary}`}
+          aria-label={t('agent.shell.summary', { status: statusLabel, command: commandSummary })}
           className="agent-shell-summary"
           onClick={toggle}
           type="button"
@@ -857,15 +862,15 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
           data-open={open ? true : undefined}
         >
           <div className="agent-shell-collapse-inner">
-            <div aria-label="Shell 输出" className="agent-shell-terminal" role="region">
+            <div aria-label={t('agent.shell.output')} className="agent-shell-terminal" role="region">
               <pre className="agent-shell-terminal-command">
                 <span aria-hidden="true" className="agent-shell-terminal-prompt">$ </span>
-                {displayCommand || '命令内容不可用'}
+                {displayCommand || t('agent.shell.missingCommand')}
               </pre>
               {expired ? (
-                <p className="agent-shell-log-notice">详细输出已清理</p>
+                <p className="agent-shell-log-notice">{t('agent.shell.expired')}</p>
               ) : unavailableThrough !== null ? (
-                <p className="agent-shell-log-notice">部分早期输出不可用</p>
+                <p className="agent-shell-log-notice">{t('agent.shell.unavailable')}</p>
               ) : null}
               {frames.length > 0 ? (
                 <pre className="agent-shell-terminal-output">
@@ -873,18 +878,18 @@ function AgentShellActivity({ activity, detailsVisible, libraryId, onExpand, own
                     <span data-stream={frame.stream} key={frame.sequence}>{frame.text}</span>
                   ))}
                 </pre>
-              ) : loaded && !loading && !error && !expired ? (
-                <p className="agent-shell-log-empty">命令没有产生输出</p>
+              ) : loaded && !loading && !readFailed && !expired ? (
+                <p className="agent-shell-log-empty">{t('agent.shell.empty')}</p>
               ) : null}
-              {error ? <p className="agent-shell-log-notice" role="alert">{error}</p> : null}
-              {loading ? <p className="agent-shell-log-notice" role="status">正在读取输出...</p> : null}
+              {readFailed ? <p className="agent-shell-log-notice" role="alert">{t('agent.shell.readFailed')}</p> : null}
+              {loading ? <p className="agent-shell-log-notice" role="status">{t('agent.shell.loading')}</p> : null}
               {!loading && nextCursor ? (
                 <button
                   className="agent-shell-log-more"
                   onClick={() => { void loadPage(nextCursor); }}
                   type="button"
                 >
-                  继续读取
+                  {t('agent.shell.more')}
                 </button>
               ) : null}
             </div>
@@ -963,6 +968,7 @@ export default function AgentToolActivityCard({
   onResolveApproval,
   ownerScope,
 }: AgentToolActivityCardProps) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = React.useState(false);
   if (
     interactive
@@ -1012,6 +1018,7 @@ export default function AgentToolActivityCard({
     || (activity.status === 'running' && Boolean(activity.progress));
   const expandable = blocks.length > 0 && !forcedBody;
   const showBody = expanded || forcedBody;
+  const expansionLabel = t(expanded ? 'agent.activity.hideDetails' : 'agent.activity.showDetails');
   const toggleExpanded = () => {
     onExpand?.();
     setExpanded(value => !value);
@@ -1040,9 +1047,9 @@ export default function AgentToolActivityCard({
           ) : <span className="agent-activity-subject" title={summary.subject}>{summary.subject}</span> : null}
           </>}
         </div>
-        {activity.status !== 'completed' && !active ? <span className="agent-activity-state">{STATUS_LABELS[activity.status]}</span> : null}
+        {activity.status !== 'completed' && !active ? <span className="agent-activity-state">{t(STATUS_LABELS[activity.status])}</span> : null}
         {expandable ? <button type="button" className="agent-activity-expand"
-          aria-label={expanded ? '收起工具详情' : '展开工具详情'} title={expanded ? '收起工具详情' : '展开工具详情'}
+          aria-label={expansionLabel} title={expansionLabel}
           aria-expanded={showBody} onClick={(event?: React.MouseEvent) => {
             event?.stopPropagation();
             toggleExpanded();
@@ -1055,6 +1062,7 @@ export default function AgentToolActivityCard({
           key={JSON.stringify([ownerScope?.accountScope, ownerScope?.backendScope, libraryId, activity.sessionId, activity.id])}
           observation={observationDetails} scrollable={expandable && !observationDetails}>
           {contentVisible => blocks.map((block, index) => renderBlock(
+            t,
             block,
             index,
             interactive,

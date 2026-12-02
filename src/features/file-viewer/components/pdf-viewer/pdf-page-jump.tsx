@@ -1,3 +1,5 @@
+import { getNumberFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
 interface PdfPageJumpProps {
@@ -8,13 +10,15 @@ interface PdfPageJumpProps {
 }
 
 export default function PdfPageJump({ page, total, active, onJump }: PdfPageJumpProps) {
+  const { locale, t } = useI18n();
+  const formatNumber = getNumberFormatter(locale);
   const [editing, setEditing] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const restoreFocusRef = useRef(false);
   const available = active && total > 0;
   const showInput = editing && available;
-  const pageWidth = { width: `${Math.max(2, String(total).length)}ch` };
+  const pageWidth = { width: `${Math.max(2, formatNumber.format(total).length)}ch` };
 
   useLayoutEffect(() => {
     if (!available) {
@@ -29,6 +33,14 @@ export default function PdfPageJump({ page, total, active, onJump }: PdfPageJump
     }
   }, [available, showInput]);
 
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (input?.validity?.customError) {
+      input.setCustomValidity(t('viewer.pdf.jumpInvalid', { total }));
+      input.reportValidity();
+    }
+  }, [t, total]);
+
   function finishEditing() {
     restoreFocusRef.current = true;
     setEditing(false);
@@ -41,7 +53,7 @@ export default function PdfPageJump({ page, total, active, onJump }: PdfPageJump
     const text = input.value.trim();
     const targetPage = Number(text);
     if (!/^\d+$/.test(text) || targetPage < 1 || targetPage > total) {
-      input.setCustomValidity(`请输入 1 到 ${total} 之间的整数`);
+      input.setCustomValidity(t('viewer.pdf.jumpInvalid', { total }));
       input.reportValidity();
       return;
     }
@@ -49,7 +61,7 @@ export default function PdfPageJump({ page, total, active, onJump }: PdfPageJump
     onJump(targetPage);
   }
 
-  const pageTotal = <span className="page-total">/ {total || '–'}</span>;
+  const pageTotal = <span className="page-total">/ {total > 0 ? formatNumber.format(total) : '–'}</span>;
 
   return (
     <div className="page-jump">
@@ -57,13 +69,13 @@ export default function PdfPageJump({ page, total, active, onJump }: PdfPageJump
         ref={triggerRef}
         type="button"
         className="page-position"
-        title="跳转页码"
-        aria-label={total > 0 ? `跳转页码，第 ${page} 页，共 ${total} 页` : '跳转页码'}
+        title={t('viewer.pdf.jump')}
+        aria-label={total > 0 ? t('viewer.pdf.jumpPosition', { page, total }) : t('viewer.pdf.jump')}
         aria-expanded={showInput}
         disabled={!available}
         onClick={() => setEditing(true)}
       >
-        <span className="page-current" style={pageWidth}>{total > 0 ? page : '–'}</span>
+        <span className="page-current" style={pageWidth}>{total > 0 ? formatNumber.format(page) : '–'}</span>
         {pageTotal}
       </button>
       {showInput && (
@@ -76,7 +88,7 @@ export default function PdfPageJump({ page, total, active, onJump }: PdfPageJump
             inputMode="numeric"
             enterKeyHint="go"
             autoComplete="off"
-            aria-label={`目标页码，1 到 ${total} 页`}
+            aria-label={t('viewer.pdf.jumpRange', { total })}
             defaultValue={page}
             onChange={(event) => event.currentTarget.setCustomValidity('')}
             onBlur={() => setEditing(false)}

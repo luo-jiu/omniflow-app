@@ -6,7 +6,9 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import { ThemeButton, ThemeInput, ThemeSurface } from '@/components/ui/theme-foundation';
 import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
-import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+import { formatFileLabelPresetName, type FileLabelPresetKey } from '@/shared/file-label-presets';
+import type { MessageKey, MessageValues } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 
 export type FileLabelChoice = {
@@ -25,6 +27,8 @@ export type FileLabelPickerDraft = {
   creating: boolean;
 };
 
+export type FileLabelPickerError = { key: MessageKey; values?: MessageValues; requestId?: string };
+
 export type FileLabelPickerView = {
   createOnly?: boolean;
   targetName?: string;
@@ -35,7 +39,7 @@ export type FileLabelPickerView = {
   pageIndex: number;
   hasMore: boolean;
   draft: FileLabelPickerDraft;
-  error?: string;
+  error?: FileLabelPickerError;
 };
 
 export type FileLabelPickerResult =
@@ -263,6 +267,7 @@ function choiceState(choice: FileLabelChoice, draft: FileLabelPickerDraft) {
 }
 
 export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelPickerDialogProps) {
+  const { locale, t } = useI18n();
   const [draft, setDraft] = useState(props.draft);
   const [keyword, setKeyword] = useState(props.keyword);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
@@ -275,11 +280,20 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
   const colorButtonRef = useRef<HTMLButtonElement>(null);
   const settled = useRef(false);
   const assign = props.count > 0;
-  const target = props.count === 1 ? props.targetName || '所选项目' : `已选 ${props.count} 项`;
-  const title = props.createOnly ? '新建标签' : assign ? `标签 · ${target}` : '全部标签';
+  const target = props.count === 1 ? props.targetName || t('tags.filePicker.selectedItem')
+    : t('tags.filePicker.selectedCount', { count: props.count });
+  const title = props.createOnly ? t('tags.catalog.create') : assign ? t('tags.filePicker.forTarget', { target }) : t('tags.filePicker.all');
+  const errorMessage = props.error ? t(props.error.key, props.error.values) : '';
+  const error = props.error?.requestId
+    ? t('request.error.reference', { message: errorMessage, requestId: props.error.requestId })
+    : errorMessage;
   const hasChanges = Object.keys(draft.desired).length > 0 || draft.customName.trim().length > 0;
-  const activeKeyword = props.keyword.toLocaleLowerCase();
-  const presets = activeKeyword ? props.presets.filter(choice => choice.name.toLocaleLowerCase().includes(activeKeyword)) : props.presets;
+  const activeKeyword = props.keyword.toLocaleLowerCase(locale);
+  const presets = props.presets.flatMap(choice => {
+    const name = choice.id < 0 && choice.presetKey ? formatFileLabelPresetName(choice.presetKey, locale) : choice.name;
+    return !activeKeyword || [choice.name, name].some(value => value.toLocaleLowerCase(locale).includes(activeKeyword))
+      ? [{ ...choice, name }] : [];
+  });
   const entries = showAll ? props.entries : props.entries.filter(choice => choice.state !== 'none' || draft.desired[choice.id]);
 
   const finish = (result: FileLabelPickerResult) => {
@@ -331,8 +345,8 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
     visible
     centered
     title={<Heading title={title}>{title}</Heading>}
-    okText={assign ? '应用' : '创建标签'}
-    cancelText={assign || props.createOnly ? '取消' : '关闭'}
+    okText={t(assign ? 'tags.filePicker.apply' : 'tags.filePicker.create')}
+    cancelText={t(assign || props.createOnly ? 'common.cancel' : 'files.dialog.close')}
     cancelButtonProps={{ autoFocus: false }}
     okButtonProps={{ disabled: !hasChanges }}
     onOk={() => { if (hasChanges) finish({ type: 'confirm', draft }); }}
@@ -351,11 +365,12 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
       }}>
         <div className="search-field">
           <span className="search-icon"><OutlineIcon name="search" variant="rounded" /></span>
-          <ThemeInput ref={searchRef} type="search" aria-label="搜索标签" placeholder="搜索标签" value={keyword}
+          <ThemeInput ref={searchRef} type="search" aria-label={t('tags.picker.search')} placeholder={t('tags.picker.search')} value={keyword}
             autoFocus={!draft.creating}
             onChange={event => setKeyword(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }} />
-          {(keyword || props.keyword) && <ThemeButton $variant="quiet" className="search-clear" aria-label="清除搜索" title="清除搜索"
+          {(keyword || props.keyword) && <ThemeButton $variant="quiet" className="search-clear"
+            aria-label={t('tags.filePicker.clear')} title={t('tags.filePicker.clear')}
             onClick={() => {
               if (props.keyword) {
                 browse('', 'search');
@@ -367,52 +382,52 @@ export function FileLabelPickerDialog({ props, onResolve, onCancel }: FileLabelP
             <OutlineIcon name="close" variant="rounded" />
           </ThemeButton>}
         </div>
-        <ThemeButton $variant="quiet" type="submit">搜索</ThemeButton>
+        <ThemeButton $variant="quiet" type="submit">{t('tags.filePicker.searchButton')}</ThemeButton>
       </form>}
-      {props.error && <div className="error" role="alert">{props.error}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
       {!props.createOnly && <div className="choices" id={choiceListId}>
-        {presets.length > 0 && <div role="group" aria-label="颜色标签">{presets.map(renderChoice)}</div>}
-        {entries.length > 0 && <div role="group" aria-label="自定义标签">
-          {presets.length > 0 && <span className="section-label">自定义标签</span>}
+        {presets.length > 0 && <div role="group" aria-label={t('tags.filePicker.colorTags')}>{presets.map(renderChoice)}</div>}
+        {entries.length > 0 && <div role="group" aria-label={t('tags.filePicker.customTags')}>
+          {presets.length > 0 && <span className="section-label">{t('tags.filePicker.customTags')}</span>}
           {entries.map(renderChoice)}
         </div>}
         {showAll && entries.length === 0 && presets.length === 0 && (
-          <div className="empty" role="status">{props.keyword ? '没有匹配的标签' : '暂无标签'}</div>
+          <div className="empty" role="status">{t(props.keyword ? 'tags.catalog.noMatches' : 'tags.filePicker.empty')}</div>
         )}
       </div>}
       {!props.createOnly && showAll && (props.hasMore || props.pageIndex > 0) && <div className="pager">
         <ThemeButton $variant="quiet" disabled={props.pageIndex === 0}
-          onClick={() => browse(props.keyword, 'previous')}>上一页</ThemeButton>
-        <span>第 {props.pageIndex + 1} 页</span>
+          onClick={() => browse(props.keyword, 'previous')}>{t('tags.catalog.previous')}</ThemeButton>
+        <span>{t('tags.catalog.page', { page: props.pageIndex + 1 })}</span>
         <ThemeButton $variant="quiet" disabled={!props.hasMore}
-          onClick={() => browse(props.keyword, 'next')}>下一页</ThemeButton>
+          onClick={() => browse(props.keyword, 'next')}>{t('tags.catalog.next')}</ThemeButton>
       </div>}
       <div className="actions">
         {assign && !props.keyword && props.pageIndex === 0 && !draft.creating && <ThemeButton
           $variant="quiet" aria-controls={choiceListId} aria-expanded={showAll} onClick={() => setShowAll(current => !current)}
         >
-          <OutlineIcon name="tags" />{showAll ? '收起标签' : '全部显示…'}
+          <OutlineIcon name="tags" />{t(showAll ? 'tags.filePicker.showLess' : 'tags.filePicker.showAll')}
         </ThemeButton>}
         {!draft.creating && <ThemeButton $variant="quiet" onClick={() => {
           setShowAll(true);
           setDraft(current => ({ ...current, creating: true }));
-        }}><OutlineIcon name="plus" />新建标签</ThemeButton>}
+        }}><OutlineIcon name="plus" />{t('tags.catalog.create')}</ThemeButton>}
         {draft.creating && <div className="new-label">
-          <ThemeInput type="text" aria-label="新标签名称" placeholder="新标签名称" value={draft.customName} autoFocus
+          <ThemeInput type="text" aria-label={t('tags.filePicker.newName')} placeholder={t('tags.filePicker.newName')} value={draft.customName} autoFocus
             onKeyDown={event => {
               if (!props.createOnly || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
               event.preventDefault();
               if (hasChanges) finish({ type: 'confirm', draft });
             }}
             onChange={event => setDraft(current => ({ ...current, customName: Array.from(event.target.value).slice(0, 64).join('') }))} />
-          <ColorButton ref={colorButtonRef} type="button" aria-label="新标签颜色" title="新标签颜色"
+          <ColorButton ref={colorButtonRef} type="button" aria-label={t('tags.filePicker.newColor')} title={t('tags.filePicker.newColor')}
             aria-expanded={colorPickerOpen} aria-controls={colorPickerOpen ? colorEditorId : undefined}
             onClick={() => setColorPickerOpen(current => !current)}>
             <FileLabelSwatch color={draft.customColor} />
           </ColorButton>
         </div>}
       </div>
-      {draft.creating && colorPickerOpen && <ColorEditor $surface="popover" id={colorEditorId} role="group" aria-label="自定义颜色">
+      {draft.creating && colorPickerOpen && <ColorEditor $surface="popover" id={colorEditorId} role="group" aria-label={t('tags.filePicker.customColor')}>
         <ColorPicker
           value={ColorPicker.colorStringToValue(draft.customColor)}
           onChange={({ hex }) => {

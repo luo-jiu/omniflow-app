@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -124,6 +125,7 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
   hasMore?: boolean;
   onLoadMore?: () => void;
 }) {
+  const { t } = useI18n();
   const [showAll, setShowAll] = useState(false);
   const [sectionOpen, setSectionOpen] = useState(true);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -149,14 +151,14 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
 
   const showLabelMenu = (event: MouseEvent<HTMLButtonElement>, label: TagItem) => {
     rowLeft.current = event.currentTarget.getBoundingClientRect().left;
-    const create: ViewerMenuItem = { key: 'new-label', label: '新建标签', actionIcon: 'new-label', onClick: onCreate };
-    const properties: ViewerMenuItem = { key: 'properties', label: '属性', actionIcon: 'props', onClick: () => onProperties(label) };
+    const create: ViewerMenuItem = { key: 'new-label', label: t('files.menu.newTag'), actionIcon: 'new-label', onClick: onCreate };
+    const properties: ViewerMenuItem = { key: 'properties', label: t('files.menu.properties'), actionIcon: 'props', onClick: () => onProperties(label) };
     openMenu(event, label.presetKey ? [create, properties] : [
       create,
-      { key: 'rename', label: '重命名', actionIcon: 'rename', onClick: () => onRename(label) },
+      { key: 'rename', label: t('files.menu.rename'), actionIcon: 'rename', onClick: () => onRename(label) },
       properties,
       { type: 'divider', key: 'before-delete' },
-      { key: 'delete', label: '删除', actionIcon: 'delete', danger: true, onClick: () => onDelete(label) },
+      { key: 'delete', label: t('files.menu.delete'), actionIcon: 'delete', danger: true, onClick: () => onDelete(label) },
     ]);
   };
 
@@ -185,12 +187,12 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
   rows.splice(QUICK_FILE_LABEL_COUNT, 0, <LabelButton key="all-labels" type="button" aria-expanded={showAll}
     onClick={() => setShowAll(value => !value)}>
     <span className="label-icon"><AllLabelsIcon /></span>
-    <span className="label-name">所有标签…</span>
+    <span className="label-name">{t('tags.sidebar.all')}</span>
   </LabelButton>);
 
   return (
-    <LabelSection aria-label="文件标签">
-      <DirectorySectionHeading title="标签" expanded={sectionOpen} controls={bodyId} onToggle={() => setSectionOpen(open => !open)} />
+    <LabelSection aria-label={t('tags.sidebar.section')}>
+      <DirectorySectionHeading title={t('tags.sidebar.title')} expanded={sectionOpen} controls={bodyId} onToggle={() => setSectionOpen(open => !open)} />
       <DirectorySectionBody id={bodyId} data-expanded={sectionOpen} {...(sectionOpen ? {} : { inert: '' })}>
         <DndContext sensors={sensors} collisionDetection={findVisibleDropTarget} onDragEnd={dropLabel}>
           <SortableContext items={visibleKeys} strategy={verticalListSortingStrategy}>
@@ -205,7 +207,7 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
         fallback={fallback && { ...fallback, x: rowLeft.current }}
         onClose={closeMenu}
         className="directory-context-menu"
-        ariaLabel="文件标签操作"
+        ariaLabel={t('tags.sidebar.actions')}
       />
     </LabelSection>
   );

@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getBrowserTabTitle } from './browser-tabs';
 import React from 'react';
 import { IconClose, IconPlus } from '@douyinfe/semi-icons';
 import { BrowserTabVisual } from './bookmark-visuals';
@@ -14,6 +16,7 @@ export interface BrowserRailProps {
 }
 
 export default function BrowserTabRail({ tabs, activeId, cacheOwnerKey, onSelect, onClose, onAdd, onStart }: BrowserRailProps) {
+  const { t } = useI18n();
   const rail = React.useRef<HTMLDivElement>(null);
   const [scrollMode, setScrollMode] = React.useState(false);
 
@@ -45,23 +48,26 @@ export default function BrowserTabRail({ tabs, activeId, cacheOwnerKey, onSelect
       event.preventDefault();
       el.scrollLeft += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
     }}>
-    {tabs.map(tab => <button key={tab.id} type="button" data-workspace-tab-id={tab.id}
-      className={`browser-tab-btn${tab.id === activeId ? ' active' : ''}`} aria-busy={tab.isLoading || undefined}
-      title={tab.title || tab.url || '新标签页'} onClick={() => onSelect(tab.id)}
-      onPointerDown={event => onStart(event.nativeEvent, tab.id)}>
-      <BrowserTabVisual cacheOwnerKey={cacheOwnerKey} tab={tab} />
-      <span className="browser-tab-title">{tab.title || tab.url || '新标签页'}</span>
-      <span role="button" tabIndex={0} aria-label={`关闭 ${tab.title || '新标签页'}`} className="browser-tab-close"
-        onPointerDown={event => event.stopPropagation()}
-        onClick={event => { event.stopPropagation(); onClose(tab.id); }}
-        onKeyDown={event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.stopPropagation();
-            event.preventDefault();
-            onClose(tab.id);
-          }
-        }}><IconClose /></span>
-    </button>)}
-    <button type="button" className="browser-tabs-add" onClick={onAdd} title="新建浏览器标签"><IconPlus /></button>
+    {tabs.map(tab => {
+      const title = getBrowserTabTitle(tab, t);
+      return <button key={tab.id} type="button" data-workspace-tab-id={tab.id}
+        className={`browser-tab-btn${tab.id === activeId ? ' active' : ''}`} aria-busy={tab.isLoading || undefined}
+        title={title} onClick={() => onSelect(tab.id)}
+        onPointerDown={event => onStart(event.nativeEvent, tab.id)}>
+        <BrowserTabVisual cacheOwnerKey={cacheOwnerKey} tab={tab} />
+        <span className="browser-tab-title">{title}</span>
+        <span role="button" tabIndex={0} aria-label={t('browser.tab.close', { name: title })} className="browser-tab-close"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); onClose(tab.id); }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.stopPropagation();
+              event.preventDefault();
+              onClose(tab.id);
+            }
+          }}><IconClose /></span>
+      </button>;
+    })}
+    <button type="button" className="browser-tabs-add" onClick={onAdd} title={t('browser.tab.add')} aria-label={t('browser.tab.add')}><IconPlus /></button>
   </div>;
 }

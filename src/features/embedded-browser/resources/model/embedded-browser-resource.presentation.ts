@@ -1,10 +1,11 @@
+import type { MessageKey } from '@/shared/i18n'
 import type { EmbeddedBrowserCapturedResource } from '../types'
 
 export type EmbeddedBrowserResourceSection = {
-  description: string
+  description: MessageKey
   items: EmbeddedBrowserCapturedResource[]
   key: string
-  title: string
+  title: MessageKey
 }
 
 export type EmbeddedBrowserMergeableResourcePair = {
@@ -157,18 +158,18 @@ export function createEmbeddedBrowserResourceSections(
   if (primaryPlayableResources.length > 0) {
     const sections: EmbeddedBrowserResourceSection[] = [
       {
-        description: '已经优先收敛成最终可播流，先看这几条。原始抓包先不展示，避免把视线打散。',
+        description: 'capture.section.playable.description',
         items: primaryPlayableResources,
         key: 'playable-media',
-        title: '可直接预览',
+        title: 'capture.section.playable.title',
       },
     ]
     if (keys.length > 0) {
       sections.push({
-        description: '深度探测中捕获到的密钥或疑似密钥。后续做 m3u8/mpd 解密时会用到这些数据。',
+        description: 'capture.section.keys.description',
         items: keys,
         key: 'keys',
-        title: '密钥候选',
+        title: 'capture.section.keys.title',
       })
     }
     return sections
@@ -184,36 +185,36 @@ export function createEmbeddedBrowserResourceSections(
     && !isMediaSegmentCandidate(resource)
   ))
 
-  return [
+  return ([
     {
-      description: '深度探测中捕获到的密钥或疑似密钥。后续做 m3u8/mpd 解密时会用到这些数据。',
+      description: 'capture.section.keys.description',
       items: keys,
       key: 'keys',
-      title: '密钥候选',
+      title: 'capture.section.keys.title',
     },
     {
-      description: '优先看这里。抓到 m3u8 或 mpd，后面下载和重组都会轻松很多。',
+      description: 'capture.section.manifests.description',
       items: manifests,
       key: 'manifests',
-      title: 'Manifest',
+      title: 'capture.section.manifests.title',
     },
     {
-      description: '这些通常是播放器真正播放前需要的初始化段，常见于 fMP4 / DASH / HLS。',
+      description: 'capture.section.init.description',
       items: initSegments,
       key: 'init-segments',
-      title: '初始化段候选',
+      title: 'capture.section.init.title',
     },
     {
-      description: '这些通常是连续媒体分片。单独点开常常没法播，但对后续合并很重要。',
+      description: 'capture.section.segments.description',
       items: mediaSegments,
       key: 'media-segments',
-      title: '媒体分片',
+      title: 'capture.section.segments.title',
     },
     {
-      description: '其余媒体相关资源，可能是整段 mp4、音频文件、字幕，或者暂时没识别出的片段。',
+      description: 'capture.section.other.description',
       items: otherMedia,
       key: 'other-media',
-      title: '其他媒体资源',
+      title: 'capture.section.other.title',
     },
-  ].filter((section) => section.items.length > 0)
+  ] satisfies EmbeddedBrowserResourceSection[]).filter((section) => section.items.length > 0)
 }

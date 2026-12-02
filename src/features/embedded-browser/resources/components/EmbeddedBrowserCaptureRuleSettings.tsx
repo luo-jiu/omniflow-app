@@ -1,3 +1,6 @@
+import type { MessageKey } from '@/shared/i18n'
+import { useI18n } from '@/shared/i18n/react'
+import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { Button, Input, Modal, Spin, Switch, TextArea } from '@douyinfe/semi-ui'
@@ -43,18 +46,23 @@ function areRuleSetsEqual(
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-function validateRuleSet(ruleSet: EmbeddedBrowserCaptureRuleSet): string | null {
+type CaptureRuleError = {
+  key: MessageKey
+  name?: string
+}
+
+function validateRuleSet(ruleSet: EmbeddedBrowserCaptureRuleSet): CaptureRuleError | null {
   for (const rule of ruleSet.regexRules) {
     if (!String(rule.label || '').trim()) {
-      return '规则名称不能为空'
+      return { key: 'browser-settings.capture.missingName' }
     }
     if (!String(rule.pattern || '').trim()) {
-      return `规则「${rule.label || '未命名规则'}」缺少匹配表达式`
+      return { key: 'browser-settings.capture.missingPattern', name: rule.label }
     }
     try {
       new RegExp(rule.pattern, rule.flags || 'ig')
     } catch {
-      return `规则「${rule.label || '未命名规则'}」的正则表达式无效`
+      return { key: 'browser-settings.capture.invalidPattern', name: rule.label }
     }
   }
   return null
@@ -84,6 +92,7 @@ function normalizeRuleSetDraft(ruleSet: EmbeddedBrowserCaptureRuleSet): Embedded
 export default function EmbeddedBrowserCaptureRuleSettings({
   onBack,
 }: EmbeddedBrowserCaptureRuleSettingsProps) {
+  const { t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
@@ -99,12 +108,12 @@ export default function EmbeddedBrowserCaptureRuleSettings({
       const nextRuleSet = cloneRuleSet(ruleSet)
       setInitialRuleSet(nextRuleSet)
       setDraftRuleSet(cloneRuleSet(nextRuleSet))
-    } catch (err: any) {
-      Toast.error(err?.message || '捕获规则加载失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.capture.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [Toast])
+  }, [feedbackText, Toast])
 
   React.useEffect(() => {
     void loadRuleSet()
@@ -175,7 +184,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
     const normalizedDraft = normalizeRuleSetDraft(draftRuleSet)
     const validationError = validateRuleSet(normalizedDraft)
     if (validationError) {
-      Toast.error(validationError)
+      Toast.error(feedbackText(validationError.key, { name: validationError.name }))
       return
     }
     setSaving(true)
@@ -184,13 +193,13 @@ export default function EmbeddedBrowserCaptureRuleSettings({
       const cloned = cloneRuleSet(nextRuleSet)
       setInitialRuleSet(cloned)
       setDraftRuleSet(cloneRuleSet(cloned))
-      Toast.success('捕获规则已保存')
-    } catch (err: any) {
-      Toast.error(err?.message || '捕获规则保存失败')
+      Toast.success(feedbackText('browser-settings.capture.saved'))
+    } catch {
+      Toast.error(feedbackText('browser-settings.capture.saveFailed'))
     } finally {
       setSaving(false)
     }
-  }, [Toast, draftRuleSet])
+  }, [feedbackText, Toast, draftRuleSet])
 
   const handleReset = React.useCallback(async () => {
     setResetting(true)
@@ -200,13 +209,13 @@ export default function EmbeddedBrowserCaptureRuleSettings({
       setInitialRuleSet(cloned)
       setDraftRuleSet(cloneRuleSet(cloned))
       setResetConfirmVisible(false)
-      Toast.success('已恢复默认捕获规则')
-    } catch (err: any) {
-      Toast.error(err?.message || '恢复默认失败')
+      Toast.success(feedbackText('browser-settings.capture.resetSuccess'))
+    } catch {
+      Toast.error(feedbackText('browser-settings.shared.resetFailed'))
     } finally {
       setResetting(false)
     }
-  }, [Toast])
+  }, [feedbackText, Toast])
 
   const extensionText = React.useMemo(
     () => formatRuleList(draftRuleSet?.extensions || []),
@@ -236,14 +245,14 @@ export default function EmbeddedBrowserCaptureRuleSettings({
             type="button"
             className="capture-back-btn"
             onClick={onBack}
-            aria-label="返回浏览器设置"
+            aria-label={t('browser-settings.shared.back')}
           >
             <IconArrowLeft size="large" />
           </button>
-          <div className="capture-header-title">捕获规则</div>
+          <div className="capture-header-title">{t('browser-settings.capture.title')}</div>
           {!loading && draftRuleSet ? (
             <span className="capture-header-count">
-              {draftRuleSet.regexRules.length} 条规则
+              {t('browser-settings.capture.count', { count: draftRuleSet.regexRules.length })}
             </span>
           ) : null}
         </div>
@@ -254,7 +263,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
             onClick={() => setResetConfirmVisible(true)}
             disabled={loading || resetting}
           >
-            恢复默认
+            {t('browser-settings.shared.reset')}
           </Button>
           <Button
             size="large"
@@ -263,29 +272,34 @@ export default function EmbeddedBrowserCaptureRuleSettings({
             loading={saving}
             disabled={loading || !dirty}
           >
-            保存规则
+            {t('browser-settings.capture.save')}
           </Button>
         </div>
       </div>
 
       <div className="capture-summary">
-        规则只影响后续资源捕获，不会回头清理已经抓到的资源。这里先对齐 Cat Catch 常用能力：扩展名、MIME、正则规则，以及域名黑白名单。
+        {t('browser-settings.capture.summary')}
       </div>
 
-      {loading || !draftRuleSet ? (
-        <div className="capture-empty">
+      {loading ? (
+        <div className="capture-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
           <Spin size="large" />
+        </div>
+      ) : !draftRuleSet ? (
+        <div className="capture-empty">
+          <span role="status">{t('browser-settings.capture.loadFailed')}</span>
+          <Button onClick={() => void loadRuleSet()}>{t('common.retry')}</Button>
         </div>
       ) : (
         <div className="capture-sections">
           <section className="capture-card">
-            <div className="capture-card-title">基础匹配</div>
+            <div className="capture-card-title">{t('browser-settings.capture.matchTitle')}</div>
             <div className="capture-card-description">
-              这些列表用来定义“默认值得抓”的资源类型。每行一项，也支持用英文逗号分隔。
+              {t('browser-settings.capture.matchDescription')}
             </div>
             <div className="capture-grid">
               <label className="capture-field">
-                <span className="capture-field-label">扩展名</span>
+                <span className="capture-field-label">{t('browser-settings.capture.extensions')}</span>
                 <TextArea
                   autosize={{ minRows: 6, maxRows: 12 }}
                   value={extensionText}
@@ -297,7 +311,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
                 />
               </label>
               <label className="capture-field">
-                <span className="capture-field-label">MIME 类型</span>
+                <span className="capture-field-label">{t('browser-settings.capture.mime')}</span>
                 <TextArea
                   autosize={{ minRows: 6, maxRows: 12 }}
                   value={mimeTypeText}
@@ -312,13 +326,13 @@ export default function EmbeddedBrowserCaptureRuleSettings({
           </section>
 
           <section className="capture-card">
-            <div className="capture-card-title">域名黑白名单</div>
+            <div className="capture-card-title">{t('browser-settings.capture.domainTitle')}</div>
             <div className="capture-card-description">
-              黑名单命中后直接丢弃；白名单不为空时，只保留白名单域名及其子域名。
+              {t('browser-settings.capture.domainDescription')}
             </div>
             <div className="capture-grid">
               <label className="capture-field">
-                <span className="capture-field-label">域名黑名单</span>
+                <span className="capture-field-label">{t('browser-settings.capture.blocklist')}</span>
                 <TextArea
                   autosize={{ minRows: 5, maxRows: 10 }}
                   value={domainBlacklistText}
@@ -330,7 +344,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
                 />
               </label>
               <label className="capture-field">
-                <span className="capture-field-label">域名白名单</span>
+                <span className="capture-field-label">{t('browser-settings.capture.allowlist')}</span>
                 <TextArea
                   autosize={{ minRows: 5, maxRows: 10 }}
                   value={domainWhitelistText}
@@ -338,7 +352,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
                     ...current,
                     domainWhitelist: normalizeMultilineRuleInput(String(value || '')),
                   }))}
-                  placeholder="留空表示不过滤域名"
+                  placeholder={t('browser-settings.capture.allowlistPlaceholder')}
                 />
               </label>
             </div>
@@ -347,9 +361,9 @@ export default function EmbeddedBrowserCaptureRuleSettings({
           <section className="capture-card">
             <div className="capture-rule-header">
               <div>
-                <div className="capture-card-title">内置规则</div>
+                <div className="capture-card-title">{t('browser-settings.capture.builtInTitle')}</div>
             <div className="capture-card-description">
-                  内置规则不可删除，当前只保留启用和停用，不把默认站点规则改成另一套语义。
+                  {t('browser-settings.capture.builtInDescription')}
                 </div>
               </div>
             </div>
@@ -367,9 +381,9 @@ export default function EmbeddedBrowserCaptureRuleSettings({
           <section className="capture-card">
             <div className="capture-rule-header">
               <div>
-                <div className="capture-card-title">自定义规则</div>
+                <div className="capture-card-title">{t('browser-settings.capture.customTitle')}</div>
                 <div className="capture-card-description">
-                  用来补站点特例。想屏蔽某类资源时，打开“黑名单规则”即可。
+                  {t('browser-settings.capture.customDescription')}
                 </div>
               </div>
               <Button
@@ -378,12 +392,12 @@ export default function EmbeddedBrowserCaptureRuleSettings({
                 type="primary"
                 onClick={handleAddRule}
               >
-                新增规则
+                {t('browser-settings.capture.add')}
               </Button>
             </div>
             {customRules.length === 0 ? (
               <div className="capture-empty-inline">
-                还没有自定义规则。默认规则已经覆盖常见媒体格式和一部分站点特例。
+                {t('browser-settings.capture.empty')}
               </div>
             ) : (
               <div className="capture-rule-list">
@@ -402,15 +416,15 @@ export default function EmbeddedBrowserCaptureRuleSettings({
       )}
 
       <Modal
-        title="恢复默认捕获规则"
+        title={t('browser-settings.capture.resetTitle')}
         visible={resetConfirmVisible}
         onCancel={() => setResetConfirmVisible(false)}
         onOk={() => void handleReset()}
-        okText="恢复默认"
-        cancelText="取消"
+        okText={t('browser-settings.shared.reset')}
+        cancelText={t('common.cancel')}
         confirmLoading={resetting}
       >
-        这会清空你当前的自定义规则和黑白名单，并恢复到默认捕获配置。
+        {t('browser-settings.capture.resetConfirm')}
       </Modal>
     </CaptureRuleSettingsContainer>
   )
@@ -422,21 +436,32 @@ type CaptureRuleEditorProps = {
   rule: EmbeddedBrowserCaptureRegexRule
 }
 
+const builtInRuleKeys = new Map<string, MessageKey>([
+  ['iqiyi-json', 'browser-settings.capture.iqiyiJson'],
+  ['bilibili-live-m4s', 'browser-settings.capture.bilibiliLive'],
+  ['instagram-bytestart', 'browser-settings.capture.instagramBytestart'],
+  ['facebook-bytestart', 'browser-settings.capture.facebookBytestart'],
+])
+
 function CaptureRuleEditor({ onChange, onDelete, rule }: CaptureRuleEditorProps) {
+  const { t } = useI18n()
+  const builtInLabelKey = rule.builtIn ? builtInRuleKeys.get(rule.id) : undefined
   return (
     <div className="capture-rule-item">
       <div className="capture-rule-row capture-rule-row-top">
         <div className="capture-rule-switches">
           <div className="capture-switch-item">
-            <span>启用</span>
+            <span>{t('browser-settings.capture.enabled')}</span>
             <Switch
+              aria-label={t('browser-settings.capture.enabled')}
               checked={rule.enabled}
               onChange={(checked) => onChange(rule.id, { enabled: checked })}
             />
           </div>
           <div className="capture-switch-item">
-            <span>黑名单规则</span>
+            <span>{t('browser-settings.capture.blockRule')}</span>
             <Switch
+              aria-label={t('browser-settings.capture.blockRule')}
               checked={Boolean(rule.blacklist)}
               disabled={rule.builtIn}
               onChange={(checked) => onChange(rule.id, { blacklist: checked })}
@@ -444,13 +469,13 @@ function CaptureRuleEditor({ onChange, onDelete, rule }: CaptureRuleEditorProps)
           </div>
         </div>
         <div className="capture-rule-actions">
-          {rule.builtIn ? <span className="capture-built-in-badge">内置</span> : null}
+          {rule.builtIn ? <span className="capture-built-in-badge">{t('browser-settings.capture.builtIn')}</span> : null}
           {!rule.builtIn && onDelete ? (
             <button
               type="button"
               className="capture-delete-btn"
               onClick={() => onDelete(rule.id)}
-              aria-label={`删除规则 ${rule.label || '未命名规则'}`}
+              aria-label={t('browser-settings.capture.delete', { name: rule.label || t('browser-settings.capture.untitled') })}
             >
               <IconDelete />
             </button>
@@ -459,27 +484,27 @@ function CaptureRuleEditor({ onChange, onDelete, rule }: CaptureRuleEditorProps)
       </div>
       <div className="capture-rule-grid">
         <label className="capture-field">
-          <span className="capture-field-label">规则名称</span>
+          <span className="capture-field-label">{t('browser-settings.capture.name')}</span>
           <Input
             size="large"
-            value={rule.label}
+            value={builtInLabelKey ? t(builtInLabelKey) : rule.label}
             disabled={rule.builtIn}
             onChange={(value) => onChange(rule.id, { label: String(value || '') })}
-            placeholder="例如：B 站直播 m4s 屏蔽"
+            placeholder={t('browser-settings.capture.namePlaceholder')}
           />
         </label>
         <label className="capture-field">
-          <span className="capture-field-label">匹配后改写扩展名</span>
+          <span className="capture-field-label">{t('browser-settings.capture.rewriteExtension')}</span>
           <Input
             size="large"
             value={rule.ext || ''}
             disabled={rule.builtIn}
             onChange={(value) => onChange(rule.id, { ext: String(value || '') })}
-            placeholder="留空表示不改写"
+            placeholder={t('browser-settings.capture.rewritePlaceholder')}
           />
         </label>
         <label className="capture-field">
-          <span className="capture-field-label">正则 flags</span>
+          <span className="capture-field-label">{t('browser-settings.capture.flags')}</span>
           <Input
             size="large"
             value={rule.flags}
@@ -490,7 +515,7 @@ function CaptureRuleEditor({ onChange, onDelete, rule }: CaptureRuleEditorProps)
         </label>
       </div>
       <label className="capture-field">
-        <span className="capture-field-label">URL 匹配表达式</span>
+        <span className="capture-field-label">{t('browser-settings.capture.pattern')}</span>
         <TextArea
           autosize={{ minRows: 3, maxRows: 8 }}
           value={rule.pattern}

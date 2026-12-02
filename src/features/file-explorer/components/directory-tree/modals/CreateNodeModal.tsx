@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { Input, Select } from '@douyinfe/semi-ui';
 import { IconChevronDownStroked, IconCrossStroked } from '@douyinfe/semi-icons';
@@ -253,6 +254,7 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
   onConfirm,
   onCancel
 }) => {
+  const { t } = useI18n();
   const selectedProviderInfo = providers.find(provider => provider.alias === selectedProvider);
   const selectedProviderStatus = selectedProviderInfo?.healthStatus || 'unknown';
   const canSubmit = Boolean(name.trim())
@@ -268,17 +270,17 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
 
   const renderSelectedProvider = React.useCallback(() => {
     if (!selectedProviderInfo) {
-      return selectedProvider || '选择存储桶';
+      return selectedProvider || t('files.create.chooseBucket');
     }
     return (
       <div className="provider-selected">
         <StorageProviderHealthDot status={selectedProviderStatus} />
         <div className="provider-selected-title">
-          {formatStorageProviderAlias(selectedProviderInfo, defaultProvider)}
+          {formatStorageProviderAlias(selectedProviderInfo, defaultProvider, t)}
         </div>
       </div>
     );
-  }, [defaultProvider, selectedProvider, selectedProviderInfo, selectedProviderStatus]);
+  }, [defaultProvider, selectedProvider, selectedProviderInfo, selectedProviderStatus, t]);
 
   React.useEffect(() => {
     if (!visible) {
@@ -308,21 +310,21 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
           className="create-panel-file"
           role="dialog"
           aria-modal="true"
-          aria-label="新建文件"
+          aria-label={t('files.menu.newFile')}
           aria-describedby={errorMessage ? 'directory-create-error' : undefined}
         >
           <div className="create-header">
-            <div className="create-title">新建文件</div>
-            <button className="create-close" type="button" aria-label="关闭" onClick={onCancel}>
+            <div className="create-title">{t('files.menu.newFile')}</div>
+            <button className="create-close" type="button" aria-label={t('files.dialog.close')} onClick={onCancel}>
               <IconCrossStroked size="small" />
             </button>
           </div>
           <div className="create-fields">
             <div className="create-field">
-              <div id="directory-create-name-label" className="create-field-label">文件名称</div>
+              <div id="directory-create-name-label" className="create-field-label">{t('files.create.name')}</div>
               <Input
                 aria-labelledby="directory-create-name-label"
-                placeholder="请输入文件名称"
+                placeholder={t('files.create.namePlaceholder')}
                 value={name}
                 onChange={onNameChange}
                 onKeyDown={e => {
@@ -336,7 +338,7 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
             </div>
             <div className="create-field">
               <div id="directory-create-storage-provider-label" className="create-field-label">
-                存储桶
+                {t('storage.column.bucket')}
               </div>
               <Select
                 aria-labelledby="directory-create-storage-provider-label"
@@ -346,24 +348,23 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
                 value={selectedProvider}
                 loading={providerLoading}
                 disabled={providerLoading || providers.length === 0}
-                placeholder={providerLoading ? '正在加载存储桶' : '选择存储桶'}
+                placeholder={providerLoading ? t('files.create.bucketLoading') : t('files.create.chooseBucket')}
                 size="small"
                 dropdownStyle={{ maxHeight: 180, overflowY: 'auto' }}
                 onChange={(value) => onProviderChange?.(String(value || ''))}
                 renderSelectedItem={renderSelectedProvider}
-              >
-                {providers.map((provider) => {
-                  const status = provider.healthStatus || 'unknown';
-                  return (
-                    <Select.Option key={provider.alias} value={provider.alias} showTick={false}>
-                      <StorageProviderOption>
-                        <StorageProviderHealthDot status={status} />
-                        {formatStorageProviderAlias(provider, defaultProvider)}
-                      </StorageProviderOption>
-                    </Select.Option>
-                  );
-                })}
-              </Select>
+                optionList={providers.map(provider => ({
+                  key: provider.alias,
+                  value: provider.alias,
+                  showTick: false,
+                  label: (
+                    <StorageProviderOption>
+                      <StorageProviderHealthDot status={provider.healthStatus || 'unknown'} />
+                      {formatStorageProviderAlias(provider, defaultProvider, t)}
+                    </StorageProviderOption>
+                  ),
+                }))}
+              />
             </div>
           </div>
           {errorMessage && (
@@ -376,16 +377,16 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
               disabled={loading}
               onClick={onCancel}
             >
-              取消
+              {t('common.cancel')}
             </button>
             <button
               className="create-action create-action-primary"
               type="button"
               disabled={!canSubmit}
-              title={selectedProviderStatus !== 'ok' ? '当前存储桶不可用' : undefined}
+              title={selectedProviderStatus !== 'ok' ? t('files.create.bucketUnavailable') : undefined}
               onClick={handleConfirm}
             >
-              确定
+              {t('files.dialog.confirm')}
             </button>
           </div>
         </Panel>

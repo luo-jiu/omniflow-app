@@ -44,6 +44,7 @@ import {
   type AgentShellCommandAnalyzer,
 } from './agent-shell-command-analyzer';
 import {
+  AgentShellHostInputError,
   resolveAgentShellHostContext,
   type AgentShellHostContext,
   type AgentShellHostContextDependencies,
@@ -673,7 +674,7 @@ export function createAgentShellPreparationService(
         abortIfNeeded(context.signal);
       } catch (error) {
         abortIfNeeded(context.signal);
-        if (error instanceof Error && error.message.includes('宿主')) throw error;
+        if (error instanceof AgentShellHostInputError) throw error;
         throw new Error('Agent Shell host context binding 无法确认');
       }
     } else {

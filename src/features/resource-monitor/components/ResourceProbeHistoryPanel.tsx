@@ -1,3 +1,6 @@
+import { type AppLocale, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { formatMonitorTime } from './resource-monitor-format';
 import React from 'react';
 import { Empty } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
@@ -18,35 +21,32 @@ interface ResourceProbeHistoryPanelProps {
 const CAPSULE_COUNT = 60;
 const EMPTY_CAPSULES = Array.from({ length: CAPSULE_COUNT }, (_, index) => index);
 
-function formatTime(value: string): string {
-  if (!value) return '尚未探测';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '尚未探测';
-  return date.toLocaleString();
+function probeStatusText(status: ResourceMonitorProbeTarget['status'], t: Translate): string {
+  if (status === 'ok') return t('monitor.probe.available');
+  if (status === 'error') return t('monitor.probe.unavailable');
+  return t('monitor.probe.unknown');
 }
 
-function probeStatusText(status: ResourceMonitorProbeTarget['status']): string {
-  if (status === 'ok') return '可用';
-  if (status === 'error') return '异常';
-  return '未知';
-}
-
-function probeMeta(item: ResourceMonitorProbeTarget): string {
+function probeMeta(item: ResourceMonitorProbeTarget, t: Translate): string {
   const parts = [
     item.providerType,
-    item.provider ? `provider ${item.provider}` : '',
-    item.bucket ? `桶 ${item.bucket}` : '',
+    item.provider ? t('monitor.probe.provider', { provider: item.provider }) : '',
+    item.bucket ? t('monitor.probe.bucket', { bucket: item.bucket }) : '',
     item.endpoint,
   ].filter(Boolean);
   if (parts.length > 0) return parts.join(' · ');
-  if (item.kind === 'postgres') return 'PostgreSQL 主连接';
-  if (item.kind === 'redis') return 'Redis 主连接';
+  if (item.kind === 'postgres') return t('monitor.probe.postgres');
+  if (item.kind === 'redis') return t('monitor.probe.redis');
   return item.kind;
 }
 
-function latestStatusMeta(latest: ResourceProbeHistoryEntry | undefined): string {
-  if (!latest) return '尚未探测';
-  return `${probeStatusText(latest.status)} · ${latest.latencyMs} ms · ${formatTime(latest.checkedAt)}`;
+function latestStatusMeta(latest: ResourceProbeHistoryEntry | undefined, locale: AppLocale, t: Translate): string {
+  if (!latest) return t('monitor.probe.pending');
+  return t('monitor.probe.latest', {
+    status: probeStatusText(latest.status, t),
+    latency: latest.latencyMs,
+    time: formatMonitorTime(latest.checkedAt, locale) ?? t('monitor.probe.pending'),
+  });
 }
 
 function latestMessage(latest: ResourceProbeHistoryEntry | undefined): string {
@@ -66,6 +66,7 @@ const ResourceProbeHistoryPanel: React.FC<ResourceProbeHistoryPanelProps> = ({
   loading,
   probes,
 }) => {
+  const { locale, t } = useI18n();
   const records = React.useMemo<ResourceProbeHistoryItem[]>(() => {
     const merged = new Map<string, ResourceProbeHistoryItem>();
     probes.forEach((target) => {
@@ -88,7 +89,7 @@ const ResourceProbeHistoryPanel: React.FC<ResourceProbeHistoryPanelProps> = ({
 
   const panelContent = records.length === 0 ? (
     <div className="probe-history-state" aria-busy={loading}>
-      {!loading && <Empty description="暂无探针历史" />}
+      {!loading && <Empty description={t('monitor.probe.historyEmpty')} />}
     </div>
   ) : (
     <div className="probe-history-list">
@@ -101,26 +102,26 @@ const ResourceProbeHistoryPanel: React.FC<ResourceProbeHistoryPanelProps> = ({
               <div className="probe-history-title">
                 <span className={`probe-history-dot ${latest?.status || 'unknown'}`} />
                 <span className="probe-history-label">{record.target.label}</span>
-                {record.target.isDefault ? <span className="default-badge">默认</span> : null}
+                {record.target.isDefault ? <span className="default-badge">{t('storage.status.default')}</span> : null}
               </div>
               <div className={`probe-history-latest ${latest?.status || 'unknown'}`}>
-                {latestStatusMeta(latest)}
+                {latestStatusMeta(latest, locale, t)}
               </div>
             </div>
-            <div className="probe-history-meta">{probeMeta(record.target)}</div>
-            <div className="probe-history-capsules" aria-label={`${record.target.label} 最近 60 次探测结果`}>
+            <div className="probe-history-meta">{probeMeta(record.target, t)}</div>
+            <div className="probe-history-capsules" aria-label={t('monitor.probe.recent', { target: record.target.label, count: CAPSULE_COUNT })}>
               {EMPTY_CAPSULES.slice(0, placeholderCount).map((index) => (
                 <span
                   className="probe-history-capsule placeholder"
                   key={`placeholder:${index}`}
-                  title="尚未探测"
+                  title={t('monitor.probe.pending')}
                 />
               ))}
               {record.entries.map((entry, index) => (
                 <span
                   className={`probe-history-capsule ${entry.status}`}
                   key={`${entry.checkedAt}:${index}`}
-                  title={`${formatTime(entry.checkedAt)} · ${probeStatusText(entry.status)} · ${entry.error || `${entry.latencyMs} ms`}`}
+                  title={[latestStatusMeta(entry, locale, t), entry.error].filter(Boolean).join(' · ')}
                 />
               ))}
             </div>
@@ -136,8 +137,8 @@ const ResourceProbeHistoryPanel: React.FC<ResourceProbeHistoryPanelProps> = ({
   return (
     <ProbeHistoryRoot>
       <div className="probe-history-header">
-        <span>探针可用性图谱</span>
-        <span>最近 60 次 · 每 5 分钟</span>
+        <span>{t('monitor.probe.history')}</span>
+        <span>{t('monitor.probe.schedule', { count: CAPSULE_COUNT, minutes: 5 })}</span>
       </div>
       {error && records.length === 0 ? (
         <div className="probe-history-state error">{error}</div>

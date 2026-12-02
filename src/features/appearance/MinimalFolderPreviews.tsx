@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useState } from 'react';
 import styled from 'styled-components';
 import { ThemeButton } from '@/components/ui/theme-foundation';
@@ -7,15 +8,15 @@ import { findBuiltInColorTheme, MINIMAL_FOLDER_STYLE_OPTIONS } from './built-in-
 import { resolveColorTheme } from './color-theme';
 
 const folders = [
-  ['base', '普通'],
-  ['comic', '漫画'],
-  ['asmr', 'ASMR'],
-  ['video', '视频'],
-  ['audio', '音频'],
-  ['gallery', '图集'],
+  ['base', 'shell.folderPreview.base'],
+  ['comic', 'shell.folderPreview.comic'],
+  ['asmr', 'shell.folderPreview.asmr'],
+  ['video', 'shell.folderPreview.video'],
+  ['audio', 'shell.folderPreview.audio'],
+  ['gallery', 'shell.folderPreview.gallery'],
 ] as const;
 
-const modes = [['light', '亮色'], ['dark', '暗色']] as const;
+const modes = [['light', 'shell.appearance.light'], ['dark', 'shell.appearance.dark']] as const;
 
 const Preview = styled.details`
   margin-top: 14px;
@@ -103,15 +104,16 @@ const Preview = styled.details`
 `;
 
 export default function MinimalFolderPreviews({ colorThemeId }: { colorThemeId: string }) {
+  const { t } = useI18n();
   const [enlarged, setEnlarged] = useState(false);
   const theme = findBuiltInColorTheme(colorThemeId);
   return (
     <Preview>
-      <summary>对比简约文件夹图标</summary>
+      <summary>{t('shell.folderPreview.title')}</summary>
       <div className="folder-preview-controls">
-        <p>左侧为闭合，右侧为展开。</p>
+        <p>{t('shell.folderPreview.both')}</p>
         <ThemeButton $variant={enlarged ? 'secondary' : 'quiet'} aria-pressed={enlarged} onClick={() => setEnlarged(value => !value)}>
-          放大 2×
+          {t('shell.folderPreview.zoom')}
         </ThemeButton>
       </div>
       <div className="folder-preview-modes" data-enlarged={enlarged ? '' : undefined}>
@@ -124,24 +126,24 @@ export default function MinimalFolderPreviews({ colorThemeId }: { colorThemeId: 
           return (
             <div key={mode} className="folder-preview-mode" style={{ backgroundColor, color: tokens['text.primary'] }}>
               <table>
-                <caption>{label}</caption>
+                <caption>{t(label)}</caption>
                 <thead>
                   <tr>
-                    <th scope="col">类型</th>
+                    <th scope="col">{t('shell.folderPreview.kind')}</th>
                     {MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style, label }) => <th key={style} scope="col">{label}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {folders.map(([kind, name]) => (
                     <tr key={kind}>
-                      <th scope="row">{name}</th>
+                      <th scope="row">{t(name)}</th>
                       {MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style }) => (
                         <td key={style}>
                           <div className="folder-preview-pair">
                             {[false, true].map(open => (
                               <img
                                 key={open ? 'open' : 'closed'}
-                                alt={open ? '展开' : '闭合'}
+                                alt={open ? t('shell.folderPreview.open') : t('shell.folderPreview.closed')}
                                 loading="lazy"
                                 src={`data:image/svg+xml,${encodeURIComponent(getMinimalNodeIconSvg(`folder-${kind}${open ? '-open' : ''}`, mode, style)!)}`}
                               />

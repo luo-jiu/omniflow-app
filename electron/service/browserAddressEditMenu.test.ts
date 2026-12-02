@@ -2,13 +2,14 @@ import { EventEmitter } from 'node:events'
 import type { BrowserWindow, ContextMenuParams, MenuItemConstructorOptions } from 'electron'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { installBrowserAddressEditMenu } from './browserAddressEditMenu'
+import type { AppLocale } from '../../src/shared/i18n'
 
 const mock = vi.hoisted(() => ({ menu: vi.fn(), popup: vi.fn(), formats: vi.fn() }))
 vi.mock('electron', () => ({
   Menu: { buildFromTemplate: mock.menu }, clipboard: { availableFormats: mock.formats },
 }))
 
-function host(tab: string) {
+function host(tab: string, getLocale?: () => AppLocale) {
   const selection = { tab, field: 'toolbar', hasText: true, hasSelection: true }
   const frame = { detached: false, executeJavaScript: vi.fn().mockResolvedValue(selection) }
   const contents = Object.assign(new EventEmitter(), {
@@ -16,7 +17,7 @@ function host(tab: string) {
     cut: vi.fn(), copy: vi.fn(), paste: vi.fn(), selectAll: vi.fn(),
   })
   const window = { webContents: contents, isDestroyed: () => false } as unknown as BrowserWindow
-  installBrowserAddressEditMenu(window)
+  installBrowserAddressEditMenu(window, getLocale)
   const show = (props: Partial<ContextMenuParams> = {}) => contents.emit('context-menu', {}, {
     frame, isEditable: true, formControlType: 'input-text', x: 150, y: 84, menuSourceType: 'mouse',
     editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true }, ...props,
@@ -53,6 +54,18 @@ it('disables selection commands on an empty address and paste for a non-text cli
   browser.show()
   await vi.waitFor(() => expect(mock.popup).toHaveBeenCalledOnce())
   expect(['剪切', '复制', '粘贴', '全选'].map(label => item(label).enabled)).toEqual([false, false, false, false])
+})
+
+it('runs Paste from the English menu after the original window switches languages', async () => {
+  let locale: AppLocale = 'zh-CN'
+  const browser = host('page', () => locale)
+  browser.show()
+  await vi.waitFor(() => expect(item('粘贴')).toBeDefined())
+  locale = 'en-US'
+  browser.show()
+  await vi.waitFor(() => expect(item('Paste')).toBeDefined())
+  await (item('Paste').click as () => void)()
+  expect(browser.contents.paste).toHaveBeenCalledOnce()
 })
 
 it('ignores nested frames, other editable fields, and a tab or document replaced while the menu is open', async () => {

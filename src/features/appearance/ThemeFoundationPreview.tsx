@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey, MessageValues } from '@/shared/i18n';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { Button, Checkbox, Select, Switch } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
@@ -94,20 +96,20 @@ const Stack = styled.div`display: grid; gap: 10px;`;
 const Footer = styled.footer`font-size: 12px; display: grid; gap: 4px;`;
 
 const directories = [
-  { id: 'notes', name: '阅读笔记', detail: '普通目录', icon: folderIcon, assetName: 'folder-base', archived: false },
-  { id: 'gallery', name: '旅行照片', detail: '图集目录', icon: galleryIcon, assetName: 'folder-gallery', archived: false },
-  { id: 'archive', name: '旅行照片 · 年度归档', detail: '归档已开启', icon: galleryIcon, assetName: 'folder-gallery', archived: true },
-  { id: 'long', name: '一段很长的目录名称，用于观察窄空间中的截断与选中状态', detail: '普通目录', icon: folderIcon, assetName: 'folder-base', archived: false },
+  { id: 'notes', name: 'shell.themePreview.notes', detail: 'shell.themePreview.folder', icon: folderIcon, assetName: 'folder-base', archived: false },
+  { id: 'gallery', name: 'shell.themePreview.travel', detail: 'shell.themePreview.gallery', icon: galleryIcon, assetName: 'folder-gallery', archived: false },
+  { id: 'archive', name: 'shell.themePreview.archive', detail: 'shell.themePreview.archived', icon: galleryIcon, assetName: 'folder-gallery', archived: true },
+  { id: 'long', name: 'shell.themePreview.long', detail: 'shell.themePreview.folder', icon: folderIcon, assetName: 'folder-base', archived: false },
 ] as const;
 const surfaces = [
-  { surface: 'app', title: '页面底色', description: '承托整页内容' },
-  { surface: 'panel', title: '内容面板', description: '同一组内容的归属' },
-  { surface: 'elevated', title: '卡片表面', description: '独立条目与信息卡片' },
-  { surface: 'raised', title: '次级表面', description: '局部工具与摘要' },
-  { surface: 'input', title: '输入表面', description: '需要填写或编辑的位置' },
-  { surface: 'popover', title: '浮层表面', description: '菜单与弹出内容' },
+  { surface: 'app', title: 'shell.themePreview.surfaceApp', description: 'shell.themePreview.surfaceAppHelp' },
+  { surface: 'panel', title: 'shell.themePreview.surfacePanel', description: 'shell.themePreview.surfacePanelHelp' },
+  { surface: 'elevated', title: 'shell.themePreview.surfaceElevated', description: 'shell.themePreview.surfaceElevatedHelp' },
+  { surface: 'raised', title: 'shell.themePreview.surfaceRaised', description: 'shell.themePreview.surfaceRaisedHelp' },
+  { surface: 'input', title: 'shell.themePreview.surfaceInput', description: 'shell.themePreview.surfaceInputHelp' },
+  { surface: 'popover', title: 'shell.themePreview.surfacePopover', description: 'shell.themePreview.surfacePopoverHelp' },
 ] as const;
-const modes = [{ mode: 'light', label: '白天' }, { mode: 'dark', label: '夜间' }, { mode: 'system', label: '跟随系统' }] as const;
+const modes = [{ mode: 'light', label: 'shell.themePreview.day' }, { mode: 'dark', label: 'shell.themePreview.night' }, { mode: 'system', label: 'shell.themePreview.system' }] as const;
 
 interface ThemeFoundationPreviewProps {
   embedded?: boolean;
@@ -116,19 +118,21 @@ interface ThemeFoundationPreviewProps {
 
 /** Reusable preview. The application ThemeProvider remains the sole theme owner. */
 export default function ThemeFoundationPreview({ embedded = false, onBack }: ThemeFoundationPreviewProps) {
+  const { t } = useI18n();
   const controls = useContext(AppearanceControlContext);
   const view = useContext(AppearanceViewContext);
   const activePreview = useRef<ThemeOperationToken | null>(null);
   const cancel = controls?.cancel;
   const id = useId();
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
   const [selectedDirectory, setSelectedDirectory] = useState<string>('archive');
-  const [name, setName] = useState('一份清晰的阅读笔记');
+  const [titleDraft, setName] = useState<string | null>(null);
+  const name = titleDraft ?? t('shell.themePreview.sampleTitle');
   const [fieldError, setFieldError] = useState(true);
   const [checked, setChecked] = useState(true);
   const [enabled, setEnabled] = useState(true);
   const [density, setDensity] = useState('compact');
-  const [action, setAction] = useState('按钮只更新本页反馈，不操作真实资料。');
+  const [action, setAction] = useState<{ key: MessageKey; values?: MessageValues }>({ key: 'shell.themePreview.noAction' });
 
   useEffect(() => () => {
     if (activePreview.current) cancel?.(activePreview.current);
@@ -143,140 +147,140 @@ export default function ThemeFoundationPreview({ embedded = false, onBack }: The
         ...controls.selection,
         ...patch,
       });
-      setError('');
+      setError(false);
     } catch {
-      setError('未能预览，请恢复已保存外观后重试。');
+      setError(true);
     }
   };
   const restore = () => {
     if (activePreview.current) controls.cancel(activePreview.current);
     activePreview.current = null;
-    setError('');
+    setError(false);
   };
-  return <Page as="main" $surface="app" $embedded={embedded} aria-label="主题预览">
+  return <Page as="main" $surface="app" $embedded={embedded} aria-label={t('shell.themePreview.title')}>
     <Content>
-      {onBack && <Row><ThemeButton $variant="quiet" onClick={onBack}>返回外观设置</ThemeButton></Row>}
+      {onBack && <Row><ThemeButton $variant="quiet" onClick={onBack}>{t('shell.themePreview.back')}</ThemeButton></Row>}
       <Header>
         <div>
-          <ThemeText as="h1" $tone="primary">主题预览</ThemeText>
-          <ThemeText as="p" $tone="secondary">集中查看背景、文字、归档高亮和选中效果，也可以试试按钮、输入框与下拉菜单。切换配色和明暗，对照同一组内容的变化。</ThemeText>
+          <ThemeText as="h1" $tone="primary">{t('shell.themePreview.title')}</ThemeText>
+          <ThemeText as="p" $tone="secondary">{t('shell.themePreview.intro')}</ThemeText>
         </div>
-        <ThemeButton onClick={restore} disabled={!activePreview.current || controls.phase !== 'preview'}>恢复已保存外观</ThemeButton>
+        <ThemeButton onClick={restore} disabled={!activePreview.current || controls.phase !== 'preview'}>{t('shell.themePreview.restore')}</ThemeButton>
       </Header>
-      <Toolbar $surface="panel" aria-label="外观预览">
-        <ControlGroup role="group" aria-label="预览配色">
-          <ThemeText $tone="secondary">配色</ThemeText>
+      <Toolbar $surface="panel" aria-label={t('shell.themePreview.toolbar')}>
+        <ControlGroup role="group" aria-label={t('shell.themePreview.previewPalette')}>
+          <ThemeText $tone="secondary">{t('shell.themePreview.palette')}</ThemeText>
           {BUILT_IN_COLOR_THEMES.map(theme => <ThemeSelectableButton key={theme.id}
             data-selected={controls.selection.colorThemeId === theme.id} aria-pressed={controls.selection.colorThemeId === theme.id}
-            onClick={() => preview({ colorThemeId: theme.id })}>{theme.name}</ThemeSelectableButton>)}
+            onClick={() => preview({ colorThemeId: theme.id })}>{t(theme.nameKey)}</ThemeSelectableButton>)}
         </ControlGroup>
-        <ControlGroup role="group" aria-label="预览明暗模式">
-          <ThemeText $tone="secondary">明暗</ThemeText>
+        <ControlGroup role="group" aria-label={t('shell.themePreview.previewMode')}>
+          <ThemeText $tone="secondary">{t('shell.themePreview.mode')}</ThemeText>
           {modes.map(({ mode, label }) => <ThemeSelectableButton key={mode}
             data-selected={controls.selection.mode === mode} aria-pressed={controls.selection.mode === mode}
-            onClick={() => preview({ mode })}>{label}</ThemeSelectableButton>)}
+            onClick={() => preview({ mode })}>{t(label)}</ThemeSelectableButton>)}
         </ControlGroup>
       </Toolbar>
-      {error && <ErrorText role="alert">{error}</ErrorText>}
+      {error && <ErrorText role="alert">{t('shell.themePreview.error')}</ErrorText>}
       <Grid>
         <Section as="section" $surface="panel" aria-labelledby={`${id}-surfaces`}>
-          <ThemeText as="h2" id={`${id}-surfaces`}>表面与文字</ThemeText>
-          <ThemeText as="p" $tone="secondary">区域靠层次区分，正文始终优先于辅助信息。</ThemeText>
+          <ThemeText as="h2" id={`${id}-surfaces`}>{t('shell.themePreview.surfaces')}</ThemeText>
+          <ThemeText as="p" $tone="secondary">{t('shell.themePreview.surfacesHelp')}</ThemeText>
           <SurfaceGrid>
             {surfaces.map(({ surface, title, description }) => <SurfaceSample key={surface} $surface={surface}>
-              <ThemeText as="h3">{title}</ThemeText>
-              <ThemeText $tone="secondary">{description}</ThemeText>
+              <ThemeText as="h3">{t(title)}</ThemeText>
+              <ThemeText $tone="secondary">{t(description)}</ThemeText>
             </SurfaceSample>)}
           </SurfaceGrid>
           <TextSamples>
-            <ThemeText $tone="primary">正文：值得先读的内容，保持清晰。</ThemeText>
-            <ThemeText $tone="secondary">辅助：补充说明，不与主要内容争抢注意力。</ThemeText>
-            <ThemeText $tone="muted">弱信息：更新时间、数量和其他元信息。</ThemeText>
-            <ThemeText $tone="disabled">禁用：当前不可操作，与普通说明区分。</ThemeText>
-            <ThemeText $tone="accent">强调：用于关键关联，避免铺满整个页面。</ThemeText>
+            <ThemeText $tone="primary">{t('shell.themePreview.primaryText')}</ThemeText>
+            <ThemeText $tone="secondary">{t('shell.themePreview.secondaryText')}</ThemeText>
+            <ThemeText $tone="muted">{t('shell.themePreview.mutedText')}</ThemeText>
+            <ThemeText $tone="disabled">{t('shell.themePreview.disabledText')}</ThemeText>
+            <ThemeText $tone="accent">{t('shell.themePreview.accentText')}</ThemeText>
           </TextSamples>
         </Section>
         <Section as="section" $surface="panel" aria-labelledby={`${id}-selection`}>
-          <ThemeText as="h2" id={`${id}-selection`}>选择与归档状态</ThemeText>
-          <ThemeText as="p" $tone="secondary">点击选择目录；归档高亮表达目录状态，选中底色表达当前选择，二者可以同时存在。</ThemeText>
-          <DirectoryList $surface="sidebar" role="group" aria-label="示例目录">
+          <ThemeText as="h2" id={`${id}-selection`}>{t('shell.themePreview.selection')}</ThemeText>
+          <ThemeText as="p" $tone="secondary">{t('shell.themePreview.selectionHelp')}</ThemeText>
+          <DirectoryList $surface="sidebar" role="group" aria-label={t('shell.themePreview.demoFolders')}>
             {directories.map(directory => <DirectoryRow key={directory.id}
               data-selected={directory.id === selectedDirectory} aria-pressed={directory.id === selectedDirectory}
-              onClick={() => setSelectedDirectory(directory.id)} title={directory.name}>
+              onClick={() => setSelectedDirectory(directory.id)} title={t(directory.name)}>
               <ThemedDirectoryIcon src={directory.icon} assetName={directory.assetName} alt="" aria-hidden="true" />
-              <ResourceLabel className="directory-name" $archived={directory.archived}>{directory.name}</ResourceLabel>
-              <ThemeText className="directory-detail" $tone="secondary">{directory.detail}</ThemeText>
+              <ResourceLabel className="directory-name" $archived={directory.archived}>{t(directory.name)}</ResourceLabel>
+              <ThemeText className="directory-detail" $tone="secondary">{t(directory.detail)}</ThemeText>
             </DirectoryRow>)}
           </DirectoryList>
           <SelectionSummary $surface="raised" aria-live="polite">
-            <ThemeText $tone="secondary">当前选择</ThemeText>
-            <ResourceLabel $archived={selected.archived}>{selected.name}</ResourceLabel>
-            <ThemeText $tone="secondary">{selected.archived ? '归档名称使用独立颜色与较粗字重，选中后仍能辨认归档状态。' : '普通名称使用正文颜色，选中时保持可读。'}</ThemeText>
+            <ThemeText $tone="secondary">{t('shell.themePreview.selected')}</ThemeText>
+            <ResourceLabel $archived={selected.archived}>{t(selected.name)}</ResourceLabel>
+            <ThemeText $tone="secondary">{selected.archived ? t('shell.themePreview.archiveSelection') : t('shell.themePreview.normalSelection')}</ThemeText>
           </SelectionSummary>
-          <ThemeText as="p" $tone="muted">用 Tab 移动焦点，焦点圈应与选中底色同时可见。</ThemeText>
+          <ThemeText as="p" $tone="muted">{t('shell.themePreview.focusHelp')}</ThemeText>
         </Section>
         <Section as="section" $surface="panel" aria-labelledby={`${id}-controls`}>
-          <ThemeText as="h2" id={`${id}-controls`}>输入与操作</ThemeText>
-          <ThemeText as="p" $tone="secondary">试着悬停、点击或用 Tab 切换焦点，观察控件在可用、禁用和错误时的区别。</ThemeText>
+          <ThemeText as="h2" id={`${id}-controls`}>{t('shell.themePreview.controls')}</ThemeText>
+          <ThemeText as="p" $tone="secondary">{t('shell.themePreview.controlsHelp')}</ThemeText>
           <Stack>
             <FormGrid>
-              <Field><ThemeText>标题</ThemeText><ThemeInput value={name} onChange={event => setName(event.target.value)} placeholder="输入标题" /></Field>
-              <Field><ThemeText>不可编辑</ThemeText><ThemeInput value="只读示例的禁用字段" disabled /></Field>
+              <Field><ThemeText>{t('shell.themePreview.fieldTitle')}</ThemeText><ThemeInput value={name} onChange={event => setName(event.target.value)} placeholder={t('shell.themePreview.enterTitle')} /></Field>
+              <Field><ThemeText>{t('shell.themePreview.readOnly')}</ThemeText><ThemeInput value={t('shell.themePreview.readOnlySample')} disabled /></Field>
             </FormGrid>
             <Field>
-              <ThemeText>必填字段</ThemeText>
-              <ThemeInput required aria-invalid={fieldError} aria-describedby={`${id}-field-message`} placeholder="输入内容后清除错误" onChange={event => setFieldError(!event.target.value.trim())} />
-              {fieldError ? <ErrorText id={`${id}-field-message`}>请填写内容，错误同时通过边框与文字表达。</ErrorText>
-                : <ThemeText id={`${id}-field-message`} $tone="secondary">内容已填写，输入框恢复普通状态。</ThemeText>}
+              <ThemeText>{t('shell.themePreview.required')}</ThemeText>
+              <ThemeInput required aria-invalid={fieldError} aria-describedby={`${id}-field-message`} placeholder={t('shell.themePreview.enterValue')} onChange={event => setFieldError(!event.target.value.trim())} />
+              {fieldError ? <ErrorText id={`${id}-field-message`}>{t('shell.themePreview.requiredError')}</ErrorText>
+                : <ThemeText id={`${id}-field-message`} $tone="secondary">{t('shell.themePreview.valueEntered')}</ThemeText>}
             </Field>
-            <Row aria-label="操作优先级">
-              <ThemeButton $variant="primary" onClick={() => setAction(`主要操作已响应：${name.trim() || '未填写标题'}。`)}>主要操作</ThemeButton>
-              <ThemeButton $variant="secondary" onClick={() => setAction('普通操作已响应。')}>普通操作</ThemeButton>
-              <ThemeButton $variant="outline" onClick={() => setAction('描边操作已响应。')}>描边操作</ThemeButton>
-              <ThemeButton $variant="quiet" onClick={() => setAction('轻量操作已响应。')}>轻量操作</ThemeButton>
-              <ThemeButton $variant="danger" onClick={() => setAction('危险操作样式已检查，没有删除任何内容。')}>危险操作</ThemeButton>
-              <ThemeButton disabled>不可操作</ThemeButton>
+            <Row aria-label={t('shell.themePreview.actions')}>
+              <ThemeButton $variant="primary" onClick={() => setAction({ key: 'shell.themePreview.primaryFeedback', values: { name: name.trim() || t('shell.themePreview.noTitle') } })}>{t('shell.themePreview.primary')}</ThemeButton>
+              <ThemeButton $variant="secondary" onClick={() => setAction({ key: 'shell.themePreview.secondaryFeedback' })}>{t('shell.themePreview.secondary')}</ThemeButton>
+              <ThemeButton $variant="outline" onClick={() => setAction({ key: 'shell.themePreview.outlineFeedback' })}>{t('shell.themePreview.outline')}</ThemeButton>
+              <ThemeButton $variant="quiet" onClick={() => setAction({ key: 'shell.themePreview.quietFeedback' })}>{t('shell.themePreview.quiet')}</ThemeButton>
+              <ThemeButton $variant="danger" onClick={() => setAction({ key: 'shell.themePreview.dangerFeedback' })}>{t('shell.themePreview.danger')}</ThemeButton>
+              <ThemeButton disabled>{t('shell.themePreview.disabled')}</ThemeButton>
             </Row>
-            <ThemeText as="p" $tone="secondary" role="status">{action}</ThemeText>
+            <ThemeText as="p" $tone="secondary" role="status">{t(action.key, action.values)}</ThemeText>
           </Stack>
         </Section>
         <Section as="section" $surface="panel" aria-labelledby={`${id}-states`}>
-          <ThemeText as="h2" id={`${id}-states`}>常见控件与反馈</ThemeText>
-          <ThemeText as="p" $tone="secondary">查看勾选、开关和下拉效果；成功、警告和错误各有清楚的颜色与说明。</ThemeText>
+          <ThemeText as="h2" id={`${id}-states`}>{t('shell.themePreview.feedback')}</ThemeText>
+          <ThemeText as="p" $tone="secondary">{t('shell.themePreview.feedbackHelp')}</ThemeText>
           <Stack>
             <Row>
-              <Checkbox checked={checked} onChange={event => setChecked(Boolean(event.target.checked))}>选择内容</Checkbox>
-              <Switch checked={enabled} onChange={setEnabled} aria-label="示例开关" size="small" />
-              <ThemeText $tone="secondary">{enabled ? '已启用' : '已停用'}</ThemeText>
-              <Button theme="solid" size="small" onClick={() => setAction('附加操作已响应。')}>附加操作</Button>
+              <Checkbox checked={checked} onChange={event => setChecked(Boolean(event.target.checked))}>{t('shell.themePreview.selectContent')}</Checkbox>
+              <Switch checked={enabled} onChange={setEnabled} aria-label={t('shell.themePreview.switch')} size="small" />
+              <ThemeText $tone="secondary">{enabled ? t('shell.themePreview.enabled') : t('shell.themePreview.off')}</ThemeText>
+              <Button theme="solid" size="small" onClick={() => setAction({ key: 'shell.themePreview.extraFeedback' })}>{t('shell.themePreview.extra')}</Button>
             </Row>
             <Field>
-              <ThemeText id={`${id}-select-label`}>打开下拉查看浮层</ThemeText>
+              <ThemeText id={`${id}-select-label`}>{t('shell.themePreview.dropdown')}</ThemeText>
               <Select value={density} onChange={value => setDensity(String(value))} aria-labelledby={`${id}-select-label`} size="small" style={{ width: '100%' }}
-                optionList={[{ value: 'compact', label: '紧凑列表' }, { value: 'comfortable', label: '舒适列表' }, { value: 'unavailable', label: '不可用选项', disabled: true }]} />
+                optionList={[{ value: 'compact', label: t('shell.themePreview.compact') }, { value: 'comfortable', label: t('shell.themePreview.comfortable') }, { value: 'unavailable', label: t('shell.themePreview.optionUnavailable'), disabled: true }]} />
             </Field>
-            <StatusLine $tone="success">已完成 · 成功提示保留独立语义。</StatusLine>
-            <StatusLine $tone="warning">需要留意 · 提示当前限制和下一步。</StatusLine>
-            <StatusLine $tone="danger">操作失败 · 错误不只依靠颜色表达。</StatusLine>
-            <StatusLine $tone="info">信息说明 · 补充当前状态的上下文。</StatusLine>
+            <StatusLine $tone="success">{t('shell.themePreview.success')}</StatusLine>
+            <StatusLine $tone="warning">{t('shell.themePreview.warning')}</StatusLine>
+            <StatusLine $tone="danger">{t('shell.themePreview.failure')}</StatusLine>
+            <StatusLine $tone="info">{t('shell.themePreview.info')}</StatusLine>
           </Stack>
         </Section>
       </Grid>
       <Section as="section" $surface="panel" aria-labelledby={`${id}-menu`}>
-        <ThemeText as="h2" id={`${id}-menu`}>菜单状态</ThemeText>
-        <ThemeText as="p" $tone="secondary">普通操作、危险操作与禁用项各自清楚；禁用项悬停时保持原状态。以下操作只显示示例反馈。</ThemeText>
+        <ThemeText as="h2" id={`${id}-menu`}>{t('shell.themePreview.menu')}</ThemeText>
+        <ThemeText as="p" $tone="secondary">{t('shell.themePreview.menuHelp')}</ThemeText>
         <ContextMenu className="directory-context-menu" style={{ maxWidth: 360 }} items={[
-          { key: 'open', label: '打开示例', onClick: () => setAction('菜单中的普通操作已响应。') },
-          { key: 'unavailable', label: '当前不可用', disabled: true },
+          { key: 'open', label: t('shell.themePreview.openSample'), onClick: () => setAction({ key: 'shell.themePreview.menuFeedback' }) },
+          { key: 'unavailable', label: t('shell.themePreview.unavailable'), disabled: true },
           { key: 'divider', type: 'divider' },
-          { key: 'delete', label: '删除示例', danger: true, onClick: () => setAction('危险菜单样式已检查，没有删除任何内容。') },
-          { key: 'disabled-delete', label: '不可用的危险操作', danger: true, disabled: true },
+          { key: 'delete', label: t('shell.themePreview.deleteSample'), danger: true, onClick: () => setAction({ key: 'shell.themePreview.menuDangerFeedback' }) },
+          { key: 'disabled-delete', label: t('shell.themePreview.deleteDisabled'), danger: true, disabled: true },
         ]} />
-        <ThemeText as="p" $tone="secondary">{action}</ThemeText>
+        <ThemeText as="p" $tone="secondary">{t(action.key, action.values)}</ThemeText>
       </Section>
       <Footer>
-        <ThemeText $tone="secondary">此处切换仅作临时预览，并沿用你的自定义颜色；恢复或离开本页会回到已保存外观。要保留配色，请在外观设置中保存。示例操作不会修改真实资料。</ThemeText>
-        <ThemeText $tone="muted">侧栏毛玻璃效果请结合实际工作区观察。图片、视频和网页内容保留原色。</ThemeText>
+        <ThemeText $tone="secondary">{t('shell.themePreview.tempNote')}</ThemeText>
+        <ThemeText $tone="muted">{t('shell.themePreview.materialsNote')}</ThemeText>
       </Footer>
     </Content>
   </Page>;

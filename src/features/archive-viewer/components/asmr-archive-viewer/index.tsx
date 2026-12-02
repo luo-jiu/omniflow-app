@@ -22,7 +22,10 @@ import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
 import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
-import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { MessageKey } from '@/shared/i18n';
+import { useLiveI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
@@ -87,16 +90,6 @@ const VIEW_META_VIEWER_STATE_LEGACY_KEY = '__omniflow_viewer_state_v1';
 const VIEW_META_ASMR_ARCHIVE_READER_KEY = 'asmrArchiveReader';
 const VIEW_META_ASMR_ARCHIVE_READER_LEGACY_KEY = 'asmr_archive_reader';
 const REMOTE_PROGRESS_SYNC_INTERVAL_MS = 200;
-
-function normalizeArchiveTitle(fileName?: string | null): string {
-  const raw = String(fileName || '').trim();
-  if (!raw) return 'ASMR 归档';
-  if (raw.startsWith('ASMR 归档 ·')) {
-    const stripped = raw.replace(/^ASMR 归档 ·\s*/u, '').trim();
-    if (stripped) return stripped;
-  }
-  return raw;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -282,6 +275,8 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
+  const { t, translate } = useLiveI18n();
+  const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 275,
@@ -291,7 +286,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const isCompact = viewMode === 'compact';
   const isList = viewMode === 'list';
   const canSelectCards = viewMode !== 'grid';
-  const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
+  const title = fileName || t('viewer.kind.asmrArchive');
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const fileLabelMenuItems = useFileLabelMenuItems();
@@ -299,7 +294,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   const [cards, setCards] = useState<AsmrArchiveCard[]>([]);
   const cardScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
   const loadedCardsScope = useRef<string | null>(null);
@@ -371,14 +366,14 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         tabTypeLabel: 'ASMR',
         returnTarget: {
           fileUrl,
-          fileName: fileName || title,
+          fileName: fileName ?? null,
           fileType: 'asmr_archive',
           nodeId: folderNodeId,
           tabTypeLabel: 'ASMR-ARCHIVE',
         },
       },
     );
-  }, [fileName, fileUrl, folderNodeId, libraryId, setFileUrl, title]);
+  }, [fileName, fileUrl, folderNodeId, libraryId, setFileUrl]);
 
   const openRenameDialog = useCallback((card: AsmrArchiveCard) => {
     setRenameTargetCard(card);
@@ -393,7 +388,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     }
     const nextName = renameInput.trim();
     if (!nextName) {
-      Toast.warning('名称不能为空');
+      Toast.warning(t('files.feedback.nameRequired'));
       return;
     }
     if (nextName === renameTargetCard.title) {
@@ -414,56 +409,48 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
           ? { ...card, title: nextName }
           : card
       )));
-      Toast.success('重命名成功');
+      Toast.success(translate('request.rename.succeeded'));
       setRenameDialogVisible(false);
       setRenameTargetCard(null);
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error('ASMR 归档卡片重命名失败:', error);
-      Toast.error(error?.message || '重命名失败');
+      Toast.error(localizeApiError(error, translate, translate('request.rename.failed')));
     } finally {
       setRenameSubmitting(false);
     }
-  }, [libraryId, renameInput, renameTargetCard]);
+  }, [libraryId, renameInput, renameTargetCard, t, translate]);
 
   const handleDeleteCard = useCallback((card: AsmrArchiveCard) => {
     if (!libraryId) {
-      Toast.error('当前库参数异常');
+      Toast.error(t('files.properties.libraryInvalid'));
       return;
     }
-    openCompactConfirm({
-      title: '确认删除',
-      content: `确认将「${card.title || '未命名目录'}」移入回收站吗？`,
-      okButtonProps: { theme: 'solid', type: 'danger' },
-      okText: '删除',
-      cancelText: '取消',
-      centered: true,
-      onOk: async () => {
-        try {
-          const result = await softDeleteNodeSubtree({
-            accountScope,
-            ancestorId: card.id,
-            libraryId,
-          });
-          result.deletedNodeIds.forEach(closeTabByNodeId);
-          setCards(prev => prev.filter(item => item.id !== card.id));
-          setSelectedCardId(prev => (prev === card.id ? null : prev));
-          setTotal(prev => Math.max(prev - 1, 0));
-          if (
-            result.draftCleanupFailed
-            || result.viewerSessionCleanupFailed
-            || result.subtreeCollectionFailed
-          ) {
-            Toast.warning('已移入回收站，但本地恢复数据可能未完整清理');
-          } else {
-            Toast.success('已移入回收站');
-          }
-        } catch (error: any) {
-          runtimeLogger.error('删除 ASMR 归档卡片失败:', error);
-          Toast.error(error?.message || '删除失败');
+    confirmTrash({ name: card.title, emptyName: 'archive.delete.unnamedFolder' }, async () => {
+      try {
+        const result = await softDeleteNodeSubtree({
+          accountScope,
+          ancestorId: card.id,
+          libraryId,
+        });
+        result.deletedNodeIds.forEach(closeTabByNodeId);
+        setCards(prev => prev.filter(item => item.id !== card.id));
+        setSelectedCardId(prev => (prev === card.id ? null : prev));
+        setTotal(prev => Math.max(prev - 1, 0));
+        if (
+          result.draftCleanupFailed
+          || result.viewerSessionCleanupFailed
+          || result.subtreeCollectionFailed
+        ) {
+          Toast.warning(translate('files.feedback.trashLocalCleanup'));
+        } else {
+          Toast.success(translate('files.feedback.trashOne'));
         }
-      },
+      } catch (error) {
+        runtimeLogger.error('删除 ASMR 归档卡片失败:', error);
+        Toast.error(localizeApiError(error, translate, translate('archive.delete.failed')));
+      }
     });
-  }, [accountScope, closeTabByNodeId, libraryId]);
+  }, [accountScope, closeTabByNodeId, confirmTrash, libraryId, t, translate]);
 
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: AsmrArchiveCard) => {
     if (!libraryId) return;
@@ -471,34 +458,34 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     const items: ViewerMenuItem[] = [
       {
         key: 'rename',
-        label: '重命名',
+        label: t('files.menu.rename'),
         actionIcon: 'rename',
         onClick: () => openRenameDialog(card),
       },
       {
         key: 'locate-in-tree',
-        label: '在目录树中定位',
+        label: t('tags.results.reveal'),
         actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
       },
       ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
-        label: '属性',
+        label: t('files.menu.properties'),
         actionIcon: 'props',
         onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); },
       },
       { type: 'divider', key: 'before-delete' },
       {
         key: 'delete',
-        label: '删除',
+        label: t('files.menu.delete'),
         actionIcon: 'delete',
         danger: true,
         onClick: () => handleDeleteCard(card),
       },
     ];
     openMenu(event, items);
-  }, [canSelectCards, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties]);
+  }, [canSelectCards, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -752,7 +739,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     } catch (loadError) {
       runtimeLogger.error('加载 ASMR 归档分页失败:', loadError);
       if (requestId !== requestIdRef.current) return;
-      setError('加载归档失败');
+      setError('archive.state.loadFailed');
       if (!append) {
         setCards([]);
       }
@@ -810,7 +797,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
 
     if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId) {
       setCards([]);
-      setError('归档参数异常');
+      setError('archive.state.invalid');
       setListLoading(false);
       setLoadingMore(false);
       setTotal(0);
@@ -994,9 +981,9 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         {listLoading ? (
           <div className="state-wrap" />
         ) : error ? (
-          <div className="state-wrap state-error">{error}</div>
+          <div className="state-wrap state-error">{t(error)}</div>
         ) : cards.length === 0 ? (
-          <div className="state-wrap">当前归档下暂无可展示的 ASMR 集合</div>
+          <div className="state-wrap">{t('archive.state.emptyAsmr')}</div>
         ) : (
           <>
             <div className="cards-grid">
@@ -1082,7 +1069,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                               </span>
                             ))
                           ) : (
-                            <span className="card-tag-empty">暂无标签</span>
+                            <span className="card-tag-empty">{t('archive.card.noTags')}</span>
                           )}
                         </div>
                       </div>
@@ -1100,7 +1087,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
             </div>
             {loadingMore && (
               <div className="state-wrap">
-                <Spin size="middle" tip="加载更多中..." />
+                <Spin size="middle" tip={t('archive.state.loadingMore')} />
               </div>
             )}
             <div ref={sentinelRef} style={{ height: 1, width: '100%' }} />
@@ -1108,10 +1095,10 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         )}
       </section>
 
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('archive.menu.actions')} />
 
       <Modal
-        title="重命名"
+        title={t('files.menu.rename')}
         visible={renameDialogVisible}
         onCancel={() => {
           if (renameSubmitting) return;
@@ -1121,15 +1108,18 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         onOk={() => {
           void handleRenameSubmit();
         }}
-        okText="保存"
-        cancelText="取消"
+        okText={t('viewer.action.save')}
+        cancelText={t('common.cancel')}
+        okButtonProps={{ 'aria-label': t('viewer.action.save') }}
+        cancelButtonProps={{ 'aria-label': t('common.cancel') }}
         confirmLoading={renameSubmitting}
         centered
       >
         <Input
           value={renameInput}
           onChange={setRenameInput}
-          placeholder="请输入新名称"
+          placeholder={t('archive.rename.placeholder')}
+          aria-label={t('archive.rename.placeholder')}
           maxLength={255}
           autoFocus
           onEnterPress={() => {
@@ -1140,7 +1130,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         />
       </Modal>
 
-      <ArchiveViewModeSwitch active={active} label="ASMR 归档" title={title} mode={viewMode} onChange={changeViewMode} />
+      <ArchiveViewModeSwitch active={active} label={t('viewer.kind.asmrArchive')} title={title} mode={viewMode} onChange={changeViewMode} />
     </AsmrArchiveViewerWrapper>
   );
 };

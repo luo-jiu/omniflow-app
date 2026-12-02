@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, Select } from '@douyinfe/semi-ui';
+import { Modal } from '@douyinfe/semi-ui';
 import { IconCrossStroked } from '@douyinfe/semi-icons';
 import styled from 'styled-components';
 import { CompactSelect } from '@/components/ui/compact-select';
@@ -9,6 +9,8 @@ import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 import { splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
 import { formatSize } from '@/utils/formatSize';
+import { useI18n } from '@/shared/i18n/react';
+import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckFailureReason } from '@/shared/upload-confirm-overlay';
 import type {
   OverlayFileSummary,
   OverlayStorageProvider,
@@ -28,7 +30,7 @@ interface UploadConfirmModalProps {
   targetNode: OverlayTargetNode | null;
   title?: string;
   loading?: boolean;
-  error?: { storageProvider: string; message: string };
+  error?: { storageProvider: string; message: string; reason?: UploadProviderCheckFailureReason };
   onConfirm: (storageProvider: string) => void;
   onProviderChange?: (storageProvider: string) => void;
   onCancel: () => void;
@@ -36,10 +38,17 @@ interface UploadConfirmModalProps {
 
 const PREVIEW_FILE_COUNT = 3;
 const PROVIDER_STATUS_TEXT = {
-  ok: '可用',
-  error: '不可用',
-  unknown: '待检测',
-  checking: '检测中',
+  ok: 'upload.confirm.available',
+  error: 'upload.confirm.unavailable',
+  unknown: 'upload.confirm.unchecked',
+  checking: 'upload.confirm.checking',
+} as const;
+
+const CHECK_FAILURE_TEXT = {
+  unverified: 'upload.confirm.checkFailed',
+  unavailable: 'upload.confirm.providerUnavailable',
+  'target-changed': 'upload.confirm.targetChanged',
+  'select-provider': 'upload.confirm.selectProvider',
 } as const;
 
 const archiveExtensions = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'tbz2', 'txz', 'zst']);
@@ -258,13 +267,14 @@ function StorageProviderLabel({
   checking?: boolean;
   showCheck?: boolean;
 }) {
+  const { t } = useI18n();
   const status = checking ? 'checking' : provider.healthStatus ?? 'unknown';
-  const alias = formatStorageProviderAlias(provider, defaultProvider);
+  const alias = formatStorageProviderAlias(provider, defaultProvider, t);
   return (
     <ProviderLabel data-status={status}>
       <span className="upload-provider-icon"><OutlineIcon name="database" inheritColor /></span>
       <span className="upload-provider-name" title={alias}>{alias}</span>
-      <span className="upload-provider-status">{PROVIDER_STATUS_TEXT[status]}</span>
+      <span className="upload-provider-status">{t(PROVIDER_STATUS_TEXT[status])}</span>
       {showCheck && (
         <span className="upload-provider-check"><OutlineIcon name="confirm" variant="rounded" inheritColor /></span>
       )}
@@ -278,8 +288,8 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
   fileSummaries,
   okText,
   providers,
-  taskLabel = '文件',
-  targetLabel = '上传目录',
+  taskLabel,
+  targetLabel,
   targetNode,
   title,
   loading = false,
@@ -288,6 +298,7 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
   onProviderChange,
   onCancel,
 }) => {
+  const { locale, t } = useI18n();
   const id = React.useId();
   const fileListId = `${id}-files`;
   const providerLabelId = `${id}-provider`;
@@ -299,7 +310,9 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
     ?? providers.find(provider => provider.alias === defaultProvider)
     ?? providers[0];
   const selectedAlias = selectedProvider?.alias ?? '';
-  const validationMessage = error?.storageProvider === selectedAlias ? error?.message : undefined;
+  const currentError = error?.storageProvider === selectedAlias ? error : undefined;
+  const checkReason = currentError?.reason ?? (currentError?.message === UPLOAD_PROVIDER_CHECK_FAILED ? 'unverified' : undefined);
+  const validationMessage = checkReason ? t(CHECK_FAILURE_TEXT[checkReason]) : currentError?.message;
   const { entries, hasFolder, folderName, totalBytes } = React.useMemo(() => {
     const entries = fileSummaries.map(file => ({
       file,
@@ -317,6 +330,9 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
   const shownEntries = expanded ? entries : entries.slice(0, PREVIEW_FILE_COUNT);
   const showSummary = entries.length > 1 || hasFolder;
   const canConfirm = Boolean(selectedAlias) && !loading;
+  const count = entries.length;
+  const summaryCount = taskLabel ? t('upload.confirm.totalCustom', { count, unit: taskLabel }) : t('upload.confirm.totalFiles', { count });
+  const folderCount = taskLabel ? t('upload.confirm.customCount', { count, unit: taskLabel }) : t('upload.confirm.fileCount', { count });
 
   return (
     <>
@@ -324,14 +340,14 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
       <Modal
         className="directory-tree-compact-modal directory-tree-upload-modal"
         closeIcon={<IconCrossStroked size="small" />}
-        title={title ?? (hasFolder ? '上传文件夹' : '上传文件')}
+        title={title ?? (hasFolder ? t('upload.confirm.titleFolder') : t('upload.confirm.titleFiles'))}
         visible={visible}
         onOk={() => { if (canConfirm) onConfirm(selectedAlias); }}
         onCancel={onCancel}
         confirmLoading={loading}
         okButtonProps={{ disabled: !canConfirm }}
-        okText={loading ? '检查存储桶…' : okText ?? '上传'}
-        cancelText="取消"
+        okText={loading ? t('upload.confirm.checkBucket') : okText ?? t('upload.confirm.confirm')}
+        cancelText={t('upload.confirm.close')}
         maskClosable={false}
         centered
         width={456}
@@ -345,11 +361,11 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
                   {folderName && <span className="upload-summary-folder-icon"><OutlineIcon name="folder" inheritColor /></span>}
                   <div>
                     <span className="upload-summary-name">
-                      {folderName ?? `共 ${entries.length} 个${taskLabel}`}
+                      {folderName ?? summaryCount}
                     </span>
                     <span className="upload-summary-meta">
-                      {folderName ? `${entries.length} 个${taskLabel} · ` : ' · '}
-                      {formatSize(totalBytes)}
+                      {folderName ? `${folderCount} · ` : ' · '}
+                      {formatSize(totalBytes, locale)}
                     </span>
                   </div>
                 </div>
@@ -361,14 +377,14 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
                     aria-controls={fileListId}
                     onClick={() => setExpanded(value => !value)}
                   >
-                    {expanded ? '收起清单' : '查看全部'}
+                    {expanded ? t('upload.confirm.collapseFiles') : t('upload.confirm.showAll')}
                   </button>
                 )}
               </div>
             )}
             <ul
               id={fileListId}
-              aria-label="已选文件"
+              aria-label={t('upload.confirm.selectedFiles')}
               tabIndex={expanded ? 0 : undefined}
               className={`upload-files${expanded ? ' upload-files-expanded' : ''}${folderName ? ' upload-files-folder' : ''}`}
             >
@@ -385,7 +401,7 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
                       <OutlineIcon name={uploadFileIcons[kind]} inheritColor />
                     </span>
                     <span className="upload-file-name" title={relativeName}>{relativeName}</span>
-                    <span className="upload-summary-meta">{formatSize(file.size)}</span>
+                    <span className="upload-summary-meta">{formatSize(file.size, locale)}</span>
                   </li>
                 );
               })}
@@ -394,7 +410,7 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
           <div className="upload-destination">
             {targetNode && (
               <div>
-                <span className="upload-field-label">{targetLabel}</span>
+                <span className="upload-field-label">{targetLabel ?? t('upload.confirm.folder')}</span>
                 <div className="upload-directory-path">
                   <OutlineIcon name="folder" />
                   <span>{targetNode.path}</span>
@@ -402,14 +418,14 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
               </div>
             )}
             <div>
-              <span id={providerLabelId} className="upload-field-label">存储桶</span>
+              <span id={providerLabelId} className="upload-field-label">{t('upload.confirm.bucket')}</span>
               <CompactSelect
                 aria-labelledby={providerLabelId}
                 aria-errormessage={validationMessage ? providerErrorId : undefined}
                 aria-invalid={Boolean(validationMessage)}
                 value={selectedAlias}
                 disabled={loading || providers.length === 0}
-                placeholder="选择存储桶"
+                placeholder={t('upload.confirm.chooseBucket')}
                 maxHeight={180}
                 onChange={value => {
                   if (typeof value !== 'string') return;
@@ -419,13 +435,13 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
                 renderSelectedItem={() => selectedProvider && (
                   <StorageProviderLabel provider={selectedProvider} defaultProvider={defaultProvider} checking={loading} />
                 )}
-              >
-                {providers.map(provider => (
-                  <Select.Option key={provider.alias} value={provider.alias} showTick={false}>
-                    <StorageProviderLabel provider={provider} defaultProvider={defaultProvider} showCheck />
-                  </Select.Option>
-                ))}
-              </CompactSelect>
+                optionList={providers.map(provider => ({
+                  key: provider.alias,
+                  value: provider.alias,
+                  showTick: false,
+                  label: <StorageProviderLabel provider={provider} defaultProvider={defaultProvider} showCheck />,
+                }))}
+              />
               {validationMessage && (
                 <p id={providerErrorId} className="upload-provider-error" role="alert">{validationMessage}</p>
               )}

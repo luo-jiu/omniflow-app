@@ -9,6 +9,7 @@ import AgentWorkspace from './AgentWorkspace';
 import AgentContextUsage from './components/AgentContextUsage';
 import AIModelSettingsControl from '@/features/ai-services/components/AIModelSettingsControl';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
+import { I18nProvider } from '@/shared/i18n/react';
 
 const mocks = vi.hoisted(() => ({
   organize: vi.fn(), updateSessionInfo: vi.fn(), stop: vi.fn(),
@@ -374,6 +375,35 @@ describe('AgentWorkspace', () => {
     expect(mocks.refreshGroups).toHaveBeenCalledOnce();
     expect(permissionTrigger().props.disabled).toBe(false);
     expect(permissionTrigger().props['aria-label']).toBe('Agent 权限模式：完全访问');
+  });
+
+  it('keeps the open composer and permission selection intact across a language change', async () => {
+    currentSession.draft = '草稿 原文';
+    const workspace = (locale: 'zh-CN' | 'en-US') => (
+      <I18nProvider locale={locale}><AgentWorkspace {...workspaceProps} /></I18nProvider>
+    );
+    await act(async () => { renderer = TestRenderer.create(workspace('zh-CN')); });
+    const input = renderer!.root.findByProps({ 'aria-label': 'Agent 输入' });
+    act(() => renderer!.root.findByType(Popover).props.onVisibleChange(true));
+
+    act(() => renderer!.update(workspace('en-US')));
+    expect(renderer!.root.findByProps({ 'aria-label': 'Agent message' })).toBe(input);
+    expect(input.props.value).toBe('草稿 原文');
+    expect(renderer!.root.findByProps({ 'aria-label': 'Stop Agent' })).toBeTruthy();
+    expect(renderer!.root.findByProps({ role: 'menu', 'aria-label': 'Agent permission mode' })).toBeTruthy();
+    const fullAccess = renderer!.root.findAllByProps({ role: 'menuitemradio' }).at(-1)!;
+    expect(fullAccess.findByType('span').children).toEqual(['Full access']);
+    expect(mocks.organize).not.toHaveBeenCalled();
+    expect(currentSession.submit).not.toHaveBeenCalled();
+
+    const updated = { ...summary('session-a'), permissionMode: 'full-access' as const, revision: 2 };
+    mocks.organize.mockResolvedValueOnce(updated);
+    await act(async () => { fullAccess.props.onClick(); });
+    expect(mocks.organize).toHaveBeenCalledWith(ownerScope, 3, 'session-a', {
+      revision: 1, groupId: null, permissionMode: 'full-access',
+    });
+    expect(mocks.updateSessionInfo).toHaveBeenCalledWith(updated);
+    expect(renderer!.root.findByProps({ 'aria-label': 'Agent permission mode: Full access' })).toBeTruthy();
   });
 
   it('keeps the authoritative value on failure and releases saving so the user can retry', async () => {

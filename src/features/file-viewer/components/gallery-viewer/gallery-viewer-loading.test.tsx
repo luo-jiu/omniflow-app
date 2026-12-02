@@ -2,6 +2,8 @@ import type { ComponentProps } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import OutlineIcon from '@/components/ui/outline-icon';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import GalleryViewer from './index';
 
 const { batchGetFileLinks, fetchGalleryThumbnail } = vi.hoisted(() => ({
@@ -45,15 +47,19 @@ const frames = new Map<number, FrameRequestCallback>();
 let frameId = 0;
 let viewer: TestRenderer.ReactTestRenderer;
 
-function gallery(reloadToken = 0) {
-  return <GalleryViewer
-    accountScope={null}
-    contentRevision={null}
-    folderNodeId={40}
-    libraryId={3}
-    reloadToken={reloadToken}
-    tabId="gallery-loading-test"
-  />;
+function gallery(reloadToken = 0, locale: AppLocale = 'zh-CN') {
+  return (
+    <I18nProvider locale={locale}>
+      <GalleryViewer
+        accountScope={null}
+        contentRevision={null}
+        folderNodeId={40}
+        libraryId={3}
+        reloadToken={reloadToken}
+        tabId="gallery-loading-test"
+      />
+    </I18nProvider>
+  );
 }
 
 function advanceFrame() {
@@ -88,10 +94,11 @@ function failThumbnail() {
   image.props.onError(imageEvent(image.props.src));
 }
 
-function retryButton() {
+function retryButton(label = `重试加载 ${imageName}`) {
   const retry = viewer.root.findAllByType('button')
-    .find(button => button.props['aria-label'] === `重试加载 ${imageName}`);
+    .find(button => button.props['aria-label'] === label);
   if (!retry) throw new Error('Missing accessible image retry button');
+  expect(retry.props.title).toBe(label);
   return retry;
 }
 
@@ -180,6 +187,48 @@ it('offers an accessible single-image retry when the fresh link also fails', asy
   expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[failedNodeId], [failedNodeId]]);
   expect(thumbnail().props.src).toBe(imageUrl(failedNodeId, 3));
   expect(thumbnail('相邻图片.png').props.src).toBe(imageUrl(42));
+});
+
+it('localizes a failed server thumbnail and retries the same thumbnail node in English', async () => {
+  fetchGalleryThumbnail.mockImplementation(async (_libraryId, id) => {
+    if (id === failedNodeId) throw new Error('Fixture thumbnail unavailable');
+    return null;
+  });
+  await act(async () => viewer.update(gallery(1)));
+  expect(retryButton().props['data-file-label-node-id']).toBe(failedNodeId);
+  fetchGalleryThumbnail.mockClear().mockResolvedValue(new Blob(['small image'], { type: 'image/jpeg' }));
+
+  act(() => viewer.update(gallery(1, 'en-US')));
+  const retry = retryButton('Retry loading 封面.png');
+  expect(retry.props['data-file-label-node-id']).toBe(failedNodeId);
+  expect(fetchGalleryThumbnail).not.toHaveBeenCalled();
+  await act(async () => retry.props.onClick());
+  expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, failedNodeId]]);
+  expect(thumbnail().props.src).toMatch(/^blob:/);
+
+  batchGetFileLinks.mockClear();
+  await act(async () => viewer.root.findByProps({ title: imageName }).props.onClick());
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[failedNodeId]]);
+  expect(viewer.root.findByProps({ className: 'gallery-detail-image' }).props.src).toBe(imageUrl(failedNodeId));
+});
+
+it('localizes the detail retry in place and re-signs the same original node', async () => {
+  await act(async () => viewer.root.findByProps({ title: imageName }).props.onClick());
+  const detailImage = () => viewer.root.findByProps({ className: 'gallery-detail-image' });
+  batchGetFileLinks.mockResolvedValueOnce(new Map([[failedNodeId, imageUrl(failedNodeId, 2)]]));
+  await act(async () => detailImage().props.onError());
+  act(() => detailImage().props.onError());
+  expect(retryButton().props.className).toBe('gallery-tool-button');
+
+  batchGetFileLinks.mockClear().mockResolvedValueOnce(new Map([[failedNodeId, imageUrl(failedNodeId, 3)]]));
+  act(() => viewer.update(gallery(0, 'en-US')));
+  const retry = retryButton('Retry loading 封面.png');
+  expect(retry.props.className).toBe('gallery-tool-button');
+  expect(batchGetFileLinks).not.toHaveBeenCalled();
+  await act(async () => retry.props.onClick());
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[failedNodeId]]);
+  expect(detailImage().props.src).toBe(imageUrl(failedNodeId, 3));
+  expect(detailImage().props.alt).toBe(imageName);
 });
 
 it('can retry an image that the batch link response omitted', async () => {

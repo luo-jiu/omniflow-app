@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import styled from 'styled-components';
@@ -37,6 +38,7 @@ export default function AgentSessionGroupEditor({ group, onSave, onDelete, onCan
   onSave: (input: AgentSessionGroupInput) => Promise<void>;
   onDelete?: () => void; onCancel: () => void;
 }) {
+  const { t } = useI18n();
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const [name, setName] = React.useState(group?.name || '');
   const [saving, setSaving] = React.useState(false);
@@ -44,8 +46,8 @@ export default function AgentSessionGroupEditor({ group, onSave, onDelete, onCan
   const [visible, setVisible] = React.useState(false);
   // Open after StrictMode's mount replay so Semi can retain its portal.
   React.useEffect(() => { setVisible(true); }, []);
-  return <CompactModal visible={workspaceActive && visible} title={group ? '会话组设置' : '新建会话组'} width={420} onCancel={onCancel}
-    okText="保存" confirmLoading={saving} okButtonProps={{ disabled: !name.trim() || saving }} onOk={async () => {
+  return <CompactModal visible={workspaceActive && visible} title={group ? t('agent.sessions.groupSettings') : t('agent.sessions.newGroup')} width={420} onCancel={onCancel}
+    okText={t('agent.sessions.save')} confirmLoading={saving} okButtonProps={{ disabled: !name.trim() || saving }} onOk={async () => {
       setSaving(true); setError('');
       try {
         await onSave({
@@ -53,13 +55,13 @@ export default function AgentSessionGroupEditor({ group, onSave, onDelete, onCan
           name, directories: group?.directories || [], access: group?.access || 'read',
         });
       }
-      catch (reason) { setError(reason instanceof Error ? reason.message : '保存失败'); }
+      catch (reason) { setError(reason instanceof Error ? reason.message : t('agent.sessions.saveFailed')); }
       finally { setSaving(false); }
     }}>
     <Fields>
-      <label>组名<input autoFocus maxLength={48} value={name} disabled={saving} onChange={event => setName(event.target.value)} /></label>
+      <label>{t('agent.sessions.groupName')}<input autoFocus maxLength={48} value={name} disabled={saving} onChange={event => setName(event.target.value)} /></label>
       {error ? <div role="alert">{error}</div> : null}
-      {group && onDelete ? <button className="group-delete" type="button" disabled={saving} onClick={onDelete}><OutlineIcon name="trash" />删除会话组</button> : null}
+      {group && onDelete ? <button className="group-delete" type="button" disabled={saving} onClick={onDelete}><OutlineIcon name="trash" />{t('agent.workspace.deleteGroup')}</button> : null}
     </Fields>
   </CompactModal>;
 }

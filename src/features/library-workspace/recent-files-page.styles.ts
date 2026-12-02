@@ -25,7 +25,16 @@ export const RecentScroll = styled.div`
   flex: 1;
   overflow: auto;
   padding: 12px 10px;
-  h2 { margin: 0 8px 10px; font-size: 15px; line-height: 22px; }
+  .recent-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding-inline: 8px;
+    margin-bottom: 10px;
+  }
+  h2 { margin: 0; font-size: 15px; line-height: 22px; }
+  .recent-heading > span { font-size: 12px; color: var(--app-text-secondary); white-space: nowrap; }
   .recent-empty { margin: auto; font-size: 13px; color: var(--app-text-secondary); }
 `;
 

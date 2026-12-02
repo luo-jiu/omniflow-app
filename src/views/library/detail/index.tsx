@@ -2,6 +2,9 @@ import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace
 import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
 import RecentFilesPage from '@/features/library-workspace/RecentFilesPage';
 import { invalidateRecentFileMetadata } from '@/features/file-viewer/services/recent-files';
+import { useI18n } from '@/shared/i18n/react';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { DirectorySectionAction } from '@/features/file-explorer/components/directory-tree/DirectorySection';
 import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspace-file-transfer';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
@@ -162,6 +165,7 @@ import {
   isBrowserSettingsTab,
   updateBrowserTabList,
   applyBrowserPageState,
+  getBrowserContentTitle,
 } from './browser-tabs';
 import {
   getBookmarkIconDisplaySignature,
@@ -170,7 +174,6 @@ import {
 
 type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey | 'recent';
 
-const recentTitle = '最近打开';
 
 function isLabelTab(tab: LibraryPanelTab | null): tab is FileLabelOrderKey {
   return typeof tab === 'number' || Boolean(findFileLabelPreset(tab));
@@ -181,10 +184,12 @@ function panelTabId(tab: LibraryPanelTab) {
 }
 
 const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) => {
+  const { t } = useI18n();
+  const recentTitle = t('recent.title');
   const { user } = useAuth();
   const libraryTitle = useLibraryTitle(libraryId);
   const isWindows = getDesktopPlatform() === 'windows';
-  const displayName = user?.nickname || user?.username || '未登录';
+  const displayName = user?.nickname || user?.username || t('shell.library.anonymous');
   const agentOwnerScope = React.useMemo(
     () => createAgentOwnerScope(API_CONFIG.BASE_URL, user?.id),
     [user?.id],
@@ -730,7 +735,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     || ((activeTab?.fileType === 'gallery' || activeTab?.fileType === 'gallery_archive')
       && archiveReturnTarget?.fileType === 'gallery_archive')
   );
-  const viewerReturnLabel = activeGalleryGridReturn ? '返回图集' : '返回上一级';
+  const viewerReturnLabel = activeGalleryGridReturn ? t('shell.workspace.returnGallery') : t('shell.workspace.returnParent');
 
   const handleArchiveReturn = React.useCallback(() => {
     if (!archiveReturnTarget) {
@@ -799,7 +804,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       await deleteBrowserBookmark(current.bookmark.id);
     } else {
       const created = await createBrowserBookmark({
-        kind: 'url', url: tab.url, title: getDefaultBookmarkTitle(tab.url, tab.title),
+        kind: 'url', url: tab.url, title: getDefaultBookmarkTitle(tab.url, getBrowserContentTitle(tab)),
         iconUrl: getPersistableBookmarkIconUrl(tab.iconSourceUrl) || null,
       });
       if (tab.iconUrl) {
@@ -836,13 +841,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         {
           ...next.tab,
           title: item.title || nextUrl,
+          titleSource: item.title ? 'bookmark' : 'url',
           url: nextUrl,
         },
       ]);
     } else {
       setBrowserTabs((prev) => updateBrowserTabList(prev, targetTabId!, (tab) => ({
         ...tab,
-        title: item.title || tab.title || nextUrl,
+        title: item.title || nextUrl,
+        titleSource: item.title ? 'bookmark' : 'url',
         url: nextUrl,
       })));
     }
@@ -977,7 +984,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const isCurrent = () => requests.get(windowId) === request && layoutRef.current.windows[windowId]?.activeId === origin;
     void directorySidebarRef.current?.openNodePreviewById(nodeId, isCurrent, (url, name, type, id, options) =>
       handleFileOpen(url, name, type, id, options, windowId), source).catch(error => {
-      if (isCurrent()) Toast.error(error instanceof Error ? error.message : '无法打开，请确认文件仍在资料库中');
+      if (isCurrent()) Toast.error(error instanceof Error ? error.message : t('shell.workspace.openRecentFailed'));
     }).finally(() => { if (requests.get(windowId) === request) requests.delete(windowId); });
   };
   const openFileLabelResults = (tag: TagItem) => {
@@ -1145,7 +1152,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     panelTabs.flatMap(tab => {
       const label = isLabelTab(tab) ? labelsByKey.get(tab) : undefined;
       const systemView = tab === 'recent' || isLabelTab(tab) ? undefined : systemWorkspaceMeta[tab];
-      const title = tab === 'recent' ? recentTitle : label?.name ?? systemView?.title;
+      const title = tab === 'recent' ? recentTitle : label?.name ?? (systemView && t(systemView.titleKey));
       if (!title) return [];
       return [{
         id: panelTabId(tab),
@@ -1158,7 +1165,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         onClose: () => closePanelTabs([tab]),
       }];
     })
-  ), [mainContentId, closePanelTabs, labelsByKey, openPanelTab, panelTabs, workspaceDisplayMode]);
+  ), [mainContentId, closePanelTabs, labelsByKey, openPanelTab, panelTabs, recentTitle, t, workspaceDisplayMode]);
 
   const closeContents = (ids: string[]) => {
     const closing = new Set(ids);
@@ -1351,7 +1358,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       ...tab,
       kind: 'page',
       url: nextUrl,
-      title: (tab.url && tab.title) || nextUrl,
+      title: getBrowserContentTitle(tab) || nextUrl,
+      titleSource: getBrowserContentTitle(tab) ? tab.titleSource ?? 'page' : 'url',
     }));
     browserRef.current?.navigate(resolvedTabId, nextUrl);
   }, [applyBrowserTabUpdate, createAndActivateBrowserTab, getPreferredBrowserPageTabId, normalizeBrowserUrl]);
@@ -1429,7 +1437,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       type="button"
       className="toolbar-action-btn"
       onClick={handleToolbarRefresh}
-      title="刷新当前标签页"
+      title={t('shell.workspace.refreshTab')}
       disabled={!activeTab}
     >
       <OutlineIcon name="refresh" />
@@ -1675,7 +1683,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         setBrowserModeOpen(false);
         setWorkspaceDisplayMode('file-viewer');
         void window.electronEmbeddedBrowser.deactivate();
-      } catch { Toast.error('无法打开文件：目标不存在或当前不可访问'); }
+      } catch { Toast.error(getTranslator(getCurrentAppLanguage())('shell.workspace.missingFile')); }
     })();
   }, [libraryId, routeOpen, setFileUrl, setSidePanelVisualWidth]);
 
@@ -1741,8 +1749,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           className={sidePanelCollapsed ? 'is-active' : ''}
           disabled={videoWideModeActive}
           onClick={toggleSidePanelCollapsed}
-          title={videoWideModeActive ? '宽屏模式下请在播放器内退出宽屏' : (sidePanelCollapsed ? '展开目录树' : '折叠目录树')}
-          aria-label={videoWideModeActive ? '宽屏模式下目录树按钮暂不可用' : (sidePanelCollapsed ? '展开目录树' : '折叠目录树')}
+          title={videoWideModeActive ? t('shell.workspace.wideMode') : (sidePanelCollapsed ? t('shell.workspace.showTree') : t('shell.workspace.hideTree'))}
+          aria-label={videoWideModeActive ? t('shell.workspace.wideModeAria') : (sidePanelCollapsed ? t('shell.workspace.showTree') : t('shell.workspace.hideTree'))}
           aria-pressed={sidePanelCollapsed}
         >
           <SidebarCollapseIcon />
@@ -1806,28 +1814,28 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             <button
               className="footer-btn"
               onClick={() => navigate("/libraries")}
-              title="返回库列表"
+              title={t('shell.workspace.backToLibraries')}
             >
               <OutlineIcon name="home" variant="rounded" />
             </button>
             <button
               className="footer-btn"
               onClick={() => openPanelTab('uploads')}
-              title="上传中心"
+              title={t('shell.system.uploads.title')}
             >
               {systemWorkspaceMeta.uploads.icon}
             </button>
             <button
               className="footer-btn"
               onClick={() => openPanelTab('recycle-bin')}
-              title="回收站"
+              title={t('shell.system.recycle-bin.title')}
             >
               {systemWorkspaceMeta['recycle-bin'].icon}
             </button>
             <button
               className="footer-btn"
               onClick={() => openPanelTab('settings')}
-              title="设置"
+              title={t('shell.system.settings.title')}
             >
               {systemWorkspaceMeta.settings.icon}
             </button>
@@ -1845,7 +1853,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   backgroundColor: user ? 'var(--app-accent)' : 'var(--semi-color-fill-2)',
                 }}
               >
-                {displayName?.[0]?.toUpperCase() || '未'}
+                {displayName?.[0]?.toUpperCase() || '?'}
               </Avatar>
             </button>
           </div>
@@ -1861,8 +1869,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               type="button"
               className={`toolbar-action-btn ${workspaceDisplayMode === 'search-home' ? 'is-active' : ''}`}
               onClick={() => showSearchHome()}
-              title="打开 Agent"
-              aria-label="打开 Agent"
+              title={t('shell.workspace.openAgent')}
+              aria-label={t('shell.workspace.openAgent')}
             >
               <OutlineIcon name="agent" selected={workspaceDisplayMode === 'search-home'} />
             </button>
@@ -1871,8 +1879,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 type="button"
                 className="toolbar-action-btn"
                 onClick={openFileWorkspace}
-                title="打开文件模式"
-                aria-label="打开文件模式"
+                title={t('shell.workspace.openFiles')}
+                aria-label={t('shell.workspace.openFiles')}
               >
                 <OutlineIcon name="folder" />
               </button>
@@ -1894,8 +1902,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 type="button"
                 className={`toolbar-action-btn ${isFileWorkspaceActive ? 'is-active' : ''}`}
                 onClick={openFileWorkspace}
-                title="打开文件模式"
-                aria-label="打开文件模式"
+                title={t('shell.workspace.openFiles')}
+                aria-label={t('shell.workspace.openFiles')}
               >
                 <OutlineIcon name="folder" selected={isFileWorkspaceActive} />
               </button>
@@ -1904,7 +1912,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               type="button"
               className={`toolbar-action-btn ${workspaceDisplayMode === 'tools' ? 'is-active' : ''}`}
               onClick={openToolsWorkspace}
-              title="打开工具区"
+              title={t('shell.workspace.openTools')}
             >
               <OutlineIcon name="tools" selected={workspaceDisplayMode === 'tools'} />
             </button>
@@ -1914,7 +1922,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 type="button"
                 className={`toolbar-action-btn ${workspaceDisplayMode === 'browser' ? 'is-active' : ''}`}
                 onClick={openEmbeddedBrowser}
-                title="打开内置浏览器"
+                title={t('shell.workspace.openBrowser')}
               >
                 <OutlineIcon name="browser" selected={workspaceDisplayMode === 'browser'} />
               </button>
@@ -1960,7 +1968,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 <button
                   type="button"
                   className="toolbar-action-btn"
-                  title="正在播放的媒体"
+                  title={t('shell.workspace.playing')}
                 >
                   <OutlineIcon name="media-hub" variant="rounded" />
                 </button>
@@ -1983,7 +1991,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             </BrowserNavigationBar>
             {bookmarkBarVisible && !activeBrowserTab?.url ? (
               <BrowserBookmarkBar key={activeBrowserTabId} {...sharedBookmarkBar} ownerDocument={document} onOpen={openBookmarkURL}
-                currentPage={{ url: browserInput, title: activeBrowserTab?.title, iconSourceUrl: activeBrowserTab?.iconSourceUrl }} />
+                currentPage={{ url: browserInput, title: getBrowserContentTitle(activeBrowserTab), iconSourceUrl: activeBrowserTab?.iconSourceUrl }} />
             ) : null}
           </>
         ) : null}
@@ -2127,7 +2135,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         const rail = browserRailProps(windowId);
         return <AuxiliaryBrowserWindow key={windowId} target={target} windowId={windowId} libraryId={libraryId}
           rail={rail} openedTabs={openedBrowserViews.current} normalizeUrl={normalizeBrowserUrl}
-          onNavigate={(id, url) => applyBrowserTabUpdate(id, tab => ({ ...tab, url }))}
+          onNavigate={(id, url, title) => applyBrowserTabUpdate(id, tab => ({
+            ...tab, url, title: title || url, titleSource: title ? 'bookmark' : 'url',
+          }))}
           pendingFileOpen={rail.activeId ? pendingBrowserFileOpenByTabId[rail.activeId] : undefined}
           onFileHandled={clearPendingBrowserFileOpen}
           bookmarkBar={sharedBookmarkBar} onBookmark={changeBrowserBookmark} onSettings={() => openBrowserSettings(windowId)}
@@ -2147,6 +2157,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         const goBack = currentId ? galleryReturns[currentId]?.onReturn : undefined;
         return <AuxiliaryWorkspaceWindow key={id} {...primaryWindowProps} windowId={id} target={win}
           onRefresh={file ? () => reloadActiveTab(file.id) : undefined}
+          returnToGallery={Boolean(goBack)}
           onReturn={goBack ?? (file?.returnTarget ? () => {
             const target = file.returnTarget!;
             const options = resolveFileViewerReturnOptions(target, tabs);

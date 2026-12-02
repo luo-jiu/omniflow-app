@@ -1,9 +1,11 @@
+import type { MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryAccessRequest } from '@/shared/library-access-lock';
 import { libraryAccessApi } from '@/service/library-access.api';
 import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '../components/library-node-picker-modal';
 import { fetchRepositories, type Library } from '../services/file.api';
-import { readPickerRoot, readPickerBranch, resolvePickerDirectory, type PickerDirectoryAddress } from '../components/library-node-picker-modal/model';
+import { PickerDirectoryNotFoundError, readPickerRoot, readPickerBranch, resolvePickerDirectory, type PickerDirectoryAddress } from '../components/library-node-picker-modal/model';
 import { formatLibraryPath, parseLibraryDirectoryPath } from '../utils/library-path';
 
 interface DestinationRequest {
@@ -23,16 +25,19 @@ interface PendingPicker {
   resolve: (result: Destination | null) => void;
 }
 
+class OriginalMacUnlockRequired extends Error {}
+
 async function ensureLibraryAccess(id: number, isCurrent: () => boolean, context?: LibraryAccessRequest['context']): Promise<boolean> {
   const access = await libraryAccessApi.status(id, context);
   if (!isCurrent()) return false;
   if (access.unlocked) return true;
-  if (!access.supported || !libraryAccessApi.canVerify()) throw new Error('请在设置此仓库锁的 Mac 上解锁');
+  if (!access.supported || !libraryAccessApi.canVerify()) throw new OriginalMacUnlockRequired();
   const verified = await libraryAccessApi.verify(id, 'unlock', context);
   return isCurrent() && verified?.unlocked === true;
 }
 
 export function useFileDestinationPicker(libraryId: number, ownerKey: string | null, libraryTitle = '') {
+  const { t } = useI18n();
   const scope = useMemo(() => ({ libraryId, ownerKey }), [libraryId, ownerKey]);
   const liveScope = useRef<typeof scope | null>(null);
   const pending = useRef<PendingPicker | null>(null);
@@ -41,7 +46,7 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
   const [target, setTarget] = useState<{ key: number; id: number } | null>(null);
   const [targetAccess, setTargetAccess] = useState<{ target: NonNullable<typeof target>; unlocked: boolean } | null>(null);
   const [catalog, setCatalog] = useState<{ key: number; libraries: Library[] } | null>(null);
-  const [confirmation, setConfirmation] = useState<{ key: number; pending: boolean; message?: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ key: number; pending: boolean; messageKey?: MessageKey; segment?: string } | null>(null);
   const checking = useRef<PendingPicker | null>(null);
 
   useLayoutEffect(() => {
@@ -133,18 +138,18 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
     ticket.resolve(result);
   }
 
-  function destinationDisabledReason({ node, breadcrumb }: LibraryNodePickerSelection) {
-    if (!ticket || node.libraryId !== targetLibraryId || node.type !== 'dir') return '请选择目标仓库中的目录';
+  function destinationDisabledReason({ node, breadcrumb }: LibraryNodePickerSelection): MessageKey | undefined {
+    if (!ticket || node.libraryId !== targetLibraryId || node.type !== 'dir') return 'files.picker.destinationRequired';
     if (!isSameLibrary) return;
     const { operation, currentParentId, sourceFolderId } = ticket.request;
     if (sourceFolderId !== undefined && breadcrumb.some(crumb => crumb.id === sourceFolderId)) {
-      return '请选择源文件夹以外的目录';
+      return 'files.picker.sourceFolder';
     }
     const isCurrentParent = currentParentId ? node.id === currentParentId : breadcrumb.length === 1;
-    return operation === 'move' && isCurrentParent ? '已在该目录中' : undefined;
+    return operation === 'move' && isCurrentParent ? 'files.picker.alreadyAtDestination' : undefined;
   }
 
-  const verb = ticket?.request.operation === 'copy' ? '复制' : '移动';
+  const isCopy = ticket?.request.operation === 'copy';
 
   async function confirmDestination(
     choice: LibraryNodePickerSelection | (PickerDirectoryAddress & { pathLabel: string }),
@@ -176,7 +181,12 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
         ? formatLibraryPath(targetLibrary.name, choice.pathLabel) : choice.pathLabel });
     } catch (error) {
       if (pending.current === ticket) {
-        setConfirmation({ key: ticket.key, pending: false, message: error instanceof Error ? error.message : '无法确认仓库访问状态' });
+        if (error instanceof PickerDirectoryNotFoundError) {
+          setConfirmation({ key: ticket.key, pending: false, messageKey: 'files.picker.folderMissing', segment: error.segment });
+        } else {
+          const messageKey = error instanceof OriginalMacUnlockRequired ? 'files.picker.unlockOnOriginalMac' : 'files.picker.accessFailed';
+          setConfirmation({ key: ticket.key, pending: false, messageKey });
+        }
       }
     } finally {
       if (checking.current === ticket) checking.current = null;
@@ -190,8 +200,8 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
       key={ticket.key}
       libraryId={targetLibraryId}
       visible
-      title={`将「${ticket.request.sourceName}」${verb}到…`}
-      confirmText={verb}
+      title={t(isCopy ? 'files.picker.copyTitle' : 'files.picker.moveTitle', { name: ticket.request.sourceName })}
+      confirmText={t(isCopy ? 'files.picker.copy' : 'files.picker.move')}
       displayMode="folders"
       pathNavigation={{
         libraries,
@@ -204,7 +214,7 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
         deferTree: !isSameLibrary && targetLibrary?.locked === true && !observedAccess?.unlocked,
         checkingAccess: Boolean(protectedTarget && !observedAccess),
         confirming: currentConfirmation?.pending,
-        confirmationError: currentConfirmation?.message,
+        confirmationError: currentConfirmation?.messageKey && t(currentConfirmation.messageKey, { name: currentConfirmation.segment }),
         onConfirmDeferred: address => void confirmDestination(address),
       }}
       initialNodeId={isSameLibrary ? ticket.request.currentParentId : null}

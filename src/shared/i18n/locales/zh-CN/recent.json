@@ -1,0 +1,18 @@
+{
+  "recent.title": "最近打开",
+  "recent.listLabel": "当前仓库最近打开的项目",
+  "recent.itemCount": "{count, plural, other {# 项}}",
+  "recent.loading": "正在读取最近记录…",
+  "recent.empty": "暂无最近打开的项目",
+  "recent.readFailed": "读取最近打开的项目失败",
+  "recent.open": "打开 {name}",
+  "recent.moreActions": "{name}的更多操作",
+  "recent.menuLabel": "最近记录操作",
+  "recent.remove": "从最近打开中移除",
+  "recent.removeFailed": "移除最近记录失败，请重试",
+  "recent.removed": "已移除「{name}」的记录",
+  "recent.undo": "撤销",
+  "recent.restoreFailed": "恢复最近记录失败，请重试",
+  "recent.today": "今天 {time}",
+  "recent.yesterday": "昨天 {time}"
+}

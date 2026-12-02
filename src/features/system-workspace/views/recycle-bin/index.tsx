@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
+import { useI18n } from '@/shared/i18n/react';
+import { formatBytes, formatDeletedAt, formatStorageLocation, formatStorageLocationTitle, getRecycleStorageLocations,
+  getTrashTranslator, showTrashError } from '@/features/file-explorer/trash-presentation';
+import { useTrashConfirmation } from '@/features/file-explorer/hooks/useTrashConfirmation';
 import { Empty, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
@@ -8,7 +12,6 @@ import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import {
   fetchRecycleBinItems,
   type RecycleBinItem,
-  type RecycleStorageLocation,
 } from '@/features/file-explorer/services/file.api';
 import {
   clearRecycleBinWithViewerCleanup,
@@ -18,7 +21,6 @@ import { useViewerAccountScope } from '@/features/file-viewer/session';
 import { markRepositoryTreeSnapshotDirty } from '@/features/file-explorer/hooks/useRepositoryTree';
 import { useRestoreRecycleBinNode } from '@/features/file-explorer/hooks/useRestoreRecycleBinNode';
 import { requestDesktopWindowActivation } from '@/utils/windowActivation';
-import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import type { SystemWorkspaceViewProps } from '../../types';
 
 const RecycleBinWorkspaceWrapper = styled.div`
@@ -138,75 +140,9 @@ const RecycleBinWorkspaceWrapper = styled.div`
   }
 `;
 
-function formatBytes(size?: number): string {
-  if (!size || size <= 0) return '--';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = size;
-  let idx = 0;
-  while (value >= 1024 && idx < units.length - 1) {
-    value /= 1024;
-    idx += 1;
-  }
-  return `${value.toFixed(value >= 10 || idx === 0 ? 0 : 1)} ${units[idx]}`;
-}
-
-function getRecycleStorageLocations(item: RecycleBinItem): RecycleStorageLocation[] {
-  if (item.storageLocations && item.storageLocations.length > 0) {
-    return item.storageLocations;
-  }
-  if (!item.storageProvider && !item.storageBucket) {
-    return [];
-  }
-  return [{
-    storageProvider: item.storageProvider,
-    storageProviderType: item.storageProviderType,
-    storageProviderLabel: item.storageProviderLabel,
-    storageEndpoint: item.storageEndpoint,
-    storageBucket: item.storageBucket,
-    fileCount: item.type === 'file' ? 1 : undefined,
-  }];
-}
-
-function formatStorageLocation(location: RecycleStorageLocation): string {
-  const provider = location.storageProviderLabel && location.storageProvider
-    ? `${location.storageProviderLabel}（${location.storageProvider}）`
-    : location.storageProviderLabel || location.storageProvider || '';
-  const parts = [
-    provider,
-    location.storageBucket ? `桶 ${location.storageBucket}` : '',
-  ].filter(Boolean);
-  const text = parts.length > 0 ? parts.join(' · ') : '物理存储未知';
-  return location.fileCount && location.fileCount > 1 ? `${text} · ${location.fileCount} 个文件` : text;
-}
-
-function formatStorageLocationTitle(item: RecycleBinItem): string {
-  const locations = getRecycleStorageLocations(item);
-  if (locations.length === 0) {
-    return '物理存储未知';
-  }
-  const lines = locations.map((location) => [
-    formatStorageLocation(location),
-    location.storageEndpoint ? `Endpoint: ${location.storageEndpoint}` : '',
-  ].filter(Boolean).join(' · '));
-  if (item.storageKey) {
-    lines.push(`Key: ${item.storageKey}`);
-  }
-  return lines.join('\n');
-}
-
-function formatDeletedAt(value: string): string {
-  if (!value) return '--';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const yyyy = date.getFullYear();
-  const mm = `${date.getMonth() + 1}`.padStart(2, '0');
-  const dd = `${date.getDate()}`.padStart(2, '0');
-  const hh = `${date.getHours()}`.padStart(2, '0');
-  const mi = `${date.getMinutes()}`.padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
-}
-
 const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) => {
+  const { locale, t } = useI18n();
+  const openConfirm = useTrashConfirmation(t);
   const [items, setItems] = useState<RecycleBinItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [expandedStorageIds, setExpandedStorageIds] = useState<Set<number>>(() => new Set());
@@ -223,8 +159,8 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
     try {
       const list = await fetchRecycleBinItems(libraryId);
       setItems(list);
-    } catch (error: any) {
-      Toast.error(error?.message || '加载回收站失败');
+    } catch (error) {
+      showTrashError(error, 'trash.loadFailed');
     } finally {
       setLoading(false);
     }
@@ -265,27 +201,18 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
         || result.viewerSessionCleanupFailed
         || result.subtreeCollectionFailed
       ) {
-        Toast.warning('已彻底删除，但本地恢复数据可能未完整清理');
+        Toast.warning(getTrashTranslator()('trash.deleteCleanupWarning'));
       } else {
-        Toast.success('已彻底删除');
+        Toast.success(getTrashTranslator()('trash.deleted'));
       }
-    } catch (error: any) {
-      Toast.error(error?.message || '彻底删除失败');
+    } catch (error) {
+      showTrashError(error, 'trash.deleteFailed');
     }
   };
 
   const openHardDeleteConfirm = (item: RecycleBinItem) => {
     requestDesktopWindowActivation(true);
-    openCompactConfirm({
-      title: '确认彻底删除？',
-      content: '彻底删除后无法恢复，并会清理对象存储文件。',
-      okText: '彻底删除',
-      cancelText: '取消',
-      okType: 'danger',
-      async onOk() {
-        await handleHardDelete(item);
-      },
-    });
+    openConfirm({ kind: 'delete' }, () => handleHardDelete(item));
   };
 
   const handleClearRecycleBin = async () => {
@@ -293,53 +220,44 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
       return;
     }
     requestDesktopWindowActivation(true);
-    openCompactConfirm({
-      title: '确认清空回收站？',
-      content: `将彻底删除当前库回收站中的 ${items.length} 项内容，删除后无法恢复。`,
-      okText: '清空回收站',
-      cancelText: '取消',
-      okType: 'danger',
-      async onOk() {
-        try {
-          const result = await clearRecycleBinWithViewerCleanup({
-            accountScope: viewerAccountScope,
-            items,
-            libraryId,
-          });
-          setItems([]);
-          markRepositoryTreeSnapshotDirty(libraryId);
-          if (
-            result.draftCleanupFailed
-            || result.viewerSessionCleanupFailed
-            || result.subtreeCollectionFailed
-          ) {
-            Toast.warning('回收站已清空，但本地恢复数据可能未完整清理');
-          } else {
-            Toast.success(result.clearedCount > 0
-              ? `已清空回收站（${result.clearedCount} 项）`
-              : '回收站已清空');
-          }
-        } catch (error: any) {
-          Toast.error(error?.message || '清空回收站失败');
+    openConfirm({ kind: 'clear', count: items.length }, async () => {
+      try {
+        const result = await clearRecycleBinWithViewerCleanup({
+          accountScope: viewerAccountScope,
+          items,
+          libraryId,
+        });
+        setItems([]);
+        markRepositoryTreeSnapshotDirty(libraryId);
+        if (
+          result.draftCleanupFailed
+          || result.viewerSessionCleanupFailed
+          || result.subtreeCollectionFailed
+        ) {
+          Toast.warning(getTrashTranslator()('trash.clearCleanupWarning'));
+        } else {
+          Toast.success(getTrashTranslator()('trash.cleared', { count: result.clearedCount }));
         }
-      },
+      } catch (error) {
+        showTrashError(error, 'trash.clearFailed');
+      }
     });
   };
 
   return (
     <RecycleBinWorkspaceWrapper>
-      <div className="list" role="table" aria-label="回收站记录" aria-busy={loading}>
+      <div className="list" role="table" aria-label={t('trash.records')} aria-busy={loading}>
         <div className="row header-row" role="row">
-          <div role="columnheader">名称</div>
-          <div role="columnheader">类型</div>
-          <div role="columnheader">删除时间</div>
-          <div role="columnheader">大小</div>
-          <div className="actions" role="columnheader" aria-label="操作">
-            <button type="button" className="icon-button danger" title="清空回收站" aria-label="清空回收站"
+          <div role="columnheader">{t('trash.name')}</div>
+          <div role="columnheader">{t('trash.type')}</div>
+          <div role="columnheader">{t('trash.deletedAt')}</div>
+          <div role="columnheader">{t('trash.size')}</div>
+          <div className="actions" role="columnheader" aria-label={t('trash.actions')}>
+            <button type="button" className="icon-button danger" title={t('trash.clear')} aria-label={t('trash.clear')}
               disabled={items.length === 0 || loading} onClick={() => void handleClearRecycleBin()}>
               <OutlineIcon name="trash-stack" variant="rounded" inheritColor />
             </button>
-            <button type="button" className="icon-button" title="刷新" aria-label="刷新"
+            <button type="button" className="icon-button" title={t('trash.refresh')} aria-label={t('trash.refresh')}
               disabled={!validLibraryId || loading} onClick={() => void loadItems()}>
               <OutlineIcon name={loading ? 'loading' : 'refresh'} inheritColor />
             </button>
@@ -356,11 +274,11 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
                 </div>
                 {item.type === 'dir' && getRecycleStorageLocations(item).length === 0 && (
                   <div className="name-meta">
-                    包含 {item.deletedDescendantCount ?? 0} 项
+                    {t('trash.contents', { count: item.deletedDescendantCount ?? 0 })}
                   </div>
                 )}
                 {getRecycleStorageLocations(item).length > 0 && (
-                  <div className="name-meta" title={formatStorageLocationTitle(item)}>
+                  <div className="name-meta" title={formatStorageLocationTitle(t, item)}>
                     {(expandedStorageIds.has(item.id)
                       ? getRecycleStorageLocations(item)
                       : getRecycleStorageLocations(item).slice(0, 2)
@@ -369,7 +287,7 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
                         className="storage-location-text"
                         key={`${location.storageProvider || 'unknown'}:${location.storageBucket || ''}`}
                       >
-                        {formatStorageLocation(location)}
+                        {formatStorageLocation(t, location)}
                       </span>
                     ))}
                     {getRecycleStorageLocations(item).length > 2 && (
@@ -379,25 +297,25 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
                         onClick={() => toggleStorageExpanded(item.id)}
                       >
                         {expandedStorageIds.has(item.id)
-                          ? '收起'
-                          : `更多 ${getRecycleStorageLocations(item).length - 2}`}
+                          ? t('trash.storage.less')
+                          : t('trash.storage.more', { count: getRecycleStorageLocations(item).length - 2 })}
                       </button>
                     )}
                   </div>
                 )}
               </div>
               <div className="type" role="cell">
-                {item.type === 'dir' ? '文件夹' : '文件'}
+                {item.type === 'dir' ? t('trash.folder') : t('trash.file')}
               </div>
-              <div className="time" role="cell">{formatDeletedAt(item.deletedAt)}</div>
-              <div className="size" role="cell">{item.type === 'file' ? formatBytes(item.fileSize) : '--'}</div>
+              <div className="time" role="cell">{formatDeletedAt(locale, item.deletedAt)}</div>
+              <div className="size" role="cell">{item.type === 'file' ? formatBytes(locale, item.fileSize) : '--'}</div>
               <div className="actions" role="cell">
-                <button type="button" className="icon-button" title="恢复" aria-label={`恢复 ${item.name}`}
+                <button type="button" className="icon-button" title={t('trash.restore')} aria-label={t('trash.restoreItem', { name: item.name })}
                   disabled={loading} onClick={() => void handleRestore(item)}>
                   <OutlineIcon name="archive-restore" inheritColor />
                 </button>
                 <button type="button" className="icon-button danger"
-                  title="彻底删除" aria-label={`彻底删除 ${item.name}`}
+                  title={t('trash.delete')} aria-label={t('trash.deleteItem', { name: item.name })}
                   disabled={loading} onClick={() => openHardDeleteConfirm(item)}>
                   <OutlineIcon name="trash" variant="rounded" inheritColor />
                 </button>
@@ -407,7 +325,7 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
         </div>
       </div>
       {items.length === 0 && !loading && <div className="empty-state">
-        <Empty description={validLibraryId ? '回收站为空' : '当前资料库 ID 无效，无法加载回收站'} />
+        <Empty description={validLibraryId ? t('trash.empty') : t('trash.invalidLibrary')} />
       </div>}
     </RecycleBinWorkspaceWrapper>
   );

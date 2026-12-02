@@ -86,6 +86,10 @@ export interface AgentRunPlanSnapshot {
   version: 1;
 }
 
+export type AgentRunLivePhase =
+  | { kind: 'thinking' | 'compaction' | 'tool-preparation' | 'tool-call' | 'tool-result' | 'hidden' | 'review' }
+  | { kind: 'reconnecting'; attempt: number; maximum: number };
+
 export interface AgentRunSnapshot {
   libraryAccess?: import('./agent-session-management').AgentLibraryAccessSnapshot;
   resumesRunId?: string;
@@ -93,6 +97,7 @@ export interface AgentRunSnapshot {
   capabilityIdentity?: string;
   createdAt: string;
   currentStep?: string;
+  livePhase?: AgentRunLivePhase;
   error?: string;
   finishedAt?: string;
   id: string;
@@ -301,9 +306,12 @@ export interface AgentToolCallSnapshot {
   name: string;
 }
 
+export type AgentApprovalDetailKind = 'source-file' | 'target-folder';
+
 export interface AgentActionPreview {
   description: string;
   details?: readonly Readonly<{
+    kind?: AgentApprovalDetailKind;
     label: string;
     value: string;
   }>[];
@@ -1339,7 +1347,7 @@ export type AgentPresentationBlock =
       type: 'computer-ax';
     }
   | {
-      entries: Array<{ label: string; value: string }>;
+      entries: Array<{ label: string; value: string; outputStream?: 'stdout' | 'stderr' }>;
       actions?: AgentPresentationAction[];
       collapsible?: boolean;
       title?: string;

@@ -21,7 +21,10 @@ import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/compone
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
-import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { MessageKey } from '@/shared/i18n';
+import { useLiveI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
@@ -68,16 +71,6 @@ const PAGE_SIZE = 24;
 const REMOTE_PROGRESS_SYNC_INTERVAL_MS = 200;
 const SCROLL_PROGRESS_PERSIST_DEBOUNCE_MS = 160;
 
-function normalizeArchiveTitle(fileName?: string | null): string {
-  const raw = String(fileName || '').trim();
-  if (!raw) return 'COMIC 归档';
-  if (raw.startsWith('COMIC 归档 ·')) {
-    const stripped = raw.replace(/^COMIC 归档 ·\s*/u, '').trim();
-    if (stripped) return stripped;
-  }
-  return raw;
-}
-
 const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   accountScope,
   contentRevision,
@@ -90,6 +83,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   returnTarget = null,
   tabId,
 }) => {
+  const { t, translate } = useLiveI18n();
+  const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 224,
@@ -103,20 +98,20 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   }, [containerRef, viewportRef]);
   const isCompact = viewMode === 'compact';
   const canSelectCards = viewMode !== 'grid';
-  const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
+  const title = fileName || t('viewer.kind.comicArchive');
   const currentArchiveReturnTarget = useMemo<FileViewerReturnTarget | null>(() => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) {
       return null;
     }
     return buildFileViewerReturnTarget({
       fileUrl,
-      fileName: fileName || title,
+      fileName: fileName ?? null,
       fileType: 'comic_archive',
       nodeId: folderNodeId,
       tabTypeLabel: 'COMIC-ARC',
       returnTarget: returnTarget ?? null,
     });
-  }, [fileName, fileUrl, folderNodeId, libraryId, returnTarget, title]);
+  }, [fileName, fileUrl, folderNodeId, libraryId, returnTarget]);
   const handleOpenCard = useComicArchiveNavigation({
     libraryId,
     currentArchiveReturnTarget,
@@ -128,7 +123,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   const [cards, setCards] = useState<ComicArchiveCard[]>([]);
   const cardScopeKey = JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, folderNodeId, reloadToken]);
   const loadedCardsScope = useRef<string | null>(null);
@@ -213,7 +208,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     }
     const nextName = renameInput.trim();
     if (!nextName) {
-      Toast.warning('名称不能为空');
+      Toast.warning(t('files.feedback.nameRequired'));
       return;
     }
     if (nextName === renameTargetCard.title) {
@@ -234,56 +229,48 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           ? { ...card, title: nextName }
           : card
       )));
-      Toast.success('重命名成功');
+      Toast.success(translate('request.rename.succeeded'));
       setRenameDialogVisible(false);
       setRenameTargetCard(null);
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error('漫画归档卡片重命名失败:', error);
-      Toast.error(error?.message || '重命名失败');
+      Toast.error(localizeApiError(error, translate, translate('request.rename.failed')));
     } finally {
       setRenameSubmitting(false);
     }
-  }, [libraryId, renameInput, renameTargetCard]);
+  }, [libraryId, renameInput, renameTargetCard, t, translate]);
 
   const handleDeleteCard = useCallback((card: ComicArchiveCard) => {
     if (!libraryId) {
-      Toast.error('当前库参数异常');
+      Toast.error(t('files.properties.libraryInvalid'));
       return;
     }
-    openCompactConfirm({
-      title: '确认删除',
-      content: `确认将「${card.title || '未命名目录'}」移入回收站吗？`,
-      okButtonProps: { theme: 'solid', type: 'danger' },
-      okText: '删除',
-      cancelText: '取消',
-      centered: true,
-      onOk: async () => {
-        try {
-          const result = await softDeleteNodeSubtree({
-            accountScope,
-            ancestorId: card.id,
-            libraryId,
-          });
-          result.deletedNodeIds.forEach(closeTabByNodeId);
-          setCards(prev => prev.filter(item => item.id !== card.id));
-          setSelectedCardId(prev => (prev === card.id ? null : prev));
-          setTotal(prev => Math.max(prev - 1, 0));
-          if (
-            result.draftCleanupFailed
-            || result.viewerSessionCleanupFailed
-            || result.subtreeCollectionFailed
-          ) {
-            Toast.warning('已移入回收站，但本地恢复数据可能未完整清理');
-          } else {
-            Toast.success('已移入回收站');
-          }
-        } catch (error: any) {
-          runtimeLogger.error('删除漫画归档卡片失败:', error);
-          Toast.error(error?.message || '删除失败');
+    confirmTrash({ name: card.title, emptyName: 'archive.delete.unnamedFolder' }, async () => {
+      try {
+        const result = await softDeleteNodeSubtree({
+          accountScope,
+          ancestorId: card.id,
+          libraryId,
+        });
+        result.deletedNodeIds.forEach(closeTabByNodeId);
+        setCards(prev => prev.filter(item => item.id !== card.id));
+        setSelectedCardId(prev => (prev === card.id ? null : prev));
+        setTotal(prev => Math.max(prev - 1, 0));
+        if (
+          result.draftCleanupFailed
+          || result.viewerSessionCleanupFailed
+          || result.subtreeCollectionFailed
+        ) {
+          Toast.warning(translate('files.feedback.trashLocalCleanup'));
+        } else {
+          Toast.success(translate('files.feedback.trashOne'));
         }
-      },
+      } catch (error) {
+        runtimeLogger.error('删除漫画归档卡片失败:', error);
+        Toast.error(localizeApiError(error, translate, translate('archive.delete.failed')));
+      }
     });
-  }, [accountScope, closeTabByNodeId, libraryId]);
+  }, [accountScope, closeTabByNodeId, confirmTrash, libraryId, t, translate]);
 
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: ComicArchiveCard) => {
     if (!libraryId) return;
@@ -291,34 +278,34 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     const items: ViewerMenuItem[] = [
       {
         key: 'rename',
-        label: '重命名',
+        label: t('files.menu.rename'),
         actionIcon: 'rename',
         onClick: () => openRenameDialog(card),
       },
       {
         key: 'locate-in-tree',
-        label: '在目录树中定位',
+        label: t('tags.results.reveal'),
         actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
       },
       ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
-        label: '属性',
+        label: t('files.menu.properties'),
         actionIcon: 'props',
         onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); },
       },
       { key: 'delete-divider', type: 'divider' },
       {
         key: 'delete',
-        label: '删除',
+        label: t('files.menu.delete'),
         actionIcon: 'delete',
         danger: true,
         onClick: () => handleDeleteCard(card),
       },
     ];
     openMenu(event, items);
-  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, viewModeRef]);
+  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -554,7 +541,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     } catch (loadError) {
       runtimeLogger.error('加载漫画归档分页失败:', loadError);
       if (requestId !== requestIdRef.current) return;
-      setError('加载归档失败');
+      setError('archive.state.loadFailed');
       if (!append) {
         setCards([]);
       }
@@ -595,7 +582,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
 
     if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId) {
       setCards([]);
-      setError('归档参数异常');
+      setError('archive.state.invalid');
       setListLoading(false);
       setLoadingMore(false);
       setTotal(0);
@@ -815,9 +802,9 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           {listLoading ? (
             <div className="state-wrap" />
           ) : error ? (
-            <div className="state-wrap state-error">{error}</div>
+            <div className="state-wrap state-error">{t(error)}</div>
           ) : cards.length === 0 ? (
-            <div className="state-wrap">当前归档下暂无可展示的漫画集合</div>
+            <div className="state-wrap">{t('archive.state.emptyComic')}</div>
           ) : (
             <>
               <div className="cards-grid">
@@ -835,7 +822,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                     data-file-label-node-id={card.id}
                     role={canSelectCards ? 'button' : undefined}
                     tabIndex={canSelectCards ? 0 : undefined}
-                    aria-label={canSelectCards ? (card.cardKind === 'collection' ? `${card.title}，合集` : card.title) : undefined}
+                    aria-label={canSelectCards ? (card.cardKind === 'collection' ? t('archive.card.collectionName', { name: card.title }) : card.title) : undefined}
                     aria-pressed={canSelectCards ? selectedCardId === card.id : undefined}
                     ref={(el) => {
                       if (el) {
@@ -890,7 +877,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                         <div className="card-meta">
                           <div className="card-tag-slot">
                             <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
-                              {card.cardKind === 'collection' ? '合集' : 'COMIC'}
+                              {card.cardKind === 'collection' ? t('archive.card.collection') : 'COMIC'}
                             </span>
                           </div>
                           <div className="card-title-row">
@@ -906,7 +893,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
               </div>
               {loadingMore && (
                 <div className="state-wrap">
-                  <Spin size="middle" tip="加载更多中..." />
+                  <Spin size="middle" tip={t('archive.state.loadingMore')} />
                 </div>
               )}
               <div ref={sentinelRef} style={{ height: 1, width: '100%' }} />
@@ -914,16 +901,18 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
           )}
         </section>
 
-        <ArchiveViewModeSwitch active={active} label="漫画归档" title={title} mode={viewMode} onChange={changeViewMode} placement="right" />
+        <ArchiveViewModeSwitch active={active} label={t('viewer.kind.comicArchive')} title={title} mode={viewMode} onChange={changeViewMode} placement="right" />
       </ComicArchiveViewerWrapper>
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('archive.menu.actions')} />
 
       <Modal
-        title="重命名漫画集合"
+        title={t('archive.rename.comic')}
         visible={renameDialogVisible}
         confirmLoading={renameSubmitting}
-        okText="保存"
-        cancelText="取消"
+        okText={t('viewer.action.save')}
+        cancelText={t('common.cancel')}
+        okButtonProps={{ 'aria-label': t('viewer.action.save') }}
+        cancelButtonProps={{ 'aria-label': t('common.cancel') }}
         centered
         width={420}
         onOk={handleRenameSubmit}
@@ -935,7 +924,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
         }}
       >
         <Input
-          placeholder="请输入新名称"
+          placeholder={t('archive.rename.placeholder')}
+          aria-label={t('archive.rename.placeholder')}
           value={renameInput}
           onChange={setRenameInput}
           autoFocus

@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import styled from 'styled-components';
 import type { MouseEventHandler, Ref } from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -45,19 +46,20 @@ export function DirectoryTreeToolbar({
   collapseAll: boolean;
   collapseDisabled: boolean;
 }) {
-  const collapseLabel = collapseAll ? '收起全部目录' : '收起选中目录';
+  const { t } = useI18n();
+  const collapseLabel = collapseAll ? t('files.tree.collapseAll') : t('files.tree.collapseSelected');
   return (
-    <ToolbarGroup ref={groupRef} role="group" aria-label="目录树操作">
-      <ToolbarButton title="新建菜单" aria-label="新建菜单" aria-haspopup="menu"
+    <ToolbarGroup ref={groupRef} role="group" aria-label={t('files.tree.actions')}>
+      <ToolbarButton title={t('files.tree.createMenu')} aria-label={t('files.tree.createMenu')} aria-haspopup="menu"
         onClick={onOpenCreateMenu} onContextMenu={onOpenCreateMenu}>
         <OutlineIcon name="plus" variant="rounded" />
       </ToolbarButton>
-      <ToolbarButton title="搜索" aria-label="搜索目录" aria-haspopup="dialog" onClick={onSearch}>
+      <ToolbarButton title={t('files.tree.searchButton')} aria-label={t('files.tree.search')} aria-haspopup="dialog" onClick={onSearch}>
         <OutlineIcon name="search" variant="rounded" />
       </ToolbarButton>
       <ToolbarButton
-        title={expanding ? '正在展开下一层' : '展开选中目录的下一层'}
-        aria-label="展开下一层"
+        title={expanding ? t('files.tree.expandingNext') : t('files.tree.expandSelectedNext')}
+        aria-label={t('files.tree.expandNext')}
         aria-busy={expanding}
         disabled={expandDisabled || expanding}
         onClick={onExpand}

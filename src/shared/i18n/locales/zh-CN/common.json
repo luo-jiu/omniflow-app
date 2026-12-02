@@ -1,0 +1,9 @@
+{
+  "common.cancel": "取消",
+  "common.contextMenu": "上下文菜单",
+  "common.closeTab": "关闭标签",
+  "common.moreTabs": "更多标签",
+  "common.retry": "重试",
+  "common.tags": "标签：{names}",
+  "common.unavailable": "此信息暂不可用"
+}

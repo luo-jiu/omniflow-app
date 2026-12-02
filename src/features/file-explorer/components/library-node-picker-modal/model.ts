@@ -34,6 +34,12 @@ export interface PickerDirectoryAddress {
   segments: readonly string[];
 }
 
+export class PickerDirectoryNotFoundError extends Error {
+  constructor(readonly segment: string) {
+    super(`找不到目录「${segment}」`);
+  }
+}
+
 export async function readPickerRoot(libraryId: number): Promise<PickerNode> {
   const id = await getLibraryRootNodeId(libraryId);
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error('未找到资料库根目录');
@@ -59,7 +65,7 @@ export async function resolvePickerDirectory(
     reads.set(target.id, branch);
     expanded.add(target.id);
     const child = branch.nodes.find(node => node.type === 'dir' && node.name === segment);
-    if (!child) throw new Error(`找不到目录「${segment}」`);
+    if (!child) throw new PickerDirectoryNotFoundError(segment);
     target = child;
   }
   return { target, reads, expanded };

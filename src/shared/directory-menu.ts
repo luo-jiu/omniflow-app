@@ -1,5 +1,6 @@
 import type { DirectoryMenuActionIcon } from './directory-menu-action-icons';
-import { FILE_LABEL_PRESETS, getFileLabelPresetAction, type FileLabelPresetKey } from './file-label-presets';
+import { FILE_LABEL_PRESETS, formatFileLabelPresetName, getFileLabelPresetAction, type FileLabelPresetKey } from './file-label-presets';
+import { DEFAULT_LOCALE, type AppLocale } from './i18n/locale';
 import { getMinimalFolderAccent } from './minimal-node-icons';
 
 export { ROUNDED_OUTLINE_ICON_SIZE as DIRECTORY_MENU_ICON_SIZE } from './rounded-outline-icons';
@@ -62,6 +63,8 @@ export interface FileLabelPaletteEntry {
   name: string;
   color: string;
   presetKey?: FileLabelPresetKey;
+  /** This name belongs to a virtual preset and can be formatted from the preset key. */
+  nameFromPreset?: true;
   checked: boolean;
 }
 
@@ -70,12 +73,16 @@ export type NativeFileLabelPaletteItem = {
   type: 'file-label-palette';
 } & ({ entries: readonly FileLabelPaletteEntry[] } | { checkedPresets: readonly FileLabelPresetKey[] });
 
-export function getFileLabelPaletteEntries(item: NativeFileLabelPaletteItem): readonly FileLabelPaletteEntry[] {
-  if ('entries' in item) return item.entries;
-  return FILE_LABEL_PRESETS.map(({ presetKey, name, color }) => ({
+export function getFileLabelPaletteEntries(item: NativeFileLabelPaletteItem, locale: AppLocale = DEFAULT_LOCALE): readonly FileLabelPaletteEntry[] {
+  if ('entries' in item) return item.entries.map(entry => (
+    entry.nameFromPreset && entry.presetKey
+      ? { ...entry, name: formatFileLabelPresetName(entry.presetKey, locale) }
+      : entry
+  ));
+  return FILE_LABEL_PRESETS.map(({ presetKey, color }) => ({
     key: getFileLabelPresetAction(presetKey),
     presetKey,
-    name,
+    name: formatFileLabelPresetName(presetKey, locale),
     color,
     checked: item.checkedPresets.includes(presetKey),
   }));

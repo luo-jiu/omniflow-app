@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import { formatNodePropertyText, nodePropertyKey } from '@/features/file-explorer/hooks/node-property-text';
 import React from 'react';
 import { Modal } from '@douyinfe/semi-ui';
 import { IconCrossStroked } from '@douyinfe/semi-icons';
@@ -8,6 +10,7 @@ import {
 } from '@/features/file-explorer/utils/file-node-icon';
 import type {
   NodePropertiesOverlayIcon,
+  NodePropertyText,
   NodePropertiesOverlaySection,
 } from '@/service/overlay/types';
 import { DirectoryTreeCompactModalStyle } from './compact-modal-style';
@@ -16,7 +19,7 @@ interface NodePropertiesModalProps {
   fullName: string;
   icon: NodePropertiesOverlayIcon;
   sections: NodePropertiesOverlaySection[];
-  title: string;
+  title: NodePropertyText;
   visible: boolean;
   onClose: () => void;
 }
@@ -190,6 +193,8 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
   visible,
   onClose,
 }) => {
+  const { locale, t } = useI18n();
+  const display = (value: NodePropertyText) => formatNodePropertyText(value, locale, t);
   const nodeIcon = icon.nodeType === 'dir'
     ? getDirectoryBuiltInIcon(icon.builtInType, icon.archiveMode, false)
     : getFileNodeIconByParentBuiltInType(
@@ -207,7 +212,7 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
       <Modal
         className="directory-tree-compact-modal node-properties-modal"
         closeIcon={<IconCrossStroked size="small" />}
-        title={title}
+        title={display(title)}
         visible={visible}
         onCancel={onClose}
         footer={null}
@@ -223,15 +228,15 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
 
           <div className="properties-grid">
             {sections.map((section) => (
-              <div key={section.title} className={`properties-card${section.layout ? ' properties-' + section.layout : ''}`}>
-                <div className="properties-card-title">{section.title}</div>
-                {section.message && <div className="properties-field-value" role="status">{section.message}</div>}
+              <div key={nodePropertyKey(section.title)} className={`properties-card${section.layout ? ' properties-' + section.layout : ''}`}>
+                <div className="properties-card-title">{display(section.title)}</div>
+                {section.message && <div className="properties-field-value" role="status">{display(section.message)}</div>}
                 <div className="properties-fields">
                   {section.items.map((item, index) => (
-                    <div key={`${item.label}-${index}`} className="properties-field">
-                      <div className="properties-field-label">{item.label}</div>
+                    <div key={`${nodePropertyKey(item.label)}-${index}`} className="properties-field">
+                      <div className="properties-field-label">{display(item.label)}</div>
                       <div className="properties-field-value">
-                        {item.value || '-'}
+                        {display(item.value) || '-'}
                       </div>
                     </div>
                   ))}

@@ -3,6 +3,7 @@ import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { getFileLabelPaletteEntries, type FileLabelPaletteEntry, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import { resolveFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
+import { useI18n } from '@/shared/i18n/react';
 import { MenuPaletteRow } from './menu-palette-row';
 
 const QuickLabelButton = styled.button`
@@ -54,9 +55,10 @@ export default function FileLabelMenuPalette({ item, onItemClick, onPreview }: {
   onItemClick?: () => void;
   onPreview: (name: string | undefined) => void;
 }) {
+  const { locale, t } = useI18n();
   return (
-    <MenuPaletteRow role="group" aria-label="快捷标签颜色">
-      {getFileLabelPaletteEntries(item).map(({ key, presetKey, name, color, checked }) => (
+    <MenuPaletteRow role="group" aria-label={t('tags.menu.quickColors')}>
+      {getFileLabelPaletteEntries(item, locale).map(({ key, presetKey, name, color, checked }) => (
         <QuickLabelButton
           key={key}
           type="button"

@@ -1,4 +1,5 @@
 import type { OverlayStorageProvider } from '@/service/overlay/types';
+import { getTranslator, type Translate } from '@/shared/i18n';
 
 const LOOPBACK_HOSTS = new Set([
   'localhost',
@@ -28,13 +29,14 @@ export function isLocalStorageProvider(provider: OverlayStorageProvider): boolea
 export function formatStorageProviderAlias(
   provider: OverlayStorageProvider,
   defaultProvider?: string,
+  t: Translate = getTranslator(),
 ): string {
   const alias = provider.alias.trim() || provider.label.trim();
   if (alias === defaultProvider?.trim()) {
-    return `${alias}（默认）`;
+    return t('upload.confirm.defaultAlias', { alias });
   }
   if (isLocalStorageProvider(provider)) {
-    return `${alias}（本机）`;
+    return t('upload.confirm.localAlias', { alias });
   }
   return alias;
 }

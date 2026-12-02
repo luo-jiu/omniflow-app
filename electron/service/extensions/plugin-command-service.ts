@@ -148,9 +148,11 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
   }
   function fail(execution: ActiveExecution) {
     if (execution.commitStarted) return;
+    const aborted = execution.controller.signal.aborted;
     if (!terminal.has(execution.record.status)) update(execution, {
-      status: execution.controller.signal.aborted ? 'cancelled' : 'failed',
-      message: execution.controller.signal.aborted ? '插件命令已取消，未提交文件修改。' : '插件命令准备或验证失败，未提交文件修改；请检查文件、参数及插件权限后重试。',
+      status: aborted ? 'cancelled' : 'failed',
+      notice: aborted ? 'cancelled-before-write' : 'preparation-failed',
+      message: aborted ? '插件命令已取消，未提交文件修改。' : '插件命令准备或验证失败，未提交文件修改；请检查文件、参数及插件权限后重试。',
     });
   }
   function cancelExecution(execution: ActiveExecution) {
@@ -218,7 +220,7 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
             toolRunId: record.id, aiDestinationId: request.aiDestinationId }, resource, execution.controller.signal, request.assertCurrent);
           const result = await runtimeFor(sender).execute(record.source.toolId, record.source.packageFingerprint, toolInput, capability);
           await assertCurrent(execution, execution.controller.signal);
-          update(execution, { status: 'completed', result: { ok: true, message: '插件命令执行完成', data: result.output } });
+          update(execution, { status: 'completed', notice: 'read-completed', result: { ok: true, message: '插件命令执行完成', data: result.output } });
         } else {
           execution.preparation = await prepareAction(execution);
           await assertCurrent(execution, execution.controller.signal);
@@ -239,7 +241,10 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
         await assertCurrent(execution, execution.controller.signal);
         execution.preparation = latest;
         if (hash([latest.publicAction, latest.snapshotMaterial]) !== hash([previous.publicAction, previous.snapshotMaterial])) {
-          update(execution, { action: latest.publicAction, preview: latest.decision.behavior === 'ask' ? latest.decision.preview : undefined, message: '文件或产物已经变化，请重新核对并批准。' });
+          update(execution, {
+            action: latest.publicAction, preview: latest.decision.behavior === 'ask' ? latest.decision.preview : undefined,
+            notice: 'preview-changed', message: '文件或产物已经变化，请重新核对并批准。',
+          });
           return structuredClone(execution.record);
         }
         const request = requestFor(execution);
@@ -250,7 +255,7 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
             runCapabilityIdentity: `v1:${hash([execution.record.id, execution.record.ownerScope, execution.nodeIds, execution.destination])}`,
             runId: request.authority.runId, sessionId: request.authority.sessionId, toolInputHash: hashAgentToolInputForPreparation(execution.input),
             toolName: execution.record.source.toolId, toolRegistrationId: execution.record.source.registrationId, toolRunId: execution.record.id } };
-        update(execution, { status: 'executing', approvedAt: new Date().toISOString(), message: undefined });
+        update(execution, { status: 'executing', approvedAt: new Date().toISOString(), message: undefined, notice: undefined });
         const commit = {
           begin(fallback: AgentToolResult) {
             execution.controller.signal.throwIfAborted();

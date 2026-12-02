@@ -172,7 +172,8 @@ export function createAgentPluginFileOutputService(options: {
         snapshotMaterial: { sourceRevision: prepared.sourceRevision, parentRevision: prepared.parentRevision, sha256: prepared.action.sha256 },
         decision: { behavior: 'ask', risk: 'write', preview: { title: '保存插件处理结果', risk: 'write',
           description: '确认在目标目录创建新文件。源文件保持不变，同名冲突不会覆盖。',
-          details: [{ label: '来源文件', value: resource.name }, { label: '目标目录', value: target.parent.name },
+          details: [{ kind: 'source-file', label: '来源文件', value: resource.name },
+            { kind: 'target-folder', label: '目标目录', value: target.parent.name },
             { label: '文件名', value: prepared.action.fileName }, { label: '大小', value: `${prepared.action.sizeBytes} 字节` },
             { label: '来源插件', value: request.source.pluginId }] } } };
     },

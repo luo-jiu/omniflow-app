@@ -8,6 +8,9 @@ export type SystemVideoWindowOpenPayload = {
   muted: boolean;
 };
 
+export type SystemVideoWindowCopy = { title: string; closeLabel: string };
+export type SystemVideoWindowInitPayload = SystemVideoWindowOpenPayload & { copy: SystemVideoWindowCopy };
+
 export type SystemVideoWindowStatePayload = {
   currentTime: number;
   duration: number;

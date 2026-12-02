@@ -19,33 +19,33 @@ import OutlineIcon from '@/components/ui/outline-icon';
 
 export const systemWorkspaceMeta: Record<SystemWorkspaceView, SystemWorkspaceViewMeta> = {
   overview: {
-    title: '系统工具',
-    description: '当前资料库里的设置、传输和管理入口',
+    titleKey: 'shell.system.overview.title',
+    descriptionKey: 'shell.system.overview.description',
     icon: <IconApps />,
   },
   settings: {
-    title: '设置',
-    description: '调整当前客户端的常用偏好',
+    titleKey: 'shell.system.settings.title',
+    descriptionKey: 'shell.system.settings.description',
     icon: <OutlineIcon name="settings" variant="rounded" />,
   },
   uploads: {
-    title: '上传中心',
-    description: '查看后台上传队列和任务状态',
+    titleKey: 'shell.system.uploads.title',
+    descriptionKey: 'shell.system.uploads.description',
     icon: <OutlineIcon name="upload" variant="rounded" />,
   },
   'recycle-bin': {
-    title: '回收站',
-    description: '恢复或清理当前资料库的已删除文件',
+    titleKey: 'shell.system.recycle-bin.title',
+    descriptionKey: 'shell.system.recycle-bin.description',
     icon: <OutlineIcon name="trash" variant="rounded" />,
   },
   profile: {
-    title: '主页',
-    description: '管理头像、昵称和账号安全',
+    titleKey: 'shell.system.profile.title',
+    descriptionKey: 'shell.system.profile.description',
     icon: <IconUser />,
   },
   'resource-monitor': {
-    title: '资源监测',
-    description: '查看物理存储分布和资源占用快照',
+    titleKey: 'shell.system.resource-monitor.title',
+    descriptionKey: 'shell.system.resource-monitor.description',
     icon: <IconPulse />,
   },
 };

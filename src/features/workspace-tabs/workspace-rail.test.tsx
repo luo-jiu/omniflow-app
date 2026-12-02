@@ -2,6 +2,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
+import type { AppLocale } from '@/shared/i18n/locale';
+import { I18nProvider } from '@/shared/i18n/react';
 import { activateWorkspaceTab, beginWorkspaceSplit, moveWorkspaceTab, openWorkspaceContent, swapWorkspaceSplit } from './layout';
 import { useWorkspaceTabWindows } from './use-workspace-tab-windows';
 import { WorkspaceRail } from './WorkspaceWindowView';
@@ -43,7 +45,8 @@ function renderRail({ pending = false, swapped = false, background = false, wind
       panels={[panel, other].filter(item => ids.includes(item.id))}
       onCloseContents={close} onSelect={onSelect} onContextMenu={vi.fn()} />;
   }
-  act(() => { view = create(<Harness />); });
+  const render = (locale: AppLocale) => <I18nProvider locale={locale}><Harness /></I18nProvider>;
+  act(() => { view = create(render('zh-CN')); });
   const buttons = () => view.root.findAll(node => node.type === 'button');
   const click = (label: string) => {
     const button = buttons().find(node => node.props['aria-label'] === label)!;
@@ -55,7 +58,7 @@ function renderRail({ pending = false, swapped = false, background = false, wind
     expect(stopPropagation).toHaveBeenCalledTimes(2);
   };
   const tab = (id: string) => view.root.findAll(node => node.type === 'div' && node.props['data-file-tab-id'] === id)[0];
-  return { click, tab, onClose, onSelect };
+  return { click, tab, onClose, onSelect, setLocale: (locale: AppLocale) => act(() => view.update(render(locale))) };
 }
 
 it.each([
@@ -75,6 +78,15 @@ it('cancels an empty right picker without closing the left content', () => {
   const { click, tab, onClose } = renderRail({ pending: true });
   click('取消分屏');
   expect(onClose).not.toHaveBeenCalled();
+  expect(tab(file.id).props.role).toBe('button');
+});
+
+it('keeps the raw split member name and closes the same tab after switching to English', () => {
+  const { click, tab, onClose, onSelect, setLocale } = renderRail({ windowId: 'aux' });
+  setLocale('en-US');
+  click('Close right tab: 封面');
+  expect(onClose.mock.calls).toEqual([[[panel.id]]]);
+  expect(onSelect.mock.calls).toEqual([[file.id, 'aux']]);
   expect(tab(file.id).props.role).toBe('button');
 });
 

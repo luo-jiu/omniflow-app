@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useState } from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -103,9 +104,10 @@ export function DirectorySectionHeading({ title, suffix, expanded, controls, onT
   onToggle: () => void;
   className?: string;
 }) {
+  const { t } = useI18n();
   return (
     <Heading className={className} aria-label={suffix ? title + suffix : title} data-directory-tree-section>
-      <SectionAction type="button" aria-label={`${expanded ? '折叠' : '展开'}${title}`} aria-expanded={expanded}
+      <SectionAction type="button" aria-label={t(expanded ? 'files.tree.collapseSection' : 'files.tree.expandSection', { title })} aria-expanded={expanded}
         aria-controls={controls} onClick={onToggle}>
         <Title title={title}>{title}</Title>
         {suffix && <Suffix>{suffix}</Suffix>}

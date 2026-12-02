@@ -132,6 +132,8 @@ library detail page
 - 浏览器设置页里的“捕获规则”也归资源域负责；renderer 只管理规则草稿和保存动作，真正的过滤判定仍在 main。
 - 浏览器设置页里的“外部工具”也归资源域负责；renderer 只管理 aria2 / 命令模板 / URL 协议的配置草稿，真正的执行仍在 main。URL 协议可选择对模板冒号后的完整载荷做 UTF-8 Base64 编码，以兼容 Cat Catch 的 `m3u8dl` 协议模式，默认保持明文。
 - 外部工具当前有两处入口：资源卡可直接转发原始资源；工具区执行面板也可把当前 HLS / MPD / 直接资源上下文发送给已启用工具，但暂不扩展成新的“结果出口”模式。
+- Cookie、密码、捕获规则和外部工具设置共享应用语言。语言变化就地更新操作、反馈、读屏名称、数量和 Cookie 过期时间。捕获规则按内置规则 ID 选择显示名称，保存仍使用原规则。用户填写的名称、规则表达式、URL、命令模板和凭据使用原值。加载效果独立于语言，保留未保存的规则和工具草稿。
+- 密码查看在 renderer 服务适配层将旧系统身份验证取消消息转换为 `cancelled`，界面按状态处理。测试用隔离桥接夹具覆盖 Cookie 详情与删除、密码取消与查看、捕获规则校验与保存、外部工具草稿和保存。机器身份验证对话框和系统 URL/命令执行需用目标平台单独验收。
 - HLS manifest 解析后，可以把“下载计划”送到工具区。
 - MPD manifest 解析后，也可以把“下载计划”送到工具区；工具区当前提供第一版 representation 选择，并在 main 侧执行 `init segment + media segments` 本地下载，再交给 `ffmpeg` 合并。
 - DASH 计划下载已由 main 侧 `DashTaskExecutor` 统一执行：分片和 SegmentBase SIDX index range 只能通过当前 tab 捕获的 opaque resource authority 取回；带有限当前窗口的 dynamic snapshot、单文件 SegmentBase、有限 timeline、SegmentList range 和合成 SIDX expansion 可进入同一输出 adapter。`processing/dash-live-task.ts` 提供 main-owned 的注入式 dynamic snapshot refresh/dedupe 生命周期，`processing/dash-live-adapter.ts` 在 main 侧以 8 MiB 上限读取 MPD、拒绝 DTD/ENTITY 并转换为纯 AST/计划；`processing/dash-task.ts#appendDashRepresentationSegments` 只追加新 Representation 分片，`dash-live-session-owner.ts` 持有 session、task snapshot 和 tab/view/退出清理。DASH live start/stop/discard 已通过独立 IPC/preload bridge 暴露，但当前没有 renderer UI，且持续输出仍需真实 MPD/ffprobe 证据。DASH live 的 MPD URL 必须与被兑换的 captured resource URL 完全一致，否则在首次请求前拒绝，不允许退回无 authority 的 browser-session fetch。DRM、parser unsupported reason、空 dynamic window、非法 byte range 和未支持的多 Period 计划会在网络请求或保存对话框前拒绝。
@@ -396,6 +398,7 @@ EmbeddedBrowserPanel host DOM
 普通网页附件由原浏览器会话接收，主进程通过 `NativeDownloadSession` 写入本机暂存，并发布开始、字节进度和终态。地址栏右侧的下载按钮显示活动状态。点击按钮后，下载列表沿按钮右缘向下弹出。桌面版在透明 Overlay 子窗口中展示气泡，网页继续显示在原位置，资源捕获面板可以同时保留。窗口缩小时，气泡收窄，超长列表在卡片内滚动。副窗使用自己文档内的按钮坐标。主进程按发件工作区和资料库校验已登记的副窗，给该副窗创建专属下载 Overlay。窗口之间共享下载任务，在各自窗口打开、关闭列表及选择保存目录。
 
 - 「存入资料库」打开 `LibraryNodePickerModal` 的目录模式。此时才暂时移开原生网页。确认或取消选择后回到下载气泡。在账号、服务端和资料库范围内记住上次确认的目录。
+- 选择器打开时随界面语言更新标题和操作名称，已选目录与路径保持原值。Win `/测试` 的双语桌面验收已确认英文提交将下载任务推进至 `importing` 并记录同一目录 ID。验收期间尚未收到上传回执，CLI 未找到导入节点。
 - 可以在下载期间选择目标。确认后记录资料库、目录和文件名，在下载结束前可以更改目录或取消自动存入。下载完成时，应用级协调器将已选目标的文件加入 UploadManager。还没选目录的文件进入「待保存」，用户可以稍后处理或通过系统保存框另存到本机。
 - 列表按 downloadId 操作。明确入库失败可以复用暂存文件重试。提交结果待核实需保留暂存，防止重复创建节点。上传成功后通过回执中的节点 ID 定位。
 - 点击气泡外或按 Esc 收起列表。用户可以切换工作区、关闭来源标签，普通下载仍继续接收。列表支持单独取消进行中的普通下载。依赖网页的捕获及分片处理遵循各自的生命周期。

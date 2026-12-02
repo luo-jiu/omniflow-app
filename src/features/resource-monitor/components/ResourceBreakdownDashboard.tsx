@@ -1,3 +1,7 @@
+import { getNumberFormatter, type AppLocale, type MessageKey, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { formatMonitorBytes, formatMonitorPercentage, formatMonitorTime } from './resource-monitor-format';
+import { resourceDimensionLabel } from './resource-monitor-dimension-label';
 import React from 'react';
 import { Button, Empty } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -54,39 +58,14 @@ interface CompositionItem {
   accent: string;
 }
 
-const COMPOSITION_MODES: Array<{ key: CompositionMode; label: string }> = [
-  { key: 'collection', label: '业务集合' },
-  { key: 'fileType', label: '基础类型' },
-  { key: 'matrix', label: '集合构成' },
-  { key: 'library', label: '资料库' },
-  { key: 'storage', label: '物理存储' },
-  { key: 'status', label: '资源状态' },
+const COMPOSITION_MODES: Array<{ key: CompositionMode; label: MessageKey }> = [
+  { key: 'collection', label: 'monitor.dashboard.collection' },
+  { key: 'fileType', label: 'monitor.dashboard.fileType' },
+  { key: 'matrix', label: 'monitor.dashboard.matrix' },
+  { key: 'library', label: 'monitor.dashboard.library' },
+  { key: 'storage', label: 'monitor.dashboard.storage' },
+  { key: 'status', label: 'monitor.dashboard.status' },
 ];
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-  let value = bytes;
-  let index = 0;
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024;
-    index += 1;
-  }
-  const digits = value >= 100 || index === 0 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[index]}`;
-}
-
-function formatNumber(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0';
-  return value.toLocaleString();
-}
-
-function formatTime(value: string): string {
-  if (!value) return '尚未刷新';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '尚未刷新';
-  return date.toLocaleString();
-}
 
 function accentStyle(accent: string): React.CSSProperties {
   return { '--accent': accent } as React.CSSProperties;
@@ -97,49 +76,56 @@ function percentWidth(value: number): string {
   return `${Math.min(100, Math.max(0, value))}%`;
 }
 
-function metricItems(snapshot: DashboardSource) {
+function metricItems(snapshot: DashboardSource, locale: AppLocale, t: Translate) {
+  const number = getNumberFormatter(locale);
   return [
     {
       accent: '#f59e0b',
       icon: <IconPieChartStroked />,
-      label: '物理占用',
-      meta: '对象存储真实容量',
-      value: formatBytes(snapshot.summary.physicalBytes),
+      key: 'physical',
+      label: t('monitor.dashboard.physical'),
+      meta: t('monitor.dashboard.physicalMeta'),
+      value: formatMonitorBytes(snapshot.summary.physicalBytes, locale),
     },
     {
       accent: '#38bdf8',
       icon: <IconLayers />,
-      label: '对象数',
-      meta: 'distinct storage object',
-      value: formatNumber(snapshot.summary.objectCount),
+      key: 'objects',
+      label: t('monitor.dashboard.objects'),
+      meta: t('monitor.dashboard.objectsMeta'),
+      value: number.format(snapshot.summary.objectCount),
     },
     {
       accent: '#3b82f6',
       icon: <IconLink />,
-      label: '文件引用',
-      meta: `引用展开 ${formatBytes(snapshot.summary.referencedBytes)}`,
-      value: formatNumber(snapshot.summary.fileRefCount),
+      key: 'fileReferences',
+      label: t('monitor.dashboard.fileReferences'),
+      meta: t('monitor.dashboard.referencedSize', { size: formatMonitorBytes(snapshot.summary.referencedBytes, locale) }),
+      value: number.format(snapshot.summary.fileRefCount),
     },
     {
       accent: '#14b8a6',
       icon: <IconFolder />,
-      label: '资料库',
-      meta: '当前范围有资源',
-      value: formatNumber(snapshot.summary.libraryCount),
+      key: 'library',
+      label: t('monitor.dashboard.library'),
+      meta: t('monitor.dashboard.librariesMeta'),
+      value: number.format(snapshot.summary.libraryCount),
     },
     {
       accent: '#a855f7',
       icon: <IconArchive />,
-      label: '归档目录',
-      meta: 'archiveMode = 1',
-      value: formatNumber(snapshot.summary.archiveDirectoryCount),
+      key: 'archiveFolders',
+      label: t('monitor.dashboard.archiveFolders'),
+      meta: t('monitor.dashboard.archiveFoldersMeta'),
+      value: number.format(snapshot.summary.archiveDirectoryCount),
     },
     {
       accent: '#ef4444',
       icon: <IconAlertTriangle />,
-      label: '维护风险',
-      meta: `多引用 ${formatNumber(snapshot.summary.multiRefObjectCount)} 对象`,
-      value: formatBytes(snapshot.summary.recycleBytes + snapshot.summary.orphanBytes),
+      key: 'maintenanceRisk',
+      label: t('monitor.dashboard.maintenanceRisk'),
+      meta: t('monitor.dashboard.multiReferenced', { count: snapshot.summary.multiRefObjectCount }),
+      value: formatMonitorBytes(snapshot.summary.recycleBytes + snapshot.summary.orphanBytes, locale),
     },
   ];
 }
@@ -154,15 +140,16 @@ function storageTotal(items: ResourceMonitorStorageItem[]): number {
   return items.reduce((total, item) => total + (Number.isFinite(item.physicalBytes) ? item.physicalBytes : 0), 0);
 }
 
-function storageLabel(item: ResourceMonitorStorageItem): string {
-  if (item.providerLabel && item.provider) return `${item.providerLabel}（${item.provider}）`;
-  return item.providerLabel || item.provider || '未命名存储';
+function storageLabel(item: ResourceMonitorStorageItem, t: Translate): string {
+  if (item.providerLabel && item.provider) return t('monitor.workspace.providerTitle', { label: item.providerLabel, provider: item.provider });
+  return item.providerLabel || item.provider || t('monitor.workspace.unnamedStorage');
 }
 
 function withOtherCompositionItem<T>(
   rows: T[],
   total: number,
   limit: number,
+  t: Translate,
   mapItem: (item: T, index: number) => Omit<CompositionItem, 'percent'>,
 ): CompositionItem[] {
   const visibleRows = rows.slice(0, limit).map((item, index) => {
@@ -178,8 +165,8 @@ function withOtherCompositionItem<T>(
     ...visibleRows,
     {
       key: '__other__',
-      label: `其他 ${hiddenRows.length} 项`,
-      meta: '未展开的剩余容量',
+      label: t('monitor.dashboard.otherCount', { count: hiddenRows.length }),
+      meta: t('monitor.dashboard.otherMeta'),
       value: otherBytes,
       percent: percentOfNumber(otherBytes, total),
       accent: '#64748b',
@@ -187,18 +174,19 @@ function withOtherCompositionItem<T>(
   ];
 }
 
-function dimensionMeta(item: Pick<ResourceMonitorDashboardDimension, 'objectCount' | 'fileRefCount'>): string {
-  return `${formatNumber(item.objectCount)} 对象 · ${formatNumber(item.fileRefCount)} 引用`;
+function dimensionMeta(item: Pick<ResourceMonitorDashboardDimension, 'objectCount' | 'fileRefCount'>, t: Translate): string {
+  return t('monitor.dashboard.objectAndRef', { objects: item.objectCount, refs: item.fileRefCount });
 }
 
 function buildDimensionCompositionItems(
   rows: Array<ResourceMonitorBreakdownCategory | ResourceMonitorDashboardDimension>,
   total: number,
+  t: Translate,
 ): CompositionItem[] {
-  return withOtherCompositionItem(rows, total, 7, (item, index) => ({
+  return withOtherCompositionItem(rows, total, 7, t, (item, index) => ({
     key: item.key,
-    label: item.label,
-    meta: dimensionMeta(item),
+    label: resourceDimensionLabel(t, item.key, item.label),
+    meta: dimensionMeta(item, t),
     value: item.physicalBytes,
     accent: CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length],
   }));
@@ -207,11 +195,13 @@ function buildDimensionCompositionItems(
 function buildMatrixCompositionItems(
   rows: ResourceMonitorDashboardMatrixItem[],
   total: number,
+  locale: AppLocale,
+  t: Translate,
 ): CompositionItem[] {
-  return withOtherCompositionItem(rows, total, 8, (item, index) => ({
+  return withOtherCompositionItem(rows, total, 8, t, (item, index) => ({
     key: `${item.collectionKey}:${item.fileTypeKey}`,
-    label: `${item.collectionLabel} / ${item.fileTypeLabel}`,
-    meta: `${dimensionMeta(item)} · 集合内 ${item.percentOfCollection.toFixed(1)}%`,
+    label: `${resourceDimensionLabel(t, item.collectionKey, item.collectionLabel)} / ${resourceDimensionLabel(t, item.fileTypeKey, item.fileTypeLabel)}`,
+    meta: t('monitor.dashboard.collectionShare', { sizes: dimensionMeta(item, t), percent: formatMonitorPercentage(item.percentOfCollection, locale) }),
     value: item.physicalBytes,
     accent: CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length],
   }));
@@ -221,27 +211,29 @@ function buildCompositionItems(
   mode: CompositionMode,
   snapshot: DashboardSource,
   storage: ResourceMonitorStorageItem[],
-  dashboard?: ResourceMonitorDashboard | null,
+  dashboard: ResourceMonitorDashboard | null | undefined,
+  locale: AppLocale,
+  t: Translate,
 ): CompositionItem[] {
   if (mode === 'collection') {
     const collections = dashboard?.collections || ('categories' in snapshot ? snapshot.categories : []);
-    return buildDimensionCompositionItems(collections, snapshot.summary.physicalBytes);
+    return buildDimensionCompositionItems(collections, snapshot.summary.physicalBytes, t);
   }
 
   if (mode === 'fileType') {
-    return buildDimensionCompositionItems(dashboard?.fileTypes || [], snapshot.summary.physicalBytes);
+    return buildDimensionCompositionItems(dashboard?.fileTypes || [], snapshot.summary.physicalBytes, t);
   }
 
   if (mode === 'matrix') {
-    return buildMatrixCompositionItems(dashboard?.collectionFileTypeMatrix || [], snapshot.summary.physicalBytes);
+    return buildMatrixCompositionItems(dashboard?.collectionFileTypeMatrix || [], snapshot.summary.physicalBytes, locale, t);
   }
 
   if (mode === 'storage') {
     const total = storageTotal(storage);
-    return withOtherCompositionItem(storage, total, 7, (item, index) => ({
+    return withOtherCompositionItem(storage, total, 7, t, (item, index) => ({
       key: `${item.provider}:${item.bucket}`,
-      label: storageLabel(item),
-      meta: [item.providerType, item.bucket ? `桶 ${item.bucket}` : '', item.endpoint].filter(Boolean).join(' · '),
+      label: storageLabel(item, t),
+      meta: [item.providerType, item.bucket ? t('monitor.probe.bucket', { bucket: item.bucket }) : '', item.endpoint].filter(Boolean).join(' · '),
       value: item.physicalBytes,
       accent: CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length],
     }));
@@ -250,8 +242,8 @@ function buildCompositionItems(
   if (mode === 'status') {
     return snapshot.statuses.map((item) => ({
       key: item.key,
-      label: item.label,
-      meta: `${formatNumber(item.objectCount)} 对象 · ${formatNumber(item.fileRefCount)} 引用`,
+      label: resourceDimensionLabel(t, item.key, item.label),
+      meta: dimensionMeta(item, t),
       value: item.physicalBytes,
       percent: item.percent,
       accent: STATUS_ACCENT[item.key] || '#64748b',
@@ -259,10 +251,10 @@ function buildCompositionItems(
   }
 
   const total = snapshot.summary.physicalBytes;
-  return withOtherCompositionItem(snapshot.libraries, total, 7, (item, index) => ({
+  return withOtherCompositionItem(snapshot.libraries, total, 7, t, (item, index) => ({
     key: String(item.libraryId),
-    label: item.libraryName || `资料库 ${item.libraryId}`,
-    meta: `${formatNumber(item.objectCount)} 对象 · ${formatNumber(item.fileRefCount)} 引用`,
+    label: item.libraryName || t('monitor.dashboard.libraryName', { id: item.libraryId }),
+    meta: dimensionMeta(item, t),
     value: item.physicalBytes,
     accent: CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length],
   }));
@@ -283,6 +275,7 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
   storageLoading = false,
   storage = [],
 }) => {
+  const { locale, t } = useI18n();
   const [compositionMode, setCompositionMode] = React.useState<CompositionMode>('collection');
   const snapshot = dashboard || breakdown || null;
 
@@ -301,7 +294,7 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
           <span>{error}</span>
           {onRetry ? (
             <Button onClick={onRetry} size="small" theme="borderless">
-              重试
+              {t('common.retry')}
             </Button>
           ) : null}
         </div>
@@ -313,7 +306,7 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
     return (
       <DashboardRoot>
         <div className="dashboard-state">
-          <Empty description="暂无细分统计" />
+          <Empty description={t('monitor.dashboard.empty')} />
         </div>
       </DashboardRoot>
     );
@@ -322,7 +315,7 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
   const hasData = snapshot.summary.physicalBytes > 0 || snapshot.summary.objectCount > 0;
   const collections = (dashboard?.collections || ('categories' in snapshot ? snapshot.categories : [])).slice(0, 6);
   const libraries = snapshot.libraries.slice(0, 5);
-  const compositionItems = buildCompositionItems(compositionMode, snapshot, storage, dashboard);
+  const compositionItems = buildCompositionItems(compositionMode, snapshot, storage, dashboard, locale, t);
   const compositionTotalBytes = compositionMode === 'storage'
     ? storageTotal(storage)
     : snapshot.summary.physicalBytes;
@@ -336,32 +329,34 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
         <div>
           <div className="dashboard-title">
           <OutlineIcon name="activity" />
-            <span>资源统计仪表盘</span>
+            <span>{t('monitor.dashboard.title')}</span>
           </div>
           <div className="dashboard-meta">
-            {dashboard ? 'V2：' : '细分：'}{formatTime(snapshot.generatedAt)} · 业务集合 / 基础类型分离统计
+            {t(dashboard ? 'monitor.dashboard.versionTime' : 'monitor.dashboard.breakdownTime', {
+              time: formatMonitorTime(snapshot.generatedAt, locale) ?? t('monitor.workspace.notRefreshed'),
+            })}
           </div>
         </div>
         <div className="dashboard-badge">
-          {snapshot.summary.multiRefObjectCount > 0 ? '存在多引用' : '对象去重'}
-          {onRetry ? <button type="button" aria-label="刷新资源统计" title="刷新" onClick={onRetry}><OutlineIcon name="refresh" /></button> : null}
+          {t(snapshot.summary.multiRefObjectCount > 0 ? 'monitor.dashboard.sharedObjects' : 'monitor.dashboard.deduplicated')}
+          {onRetry ? <button type="button" aria-label={t('monitor.dashboard.refresh')} title={t('files.menu.refresh')} onClick={onRetry}><OutlineIcon name="refresh" /></button> : null}
         </div>
       </div>
 
       {error || runtimeError ? (
         <div className="dashboard-inline-error">
-          <span>{error || runtimeError}</span>
+          <span>{error || t('monitor.workspace.dashboardFailed')}</span>
           {onRetry ? (
             <Button onClick={onRetry} size="small" theme="borderless">
-              重试
+              {t('common.retry')}
             </Button>
           ) : null}
         </div>
       ) : null}
 
       <div className="metric-grid">
-        {metricItems(snapshot).map((item) => (
-          <div className="metric-tile" key={item.label} style={accentStyle(item.accent)}>
+        {metricItems(snapshot, locale, t).map((item) => (
+          <div className="metric-tile" key={item.key} style={accentStyle(item.accent)}>
             <div className="metric-icon">{item.icon}</div>
             <div className="metric-copy">
               <span className="metric-label">{item.label}</span>
@@ -375,8 +370,8 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
       <div className="dashboard-main">
         <div className="composition-panel">
           <div className="panel-header composition-header">
-            <span>资源组成</span>
-            <div className="mode-switch" role="tablist" aria-label="资源组成维度">
+            <span>{t('monitor.dashboard.composition')}</span>
+            <div className="mode-switch" role="tablist" aria-label={t('monitor.dashboard.dimensions')}>
               {COMPOSITION_MODES.map((item) => (
                 <button
                   aria-selected={compositionMode === item.key}
@@ -386,7 +381,7 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
                   role="tab"
                   type="button"
                 >
-                  {item.label}
+                  {t(item.label)}
                 </button>
               ))}
             </div>
@@ -396,8 +391,8 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
               <div className="chart-grid" aria-hidden="true" />
               {!storageWaiting && (
                 <div className="chart-header">
-                  <span>{hasData ? '当前快照' : '暂无容量'}</span>
-                  <strong>{formatBytes(compositionTotalBytes)}</strong>
+                  <span>{t(hasData ? 'monitor.dashboard.current' : 'monitor.dashboard.noUsage')}</span>
+                  <strong>{formatMonitorBytes(compositionTotalBytes, locale)}</strong>
                 </div>
               )}
               {storageWaiting ? (
@@ -407,12 +402,12 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
                   <span>{storageError}</span>
                   {onRetry ? (
                     <Button onClick={onRetry} size="small" theme="borderless">
-                      重试
+                      {t('common.retry')}
                     </Button>
                   ) : null}
                 </div>
               ) : compositionItems.length === 0 ? (
-                <div className="chart-empty">暂无该维度数据</div>
+                <div className="chart-empty">{t('monitor.dashboard.noDimension')}</div>
               ) : (
                 <div className="composition-chart-layout">
                   <div className="composition-chart-area">
@@ -429,7 +424,7 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
           </div>
           <div className="category-strip">
             {collections.length === 0 ? (
-              <div className="strip-empty">暂无业务集合数据</div>
+              <div className="strip-empty">{t('monitor.dashboard.noCollections')}</div>
             ) : collections.map((item, index) => (
               <CategoryChip
                 accent={CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length]}
@@ -442,11 +437,11 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
 
         <div className="rank-panel">
           <div className="panel-header">
-            <span>资料库排行</span>
-            <span>{snapshot.libraries.length} 个</span>
+            <span>{t('monitor.dashboard.libraryRank')}</span>
+            <span>{t('monitor.dashboard.libraryCount', { count: snapshot.libraries.length })}</span>
           </div>
           {libraries.length === 0 ? (
-            <div className="dashboard-mini-state">暂无资料库资源</div>
+            <div className="dashboard-mini-state">{t('monitor.dashboard.noLibraries')}</div>
           ) : libraries.map((item, index) => (
             <LibraryRankItem index={index} item={item} key={item.libraryId} />
           ))}
@@ -455,11 +450,11 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
 
       <div className="anomaly-panel">
         <div className="panel-header">
-          <span>诊断摘要</span>
-          <span>{snapshot.anomalies.length} 条</span>
+          <span>{t('monitor.dashboard.diagnostics')}</span>
+          <span>{t('monitor.dashboard.diagnosticCount', { count: snapshot.anomalies.length })}</span>
         </div>
         {snapshot.anomalies.length === 0 ? (
-          <div className="dashboard-mini-state">暂无明显风险项</div>
+          <div className="dashboard-mini-state">{t('monitor.dashboard.noDiagnostics')}</div>
         ) : (
           <div className="anomaly-list">
             {snapshot.anomalies.map((item) => (
@@ -472,74 +467,84 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
   );
 };
 
-const CompositionLegendItem: React.FC<{ item: CompositionItem }> = ({ item }) => (
-  <div
+const CompositionLegendItem: React.FC<{ item: CompositionItem }> = ({ item }) => {
+  const { locale, t } = useI18n();
+  return <div
     className="composition-legend-item"
     style={accentStyle(item.accent)}
-    title={`${item.label}：${formatBytes(item.value)}，占 ${item.percent.toFixed(1)}%。${item.meta}。物理容量按当前维度去重统计。`}
+    title={t('monitor.dashboard.legendHint', {
+      item: t('monitor.chart.description', {
+        label: item.label, size: formatMonitorBytes(item.value, locale), percent: formatMonitorPercentage(item.percent, locale),
+      }),
+      meta: item.meta,
+    })}
   >
     <span className="composition-legend-dot" />
     <div className="composition-legend-copy">
       <span>{item.label}</span>
-      <strong>{formatBytes(item.value)} · {item.percent.toFixed(1)}%</strong>
+      <strong>{formatMonitorBytes(item.value, locale)} · {formatMonitorPercentage(item.percent, locale)}</strong>
     </div>
-  </div>
-);
+  </div>;
+};
 
 const CategoryChip: React.FC<{
   accent: string;
   item: ResourceMonitorBreakdownCategory | ResourceMonitorDashboardDimension;
-}> = ({ accent, item }) => (
-  <div className="category-chip" style={accentStyle(accent)}>
+}> = ({ accent, item }) => {
+  const { locale, t } = useI18n();
+  return <div className="category-chip" style={accentStyle(accent)}>
     <div className="category-head">
-      <span>{item.label}</span>
-      <strong>{item.percent.toFixed(1)}%</strong>
+      <span>{resourceDimensionLabel(t, item.key, item.label)}</span>
+      <strong>{formatMonitorPercentage(item.percent, locale)}</strong>
     </div>
     <div className="category-track">
       <div className="category-fill" style={{ width: percentWidth(item.percent) }} />
     </div>
     <div className="category-meta">
-      {formatBytes(item.physicalBytes)} · {formatNumber(item.fileRefCount)} 引用
+      {formatMonitorBytes(item.physicalBytes, locale)} · {t('monitor.dashboard.references', { count: item.fileRefCount })}
     </div>
-  </div>
-);
+  </div>;
+};
 
 const LibraryRankItem: React.FC<{
   index: number;
   item: ResourceMonitorBreakdownLibrary;
-}> = ({ index, item }) => (
-  <div className="library-rank-row" style={accentStyle(CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length])}>
-    <div className="rank-index">{index + 1}</div>
+}> = ({ index, item }) => {
+  const { locale, t } = useI18n();
+  return <div className="library-rank-row" style={accentStyle(CATEGORY_ACCENTS[index % CATEGORY_ACCENTS.length])}>
+    <div className="rank-index">{getNumberFormatter(locale).format(index + 1)}</div>
     <div className="rank-main">
       <div className="rank-title">
-        <span>{item.libraryName || `资料库 ${item.libraryId}`}</span>
-        <strong>{formatBytes(item.physicalBytes)}</strong>
+        <span>{item.libraryName || t('monitor.dashboard.libraryName', { id: item.libraryId })}</span>
+        <strong>{formatMonitorBytes(item.physicalBytes, locale)}</strong>
       </div>
       <div className="rank-track">
         <div className="rank-fill" style={{ width: percentWidth(item.percent) }} />
       </div>
       <div className="rank-meta">
-        {formatNumber(item.objectCount)} 对象 · {formatNumber(item.fileRefCount)} 引用
+        {dimensionMeta(item, t)}
         {item.topProvider ? ` · ${item.topProvider}${item.topBucket ? ` / ${item.topBucket}` : ''}` : ''}
       </div>
     </div>
-  </div>
-);
+  </div>;
+};
 
-const AnomalyItem: React.FC<{ item: ResourceMonitorBreakdownAnomaly }> = ({ item }) => (
-  <div className={`anomaly-item ${item.severity}`}>
+const AnomalyItem: React.FC<{ item: ResourceMonitorBreakdownAnomaly }> = ({ item }) => {
+  const { locale, t } = useI18n();
+  return <div className={`anomaly-item ${item.severity}`}>
     <IconAlertTriangle />
     <div className="anomaly-copy">
       <div className="anomaly-title">
-        <span>{item.title}</span>
-        {item.physicalBytes ? <strong>{formatBytes(item.physicalBytes)}</strong> : null}
+        <span>{resourceDimensionLabel(t, item.key, item.title)}</span>
+        {item.physicalBytes ? <strong>{formatMonitorBytes(item.physicalBytes, locale)}</strong> : null}
       </div>
       <div className="anomaly-meta">
-        {item.message || '未命名资料库'}{item.objectCount ? ` · ${formatNumber(item.objectCount)} 对象` : ''}
+        {item.message || t('monitor.dashboard.unnamedLibrary')}
+        {item.objectCount ? ` · ${t('monitor.dashboard.objectCount', { count: item.objectCount })}` : ''}
       </div>
     </div>
-  </div>
-);
+  </div>;
+};
 
 const DashboardRoot = styled.div`
   container-type: inline-size;

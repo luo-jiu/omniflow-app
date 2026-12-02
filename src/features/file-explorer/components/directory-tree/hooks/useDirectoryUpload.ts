@@ -7,6 +7,10 @@ import { uploadManager, type UploadResult, type UploadTask } from '@/utils/uploa
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { UPLOAD_TASK_STATUS } from '@/modules/upload-center/model/upload-task.types';
 import { UploadCommitUnknownError } from '@/modules/upload-center/services/upload-direct';
+import { ApiResponseError } from '@/service/request/api-error';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { getListFormatter, getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import {
   isIgnoredSystemFilePath,
   pickUploadFilesFromDesktop,
@@ -85,15 +89,19 @@ function getRenamedUploadName({ fileName, value }: UploadResult): string | undef
 }
 
 function describeUploadError(reason: unknown): string {
+  const t = getTranslator(getCurrentAppLanguage());
+  if (reason instanceof ApiResponseError && reason.apiDetails) {
+    return localizeApiError(reason, t, t('request.error.uploadFailed'));
+  }
   const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
   const detail = message
     .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
     .replace(/^upload session HTTP \d{3}:\s*/, '')
     .trim();
   const storageStatus = detail.match(/^分片上传失败:\s*(HTTP \d{3})/);
-  if (storageStatus) return `写入存储失败（${storageStatus[1]}）`;
-  if (detail.startsWith('读取上传文件失败:')) return '无法读取待上传的文件';
-  return detail || '上传过程中出现未知错误';
+  if (storageStatus) return t('upload.feedback.storageFailed', { status: storageStatus[1] });
+  if (detail.startsWith('读取上传文件失败:')) return t('upload.feedback.readFailed');
+  return detail || t('request.error.uploadFailed');
 }
 
 async function cleanupUploadCandidateTempPaths(files: UploadCandidateFile[]) {
@@ -225,31 +233,32 @@ export function useDirectoryUpload({
     const renamedFiles = conflictPolicy === 'auto_rename'
       ? succeeded.map(getRenamedUploadName).filter((name): name is string => name !== undefined)
       : [];
-    const renameNotice = renamedFiles.length === 1
-      ? `重名文件已保存为「${renamedFiles[0]}」`
-      : renamedFiles.length > 1
-        ? `${renamedFiles.length} 个重名文件已更名，包括「${renamedFiles[0]}」`
-        : '';
+    const locale = getCurrentAppLanguage();
+    const t = getTranslator(locale);
+    const renameNotice = renamedFiles.length ? t('upload.feedback.renamed', { count: renamedFiles.length, name: renamedFiles[0] }) : '';
+    const withRenameNotice = (detail: string) => renameNotice ? t('upload.feedback.appendNotice', { detail, notice: renameNotice }) : detail;
 
     if (!rejected.length && !canceledCount) {
       void cleanupUploadCandidateTempPaths(files);
-      Toast.success([`成功上传 ${succeeded.length} 个文件`, renameNotice].filter(Boolean).join('，'));
+      Toast.success(withRenameNotice(t('upload.feedback.success', { count: succeeded.length })));
       return;
     }
-    const summary = [`成功 ${succeeded.length} 个`];
-    if (failures.length) summary.push(`失败 ${failures.length} 个`);
-    if (unknownCount) summary.push(`待确认 ${unknownCount} 个`);
-    if (canceledCount) summary.push(`中断 ${canceledCount} 个`);
+    const summary = getListFormatter(locale).format([
+      t('upload.feedback.succeededCount', { count: succeeded.length }),
+      failures.length ? t('upload.feedback.failedCount', { count: failures.length }) : '',
+      unknownCount ? t('upload.feedback.unknownCount', { count: unknownCount }) : '',
+      canceledCount ? t('upload.feedback.canceledCount', { count: canceledCount }) : '',
+    ].filter(Boolean));
     if (!rejected.length) {
-      Toast.info([`上传已中断，${summary.join('，')}`, renameNotice].filter(Boolean).join('。'));
+      Toast.info(withRenameNotice(t('upload.feedback.canceledSummary', { summary })));
       return;
     }
     const firstIssue = failures[0] ?? rejected[0];
     const issue = firstIssue.reason instanceof UploadCommitUnknownError
-      ? `「${firstIssue.fileName}」上传结果暂时无法确认`
-      : `「${firstIssue.fileName}」上传失败，${describeUploadError(firstIssue.reason)}`;
+      ? t('upload.feedback.unconfirmed', { fileName: firstIssue.fileName })
+      : t('request.error.uploadItemFailed', { fileName: firstIssue.fileName, detail: describeUploadError(firstIssue.reason) });
     const feedback = {
-      content: [results.length > 1 ? summary.join('，') : '', issue, renameNotice].filter(Boolean).join('。'),
+      content: withRenameNotice(results.length > 1 ? t('upload.feedback.details', { summary, detail: issue }) : issue),
       duration: 8,
       showClose: true,
     };
@@ -271,7 +280,7 @@ export function useDirectoryUpload({
       return;
     }
     if (!files.length) {
-      Toast.warning('未选择可上传文件');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.noFiles'));
       return;
     }
     const fileSummaries = files.map((candidate) => ({
@@ -325,13 +334,13 @@ export function useDirectoryUpload({
       const initialProps = buildOverlayProps();
       const session = openUploadConfirmOverlaySession(initialProps, async (storageProvider) => {
         if (!isCurrent() || !providers.some(provider => provider.alias === storageProvider)) {
-          return { available: false, message: '请选择可用的存储桶' };
+          return { available: false, message: '请选择可用的存储桶', reason: 'select-provider' };
         }
         const availability = await ensureStorageProviderAvailable(storageProvider, { forceRefresh: true });
-        if (!isCurrent()) return { available: false, message: '上传目标已切换，请重新选择' };
+        if (!isCurrent()) return { available: false, message: '上传目标已切换，请重新选择', reason: 'target-changed' };
         return availability.available
           ? { available: true }
-          : { available: false, message: availability.message };
+          : { available: false, message: availability.message, reason: 'unavailable' };
       });
       cancelSession = () => {
         void session.cancel().catch(error => runtimeLogger.warn('关闭上传确认弹框失败:', error));
@@ -352,7 +361,7 @@ export function useDirectoryUpload({
       result = await session.result;
     } catch (error) {
       runtimeLogger.error('上传确认弹框无法打开:', error);
-      if (isCurrent()) Toast.error('上传确认弹框无法打开');
+      if (isCurrent()) Toast.error(getTranslator(getCurrentAppLanguage())('upload.feedback.dialogFailed'));
       void cleanupUploadCandidateTempPaths(files);
       return;
     } finally {
@@ -366,7 +375,7 @@ export function useDirectoryUpload({
     }
 
     const preparingToastId = Toast.info({
-      content: `正在准备上传队列（${files.length} 个文件）`,
+      content: getTranslator(getCurrentAppLanguage())('upload.feedback.preparing', { count: files.length }),
       duration: 8,
       showClose: true,
     });
@@ -396,7 +405,7 @@ export function useDirectoryUpload({
       && !browserResourceDrop?.sessionId
       && !browserResourceDrop?.fallbackResources.length
     ) {
-      Toast.warning('拖拽内容不是可上传文件或可下载网页资源');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.dropUnsupported'));
       return;
     }
 
@@ -411,7 +420,7 @@ export function useDirectoryUpload({
         .map(toDroppedUploadCandidate)
         .filter(candidate => !isIgnoredSystemFilePath(candidate.relativePath || candidate.file.name));
       if (!candidates.length) {
-        Toast.warning('拖拽内容仅包含系统隐藏文件，已忽略');
+        Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.hiddenOnly'));
         return;
       }
       void openUploadModal(targetNode, candidates);
@@ -419,21 +428,22 @@ export function useDirectoryUpload({
     }
 
     const preparingToastId = Toast.info({
-      content: '正在读取网页拖拽资源',
+      content: getTranslator(getCurrentAppLanguage())('upload.feedback.readingResources'),
       duration: 0,
       showClose: false,
     });
     void stageExternalBrowserResourceUploadCandidates(browserResourceDrop!)
       .then((candidates) => {
         if (!candidates.length) {
-          Toast.warning('未获取到可上传的网页资源');
+          Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.noResources'));
           return;
         }
         void openUploadModal(targetNode, candidates, 'auto_rename');
       })
       .catch((error) => {
         runtimeLogger.warn('网页资源拖拽导入失败:', error);
-        Toast.error((error as any)?.message || '网页资源读取失败');
+        const t = getTranslator(getCurrentAppLanguage());
+        Toast.error(localizeApiError(error, t, t('upload.feedback.resourcesFailed')));
       })
       .finally(() => Toast.close(preparingToastId));
   }, [openUploadModal, toUploadModalTargetNode]);
@@ -452,9 +462,10 @@ export function useDirectoryUpload({
         return;
       }
       await openUploadModal(targetNode, files);
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error(`选择${mode === 'file' ? '文件' : '文件夹'}失败:`, error);
-      Toast.error(error?.message || `选择${mode === 'file' ? '文件' : '文件夹'}失败`);
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(error, t, mode === 'file' ? t('upload.feedback.pickFileFailed') : t('upload.feedback.pickFolderFailed')));
     }
   }, [openUploadModal, toUploadModalTargetNode]);
 

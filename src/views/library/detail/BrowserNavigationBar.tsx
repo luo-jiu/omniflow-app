@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import type { ReactNode } from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ContentToolbar } from './layout-styles';
@@ -11,19 +12,20 @@ export default function BrowserNavigationBar({ tab, input, onInput, onSubmit, on
   onReload: () => void;
   children?: ReactNode;
 }) {
-  return <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label="浏览器工具栏">
+  const { t } = useI18n();
+  return <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label={t('browser.navigation.toolbar')}>
     <div className="toolbar-left">
-      <button type="button" className="toolbar-action-btn" title="后退" disabled={!tab?.canGoBack}
+      <button type="button" className="toolbar-action-btn" title={t('browser.navigation.back')} aria-label={t('browser.navigation.back')} disabled={!tab?.canGoBack}
         onClick={() => tab && void window.electronEmbeddedBrowser.goBack(tab.id)}><OutlineIcon name="back" /></button>
-      <button type="button" className="toolbar-action-btn" title="前进" disabled={!tab?.canGoForward}
+      <button type="button" className="toolbar-action-btn" title={t('browser.navigation.forward')} aria-label={t('browser.navigation.forward')} disabled={!tab?.canGoForward}
         onClick={() => tab && void window.electronEmbeddedBrowser.goForward(tab.id)}><OutlineIcon name="forward" /></button>
-      <button type="button" className="toolbar-action-btn" title="刷新网页" disabled={!tab}
+      <button type="button" className="toolbar-action-btn" title={t('browser.navigation.reload')} aria-label={t('browser.navigation.reload')} disabled={!tab}
         onClick={onReload}><OutlineIcon name="refresh" /></button>
     </div>
     <div className="toolbar-spacer">
       <form className="toolbar-browser-form" onSubmit={event => { event.preventDefault(); onSubmit(input); }}>
         <input className="toolbar-browser-input" data-browser-address-field="toolbar" data-browser-address-tab={tab?.id ?? ''} value={input} onChange={event => onInput(event.target.value)}
-          placeholder="输入网址后回车" aria-label="网址" spellCheck={false} autoCorrect="off" autoCapitalize="off" />
+          placeholder={t('browser.navigation.placeholder')} aria-label={t('browser.navigation.url')} spellCheck={false} autoCorrect="off" autoCapitalize="off" />
       </form>
     </div>
     {children && <div className="toolbar-right">{children}</div>}

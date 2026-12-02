@@ -1,11 +1,12 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiResponseError } from '@/service/request/api-error';
+import { I18nProvider } from '@/shared/i18n/react';
 const mocks = vi.hoisted(() => ({ params: {} as { id?: string }, libraries: vi.fn(), query: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn(), useParams: () => mocks.params }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({ fetchRepositories: mocks.libraries }));
 vi.mock('@/features/tag-management/services/tag.api', () => ({ queryLibraryTags: mocks.query, createLibraryTag: mocks.create, updateLibraryTag: mocks.update, deleteLibraryTag: mocks.remove }));
 vi.mock('@/components/ui/compact-modal', () => ({ CompactModal: ({ visible, children, ...props }: any) => visible ? <section data-editor {...props}>{children}</section> : null }));
-vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: vi.fn() }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronLeft: () => null, IconDelete: () => null, IconEdit: () => null }));
 vi.mock('@douyinfe/semi-ui', () => {
   const Input = (props: any) => <input {...props} />;
@@ -41,7 +42,7 @@ describe('library tag management scope', () => {
     const nameInput = renderer.root.findAllByType('input').find(input => input.props['aria-label'] === '标签名称')!;
     act(() => nameInput.props.onChange('旧库草稿'));
     expect(renderer.root.findAllByType('section')).toHaveLength(3);
-    await act(async () => renderer.root.findAllByType('select').find(select => select.props['aria-label'] === '选择资料库')!.props.onChange(4));
+    await act(async () => renderer.root.findAllByType('select').find(select => select.props.placeholder === '选择资料库')!.props.onChange(4));
     expect(renderer.root.findAllByProps({ 'data-editor': true })).toHaveLength(0);
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.query.mock.calls[mocks.query.mock.calls.length - 1]?.[0]).toMatchObject({ libraryId: 4, cursor: undefined });
@@ -82,5 +83,44 @@ describe('library tag management scope', () => {
     act(() => description.props.onChange('🎧'.repeat(256)));
     await act(async () => renderer.root.findByProps({ 'data-editor': true }).props.onOk());
     expect(mocks.create.mock.calls[0][1].description).toBe('🎧'.repeat(255));
+  });
+
+  it('translates the open editor and delete dialog while retaining the draft and tag ID', async () => {
+    mocks.params = { id: '3' };
+    const tag = { id: 8, libraryId: 3, name: '日语', color: '#112233', dimension: 'language', sortOrder: 10, enabled: 1 };
+    mocks.query.mockResolvedValue({ entries: [tag], hasMore: false });
+    const app = (locale: 'en-US' | 'zh-CN') => <I18nProvider locale={locale}><TagManagement embedded /></I18nProvider>;
+    await act(async () => { renderer = TestRenderer.create(app('zh-CN')); });
+    act(() => renderer.root.findAllByType('button').find(button => button.props['aria-label'] === '编辑 日语')!.props.onClick());
+    act(() => renderer.root.findAllByType('input').find(input => input.props['aria-label'] === '标签名称')!.props.onChange('日语・原声'));
+    await act(async () => renderer.update(app('en-US')));
+    const field = (label: string) => renderer.root.findAllByType('input').find(input => input.props['aria-label'] === label)!;
+    expect(field('Tag name').props.value).toBe('日语・原声');
+    expect(renderer.root.findAllByType('select').find(select => select.props.placeholder === 'Choose or enter a category')?.props)
+      .toMatchObject({ value: 'language', optionList: expect.arrayContaining([{ value: 'language', label: 'Language' }]) });
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    await act(async () => renderer.root.findByProps({ 'data-editor': true }).props.onOk());
+    expect(mocks.update).toHaveBeenCalledWith(3, 8, { name: '日语・原声' });
+
+    act(() => renderer.root.findAllByType('button').find(button => button.props['aria-label'] === 'Delete 日语')!.props.onClick());
+    expect(renderer.root.findByProps({ 'data-editor': true }).props.title).toBe('Delete tag');
+    expect(JSON.stringify(renderer.toJSON())).toContain('Delete “日语”?');
+    await act(async () => renderer.update(app('zh-CN')));
+    expect(renderer.root.findByProps({ 'data-editor': true }).props.title).toBe('删除标签');
+    await act(async () => renderer.root.findByProps({ 'data-editor': true }).props.onOk());
+    expect(mocks.remove).toHaveBeenCalledWith(3, 8);
+  });
+
+  it('updates a failed query message to the current language with its request reference', async () => {
+    mocks.params = { id: '3' };
+    mocks.query.mockRejectedValue(new ApiResponseError('后端诊断', 500, 'A000002', { requestId: 'tag-test' }));
+    const app = (locale: 'en-US' | 'zh-CN') => <I18nProvider locale={locale}><TagManagement embedded /></I18nProvider>;
+    await act(async () => { renderer = TestRenderer.create(app('zh-CN')); });
+    expect(JSON.stringify(renderer.toJSON())).toContain('加载标签失败');
+    await act(async () => renderer.update(app('en-US')));
+    const output = JSON.stringify(renderer.toJSON());
+    expect(output).toContain('Couldn’t load tags.');
+    expect(output).toContain('tag-test');
+    expect(mocks.query).toHaveBeenCalledTimes(1);
   });
 });

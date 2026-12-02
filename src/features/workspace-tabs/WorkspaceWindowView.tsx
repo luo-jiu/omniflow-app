@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import FileTabsBar, { ExtraTabIcon, FileTabIcon, type FileTabsBarExtraTab, type FileTabsBarItem } from '@/components/business/app-main/FileTabsBar';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { getDisplayName } from '@/components/business/app-main/file-tab-name';
@@ -34,6 +35,7 @@ function useWindowItems(props: WorkspaceWindowProps) {
 }
 
 export function WorkspaceRail(props: WorkspaceWindowProps) {
+  const { t } = useI18n();
   const { owner, windowId, onSelect, onCloseContents } = props;
   const { windowLayout, filesById, panelsById, describe } = useWindowItems(props);
   const groups = windowLayout?.tabs ?? [];
@@ -62,11 +64,11 @@ export function WorkspaceRail(props: WorkspaceWindowProps) {
     };
     extraTabs.push({
       id: group.id,
-      title: group.split ? start.title + ' ｜ ' + (end?.title ?? '选择页签') : start.title,
+      title: group.split ? t('shell.workspace.split.members', { left: start.title, right: end?.title ?? t('shell.workspace.split.pickTab') }) : start.title,
       splitMembers: group.split ? [
-        { ...start, closeLabel: '关闭左侧：' + start.title, onClose: () => closeMember(start.id, group.right) },
-        end ? { ...end, closeLabel: '关闭右侧：' + end.title, onClose: () => closeMember(end.id, start.id) }
-          : { title: '选择页签', closeLabel: '取消分屏', onClose: () => owner.change(value => removeWorkspaceSplit(value, windowId, group.id)) },
+        { ...start, closeLabel: t('shell.workspace.split.closeLeft', { title: start.title }), onClose: () => closeMember(start.id, group.right) },
+        end ? { ...end, closeLabel: t('shell.workspace.split.closeRight', { title: end.title }), onClose: () => closeMember(end.id, start.id) }
+          : { title: t('shell.workspace.split.pickTab'), closeLabel: t('shell.workspace.split.cancel'), onClose: () => owner.change(value => removeWorkspaceSplit(value, windowId, group.id)) },
       ] : undefined,
       icon: panel?.icon, compactIcon: panel?.compactIcon, active,
       onActivate: () => activate(group.id), onClose: () => close(group.id),

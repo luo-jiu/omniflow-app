@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import styled from 'styled-components';
@@ -84,6 +85,7 @@ export default function AgentConversationIndex({ messages, runs, scrollRef, stor
   storageKey: string;
   onNavigate: () => void;
 }) {
+  const { t } = useI18n();
   const entries = React.useMemo(() => buildConversationIndex(messages, runs), [messages, runs]);
   const showIndex = entries.length >= INDEX_THRESHOLD;
   const idsKey = JSON.stringify(entries.map(entry => entry.id));
@@ -200,7 +202,7 @@ export default function AgentConversationIndex({ messages, runs, scrollRef, stor
   const preview = hovered === null ? undefined : entries[hovered];
   const marked = preview ? Object.prototype.hasOwnProperty.call(marks, preview.id) : false;
   if (!showIndex) return null;
-  return <Dial ref={dialRef} data-agent-layout-motion aria-label="聊天索引" style={{ '--dial-height': `${Math.min(70, entries.length) * TICK_HEIGHT}px`,
+  return <Dial ref={dialRef} data-agent-layout-motion aria-label={t('agent.index.title')} style={{ '--dial-height': `${Math.min(70, entries.length) * TICK_HEIGHT}px`,
     '--preview-max-height': `${previewBounds.height}px`,
     '--preview-top': `${resolveIndexPreviewTop((hovered || 0) * TICK_HEIGHT + TICK_HEIGHT / 2 - railScroll, previewBounds)}px` } as React.CSSProperties}
     onMouseLeave={() => setHovered(null)} onBlur={event => {
@@ -219,7 +221,7 @@ export default function AgentConversationIndex({ messages, runs, scrollRef, stor
       {entries.map((entry, index) => {
         const waveStrength = indexWaveStrength(index, waveCenter);
         const strength = Math.max(indexWaveStrength(index, hovered), waveStrength);
-        return <button key={entry.id} className="dial-tick" type="button" aria-label={`第 ${entry.ordinal} 轮：${marks[entry.id] || entry.title}`}
+        return <button key={entry.id} className="dial-tick" type="button" aria-label={t('agent.index.turn', { ordinal: entry.ordinal, title: marks[entry.id] || entry.title })}
           tabIndex={current === index ? 0 : -1}
           aria-current={current === index ? 'true' : undefined} data-active={entry.active} data-tone={entry.tone}
           data-milestone={indexMilestone(entry.ordinal)} data-marked={Object.prototype.hasOwnProperty.call(marks, entry.id)}
@@ -237,8 +239,9 @@ export default function AgentConversationIndex({ messages, runs, scrollRef, stor
     {preview ? <div className="dial-preview" ref={previewRef}>
       <div className="dial-preview-title">{preview.title}</div>
       {preview.summary ? <div className="dial-preview-summary">{preview.summary}</div> : null}
-      <div className="dial-preview-footer"><span>#{preview.ordinal} · {preview.tone === 'error' ? '已中断 / 失败' : preview.tone === 'waiting' ? '重连 / 等待' : preview.active ? '进行中' : '对话'}</span>
-        <button type="button" aria-label={marked ? '取消标记' : '标记此轮对话'} title={marked ? '取消标记' : '标记此轮对话'} aria-pressed={marked}
+      <div className="dial-preview-footer"><span>{t('agent.index.turnStatus', { ordinal: preview.ordinal, status: t(preview.tone === 'error' ? 'agent.index.failed' : preview.tone === 'waiting'
+        ? 'agent.index.waiting' : preview.active ? 'agent.index.active' : 'agent.index.conversation') })}</span>
+        <button type="button" aria-label={t(marked ? 'agent.index.unmark' : 'agent.index.mark')} title={t(marked ? 'agent.index.unmark' : 'agent.index.mark')} aria-pressed={marked}
           onClick={() => saveMark(preview.id, marked ? null : '')}><OutlineIcon name="bookmark" /></button>
       </div>
     </div> : null}

@@ -9,6 +9,8 @@ import {
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
 import { FILE_LABEL_PRESETS } from '../../src/shared/file-label-presets';
+import { buildQuickFileLabelEntries } from '../../src/features/file-labels/services/file-label-quick-actions';
+import { resolveFileLabelPresets } from '../../src/features/file-labels/services/file-label-presets';
 
 const customLabel = { key: 'file-label-custom:43', name: '封面样例', color: '#5432ab', checked: true } satisfies FileLabelPaletteEntry;
 const greenLabel = { key: 'file-label-preset:green', presetKey: 'green', name: '绿色', color: '#69D27D', checked: false } satisfies FileLabelPaletteEntry;
@@ -317,6 +319,25 @@ describe('native directory context menu', () => {
     await expect(result).resolves.toEqual({ type: 'action', key: customLabel.key });
   });
 
+  it('localizes virtual presets in the native palette and preserves the name of a stored preset', async () => {
+    registerDirectoryMenuIpcHandlers({
+      getMainWindow: () => mainWindow as unknown as BrowserWindow,
+      getLocale: () => 'en-US',
+    });
+    const tags = resolveFileLabelPresets(3, [{
+      id: 19, libraryId: 3, name: '小橙子', presetKey: 'orange', color: '#FFA45B', enabled: 1, sortOrder: 1,
+    }]);
+    const entries = buildQuickFileLabelEntries(tags, tag => tag.id === 19);
+    expect(entries[0]).toMatchObject({ name: '红色', nameFromPreset: true });
+    expect(entries[1]).not.toHaveProperty('nameFromPreset');
+    const result = open({ ...request(), items: [{ key: 'quick-file-label-colors', type: 'file-label-palette', entries }] });
+    const colors = menus[0].template[0].submenu as MenuItemConstructorOptions[];
+    expect(colors[0]).toMatchObject({ label: 'Red', toolTip: 'Red', checked: false });
+    expect(colors[1]).toMatchObject({ label: '小橙子', toolTip: '小橙子', checked: true });
+    itemClick(colors[0]);
+    await expect(result).resolves.toEqual({ type: 'action', key: 'file-label-preset:red' });
+  });
+
   it('disarms the color palette if menu construction fails', async () => {
     const release = vi.fn();
     electron.prepareDirectoryMenuPalettes.mockReturnValue({ marker: 'this-palette', release });
@@ -411,6 +432,8 @@ describe('native directory context menu', () => {
       [{ ...customLabel, color: '#F0' }],
       [{ ...customLabel, name: 'wrong\nname' }],
       [{ ...greenLabel, presetKey: 'red' }],
+      [{ ...customLabel, nameFromPreset: true }],
+      [{ ...greenLabel, nameFromPreset: false }],
       Array.from({ length: 8 }, (_, i) => ({ ...customLabel, key: `file-label-custom:${i + 1}` })),
     ]) {
       expect(() => open({ ...request(), items: [{ ...palette, entries }] })).toThrow('request');

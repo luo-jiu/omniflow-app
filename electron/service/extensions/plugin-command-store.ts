@@ -20,6 +20,7 @@ export class PluginCommandStore {
         || !record.ownerScope || !Number.isSafeInteger(record.libraryId) || record.libraryId < 1) throw new Error('手动插件历史记录无效');
       if (ACTIVE.has(record.status)) {
         record.status = 'interrupted'; record.revision++; record.updatedAt = new Date().toISOString();
+        record.notice = 'interrupted';
         record.message = '应用已重启，执行已中断；如需运行，请重新准备。';
       }
       // commit-unknown is deliberately preserved. No automatic resend after restart.

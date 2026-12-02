@@ -26,4 +26,5 @@ export type BrowserDownloadItem = {
   unavailableFrom?: 'downloading' | 'pending' | 'unknown' | 'import-failed';
   nodeId?: number;
   error?: string;
+  errorReason?: 'import-cancelled';
 };

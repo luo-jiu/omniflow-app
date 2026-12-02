@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '@/shared/i18n/react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/hooks/useTheme';
@@ -868,6 +869,7 @@ const LoginWrapper = styled.div`
 `;
 
 const Login: React.FC = () => {
+  const { t, locale } = useI18n();
   const { login, register } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
   const navigate = useNavigate();
@@ -892,9 +894,9 @@ const Login: React.FC = () => {
   const signinFlowerRef = useRef<HTMLDivElement>(null);
   const signupFlowerRef = useRef<HTMLDivElement>(null);
 
-  const signInButtonText = useMemo(() => (loading ? 'Signing In...' : 'Sign In'), [loading]);
-  const signUpButtonText = useMemo(() => (registering ? 'Creating...' : 'Create Account'), [registering]);
-  const nextThemeLabel = resolvedTheme === 'dark' ? '日间模式' : '夜间模式';
+  const signInButtonText = t(loading ? 'account.login.signingIn' : 'account.login.signIn');
+  const signUpButtonText = t(registering ? 'account.login.creating' : 'account.login.create');
+  const nextThemeLabel = t(resolvedTheme === 'dark' ? 'account.login.lightMode' : 'account.login.darkMode');
 
   useEffect(() => () => {
     if (modeFocusTimerRef.current !== null) {
@@ -961,17 +963,17 @@ const Login: React.FC = () => {
     const username = signinUsername.trim();
     const password = signinPassword.trim();
     if (!username || !password) {
-      Toast.error('请输入用户名和密码');
+      Toast.error(t('account.login.missingCredentials'));
       return;
     }
     setLoading(true);
     try {
       const result = await login(username, password);
       if (result.success) {
-        Toast.success('登录成功');
+        Toast.success(t('account.login.signedIn'));
         navigate('/libraries');
       } else {
-        Toast.error(result.message || '登录失败');
+        Toast.error((locale === 'zh-CN' && result.message) || t('account.login.signInFailed'));
       }
     } finally {
       setLoading(false);
@@ -986,11 +988,11 @@ const Login: React.FC = () => {
     const confirm = signupConfirm.trim();
 
     if (!username || !email || !password || !confirm) {
-      Toast.error('请填写完整注册信息');
+      Toast.error(t('account.login.missingRegistration'));
       return;
     }
     if (password !== confirm) {
-      Toast.error('两次输入的密码不一致');
+      Toast.error(t('account.login.passwordMismatch'));
       return;
     }
     setRegistering(true);
@@ -1001,10 +1003,10 @@ const Login: React.FC = () => {
         email,
       });
       if (!result.success) {
-        Toast.error(result.message || '注册失败');
+        Toast.error((locale === 'zh-CN' && result.message) || t('account.login.registrationFailed'));
         return;
       }
-      Toast.success('注册成功，请登录');
+      Toast.success(t('account.login.registered'));
       setSigninUsername(username);
       switchMode('signin');
     } finally {
@@ -1063,8 +1065,8 @@ const Login: React.FC = () => {
             <button
               className="auth-theme-toggle"
               type="button"
-              aria-label={`切换到${nextThemeLabel}`}
-              title={`切换到${nextThemeLabel}`}
+              aria-label={nextThemeLabel}
+              title={nextThemeLabel}
               onClick={handleThemeToggle}
             >
               <span className="auth-theme-icon moon" aria-hidden="true"><AuthMoonIcon /></span>
@@ -1075,19 +1077,19 @@ const Login: React.FC = () => {
               className={`panel ${mode === 'signin' ? '' : 'nodisplay'}`}
               aria-hidden={mode !== 'signin'}
             >
-              <h1>Welcome Back</h1>
+              <h1>{t('account.login.welcome')}</h1>
               <form className="auth-form" autoComplete="off" onSubmit={handleSignIn}>
                 <input
                   ref={signinUsernameRef}
                   type="text"
-                  placeholder="workspace username"
+                  placeholder={t('account.login.username')}
                   value={signinUsername}
                   tabIndex={mode === 'signin' ? 0 : -1}
                   onChange={event => setSigninUsername(event.target.value)}
                 />
                 <input
                   type="password"
-                  placeholder="account password"
+                  placeholder={t('account.login.password')}
                   value={signinPassword}
                   tabIndex={mode === 'signin' ? 0 : -1}
                   onChange={event => setSigninPassword(event.target.value)}
@@ -1101,40 +1103,40 @@ const Login: React.FC = () => {
                   {signInButtonText}
                 </button>
               </form>
-              <div className="login-tip">Keep your files organized, searchable, and always in flow.</div>
+              <div className="login-tip">{t('account.login.tip')}</div>
             </div>
 
             <div
               className={`panel ${mode === 'signup' ? '' : 'nodisplay'}`}
               aria-hidden={mode !== 'signup'}
             >
-              <h1>Create Space</h1>
+              <h1>{t('account.login.createSpace')}</h1>
               <form className="auth-form" autoComplete="off" onSubmit={handleSignUp}>
                 <input
                   ref={signupUsernameRef}
                   type="text"
-                  placeholder="workspace username"
+                  placeholder={t('account.login.username')}
                   value={signupUsername}
                   tabIndex={mode === 'signup' ? 0 : -1}
                   onChange={event => setSignupUsername(event.target.value)}
                 />
                 <input
                   type="email"
-                  placeholder="work email"
+                  placeholder={t('account.login.email')}
                   value={signupEmail}
                   tabIndex={mode === 'signup' ? 0 : -1}
                   onChange={event => setSignupEmail(event.target.value)}
                 />
                 <input
                   type="password"
-                  placeholder="set password"
+                  placeholder={t('account.login.setPassword')}
                   value={signupPassword}
                   tabIndex={mode === 'signup' ? 0 : -1}
                   onChange={event => setSignupPassword(event.target.value)}
                 />
                 <input
                   type="password"
-                  placeholder="confirm password"
+                  placeholder={t('account.login.confirmPassword')}
                   value={signupConfirm}
                   tabIndex={mode === 'signup' ? 0 : -1}
                   onChange={event => setSignupConfirm(event.target.value)}
@@ -1148,7 +1150,7 @@ const Login: React.FC = () => {
                   {signUpButtonText}
                 </button>
               </form>
-              <div className="signup-note">Create an account and start structuring your content library.</div>
+              <div className="signup-note">{t('account.login.createNote')}</div>
             </div>
           </div>
 
@@ -1157,16 +1159,16 @@ const Login: React.FC = () => {
               <span className="brand-omni">OMNI</span><br />
               <span className="brand-flow">&amp; FLOW</span>
             </h2>
-            <p className="side-desc">file system crafted for active creators</p>
+            <p className="side-desc">{t('account.login.creatorDescription')}</p>
             <div ref={signupFlowerRef} className="deco-flower" />
-            <p className="side-account">Already inside the workspace?</p>
+            <p className="side-account">{t('account.login.alreadyRegistered')}</p>
             <button
               className="toggle-btn"
               type="button"
               tabIndex={mode === 'signup' ? 0 : -1}
               onClick={() => switchMode('signin')}
             >
-              Sign In
+              {t('account.login.signIn')}
             </button>
           </div>
 
@@ -1175,16 +1177,16 @@ const Login: React.FC = () => {
               <span className="brand-omni">OMNI</span><br />
               <span className="brand-flow">&amp; FLOW</span>
             </h2>
-            <p className="side-desc">build your own structured content hub</p>
+            <p className="side-desc">{t('account.login.workspaceDescription')}</p>
             <div ref={signinFlowerRef} className="deco-flower alt" />
-            <p className="side-account">Need a new workspace identity?</p>
+            <p className="side-account">{t('account.login.needAccount')}</p>
             <button
               className="toggle-btn"
               type="button"
               tabIndex={mode === 'signin' ? 0 : -1}
               onClick={() => switchMode('signup')}
             >
-              Sign Up
+              {t('account.login.signUp')}
             </button>
           </div>
         </div>

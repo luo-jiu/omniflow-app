@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import styled from 'styled-components';
 
 import type {
@@ -159,12 +160,12 @@ const Interaction = styled.section`
   }
 `;
 
-const INTERACTION_STATE_LABELS = {
-  cancelled: '已取消',
-  expired: '已过期',
-  interrupted: '已中断',
-  pending: '等待输入',
-  submitted: '已提交',
+const INTERACTION_STATE_KEYS = {
+  cancelled: 'agent.interaction.cancelled',
+  expired: 'agent.interaction.expired',
+  interrupted: 'agent.interaction.interrupted',
+  pending: 'agent.interaction.pending',
+  submitted: 'agent.interaction.submitted',
 } as const;
 
 function initialChoice(block: Extract<InteractionBlock, { type: 'choice' }>): Set<string> {
@@ -221,6 +222,7 @@ export default function AgentInteractionBlock({
   busy,
   onAction,
 }: AgentInteractionBlockProps) {
+  const { t } = useI18n();
   const choiceBlock = block.type === 'choice' ? block : null;
   const formBlock = block.type === 'form' ? block : null;
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(
@@ -273,7 +275,7 @@ export default function AgentInteractionBlock({
   };
 
   return (
-    <Interaction aria-label={block.title || 'Agent 交互请求'}>
+    <Interaction aria-label={block.title || t('agent.interaction.request')}>
       {block.title ? <h4 className="agent-interaction-title">{block.title}</h4> : null}
       <p className="agent-interaction-prompt">{block.prompt}</p>
       {choiceBlock ? (
@@ -334,7 +336,7 @@ export default function AgentInteractionBlock({
                       }))}
                       value={String(formDraft[field.id] || '')}
                     >
-                      <option value="">{field.placeholder || '请选择'}</option>
+                      <option value="">{field.placeholder || t('agent.interaction.choose')}</option>
                       {field.values?.map(option => (
                         <option key={option.id} value={option.id}>{option.label}</option>
                       ))}
@@ -359,7 +361,7 @@ export default function AgentInteractionBlock({
         </div>
       ) : null}
       <div className="agent-interaction-footer">
-        <span className="agent-interaction-state">{INTERACTION_STATE_LABELS[block.status]}</span>
+        <span className="agent-interaction-state">{t(INTERACTION_STATE_KEYS[block.status])}</span>
         {block.status === 'pending' ? (
           <button
             className="agent-interaction-submit"
@@ -367,7 +369,7 @@ export default function AgentInteractionBlock({
             onClick={submit}
             type="button"
           >
-            {busy ? '提交中' : block.submitLabel || '提交'}
+            {busy ? t('agent.interaction.submitting') : block.submitLabel || t('agent.interaction.submit')}
           </button>
         ) : null}
       </div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import CreateNodeModal from '@/features/file-explorer/components/directory-tree/modals/CreateNodeModal';
+import { useI18n } from '@/shared/i18n/react';
 import type {
   CreateFileOverlayProps,
   CreateFileResult,
@@ -24,6 +25,7 @@ function selectPreferredProvider(providers: OverlayStorageProvider[], defaultPro
 export const CreateFileOverlayAdapter: React.FC<
   OverlayComponentProps<CreateFileOverlayProps, CreateFileResult>
 > = ({ props, onResolve, onCancel }) => {
+  const { t } = useI18n();
   const [name, setName] = React.useState(props.initialName);
   const [selectedProvider, setSelectedProvider] = React.useState(() => (
     props.initialStorageProvider || selectPreferredProvider(props.providers, props.defaultProvider)
@@ -31,6 +33,8 @@ export const CreateFileOverlayAdapter: React.FC<
   // A retry carries the previous selection, including a provider that just failed.
   const providerSelectionWasManualRef = React.useRef(Boolean(props.initialStorageProvider));
   const settledRef = React.useRef(false);
+  const error = props.error;
+  const errorMessage = error ? t(error.key, error.values) : undefined;
 
   React.useEffect(() => {
     if (providerSelectionWasManualRef.current) {
@@ -67,7 +71,8 @@ export const CreateFileOverlayAdapter: React.FC<
       providers={props.providers}
       providerLoading={props.providerLoading}
       selectedProvider={selectedProvider}
-      errorMessage={props.errorMessage}
+      errorMessage={errorMessage && error?.requestId
+        ? t('request.error.reference', { message: errorMessage, requestId: error.requestId }) : errorMessage}
       onNameChange={setName}
       onProviderChange={(value) => {
         providerSelectionWasManualRef.current = true;

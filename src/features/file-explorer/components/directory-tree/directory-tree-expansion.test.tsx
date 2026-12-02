@@ -4,14 +4,21 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { subscribeLibraryNodesMutated } from '../../services/node-mutation-events';
 import { TREE_LOCATE_NODE_EVENT } from '@/features/file-explorer/services/tree-locate';
 import type { NativeDirectoryMenuRequest, NativeDirectoryMenuResult } from '@/shared/directory-menu';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 import { DirectoryTreeToolbar } from './DirectoryTreeToolbar';
 import DirectoryTree, { type DirectoryTreeHandle } from './index';
+import DirectoryContextMenu from './context-menu/DirectoryContextMenu';
 
-const { copyLibraryNode, fetchNodeDetailById, toastError, toastInfo } = vi.hoisted(() => ({
+const { copyLibraryNode, fetchNodeDetailById, getCurrentAppLanguage, toastError, toastInfo, toastSuccess, updateNodeConfig } = vi.hoisted(() => ({
   copyLibraryNode: vi.fn(),
   fetchNodeDetailById: vi.fn(),
+  getCurrentAppLanguage: vi.fn<() => AppLocale>(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
+  toastSuccess: vi.fn(),
+  updateNodeConfig: vi.fn(),
 }));
 
 vi.mock('@douyinfe/semi-ui', async () => {
@@ -24,7 +31,7 @@ vi.mock('@douyinfe/semi-ui', async () => {
     const semi = require('@douyinfe/semi-ui') as typeof import('@douyinfe/semi-ui');
     return {
       ...semi,
-      Toast: { ...semi.Toast, error: toastError, info: toastInfo, success: vi.fn() },
+      Toast: { ...semi.Toast, error: toastError, info: toastInfo, success: toastSuccess },
       Tree: (props: React.ComponentProps<typeof semi.Tree>) => <semi.Tree {...props} motion={false} />,
     };
   } finally {
@@ -35,10 +42,15 @@ vi.mock('@douyinfe/semi-ui', async () => {
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 31 } }) }));
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), tabs: [] }) }));
 vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: {} }));
+vi.mock('@/features/user/preferences/app-language', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/user/preferences/app-language')>(),
+  getCurrentAppLanguage,
+}));
 vi.mock('../../services/file.api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/file.api')>(),
   copyLibraryNode,
   fetchNodeDetailById,
+  updateNodeConfig,
 }));
 vi.mock('@/utils/runtimeLogger', () => ({
   runtimeLogger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -79,6 +91,7 @@ function TreeFixture({ comic = false, treeRef, renderToolbar, onCreateFileLabel,
       renderToolbar={renderToolbar}
       onCreateFileLabel={onCreateFileLabel}
       onRefreshNode={onRefreshNode}
+      onConfigSuccess={(_key, config) => setNode(current => ({ ...current, ...config }))}
       onPickFileDestination={onPickFileDestination}
       libraryTitle="联测资料库"
       treeData={[node]}
@@ -101,12 +114,12 @@ function TreeFixture({ comic = false, treeRef, renderToolbar, onCreateFileLabel,
   );
 }
 
-function arrows() {
-  return view!.root.findAllByProps({ 'aria-label': '展开或折叠目录' });
+function arrows(label = '展开或折叠目录') {
+  return view!.root.findAllByProps({ 'aria-label': label });
 }
 
-async function clickArrow() {
-  await act(async () => arrows()[0].props.onClick({
+async function clickArrow(label?: string) {
+  await act(async () => arrows(label)[0].props.onClick({
     stopPropagation() {},
     nativeEvent: { stopImmediatePropagation() {} },
   }));
@@ -124,6 +137,8 @@ function selectRow(key?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getCurrentAppLanguage.mockReturnValue('zh-CN');
+  updateNodeConfig.mockResolvedValue(undefined);
   const requestAnimationFrame = vi.fn(() => 1);
   vi.stubGlobal('requestAnimationFrame', requestAnimationFrame);
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -159,18 +174,86 @@ it('reloads a collapsed folder from its arrow after refresh discards its childre
   expect(selectionChanged).toHaveBeenLastCalledWith(expect.objectContaining({ selectedNodeIds: [folder.id] }));
 });
 
-it('restores the arrow and permits a retry after the folder read fails', async () => {
-  mockRead.mockRejectedValueOnce(new Error('transient read failure'));
-  await act(async () => { view = create(<TreeFixture />); });
+it('localizes folder read failures, logs the original exception and permits a retry after switching languages', async () => {
+  const diagnostic = new Error('transient read failure');
+  mockRead.mockRejectedValueOnce(diagnostic).mockRejectedValueOnce(diagnostic);
+  const render = (locale: AppLocale) => <I18nProvider locale={locale}><TreeFixture /></I18nProvider>;
+  await act(async () => { view = create(render('zh-CN')); });
 
   await clickArrow();
   expect(visibleChildCount()).toBe(0);
   expect(arrows()).toHaveLength(1);
-  expect(toastError.mock.calls).toEqual([['展开目录失败：transient read failure']]);
+  expect(toastError).toHaveBeenLastCalledWith('展开目录失败，请重试');
 
-  await clickArrow();
+  getCurrentAppLanguage.mockReturnValue('en-US');
+  act(() => view!.update(render('en-US')));
+  await clickArrow('Expand or collapse folder');
+  expect(visibleChildCount()).toBe(0);
+  expect(toastError).toHaveBeenLastCalledWith("Couldn't expand the folder. Try again.");
+  expect(runtimeLogger.warn).toHaveBeenCalledTimes(2);
+  expect(runtimeLogger.warn).toHaveBeenLastCalledWith('展开目录失败:', diagnostic);
+  expect(arrows('Expand or collapse folder')).toHaveLength(1);
+
+  await clickArrow('Expand or collapse folder');
   expect(visibleChildCount()).toBe(1);
-  expect(mockRead).toHaveBeenCalledTimes(2);
+  await clickArrow('Expand or collapse folder');
+  expect(visibleChildCount()).toBe(0);
+  expect(mockRead).toHaveBeenCalledTimes(3);
+});
+
+it('turns archive mode on in English and off after reopening its native menu in Chinese', async () => {
+  const open = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>();
+  window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
+  const render = (locale: AppLocale) => <I18nProvider locale={locale}><TreeFixture comic /></I18nProvider>;
+  const openMenu = () => act(async () => view!.root.findByProps({ 'data-node-key': folder.key }).props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  getCurrentAppLanguage.mockReturnValue('en-US');
+  await act(async () => { view = create(render('en-US')); });
+  open.mockResolvedValueOnce({ type: 'action', key: 'archive-mode-on' });
+  await openMenu();
+  expect(open.mock.lastCall?.[0].items).toContainEqual(expect.objectContaining({
+    key: 'archive-mode', label: 'Archive mode', children: expect.arrayContaining([
+      expect.objectContaining({ key: 'archive-mode-on', label: 'On' }),
+    ]),
+  }));
+  expect(updateNodeConfig).toHaveBeenLastCalledWith({ libraryId, id: folder.id, builtInType: 'COMIC', archiveMode: 1 });
+  expect(toastSuccess).toHaveBeenLastCalledWith('Archive mode turned on');
+
+  getCurrentAppLanguage.mockReturnValue('zh-CN');
+  act(() => view!.update(render('zh-CN')));
+  open.mockResolvedValueOnce({ type: 'action', key: 'archive-mode-off' });
+  await openMenu();
+  expect(open.mock.lastCall?.[0].items).toContainEqual(expect.objectContaining({
+    key: 'archive-mode', label: '归档模式', children: expect.arrayContaining([
+      expect.objectContaining({ key: 'archive-mode-off', label: '关闭' }),
+      expect.objectContaining({ key: 'archive-mode-on', label: '开启', checked: true }),
+    ]),
+  }));
+  expect(updateNodeConfig).toHaveBeenLastCalledWith({ libraryId, id: folder.id, builtInType: 'COMIC', archiveMode: 0 });
+  expect(toastSuccess).toHaveBeenLastCalledWith('已关闭归档模式');
+});
+
+it('executes the fallback archive toggle by the same action ID after changing languages', () => {
+  const onAction = vi.fn();
+  const onClose = vi.fn();
+  const render = (locale: AppLocale, archiveMode: 0 | 1) => <I18nProvider locale={locale}>
+    <DirectoryContextMenu quickBuiltInTypes isFolder onAction={onAction} onClose={onClose}
+      node={{ ...folder, label: '原始目录', builtInType: 'COMIC', archiveMode }} />
+  </I18nProvider>;
+  const select = (label: string) => act(() => view!.root.findAllByProps({ role: 'menuitem' })
+    .find(item => item.findByProps({ className: 'menu-item-label' }).props.children === label)!
+    .props.onClick({ stopPropagation() {} }));
+  act(() => { view = create(render('en-US', 0)); });
+  expect(view!.root.findAll(node => node.type === 'div' && node.props.role === 'menu')[0].props['aria-label']).toBe('Context menu');
+  select('Turn on archive mode…');
+  expect(onAction).toHaveBeenLastCalledWith('archive-mode-on', expect.objectContaining({ label: '原始目录', archiveMode: 0 }));
+
+  act(() => view!.update(render('zh-CN', 1)));
+  expect(view!.root.findAll(node => node.type === 'div' && node.props.role === 'menu')[0].props['aria-label']).toBe('上下文菜单');
+  select('关闭归档');
+  expect(onAction).toHaveBeenLastCalledWith('archive-mode-off', expect.objectContaining({ label: '原始目录', archiveMode: 1 }));
+  expect(onClose).toHaveBeenCalledTimes(2);
 });
 
 it('uses the deepest expanded branch for indentation even when folded descendants retain their keys', async () => {

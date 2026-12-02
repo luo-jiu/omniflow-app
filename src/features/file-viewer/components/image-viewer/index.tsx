@@ -1,3 +1,6 @@
+import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { useViewerTranslator } from '../useViewerTranslator';
 import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
@@ -80,11 +83,13 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   tabId,
 }) => {
   const [baseScale, setBaseScale] = useState(1);
+  const { locale, t, translate } = useViewerTranslator();
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
   const [previewUrl, setPreviewUrl] = useState('');
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<MessageKey | null>(null);
+  const [unreadableImageUrl, setUnreadableImageUrl] = useState<string | null>(null);
   const [isPanMode, setIsPanMode] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragAnchor, setDragAnchor] = useState<Point>({ x: 0, y: 0 });
@@ -276,6 +281,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [resetTransformState, url]);
 
   useEffect(() => {
+    setUnreadableImageUrl(null);
+  }, [reloadToken, url]);
+
+  useEffect(() => {
     let cancelled = false;
     setPreviewUrl('');
     setPreviewError(null);
@@ -287,7 +296,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
     const api = window.electronAPI?.prepareImagePreview;
     if (!api) {
-      setPreviewError('当前环境不支持 HEIC 预览');
+      setPreviewError('viewer.image.heicUnsupported');
       return () => {
         cancelled = true;
       };
@@ -304,7 +313,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         });
         const nextPreviewUrl = result?.previewUrl || result?.previewDataUrl || '';
         if (!result?.ok || !nextPreviewUrl) {
-          throw new Error(result?.error || '生成 HEIC 预览失败');
+          throw new Error(result?.error || 'HEIC preview preparation failed');
         }
         if (!cancelled) {
           setPreviewUrl(nextPreviewUrl);
@@ -313,7 +322,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       } catch (error: any) {
         runtimeLogger.warn('普通图片查看器生成 HEIC 预览失败:', error);
         if (!cancelled) {
-          setPreviewError(error?.message || '生成 HEIC 预览失败');
+          setPreviewError('viewer.image.heicFailed');
         }
       }
     }
@@ -367,20 +376,20 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   const enterCropMode = useCallback(() => {
     if (!nodeId || nodeId <= 0) {
-      Toast.warning('当前图片缺少节点信息，无法保存裁剪副本');
+      Toast.warning(translate('viewer.image.cropMissingNode'));
       return;
     }
     if (!imageUrl || naturalSize.width <= 0 || naturalSize.height <= 0) {
-      Toast.warning('图片尚未加载完成');
+      Toast.warning(translate('viewer.image.notLoaded'));
       return;
     }
     if (rotateSteps !== 0) {
-      Toast.warning('请先重置旋转后再裁剪');
+      Toast.warning(translate('viewer.image.cropRotated'));
       return;
     }
     const nextBounds = getDisplayedImageBounds(containerRef.current, imageRef.current);
     if (!isCropBoundsUsable(nextBounds)) {
-      Toast.warning('当前可裁剪区域过小');
+      Toast.warning(translate('viewer.image.cropSmall'));
       return;
     }
     setIsDragging(false);
@@ -388,7 +397,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     setCropBounds(nextBounds);
     setCropSelection(createDefaultCropSelection(nextBounds));
     setCropMode(true);
-  }, [imageUrl, naturalSize.height, naturalSize.width, nodeId, rotateSteps]);
+  }, [imageUrl, naturalSize.height, naturalSize.width, nodeId, rotateSteps, translate]);
 
   const cancelCropMode = useCallback(() => {
     if (cropApplying) return;
@@ -401,7 +410,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     if (!nodeId || !imageUrl || !cropSelection) return;
     const imageRect = getImageRectInContainer(containerRef.current, imageRef.current);
     if (!imageRect) {
-      Toast.warning('无法读取图片位置');
+      Toast.warning(translate('viewer.image.cropPositionUnavailable'));
       return;
     }
 
@@ -429,17 +438,17 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         sourceFileName: fileName,
         sourceUrl: imageUrl,
       });
-      Toast.success('已保存裁剪副本');
+      Toast.success(translate('viewer.image.cropSaved'));
       setCropMode(false);
       setCropBounds(null);
       setCropSelection(null);
     } catch (error: any) {
       runtimeLogger.error('保存裁剪图片失败:', error);
-      Toast.error(error?.message || '保存裁剪副本失败');
+      Toast.error(localizeApiError(error, translate, translate('viewer.image.cropFailed')));
     } finally {
       setCropApplying(false);
     }
-  }, [cropSelection, fileName, imageUrl, nodeId]);
+  }, [cropSelection, fileName, imageUrl, nodeId, translate]);
 
   const handleContextMenu = (event: MouseEvent) => {
     if (cropMode || cropApplying) {
@@ -452,12 +461,12 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       && naturalSize.width > 0 && naturalSize.height > 0
       && isCropBoundsUsable(getDisplayedImageBounds(containerRef.current, imageRef.current));
     openMenu(event, [
-      { key: 'reset-view', label: '重置视图', actionIcon: 'reset-view', onClick: resetView },
-      { key: 'rotate-left', label: '逆时针旋转 90°', actionIcon: 'rotate-left', onClick: rotateCounterclockwise },
-      { key: 'crop', label: '裁剪为副本', actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
+      { key: 'reset-view', label: t('viewer.image.reset'), actionIcon: 'reset-view', onClick: resetView },
+      { key: 'rotate-left', label: t('viewer.image.rotateLeft'), actionIcon: 'rotate-left', onClick: rotateCounterclockwise },
+      { key: 'crop', label: t('viewer.image.cropCopy'), actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
       { type: 'divider', key: 'image-tools-divider' },
-      { key: 'copy-link', label: '复制链接', actionIcon: 'link', onClick: () => navigator.clipboard.writeText(url) },
-      { key: 'save', label: '保存图片', actionIcon: 'download', disabled: true, onClick: () => undefined },
+      { key: 'copy-link', label: t('viewer.image.copyLink'), actionIcon: 'link', onClick: () => navigator.clipboard.writeText(url) },
+      { key: 'save', label: t('viewer.image.save'), actionIcon: 'download', disabled: true, onClick: () => undefined },
     ]);
   };
 
@@ -540,13 +549,14 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       >
-        {imageUrl ? (
+        {imageUrl && unreadableImageUrl !== imageUrl ? (
           <img
             ref={imageRef}
             src={imageUrl}
-            alt={fileName || 'Image'}
+            alt={fileName || t('viewer.image.alt')}
             className="viewer-image"
             onLoad={handleImageLoad}
+            onError={() => setUnreadableImageUrl(imageUrl)}
             style={{
               width: naturalSize.width > 0 ? `${naturalSize.width}px` : undefined,
               height: naturalSize.height > 0 ? `${naturalSize.height}px` : undefined,
@@ -555,7 +565,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
             }}
           />
         ) : previewPending ? null : (
-          <div className="image-preview-placeholder">{previewError || '无法预览图片'}</div>
+          <div className="image-preview-placeholder" role="alert">{t(previewError ?? 'viewer.image.unavailable')}</div>
         )}
         {cropMode ? (
           <ImageCropOverlay
@@ -571,7 +581,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       {fileName && !previewPending && (
         <div className="viewer-floating-bar">
           <span className="info-tag">{fileName}</span>
-          <span className="scale-tag">{(zoom * 100).toFixed(0)}%</span>
+          <span className="scale-tag">{getNumberFormatter(locale, { style: 'percent' }).format(zoom)}</span>
         </div>
       )}
 

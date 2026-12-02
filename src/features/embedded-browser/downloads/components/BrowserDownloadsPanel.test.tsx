@@ -1,6 +1,7 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { toBrowserDownloadDisplayItem } from './browser-download-display';
+import { getTranslator } from '@/shared/i18n';
 import { BrowserDownloadsButton, BrowserDownloadsPanel } from './BrowserDownloadsPanel';
 import type { BrowserDownloadItem } from '../types';
 
@@ -136,13 +137,13 @@ it('projects only display fields across the popup boundary', () => {
   const display = toBrowserDownloadDisplayItem(row);
   expect(display.sourceHost).toBe('origin.test');
   expect(display.destination).toBe('/视频/节选');
-  expect(display.error).toBe('可在上传中心查看失败原因，或重新选择目录');
+  expect(display.errorKey).toBe('browser.download.error.importFailed');
   const serialized = JSON.stringify(display);
   for (const privateValue of ['private-', 'signed=', 'source-tab', 'libraryId', 'tempPath', 'download.test', 'nodeId']) {
     expect(serialized).not.toContain(privateValue);
   }
   renderPanel([row]);
-  expect(view.root.findByProps({ className: 'error' }).children).toEqual([display.error]);
+  expect(view.root.findByProps({ className: 'error' }).children).toEqual([getTranslator()('browser.download.error.importFailed')]);
   expect(view.root.findByProps({ className: 'file-name' }).props.title).toBe('film.mp4\n来源：origin.test');
 });
 

@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getDateTimeFormatter, getNumberFormatter, type MessageKey } from '@/shared/i18n';
 import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Ellipsis } from 'lucide-react';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -8,23 +10,19 @@ import type { BrowserDownloadDisplayItem } from './browser-download-display';
 import { DownloadsCard, DownloadsToggle } from './BrowserDownloadsPanel.styles';
 
 const labels = {
-  downloading: '正在下载',
-  pending: '已下载 · 待保存',
-  importing: '正在存入资料库',
-  saving: '正在保存到本机',
-  imported: '已存入资料库',
-  saved: '已保存到本机',
-  'import-failed': '存入失败',
-  unknown: '存入结果待核实',
-  failed: '下载失败',
-  cancelled: '下载已取消',
-  expired: '暂存文件已过期',
-  unavailable: '暂存文件不可用',
-} satisfies Record<BrowserDownloadItem['status'], string>;
-
-const expiryTime = new Intl.DateTimeFormat('zh-CN', {
-  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-});
+  downloading: 'browser.download.status.downloading',
+  pending: 'browser.download.status.pending',
+  importing: 'browser.download.status.importing',
+  saving: 'browser.download.status.saving',
+  imported: 'browser.download.status.imported',
+  saved: 'browser.download.status.saved',
+  'import-failed': 'browser.download.status.import-failed',
+  unknown: 'browser.download.status.unknown',
+  failed: 'browser.download.status.failed',
+  cancelled: 'browser.download.status.cancelled',
+  expired: 'browser.download.status.expired',
+  unavailable: 'browser.download.status.unavailable',
+} satisfies Record<BrowserDownloadItem['status'], MessageKey>;
 
 type ItemAction = (downloadId: string) => void;
 type DownloadActions = {
@@ -51,13 +49,16 @@ export function BrowserDownloadsButton({ items, open, onToggle, buttonRef }: {
   onToggle: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
 }) {
+  const { t } = useI18n();
   const active = items.filter(item => ['downloading', 'importing', 'saving'].includes(item.status));
   const activeItem = active[0];
   const progress = active.length === 1
     ? (activeItem.status === 'downloading' ? downloadingPercent(activeItem.download) : activeItem.uploadPercent)
     : undefined;
   const waiting = items.filter(item => needsDestination(item) || item.status === 'failed').length;
-  const label = active.length ? `下载列表，${active.length} 项进行中` : waiting ? `下载列表，${waiting} 项待处理` : '下载列表';
+  const label = active.length ? t('browser.download.activeCount', { count: active.length })
+    : waiting ? t('browser.download.waitingCount', { count: waiting })
+      : t('browser.download.button');
   return (
     <DownloadsToggle
       type="button"
@@ -88,6 +89,7 @@ function DownloadRow({ item, expanded, onMore, actions }: {
   onMore: () => void;
   actions: DownloadActions;
 }) {
+  const { locale, t } = useI18n();
   const { id: downloadId, status, destination, sourceHost: source, fileName, mimeType, receivedBytes, totalBytes } = item;
   const fileIcon = useMemo(() => getFileNodeIcon(fileName.match(/\.([^.]+)$/)?.[1], fileName, { mimeType }), [fileName, mimeType]);
   const retained = needsDestination(item);
@@ -96,21 +98,25 @@ function DownloadRow({ item, expanded, onMore, actions }: {
   const settled = ['imported', 'saved', 'failed', 'cancelled', 'expired', 'unavailable'].includes(status);
   const hasMore = retained || downloading || settled;
   const progress = downloading ? downloadingPercent(item) : item.uploadPercent;
-  const statusParts = [labels[status]];
+  const statusLabel = t(labels[status]);
+  const expiryTime = getDateTimeFormatter(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  let statusDetail: string | undefined;
   if (downloading) {
-    statusParts.push(totalBytes > 0 ? `${formatSize(receivedBytes)} / ${formatSize(totalBytes)}` : formatSize(receivedBytes));
+    statusDetail = totalBytes > 0 ? t('browser.download.bytesProgress', {
+      received: formatSize(receivedBytes, locale), total: formatSize(totalBytes, locale),
+    }) : formatSize(receivedBytes, locale);
   } else if (importing && progress !== undefined) {
-    statusParts.push(`${Math.round(progress)}%`);
+    statusDetail = getNumberFormatter(locale, { style: 'percent' }).format(progress / 100);
   } else if ((retained || status === 'saved' || status === 'imported') && (totalBytes || receivedBytes)) {
-    statusParts.push(formatSize(totalBytes || receivedBytes));
+    statusDetail = formatSize(totalBytes || receivedBytes, locale);
   }
   let primaryAction: { label: string; run: ItemAction } | undefined;
   if (status === 'import-failed' && destination) {
-    primaryAction = { label: '重试存入', run: actions.onRetryImport };
+    primaryAction = { label: t('browser.download.retry'), run: actions.onRetryImport };
   } else if (downloading || status === 'pending' || status === 'import-failed') {
-    primaryAction = { label: destination ? '更改目录…' : '存入资料库…', run: actions.onChooseDirectory };
+    primaryAction = { label: destination ? t('browser.download.change') : t('browser.download.import'), run: actions.onChooseDirectory };
   } else if (status === 'imported' && item.canReveal) {
-    primaryAction = { label: '在目录树中显示', run: actions.onReveal };
+    primaryAction = { label: t('browser.download.reveal'), run: actions.onReveal };
   }
 
   function runMore(action: ItemAction) {
@@ -121,16 +127,16 @@ function DownloadRow({ item, expanded, onMore, actions }: {
   return (
     <li className="download-item">
       <span className="file-icon" aria-hidden="true">{fileIcon}</span>
-      <span className="file-name" title={source ? `${fileName}\n来源：${source}` : fileName}>{fileName}</span>
+      <span className="file-name" title={source ? t('browser.download.fileSource', { name: fileName, host: source }) : fileName}>{fileName}</span>
       {hasMore && (
-        <button className="icon-action more" type="button" aria-expanded={expanded} title="更多操作"
-          aria-label={`${fileName} 的更多操作`} onClick={onMore}>
+        <button className="icon-action more" type="button" aria-expanded={expanded} title={t('browser.download.more')}
+          aria-label={t('browser.download.fileMore', { name: fileName })} onClick={onMore}>
           <Ellipsis size={16} aria-hidden="true" />
         </button>
       )}
       <div className="item-body">
         <div className="status-actions">
-          <div className="item-status">{statusParts.join(' · ')}</div>
+          <div className="item-status">{statusDetail ? t('browser.download.statusDetail', { status: statusLabel, detail: statusDetail }) : statusLabel}</div>
           {primaryAction && (
             <button className="text-action primary-action" type="button" onClick={() => primaryAction.run(downloadId)}>
               {primaryAction.label}
@@ -138,29 +144,29 @@ function DownloadRow({ item, expanded, onMore, actions }: {
           )}
         </div>
         {(downloading || importing) && (
-          <progress className="progress" aria-label={`${fileName} ${labels[status]}`} value={progress} max={100} />
+          <progress className="progress" aria-label={t('browser.download.fileStatus', { name: fileName, status: statusLabel })} value={progress} max={100} />
         )}
         {destination && <div className="destination" title={destination}>
-          {downloading ? '下载后存入 ' : ''}{destination}
+          {downloading ? t('browser.download.storeAfter', { path: destination }) : destination}
         </div>}
         {retained && item.expiresAt && <div className="destination">
-          暂存至 <time dateTime={new Date(item.expiresAt).toISOString()}>{expiryTime.format(item.expiresAt)}</time>
+          <time dateTime={new Date(item.expiresAt).toISOString()}>{t('browser.download.expiry', { date: expiryTime.format(item.expiresAt) })}</time>
         </div>}
-        {item.error && item.error !== labels[status] && <div className="error">{item.error}</div>}
+        {item.errorKey && <div className="error">{t(item.errorKey)}</div>}
       </div>
       {hasMore && expanded && (
-        <div className="more-actions" role="group" aria-label="更多操作">
-          {source && <div className="source-host" title={source}>来源：{source}</div>}
+        <div className="more-actions" role="group" aria-label={t('browser.download.more')}>
+          {source && <div className="source-host" title={source}>{t('browser.download.source', { host: source })}</div>}
           {status === 'import-failed' && destination && <button type="button" className="text-action"
-            onClick={() => runMore(actions.onChooseDirectory)}>更改目录…</button>}
+            onClick={() => runMore(actions.onChooseDirectory)}>{t('browser.download.change')}</button>}
           {retained && <button type="button" className="text-action"
-            onClick={() => runMore(actions.onSaveLocal)}>另存到本机…</button>}
+            onClick={() => runMore(actions.onSaveLocal)}>{t('browser.download.save')}</button>}
           {downloading && destination && <button type="button" className="text-action"
-            onClick={() => runMore(actions.onClearTarget)}>取消自动存入</button>}
+            onClick={() => runMore(actions.onClearTarget)}>{t('browser.download.clear')}</button>}
           {downloading && <button type="button" className="text-action"
-            onClick={() => runMore(actions.onCancel)}>取消下载</button>}
+            onClick={() => runMore(actions.onCancel)}>{t('browser.download.cancel')}</button>}
           {(retained || settled) && <button type="button" className={`text-action${retained ? ' destructive' : ''}`}
-            onClick={() => runMore(actions.onDiscard)}>{retained ? '丢弃暂存文件' : '移除记录'}</button>}
+            onClick={() => runMore(actions.onDiscard)}>{retained ? t('browser.download.discard') : t('browser.download.remove')}</button>}
         </div>
       )}
     </li>
@@ -171,6 +177,7 @@ export function BrowserDownloadsPanel({ items, onClose, ...actions }: DownloadAc
   items: BrowserDownloadDisplayItem[];
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { closeRef.current?.focus({ preventScroll: true }); }, []);
@@ -187,8 +194,8 @@ export function BrowserDownloadsPanel({ items, onClose, ...actions }: DownloadAc
         } else onClose();
       }}>
       <header>
-        <h2 id="browser-downloads-title">下载</h2>
-        <button ref={closeRef} type="button" className="icon-action" aria-label="收起下载列表" title="收起下载列表" onClick={onClose}>
+        <h2 id="browser-downloads-title">{t('browser.download.title')}</h2>
+        <button ref={closeRef} type="button" className="icon-action" aria-label={t('browser.download.close')} title={t('browser.download.close')} onClick={onClose}>
           <OutlineIcon name="close" variant="rounded" />
         </button>
       </header>
@@ -200,9 +207,9 @@ export function BrowserDownloadsPanel({ items, onClose, ...actions }: DownloadAc
           />)}
         </ul>
       ) : (
-        <div className="empty-state"><OutlineIcon name="download" variant="rounded" />暂无下载</div>
+        <div className="empty-state"><OutlineIcon name="download" variant="rounded" />{t('browser.download.empty')}</div>
       )}
-      {items.some(item => needsDestination(item) && !item.expiresAt) && <footer>待保存的文件在本机暂存 24 小时</footer>}
+      {items.some(item => needsDestination(item) && !item.expiresAt) && <footer>{t('browser.download.retention')}</footer>}
     </DownloadsCard>
   );
 }

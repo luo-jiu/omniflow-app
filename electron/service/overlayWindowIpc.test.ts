@@ -128,9 +128,9 @@ describe('overlay session cancellation IPC', () => {
     expect(check(hostEvent(), { requestId: REQUEST_A, storageProvider: 'online' })).toMatchObject({ available: false });
     expect(reply(eventFor(createSender()), { ...first, result: { available: true } })).toBe(false);
     expect(reply(eventFor(sender), {
-      ...first, result: { available: false, message: '存储桶连接失败' },
+      ...first, result: { available: false, message: '存储桶连接失败', reason: 'unavailable' },
     })).toBe(true);
-    await expect(unavailable).resolves.toEqual({ available: false, message: '存储桶连接失败' });
+    await expect(unavailable).resolves.toEqual({ available: false, message: '存储桶连接失败', reason: 'unavailable' });
     expect(access.read().current?.requestId).toBe(REQUEST_A);
     expect(controller.dismissSpec).not.toHaveBeenCalled();
 

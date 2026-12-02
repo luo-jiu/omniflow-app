@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
+import { StringDecoder } from 'node:string_decoder';
 import { runtimeLogger } from '../runtimeLogger';
 import type { registerLibraryAccessLockIpc } from '../service/libraryAccessLockIpc';
 
@@ -119,6 +120,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       }
       if (unlockHeader) request.setHeader(...unlockHeader);
       let body = "";
+      const decoder = new StringDecoder('utf8');
       request.on("response", (response) => {
         if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
         runtimeLogger.debug("http:fetch response");
@@ -127,12 +129,13 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
 
         response.on("data", (chunk) => {
           runtimeLogger.debug(`http:fetch chunk length: ${chunk.length}`);
-          body += chunk;
+          body += decoder.write(chunk);
         });
         response.on("end", () => {
           const fault = consumeHttpFault(options.method || 'GET', url, response.statusCode);
           if (fault === 'drop-response') { reject(new Error('synthetic network response drop')); return; }
           if (fault === 'timeout') { setTimeout(() => reject(new Error('synthetic network timeout')), 5000); return; }
+          body += decoder.end();
           runtimeLogger.debug("http:fetch body bytes:", Buffer.byteLength(body));
           let parsedBody: any;
           try {
@@ -347,9 +350,11 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       };
 
       let responseBody = '';
+      const decoder = new StringDecoder('utf8');
       request.on('response', (response: IncomingMessage) => {
-        response.on('data', (chunk: Buffer) => { responseBody += chunk.toString(); });
+        response.on('data', (chunk: Buffer) => { responseBody += decoder.write(chunk); });
         response.on('end', () => {
+          responseBody += decoder.end();
           let parsedBody: any;
           try { parsedBody = JSON.parse(responseBody); } catch { parsedBody = responseBody; }
           safeResolve({ status: response.statusCode, body: parsedBody });

@@ -39,7 +39,11 @@ vi.mock('@/components/ui/compact-modal', () => ({
 vi.mock('@douyinfe/semi-ui', () => ({
   Spin: () => null,
   Select: Object.assign(
-    ({ children, ...props }: ComponentProps<'div'>) => <div {...props}>{children}</div>,
+    ({ children, optionList, ...props }: ComponentProps<'div'> & {
+      optionList?: { value: number; label: React.ReactNode }[];
+    }) => <div {...props}>{children}{optionList?.map(option => (
+      <div key={option.value} role="option" data-id={option.value}>{option.label}</div>
+    ))}</div>,
     { Option: ({ children, value }: { children: React.ReactNode; value: number }) => <div role="option" data-id={value}>{children}</div> },
   ),
 }));

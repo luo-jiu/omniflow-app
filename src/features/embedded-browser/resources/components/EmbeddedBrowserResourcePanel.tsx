@@ -1,3 +1,6 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getNumberFormatter, getTranslator, type MessageKey } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import PanelShell from './EmbeddedBrowserResourcePanel.styles';
@@ -96,6 +99,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   onOpenMpdDownloadWorkspace,
   onOpenMediaProcessing,
 }) => {
+  const { locale, t } = useI18n();
   const feedback = useBrowserWindowFeedback();
   const { toast: Toast, writeText } = feedback;
   const {
@@ -163,7 +167,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       new RegExp(filterDraft, 'i');
       return '';
     } catch (error: any) {
-      return error?.message || '正则无效';
+      return error?.message || 'INVALID_REGEXP';
     }
   }, [filterDraft]);
 
@@ -284,11 +288,11 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
 
   const copySelectedResourceLinks = React.useCallback(async () => {
     if (!manualMergeSelectedResources.length) {
-      Toast.warning('先勾选要复制的资源');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.selectCopy'));
       return;
     }
     await writeText(manualMergeSelectedResources.map((resource) => resource.url).join('\n'));
-    Toast.success('已复制勾选资源链接');
+    Toast.success(getTranslator(getCurrentAppLanguage())('capture.panel.copied'));
   }, [Toast, writeText, manualMergeSelectedResources]);
 
   const toggleExtensionFilter = React.useCallback((key: string) => {
@@ -321,7 +325,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       tabId: resource.tabId,
     })
     const option = externalToolOptions.find((item) => item.key === toolKey)
-    Toast.success(`已发送到${option?.label || '外部工具'}`)
+    const translate = getTranslator(getCurrentAppLanguage())
+    Toast.success(translate('capture.panel.sent', { name: option?.label || translate('capture.panel.externalTool') }))
   }, [Toast, externalToolOptions])
 
   const expandAllFilteredResources = React.useCallback(() => {
@@ -335,16 +340,16 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const runAction = React.useCallback(async (
     nextAction: 'start' | 'deep' | 'stop' | 'clear' | 'cache' | 'reset',
     runner: () => Promise<unknown>,
-    successMessage?: string,
+    successMessage?: MessageKey,
   ) => {
     setActionLoading(nextAction);
     try {
       await runner();
       if (successMessage) {
-        Toast.success(successMessage);
+        Toast.success(getTranslator(getCurrentAppLanguage())(successMessage));
       }
     } catch (error: any) {
-      Toast.error(error?.message || '资源捕获操作失败');
+      Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.actionFailed'));
     } finally {
       setActionLoading(null);
     }
@@ -368,26 +373,26 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       }}
       onDownloadSelected={() => {
         void downloadSelectedResources(manualMergeSelectedResources, feedback).catch((error: any) => {
-          Toast.error(error?.message || '下载已选失败');
+          Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.downloadFailed'));
         });
       }}
       onInvertSelection={invertFilteredResourceSelection}
       onMergeSelected={() => {
         if (!manualMergePair) {
-          Toast.warning('勾选一条视频和一条音频后再合并');
+          Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.mergeNeedsPair'));
           return;
         }
         void mergeCapturedResources(manualMergePair, { toast: Toast }).catch((error: any) => {
-          Toast.error(error?.message || '合并失败');
+          Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.mergeFailed'));
         });
       }}
       onProcessSelected={() => {
         if (!manualMergeSelectedResources.length) {
-          Toast.warning('先勾选要处理的资源');
+          Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.selectProcess'));
           return;
         }
         if (!onOpenMediaProcessing) {
-          Toast.warning('当前没有可用的媒体处理工作区');
+          Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.noWorkspace'));
           return;
         }
         onOpenMediaProcessing(manualMergeSelectedResources);
@@ -414,27 +419,27 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     <>
       {!activeTabId ? (
         <div className="resource-panel-empty">
-          先打开一个内置浏览器标签页，再开始捕获。
+          {t('capture.panel.noTab')}
         </div>
       ) : displayResources.length === 0 ? (
         <div className="resource-panel-empty">
           {resourceDisplayMode === 'filtered' && filterError
-            ? '当前正则无效，先修正过滤规则。'
+            ? t('capture.panel.invalidFilter')
             : captureEnabled
               ? resourceDisplayMode === 'filtered'
-                ? '当前过滤条件下还没有命中资源。可以继续浏览页面，或者点“深度捕获”后刷新页面。'
-                : '当前页面还没有捕获到资源。可以继续浏览页面，或者点“深度捕获”后刷新页面。'
-              : '点击“开启捕获”后，网络层资源会开始进入这个面板。'}
+                ? t('capture.panel.noMatch')
+                : t('capture.panel.empty')
+              : t('capture.panel.enableHint')}
         </div>
       ) : (
         resourceSections.map((section) => (
           <div key={section.key} className="resource-section">
             <div className="resource-section-header">
               <div className="resource-section-title-row">
-                <div className="resource-section-title">{section.title}</div>
-                <div className="resource-section-count">{section.items.length}</div>
+                <div className="resource-section-title">{t(section.title)}</div>
+                <div className="resource-section-count">{getNumberFormatter(locale).format(section.items.length)}</div>
               </div>
-              <div className="resource-section-description">{section.description}</div>
+              <div className="resource-section-description">{t(section.description)}</div>
             </div>
             {section.items.map((resource) => (
               <EmbeddedBrowserResourceCard
@@ -461,27 +466,27 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     <PanelShell className={className}>
       <div className="resource-panel-header">
         <div className="resource-panel-title-row">
-          <h3 className="resource-panel-title">资源捕获</h3>
+          <h3 className="resource-panel-title">{t('capture.panel.title')}</h3>
         </div>
         <p className="resource-panel-subtitle">
           {currentPageUrl
-            ? `当前页面：${currentPageUrl}`
-            : '选中一个浏览器标签后，可以在这里查看本页捕获到的资源。'}
+            ? t('capture.panel.page', { url: currentPageUrl })
+            : t('capture.panel.tabHint')}
         </p>
         <div className="resource-panel-badges">
           <span className={`resource-panel-badge ${captureEnabled ? 'is-active' : ''}`}>
-            {captureEnabled ? '网络捕获已开启' : '网络捕获未开启'}
+            {captureEnabled ? t('capture.panel.on') : t('capture.panel.off')}
           </span>
           <span className={`resource-panel-badge ${deepCaptureEnabled ? 'is-active' : ''}`}>
-            {deepCaptureEnabled ? '深度探测已开启' : '深度探测未开启'}
+            {deepCaptureEnabled ? t('capture.panel.deepOn') : t('capture.panel.deepOff')}
           </span>
           <span className="resource-panel-badge">
-            {loading ? '同步中...' : `显示 ${displayResources.length} / ${resources.length} 条`}
+            {loading ? t('capture.panel.loading') : t('capture.panel.shown', { shown: displayResources.length, total: resources.length })}
           </span>
         </div>
         <div className="resource-panel-filter">
           <div className="resource-panel-filter-label">
-            正则过滤，默认只保留媒体相关资源。
+            {t('capture.panel.regexHelp')}
           </div>
           <div className="resource-panel-filter-row">
             <input
@@ -491,7 +496,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 setFilterDraft(event.target.value);
                 setResourceDisplayMode('filtered');
               }}
-              placeholder="输入正则，例如 m4s|m3u8|mpd"
+              placeholder={t('capture.panel.regexPlaceholder')}
             />
             <button
               type="button"
@@ -501,12 +506,12 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 setResourceDisplayMode('filtered');
               }}
             >
-              重置
+              {t('capture.panel.reset')}
             </button>
           </div>
           {filterError ? (
             <div className="resource-panel-filter-error">
-              正则解析失败：{filterError}
+              {filterError === 'INVALID_REGEXP' ? t('capture.panel.invalidRegex') : t('capture.panel.regexError', { reason: filterError })}
             </div>
           ) : null}
           <div className="resource-display-mode">
@@ -517,7 +522,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 setResourceDisplayMode('all');
               }}
             >
-              全部 {resources.length}
+              {t('capture.panel.allCount', { count: resources.length })}
             </button>
             <button
               type="button"
@@ -526,7 +531,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 setResourceDisplayMode('filtered');
               }}
             >
-              筛选 {ruleFilteredResources.length}
+              {t('capture.panel.filteredCount', { count: ruleFilteredResources.length })}
             </button>
           </div>
           {resourceDisplayMode === 'filtered' && extensionOptions.length > 0 ? (
@@ -538,7 +543,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                   setExtensionFilterIds([]);
                 }}
               >
-                不限后缀 {dedupedResources.length}
+                {t('capture.panel.extCount', { count: dedupedResources.length })}
               </button>
               {extensionOptions.map((option) => {
                 const active = extensionFilterIds.includes(option.key);
@@ -564,40 +569,40 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
             className="resource-panel-btn primary"
             disabled={disabled || actionLoading !== null}
             onClick={() => {
-              void runAction('start', startCapture, '已开启资源捕获');
+              void runAction('start', startCapture, 'capture.panel.done.start');
             }}
           >
-            开启捕获
+            {t('capture.panel.start')}
           </button>
           <button
             type="button"
             className="resource-panel-btn"
             disabled={disabled || actionLoading !== null}
             onClick={() => {
-              void runAction('deep', startDeepCapture, '已刷新页面并开启深度探测');
+              void runAction('deep', startDeepCapture, 'capture.panel.done.deep');
             }}
           >
-            深度捕获
+            {t('capture.panel.deep')}
           </button>
           <button
             type="button"
             className="resource-panel-btn"
             disabled={disabled || actionLoading !== null}
             onClick={() => {
-              void runAction('stop', stopCapture, '已停止资源捕获');
+              void runAction('stop', stopCapture, 'capture.panel.done.stop');
             }}
           >
-            停止捕获
+            {t('capture.panel.stop')}
           </button>
           <button
             type="button"
             className="resource-panel-btn"
             disabled={disabled || actionLoading !== null}
             onClick={() => {
-              void runAction('clear', clearResources, '已清空资源列表');
+              void runAction('clear', clearResources, 'capture.panel.done.clear');
             }}
           >
-            清空列表
+            {t('capture.panel.clear')}
           </button>
           <button
             type="button"
@@ -609,10 +614,10 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                   return false;
                 }
                 return clearEmbeddedBrowserCacheAndReload(activeTabId);
-              }, '已清理浏览器缓存并重新加载');
+              }, 'capture.panel.done.cache');
             }}
           >
-            清缓存重载
+            {t('capture.panel.reload')}
           </button>
           <button
             type="button"
@@ -624,10 +629,10 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                   return false;
                 }
                 return resetEmbeddedBrowserPageStorageAndReload(activeTabId);
-              }, '已重置网页缓存并重建页面');
+              }, 'capture.panel.done.reset');
             }}
           >
-            重置网页
+            {t('capture.panel.resetPage')}
           </button>
           {mergeablePair ? (
             <button
@@ -636,36 +641,36 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
               disabled={disabled || actionLoading !== null}
               onClick={() => {
                 void mergeCapturedResources(mergeablePair, { toast: Toast }).catch((error: any) => {
-                  Toast.error(error?.message || '合并失败');
+                  Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.mergeFailed'));
                 });
               }}
             >
-              合并主音视频
+              {t('capture.panel.merge')}
             </button>
           ) : null}
         </div>
         <details className="resource-more-shell">
-          <summary>更多功能</summary>
+          <summary>{t('capture.panel.more')}</summary>
           <div className="resource-more-actions">
             <button
               type="button"
               className="resource-card-btn"
               disabled={disabled || actionLoading !== null}
               onClick={() => {
-                void runAction('deep', startDeepCapture, '已刷新页面并开启深度探测');
+                void runAction('deep', startDeepCapture, 'capture.panel.done.deep');
               }}
             >
-              深度搜索
+              {t('capture.panel.deepSearch')}
             </button>
             <button
               type="button"
               className="resource-card-btn"
               disabled={disabled || actionLoading !== null}
               onClick={() => {
-                void runAction('deep', startDeepCapture, '已打开缓存捕捉');
+                void runAction('deep', startDeepCapture, 'capture.panel.done.mse');
               }}
             >
-              缓存捕捉
+              {t('capture.panel.buffered')}
             </button>
             <button
               type="button"
@@ -673,7 +678,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
               disabled={!displayResources.length}
               onClick={expandAllFilteredResources}
             >
-              展开资源
+              {t('capture.panel.expand')}
             </button>
             <button
               type="button"
@@ -681,7 +686,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
               disabled={!expandedResourceIds.length}
               onClick={collapseAllResourceDetails}
             >
-              收起详情
+              {t('capture.panel.collapse')}
             </button>
             <button
               type="button"
@@ -692,7 +697,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 setResourceDisplayMode('filtered');
               }}
             >
-              重置筛选
+              {t('capture.panel.resetFilter')}
             </button>
           </div>
         </details>
@@ -716,8 +721,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
         {recorderMode ? (
           <details className="resource-debug-shell">
             <summary>
-              <span>抓包明细</span>
-              <span>{displayResources.length} 条资源</span>
+              <span>{t('capture.panel.details')}</span>
+              <span>{t('capture.panel.count', { count: displayResources.length })}</span>
             </summary>
             <div className="resource-debug-content">
               {resourceExplorer}

@@ -1,3 +1,6 @@
+import type { AppLocale } from '@/shared/i18n/locale';
+import { useI18n } from '@/shared/i18n/react';
+import { formatMonitorBytes, formatMonitorPercentage } from './resource-monitor-format';
 import React from 'react';
 import { BarChart } from 'echarts/charts';
 import {
@@ -48,19 +51,6 @@ const FALLBACK_THEME: ChartThemeColors = {
   tooltipText: '#e5e7eb',
 };
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-  let value = bytes;
-  let index = 0;
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024;
-    index += 1;
-  }
-  const digits = value >= 100 || index === 0 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[index]}`;
-}
-
 function useChartThemeColors(): ChartThemeColors {
   const colors = React.useContext(AppearanceViewContext)?.colors;
   // Canvas options need the resolved target palette. Reading computed CSS while
@@ -76,12 +66,12 @@ function useChartThemeColors(): ChartThemeColors {
   } : FALLBACK_THEME, [colors]);
 }
 
-function toChartRows(items: ResourceMonitorChartItem[]) {
+function toChartRows(items: ResourceMonitorChartItem[], locale: AppLocale) {
   return items
     .filter((item) => item.value > 0)
     .map((item) => ({
       accent: item.accent,
-      bytes: formatBytes(item.value),
+      bytes: formatMonitorBytes(item.value, locale),
       id: item.key,
       meta: item.meta || '',
       name: item.label,
@@ -109,14 +99,14 @@ function escapeHtml(value: string): string {
   });
 }
 
-function tooltipFormatter(rows: unknown): string {
+function tooltipFormatter(rows: unknown, locale: AppLocale): string {
   const row = Array.isArray(rows) ? rows[0]?.data : (rows as { data?: unknown })?.data;
   const item = row as { bytes?: string; meta?: string; name?: string; percent?: number; value?: number };
   if (!item) return '';
   const meta = item.meta ? `<br/><span style="opacity:.72">${escapeHtml(item.meta)}</span>` : '';
   return [
     `<strong>${escapeHtml(item.name || '')}</strong>`,
-    `<br/>${escapeHtml(item.bytes || formatBytes(item.value || 0))} · ${Number(item.percent || 0).toFixed(1)}%`,
+    `<br/>${escapeHtml(item.bytes || formatMonitorBytes(item.value || 0, locale))} · ${formatMonitorPercentage(Number(item.percent || 0), locale)}`,
     meta,
   ].join('');
 }
@@ -131,9 +121,10 @@ interface CompositionChartOptions {
 function buildCompositionOption(
   items: ResourceMonitorChartItem[],
   theme: ChartThemeColors,
+  locale: AppLocale,
   options: CompositionChartOptions = {},
 ): ResourceChartOption {
-  const values = toChartRows(items);
+  const values = toChartRows(items, locale);
   return {
     animationDuration: 280,
     backgroundColor: 'transparent',
@@ -150,7 +141,7 @@ function buildCompositionOption(
       borderWidth: 1,
       confine: true,
       extraCssText: 'box-shadow: 0 8px 24px rgba(0, 0, 0, .22); border-radius: 6px;',
-      formatter: tooltipFormatter,
+      formatter: (data: unknown) => tooltipFormatter(data, locale),
       textStyle: { color: theme.tooltipText, fontSize: 11 },
       trigger: 'axis',
     },
@@ -158,7 +149,7 @@ function buildCompositionOption(
       axisLabel: {
         color: theme.axis,
         fontSize: 10,
-        formatter: (value: number) => formatBytes(Number(value)),
+        formatter: (value: number) => formatMonitorBytes(Number(value), locale),
       },
       axisLine: { show: false },
       axisTick: { show: false },
@@ -194,7 +185,7 @@ function buildCompositionOption(
           label: {
             color: theme.text,
             formatter: () => (
-              options.showAllLabels || item.percent >= 2 ? formatPercentLabel(item.percent) : ''
+              options.showAllLabels || item.percent >= 2 ? formatPercentLabel(item.percent, locale) : ''
             ),
             fontSize: 10,
             position: 'right',
@@ -216,13 +207,14 @@ const EChartSurface: React.FC<{
   ariaLabel: string;
   className?: string;
   option: ResourceChartOption;
-}> = ({ ariaLabel, className, option }) => {
+  locale: AppLocale;
+}> = ({ ariaLabel, className, option, locale }) => {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const chartRef = React.useRef<ECharts | null>(null);
 
   React.useEffect(() => {
     if (!containerRef.current) return undefined;
-    const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' });
+    const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas', locale: locale === 'zh-CN' ? 'ZH' : 'EN' });
     chartRef.current = chart;
     const resizeObserver = new ResizeObserver(() => chart.resize());
     resizeObserver.observe(containerRef.current);
@@ -231,16 +223,17 @@ const EChartSurface: React.FC<{
       chart.dispose();
       chartRef.current = null;
     };
-  }, []);
+  }, [locale]);
 
   React.useEffect(() => {
     chartRef.current?.setOption(option, true);
-  }, [option]);
+  }, [locale, option]);
 
   return <div aria-label={ariaLabel} className={className} ref={containerRef} role="img" />;
 };
 
 export const ResourceCompositionChart: React.FC<ResourceCompositionChartProps> = ({ items }) => {
+  const { locale, t } = useI18n();
   const theme = useChartThemeColors();
   const split = React.useMemo(() => splitChampionItem(items), [items]);
   const tailMax = React.useMemo(() => {
@@ -249,16 +242,18 @@ export const ResourceCompositionChart: React.FC<ResourceCompositionChartProps> =
     return Number.isFinite(max) && max > 0 ? max * 1.12 : undefined;
   }, [split]);
   const option = React.useMemo(
-    () => buildCompositionOption(split ? split.rest : items, theme, {
+    () => buildCompositionOption(split ? split.rest : items, theme, locale, {
       maxValue: tailMax,
       showAllLabels: Boolean(split),
     }),
-    [items, split, tailMax, theme],
+    [items, locale, split, tailMax, theme],
   );
   const tailCount = split ? split.rest.filter((item) => item.value > 0).length : 0;
   const championDescription = split
     ? [
-      `${split.champion.label}：${formatBytes(split.champion.value)}，占 ${formatPercentLabel(split.champion.percent)}。`,
+      t('monitor.chart.description', {
+        label: split.champion.label, size: formatMonitorBytes(split.champion.value, locale), percent: formatPercentLabel(split.champion.percent, locale),
+      }),
       split.champion.meta,
     ].filter(Boolean).join(' ')
     : '';
@@ -274,16 +269,17 @@ export const ResourceCompositionChart: React.FC<ResourceCompositionChartProps> =
         >
           <div className="champion-head">
             <span className="champion-name">{split.champion.label}</span>
-            <strong>{formatBytes(split.champion.value)} · {formatPercentLabel(split.champion.percent)}</strong>
+            <strong>{formatMonitorBytes(split.champion.value, locale)} · {formatPercentLabel(split.champion.percent, locale)}</strong>
           </div>
           <div className="champion-track">
             <div className="champion-fill" />
           </div>
-          <div className="champion-tail-note">其余 {tailCount} 项已放大显示，标签仍为真实占比</div>
+          <div className="champion-tail-note">{t('monitor.chart.tail', { count: tailCount })}</div>
         </div>
       ) : null}
       <EChartSurface
-        ariaLabel="资源组成图表"
+        ariaLabel={t('monitor.chart.aria')}
+        locale={locale}
         className={split ? 'echart-surface echart-surface-tail' : 'echart-surface'}
         option={option}
       />

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import { InputNumber, Popover } from '@douyinfe/semi-ui';
 import styled, { keyframes } from 'styled-components';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
@@ -8,7 +9,7 @@ import { getAIServiceModelReasoningEfforts } from '@/shared/ai-model-catalog';
 import type { AIServiceProviderType, AIServiceReasoningEffort } from '../ai-service.types';
 import ReasoningEffortSlider from './ReasoningEffortSlider';
 import ReasoningStarfield from './ReasoningStarfield';
-import { REASONING_EFFORT_LABELS } from './reasoning-effort-labels';
+import { REASONING_EFFORT_KEYS } from './reasoning-effort-labels';
 import { resolveModelPickerPlacement, type ModelPickerPlacement } from './model-picker-placement';
 
 const Trigger = styled.button`
@@ -98,6 +99,7 @@ export interface AIModelSettingsControlProps {
 export default function AIModelSettingsControl({ availableModels, contextWindow, disabled = false, fastMode = false, fastModeAvailable = false, loadingModels, model, modelLoadError, modelSourceKey,
   onLoadModels, onOpenSettings, onModelChange, onReasoningEffortChange, onFastModeChange, providerType, reasoningEffort,
   reasoningEffortOptions }: AIModelSettingsControlProps) {
+  const { t } = useI18n();
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<'settings' | 'models'>('settings');
@@ -179,41 +181,41 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
       else close();
     }}
     content={visible ? <Panel id={menuId} ref={panelRef} $height={panelHeight} $placement={placement} role="dialog"
-      aria-label="模型与推理设置"
+      aria-label={t('agent.model.dialog')}
       onKeyDown={event => {
         if (event.key === 'Escape' || (event.key === 'Enter' && (event.target as HTMLElement).getAttribute('role') === 'slider')) {
           event.preventDefault(); event.stopPropagation(); close(true);
         }
       }}>
       {view === 'settings' ? <>
-        {fastModeAvailable && onFastModeChange ? <button className="picker-fast" type="button" aria-label="加速模式" aria-pressed={fastMode}
-          title={`${fastMode ? '关闭' : '开启'}加速模式：优先处理，可能增加用量`} onClick={() => onFastModeChange(!fastMode)}>
+        {fastModeAvailable && onFastModeChange ? <button className="picker-fast" type="button" aria-label={t('agent.model.fast')} aria-pressed={fastMode}
+          title={t(fastMode ? 'agent.model.turnFastOff' : 'agent.model.turnFastOn')} onClick={() => onFastModeChange(!fastMode)}>
           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.5L2.5 9H7l-.5 5.5L13.5 7H9l.5-5.5Z" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button> : null}
         <div className="picker-heading">
-          <span className="picker-effort" data-maximum={maximum}>{REASONING_EFFORT_LABELS[displayedEffort]}</span>
-          <button className="picker-model" type="button" aria-label="选择模型" title={model || '选择模型'}
+          <span className="picker-effort" data-maximum={maximum}>{t(REASONING_EFFORT_KEYS[displayedEffort])}</span>
+          <button className="picker-model" type="button" aria-label={t('agent.model.choose')} title={model || t('agent.model.choose')}
             onClick={() => { focusIntent.current = 'models'; setPreview(null); setView('models'); ensureModelsLoaded(); }}>
-            <span>{model || '选择模型'}</span><Chevron direction="right" />
+            <span>{model || t('agent.model.choose')}</span><Chevron direction="right" />
           </button>
         </div>
-        <button className="picker-reset" type="button" aria-label="重置推理强度为自动" title="重置为自动"
+        <button className="picker-reset" type="button" aria-label={t('agent.model.resetLabel')} title={t('agent.model.reset')}
           disabled={selectedEffort === 'auto' && preview === null} onClick={() => { setPreview(null); onReasoningEffortChange('auto'); }}>
           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 4.2A5.5 5.5 0 1 1 2.6 10M3.2 1.8v3.4h3.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
         <div className="picker-slider"><ReasoningEffortSlider active={visible} options={reasoningOptions} value={selectedEffort}
           preview={preview} onPreview={setPreview} onChange={onReasoningEffortChange} fastMode={fastModeAvailable && fastMode}
           trackEffect={<ReasoningStarfield active={visible} maximum={maximum} fastMode={fastModeAvailable && fastMode} />} /></div>
-        {contextWindow ? <label className="picker-context"><span>上下文窗口</span><InputNumber aria-label="上下文窗口"
+        {contextWindow ? <label className="picker-context"><span>{t('agent.model.context')}</span><InputNumber aria-label={t('agent.model.context')}
           hideButtons min={0} max={10} precision={0} value={contextWindow.value} onNumberChange={value => contextWindow.onChange(Number(value) || 0)} /></label> : null}
       </> : <>
-        <div className="picker-models-header"><button className="picker-back" type="button" aria-label="返回推理设置"
-          onClick={() => { focusIntent.current = 'model-button'; setView('settings'); }}><Chevron direction="left" /></button><span>选择模型</span>
-          <button className="picker-refresh" type="button" title="刷新模型" aria-label="刷新模型" disabled={loadingModels} onClick={() => ensureModelsLoaded(true)}>
+        <div className="picker-models-header"><button className="picker-back" type="button" aria-label={t('agent.model.back')}
+          onClick={() => { focusIntent.current = 'model-button'; setView('settings'); }}><Chevron direction="left" /></button><span>{t('agent.model.choose')}</span>
+          <button className="picker-refresh" type="button" title={t('agent.model.refresh')} aria-label={t('agent.model.refresh')} disabled={loadingModels} onClick={() => ensureModelsLoaded(true)}>
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 4.2A5.5 5.5 0 1 1 2.6 10M3.2 1.8v3.4h3.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
         </div>
-        <ModelList role="menu" aria-label="可用模型" onKeyDown={event => {
+        <ModelList role="menu" aria-label={t('agent.model.available')} onKeyDown={event => {
           if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault(); event.stopPropagation();
           const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
@@ -232,11 +234,11 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
             }}><span>{modelId}</span>
             {model === modelId ? <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8l3 3 6-6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}
           </button>) : loadingModels || !modelLoadError
-            ? <div className="model-empty" role="status">{loadingModels ? '正在读取模型...' : '当前服务未返回模型'}</div> : null}
+            ? <div className="model-empty" role="status">{t(loadingModels ? 'agent.model.loading' : 'agent.model.empty')}</div> : null}
         </ModelList>
       </>}
     </Panel> : null}>
-    <Trigger ref={triggerRef} disabled={disabled} type="button" title="选择模型与推理强度" aria-haspopup="dialog"
+    <Trigger ref={triggerRef} disabled={disabled} type="button" title={t('agent.model.trigger')} aria-haspopup="dialog"
       aria-expanded={visible} aria-controls={visible ? menuId : undefined} onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); close(); return; }
         if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key) && !disabled && workspaceActive) {
@@ -246,8 +248,8 @@ export default function AIModelSettingsControl({ availableModels, contextWindow,
           else { focusIntent.current = 'slider'; setView('settings'); if (!visible) { updatePlacement(); onOpenSettings?.(); } setOpen(true); }
         }
       }}>
-      <span className="model-name">{model || '选择模型'}</span>
-      <span className="reasoning-label">{REASONING_EFFORT_LABELS[selectedEffort]}</span><Chevron />
+      <span className="model-name">{model || t('agent.model.choose')}</span>
+      <span className="reasoning-label">{t(REASONING_EFFORT_KEYS[selectedEffort])}</span><Chevron />
     </Trigger>
   </Popover>;
 }

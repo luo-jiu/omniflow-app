@@ -13,6 +13,7 @@ import {
 } from '@/features/file-explorer/utils/file-node-icon';
 import { FILE_NODE_ICON_SLOT_SIZE, fileNodeIconStyles } from '@/features/file-explorer/utils/file-node-icon-styles';
 import { moveFileTab, useFileTabDrag, type FileTabDropTarget } from './use-file-tab-drag';
+import { useI18n } from '@/shared/i18n/react';
 
 interface FileTabsBarProps {
   tabs: FileViewerTab[];
@@ -761,6 +762,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   itemOrder,
   extraTabs = [],
 }) => {
+  const { t } = useI18n();
   const [scrollIndicators, setScrollIndicators] = React.useState({
     width: 0,
     viewportWidth: 0,
@@ -1349,7 +1351,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 {members ? <SplitTabContents members={members} title={name} disabled={isClosing} /> : <>
                   {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <ExtraTabIcon tab={item.tab} showTooltip={showHoverHints} />}
                   <Name data-file-tab-name>{name}</Name>
-                  <TabCloseControl label="关闭标签" disabled={isClosing}
+                  <TabCloseControl label={t('common.closeTab')} disabled={isClosing}
                     onClose={() => requestCloseItem(item.id, item.kind === 'file' ? () => onClose(item.id) : item.tab.onClose)} />
                 </>}
               </TabButton>
@@ -1365,7 +1367,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
               type="button"
               $open={overflowMenuOpen}
               $disabled={!hasHorizontalOverflow}
-              aria-label="更多标签"
+              aria-label={t('common.moreTabs')}
               onClick={() => {
                 if (!hasHorizontalOverflow) {
                   setOverflowMenuOpen(false);

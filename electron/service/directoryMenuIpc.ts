@@ -16,6 +16,7 @@ import {
 import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window';
 import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-action-icons';
 import { findFileLabelPreset, getFileLabelPresetAction } from '../../src/shared/file-label-presets';
+import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '../../src/shared/i18n';
 import {
   getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
 } from './directoryMenuIcons';
@@ -61,9 +62,10 @@ function isRequestId(value: unknown): value is string {
 }
 
 function validPaletteEntry(value: unknown): boolean {
-  if (!record(value) || !hasOnlyKeys(value, ['key', 'name', 'color', 'checked', 'presetKey'])
+  if (!record(value) || !hasOnlyKeys(value, ['key', 'name', 'color', 'checked', 'presetKey', 'nameFromPreset'])
     || typeof value.key !== 'string' || !validText(value.name, MAX_LABEL_LENGTH)
     || typeof value.color !== 'string' || !LABEL_COLOR.test(value.color) || typeof value.checked !== 'boolean') return false;
+  if (value.nameFromPreset !== undefined && (value.nameFromPreset !== true || value.presetKey === undefined)) return false;
   if (value.presetKey !== undefined) {
     const preset = findFileLabelPreset(value.presetKey);
     return !!preset && value.key === getFileLabelPresetAction(preset.presetKey);
@@ -160,8 +162,10 @@ function menuTemplate(
   items: NativeDirectoryMenuItem[],
   iconTheme: DirectoryMenuIconTheme,
   onClick: (key: string) => void,
+  locale: AppLocale,
   paletteMarker?: string,
 ): MenuItemConstructorOptions[] {
+  const t = getTranslator(locale);
   return items.map(item => {
     if ('type' in item) {
       if (item.type === 'divider') return { type: 'separator' };
@@ -171,12 +175,12 @@ function menuTemplate(
         const submenu = item.entries.map(entry => {
           const icon = getDirectoryMenuPaletteIcon(entry.icon, iconTheme, entry.checked);
           if (!icon) throw new Error('inline folder icon unavailable');
-          const label = entry.checked ? `${entry.label}（当前）` : entry.label;
+          const label = entry.checked ? t('files.menu.currentChoice', { label: entry.label }) : entry.label;
           return { label, toolTip: label, icon, enabled: !entry.disabled, click: () => { if (!entry.disabled) onClick(entry.key); } };
         });
-        return { label: '内置类型', type: 'palette', toolTip: paletteMarker + '-types', submenu };
+        return { label: t('files.menu.builtInType'), type: 'palette', toolTip: paletteMarker + '-types', submenu };
       }
-      const submenu = getFileLabelPaletteEntries(item).map(entry => ({
+      const submenu = getFileLabelPaletteEntries(item, locale).map(entry => ({
         label: entry.name,
         toolTip: entry.name,
         type: 'checkbox' as const,
@@ -187,7 +191,7 @@ function menuTemplate(
       // AppKit presents a palette inline on macOS 14+, or as a named submenu on older versions.
       // A missing swatch still needs a visible name and click target.
       return {
-        label: '标签颜色', type: submenu.every(child => child.icon) ? 'palette' : 'submenu', submenu,
+        label: t('tags.menu.colorPalette'), type: submenu.every(child => child.icon) ? 'palette' : 'submenu', submenu,
         ...(paletteMarker ? { toolTip: paletteMarker } : {}),
       };
     }
@@ -198,7 +202,7 @@ function menuTemplate(
     if ('children' in item) {
       return {
         label: item.label,
-        submenu: menuTemplate(item.children, iconTheme, onClick),
+        submenu: menuTemplate(item.children, iconTheme, onClick, locale),
         ...(actionIcon ? { icon: actionIcon } : {}),
       };
     }
@@ -213,9 +217,10 @@ function menuTemplate(
   });
 }
 
-export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWindow }: {
+export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWindow, getLocale }: {
   getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null;
   getWorkspaceWindow?: (id: string, owner: BrowserWindow) => BrowserWindow | null;
+  getLocale?: (owner: BrowserWindow) => AppLocale;
 }) {
   if (process.platform !== 'darwin') return;
   // Load the native palette while setting up IPC, before the first right-click.
@@ -278,7 +283,8 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
         }
       };
       try {
-        menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, onClick, nativePalette?.marker));
+        const locale = getLocale?.(owner.window) ?? DEFAULT_LOCALE;
+        menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, onClick, locale, nativePalette?.marker));
       } catch (error) {
         nativePalette?.release();
         throw error;

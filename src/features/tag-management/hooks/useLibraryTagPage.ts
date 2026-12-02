@@ -29,28 +29,30 @@ export function useLibraryTagPage(input: {
   const requestKey = JSON.stringify([key, cursor, revision]);
   const currentKey = useRef(requestKey);
   currentKey.current = requestKey;
-  const [state, setState] = useState({ key: '', page: EMPTY_PAGE, loading: false, error: '' });
+  const [state, setState] = useState<{ key: string; page: LibraryTagPage; loading: boolean; failure: { cause: unknown } | null }>({
+    key: '', page: EMPTY_PAGE, loading: false, failure: null,
+  });
 
   useEffect(() => {
     if (!libraryId || !active) return;
     let disposed = false;
-    setState({ key: requestKey, page: EMPTY_PAGE, loading: true, error: '' });
+    setState({ key: requestKey, page: EMPTY_PAGE, loading: true, failure: null });
     queryLibraryTags({ libraryId, keyword, dimension, ...(usage ? { usage } : {}), enabled, limit: 50, cursor: cursor || undefined })
       .then(page => {
         if (!disposed && currentKey.current === requestKey) {
-          setState({ key: requestKey, page, loading: false, error: '' });
+          setState({ key: requestKey, page, loading: false, failure: null });
         }
       })
       .catch((error: unknown) => {
         if (!disposed && currentKey.current === requestKey) {
           setState({ key: requestKey, page: EMPTY_PAGE, loading: false,
-            error: error instanceof Error ? error.message : '加载标签失败' });
+            failure: { cause: error } });
         }
       });
     return () => { disposed = true; };
   }, [libraryId, keyword, dimension, usage, enabled, active, cursor, requestKey]);
 
-  const current = state.key === requestKey ? state : { page: EMPTY_PAGE, loading: Boolean(libraryId && active), error: '' };
+  const current = state.key === requestKey ? state : { page: EMPTY_PAGE, loading: Boolean(libraryId && active), failure: null };
   const next = () => {
     if (current.loading || !current.page.hasMore || !current.page.nextCursor) return;
     setNavigation({ key, cursors: [...cursors.slice(0, pageIndex + 1), current.page.nextCursor], index: pageIndex + 1 });
@@ -62,5 +64,5 @@ export function useLibraryTagPage(input: {
     setNavigation({ key, cursors: [''], index: 0 });
     setRevision(value => value + 1);
   }, [key]);
-  return { ...current.page, loading: current.loading, error: current.error, pageIndex, next, previous, reload };
+  return { ...current.page, loading: current.loading, failure: current.failure, pageIndex, next, previous, reload };
 }

@@ -21,6 +21,8 @@ import AgentMessageContent from './AgentMessageContent';
 import { AgentMessageAttachments } from './AgentAttachmentStrip';
 import AgentActivityText from './AgentActivityText';
 import { selectAgentLiveStatus } from '../agent-live-status';
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey } from '@/shared/i18n';
 import { canCollapseAgentProcess, isAgentRunActive, projectAgentContinuationElapsed, shouldAutoCollapseAgentProcess, timelineItemRunId } from '../agent-run-presentation';
 import { buildAgentRunContinuationGroups } from '@/shared/agent/agent-run-continuation';
 import { serializeAgentOwnerScope } from '@/shared/agent/agent-owner-scope';
@@ -179,10 +181,14 @@ const AssistantItemSurface = styled.article`
 `;
 
 const WORK_ITEM_STATUS_LABELS = {
-  cancelled: '已取消',
-  failed: '失败',
-  interrupted: '已中断',
+  cancelled: 'agent.timeline.canceled',
+  failed: 'agent.timeline.failed',
+  interrupted: 'agent.timeline.interrupted',
 } as const;
+
+const RUN_STATUS_LABELS: Partial<Record<AgentRunSnapshot['status'], MessageKey>> = {
+  failed: 'agent.timeline.runFailed', cancelled: 'agent.timeline.runStopped', interrupted: 'agent.timeline.runInterrupted',
+};
 
 interface AgentTimelineProps {
   receiptBusyIds?: ReadonlySet<string>;
@@ -235,7 +241,8 @@ function AgentTimeline({
     },
     [continuation, messages, prepared, runs],
   );
-  const liveStatus = selectAgentLiveStatus(runs, messages, toolActivities);
+  const { t } = useI18n();
+  const liveStatus = selectAgentLiveStatus(runs, messages, toolActivities, t);
   const reserveLiveStatus = runs.some(run => run.status === 'running' || run.status === 'preparing');
   const expansionScope = JSON.stringify([serializeAgentOwnerScope(ownerScope), libraryId, messages[0]?.sessionId || runs[0]?.sessionId || '']);
   const { expanded: expandedRuns, setExpanded: setRunExpanded } = useAgentProcessExpansion(expansionScope);
@@ -272,11 +279,11 @@ function AgentTimeline({
 
   const renderItem = (item: AgentTimelineItem, detailsVisible: boolean) => {
         if (item.type === 'run-status') {
-          const labels: Record<string, string> = { failed: '执行失败', cancelled: '已停止', interrupted: '任务已中断' };
+          const key = RUN_STATUS_LABELS[item.run.status];
           return (
             <AssistantItemSurface data-status={item.run.status} data-variant="work" data-work-kind="run-status" key={item.key}>
               <span className="agent-work-item-content">
-                {item.run.error || labels[item.run.status]}
+                {item.run.error || (key ? t(key) : null)}
               </span>
             </AssistantItemSurface>
           );
@@ -338,7 +345,7 @@ function AgentTimeline({
             >
               <div className="agent-work-item-content"><AgentMessageContent content={item.item.content} showCopy={false} /></div>
               {failed ? (
-                <span className="agent-work-item-state">{WORK_ITEM_STATUS_LABELS[status]}</span>
+                <span className="agent-work-item-state">{t(WORK_ITEM_STATUS_LABELS[status])}</span>
               ) : null}
             </AssistantItemSurface>
           );

@@ -22,6 +22,7 @@
     "cat-catch:test-sync": "node --test tools/cat-catch-sync/validate.test.mjs",
     "dev:drag-drop-lab": "electron tools/drag-drop-lab/main.cjs",
     "dev:workspace-tabs": "electron tools/workspace-tabs-prototype/main.cjs",
+    "i18n:check": "node tools/i18n/check.mjs",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "test": "vitest run",
     "theme:audit": "node tools/theme-audit/audit.mjs --check",
@@ -30,7 +31,7 @@
     "update:serve": "node tools/serve-update-feed.mjs",
     "preview": "vite preview",
     "predev": "node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs && node tools/prepare-file-label-menu.mjs && node tools/prepare-library-access-key.mjs",
-    "prebuild": "node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs && node tools/prepare-file-label-menu.mjs && node tools/prepare-library-access-key.mjs"
+    "prebuild": "npm run i18n:check && node tools/plugin-isolation/prepare-first-party.mjs && node tools/computer-use/prepare.mjs && node tools/prepare-ripgrep.cjs && node tools/prepare-file-label-menu.mjs && node tools/prepare-library-access-key.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.1",
@@ -71,6 +72,7 @@
     "echarts": "^6.0.0",
     "electron-updater": "^6.8.9",
     "exceljs": "4.4.0",
+    "intl-messageformat": "^12.2.1",
     "lucide-react": "0.468.0",
     "mammoth": "1.12.2",
     "minimatch": "^9.0.9",
@@ -89,6 +91,7 @@
     "yauzl": "3.2.0"
   },
   "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@types/node": "^20.17.30",
     "@types/os-utils": "^0.0.4",
     "@types/react": "^18.2.64",

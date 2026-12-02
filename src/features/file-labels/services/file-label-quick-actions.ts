@@ -20,6 +20,7 @@ export function buildQuickFileLabelEntries(labels: readonly TagItem[], isChecked
     name: tag.name,
     color: getFileLabelSwatchColors(tag.color, tag.presetKey).fill,
     ...(tag.presetKey && { presetKey: tag.presetKey }),
+    ...(tag.presetKey && tag.id < 0 && { nameFromPreset: true as const }),
     checked: isChecked(tag),
   }));
 }

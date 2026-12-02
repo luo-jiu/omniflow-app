@@ -13,6 +13,7 @@ import {
 import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
 import { WorkspaceToolbarSearch } from '@/components/ui/workspace-toolbar-search';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
+import { useI18n } from '@/shared/i18n/react';
 import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
@@ -157,6 +158,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   tabId,
   reloadToken = 0,
 }) => {
+  const { t } = useI18n();
   const viewerRootRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1318,8 +1320,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                     <button
                       type="button"
                       className="row-icon-button"
-                      title="更多"
-                      aria-label={`更多 · ${card.title}`}
+                      title={t('media.menu.more')}
+                      aria-label={t('media.menu.moreFor', { title: card.title })}
                       onClick={(event) => openCardContextMenu(event, card)}
                     >
                       <IconMore />
@@ -1450,6 +1452,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         fallback={fallbackCardMenu}
         onClose={closeContextMenu}
         className="directory-context-menu"
+        ariaLabel={t('media.menu.audioActions')}
         getPopupContainer={getAudioCardMenuContainer}
       />
     </UnifiedAudioViewerWrapper>

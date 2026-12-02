@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ServerStyleSheet } from 'styled-components';
+import { I18nProvider } from '@/shared/i18n/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -992,6 +993,24 @@ describe('AgentToolActivityCard Shell presentation', () => {
 
     act(() => summary.props.onClick());
     expect(onExpand).toHaveBeenCalledTimes(2);
+  });
+
+  it('changes the open output region language without reloading or changing stderr text', async () => {
+    const activity = shellActivity();
+    const stderr = '原始错误内容\n';
+    readShellLogPageMock.mockResolvedValueOnce(logPage({ frames: [{
+      executionId: 'execution-1', observedAt: '2026-09-02T00:00:00.200Z', sequence: 1, stream: 'stderr', text: stderr,
+    }] }));
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(<I18nProvider locale="zh-CN">{cardElement(activity)}</I18nProvider>); });
+    renderers.push(renderer);
+    await act(async () => renderer.root.findByProps({ className: 'agent-shell-summary' }).props.onClick());
+    expect(renderer.root.findByProps({ role: 'region' }).props['aria-label']).toBe('Shell 输出');
+    act(() => renderer.update(<I18nProvider locale="en-US">{cardElement(activity)}</I18nProvider>));
+    const region = renderer.root.findByProps({ role: 'region' });
+    expect(region.props['aria-label']).toBe('Shell output');
+    expect(region.findByProps({ 'data-stream': 'stderr' }).children).toEqual([stderr]);
+    expect(readShellLogPageMock).toHaveBeenCalledOnce();
   });
 
   it('ignores an old log response after the rendered Tool activity changes', async () => {

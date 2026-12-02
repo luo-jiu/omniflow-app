@@ -4,6 +4,7 @@ import styled from 'styled-components';
 import AgentDisclosureChevron from './AgentDisclosureChevron';
 import type { AgentRunSnapshot } from '@/shared/agent/agent.types';
 import { formatAgentRunElapsed, isAgentRunActive } from '../agent-run-presentation';
+import { useI18n } from '@/shared/i18n/react';
 
 const ElapsedRow = styled.div`
   min-height: 28px;
@@ -41,6 +42,7 @@ export default function AgentRunElapsed({ run, collapsible, expanded, onToggle, 
   onToggle: () => void;
   changes?: React.ReactNode;
 }) {
+  const { locale, t } = useI18n();
   const [now, setNow] = React.useState(Date.now);
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const active = isAgentRunActive(run);
@@ -50,10 +52,10 @@ export default function AgentRunElapsed({ run, collapsible, expanded, onToggle, 
     const timer = globalThis.setInterval(() => setNow(Date.now()), 1000);
     return () => globalThis.clearInterval(timer);
   }, [active, run.id, workspaceActive]);
-  const label = formatAgentRunElapsed(run, now);
+  const label = formatAgentRunElapsed(run, now, locale);
   return <ElapsedRow data-agent-elapsed={run.id}>
     {collapsible ? <button type="button" aria-expanded={expanded}
-      aria-label={`${expanded ? '收起' : '展开'}任务过程，${label}`} onClick={onToggle}>
+      aria-label={t(expanded ? 'agent.timeline.collapseProcess' : 'agent.timeline.expandProcess', { time: label })} onClick={onToggle}>
       <span>{label}</span><AgentDisclosureChevron expanded={expanded} />
     </button> : <span>{label}</span>}
     {changes}

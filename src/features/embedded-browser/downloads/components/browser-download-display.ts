@@ -1,4 +1,5 @@
 import type { BrowserDownloadItem, BrowserDownloadStatus } from '../types';
+import type { MessageKey } from '@/shared/i18n';
 
 export interface BrowserDownloadDisplayItem {
   id: string;
@@ -12,7 +13,7 @@ export interface BrowserDownloadDisplayItem {
   uploadPercent?: number;
   destination?: string;
   canReveal: boolean;
-  error?: string;
+  errorKey?: Extract<MessageKey, `browser.download.error.${string}`>;
 }
 
 function sourceHost(value: string | undefined) {
@@ -24,16 +25,17 @@ function sourceHost(value: string | undefined) {
 }
 
 // Native and upload error messages can contain local paths, request headers or signed URLs.
-function displayError(item: BrowserDownloadItem) {
-  if (!item.error) return;
-  if (item.status === 'unknown' || item.unavailableFrom === 'unknown') return '请到目标目录核对存入结果';
+function displayError(item: BrowserDownloadItem): BrowserDownloadDisplayItem['errorKey'] {
+  if (!item.error && !item.errorReason) return;
+  if (item.status === 'unknown' || item.unavailableFrom === 'unknown') return 'browser.download.error.unknown';
   if (item.status === 'import-failed') {
-    if (item.error === '已取消存入，可重试') return item.error;
-    return '可在上传中心查看失败原因，或重新选择目录';
+    // A previous producer included cancellation only in its diagnostic.
+    if (item.errorReason === 'import-cancelled' || item.error === '已取消存入，可重试') return 'browser.download.error.importCancelled';
+    return 'browser.download.error.importFailed';
   }
-  if (item.status === 'downloading') return '取消失败，请重试';
-  if (item.status === 'failed') return '可回到来源页面重新下载';
-  if (item.status === 'pending') return '未能另存到本机，请重试';
+  if (item.status === 'downloading') return 'browser.download.error.cancelFailed';
+  if (item.status === 'failed') return 'browser.download.error.retry';
+  if (item.status === 'pending') return 'browser.download.error.saveFailed';
 }
 
 export function toBrowserDownloadDisplayItem(item: BrowserDownloadItem): BrowserDownloadDisplayItem {
@@ -50,6 +52,6 @@ export function toBrowserDownloadDisplayItem(item: BrowserDownloadItem): Browser
     destination: item.target?.pathLabel,
     uploadPercent: item.uploadPercent,
     canReveal: item.status === 'imported' && !!item.nodeId && !!item.target,
-    error: displayError(item),
+    errorKey: displayError(item),
   };
 }

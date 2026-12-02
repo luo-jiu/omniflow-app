@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import {
@@ -28,6 +29,7 @@ const QuickAccessSidebar: React.FC<QuickAccessSidebarProps> = ({
   onSidebarClick,
   footerContent,
 }) => {
+  const { t } = useI18n();
   return (
     <SideMenu onClick={onSidebarClick}>
       <SideMenuHeader>Quick Access</SideMenuHeader>
@@ -36,19 +38,19 @@ const QuickAccessSidebar: React.FC<QuickAccessSidebarProps> = ({
           data-active={mode === 'all'}
           onClick={() => onModeChange('all')}
         >
-          全部库
+          {t('shell.library.all')}
         </SideMenuItem>
         <SideMenuItem
           data-active={mode === 'favorites'}
           onClick={() => onModeChange('favorites')}
         >
-          我的收藏
+          {t('shell.library.favorites')}
         </SideMenuItem>
         <SideMenuItem
           data-active={mode === 'recent'}
           onClick={() => onModeChange('recent')}
         >
-          最近访问
+          {t('shell.library.recent')}
         </SideMenuItem>
       </SideMenuList>
       <SideMenuFooter>
@@ -59,8 +61,8 @@ const QuickAccessSidebar: React.FC<QuickAccessSidebarProps> = ({
                 event.stopPropagation();
                 onOpenResourceMonitor();
               }}
-              title="资源监测"
-              aria-label="资源监测"
+              title={t('shell.system.resource-monitor.title')}
+              aria-label={t('shell.system.resource-monitor.title')}
             >
               <OutlineIcon name="activity" />
             </SideMenuAction>
@@ -70,8 +72,8 @@ const QuickAccessSidebar: React.FC<QuickAccessSidebarProps> = ({
               event.stopPropagation();
               onOpenSettings();
             }}
-            title="设置"
-            aria-label="设置"
+            title={t('shell.system.settings.title')}
+            aria-label={t('shell.system.settings.title')}
           >
             <OutlineIcon name="settings" />
           </SideMenuAction>

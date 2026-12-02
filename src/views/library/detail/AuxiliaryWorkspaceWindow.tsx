@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { useI18n } from '@/shared/i18n/react';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
 import { ContentToolbar } from './layout-styles';
 
@@ -20,21 +21,25 @@ export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
   target: Window;
   onRefresh?: () => void;
   onReturn?: () => void;
+  returnToGallery?: boolean;
   onToolbar: (id: string, node: HTMLDivElement | null) => void;
 }) {
+  const { t } = useI18n();
   const { onToolbar, windowId } = props;
   const toolbarRef = useCallback((node: HTMLDivElement | null) => onToolbar(windowId, node), [windowId, onToolbar]);
+  const backLabel = t(props.returnToGallery ? 'shell.workspace.returnGallery' : 'shell.workspace.returnParent');
+  const refreshLabel = t('shell.workspace.refreshTab');
   return createPortal(<AuxiliaryWindowShell data-workspace-window={props.windowId}>
-    <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label="工作区工具">
+    <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label={t('shell.workspace.toolbar')}>
       {props.onReturn && <div className="toolbar-left">
-        <button type="button" className="toolbar-action-btn" title="返回上一级" aria-label="返回上一级" onClick={props.onReturn}>
+        <button type="button" className="toolbar-action-btn" title={backLabel} aria-label={backLabel} onClick={props.onReturn}>
           <OutlineIcon name="back" />
         </button>
       </div>}
       <div className="toolbar-spacer" />
       <div className="toolbar-right">
         <div className="workspace-view-toolbar-host" ref={toolbarRef}/>
-        <button type="button" className="toolbar-action-btn" title="刷新当前标签页" aria-label="刷新当前标签页" disabled={!props.onRefresh} onClick={props.onRefresh}>
+        <button type="button" className="toolbar-action-btn" title={refreshLabel} aria-label={refreshLabel} disabled={!props.onRefresh} onClick={props.onRefresh}>
           <OutlineIcon name="refresh" />
         </button>
       </div>

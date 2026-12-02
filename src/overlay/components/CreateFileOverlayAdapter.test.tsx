@@ -1,6 +1,7 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateFileOverlayProps, OverlayStorageProvider } from '@/service/overlay/types';
+import { I18nProvider } from '@/shared/i18n/react';
 
 vi.mock('@douyinfe/semi-icons', () => ({
   IconChevronDownStroked: () => null,
@@ -107,10 +108,10 @@ describe('create file overlay form', () => {
   it('retains retry drafts and displays the creation error while health updates arrive', () => {
     props.initialName = 'retry.txt';
     props.initialStorageProvider = 'other';
-    props.errorMessage = '写入失败，请重试';
+    props.error = { key: 'files.create.failed' };
     props.providers = [provider('default', 'ok'), provider('other', 'error')];
     render();
-    expect(renderer.root.findByProps({ role: 'alert' }).children).toEqual(['写入失败，请重试']);
+    expect(renderer.root.findByProps({ role: 'alert' }).children).toEqual(['创建失败，请重试']);
     expect(renderer.root.findByType('select').props.value).toBe('other');
     expect(confirmButton().props.disabled).toBe(true);
     act(() => renderer.root.findByType('input').props.onChange('retry-edited.txt'));
@@ -121,6 +122,25 @@ describe('create file overlay form', () => {
     });
     pressEnter();
     expect(onResolve).toHaveBeenCalledWith({ type: 'confirm', name: 'retry-edited.txt', storageProvider: 'other' });
+  });
+
+  it('updates the retry alert and controls in place while preserving the file name and bucket', () => {
+    props.error = { key: 'request.error.nameConflict', requestId: 'create-test' };
+    props.initialStorageProvider = 'other';
+    props.providers[1].healthStatus = 'ok';
+    const app = (locale: 'en-US' | 'zh-CN') => <I18nProvider locale={locale}>
+      <CreateFileOverlayAdapter props={props} onResolve={onResolve} onCancel={onCancel} />
+    </I18nProvider>;
+    act(() => { renderer = TestRenderer.create(app('zh-CN')); });
+    act(() => renderer.root.findByType('input').props.onChange('中文文件.md'));
+    act(() => renderer.update(app('en-US')));
+    expect(renderer.root.findByProps({ role: 'dialog' }).props['aria-label']).toBe('New file');
+    expect(renderer.root.findByProps({ role: 'alert' }).children.join(' ')).toContain('An item with this name already exists in this folder.');
+    expect(renderer.root.findByProps({ role: 'alert' }).children.join(' ')).toContain('create-test');
+    expect(renderer.root.findByType('input').props.value).toBe('中文文件.md');
+    expect(renderer.root.findByType('select').props.value).toBe('other');
+    pressEnter();
+    expect(onResolve).toHaveBeenCalledWith({ type: 'confirm', name: '中文文件.md', storageProvider: 'other' });
   });
 
   it.each([

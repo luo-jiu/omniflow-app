@@ -6,6 +6,7 @@ import {
   REPLY_UPLOAD_PROVIDER_CHECK,
   REQUEST_UPLOAD_PROVIDER_CHECK,
   UPLOAD_PROVIDER_CHECK_FAILED,
+  isUploadProviderCheckFailureReason,
   type UploadProviderCheckAttempt,
   type UploadProviderCheckReply,
   type UploadProviderCheckRequest,
@@ -381,7 +382,8 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
 
     if (!result.available) {
       const message = typeof result.message === 'string' ? result.message.slice(0, UPLOAD_PROVIDER_ERROR_LIMIT).trim() : '';
-      finishUploadProviderCheck(pending, { available: false, message: message || UPLOAD_PROVIDER_CHECK_FAILED });
+      const reason = isUploadProviderCheckFailureReason(result.reason) ? result.reason : undefined;
+      finishUploadProviderCheck(pending, { available: false, message: message || UPLOAD_PROVIDER_CHECK_FAILED, ...(reason && { reason }) });
       return true;
     }
 

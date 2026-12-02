@@ -1,6 +1,7 @@
 import type { AgentMessage, AgentRunSnapshot } from '@/shared/agent/agent.types';
 import { isAgentRunActive } from './agent-run-presentation';
 import { buildAgentRunContinuationGroups } from '@/shared/agent/agent-run-continuation';
+import { resolveAgentLivePhase } from './agent-live-status';
 
 export type IndexTone = 'normal' | 'waiting' | 'paused' | 'error';
 export interface ConversationIndexEntry {
@@ -25,8 +26,8 @@ export function buildConversationIndex(messages: AgentMessage[], runs: AgentRunS
     const active = Boolean(run && isAgentRunActive(run));
     const error = run && ['failed', 'interrupted'].includes(run.status);
     const paused = run?.status === 'cancelled' && index === questions.length - 1;
-    const waiting = active && (run?.status === 'awaiting_approval' || run?.status === 'awaiting_interaction'
-      || /^正在重新连接 \d+\/\d+$/u.test(run?.currentStep || ''));
+    const waiting = active && run && (run.status === 'awaiting_approval' || run.status === 'awaiting_interaction'
+      || resolveAgentLivePhase(run).kind === 'reconnecting');
     return {
       id: message.id, ordinal: index + 1, title: message.content.slice(0, 160),
       summary: (run?.error || answers.get(message.runId || '') || run?.currentStep || '').slice(0, 260),

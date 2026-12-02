@@ -13,6 +13,8 @@ import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { MAX_AGENT_MEMORY_QUERY_CHARACTERS } from '@/shared/agent/agent-memory-query';
 import type { AgentMemoryItem } from '@/shared/agent/agent.types';
+import { getDateTimeFormatter, type AppLocale, type MessageKey, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 
 const Manager = styled.section`
   width: min(900px, 100%);
@@ -435,11 +437,13 @@ const Manager = styled.section`
   }
 `;
 
-const MEMORY_KIND_LABELS: Record<AgentMemoryItem['kind'], string> = {
-  preference: '偏好',
-  project: '项目',
-  reference: '参考',
+const MEMORY_KIND_KEYS: Record<AgentMemoryItem['kind'], MessageKey> = {
+  preference: 'agent.memory.preference',
+  project: 'agent.memory.project',
+  reference: 'agent.memory.reference',
 };
+
+type MemoryMutationError = 'agent.memory.required' | 'agent.memory.updatedElsewhere' | 'agent.memory.saveFailed';
 
 interface MemoryDraft {
   application: string;
@@ -499,20 +503,20 @@ function draftsEqual(left: MemoryDraft, right: MemoryDraft): boolean {
     && left.title === right.title;
 }
 
-function formatMemoryTime(value: string): string {
+function formatMemoryTime(value: string, locale: AppLocale): string {
   const timestamp = new Date(value);
   if (Number.isNaN(timestamp.getTime())) return '';
   const now = new Date();
   const sameDay = timestamp.toDateString() === now.toDateString();
-  return new Intl.DateTimeFormat('zh-CN', sameDay
+  return getDateTimeFormatter(locale, sameDay
     ? { hour: '2-digit', minute: '2-digit' }
     : { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
     .format(timestamp);
 }
 
-function getScopeLabel(memory: AgentMemoryItem): string {
-  if (memory.scope === 'global') return '全局';
-  return memory.libraryId === undefined ? '当前资料库' : `资料库 ${memory.libraryId}`;
+function getScopeLabel(memory: AgentMemoryItem, t: Translate): string {
+  if (memory.scope === 'global') return t('agent.memory.global');
+  return memory.libraryId === undefined ? t('agent.memory.currentLibrary') : t('agent.memory.library', { id: memory.libraryId });
 }
 
 export default function AgentMemoryManager({
@@ -531,10 +535,11 @@ export default function AgentMemoryManager({
   query,
   total,
 }: AgentMemoryManagerProps) {
+  const { locale, t } = useI18n();
   const formId = React.useId();
   const [editing, setEditing] = React.useState<EditingMemory | null>(null);
   const [savingId, setSavingId] = React.useState<string | null>(null);
-  const [mutationError, setMutationError] = React.useState<string | null>(null);
+  const [mutationError, setMutationError] = React.useState<MemoryMutationError | null>(null);
   const mutationPending = savingId !== null;
 
   const beginEdit = (memory: AgentMemoryItem) => {
@@ -569,7 +574,7 @@ export default function AgentMemoryManager({
       title: editing.draft.title.trim(),
     };
     if (!draft.title || !draft.content || !draft.reason || !draft.application) {
-      setMutationError('标题、记忆内容、保存理由和适用场景均不能为空');
+      setMutationError('agent.memory.required');
       return;
     }
     if (draftsEqual(draft, editing.original)) {
@@ -589,10 +594,10 @@ export default function AgentMemoryManager({
       if (saved) {
         setEditing(null);
       } else {
-        setMutationError('记忆可能已经更新，请取消后重新编辑');
+        setMutationError('agent.memory.updatedElsewhere');
       }
     } catch {
-      setMutationError('保存失败，请稍后重试');
+      setMutationError('agent.memory.saveFailed');
     } finally {
       setSavingId(null);
     }
@@ -602,18 +607,18 @@ export default function AgentMemoryManager({
     <Manager>
       <header className="agent-memory-header">
         <button
-          aria-label="返回当前会话"
+          aria-label={t('agent.sessions.back')}
           className="agent-memory-icon-button"
           onClick={onBack}
-          title="返回当前会话"
+          title={t('agent.sessions.back')}
           type="button"
         >
           <IconChevronLeft aria-hidden="true" />
         </button>
         <div className="agent-memory-heading">
-          <h2 className="agent-memory-title">长期记忆</h2>
+          <h2 className="agent-memory-title">{t('agent.sessions.memories')}</h2>
           <div className="agent-memory-count">
-            {query ? `${total} 条匹配记忆` : `${total} 条已保存记忆`}
+            {t(query ? 'agent.memory.matchCount' : 'agent.memory.savedCount', { count: total })}
           </div>
         </div>
       </header>
@@ -621,29 +626,29 @@ export default function AgentMemoryManager({
       <label className="agent-memory-search">
         <IconSearch aria-hidden="true" />
         <input
-          aria-label="搜索长期记忆"
+          aria-label={t('agent.memory.search')}
           disabled={editing !== null}
           maxLength={MAX_AGENT_MEMORY_QUERY_CHARACTERS}
           onChange={event => onQueryChange(event.target.value)}
-          placeholder="搜索标题或内容"
+          placeholder={t('agent.memory.searchPlaceholder')}
           type="search"
           value={query}
         />
       </label>
 
       {loading ? (
-        <div className="agent-memory-loading"><Spin size="middle" /></div>
+        <div className="agent-memory-loading"><Spin size="middle" aria-label={t('agent.memory.loading')} /></div>
       ) : error ? (
         <div className="agent-memory-load-error" role="alert">
-          <p>{error}</p>
+          <p>{locale === 'zh-CN' ? error : t('agent.memory.loadFailed')}</p>
           <button className="agent-memory-button" onClick={onRetry} type="button">
-            重试
+            {t('common.retry')}
           </button>
         </div>
       ) : memories.length === 0 ? (
-        <div className="agent-memory-empty">{query ? '没有匹配的记忆' : '还没有保存长期记忆'}</div>
+        <div className="agent-memory-empty">{t(query ? 'agent.memory.noMatches' : 'agent.memory.empty')}</div>
       ) : (
-        <div aria-label="长期记忆列表" className="agent-memory-list" role="list">
+        <div aria-label={t('agent.memory.list')} className="agent-memory-list" role="list">
           {memories.map((memory) => {
             const isEditing = editing?.id === memory.id;
             const busy = mutationPending;
@@ -661,7 +666,7 @@ export default function AgentMemoryManager({
               >
                 {isEditing && editing ? (
                   <form
-                    aria-label={`编辑记忆 ${memory.title}`}
+                    aria-label={t('agent.memory.editForm', { title: memory.title })}
                     className="agent-memory-form"
                     onKeyDown={(event) => {
                       if (event.key === 'Escape') cancelEdit();
@@ -677,7 +682,7 @@ export default function AgentMemoryManager({
                   >
                     <div className="agent-memory-form-grid">
                       <div className="agent-memory-field is-wide">
-                        <label htmlFor={titleId}>标题</label>
+                        <label htmlFor={titleId}>{t('agent.memory.title')}</label>
                         <input
                           autoFocus
                           disabled={busy}
@@ -687,7 +692,7 @@ export default function AgentMemoryManager({
                         />
                       </div>
                       <div className="agent-memory-field is-wide">
-                        <label htmlFor={contentId}>记忆内容</label>
+                        <label htmlFor={contentId}>{t('agent.memory.content')}</label>
                         <textarea
                           disabled={busy}
                           id={contentId}
@@ -697,7 +702,7 @@ export default function AgentMemoryManager({
                         />
                       </div>
                       <div className="agent-memory-field">
-                        <label htmlFor={reasonId}>保存理由</label>
+                        <label htmlFor={reasonId}>{t('agent.memory.reason')}</label>
                         <textarea
                           disabled={busy}
                           id={reasonId}
@@ -707,7 +712,7 @@ export default function AgentMemoryManager({
                         />
                       </div>
                       <div className="agent-memory-field">
-                        <label htmlFor={applicationId}>适用场景</label>
+                        <label htmlFor={applicationId}>{t('agent.memory.application')}</label>
                         <textarea
                           disabled={busy}
                           id={applicationId}
@@ -719,7 +724,7 @@ export default function AgentMemoryManager({
                     </div>
                     <div className="agent-memory-form-footer">
                       {mutationError ? (
-                        <span className="agent-memory-error" role="alert">{mutationError}</span>
+                        <span className="agent-memory-error" role="alert">{t(mutationError)}</span>
                       ) : null}
                       <button
                         className="agent-memory-button"
@@ -728,15 +733,15 @@ export default function AgentMemoryManager({
                         type="button"
                       >
                         <IconClose aria-hidden="true" />
-                        取消
+                        {t('agent.workspace.cancel')}
                       </button>
                       <button
                         className="agent-memory-button is-primary"
                         disabled={busy}
                         type="submit"
                       >
-                        {savingId === memory.id ? <Spin size="small" /> : <IconSave aria-hidden="true" />}
-                        保存
+                        {savingId === memory.id ? <Spin size="small" aria-label={t('agent.memory.saving')} /> : <IconSave aria-hidden="true" />}
+                        {t('agent.sessions.save')}
                       </button>
                     </div>
                   </form>
@@ -747,24 +752,24 @@ export default function AgentMemoryManager({
                         <div className="agent-memory-row-title">{memory.title}</div>
                         <div className="agent-memory-badges">
                           <span className={`agent-memory-badge kind-${memory.kind}`}>
-                            {MEMORY_KIND_LABELS[memory.kind]}
+                            {t(MEMORY_KIND_KEYS[memory.kind])}
                           </span>
-                          <span className="agent-memory-badge">{getScopeLabel(memory)}</span>
+                          <span className="agent-memory-badge">{getScopeLabel(memory, t)}</span>
                         </div>
                       </div>
                       <div className="agent-memory-actions">
                         <button
-                          aria-label={`编辑 ${memory.title}`}
+                          aria-label={t('agent.memory.editNamed', { title: memory.title })}
                           className="agent-memory-icon-button"
                           disabled={busy || editing !== null}
                           onClick={() => beginEdit(memory)}
-                          title="编辑"
+                          title={t('agent.memory.edit')}
                           type="button"
                         >
                           <IconEdit aria-hidden="true" />
                         </button>
                         <button
-                          aria-label={`删除 ${memory.title}`}
+                          aria-label={t('agent.memory.deleteNamed', { title: memory.title })}
                           className="agent-memory-icon-button is-danger"
                           disabled={busy || editing !== null}
                           onClick={() => onDelete({
@@ -772,7 +777,7 @@ export default function AgentMemoryManager({
                             revision: memory.revision,
                             title: memory.title,
                           })}
-                          title="删除"
+                          title={t('agent.workspace.delete')}
                           type="button"
                         >
                           <IconDelete aria-hidden="true" />
@@ -784,21 +789,21 @@ export default function AgentMemoryManager({
                       <div className="agent-memory-details">
                         {memory.reason ? (
                           <div className="agent-memory-detail">
-                            <span className="agent-memory-detail-label">保存理由</span>
+                            <span className="agent-memory-detail-label">{t('agent.memory.reason')}</span>
                             <div className="agent-memory-detail-value">{memory.reason}</div>
                           </div>
                         ) : null}
                         {memory.application ? (
                           <div className="agent-memory-detail">
-                            <span className="agent-memory-detail-label">适用场景</span>
+                            <span className="agent-memory-detail-label">{t('agent.memory.application')}</span>
                             <div className="agent-memory-detail-value">{memory.application}</div>
                           </div>
                         ) : null}
                       </div>
                     ) : null}
                     <div className="agent-memory-meta">
-                      <span>更新于 {formatMemoryTime(memory.updatedAt)}</span>
-                      <span>版本 {memory.revision}</span>
+                      <span>{t('agent.memory.updatedAt', { date: formatMemoryTime(memory.updatedAt, locale) })}</span>
+                      <span>{t('agent.memory.revision', { revision: memory.revision })}</span>
                     </div>
                   </>
                 )}
@@ -807,14 +812,14 @@ export default function AgentMemoryManager({
           })}
           {loadMoreError ? (
             <div className="agent-memory-load-more-error" role="alert">
-              <span>{loadMoreError}</span>
+              <span>{locale === 'zh-CN' ? loadMoreError : t('agent.memory.loadMoreFailed')}</span>
               <button
                 className="agent-memory-button"
                 disabled={loadingMore || editing !== null}
                 onClick={onLoadMore}
                 type="button"
               >
-                重试
+                {t('common.retry')}
               </button>
             </div>
           ) : hasMore ? (
@@ -824,8 +829,8 @@ export default function AgentMemoryManager({
               onClick={onLoadMore}
               type="button"
             >
-              {loadingMore ? <Spin size="small" /> : null}
-              加载更多
+              {loadingMore ? <Spin size="small" aria-label={t('agent.memory.loading')} /> : null}
+              {t('agent.sessions.loadMore')}
             </button>
           ) : null}
         </div>

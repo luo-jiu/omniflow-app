@@ -1,37 +1,38 @@
 import { Select } from '@douyinfe/semi-ui';
 import { useId } from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import { setDirectoryTreeIndentMode, useDirectoryTreeIndentMode } from '../hooks/useDirectoryTreeIndentMode';
 
 export default function DirectoryTreeIndentSetting() {
+  const { t } = useI18n();
   const mode = useDirectoryTreeIndentMode();
   const titleId = useId();
 
   return (
     <div className="setting-item">
       <div>
-        <div className="setting-title" id={titleId}>目录树缩进</div>
+        <div className="setting-title" id={titleId}>{t('files.settings.indent')}</div>
         <div className="setting-desc">
-          {mode === 'uniform'
-            ? '空间不足时，所有层级一起收窄，同一层级始终对齐。'
-            : '空间不足时，保留前两级的间距，从更深的层级开始收窄。'}
+          {t(mode === 'uniform' ? 'files.settings.indentUniformHelp' : 'files.settings.indentShallowHelp')}
         </div>
       </div>
       <Select
         aria-labelledby={titleId}
         value={mode}
-        style={{ width: 125 }}
+        style={{ width: 'min(188px, 45%)', flexShrink: 0 }}
         size="small"
         className="language-select"
         dropdownClassName="settings-language-dropdown"
         getPopupContainer={getAppPopupContainer}
+        optionList={[
+          { value: 'fixed-shallow', label: t('files.settings.indentShallow') },
+          { value: 'uniform', label: t('files.settings.indentUniform') },
+        ]}
         onChange={value => {
           if (value === 'fixed-shallow' || value === 'uniform') setDirectoryTreeIndentMode(value);
         }}
-      >
-        <Select.Option value="fixed-shallow">前两级固定</Select.Option>
-        <Select.Option value="uniform">整树等距</Select.Option>
-      </Select>
+      />
     </div>
   );
 }

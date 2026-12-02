@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAssistantItemSnapshot, AgentRunSnapshot, AgentToolActivitySnapshot } from '@/shared/agent/agent.types';
 import { selectAgentLiveStatus } from './agent-live-status';
+import { getTranslator } from '@/shared/i18n';
 
 const run: AgentRunSnapshot = {
   id: 'r', sessionId: 's', createdAt: '2026-09-09T00:00:00Z', updatedAt: '2026-09-09T00:00:00Z',
@@ -16,6 +17,14 @@ const message: AgentAssistantItemSnapshot = {
 };
 
 describe('Agent live status', () => {
+  it('prefers the structured phase over the historical caption in English', () => {
+    const t = getTranslator('en-US');
+    expect(selectAgentLiveStatus([{ ...run, livePhase: { kind: 'tool-result' }, currentStep: 'Unrelated caption' }], [], [], t)?.label)
+      .toBe('Processing tool result');
+    expect(selectAgentLiveStatus([{ ...run, livePhase: { kind: 'reconnecting', attempt: 1, maximum: 3 } }], [], [], t)?.label)
+      .toBe('Reconnecting 1/3');
+    expect(selectAgentLiveStatus([{ ...run, currentStep: '正在核对结果' }], [], [], t)?.label).toBe('Verifying results');
+  });
   it('shows runtime verification and reconnection without leaking candidate text', () => {
     expect(selectAgentLiveStatus([{ ...run, currentStep: '正在核对结果' }], [], [])?.label).toBe('正在核对结果');
     expect(selectAgentLiveStatus([{ ...run, currentStep: '正在重新连接 2/5' }], [], [])?.label).toBe('正在重新连接 2/5');

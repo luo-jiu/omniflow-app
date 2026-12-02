@@ -2,6 +2,7 @@ import React from 'react';
 import { Divider, Popover } from '@douyinfe/semi-ui';
 import MenuContent from '../menu-content';
 import FileLabelMenuPalette, { type FileLabelMenuPaletteItem } from './file-label-menu-palette';
+import { useI18n } from '@/shared/i18n/react';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import {
   resolveOverlayPlacement,
@@ -170,6 +171,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   boundaryRect = null,
   getPopupContainer: getPopupContainerProp,
 }) => {
+  const { t } = useI18n();
   const [colorPreview, setColorPreview] = React.useState<string>();
   return (
     <MenuContent
@@ -177,7 +179,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       className={className}
       id={id}
       role="menu"
-      aria-label={ariaLabelledBy ? undefined : ariaLabel ?? title ?? '上下文菜单'}
+      aria-label={ariaLabelledBy ? undefined : ariaLabel ?? title ?? t('common.contextMenu')}
       aria-labelledby={ariaLabelledBy}
       aria-orientation="vertical"
     >

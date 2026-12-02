@@ -1,3 +1,5 @@
+import { getDateTimeFormatter, type AppLocale, type Translate } from '@/shared/i18n'
+import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { Input, Modal, Spin } from '@douyinfe/semi-ui'
@@ -23,21 +25,19 @@ function buildCookieRemoveUrl(cookie: EmbeddedBrowserCookie): string {
   return `${scheme}://${domain}${cookie.path}`
 }
 
-function formatExpiration(cookie: EmbeddedBrowserCookie): string {
-  if (cookie.session) {
-    return '会话'
-  }
-  if (cookie.expirationDate == null) {
-    return '会话'
+function formatExpiration(cookie: EmbeddedBrowserCookie, locale: AppLocale, t: Translate): string {
+  if (cookie.session || cookie.expirationDate == null) {
+    return t('browser-settings.cookies.session')
   }
   const date = new Date(cookie.expirationDate * 1000)
-  return date.toLocaleString('zh-CN', {
+  if (!Number.isFinite(date.getTime())) return t('common.unavailable')
+  return getDateTimeFormatter(locale, {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-  })
+  }).format(date)
 }
 
 function truncateValue(value: string, maxLength = 40): string {
@@ -48,6 +48,7 @@ function truncateValue(value: string, maxLength = 40): string {
 }
 
 export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowserCookieSettingsProps) {
+  const { locale, t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserCookieDomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -79,12 +80,12 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     try {
       const cookies = await fetchEmbeddedBrowserCookies()
       setGroups(groupCookiesByDomain(cookies))
-    } catch (err: any) {
-      Toast.error(err?.message || 'Cookie 加载失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.cookies.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [Toast])
+  }, [feedbackText, Toast])
 
   React.useEffect(() => {
     void loadCookies()
@@ -135,43 +136,43 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     setOperating(true)
     try {
       await removeEmbeddedBrowserCookiesByDomain(domain)
-      Toast.success(`已清除 ${domain} 的所有 Cookie`)
+      Toast.success(feedbackText('browser-settings.cookies.domainCleared', { domain }))
       await loadCookies()
-    } catch (err: any) {
-      Toast.error(err?.message || '删除失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.cookies.deleteFailed'))
     } finally {
       setOperating(false)
     }
-  }, [Toast, loadCookies])
+  }, [feedbackText, Toast, loadCookies])
 
   const handleRemoveSingleCookie = React.useCallback(async (cookie: EmbeddedBrowserCookie) => {
     setOperating(true)
     try {
       await removeEmbeddedBrowserCookie(buildCookieRemoveUrl(cookie), cookie.name)
-      Toast.success(`已删除 Cookie: ${cookie.name}`)
+      Toast.success(feedbackText('browser-settings.cookies.deleted', { name: cookie.name }))
       setDetailCookie(null)
       await loadCookies()
-    } catch (err: any) {
-      Toast.error(err?.message || '删除失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.cookies.deleteFailed'))
     } finally {
       setOperating(false)
     }
-  }, [Toast, loadCookies])
+  }, [feedbackText, Toast, loadCookies])
 
   const handleClearAll = React.useCallback(async () => {
     setOperating(true)
     try {
       await removeAllEmbeddedBrowserCookies()
-      Toast.success('已清除所有 Cookie')
+      Toast.success(feedbackText('browser-settings.cookies.cleared'))
       setClearAllConfirmVisible(false)
       setExpandedDomains(new Set())
       await loadCookies()
-    } catch (err: any) {
-      Toast.error(err?.message || '清除失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.cookies.clearFailed'))
     } finally {
       setOperating(false)
     }
-  }, [Toast, loadCookies])
+  }, [feedbackText, Toast, loadCookies])
 
   return (
     <CookieSettingsContainer>
@@ -181,13 +182,13 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
             type="button"
             className="cookie-back-btn"
             onClick={onBack}
-            aria-label="返回浏览器设置"
+            aria-label={t('browser-settings.shared.back')}
           >
             <IconArrowLeft size="large" />
           </button>
-          <div className="cookie-header-title">Cookie 与站点数据</div>
+          <div className="cookie-header-title">{t('browser-settings.cookies.title')}</div>
           {!loading && (
-            <span className="cookie-header-count">{totalCookieCount} 个 Cookie</span>
+            <span className="cookie-header-count">{t('browser-settings.cookies.count', { count: totalCookieCount })}</span>
           )}
         </div>
         <button
@@ -196,14 +197,15 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
           onClick={() => setClearAllConfirmVisible(true)}
           disabled={operating || totalCookieCount === 0}
         >
-          清除所有 Cookie
+          {t('browser-settings.cookies.clearAll')}
         </button>
       </div>
 
       <div className="cookie-search">
         <Input
           prefix={<IconSearch />}
-          placeholder="搜索域名或 Cookie 名称"
+          placeholder={t('browser-settings.cookies.search')}
+          aria-label={t('browser-settings.cookies.search')}
           value={searchText}
           onChange={(v) => setSearchText(v)}
           showClear
@@ -213,13 +215,13 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
 
       <div className="cookie-list">
         {loading ? (
-          <div className="cookie-empty">
+          <div className="cookie-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
             <Spin size="large" />
           </div>
         ) : filteredGroups.length === 0 ? (
           <div className="cookie-empty">
             <div className="cookie-empty-text">
-              {debouncedSearch ? '没有匹配的 Cookie' : '暂无 Cookie 数据'}
+              {debouncedSearch ? t('browser-settings.cookies.noMatch') : t('browser-settings.cookies.empty')}
             </div>
           </div>
         ) : (
@@ -229,6 +231,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
               <div key={group.domain} className="cookie-domain-group">
                 <div
                   className="cookie-domain-row"
+                  aria-expanded={isExpanded}
                   onClick={() => toggleDomain(group.domain)}
                   role="button"
                   tabIndex={0}
@@ -243,7 +246,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
                     {isExpanded ? <IconChevronDown size="small" /> : <IconChevronRight size="small" />}
                   </span>
                   <span className="cookie-domain-name">{group.domain}</span>
-                  <span className="cookie-domain-count">{group.cookieCount} 个</span>
+                  <span className="cookie-domain-count">{t('browser-settings.cookies.domainCount', { count: group.cookieCount })}</span>
                   <button
                     type="button"
                     className="cookie-domain-delete-btn"
@@ -252,8 +255,8 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
                       void handleRemoveDomain(group.domain)
                     }}
                     disabled={operating}
-                    title={`清除 ${group.domain} 的所有 Cookie`}
-                    aria-label={`清除 ${group.domain} 的所有 Cookie`}
+                    title={t('browser-settings.cookies.clearDomain', { domain: group.domain })}
+                    aria-label={t('browser-settings.cookies.clearDomain', { domain: group.domain })}
                   >
                     <IconDelete size="small" />
                   </button>
@@ -276,7 +279,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
                       >
                         <span className="cookie-item-name">{cookie.name}</span>
                         <span className="cookie-item-value">{truncateValue(cookie.value)}</span>
-                        <span className="cookie-item-expires">{formatExpiration(cookie)}</span>
+                        <span className="cookie-item-expires">{formatExpiration(cookie, locale, t)}</span>
                       </div>
                     ))}
                   </div>
@@ -288,25 +291,25 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
       </div>
 
       <Modal
-        title="清除所有 Cookie"
+        title={t('browser-settings.cookies.clearAll')}
         visible={clearAllConfirmVisible}
         onOk={handleClearAll}
         onCancel={() => setClearAllConfirmVisible(false)}
         confirmLoading={operating}
-        okText="确定清除"
+        okText={t('browser-settings.shared.clear')}
         okButtonProps={{ type: 'danger' } as any}
-        cancelText="取消"
+        cancelText={t('common.cancel')}
         maskClosable={false}
         centered
         width={480}
       >
         <p style={{ fontSize: 16, lineHeight: 1.6, margin: 0 }}>
-          这将清除内置浏览器的所有 Cookie，可能导致已登录的站点需要重新登录。确定继续？
+          {t('browser-settings.cookies.clearConfirm')}
         </p>
       </Modal>
 
       <Modal
-        title="Cookie 详情"
+        title={t('browser-settings.cookies.detail')}
         visible={detailCookie !== null}
         onCancel={() => setDetailCookie(null)}
         footer={
@@ -317,7 +320,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
               onClick={() => detailCookie && handleRemoveSingleCookie(detailCookie)}
               disabled={operating}
             >
-              删除此 Cookie
+              {t('browser-settings.cookies.deleteOne')}
             </button>
           </div>
         }
@@ -327,13 +330,13 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
       >
         {detailCookie && (
           <div className="cookie-detail-grid">
-            <DetailRow label="名称" value={detailCookie.name} />
-            <DetailRow label="值" value={detailCookie.value} scrollable />
-            <DetailRow label="域名" value={detailCookie.domain} />
-            <DetailRow label="路径" value={detailCookie.path} />
-            <DetailRow label="过期时间" value={formatExpiration(detailCookie)} />
-            <DetailRow label="HttpOnly" value={detailCookie.httpOnly ? '是' : '否'} />
-            <DetailRow label="Secure" value={detailCookie.secure ? '是' : '否'} />
+            <DetailRow label={t('browser-settings.cookies.name')} value={detailCookie.name} />
+            <DetailRow label={t('browser-settings.cookies.value')} value={detailCookie.value} scrollable />
+            <DetailRow label={t('browser-settings.cookies.domain')} value={detailCookie.domain} />
+            <DetailRow label={t('browser-settings.cookies.path')} value={detailCookie.path} />
+            <DetailRow label={t('browser-settings.cookies.expires')} value={formatExpiration(detailCookie, locale, t)} />
+            <DetailRow label="HttpOnly" value={detailCookie.httpOnly ? t('browser-settings.cookies.yes') : t('browser-settings.cookies.no')} />
+            <DetailRow label="Secure" value={detailCookie.secure ? t('browser-settings.cookies.yes') : t('browser-settings.cookies.no')} />
             <DetailRow label="SameSite" value={detailCookie.sameSite} />
           </div>
         )}

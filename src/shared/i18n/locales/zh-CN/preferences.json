@@ -1,0 +1,6 @@
+{
+  "preferences.language.title": "默认语言",
+  "preferences.language.description": "选择界面显示的语言",
+  "preferences.language.saveFailed": "无法保存语言设置。已恢复上次确认的语言。",
+  "preferences.saveFailed": "本地已生效，云端保存失败"
+}

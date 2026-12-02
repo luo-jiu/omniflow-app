@@ -15,7 +15,8 @@ export interface PluginTransport { exchange(request: string): Promise<string>; s
 export interface ThemeSnapshot { schemaVersion: 1; revision: number; mode: 'light' | 'dark'; colors: Readonly<Record<string, string>>; }
 export interface DirectoryEntry { id: string; name: string; size: number; mimeType: string; }
 export interface ResourceReference { kind?: 'file' | 'directory'; handle: string; name: string; size: number; revision: string; }
-interface PluginContextBase { pluginId: string; capabilities: readonly string[]; resource: ResourceReference | null; readGranted: boolean; theme: ThemeSnapshot; }
+export interface PluginLocaleSnapshot { locale: 'zh-CN' | 'en-US'; revision: number; }
+interface PluginContextBase { pluginId: string; capabilities: readonly string[]; resource: ResourceReference | null; readGranted: boolean; theme: ThemeSnapshot; locale?: PluginLocaleSnapshot; }
 export interface PluginViewerContext extends PluginContextBase { kind?: 'viewer'; viewerId: string; }
 export interface PluginToolContext extends PluginContextBase { kind: 'tool'; toolId: string; output?: PluginFileOutputDeclaration; }
 export interface PluginWorkspaceContext extends PluginContextBase { kind: 'workspace'; workspaceId: string; commandId: string; }
@@ -71,9 +72,11 @@ export interface PluginRenameProposalInput { parameters: Record<string, unknown>
 export interface PluginToolInvocation { invocationId: string; toolId: string; input: Record<string, unknown>; }
 export type PluginToolFailureCode = 'INVALID_INPUT' | 'UNSUPPORTED_FORMAT' | 'FAILED';
 export interface Setting { value: unknown; revision: number; schemaVersion: number; }
-export type PluginEvent = { version: 1; type: 'theme'; theme: ThemeSnapshot } | { version: 1; type: 'activity'; active: boolean };
+export type PluginEvent = { version: 1; type: 'theme'; theme: ThemeSnapshot }
+  | { version: 1; type: 'activity'; active: boolean }
+  | { version: 1; type: 'locale'; locale: PluginLocaleSnapshot };
 export interface PluginClient {
-  context(): Promise<PluginContext>;
+  context(options?: { watchLocale?: boolean }): Promise<PluginContext>;
   ready(): Promise<null>;
   /** Requests host-owned preparation only; no output destination or write approval is accepted. */
   prepareWorkspaceCommand(parameters: Record<string, unknown>): Promise<{ requestId: string }>;

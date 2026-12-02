@@ -1,3 +1,4 @@
+import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { Input, Modal, Spin } from '@douyinfe/semi-ui'
@@ -18,6 +19,7 @@ type EmbeddedBrowserPasswordSettingsProps = {
 }
 
 export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrowserPasswordSettingsProps) {
+  const { t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserPasswordDomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -59,12 +61,12 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     try {
       const entries = await fetchSavedPasswords()
       setGroups(groupPasswordsByDomain(entries))
-    } catch (err: any) {
-      Toast.error(err?.message || '密码列表加载失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [Toast])
+  }, [feedbackText, Toast])
 
   React.useEffect(() => {
     void loadPasswords()
@@ -115,7 +117,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     setOperating(true)
     try {
       await deleteSavedPassword(id)
-      Toast.success('已删除密码')
+      Toast.success(feedbackText('browser-settings.passwords.deleted'))
       setRevealedPasswords((prev) => {
         const next = new Map(prev)
         next.delete(id)
@@ -127,12 +129,12 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
         revealTimersRef.current.delete(id)
       }
       await loadPasswords()
-    } catch (err: any) {
-      Toast.error(err?.message || '删除失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.deleteFailed'))
     } finally {
       setOperating(false)
     }
-  }, [Toast, loadPasswords])
+  }, [feedbackText, Toast, loadPasswords])
 
   const handleDeleteDomain = React.useCallback(async (domain: string) => {
     const group = groups.find((g) => g.domain === domain)
@@ -142,20 +144,20 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
       for (const entry of group.passwords) {
         await deleteSavedPassword(entry.id)
       }
-      Toast.success(`已删除 ${domain} 的所��密码`)
+      Toast.success(feedbackText('browser-settings.passwords.domainDeleted', { domain }))
       await loadPasswords()
-    } catch (err: any) {
-      Toast.error(err?.message || '删除失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.deleteFailed'))
     } finally {
       setOperating(false)
     }
-  }, [Toast, groups, loadPasswords])
+  }, [feedbackText, Toast, groups, loadPasswords])
 
   const handleClearAll = React.useCallback(async () => {
     setOperating(true)
     try {
       await deleteAllSavedPasswords()
-      Toast.success('已清除所有密码')
+      Toast.success(feedbackText('browser-settings.passwords.cleared'))
       setClearAllConfirmVisible(false)
       setExpandedDomains(new Set())
       setRevealedPasswords(new Map())
@@ -164,12 +166,12 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
       }
       revealTimersRef.current.clear()
       await loadPasswords()
-    } catch (err: any) {
-      Toast.error(err?.message || '清除失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.clearFailed'))
     } finally {
       setOperating(false)
     }
-  }, [Toast, loadPasswords])
+  }, [feedbackText, Toast, loadPasswords])
 
   const handleRevealPassword = React.useCallback(async (id: string) => {
     if (revealedPasswords.has(id)) {
@@ -186,8 +188,9 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
       return
     }
     try {
-      const plaintext = await getDecryptedPassword(id)
-      setRevealedPasswords((prev) => new Map(prev).set(id, plaintext))
+      const result = await getDecryptedPassword(id)
+      if (result.status === 'cancelled') return
+      setRevealedPasswords((prev) => new Map(prev).set(id, result.password))
       const timer = setTimeout(() => {
         setRevealedPasswords((prev) => {
           const next = new Map(prev)
@@ -197,14 +200,10 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
         revealTimersRef.current.delete(id)
       }, 10_000)
       revealTimersRef.current.set(id, timer)
-    } catch (err: any) {
-      const message = err?.message || '查看密码失败'
-      if (message.includes('canceled') || message.includes('cancelled')) {
-        return
-      }
-      Toast.error(message)
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.revealFailed'))
     }
-  }, [Toast, revealedPasswords])
+  }, [feedbackText, Toast, revealedPasswords])
 
   return (
     <PasswordSettingsContainer>
@@ -214,13 +213,13 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
             type="button"
             className="pwd-back-btn"
             onClick={onBack}
-            aria-label="返回浏览器设置"
+            aria-label={t('browser-settings.shared.back')}
           >
             <IconArrowLeft size="large" />
           </button>
-          <div className="pwd-header-title">密码管理</div>
+          <div className="pwd-header-title">{t('browser-settings.passwords.title')}</div>
           {!loading && (
-            <span className="pwd-header-count">{totalCount} 个密码</span>
+            <span className="pwd-header-count">{t('browser-settings.passwords.count', { count: totalCount })}</span>
           )}
         </div>
         <button
@@ -229,14 +228,15 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
           onClick={() => setClearAllConfirmVisible(true)}
           disabled={operating || totalCount === 0}
         >
-          清除所有密码
+          {t('browser-settings.passwords.clearAll')}
         </button>
       </div>
 
       <div className="pwd-search">
         <Input
           prefix={<IconSearch />}
-          placeholder="搜索域名或用户名"
+          placeholder={t('browser-settings.passwords.search')}
+          aria-label={t('browser-settings.passwords.search')}
           value={searchText}
           onChange={(v) => setSearchText(v)}
           showClear
@@ -246,13 +246,13 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
 
       <div className="pwd-list">
         {loading ? (
-          <div className="pwd-empty">
+          <div className="pwd-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
             <Spin size="large" />
           </div>
         ) : filteredGroups.length === 0 ? (
           <div className="pwd-empty">
             <div className="pwd-empty-text">
-              {debouncedSearch ? '没有匹配的密码' : '暂无保存的密码'}
+              {debouncedSearch ? t('browser-settings.passwords.noMatch') : t('browser-settings.passwords.empty')}
             </div>
           </div>
         ) : (
@@ -262,6 +262,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
               <div key={group.domain} className="pwd-domain-group">
                 <div
                   className="pwd-domain-row"
+                  aria-expanded={isExpanded}
                   onClick={() => toggleDomain(group.domain)}
                   role="button"
                   tabIndex={0}
@@ -276,7 +277,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
                     {isExpanded ? <IconChevronDown size="small" /> : <IconChevronRight size="small" />}
                   </span>
                   <span className="pwd-domain-name">{group.domain}</span>
-                  <span className="pwd-domain-count">{group.passwordCount} 个</span>
+                  <span className="pwd-domain-count">{t('browser-settings.passwords.domainCount', { count: group.passwordCount })}</span>
                   <button
                     type="button"
                     className="pwd-domain-delete-btn"
@@ -285,8 +286,8 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
                       void handleDeleteDomain(group.domain)
                     }}
                     disabled={operating}
-                    title={`删除 ${group.domain} 的所有密码`}
-                    aria-label={`删除 ${group.domain} 的所有密码`}
+                    title={t('browser-settings.passwords.deleteDomain', { domain: group.domain })}
+                    aria-label={t('browser-settings.passwords.deleteDomain', { domain: group.domain })}
                   >
                     <IconDelete size="small" />
                   </button>
@@ -306,15 +307,15 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
                             className="pwd-item-reveal-btn"
                             onClick={() => handleRevealPassword(entry.id)}
                           >
-                            {revealed != null ? '隐藏' : '查看'}
+                            {revealed != null ? t('browser-settings.passwords.hide') : t('browser-settings.passwords.reveal')}
                           </button>
                           <button
                             type="button"
                             className="pwd-item-delete-btn"
                             onClick={() => handleDeletePassword(entry.id)}
                             disabled={operating}
-                            title="删除此密码"
-                            aria-label="删除此密码"
+                            title={t('browser-settings.passwords.deleteOne')}
+                            aria-label={t('browser-settings.passwords.deleteOne')}
                           >
                             <IconDelete size="small" />
                           </button>
@@ -330,20 +331,20 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
       </div>
 
       <Modal
-        title="清除所有密码"
+        title={t('browser-settings.passwords.clearAll')}
         visible={clearAllConfirmVisible}
         onOk={handleClearAll}
         onCancel={() => setClearAllConfirmVisible(false)}
         confirmLoading={operating}
-        okText="确定清除"
+        okText={t('browser-settings.shared.clear')}
         okButtonProps={{ type: 'danger' } as any}
-        cancelText="取消"
+        cancelText={t('common.cancel')}
         maskClosable={false}
         centered
         width={480}
       >
         <p style={{ fontSize: 16, lineHeight: 1.6, margin: 0 }}>
-          这将清除内置浏览器保存的所有密码。此操作无法撤销，确定继续？
+          {t('browser-settings.passwords.clearConfirm')}
         </p>
       </Modal>
     </PasswordSettingsContainer>

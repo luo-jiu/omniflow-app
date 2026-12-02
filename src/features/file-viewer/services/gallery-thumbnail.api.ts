@@ -15,7 +15,9 @@ export async function fetchGalleryThumbnail(
   if (response.status === 415 || response.status === 413 || (response.status === 404 && contentType === 'text/plain')) {
     return null;
   }
-  if (response.status !== 200) throw new IpcRequestError('加载缩略图失败', response.status);
+  if (response.status !== 200) {
+    throw new IpcRequestError('加载缩略图失败', response.status, response.apiDetails?.code, response.apiDetails);
+  }
   if (response.truncated || !response.base64 || (contentType !== 'image/jpeg' && contentType !== 'image/png')) {
     throw new Error('缩略图响应无效');
   }

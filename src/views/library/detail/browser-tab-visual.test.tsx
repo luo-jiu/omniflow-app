@@ -2,8 +2,10 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { getCachedFaviconDataUrl } from '@/features/embedded-browser/services/favicon-cache';
 import { createDefaultLibraryDetailWorkspaceState, normalizeLibraryDetailWorkspaceState, type BrowserTab } from './workspace-state';
-import { applyBrowserPageState } from './browser-tabs';
+import { applyBrowserPageState, createBrowserSettingsTab, createBrowserTab, getBrowserContentTitle, getBrowserTabTitle } from './browser-tabs';
 import { BrowserTabVisual } from './bookmark-visuals';
+import { getTranslator } from '@/shared/i18n';
+import { getDefaultBookmarkTitle } from '@/features/embedded-browser/bookmarks/tree';
 
 vi.mock('@/features/embedded-browser/services/favicon-cache', () => ({
   getCachedFaviconDataUrl: vi.fn(() => ''),
@@ -12,6 +14,20 @@ vi.mock('@douyinfe/semi-icons', () => ({ IconGlobeStroke: () => null }));
 
 const iconUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="green"/></svg>');
 const tab: BrowserTab = { id: 'page', title: 'Example', url: 'https://example.test/', iconSourceUrl: '/favicon.svg', iconUrl };
+
+it('translates restored empty and settings tabs while preserving a real page or bookmark named 新标签页', () => {
+  const blank = { ...createBrowserTab(), title: '新标签页', titleSource: undefined };
+  const settings = createBrowserSettingsTab();
+  const page = applyBrowserPageState(createBrowserTab(), { title: '新标签页', url: 'https://example.test/', titleSource: 'page' });
+  const restored = normalizeLibraryDetailWorkspaceState({
+    ...createDefaultLibraryDetailWorkspaceState(), browserTabs: [blank, settings, page],
+  }).browserTabs;
+
+  expect(restored.map(item => getBrowserTabTitle(item, getTranslator('zh-CN')))).toEqual(['新标签页', '设置', '新标签页']);
+  expect(restored.map(item => getBrowserTabTitle(item, getTranslator('en-US')))).toEqual(['New tab', 'Settings', '新标签页']);
+  expect(getDefaultBookmarkTitle(page.url, getBrowserContentTitle(page))).toBe('新标签页');
+  expect(getDefaultBookmarkTitle(page.url, getBrowserContentTitle(restored[0]))).toBe('example.test');
+});
 
 it('replaces the site icon with the spinner and restores the site icon once loading ends', () => {
   let renderer!: TestRenderer.ReactTestRenderer;

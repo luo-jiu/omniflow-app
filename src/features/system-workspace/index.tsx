@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useState, type FC } from 'react';
 import {
   systemWorkspaceMeta,
@@ -30,6 +31,7 @@ const SystemWorkspace: FC<SystemWorkspaceProps> = ({
   onOpenLegacyRoute,
   onOpenView,
 }) => {
+  const { t } = useI18n();
   const [settingsSection, setSettingsSection] = useState<SettingsWorkspaceSection>('home');
   const activeView = activeViewProp ?? 'overview';
   const meta = systemWorkspaceMeta[activeView];
@@ -49,8 +51,8 @@ const SystemWorkspace: FC<SystemWorkspaceProps> = ({
               <div className="system-workspace-title-group">
                 <span className="system-workspace-icon">{meta.icon}</span>
                 <div>
-                  <div className="system-workspace-title">{meta.title}</div>
-                  <div className="system-workspace-description">{meta.description}</div>
+                  <div className="system-workspace-title">{t(meta.titleKey)}</div>
+                  <div className="system-workspace-description">{t(meta.descriptionKey)}</div>
                 </div>
               </div>
             </div>

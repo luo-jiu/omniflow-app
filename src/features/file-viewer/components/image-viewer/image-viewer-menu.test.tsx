@@ -1,3 +1,4 @@
+import { I18nProvider } from '@/shared/i18n/react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
@@ -125,4 +126,22 @@ it('pans on plain wheel input, pinches around the pointer, and preserves held dr
   expect(dragged.scale).toBe(panned.scale);
   expect(dragged.x).toBeCloseTo(panned.x + 10);
   expect(dragged.y).toBeCloseTo(panned.y + 5);
+});
+
+it('uses English menu labels with the original actions and updates a visible load error', async () => {
+  const imageName = '测试图片.png';
+  const render = (locale: 'zh-CN' | 'en-US') => <I18nProvider locale={locale}>
+    <ImageViewer {...props} fileName={imageName} />
+  </I18nProvider>;
+  act(() => viewer.update(render('en-US')));
+  expect(viewer.root.findByType('img').props.alt).toBe(imageName);
+  const menu = openMenu();
+  expect(menu.items).toContainEqual(expect.objectContaining({ key: 'copy-link', label: 'Copy link' }));
+  await menu.select('copy-link');
+  expect(mocks.copy).toHaveBeenCalledWith(imageUrl);
+
+  act(() => viewer.root.findByType('img').props.onError());
+  expect(viewer.root.findByProps({ role: 'alert' }).children).toEqual(['Could not display the image']);
+  act(() => viewer.update(render('zh-CN')));
+  expect(viewer.root.findByProps({ role: 'alert' }).children).toEqual(['无法预览图片']);
 });

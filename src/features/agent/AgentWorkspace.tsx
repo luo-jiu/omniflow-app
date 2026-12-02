@@ -1,4 +1,7 @@
 import React from 'react';
+import { getTranslator } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import { AgentAttachmentStrip } from './components/AgentAttachmentStrip';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -298,11 +301,6 @@ const Composer = styled.form`
     text-overflow: ellipsis;
   }
 
-  .agent-context-suffix {
-    flex-shrink: 0;
-    white-space: pre;
-  }
-
   .agent-submit {
     width: 30px;
     height: 30px;
@@ -384,6 +382,8 @@ function buildAppContext(
   };
 }
 
+const getAgentTranslator = () => getTranslator(getCurrentAppLanguage());
+
 export default function AgentWorkspace({
   onOpenFileLink,
   libraryId,
@@ -397,6 +397,7 @@ export default function AgentWorkspace({
   layoutMeasurementPending = layoutMotionPending,
   layoutTargetWidth,
 }: AgentWorkspaceProps) {
+  const { t } = useI18n();
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const [directoryDockedLeft, setDirectoryDockedLeft] = React.useState(false);
   useAgentWorkspaceRendering({ active: workspaceActive, ownerScope, libraryId });
@@ -516,7 +517,7 @@ export default function AgentWorkspace({
         sessionsRequestIdRef.current === requestId
         && currentSessionScopeKeyRef.current === requestedScopeKey
       ) {
-        Toast.error(error instanceof Error ? error.message : 'Agent 会话列表加载失败');
+        Toast.error(error instanceof Error ? error.message : getAgentTranslator()('agent.workspace.readSessionsFailed'));
       }
       return [];
     } finally {
@@ -715,7 +716,7 @@ export default function AgentWorkspace({
       session.updateSessionInfo(updated);
       void refreshGroups();
     } catch (error) {
-      if (isCurrentRequest()) Toast.error(error instanceof Error ? error.message : '更新会话权限失败');
+      if (isCurrentRequest()) Toast.error(error instanceof Error ? error.message : getAgentTranslator()('agent.workspace.permissionsFailed'));
     } finally {
       if (isCurrentRequest()) {
         permissionRequestRef.current = undefined;
@@ -730,10 +731,10 @@ export default function AgentWorkspace({
     ? labelNode.type === 'file'
       ? buildFileFullName(labelNode.name, labelNode.ext)
       : labelNode.name
-    : multipleSelected ? '多个文件' : rootNodeId ? '资料库根目录' : '未选择文件';
-  const contextText = `选中：${selectedNodeLabel}`;
-  const contextSuffix = multipleSelected && labelNode ? ' 等' : '';
-  const contextLabel = `${contextText}${contextSuffix}`;
+    : multipleSelected ? t('agent.workspace.multiple') : rootNodeId ? t('agent.workspace.libraryRoot') : t('agent.workspace.noSelection');
+  const contextLabel = multipleSelected && labelNode
+    ? t('agent.workspace.selectedMany', { name: selectedNodeLabel })
+    : t('agent.workspace.selected', { name: selectedNodeLabel });
   const contextUsageRun = React.useMemo(() => (
     loadingConfig || resume.loading || resume.failed || session.isPreparing ? undefined
       : selectAgentContextUsageRun({ runs: session.runs, sessionId: session.sessionId,
@@ -748,7 +749,7 @@ export default function AgentWorkspace({
   const canResume = Boolean(ownerScope && modelPreferences.model && activeProfile && !loadingConfig && !resume.loading && !resume.failed);
   const workspaceError = ownerScope
     ? configError
-    : '当前账号身份不完整，Agent 会话暂不可用';
+    : t('agent.workspace.accountUnavailable');
   const scrollContentVersion = React.useMemo(() => ({ messages: session.messages, composerHeight, composerDockHeight }),
     [session.messages, composerHeight, composerDockHeight]);
   useAgentComputerControls({
@@ -786,7 +787,7 @@ export default function AgentWorkspace({
   const handlePresentationAction = React.useCallback((action: AgentPresentationAction) => {
     if (action.action === 'agent.operation.reconcile') {
       const activity = toolActivities.find(item => item.id === action.toolRunId && item.sessionId === action.sessionId && item.revision === action.expectedRevision);
-      if (!activity || action.libraryId !== libraryId) { Toast.warning('该操作回执不属于当前会话或已更新'); return; }
+      if (!activity || action.libraryId !== libraryId) { Toast.warning(getAgentTranslator()('agent.workspace.invalidReceipt')); return; }
       void reconcileOperation(activity); return;
     }
     if (action.action === 'tree.revealNode') {
@@ -795,7 +796,7 @@ export default function AgentWorkspace({
         || !Number.isInteger(action.nodeId)
         || action.nodeId <= 0
       ) {
-        Toast.warning('该 Agent 结果不属于当前资料库');
+        Toast.warning(getAgentTranslator()('agent.workspace.invalidResult'));
         return;
       }
       locateNodeInDirectoryTree({ libraryId: action.libraryId, nodeId: action.nodeId });
@@ -806,13 +807,13 @@ export default function AgentWorkspace({
         item.interaction?.interactionId === action.interactionId
       ));
       if (!activity) {
-        Toast.warning('该 Agent 交互请求已经失效');
+        Toast.warning(getAgentTranslator()('agent.workspace.invalidRequest'));
         return;
       }
       void submitInteraction(activity, action.response);
       return;
     }
-    Toast.info('该 Agent 结果操作尚未接入当前工作区');
+    Toast.info(getAgentTranslator()('agent.workspace.actionUnavailable'));
   }, [libraryId, submitInteraction, toolActivities, reconcileOperation]);
 
   const handleToolExpand = React.useCallback(() => {
@@ -838,7 +839,7 @@ export default function AgentWorkspace({
     setManagerMode(null);
   }, [resetSession, selectSession]);
   const startNewSession = (groupId: string | null) => {
-    if (sessionBusy) { Toast.warning('请先等待当前操作结束'); return; }
+    if (sessionBusy) { Toast.warning(getAgentTranslator()('agent.workspace.waitCurrent')); return; }
     resetToGroup(groupId);
   };
   const handleNewSession = () => { if (!sessionBusy) setGroupPicker({ kind: 'new' }); };
@@ -856,17 +857,17 @@ export default function AgentWorkspace({
       await loadSessions(sessionQuery, undefined, false, managerGroupFilter);
       return true;
     } catch (error) {
-      Toast.error(error instanceof Error ? error.message : 'Agent 会话重命名失败');
+      Toast.error(error instanceof Error ? error.message : getAgentTranslator()('agent.workspace.renameFailed'));
       return false;
     }
   }, [libraryId, loadSessions, managerGroupFilter, ownerScope, refreshGroups, session, sessionQuery, sessionScopeKey]);
 
   const handleDeleteSession = React.useCallback((target: AgentSessionSummary) => {
     openCompactConfirm({
-      cancelText: '取消',
-      content: `永久删除“${target.title}”及其聊天和工具记录？此操作无法撤销，已生成到资料库的文件不会删除。`,
+      cancelText: getAgentTranslator()('agent.workspace.cancel'),
+      content: getAgentTranslator()('agent.workspace.deleteChatConfirm', { title: target.title }),
       okButtonProps: { type: 'danger' },
-      okText: '删除',
+      okText: getAgentTranslator()('agent.workspace.delete'),
       onOk: async () => {
         if (!ownerScope) return;
         try {
@@ -878,18 +879,18 @@ export default function AgentWorkspace({
           await loadSessions(sessionQuery, undefined, true, managerGroupFilter);
           await refreshGroups();
         } catch (error) {
-          Toast.error(error instanceof Error ? error.message : 'Agent 会话删除失败');
+          Toast.error(error instanceof Error ? error.message : getAgentTranslator()('agent.workspace.deleteChatFailed'));
           throw error;
         }
       },
-      title: '永久删除会话',
+      title: getAgentTranslator()('agent.workspace.deleteChat'),
     });
   }, [libraryId, loadSessions, managerGroupFilter, ownerScope, refreshGroups, resetSession, sessionQuery, selectSession, sessionScopeKey]);
 
   const handleArchiveSession = async (target: AgentSessionSummary, archived = true) => {
     if (!ownerScope) return;
     if (target.id === activeSessionIdRef.current && (session.draft.trim() || session.attachments.entries.length)) {
-      Toast.warning('当前会话还有未发送内容，请先处理输入框中的草稿'); return;
+      Toast.warning(getAgentTranslator()('agent.workspace.unsentDraft')); return;
     }
     const switching = archived && target.id === activeSessionIdRef.current;
     let committed = false;
@@ -912,7 +913,7 @@ export default function AgentWorkspace({
     } catch (error) {
       if (currentSessionScopeKeyRef.current === sessionScopeKey) {
         if (committed && switching && activeSessionIdRef.current === target.id) resetToGroup(null);
-        Toast.error(error instanceof Error ? error.message : '归档操作失败');
+        Toast.error(error instanceof Error ? error.message : getAgentTranslator()('agent.workspace.archiveFailed'));
       }
     } finally {
       if (switching && currentSessionScopeKeyRef.current === sessionScopeKey) setSessionMutationBusy(false);
@@ -920,7 +921,7 @@ export default function AgentWorkspace({
   };
 
   const handleSaveGroup = async (input: AgentSessionGroupInput) => {
-    if (!ownerScope) throw new Error('当前账号不可用');
+    if (!ownerScope) throw new Error(getAgentTranslator()('agent.workspace.signIn'));
     const saved = await saveAgentSessionGroup(ownerScope, libraryId, input);
     if (currentSessionScopeKeyRef.current !== sessionScopeKey) return;
     await refreshGroups();
@@ -929,8 +930,8 @@ export default function AgentWorkspace({
     setGroupEditor(undefined);
   };
   const handleDeleteGroup = (group: AgentSessionGroup) => {
-    openCompactConfirm({ title: '删除会话组', content: `删除“${group.name}”？会话将移到未分组，文件不会删除。`,
-      okText: '删除组', cancelText: '取消', okButtonProps: { type: 'danger' }, onOk: async () => {
+    openCompactConfirm({ title: getAgentTranslator()('agent.workspace.deleteGroup'), content: getAgentTranslator()('agent.workspace.deleteGroupConfirm', { name: group.name }),
+      okText: getAgentTranslator()('agent.workspace.deleteGroupAction'), cancelText: getAgentTranslator()('agent.workspace.cancel'), okButtonProps: { type: 'danger' }, onOk: async () => {
         if (!ownerScope) return;
         await deleteAgentSessionGroup(ownerScope, libraryId, group.id, group.revision);
         if (currentSessionScopeKeyRef.current !== sessionScopeKey) return;
@@ -947,7 +948,7 @@ export default function AgentWorkspace({
   };
   const handleChooseGroup = async (groupId: string | null) => {
     if (groupPicker?.kind === 'new') {
-      if (sessionBusy) throw new Error('请先停止当前任务');
+      if (sessionBusy) throw new Error(getAgentTranslator()('agent.workspace.stopFirst'));
       startNewSession(groupId);
     } else if (groupPicker?.session && ownerScope) {
       const target = groupPicker.session;
@@ -972,7 +973,7 @@ export default function AgentWorkspace({
     try {
       const snapshot = await getAgentSession(ownerScope, libraryId, target.id, true);
       if (archivePreviewRequest.current === request && currentSessionScopeKeyRef.current === sessionScopeKey) setArchivedPreview(snapshot);
-    } catch (error) { if (currentSessionScopeKeyRef.current === sessionScopeKey) Toast.error(error instanceof Error ? error.message : '读取归档失败'); }
+    } catch (error) { if (currentSessionScopeKeyRef.current === sessionScopeKey) Toast.error(error instanceof Error ? error.message : getAgentTranslator()('agent.workspace.readArchiveFailed')); }
   };
   React.useEffect(() => {
     if (managerMode !== 'archives') { archivePreviewRequest.current = undefined; setArchivedPreview(null); }
@@ -983,7 +984,12 @@ export default function AgentWorkspace({
   ): Promise<boolean> => {
     const outcome = await updateMemory(input);
     if (!outcome.ok && outcome.error) {
-      Toast.error(outcome.error);
+      const locale = getCurrentAppLanguage();
+      // The legacy memory IPC returns its validation reason as text.
+      const message = outcome.error.replace(/^Error invoking remote method 'agent:memory:update': Error: /u, '');
+      const key = message === '长期记忆不能保存 API Key、密码、Cookie、令牌、私钥或签名链接'
+        ? 'agent.memory.secretsNotAllowed' : 'agent.memory.saveFailed';
+      Toast.error(locale === 'zh-CN' ? outcome.error : getTranslator(locale)(key));
     }
     return outcome.ok;
   }, [updateMemory]);
@@ -992,22 +998,24 @@ export default function AgentWorkspace({
     input: AgentMemoryDeleteInput,
   ): void => {
     openCompactConfirm({
-      cancelText: '取消',
-      content: `确定删除“${input.title}”吗？删除后不会再用于后续 Agent 会话。`,
+      cancelText: getAgentTranslator()('agent.workspace.cancel'),
+      content: getAgentTranslator()('agent.workspace.deleteMemoryConfirm', { title: input.title }),
       okButtonProps: { type: 'danger' },
-      okText: '删除',
+      okText: getAgentTranslator()('agent.workspace.delete'),
       onOk: async () => {
         const outcome = await removeMemory({
           id: input.id,
           revision: input.revision,
         });
         if (!outcome.ok) {
-          const message = outcome.error || '长期记忆删除失败';
-          if (outcome.error) Toast.error(outcome.error);
+          const locale = getCurrentAppLanguage();
+          const message = locale === 'zh-CN' && outcome.error
+            ? outcome.error : getTranslator(locale)('agent.workspace.deleteMemoryFailed');
+          if (outcome.error) Toast.error(message);
           throw new Error(message);
         }
       },
-      title: '删除长期记忆',
+      title: getAgentTranslator()('agent.workspace.deleteMemory'),
     });
   }, [removeMemory]);
 
@@ -1099,9 +1107,9 @@ export default function AgentWorkspace({
       >
         {managerMode === 'archives' && archivedPreview ? <AgentContent>
           <ArchiveHeader>
-            <button type="button" onClick={() => setArchivedPreview(null)} title="返回归档" aria-label="返回归档"><OutlineIcon name="back" /></button>
+            <button type="button" onClick={() => setArchivedPreview(null)} title={t('agent.workspace.backToArchive')} aria-label={t('agent.workspace.backToArchive')}><OutlineIcon name="back" /></button>
             <span className="archive-title" title={archivedPreview.title}>{archivedPreview.title}</span>
-            <button type="button" onClick={() => { void handleArchiveSession(archivedPreview, false); }}><OutlineIcon name="archive-restore" />恢复会话</button>
+            <button type="button" onClick={() => { void handleArchiveSession(archivedPreview, false); }}><OutlineIcon name="archive-restore" />{t('agent.workspace.restoreChat')}</button>
           </ArchiveHeader>
           <AgentTimeline approvalBusyIds={new Set()} interactionBusyIds={new Set()} libraryId={libraryId}
             ownerScope={ownerScope} messages={archivedPreview.messages} runs={archivedPreview.runs} toolActivities={archivedPreview.toolActivities}
@@ -1159,7 +1167,7 @@ export default function AgentWorkspace({
           <AgentEmpty>
             <div>
               <h1 className="agent-empty-title">OmniFlow Agent</h1>
-              <p className="agent-empty-subtitle">{resume.loading ? '正在恢复上次聊天…' : '描述你想完成的工作'}</p>
+              <p className="agent-empty-subtitle">{resume.loading ? t('agent.workspace.resumingChat') : t('agent.workspace.describeWork')}</p>
             </div>
           </AgentEmpty>
         ) : (
@@ -1192,8 +1200,8 @@ export default function AgentWorkspace({
           <div role="alert">{session.error}</div>
         ) : null}
         {resume.failed ? <RecoveryNotice role="alert">
-          上次聊天恢复失败，请重试或从会话记录中选择聊天。
-          <button type="button" onClick={resume.retry}>重试</button>
+          {t('agent.workspace.resumeFailed')}
+          <button type="button" onClick={resume.retry}>{t('agent.workspace.retry')}</button>
         </RecoveryNotice> : null}
       </AgentScroll>
       {!managerMode && session.sessionId ? <AgentConversationIndex
@@ -1215,12 +1223,12 @@ export default function AgentWorkspace({
           <AgentAttachmentStrip entries={session.attachments.entries} onRemove={session.attachments.remove}
             scope={ownerScope ? { ownerScope, libraryId } : null} />
           {session.attachments.error && <div role="alert">{session.attachments.error}</div>}
-          <input ref={attachmentInputRef} type="file" multiple hidden disabled={sessionMutationBusy} aria-label="选择图片或文本文件"
+          <input ref={attachmentInputRef} type="file" multiple hidden disabled={sessionMutationBusy} aria-label={t('agent.workspace.attachPicker')}
             onChange={event => { session.attachments.add(Array.from(event.target.files || [])); event.target.value = ''; }} />
           <textarea
             ref={textareaRef}
             disabled={sessionMutationBusy}
-            aria-label="Agent 输入"
+            aria-label={t('agent.workspace.input')}
             onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); session.attachments.add(files); } }}
             onCompositionStart={() => compositionGuard.current.start()}
             onCompositionEnd={event => compositionGuard.current.end(event.timeStamp)}
@@ -1237,20 +1245,19 @@ export default function AgentWorkspace({
                 void session.submit();
               }
             }}
-            placeholder="从这里开始..."
+            placeholder={t('agent.workspace.startHere')}
             style={{ height: `${composerHeight - AGENT_COMPOSER_CHROME_HEIGHT}px` }}
             value={session.draft}
           />
           <div className="agent-composer-footer">
-            <button type="button" aria-label="添加图片或文本文件" title="添加图片或文本文件"
+            <button type="button" aria-label={t('agent.workspace.addAttachment')} title={t('agent.workspace.addAttachment')}
               disabled={sessionMutationBusy}
               onClick={() => attachmentInputRef.current?.click()}
               style={{ display: 'grid', placeItems: 'center', width: 28, height: 28, flexShrink: 0, border: 0, background: 'transparent', cursor: 'pointer' }}>
               <OutlineIcon name="plus" />
             </button>
             <span className="agent-context-label" title={contextLabel}>
-              <span className="agent-context-text">{contextText}</span>
-              {contextSuffix ? <span className="agent-context-suffix">{contextSuffix}</span> : null}
+              <span className="agent-context-text">{contextLabel}</span>
             </span>
             <AgentContextUsage run={contextUsageRun} busy={session.isBusy} />
             <AIModelSettingsControl
@@ -1289,7 +1296,7 @@ export default function AgentWorkspace({
         group={groupEditor || undefined} onSave={handleSaveGroup} onCancel={() => setGroupEditor(undefined)}
         onDelete={groupEditor ? () => handleDeleteGroup(groupEditor) : undefined} /> : null}
       {groupPicker ? <AgentSessionGroupPicker key={`${groupPicker.kind}:${groupPicker.session?.id || sessionScopeKey}`}
-        title={groupPicker.kind === 'new' ? '新建会话' : '移动会话到组'} groups={groupDirectory.summary.groups}
+        title={groupPicker.kind === 'new' ? t('agent.workspace.newChat') : t('agent.workspace.moveChat')} groups={groupDirectory.summary.groups}
         initialGroupId={groupPicker.kind === 'move' ? groupPicker.session?.groupId || null : currentGroupId} onChoose={handleChooseGroup} onCancel={() => setGroupPicker(null)} /> : null}
     </AgentRoot>
   );

@@ -726,6 +726,8 @@ prepare 先按 `file.stage` 的 local-path 身份规则打开并冻结来源，�
 
 ### 12.2 日志与投影
 
+日期、状态描述及日志区可访问名称属于桌面展示。流归属使用输出帧的 `stream`。翻译切换继续显示原始日志帧中的 `text`。
+
 stdout / stderr 的原始 chunk 先进入带 carry buffer 的增量处理器；只有完成解码、控制序列解析和敏感文本清洗的安全 frame 才获得单调 `sequence`：
 
 ```ts

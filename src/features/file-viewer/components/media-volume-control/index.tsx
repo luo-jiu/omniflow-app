@@ -2,6 +2,8 @@ import React from 'react';
 import { Button } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { MediaVolumeControlWrapper } from './style';
+import { getNumberFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 
 interface MediaVolumeControlProps {
   className?: string;
@@ -18,9 +20,11 @@ export const MediaVolumeControl: React.FC<MediaVolumeControlProps> = ({
   onMutedChange,
   onVolumeChange,
 }) => {
+  const { locale, t } = useI18n();
   const displayedVolume = muted ? 0 : Math.min(Math.max(volume, 0), 1);
   const percentage = Math.round(displayedVolume * 100);
-  const volumeLabel = muted ? '恢复音量' : '静音';
+  const displayedPercentage = getNumberFormatter(locale, { style: 'percent' }).format(percentage / 100);
+  const volumeLabel = muted ? t('media.playback.unmute') : t('media.playback.mute');
 
   return (
     <MediaVolumeControlWrapper
@@ -44,10 +48,10 @@ export const MediaVolumeControl: React.FC<MediaVolumeControlProps> = ({
         step={0.01}
         value={displayedVolume}
         onChange={(event) => onVolumeChange(Number(event.target.value))}
-        aria-label="音量"
-        aria-valuetext={`${percentage}%`}
+        aria-label={t('media.playback.volume')}
+        aria-valuetext={displayedPercentage}
       />
-      <output className="media-volume-value" aria-live="off">{percentage}%</output>
+      <output className="media-volume-value" aria-live="off">{displayedPercentage}</output>
     </MediaVolumeControlWrapper>
   );
 };

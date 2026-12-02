@@ -25,6 +25,21 @@ describe('text viewer local save', () => {
     expect(bridge.writeTextFile).toHaveBeenCalledWith('/tmp/notes.md', '# current');
   });
 
+  it('uses English filter labels while preserving the proposed source name and body', async () => {
+    const bridge = {
+      saveDownloadFile: vi.fn().mockResolvedValue({ canceled: false, filePath: '/tmp/原稿.md' }),
+      writeTextFile: vi.fn().mockResolvedValue('/tmp/原稿.md'),
+    };
+    const body = '第一行\r\n  第二行';
+    await saveTextContentToDesktop(bridge, '原稿.md', body, 'en-US');
+
+    expect(bridge.saveDownloadFile).toHaveBeenCalledWith('原稿.md', { filters: [
+      { name: 'MD files', extensions: ['md'] },
+      { name: 'All files', extensions: ['*'] },
+    ] });
+    expect(bridge.writeTextFile).toHaveBeenCalledWith('/tmp/原稿.md', body);
+  });
+
   it('does not write when the system dialog is canceled', async () => {
     const bridge = {
       saveDownloadFile: vi.fn().mockResolvedValue({ canceled: true, filePath: '' }),

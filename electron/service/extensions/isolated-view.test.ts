@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
 vi.mock('./plugin-session-pool', () => ({ acquirePluginSession: mocks.acquire }));
 vi.mock('./manifest', () => ({ loadPluginPackage: mocks.loadPackage }));
 import { PluginDevelopmentHost } from './isolated-view';
+import { bindWorkspaceLanguage } from '../workspaceLanguage';
 
 const resource: OpenedResourceAuthority = { accountScope: 'test', libraryId: 3, nodeId: 7, name: 'data.csv', size: 3, revision: 'v1', authorize: async () => true, currentRevision: async () => 'v1', readRange: async () => Buffer.from('abc') };
 const theme = { schemaVersion: 1 as const, revision: 1, mode: 'light' as const, colors: {} };
@@ -61,6 +62,38 @@ beforeEach(() => {
 afterEach(() => { for (const item of hosts.splice(0)) item.dispose(); });
 
 describe('isolated plugin host cleanup and source routing', () => {
+  it('delivers the trusted owner locale through context and live events, including cleanup', async () => {
+    const owner = parent();
+    const handlers = new Map();
+    const mainFrame = { url: 'file:///app/dist/index.html#/libraries/3', detached: false };
+    Object.assign(owner.webContents, {
+      mainFrame, ipc: { handle: (name: string, handler: unknown) => handlers.set(name, handler) },
+    });
+    bindWorkspaceLanguage(owner as unknown as BrowserWindow, { rendererDist: '/app/dist' });
+    const ownerEvent = { sender: owner.webContents, senderFrame: mainFrame };
+    const publish = handlers.get('language:publish');
+    expect(publish(ownerEvent, 'en-US')).toBe(true);
+    const instance = await host(owner).load('/test/package', resource, theme, true);
+    async function call(method: string, id: string, params: object = {}) {
+      return JSON.parse(await instance.broker.exchange(JSON.stringify({ version: 1, id, method, params })));
+    }
+    expect((await call('context.get', 'initial')).value).toMatchObject({
+      locale: { locale: 'en-US', revision: 1 }, resource: { name: 'data.csv' }, readGranted: true,
+    });
+    await call('lifecycle.ready', 'ready');
+    expect(publish(ownerEvent, 'zh-CN')).toBe(true);
+    expect(instance.view.webContents.send).not.toHaveBeenCalled();
+    expect((await call('context.get', 'subscribe', { watchLocale: true })).value.locale).toEqual({ locale: 'zh-CN', revision: 2 });
+    expect(publish(ownerEvent, 'en-US')).toBe(true);
+    const event = { version: 1, type: 'locale', locale: { locale: 'en-US', revision: 3 } };
+    expect(instance.view.webContents.send).toHaveBeenLastCalledWith('omniflow-plugin:event', JSON.stringify(event));
+    expect(instance.broker.setLocale({ locale: 'en-US', revision: 1 })).toBe(false);
+    expect((await call('context.get', 'updated')).value.locale).toEqual(event.locale);
+    instance.stop();
+    expect(publish(ownerEvent, 'zh-CN')).toBe(true);
+    expect(instance.view.webContents.send).toHaveBeenCalledTimes(1);
+  });
+
   it('loads a workspace entry with visible layout and the shared source router independently of Viewer and Tool entries', async () => {
     const owner = parent(); const runtime = host(owner); const lease = sessionLease(); mocks.acquire.mockResolvedValue(lease);
     const workspace = { id: `${outputManifest.id}.workspace`, title: 'Export', entry: 'workspace.html', commandId: outputManifest.commands[0].id };

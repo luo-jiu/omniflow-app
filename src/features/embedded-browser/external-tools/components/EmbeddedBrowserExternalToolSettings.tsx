@@ -1,3 +1,5 @@
+import type { MessageKey } from '@/shared/i18n'
+import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { Button, Input, Spin, Switch, TextArea } from '@douyinfe/semi-ui'
@@ -53,15 +55,15 @@ function normalizeDraft(settings: EmbeddedBrowserExternalToolSettings): Embedded
   }
 }
 
-function validateSettings(settings: EmbeddedBrowserExternalToolSettings): string | null {
+function validateSettings(settings: EmbeddedBrowserExternalToolSettings): MessageKey | null {
   if (settings.aria2.enabled && !settings.aria2.rpcUrl) {
-    return '启用 aria2 RPC 前，先填写 RPC 地址'
+    return 'browser-settings.external.missingRpcUrl'
   }
   if (settings.command.enabled && !settings.command.template) {
-    return '启用本地命令前，先填写命令模板'
+    return 'browser-settings.external.missingCommand'
   }
   if (settings.protocol.enabled && !settings.protocol.urlTemplate) {
-    return '启用 URL 协议前，先填写协议模板'
+    return 'browser-settings.external.missingProtocol'
   }
   return null
 }
@@ -69,6 +71,7 @@ function validateSettings(settings: EmbeddedBrowserExternalToolSettings): string
 export default function EmbeddedBrowserExternalToolSettings({
   onBack,
 }: EmbeddedBrowserExternalToolSettingsProps) {
+  const { t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
@@ -83,12 +86,12 @@ export default function EmbeddedBrowserExternalToolSettings({
       const cloned = cloneSettings(settings)
       setInitialSettings(cloned)
       setDraftSettings(cloneSettings(cloned))
-    } catch (err: any) {
-      Toast.error(err?.message || '外部工具配置加载失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.external.loadFailed'))
     } finally {
       setLoading(false)
     }
-  }, [Toast])
+  }, [feedbackText, Toast])
 
   React.useEffect(() => {
     void loadSettings()
@@ -118,7 +121,7 @@ export default function EmbeddedBrowserExternalToolSettings({
     const normalizedDraft = normalizeDraft(draftSettings)
     const validationError = validateSettings(normalizedDraft)
     if (validationError) {
-      Toast.error(validationError)
+      Toast.error(feedbackText(validationError))
       return
     }
     setSaving(true)
@@ -127,13 +130,13 @@ export default function EmbeddedBrowserExternalToolSettings({
       const cloned = cloneSettings(nextSettings)
       setInitialSettings(cloned)
       setDraftSettings(cloneSettings(cloned))
-      Toast.success('外部工具配置已保存')
-    } catch (err: any) {
-      Toast.error(err?.message || '外部工具配置保存失败')
+      Toast.success(feedbackText('browser-settings.external.saved'))
+    } catch {
+      Toast.error(feedbackText('browser-settings.external.saveFailed'))
     } finally {
       setSaving(false)
     }
-  }, [Toast, draftSettings])
+  }, [feedbackText, Toast, draftSettings])
 
   const handleReset = React.useCallback(async () => {
     setResetting(true)
@@ -142,13 +145,13 @@ export default function EmbeddedBrowserExternalToolSettings({
       const cloned = cloneSettings(nextSettings)
       setInitialSettings(cloned)
       setDraftSettings(cloneSettings(cloned))
-      Toast.success('已恢复默认外部工具配置')
-    } catch (err: any) {
-      Toast.error(err?.message || '恢复默认失败')
+      Toast.success(feedbackText('browser-settings.external.resetSuccess'))
+    } catch {
+      Toast.error(feedbackText('browser-settings.shared.resetFailed'))
     } finally {
       setResetting(false)
     }
-  }, [Toast])
+  }, [feedbackText, Toast])
 
   return (
     <ExternalToolSettingsContainer>
@@ -158,14 +161,14 @@ export default function EmbeddedBrowserExternalToolSettings({
             type="button"
             className="external-tool-back-btn"
             onClick={onBack}
-            aria-label="返回浏览器设置"
+            aria-label={t('browser-settings.shared.back')}
           >
             <IconArrowLeft size="large" />
           </button>
-          <div className="external-tool-header-title">外部工具</div>
+          <div className="external-tool-header-title">{t('browser-settings.external.title')}</div>
           {!loading && draftSettings ? (
             <span className="external-tool-header-count">
-              {[draftSettings.aria2, draftSettings.command, draftSettings.protocol].filter((item) => item.enabled).length} 个已启用
+              {t('browser-settings.external.count', { count: [draftSettings.aria2, draftSettings.command, draftSettings.protocol].filter((item) => item.enabled).length })}
             </span>
           ) : null}
         </div>
@@ -177,7 +180,7 @@ export default function EmbeddedBrowserExternalToolSettings({
             disabled={loading || resetting}
             loading={resetting}
           >
-            恢复默认
+            {t('browser-settings.shared.reset')}
           </Button>
           <Button
             size="large"
@@ -186,16 +189,21 @@ export default function EmbeddedBrowserExternalToolSettings({
             loading={saving}
             disabled={loading || !dirty}
           >
-            保存配置
+            {t('browser-settings.external.save')}
           </Button>
         </div>
       </div>
       <div className="external-tool-description">
-        这里先按猫抓的主出口收第一版：aria2 RPC、本地命令、URL 协议。资源卡里只展示已启用的工具。
+        {t('browser-settings.external.summary')}
       </div>
-      {loading || !draftSettings ? (
-        <div className="external-tool-loading">
+      {loading ? (
+        <div className="external-tool-loading" role="status" aria-label={t('browser-settings.shared.loading')}>
           <Spin />
+        </div>
+      ) : !draftSettings ? (
+        <div className="external-tool-loading">
+          <span role="status">{t('browser-settings.external.loadFailed')}</span>
+          <Button onClick={() => void loadSettings()}>{t('common.retry')}</Button>
         </div>
       ) : (
         <div className="external-tool-sections">
@@ -204,10 +212,11 @@ export default function EmbeddedBrowserExternalToolSettings({
               <div>
                 <div className="external-tool-section-title">aria2 RPC</div>
                 <div className="external-tool-section-subtitle">
-                  把当前资源地址和请求头通过 JSON-RPC 发给本地 aria2。
+                  {t('browser-settings.external.ariaDescription')}
                 </div>
               </div>
               <Switch
+                aria-label={t('browser-settings.external.enableTool', { tool: 'aria2 RPC' })}
                 checked={draftSettings.aria2.enabled}
                 onChange={(checked) => {
                   updateDraft((current) => ({
@@ -222,9 +231,10 @@ export default function EmbeddedBrowserExternalToolSettings({
             </div>
             <div className="external-tool-grid">
               <div className="external-tool-field">
-                <div className="external-tool-label">显示名称</div>
+                <div className="external-tool-label">{t('browser-settings.external.displayName')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.displayName')}
                   value={draftSettings.aria2.label}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -235,9 +245,10 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">RPC 地址</div>
+                <div className="external-tool-label">{t('browser-settings.external.rpcUrl')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.rpcUrl')}
                   value={draftSettings.aria2.rpcUrl}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -249,9 +260,10 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">RPC 密钥</div>
+                <div className="external-tool-label">{t('browser-settings.external.rpcSecret')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.rpcSecret')}
                   value={draftSettings.aria2.secret}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -259,13 +271,14 @@ export default function EmbeddedBrowserExternalToolSettings({
                       aria2: { ...current.aria2, secret: value },
                     }))
                   }}
-                  placeholder="没有就留空"
+                  placeholder={t('browser-settings.external.optional')}
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">默认下载目录</div>
+                <div className="external-tool-label">{t('browser-settings.external.downloadDir')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.downloadDir')}
                   value={draftSettings.aria2.downloadDir}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -273,7 +286,7 @@ export default function EmbeddedBrowserExternalToolSettings({
                       aria2: { ...current.aria2, downloadDir: value },
                     }))
                   }}
-                  placeholder="不填则用系统 Downloads"
+                  placeholder={t('browser-settings.external.downloadPlaceholder')}
                 />
               </div>
             </div>
@@ -282,12 +295,13 @@ export default function EmbeddedBrowserExternalToolSettings({
           <section className="external-tool-section">
             <div className="external-tool-section-head">
               <div>
-                <div className="external-tool-section-title">本地命令</div>
+                <div className="external-tool-section-title">{t('browser-settings.external.commandTitle')}</div>
                 <div className="external-tool-section-subtitle">
-                  用命令模板启动本地下载器或脚本，适合 N_m3u8DL-RE 这类命令行工具。
+                  {t('browser-settings.external.commandDescription')}
                 </div>
               </div>
               <Switch
+                aria-label={t('browser-settings.external.enableTool', { tool: t('browser-settings.external.commandTitle') })}
                 checked={draftSettings.command.enabled}
                 onChange={(checked) => {
                   updateDraft((current) => ({
@@ -302,9 +316,10 @@ export default function EmbeddedBrowserExternalToolSettings({
             </div>
             <div className="external-tool-grid">
               <div className="external-tool-field">
-                <div className="external-tool-label">显示名称</div>
+                <div className="external-tool-label">{t('browser-settings.external.displayName')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.displayName')}
                   value={draftSettings.command.label}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -315,9 +330,10 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">工作目录</div>
+                <div className="external-tool-label">{t('browser-settings.external.workingDir')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.workingDir')}
                   value={draftSettings.command.workingDirectory}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -325,14 +341,15 @@ export default function EmbeddedBrowserExternalToolSettings({
                       command: { ...current.command, workingDirectory: value },
                     }))
                   }}
-                  placeholder="不填则沿用应用当前目录"
+                  placeholder={t('browser-settings.external.workingPlaceholder')}
                 />
               </div>
             </div>
             <div className="external-tool-field">
-              <div className="external-tool-label">命令模板</div>
+              <div className="external-tool-label">{t('browser-settings.external.commandTemplate')}</div>
               <TextArea
                 autosize={{ minRows: 4 }}
+                aria-label={t('browser-settings.external.commandTemplate')}
                 value={draftSettings.command.template}
                 onChange={(value) => {
                   updateDraft((current) => ({
@@ -342,7 +359,7 @@ export default function EmbeddedBrowserExternalToolSettings({
                 }}
               />
               <div className="external-tool-hint">
-                可用变量：{'{url}'}、{'{encodedUrl}'}、{'{fileName}'}、{'{downloadDir}'}、{'{referer}'}、{'{cookie}'}、{'{userAgent}'}、{'{headerArgs}'}、{'{headersJson}'}。
+                {t('browser-settings.external.commandVariables', { variables: '{url}, {encodedUrl}, {fileName}, {downloadDir}, {referer}, {cookie}, {userAgent}, {headerArgs}, {headersJson}' })}
               </div>
             </div>
           </section>
@@ -350,12 +367,13 @@ export default function EmbeddedBrowserExternalToolSettings({
           <section className="external-tool-section">
             <div className="external-tool-section-head">
               <div>
-                <div className="external-tool-section-title">URL 协议</div>
+                <div className="external-tool-section-title">{t('browser-settings.external.protocolTitle')}</div>
                 <div className="external-tool-section-subtitle">
-                  把资源拼成自定义协议后交给系统，适合 m3u8dl 这类协议拉起。
+                  {t('browser-settings.external.protocolDescription')}
                 </div>
               </div>
               <Switch
+                aria-label={t('browser-settings.external.enableTool', { tool: t('browser-settings.external.protocolTitle') })}
                 checked={draftSettings.protocol.enabled}
                 onChange={(checked) => {
                   updateDraft((current) => ({
@@ -370,9 +388,10 @@ export default function EmbeddedBrowserExternalToolSettings({
             </div>
             <div className="external-tool-grid">
               <div className="external-tool-field">
-                <div className="external-tool-label">显示名称</div>
+                <div className="external-tool-label">{t('browser-settings.external.displayName')}</div>
                 <Input
                   size="large"
+                  aria-label={t('browser-settings.external.displayName')}
                   value={draftSettings.protocol.label}
                   onChange={(value) => {
                     updateDraft((current) => ({
@@ -383,8 +402,9 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">Base64 编码载荷</div>
+                <div className="external-tool-label">{t('browser-settings.external.encode')}</div>
                 <Switch
+                  aria-label={t('browser-settings.external.encode')}
                   checked={draftSettings.protocol.encodePayload}
                   onChange={(checked) => {
                     updateDraft((current) => ({
@@ -397,14 +417,15 @@ export default function EmbeddedBrowserExternalToolSettings({
                   }}
                 />
                 <div className="external-tool-hint">
-                  对协议模板冒号后的完整载荷做 UTF-8 Base64 编码，兼容猫抓的 m3u8dl 协议模式。
+                  {t('browser-settings.external.encodeDescription')}
                 </div>
               </div>
             </div>
             <div className="external-tool-field">
-              <div className="external-tool-label">协议模板</div>
+              <div className="external-tool-label">{t('browser-settings.external.protocolTemplate')}</div>
               <TextArea
                 autosize={{ minRows: 3 }}
+                aria-label={t('browser-settings.external.protocolTemplate')}
                 value={draftSettings.protocol.urlTemplate}
                 onChange={(value) => {
                   updateDraft((current) => ({
@@ -414,7 +435,7 @@ export default function EmbeddedBrowserExternalToolSettings({
                 }}
               />
               <div className="external-tool-hint">
-                可用变量和命令模板一致，默认形态类似：m3u8dl:{'{url}'}。
+                {t('browser-settings.external.protocolVariables', { example: 'm3u8dl:{url}' })}
               </div>
             </div>
           </section>

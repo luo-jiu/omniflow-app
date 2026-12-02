@@ -5,6 +5,9 @@ import { formatSize } from '@/utils/formatSize';
 import { listVisibleCopyTasks, readCopyTask, type CopyTask } from '@/modules/transfer-center/services/copy-task.api';
 import { libraryAccessApi } from '@/service/library-access.api';
 import { LIBRARY_ACCESS_RECHECK_EVENT } from '@/shared/library-access-lock';
+import { useI18n } from '@/shared/i18n/react';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { MessageKey } from '@/shared/i18n';
 
 const Row = styled.article`
   display: grid;
@@ -15,11 +18,14 @@ const Row = styled.article`
   strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 `;
 
-const labels = { running: '正在复制', completed: '已完成', failed: '失败', interrupted: '已中断' };
+const labels = {
+  running: 'transfer.copyRunning', completed: 'transfer.completed', failed: 'transfer.failed', interrupted: 'transfer.interrupted',
+} satisfies Record<CopyTask['state'], MessageKey>;
 
 export default function CopyTab({ operationId, source = 0, target = 0 }: { operationId?: string | null; source?: number; target?: number }) {
+  const { locale, t } = useI18n();
   const [tasks, setTasks] = useState<CopyTask[] | null>(null);
-  const [error, setError] = useState('');
+  const [status, setStatus] = useState<{ kind: 'checking' } | { kind: 'error'; cause: unknown } | null>(null);
   useEffect(() => {
     let stopped = false;
     let timer: number;
@@ -29,9 +35,9 @@ export default function CopyTab({ operationId, source = 0, target = 0 }: { opera
       window.clearTimeout(timer);
       try {
         const items = operationId ? [await readCopyTask(operationId, source, target)] : await listVisibleCopyTasks();
-        if (!stopped && token === generation) { setTasks(items); setError(''); }
+        if (!stopped && token === generation) { setTasks(items); setStatus(null); }
       } catch (cause) {
-        if (!stopped && token === generation) { setTasks(null); setError(cause instanceof Error ? cause.message : '复制任务暂时无法读取'); }
+        if (!stopped && token === generation) { setTasks(null); setStatus({ kind: 'error', cause }); }
       } finally {
         if (!stopped && token === generation) timer = window.setTimeout(refresh, document.hidden ? 5000 : 1100);
       }
@@ -41,7 +47,7 @@ export default function CopyTab({ operationId, source = 0, target = 0 }: { opera
       generation++;
       window.clearTimeout(timer);
       setTasks(null);
-      setError(operationId ? '正在重新检查资料库访问权限' : '');
+      setStatus(operationId ? { kind: 'checking' } : null);
       timer = window.setTimeout(refresh, 1100);
     }
     function storageChanged(event: StorageEvent) {
@@ -61,23 +67,26 @@ export default function CopyTab({ operationId, source = 0, target = 0 }: { opera
       window.removeEventListener('storage', storageChanged);
     };
   }, [operationId, source, target]);
-  if (error) return <Empty description={error} />;
+  if (status?.kind === 'checking') return <Empty description={t('transfer.checkingAccess')} />;
+  if (status?.kind === 'error') return <Empty description={localizeApiError(status.cause, t, t('transfer.copyFailed'))} />;
   if (!tasks) return null;
-  if (!tasks.length) return <Empty description="暂无耗时复制任务" />;
+  if (!tasks.length) return <Empty description={t('transfer.copyEmpty')} />;
   return <>
-    {operationId && <a href="#/transfer-center?tab=copy">查看全部复制任务</a>}
+    {operationId && <a href="#/transfer-center?tab=copy">{t('transfer.copyAll')}</a>}
     {tasks.map(task => (
       <Row key={task.operationId}>
         <header>
-          <strong title={task.displayName}>{task.displayName || '复制任务'}</strong>
-          <Typography.Text type="secondary">{labels[task.state]}</Typography.Text>
+          <strong title={task.displayName}>{task.displayName || t('transfer.copyTask')}</strong>
+          <Typography.Text type="secondary">{t(labels[task.state])}</Typography.Text>
         </header>
         {task.state === 'running' && task.totalBytes > 0 && (
-          <Progress percent={Math.floor(task.transferredBytes / task.totalBytes * 100)} size="small" showInfo={false} aria-label="已传输字节" />
+          <Progress percent={Math.floor(task.transferredBytes / task.totalBytes * 100)} size="small" showInfo={false} aria-label={t('transfer.bytesProgress')} />
         )}
         <Typography.Text type="tertiary" size="small">
-          {task.state === 'running' && !task.displayName ? '正在核对源文件…' :
-            `${task.completedFiles} / ${task.totalFiles} 个文件 · ${formatSize(task.transferredBytes)} / ${formatSize(task.totalBytes)}`}
+          {task.state === 'running' && !task.displayName ? t('transfer.checkingSource') : t('transfer.copyMetrics', {
+            completed: task.completedFiles, total: task.totalFiles,
+            transferred: formatSize(task.transferredBytes, locale), bytes: formatSize(task.totalBytes, locale),
+          })}
         </Typography.Text>
         {task.errorMessage && <Typography.Text type="danger">{task.errorMessage}</Typography.Text>}
       </Row>

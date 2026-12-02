@@ -3,6 +3,8 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentMemoryItem } from '@/shared/agent/agent.types';
+import { getDateTimeFormatter, type AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import AgentMemoryManager, { type AgentMemoryManagerProps } from './AgentMemoryManager';
 
 vi.mock('@douyinfe/semi-icons', () => ({
@@ -53,12 +55,13 @@ function renderManager(overrides: Partial<AgentMemoryManagerProps> = {}) {
     total: 0,
     ...overrides,
   };
+  const view = (locale: AppLocale) => <I18nProvider locale={locale}><AgentMemoryManager {...props} /></I18nProvider>;
   let renderer!: TestRenderer.ReactTestRenderer;
   act(() => {
-    renderer = TestRenderer.create(React.createElement(AgentMemoryManager, props));
+    renderer = TestRenderer.create(view('zh-CN'));
   });
   renderers.push(renderer);
-  return { props, renderer };
+  return { props, renderer, setLocale: (locale: AppLocale) => act(() => renderer.update(view(locale))) };
 }
 
 function textContent(instance: TestRenderer.ReactTestInstance): string {
@@ -132,5 +135,31 @@ describe('AgentMemoryManager', () => {
     expect(search.props.disabled).toBe(false);
     act(() => editButton.props.onClick());
     expect(renderer.root.findByProps({ 'aria-label': '搜索长期记忆' }).props.disabled).toBe(true);
+  });
+
+  it('switches an open memory edit to English and saves the original names and contents by id and revision', async () => {
+    const item = memory();
+    const { props, renderer, setLocale } = renderManager({ memories: [item], total: 1234 });
+    const { root } = renderer;
+    act(() => root.findByProps({ 'aria-label': `编辑 ${item.title}` }).props.onClick());
+    const content = root.findAllByType('textarea')[0];
+    act(() => content.props.onChange({ target: { value: '保留原文，继续处理' } }));
+
+    setLocale('en-US');
+    const form = root.findByProps({ 'aria-label': `Edit memory: ${item.title}` });
+    expect(form.findAllByType('textarea')[0]).toBe(content);
+    expect(content.props.value).toBe('保留原文，继续处理');
+    expect(textContent(root)).toContain('1,234 saved memories');
+    expect(root.findByProps({ 'aria-label': 'Search long-term memory' }).props.disabled).toBe(true);
+
+    await act(async () => { form.props.onSubmit({ preventDefault: vi.fn() }); });
+    expect(props.onSave).toHaveBeenCalledWith({
+      id: item.id, revision: item.revision, title: item.title,
+      content: '保留原文，继续处理', reason: item.reason, application: item.application,
+    });
+    expect(textContent(root)).toContain(`Updated ${getDateTimeFormatter('en-US', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }).format(new Date(item.updatedAt))}`);
+    expect(textContent(root)).toContain('Global');
   });
 });

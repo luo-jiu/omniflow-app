@@ -67,6 +67,8 @@
 | `overlay:host:show` | main → overlay | `send` | `{ requestId, type, props }` |
 | `overlay:host:update` | main → overlay | `send` | `{ requestId, props }` |
 | `overlay:host:dismiss-from-main` | main → overlay | `send` | `{ requestId }` |
+| `language:get` | overlay → main | `handle` | `Promise<{ locale, revision } \| null>` |
+| `language:changed` | main → overlay | `send` | `{ locale, revision }` |
 
 一次性 `openOverlay` 的 `requestId` 仍由 main 生成。需要渐进更新 props 时，`openOverlaySession` 在主 renderer 生成 UUID 并随 `overlay:open` 传入，使调用方在长 Promise 结算前可以调用 `updateProps`。main 只接受原始 sender 对当前或排队中同一请求的更新；请求结算、超时或 sender 销毁后更新返回 `false`。overlay host 对相同 `requestId` 只替换 props，不重建当前 overlay 请求。
 
@@ -115,24 +117,26 @@ void loadStatistics().then((statistics) => session.updateProps(buildProps(statis
 const result = await session.result;
 ```
 
+文件属性请求保留原始文件名、路径和存储标识。字段标签、存储统计和日期在浮层中按当前语言渲染，语言切换时沿用同一个请求和进行中的统计。
+
 ### 2.4 overlay 渲染进程结构
 
 ```
 overlay.html
   ↓
 src/overlay/main.tsx
-  ├─ OverlayThemeBridge        (可信主窗口快照初始化与订阅)
-  └─ OverlayHost                (订阅 onShow / onDismissFromMain,查 registry,渲染)
-       └─ registry.tsx          (type → component 映射)
-             └─ UploadConfirmOverlayAdapter
-                  └─ UploadConfirmModal  (复用原组件,props 已 serializable 化)
-             └─ DeleteConfirmOverlayAdapter
-                  └─ DeleteConfirmModal  (删除二次确认,居中覆盖原生视图)
-             └─ DirectoryContextMenuOverlayAdapter
-                  └─ DirectoryContextMenu  (右键动作通过 result 回主 renderer 执行)
+  └─ OverlayLanguageBridge     (可信主窗口语言快照初始化与订阅)
+     └─ OverlayThemeBridge     (可信主窗口主题快照初始化与订阅)
+        └─ OverlayHost         (订阅 onShow / onDismissFromMain,查 registry,渲染)
+           └─ registry.tsx    (type → component 映射)
+              ├─ UploadConfirmOverlayAdapter
+              ├─ DeleteConfirmOverlayAdapter
+              └─ DirectoryContextMenuOverlayAdapter
 ```
 
 C2 第一方 CSV 的 native view 沿用此 overlay 边界：已在真实 CSV 表格上验证文件属性弹框与遮罩覆盖、Escape 关闭。宿主窗口共享 preload 产物为 `preload.cjs`，开发启动不依赖全局 `--no-sandbox`；详情见 [C2](plugin-system-c2-csv-viewer.md)。
+
+浮层就绪前读取所属工作区的语言快照。快照在同一个 React 根内更新翻译上下文、Semi 语言和文档 `lang`。当前请求、表单草稿和选中的存储桶继续由原组件持有。浏览器副窗的下载浮层沿用原工作区语言。浮层销毁后解除订阅。[语言快照](desktop-platform-architecture.md#完整工作区窗口)
 
 ### 上传确认
 
@@ -140,13 +144,15 @@ C2 第一方 CSV 的 native view 沿用此 overlay 边界：已在真实 CSV 表
 
 点击「上传」时，浮层经 `overlay:host:check-upload-provider` 请求探活。主进程校验当前浮层会话和存储桶选项，经 `overlay:check-upload-provider` 将本次请求发给所属主 renderer。主 renderer 重新检查存储，使用 `overlay:upload-provider-checked` 返回结果。主进程核对请求、校验尝试及所属窗口后，才允许结算。失败结果返回浮层并保留当前的文件清单和存储选项。探活通过后，主进程关闭浮层并返回已经验证的 provider。普通结果通道只用于取消该浮层，文件对象和实际上传保留在主 renderer。
 
+失败结果可附 `reason`，取值为 `unverified`、`unavailable`、`target-changed` 或 `select-provider`。浮层根据 `reason` 和当前语言显示提示。原始诊断仍通过 `message` 保留，旧响应可按原有方式展示。语言切换沿用同一探活请求、存储桶选择及文件展开状态。
+
 ### 2.5 新建文件表单
 
 目录树“新建文件”使用 `create-file` overlay，由 `useCreateFileOverlay` 在主 renderer 编排。不能把 fixed 弹框直接放进目录树：侧栏的 `backdrop-filter` 会创建 fixed containing block，结合 `overflow: hidden` 将弹框居中并裁切在侧栏内；改成主窗口 body portal 仍无法覆盖原生浏览器。
 
 - 主 renderer 读取 provider 列表、订阅唯一资源探针 runtime，通过 `openOverlaySession.updateProps` 发送可序列化摘要与健康状态；请求关闭或作用域失效后停止订阅并忽略迟到列表结果；作用域失效同时取消独立浮窗。provider 列表读取完成后只对缺失 / 超过一分钟的探活结果请求刷新，连续创建复用新鲜结果。
 - overlay adapter 仅持有文件名和存储桶草稿。健康状态更新不重置输入，不覆盖手动选择；Enter 和确认按钮使用相同的提交条件。
-- 返回 `{type: 'confirm', name, storageProvider}` 后，由主 renderer 再检查存储可用性并执行创建与首次空内容写入。失败先完成必要回滚，再重新打开同类表单，恢复草稿并显示错误；不增加跨窗口业务回调或第二套 runtime。
+- 返回 `{type: 'confirm', name, storageProvider}` 后，由主 renderer 再检查存储可用性并执行创建与首次空内容写入。失败先完成必要回滚，再重新打开同类表单。主 renderer 保留原始诊断，将消息键、公开参数和可选请求 ID 传给浮层。浮层按当前语言显示错误，切换语言保留文件名与存储桶草稿。
 - 同一目录组件的创建流程保持单飞；切库、账号变化或卸载后关闭浮窗、忽略迟到确认与探活结果，不把旧结果追加到新目录树。创建、写入与补偿删除的异步边界都检查作用域，不使用新账号凭据继续旧事务。已经发出的 HTTP 请求不能收回；若作用域在节点创建期间失效，可能留下尚未初始化的节点，需要在原账号下检查，本轮不新增跨账号后台补偿。
 - 文件夹仍直接创建并进入行内重命名，不走本表单。
 

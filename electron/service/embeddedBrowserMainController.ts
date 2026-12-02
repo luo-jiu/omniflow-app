@@ -961,8 +961,8 @@ export function createEmbeddedBrowserMainController(
   }
 
   function getEmbeddedBrowserTitle(view: WebContentsView) {
-    const runtimeTitle = view.webContents.getTitle().trim()
-    if (runtimeTitle) {
+    const runtimeTitle = view.webContents.getTitle()
+    if (runtimeTitle.trim()) {
       return runtimeTitle
     }
     return undefined
@@ -980,13 +980,15 @@ export function createEmbeddedBrowserMainController(
   ) {
     if (!view.webContents || view.webContents.isDestroyed() || embeddedBrowserViews.get(tabId) !== view) return
     const currentDocument = !payload.url || payload.url === view.webContents.getURL()
+    const title = payload.title ?? getEmbeddedBrowserTitle(view)
     emitEmbeddedBrowserState({
       canGoBack: view.webContents.canGoBack(),
       canGoForward: view.webContents.canGoForward(),
       iconSourceUrl: currentDocument ? embeddedBrowserIconSourceUrls.get(tabId) : '',
       iconUrl: currentDocument ? embeddedBrowserIconUrls.get(tabId) : '',
       tabId,
-      title: payload.title ?? getEmbeddedBrowserTitle(view),
+      title,
+      titleSource: title ? 'page' : undefined,
       ...payload,
     })
   }
@@ -3638,7 +3640,6 @@ export function createEmbeddedBrowserMainController(
       emitEmbeddedBrowserTabState(normalizedTabId, view, {
         isLoading: false,
         state: 'ready',
-        title: getEmbeddedBrowserTitle(view) || '新标签页',
         url: embeddedBrowserLastCommittedUrls.get(normalizedTabId) || undefined,
       })
       return
@@ -3754,7 +3755,7 @@ export function createEmbeddedBrowserMainController(
         isLoading: false,
         state: 'ready',
         tabId: normalizedTabId,
-        title: '新标签页',
+        titleSource: 'system',
       })
       return
     }

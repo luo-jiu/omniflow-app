@@ -1,3 +1,7 @@
+import { getNumberFormatter, getTranslator, type MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
 import React from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import OpaquePageContainer from '@/components/OpaquePageContainer';
@@ -31,12 +35,12 @@ import {
 } from '@/features/storage-config/services/storage-config.api';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 
-const PROVIDER_TYPE_OPTIONS = [
-  { value: 'minio', label: 'MinIO' },
-  { value: 's3', label: 'Amazon S3' },
-  { value: 'oss', label: '阿里云 OSS' },
-  { value: 'cos', label: '腾讯云 COS' },
-];
+const PROVIDER_TYPES = [
+  { value: 'minio', name: 'storage.provider.minio' },
+  { value: 's3', name: 'storage.provider.s3' },
+  { value: 'oss', name: 'storage.provider.oss' },
+  { value: 'cos', name: 'storage.provider.cos' },
+] as const satisfies ReadonlyArray<{ value: string; name: MessageKey }>;
 
 interface ProviderFormState {
   alias: string;
@@ -362,24 +366,16 @@ const StorageSettingsCompactModalStyle = createGlobalStyle`
   }
 `;
 
-function formatFileSize(bytes: number): string {
-  if (bytes <= 0) return '-';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
-
-function validateProviderForm(form: ProviderFormState, isEditing: boolean): string | null {
-  if (!isEditing && !form.alias.trim()) return '别名不能为空';
-  if (!form.type.trim()) return '类型不能为空';
-  if (!form.endpoint.trim()) return '地址不能为空';
-  if (!form.bucket.trim()) return '存储桶不能为空';
+function validateProviderForm(form: ProviderFormState, isEditing: boolean): MessageKey | null {
+  if (!isEditing && !form.alias.trim()) return 'storage.provider.aliasRequired';
+  if (!form.type.trim()) return 'storage.provider.typeRequired';
+  if (!form.endpoint.trim()) return 'storage.provider.endpointRequired';
+  if (!form.bucket.trim()) return 'storage.provider.bucketRequired';
   return null;
 }
 
-function validateRuleForm(form: RuleFormState): string | null {
-  if (!form.targetProvider.trim()) return '目标 Provider 不能为空';
+function validateRuleForm(form: RuleFormState): MessageKey | null {
+  if (!form.targetProvider.trim()) return 'storage.provider.targetRequired';
   return null;
 }
 
@@ -392,7 +388,18 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
   embedded = false,
   onBack,
 }) => {
+  const { locale, t } = useI18n();
   const navigate = useNavigate();
+  const providerTypeOptions = PROVIDER_TYPES.map(({ value, name }) => ({ key: value, value, label: t(name) }));
+  const quantity = getNumberFormatter(locale);
+  function formatFileSize(bytes: number) {
+    if (bytes <= 0) return '-';
+    if (bytes < 1024) return t('storage.size.bytes', { value: quantity.format(bytes) });
+    const decimal = getNumberFormatter(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    if (bytes < 1024 ** 2) return t('storage.size.kilobytes', { value: decimal.format(bytes / 1024) });
+    if (bytes < 1024 ** 3) return t('storage.size.megabytes', { value: decimal.format(bytes / 1024 ** 2) });
+    return t('storage.size.gigabytes', { value: decimal.format(bytes / 1024 ** 3) });
+  }
   const { Title } = Typography;
   const modalStyle = React.useMemo(
     () => ({ WebkitAppRegion: 'no-drag' } as unknown as React.CSSProperties),
@@ -428,7 +435,8 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
       setDefaultProvider(providerData.defaultProvider || '');
       setRules(rulesData || []);
     } catch (error: any) {
-      Toast.error(error?.message || '加载存储配置失败');
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(error, t, t('storage.settings.loadFailed')));
     } finally {
       setLoading(false);
     }
@@ -467,7 +475,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
     const isEditing = editingProviderAlias !== null;
     const error = validateProviderForm(providerForm, isEditing);
     if (error) {
-      Toast.warning(error);
+      Toast.warning(t(error));
       return;
     }
 
@@ -485,7 +493,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
           region: providerForm.region.trim(),
           label: providerForm.label.trim(),
         });
-        Toast.success('Provider 已更新');
+        Toast.success(t('storage.provider.updated'));
       } else {
         const payload: AddProviderPayload = {
           alias: providerForm.alias.trim(),
@@ -500,12 +508,12 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
           label: providerForm.label.trim(),
         };
         await addProvider(payload);
-        Toast.success('Provider 已添加');
+        Toast.success(t('storage.provider.added'));
       }
       setProviderEditorVisible(false);
       await loadData();
     } catch (error: any) {
-      Toast.error(error?.message || '保存 Provider 失败');
+      Toast.error(localizeApiError(error, t, t('storage.provider.failed')));
     } finally {
       setProviderEditorSubmitting(false);
     }
@@ -513,20 +521,22 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
 
   const handleDeleteProvider = (item: ProviderItem) => {
     if (item.alias === defaultProvider) {
-      Toast.warning('不能删除默认 Provider');
+      Toast.warning(t('storage.provider.defaultDeleteForbidden'));
       return;
     }
     openCompactConfirm({
-      title: '确认删除此 Provider？',
-      content: `删除后引用「${item.alias}」的文件将无法访问`,
+      title: t('storage.provider.confirmDelete'),
+      content: t('storage.provider.deleteImpact', { alias: item.alias }),
+      okText: t('storage.action.delete'),
+      cancelText: t('common.cancel'),
       okType: 'danger',
       onOk: async () => {
         try {
           await deleteProvider(item.alias);
-          Toast.success('Provider 已删除');
+          Toast.success(t('storage.provider.deleted'));
           await loadData();
         } catch (error: any) {
-          Toast.error(error?.message || '删除 Provider 失败');
+          Toast.error(localizeApiError(error, t, t('storage.provider.deleteFailed')));
         }
       },
     });
@@ -536,9 +546,9 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
     try {
       await setDefault(alias);
       setDefaultProvider(alias);
-      Toast.success(`已设为默认 Provider: ${alias}`);
+      Toast.success(t('storage.provider.defaultChanged', { alias }));
     } catch (error: any) {
-      Toast.error(error?.message || '设置默认 Provider 失败');
+      Toast.error(localizeApiError(error, t, t('storage.provider.defaultFailed')));
     }
   };
 
@@ -547,12 +557,12 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
     try {
       const result = await testProvider(alias);
       if (result.success) {
-        Toast.success(`${alias}: 连接成功`);
+        Toast.success(t('storage.provider.testSucceeded', { alias }));
       } else {
-        Toast.warning(`${alias}: ${result.message}`);
+        Toast.warning(t('storage.provider.testDiagnostic', { alias, message: result.message }));
       }
     } catch (error: any) {
-      Toast.error(error?.message || '测试连接失败');
+      Toast.error(localizeApiError(error, t, t('storage.provider.testFailed')));
     } finally {
       setTestingAlias(null);
     }
@@ -582,7 +592,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
   const handleRuleSubmit = async () => {
     const error = validateRuleForm(ruleForm);
     if (error) {
-      Toast.warning(error);
+      Toast.warning(t(error));
       return;
     }
 
@@ -613,11 +623,11 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
     setRuleEditorSubmitting(true);
     try {
       await updateRoutingRules(nextRules);
-      Toast.success(editingRuleIndex !== null ? '规则已更新' : '规则已添加');
+      Toast.success(editingRuleIndex !== null ? t('storage.rule.updated') : t('storage.rule.added'));
       setRuleEditorVisible(false);
       setRules(nextRules);
     } catch (error: any) {
-      Toast.error(error?.message || '保存规则失败');
+      Toast.error(localizeApiError(error, t, t('storage.rule.failed')));
     } finally {
       setRuleEditorSubmitting(false);
     }
@@ -627,10 +637,10 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
     const nextRules = rules.filter((_, i) => i !== index);
     try {
       await updateRoutingRules(nextRules);
-      Toast.success('规则已删除');
+      Toast.success(t('storage.rule.deleted'));
       setRules(nextRules);
     } catch (error: any) {
-      Toast.error(error?.message || '删除规则失败');
+      Toast.error(localizeApiError(error, t, t('storage.rule.deleteFailed')));
     }
   };
 
@@ -660,28 +670,29 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
                 navigate(-1);
               }}
               className="page-back-button"
+              aria-label={t('storage.page.back')}
             />
             <Title heading={2} className="page-title">
-              存储管理
+              {t('storage.page.title')}
             </Title>
           </div>
         </div>
 
         <div className="subtitle">
-          管理多个存储 Provider（MinIO / S3 / OSS 等），配置文件分流规则。
+          {t('storage.page.description')}
         </div>
 
         {/* Provider 管理 */}
         <section className="section">
           <div className="section-title">
-            <Title heading={5} className="section-heading">存储 Provider</Title>
+            <Title heading={5} className="section-heading">{t('storage.provider.heading')}</Title>
             <Button
               theme="borderless"
               icon={<IconPlus />}
               className="toolbar-btn"
               onClick={openAddProvider}
             >
-              添加 Provider
+              {t('storage.provider.add')}
             </Button>
           </div>
           <Table
@@ -689,55 +700,55 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
             dataSource={providers}
             rowKey="alias"
             pagination={false}
-            empty={<Empty description="暂无 Provider" />}
+            empty={<Empty description={t('storage.provider.empty')} />}
             columns={[
               {
-                title: '别名',
+                title: t('storage.column.alias'),
                 dataIndex: 'alias',
                 width: 112,
                 render: (value: string) => (
                   <span className="cell-ellipsis">
                     <span>{value}</span>
                     {value === defaultProvider && (
-                      <Tag color="blue" style={{ marginLeft: 6 }}>默认</Tag>
+                      <Tag color="blue" style={{ marginLeft: 6 }}>{t('storage.status.default')}</Tag>
                     )}
                   </span>
                 ),
               },
               {
-                title: '类型',
+                title: t('storage.column.type'),
                 dataIndex: 'type',
                 width: 82,
                 render: (value: string) => (
-                  <Tag>{(PROVIDER_TYPE_OPTIONS.find(o => o.value === value)?.label) || value}</Tag>
+                  <Tag>{(providerTypeOptions.find(o => o.value === value)?.label) || value}</Tag>
                 ),
               },
               {
-                title: '地址',
+                title: t('storage.column.endpoint'),
                 dataIndex: 'endpoint',
                 width: 150,
                 render: (v: string) => <span className="cell-ellipsis">{v || '-'}</span>,
               },
               {
-                title: '公开地址',
+                title: t('storage.column.publicEndpoint'),
                 dataIndex: 'publicEndpoint',
                 width: 150,
                 render: (v: string) => <span className="cell-ellipsis">{v || '-'}</span>,
               },
               {
-                title: '存储桶',
+                title: t('storage.column.bucket'),
                 dataIndex: 'bucket',
                 width: 100,
                 render: (v: string) => <span className="cell-ellipsis">{v || '-'}</span>,
               },
               {
-                title: '标签',
+                title: t('storage.column.label'),
                 dataIndex: 'label',
                 width: 92,
                 render: (v: string) => <span className="cell-ellipsis">{v || '-'}</span>,
               },
               {
-                title: '操作',
+                title: t('storage.column.actions'),
                 width: 220,
                 render: (_: unknown, record: ProviderItem) => (
                   <div className="row-actions">
@@ -746,14 +757,14 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
                       icon={<IconEdit />}
                       onClick={() => openEditProvider(record)}
                     >
-                      编辑
+                      {t('storage.action.edit')}
                     </Button>
                     <Button
                       theme="borderless"
                       loading={testingAlias === record.alias}
                       onClick={() => { void handleTestProvider(record.alias); }}
                     >
-                      测试
+                      {t('storage.action.test')}
                     </Button>
                     {record.alias !== defaultProvider && (
                       <Button
@@ -761,7 +772,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
                         icon={<IconTick />}
                         onClick={() => { void handleSetDefault(record.alias); }}
                       >
-                        设为默认
+                        {t('storage.action.setDefault')}
                       </Button>
                     )}
                     {record.alias !== defaultProvider && (
@@ -771,7 +782,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
                         icon={<IconDelete />}
                         onClick={() => handleDeleteProvider(record)}
                       >
-                        删除
+                        {t('storage.action.delete')}
                       </Button>
                     )}
                   </div>
@@ -784,59 +795,59 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
         {/* 路由规则 */}
         <section className="section">
           <div className="section-title">
-            <Title heading={5} className="section-heading">分流规则</Title>
+            <Title heading={5} className="section-heading">{t('storage.rule.heading')}</Title>
             <Button
               theme="borderless"
               icon={<IconPlus />}
               className="toolbar-btn"
               onClick={openAddRule}
             >
-              添加规则
+              {t('storage.rule.add')}
             </Button>
           </div>
           <Table
             dataSource={rules.map((rule, index) => ({ ...rule, _index: index }))}
             rowKey="_index"
             pagination={false}
-            empty={<Empty description="暂无分流规则，所有文件将上传至默认 Provider" />}
+            empty={<Empty description={t('storage.rule.empty')} />}
             columns={[
-              { title: '优先级', dataIndex: '_index', width: 58, render: (v: number) => v + 1 },
+              { title: t('storage.column.priority'), dataIndex: '_index', width: 58, render: (v: number) => quantity.format(v + 1) },
               {
-                title: '名称',
+                title: t('storage.column.ruleName'),
                 dataIndex: 'name',
                 width: 120,
                 render: (v: string) => <span className="cell-ellipsis">{v || '-'}</span>,
               },
               {
-                title: '目标 Provider',
+                title: t('storage.column.target'),
                 dataIndex: 'targetProvider',
                 width: 118,
                 render: (v: string) => <span className="cell-ellipsis">{v || '-'}</span>,
               },
               {
-                title: '文件大小范围',
+                title: t('storage.column.size'),
                 width: 150,
                 render: (_: unknown, record: RoutingRule) => {
                   const min = record.conditions.minFileSizeBytes;
                   const max = record.conditions.maxFileSizeBytes;
                   if (!min && !max) return '-';
-                  return <span className="cell-ellipsis">{`${formatFileSize(min)} ~ ${max ? formatFileSize(max) : '不限'}`}</span>;
+                  return <span className="cell-ellipsis">{t('storage.size.range', { min: formatFileSize(min), max: max ? formatFileSize(max) : t('storage.size.unlimited') })}</span>;
                 },
               },
               {
-                title: '扩展名',
+                title: t('storage.column.extension'),
                 width: 118,
                 render: (_: unknown, record: RoutingRule) =>
                   <span className="cell-ellipsis">{(record.conditions.extensions || []).join(', ') || '-'}</span>,
               },
               {
-                title: 'MIME 前缀',
+                title: t('storage.column.mime'),
                 width: 118,
                 render: (_: unknown, record: RoutingRule) =>
                   <span className="cell-ellipsis">{(record.conditions.mimePrefixes || []).join(', ') || '-'}</span>,
               },
               {
-                title: '操作',
+                title: t('storage.column.actions'),
                 width: 132,
                 render: (_: unknown, record: any) => (
                   <div className="row-actions">
@@ -845,7 +856,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
                       icon={<IconEdit />}
                       onClick={() => openEditRule(record._index, record)}
                     >
-                      编辑
+                      {t('storage.action.edit')}
                     </Button>
                     <Button
                       theme="borderless"
@@ -853,7 +864,7 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
                       icon={<IconDelete />}
                       onClick={() => { void handleDeleteRule(record._index); }}
                     >
-                      删除
+                      {t('storage.action.delete')}
                     </Button>
                   </div>
                 ),
@@ -864,9 +875,10 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
 
         {/* Provider 编辑弹窗 */}
         <Modal
-          title={editingProviderAlias ? '编辑 Provider' : '添加 Provider'}
+          title={editingProviderAlias ? t('storage.provider.edit') : t('storage.provider.add')}
           visible={providerEditorVisible}
-          okText={editingProviderAlias ? '保存' : '添加'}
+          okText={editingProviderAlias ? t('storage.action.save') : t('storage.action.add')}
+          cancelText={t('common.cancel')}
           onCancel={() => setProviderEditorVisible(false)}
           onOk={handleProviderSubmit}
           confirmLoading={providerEditorSubmitting}
@@ -879,91 +891,98 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
           <div className="form-grid">
             {!editingProviderAlias && (
               <div className="form-field">
-                <span className="form-label">别名（唯一标识）</span>
+                <span className="form-label">{t('storage.form.uniqueAlias')}</span>
                 <Input
+                  aria-label={t('storage.form.uniqueAlias')}
                   value={providerForm.alias}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, alias: v }))}
-                  placeholder="如 local-minio"
+                  placeholder={t('storage.placeholder.alias')}
                 />
               </div>
             )}
             <div className="form-row">
               <div className="form-field">
-                <span className="form-label">类型</span>
+                <span className="form-label">{t('storage.column.type')}</span>
                 <Select
+                  aria-label={t('storage.column.type')}
                   value={providerForm.type}
+                  optionList={providerTypeOptions}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, type: String(v) }))}
-                >
-                  {PROVIDER_TYPE_OPTIONS.map(o => (
-                    <Select.Option key={o.value} value={o.value}>{o.label}</Select.Option>
-                  ))}
-                </Select>
+                />
               </div>
               <div className="form-field">
-                <span className="form-label">显示标签</span>
+                <span className="form-label">{t('storage.form.label')}</span>
                 <Input
+                  aria-label={t('storage.form.label')}
                   value={providerForm.label}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, label: v }))}
-                  placeholder="如 本地 MinIO"
+                  placeholder={t('storage.placeholder.label')}
                 />
               </div>
             </div>
             <div className="form-field">
-              <span className="form-label">地址（Endpoint）</span>
+              <span className="form-label">{t('storage.form.endpoint')}</span>
               <Input
+                aria-label={t('storage.form.endpoint')}
                 value={providerForm.endpoint}
                 onChange={(v) => setProviderForm(prev => ({ ...prev, endpoint: v }))}
-                placeholder="如 192.168.1.10:9000"
+                placeholder={t('storage.placeholder.endpoint')}
               />
             </div>
             <div className="form-field">
-              <span className="form-label">公开地址（Public Endpoint）</span>
+              <span className="form-label">{t('storage.form.publicEndpoint')}</span>
               <Input
+                aria-label={t('storage.form.publicEndpoint')}
                 value={providerForm.publicEndpoint}
                 onChange={(v) => setProviderForm(prev => ({ ...prev, publicEndpoint: v }))}
-                placeholder="如 localhost:9000"
+                placeholder={t('storage.placeholder.publicEndpoint')}
               />
             </div>
             <div className="form-row">
               <div className="form-field">
-                <span className="form-label">Access Key</span>
+                <span className="form-label">{t('storage.form.accessKey')}</span>
                 <Input
+                  aria-label={t('storage.form.accessKey')}
                   value={providerForm.accessKey}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, accessKey: v }))}
-                  placeholder={editingProviderAlias ? '留空则不更新' : ''}
+                  placeholder={editingProviderAlias ? t('storage.placeholder.leaveBlank') : ''}
                 />
               </div>
               <div className="form-field">
-                <span className="form-label">Secret Key</span>
+                <span className="form-label">{t('storage.form.secretKey')}</span>
                 <Input
                   type="password"
+                  aria-label={t('storage.form.secretKey')}
                   value={providerForm.secretKey}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, secretKey: v }))}
-                  placeholder={editingProviderAlias ? '留空则不更新' : ''}
+                  placeholder={editingProviderAlias ? t('storage.placeholder.leaveBlank') : ''}
                 />
               </div>
             </div>
             <div className="form-row">
               <div className="form-field">
-                <span className="form-label">存储桶（Bucket）</span>
+                <span className="form-label">{t('storage.form.bucket')}</span>
                 <Input
+                  aria-label={t('storage.form.bucket')}
                   value={providerForm.bucket}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, bucket: v }))}
-                  placeholder="如 my-bucket"
+                  placeholder={t('storage.placeholder.bucket')}
                 />
               </div>
               <div className="form-field">
-                <span className="form-label">区域（Region）</span>
+                <span className="form-label">{t('storage.form.region')}</span>
                 <Input
+                  aria-label={t('storage.form.region')}
                   value={providerForm.region}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, region: v }))}
-                  placeholder="可选"
+                  placeholder={t('storage.placeholder.optional')}
                 />
               </div>
             </div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-              <span>使用 SSL</span>
+              <span>{t('storage.form.ssl')}</span>
               <Switch
+                aria-label={t('storage.form.ssl')}
                 checked={providerForm.useSSL}
                 onChange={(checked) => setProviderForm(prev => ({ ...prev, useSSL: checked }))}
               />
@@ -973,9 +992,10 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
 
         {/* 路由规则编辑弹窗 */}
         <Modal
-          title={editingRuleIndex !== null ? '编辑规则' : '添加规则'}
+          title={editingRuleIndex !== null ? t('storage.rule.edit') : t('storage.rule.add')}
           visible={ruleEditorVisible}
-          okText={editingRuleIndex !== null ? '保存' : '添加'}
+          okText={editingRuleIndex !== null ? t('storage.action.save') : t('storage.action.add')}
+          cancelText={t('common.cancel')}
           onCancel={() => setRuleEditorVisible(false)}
           onOk={handleRuleSubmit}
           confirmLoading={ruleEditorSubmitting}
@@ -987,19 +1007,21 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
         >
           <div className="form-grid">
             <div className="form-field">
-              <span className="form-label">规则名称</span>
+              <span className="form-label">{t('storage.form.ruleName')}</span>
               <Input
+                aria-label={t('storage.form.ruleName')}
                 value={ruleForm.name}
                 onChange={(v) => setRuleForm(prev => ({ ...prev, name: v }))}
-                placeholder="如 大文件走远端"
+                placeholder={t('storage.placeholder.ruleName')}
               />
             </div>
             <div className="form-field">
-              <span className="form-label">目标 Provider</span>
+              <span className="form-label">{t('storage.column.target')}</span>
               <Select
+                aria-label={t('storage.column.target')}
                 value={ruleForm.targetProvider}
                 onChange={(v) => setRuleForm(prev => ({ ...prev, targetProvider: String(v) }))}
-                placeholder="选择目标 Provider"
+                placeholder={t('storage.placeholder.target')}
               >
                 {providerAliases.map(alias => (
                   <Select.Option key={alias} value={alias}>{alias}</Select.Option>
@@ -1008,38 +1030,42 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
             </div>
             <div className="form-row">
               <div className="form-field">
-                <span className="form-label">最小文件大小（字节）</span>
+                <span className="form-label">{t('storage.form.minSize')}</span>
                 <InputNumber
+                  aria-label={t('storage.form.minSize')}
                   value={ruleForm.minFileSizeBytes}
                   onNumberChange={(v) => setRuleForm(prev => ({ ...prev, minFileSizeBytes: Number(v || 0) }))}
                   min={0}
-                  placeholder="0 表示不限"
+                  placeholder={t('storage.placeholder.noLimit')}
                 />
               </div>
               <div className="form-field">
-                <span className="form-label">最大文件大小（字节）</span>
+                <span className="form-label">{t('storage.form.maxSize')}</span>
                 <InputNumber
+                  aria-label={t('storage.form.maxSize')}
                   value={ruleForm.maxFileSizeBytes}
                   onNumberChange={(v) => setRuleForm(prev => ({ ...prev, maxFileSizeBytes: Number(v || 0) }))}
                   min={0}
-                  placeholder="0 表示不限"
+                  placeholder={t('storage.placeholder.noLimit')}
                 />
               </div>
             </div>
             <div className="form-field">
-              <span className="form-label">扩展名（逗号分隔，无点号）</span>
+              <span className="form-label">{t('storage.form.extension')}</span>
               <Input
+                aria-label={t('storage.form.extension')}
                 value={ruleForm.extensions}
                 onChange={(v) => setRuleForm(prev => ({ ...prev, extensions: v }))}
-                placeholder="如 mp4, mkv, avi"
+                placeholder={t('storage.placeholder.extension')}
               />
             </div>
             <div className="form-field">
-              <span className="form-label">MIME 前缀（逗号分隔）</span>
+              <span className="form-label">{t('storage.form.mime')}</span>
               <Input
+                aria-label={t('storage.form.mime')}
                 value={ruleForm.mimePrefixes}
                 onChange={(v) => setRuleForm(prev => ({ ...prev, mimePrefixes: v }))}
-                placeholder="如 video/, image/"
+                placeholder={t('storage.placeholder.mime')}
               />
             </div>
           </div>

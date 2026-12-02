@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { Button, Tooltip } from '@douyinfe/semi-ui';
 import { IconClose, IconCrop, IconTick } from '@douyinfe/semi-icons';
@@ -76,6 +77,7 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
   actions,
   onSelectionChange,
 }) => {
+  const { t } = useI18n();
   const dragRef = React.useRef<{
     mode: CropDragMode;
     pointerId: number;
@@ -145,28 +147,28 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
         <div className="image-crop-toolbar">
           <div className="image-crop-title">
             <IconCrop />
-            <span>裁剪</span>
+            <span>{t('viewer.image.crop')}</span>
           </div>
           <div className="image-crop-actions">
-            <Tooltip content="取消" position="bottom">
+            <Tooltip content={t('common.cancel')} position="bottom">
               <Button
                 className="image-crop-action"
                 theme="borderless"
                 type="tertiary"
                 icon={<IconClose />}
                 onClick={actions.onCancel}
-                aria-label="取消裁剪"
+                aria-label={t('viewer.image.cancelCrop')}
                 disabled={applying}
               />
             </Tooltip>
-            <Tooltip content="保存副本" position="bottom">
+            <Tooltip content={t('viewer.action.saveCopy')} position="bottom">
               <Button
                 className="image-crop-action primary"
                 theme="solid"
                 type="primary"
                 icon={<IconTick />}
                 onClick={actions.onApply}
-                aria-label="保存裁剪副本"
+                aria-label={t('viewer.image.saveCrop')}
                 loading={applying}
               />
             </Tooltip>

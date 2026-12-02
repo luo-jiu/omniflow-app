@@ -51,6 +51,8 @@ import {
 import { isLibraryWorkspaceRoute } from '@/features/file-viewer/utils/media-route';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { useLiveI18n } from '@/shared/i18n/react';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { useImageWheelGesture } from '@/features/file-viewer/hooks/use-image-wheel-gesture';
 import { useCardGridZoom } from '@/hooks/useCardGridZoom';
@@ -483,6 +485,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
+  const { t, translate } = useLiveI18n();
   const { registerGalleryGridReturn } = useLibraryWorkspaceControls();
   const title = useMemo(() => normalizeGalleryTitle(fileName), [fileName]);
   const galleryScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
@@ -1502,27 +1505,27 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 
   const enterCropMode = useCallback(() => {
     if (!activeItem || activeItem.kind !== 'image' || !activeDisplayUrl) {
-      Toast.warning('图片尚未加载完成');
+      Toast.warning(translate('viewer.image.notLoaded'));
       return;
     }
     if (imageRotateSteps !== 0) {
-      Toast.warning('请先重置旋转后再裁剪');
+      Toast.warning(translate('viewer.image.cropRotated'));
       return;
     }
     if (imageNaturalSize.width <= 0 || imageNaturalSize.height <= 0) {
-      Toast.warning('图片尚未加载完成');
+      Toast.warning(translate('viewer.image.notLoaded'));
       return;
     }
     const nextBounds = getDisplayedImageBounds(imageStageRef.current, detailImageRef.current);
     if (!isCropBoundsUsable(nextBounds)) {
-      Toast.warning('当前可裁剪区域过小');
+      Toast.warning(translate('viewer.image.cropSmall'));
       return;
     }
     setIsImageDragging(false);
     setCropBounds(nextBounds);
     setCropSelection(createDefaultCropSelection(nextBounds));
     setCropMode(true);
-  }, [activeDisplayUrl, activeItem, imageNaturalSize.height, imageNaturalSize.width, imageRotateSteps]);
+  }, [activeDisplayUrl, activeItem, imageNaturalSize.height, imageNaturalSize.width, imageRotateSteps, translate]);
 
   const openMediaContextMenu = useCallback((event: React.MouseEvent, item: GalleryMediaItem, fromDetail: boolean) => {
     if (libraryId === null) return;
@@ -1530,7 +1533,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     if (!fromDetail) {
       menuItems.push(
         {
-          key: 'preview', label: '在图集中预览', actionIcon: 'open',
+          key: 'preview', label: t('viewer.gallery.preview'), actionIcon: 'open',
           onClick: () => {
             const index = itemsRef.current.findIndex(candidate => candidate.id === item.id);
             if (index !== -1) openDetail(index);
@@ -1544,39 +1547,48 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         && imageNaturalSize.width > 0 && imageNaturalSize.height > 0
         && isCropBoundsUsable(getDisplayedImageBounds(imageStageRef.current, detailImageRef.current));
       menuItems.push(
-        { key: 'reset-view', label: '重置视图', actionIcon: 'reset-view', onClick: resetImageView },
-        { key: 'rotate-right', label: '顺时针旋转 90°', actionIcon: 'rotate-right', onClick: rotateImage },
-        { key: 'crop', label: '裁剪为副本', actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
+        { key: 'reset-view', label: t('viewer.image.reset'), actionIcon: 'reset-view', onClick: resetImageView },
+        { key: 'rotate-right', label: t('viewer.gallery.rotateRight'), actionIcon: 'rotate-right', onClick: rotateImage },
+        { key: 'crop', label: t('viewer.image.cropCopy'), actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
         { key: 'image-tools-divider', type: 'divider' },
       );
     }
     menuItems.push(
       {
-        key: 'download', label: '下载原文件', actionIcon: 'download',
+        key: 'download', label: t('viewer.gallery.downloadOriginal'), actionIcon: 'download',
         onClick: async () => {
           const generation = previewGenerationRef.current;
           const isCurrent = () => activeRef.current && isPreviewGenerationCurrent(generation);
-          const directory = await pickDownloadDirectoryFromDesktop();
-          if (directory.canceled || !directory.directoryPath || !isCurrent()) return;
-          const url = await getFileLink(item.id, libraryId);
-          if (!isCurrent()) return;
-          if (!url) throw new Error('无法获取原文件访问地址');
-          await downloadUrlToDesktopPath(url, directory.directoryPath, item.title);
-          if (isCurrent()) Toast.success(`下载完成：${item.title}`);
+          try {
+            const directory = await pickDownloadDirectoryFromDesktop();
+            if (directory.canceled || !directory.directoryPath || !isCurrent()) return;
+            const url = await getFileLink(item.id, libraryId);
+            if (!isCurrent()) return;
+            if (!url) {
+              Toast.error(translate('media.download.fileLinkMissing'));
+              return;
+            }
+            await downloadUrlToDesktopPath(url, directory.directoryPath, item.title);
+            if (isCurrent()) Toast.success(translate('files.feedback.downloaded', { name: item.title }));
+          } catch (error) {
+            if (!isCurrent()) return;
+            runtimeLogger.error('下载图集原文件失败:', error);
+            Toast.error(localizeApiError(error, translate, translate('media.download.failed')));
+          }
         },
       },
       {
-        key: 'locate-in-tree', label: '在目录树中定位', actionIcon: 'locate-in-tree',
+        key: 'locate-in-tree', label: t('media.menu.locate'), actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: item.id }),
       },
       {
-        key: 'props', label: '属性', actionIcon: 'props',
+        key: 'props', label: t('files.menu.properties'), actionIcon: 'props',
         onClick: async () => { await showNodeProperties({ id: item.id, label: item.title }); },
       },
       ...(!fromDetail || item.kind === 'image' ? fileLabelMenuItems(libraryId, item.id, item.title) : []),
     );
     openMenu(event, menuItems);
-  }, [activeDisplayUrl, enterCropMode, fileLabelMenuItems, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties]);
+  }, [activeDisplayUrl, enterCropMode, fileLabelMenuItems, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties, t, translate]);
 
   const applyCrop = useCallback(async () => {
     if (cropApplying || !activeItem || activeItem.kind !== 'image' || !activeDisplayUrl || !cropSelection || !folderNodeId || !libraryId) {
@@ -1584,7 +1596,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     }
     const imageRect = getImageRectInContainer(imageStageRef.current, detailImageRef.current);
     if (!imageRect) {
-      Toast.warning('无法读取图片位置');
+      Toast.warning(translate('viewer.image.cropPositionUnavailable'));
       return;
     }
 
@@ -1623,17 +1635,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         });
         setActiveIndex(index => (index === null ? index : index + 1));
       }
-      Toast.success('已保存裁剪副本');
+      Toast.success(translate('viewer.image.cropSaved'));
       setCropMode(false);
       setCropBounds(null);
       setCropSelection(null);
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error('图集保存裁剪图片失败:', error);
-      Toast.error(error?.message || '保存裁剪副本失败');
+      Toast.error(localizeApiError(error, translate, translate('viewer.image.cropFailed')));
     } finally {
       setCropApplying(false);
     }
-  }, [activeDisplayUrl, activeIndex, activeItem, cropApplying, cropSelection, folderNodeId, imageNaturalSize, libraryId]);
+  }, [activeDisplayUrl, activeIndex, activeItem, cropApplying, cropSelection, folderNodeId, imageNaturalSize, libraryId, translate]);
 
   const getImageDisplayUrl = useCallback((item: GalleryMediaItem): string => {
     if (item.kind !== 'image') return '';
@@ -1768,7 +1780,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                 const attempt = usesOriginal ? imageLoadAttempts.get(item.id) : undefined;
                 const revision = attempt?.revision ?? 0;
                 const failed = thumbnail?.status === 'failed' || attempt?.status === 'failed';
-                const retryLabel = `重试加载 ${item.title}`;
+                const retryLabel = failed ? t('viewer.gallery.retryImage', { name: item.title }) : undefined;
                 return (
                   <button
                     key={item.id}
@@ -1776,7 +1788,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     className="gallery-card"
                     data-file-label-node-id={item.id}
                     hidden={index < gridWindow.startIndex || index >= gridWindow.endIndex}
-                    aria-label={failed ? retryLabel : undefined}
+                    aria-label={retryLabel}
                     aria-busy={thumbnail?.status === 'loading' || attempt?.status === 'requesting' || undefined}
                     onClick={() => {
                       if (thumbnail?.status === 'failed') retryThumbnail(item.id);
@@ -1786,7 +1798,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     onPointerEnter={() => prefetchFileLabels(item.id)}
                     onFocus={() => prefetchFileLabels(item.id)}
                     onContextMenu={event => openMediaContextMenu(event, item, false)}
-                    title={failed ? retryLabel : item.title}
+                    title={retryLabel ?? item.title}
                   >
                     <span className={`gallery-thumb ${item.kind} ${isLoaded ? 'loaded' : ''}`}>
                       {failed ? (
@@ -1832,6 +1844,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     </div>
   );
 
+  const activeImageRetryLabel = activeItem && activeImageAttempt?.status === 'failed'
+    ? t('viewer.gallery.retryImage', { name: activeItem.title })
+    : undefined;
+
   const renderImageDetail = (item: GalleryMediaItem) => (
     <div
       ref={imageStageRef}
@@ -1874,8 +1890,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         <button
           type="button"
           className="gallery-tool-button"
-          title={`重试加载 ${item.title}`}
-          aria-label={`重试加载 ${item.title}`}
+          title={activeImageRetryLabel}
+          aria-label={activeImageRetryLabel}
           onMouseDown={event => event.stopPropagation()}
           onClick={() => retryImage(item)}
         >
@@ -1982,24 +1998,24 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             <OutlineIcon name="chevron-right" inheritColor />
           </button>
         </div>
-        <footer className="gallery-footer gallery-detail-footer" aria-label="图集预览工具栏">
+        <footer className="gallery-footer gallery-detail-footer" aria-label={t('viewer.gallery.toolbar')}>
           {cropMode ? (
             <div className="gallery-detail-navigation gallery-crop-label">
               <OutlineIcon name="crop" variant="rounded" inheritColor />
-              裁剪
+              {t('viewer.image.crop')}
             </div>
           ) : (
-            <div className="gallery-detail-navigation" role="group" aria-label="图集导航">
+            <div className="gallery-detail-navigation" role="group" aria-label={t('viewer.gallery.navigation')}>
               {!registerGalleryGridReturn && (
                 <button type="button" className="gallery-tool-button gallery-back-button" onClick={closeDetail}>
                   <OutlineIcon name="back" inheritColor />
-                  返回图集
+                  {t('viewer.gallery.back')}
                 </button>
               )}
-              <span className="gallery-position" title="图集位置">{activeIndex + 1} / {items.length}</span>
+              <span className="gallery-position" title={t('viewer.gallery.position')}>{activeIndex + 1} / {items.length}</span>
             </div>
           )}
-          <div className="gallery-image-tools" role="group" aria-label={cropMode ? '裁剪操作' : '媒体操作'}>
+          <div className="gallery-image-tools" role="group" aria-label={t(cropMode ? 'viewer.gallery.cropActions' : 'viewer.gallery.mediaActions')}>
             {!cropMode && (
               <Tooltip content="媒体详情" position="top">
                 <button
@@ -2016,38 +2032,38 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
               <>
                 {!cropMode && (
                   <>
-                    <Tooltip content="重置视图" position="top">
+                    <Tooltip content={t('viewer.image.reset')} position="top">
                       <button
                         type="button"
                         className="gallery-tool-button"
                         onClick={resetImageView}
-                        aria-label="重置视图"
+                        aria-label={t('viewer.image.reset')}
                       >
                         <OutlineIcon name="reset-view" variant="rounded" inheritColor />
                       </button>
                     </Tooltip>
-                    <Tooltip content="顺时针旋转 90°" position="top">
+                    <Tooltip content={t('viewer.gallery.rotateRight')} position="top">
                       <button
                         type="button"
                         className="gallery-tool-button"
                         onClick={rotateImage}
-                        aria-label="顺时针旋转 90°"
+                        aria-label={t('viewer.gallery.rotateRight')}
                       >
                         <OutlineIcon name="rotate-right" variant="rounded" inheritColor />
                       </button>
                     </Tooltip>
                   </>
                 )}
-                <Tooltip content={cropMode ? '取消裁剪' : '裁剪为副本'} position="top">
+                <Tooltip content={t(cropMode ? 'viewer.image.cancelCrop' : 'viewer.image.cropCopy')} position="top">
                   <button
                     type="button"
                     className={cropMode ? 'gallery-tool-button gallery-crop-button' : 'gallery-tool-button'}
                     onClick={cropMode ? cancelCropMode : enterCropMode}
-                    aria-label={cropMode ? '取消裁剪' : '裁剪为副本'}
+                    aria-label={t(cropMode ? 'viewer.image.cancelCrop' : 'viewer.image.cropCopy')}
                     disabled={cropApplying}
                   >
                     <OutlineIcon name={cropMode ? 'close' : 'crop'} variant="rounded" inheritColor />
-                    {cropMode ? '取消' : null}
+                    {cropMode ? t('common.cancel') : null}
                   </button>
                 </Tooltip>
                 {cropMode ? (
@@ -2055,15 +2071,15 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     type="button"
                     className="gallery-crop-button gallery-crop-save"
                     onClick={applyCrop}
-                    aria-label="保存裁剪副本"
+                    aria-label={t('viewer.image.saveCrop')}
                     aria-busy={cropApplying || undefined}
                     disabled={cropApplying}
                   >
                     <OutlineIcon name="confirm" variant="rounded" inheritColor />
-                    {cropApplying ? '正在保存' : '保存副本'}
+                    {t(cropApplying ? 'viewer.gallery.saving' : 'viewer.action.saveCopy')}
                   </button>
                 ) : (
-                  <span className="gallery-tool-readout" title={`缩放 ${zoomText}`}>
+                  <span className="gallery-tool-readout" title={t('viewer.gallery.zoom', { value: zoomText })}>
                     <OutlineIcon name="search" inheritColor />
                     {zoomText}
                   </span>

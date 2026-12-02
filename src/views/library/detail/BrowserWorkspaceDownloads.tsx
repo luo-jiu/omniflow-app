@@ -7,6 +7,7 @@ import type { TreeLocateNodeDetail } from '@/features/file-explorer/services/tre
 import type { BrowserDownloadAction } from '@/service/overlay/types';
 import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
 import type { BrowserDownloadItem } from '@/features/embedded-browser/downloads/types';
+import { useI18n } from '@/shared/i18n/react';
 
 interface Props {
   libraryId: number;
@@ -37,6 +38,7 @@ function acceptsDirectory(item?: BrowserDownloadItem) {
 export default function BrowserWorkspaceDownloads({
   libraryId, preferenceKey, buttonHost, pickerId, onPickerChange, onReveal, onImportSuccess, host,
 }: Props) {
+  const { t } = useI18n();
   const { items, chooseTarget, clearTarget, retryImport, saveToDesktop, discard, cancelDownload } =
     useEmbeddedBrowserDownloadImport(libraryId, { onImportSuccess });
   const selected = pickerId ? items.find(item => item.download.downloadId === pickerId) : undefined;
@@ -99,7 +101,7 @@ export default function BrowserWorkspaceDownloads({
           visible
           libraryId={libraryId}
           initialNodeId={initialNodeId}
-          title="选择下载文件的保存目录"
+          title={t('browser.download.destinationPicker')}
           onCancel={() => onPickerChange(null)}
           onConfirm={confirm}
         />

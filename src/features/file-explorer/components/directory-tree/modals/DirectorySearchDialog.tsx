@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useLayoutEffect, useRef } from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -70,6 +71,7 @@ const CloseSearchButton = styled.button`
 `;
 
 export default function DirectorySearchDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const backdropPressedRef = useRef(false);
@@ -85,7 +87,7 @@ export default function DirectorySearchDialog({ onClose }: { onClose: () => void
   return (
     <SearchDialog
       ref={dialogRef}
-      aria-label="搜索资料库"
+      aria-label={t('files.search.library')}
       onCancel={event => {
         event.preventDefault();
         onClose();
@@ -109,12 +111,12 @@ export default function DirectorySearchDialog({ onClose }: { onClose: () => void
         <SearchInput
           ref={inputRef}
           type="search"
-          aria-label="搜索资料库"
-          placeholder="搜索资料库"
+          aria-label={t('files.search.library')}
+          placeholder={t('files.search.library')}
           autoComplete="off"
           spellCheck={false}
         />
-        <CloseSearchButton type="button" aria-label="关闭搜索" onClick={onClose}>
+        <CloseSearchButton type="button" aria-label={t('files.search.close')} onClick={onClose}>
           <OutlineIcon name="close" variant="rounded" inheritColor />
         </CloseSearchButton>
       </SearchBar>

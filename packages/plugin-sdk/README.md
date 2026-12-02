@@ -15,7 +15,8 @@
 - `read(handle, offset, length, {signal})`：读取当前打开资源，返回字节、下一偏移、是否结束、内容版本。上限 64 KiB/块，普通文件实例 32 MiB 累计读取；目录实例每文件 32 MiB、累计 512 MiB。重复读也消耗预算。
 - `getSetting(key)` / `setSetting(key, value, expectedRevision, schemaVersion=1)`：仅当前插件 + 账号 + 库的设置；不存在时返回 null、初始 revision 为 0。写成功返回新 revision。
 - `getState()` / `setState(value, expectedRevision, schemaVersion=1)`：轻量阅读快照，额外按节点、viewer ID、内容版本隔离。插件主动上报快照，重载后读取最近成功写入值；强制终止不保证捕获最后一帧。
-- `subscribe(listener)`：主题和活动事件，返回取消订阅函数。主题只消费递增 revision；挂起时应取消读取，恢复时重新检查上下文。心跳由 SDK 自动处理。
+- `subscribe(listener)`：主题、活动与可选语言事件，返回取消订阅函数。主题只消费递增 revision；挂起时应取消读取，恢复时重新检查上下文。心跳由 SDK 自动处理。
+- `context().locale` 可返回 `{ locale: 'zh-CN' | 'en-US', revision: number }`。调用 `context({ watchLocale: true })` 后，已就绪的插件还可通过 `subscribe` 收到 `type: 'locale'` 事件，事件的 `locale` 字段使用同一结构。插件收到较新 revision 时可以就地更新自身界面。旧宿主可能省略字段，插件可使用自己的默认语言。语言快照只涉及呈现，不改变能力、资源与阅读状态。
 - `dispose()`：幂等取消等待、释放事件订阅。迟到回包不再完成已取消请求。
 
 C1 独立实验的设置与阅读状态只保留在开发宿主内存，退出清空。C2 中阅读状态接入既有 Viewer Session 的 Warm/设备 Cold；D1 设置按插件、包指纹、账号与库持久化，各版本隔离，不跨设备同步。它们不修改节点正文、`viewMeta` 或 B2 Session owner。

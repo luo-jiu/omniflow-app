@@ -1,0 +1,18 @@
+{
+  "recent.title": "Recently opened",
+  "recent.listLabel": "Recently opened items in this library",
+  "recent.itemCount": "{count, plural, one {# item} other {# items}}",
+  "recent.loading": "Loading recently opened items…",
+  "recent.empty": "No recently opened items",
+  "recent.readFailed": "Couldn't load recently opened items",
+  "recent.open": "Open {name}",
+  "recent.moreActions": "More actions for {name}",
+  "recent.menuLabel": "Recently opened item actions",
+  "recent.remove": "Remove from recently opened",
+  "recent.removeFailed": "Couldn't remove the item. Try again.",
+  "recent.removed": "Removed “{name}” from recently opened",
+  "recent.undo": "Undo",
+  "recent.restoreFailed": "Couldn't restore the item. Try again.",
+  "recent.today": "Today, {time}",
+  "recent.yesterday": "Yesterday, {time}"
+}

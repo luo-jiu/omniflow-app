@@ -157,7 +157,7 @@ describe('directory drop upload', () => {
     await vi.waitFor(() => expect(mocks.openUploadConfirm).toHaveBeenCalledOnce());
     const [props, check] = mocks.openUploadConfirm.mock.calls[0];
     expect(props.fileSummaries).toEqual([{ name: 'photo.jpg', size: staged.file.size, relativePath: 'photo.jpg' }]);
-    await expect(check('fixture-provider')).resolves.toEqual({ available: false, message: '存储桶不可用' });
+    await expect(check('fixture-provider')).resolves.toEqual({ available: false, message: '存储桶不可用', reason: 'unavailable' });
     expect(mocks.runDirectUpload).not.toHaveBeenCalled();
     expect(mocks.cleanup).not.toHaveBeenCalled();
     await expect(check('fallback-provider')).resolves.toEqual({ available: true });

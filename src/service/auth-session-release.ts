@@ -5,6 +5,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 export interface ClearAuthSessionOptions {
   redirectToLogin?: boolean;
   reason?: string;
+  expectedSession?: { token: string | null; username: string | null };
 }
 
 type AuthSessionWorkspaceDisposer = (options: Required<Pick<ClearAuthSessionOptions, 'reason'>>) => Promise<void> | void;
@@ -100,10 +101,15 @@ export function listenAuthSessionCleared(listener: () => void) {
 }
 
 export async function clearAuthSessionAndDisposeWorkspaces(options: ClearAuthSessionOptions = {}) {
+  const expected = options.expectedSession;
+  const sessionIsCurrent = () => !expected || (expected.token === auth.getToken() && expected.username === auth.getUsername());
+  if (!sessionIsCurrent()) return;
   const reason = options.reason || 'auth session cleared';
   disposeAuthSessionRuntimes();
   await flushWindowTextDrafts();
+  if (!sessionIsCurrent()) return;
   await disposeWorkspaces(reason);
+  if (!sessionIsCurrent()) return;
   clearAuthState();
   if (options.redirectToLogin) {
     redirectToLoginIfNeeded();

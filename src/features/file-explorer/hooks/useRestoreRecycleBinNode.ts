@@ -5,6 +5,7 @@ import { useViewerAccountScope } from '@/features/file-viewer/session';
 import { fetchNodeDetailById, getLibraryRootNodeId, restoreNodeAndChildren, type RecycleBinItem } from '../services/file.api';
 import { notifyLibraryNodesMutated } from '../services/node-mutation-events';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { getTrashTranslator, showTrashError } from '../trash-presentation';
 
 export function useRestoreRecycleBinNode(libraryId: number, onRestored: (nodeId: number) => void) {
   const accountScope = useViewerAccountScope();
@@ -23,14 +24,14 @@ export function useRestoreRecycleBinNode(libraryId: number, onRestored: (nodeId:
     try {
       if (!await restoreNodeAndChildren(item.id, libraryId)) throw new Error('恢复未成功');
     } catch (error) {
-      if (isCurrent()) Toast.error(error instanceof Error ? error.message : '恢复失败');
+      if (isCurrent()) showTrashError(error, 'trash.restoreFailed');
       return;
     }
     // A committed restore remains successful even when its follow-up reads fail.
     notifyLibraryNodesMutated({ accountScope, backendScope, libraryId, affectedParentIds: [] });
     if (!isCurrent()) return;
     onRestored(item.id);
-    Toast.success('已恢复');
+    Toast.success(getTrashTranslator()('trash.restored'));
     try {
       const node = await fetchNodeDetailById(item.id);
       if (!isCurrent()) return;
@@ -47,7 +48,7 @@ export function useRestoreRecycleBinNode(libraryId: number, onRestored: (nodeId:
       } catch (refreshError) {
         runtimeLogger.warn('节点已恢复，但目录刷新失败', refreshError);
       }
-      if (isCurrent()) Toast.warning('已恢复，但目录信息刷新不完整，请刷新目录');
+      if (isCurrent()) Toast.warning(getTrashTranslator()('trash.restoreRefreshWarning'));
     }
   }, [accountScope, identity, libraryId, onRestored]);
 }

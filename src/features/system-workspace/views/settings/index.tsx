@@ -3,7 +3,7 @@ import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
-import { Button, Input, Select, Switch, Toast } from '@douyinfe/semi-ui';
+import { Button, Input, Switch, Toast } from '@douyinfe/semi-ui';
 import { useAuth } from '@/hooks/useAuth';
 import { getFileTreeShowSuffix, setFileTreeShowSuffix } from '@/utils/fileTreeSettings';
 import {
@@ -13,15 +13,12 @@ import {
   setAutoImportWatchDirectory,
 } from '@/features/file-explorer/auto-import/settings';
 import { pickAutoImportDirectoryFromDesktop } from '@/features/file-explorer/services/desktop-auto-import.api';
-import { updateCurrentUserProfile, type UserProfile } from '@/features/user/services/user.api';
-import {
-  getAppLanguage,
-  mergeUserPreferencesIntoExt,
-  resolveUserPreferences,
-  setAppLanguage,
-  type AppLanguage,
-  type UserPreferences,
-} from '@/features/user/preferences/user-preferences';
+import { resolveUserPreferences, type UserPreferences } from '@/features/user/preferences/user-preferences';
+import { useSaveUserPreferences } from '@/features/user/preferences/useSaveUserPreferences';
+import { AppLanguageSetting } from '@/features/user/preferences/AppLanguageSetting';
+import { useI18n } from '@/shared/i18n/react';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { getTranslator } from '@/shared/i18n';
 import {
   getLocalChromeBookmarkImportHint,
   importChromeBookmarksFromText,
@@ -262,19 +259,12 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
   const rememberCategory = useCallback((id: string) => { lastCategory.current = id; }, []);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [themePreviewOpen, setThemePreviewOpen] = useState(false);
-  const { user, setUserInfo } = useAuth();
-  const userRef = useRef(user);
-  const userExtRef = useRef<string | undefined>(user?.ext);
-  const persistQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
-  const [language, setLanguage] = useState<AppLanguage>(() => getAppLanguage());
+  const { user } = useAuth();
+  const { t } = useI18n();
+  const savePreferences = useSaveUserPreferences();
   const [showFileSuffix, setShowFileSuffix] = useState<boolean>(() => getFileTreeShowSuffix());
   const [autoImportEnabled, setAutoImportEnabledState] = useState<boolean>(() => getAutoImportEnabled());
   const [autoImportWatchDirectory, setAutoImportWatchDirectoryState] = useState<string>(() => getAutoImportWatchDirectory());
-
-  useEffect(() => {
-    userRef.current = user;
-    userExtRef.current = user?.ext;
-  }, [user]);
 
   useEffect(() => {
     if (!user) {
@@ -282,63 +272,15 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
     }
 
     const preferences = resolveUserPreferences(user.ext);
-    setLanguage(preferences.language);
     setShowFileSuffix(preferences.fileTreeShowSuffix);
     setAutoImportEnabledState(preferences.autoImportEnabled);
     setAutoImportWatchDirectoryState(preferences.autoImportWatchDirectory);
   }, [user]);
 
-  const syncAuthUser = (profile: UserProfile) => {
-    const currentUser = userRef.current;
-    setUserInfo({
-      ...(currentUser || {}),
-      id: profile.id,
-      username: profile.username,
-      nickname: profile.nickname || currentUser?.nickname || profile.username,
-      avatar: profile.avatar || currentUser?.avatar,
-      ext: profile.ext || undefined,
-      email: profile.email ?? currentUser?.email,
-      phone: profile.phone ?? currentUser?.phone,
-    });
-  };
-
-  const persistPreferences = async (patch: UserPreferences, successMessage?: string) => {
-    const currentUser = userRef.current;
-    if (!currentUser) {
-      return true;
-    }
-
-    const ownerUserID = currentUser.id;
-    const nextExt = mergeUserPreferencesIntoExt(userExtRef.current, patch);
-    userExtRef.current = nextExt;
-
-    const runPersist = async () => {
-      if (userRef.current?.id !== ownerUserID) {
-        return false;
-      }
-
-      try {
-        const nextProfile = await updateCurrentUserProfile({ ext: nextExt });
-        if (userRef.current?.id !== ownerUserID) {
-          return false;
-        }
-        userExtRef.current = nextProfile.ext || nextExt;
-        syncAuthUser(nextProfile);
-        if (successMessage) {
-          Toast.success(successMessage);
-        }
-        return true;
-      } catch (error: any) {
-        if (userRef.current?.id === ownerUserID) {
-          Toast.warning(error?.message || '本地已生效，云端保存失败');
-        }
-        return false;
-      }
-    };
-
-    const queuedPersist = persistQueueRef.current.then(runPersist, runPersist);
-    persistQueueRef.current = queuedPersist;
-    return queuedPersist;
+  const persistPreferences = async (patch: UserPreferences) => {
+    const saved = await savePreferences(patch);
+    if (!saved) Toast.warning(getTranslator(getCurrentAppLanguage())('preferences.saveFailed'));
+    return saved;
   };
 
   const persistAutoImportWatchDirectory = async (value: string) => {
@@ -355,10 +297,10 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       }
       const saved = await persistAutoImportWatchDirectory(directoryPath);
       if (saved) {
-        Toast.success('已更新监听目录');
+        Toast.success(getTranslator(getCurrentAppLanguage())('shell.settings.watchDirectorySaved'));
       }
-    } catch (error: any) {
-      Toast.error(error?.message || '选择监听目录失败');
+    } catch {
+      Toast.error(getTranslator(getCurrentAppLanguage())('shell.settings.watchDirectoryFailed'));
     }
   };
 
@@ -374,9 +316,9 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
         ? `chrome-local:${picked.filePath || getLocalChromeBookmarkImportHint()}`
         : `chrome-file:${picked.filePath || 'selected-file'}`;
       const result = await importChromeBookmarksFromText(picked.content, source);
-      Toast.success(`已导入 ${result.importedCount} 条书签`);
-    } catch (error: any) {
-      Toast.error(error?.message || '导入 Chrome 书签失败');
+      Toast.success(getTranslator(getCurrentAppLanguage())('shell.settings.bookmarksImported', { count: result.importedCount }));
+    } catch {
+      Toast.error(getTranslator(getCurrentAppLanguage())('shell.settings.importFailed'));
     }
   };
 
@@ -407,7 +349,7 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       <SettingsDropdownStyle />
       <SettingsSections initialCategory={lastCategory.current} onCategoryChange={rememberCategory}>
       <section data-settings-section="appearance" aria-labelledby="settings-appearance-title">
-        <h2 className="settings-section-title" id="settings-appearance-title">外观</h2>
+        <h2 className="settings-section-title" id="settings-appearance-title">{t('shell.settings.appearance')}</h2>
         <AppearanceSettings
           onModeSaved={(mode) => { void persistPreferences({ theme: mode }); }}
           onOpenPreview={() => {
@@ -418,45 +360,23 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       </section>
 
       <section data-settings-section="general" aria-labelledby="settings-general-title">
-      <h2 className="settings-section-title" id="settings-general-title">通用</h2>
-      <div className="setting-item">
-        <div>
-          <div className="setting-title">默认语言</div>
-          <div className="setting-desc">选择界面显示的语言</div>
-        </div>
-        <Select
-          value={language}
-          style={{ width: 125 }}
-          size="small"
-          className="language-select"
-          dropdownClassName="settings-language-dropdown"
-          getPopupContainer={getAppPopupContainer}
-          onChange={(value) => {
-            const nextLanguage = value as AppLanguage;
-            setLanguage(nextLanguage);
-            setAppLanguage(nextLanguage);
-            void persistPreferences({ language: nextLanguage });
-          }}
-        >
-          <Select.Option value="zh-CN">简体中文</Select.Option>
-          <Select.Option value="en-US">English</Select.Option>
-        </Select>
-      </div>
+      <h2 className="settings-section-title" id="settings-general-title">{t('shell.settings.general')}</h2>
+      <AppLanguageSetting getPopupContainer={getAppPopupContainer} />
       </section>
 
       <section data-settings-section="personalization" aria-labelledby="settings-personalization-title">
-        <h2 className="settings-section-title" id="settings-personalization-title">个性化</h2>
+        <h2 className="settings-section-title" id="settings-personalization-title">{t('shell.settings.personalization')}</h2>
         <FileLabelOpenSetting />
         <BuiltInMenuSetting />
       </section>
 
       <section data-settings-section="files" aria-labelledby="settings-files-title">
-      <h2 className="settings-section-title" id="settings-files-title">文件与存储</h2>
+      <h2 className="settings-section-title" id="settings-files-title">{t('shell.settings.files')}</h2>
       <DirectoryTreeIndentSetting />
       <div className="setting-item">
         <div>
-          <div className="setting-title">目录树显示文件后缀</div>
-          <div className="setting-desc">开启后，文件节点会显示扩展名（如 .txt、.jpg）</div>
+          <div className="setting-title">{t('shell.settings.fileExtensions')}</div>
+          <div className="setting-desc">{t('shell.settings.fileExtensionsHelp')}</div>
         </div>
         <Switch
           size="small"
@@ -471,8 +391,8 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
       <div className="setting-item">
         <div>
-          <div className="setting-title">自动导入下载目录</div>
-          <div className="setting-desc">监控指定目录并自动加入上传队列（目标：当前库根目录）</div>
+          <div className="setting-title">{t('shell.settings.autoImport')}</div>
+          <div className="setting-desc">{t('shell.settings.autoImportHelp')}</div>
         </div>
         <Switch
           size="small"
@@ -487,14 +407,14 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
       <div className="setting-item">
         <div>
-          <div className="setting-title">监听目录路径</div>
-          <div className="setting-desc">未指定时将使用默认路径（下载目录/Omniflow Inbox）</div>
+          <div className="setting-title">{t('shell.settings.watchDirectory')}</div>
+          <div className="setting-desc">{t('shell.settings.watchDirectoryHelp')}</div>
         </div>
         <div className="setting-control-group">
           <Input
             className="setting-path-input"
             value={autoImportWatchDirectory}
-            placeholder="未设置（默认：下载目录/Omniflow Inbox）"
+            placeholder={t('shell.settings.watchDirectoryPlaceholder')}
             onChange={(value) => {
               setAutoImportWatchDirectoryState(value);
             }}
@@ -509,53 +429,53 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
               void handlePickAutoImportDirectory();
             }}
           >
-            选择
+            {t('shell.settings.choose')}
           </Button>
         </div>
       </div>
 
       <div className="setting-item">
         <div>
-          <div className="setting-title">标签管理</div>
-          <div className="setting-desc">管理标签场景、颜色、排序和启用状态</div>
+          <div className="setting-title">{t('shell.settings.tagManagement')}</div>
+          <div className="setting-desc">{t('shell.settings.tagManagementHelp')}</div>
         </div>
         <Button
           theme="borderless"
           onClick={() => onSettingsSectionChange?.('tags')}
           className="settings-action-btn manage"
         >
-          管理
+          {t('shell.settings.manage')}
         </Button>
       </div>
 
       <div className="setting-item">
         <div>
-          <div className="setting-title">存储管理</div>
-          <div className="setting-desc">管理多个存储 Provider 和文件分流规则</div>
+          <div className="setting-title">{t('shell.settings.storage')}</div>
+          <div className="setting-desc">{t('shell.settings.storageHelp')}</div>
         </div>
         <Button
           theme="borderless"
           onClick={() => onSettingsSectionChange?.('storage')}
           className="settings-action-btn manage"
         >
-          管理
+          {t('shell.settings.manage')}
         </Button>
       </div>
       </section>
 
       <section data-settings-section="browser" aria-labelledby="settings-browser-title">
-      <h2 className="settings-section-title" id="settings-browser-title">浏览器</h2>
+      <h2 className="settings-section-title" id="settings-browser-title">{t('shell.settings.browser')}</h2>
       <div className="setting-item">
         <div>
-          <div className="setting-title">浏览器打开映射</div>
-          <div className="setting-desc">为文件后缀绑定网站，支持目录树右键直接在浏览器模式打开</div>
+          <div className="setting-title">{t('shell.settings.browserMapping')}</div>
+          <div className="setting-desc">{t('shell.settings.browserMappingHelp')}</div>
         </div>
-        <Button theme="borderless" onClick={() => onSettingsSectionChange?.('browser-mappings')} className="settings-action-btn manage">管理</Button>
+        <Button theme="borderless" onClick={() => onSettingsSectionChange?.('browser-mappings')} className="settings-action-btn manage">{t('shell.settings.manage')}</Button>
       </div>
       <div className="setting-item">
         <div>
-          <div className="setting-title">导入 Chrome 书签</div>
-          <div className="setting-desc">支持导入本地书签文件，或手动选择任意 Chrome 导出的书签 JSON</div>
+          <div className="setting-title">{t('shell.settings.importChrome')}</div>
+          <div className="setting-desc">{t('shell.settings.importChromeHelp')}</div>
         </div>
         <div className="setting-control-group chrome-bookmark-actions">
           <Button
@@ -565,7 +485,7 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
             }}
             className="settings-action-btn manage"
           >
-            导入本地书签
+            {t('shell.settings.importLocal')}
           </Button>
           <Button
             theme="borderless"
@@ -574,19 +494,19 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
             }}
             className="settings-action-btn manage"
           >
-            指定文件导入
+            {t('shell.settings.importFile')}
           </Button>
         </div>
       </div>
       </section>
 
       <section data-settings-section="plugins" aria-labelledby="settings-plugins-title">
-      <h2 className="settings-section-title" id="settings-plugins-title">插件</h2>
-      <div className="setting-item"><div><div className="setting-title">插件管理</div><div className="setting-desc">安装本地插件、管理读取能力、停用和恢复</div></div><button type="button" className="settings-action-btn manage" onClick={() => setPluginsOpen(true)}>管理插件</button></div>
+      <h2 className="settings-section-title" id="settings-plugins-title">{t('shell.settings.plugins')}</h2>
+      <div className="setting-item"><div><div className="setting-title">{t('shell.settings.pluginsTitle')}</div><div className="setting-desc">{t('shell.settings.pluginsDescription')}</div></div><button type="button" className="settings-action-btn manage" onClick={() => setPluginsOpen(true)}>{t('shell.settings.managePlugins')}</button></div>
       </section>
 
       <section data-settings-section="about" aria-labelledby="settings-about-title">
-      <h2 className="settings-section-title" id="settings-about-title">关于与更新</h2>
+      <h2 className="settings-section-title" id="settings-about-title">{t('shell.settings.aboutUpdates')}</h2>
       <AppUpdateSettings />
       <div className="setting-desc">Omniflow App</div>
       </section>

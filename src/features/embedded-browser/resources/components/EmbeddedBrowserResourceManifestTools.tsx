@@ -1,3 +1,6 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import type {
@@ -65,6 +68,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
   resource,
   resources,
 }) => {
+  const { t, locale } = useI18n();
   const { toast: Toast, writeText } = useBrowserWindowFeedback();
   const [hlsAnalysis, setHlsAnalysis] = React.useState<HlsAnalysisState>({ loading: false });
   const [mpdAnalysis, setMpdAnalysis] = React.useState<MpdAnalysisState>({ loading: false });
@@ -87,15 +91,15 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           plan: result.plan,
           planText: result.planText,
         });
-        Toast.success('HLS 解析完成，下载计划 JSON 已复制');
+        Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.hlsCopied'));
       })
       .catch((error: any) => {
         setHlsAnalysis({
-          error: error?.message || 'HLS 解析失败',
+          error: error?.message || 'UNKNOWN_ERROR',
           keyVerificationLoading: false,
           loading: false,
         });
-        Toast.error(error?.message || 'HLS 解析失败');
+        Toast.error(getTranslator(getCurrentAppLanguage())('capture.manifest.hlsAnalyzeFailed'));
       });
   }, [Toast, writeText, resource]);
 
@@ -113,14 +117,14 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           plan: result.plan,
           planText: result.planText,
         });
-        Toast.success('MPD 解析完成，下载计划 JSON 已复制');
+        Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.mpdCopied'));
       })
       .catch((error: any) => {
         setMpdAnalysis({
-          error: error?.message || 'MPD 解析失败',
+          error: error?.message || 'UNKNOWN_ERROR',
           loading: false,
         });
-        Toast.error(error?.message || 'MPD 解析失败');
+        Toast.error(getTranslator(getCurrentAppLanguage())('capture.manifest.mpdAnalyzeFailed'));
       });
   }, [Toast, writeText, resource]);
 
@@ -146,31 +150,31 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           keyVerificationLoading: false,
         }));
         if (result.mediaAlreadyReadable) {
-          Toast.success('片段本身可读，不需要 key');
+          Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.keyNotNeeded'));
           return;
         }
         if (result.ok && result.candidate) {
-          Toast.success('已验证到可用 key');
+          Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.keyVerified'));
           return;
         }
         if (getEmbeddedBrowserHlsKeyVerificationTone(result) === 'danger') {
-          Toast.error(describeEmbeddedBrowserHlsKeyVerificationResult(result));
+          Toast.error(describeEmbeddedBrowserHlsKeyVerificationResult(result, getCurrentAppLanguage()));
           return;
         }
-        Toast.warning(describeEmbeddedBrowserHlsKeyVerificationResult(result));
+        Toast.warning(describeEmbeddedBrowserHlsKeyVerificationResult(result, getCurrentAppLanguage()));
       })
       .catch((error: any) => {
         setHlsAnalysis((previous) => ({
           ...previous,
           keyVerification: {
-            error: error?.message || 'key 验证失败',
+            error: error?.message,
             mediaAlreadyReadable: false,
             ok: false,
             reason: 'verify-failed',
           },
           keyVerificationLoading: false,
         }));
-        Toast.error(error?.message || 'key 验证失败');
+        Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.manifest.keyFailed'));
       });
   }, [Toast, hlsAnalysis.manifest, resource, resources]);
 
@@ -184,10 +188,10 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         if (result.cancelled) {
           return;
         }
-        Toast.success('HLS 已保存到本地');
+        Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.savedHls'));
       })
       .catch((error: any) => {
-        Toast.error(error?.message || 'HLS 保存失败');
+        Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.manifest.saveHlsFailed'));
       })
       .finally(() => {
         setHlsAnalysis((previous) => ({
@@ -207,10 +211,10 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         if (result.cancelled) {
           return;
         }
-        Toast.success('MPD 已保存到本地');
+        Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.savedMpd'));
       })
       .catch((error: any) => {
-        Toast.error(error?.message || 'MPD 保存失败');
+        Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.manifest.saveMpdFailed'));
       })
       .finally(() => {
         setMpdAnalysis((previous) => ({
@@ -230,9 +234,9 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         <div className="resource-hls-analysis">
           <div>
             <strong>HLS：</strong>
-            {hlsAnalysis.manifest.isMaster ? 'Master playlist' : 'Media playlist'}
+            {hlsAnalysis.manifest.isMaster ? t('capture.manifest.master') : t('capture.manifest.media')}
             {' · '}
-            {hlsAnalysis.manifest.isLive ? '直播' : '点播'}
+            {hlsAnalysis.manifest.isLive ? t('capture.manifest.live') : t('capture.manifest.recorded')}
           </div>
           <div>
             variants {hlsAnalysis.manifest.variants.length}
@@ -252,25 +256,25 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           ) : null}
           {hlsAnalysis.keyVerification ? (
             <div>
-              <strong>key 验证：</strong>
-              {describeEmbeddedBrowserHlsKeyVerificationResult(hlsAnalysis.keyVerification)}
+              <strong>{t('capture.manifest.keyVerification')}</strong>
+              {describeEmbeddedBrowserHlsKeyVerificationResult(hlsAnalysis.keyVerification, locale)}
               {(typeof hlsAnalysis.keyVerification.testedCandidateCount === 'number'
                 || typeof hlsAnalysis.keyVerification.testedSegmentCount === 'number')
-                ? `（已试 ${hlsAnalysis.keyVerification.testedCandidateCount ?? 0} 个候选，抽查 ${hlsAnalysis.keyVerification.testedSegmentCount ?? 0} 个分片）`
+                ? t('capture.manifest.keyStats', { candidates: hlsAnalysis.keyVerification.testedCandidateCount ?? 0, segments: hlsAnalysis.keyVerification.testedSegmentCount ?? 0 })
                 : ''}
             </div>
           ) : null}
         </div>
       ) : hlsAnalysis.error ? (
         <div className="resource-hls-analysis">
-          HLS 解析失败：{hlsAnalysis.error}
+          {t('capture.manifest.hlsAnalyzeFailed')}{locale === 'zh-CN' && hlsAnalysis.error !== 'UNKNOWN_ERROR' ? `：${hlsAnalysis.error}` : ''}
         </div>
       ) : null}
       {mpdAnalysis.manifest ? (
         <div className="resource-hls-analysis">
           <div>
             <strong>MPD：</strong>
-            {mpdAnalysis.manifest.hasDrm ? '检测到 DRM' : '未检测到 DRM'}
+            {mpdAnalysis.manifest.hasDrm ? t('capture.manifest.drmOn') : t('capture.manifest.drmOff')}
             {' · '}
             representations {mpdAnalysis.manifest.representations.length}
             {' · '}
@@ -291,7 +295,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         </div>
       ) : mpdAnalysis.error ? (
         <div className="resource-hls-analysis">
-          MPD 解析失败：{mpdAnalysis.error}
+          {t('capture.manifest.mpdAnalyzeFailed')}{locale === 'zh-CN' && mpdAnalysis.error !== 'UNKNOWN_ERROR' ? `：${mpdAnalysis.error}` : ''}
         </div>
       ) : null}
       <div className="resource-card-actions">
@@ -303,7 +307,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
               disabled={hlsAnalysis.saveLoading}
               onClick={handleSaveHls}
             >
-              {hlsAnalysis.saveLoading ? '保存中' : '保存 HLS'}
+              {hlsAnalysis.saveLoading ? t('capture.manifest.saving') : t('capture.manifest.saveHls')}
             </button>
             <button
               type="button"
@@ -311,7 +315,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
               disabled={hlsAnalysis.loading}
               onClick={handleAnalyzeHls}
             >
-              {hlsAnalysis.loading ? '解析中' : '解析 HLS'}
+              {hlsAnalysis.loading ? t('capture.manifest.analyzing') : t('capture.manifest.analyzeHls')}
             </button>
             {hlsAnalysis.planText ? (
               <button
@@ -319,11 +323,11 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 className="resource-card-btn"
                 onClick={() => {
                   void writeText(hlsAnalysis.planText || '').then(() => {
-                    Toast.success('下载计划 JSON 已复制');
+                    Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.copiedPlan'));
                   });
                 }}
               >
-                复制计划
+                {t('capture.manifest.copyPlan')}
               </button>
             ) : null}
             {hlsAnalysis.plan && onOpenHlsDownloadWorkspace ? (
@@ -334,7 +338,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                   onOpenHlsDownloadWorkspace(resource, hlsAnalysis.manifest!, hlsAnalysis.plan!);
                 }}
               >
-                送到工具页
+                {t('capture.manifest.openTools')}
               </button>
             ) : null}
             {hlsAnalysis.manifest?.keys.length ? (
@@ -344,7 +348,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 disabled={hlsAnalysis.keyVerificationLoading}
                 onClick={handleVerifyHlsKey}
               >
-                {hlsAnalysis.keyVerificationLoading ? '验证中' : '验证 key'}
+                {hlsAnalysis.keyVerificationLoading ? t('capture.manifest.verifying') : t('capture.manifest.verify')}
               </button>
             ) : null}
           </>
@@ -357,7 +361,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
               disabled={mpdAnalysis.saveLoading}
               onClick={handleSaveMpd}
             >
-              {mpdAnalysis.saveLoading ? '保存中' : '保存 MPD'}
+              {mpdAnalysis.saveLoading ? t('capture.manifest.saving') : t('capture.manifest.saveMpd')}
             </button>
             <button
               type="button"
@@ -365,7 +369,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
               disabled={mpdAnalysis.loading}
               onClick={handleAnalyzeMpd}
             >
-              {mpdAnalysis.loading ? '解析中' : '解析 MPD'}
+              {mpdAnalysis.loading ? t('capture.manifest.analyzing') : t('capture.manifest.analyzeMpd')}
             </button>
             {mpdAnalysis.planText ? (
               <button
@@ -373,11 +377,11 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 className="resource-card-btn"
                 onClick={() => {
                   void writeText(mpdAnalysis.planText || '').then(() => {
-                    Toast.success('下载计划 JSON 已复制');
+                    Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.copiedPlan'));
                   });
                 }}
               >
-                复制计划
+                {t('capture.manifest.copyPlan')}
               </button>
             ) : null}
             {mpdAnalysis.plan && onOpenMpdDownloadWorkspace ? (
@@ -388,7 +392,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                   onOpenMpdDownloadWorkspace(resource, mpdAnalysis.manifest!, mpdAnalysis.plan!);
                 }}
               >
-                送到工具页
+                {t('capture.manifest.openTools')}
               </button>
             ) : null}
           </>

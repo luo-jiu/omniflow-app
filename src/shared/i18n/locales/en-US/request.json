@@ -1,0 +1,19 @@
+{
+  "request.error.nameConflict": "An item with this name already exists in this folder.",
+  "request.error.libraryLocked": "This library is locked.",
+  "request.error.reference": "{message} Request ID: {requestId}",
+  "request.rename.failed": "Couldn't rename the item.",
+  "request.rename.succeeded": "Item renamed.",
+  "request.error.uploadFailed": "Try again.",
+  "request.error.uploadItemFailed": "Couldn't upload “{fileName}”. {detail}",
+  "request.library.invalid": "Library not found.",
+  "request.library.accessCheckFailed": "Couldn't check library access.",
+  "request.library.unlockFailed": "Couldn't unlock the library.",
+  "request.library.unavailable": "Couldn't open the library",
+  "request.library.verifyMac": "Verify your identity on this Mac to continue.",
+  "request.library.useOriginalMac": "Unlock the library on the Mac where it was locked.",
+  "request.library.back": "Back to libraries",
+  "request.library.verifying": "Verifying…",
+  "request.library.unlock": "Unlock library",
+  "request.library.retry": "Retry"
+}

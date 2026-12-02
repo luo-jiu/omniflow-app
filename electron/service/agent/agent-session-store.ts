@@ -1170,6 +1170,7 @@ export interface CreateAgentRunInput {
 export interface AgentRunUpdate {
   contextUsage?: AgentContextUsageSnapshot;
   currentStep?: string;
+  livePhase?: AgentRunSnapshot['livePhase'];
   error?: string;
   finishedAt?: string;
   status: AgentRunStatus;

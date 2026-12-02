@@ -429,6 +429,13 @@ interface Window {
     subscribe: (listener: (view: import('../src/features/appearance/theme-view').ThemeView) => void) => () => void;
   };
 
+  electronAccountPreferences?: import('../src/shared/account-preference-bridge').AccountPreferenceBridge;
+
+  electronLanguage?: {
+    publish: (locale: import('../src/shared/i18n/locale').AppLocale) => Promise<boolean>;
+    observe: (listener: (snapshot: import('../src/service/i18n/desktop-language.api').DesktopLanguageSnapshot | null) => void) => () => void;
+  };
+
   electronWindow: {
     setEditorsActive?: (active: boolean) => void;
     onFlushDrafts?: (flush: () => Promise<boolean>) => () => void;
@@ -501,15 +508,8 @@ interface Window {
   };
 
   electronSystemVideoHost?: {
-    onInit: (listener: (payload: {
-      src: string;
-      title: string;
-      currentTime: number;
-      duration?: number;
-      isPlaying: boolean;
-      volume: number;
-      muted: boolean;
-    }) => void) => () => void;
+    onInit: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowInitPayload) => void) => () => void;
+    onCopy: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCopy) => void) => () => void;
     onCommand: (listener: (payload: { type: 'play' } | { type: 'pause' } | { type: 'seek'; time: number }) => void) => () => void;
     reportReady: () => void;
     reportState: (payload: {

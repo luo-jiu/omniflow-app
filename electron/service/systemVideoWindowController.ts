@@ -1,13 +1,17 @@
 import { BrowserWindow, screen } from 'electron';
 import path from 'node:path';
+import { getTranslator, type AppLocale } from '../../src/shared/i18n';
 import type {
   SystemVideoWindowCommandPayload,
+  SystemVideoWindowCopy,
+  SystemVideoWindowInitPayload,
   SystemVideoWindowOpenPayload,
   SystemVideoWindowStatePayload,
 } from './systemVideoWindowTypes';
 
 type SystemVideoWindowControllerOptions = {
   getMainWindow: () => BrowserWindow | null;
+  getLocale?: () => AppLocale;
   onCreate?: (window: BrowserWindow) => void;
   preloadPath: string;
   rendererDist: string;
@@ -20,6 +24,7 @@ export type SystemVideoWindowController = {
   sendCommand: (payload: SystemVideoWindowCommandPayload) => boolean;
   markReady: (fromWebContents: Electron.WebContents) => void;
   updateState: (payload: SystemVideoWindowStatePayload) => void;
+  refreshLanguage: () => void;
   destroy: () => void;
 };
 
@@ -36,6 +41,19 @@ export function createSystemVideoWindowController(
   let readyPromise: Promise<boolean> | null = null;
   let settleReady: ((ready: boolean) => void) | null = null;
   let lastState: SystemVideoWindowStatePayload | null = null;
+  let videoTitle = '';
+
+  function getCopy(): SystemVideoWindowCopy {
+    const t = getTranslator(options.getLocale?.());
+    return { title: videoTitle || t('media.video.title'), closeLabel: t('media.video.close') };
+  }
+
+  function refreshLanguage() {
+    if (!videoWin || videoWin.isDestroyed() || !lastState) return;
+    const copy = getCopy();
+    videoWin.setTitle(copy.title);
+    videoWin.webContents.send('system-video-window:host:copy', copy);
+  }
 
   function ensureCreated(): BrowserWindow {
     if (videoWin && !videoWin.isDestroyed()) {
@@ -125,8 +143,11 @@ export function createSystemVideoWindowController(
       muted: payload.muted,
       ended: false,
     };
-    win.setTitle(payload.title || '视频');
-    win.webContents.send('system-video-window:host:init', payload);
+    videoTitle = payload.title;
+    const copy = getCopy();
+    const init: SystemVideoWindowInitPayload = { ...payload, copy };
+    win.setTitle(copy.title);
+    win.webContents.send('system-video-window:host:init', init);
     if (!win.isVisible()) {
       win.show();
     }
@@ -176,6 +197,7 @@ export function createSystemVideoWindowController(
     sendCommand,
     markReady,
     updateState,
+    refreshLanguage,
     destroy,
   };
 }

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { getTranslator } from '@/shared/i18n';
 import { openOverlaySession } from '@/service/overlay/overlay.api';
 import type { CreateFileOverlayProps, CreateFileResult, OverlayStorageProvider } from '@/service/overlay/types';
+import { ApiResponseError } from '@/service/request/api-error';
+import { getApiFailureMessageKey } from '@/service/request/localize-api-error';
 import { fetchProviders } from '@/features/storage-config/services/storage-config.api';
 import { resourceMonitorProbeRuntime } from '@/features/resource-monitor/services/resource-monitor-runtime';
 import {
@@ -33,7 +37,7 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
   return useCallback(async (parentId: number) => {
     if (busyRef.current) return null;
     if (!Number.isFinite(parentId) || parentId <= 0) {
-      Toast.warning('目录根节点初始化中，请稍后重试');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('files.feedback.rootPending'));
       return null;
     }
     busyRef.current = true;
@@ -41,7 +45,7 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
     const isCurrent = () => scopeRef.current === scope;
     let initialName = '';
     let initialStorageProvider = '';
-    let errorMessage: string | undefined;
+    let attemptError: CreateFileOverlayProps['error'];
 
     try {
       // Each resolved form owns one attempt; failures reopen with the submitted draft.
@@ -50,14 +54,14 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
         let providers: OverlayStorageProvider[] = [];
         let defaultProvider = '';
         let providerLoading = true;
-        let loadError: string | undefined;
+        let loadError: CreateFileOverlayProps['error'];
         let active = true;
         const buildProps = (): CreateFileOverlayProps => ({
           initialName,
           initialStorageProvider,
           defaultProvider,
           providerLoading,
-          errorMessage: loadError || errorMessage,
+          error: loadError ?? attemptError,
           providers: providers.map(provider => ({
             ...provider,
             healthStatus: getStorageProviderProbeStatus(resourceMonitorProbeRuntime.getState().snapshot, provider.alias),
@@ -98,7 +102,7 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
               useSSL: provider.useSSL,
             }));
             providerLoading = false;
-            if (!providers.length) loadError = '没有可用的存储桶，请先配置存储';
+            if (!providers.length) loadError = { key: 'files.create.noBuckets' };
             updateProps();
             const snapshot = resourceMonitorProbeRuntime.getState().snapshot;
             if (providers.some(provider => !isStorageProviderProbeFresh(findStorageProviderProbe(snapshot, provider.alias)))) {
@@ -110,7 +114,7 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
             if (!active || !isCurrent()) return;
             runtimeLogger.warn('加载新建文件的存储桶失败:', error);
             providerLoading = false;
-            loadError = '加载存储桶失败，请关闭弹框后重试';
+            loadError = { key: 'files.create.loadBucketsFailed' };
             updateProps();
           });
           result = await session.result;
@@ -125,17 +129,20 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
         try {
           const nextName = splitFileBaseNameAndExt(initialName.trim());
           if (!nextName.name) {
-            errorMessage = '名称不能为空';
+            attemptError = { key: 'files.feedback.nameRequired' };
             continue;
           }
           if (providerLoading || !providers.some(provider => provider.alias === initialStorageProvider)) {
-            errorMessage = '请选择可用的存储桶';
+            attemptError = { key: 'files.create.chooseAvailableBucket' };
             continue;
           }
           const availability = await ensureStorageProviderAvailable(initialStorageProvider);
           if (!isCurrent()) return null;
           if (!availability.available) {
-            errorMessage = availability.message;
+            attemptError = {
+              key: availability.status === 'error' ? 'files.create.bucketConnectionFailed' : 'files.create.bucketUnverified',
+              values: { bucket: initialStorageProvider },
+            };
             continue;
           }
           const createdNode = await createNode({ ...nextName, parentId, libraryId, type: 'file' });
@@ -164,16 +171,18 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
             throw error;
           }
           if (!isCurrent()) return null;
-          Toast.success('文件创建成功');
+          Toast.success(getTranslator(getCurrentAppLanguage())('files.create.succeeded'));
           return newNode;
         } catch (error) {
           runtimeLogger.error('创建文件失败:', error);
-          errorMessage = error instanceof Error ? error.message : '创建失败，请重试';
+          attemptError = error instanceof ApiResponseError
+            ? { key: getApiFailureMessageKey(error) ?? 'files.create.failed', requestId: error.apiDetails?.requestId }
+            : { key: 'files.create.failed' };
         }
       }
     } catch (error) {
       runtimeLogger.error('新建文件弹框无法打开:', error);
-      if (isCurrent()) Toast.error('新建文件弹框无法打开，请重试');
+      if (isCurrent()) Toast.error(getTranslator(getCurrentAppLanguage())('files.create.dialogFailed'));
     } finally {
       busyRef.current = false;
     }

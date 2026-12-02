@@ -1,16 +1,23 @@
-export const TAG_DIMENSION_OPTIONS = [
-  { value: 'custom', label: '未分类' },
-  { value: 'genre', label: '题材 / 风格' },
-  { value: 'creator', label: '作者 / 创作者' },
-  { value: 'character', label: '角色' },
-  { value: 'series', label: '系列 / 作品' },
-  { value: 'source', label: '来源' },
-  { value: 'language', label: '语言' },
-  { value: 'region', label: '地区' },
-  { value: 'technical', label: '技术属性' },
-  { value: 'status', label: '状态' },
-];
+import type { MessageKey, Translate } from '@/shared/i18n';
 
-export function tagDimensionLabel(dimension?: string): string {
-  return TAG_DIMENSION_OPTIONS.find(option => option.value === (dimension || 'custom'))?.label || dimension || '未分类';
+const TAG_DIMENSIONS = [
+  { value: 'custom', label: 'tags.dimension.custom' },
+  { value: 'genre', label: 'tags.dimension.genre' },
+  { value: 'creator', label: 'tags.dimension.creator' },
+  { value: 'character', label: 'tags.dimension.character' },
+  { value: 'series', label: 'tags.dimension.series' },
+  { value: 'source', label: 'tags.dimension.source' },
+  { value: 'language', label: 'tags.dimension.language' },
+  { value: 'region', label: 'tags.dimension.region' },
+  { value: 'technical', label: 'tags.dimension.technical' },
+  { value: 'status', label: 'tags.dimension.status' },
+] satisfies ReadonlyArray<{ value: string; label: MessageKey }>;
+
+export function tagDimensionOptions(t: Translate) {
+  return TAG_DIMENSIONS.map(({ value, label }) => ({ value, label: t(label) }));
+}
+
+export function tagDimensionLabel(t: Translate, dimension = 'custom'): string {
+  const key = TAG_DIMENSIONS.find(option => option.value === (dimension || 'custom'))?.label;
+  return key ? t(key) : dimension;
 }

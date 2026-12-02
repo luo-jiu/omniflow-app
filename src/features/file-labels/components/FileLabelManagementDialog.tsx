@@ -4,12 +4,16 @@ import { CompactModal } from '@/components/ui/compact-modal';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { ThemeInput } from '@/components/ui/theme-foundation';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+import { getDateTimeFormatter, type MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 
 export const FILE_LABEL_NAME_LIMIT = 64;
 
+type FileLabelManagementError = { key: MessageKey; requestId?: string };
+
 export type FileLabelManagementView =
-  | { mode: 'rename'; name: string; draft?: string; error?: string }
-  | { mode: 'delete'; name: string; error?: string }
+  | { mode: 'rename'; name: string; draft?: string; error?: FileLabelManagementError }
+  | { mode: 'delete'; name: string; error?: FileLabelManagementError }
   | {
     mode: 'properties';
     name: string;
@@ -68,10 +72,10 @@ const RemoveText = styled.p`
   overflow-wrap: anywhere;
 `;
 
-function formatDate(value?: string | null) {
+function formatDate(formatter: Intl.DateTimeFormat, value?: string | null) {
   if (!value) return undefined;
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN', { hour12: false }) : undefined;
+  return Number.isFinite(date.getTime()) ? formatter.format(date) : undefined;
 }
 
 export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
@@ -79,8 +83,12 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
   onResolve: (result: FileLabelManagementResult) => void;
   onCancel: () => void;
 }) {
+  const { locale, t } = useI18n();
   const [draft, setDraft] = useState(() => props.mode === 'rename' ? props.draft ?? props.name : '');
   const [error, setError] = useState(() => props.mode === 'properties' ? undefined : props.error);
+  const message = error ? t(error.key) : undefined;
+  const errorText = message && error?.requestId
+    ? t('request.error.reference', { message, requestId: error.requestId }) : message;
   const nameId = useId();
   const errorId = useId();
   const settled = useRef(false);
@@ -96,30 +104,31 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
   const cancel = () => finish({ type: 'cancel' });
 
   if (props.mode === 'properties') {
-    const createdAt = formatDate(props.createdAt);
-    const updatedAt = formatDate(props.updatedAt);
-    return <CompactModal visible centered title="标签属性" onCancel={cancel} onOk={cancel}
-      hasCancel={false} okText="关闭" okButtonProps={{ 'aria-label': '关闭', autoFocus: true }}>
+    const formatter = getDateTimeFormatter(locale, { dateStyle: 'medium', timeStyle: 'medium' });
+    const createdAt = formatDate(formatter, props.createdAt);
+    const updatedAt = formatDate(formatter, props.updatedAt);
+    return <CompactModal visible centered title={t('tags.management.properties')} onCancel={cancel} onOk={cancel}
+      hasCancel={false} okText={t('files.dialog.close')} okButtonProps={{ 'aria-label': t('files.dialog.close'), autoFocus: true }}>
       <Properties>
-        <dt>名称</dt><dd>{props.name}</dd>
-        <dt>颜色</dt><dd className="color-value">
+        <dt>{t('tags.management.name')}</dt><dd>{props.name}</dd>
+        <dt>{t('tags.management.color')}</dt><dd className="color-value">
           <FileLabelSwatch color={props.color} presetKey={props.presetKey} />
           {props.color.toUpperCase()}
         </dd>
-        <dt>类型</dt><dd>{props.presetKey ? '系统标签' : '自建标签'}</dd>
-        {props.library && <><dt>资料库</dt><dd>{props.library}</dd></>}
-        {createdAt && <><dt>创建时间</dt><dd>{createdAt}</dd></>}
-        {updatedAt && <><dt>更新时间</dt><dd>{updatedAt}</dd></>}
+        <dt>{t('tags.management.type')}</dt><dd>{t(props.presetKey ? 'tags.management.preset' : 'tags.management.custom')}</dd>
+        {props.library && <><dt>{t('tags.management.library')}</dt><dd>{props.library}</dd></>}
+        {createdAt && <><dt>{t('files.properties.created')}</dt><dd>{createdAt}</dd></>}
+        {updatedAt && <><dt>{t('tags.management.updated')}</dt><dd>{updatedAt}</dd></>}
       </Properties>
     </CompactModal>;
   }
 
   if (props.mode === 'delete') {
-    return <CompactModal visible centered className="app-compact-confirm" title="删除标签" onCancel={cancel}
-      onOk={() => finish({ type: 'delete' })} okType="danger" okText="删除" cancelText="取消"
-      okButtonProps={{ 'aria-label': '删除' }} cancelButtonProps={{ 'aria-label': '取消' }}>
-      <RemoveText>删除「{props.name}」后，它会从标签列表和文件上消失。文件会保留。</RemoveText>
-      {error && <ErrorText role="alert">{error}</ErrorText>}
+    return <CompactModal visible centered className="app-compact-confirm" title={t('tags.delete.title')} onCancel={cancel}
+      onOk={() => finish({ type: 'delete' })} okType="danger" okText={t('tags.delete.button')} cancelText={t('common.cancel')}
+      okButtonProps={{ 'aria-label': t('tags.delete.button') }} cancelButtonProps={{ 'aria-label': t('common.cancel') }}>
+      <RemoveText>{t('tags.management.deleteBody', { name: props.name })}</RemoveText>
+      {errorText && <ErrorText role="alert">{errorText}</ErrorText>}
     </CompactModal>;
   }
 
@@ -127,11 +136,12 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
   const canRename = name.length > 0 && name !== props.name && Array.from(name).length <= FILE_LABEL_NAME_LIMIT;
   const submit = () => { if (canRename) finish({ type: 'rename', name }); };
 
-  return <CompactModal visible centered title="重命名标签" onCancel={cancel} onOk={submit} okText="保存" cancelText="取消"
-    okButtonProps={{ disabled: !canRename, 'aria-label': '保存' }}
-    cancelButtonProps={{ autoFocus: false, 'aria-label': '取消' }}>
+  return <CompactModal visible centered title={t('tags.management.rename')} onCancel={cancel} onOk={submit}
+    okText={t('tags.editor.save')} cancelText={t('common.cancel')}
+    okButtonProps={{ disabled: !canRename, 'aria-label': t('tags.editor.save') }}
+    cancelButtonProps={{ autoFocus: false, 'aria-label': t('common.cancel') }}>
     <RenameForm onSubmit={event => { event.preventDefault(); submit(); }}>
-      <label htmlFor={nameId}>标签名称</label>
+      <label htmlFor={nameId}>{t('tags.editor.name')}</label>
       <ThemeInput id={nameId} value={draft} autoFocus aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
         onFocus={event => {
@@ -144,7 +154,7 @@ export function FileLabelManagementDialog({ props, onResolve, onCancel }: {
           setDraft(Array.from(event.target.value).slice(0, FILE_LABEL_NAME_LIMIT).join(''));
           setError(undefined);
         }} />
-      {error && <ErrorText id={errorId} role="alert">{error}</ErrorText>}
+      {errorText && <ErrorText id={errorId} role="alert">{errorText}</ErrorText>}
     </RenameForm>
   </CompactModal>;
 }

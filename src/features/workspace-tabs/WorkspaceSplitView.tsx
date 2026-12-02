@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import styled from 'styled-components';
+import { useI18n } from '@/shared/i18n/react';
 import { focusVisibleStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import type { WorkspacePaneSide, WorkspaceTabGroup } from './layout';
@@ -94,6 +95,7 @@ const Cancel = styled(Choice)`
 `;
 
 export function WorkspaceSplitView({ tab, renderPane, candidates, onChoose, onFocus, onResize, onCancel, canOpenFromTree = true }: Props) {
+  const { t } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
   const dragPointer = useRef<number | null>(null);
   const pane = (contentId: string, side: WorkspacePaneSide) => (
@@ -110,7 +112,7 @@ export function WorkspaceSplitView({ tab, renderPane, candidates, onChoose, onFo
       : 'minmax(0, 1fr)' }}>
       {pane(tab.left, 'left')}
       {tab.split && <>
-        <Divider role="separator" tabIndex={0} aria-label="调整左右分屏宽度"
+        <Divider role="separator" tabIndex={0} aria-label={t('shell.workspace.split.resize')}
           aria-orientation="vertical" aria-valuemin={20} aria-valuemax={80} aria-valuenow={tab.ratio}
           onPointerDown={event => {
             if (event.button !== 0 || !event.isPrimary) return;
@@ -133,14 +135,14 @@ export function WorkspaceSplitView({ tab, renderPane, candidates, onChoose, onFo
           }}/>
         {tab.right !== null ? pane(tab.right, 'right') : (
           <Picker data-workspace-split-picker>
-            <h2>选择右侧页签</h2>
-            {available.length === 0 && <p>{canOpenFromTree ? '从目录树打开文件以并排查看。' : '当前窗口没有其他可选页签。'}</p>}
+            <h2>{t('shell.workspace.split.pickRight')}</h2>
+            {available.length === 0 && <p>{t(canOpenFromTree ? 'shell.workspace.split.openFromTree' : 'shell.workspace.split.noTabs')}</p>}
             {available.map(candidate => (
               <Choice key={candidate.id} type="button" title={candidate.title} onClick={() => onChoose(candidate.id)}>
                 {candidate.icon}<span>{candidate.title}</span>
               </Choice>
             ))}
-            {onCancel && <Cancel type="button" onClick={onCancel}>取消分屏</Cancel>}
+            {onCancel && <Cancel type="button" onClick={onCancel}>{t('shell.workspace.split.cancel')}</Cancel>}
           </Picker>
         )}
       </>}

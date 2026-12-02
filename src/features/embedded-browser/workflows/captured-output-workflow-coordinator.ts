@@ -189,7 +189,7 @@ export class CapturedOutputWorkflowCoordinator {
     if (!row.target || !row.download.tempPath || this.expireIfNeeded(row)) return false;
     const { downloadId: id } = row.download;
     const session = this.session;
-    this.put({ ...row, status: 'importing', uploadPercent: 0, error: undefined });
+    this.put({ ...row, status: 'importing', uploadPercent: 0, error: undefined, errorReason: undefined });
     let cancel: (() => void) | undefined;
     try {
       const batch = this.source.upload(row.download, row.target, (percent) => {
@@ -202,7 +202,7 @@ export class CapturedOutputWorkflowCoordinator {
       this.uploadCancellations.set(id, cancel);
       const outcome = await batch.result;
       if (session !== this.session) return false;
-      const result = { ...row, ...outcome };
+      const result = { ...row, error: undefined, errorReason: undefined, ...outcome };
       this.put(result);
       if (result.status === 'imported') {
         await this.releaseFile(row.download);
@@ -212,7 +212,7 @@ export class CapturedOutputWorkflowCoordinator {
     } catch (error) {
       if (session === this.session && this.find(id)?.status === 'importing') {
         // A rejected transfer promise without a terminal receipt does not prove the commit failed.
-        this.put({ ...row, status: cancel ? 'unknown' : 'import-failed', error: error instanceof Error ? error.message : '存入失败' });
+        this.put({ ...row, status: cancel ? 'unknown' : 'import-failed', errorReason: undefined, error: error instanceof Error ? error.message : '存入失败' });
       }
     } finally {
       if (this.uploadCancellations.get(id) === cancel) this.uploadCancellations.delete(id);
@@ -233,12 +233,12 @@ export class CapturedOutputWorkflowCoordinator {
         this.put(row);
         return false;
       }
-      this.put({ ...row, status: 'saved', error: undefined });
+      this.put({ ...row, status: 'saved', error: undefined, errorReason: undefined });
       await this.releaseFile(row.download);
       return true;
     } catch (error) {
       if (session === this.session) {
-        this.put({ ...row, error: error instanceof Error ? error.message : '另存失败' });
+        this.put({ ...row, errorReason: undefined, error: error instanceof Error ? error.message : '另存失败' });
       }
       return false;
     } finally {
@@ -358,7 +358,8 @@ export class CapturedOutputWorkflowCoordinator {
     const now = this.source.now();
     this.queuedAt.set(id, now);
     const completedDownload = { ...download, expiresAt: download.expiresAt ?? now + this.source.maxAge };
-    const row: BrowserDownloadItem = { download: completedDownload, status, target: previous?.target, error: previous?.error };
+    const row: BrowserDownloadItem = { download: completedDownload, status, target: previous?.target,
+      error: previous?.error, errorReason: previous?.errorReason };
     if (this.expireIfNeeded(row)) return;
     this.put(row);
     if (previous?.status === 'downloading' && row.target) void this.importToTarget(row);

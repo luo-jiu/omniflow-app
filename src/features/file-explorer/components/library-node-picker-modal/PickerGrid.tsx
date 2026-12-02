@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Spin } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
@@ -41,19 +42,20 @@ interface PickerGridProps {
 }
 
 export function PickerGrid({ branch, rows, selectedIds, focusedId, displayMode, label, onFocusNode, onSelect, onOpenFolder, onRetry }: PickerGridProps) {
+  const { t } = useI18n();
   if (!branch || branch.state === 'loading') {
-    return <div className="picker-status" role="status"><Spin aria-label="正在加载目录" /></div>;
+    return <div className="picker-status" role="status"><Spin aria-label={t('files.picker.loading')} /></div>;
   }
   if (branch.state === 'error') {
     return (
       <div className="picker-status" role="alert">
         <span>{branch.message}</span>
-        <ThemeButton onClick={onRetry}>重试</ThemeButton>
+        <ThemeButton onClick={onRetry}>{t('common.retry')}</ThemeButton>
       </div>
     );
   }
   if (rows.length === 0) {
-    return <div className="picker-status" role="status">{displayMode === 'folders' ? '暂无子目录' : '此目录为空'}</div>;
+    return <div className="picker-status" role="status">{displayMode === 'folders' ? t('files.picker.noFolders') : t('files.picker.empty')}</div>;
   }
   const selection = new Set(selectedIds);
   const tabStopId = rows.find(row => row.node.id === focusedId)?.node.id
@@ -108,7 +110,7 @@ export function PickerGrid({ branch, rows, selectedIds, focusedId, displayMode, 
             aria-label={name}
             aria-pressed={canSelectNode(node, displayMode) ? selected : undefined}
             aria-disabled={unavailable || undefined}
-            title={unavailable ? '此目录不可作为目标' : name}
+            title={unavailable ? t('files.picker.notDestination') : name}
             data-grid-select-key={canSelectNode(node, displayMode) ? node.id : undefined}
             data-picker-node-id={node.id}
             data-selected={selected}

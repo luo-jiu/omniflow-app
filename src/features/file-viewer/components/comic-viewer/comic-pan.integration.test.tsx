@@ -1,7 +1,10 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Modal, Slider } from '@douyinfe/semi-ui';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import ComicViewer from './index';
 import ComicReaderDock from './ComicReaderDock';
 
@@ -15,7 +18,12 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
   batchGetFileLinks: async () => new Map([1, 2].map(id => [id, `https://fixture.invalid/${id}.png`])),
   updateNodeConfig: vi.fn(async () => undefined),
 }));
-vi.mock('@douyinfe/semi-ui', () => ({ Modal: () => null, Popover: ({ content }: { content: React.ReactNode }) => content, Slider: () => null, Spin: () => null }));
+vi.mock('@douyinfe/semi-ui', () => ({
+  Modal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) => visible ? children : null,
+  Popover: ({ content }: { content: React.ReactNode }) => content,
+  Slider: () => null,
+  Spin: () => null,
+}));
 vi.mock('@/components/ui/context-menu', () => ({ default: () => null }));
 vi.mock('./ComicReaderDock', () => ({ default: () => null }));
 vi.mock('../ViewerOptionsButton', () => ({ default: () => null }));
@@ -23,10 +31,12 @@ vi.mock('../ViewerOptionsButton', () => ({ default: () => null }));
 const openLabels = vi.fn();
 const togglePreset = vi.fn();
 const workspace = { fileLabelPicker: { libraryId: 42, open: openLabels, togglePreset } };
-function reader(active = true) {
+function reader(active = true, locale: AppLocale = 'zh-CN') {
   return (
     <LibraryWorkspaceControlsContext.Provider value={workspace}>
-      <ComicViewer active={active} accountScope="test" contentRevision={null} folderNodeId={12} fileUrl="comic://test" libraryId={42} tabId="test" />
+      <I18nProvider locale={locale}>
+        <ComicViewer active={active} accountScope="test" contentRevision={null} folderNodeId={12} fileName="漫画目录" fileUrl="comic://test" libraryId={42} tabId="test" />
+      </I18nProvider>
     </LibraryWorkspaceControlsContext.Provider>
   );
 }
@@ -83,6 +93,11 @@ function clickMenuItem(items: ContextMenuItem[], key: string) {
   const item = items.find(candidate => candidate.key === key);
   if (!item || !('onClick' in item) || !item.onClick) throw new Error(`Missing menu item ${key}`);
   act(() => { item.onClick?.(); });
+}
+
+function menuLabel(items: ContextMenuItem[], key: string) {
+  const item = items.find(candidate => candidate.key === key);
+  return item && 'label' in item ? item.label : undefined;
 }
 
 beforeEach(async () => {
@@ -219,4 +234,40 @@ it('dismisses the page menu when the comic tab becomes inactive or switches layo
   act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('scroll'));
   expect(renderer.root.findAllByType(ContextMenu)).toHaveLength(0);
   expect(openLabels).not.toHaveBeenCalled();
+});
+
+it('reopens reader actions in the current language and keeps the selected page and spacing', () => {
+  const target = () => new FixturePageImage(stage().findByType('img'));
+  const chineseMenu = rightClick(stage(), target());
+  expect(menuLabel(chineseMenu, 'viewer-settings')).toBe('设置');
+  expect(menuLabel(chineseMenu, 'locate-in-tree')).toBe('在目录树中定位');
+  act(() => renderer.update(reader(true, 'en-US')));
+  const englishMenu = rightClick(stage(), target());
+  expect(englishMenu.map(item => item.key)).toEqual(chineseMenu.map(item => item.key));
+  expect(menuLabel(englishMenu, 'reset-view')).toBe('Reset view');
+  expect(menuLabel(englishMenu, 'rotate-ccw-90')).toBe('Rotate 90° counterclockwise');
+  expect(menuLabel(englishMenu, 'locate-in-tree')).toBe('Show in file tree');
+  expect(menuLabel(englishMenu, 'viewer-settings')).toBe('Settings');
+  clickMenuItem(englishMenu, 'locate-in-tree');
+  expect(locateNodeInDirectoryTree).toHaveBeenCalledWith({ libraryId: 42, nodeId: 1 });
+  clickMenuItem(rightClick(stage(), target()), 'file-labels');
+  expect(openLabels).toHaveBeenCalledWith(1, '1.png');
+  clickMenuItem(rightClick(stage(), target()), 'viewer-settings');
+  const modal = renderer.root.findByType(Modal);
+  const slider = renderer.root.findByType(Slider);
+  expect(modal.props.title).toBe('View settings');
+  expect(slider.props['aria-label']).toBe('Page spacing');
+  act(() => slider.props.onChange(1));
+  expect(slider.props['aria-valuetext']).toBe('1 pixel');
+
+  act(() => renderer.update(reader()));
+  expect(modal.props.title).toBe('视图设置');
+  expect(slider.props.value).toBe(1);
+  expect(slider.props['aria-label']).toBe('页面间隔');
+  expect(slider.props['aria-valuetext']).toBe('1 像素');
+  const dock = renderer.root.findByType(ComicReaderDock);
+  expect(dock.props.title).toBe('漫画目录');
+  expect(dock.props.page).toBe(1);
+  act(() => modal.props.onCancel());
+  expect(menuLabel(rightClick(stage(), target()), 'viewer-settings')).toBe('设置');
 });

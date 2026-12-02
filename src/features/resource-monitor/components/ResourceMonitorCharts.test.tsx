@@ -5,12 +5,13 @@ import { defaultSelection } from '@/features/appearance/appearance-storage';
 import { findBuiltInColorTheme } from '@/features/appearance/built-in-themes';
 import { createThemeSnapshot, createThemeState } from '@/features/appearance/theme-state';
 import { themeViewVariables, toThemeView, type ThemeView } from '@/features/appearance/theme-view';
+import { I18nProvider } from '@/shared/i18n/react';
 import { ResourceCompositionChart } from './ResourceMonitorCharts';
 import type { ResourceMonitorChartItem } from './resource-monitor-chart-utils';
 
 const { chart, initChart } = vi.hoisted(() => {
   const chart = { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
-  return { chart, initChart: vi.fn(() => chart) };
+  return { chart, initChart: vi.fn<(...args: [unknown, unknown, unknown]) => typeof chart>(() => chart) };
 });
 vi.mock('echarts/core', () => ({ use: vi.fn(), init: initChart }));
 vi.mock('echarts/charts', () => ({ BarChart: {} }));
@@ -81,6 +82,20 @@ afterEach(() => {
 });
 
 describe('resource composition chart theme projection', () => {
+  it('updates chart and accessibility locale while retaining the original usage values', () => {
+    const initial = view('light');
+    environment(initial);
+    const page = screen(initial);
+    act(() => {
+      renderer = TestRenderer.create(<I18nProvider locale="zh-CN">{page}</I18nProvider>, { createNodeMock: () => ({}) });
+    });
+    expect(renderer?.root.findByProps({ 'aria-label': '资源组成图表' })).toBeTruthy();
+    act(() => renderer?.update(<I18nProvider locale="en-US">{page}</I18nProvider>));
+    expect(renderer?.root.findByProps({ 'aria-label': 'Resource composition chart' })).toBeTruthy();
+    expect(initChart.mock.lastCall?.[2]).toMatchObject({ locale: 'EN' });
+    expect(option().series[0].data.map(row => row.value)).toEqual(items.map(row => row.value));
+  });
+
   it('uses the latest appearance snapshot while computed CSS still exposes an outgoing animation frame', () => {
     const saved = view('light');
     const preview = view('dark', 'omniflow.violet');

@@ -107,6 +107,9 @@ describe('Agent plugin file output service', () => {
     expect(prepared.publicAction).toMatchObject({ kind: 'plugin.file-output', libraryId: 3, sourceNodeId: 9, parentId: 8,
       fileName: 'processed.csv', sizeBytes: Buffer.byteLength(f.state.output), sha256: contentHash(f.state.output), mediaType: 'text/csv' });
     expect(prepared.decision.behavior).toBe('ask');
+    expect(prepared.decision.behavior === 'ask' && prepared.decision.preview.details?.slice(0, 2)).toMatchObject([
+      { kind: 'source-file' }, { kind: 'target-folder' },
+    ]);
     expect(f.create).toHaveBeenCalledWith('processed.csv', expect.objectContaining({ executionId: 'tool-run', runId: 'run' }), { maxBytes: 1024 * 1024 });
     const artifact = await f.create.mock.results[0].value;
     expect(await readFile(artifact.filePath, 'utf8')).toBe(f.state.output);

@@ -1,4 +1,6 @@
 import React from 'react';
+import type { MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -58,9 +60,11 @@ function nodeText(node: React.ReactNode): string {
   return Array.isArray(node) ? node.map(nodeText).join('') : '';
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({ text, labelKey }: { text: string; labelKey: MessageKey }) {
+  const { t } = useI18n();
+  const label = t(labelKey);
   return <button type="button" aria-label={label} title={label} onClick={async () => {
-    try { await navigator.clipboard.writeText(text); } catch { Toast.error('复制失败'); }
+    try { await navigator.clipboard.writeText(text); } catch { Toast.error(t('agent.message.copyFailed')); }
   }}><OutlineIcon name="copy" /></button>;
 }
 
@@ -72,7 +76,7 @@ const AgentCodeBlock = React.memo(function AgentCodeBlock({ children }: { childr
   const code = nodeText(children);
   const tokens = React.useMemo(() => highlightCodeText(code, language), [code, language]);
   return <div className="agent-code">
-    <div className="agent-code-tools"><span className="agent-code-language">{language.label}</span><CopyButton text={code} label="复制代码" /></div>
+    <div className="agent-code-tools"><span className="agent-code-language">{language.label}</span><CopyButton text={code} labelKey="agent.message.copyCode" /></div>
     <pre><code className="agent-code-body">{tokens.map((token, index) => token.className
       ? <span key={index} className={token.className}>{token.text}</span> : token.text)}</code></pre>
   </div>;
@@ -100,7 +104,7 @@ const AgentMessageContent = React.memo(function AgentMessageContent({ content, s
         'pre', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'img']}>
       {content}
     </Markdown>
-    {showCopy ? <CopyButton text={content} label="复制回答" /> : null}
+    {showCopy ? <CopyButton text={content} labelKey="agent.message.copyResponse" /> : null}
   </Content>;
 });
 

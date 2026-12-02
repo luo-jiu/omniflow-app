@@ -1,15 +1,19 @@
+import { editorLanguageExtension, updateEditorLanguage } from '@/components/code/editor-language';
+import { getNumberFormatter } from '@/shared/i18n';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { useViewerTranslator } from '../useViewerTranslator';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { editorAppearanceExtension } from '@/features/appearance/editor-theme';
-import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Modal, Toast } from '@douyinfe/semi-ui';
 import CodeMirror from '@uiw/react-codemirror';
 import { Code2, Eye } from 'lucide-react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { keymap, EditorView, type ViewUpdate } from '@codemirror/view';
 import { EditorState, type Extension } from '@codemirror/state';
-import { foldGutter, indentUnit } from '@codemirror/language';
+import { indentUnit } from '@codemirror/language';
 import { useTheme } from '@/hooks/useTheme';
 import {
   fetchNodeDetailById,
@@ -48,7 +52,7 @@ import {
   type TextIndentSize,
   type TextViewerSessionSnapshot,
 } from './text-viewer-session';
-import { resolveTextSaveFeedback, saveTextWithRevision, TextFileConflictError } from './text-viewer-save';
+import { resolveTextSaveFeedback, saveTextWithRevision, TextFileConflictError, TextFileSaveError, textSaveErrorMessage } from './text-viewer-save';
 import { notifyLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { API_CONFIG } from '@/config/api';
 import { openTextEditLease, textEditLockName } from '@/features/file-viewer/services/text-edit-lease';
@@ -91,31 +95,10 @@ const TEXT_EDITOR_BASIC_SETUP = {
   closeBrackets: true,
   indentOnInput: true,
 } as const;
-const TEXT_EDITOR_FOLD_GUTTER = foldGutter({
-  markerDOM(open) {
-    const marker = document.createElement('span');
-    marker.className = 'text-viewer-fold-marker';
-    marker.dataset.open = String(open);
-    marker.title = open ? '折叠代码' : '展开代码';
-
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 10 10');
-    const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', 'M3.4 1.6 6.6 5 3.4 8.4');
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.25');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.append(path);
-    marker.append(svg);
-    return marker;
-  },
-});
-const HIGHLIGHT_SOURCE_LABEL = {
-  lezer: '官方语法高亮',
-  legacy: '兼容语法高亮',
-  plain: '纯文本',
+const HIGHLIGHT_SOURCE_MESSAGE = {
+  lezer: 'viewer.text.lezer',
+  legacy: 'viewer.text.legacy',
+  plain: 'viewer.text.plain',
 } as const;
 
 interface CursorPosition {
@@ -164,6 +147,10 @@ const TextViewer: React.FC<TextViewerProps> = ({
   url,
 }) => {
   const { resolvedTheme } = useTheme();
+  const { locale, t, translate } = useViewerTranslator();
+  const editorLocaleRef = useRef(locale);
+  const [initialEditorLanguage] = useState(() => editorLanguageExtension(locale));
+  const formatNumber = getNumberFormatter(locale);
   const { window: inputWindow } = useWorkspaceViewerInput();
   const { updateFileTabResource } = useFileViewer();
   const [content, setContent] = useState<string | null>(null);
@@ -171,7 +158,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const [draftRecovery, setDraftRecovery] = useState<DraftRecoveryState | null>(null);
   const [draftPreview, setDraftPreview] = useState(false);
   const [isDiscardingDraft, setIsDiscardingDraft] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const [indentSize, setIndentSize] = useState<TextIndentSize>(DEFAULT_TEXT_INDENT_SIZE);
   const [isDirty, setIsDirty] = useState(false);
@@ -200,6 +187,11 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const draftWriteGenerationRef = useRef<number | null>(null);
   const editGenerationRef = useRef(0);
   const editorViewRef = useRef<EditorView | null>(null);
+  useLayoutEffect(() => {
+    editorLocaleRef.current = locale;
+    const editor = editorViewRef.current;
+    if (editor?.dom.isConnected) updateEditorLanguage(editor, locale);
+  }, [locale]);
   const fontSizeRef = useRef(DEFAULT_FONT_SIZE);
   const indentSizeRef = useRef<TextIndentSize>(DEFAULT_TEXT_INDENT_SIZE);
   const isAliveRef = useRef(true);
@@ -237,7 +229,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const readOnlyPeer = leaseName !== null && (leasePending || !lease?.writer);
   const resourceIdentityRef = useRef(resourceIdentity);
   resourceIdentityRef.current = resourceIdentity;
-  const canUseEditorContent = active && content !== null && !isLoading && !errorMessage;
+  const canUseEditorContent = active && content !== null && !isLoading && !loadFailed;
   useEffect(() => { setSaveAsVisible(false); }, [active, resourceIdentity]);
   const isMarkdown = /\.(md|markdown)$/iu.test(String(fileName || ''));
   useEffect(() => { setMarkdownSourceMode(false); }, [resourceIdentity, fileName]);
@@ -285,9 +277,9 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDraftPersistedState(false);
     if (isAliveRef.current && !draftErrorShownRef.current) {
       draftErrorShownRef.current = true;
-      Toast.error('草稿无法持久化，请及时保存文件');
+      Toast.error(translate('viewer.text.draftPersistFailed'));
     }
-  }, [setDraftPersistedState]);
+  }, [setDraftPersistedState, translate]);
 
   const flushDraft = useCallback(async () => {
     clearDraftTimer();
@@ -348,11 +340,11 @@ const TextViewer: React.FC<TextViewerProps> = ({
         else if (writerRef.current === leaseName) writerRef.current = null;
         setLease(previous => previous?.name === leaseName && previous.writer === writer ? previous : { name: leaseName, writer });
       },
-      busy: () => Toast.info('另一窗口正在编辑，请先保存修改或关闭该标签页'),
+      busy: () => Toast.info(translate('viewer.text.peerBusy')),
     });
     requestEdit.current = handle.request;
     return () => { mounted = false; handle.close(); };
-  }, [leaseName, flushDraft]);
+  }, [leaseName, flushDraft, translate]);
 
   const scheduleDraftFlush = useCallback(() => {
     clearDraftTimer();
@@ -460,7 +452,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<TextViewerSessionSnapshot>>(() => ({
     transferBlockReason: () => isDirtyRef.current || saveInFlightRef.current || draftRecoveryRef.current || draftHydratingRef.current
-      ? '请先保存或处理草稿，再移动此页' : null,
+      ? translate('viewer.text.moveBlocked') : null,
     capture: captureTextSessionSnapshot,
     restore: restoreTextSessionSnapshot,
     suspend: () => undefined,
@@ -469,7 +461,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     getPinReasons: () => (
       isDirtyRef.current && !draftPersistedRef.current ? ['dirty'] : []
     ),
-  }), [captureTextSessionSnapshot, restoreTextSessionSnapshot]);
+  }), [captureTextSessionSnapshot, restoreTextSessionSnapshot, translate]);
 
   const {
     capture: captureSessionSnapshot,
@@ -503,6 +495,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
   const handleEditorCreate = useCallback((view: EditorView) => {
     editorViewRef.current = view;
+    updateEditorLanguage(view, editorLocaleRef.current);
     const snapshot = pendingSessionSnapshotRef.current;
     if (snapshot) applySessionSnapshotToEditor(snapshot);
     setCursorPosition(readCursorPosition(view));
@@ -529,13 +522,13 @@ const TextViewer: React.FC<TextViewerProps> = ({
     if (loadedUrlRef.current === loadKey) return;
     let cancelled = false;
     setIsLoading(true);
-    setErrorMessage(null);
+    setLoadFailed(false);
 
     (async () => {
       try {
         // Preserve the latest in-memory draft before an external reload replaces the buffer.
         if (bufferIdentityRef.current && !(await flushDraft())) {
-          if (!cancelled) Toast.warning('草稿暂时无法保存，已保留当前编辑内容');
+          if (!cancelled) Toast.warning(translate('viewer.text.draftPreserved'));
           return;
         }
         if (cancelled) return;
@@ -590,12 +583,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
           });
         } catch (error) {
           runtimeLogger.error('文本草稿读取失败:', error);
-          if (!cancelled) Toast.error('草稿恢复不可用，请及时保存文件');
+          if (!cancelled) Toast.error(translate('viewer.text.draftRecoveryFailed'));
         }
       } catch (error: any) {
         if (!cancelled) {
           runtimeLogger.error('文本文件加载失败:', error);
-          setErrorMessage('文件加载失败');
+          setLoadFailed(true);
         }
       } finally {
         if (!cancelled) {
@@ -618,6 +611,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDraftPersistedState,
     setEditorContent,
     updateDraftRecovery,
+    translate,
     url,
   ]);
 
@@ -681,7 +675,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         nodeId, libraryId: Number(libraryId), content: savedContent, baseRevision: baseContentRevisionRef.current,
         assertCurrent: () => {
           if (!isAliveRef.current || resourceIdentityRef.current !== saveIdentity
-            || bufferLoadGenerationRef.current !== saveLoadGeneration) throw new Error('文件或账号环境已变化，未继续保存');
+            || bufferLoadGenerationRef.current !== saveLoadGeneration) throw new TextFileSaveError('context-changed');
         },
       });
       const savedNodeId = Number(savedNode?.id || nodeId);
@@ -734,9 +728,9 @@ const TextViewer: React.FC<TextViewerProps> = ({
         followUpDraftPersisted,
       });
       if (feedback.level === 'warning') {
-        Toast.warning(feedback.message);
+        Toast.warning(translate(feedback.messageKey));
       } else {
-        Toast.success(feedback.message);
+        Toast.success(translate(feedback.messageKey));
       }
       try {
         const newUrl = await getFileLink(savedNodeId, detail.libraryId);
@@ -759,7 +753,9 @@ const TextViewer: React.FC<TextViewerProps> = ({
     } catch (error: any) {
       runtimeLogger.error('文本保存失败:', error);
       if (isAliveRef.current && resourceIdentityRef.current === saveIdentity) {
-        Toast.error(error?.message || '保存失败');
+        Toast.error(error instanceof TextFileSaveError
+          ? translate(textSaveErrorMessage[error.reason])
+          : localizeApiError(error, translate, translate('viewer.text.saveFailed')));
         scheduleDraftFlush();
         if (error instanceof TextFileConflictError && accountScope && libraryId) {
           notifyLibraryFileContentChanged({ accountScope, backendScope: API_CONFIG.BASE_URL, libraryId, nodeId });
@@ -783,21 +779,22 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDraftPersistedState,
     setDirtyState,
     tabId,
+    translate,
     updateFileTabResource,
   ]);
 
   const handleOpenSaveAs = useCallback(() => {
     if (!nodeId || !canUseEditorContent || isSaving) return;
-    setSaveAsDraftName(String(fileName || '').trim() || '未命名.txt');
+    setSaveAsDraftName(String(fileName || '').trim() || translate('viewer.text.untitled'));
     setSaveAsVisible(true);
-  }, [canUseEditorContent, fileName, isSaving, nodeId]);
+  }, [canUseEditorContent, fileName, isSaving, nodeId, translate]);
 
   const handleSaveAs = useCallback(async () => {
     if (!nodeId || !canUseEditorContent || isSaving || saveInFlightRef.current) return;
     const normalizedName = saveAsDraftName.trim();
     const validation = validateWindowsLikeFileName(normalizedName);
     if (!validation.valid) {
-      Toast.warning(validation.message);
+      Toast.warning(translate('viewer.text.fileNameRequired'));
       return;
     }
     saveInFlightRef.current = true;
@@ -811,7 +808,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         await uploadLocalPathAndCreateNode(staged.filePath, detail.parentId, detail.libraryId, {
           conflictPolicy: 'auto_rename',
         });
-        Toast.success('已另存为新文件');
+        Toast.success(translate('viewer.text.savedCopy'));
         refreshDirectoryInTree(detail.parentId);
         if (isAliveRef.current && resourceIdentityRef.current === saveIdentity) setSaveAsVisible(false);
       } finally {
@@ -819,12 +816,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
       }
     } catch (error: any) {
       runtimeLogger.error('另存为失败:', error);
-      Toast.error(error?.message || '另存为失败');
+      Toast.error(localizeApiError(error, translate, translate('viewer.text.saveCopyFailed')));
     } finally {
       saveInFlightRef.current = false;
       if (isAliveRef.current) setIsSaving(false);
     }
-  }, [canUseEditorContent, isSaving, nodeId, saveAsDraftName]);
+  }, [canUseEditorContent, isSaving, nodeId, saveAsDraftName, translate]);
 
   const handleDownload = useCallback(async () => {
     if (!canUseEditorContent || isDownloading || downloadInFlightRef.current) return;
@@ -833,18 +830,19 @@ const TextViewer: React.FC<TextViewerProps> = ({
     try {
       const savedPath = await saveTextContentToDesktop(
         window.electronAPI,
-        String(fileName || '').trim() || '未命名.txt',
+        fileName ?? '',
         contentRef.current,
+        locale,
       );
-      if (savedPath) Toast.success('已保存到本地');
+      if (savedPath) Toast.success(translate('viewer.text.downloaded'));
     } catch (error: any) {
       runtimeLogger.error('文本下载失败:', error);
-      Toast.error(error?.message || '下载失败');
+      Toast.error(localizeApiError(error, translate, translate('viewer.text.downloadFailed')));
     } finally {
       downloadInFlightRef.current = false;
       if (isAliveRef.current) setIsDownloading(false);
     }
-  }, [canUseEditorContent, fileName, isDownloading]);
+  }, [canUseEditorContent, fileName, isDownloading, locale, translate]);
 
   const handleRestoreDraft = useCallback(() => {
     if ((leaseName && writerRef.current !== leaseName) || !draftRecovery || discardInFlightRef.current) return;
@@ -884,12 +882,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
       updateDraftRecovery(null);
     } catch (error) {
       runtimeLogger.error('放弃文本草稿失败:', error);
-      if (isAliveRef.current && resourceIdentityRef.current === identity) Toast.error('草稿删除失败，请重试');
+      if (isAliveRef.current && resourceIdentityRef.current === identity) Toast.error(translate('viewer.text.discardDraftFailed'));
     } finally {
       discardInFlightRef.current = false;
       if (isAliveRef.current) setIsDiscardingDraft(false);
     }
-  }, [leaseName, draftRecovery, resourceIdentity, setDraftPersistedState, setEditorContent, updateDraftRecovery]);
+  }, [leaseName, draftRecovery, resourceIdentity, setDraftPersistedState, setEditorContent, updateDraftRecovery, translate]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -995,10 +993,10 @@ const TextViewer: React.FC<TextViewerProps> = ({
   );
   const textLanguage = useMemo(() => resolveTextEditorLanguage(fileName), [fileName]);
   const extensions = useMemo(() => {
-    const nextExtensions: Extension[] = [saveKeymap, fontTheme, wrapExtension, indentExtension, TEXT_EDITOR_FOLD_GUTTER];
+    const nextExtensions: Extension[] = [saveKeymap, fontTheme, wrapExtension, indentExtension, initialEditorLanguage];
     if (textLanguage.extension) nextExtensions.push(textLanguage.extension);
     return nextExtensions;
-  }, [fontTheme, indentExtension, saveKeymap, textLanguage, wrapExtension]);
+  }, [fontTheme, indentExtension, initialEditorLanguage, saveKeymap, textLanguage, wrapExtension]);
 
   const handleChange = useCallback((value: string) => {
     if (pendingContentRef.current !== null) {
@@ -1025,39 +1023,39 @@ const TextViewer: React.FC<TextViewerProps> = ({
     <>
       <TextViewerSaveAsModalStyle />
       <TextViewerWrapper data-text-viewer aria-busy={isLoading || undefined}>
-      {active && readOnlyPeer && !leasePending && !errorMessage && (
-        <section className="draft-recovery-bar" aria-label="其他窗口正在编辑">
-          <span role="status">此文件已在另一窗口打开，当前只读。</span>
-          <Button size="small" theme="borderless" onClick={() => requestEdit.current()}>在此窗口编辑</Button>
+      {active && readOnlyPeer && !leasePending && !loadFailed && (
+        <section className="draft-recovery-bar" aria-label={t('viewer.text.peerTitle')}>
+          <span role="status">{t('viewer.text.peerReadOnly')}</span>
+          <Button size="small" theme="borderless" onClick={() => requestEdit.current()}>{t('viewer.text.takeOver')}</Button>
         </section>
       )}
-      {active && !readOnlyPeer && draftRecovery && !isLoading && !errorMessage ? (
-        <section className="draft-recovery-bar" aria-label="草稿恢复">
+      {active && !readOnlyPeer && draftRecovery && !isLoading && !loadFailed ? (
+        <section className="draft-recovery-bar" aria-label={t('viewer.text.draftTitle')}>
           <div className="draft-recovery-copy" role="status">
-            <strong>{draftRecovery.conflict ? '文件已更新，未保存草稿仍保留' : '发现未保存草稿'}</strong>
+            <strong>{draftRecovery.conflict ? t('viewer.text.draftConflict') : t('viewer.text.draftAvailable')}</strong>
             <span>
-              当前只读查看{draftPreview ? '草稿' : '最新文件'}，可以下载或另存为。
-              {draftRecovery.conflict ? '恢复草稿后，只有再次保存才会更新文件。' : '选择恢复草稿后继续编辑。'}
+              {t(draftPreview ? 'viewer.text.draftPreview' : 'viewer.text.latestPreview')}
+              {draftRecovery.conflict ? t('viewer.text.draftRestoreSaveRequired') : t('viewer.text.draftRestorePrompt')}
             </span>
           </div>
           <div className="draft-recovery-actions">
             <Button size="small" theme="borderless" disabled={isDiscardingDraft} onClick={handlePreviewDraft}>
-              {draftPreview ? '查看最新文件' : '查看草稿'}
+              {draftPreview ? t('viewer.text.showLatest') : t('viewer.text.showDraft')}
             </Button>
             <Button size="small" theme="borderless" disabled={isDiscardingDraft} onClick={handleRestoreDraft}>
-              恢复草稿
+              {t('viewer.text.restoreDraft')}
             </Button>
             <Button size="small" theme="borderless" loading={isDiscardingDraft} disabled={isDiscardingDraft}
               onClick={() => void handleDiscardDraft()}>
-              使用最新文件
+              {t('viewer.text.useLatest')}
             </Button>
           </div>
         </section>
       ) : null}
       {isLoading ? (
-        <div className="editor-stage" />
-      ) : errorMessage ? (
-        <div className="state-error">{errorMessage}</div>
+        <div className="editor-stage" aria-busy="true" />
+      ) : loadFailed ? (
+        <div className="state-error" role="alert">{t('viewer.text.loadFailed')}</div>
       ) : isMarkdown && !markdownSourceMode ? (
         <div className="markdown-stage">
           <MarkdownDocument>{content ?? ''}</MarkdownDocument>
@@ -1080,84 +1078,85 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
       <div className="viewer-footer">
         <div className="footer-title-group">
-          <span className="title-badge" title={HIGHLIGHT_SOURCE_LABEL[textLanguage.source]}>
-            {textLanguage.label}
+          <span className="title-badge" title={t(HIGHLIGHT_SOURCE_MESSAGE[textLanguage.source])}>
+            {textLanguage.defaultLabel === 'log' ? t('viewer.text.log')
+              : textLanguage.defaultLabel === 'text' ? t('viewer.text.plain') : textLanguage.label}
           </span>
-          <span className="title" title={fileName || '文本预览'}>
-            {fileName || '文本预览'}
+          <span className="title" title={fileName || t('viewer.text.title')}>
+            {fileName || t('viewer.text.title')}
           </span>
-          {isDirty ? <span className="dirty-dot" title="未保存的更改" /> : null}
+          {isDirty ? <span className="dirty-dot" title={t('viewer.text.dirty')} /> : null}
         </div>
 
-        <div className="footer-controls" aria-label="文档状态">
+        <div className="footer-controls" aria-label={t('viewer.text.status')}>
           <span
             className="status-item cursor-position"
-            title={`第 ${cursorPosition.line} 行，第 ${cursorPosition.column} 列`}
+            title={t('viewer.text.position', { line: cursorPosition.line, column: cursorPosition.column })}
           >
-            {cursorPosition.line}:{cursorPosition.column}
+            {formatNumber.format(cursorPosition.line)}:{formatNumber.format(cursorPosition.column)}
           </span>
           <button
             type="button"
             className="status-item indent-toggle"
-            aria-label={`缩进 ${indentSize}，切换为 ${indentSize === 4 ? 2 : 4} 空格`}
-            title={`切换为 ${indentSize === 4 ? 2 : 4} 空格缩进`}
+            aria-label={t('viewer.text.indentToggle', { current: indentSize, next: indentSize === 4 ? 2 : 4 })}
+            title={t('viewer.text.indentNext', { count: indentSize === 4 ? 2 : 4 })}
             disabled={!canUseEditorContent}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => setIndentSize((previous) => previous === 4 ? 2 : 4)}
           >
-            缩进 {indentSize}
+            {t('viewer.text.indentSize', { count: indentSize })}
           </button>
-          <span className="status-item" title="换行符">
+          <span className="status-item" title={t('viewer.text.lineEnding')}>
             {lineEnding}
           </span>
-          <span className="status-item" title="文件编码">
+          <span className="status-item" title={t('viewer.text.encoding')}>
             UTF-8
           </span>
           <span
             className="status-item"
-            title={`当前字号 ${fontSize}px`}
-            aria-label={`当前字号 ${fontSize}px`}
+            title={t('viewer.text.fontSize', { size: fontSize })}
+            aria-label={t('viewer.text.fontSize', { size: fontSize })}
           >
-            {fontSize}
+            {formatNumber.format(fontSize)}
           </span>
         </div>
 
         <div className="footer-actions">
-          {isMarkdown ? <Button aria-label={markdownSourceMode ? '切换到 Markdown 预览' : '切换到 Markdown 源码'}
+          {isMarkdown ? <Button aria-label={markdownSourceMode ? t('viewer.text.switchMarkdownPreview') : t('viewer.text.switchMarkdownSource')}
             className={`markdown-mode-toggle ${markdownSourceMode ? 'is-source' : 'is-rendered'}`}
             icon={markdownSourceMode ? <Code2 size={16} strokeWidth={1.25} /> : <Eye size={16} strokeWidth={1.25} />}
-            size="small" theme="borderless" title={markdownSourceMode ? 'Markdown 预览' : 'Markdown 源码'}
+            size="small" theme="borderless" title={markdownSourceMode ? t('viewer.text.markdownPreview') : t('viewer.text.markdownSource')}
             onClick={() => setMarkdownSourceMode(value => !value)} /> : null}
           <Button
-            aria-label="保存"
+            aria-label={t('viewer.action.save')}
             className="icon-action-btn"
             disabled={readOnlyPeer || !canUseEditorContent || draftRecovery !== null || !isDirty || isSaving}
             icon={<OutlineIcon name="save" variant="rounded" inheritColor />}
             loading={isSaving && !saveAsVisible}
             size="small"
             theme="borderless"
-            title="保存"
+            title={t('viewer.action.save')}
             onClick={handleSave}
           />
           <Button
-            aria-label="另存为"
+            aria-label={t('viewer.action.saveAs')}
             className="icon-action-btn"
             disabled={!canUseEditorContent || isSaving}
             icon={<OutlineIcon name="file-plus" variant="rounded" inheritColor />}
             size="small"
             theme="borderless"
-            title="另存为"
+            title={t('viewer.action.saveAs')}
             onClick={handleOpenSaveAs}
           />
           <Button
-            aria-label="下载"
+            aria-label={t('viewer.action.download')}
             className="icon-action-btn"
             disabled={!canUseEditorContent || isDownloading}
             icon={<OutlineIcon name="download" variant="rounded" inheritColor />}
             loading={isDownloading}
             size="small"
             theme="borderless"
-            title="下载"
+            title={t('viewer.action.download')}
             onClick={() => void handleDownload()}
           />
         </div>
@@ -1167,15 +1166,15 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
       <Modal
         cancelButtonProps={{ disabled: isSaving }}
-        cancelText="取消"
+        cancelText={t('common.cancel')}
         centered
         className="text-viewer-save-as-modal"
         closable={!isSaving}
         confirmLoading={isSaving}
         maskClosable={false}
         okButtonProps={{ disabled: !canUseEditorContent || !saveAsDraftName.trim() }}
-        okText="保存副本"
-        title="另存为"
+        okText={t('viewer.action.saveCopy')}
+        title={t('viewer.action.saveAs')}
         visible={saveAsVisible && active}
         width={380}
         onCancel={() => {
@@ -1184,7 +1183,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         onOk={() => void handleSaveAs()}
       >
         <TextViewerSaveAsContent htmlFor={saveAsInputId}>
-          <span className="save-as-label">文件名称</span>
+          <span className="save-as-label">{t('viewer.text.fileName')}</span>
           <Input
             autoFocus
             disabled={isSaving}

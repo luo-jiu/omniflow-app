@@ -1,10 +1,22 @@
+import type { MessageKey } from '@/shared/i18n';
 import { fetchNodeDetailById, getFileLink, updateNodeFileContent } from '@/features/file-explorer/services/file.api';
 import { IpcRequestError } from '@/service/request/ipcRequest';
 import { readTextResource } from '@/service/request/read-text-resource';
 import { createTextContentRevision } from './text-viewer-session';
 
-export class TextFileConflictError extends Error {
-  constructor() { super('文件已被其他操作修改，草稿已保留，请核对最新内容后再保存'); }
+export const textSaveErrorMessage = {
+  conflict: 'viewer.text.writeConflict',
+  'context-changed': 'viewer.text.writeContextChanged',
+  'identity-changed': 'viewer.text.writeIdentityChanged',
+  'missing-revision': 'viewer.text.writeRevisionMissing',
+} satisfies Record<string, MessageKey>;
+
+export class TextFileSaveError extends Error {
+  constructor(readonly reason: keyof typeof textSaveErrorMessage) { super(reason); }
+}
+
+export class TextFileConflictError extends TextFileSaveError {
+  constructor() { super('conflict'); }
 }
 
 export async function saveTextWithRevision(input: {
@@ -13,10 +25,10 @@ export async function saveTextWithRevision(input: {
   detail: fetchNodeDetailById, link: getFileLink, update: updateNodeFileContent,
   read: readTextResource,
 }) {
-  if (!input.baseRevision) throw new Error('文件缺少读取版本，请重新加载后再保存');
+  if (!input.baseRevision) throw new TextFileSaveError('missing-revision');
   input.assertCurrent();
   const detail = await deps.detail(input.nodeId);
-  if (detail.libraryId !== input.libraryId || detail.id !== input.nodeId || detail.type !== 'file') throw new Error('文件身份已变化');
+  if (detail.libraryId !== input.libraryId || detail.id !== input.nodeId || detail.type !== 'file') throw new TextFileSaveError('identity-changed');
   const remote = !detail.storageKey && Number(detail.fileSize) === 0 ? ''
     : await deps.read(await deps.link(input.nodeId, input.libraryId));
   if (await createTextContentRevision(remote) !== input.baseRevision) throw new TextFileConflictError();
@@ -33,7 +45,7 @@ export async function saveTextWithRevision(input: {
 
 export interface TextSaveFeedback {
   level: 'success' | 'warning';
-  message: string;
+  messageKey: MessageKey;
 }
 
 export function resolveTextSaveFeedback(options: {
@@ -44,17 +56,17 @@ export function resolveTextSaveFeedback(options: {
   if (options.editedDuringSave && !options.followUpDraftPersisted) {
     return {
       level: 'warning',
-      message: '文件已保存，但后续修改尚未写入草稿，请尽快再次保存',
+      messageKey: 'viewer.text.followUpDraftFailed',
     };
   }
   if (options.draftCleanupFailed) {
     return {
       level: 'warning',
-      message: '文件已保存，但旧草稿清理失败',
+      messageKey: 'viewer.text.draftCleanupFailed',
     };
   }
   return {
     level: 'success',
-    message: options.editedDuringSave ? '已保存，后续修改已保留为草稿' : '已保存',
+    messageKey: options.editedDuringSave ? 'viewer.text.savedWithDraft' : 'viewer.text.saved',
   };
 }

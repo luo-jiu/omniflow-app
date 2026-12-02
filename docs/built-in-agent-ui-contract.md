@@ -355,6 +355,14 @@ agent.interaction.submit
 
 ## 8. 审批与交互边界
 
+插件产物审批由主进程提供 `source-file`、`target-folder` 字段标识及原始名称。呈现层根据字段标识选择本地化标题。无 `kind` 的历史产物审批通过兼容读取器识别原有字段名。按钮仍提交已校验的 prepared action，来源节点、目标目录、库、哈希与插件来源由原审批链路校验。
+
+实时 Run 事件可携带 `livePhase`。运行状态标签使用该字段和重连次数，历史恢复从 `currentStep` 经兼容读取器取得状态投影。Shell 输出区使用帧的 `stream` 呈现 stdout 或 stderr，正文沿用原始安全输出帧。独立的语言切换不触发重新读取日志或执行命令。翻译范围按[国际化清单](internationalization-rollout.md)跟踪。
+
+输入区、模型和推理强度选择器、权限菜单、会话目录与归档、附件预览、对话索引和交互状态直接读取当前界面语言。语言切换沿用打开的会话和表单实例。草稿、消息、附件名、交互字段和值保持原文。权限保存继续发送 `ask` 或 `full-access`，交互提交继续按固定 action ID、`interactionId` 和字段 ID 路由。
+
+长期记忆管理页的搜索、列表、日期、计数和编辑提示同样跟随界面语言。切换语言后保留搜索词及当前编辑表单。保存和删除继续使用记忆 ID 与 `revision`。
+
 审批内联表单（组件仍名为 `AgentConfirmationCard`）：
 
 - 可以维护尚未提交的 public prepared action 编辑稿，例如目标目录、文件名或格式。

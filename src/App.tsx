@@ -1,4 +1,4 @@
-import {useEffect} from 'react'
+import {useEffect, useLayoutEffect} from 'react'
 import MainLayout from "@/layouts/MainLayout";
 import {useRoutes} from "react-router-dom";
 import {Suspense} from "react";
@@ -10,6 +10,10 @@ import SyncedUserPreferencesProvider from '@/features/user/preferences/SyncedUse
 import FloatingMiniVideoPlayer from '@/features/file-viewer/components/floating-mini-video-player';
 import AgentLibraryRunLifecycle from '@/features/library-workspace/AgentLibraryRunLifecycle';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { I18nProvider } from '@/shared/i18n/react';
+import { SemiI18nProvider } from '@/shared/i18n/SemiI18nProvider';
+import { useAppLanguage } from '@/features/user/preferences/app-language';
+import { publishDesktopLanguage } from '@/service/i18n/desktop-language.api';
 import '@/features/resource-monitor/services/resource-monitor-runtime';
 import './App.css'
 
@@ -18,6 +22,12 @@ function isBrowserHistoryMouseEvent(event: MouseEvent) {
 }
 
 function App() {
+  const locale = useAppLanguage();
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+    publishDesktopLanguage(locale);
+  }, [locale]);
+
   useEffect(() => {
     const fetchData = async () => {
       try {
@@ -64,20 +74,24 @@ function App() {
   }, [])
 
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <AgentLibraryRunLifecycle />
-        <SyncedUserPreferencesProvider>
-          <UserPreferencesBootstrap />
-          <MainLayout>
-            <Suspense fallback={null}>
-              {useRoutes(routes)}
-            </Suspense>
-            <FloatingMiniVideoPlayer />
-          </MainLayout>
-        </SyncedUserPreferencesProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <I18nProvider locale={locale}>
+      <SemiI18nProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <AgentLibraryRunLifecycle />
+            <SyncedUserPreferencesProvider>
+              <UserPreferencesBootstrap />
+              <MainLayout>
+                <Suspense fallback={null}>
+                  {useRoutes(routes)}
+                </Suspense>
+                <FloatingMiniVideoPlayer />
+              </MainLayout>
+            </SyncedUserPreferencesProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </SemiI18nProvider>
+    </I18nProvider>
   )
 }
 

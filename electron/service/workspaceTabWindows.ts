@@ -1,6 +1,7 @@
 import { registerWorkspaceFileTransfer, registerFileTransferChild, raiseFileTransferLayer, forgetFileTransferLayer } from './workspaceFileTransfer'
 import { randomUUID } from 'node:crypto'
 import { installBrowserAddressEditMenu } from './browserAddressEditMenu'
+import type { AppLocale } from '../../src/shared/i18n'
 import {
   ipcMain, screen, type BrowserWindow, type HandlerDetails, type IpcMainEvent, type Point, type WindowOpenHandlerResponse,
 } from 'electron'
@@ -40,8 +41,8 @@ function openingBounds(owner: BrowserWindow, opening?: WorkspaceWindowOpening) {
   }
 }
 
-export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl: string, onEmpty?: () => void) {
-  installBrowserAddressEditMenu(owner)
+export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl: string, onEmpty?: () => void, getLocale?: () => AppLocale) {
+  installBrowserAddressEditMenu(owner, getLocale)
   const contents = owner.webContents
   const ipc = contents.ipc ?? ipcMain
   const documentUrl = new URL(appDocumentUrl).href
@@ -152,7 +153,7 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     const unwatch = watchLayer(child, id)
     publishLayers()
     applyMainWindowPlatformBehavior(child)
-    installBrowserAddressEditMenu(child)
+    installBrowserAddressEditMenu(child, getLocale)
     const page = child.webContents
     page.setZoomFactor(contents.getZoomFactor())
     page.on('before-input-event', (event, input) => {

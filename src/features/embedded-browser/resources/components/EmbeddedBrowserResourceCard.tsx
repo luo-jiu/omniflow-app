@@ -1,3 +1,6 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import { Popover } from '@douyinfe/semi-ui';
 import React from 'react';
@@ -31,6 +34,20 @@ import {
 } from '../services/embedded-browser-resource-panel-actions';
 import { isHttpResource } from '../services/embedded-browser-resource-request';
 import type { EmbeddedBrowserCapturedResource } from '../types';
+
+const resourceLabels = {
+  manifest: 'capture.card.label.manifest',
+  media: 'capture.card.label.media',
+  image: 'capture.card.label.image',
+  subtitle: 'capture.card.label.subtitle',
+  document: 'capture.card.label.document',
+  key: 'capture.card.label.key',
+  other: 'capture.card.label.other',
+  network: 'capture.card.label.network',
+  probe: 'capture.card.label.probe',
+  audio: 'capture.card.label.audio',
+  video: 'capture.card.label.video',
+} as const;
 
 type EmbeddedBrowserResourceCardProps = {
   externalToolOptions?: EmbeddedBrowserExternalToolOption[]
@@ -68,6 +85,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
   resources,
   selected,
 }) => {
+  const { t, locale } = useI18n();
   const feedback = useBrowserWindowFeedback();
   const { toast: Toast } = feedback;
   const canSendToExternalTools = isHttpResource(resource) && externalToolOptions.length > 0 && Boolean(onDispatchExternalTool)
@@ -81,7 +99,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
           return
         }
         void onDispatchExternalTool(tool.key, resource).catch((error: any) => {
-          Toast.error(error?.message || '发送到外部工具失败')
+          Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.card.externalFailed'))
         })
       },
     }))
@@ -90,7 +108,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
   return (
     <div className={`resource-card ${selected ? 'is-selected' : ''}`}>
       <div className="resource-card-top">
-        <label className="resource-card-check" title="选择这条资源">
+        <label className="resource-card-check" title={t('capture.card.choose')}>
           <input
             type="checkbox"
             checked={selected}
@@ -104,16 +122,16 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
             <div className="resource-card-title" title={resource.url}>
               {formatResourceTitle(resource)}
             </div>
-            <span className="resource-card-size">{resource.contentLength ? formatBytes(resource.contentLength) : '未知大小'}</span>
+            <span className="resource-card-size">{resource.contentLength ? formatBytes(resource.contentLength, locale) : t('capture.card.unknownSize')}</span>
           </div>
           <div className="resource-card-meta">
-            <span className="resource-chip">{resource.kind}</span>
-            {resource.streamType ? <span className="resource-chip">{resource.streamType}</span> : null}
-            {isMseCapturedResource(resource) ? <span className="resource-chip">playable</span> : null}
-            <span className="resource-chip">{resource.source}</span>
+            <span className="resource-chip">{t(resourceLabels[resource.kind])}</span>
+            {resource.streamType ? <span className="resource-chip">{t(resourceLabels[resource.streamType])}</span> : null}
+            {isMseCapturedResource(resource) ? <span className="resource-chip">{t('capture.card.playable')}</span> : null}
+            <span className="resource-chip">{t(resourceLabels[resource.source])}</span>
             {resource.ext ? <span className="resource-chip">.{resource.ext}</span> : null}
             {resource.statusCode ? <span className="resource-chip">{resource.statusCode}</span> : null}
-            <span className="resource-chip">{formatCapturedAt(resource.capturedAt)}</span>
+            <span className="resource-chip">{formatCapturedAt(resource.capturedAt, locale)}</span>
             <span className="resource-chip">{formatResourceOrigin(resource)}</span>
           </div>
         </div>
@@ -125,11 +143,11 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
           onToggleDetails(resource, event.currentTarget.open);
         }}
       >
-        <summary>详情</summary>
+        <summary>{t('capture.card.details')}</summary>
         <div className="resource-url">{resource.url}</div>
         {resource.context?.headerNames.length ? (
           <div className="resource-request-meta">
-            请求上下文：{resource.context.headerNames.join(', ')}
+            {t('capture.card.context', { headers: resource.context.headerNames.join(', ') })}
           </div>
         ) : null}
       </details>
@@ -141,11 +159,11 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
               className="resource-card-btn"
               onClick={() => {
                 void previewResource(resource, feedback).catch((error: any) => {
-                  Toast.error(error?.message || '预览失败');
+                  Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.card.previewFailed'));
                 });
               }}
             >
-              预览
+              {t('capture.card.preview')}
             </button>
             {isPageContextManagedResource(resource) ? (
               <button
@@ -153,11 +171,11 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                 className="resource-card-btn"
                 onClick={() => {
                   void exportCapturedResource(resource, feedback).catch((error: any) => {
-                    Toast.error(error?.message || '导出失败');
+                    Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.card.exportFailed'));
                   });
                 }}
               >
-                页内导出
+                {t('capture.card.export')}
               </button>
             ) : (
               <button
@@ -167,7 +185,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   void copyResourceCurl(resource, feedback);
                 }}
               >
-                复制 curl
+                {t('capture.card.copyCurl')}
               </button>
             )}
             {!isPageContextManagedResource(resource) ? (
@@ -178,7 +196,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   void copyResourceUrl(resource.url, feedback);
                 }}
               >
-                复制链接
+                {t('capture.card.copyUrl')}
               </button>
             ) : null}
           </>
@@ -191,22 +209,22 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   className="resource-card-btn"
                   onClick={() => {
                     void openCapturedResource(resource, feedback).catch((error: any) => {
-                      Toast.error(error?.message || '打开失败');
+                      Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.card.openFailed'));
                     });
                   }}
                 >
-                  页内打开
+                  {t('capture.card.openInPage')}
                 </button>
                 <button
                   type="button"
                   className="resource-card-btn"
                   onClick={() => {
                     void exportCapturedResource(resource, feedback).catch((error: any) => {
-                      Toast.error(error?.message || '导出失败');
+                      Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.card.exportFailed'));
                     });
                   }}
                 >
-                  页内导出
+                  {t('capture.card.export')}
                 </button>
               </>
             ) : (
@@ -218,7 +236,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                     void copyResourceUrl(resource.url, feedback);
                   }}
                 >
-                  复制链接
+                  {t('capture.card.copyUrl')}
                 </button>
                 <button
                   type="button"
@@ -227,7 +245,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                     void copyResourceCurl(resource, feedback);
                   }}
                 >
-                  复制 curl
+                  {t('capture.card.copyCurl')}
                 </button>
                 <button
                   type="button"
@@ -236,7 +254,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                     openResourceUrl(resource.url);
                   }}
                 >
-                  打开
+                  {t('capture.card.open')}
                 </button>
               </>
             )}
@@ -258,7 +276,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
               type="button"
               className="resource-card-btn"
             >
-              发送到外部工具
+              {t('capture.card.sendTo')}
             </button>
           </Popover>
         ) : null}

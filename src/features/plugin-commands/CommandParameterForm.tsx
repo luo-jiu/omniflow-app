@@ -1,9 +1,12 @@
+import { useI18n } from '@/shared/i18n/react';
 import type { PluginToolSchema } from '../../../packages/plugin-sdk/index.js';
 import { initialCommandValue } from './command-form';
 
 interface Props { schema: PluginToolSchema; value: unknown; onChange: (value: unknown) => void; disabled?: boolean; label?: string; }
 
-export function CommandParameterForm({ schema, value, onChange, disabled = false, label = '参数' }: Props) {
+export function CommandParameterForm({ schema, value, onChange, disabled = false, label: parameterLabel }: Props) {
+  const { t } = useI18n();
+  const label = parameterLabel ?? t('plugins.form.parameter');
   if (schema.type === 'object') {
     const record = (value ?? {}) as Record<string, unknown>;
     return <div className="parameter-fields">{Object.entries(schema.properties ?? {}).map(([key, child]) => {
@@ -12,13 +15,13 @@ export function CommandParameterForm({ schema, value, onChange, disabled = false
       const fieldLabel = `${label}.${key}`;
       return <div className="parameter-field" key={key}>
         <label className="parameter-label">
-          {!required && <input type="checkbox" aria-label={`启用 ${fieldLabel}`} checked={enabled} disabled={disabled}
+          {!required && <input type="checkbox" aria-label={t('plugins.form.enable', { field: fieldLabel })} checked={enabled} disabled={disabled}
             onChange={event => {
               const next = { ...record };
               if (event.target.checked) next[key] = initialCommandValue(child); else delete next[key];
               onChange(next);
             }} />}
-          {key}{required ? ' *' : '（可选）'}
+          {required ? key + ' *' : t('plugins.form.optional', { field: key })}
         </label>
         {child.description && <div className="muted">{child.description}</div>}
         {enabled && <CommandParameterForm schema={child} value={record[key]} label={fieldLabel} disabled={disabled}
@@ -32,12 +35,12 @@ export function CommandParameterForm({ schema, value, onChange, disabled = false
       {items.map((item, index) => <div className="array-item" key={index}>
         <CommandParameterForm schema={schema.items!} value={item} label={`${label}[${index + 1}]`} disabled={disabled}
           onChange={next => onChange(items.map((entry, i) => i === index ? next : entry))} />
-        <button type="button" disabled={disabled || items.length <= (schema.minItems ?? 0)} aria-label={`移除 ${label}[${index + 1}]`}
-          onClick={() => onChange(items.filter((_, i) => i !== index))}>移除</button>
+        <button type="button" disabled={disabled || items.length <= (schema.minItems ?? 0)} aria-label={t('plugins.form.removeItem', { field: `${label}[${index + 1}]` })}
+          onClick={() => onChange(items.filter((_, i) => i !== index))}>{t('plugins.form.remove')}</button>
       </div>)}
       <button type="button" disabled={disabled || items.length >= (schema.maxItems ?? 256)}
-        onClick={() => onChange([...items, initialCommandValue(schema.items!)])}>添加一项</button>
-      <div className="muted">最多 {schema.maxItems} 项</div>
+        onClick={() => onChange([...items, initialCommandValue(schema.items!)])}>{t('plugins.form.add')}</button>
+      <div className="muted">{t('plugins.form.limit', { count: schema.maxItems ?? 256 })}</div>
     </div>;
   }
   if (schema.enum) return <select aria-label={label} disabled={disabled} value={schema.enum.findIndex(item => item === value)}
@@ -45,8 +48,8 @@ export function CommandParameterForm({ schema, value, onChange, disabled = false
     {schema.enum.map((item, index) => <option key={index} value={index}>{String(item)}</option>)}
   </select>;
   if (schema.type === 'boolean') return <select aria-label={label} disabled={disabled} value={value === true ? 'true' : 'false'}
-    onChange={event => onChange(event.target.value === 'true')}><option value="false">否</option><option value="true">是</option></select>;
-  if (schema.type === 'null') return <span className="muted">空值</span>;
+    onChange={event => onChange(event.target.value === 'true')}><option value="false">{t('plugins.form.no')}</option><option value="true">{t('plugins.form.yes')}</option></select>;
+  if (schema.type === 'null') return <span className="muted">{t('plugins.form.null')}</span>;
   return <input aria-label={label} disabled={disabled} value={String(value ?? '')}
     type={schema.type === 'string' ? 'text' : 'number'}
     min={schema.minimum} max={schema.maximum} step={schema.type === 'integer' ? 1 : 'any'}

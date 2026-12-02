@@ -1,3 +1,4 @@
+import { formatMigrationBytes } from '@/modules/transfer-center/format-migration-bytes';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Empty, Progress, Tag, Toast, Typography } from '@douyinfe/semi-ui';
 import {
@@ -6,36 +7,30 @@ import {
   type MigrationTask,
 } from '@/modules/transfer-center/services/migration.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { getTranslator, type MessageKey, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
 
 const { Text } = Typography;
 
 const POLL_INTERVAL_MS = 5000;
 
-function statusTag(status: string) {
-  const map: Record<string, { color: 'amber' | 'blue' | 'green' | 'red' | 'grey'; label: string }> = {
-    pending: { color: 'amber', label: '等待中' },
-    running: { color: 'blue', label: '运行中' },
-    completed: { color: 'green', label: '已完成' },
-    failed: { color: 'red', label: '失败' },
-    canceled: { color: 'grey', label: '已取消' },
-  };
-  const entry = map[status] ?? { color: 'grey' as const, label: status };
-  return <Tag color={entry.color} size="small">{entry.label}</Tag>;
-}
+const statusPresentation = new Map<string, { color: 'amber' | 'blue' | 'green' | 'red' | 'grey'; label: MessageKey }>([
+  ['pending', { color: 'amber', label: 'transfer.pending' }],
+  ['running', { color: 'blue', label: 'transfer.running' }],
+  ['completed', { color: 'green', label: 'transfer.completed' }],
+  ['failed', { color: 'red', label: 'transfer.failed' }],
+  ['canceled', { color: 'grey', label: 'transfer.canceled' }],
+]);
 
-function humanBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let value = bytes;
-  let i = 0;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i += 1;
-  }
-  return `${value.toFixed(value >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
+function statusTag(status: string, t: Translate) {
+  const entry = statusPresentation.get(status);
+  return <Tag color={entry?.color ?? 'grey'} size="small">{entry ? t(entry.label) : status}</Tag>;
 }
 
 const MigrationTab: React.FC = () => {
+  const { locale, t } = useI18n();
   const [tasks, setTasks] = useState<MigrationTask[]>([]);
   const [loaded, setLoaded] = useState(false);
   const mountedRef = useRef(true);
@@ -64,11 +59,12 @@ const MigrationTab: React.FC = () => {
   const handleCancel = async (taskId: string) => {
     try {
       await cancelMigrationTask(taskId);
-      Toast.success('已取消');
+      Toast.success(getTranslator(getCurrentAppLanguage())('transfer.canceled'));
       refresh();
-    } catch (err: any) {
+    } catch (err) {
       runtimeLogger.error('cancel migration failed', err);
-      Toast.error(err?.message || '取消失败');
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(err, t, t('transfer.cancelFailed')));
     }
   };
 
@@ -82,8 +78,8 @@ const MigrationTab: React.FC = () => {
         <Empty
           description={
             <div style={{ color: 'var(--semi-color-text-2)', fontSize: 12, lineHeight: 1.6 }}>
-              暂无存储迁移任务<br />
-              从文件树右键菜单 “迁移到其他存储...” 创建任务
+              {t('transfer.migrationEmpty')}<br />
+              {t('transfer.migrationInstructions')}
             </div>
           }
         />
@@ -111,30 +107,32 @@ const MigrationTab: React.FC = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Text strong style={{ flex: 1 }}>
-                {`Library ${task.libraryId} · Node ${task.rootNodeId} → ${task.targetProvider}`}
+                {t('transfer.migrationTarget', { libraryId: task.libraryId, nodeId: task.rootNodeId, provider: task.targetProvider })}
               </Text>
-              {statusTag(task.status)}
+              {statusTag(task.status, t)}
               {cancellable && (
                 <Button size="small" theme="borderless" onClick={() => handleCancel(task.id)}>
-                  取消
+                  {t('transfer.cancel')}
                 </Button>
               )}
             </div>
             <Progress percent={percent} stroke="var(--semi-color-primary)" size="small" />
             <Text size="small" type="tertiary">
-              对象: {task.completedObjects}/{task.totalObjects}
-              {task.failedObjects > 0 ? ` · 失败 ${task.failedObjects}` : ''}
-              {task.skippedObjects > 0 ? ` · 跳过 ${task.skippedObjects}` : ''}
-              {' · '}字节: {humanBytes(task.transferredBytes)} / {humanBytes(task.totalBytes)}
+              {[
+                t('transfer.objectCount', { completed: task.completedObjects, total: task.totalObjects }),
+                task.failedObjects > 0 ? t('transfer.failedCount', { count: task.failedObjects }) : '',
+                task.skippedObjects > 0 ? t('transfer.skippedCount', { count: task.skippedObjects }) : '',
+                t('transfer.bytesCount', { transferred: formatMigrationBytes(task.transferredBytes, locale), total: formatMigrationBytes(task.totalBytes, locale) }),
+              ].filter(Boolean).join(' · ')}
             </Text>
             {task.currentObjectKey && (
               <Text size="small" type="quaternary" ellipsis={{ showTooltip: true }}>
-                当前: {task.currentObjectKey}
+                {t('transfer.currentObject', { key: task.currentObjectKey })}
               </Text>
             )}
             {task.errorMessage && (
               <Text size="small" type="danger">
-                错误: {task.errorMessage}
+                {t('transfer.errorDetail', { error: task.errorMessage })}
               </Text>
             )}
           </div>

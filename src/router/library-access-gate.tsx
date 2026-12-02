@@ -7,8 +7,17 @@ import { useAuth } from '@/hooks/useAuth';
 import { libraryAccessApi } from '@/service/library-access.api';
 import { suspendLibraryWorkspaceAccess } from '@/features/workspace-resource-release';
 import { LIBRARY_ACCESS_RECHECK_EVENT, type LibraryAccessState } from '@/shared/library-access-lock';
+import { useI18n } from '@/shared/i18n/react';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 
-type GateState = { access?: LibraryAccessState; error?: string };
+type GateError = 'invalid' | 'access-check-failed' | 'unlock-failed';
+type GateState = { access?: LibraryAccessState; error?: GateError };
+
+const errorMessages = {
+  invalid: 'request.library.invalid',
+  'access-check-failed': 'request.library.accessCheckFailed',
+  'unlock-failed': 'request.library.unlockFailed',
+} as const;
 
 const Gate = styled.main`
   flex: 1;
@@ -38,6 +47,7 @@ export function LibraryAccessGate({ children }: { children: ReactNode }) {
 
 function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: number }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [view, setView] = useState<GateState>({});
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
@@ -47,7 +57,7 @@ function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: 
 
   useEffect(() => {
     if (!Number.isSafeInteger(libraryId) || libraryId <= 0) {
-      setView({ error: '仓库不存在' });
+      setView({ error: 'invalid' });
       return;
     }
     const refresh = () => {
@@ -59,7 +69,7 @@ function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: 
         authorized.current = access.unlocked;
         setView({ access });
       }).catch(() => {
-        if (request === generation.current) setView(current => current.access ? current : { error: '无法确认仓库访问状态' });
+        if (request === generation.current) setView(current => current.access ? current : { error: 'access-check-failed' });
       });
     };
     refresh();
@@ -95,7 +105,8 @@ function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: 
       }
     } catch (error) {
       if (request === generation.current) {
-        setView(previous => ({ ...previous, error: error instanceof Error ? error.message : '解锁失败' }));
+        runtimeLogger.warn('Library unlock failed', error);
+        setView(previous => ({ ...previous, error: 'unlock-failed' }));
       }
     } finally {
       if (request === generation.current) {
@@ -113,15 +124,15 @@ function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: 
   return <Gate aria-busy={busy}>
     <div className="lock-content">
       {locked && <OutlineIcon name="lock" variant="rounded" />}
-      <h1>{locked ? '仓库已锁定' : '暂时无法打开仓库'}</h1>
-      {view.error ? <p role="alert">{view.error}</p> : locked && <p>{canUnlock ? '使用 macOS 系统验证后进入。' : '请在设置此仓库锁的 Mac 上解锁。'}</p>}
+      <h1>{locked ? t('request.error.libraryLocked') : t('request.library.unavailable')}</h1>
+      {view.error ? <p role="alert">{t(errorMessages[view.error])}</p> : locked && <p>{canUnlock ? t('request.library.verifyMac') : t('request.library.useOriginalMac')}</p>}
       <div className="lock-actions">
-        <ThemeButton onClick={() => navigate('/libraries')}>返回仓库</ThemeButton>
-        {canUnlock && <ThemeButton $variant="primary" onClick={() => void unlock()} disabled={busy}>{busy ? '验证中…' : '解锁仓库'}</ThemeButton>}
+        <ThemeButton onClick={() => navigate('/libraries')}>{t('request.library.back')}</ThemeButton>
+        {canUnlock && <ThemeButton $variant="primary" onClick={() => void unlock()} disabled={busy}>{busy ? t('request.library.verifying') : t('request.library.unlock')}</ThemeButton>}
         {!locked && view.error && <ThemeButton $variant="primary" onClick={() => {
           setView({});
           setAttempt(value => value + 1);
-        }}>重试</ThemeButton>}
+        }}>{t('request.library.retry')}</ThemeButton>}
       </div>
     </div>
   </Gate>;

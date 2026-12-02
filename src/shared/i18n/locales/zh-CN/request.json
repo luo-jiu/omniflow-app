@@ -1,0 +1,19 @@
+{
+  "request.error.nameConflict": "同一目录下已存在同名节点",
+  "request.error.libraryLocked": "仓库已锁定",
+  "request.error.reference": "{message}（请求编号 {requestId}）",
+  "request.rename.failed": "重命名失败",
+  "request.rename.succeeded": "重命名成功",
+  "request.error.uploadFailed": "上传过程中出现未知错误",
+  "request.error.uploadItemFailed": "「{fileName}」上传失败，{detail}",
+  "request.library.invalid": "仓库不存在",
+  "request.library.accessCheckFailed": "无法确认仓库访问状态",
+  "request.library.unlockFailed": "解锁失败",
+  "request.library.unavailable": "暂时无法打开仓库",
+  "request.library.verifyMac": "使用 macOS 系统验证后进入。",
+  "request.library.useOriginalMac": "请在设置此仓库锁的 Mac 上解锁。",
+  "request.library.back": "返回仓库",
+  "request.library.verifying": "验证中…",
+  "request.library.unlock": "解锁仓库",
+  "request.library.retry": "重试"
+}

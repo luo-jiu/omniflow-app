@@ -15,9 +15,22 @@ export async function fetchSavedPasswords(): Promise<EmbeddedBrowserSavedPasswor
   return window.electronEmbeddedBrowser.listPasswords()
 }
 
-export async function getDecryptedPassword(id: string): Promise<string> {
+type BrowserPasswordRevealResult =
+  | { status: 'revealed'; password: string }
+  | { status: 'cancelled' }
+
+export async function getDecryptedPassword(id: string): Promise<BrowserPasswordRevealResult> {
   assertDesktopSupport()
-  return window.electronEmbeddedBrowser.getDecryptedPassword(id)
+  try {
+    const password = await window.electronEmbeddedBrowser.getDecryptedPassword(id)
+    return { status: 'revealed', password }
+  } catch (error) {
+    // 已发布的 Electron IPC 将系统身份验证错误序列化为消息，兼容判断只留在适配层。
+    if (error instanceof Error && /\b(cancelled|canceled)\b/i.test(error.message)) {
+      return { status: 'cancelled' }
+    }
+    throw error
+  }
 }
 
 export async function saveCapturedCredential(

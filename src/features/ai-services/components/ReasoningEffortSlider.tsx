@@ -1,7 +1,8 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import styled from 'styled-components';
 import type { AIServiceReasoningEffort } from '../ai-service.types';
-import { REASONING_EFFORT_LABELS } from './reasoning-effort-labels';
+import { REASONING_EFFORT_KEYS } from './reasoning-effort-labels';
 
 const Slider = styled.div`
   position: relative; height: 28px; width: 100%; touch-action: none; cursor: pointer; outline: none; user-select: none;
@@ -42,6 +43,7 @@ export interface ReasoningEffortSliderProps {
 }
 
 export default function ReasoningEffortSlider({ active, options, value, preview, onPreview, onChange, trackEffect, fastMode = false }: ReasoningEffortSliderProps) {
+  const { t } = useI18n();
   const drag = React.useRef<{ pointerId: number; element: HTMLDivElement; initialValue: AIServiceReasoningEffort } | null>(null);
   const index = Math.max(0, options.indexOf(preview ?? value));
   const maximum = options.length > 1 && index === options.length - 1;
@@ -68,9 +70,9 @@ export default function ReasoningEffortSlider({ active, options, value, preview,
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left - 14) / Math.max(1, rect.width - 28)));
     return options[Math.round(ratio * (options.length - 1))];
   };
-  return <Slider role="slider" aria-label="推理强度" aria-orientation="horizontal"
+  return <Slider role="slider" aria-label={t('agent.model.effort')} aria-orientation="horizontal"
     aria-valuemin={0} aria-valuemax={Math.max(0, options.length - 1)} aria-valuenow={index}
-    aria-valuetext={REASONING_EFFORT_LABELS[options[index]]} aria-disabled={!active || options.length < 2}
+    aria-valuetext={t(REASONING_EFFORT_KEYS[options[index]])} aria-disabled={!active || options.length < 2}
     tabIndex={active ? 0 : -1} data-maximum={maximum}
     onPointerDown={event => {
       if (!active || options.length < 2 || event.button !== 0 || drag.current) return;

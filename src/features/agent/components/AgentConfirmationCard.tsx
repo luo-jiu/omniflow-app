@@ -19,78 +19,97 @@ import type {
 } from '@/shared/agent/agent.types';
 import { normalizeAgentPreparedActionPublic } from '@/shared/agent/agent-prepared-action';
 import { formatAgentShellCommandForDisplay } from '../agent-shell-command-display';
-import { COMPUTER_INPUT_LABELS, COMPUTER_MENU_LABELS, formatComputerInputShortcut } from '../agent-computer-input-display';
+import { formatComputerInputShortcut } from '../agent-computer-input-display';
+import { getListFormatter, type AppLocale, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { readFileOutputApprovalDetail } from '../agent-approval-details';
 
 type ComputerPreparedAction = Extract<AgentPreparedActionPublic, {
   kind: 'computer.observe' | 'computer.click' | 'computer.setText' | 'computer.scroll' | 'computer.input' | 'computer.menu';
 }>;
 
-function computerApprovalDisplay(action: ComputerPreparedAction): {
+type ComputerGrantId = 'pressElement' | 'enterText' | 'scrollElement'
+  | `input.${Extract<ComputerPreparedAction, { kind: 'computer.input' }>['operation']}`
+  | `menu.${Extract<ComputerPreparedAction, { kind: 'computer.menu' }>['operation']}`;
+
+function computerApprovalDisplay(action: ComputerPreparedAction, locale: AppLocale, t: Translate): {
   title: string;
   description: string;
   details: Array<{ label: string; value: string }>;
 } {
-  if (action.kind === 'computer.menu') return {
-    title: `允许${COMPUTER_MENU_LABELS[action.operation]}`,
-    description: '本次操作只针对已授权应用的菜单控件；发送后需重新查看确认结果，结果不确定时不会自动重发。',
-    details: [{ label: '应用', value: action.applicationLabel }, { label: '窗口', value: action.windowLabel },
-      { label: '菜单控件', value: action.elementLabel }, { label: '操作', value: COMPUTER_MENU_LABELS[action.operation] }],
-  };
+  const grantLabel = (operation: ComputerGrantId) => t(`agent.computerApproval.grant.${operation}`);
+  if (action.kind === 'computer.menu') {
+    const operation = grantLabel(`menu.${action.operation}`);
+    return {
+      title: t('agent.computerApproval.menuTitle', { operation }),
+      description: t('agent.computerApproval.menuDescription'),
+      details: [{ label: t('agent.computerApproval.application'), value: action.applicationLabel },
+        { label: t('agent.computerApproval.window'), value: action.windowLabel },
+        { label: t('agent.computerApproval.menuItem'), value: action.elementLabel },
+        { label: t('agent.computerApproval.operation'), value: operation }],
+    };
+  }
   if (action.kind === 'computer.input') {
-    const details = [{ label: '应用', value: action.applicationLabel }, { label: '窗口', value: action.windowLabel },
-      { label: '操作', value: COMPUTER_INPUT_LABELS[action.operation] }];
-    if (action.operation === 'shortcut') details.push({ label: '按键', value: formatComputerInputShortcut(action.shortcut) });
-    else if (action.operation === 'typeText') details.push({ label: '正文摘要', value: `${action.textLength} 个字符，${action.textBytes} 字节` });
+    const operation = grantLabel(`input.${action.operation}`);
+    const details = [{ label: t('agent.computerApproval.application'), value: action.applicationLabel },
+      { label: t('agent.computerApproval.window'), value: action.windowLabel },
+      { label: t('agent.computerApproval.operation'), value: operation }];
+    if (action.operation === 'shortcut') details.push({ label: t('agent.computerApproval.keys'), value: formatComputerInputShortcut(action.shortcut, t) });
+    else if (action.operation === 'typeText') details.push({ label: t('agent.computerApproval.textSummary'),
+      value: t('agent.computerApproval.textSize', { characters: action.textLength, bytes: action.textBytes }) });
     else {
-      details.push({ label: action.operation === 'drag' ? '起点' : '位置', value: `(${action.point.x}, ${action.point.y})` });
-      if (action.operation === 'drag') details.push({ label: '终点', value: `(${action.endPoint.x}, ${action.endPoint.y})` },
-        { label: '时长', value: `${action.durationMs} 毫秒` });
-      if (action.operation === 'scroll') details.push({ label: '滚动像素', value: `(${action.deltaX}, ${action.deltaY})` });
+      details.push({ label: t(action.operation === 'drag' ? 'agent.computerApproval.startPoint' : 'agent.computerApproval.point'),
+        value: t('agent.computerApproval.coordinates', { x: action.point.x, y: action.point.y }) });
+      if (action.operation === 'drag') details.push({ label: t('agent.computerApproval.endPoint'),
+        value: t('agent.computerApproval.coordinates', { x: action.endPoint.x, y: action.endPoint.y }) },
+        { label: t('agent.computerApproval.duration'), value: t('agent.computerApproval.milliseconds', { duration: action.durationMs }) });
+      if (action.operation === 'scroll') details.push({ label: t('agent.computerApproval.scrollPixels'),
+        value: t('agent.computerApproval.coordinates', { x: action.deltaX, y: action.deltaY }) });
     }
-    return { title: `允许在应用窗口发送${COMPUTER_INPUT_LABELS[action.operation]}`,
-      description: '本次操作只向这个后台应用窗口发送输入；应用可能忽略或自行响应，发送后必须重新查看确认结果，结果不确定时不会自动重发。', details };
+    return { title: t('agent.computerApproval.inputTitle', { operation }), description: t('agent.computerApproval.inputDescription'), details };
   }
   if (action.kind === 'computer.setText' || action.kind === 'computer.scroll') {
     const details = [
-      { label: '应用', value: action.applicationLabel },
-      { label: '窗口', value: action.windowLabel },
+      { label: t('agent.computerApproval.application'), value: action.applicationLabel },
+      { label: t('agent.computerApproval.window'), value: action.windowLabel },
     ];
     if (action.kind === 'computer.setText') {
-      details.push({ label: '方式', value: action.mode === 'replace' ? '替换文本' : '在当前选区插入文本' },
-        { label: '长度', value: `${action.textLength} 字符 · ${action.textBytes} 字节` });
+      details.push({ label: t('agent.computerApproval.mode'), value: t(`agent.computerApproval.mode.${action.mode}`) },
+        { label: t('agent.computerApproval.length'), value: t('agent.computerApproval.textLength', { characters: action.textLength, bytes: action.textBytes }) });
     } else {
-      const directions = { up: '向上', down: '向下', left: '向左', right: '向右' };
-      details.push({ label: '方向', value: directions[action.direction] },
-        { label: '幅度', value: action.unit === 'page' ? '一页' : action.unit === 'step' ? '一步' : '滚动范围的 10%' });
+      details.push({ label: t('agent.computerApproval.direction'), value: t(`agent.computerApproval.direction.${action.direction}`) },
+        { label: t('agent.computerApproval.amount'), value: t(`agent.computerApproval.amount.${action.unit}`) });
     }
     return {
-      title: action.kind === 'computer.setText' ? '允许在应用窗口输入文本' : '允许在应用窗口滚动',
-      description: '本次操作仅针对这个应用窗口中的已确认控件；发送后需重新查看确认结果，结果不确定时不会自动重发。',
+      title: t(action.kind === 'computer.setText' ? 'agent.computerApproval.textTitle' : 'agent.computerApproval.scrollTitle'),
+      description: t('agent.computerApproval.elementDescription'),
       details,
     };
   }
   if (action.version === 1) return {
-    title: '允许本次任务共享此屏幕并点击',
-    description: '本次任务可将此屏幕截图发送给当前模型，并保存在本机会话，同时允许在该屏幕上简单点击；停止或任务结束后授权失效。首次可能需要系统的屏幕录制和辅助功能权限。',
-    details: [{ label: '屏幕', value: action.displayLabel }],
+    title: t('agent.computerApproval.screenTitle'),
+    description: t('agent.computerApproval.screenDescription'),
+    details: [{ label: t('agent.computerApproval.screen'), value: action.displayLabel }],
   };
   const operations = action.kind === 'computer.observe' ? action.operations : undefined;
-  const allowed = operations ? [
-    ...(operations.includes('press') ? ['点击'] : []),
-    ...(operations.includes('replaceText') || operations.includes('insertText') ? ['文本输入'] : []),
-    ...(operations.some(operation => operation.startsWith('scroll')) ? ['滚动'] : []),
-  ] : ['点击'];
+  const allowed: ComputerGrantId[] = operations ? [
+    ...(operations.includes('press') ? ['pressElement' as const] : []),
+    ...(operations.includes('replaceText') || operations.includes('insertText') ? ['enterText' as const] : []),
+    ...(operations.some(operation => operation.startsWith('scroll')) ? ['scrollElement' as const] : []),
+  ] : ['pressElement'];
   const inputOperations = action.kind === 'computer.observe' ? action.inputOperations : undefined;
-  if (inputOperations) allowed.push(...inputOperations.map(operation => COMPUTER_INPUT_LABELS[operation]));
+  if (inputOperations) allowed.push(...inputOperations.map(operation => `input.${operation}` as const));
   const menuOperations = action.kind === 'computer.observe' ? action.menuOperations : undefined;
-  if (menuOperations) allowed.push(...menuOperations.map(operation => COMPUTER_MENU_LABELS[operation]));
+  if (menuOperations) allowed.push(...menuOperations.map(operation => `menu.${operation}` as const));
+  const labels = allowed.map(grantLabel);
+  const grantList = locale === 'zh-CN' ? labels.join('、') : getListFormatter(locale).format(labels);
   return {
-    title: allowed.length === 1 && allowed[0] === '点击' ? '共享应用窗口并允许点击' : '共享应用窗口并允许操作',
-    description: `本次任务仅将这个应用窗口${menuOperations ? '及此应用菜单' : ''}的图像和界面控件信息发送给当前 AI 服务，并保存在本机会话，同时允许${menuOperations ? '' : '在该窗口中'}${allowed.join('、')}；${menuOperations ? '菜单操作包括此应用的菜单栏和当前原生菜单，不包含其他普通窗口。' : ''}切换到另一个窗口需重新批准，停止或任务结束后授权失效。${inputOperations ? '后台定向输入发送后需重新查看确认实际结果。' : ''}首次可能需要系统的屏幕录制和辅助功能权限。`,
+    title: t(allowed.length === 1 && allowed[0] === 'pressElement' ? 'agent.computerApproval.shareClick' : 'agent.computerApproval.shareControl'),
+    description: t('agent.computerApproval.shareDescription', { operations: grantList, menu: menuOperations ? 'yes' : 'no', input: inputOperations ? 'yes' : 'no' }),
     details: [
-      { label: '应用', value: action.applicationLabel },
-      { label: '窗口', value: action.windowLabel },
-      ...(operations || inputOperations || menuOperations ? [{ label: '允许操作', value: allowed.join('、') }] : []),
+      { label: t('agent.computerApproval.application'), value: action.applicationLabel },
+      { label: t('agent.computerApproval.window'), value: action.windowLabel },
+      ...(operations || inputOperations || menuOperations ? [{ label: t('agent.computerApproval.allowed'), value: grantList }] : []),
     ],
   };
 }
@@ -403,6 +422,7 @@ export default function AgentConfirmationCard({
   libraryId,
   onResolve,
 }: AgentConfirmationCardProps) {
+  const { locale, t } = useI18n();
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const preparation = approval.preparation;
   const preparedActionId = preparation?.preparedActionId;
@@ -429,6 +449,8 @@ export default function AgentConfirmationCard({
         && approval.call.name.startsWith(`${action.pluginId}.`) ? action : undefined;
     } catch { return undefined; }
   }, [preparation?.action, libraryId, approval.call.name]);
+  const sourceFile = fileOutputAction ? readFileOutputApprovalDetail(approval.preview, 'source-file') : undefined;
+  const targetFolder = fileOutputAction ? readFileOutputApprovalDetail(approval.preview, 'target-folder') : undefined;
   const computerAction = React.useMemo(() => {
     try {
       const action = normalizeAgentPreparedActionPublic(preparation?.action);
@@ -437,7 +459,7 @@ export default function AgentConfirmationCard({
         && action.libraryId === libraryId && action.kind === approval.call.name ? action : undefined;
     } catch { return undefined; }
   }, [preparation?.action, libraryId, approval.call.name]);
-  const computerDisplay = computerAction ? computerApprovalDisplay(computerAction) : undefined;
+  const computerDisplay = computerAction ? computerApprovalDisplay(computerAction, locale, t) : undefined;
   const [preparedActionDraft, setPreparedActionDraft] = React.useState<PreparedActionDraft | undefined>(
     () => initialAction && preparedActionId
       ? { action: initialAction, preparedActionId }
@@ -540,11 +562,11 @@ export default function AgentConfirmationCard({
               ? <IconTerminal aria-hidden="true" />
               : <IconFolder aria-hidden="true" />}
           </span>
-          <h3>{computerDisplay?.title ?? approval.preview.title}</h3>
+          <h3>{computerDisplay?.title ?? (fileOutputAction ? t('agent.approval.output.title') : approval.preview.title)}</h3>
         </div>
-        <p>{computerDisplay?.description ?? approval.preview.description}</p>
+        <p>{computerDisplay?.description ?? (fileOutputAction ? t('agent.approval.output.description') : approval.preview.description)}</p>
         {unsupportedPreparation ? (
-          <p role="alert">当前版本无法识别此准备动作，请取消后重试。</p>
+          <p role="alert">{t('agent.approval.unsupported')}</p>
         ) : computerDisplay ? (
           <dl>{computerDisplay.details.map(detail => <React.Fragment key={detail.label}>
             <dt>{detail.label}</dt><dd>{detail.value}</dd>
@@ -573,22 +595,22 @@ export default function AgentConfirmationCard({
           </div>
         ) : fileOutputAction ? (
           <div className="agent-confirmation-shell"><dl>
-            <dt>插件</dt><dd>{fileOutputAction.pluginId}@{fileOutputAction.pluginVersion}</dd>
-            {approval.preview.details?.find(entry => entry.label === '来源文件' && entry.value.trim()) ? <>
-              <dt>来源文件</dt><dd>{approval.preview.details.find(entry => entry.label === '来源文件' && entry.value.trim())!.value}</dd>
+            <dt>{t('agent.approval.plugin')}</dt><dd>{fileOutputAction.pluginId}@{fileOutputAction.pluginVersion}</dd>
+            {sourceFile ? <>
+              <dt>{t('agent.approval.output.sourceFile')}</dt><dd>{sourceFile}</dd>
             </> : null}
-            <dt>新文件</dt><dd>{fileOutputAction.fileName}</dd>
-            <dt>目标目录</dt><dd>{approval.preview.details?.find(entry => entry.label === '目标目录' && entry.value.trim())?.value ?? `#${fileOutputAction.parentId}`}</dd>
-            <dt>存储服务</dt><dd>{fileOutputAction.providerId}</dd>
-            <dt>文件格式</dt><dd>{fileOutputAction.mediaType}</dd>
-            <dt>文件大小</dt><dd>{fileOutputAction.sizeBytes} 字节</dd>
-            <dt>内容 SHA-256</dt><dd>{fileOutputAction.sha256}</dd>
-            <dt>保存方式</dt><dd>仅新建，同名冲突时停止，不覆盖现有文件</dd>
+            <dt>{t('agent.approval.output.newFile')}</dt><dd>{fileOutputAction.fileName}</dd>
+            <dt>{t('agent.approval.output.targetFolder')}</dt><dd>{targetFolder ?? `#${fileOutputAction.parentId}`}</dd>
+            <dt>{t('agent.approval.output.storageProvider')}</dt><dd>{fileOutputAction.providerId}</dd>
+            <dt>{t('agent.approval.output.format')}</dt><dd>{fileOutputAction.mediaType}</dd>
+            <dt>{t('agent.approval.output.size')}</dt><dd>{t('agent.approval.output.bytes', { size: fileOutputAction.sizeBytes })}</dd>
+            <dt>{t('agent.approval.output.digest')}</dt><dd>{fileOutputAction.sha256}</dd>
+            <dt>{t('agent.approval.output.saveMode')}</dt><dd>{t('agent.approval.output.createOnly')}</dd>
           </dl></div>
         ) : renameAction ? (
           <div className="agent-confirmation-shell">
             <dl>
-              <dt>插件</dt><dd>{renameAction.pluginId}@{renameAction.pluginVersion}</dd>
+            <dt>{t('agent.approval.plugin')}</dt><dd>{renameAction.pluginId}@{renameAction.pluginVersion}</dd>
               <dt>版本指纹</dt><dd>{renameAction.packageFingerprint}</dd>
               <dt>文件数量</dt><dd>{renameAction.items.length}</dd>
             </dl>
@@ -701,7 +723,7 @@ export default function AgentConfirmationCard({
             onClick={() => onResolve(false)}
             type="button"
           >
-            取消
+            {t('agent.approval.cancel')}
           </button>
           <button
             className="agent-confirmation-allow"
@@ -710,7 +732,7 @@ export default function AgentConfirmationCard({
             onClick={() => onResolve(true, computerAction ?? fileOutputAction ?? renameAction ?? (shellAction ? undefined : preparedAction))}
             type="button"
           >
-            {busy ? '处理中' : '允许'}
+            {busy ? t('agent.approval.processing') : t('agent.approval.allow')}
           </button>
         </div>
       </ConfirmationCard>

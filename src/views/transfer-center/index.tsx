@@ -4,6 +4,7 @@ import { Button, TabPane, Tabs, Typography } from '@douyinfe/semi-ui';
 import { IconChevronLeft } from '@douyinfe/semi-icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import OpaquePageContainer from '@/components/OpaquePageContainer';
+import { useI18n } from '@/shared/i18n/react';
 import UploadTab from './tabs/UploadTab';
 import CopyTab from './tabs/CopyTab';
 import MigrationTab from './tabs/MigrationTab';
@@ -72,6 +73,7 @@ function normalizeTabKey(value: string | null): TabKey {
 }
 
 const TransferCenter: React.FC = () => {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const { Title } = Typography;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -94,26 +96,27 @@ const TransferCenter: React.FC = () => {
             theme="borderless"
             onClick={() => navigate(-1)}
             className="page-back-button"
+            aria-label={t('transfer.back')}
           />
           <Title heading={2} className="page-title">
-            传输中心
+            {t('transfer.title')}
           </Title>
         </div>
 
         <Tabs type="line" size="small" activeKey={activeKey} onChange={handleTabChange}>
-          <TabPane tab="上传" itemKey="upload">
+          <TabPane tab={t('transfer.upload')} itemKey="upload">
             <UploadTab />
           </TabPane>
-          <TabPane tab="复制" itemKey="copy">
+          <TabPane tab={t('transfer.copy')} itemKey="copy">
             {activeKey === 'copy' && (
               <CopyTab key={searchParams.get('operationId')} operationId={searchParams.get('operationId')}
                 source={Number(searchParams.get('libraryId'))} target={Number(searchParams.get('targetLibraryId'))} />
             )}
           </TabPane>
-          <TabPane tab="存储迁移" itemKey="migration">
+          <TabPane tab={t('transfer.migration')} itemKey="migration">
             <MigrationTab />
           </TabPane>
-          <TabPane tab="处理任务" itemKey="processing">
+          <TabPane tab={t('transfer.processing')} itemKey="processing">
             <ProcessingTab />
           </TabPane>
         </Tabs>

@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { IconMore } from '@douyinfe/semi-icons';
 import type { ContextMenuItem } from '@/components/ui/context-menu';
@@ -34,6 +35,7 @@ type BookmarkMenuDropTarget = {
 } | null;
 
 export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
+  const { t } = useI18n();
   const { bookmarks, ownerDocument, onOpen, getDisplayIcon, faviconCacheOwnerKey, reloadBookmarks } = props;
   const ownerWindow = ownerDocument.defaultView;
   const { toast } = useBrowserWindowFeedback();
@@ -159,10 +161,10 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
         afterId: target.position === 'after' || target.position === 'end' ? target.bookmarkId : null,
       });
       await reloadBookmarks();
-    } catch (error: any) {
-      toast.error(error?.message || '书签移动失败');
+    } catch {
+      toast.error(t('browser.bookmark.moveFailed'));
     }
-  }, [reloadBookmarks, toast]);
+  }, [reloadBookmarks, t, toast]);
 
   const resolveBookmarkBarDropTarget = React.useCallback((
     clientX: number,
@@ -274,14 +276,14 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
         afterId: target.position === 'after' ? target.bookmarkId : null,
       });
       await reloadBookmarks();
-    } catch (error: any) {
-      toast.error(error?.message || '书签移动失败');
+    } catch {
+      toast.error(t('browser.bookmark.moveFailed'));
     }
-  }, [reloadBookmarks, toast]);
+  }, [reloadBookmarks, t, toast]);
 
   const buildBookmarkFolderMenuItems = React.useCallback((items: BrowserBookmarkItem[], parentId: number | null = null): ContextMenuItem[] => {
     if (!items.length) {
-      return [{ key: 'empty', type: 'title', label: '空文件夹' }];
+      return [{ key: 'empty', type: 'title', label: t('browser.bookmark.emptyFolder') }];
     }
     return items.map((item) => {
       const renderDraggableItem = (content: React.ReactNode, onSelect?: () => void) => {
@@ -386,7 +388,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
       if (item.kind === 'folder') {
         return {
           key: `folder:${item.id}`,
-          label: <span title={item.title || '未命名文件夹'}>{item.title || '未命名文件夹'}</span>,
+          label: <span title={item.title || t('browser.bookmark.unnamedFolder')}>{item.title || t('browser.bookmark.unnamedFolder')}</span>,
           icon: <span className="bookmark-folder-glyph" aria-hidden="true" />,
           children: buildBookmarkFolderMenuItems(item.children || [], item.id),
           render: renderDraggableItem,
@@ -394,13 +396,14 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
       }
       return {
         key: `url:${item.id}`,
-        label: <span title={item.title || item.url || '未命名书签'}>{item.title || item.url || '未命名书签'}</span>,
+        label: <span title={item.title || item.url || t('browser.bookmark.unnamedBookmark')}>{item.title || item.url || t('browser.bookmark.unnamedBookmark')}</span>,
         icon: <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />,
         render: (content) => renderDraggableItem(content, () => onOpen(item)),
       };
     });
   }, [
     bookmarkMenuDropTarget,
+    t,
     clearBookmarkMenuDragState,
     detachBookmarkMenuDragListeners,
     faviconCacheOwnerKey,
@@ -528,20 +531,20 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
         }}
       >
         <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />
-        <span className="bookmark-title">{item.title || item.url || '未命名'}</span>
+        <span className="bookmark-title">{item.title || item.url || t('browser.bookmark.unnamed')}</span>
       </button>
     );
   };
 
   const folderItems = folderMenu?.id === 'overflow' ? overflowBookmarks : openFolder?.children ?? [];
   return <>
-    <BookmarkToolbar ref={bookmarkToolbarRef} role="toolbar" aria-label="书签栏"
+    <BookmarkToolbar ref={bookmarkToolbarRef} role="toolbar" aria-label={t('browser.bookmark.bar')}
       onContextMenu={event => openContext(event, null)}>
       <div ref={bookmarkBarListRef} className="bookmark-bar-list">
         {visibleBookmarks.map(renderBookmarkButton)}
       </div>
       {overflowBookmarks.length > 0 && (
-        <button type="button" className="bookmark-more-btn" title="更多书签"
+        <button type="button" className="bookmark-more-btn" title={t('browser.bookmark.more')}
           aria-haspopup="menu" aria-expanded={folderMenu?.id === 'overflow'}
           onClick={event => toggleFolder('overflow', event.currentTarget)}>
           <IconMore />

@@ -1,8 +1,9 @@
+import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
-export function formatBytes(value?: number) {
+export function formatBytes(value?: number, locale: AppLocale = DEFAULT_LOCALE) {
   if (!value || value <= 0) {
-    return '未知大小';
+    return getTranslator(locale)('capture.card.unknownSize');
   }
   const units = ['B', 'KB', 'MB', 'GB'];
   let size = value;
@@ -12,14 +13,14 @@ export function formatBytes(value?: number) {
     unitIndex += 1;
   }
   const decimals = size >= 100 || unitIndex === 0 ? 0 : 1;
-  return `${size.toFixed(decimals)} ${units[unitIndex]}`;
+  return `${getNumberFormatter(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(size)} ${units[unitIndex]}`;
 }
 
-export function formatCapturedAt(value: number) {
+export function formatCapturedAt(value: number, locale: AppLocale = DEFAULT_LOCALE) {
   if (!value) {
-    return '刚刚';
+    return getTranslator(locale)('capture.card.justNow');
   }
-  return new Date(value).toLocaleTimeString();
+  return getDateTimeFormatter(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(value);
 }
 
 export function formatResourceTitle(resource: EmbeddedBrowserCapturedResource) {

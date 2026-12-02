@@ -1,6 +1,7 @@
 import styled, { keyframes } from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { useI18n } from '@/shared/i18n/react';
 import {
   ROUNDED_OUTLINE_ICON_SIZE,
   ROUNDED_OUTLINE_ICON_STROKE_WIDTH,
@@ -50,7 +51,8 @@ export default function AsmrPlaybackMarker({
   active: boolean;
   onToggle: () => void;
 }) {
-  const label = playing ? '暂停当前音轨' : '播放当前音轨';
+  const { t } = useI18n();
+  const label = playing ? t('media.playback.pauseTrack') : t('media.playback.playTrack');
   return (
     <Marker type="button" aria-label={label} title={label} data-animate={playing && active}
       onClick={event => {

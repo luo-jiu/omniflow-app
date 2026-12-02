@@ -1,5 +1,6 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@/shared/i18n/react';
 const mocks=vi.hoisted(()=>({catalog:null as any, choose:vi.fn(),commit:vi.fn(),discard:vi.fn(),action:vi.fn(),safeMode:vi.fn(),confirm:vi.fn()}));
 vi.mock('@/service/plugins/plugin-management.api',()=>({pluginManagementApi:{available:()=>true,getSnapshot:()=>mocks.catalog,getError:()=>'',subscribe:()=>()=>undefined,start:()=>undefined,refresh:vi.fn(),choose:mocks.choose,commit:mocks.commit,discard:mocks.discard,action:mocks.action,safeMode:mocks.safeMode}}));
 vi.mock('@/components/ui/compact-confirm',()=>({openCompactConfirm:mocks.confirm}));
@@ -7,6 +8,22 @@ import PluginManagement from './PluginManagement';
 function button(tree:ReactTestRenderer,text:string){return tree.root.findAllByType('button').find(node=>node.children.includes(text))!;}
 beforeEach(()=>{vi.clearAllMocks();mocks.catalog={revision:1,safeMode:false,plugins:[],logs:[]};mocks.discard.mockResolvedValue(undefined);mocks.action.mockResolvedValue(undefined);mocks.safeMode.mockResolvedValue(undefined);});
 describe('plugin management review and host-owned state',()=>{
+ it('switches permission controls in place and submits their stable action ID', async () => {
+  mocks.catalog.plugins = [{
+   id: 'test.viewer', version: '1.0.0', fingerprint: 'a'.repeat(64), enabled: true, readApproved: false,
+   source: 'local', installedAt: '2026-12-02T00:00:00Z', permissions: ['resource.read'],
+   viewers: [{ id: 'test.viewer.table', title: '自定义查看器', extensions: ['csv'] }], running: 0,
+  }];
+  let tree!: ReactTestRenderer;
+  const page = <PluginManagement onBack={() => undefined} />;
+  act(() => { tree = create(<I18nProvider locale="zh-CN">{page}</I18nProvider>); });
+  expect(button(tree, '批准读取能力')).toBeTruthy();
+  act(() => tree.update(<I18nProvider locale="en-US">{page}</I18nProvider>));
+  expect(JSON.stringify(tree.toJSON())).toContain('自定义查看器');
+  await act(() => button(tree, 'Approve file access').props.onClick());
+  expect(mocks.action.mock.calls).toEqual([['test.viewer', 'approve-read']]);
+  act(() => tree.unmount());
+ });
  it('shows a review before commit and discards abandoned preflight',async()=>{
   mocks.choose.mockResolvedValue({ticket:'ticket',id:'test.plugin',version:'1.0.0',fingerprint:'a'.repeat(64),permissions:['resource.read'],addedPermissions:['resource.read'],fileName:'test.zip'});
   let tree!:ReactTestRenderer;await act(async()=>{tree=create(<PluginManagement onBack={()=>undefined}/>);});await act(async()=>button(tree,'安装 / 更新本地包').props.onClick());

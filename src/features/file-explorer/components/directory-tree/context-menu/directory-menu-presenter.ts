@@ -2,6 +2,7 @@ import { openOverlaySession, type OverlaySession } from '@/service/overlay/overl
 import { openNativeMenu } from '@/service/overlay/native-menu.api';
 import type { DirectoryContextMenuOverlayProps, DirectoryContextMenuResult } from '@/service/overlay/types';
 import type { DirectoryMenuIconTheme, NativeDirectoryMenuItem } from '@/shared/directory-menu';
+import { DEFAULT_LOCALE, type AppLocale } from '@/shared/i18n/locale';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { buildDirectoryMenuItems, resolveDirectoryMenuAction, type DirectoryMenuItem } from './directory-menu-items';
 
@@ -29,11 +30,12 @@ export function openDirectoryContextMenu(
   props: Omit<DirectoryContextMenuOverlayProps, keyof OverlayPlacement> & { workspaceWindowId?: string },
   iconTheme: DirectoryMenuIconTheme,
   getOverlayPlacement: () => OverlayPlacement,
+  locale: AppLocale = DEFAULT_LOCALE,
 ): {
   result: Promise<DirectoryContextMenuResult>;
   cancel: () => Promise<boolean>;
 } {
-  const items = buildDirectoryMenuItems(props);
+  const items = buildDirectoryMenuItems(props, locale);
   const openFallback = () => openOverlaySession('directory-context-menu', { ...props, ...getOverlayPlacement() });
   const nativeMenu = openNativeMenu({ x: props.x, y: props.y, ...(props.workspaceWindowId && { workspaceWindowId: props.workspaceWindowId }), iconTheme, items: items.map(toNativeMenuItem) });
   if (!nativeMenu) return openFallback();

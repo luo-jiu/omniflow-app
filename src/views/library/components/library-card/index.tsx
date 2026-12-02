@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import {
@@ -53,6 +54,7 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
   onDoubleClick,
   onToggleStar
 }) => {
+  const { t } = useI18n();
   const cardItemRef = React.useRef<HTMLDivElement | null>(null);
   const renameInputRef = React.useRef<HTMLInputElement | null>(null);
   const renameCancelledRef = React.useRef(false);
@@ -103,7 +105,7 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
     <CardItem
       ref={cardItemRef}
       tabIndex={-1}
-      title={isEditing ? undefined : library.accessLocked ? `${library.name}（设有仓库锁）` : library.name}
+      title={isEditing ? undefined : library.accessLocked ? t('shell.library.lockedName', { name: library.name }) : library.name}
       onContextMenu={onContextMenu}
       onDoubleClick={isEditing ? undefined : onDoubleClick}
     >
@@ -113,18 +115,18 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
           {!isEditing && !isSubmittingRename ? (
             <CardActions className="card-actions" onClick={(e) => e.stopPropagation()}>
               <ActionIconBtn
-                aria-label={library.starred ? '取消收藏' : '收藏'}
+                aria-label={library.starred ? t('shell.library.unstar') : t('shell.library.star')}
                 aria-pressed={Boolean(library.starred)}
                 onClick={onToggleStar}
-                title={library.starred ? '取消收藏' : '收藏'}
+                title={library.starred ? t('shell.library.unstar') : t('shell.library.star')}
               >
                 <OutlineIcon name="star" selected={library.starred} />
               </ActionIconBtn>
 
               <ActionIconBtn
-                aria-label="更多"
+                aria-label={t('shell.library.more')}
                 onClick={onMoreClick}
-                title="更多操作"
+                title={t('shell.library.moreActions')}
               >
                 <LibraryCardMoreIcon />
               </ActionIconBtn>
@@ -143,7 +145,7 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
               className="library-card-rename-input"
               value={renameValue}
               disabled={isSubmittingRename}
-              aria-label={`重命名${library.name}`}
+              aria-label={t('shell.library.renameName', { name: library.name })}
               aria-busy={isSubmittingRename}
               autoComplete="off"
               spellCheck={false}
@@ -170,7 +172,7 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
           </CardNameEdit>
         ) : (
           <CardName>
-            {library.accessLocked && <span className="library-lock-status" role="img" aria-label="设有仓库锁"><OutlineIcon name="lock" variant="rounded" /></span>}
+            {library.accessLocked && <span className="library-lock-status" role="img" aria-label={t('shell.library.hasLock')}><OutlineIcon name="lock" variant="rounded" /></span>}
             {library.name}
           </CardName>
         )}

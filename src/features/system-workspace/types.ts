@@ -1,3 +1,4 @@
+import type { MessageKey } from '@/shared/i18n';
 import type { ReactNode } from 'react';
 
 export type SystemWorkspaceView = 'overview' | 'settings' | 'uploads' | 'recycle-bin' | 'profile' | 'resource-monitor';
@@ -9,9 +10,9 @@ export type SystemWorkspaceReturnMode = 'search-home' | 'file-viewer' | 'browser
 export type SystemWorkspaceActionRoute = string;
 
 export type SystemWorkspaceViewMeta = {
-  description: string;
+  descriptionKey: MessageKey;
   icon: ReactNode;
-  title: string;
+  titleKey: MessageKey;
 };
 
 export type SystemWorkspaceViewProps = {

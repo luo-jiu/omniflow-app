@@ -10,6 +10,7 @@ import {
   updateNodeConfig,
 } from '@/features/file-explorer/services/file.api';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { useI18n } from '@/shared/i18n/react';
 import { ComicViewerWrapper } from './style';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
@@ -319,6 +320,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
+  const { t } = useI18n();
   const displayTitle = useMemo(() => normalizeComicTitle(fileName), [fileName]);
 
   const [pages, setPages] = useState<ComicPageItem[]>([]);
@@ -1359,27 +1361,27 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     if (isFlipMode) {
       items.push({
         key: 'reset-view',
-        label: '重制视图',
+        label: t('viewer.image.reset'),
         onClick: resetFlipZoomToFit,
       });
       if (scrollColumnMode === 1) {
         items.push({
           key: 'rotate-ccw-90',
-          label: '旋转（逆时针90°）',
+          label: t('viewer.image.rotateLeft'),
           onClick: rotateFlipCounterclockwise,
         });
       }
     } else {
       items.push({
         key: 'reset-view',
-        label: '重制视图',
+        label: t('viewer.image.reset'),
         onClick: resetScrollZoom,
       });
     }
     if (page && libraryId != null) {
       items.push({
         key: 'locate-in-tree',
-        label: '在目录树中定位',
+        label: t('media.menu.locate'),
         actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: page.id }),
       });
@@ -1388,11 +1390,11 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     items.push({ key: 'd-settings', type: 'divider' });
     items.push({
       key: 'viewer-settings',
-      label: '设置',
+      label: t('viewer.comic.settings'),
       onClick: openViewerSettings,
     });
     return items;
-  }, [fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode]);
+  }, [fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, t]);
 
   useEffect(() => {
     if (isFlipMode) return;
@@ -1954,7 +1956,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       <ViewerContextMenu fallback={viewerMenu} onClose={closeMenu} className="directory-context-menu" />
       <Modal
         visible={viewerSettingsVisible}
-        title="视图设置"
+        title={t('viewer.comic.settingsTitle')}
         footer={null}
         onCancel={() => setViewerSettingsVisible(false)}
         centered
@@ -1987,13 +1989,15 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                 gap: 5,
               }}
             >
-              <span style={{ fontSize: 11, color: 'var(--semi-color-text-0)' }}>页面间隔</span>
+              <span style={{ fontSize: 11, color: 'var(--semi-color-text-0)' }}>{t('viewer.comic.pageSpacing')}</span>
             </div>
             <Slider
               min={0}
               max={MAX_SCROLL_PAGE_GAP_PX}
               step={1}
               value={scrollPageGapPx}
+              aria-label={t('viewer.comic.pageSpacing')}
+              aria-valuetext={t('viewer.comic.pageSpacingValue', { count: scrollPageGapPx })}
               onChange={(value) => {
                 const next = Array.isArray(value) ? value[0] : value;
                 if (typeof next !== 'number' || !Number.isFinite(next)) return;

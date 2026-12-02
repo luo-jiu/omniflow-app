@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IpcRequestError } from '@/service/request/ipcRequest';
 import { saveAsmrMetadata, type AsmrMetadataDraft } from './asmr-metadata-editor';
+import { describeAsmrMetadataSave } from './asmr-metadata-feedback';
 
 const baseline: AsmrMetadataDraft = { name: '作品', sn: 'old', coverNodeId: 20, tagIds: [1, 2] };
 function dependencies() {
@@ -35,12 +36,27 @@ describe('ASMR metadata save', () => {
       expectedUpdatedAt: '2026-10-02T00:00:00.123456Z', viewMeta: JSON.stringify({ sn: 'new', coverNodeId: 21, extra: 'fresh', tag: 'legacy' }) });
     expect(deps.updateTags).not.toHaveBeenCalled();
   });
+  it('saves name and cover independently and confirms each operation in English', async () => {
+    const name = dependencies();
+    const nameResult = await saveAsmrMetadata(3, 9, baseline, { ...baseline, name: '中文作品' }, name);
+    expect(nameResult).toMatchObject({ status: 'saved', savedFields: ['name'], baseline: { name: '中文作品' } });
+    expect(name.rename).toHaveBeenCalledWith({ id: 9, name: '中文作品' });
+    expect(name.updateConfig).not.toHaveBeenCalled();
+    expect(describeAsmrMetadataSave(nameResult, 'en-US')).toBe('ASMR collection updated.');
+
+    const cover = dependencies();
+    const coverResult = await saveAsmrMetadata(3, 9, baseline, { ...baseline, coverNodeId: 22 }, cover);
+    expect(coverResult).toMatchObject({ status: 'saved', savedFields: ['cover'], baseline: { coverNodeId: 22 } });
+    expect(cover.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ id: 9, viewMeta: expect.stringContaining('"coverNodeId":22') }));
+    expect(cover.rename).not.toHaveBeenCalled();
+    expect(describeAsmrMetadataSave(coverResult, 'en-US')).toBe('ASMR collection updated.');
+  });
   it('keeps committed stages when a later stage is rejected and retries only the remaining delta', async () => {
     const deps = dependencies();
     deps.updateTags.mockRejectedValueOnce(new IpcRequestError('标签已删除', 409));
     const desired = { ...baseline, sn: 'new', tagIds: [1, 3] };
     const partial = await saveAsmrMetadata(3, 9, baseline, desired, deps);
-    expect(partial).toMatchObject({ status: 'partial', savedParts: ['元信息'], baseline: { sn: 'new', tagIds: [1, 2] } });
+    expect(partial).toMatchObject({ status: 'partial', savedFields: ['serialNumber'], baseline: { sn: 'new', tagIds: [1, 2] } });
     expect((await saveAsmrMetadata(3, 9, partial.baseline, desired, deps)).status).toBe('saved');
     expect(deps.updateConfig).toHaveBeenCalledTimes(1);
     expect(deps.updateTags).toHaveBeenCalledTimes(2);
@@ -49,7 +65,8 @@ describe('ASMR metadata save', () => {
     const deps = dependencies();
     deps.updateConfig.mockRejectedValue(new Error('connection lost'));
     const result = await saveAsmrMetadata(3, 9, baseline, { ...baseline, sn: 'new', tagIds: [3] }, deps);
-    expect(result).toMatchObject({ status: 'unknown', message: expect.stringContaining('不要重复提交') });
+    expect(result.status).toBe('unknown');
+    expect(describeAsmrMetadataSave(result, 'en-US')).toContain('Reopen the collection to check before retrying.');
     expect(deps.updateTags).not.toHaveBeenCalled();
   });
   it('stops on stale revisions and does not treat malformed tag receipts as committed', async () => {

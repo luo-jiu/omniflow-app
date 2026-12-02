@@ -26,7 +26,7 @@ const empty: LibraryOverview = { libraryId: 4, physicalBytes: 0, fileCount: 0, u
 it('keeps errors distinct from an empty library and retries on demand', async () => {
   fetchOverview.mockRejectedValueOnce(new Error('读取失败')).mockResolvedValueOnce(empty);
   await act(async () => { view = create(<LibraryOverviewModal libraryId={4} name="示例" onClose={vi.fn()} />); });
-  expect(view.root.findByProps({ role: 'alert' }).children).toEqual(['读取失败']);
+  expect(view.root.findByProps({ role: 'alert' }).children).toEqual(['读取仓库概览失败']);
   expect(view.root.findByType('button').children).toEqual(['重试']);
   await act(async () => { view.root.findByType('button').props.onClick(); });
   expect(view.root.findAllByProps({ role: 'alert' })).toHaveLength(0);

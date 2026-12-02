@@ -1,3 +1,6 @@
+import { getNumberFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { useViewerTranslator } from '../useViewerTranslator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Toast } from '@douyinfe/semi-ui';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
@@ -183,6 +186,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   onRendered,
   assignShellRef,
 }) => {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hasError, setHasError] = useState(false);
   const [hasRenderedOnce, setHasRenderedOnce] = useState(false);
@@ -256,12 +260,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     <article className="page-shell" aria-busy={!hasRenderedOnce && !hasError} ref={(element) => assignShellRef(pageNumber, element)}>
       <div className="page-frame">
         {hasError ? (
-          <div className="page-error">第 {pageNumber} 页渲染失败</div>
+          <div className="page-error" role="alert">{t('viewer.pdf.pageFailed', { page: pageNumber })}</div>
         ) : (
           <canvas className="pdf-canvas" ref={canvasRef} style={{ visibility: hasRenderedOnce ? 'visible' : 'hidden' }} />
         )}
       </div>
-      <div className="page-caption">第 {pageNumber} 页</div>
+      <div className="page-caption">{t('viewer.pdf.page', { page: pageNumber })}</div>
     </article>
   );
 };
@@ -283,7 +287,8 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   const [zoom, setZoom] = useState(1);
   const [stageMeasuredWidth, setStageMeasuredWidth] = useState(0);
   const [stageRenderWidth, setStageRenderWidth] = useState(0);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { locale, t, translate } = useViewerTranslator();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [layoutRevision, setLayoutRevision] = useState(0);
   const [restoreTick, setRestoreTick] = useState(0);
   const [fileAction, setFileAction] = useState<PdfFileAction | null>(null);
@@ -466,7 +471,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
       ? { data: Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), char => char.charCodeAt(0)) }
       : url);
 
-    setErrorMessage(null);
+    setLoadFailed(false);
     setPdfDoc(null);
     setNumPages(0);
     numPagesRef.current = 0;
@@ -490,7 +495,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         setNumPages(total);
         numPagesRef.current = total;
         setCurrentPage(restoredPage);
-        setErrorMessage(null);
+        setLoadFailed(false);
         setLayoutRevision((prev) => prev + 1);
 
         if (cachedSnapshot) {
@@ -514,7 +519,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
         setPdfDoc(null);
         setNumPages(0);
         numPagesRef.current = 0;
-        setErrorMessage('PDF 加载失败');
+        setLoadFailed(true);
       });
 
     return () => {
@@ -913,9 +918,9 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     fileActionInFlight.current = true;
     setFileAction(action);
     try {
-      await desktopFileAction(action, url, fileName ?? undefined);
+      await desktopFileAction(action, url, fileName || translate('viewer.pdf.untitled'));
     } catch {
-      Toast.error(action === 'open' ? '无法在系统 PDF 阅读器中打开文件' : '保存 PDF 失败');
+      Toast.error(translate(action === 'open' ? 'viewer.pdf.openFailed' : 'viewer.pdf.saveFailed'));
     } finally {
       fileActionInFlight.current = false;
       setFileAction(null);
@@ -924,9 +929,9 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
   return (
     <PdfViewerWrapper>
-      <div className="viewer-stage" ref={stageRef} aria-busy={!pdfDoc && !errorMessage}>
-        {errorMessage ? (
-          <div className="state-error">{errorMessage}</div>
+      <div className="viewer-stage" ref={stageRef} aria-busy={!pdfDoc && !loadFailed}>
+        {loadFailed ? (
+          <div className="state-error" role="alert">{t('viewer.pdf.loadFailed')}</div>
         ) : pdfDoc ? (
           <div className="pages-column">
             {topSpacerHeight > 0 ? <div className="virtual-spacer" style={{ height: `${topSpacerHeight}px` }} /> : null}
@@ -955,30 +960,30 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
       <div className="viewer-footer">
         <div className="footer-title-group">
           <span className="title-badge">PDF</span>
-          <span className="title" title={fileName || 'PDF 预览'}>
-            {fileName || 'PDF 预览'}
+          <span className="title" title={fileName || t('viewer.pdf.title')}>
+            {fileName || t('viewer.pdf.title')}
           </span>
         </div>
 
         <div className="footer-controls">
-          <div className="footer-group" role="group" aria-label="翻页">
-            <button type="button" className="footer-icon-button" aria-label="上一页" title="上一页"
+          <div className="footer-group" role="group" aria-label={t('viewer.pdf.navigation')}>
+            <button type="button" className="footer-icon-button" aria-label={t('viewer.pdf.previous')} title={t('viewer.pdf.previous')}
               disabled={!canGoPrevious} onClick={() => jumpToPage(currentPage - 1)}>
               <OutlineIcon name="chevron-left" inheritColor />
             </button>
             <PdfPageJump page={currentPage} total={numPages} active={active} onJump={jumpToPage} />
-            <button type="button" className="footer-icon-button" aria-label="下一页" title="下一页"
+            <button type="button" className="footer-icon-button" aria-label={t('viewer.pdf.next')} title={t('viewer.pdf.next')}
               disabled={currentPage >= numPages} onClick={() => jumpToPage(currentPage + 1)}>
               <OutlineIcon name="chevron-right" inheritColor />
             </button>
           </div>
-          <div className="footer-group" role="group" aria-label="缩放">
-            <button type="button" className="footer-icon-button" aria-label="缩小" title="缩小"
+          <div className="footer-group" role="group" aria-label={t('viewer.pdf.zoom')}>
+            <button type="button" className="footer-icon-button" aria-label={t('viewer.action.zoomOut')} title={t('viewer.action.zoomOut')}
               disabled={zoom <= MIN_ZOOM} onClick={() => changeZoom(-ZOOM_STEP)}>
               <OutlineIcon name="minus" inheritColor />
             </button>
-            <span className="zoom-text">{Math.round(zoom * 100)}%</span>
-            <button type="button" className="footer-icon-button" aria-label="放大" title="放大"
+            <span className="zoom-text">{getNumberFormatter(locale, { style: 'percent' }).format(zoom)}</span>
+            <button type="button" className="footer-icon-button" aria-label={t('viewer.action.zoomIn')} title={t('viewer.action.zoomIn')}
               disabled={zoom >= MAX_ZOOM} onClick={() => changeZoom(ZOOM_STEP)}>
               <OutlineIcon name="plus" inheritColor />
             </button>
@@ -990,19 +995,19 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
             <>
               <Button
                 className="footer-icon-button"
-                aria-label="新窗口打开"
+                aria-label={t('viewer.action.openWindow')}
                 size="small"
                 theme="borderless"
                 icon={openWindowIcon}
-                title="在系统 PDF 阅读器中打开"
+                title={t('viewer.pdf.openSystem')}
                 disabled={fileAction !== null}
                 loading={fileAction === 'open'}
                 onClick={() => void handleFileAction('open')}
               />
               <Button
                 className="footer-icon-button"
-                aria-label="下载"
-                title="下载"
+                aria-label={t('viewer.action.download')}
+                title={t('viewer.action.download')}
                 size="small"
                 theme="borderless"
                 icon={downloadIcon}
@@ -1014,11 +1019,11 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
           ) : (
             <>
               <a href={url} target="_blank" rel="noopener noreferrer" className="footer-icon-button"
-                aria-label="新窗口打开" title="新窗口打开">
+                aria-label={t('viewer.action.openWindow')} title={t('viewer.action.openWindow')}>
                 {openWindowIcon}
               </a>
               <a href={url} target="_blank" rel="noopener noreferrer" download={fileName || undefined} className="footer-icon-button"
-                aria-label="下载" title="下载">
+                aria-label={t('viewer.action.download')} title={t('viewer.action.download')}>
                 {downloadIcon}
               </a>
             </>

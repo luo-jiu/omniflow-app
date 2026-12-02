@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { getNumberFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { ComicScrollProgressRing } from './comic-reader-dock.styles';
 import {
   createComicScrollProgressGeometry,
@@ -20,6 +22,7 @@ export default function ComicScrollProgress({ progress, onChange, animate = fals
   onChange: (value: number) => void;
   animate?: boolean;
 }) {
+  const { locale, t } = useI18n();
   const ref = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 40, height: 200 });
   const [displayProgress, setDisplayProgress] = useState(() => clampProgress(progress));
@@ -158,7 +161,10 @@ export default function ComicScrollProgress({ progress, onChange, animate = fals
   const normalizedProgress = clampProgress(displayProgress);
   const dashLength = geometry ? normalizedProgress * geometry.length : 0;
   const dashGap = geometry ? Math.max(geometry.length - dashLength, 0) : 0;
-  return <ComicScrollProgressRing ref={ref} viewBox={`0 0 ${size.width} ${size.height}`} role="slider" aria-label="漫画阅读进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(normalizedProgress * 100)}
+  return <ComicScrollProgressRing ref={ref} viewBox={`0 0 ${size.width} ${size.height}`} role="slider"
+    aria-label={t('viewer.comic.readingProgress')} aria-valuemin={0} aria-valuemax={100}
+    aria-valuenow={Math.round(normalizedProgress * 100)}
+    aria-valuetext={getNumberFormatter(locale, { style: 'percent' }).format(normalizedProgress)}
     tabIndex={0} onPointerDown={event => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       interactionRef.current = true;

@@ -1,3 +1,4 @@
+import { getTranslator, type Translate } from '@/shared/i18n';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 
 export const ROOT_BOOKMARK_PARENT_VALUE = '__bookmark-root__';
@@ -20,9 +21,8 @@ export function getURLHost(rawUrl: string) {
 }
 
 export function getDefaultBookmarkTitle(rawUrl: string, fallback?: string | null) {
-  const normalizedFallback = String(fallback || '').trim();
-  if (normalizedFallback && normalizedFallback !== '新标签页') {
-    return normalizedFallback.slice(0, 255);
+  if (fallback?.trim()) {
+    return fallback.slice(0, 255);
   }
   return getURLHost(rawUrl) || rawUrl;
 }
@@ -122,9 +122,10 @@ function collectBookmarkDescendantIds(item: BrowserBookmarkItem) {
 export function buildBookmarkParentOptions(
   items: BrowserBookmarkItem[],
   editingItem: BrowserBookmarkItem | null,
+  t: Translate = getTranslator(),
 ): BrowserBookmarkParentOption[] {
   const options: BrowserBookmarkParentOption[] = [
-    { label: '书签栏', value: ROOT_BOOKMARK_PARENT_VALUE },
+    { label: t('browser.bookmark.bar'), value: ROOT_BOOKMARK_PARENT_VALUE },
   ];
   const excludedIds = new Set<number>();
   if (editingItem) {
@@ -141,7 +142,7 @@ export function buildBookmarkParentOptions(
       }
       if (!excludedIds.has(item.id)) {
         options.push({
-          label: `${'-> '.repeat(depth)}${item.title || '未命名文件夹'}`,
+          label: `${'-> '.repeat(depth)}${item.title || t('browser.bookmark.unnamedFolder')}`,
           value: String(item.id),
         });
       }

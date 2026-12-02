@@ -1,4 +1,5 @@
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
+import { useI18n } from '@/shared/i18n/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -230,6 +231,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   transition,
   reloadToken = 0,
 }) => {
+  const { t } = useI18n();
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { setFileUrl, consumeVideoTransition } = useFileViewer();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1532,15 +1534,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                     />
                   )}
                   <div className="video-detached-card">
-                    <span className="video-detached-title">视频正在小窗播放</span>
-                    <span className="video-detached-desc">画面已移到浮窗，播放进度会继续保留。</span>
+                    <span className="video-detached-title">{t('media.video.detached')}</span>
+                    <span className="video-detached-desc">{t('media.video.description')}</span>
                     <Button
                       icon={<OutlineIcon name="minimize" inheritColor />}
                       type="primary"
                       theme="solid"
                       onClick={restoreVideoInline}
                     >
-                      收回 inline
+                      {t('media.video.restoreWindow')}
                     </Button>
                   </div>
                 </div>
@@ -1649,7 +1651,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                       <div className="floating-control-panel playlist-panel">
                         <div className="playlist-panel-header">
                           <span className="playlist-panel-title" title={playlist?.title || ''}>
-                            {playlist?.title || '合集'}
+                            {playlist?.title || t('archive.card.collection')}
                           </span>
                           <span className="playlist-panel-count">{playlistCountText}</span>
                         </div>
@@ -1770,8 +1772,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   type="tertiary"
                   onClick={requestFloatingVideo}
                   aria-pressed={isVideoHostedOutsideInline}
-                  title={isVideoHostedOutsideInline ? '收回播放器' : '桌面小窗'}
-                  aria-label={isVideoHostedOutsideInline ? '收回播放器' : '桌面小窗'}
+                  title={isVideoHostedOutsideInline ? t('media.video.restoreWindow') : t('media.video.openWindow')}
+                  aria-label={isVideoHostedOutsideInline ? t('media.video.restoreWindow') : t('media.video.openWindow')}
                 />
 
                 <Button

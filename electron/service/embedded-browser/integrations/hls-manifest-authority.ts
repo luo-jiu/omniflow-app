@@ -11,6 +11,8 @@ type HlsManifestAuthorityAccess = Pick<CapturedResourceAccessService, 'redeem'>
 type HlsLiveParentVariableAccess = Pick<CapturedResourceAccessService, 'fetch' | 'redeem'>
 type HlsCapturedMediaPlanAccess = Pick<CapturedResourceAccessService, 'fetch' | 'redeem'>
 
+class HlsSelectionOutsideMasterError extends Error {}
+
 export type HlsManifestAuthority = {
   headers: Record<string, string>
   manifestUrl: string
@@ -163,7 +165,7 @@ async function resolveHlsParentVariableListForChildren(
     ...master.renditions.map(rendition => normalizeHttpUrl(rendition.url)),
   ].filter(Boolean))
   if (!master.isMaster || selectedManifestUrls.some(url => !childUrls.has(url))) {
-    throw new Error('所选 HLS playlist 不属于当前 captured master')
+    throw new HlsSelectionOutsideMasterError('所选 HLS playlist 不属于当前 captured master')
   }
   return master.variableList ? { ...master.variableList } : undefined
 }
@@ -254,7 +256,7 @@ export async function resolveHlsLiveParentVariableList(
       tabId: input.tabId,
     })
   } catch (error) {
-    if (error instanceof Error && error.message === '所选 HLS playlist 不属于当前 captured master') {
+    if (error instanceof HlsSelectionOutsideMasterError) {
       throw new Error('所选直播 playlist 不属于当前 captured master')
     }
     throw error

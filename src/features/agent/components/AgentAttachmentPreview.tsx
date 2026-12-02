@@ -1,4 +1,6 @@
 import React from 'react';
+import { getNumberFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import { ImagePreview } from '@douyinfe/semi-ui';
 import { Minus, Plus } from 'lucide-react';
@@ -28,6 +30,7 @@ export default function AgentAttachmentPreview({ attachment, scope, sessionId, o
   onClose: () => void;
   pointerPlan?: AgentComputerPointerPlan;
 }) {
+  const { locale, t } = useI18n();
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const appearance = React.useContext(AppearanceViewContext);
   const visibleRef = React.useRef(workspaceActive);
@@ -38,13 +41,13 @@ export default function AgentAttachmentPreview({ attachment, scope, sessionId, o
     scope.ownerScope.backendScope, sessionId, planKey, planKey ? accentColor : null, workspaceActive]);
   const [image, setImage] = React.useState<{ key: string; src: string }>({ key: '', src: '' });
   const src = image.key === requestKey ? image.src : attachment.thumbnail || '';
-  const [error, setError] = React.useState('');
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const { libraryId, ownerScope } = scope;
   React.useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setImage({ key: requestKey, src: attachment.thumbnail || '' }); setError(''); setLoading(true);
+    setImage({ key: requestKey, src: attachment.thumbnail || '' }); setLoadFailed(false); setLoading(true);
     if (!workspaceActive) return () => { active = false; controller.abort(); };
     void previewAgentAttachment({ id: attachment.id, libraryId, ownerScope, sessionId }).then(async url => {
       if (!active) return;
@@ -54,7 +57,7 @@ export default function AgentAttachmentPreview({ attachment, scope, sessionId, o
         const marked = await createAgentComputerPointerPreview(url, plan, controller.signal, accentColor).catch(() => url);
         if (active) setImage({ key: requestKey, src: marked });
       }
-    }).catch(() => { if (active) setError('清晰图片暂不可用，仅显示缩略图'); })
+    }).catch(() => { if (active) setLoadFailed(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
   }, [attachment.id, attachment.thumbnail, libraryId, ownerScope, sessionId, planKey, requestKey, workspaceActive, accentColor]);
@@ -72,10 +75,10 @@ export default function AgentAttachmentPreview({ attachment, scope, sessionId, o
       WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     getPopupContainer={getAppPopupContainer} onClose={onClose}
     onVisibleChange={visible => { if (!visible) onClose(); }}
-    previewTitle={error || (loading ? '正在读取清晰图片…' : attachment.name)}
+    previewTitle={loadFailed ? t('agent.attachment.thumbnail') : loading ? t('agent.attachment.loading') : attachment.name}
     renderPreviewMenu={({ zoom = 100, min, max, onZoomIn, onZoomOut }) => <ZoomControls>
-      <button type="button" aria-label="缩小图片" title="缩小" disabled={zoom === min} onClick={onZoomOut}><Minus size={16} strokeWidth={1.25} /></button>
-      <span>{Math.round(zoom)}%</span>
-      <button type="button" aria-label="放大图片" title="放大" disabled={zoom === max} onClick={onZoomIn}><Plus size={16} strokeWidth={1.25} /></button>
+      <button type="button" aria-label={t('agent.attachment.zoomOutLabel')} title={t('agent.attachment.zoomOut')} disabled={zoom === min} onClick={onZoomOut}><Minus size={16} strokeWidth={1.25} /></button>
+      <span>{getNumberFormatter(locale, { style: 'percent' }).format(zoom / 100)}</span>
+      <button type="button" aria-label={t('agent.attachment.zoomInLabel')} title={t('agent.attachment.zoomIn')} disabled={zoom === max} onClick={onZoomIn}><Plus size={16} strokeWidth={1.25} /></button>
     </ZoomControls>} />;
 }

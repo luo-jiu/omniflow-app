@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { Input } from '@douyinfe/semi-ui';
 import { CompactModal } from '@/components/ui/compact-modal';
@@ -17,17 +18,18 @@ const LibraryCreateModal: React.FC<LibraryCreateModalProps> = ({
   onConfirm,
   onCancel
 }) => {
+  const { t } = useI18n();
   return (
     <CompactModal
-      title="新建库"
+      title={t('shell.library.create')}
       visible={visible}
       onOk={onConfirm}
       onCancel={onCancel}
-      okText="创建"
-      cancelText="取消"
+      okText={t('shell.library.createAction')}
+      cancelText={t('common.cancel')}
     >
       <Input
-        placeholder="请输入库名称"
+        placeholder={t('shell.library.createName')}
         value={name}
         onChange={onNameChange}
         autoFocus

@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginCommandExecution } from '@/shared/plugins/manual-command.types';
+import { I18nProvider } from '@/shared/i18n/react';
 
 const mocks = vi.hoisted(() => ({
   catalog: null as any, prepare: vi.fn(), approve: vi.fn(), cancel: vi.fn(), reconcile: vi.fn(),
@@ -38,16 +39,22 @@ beforeEach(() => {
   }] };
 });
 describe('manual plugin commands', () => {
-  it('prepares from host file selection and requires a separate explicit approval', async () => {
+  it('prepares from host file selection and preserves the approval revision across a language switch', async () => {
     mocks.prepare.mockResolvedValue(execution('awaiting-approval')); mocks.approve.mockResolvedValue(execution('completed', 2));
     let tree!: ReactTestRenderer;
-    await act(async () => { tree = create(<PluginCommandWorkspace libraryId={3} rootNodeId={8} request={request} />); });
+    const page = <PluginCommandWorkspace libraryId={3} rootNodeId={8} request={request} />;
+    await act(async () => { tree = create(<I18nProvider locale="zh-CN">{page}</I18nProvider>); });
     await act(async () => tree.root.findByProps({ id: 'plugin-command-filename' }).props.onChange({ target: { value: 'result.json' } }));
     await act(async () => button(tree, '准备并预览').props.onClick());
     expect(mocks.prepare).toHaveBeenCalledWith({ libraryId: 3, pluginId: source.pluginId, commandId: request.commandId, nodeIds: [12], parameters: {}, destination: { parentId: 9, fileName: 'result.json' } });
     expect(mocks.approve).not.toHaveBeenCalled();
     expect(JSON.stringify(tree.toJSON())).toContain('文档');
-    await act(async () => button(tree, '确认执行').props.onClick());
+    act(() => tree.update(<I18nProvider locale="en-US">{page}</I18nProvider>));
+    const output = JSON.stringify(tree.toJSON());
+    expect(output).toContain('Awaiting approval');
+    expect(output).toContain('文档');
+    expect(output).toContain('result.json');
+    await act(async () => button(tree, 'Confirm execution').props.onClick());
     expect(mocks.approve).toHaveBeenCalledWith({ libraryId: 3, executionId: 'e1', expectedRevision: 1 });
     await act(async () => tree.unmount());
   });

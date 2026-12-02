@@ -3,10 +3,14 @@ import { createPortal } from 'react-dom';
 import { Toast } from '@douyinfe/semi-ui';
 import { queryLibraryTags, type LibraryTagPage, type NodeFileLabelBadgesEntry, type TagItem } from '@/features/tag-management/services/tag.api';
 import { openOverlaySession, type OverlaySession } from '@/service/overlay/overlay.api';
+import { ApiResponseError } from '@/service/request/api-error';
+import { getApiFailureMessageKey, localizeApiError } from '@/service/request/localize-api-error';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { getTranslator, type MessageKey } from '@/shared/i18n';
 import { auth } from '@/utils/auth';
 import {
   FileLabelPickerDialog,
-  type FileLabelChoice, type FileLabelPickerDraft, type FileLabelPickerResult, type FileLabelPickerView,
+  type FileLabelChoice, type FileLabelPickerDraft, type FileLabelPickerError, type FileLabelPickerResult, type FileLabelPickerView,
 } from '../components/FileLabelPickerDialog';
 import { applyFileLabelChanges, createFileLabel, readFileLabelMembership } from '../services/file-label-edits';
 import { FILE_LABEL_PRESETS, readFileLabelPresets } from '../services/file-label-presets';
@@ -45,8 +49,9 @@ function buildChoices(tags: readonly TagItem[], membership: readonly NodeFileLab
   });
 }
 
-function getError(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+function pickerError(error: unknown, fallback: MessageKey): FileLabelPickerError {
+  if (!(error instanceof ApiResponseError)) return { key: fallback };
+  return { key: getApiFailureMessageKey(error) ?? fallback, requestId: error.apiDetails?.requestId };
 }
 
 function captureOperationScope(controller: AbortController) {
@@ -105,12 +110,13 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
     const controller = new AbortController();
     active.current = controller;
     const isCurrent = captureOperationScope(controller);
+    const t = (key: MessageKey) => getTranslator(getCurrentAppLanguage())(key);
     const nodeIds = [...new Set(requestedIds)];
     const createOnly = nodeIds.length === 0 && startCreating === true;
     try {
       if (createOnly) {
         let draft = { ...EMPTY_DRAFT, creating: true };
-        let error: string | undefined;
+        let error: FileLabelPickerError | undefined;
         while (isCurrent()) {
           const result = await present({
             createOnly, count: 0, presets: [], entries: [], keyword: '', pageIndex: 0, hasMore: false, draft, error,
@@ -122,10 +128,10 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
             const tag = await createFileLabel(libraryId, { name: customName.trim(), color: customColor });
             if (!isCurrent()) return;
             callbacks.current.onCreated(tag);
-            Toast.success('标签已创建');
+            Toast.success(t('tags.editor.created'));
             return;
           } catch (cause) {
-            error = getError(cause, '无法创建标签');
+            error = pickerError(cause, 'tags.filePicker.createFailed');
           }
         }
         return;
@@ -142,7 +148,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
       let previousCursors: Array<string | undefined> = [undefined];
       let page: LibraryTagPage = firstPage;
       let draft = startCreating ? { ...EMPTY_DRAFT, creating: true } : EMPTY_DRAFT;
-      let error: string | undefined;
+      let error: FileLabelPickerError | undefined;
       while (isCurrent()) {
         const tags = page.entries.filter(tag => !tag.presetKey);
         [...presets, ...tags].forEach(tag => known.set(tag.id, tag));
@@ -175,7 +181,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
             keyword = nextKeyword;
             previousCursors = nextCursors;
           } catch (cause) {
-            error = getError(cause, '无法读取标签');
+            error = pickerError(cause, 'tags.catalog.loadFailed');
           }
           continue;
         }
@@ -210,7 +216,7 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
             if (!isCurrent()) return;
             callbacks.current.onCreated(tag);
             if (nodeIds.length === 0) {
-              Toast.success('标签已创建');
+              Toast.success(t('tags.editor.created'));
               return;
             }
             known.set(tag.id, tag);
@@ -224,18 +230,21 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
           if (!isCurrent()) return;
           if (updated.length || unresolved.length) callbacks.current.onChanged?.([...updated, ...unresolved]);
           if (unresolved.length === 0) {
-            Toast.success('文件标签已保存');
+            Toast.success(t('tags.filePicker.saved'));
             return;
           }
-          error = `${updated.length ? `已保存 ${updated.length} 项，` : ''}${unresolved.length} 项未确认，请核对后重试`;
+          error = { key: 'tags.filePicker.partialSave', values: { updated: updated.length, unresolved: unresolved.length } };
           membership = await readFileLabelMembership(libraryId, nodeIds, isCurrent);
           page = await readPickerPage(libraryId, keyword, previousCursors[previousCursors.length - 1]);
         } catch (cause) {
-          error = getError(cause, '无法保存文件标签');
+          error = pickerError(cause, 'tags.filePicker.saveFailed');
         }
       }
     } catch (cause) {
-      if (isCurrent()) Toast.error(getError(cause, '无法打开文件标签'));
+      if (isCurrent()) {
+        const t = getTranslator(getCurrentAppLanguage());
+        Toast.error(localizeApiError(cause, t, t('tags.filePicker.openFailed')));
+      }
     } finally {
       if (active.current === controller) active.current = null;
     }
@@ -260,7 +269,10 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
       const id = label.id;
       const taggedIds = new Set(membership.filter(entry => entry.tags.some(tag => tag.id === id)).map(entry => entry.nodeId));
       const add = nodeIds.some(nodeId => !taggedIds.has(nodeId));
-      if (add && (label.enabled === 0 || label.deleted)) throw new Error(`「${label.name}」已停用`);
+      if (add && (label.enabled === 0 || label.deleted)) {
+        Toast.error(getTranslator(getCurrentAppLanguage())('tags.filePicker.disabled', { name: label.name }));
+        return;
+      }
       if (label.id < 0) {
         label = await createFileLabel(libraryId, label);
         if (!isCurrent()) return;
@@ -272,9 +284,14 @@ export function useFileLabelPicker({ libraryId, scopeKey, onChanged, onCreated, 
       );
       if (!isCurrent()) return;
       if (updated.length || unresolved.length) callbacks.current.onChanged?.([...updated, ...unresolved]);
-      if (unresolved.length) Toast.warning(`${unresolved.length} 项的标签状态待确认`);
+      if (unresolved.length) {
+        Toast.warning(getTranslator(getCurrentAppLanguage())('tags.filePicker.updateUnconfirmed', { count: unresolved.length }));
+      }
     } catch (error) {
-      if (isCurrent()) Toast.error(getError(error, '无法更新文件标签'));
+      if (isCurrent()) {
+        const t = getTranslator(getCurrentAppLanguage());
+        Toast.error(localizeApiError(error, t, t('tags.filePicker.updateFailed')));
+      }
     } finally {
       if (active.current === controller) active.current = null;
     }

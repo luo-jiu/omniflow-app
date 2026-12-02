@@ -137,12 +137,14 @@ function hashIdentity(domain: string, value: unknown): string {
   return `v1:${crypto.createHash('sha256').update(JSON.stringify([domain, value])).digest('hex')}`;
 }
 
-function invalid(message: string): never {
-  throw new Error(message);
+export class AgentShellHostInputError extends Error {}
+
+function invalid(message: string, isInput = true): never {
+  throw isInput ? new AgentShellHostInputError(message) : new Error(message);
 }
 
-function normalizePathText(input: unknown, label: string): string {
-  if (typeof input !== 'string') invalid(`${label}无效`);
+function normalizePathText(input: unknown, label: string, isInput = true): string {
+  if (typeof input !== 'string') invalid(`${label}无效`, isInput);
   const value = input.trim();
   if (
     !value
@@ -152,7 +154,7 @@ function normalizePathText(input: unknown, label: string): string {
       const code = character.charCodeAt(0);
       return code < 32 || code === 127;
     })
-  ) invalid(`${label}无效`);
+  ) invalid(`${label}无效`, isInput);
   return value;
 }
 
@@ -214,13 +216,13 @@ async function resolveCwd(
   dependencies: AgentShellHostContextDependencies = {},
 ): Promise<AgentShellHostCwd> {
   const platform = options.platform || process.platform;
-  if (platform !== 'darwin') invalid('Agent Shell host context 目前仅支持 macOS');
+  if (platform !== 'darwin') invalid('Agent Shell host context 目前仅支持 macOS', false);
   const stat = dependencies.lstat || lstat;
   const canonicalize = dependencies.realpath || realpath;
   const sourceHome = options.homedir === undefined ? os.homedir() : options.homedir;
   const hostHome = normalizeHostHome(sourceHome);
-  const defaultCwd = normalizePathText(options.defaultCwd || process.cwd(), 'Agent Shell 默认 cwd');
-  if (!path.posix.isAbsolute(defaultCwd)) invalid('Agent Shell 默认 cwd 必须是绝对路径');
+  const defaultCwd = normalizePathText(options.defaultCwd || process.cwd(), 'Agent Shell 默认 cwd', false);
+  if (!path.posix.isAbsolute(defaultCwd)) invalid('Agent Shell 默认 cwd 必须是绝对路径', false);
   const lexicalPath = resolveRequestedPath(options.requestedCwd, defaultCwd, hostHome);
   const lexicalStat = await stat(lexicalPath, { bigint: true });
   assertDirectory(lexicalStat, 'Agent Shell 宿主 cwd');

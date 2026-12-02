@@ -1,3 +1,6 @@
+import { DEFAULT_LOCALE, type AppLocale } from '@/shared/i18n/locale';
+import { formatMonitorPercentage } from './resource-monitor-format';
+
 export interface ResourceMonitorChartItem {
   accent: string;
   key: string;
@@ -23,8 +26,8 @@ export function splitChampionItem(items: ResourceMonitorChartItem[]): {
   return { champion, rest };
 }
 
-export function formatPercentLabel(percent: number): string {
-  if (!Number.isFinite(percent) || percent <= 0) return '0%';
-  if (percent < 0.1) return '<0.1%';
-  return `${percent.toFixed(1)}%`;
+export function formatPercentLabel(percent: number, locale: AppLocale = DEFAULT_LOCALE): string {
+  if (!Number.isFinite(percent) || percent <= 0) return formatMonitorPercentage(0, locale, 0);
+  if (percent < 0.1) return '<' + formatMonitorPercentage(0.1, locale);
+  return formatMonitorPercentage(percent, locale);
 }

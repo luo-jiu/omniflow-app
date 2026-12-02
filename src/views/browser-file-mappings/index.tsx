@@ -11,7 +11,10 @@ import {
   updateBrowserFileMapping,
   type BrowserFileMappingItem,
 } from '@/features/browser-file-mappings/services/browser-file-mapping.api';
-import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { CompactModal } from '@/components/ui/compact-modal';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { getDateTimeFormatter, type MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 
 interface FormState {
   id?: number;
@@ -140,38 +143,6 @@ const Wrapper = styled.div<{ $embedded?: boolean }>`
     color: var(--semi-color-primary);
   }
 
-  .editor-field {
-    display: grid;
-    gap: 5px;
-    margin-bottom: 10px;
-  }
-
-  .editor-label {
-    font-size: 11px;
-    line-height: 15px;
-    color: var(--semi-color-text-1);
-  }
-
-  .editor-suffix-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .editor-suffix-prefix {
-    width: 26px;
-    height: 28px;
-    border-radius: 6px;
-    border: 1px solid var(--semi-color-border);
-    background: var(--semi-color-fill-0);
-    color: var(--semi-color-text-1);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    flex-shrink: 0;
-  }
-
   .row-actions {
     display: inline-flex;
     gap: 5px;
@@ -244,6 +215,43 @@ const BrowserFileMappingsCompactModalStyle = createGlobalStyle`
     color: var(--semi-color-text-1);
   }
 
+  .browser-file-mapping-compact-modal .editor-field {
+    display: grid;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+
+  .browser-file-mapping-compact-modal .editor-label {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--semi-color-text-1);
+  }
+
+  .browser-file-mapping-compact-modal .editor-suffix-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .browser-file-mapping-compact-modal .editor-suffix-prefix {
+    width: 26px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--semi-color-border);
+    background: var(--semi-color-fill-0);
+    color: var(--semi-color-text-1);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .browser-file-mapping-compact-modal .editor-suffix-row .semi-input-wrapper {
+    flex: 1;
+    min-width: 0;
+  }
+
   .browser-file-mapping-compact-modal .semi-modal-footer {
     display: flex;
     justify-content: flex-end;
@@ -277,31 +285,31 @@ function normalizeSiteUrl(raw: string): string {
   return String(raw || '').trim();
 }
 
-function validateForm(form: FormState): string | null {
+function validateForm(form: FormState): MessageKey | null {
   const fileExt = normalizeFileExt(form.fileExt);
   if (!fileExt) {
-    return '后缀不能为空';
+    return 'browser.mapping.extensionRequired';
   }
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(fileExt)) {
-    return '后缀仅支持小写字母、数字、短横线和下划线';
+    return 'browser.mapping.extensionInvalid';
   }
 
   const siteUrl = normalizeSiteUrl(form.siteUrl);
   if (!siteUrl) {
-    return '网站地址不能为空';
+    return 'browser.mapping.urlRequired';
   }
   try {
     const parsed = new URL(siteUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return '网站地址必须以 http:// 或 https:// 开头';
+      return 'browser.mapping.protocolInvalid';
     }
   } catch {
-    return '网站地址格式不正确';
+    return 'browser.mapping.urlInvalid';
   }
   return null;
 }
 
-function formatDateTime(value?: string | null): string {
+function formatDateTime(formatter: Intl.DateTimeFormat, value?: string | null): string {
   if (!value) {
     return '-';
   }
@@ -309,9 +317,7 @@ function formatDateTime(value?: string | null): string {
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return date.toLocaleString('zh-CN', {
-    hour12: false,
-  });
+  return formatter.format(date);
 }
 
 type BrowserFileMappingsPageProps = {
@@ -323,6 +329,12 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
   embedded = false,
   onBack,
 }) => {
+  const { locale, t } = useI18n();
+  const translate = React.useRef(t);
+  translate.current = t;
+  const formatter = getDateTimeFormatter(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const extensionId = React.useId();
+  const websiteId = React.useId();
   const navigate = useNavigate();
   const { Title } = Typography;
 
@@ -332,14 +344,17 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
   const [editorVisible, setEditorVisible] = React.useState(false);
   const [editorSubmitting, setEditorSubmitting] = React.useState(false);
   const [form, setForm] = React.useState<FormState>(DEFAULT_FORM_STATE);
+  const [deleteTarget, setDeleteTarget] = React.useState<BrowserFileMappingItem | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
 
   const loadList = React.useCallback(async () => {
     setLoading(true);
     try {
       const list = await fetchBrowserFileMappings();
       setItems(list);
-    } catch (error: any) {
-      Toast.error(error?.message || '加载浏览器映射失败');
+    } catch (error) {
+      const t = translate.current;
+      Toast.error(localizeApiError(error, t, t('browser.mapping.loadFailed')));
     } finally {
       setLoading(false);
     }
@@ -375,9 +390,10 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
   }, []);
 
   const handleSubmit = React.useCallback(async () => {
-    const errorMessage = validateForm(form);
-    if (errorMessage) {
-      Toast.warning(errorMessage);
+    if (editorSubmitting) return;
+    const validationKey = validateForm(form);
+    if (validationKey) {
+      Toast.warning(translate.current(validationKey));
       return;
     }
 
@@ -390,36 +406,36 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
     try {
       if (form.id) {
         await updateBrowserFileMapping(form.id, payload);
-        Toast.success('映射已更新');
+        Toast.success(translate.current('browser.mapping.updatedSuccess'));
       } else {
         await createBrowserFileMapping(payload);
-        Toast.success('映射已创建');
+        Toast.success(translate.current('browser.mapping.createdSuccess'));
       }
       setEditorVisible(false);
       await loadList();
-    } catch (error: any) {
-      Toast.error(error?.message || '保存映射失败');
+    } catch (error) {
+      const t = translate.current;
+      Toast.error(localizeApiError(error, t, t('browser.mapping.saveFailed')));
     } finally {
       setEditorSubmitting(false);
     }
-  }, [form, loadList]);
+  }, [editorSubmitting, form, loadList]);
 
-  const handleDelete = React.useCallback((item: BrowserFileMappingItem) => {
-    openCompactConfirm({
-      title: '确认删除该映射？',
-      content: `删除后，.${item.fileExt} 将不再支持“在浏览器打开”`,
-      okType: 'danger',
-      onOk: async () => {
-        try {
-          await deleteBrowserFileMapping(item.id);
-          Toast.success('映射已删除');
-          await loadList();
-        } catch (error: any) {
-          Toast.error(error?.message || '删除映射失败');
-        }
-      },
-    });
-  }, [loadList]);
+  async function handleDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteBrowserFileMapping(deleteTarget.id);
+      Toast.success(translate.current('browser.mapping.deletedSuccess'));
+      await loadList();
+    } catch (error) {
+      const t = translate.current;
+      Toast.error(localizeApiError(error, t, t('browser.mapping.deleteFailed')));
+    } finally {
+      setDeleteTarget(null);
+      setDeleting(false);
+    }
+  }
 
   const content = (
     <>
@@ -437,26 +453,28 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
               navigate(-1);
             }}
             className="page-back-button"
+            aria-label={t('browser.mapping.back')}
           />
           <Title heading={2} className="page-title">
-            浏览器打开映射
+            {t('shell.settings.browserMapping')}
           </Title>
         </div>
 
       <div className="subtitle">
-        为文件后缀绑定默认网站。右键文件选择“在浏览器打开”时，会进入对应站点。
+        {t('browser.mapping.description')}
       </div>
 
       <div className="toolbar">
         <Input
           value={searchKeyword}
           onChange={setSearchKeyword}
-          placeholder="搜索后缀或网站地址"
+          placeholder={t('browser.mapping.search')}
+          aria-label={t('browser.mapping.search')}
           showClear
           className="toolbar-search"
         />
         <Button theme="borderless" className="toolbar-btn" onClick={openCreate}>
-          新建映射
+          {t('browser.mapping.create')}
         </Button>
       </div>
 
@@ -466,16 +484,16 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
           rowKey="id"
           pagination={false}
           loading={loading}
-          empty={<Empty description="还没有浏览器打开映射" />}
+          empty={<Empty description={t(items.length ? 'browser.mapping.searchEmpty' : 'browser.mapping.empty')} />}
           columns={[
             {
-              title: '后缀',
+              title: t('browser.mapping.extension'),
               dataIndex: 'fileExt',
               width: 88,
               render: (value: string) => <span className="suffix-chip">{`.${value}`}</span>,
             },
             {
-              title: '网站',
+              title: t('browser.mapping.website'),
               dataIndex: 'siteUrl',
               render: (value: string) => (
                 <a
@@ -490,26 +508,29 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
               ),
             },
             {
-              title: '更新时间',
+              title: t('browser.mapping.updated'),
               dataIndex: 'updatedAt',
-              width: 142,
-              render: (value: string | null | undefined) => formatDateTime(value),
+              width: 156,
+              render: (value: string | null | undefined) => formatDateTime(formatter, value),
             },
             {
-              title: '操作',
+              title: t('browser.mapping.actions'),
+              key: 'actions',
               width: 92,
               render: (_: unknown, record: BrowserFileMappingItem) => (
                 <div className="row-actions">
                   <Button
                     theme="borderless"
                     icon={<IconEdit />}
+                    aria-label={t('browser.mapping.editExtension', { extension: record.fileExt })}
                     onClick={() => openEdit(record)}
                   />
                   <Button
                     theme="borderless"
                     type="danger"
                     icon={<IconDelete />}
-                    onClick={() => handleDelete(record)}
+                    aria-label={t('browser.mapping.deleteExtension', { extension: record.fileExt })}
+                    onClick={() => setDeleteTarget(record)}
                   />
                 </div>
               ),
@@ -519,7 +540,7 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
       </section>
 
       <Modal
-        title={form.id ? '编辑映射' : '新建映射'}
+        title={t(form.id ? 'browser.mapping.edit' : 'browser.mapping.create')}
         visible={editorVisible}
         onCancel={() => {
           if (editorSubmitting) {
@@ -530,7 +551,8 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
         onOk={() => {
           void handleSubmit();
         }}
-        okText={form.id ? '保存' : '创建'}
+        okText={t(form.id ? 'browser.mapping.save' : 'browser.mapping.submitCreate')}
+        cancelText={t('common.cancel')}
         confirmLoading={editorSubmitting}
         width={380}
         className="browser-file-mapping-compact-modal"
@@ -552,21 +574,23 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
         }}
       >
         <div className="editor-field">
-          <div className="editor-label">文件后缀</div>
+          <label className="editor-label" htmlFor={extensionId}>{t('browser.mapping.extensionInput')}</label>
           <div className="editor-suffix-row">
-            <span className="editor-suffix-prefix">.</span>
+            <span className="editor-suffix-prefix" aria-hidden="true">.</span>
             <Input
+              id={extensionId}
               value={form.fileExt}
               onChange={(value) => setForm((prev) => ({ ...prev, fileExt: value }))}
-              placeholder="例如 excalidraw"
+              placeholder={t('browser.mapping.extensionExample')}
               maxLength={64}
             />
           </div>
         </div>
 
         <div className="editor-field" style={{ marginBottom: 0 }}>
-          <div className="editor-label">网站地址</div>
+          <label className="editor-label" htmlFor={websiteId}>{t('browser.mapping.urlInput')}</label>
           <Input
+            id={websiteId}
             value={form.siteUrl}
             onChange={(value) => setForm((prev) => ({ ...prev, siteUrl: value }))}
             placeholder="https://example.com"
@@ -574,6 +598,21 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
           />
         </div>
       </Modal>
+      <CompactModal
+        visible={Boolean(deleteTarget)}
+        className="app-compact-confirm"
+        title={t('browser.mapping.confirmDelete')}
+        onCancel={() => { if (!deleting) setDeleteTarget(null); }}
+        onOk={() => void handleDelete()}
+        okType="danger"
+        okText={t('browser.mapping.delete')}
+        cancelText={t('common.cancel')}
+        confirmLoading={deleting}
+        closeOnEsc={!deleting}
+        maskClosable={!deleting}
+      >
+        {deleteTarget && t('browser.mapping.deleteDescription', { extension: deleteTarget.fileExt })}
+      </CompactModal>
       </Wrapper>
     </>
   );

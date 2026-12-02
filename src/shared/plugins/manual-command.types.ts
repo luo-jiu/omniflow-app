@@ -19,6 +19,7 @@ export interface PluginCommandReconcileRequest extends PluginCommandExecutionReq
   credentials: { token: string; username: string };
 }
 export type PluginCommandStatus = 'preparing' | 'awaiting-approval' | 'executing' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'commit-unknown';
+export type PluginCommandNotice = 'cancelled-before-write' | 'preparation-failed' | 'read-completed' | 'preview-changed' | 'interrupted';
 export interface PluginCommandExecution extends PluginCommandScope {
   id: string;
   revision: number;
@@ -32,6 +33,7 @@ export interface PluginCommandExecution extends PluginCommandScope {
   preview?: AgentActionPreview;
   result?: AgentToolResult;
   message?: string;
+  notice?: PluginCommandNotice;
   approvedAt?: string;
   originalResult?: AgentToolResult;
   receiptChecks?: { checkedAt: string; state: 'committed' | 'commit_unknown' }[];

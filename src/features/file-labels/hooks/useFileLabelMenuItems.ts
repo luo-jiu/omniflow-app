@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+import { useI18n } from '@/shared/i18n/react';
 import { buildQuickFileLabelEntries, getQuickFileLabelAction } from '../services/file-label-quick-actions';
 
 function isFileLabelTarget(nodeId: number | null | undefined): nodeId is number {
@@ -17,6 +18,7 @@ export function usePrefetchFileLabelMenu(libraryId: number | null | undefined) {
 
 export function useFileLabelMenuItems() {
   const { fileLabelPicker } = useLibraryWorkspaceControls();
+  const { t } = useI18n();
   return useCallback((
     libraryId: number | null | undefined,
     nodeId: number | null | undefined,
@@ -51,10 +53,10 @@ export function useFileLabelMenuItems() {
     );
     items.push({
       key: 'file-labels',
-      label: '标签…',
+      label: t('files.menu.tags'),
       actionIcon: 'file-labels',
       onClick: () => open(nodeId, targetName),
     });
     return items;
-  }, [fileLabelPicker]);
+  }, [fileLabelPicker, t]);
 }

@@ -91,8 +91,8 @@ describe('directory menu presentation', () => {
     expect(items.at(-1)).toMatchObject({ key: 'delete', danger: true, actionIcon: 'delete' });
     expect(items.every(item => 'type' in item || item.actionIcon)).toBe(true);
     expect(resolveDirectoryMenuAction(items, 'built-in-type')).toBeUndefined();
-    expect(resolveDirectoryMenuAction(items, 'archive-mode-off')).toBe('设置归档模式:0');
-    expect(resolveDirectoryMenuAction(items, 'toggle-audio-subtitles')).toBe('隐藏音频字幕文件');
+    expect(resolveDirectoryMenuAction(items, 'archive-mode-off')).toBe('archive-mode-off');
+    expect(resolveDirectoryMenuAction(items, 'toggle-audio-subtitles')).toBe('hide-audio-subtitles');
   });
 
   it.each([
@@ -157,7 +157,7 @@ describe('directory menu presentation', () => {
       children: [{ key: 'plugin-command:example.plugin.command', label: '插件命令' }],
     });
     expect(resolveDirectoryMenuAction(items, 'plugin-command:example.plugin.command')).toBe('plugin-command:example.plugin.command');
-    expect(resolveDirectoryMenuAction(items, 'toggle-audio-file-subtitles')).toBe('显示音频字幕文件');
+    expect(resolveDirectoryMenuAction(items, 'toggle-audio-file-subtitles')).toBe('show-audio-subtitles');
     expect(resolveDirectoryMenuAction(items, 'file-labels')).toBe('omniflow.node.file-labels');
     expect(items.find(item => item.key === 'toggle-audio-file-subtitles')).toMatchObject({ actionIcon: 'show-hidden' });
     expect(items.every(item => 'type' in item || item.actionIcon)).toBe(true);

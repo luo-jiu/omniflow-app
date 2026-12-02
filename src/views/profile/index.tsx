@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import { Avatar, Button, Divider, Input, Modal, Toast } from '@douyinfe/semi-ui';
@@ -253,6 +254,7 @@ const ProfileModalGlobalStyle = createGlobalStyle`
 `;
 
 const ProfilePage: React.FC = () => {
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { user, setUserInfo, logout } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -294,7 +296,7 @@ const ProfilePage: React.FC = () => {
       syncAuthUser(data);
     } catch (error) {
       runtimeLogger.error('Failed to load user profile:', error);
-      Toast.error('加载个人资料失败');
+      Toast.error(t('account.profile.readFailed'));
     } finally {
       setLoading(false);
     }
@@ -321,10 +323,10 @@ const ProfilePage: React.FC = () => {
       setProfile(nextProfile);
       setNickname(nextProfile.nickname || nextProfile.username || '');
       syncAuthUser(nextProfile);
-      Toast.success('头像已更新');
+      Toast.success(t('account.profile.avatarUpdated'));
     } catch (error: any) {
       runtimeLogger.error('Failed to upload avatar:', error);
-      Toast.error(error?.message || '头像上传失败');
+      Toast.error((locale === 'zh-CN' && error?.message) || t('account.profile.avatarFailed'));
     } finally {
       setUploadingAvatar(false);
     }
@@ -333,7 +335,7 @@ const ProfilePage: React.FC = () => {
   const onSaveNickname = async () => {
     const nextNickname = nickname.trim();
     if (!nextNickname) {
-      Toast.warning('昵称不能为空');
+      Toast.warning(t('account.profile.nicknameRequired'));
       return;
     }
     setSavingProfile(true);
@@ -342,10 +344,10 @@ const ProfilePage: React.FC = () => {
       setProfile(nextProfile);
       setNickname(nextProfile.nickname || nextProfile.username || nextNickname);
       syncAuthUser(nextProfile);
-      Toast.success('昵称已保存');
+      Toast.success(t('account.profile.nicknameSaved'));
     } catch (error: any) {
       runtimeLogger.error('Failed to save nickname:', error);
-      Toast.error(error?.message || '昵称保存失败');
+      Toast.error((locale === 'zh-CN' && error?.message) || t('account.profile.nicknameFailed'));
     } finally {
       setSavingProfile(false);
     }
@@ -353,11 +355,11 @@ const ProfilePage: React.FC = () => {
 
   const onChangePassword = async () => {
     if (!oldPassword) {
-      Toast.warning('请输入旧密码');
+      Toast.warning(t('account.profile.oldPasswordRequired'));
       return;
     }
     if (!newPassword) {
-      Toast.warning('请输入新密码');
+      Toast.warning(t('account.profile.newPasswordRequired'));
       return;
     }
     setSavingPassword(true);
@@ -369,10 +371,10 @@ const ProfilePage: React.FC = () => {
       setOldPassword('');
       setNewPassword('');
       setPasswordModalVisible(false);
-      Toast.success('密码已更新');
+      Toast.success(t('account.profile.passwordSaved'));
     } catch (error: any) {
       runtimeLogger.error('Failed to change password:', error);
-      Toast.error(error?.message || '密码更新失败');
+      Toast.error((locale === 'zh-CN' && error?.message) || t('account.profile.passwordFailed'));
     } finally {
       setSavingPassword(false);
     }
@@ -390,7 +392,14 @@ const ProfilePage: React.FC = () => {
       <ProfileModalGlobalStyle />
       <div className="profile-content">
         <div className="avatar-area">
-          <div className="avatar-trigger" onClick={onPickAvatar} role="button" tabIndex={0}>
+          <div className="avatar-trigger" onClick={onPickAvatar}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onPickAvatar();
+              }
+            }}
+            role="button" tabIndex={0} aria-label={t('account.profile.avatarHelp')}>
             <Avatar
               size="extra-large"
               src={profile?.avatar || user?.avatar}
@@ -404,7 +413,7 @@ const ProfilePage: React.FC = () => {
               {displayName?.[0]?.toUpperCase() || 'U'}
             </Avatar>
           </div>
-          <div className="avatar-tip">{uploadingAvatar ? '头像上传中...' : '点击头像上传新的图片'}</div>
+          <div className="avatar-tip">{uploadingAvatar ? t('account.profile.avatarBusy') : t('account.profile.avatarHelp')}</div>
           <input
             ref={fileInputRef}
             type="file"
@@ -417,11 +426,11 @@ const ProfilePage: React.FC = () => {
         <Divider style={{ margin: '8px 0 16px' }} />
 
         <div className="form-row">
-          <div className="row-title">昵称</div>
+          <div className="row-title">{t('account.profile.nickname')}</div>
           <Input
             className="profile-input"
             value={nickname}
-            placeholder="输入昵称"
+            placeholder={t('account.profile.nicknamePlaceholder')}
             onChange={setNickname}
             disabled={loading}
           />
@@ -432,24 +441,24 @@ const ProfilePage: React.FC = () => {
               loading={savingProfile}
               onClick={onSaveNickname}
             >
-              保存昵称
+              {t('account.profile.saveNickname')}
             </Button>
           </div>
         </div>
 
         <div className="form-row">
-          <div className="row-title">邮箱（暂不可修改）</div>
+          <div className="row-title">{t('account.profile.emailReadOnly')}</div>
           <Input className="profile-input" value={profile?.email || ''} disabled />
         </div>
 
         <div className="form-row password-row">
-          <div className="row-title">密码</div>
+          <div className="row-title">{t('account.profile.password')}</div>
           <Button
             theme="borderless"
             className="profile-action-btn manage"
             onClick={() => setPasswordModalVisible(true)}
           >
-            修改密码
+            {t('account.profile.changePassword')}
           </Button>
         </div>
 
@@ -461,14 +470,14 @@ const ProfilePage: React.FC = () => {
             className="profile-action-btn exit"
             onClick={onLogout}
           >
-            退出登录
+            {t('account.profile.signOut')}
           </Button>
         </div>
       </div>
 
       <Modal
         className="profile-password-modal"
-        title="修改密码"
+        title={t('account.profile.changePassword')}
         visible={passwordModalVisible}
         style={{
           top: '50%',
@@ -476,8 +485,8 @@ const ProfilePage: React.FC = () => {
           transform: 'translate(-50%, -50%)',
           margin: 0,
         }}
-        okText="确认修改"
-        cancelText="取消"
+        okText={t('account.profile.confirmPasswordChange')}
+        cancelText={t('account.profile.cancel')}
         okButtonProps={{
           theme: 'borderless',
           className: 'profile-action-btn manage',
@@ -498,7 +507,7 @@ const ProfilePage: React.FC = () => {
       >
         <div className="password-modal-body">
           <div>
-            <div className="password-modal-label">旧密码</div>
+            <div className="password-modal-label">{t('account.profile.oldPassword')}</div>
             <Input
               mode="password"
               placeholder="输入旧密码"
@@ -507,7 +516,7 @@ const ProfilePage: React.FC = () => {
             />
           </div>
           <div>
-            <div className="password-modal-label">新密码</div>
+            <div className="password-modal-label">{t('account.profile.newPassword')}</div>
             <Input
               mode="password"
               placeholder="输入新密码"

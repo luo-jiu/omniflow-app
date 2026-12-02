@@ -1,3 +1,8 @@
+import { getNumberFormatter, getTranslator, type AppLocale, type MessageKey, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { formatMonitorBytes, formatMonitorPercentage, formatMonitorTime } from './resource-monitor-format';
 import React from 'react';
 import { Button, Empty, Toast } from '@douyinfe/semi-ui';
 import {
@@ -19,39 +24,24 @@ import { resourceMonitorProbeRuntime } from '../services/resource-monitor-runtim
 import ResourceBreakdownDashboard from './ResourceBreakdownDashboard';
 import ResourceProbeHistoryPanel from './ResourceProbeHistoryPanel';
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-  let value = bytes;
-  let index = 0;
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024;
-    index += 1;
-  }
-  const digits = value >= 100 || index === 0 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[index]}`;
-}
-
-function formatTime(value: string): string {
-  if (!value) return '尚未刷新';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '尚未刷新';
-  return date.toLocaleString();
-}
-
-function storageTitle(item: ResourceMonitorStorageItem): string {
+function storageTitle(item: ResourceMonitorStorageItem, t: Translate): string {
   if (item.providerLabel && item.provider) {
-    return `${item.providerLabel}（${item.provider}）`;
+    return t('monitor.workspace.providerTitle', { label: item.providerLabel, provider: item.provider });
   }
-  return item.providerLabel || item.provider || '未命名 provider';
+  return item.providerLabel || item.provider || t('monitor.workspace.unnamedStorage');
 }
 
-function storageBreakdown(item: ResourceMonitorStorageItem): string {
+function storageBreakdown(item: ResourceMonitorStorageItem, locale: AppLocale, t: Translate): string {
   return [
-    `可见 ${formatBytes(item.visibleBytes)} / ${item.visibleObjectCount} 对象`,
-    `回收站 ${formatBytes(item.recycleBytes)} / ${item.recycleObjectCount} 对象`,
-    `孤儿 ${formatBytes(item.orphanBytes)} / ${item.orphanObjectCount} 对象`,
+    t('monitor.workspace.visibleCount', { size: formatMonitorBytes(item.visibleBytes, locale), count: item.visibleObjectCount }),
+    t('monitor.workspace.recycleCount', { size: formatMonitorBytes(item.recycleBytes, locale), count: item.recycleObjectCount }),
+    t('monitor.workspace.orphanCount', { size: formatMonitorBytes(item.orphanBytes, locale), count: item.orphanObjectCount }),
   ].join(' · ');
+}
+
+function showFailure(error: unknown, key: MessageKey) {
+  const t = getTranslator(getCurrentAppLanguage());
+  Toast.error(localizeApiError(error, t, t(key)));
 }
 
 const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
@@ -59,13 +49,16 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
   onOpenView,
   onSettingsSectionChange,
 }) => {
+  const { locale, t } = useI18n();
+  const count = getNumberFormatter(locale);
+  const formatTime = (value: string) => formatMonitorTime(value, locale) ?? t('monitor.workspace.notRefreshed');
   const [distributionSnapshot, setDistributionSnapshot] = React.useState<ResourceMonitorSnapshot | null>(null);
   const [dashboardSnapshot, setDashboardSnapshot] = React.useState<ResourceMonitorDashboard | null>(null);
   const [distributionLoading, setDistributionLoading] = React.useState(false);
   const [dashboardLoading, setDashboardLoading] = React.useState(false);
   const [sampling, setSampling] = React.useState(false);
-  const [distributionErrorState, setDistributionErrorState] = React.useState<string>('');
-  const [dashboardErrorState, setDashboardErrorState] = React.useState<string>('');
+  const [distributionErrorState, setDistributionErrorState] = React.useState<{ cause: unknown } | null>(null);
+  const [dashboardErrorState, setDashboardErrorState] = React.useState<{ cause: unknown } | null>(null);
   const mountedRef = React.useRef(true);
   const distributionRequestIdRef = React.useRef(0);
   const dashboardRequestIdRef = React.useRef(0);
@@ -90,16 +83,15 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
     const requestId = distributionRequestIdRef.current + 1;
     distributionRequestIdRef.current = requestId;
     setDistributionLoading(true);
-    setDistributionErrorState('');
+    setDistributionErrorState(null);
     try {
       const nextSnapshot = await fetchResourceMonitorDistribution({ libraryId });
       if (!mountedRef.current || distributionRequestIdRef.current !== requestId) return;
       setDistributionSnapshot(nextSnapshot);
     } catch (err: any) {
       if (!mountedRef.current || distributionRequestIdRef.current !== requestId) return;
-      const message = err?.message || '加载资源快照失败';
-      setDistributionErrorState(message);
-      Toast.error(message);
+      setDistributionErrorState({ cause: err });
+      showFailure(err, 'monitor.workspace.distributionFailed');
     } finally {
       if (mountedRef.current && distributionRequestIdRef.current === requestId) {
         setDistributionLoading(false);
@@ -111,16 +103,15 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
     const requestId = dashboardRequestIdRef.current + 1;
     dashboardRequestIdRef.current = requestId;
     setDashboardLoading(true);
-    setDashboardErrorState('');
+    setDashboardErrorState(null);
     try {
       const nextDashboard = await fetchResourceMonitorDashboard({ libraryId });
       if (!mountedRef.current || dashboardRequestIdRef.current !== requestId) return;
       setDashboardSnapshot(nextDashboard);
     } catch (err: any) {
       if (!mountedRef.current || dashboardRequestIdRef.current !== requestId) return;
-      const message = err?.message || '加载资源仪表盘失败';
-      setDashboardErrorState(message);
-      Toast.error(message);
+      setDashboardErrorState({ cause: err });
+      showFailure(err, 'monitor.workspace.dashboardFailed');
     } finally {
       if (mountedRef.current && dashboardRequestIdRef.current === requestId) {
         setDashboardLoading(false);
@@ -133,7 +124,7 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       await resourceMonitorProbeRuntime.refresh(options);
     } catch (err: any) {
       if (mountedRef.current && !options?.silent) {
-        Toast.error(err?.message || '加载资源探针失败');
+        showFailure(err, 'monitor.workspace.probeFailed');
       }
     }
   }, []);
@@ -150,7 +141,11 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
   const summary = distributionSnapshot?.summary;
   const probes = probeRuntime.snapshot?.probes || [];
-  const distributionError = distributionSnapshot?.distributionError || '';
+  const distributionError = distributionSnapshot?.distributionError ? t('monitor.workspace.distributionFailed') : '';
+  const distributionRequestError = distributionErrorState
+    ? localizeApiError(distributionErrorState.cause, t, t('monitor.workspace.distributionFailed')) : '';
+  const dashboardError = dashboardErrorState
+    ? localizeApiError(dashboardErrorState.cause, t, t('monitor.workspace.dashboardFailed')) : '';
   const storage = distributionSnapshot?.storage || [];
   const openStorageSettings = React.useCallback(() => {
     onSettingsSectionChange?.('storage');
@@ -161,11 +156,11 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
     try {
       const sample = await captureResourceMonitorSample({ libraryId });
       if (!mountedRef.current) return;
-      Toast.success(`已记录资源样本 #${sample.id}`);
+      Toast.success(getTranslator(getCurrentAppLanguage())('monitor.workspace.sampleCaptured', { id: sample.id }));
       loadSnapshot();
     } catch (err: any) {
       if (!mountedRef.current) return;
-      Toast.error(err?.message || '记录资源样本失败');
+      showFailure(err, 'monitor.workspace.sampleFailed');
     } finally {
       if (mountedRef.current) {
         setSampling(false);
@@ -177,18 +172,18 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
     <ResourceMonitorRoot>
       <div className="monitor-toolbar">
         <div>
-          <div className="monitor-toolbar-title">资源分布快照</div>
+          <div className="monitor-toolbar-title">{t('monitor.workspace.title')}</div>
           <div className="monitor-toolbar-meta">
-            分布：{formatTime(distributionSnapshot?.generatedAt || '')}
-            {' · '}
-            仪表盘：{formatTime(dashboardSnapshot?.generatedAt || '')}
-            {' · '}
-            探针：{formatTime(probeRuntime.snapshot?.generatedAt || '')}
+            {[
+              t('monitor.workspace.distributionTime', { time: formatTime(distributionSnapshot?.generatedAt || '') }),
+              t('monitor.workspace.dashboardTime', { time: formatTime(dashboardSnapshot?.generatedAt || '') }),
+              t('monitor.workspace.probeTime', { time: formatTime(probeRuntime.snapshot?.generatedAt || '') }),
+            ].join(' · ')}
           </div>
         </div>
         <div className="monitor-toolbar-actions">
           <Button icon={<OutlineIcon name="settings" />} onClick={openStorageSettings} size="small" theme="borderless">
-            存储设置
+            {t('monitor.workspace.storageSettings')}
           </Button>
           <Button
             icon={<IconSave />}
@@ -197,17 +192,17 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
             size="small"
             theme="borderless"
           >
-            记录样本
+            {t('monitor.workspace.captureSample')}
           </Button>
         </div>
       </div>
 
       <ResourceBreakdownDashboard
         dashboard={dashboardSnapshot}
-        error={dashboardErrorState}
+        error={dashboardError}
         loading={dashboardLoading}
         onRetry={loadSnapshot}
-        storageError={distributionErrorState || distributionError}
+        storageError={distributionRequestError || distributionError}
         storageLoading={distributionLoading}
         storage={storage}
       />
@@ -215,7 +210,7 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       {summary && summary.unmatchedCount > 0 ? (
         <div className="monitor-warning">
           <span>
-            有 {summary.unmatchedCount} 个存储位置没有匹配到当前 provider 配置，可能来自历史数据或已移除的 provider。
+            {t('monitor.workspace.unmatched', { count: summary.unmatchedCount })}
           </span>
           <Button
             icon={<IconSetting />}
@@ -223,7 +218,7 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
             size="small"
             theme="borderless"
           >
-            存储设置
+            {t('monitor.workspace.storageSettings')}
           </Button>
         </div>
       ) : null}
@@ -231,7 +226,7 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       {summary && summary.legacyProviderCount > 0 ? (
         <div className="monitor-warning">
           <span>
-            有 {summary.legacyProviderCount} 个存储位置仍使用历史 provider 类型值，当前已按唯一匹配的 provider alias 兼容展示。
+            {t('monitor.workspace.legacy', { count: summary.legacyProviderCount })}
           </span>
           <Button
             icon={<IconSetting />}
@@ -239,7 +234,7 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
             size="small"
             theme="borderless"
           >
-            存储设置
+            {t('monitor.workspace.storageSettings')}
           </Button>
         </div>
       ) : null}
@@ -253,55 +248,55 @@ const ResourceMonitorWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
       <div className="distribution-panel">
         <div className="distribution-header">
-          <span>物理存储分布</span>
-          <span>{storage.length} 个位置</span>
+          <span>{t('monitor.workspace.physicalStorage')}</span>
+          <span>{t('monitor.workspace.locations', { count: storage.length })}</span>
         </div>
 
         {distributionLoading && !distributionSnapshot ? (
           <div className="state-block" aria-busy="true" />
-        ) : distributionErrorState && !distributionSnapshot ? (
-          <div className="state-block error">{distributionErrorState}</div>
+        ) : distributionRequestError && !distributionSnapshot ? (
+          <div className="state-block error">{distributionRequestError}</div>
         ) : distributionError ? (
           <div className="state-block error">{distributionError}</div>
         ) : storage.length === 0 ? (
           <div className="state-block">
-            <Empty description="暂无物理存储对象" />
+            <Empty description={t('monitor.workspace.empty')} />
           </div>
         ) : (
           <div className="distribution-table">
             <div className="distribution-row distribution-row-head">
-              <span>位置</span>
-              <span>对象</span>
-              <span>引用</span>
-              <span>容量</span>
-              <span>占比</span>
+              <span>{t('monitor.workspace.location')}</span>
+              <span>{t('monitor.workspace.objects')}</span>
+              <span>{t('monitor.workspace.references')}</span>
+              <span>{t('monitor.workspace.size')}</span>
+              <span>{t('monitor.workspace.share')}</span>
             </div>
             {storage.map((item) => (
               <div className="distribution-row" key={`${item.provider}:${item.bucket}`}>
                 <div className="location-cell">
                   <div className="location-title">
-                    {storageTitle(item)}
-                    {item.isDefault ? <span className="default-badge">默认</span> : null}
-                    {item.isLegacyProvider ? <span className="legacy-badge">历史</span> : null}
+                    {storageTitle(item, t)}
+                    {item.isDefault ? <span className="default-badge">{t('storage.status.default')}</span> : null}
+                    {item.isLegacyProvider ? <span className="legacy-badge">{t('monitor.workspace.legacyBadge')}</span> : null}
                   </div>
                   <div className="location-meta">
-                    {[item.providerType, item.bucket ? `桶 ${item.bucket}` : '', item.endpoint]
+                    {[item.providerType, item.bucket ? t('monitor.probe.bucket', { bucket: item.bucket }) : '', item.endpoint]
                       .filter(Boolean)
                       .join(' · ')}
                   </div>
                   {item.isLegacyProvider && item.sourceProvider ? (
-                    <div className="location-legacy">历史 provider {item.sourceProvider} 已映射为 {item.provider}</div>
+                    <div className="location-legacy">{t('monitor.workspace.providersMapped', { source: item.sourceProvider, target: item.provider })}</div>
                   ) : null}
-                  <div className="location-breakdown">{storageBreakdown(item)}</div>
+                  <div className="location-breakdown">{storageBreakdown(item, locale, t)}</div>
                 </div>
-                <span>{item.objectCount}</span>
-                <span>{item.fileRefCount}</span>
-                <span>{formatBytes(item.physicalBytes)}</span>
+                <span>{count.format(item.objectCount)}</span>
+                <span>{count.format(item.fileRefCount)}</span>
+                <span>{formatMonitorBytes(item.physicalBytes, locale)}</span>
                 <div className="percent-cell">
                   <div className="percent-track">
                     <div className="percent-fill" style={{ width: `${Math.min(100, Math.max(0, item.percent))}%` }} />
                   </div>
-                  <span>{item.percent.toFixed(1)}%</span>
+                  <span>{formatMonitorPercentage(item.percent, locale)}</span>
                 </div>
               </div>
             ))}

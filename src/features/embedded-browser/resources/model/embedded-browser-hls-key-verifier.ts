@@ -3,6 +3,7 @@
  * Source: https://github.com/xifangczy/cat-catch
  * Licensed under GPL-3.0-only
  */
+import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '@/shared/i18n'
 
 export type EmbeddedBrowserHlsKeyCandidate = {
   base64: string
@@ -248,25 +249,28 @@ export async function verifyEmbeddedBrowserHlsKeyCandidates(input: {
 
 export function describeEmbeddedBrowserHlsKeyVerificationResult(
   result: EmbeddedBrowserHlsKeyVerificationResult,
+  locale: AppLocale = DEFAULT_LOCALE,
 ) {
+  const t = getTranslator(locale)
+  const count = result.testedSegmentCount ?? 0
+  const diagnostic = locale === 'zh-CN' ? result.error : undefined
   switch (result.reason) {
     case 'media-readable':
-      return result.testedSegmentCount && result.testedSegmentCount > 1
-        ? `抽查了 ${result.testedSegmentCount} 个分片，片段本身可读，不需要 key`
-        : '片段本身可读，不需要 key'
+      return count > 1 ? t('capture.key.sampleReadable', { count }) : t('capture.manifest.keyNotNeeded')
     case 'verified':
-      return result.candidate
-        ? `${result.testedSegmentCount && result.testedSegmentCount > 1 ? `已用 ${result.testedSegmentCount} 个分片验证，` : ''}命中 ${result.candidate.label}`
-        : '已经验证到可用 key'
+      if (!result.candidate) return t('capture.manifest.keyVerified')
+      return count > 1
+        ? t('capture.key.sampleVerified', { count, name: result.candidate.label })
+        : t('capture.key.verified', { name: result.candidate.label })
     case 'no-aes-segment':
-      return result.error || '这个 manifest 没有 AES-128 片段，不需要验证 key'
+      return diagnostic || t('capture.key.noAes')
     case 'no-candidates':
-      return result.error || '还没有可验证的 key 候选'
+      return diagnostic || t('capture.key.noCandidates')
     case 'no-match':
-      return result.error || '未在候选 key 里验证出可用密钥'
+      return diagnostic || t('capture.key.noMatch')
     case 'verify-failed':
     default:
-      return result.error || 'key 验证失败'
+      return diagnostic || t('capture.manifest.keyFailed')
   }
 }
 

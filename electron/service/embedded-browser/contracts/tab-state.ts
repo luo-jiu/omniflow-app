@@ -10,5 +10,6 @@ export type EmbeddedBrowserStatePayload = {
   state?: 'idle' | 'loading' | 'ready' | 'error'
   tabId?: string
   title?: string
+  titleSource?: 'system' | 'page'
   url?: string
 }

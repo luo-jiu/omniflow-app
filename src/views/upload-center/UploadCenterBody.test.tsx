@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createUploadTask } from '@/modules/upload-center/model/upload-task.state-machine';
 import type { UploadTask, UploadTaskEvent } from '@/modules/upload-center/model/upload-task.types';
 import { uploadManager } from '@/utils/uploadManager';
+import { I18nProvider } from '@/shared/i18n/react';
 import UploadCenterBody from './UploadCenterBody';
 
 vi.mock('@/utils/uploadManager', () => ({
@@ -16,6 +17,7 @@ vi.mock('@/utils/uploadManager', () => ({
 }));
 
 vi.mock('@douyinfe/semi-ui', () => ({
+  Empty: ({ description }: { description: string }) => <p>{description}</p>,
   Button: ({ children }: PropsWithChildren) => <button>{children}</button>,
   Tag: ({ children }: PropsWithChildren) => <span>{children}</span>,
   Progress: ({ percent }: { percent: number }) => <progress max={100} value={percent} />,
@@ -88,4 +90,18 @@ it('keeps progress for unfinished siblings of a failed upload until the folder s
   expect(renderer.root.findAllByType('progress')).toHaveLength(0);
   expect(renderer.root.findByProps({ className: 'status-tag' }).props.children).toBe('失败');
   expect(renderer.root.findAllByType('button').some(button => button.children.includes('重试'))).toBe(true);
+});
+
+it('renders English zero, one, and two uploads while preserving their task state', () => {
+  const failed = task('文件.png', 'failed', 20);
+  vi.mocked(uploadManager.getTasks).mockReturnValue([]);
+  act(() => { renderer = TestRenderer.create(<I18nProvider locale="en-US"><UploadCenterBody /></I18nProvider>); });
+  expect(renderer.root.findByType('p').children).toEqual(['No uploads yet']);
+
+  updateTasks([failed], 'FAIL');
+  expect(renderer.root.findByProps({ className: 'row-count' }).children).toEqual(['1 item']);
+  updateTasks([failed, task('恢复.md', 'queued', 0)], 'RETRY');
+  expect(renderer.root.findByProps({ className: 'row-count' }).children).toEqual(['2 items']);
+  expect(renderer.root.findByProps({ className: 'status-tag' }).props.children).toBe('Queued');
+  expect(renderer.root.findByProps({ 'aria-label': 'Clear record' }).props.disabled).toBe(true);
 });

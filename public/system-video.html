@@ -101,6 +101,10 @@
     const closeButton = document.getElementById('close');
     let pendingCurrentTime = null;
     let lastReportAt = 0;
+    const stopObservingLanguage = window.electronLanguage?.observe((snapshot) => {
+      if (snapshot) document.documentElement.lang = snapshot.locale;
+    });
+    window.addEventListener('pagehide', () => stopObservingLanguage?.(), { once: true });
 
     function report(force = false) {
       const now = Date.now();
@@ -125,8 +129,16 @@
       }
     }
 
+    function applyCopy(copy) {
+      document.title = copy.title;
+      closeButton.setAttribute('aria-label', copy.closeLabel);
+      closeButton.title = copy.closeLabel;
+    }
+    const stopObservingCopy = window.electronSystemVideoHost?.onCopy(applyCopy);
+    window.addEventListener('pagehide', () => stopObservingCopy?.(), { once: true });
+
     window.electronSystemVideoHost?.onInit((payload) => {
-      document.title = payload.title || '视频';
+      applyCopy(payload.copy);
       video.src = payload.src;
       video.volume = Number.isFinite(payload.volume) ? Math.min(Math.max(payload.volume, 0), 1) : 1;
       video.muted = Boolean(payload.muted);

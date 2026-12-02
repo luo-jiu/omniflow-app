@@ -10,6 +10,7 @@ import {
 import { UploadTask, UploadTaskEvent, UploadTaskStatus, UPLOAD_TASK_STATUS } from '../model/upload-task.types';
 import type { DirectUploadInput } from '../services/upload-direct';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { getNumberFormatter, type AppLocale } from '@/shared/i18n';
 
 export interface UploadTaskInput {
   file: File;
@@ -608,12 +609,13 @@ export class UploadManager {
     });
   }
 
-  formatSize(bytes: number): string {
+  formatSize(bytes: number, locale?: AppLocale): string {
     if (bytes === 0) return '0 B';
     const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    const value = parseFloat((bytes / Math.pow(k, i)).toFixed(2));
+    return `${locale ? getNumberFormatter(locale, { maximumFractionDigits: 2 }).format(value) : value} ${sizes[i]}`;
   }
 
   private applySummaryStatusTransition(from: UploadTaskStatus, to: UploadTaskStatus) {

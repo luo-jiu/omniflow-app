@@ -7,6 +7,7 @@ import { registerAppearanceIpc } from './appearanceIpc'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window'
 import { workspaceLibraryId } from './workspaceLibraryRoute'
+import { bindWorkspaceLanguage } from './workspaceLanguage'
 
 export interface WindowIpcBindings {
   handle(...args: Parameters<IpcMain['handle']>): void
@@ -24,19 +25,28 @@ function windowBindings() {
   return { register, bind: (win: BrowserWindow) => bindings.forEach(bind => bind(win.webContents.ipc)) }
 }
 
-export function createWorkspaceWindowServices(win: BrowserWindow, paths: { preloadPath: string; rendererDist: string; devServerUrl?: string }, getChild: (id: string, library: number) => BrowserWindow | null) {
+export function createWorkspaceWindowServices(win: BrowserWindow, paths: { preloadPath: string; rendererDist: string; devServerUrl?: string }, getChild: (id: string, library: number) => BrowserWindow | null, onLanguageChange?: () => void) {
   const getMainWindow = () => win.isDestroyed() ? null : win
   const common = { ...paths, devServerUrl: paths.devServerUrl, getMainWindow }
   const overlays = windowBindings()
   const videos = windowBindings()
   const appearance = windowBindings()
-  const overlay = createOverlayWindowController({ ...common, onCreate(host) { overlays.bind(host); appearance.bind(host) } })
-  const video = createSystemVideoWindowController({ ...common, onCreate: videos.bind })
+  const language = bindWorkspaceLanguage(win, paths, () => {
+    video.refreshLanguage()
+    onLanguageChange?.()
+  })
+  const bindOverlayView = (host: BrowserWindow) => {
+    appearance.bind(host)
+    language.bindHost(host, 'overlay.html')
+  }
+  const overlay = createOverlayWindowController({ ...common, onCreate(host) { overlays.bind(host); bindOverlayView(host) } })
+  const video = createSystemVideoWindowController({ ...common, getLocale: language.getLocale,
+    onCreate(host) { videos.bind(host); language.bindHost(host, 'system-video.html') } })
   const access = registerOverlayWindowIpcHandlers(overlay, overlays.register)
   function createChildDownloads(child: BrowserWindow) {
     const bindings = windowBindings()
     const popup = createOverlayWindowController({ ...common, getMainWindow: () => child.isDestroyed() ? null : child,
-      onCreate(host) { bindings.bind(host); appearance.bind(host) } })
+      onCreate(host) { bindings.bind(host); bindOverlayView(host) } })
     const handlers = registerOverlayWindowIpcHandlers(popup, bindings.register)
     child.on('move', popup.syncBoundsFromMain)
     child.on('resize', popup.syncBoundsFromMain)
@@ -76,5 +86,5 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
   overlays.bind(win)
   videos.bind(win)
   appearance.bind(win)
-  return { overlay, access, theme, dispose() { overlay.destroy(); video.destroy() } }
+  return { overlay, access, theme, language, dispose() { overlay.destroy(); video.destroy() } }
 }

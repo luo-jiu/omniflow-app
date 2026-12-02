@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import type { MutableRefObject } from 'react';
 import styled from 'styled-components';
 import { ListGridSwitch, type ListGridMode } from '@/components/ui/list-grid-switch';
@@ -24,9 +25,10 @@ interface ToolbarProps {
 }
 
 export function FileLabelToolbarControls({ mode, onMode, filter, onFilter, folder, focusRef }: ToolbarProps) {
+  const { t } = useI18n();
   return <Controls>
-    <WorkspaceToolbarSearch label="筛选名称" inputLabel={folder ? '在此目录中搜索' : '在此标签中搜索'}
+    <WorkspaceToolbarSearch label={t('tags.results.filterName')} inputLabel={t(folder ? 'tags.results.searchFolder' : 'tags.results.searchTag')}
       value={filter} onChange={onFilter} focusRef={focusRef} />
-    <ListGridSwitch label="标签结果显示方式" mode={mode} onChange={onMode} />
+    <ListGridSwitch label={t('tags.results.displayMode')} mode={mode} onChange={onMode} />
   </Controls>;
 }

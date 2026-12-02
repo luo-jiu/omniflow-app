@@ -3,13 +3,18 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Modal } from '@douyinfe/semi-ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CompactSelect } from '@/components/ui/compact-select';
+import { I18nProvider } from '@/shared/i18n/react';
+import type { AppLocale } from '@/shared/i18n/locale';
 import UploadConfirmModal from './UploadConfirmModal';
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Modal: ({ children }: ComponentProps<'section'>) => <section>{children}</section>,
   Select: Object.assign(
-    ({ children, renderSelectedItem }: ComponentProps<'div'> & { renderSelectedItem?: () => React.ReactNode }) => (
-      <div>{renderSelectedItem?.()}{children}</div>
+    ({ optionList, renderSelectedItem }: {
+      optionList?: { value: string; label: React.ReactNode }[];
+      renderSelectedItem?: () => React.ReactNode;
+    }) => (
+      <div>{renderSelectedItem?.()}{optionList?.map(option => <div key={option.value}>{option.label}</div>)}</div>
     ),
     { Option: ({ children }: ComponentProps<'div'>) => <div>{children}</div> },
   ),
@@ -39,9 +44,9 @@ const baseProps = {
 };
 
 let renderer: ReactTestRenderer | undefined;
-async function renderModal(overrides: Partial<ComponentProps<typeof UploadConfirmModal>> = {}) {
+async function renderModal(overrides: Partial<ComponentProps<typeof UploadConfirmModal>> = {}, locale: AppLocale = 'zh-CN') {
   await act(async () => {
-    const element = <UploadConfirmModal {...baseProps} {...overrides} />;
+    const element = <I18nProvider locale={locale}><UploadConfirmModal {...baseProps} {...overrides} /></I18nProvider>;
     if (renderer) renderer.update(element);
     else renderer = create(element);
   });
@@ -122,5 +127,30 @@ it('keeps the selection and expanded files while displaying a provider failure',
   expect(select().props.value).toBe('mac-minio');
   modal().props.onOk();
   expect(baseProps.onConfirm).toHaveBeenCalledTimes(1);
+  expect(baseProps.onConfirm).toHaveBeenCalledWith('mac-minio');
+});
+
+it('switches the open provider failure and action labels without resetting the chosen bucket or paths', async () => {
+  const root = await renderModal();
+  await act(async () => root.findByType('button').props.onClick());
+  await act(async () => root.findByType(CompactSelect).props.onChange('mac-minio'));
+  const overrides = { error: { storageProvider: 'mac-minio', message: '网络故障', reason: 'unavailable' as const } };
+  await renderModal(overrides);
+  expect(root.findByProps({ role: 'alert' }).children).toEqual(['此存储桶不可用']);
+  const select = root.findByType(CompactSelect);
+  expect(select.findAllByProps({ title: 'win-minio（默认）' })).toHaveLength(1);
+
+  await renderModal(overrides, 'en-US');
+  expect(root.findByType(CompactSelect)).toBe(select);
+  expect(select.props.optionList.map((option: { value: string }) => option.value)).toEqual(['win-minio', 'mac-minio']);
+  expect(select.findAllByProps({ title: 'win-minio (Default)' })).toHaveLength(1);
+  expect(select.findAllByProps({ title: 'win-minio（默认）' })).toHaveLength(0);
+  expect(root.findByProps({ role: 'alert' }).children).toEqual(['This bucket is unavailable.']);
+  expect(root.findByType(CompactSelect).props.value).toBe('mac-minio');
+  expect(root.findByType(Modal).props.okText).toBe('Upload');
+  expect(root.findByType('ul').props['aria-label']).toBe('Selected files');
+  expect(root.findAllByType('li')).toHaveLength(5);
+  expect(root.findByProps({ title: '风景.png' }).children).toEqual(['风景.png']);
+  root.findByType(Modal).props.onOk();
   expect(baseProps.onConfirm).toHaveBeenCalledWith('mac-minio');
 });

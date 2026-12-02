@@ -48,18 +48,3 @@ export async function uploadCurrentUserAvatar(file: File): Promise<UserProfile> 
   const body = await ipcUpload('/v1/user/me/avatar', filePath, {});
   return unwrapData<UserProfile>(body);
 }
-
-export function parseUserExt(ext: string | null | undefined): Record<string, unknown> {
-  if (!ext || typeof ext !== 'string') {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(ext);
-    if (parsed && typeof parsed === 'object') {
-      return parsed as Record<string, unknown>;
-    }
-    return {};
-  } catch {
-    return {};
-  }
-}

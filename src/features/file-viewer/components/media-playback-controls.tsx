@@ -1,6 +1,7 @@
 import { Button } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { useI18n } from '@/shared/i18n/react';
 
 const Controls = styled.div`
   && .media-transport-button {
@@ -41,10 +42,11 @@ export function MediaPlaybackControls({
   forwardDisabled,
   toggleDisabled,
 }: MediaPlaybackControlsProps) {
+  const { t } = useI18n();
   const seek = seekSeconds !== undefined;
-  const backLabel = seek ? `后退 ${seekSeconds} 秒` : '上一首';
-  const forwardLabel = seek ? `前进 ${seekSeconds} 秒` : '下一首';
-  const playbackLabel = playing ? '暂停' : '播放';
+  const backLabel = seek ? t('media.playback.rewind', { seconds: seekSeconds }) : t('media.playback.previous');
+  const forwardLabel = seek ? t('media.playback.forward', { seconds: seekSeconds }) : t('media.playback.next');
+  const playbackLabel = playing ? t('media.playback.pause') : t('media.playback.play');
 
   return (
     <Controls className={className}>

@@ -660,6 +660,7 @@ function normalizeActionPreview(preview: AgentActionPreview): AgentActionPreview
   );
   const details = Array.isArray(preview.details)
     ? preview.details.slice(0, 20).map(detail => ({
+        ...(detail?.kind === 'source-file' || detail?.kind === 'target-folder' ? { kind: detail.kind } : {}),
         label: sanitize(detail?.label, 160) || '详情',
         value: sanitize(detail?.value, 500) || '[REDACTED]',
       }))
@@ -1257,7 +1258,8 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
     runId: string,
     update: AgentRunUpdate,
   ): Promise<AgentRunSnapshot> {
-    const runSnapshot = await store.updateRun(runId, update);
+    const storedRun = await store.updateRun(runId, update);
+    const runSnapshot = update.livePhase ? { ...storedRun, livePhase: update.livePhase } : storedRun;
     emit(sender, {
       run: runSnapshot,
       runId,
@@ -1527,6 +1529,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
             nextApproval.runId,
             {
               currentStep: `等待确认 ${nextApproval.call.name}`,
+              livePhase: { kind: 'hidden' },
               status: 'awaiting_approval',
               updatedAt: now(),
             },
@@ -1578,6 +1581,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         pending.approval.runId,
         {
           currentStep: approved ? `执行 ${pending.approval.call.name}` : '用户已取消操作',
+          livePhase: { kind: approved ? 'tool-call' : 'thinking' },
           status: 'running',
           updatedAt: now(),
         },
@@ -1685,6 +1689,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
               input.activity.runId,
               {
                 currentStep: `继续执行 ${input.activity.call.name}`,
+                livePhase: { kind: 'tool-call' },
                 status: 'running',
                 updatedAt: now(),
               },
@@ -1731,6 +1736,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
               input.activity.runId,
               {
                 currentStep: `继续执行 ${input.activity.call.name}`,
+                livePhase: { kind: 'tool-call' },
                 status: 'running',
                 updatedAt: now(),
               },
@@ -2556,6 +2562,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           throwIfAborted(operationSignal);
           await updateRunAndEmit(sender, store, sessionId, runId, {
             currentStep: `等待用户输入 ${call.name}`,
+            livePhase: { kind: 'hidden' },
             status: 'awaiting_interaction',
             updatedAt: now(),
           });
@@ -2716,6 +2723,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         });
         await updateRunAndEmit(sender, store, sessionId, runId, {
           currentStep: `准备 ${call.name}`,
+          livePhase: { kind: 'tool-preparation' },
           status: 'preparing',
           updatedAt: now(),
         });
@@ -2887,6 +2895,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
             currentStep: prepared.permissionBehavior === 'ask'
               ? `等待确认 ${call.name}`
               : `执行 ${call.name}`,
+            livePhase: { kind: prepared.permissionBehavior === 'ask' ? 'hidden' : 'tool-call' },
             status: prepared.permissionBehavior === 'ask' ? 'awaiting_approval' : 'running',
             updatedAt: now(),
           });
@@ -2907,6 +2916,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           };
           await updateRunAndEmit(sender, store, sessionId, runId, {
             currentStep: `${call.name} 准备失败`,
+            livePhase: { kind: 'thinking' },
             status: 'running',
             updatedAt: now(),
           });
@@ -3006,6 +3016,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         currentStep: decision.behavior === 'ask'
           ? `等待确认 ${call.name}`
           : `执行 ${call.name}`,
+        livePhase: { kind: decision.behavior === 'ask' ? 'hidden' : 'tool-call' },
         status: decision.behavior === 'ask' ? 'awaiting_approval' : 'running',
         updatedAt: now(),
       });
@@ -3349,6 +3360,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         controller.signal.throwIfAborted();
         await updateRunAndEmit(sender, store, sessionId, runId, {
           currentStep: `正在重新连接 ${attempt}/${maximum}`, status: 'running', updatedAt: now(),
+          livePhase: { kind: 'reconnecting', attempt, maximum },
         });
       };
       const publishContextUsage = async (
@@ -3362,6 +3374,8 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           contextUsage: usageLedger.snapshot(request, phase, updatedAt),
           currentStep: preparingTools ? '准备执行工具' : completionReviewPending ? '正在核对结果'
             : phase === 'before-request' ? '请求 AI 服务' : phase === 'after-response' ? '处理模型响应' : '准备工具续接',
+          livePhase: { kind: preparingTools ? 'tool-preparation' : completionReviewPending ? 'review'
+            : phase === 'before-request' ? 'thinking' : phase === 'after-response' ? 'hidden' : 'tool-result' },
           status: 'running', updatedAt,
         });
       };
@@ -3435,6 +3449,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           }
           await updateRunAndEmit(sender, store, sessionId, runId, {
             currentStep: '整理当前任务上下文',
+            livePhase: { kind: 'compaction' },
             status: 'running',
             updatedAt: now(),
           });
@@ -3477,6 +3492,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         const roundCapabilityView = getProviderCapabilityView(activeSkillId);
         await updateRunAndEmit(sender, store, sessionId, runId, {
           currentStep: completionReviewPending ? '正在核对结果' : round === 0 ? '请求 AI 服务' : '根据工具结果继续思考',
+          livePhase: { kind: completionReviewPending ? 'review' : 'thinking' },
           status: 'running',
           updatedAt: now(),
         });
@@ -3905,6 +3921,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           // before control dispatch or permission/preparation work starts.
           await updateRunAndEmit(sender, store, sessionId, runId, {
             currentStep: '准备执行工具',
+            livePhase: { kind: 'tool-preparation' },
             status: 'running',
             updatedAt: now(),
           });

@@ -12,7 +12,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import registerIpcHandlers from './ipc'
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
+import { bindAccountPreferences, createDesktopAccountPreferences } from './service/accountPreferences'
 import { createWorkspaceWindowServices } from './service/workspaceWindowServices'
+import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '../src/shared/i18n'
 import { registerWindowControlIpcHandlers } from './service/windowControlIpc'
 import { registerDirectoryMenuIpcHandlers } from './service/directoryMenuIpc'
 import { registerPdfFileActions } from './service/pdfFileActions'
@@ -242,6 +244,8 @@ const workspaces = new Map<BrowserWindow, {
   retired: boolean
   drafts: ReturnType<typeof installWorkspaceDraftClose>
 }>()
+const accountPreferences = createDesktopAccountPreferences(__OMNIFLOW_API_BASE_URL__)
+let refreshApplicationMenu: (() => void) | undefined
 function primaryWorkspace() {
   return [...workspaces.entries()].find(([window, state]) => !state.retired && !window.isDestroyed())?.[0] ?? null
 }
@@ -292,7 +296,8 @@ function createWindow(libraryId?: number) {
   const retireWhenIdle = () => {
     if (!isQuitting && workspaces.get(win)?.retired && !uploading && !win.isDestroyed() && !workspaceTabWindows.hasChildren()) win.close()
   }
-  const workspaceTabWindows = installWorkspaceTabWindows(win, documentUrl, retireWhenIdle)
+  const workspaceTabWindows = installWorkspaceTabWindows(win, documentUrl, retireWhenIdle,
+    () => workspaces.get(win)?.services.language.getLocale() ?? DEFAULT_LOCALE)
   win.webContents.ipc.on('workspace:upload-active', (event, active: unknown) => {
     if (event.senderFrame !== win.webContents.mainFrame || typeof active !== 'boolean') return
     uploading = active
@@ -301,7 +306,8 @@ function createWindow(libraryId?: number) {
   win.webContents.on('render-process-gone', () => { uploading = false; retireWhenIdle() })
   const services = createWorkspaceWindowServices(win, {
     preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
-  }, workspaceTabWindows.getLayoutWindow)
+  }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
+  bindAccountPreferences(win, services.language.trusted, accountPreferences)
   const drafts = installWorkspaceDraftClose(win)
   workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false })
   const overlayWindowController = services.overlay
@@ -545,7 +551,11 @@ app.whenReady().then(async () => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
   mainIpc = registerIpcHandlers({ getMainWindow: resolveOwner, getWindows: () => [...workspaces.keys()], onLibraryRelock: ids => { for (const { tabs } of workspaces.values()) tabs.relockLibraries(ids) } })
-  registerDirectoryMenuIpcHandlers({ getMainWindow: resolveOwner, getWorkspaceWindow: (id, owner) => workspaces.get(owner)?.tabs.getWindow(id) ?? null })
+  registerDirectoryMenuIpcHandlers({
+    getMainWindow: resolveOwner,
+    getWorkspaceWindow: (id, owner) => workspaces.get(owner)?.tabs.getWindow(id) ?? null,
+    getLocale: owner => workspaces.get(owner)?.services.language.getLocale() ?? DEFAULT_LOCALE,
+  })
   registerPdfFileActions({
     getMainWindow: resolveOwner,
     appDocumentUrl: VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
@@ -590,68 +600,80 @@ app.whenReady().then(async () => {
     const target = focused && workspaceWindows().includes(focused) ? focused : mainWindow
     if (target && !target.isDestroyed()) target.webContents.toggleDevTools()
   }
-  const template: Electron.MenuItemConstructorOptions[] = [
-    ...(process.platform === 'darwin'
-      ? [{
-          label: app.name,
-          submenu: [
-            { role: 'about' as const },
-            { type: 'separator' as const },
-            { role: 'services' as const },
-            { type: 'separator' as const },
-            { role: 'hide' as const },
-            { role: 'hideOthers' as const },
-            { role: 'unhide' as const },
-            { type: 'separator' as const },
-            { role: 'quit' as const },
-          ],
-        }]
-      : []),
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        {
-          accelerator: process.platform === 'darwin' ? 'Command+Alt+I' : 'CommandOrControl+Shift+I',
-          click: toggleActiveDevToolsFromMenu,
-          label: 'Toggle Developer Tools',
-        },
-        ...(process.platform === 'darwin'
-          ? []
-          : [{
-              accelerator: 'F12',
-              click: toggleActiveDevToolsFromMenu,
-              label: 'Toggle Developer Tools (F12)',
-            }]),
-      ],
-    },
-    {
-      label: 'Window',
-      submenu: [
-        { label: '新建工作区窗口', accelerator: 'CommandOrControl+N', click: () => { createWindow() } },
-        { role: 'minimize' },
-        { role: 'close' },
-        ...(process.platform === 'darwin'
-          ? [
+  let menuLocale: AppLocale | undefined
+  refreshApplicationMenu = () => {
+    const focused = BrowserWindow.getFocusedWindow()
+    const focusedOwner = focused && (workspaces.has(focused) ? focused : focused.getParentWindow())
+    const owner = focusedOwner && workspaces.has(focusedOwner) ? focusedOwner : primaryWorkspace()
+    const locale = (owner && workspaces.get(owner)?.services.language.getLocale()) || DEFAULT_LOCALE
+    if (locale === menuLocale) return
+    menuLocale = locale
+    const t = getTranslator(locale)
+    const template: Electron.MenuItemConstructorOptions[] = [
+      ...(process.platform === 'darwin'
+        ? [{
+            label: app.name,
+            submenu: [
+              { role: 'about' as const },
               { type: 'separator' as const },
-              { role: 'front' as const },
-            ]
-          : []),
-      ],
-    },
-  ]
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+              { role: 'services' as const },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              { role: 'quit' as const },
+            ],
+          }]
+        : []),
+      {
+        label: t('desktop.menu.edit'),
+        submenu: [
+          { role: 'undo' },
+          { role: 'redo' },
+          { type: 'separator' },
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' },
+        ],
+      },
+      {
+        label: t('desktop.menu.view'),
+        submenu: [
+          {
+            accelerator: process.platform === 'darwin' ? 'Command+Alt+I' : 'CommandOrControl+Shift+I',
+            click: toggleActiveDevToolsFromMenu,
+            label: t('desktop.menu.devTools'),
+          },
+          ...(process.platform === 'darwin'
+            ? []
+            : [{
+                accelerator: 'F12',
+                click: toggleActiveDevToolsFromMenu,
+                label: t('desktop.menu.devToolsF12'),
+              }]),
+        ],
+      },
+      {
+        label: t('desktop.menu.window'),
+        submenu: [
+          { label: t('desktop.menu.newWorkspace'), accelerator: 'CommandOrControl+N', click: () => { createWindow() } },
+          { role: 'minimize' },
+          { role: 'close' },
+          ...(process.platform === 'darwin'
+            ? [
+                { type: 'separator' as const },
+                { role: 'front' as const },
+              ]
+            : []),
+        ],
+      },
+    ]
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  }
+  app.on('browser-window-focus', refreshApplicationMenu)
+  refreshApplicationMenu()
 
   createWindow()
   appUpdateService.initialize()

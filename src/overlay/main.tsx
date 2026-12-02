@@ -4,7 +4,9 @@ import '@douyinfe/semi-ui/dist/css/semi.min.css';
 import '@/assets/css/index.less';
 
 import { installAppInputModalityTracking } from '@/components/ui/input-modality';
+import { SemiI18nProvider } from '@/shared/i18n/SemiI18nProvider';
 import { OverlayThemeBridge } from './OverlayThemeBridge';
+import { OverlayLanguageBridge } from './OverlayLanguageBridge';
 import { OverlayHost } from './OverlayHost';
 
 installAppInputModalityTracking();
@@ -14,7 +16,11 @@ installAppInputModalityTracking();
 // StrictMode dev-mode cleanup and does not always re-attach on remount,
 // causing the modal to silently fail to render.
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <OverlayThemeBridge>
-    <OverlayHost />
-  </OverlayThemeBridge>,
+  <OverlayLanguageBridge>
+    <SemiI18nProvider>
+      <OverlayThemeBridge>
+        <OverlayHost />
+      </OverlayThemeBridge>
+    </SemiI18nProvider>
+  </OverlayLanguageBridge>,
 );

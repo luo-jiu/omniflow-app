@@ -1,3 +1,7 @@
+import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { formatMonitorTime } from './resource-monitor-format';
 import { useEffect, useState } from 'react';
 import { Button } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
@@ -23,14 +27,21 @@ const Content = styled.div`
   .foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 `;
 
-const statusLabels = { ok: '可达', error: '不可达', unknown: '未核实' };
+const statusLabels = {
+  ok: 'monitor.overview.reachable',
+  error: 'monitor.overview.unreachable',
+  unknown: 'monitor.overview.unverified',
+} as const satisfies Record<LibraryOverview['buckets'][number]['status'], MessageKey>;
 
 interface Props { libraryId: number; name: string; onClose: () => void }
 
 export function LibraryOverviewModal({ libraryId, name, onClose }: Props) {
+  const { locale, t } = useI18n();
+  const number = getNumberFormatter(locale);
+  const percentage = getNumberFormatter(locale, { style: 'percent', maximumFractionDigits: 1 });
   const [revision, setRevision] = useState(0);
   const [overview, setOverview] = useState<LibraryOverview | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ cause: unknown } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => libraryAccessApi.onRelock(ids => {
@@ -40,46 +51,48 @@ export function LibraryOverviewModal({ libraryId, name, onClose }: Props) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError('');
+    setError(null);
     void fetchLibraryOverview(libraryId).then(data => {
       if (active) setOverview(data);
     }).catch((cause: unknown) => {
       if (!active) return;
       setOverview(null);
-      setError(cause instanceof Error ? cause.message : '读取仓库概览失败');
+      setError({ cause });
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [libraryId, revision]);
 
   return (
-    <CompactModal title={`仓库概览 · ${name}`} visible width="min(560px, 94vw)" footer={null} onCancel={onClose}>
+    <CompactModal title={t('monitor.overview.title', { name })} visible width="min(560px, 94vw)" footer={null} onCancel={onClose}>
       <Content>
-        {error && <p role="alert">{error}</p>}
-        {loading && !overview && <p role="status">正在统计用量并检查存储桶…</p>}
+        {error && <p role="alert">{localizeApiError(error.cause, t, t('monitor.overview.failed'))}</p>}
+        {loading && !overview && <p role="status">{t('monitor.overview.loading')}</p>}
         {overview && <>
           <dl className="metrics">
-            <div><dt>已记录用量</dt><dd>{formatSize(overview.physicalBytes)}</dd></div>
-            <div><dt>关联文件</dt><dd>{overview.fileCount.toLocaleString()}</dd></div>
-            <div><dt>不可达涉及文件</dt><dd>{overview.unreachableFileCount.toLocaleString()}</dd></div>
-            {overview.unknownFileCount > 0 && <div><dt>未核实涉及文件</dt><dd>{overview.unknownFileCount.toLocaleString()}</dd></div>}
+            <div><dt>{t('monitor.overview.recordedUsage')}</dt><dd>{formatSize(overview.physicalBytes, locale)}</dd></div>
+            <div><dt>{t('monitor.overview.files')}</dt><dd>{number.format(overview.fileCount)}</dd></div>
+            <div><dt>{t('monitor.overview.unreachableFiles')}</dt><dd>{number.format(overview.unreachableFileCount)}</dd></div>
+            {overview.unknownFileCount > 0 && <div><dt>{t('monitor.overview.unverifiedFiles')}</dt><dd>{number.format(overview.unknownFileCount)}</dd></div>}
           </dl>
           {overview.buckets.length > 0 ? <div className="table-wrap">
-            <table aria-label="存储桶用量">
-              <thead><tr><th>存储桶</th><th>已记录用量</th><th>占本库</th><th>文件数</th><th>连接</th></tr></thead>
+            <table aria-label={t('monitor.overview.bucketUsage')}>
+              <thead><tr><th>{t('storage.column.bucket')}</th><th>{t('monitor.overview.recordedUsage')}</th><th>{t('monitor.overview.share')}</th><th>{t('monitor.overview.fileCount')}</th><th>{t('monitor.overview.connection')}</th></tr></thead>
               <tbody>{overview.buckets.map(row => (
                 <tr key={JSON.stringify([row.provider, row.bucket])}>
-                  <th scope="row">{row.bucket || '未记录桶名'}<small>{row.provider || '未记录存储'}</small></th>
-                  <td>{formatSize(row.physicalBytes)}</td><td>{row.percent}%</td><td>{row.fileCount.toLocaleString()}</td>
-                  <td className={`status-${row.status}`}>{statusLabels[row.status]}</td>
+                  <th scope="row">{row.bucket || t('monitor.overview.noBucketName')}<small>{row.provider || t('monitor.overview.noProviderName')}</small></th>
+                  <td>{formatSize(row.physicalBytes, locale)}</td><td>{percentage.format(row.percent / 100)}</td><td>{number.format(row.fileCount)}</td>
+                  <td className={`status-${row.status}`}>{t(statusLabels[row.status] ?? 'monitor.overview.unverified')}</td>
                 </tr>
               ))}</tbody>
             </table>
-          </div> : <p>本仓库还没有已记录的存储对象。</p>}
-          <p className="note">用量按对象去重，包含回收站和无引用对象。文件数只计仍可见的文件引用。</p>
+          </div> : <p>{t('monitor.overview.empty')}</p>}
+          <p className="note">{t('monitor.overview.usageNote')}</p>
         </>}
         <div className="foot">
-          <small>{overview && <>统计于 <time dateTime={overview.generatedAt}>{new Date(overview.generatedAt).toLocaleString()}</time></>}</small>
-          <Button size="small" disabled={loading} onClick={() => setRevision(value => value + 1)}>{error ? '重试' : '刷新'}</Button>
+          <small>{overview && <time dateTime={overview.generatedAt}>
+            {t('monitor.overview.updatedAt', { date: formatMonitorTime(overview.generatedAt, locale) ?? '—' })}
+          </time>}</small>
+          <Button size="small" disabled={loading} onClick={() => setRevision(value => value + 1)}>{t(error ? 'common.retry' : 'files.menu.refresh')}</Button>
         </div>
       </Content>
     </CompactModal>

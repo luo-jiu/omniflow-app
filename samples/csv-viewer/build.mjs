@@ -5,6 +5,6 @@ const source = await readFile('src/main.js', 'utf8');
 if (!source.includes("from '@omniflow/plugin-sdk'")) throw new Error('Expected SDK import');
 await writeFile('dist/main.js', source.replace("from '@omniflow/plugin-sdk'", "from './sdk.js'"));
 await copyFile(fileURLToPath(import.meta.resolve('@omniflow/plugin-sdk')), 'dist/sdk.js');
-for (const file of ['index.html', 'style.css', 'csv-parser.js']) await copyFile(`src/${file}`, `dist/${file}`);
+for (const file of ['index.html', 'style.css', 'csv-parser.js', 'messages.js']) await copyFile(`src/${file}`, `dist/${file}`);
 await copyFile('manifest.json', 'dist/manifest.json');
 console.log('Built standalone CSV package in dist');

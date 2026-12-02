@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSystemVideoWindowController } from './systemVideoWindowController';
 import type { SystemVideoWindowOpenPayload } from './systemVideoWindowTypes';
+import type { AppLocale } from '../../src/shared/i18n/locale';
 
 const HOST_PAGE = 'system-video.html';
 const RENDERER_DIST = '/renderer';
@@ -54,9 +55,10 @@ vi.mock('electron', () => ({
   screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
 }));
 
-function setup(devServerUrl?: string) {
+function setup(devServerUrl?: string, getLocale?: () => AppLocale) {
   return createSystemVideoWindowController({
     getMainWindow: () => null,
+    getLocale,
     preloadPath: '/preload.cjs',
     rendererDist: RENDERER_DIST,
     devServerUrl,
@@ -95,9 +97,28 @@ describe('system video window', () => {
     controller.markReady(window.webContents as unknown as Electron.WebContents);
 
     await expect(opened).resolves.toBe(true);
-    expect(window.webContents.send.mock.calls).toEqual([['system-video-window:host:init', VIDEO]]);
+    expect(window.webContents.send.mock.calls).toEqual([['system-video-window:host:init', { ...VIDEO, copy: { title: VIDEO.title, closeLabel: '关闭' } }]]);
     expect(window.show).toHaveBeenCalledOnce();
     expect(window.focus).toHaveBeenCalledOnce();
+  });
+
+  it.each(['', '视频'])('updates the close name and preserves a supplied title on a live language change: %j', async title => {
+    let locale: AppLocale = 'zh-CN';
+    const controller = setup(undefined, () => locale);
+    const opening = controller.open({ ...VIDEO, title });
+    const [window] = mocks.windows;
+    controller.markReady(window.webContents as unknown as Electron.WebContents);
+    await expect(opening).resolves.toBe(true);
+    expect(window.setTitle).toHaveBeenLastCalledWith('视频');
+
+    locale = 'en-US';
+    controller.refreshLanguage();
+    expect(window.setTitle).toHaveBeenLastCalledWith(title || 'Video');
+    expect(window.webContents.send.mock.calls).toEqual([
+      ['system-video-window:host:init', { ...VIDEO, title, copy: { title: '视频', closeLabel: '关闭' } }],
+      ['system-video-window:host:copy', { title: title || 'Video', closeLabel: 'Close' }],
+    ]);
+    expect(window.show).toHaveBeenCalledOnce();
   });
 
   it('returns false and releases the window when its page fails to load', async () => {

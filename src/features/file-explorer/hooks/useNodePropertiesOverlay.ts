@@ -1,3 +1,9 @@
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { DIRECTORY_MENU_FOLDER_ICONS } from '@/shared/directory-menu';
+import { BUILT_IN_TYPE_LABELS } from '../components/directory-tree/context-menu/directory-mode-actions';
+import { propertyMessage } from './node-property-text';
 import { useCallback } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import {
@@ -6,11 +12,10 @@ import {
 } from '@/features/file-explorer/services/file.api';
 import { getNodeBucketUsage } from '../services/node-storage.api';
 import { openOverlay, openOverlaySession } from '@/service/overlay/overlay.api';
-import type { NodePropertiesOverlayProps } from '@/service/overlay/types';
+import type { NodePropertiesOverlayProps, NodePropertiesOverlaySection, NodePropertyText } from '@/service/overlay/types';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import {
-  formatNodeFileSize,
   resolveFolderStatisticsValues,
   type FolderStatistics,
 } from './node-properties-statistics';
@@ -37,28 +42,10 @@ interface ShowNodePropertiesNode {
   builtInType?: string;
 }
 
-function formatBuiltInTypeLabel(value: unknown): string {
+function builtInTypeText(value: unknown): NodePropertyText {
   const normalized = String(value || 'DEF').trim().toUpperCase();
-  if (normalized === 'COMIC') return '漫画';
-  if (normalized === 'ASMR') return 'ASMR';
-  if (normalized === 'VIDEO') return '视频';
-  if (normalized === 'AUDIO') return '音频';
-  if (normalized === 'GALLERY') return '图集';
-  return '-';
-}
-
-function formatArchiveModeLabel(value: unknown): string {
-  return Number(value ?? 0) === 1 ? '开启' : '-';
-}
-
-function formatTimestamp(value: unknown): string {
-  const normalized = String(value || '').trim();
-  if (!normalized) return '-';
-  const timestamp = new Date(normalized);
-  if (Number.isNaN(timestamp.getTime())) return '-';
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${timestamp.getFullYear()}年${timestamp.getMonth() + 1}月${timestamp.getDate()} `
-    + `${pad(timestamp.getHours())}:${pad(timestamp.getMinutes())}:${pad(timestamp.getSeconds())}`;
+  const type = DIRECTORY_MENU_FOLDER_ICONS.find(candidate => candidate === normalized);
+  return type && type !== 'DEF' ? propertyMessage(BUILT_IN_TYPE_LABELS[type]) : '-';
 }
 
 function getNodeFullName(params: {
@@ -121,10 +108,11 @@ export function useNodePropertiesOverlay({
     const baseName = String(detail.name || node?.data?.rawName || node?.label || node?.name || '');
     const ext = String(detail.ext ?? node?.data?.rawExt ?? node?.ext ?? '').replace(/^\./, '');
     const fullName = getNodeFullName({ isFile, baseName, ext });
-    const builtInTypeLabel = formatBuiltInTypeLabel(detail.builtInType ?? node?.builtInType);
-    const archiveModeLabel = formatArchiveModeLabel(detail.archiveMode ?? node?.archiveMode);
+    const builtInTypeLabel = builtInTypeText(detail.builtInType ?? node?.builtInType);
+    const archiveModeLabel = Number(detail.archiveMode ?? node?.archiveMode ?? 0) === 1 ? propertyMessage('files.menu.modeOn') : '-';
     const mimeType = String(detail.mimeType || node?.data?.mimeType || node?.mimeType || '').trim();
-    const viewMetaState = detail.viewMeta ? '已记录' : '未记录';
+    const unrecorded = propertyMessage('files.properties.notRecorded');
+    const viewMetaState = detail.viewMeta ? propertyMessage('files.properties.recorded') : unrecorded;
     const storageProvider = String(detail.storageProvider || '').trim();
     const storageProviderLabel = String(detail.storageProviderLabel || '').trim();
     const storageProviderType = String(detail.storageProviderType || '').trim();
@@ -132,8 +120,8 @@ export function useNodePropertiesOverlay({
     const storageBucket = detail.storageBucketInferred ? '' : String(detail.storageBucket || '').trim();
     const storageKey = String(detail.storageKey || '').trim();
     const storageProviderDisplay = storageProviderLabel && storageProvider && storageProviderLabel !== storageProvider
-      ? `${storageProviderLabel}（${storageProvider}）`
-      : storageProviderLabel || storageProvider || '未记录';
+      ? propertyMessage('monitor.workspace.providerTitle', { label: storageProviderLabel, provider: storageProvider })
+      : storageProviderLabel || storageProvider || unrecorded;
 
     const hasStorage = Boolean(storageProvider || storageProviderLabel || storageBucket || storageEndpoint || storageKey || storageProviderType);
     const folderStatisticsValues = resolveFolderStatisticsValues(folderStatistics);
@@ -159,62 +147,63 @@ export function useNodePropertiesOverlay({
     const parentDetail = pathDetails.length > 1
       ? pathDetails[pathDetails.length - 2]
       : null;
-    const createdAt = formatTimestamp(detail.createdAt);
-    const updatedAt = formatTimestamp(detail.updatedAt);
+    const createdAt: NodePropertyText = { kind: 'date', value: String(detail.createdAt ?? '') };
+    const updatedAt: NodePropertyText = { kind: 'date', value: String(detail.updatedAt ?? '') };
 
-    const sections = isFile
+    const sections: NodePropertiesOverlaySection[] = isFile
       ? [
         {
-          title: '基本信息',
+          title: propertyMessage('files.properties.general'),
           items: [
-            { label: '位置', value: path },
-            { label: '所属类型', value: '文件' },
-            { label: '大小', value: detail.fileSize === undefined ? '未记录' : formatNodeFileSize(detail.fileSize) },
-            { label: '后缀', value: ext || '-' },
-            { label: 'MIME', value: mimeType || '-' },
-            { label: '创建时间', value: createdAt },
-            { label: '修改时间', value: updatedAt },
+            { label: propertyMessage('files.properties.location'), value: path },
+            { label: propertyMessage('files.properties.itemType'), value: propertyMessage('tags.results.file') },
+            { label: propertyMessage('files.properties.size'), value: detail.fileSize == null || String(detail.fileSize) === ''
+              ? unrecorded : { kind: 'bytes', value: Number(detail.fileSize) } },
+            { label: propertyMessage('files.properties.extension'), value: ext || '-' },
+            { label: propertyMessage('files.properties.mime'), value: mimeType || '-' },
+            { label: propertyMessage('files.properties.created'), value: createdAt },
+            { label: propertyMessage('files.properties.modified'), value: updatedAt },
           ],
         },
         {
-          title: '存储位置',
-          message: hasStorage ? undefined : '尚未记录存储位置',
+          title: propertyMessage('files.properties.storage'),
+          message: hasStorage ? undefined : propertyMessage('files.properties.noStorage'),
           items: hasStorage ? [
-            { label: '存储服务', value: storageProviderDisplay },
-            { label: '存储桶', value: storageBucket || '未记录' },
-            { label: '服务类型', value: storageProviderType || '未记录' },
-            { label: '服务地址', value: storageEndpoint || '未记录' },
-            { label: '对象键', value: storageKey || '未记录' },
+            { label: propertyMessage('files.properties.service'), value: storageProviderDisplay },
+            { label: propertyMessage('storage.column.bucket'), value: storageBucket || unrecorded },
+            { label: propertyMessage('files.properties.serviceType'), value: storageProviderType || unrecorded },
+            { label: propertyMessage('files.properties.endpoint'), value: storageEndpoint || unrecorded },
+            { label: propertyMessage('files.properties.objectKey'), value: storageKey || unrecorded },
           ] : [],
         },
         {
-          title: '视图与模式',
+          title: propertyMessage('files.properties.viewAndMode'),
           items: [
-            { label: '内置类型', value: builtInTypeLabel },
-            { label: '归档类型', value: archiveModeLabel },
-            { label: '视图配置', value: viewMetaState },
+            { label: propertyMessage('files.menu.builtInType'), value: builtInTypeLabel },
+            { label: propertyMessage('files.properties.archiveType'), value: archiveModeLabel },
+            { label: propertyMessage('files.properties.viewConfig'), value: viewMetaState },
           ],
         },
       ]
       : [
         {
-          title: '基本信息',
+          title: propertyMessage('files.properties.general'),
           items: [
-            { label: '位置', value: path },
-            { label: '所属类型', value: '文件夹' },
-            { label: '大小', value: folderStatisticsValues.size },
-            { label: '文件数量', value: folderStatisticsValues.count },
-            { label: '创建时间', value: createdAt },
-            { label: '修改时间', value: updatedAt },
+            { label: propertyMessage('files.properties.location'), value: path },
+            { label: propertyMessage('files.properties.itemType'), value: propertyMessage('tags.results.folder') },
+            { label: propertyMessage('files.properties.size'), value: folderStatisticsValues.size },
+            { label: propertyMessage('files.properties.fileCount'), value: folderStatisticsValues.count },
+            { label: propertyMessage('files.properties.created'), value: createdAt },
+            { label: propertyMessage('files.properties.modified'), value: updatedAt },
           ],
         },
         folderStatisticsValues.distribution,
         {
-          title: '视图与模式',
+          title: propertyMessage('files.properties.viewAndMode'),
           items: [
-            { label: '内置类型', value: builtInTypeLabel },
-            { label: '归档类型', value: archiveModeLabel },
-            { label: '视图配置', value: viewMetaState },
+            { label: propertyMessage('files.menu.builtInType'), value: builtInTypeLabel },
+            { label: propertyMessage('files.properties.archiveType'), value: archiveModeLabel },
+            { label: propertyMessage('files.properties.viewConfig'), value: viewMetaState },
           ],
         },
       ];
@@ -232,18 +221,18 @@ export function useNodePropertiesOverlay({
         parentBuiltInType: String(parentDetail?.builtInType ?? 'DEF'),
       },
       sections,
-      title: isFile ? '文件属性' : '文件夹属性',
+      title: propertyMessage(isFile ? 'files.properties.fileTitle' : 'files.properties.folderTitle'),
     };
   }, [rootNodeId]);
 
   const showNodeProperties = useCallback(async (node: ShowNodePropertiesNode) => {
     const nodeId = Number(node?.id);
     if (!Number.isFinite(nodeId) || nodeId <= 0) {
-      Toast.warning('当前节点暂时无法查看属性');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('files.properties.unavailable'));
       return;
     }
     if (!Number.isFinite(Number(libraryId)) || Number(libraryId) <= 0) {
-      Toast.error('当前库参数异常');
+      Toast.error(getTranslator(getCurrentAppLanguage())('files.properties.libraryInvalid'));
       return;
     }
 
@@ -287,7 +276,8 @@ export function useNodePropertiesOverlay({
       await openOverlay('node-properties', props);
     } catch (error: any) {
       runtimeLogger.error('加载节点属性失败:', error);
-      Toast.error(error?.message || '加载属性失败');
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(error, t, t('files.properties.loadFailed')));
     }
   }, [buildAncestorDetailPathByNodeId, buildNodePropertiesOverlayProps, libraryId]);
 

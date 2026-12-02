@@ -303,6 +303,8 @@ Renderer 只能持有这些状态的投影，不要把 main 的内部结构当�
 - 新接口优先复用现有请求层，不要在页面里直接拼 `fetch`。
 - 切换 API 或增加存储节点时同步维护环境变量，不在 `index.html`、`overlay.html` 或业务组件中硬编码部署地址。
 
+直连 HTTP、IPC 请求、代理上传和上传会话保留错误 `status`、`code`、`message`、`reason`、`params` 和 `request_id`，继续沿用原有鉴权处理。完整的小型二进制 API 错误响应可同时携带从 JSON 提取的诊断，正常二进制内容仍按字节读取。目录树重命名和上传的 API 提示通过 `localizeApiError` 在展示时取当前语言。首批支持 `NODE_NAME_CONFLICT` 和 `LIBRARY_LOCKED`。旧重名响应的精确文本匹配收敛到 `api-error.ts`，其他 409 可使用本次操作的失败提示和请求编号。[错误兼容契约](internationalization.md#桌面进程与数据边界)
+
 ### 6.2 Preload Bridge
 
 当前 renderer 使用的原生能力主要通过下面 3 组桥接暴露：

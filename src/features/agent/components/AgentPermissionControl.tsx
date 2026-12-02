@@ -5,10 +5,11 @@ import { Popover } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import type { AgentSessionPermissionMode } from '@/shared/agent/agent-session-management';
+import { useI18n } from '@/shared/i18n/react';
 
 const LABELS = {
-  ask: '询问访问', 'full-access': '完全访问',
-};
+  ask: 'agent.permission.ask', 'full-access': 'agent.permission.full',
+} as const;
 
 const Trigger = styled.button`
   height: 30px;
@@ -70,6 +71,7 @@ export default function AgentPermissionControl({ value, disabled, onChange }: {
   disabled: boolean;
   onChange: (value: AgentSessionPermissionMode) => void;
 }) {
+  const { t } = useI18n();
   const [visible, setVisible] = React.useState(false);
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   React.useEffect(() => { if (!workspaceActive) setVisible(false); }, [workspaceActive]);
@@ -80,7 +82,7 @@ export default function AgentPermissionControl({ value, disabled, onChange }: {
   return <Popover trigger="click" position="topRight" showArrow={false} motion={false}
     visible={workspaceActive && !disabled && visible} onVisibleChange={setVisible} getPopupContainer={getAppPopupContainer}
     style={{ backgroundColor: 'transparent', boxShadow: 'none' }}
-    content={<Menu role="menu" aria-label="Agent 权限模式" ref={node => {
+    content={<Menu role="menu" aria-label={t('agent.permission.menu')} ref={node => {
       menuRef.current = node;
       if (node && focusMenuOnOpen.current) {
         node.querySelector<HTMLButtonElement>('button[aria-checked="true"]')?.focus();
@@ -99,7 +101,7 @@ export default function AgentPermissionControl({ value, disabled, onChange }: {
       {(Object.keys(LABELS) as (keyof typeof LABELS)[]).map(mode => (
         <button key={mode} type="button" role="menuitemradio" aria-checked={mode === selectedMode}
           onClick={() => { setVisible(false); triggerRef.current?.focus(); onChange(mode); }}>
-          <span>{LABELS[mode]}</span>{mode === selectedMode ? <IconTick aria-hidden="true" /> : null}
+          <span>{t(LABELS[mode])}</span>{mode === selectedMode ? <IconTick aria-hidden="true" /> : null}
         </button>
       ))}
     </Menu>}>
@@ -112,8 +114,8 @@ export default function AgentPermissionControl({ value, disabled, onChange }: {
           else { focusMenuOnOpen.current = true; setVisible(true); }
         }
       }}
-      aria-label={`Agent 权限模式：${LABELS[selectedMode]}`} title="访问权限">
-      <IconShieldStroked aria-hidden="true" /><span>{LABELS[selectedMode]}</span>
+      aria-label={t('agent.permission.current', { mode: t(LABELS[selectedMode]) })} title={t('agent.permission.title')}>
+      <IconShieldStroked aria-hidden="true" /><span>{t(LABELS[selectedMode])}</span>
     </Trigger>
   </Popover>;
 }

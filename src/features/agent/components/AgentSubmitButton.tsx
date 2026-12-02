@@ -1,5 +1,6 @@
 import { IconSend, IconStop } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { useI18n } from '@/shared/i18n/react';
 
 export default function AgentSubmitButton({ streaming, busy, canSubmit, onStop, resumable = false, canResume = false, onResume }: {
   streaming: boolean;
@@ -10,9 +11,10 @@ export default function AgentSubmitButton({ streaming, busy, canSubmit, onStop, 
   canResume?: boolean;
   onResume?: () => void;
 }) {
+  const { t } = useI18n();
   const continuing = !streaming && resumable;
   return <button
-    aria-label={streaming ? '停止 Agent' : continuing ? '继续 Agent 任务' : '发送消息'}
+    aria-label={streaming ? t('agent.submit.stopLabel') : continuing ? t('agent.submit.resumeLabel') : t('agent.submit.sendLabel')}
     className={`agent-submit ${streaming ? 'stop' : ''}`}
     disabled={streaming ? false : busy || !(continuing ? canResume : canSubmit)}
     onClick={streaming || continuing ? event => {
@@ -22,7 +24,7 @@ export default function AgentSubmitButton({ streaming, busy, canSubmit, onStop, 
       if (streaming) onStop();
       else onResume?.();
     } : undefined}
-    title={streaming ? '停止' : busy ? '正在读取当前上下文' : continuing ? '继续任务' : '发送'}
+    title={streaming ? t('agent.submit.stop') : busy ? t('agent.submit.loading') : continuing ? t('agent.submit.resume') : t('agent.submit.send')}
     type={streaming || continuing ? 'button' : 'submit'}
   >
     {streaming ? <IconStop aria-hidden="true" /> : continuing

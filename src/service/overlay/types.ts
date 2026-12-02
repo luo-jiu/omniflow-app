@@ -3,6 +3,7 @@ import type { FileLabelManagementResult, FileLabelManagementView } from '@/featu
 import type { FileLabelPickerResult, FileLabelPickerView } from '@/features/file-labels/components/FileLabelPickerDialog';
 import type { FileLabelPaletteEntry } from '@/shared/directory-menu';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
+import type { MessageKey, MessageValues } from '@/shared/i18n';
 
 export type OverlayFileSummary = {
   name: string;
@@ -49,7 +50,7 @@ export type CreateFileOverlayProps = {
   defaultProvider: string;
   providers: OverlayStorageProvider[];
   providerLoading: boolean;
-  errorMessage?: string;
+  error?: { key: MessageKey; values?: MessageValues; requestId?: string };
 };
 
 export type CreateFileResult =
@@ -66,15 +67,20 @@ export type DeleteConfirmResult =
   | { type: 'confirm' }
   | { type: 'cancel' };
 
+export type NodePropertyText = string
+  | { kind: 'message'; key: MessageKey; values?: Record<string, NodePropertyText | number> }
+  | { kind: 'bytes'; value: number }
+  | { kind: 'date'; value: string };
+
 export type NodePropertiesOverlayField = {
-  label: string;
-  value: string;
+  label: NodePropertyText;
+  value: NodePropertyText;
 };
 
 export type NodePropertiesOverlaySection = {
-  title: string;
+  title: NodePropertyText;
   items: NodePropertiesOverlayField[];
-  message?: string;
+  message?: NodePropertyText;
   layout?: 'distribution';
 };
 
@@ -93,7 +99,7 @@ export type NodePropertiesOverlayProps = {
   fullName: string;
   icon: NodePropertiesOverlayIcon;
   sections: NodePropertiesOverlaySection[];
-  title: string;
+  title: NodePropertyText;
 };
 
 export type NodePropertiesOverlayResult =

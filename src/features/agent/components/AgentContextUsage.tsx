@@ -1,10 +1,11 @@
 import styled from 'styled-components';
 import type { AgentRunSnapshot } from '@/shared/agent/agent.types';
 import { normalizeAgentContextUsage } from '@/shared/agent/agent-context-usage';
+import { getNumberFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 
-const number = (value: number) => value.toLocaleString('zh-CN');
-const sources = { provider: '服务端实测', 'provider-plus-estimate': '实测基准 + 增量估算', estimate: '本地估算' };
-const windows = { provider: '服务端元数据', catalog: '内置目录默认值', fallback: '默认预算，模型实际上限未知', internal: '内部配置' };
+const sources = { provider: 'agent.context.provider', 'provider-plus-estimate': 'agent.context.providerEstimate', estimate: 'agent.context.estimate' } as const;
+const windows = { provider: 'agent.context.providerWindow', catalog: 'agent.context.catalogWindow', fallback: 'agent.context.fallbackWindow', internal: 'agent.context.internalWindow' } as const;
 
 const Indicator = styled.span`
   height: 30px;
@@ -25,18 +26,20 @@ const Indicator = styled.span`
 `;
 
 export default function AgentContextUsage({ run, busy }: { run?: AgentRunSnapshot; busy: boolean }) {
+  const { locale, t } = useI18n();
   const normalized = normalizeAgentContextUsage(run?.contextUsage);
   const usage = normalized && normalized.windowTokens > 0 ? normalized : undefined;
   const percent = usage ? usage.estimatedInputTokens / usage.windowTokens * 100 : undefined;
-  const percentage = percent === undefined ? '—' : percent > 100 ? '>100%' : percent > 0 && percent < 1 ? '<1%' : `${Math.floor(percent)}%`;
-  const label = percent === undefined ? '上下文使用量未知' : `上下文已用约 ${percentage}`;
+  const formatPercent = (value: number) => getNumberFormatter(locale, { style: 'percent' }).format(value / 100);
+  const percentage = percent === undefined ? '—' : percent > 100 ? `>${formatPercent(100)}` : percent > 0 && percent < 1 ? `<${formatPercent(1)}` : formatPercent(Math.floor(percent));
+  const label = percent === undefined ? t('agent.context.unknown') : t('agent.context.used', { percent: percentage });
   const title = usage ? [
-    `${label} · ${number(usage.estimatedInputTokens)} / ${number(usage.windowTokens)} tokens`,
-    `${busy ? '本次运行快照' : '上次运行快照'}；不含未发送草稿，生成中不含尚未完成的响应。`,
-    `计数：${sources[usage.source]}；窗口：${windows[usage.windowSource]}。`,
-    `安全可追加约 ${number(usage.remainingTokens)} tokens；预留回答 ${number(usage.outputReserveTokens)}、工具 ${number(usage.toolReserveTokens)}。`,
-    '缓存输入仍占上下文；累计调用用量不是上下文占用。压缩会在窗口用满前触发。',
-  ].join('\n') : `${label}；${busy ? '正在等待本次运行计量' : '当前模型和服务配置暂无快照'}。发送后更新，不将未知显示为 0%。`;
+    t('agent.context.summary', { label, input: usage.estimatedInputTokens, window: usage.windowTokens }),
+    busy ? t('agent.context.currentSnapshot') : t('agent.context.previousSnapshot'),
+    t('agent.context.source', { source: t(sources[usage.source]), window: t(windows[usage.windowSource]) }),
+    t('agent.context.reserve', { remaining: usage.remainingTokens, answer: usage.outputReserveTokens, tools: usage.toolReserveTokens }),
+    t('agent.context.help'),
+  ].join('\n') : busy ? t('agent.context.waiting', { label }) : t('agent.context.noSnapshot', { label });
   return <Indicator className="agent-context-usage" title={title} aria-label={title} tabIndex={0}>
     <svg viewBox="0 0 20 20" aria-hidden="true" fill="none">
       <circle cx="10" cy="10" r="7" stroke="currentColor" strokeWidth="2.5" opacity="0.25"

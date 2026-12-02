@@ -37,6 +37,7 @@ import { normalizeFileExtension } from '@/utils/preview-file-type';
 export type TextEditorHighlightSource = 'lezer' | 'legacy' | 'plain';
 
 export interface TextEditorLanguage {
+  defaultLabel?: 'text' | 'log';
   key: string;
   label: string;
   source: TextEditorHighlightSource;
@@ -396,9 +397,13 @@ export function resolveTextEditorLanguage(fileName?: string | null): TextEditorL
     };
   }
 
+  const knownLabel = Object.prototype.hasOwnProperty.call(PLAIN_TEXT_LABELS, extension) ? PLAIN_TEXT_LABELS[extension] : undefined;
+  const defaultLabel = extension === 'log' ? 'log'
+    : (!knownLabel || extension === 'text' || extension === 'txt') ? 'text' : undefined;
   return {
+    ...(defaultLabel ? { defaultLabel } : {}),
     key: extension || 'text',
-    label: PLAIN_TEXT_LABELS[extension] || 'Text',
+    label: knownLabel || 'Text',
     source: 'plain',
     extension: null,
   };

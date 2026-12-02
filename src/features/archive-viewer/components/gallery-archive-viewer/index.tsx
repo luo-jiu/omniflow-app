@@ -13,7 +13,10 @@ import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file
 import { CardFileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
-import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { MessageKey } from '@/shared/i18n';
+import { useLiveI18n } from '@/shared/i18n/react';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import type { FileViewerReturnTarget } from '@/contexts/file-viewer.context';
 import { buildFileViewerReturnTarget } from '@/contexts/file-viewer-return-target';
@@ -70,15 +73,6 @@ const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ts
 const LINK_EXPIRY_MINUTES = 240;
 const COVER_LOAD_CONCURRENCY = 3;
 
-function normalizeArchiveTitle(fileName?: string | null): string {
-  const raw = String(fileName || '').trim();
-  if (!raw) return '图集归档';
-  if (raw.toUpperCase().startsWith('GALLERY 归档 ·')) {
-    return raw.replace(/^GALLERY\s*归档\s*·\s*/iu, '').trim() || '图集归档';
-  }
-  return raw;
-}
-
 function normalizeExt(ext?: string): string {
   return String(ext || '').trim().toLowerCase().replace(/^\./, '');
 }
@@ -132,28 +126,30 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   returnTarget = null,
   tabId,
 }) => {
+  const { t, translate } = useLiveI18n();
+  const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { viewportRef, wrapperStyle } = useArchiveCardGrid({
     baseCardWidth: 220,
     gridGap: 18,
     zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'gallery_archive' },
   });
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
-  const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
+  const title = fileName || t('viewer.kind.galleryArchive');
   const currentArchiveReturnTarget = useMemo<FileViewerReturnTarget | null>(() => {
     if (!folderNodeId || !libraryId) return null;
     return buildFileViewerReturnTarget({
       fileUrl,
-      fileName: fileName || title,
+      fileName: fileName ?? null,
       fileType: 'gallery_archive',
       nodeId: folderNodeId,
       tabTypeLabel: 'GALLERY-ARC',
       returnTarget: returnTarget ?? null,
     });
-  }, [fileName, fileUrl, folderNodeId, libraryId, returnTarget, title]);
+  }, [fileName, fileUrl, folderNodeId, libraryId, returnTarget]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const [cards, setCards] = useState<GalleryArchiveCard[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
@@ -266,51 +262,43 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
 
   const handleDeleteCard = useCallback((card: GalleryArchiveCard) => {
     if (!libraryId) return;
-    openCompactConfirm({
-      title: '确认删除',
-      content: `确认将「${card.title || '未命名图集'}」移入回收站吗？`,
-      okButtonProps: { theme: 'solid', type: 'danger' },
-      okText: '删除',
-      cancelText: '取消',
-      centered: true,
-      onOk: async () => {
-        try {
-          const result = await softDeleteNodeSubtree({
-            accountScope,
-            ancestorId: card.id,
-            libraryId,
-          });
-          result.deletedNodeIds.forEach(closeTabByNodeId);
-          setCards(prev => prev.filter(item => item.id !== card.id));
-          if (
-            result.draftCleanupFailed
-            || result.viewerSessionCleanupFailed
-            || result.subtreeCollectionFailed
-          ) {
-            Toast.warning('已移入回收站，但本地恢复数据可能未完整清理');
-          } else {
-            Toast.success('已移入回收站');
-          }
-        } catch (deleteError: any) {
-          runtimeLogger.error('删除图集归档卡片失败:', deleteError);
-          Toast.error(deleteError?.message || '删除失败');
+    confirmTrash({ name: card.title, emptyName: 'archive.delete.unnamedGallery' }, async () => {
+      try {
+        const result = await softDeleteNodeSubtree({
+          accountScope,
+          ancestorId: card.id,
+          libraryId,
+        });
+        result.deletedNodeIds.forEach(closeTabByNodeId);
+        setCards(prev => prev.filter(item => item.id !== card.id));
+        if (
+          result.draftCleanupFailed
+          || result.viewerSessionCleanupFailed
+          || result.subtreeCollectionFailed
+        ) {
+          Toast.warning(translate('files.feedback.trashLocalCleanup'));
+        } else {
+          Toast.success(translate('files.feedback.trashOne'));
         }
-      },
+      } catch (deleteError) {
+        runtimeLogger.error('删除图集归档卡片失败:', deleteError);
+        Toast.error(localizeApiError(deleteError, translate, translate('archive.delete.failed')));
+      }
     });
-  }, [accountScope, closeTabByNodeId, libraryId]);
+  }, [accountScope, closeTabByNodeId, confirmTrash, libraryId, translate]);
 
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: GalleryArchiveCard) => {
     if (!libraryId) return;
     const items: ViewerMenuItem[] = [
       {
         key: 'open',
-        label: card.cardKind === 'collection' ? '打开归档' : '打开图集',
+        label: t(card.cardKind === 'collection' ? 'archive.gallery.openArchive' : 'archive.gallery.open'),
         actionIcon: 'open',
         onClick: () => openCard(card),
       },
       {
         key: 'locate-in-tree',
-        label: '在目录树中定位',
+        label: t('tags.results.reveal'),
         actionIcon: 'locate-in-tree',
         onClick: () => {
           locateNodeInDirectoryTree({ libraryId, nodeId: card.id });
@@ -319,7 +307,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
       ...fileLabelMenuItems(libraryId, card.id, card.title),
       {
         key: 'props',
-        label: '属性',
+        label: t('files.menu.properties'),
         actionIcon: 'props',
         onClick: async () => {
           await showNodeProperties({ id: card.id, label: card.title });
@@ -327,14 +315,14 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
       },
       {
         key: 'delete',
-        label: '删除',
+        label: t('files.menu.delete'),
         actionIcon: 'delete',
         danger: true,
         onClick: () => handleDeleteCard(card),
       },
     ];
     openMenu(event, items);
-  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties]);
+  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties, t]);
 
   const createGalleryCard = useCallback((node: GalleryArchiveNode): GalleryArchiveCard => ({
     id: Number(node.id),
@@ -465,7 +453,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
       if (!folderNodeId || !libraryId) {
         setCards([]);
         setLoading(false);
-        setError('图集归档参数异常');
+        setError('archive.state.invalid');
         return;
       }
       setLoading(true);
@@ -485,7 +473,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
         runtimeLogger.error('加载图集归档失败:', loadError);
         if (!cancelled) {
           setCards([]);
-          setError('图集归档加载失败');
+          setError('archive.state.loadFailed');
         }
       } finally {
         if (!cancelled) {
@@ -575,9 +563,9 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
           {loading ? (
             <div className="state-wrap" />
           ) : error ? (
-            <div className="state-wrap state-error">{error}</div>
+            <div className="state-wrap state-error">{t(error)}</div>
           ) : cards.length === 0 ? (
-            <div className="state-wrap">当前归档下暂无可展示的图集</div>
+            <div className="state-wrap">{t('archive.state.emptyGallery')}</div>
           ) : (
             <div className="gallery-archive-grid">
               {cards.map(card => (
@@ -606,7 +594,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                         <img src={card.coverUrl} alt="" draggable={false} aria-hidden />
                       ) : (
                         <span className="gallery-album-placeholder">
-                          {card.detailLoading ? 'LOADING' : 'GALLERY'}
+                          {card.detailLoading ? t('archive.state.loading') : 'GALLERY'}
                         </span>
                       )}
                     </span>
@@ -614,12 +602,12 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
                       <span className="gallery-album-title">{card.title}</span>
                     </span>
                     {card.cardKind === 'collection' ? (
-                      <span className="gallery-album-badge">归档</span>
+                      <span className="gallery-album-badge">{t('archive.card.archive')}</span>
                     ) : null}
                   </span>
                   <span className="gallery-album-meta">
-                    <span>{card.imageCount === null ? '--' : card.imageCount} 图片</span>
-                    <span>{card.videoCount === null ? '--' : card.videoCount} 视频</span>
+                    <span>{card.imageCount === null ? t('archive.card.imagesUnknown') : t('archive.card.images', { count: card.imageCount })}</span>
+                    <span>{card.videoCount === null ? t('archive.card.videosUnknown') : t('archive.card.videos', { count: card.videoCount })}</span>
                   </span>
                   <CardFileLabelDots tags={badgesByNode.get(card.id)} />
                 </button>
@@ -627,9 +615,9 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
             </div>
           )}
         </section>
-        <FloatingViewerDock label="图集归档" title={title} icon="folder" />
+        <FloatingViewerDock label={t('viewer.kind.galleryArchive')} title={title} icon="folder" />
       </GalleryArchiveViewerWrapper>
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('archive.menu.actions')} />
     </>
   );
 };

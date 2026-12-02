@@ -61,7 +61,7 @@ it('reopens the rename dialog with the submitted draft and error for a retry', a
   try {
     await dialogs.renameLabel(label);
     expect(open).toHaveBeenNthCalledWith(2, 'file-label-management', {
-      mode: 'rename', name: label.name, draft: '稍后再读', error: '已有同名标签',
+      mode: 'rename', name: label.name, draft: '稍后再读', error: { key: 'tags.management.renameFailed' },
     }, expect.any(String));
     expect(onRename).toHaveBeenNthCalledWith(1, label, '稍后再读');
     expect(onRename).toHaveBeenNthCalledWith(2, label, '已读');

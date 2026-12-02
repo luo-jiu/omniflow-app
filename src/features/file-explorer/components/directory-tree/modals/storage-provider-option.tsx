@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import styled, { createGlobalStyle } from 'styled-components';
 import type { ResourceMonitorProbeStatus } from '@/features/resource-monitor/services/resource-monitor.api';
 
@@ -53,6 +54,7 @@ const HealthDot = styled.span<{ $status: ResourceMonitorProbeStatus }>`
 `;
 
 export function StorageProviderHealthDot({ status }: { status: ResourceMonitorProbeStatus }) {
-  const label = status === 'ok' ? '连接正常' : status === 'error' ? '连接失败' : '等待探活';
+  const { t } = useI18n();
+  const label = status === 'ok' ? t('files.bucket.ok') : status === 'error' ? t('files.bucket.failed') : t('files.bucket.waiting');
   return <HealthDot $status={status} aria-label={label} title={label} />;
 }

@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { canOpenWorkspaceWindow, openWorkspaceWindow } from '@/service/workspace-tab-windows'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -46,10 +47,11 @@ import { libraryAccessApi } from '@/service/library-access.api'
 type LibrarySystemView = Extract<SystemWorkspaceView, 'settings' | 'profile' | 'resource-monitor'>
 
 const LibraryPage: React.FC = () => {
+  const { t, locale } = useI18n()
   const navigate = useNavigate()
   const { user, isLoggedIn } = useAuth()
   const viewerAccountScope = useViewerAccountScope()
-  const displayName = isLoggedIn ? user?.nickname || user?.username || 'User' : '未登录'
+  const displayName = isLoggedIn ? user?.nickname || user?.username || 'User' : t('shell.library.anonymous')
   const mediaEntries = useMediaEntries()
   const {
     libraries,
@@ -96,7 +98,7 @@ const LibraryPage: React.FC = () => {
         }
         setLibrarySystemView('profile')
       }}
-      title={isLoggedIn ? displayName : '登录'}
+      title={isLoggedIn ? displayName : t('shell.library.signIn')}
     >
       <Avatar
         size="extra-extra-small"
@@ -184,7 +186,7 @@ const LibraryPage: React.FC = () => {
 
     const nextName = renameValue.trim()
     if (!nextName) {
-      Toast.warning('仓库名称不能为空')
+      Toast.warning(t('shell.library.emptyName'))
       return false
     }
     if (nextName === library.name) {
@@ -210,10 +212,10 @@ const LibraryPage: React.FC = () => {
 
   const doDelete = (library: Library) => {
     openCompactConfirm({
-      title: '确认删除？',
-      content: `确定要删除库「${library.name}」吗？`,
-      okText: '删除',
-      cancelText: '取消',
+      title: t('shell.library.confirmDelete'),
+      content: t('shell.library.confirmDeleteName', { name: library.name }),
+      okText: t('shell.library.delete'),
+      cancelText: t('common.cancel'),
       okType: 'danger',
       async onOk() {
         const success = await handleDeleteLibrary(library.id)
@@ -232,25 +234,25 @@ const LibraryPage: React.FC = () => {
     if (options?.showToast) {
       const incompleteReasons: string[] = []
       if (result.failedBrowserTabIds.length > 0) {
-        incompleteReasons.push(`${result.failedBrowserTabIds.length} 个浏览器视图未确认关闭`)
+        incompleteReasons.push(t('shell.library.unconfirmedBrowserViews', { count: result.failedBrowserTabIds.length }))
       }
       if (result.viewerSessionCleanupFailed) {
-        incompleteReasons.push('设备阅读现场未确认清除')
+        incompleteReasons.push(t('shell.library.unconfirmedReadingPosition'))
       }
       if (incompleteReasons.length > 0) {
-        Toast.warning(`已清空「${library.name}」的工作区状态，但${incompleteReasons.join('，')}`)
+        Toast.warning(t('shell.library.releaseIncomplete', { name: library.name, details: new Intl.ListFormat(locale).format(incompleteReasons) }))
         return
       }
-      Toast.success(`已释放「${library.name}」的工作区资源`)
+      Toast.success(t('shell.library.released', { name: library.name }))
     }
-  }, [viewerAccountScope])
+  }, [locale, t, viewerAccountScope])
 
   const doReleaseWorkspace = (library: Library) => {
     openCompactConfirm({
-      title: '释放仓库工作区？',
-      content: `会清空「${library.name}」的文件页签、浏览器页签和搜索工作区状态，下次进入将从默认状态开始。`,
-      okText: '释放',
-      cancelText: '取消',
+      title: t('shell.library.releaseTitle'),
+      content: t('shell.library.releaseHelp', { name: library.name }),
+      okText: t('shell.library.release'),
+      cancelText: t('common.cancel'),
       okType: 'danger',
       async onOk() {
         await releaseLibraryWorkspace(library, { showToast: true })
@@ -268,13 +270,13 @@ const LibraryPage: React.FC = () => {
           if (access.supported && libraryAccessApi.canVerify()) {
             if (!(await libraryAccessApi.verify(library.id, 'unlock'))?.unlocked) return
           } else if (!opening) {
-            Toast.warning('请在设置此仓库锁的 Mac 上解锁')
+            Toast.warning(t('shell.library.needsMac'))
             return
           }
         }
       } catch (error) {
         if (intent === accessIntent.current) {
-          Toast.error(error instanceof Error ? error.message : '无法确认仓库访问状态')
+          Toast.error(locale === 'zh-CN' && error instanceof Error ? error.message : t('shell.library.accessFailed'))
         }
         return
       }
@@ -290,34 +292,34 @@ const LibraryPage: React.FC = () => {
     try {
       if (!(await libraryAccessApi.verify(library.id, enabled ? 'enable' : 'disable'))) return
     } catch (error) {
-      Toast.error(error instanceof Error ? error.message : '仓库系统验证失败')
+      Toast.error(locale === 'zh-CN' && error instanceof Error ? error.message : t('shell.library.verifyFailed'))
     }
     await loadLibraries()
   }
 
   const handleBlankContextMenu = (event: React.MouseEvent) => {
-    openMenu(event, [{ key: 'create', label: '新建库', actionIcon: 'new-folder', onClick: () => setCreateVisible(true) }])
+    openMenu(event, [{ key: 'create', label: t('shell.library.create'), actionIcon: 'new-folder', onClick: () => setCreateVisible(true) }])
   }
 
   const openLibraryMenu = (event: React.MouseEvent, library: Library, position?: { x: number; y: number }) => {
     openMenu(event, [
       ...(canOpenWorkspaceWindow() ? [{
-        key: 'open-in-window', label: '在新窗口中打开', actionIcon: 'open-raw-folder' as const,
+        key: 'open-in-window', label: t('shell.library.newWindow'), actionIcon: 'open-raw-folder' as const,
         onClick: () => withLibraryAccess(library, async () => { await openWorkspaceWindow(library.id) }, true),
       }] : []),
-      { key: 'overview', label: '仓库概览', actionIcon: 'props',
+      { key: 'overview', label: t('shell.library.overview'), actionIcon: 'props',
         onClick: () => withLibraryAccess(library, () => setOverview({ library, account: viewerAccountScope })) },
       ...(library.accessLocked === false && libraryAccessApi.canVerify() ? [
-        { key: 'enable-lock', label: '加锁…', actionIcon: 'lock' as const, onClick: () => changeLibraryLock(library, true) },
+        { key: 'enable-lock', label: t('shell.library.setLock'), actionIcon: 'lock' as const, onClick: () => changeLibraryLock(library, true) },
       ] : []),
       ...(library.accessLocked === true && libraryAccessApi.canVerify() ? [
-        { key: 'lock-now', label: '立即锁定', actionIcon: 'lock' as const, onClick: async () => { await libraryAccessApi.lock(library.id) } },
-        { key: 'remove-lock', label: '移除仓库锁…', actionIcon: 'unlock' as const, onClick: () => changeLibraryLock(library, false) },
+        { key: 'lock-now', label: t('shell.library.lock'), actionIcon: 'lock' as const, onClick: async () => { await libraryAccessApi.lock(library.id) } },
+        { key: 'remove-lock', label: t('shell.library.removeLock'), actionIcon: 'unlock' as const, onClick: () => changeLibraryLock(library, false) },
       ] : []),
-      { key: 'rename', label: '重命名', actionIcon: 'rename', onClick: () => withLibraryAccess(library, () => enterRename(library)) },
-      { key: 'release-workspace', label: '释放工作区', actionIcon: 'release-workspace', onClick: () => doReleaseWorkspace(library) },
+      { key: 'rename', label: t('shell.library.rename'), actionIcon: 'rename', onClick: () => withLibraryAccess(library, () => enterRename(library)) },
+      { key: 'release-workspace', label: t('shell.library.releaseWorkspace'), actionIcon: 'release-workspace', onClick: () => doReleaseWorkspace(library) },
       { type: 'divider', key: 'before-delete' },
-      { key: 'delete', label: '删除', actionIcon: 'delete', danger: true, onClick: () => withLibraryAccess(library, () => doDelete(library)) },
+      { key: 'delete', label: t('shell.library.delete'), actionIcon: 'delete', danger: true, onClick: () => withLibraryAccess(library, () => doDelete(library)) },
     ], position)
   }
 
@@ -338,13 +340,13 @@ const LibraryPage: React.FC = () => {
 
   const emptyTip = useMemo(() => {
     if (quickAccessMode === 'favorites') {
-      return '暂无收藏库，点击库卡片右上角星标可收藏。'
+      return t('shell.library.noFavorites')
     }
     if (quickAccessMode === 'recent') {
-      return '最近访问即将支持。'
+      return t('shell.library.recentComing')
     }
-    return '暂无库，右键空白区域可新建库。'
-  }, [quickAccessMode])
+    return t('shell.library.empty')
+  }, [quickAccessMode, t])
 
   const isEmpty = useMemo(() => visibleLibraries.length === 0, [visibleLibraries])
   const activeSystemMeta = librarySystemView ? systemWorkspaceMeta[librarySystemView] : null
@@ -368,7 +370,7 @@ const LibraryPage: React.FC = () => {
         <CardArea onContextMenu={librarySystemView ? undefined : handleBlankContextMenu}>
           <LibraryMainToolbar>
             <div className="toolbar-left">
-              <RightHeaderTitle>{activeSystemMeta?.title || '我的库'}</RightHeaderTitle>
+              <RightHeaderTitle>{activeSystemMeta ? t(activeSystemMeta.titleKey) : t('shell.library.myLibraries')}</RightHeaderTitle>
             </div>
             <div className="toolbar-spacer" />
             <div className="toolbar-right">
@@ -402,7 +404,7 @@ const LibraryPage: React.FC = () => {
                   <button
                     type="button"
                     className="toolbar-action-btn"
-                    title="正在播放的媒体"
+                    title={t('shell.library.playing')}
                   >
                     <OutlineIcon name="media-hub" variant="rounded" />
                   </button>
@@ -412,7 +414,7 @@ const LibraryPage: React.FC = () => {
                 type="button"
                 className="toolbar-action-btn"
                 onClick={handleMediaRefresh}
-                title="刷新库列表"
+                title={t('shell.library.refresh')}
                 disabled={loading || renamingLibraryId !== null}
               >
                 <OutlineIcon name="refresh" />
@@ -465,7 +467,7 @@ const LibraryPage: React.FC = () => {
         </CardArea>
       </ContentRow>
 
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" ariaLabel="仓库操作" />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" ariaLabel={t('shell.library.actions')} />
 
       {overviewVisible && <LibraryOverviewModal key={overview.library.id} libraryId={overview.library.id}
         name={overview.library.name} onClose={closeOverview} />}

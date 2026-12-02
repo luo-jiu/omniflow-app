@@ -20,7 +20,7 @@ it('admits only the registered child in the sender frame and library for the dow
   const frame = { detached: false, url: 'file:///app/index.html#/libraries/3' };
   const handlers = new Map<string, (...args: any[]) => any>();
   const sender = { mainFrame: frame, ipc: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } };
-  const win = { webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow;
+  const win = Object.assign(new EventEmitter(), { webContents: sender, isDestroyed: () => false }) as unknown as BrowserWindow;
   const child = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as BrowserWindow;
   const existing = { windowId: 'child-a', libraryId: 3 };
   createWorkspaceWindowServices(win, { preloadPath: '', rendererDist: '' }, id => id === existing.windowId ? child : null);

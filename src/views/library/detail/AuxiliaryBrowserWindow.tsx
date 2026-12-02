@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { ConfigProvider } from '@douyinfe/semi-ui';
@@ -17,7 +18,7 @@ import { useBrowserToolbarBookmark } from './browser-toolbar-bookmark';
 import { BrowserWorkspace, BrowserWorkspaceMain, ContentToolbar } from './layout-styles';
 import { loadBrowserResourcePanelWidth, saveBrowserResourcePanelWidth } from './layout-constants';
 import { AuxiliaryWindowShell } from './AuxiliaryWorkspaceWindow';
-import { isBrowserSettingsTab } from './browser-tabs';
+import { getBrowserContentTitle, isBrowserSettingsTab } from './browser-tabs';
 
 type Props = {
   target: Window;
@@ -29,7 +30,7 @@ type Props = {
   pendingFileOpen?: { fileName: string; sourceUrl: string };
   onFileHandled: (id: string) => void;
   normalizeUrl: (value: string) => string;
-  onNavigate: (id: string, url: string) => void;
+  onNavigate: (id: string, url: string, bookmarkTitle?: string) => void;
   bookmarkBar: Omit<BrowserBookmarkBarProps, 'onOpen' | 'currentPage' | 'ownerDocument'>;
   onBookmark: BrowserToolbarActionsProps['onBookmark'];
   onSettings: () => void;
@@ -41,6 +42,7 @@ type Props = {
 export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, rootNodeId, rail, openedTabs,
   pendingFileOpen, onFileHandled, normalizeUrl, onNavigate, bookmarkBar, onBookmark, onSettings, settings,
   downloadPreferenceKey, onRevealDownload }: Props) {
+  const { t } = useI18n();
   const host = React.useMemo(() => ({ windowId, libraryId }), [windowId, libraryId]);
   const tab = rail.tabs.find(item => item.id === rail.activeId) ?? null;
   const ref = React.useRef<EmbeddedBrowserHandle>(null);
@@ -53,23 +55,23 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
   const bookmark = useBrowserToolbarBookmark(tab?.url ?? '', bookmarkBar.bookmarks);
   React.useLayoutEffect(() => { setInput(tab?.url ?? ''); }, [tab?.id, tab?.url]);
   React.useLayoutEffect(() => { setPicker(null); setProcessing(null); }, [tab?.id]);
-  const submit = (value: string) => {
+  const submit = (value: string, bookmarkTitle?: string) => {
     const url = normalizeUrl(value);
     if (!tab || !url) return;
     setInput(url);
-    onNavigate(tab.id, url);
+    onNavigate(tab.id, url, bookmarkTitle);
     ref.current?.navigate(tab.id, url);
   };
   const isSettings = isBrowserSettingsTab(tab);
   return createPortal(<ConfigProvider getPopupContainer={() => target.document.body}>
     <BrowserWindowFeedbackProvider target={target}>
       <AuxiliaryWindowShell data-workspace-window={windowId}>
-        <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label="浏览器标签页">
+        <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label={t('browser.tabs.toolbar')}>
           <div className="toolbar-spacer"><BrowserTabRail {...rail} /></div>
         </ContentToolbar>
         {isSettings ? settings : processing ? <>
-          <ContentToolbar role="toolbar" aria-label="媒体处理">
-            <button type="button" className="toolbar-action-btn" title="返回网页" onClick={() => setProcessing(null)}>
+          <ContentToolbar role="toolbar" aria-label={t('browser.toolbar.processing')}>
+            <button type="button" className="toolbar-action-btn" title={t('browser.toolbar.backToPage')} onClick={() => setProcessing(null)}>
               <OutlineIcon name="back" />
             </button>
           </ContentToolbar>
@@ -81,8 +83,8 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
               onToggleCapture={() => setCapture(value => !value)} onSettings={onSettings} />
           </BrowserNavigationBar>
           {tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar}
-            ownerDocument={target.document} currentPage={{ url: input, title: tab.title, iconSourceUrl: tab.iconSourceUrl }}
-            onOpen={item => { if (item.url) submit(item.url); }} />}
+            ownerDocument={target.document} currentPage={{ url: input, title: getBrowserContentTitle(tab), iconSourceUrl: tab.iconSourceUrl }}
+            onOpen={item => { if (item.url) submit(item.url, item.title); }} />}
           <BrowserWorkspace>
             <BrowserWorkspaceMain>
               <EmbeddedBrowserPanel ref={ref} windowHost={host} openedTabs={openedTabs}

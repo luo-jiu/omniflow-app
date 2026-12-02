@@ -2,6 +2,7 @@ import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { clearAuthSessionAndDisposeWorkspaces } from '@/service/auth-session-release';
+import { ApiResponseError, readApiErrorDetails } from './api-error';
 
 /**
  * 渲染进程直接请求封装
@@ -40,9 +41,11 @@ export async function apiRequest(path: string, options?: RequestInit) {
         await clearAuthSessionAndDisposeWorkspaces({
           reason: `api 401 ${path}`,
           redirectToLogin: true,
+          expectedSession: { token, username },
         });
       }
-      throw new Error(`HTTP error! status: ${response.status}`);
+      const details = readApiErrorDetails(await response.json().catch(() => undefined));
+      throw new ApiResponseError(`HTTP error! status: ${response.status}`, response.status, details.code, details);
     }
 
     const data = await response.json();

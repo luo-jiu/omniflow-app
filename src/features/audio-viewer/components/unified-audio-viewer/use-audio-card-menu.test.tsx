@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import { getFileLabelPresetAction } from '@/shared/file-label-presets';
+import type { AppLocale } from '@/shared/i18n/locale';
+import { I18nProvider } from '@/shared/i18n/react';
 import type { AudioArchiveCard } from './audio-viewer-content';
 import { useAudioCardMenu } from './use-audio-card-menu';
 
@@ -15,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   downloadUrlToDesktopPath: vi.fn(),
   showNodeProperties: vi.fn(),
   locateNodeInDirectoryTree: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
@@ -30,7 +34,7 @@ vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
   useNodePropertiesOverlay: () => ({ showNodeProperties: mocks.showNodeProperties }),
 }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree: mocks.locateNodeInDirectoryTree }));
-vi.mock('@douyinfe/semi-ui', () => ({ Toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { success: mocks.toastSuccess, error: mocks.toastError } }));
 
 const card: AudioArchiveCard = {
   id: 10, mediaNodeId: 12, title: '歌曲目录', sortOrder: 0, coverNodeId: null, coverUrl: null, subtitleCount: 1,
@@ -42,20 +46,26 @@ const event = {
 function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker) {
   let menu!: ReturnType<typeof useAudioCardMenu>;
   let view!: TestRenderer.ReactTestRenderer;
+  let locale: AppLocale = 'zh-CN';
+  let playing = true;
   const onPlaybackChange = vi.fn();
   const resourceScope = {};
   function Probe({ enabled = true }: { enabled?: boolean }) {
-    menu = useAudioCardMenu({ enabled, resourceScope, libraryId: 3, isPlaying: () => true, onPlaybackChange });
+    menu = useAudioCardMenu({ enabled, resourceScope, libraryId: 3, isPlaying: () => playing, onPlaybackChange });
     return null;
   }
-  const render = (enabled = true) => <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
-    <Probe enabled={enabled} />
-  </LibraryWorkspaceControlsContext.Provider>;
+  const render = (enabled = true) => <I18nProvider locale={locale}>
+    <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
+      <Probe enabled={enabled} />
+    </LibraryWorkspaceControlsContext.Provider>
+  </I18nProvider>;
   act(() => { view = TestRenderer.create(render()); });
   return {
     get fallback() { return menu.fallback; },
     onPlaybackChange,
     open: (trigger = event) => act(() => menu.open(trigger, card)),
+    setPlaying: (next: boolean) => { playing = next; },
+    setLocale: (next: AppLocale) => act(() => { locale = next; view.update(render()); }),
     deactivate: () => act(() => view.update(render(false))),
     unmount: () => act(() => view.unmount()),
   };
@@ -72,6 +82,60 @@ function nextNativeSelection() {
 beforeEach(() => vi.resetAllMocks());
 
 describe('music row context menu', () => {
+  it('reopens with the current language and dispatches native playback by id', async () => {
+    const menu = mountMenu({ libraryId: 3, open: vi.fn() });
+    const chinese = nextNativeSelection();
+    menu.open();
+    expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
+      { key: 'pause', label: '暂停' }, { key: 'download', label: '下载音频' },
+    ]) }));
+    await chinese.select('pause');
+    expect(menu.onPlaybackChange).toHaveBeenLastCalledWith(card, false);
+
+    menu.setPlaying(false);
+    menu.setLocale('en-US');
+    const english = nextNativeSelection();
+    menu.open();
+    expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
+      { key: 'play', label: 'Play' }, { key: 'download', label: 'Download audio' },
+      { key: 'locate', label: 'Reveal in folder tree' }, { key: 'properties', label: 'Properties' },
+      { key: 'file-labels', label: 'Tags…', actionIcon: 'file-labels' },
+    ]) }));
+    await english.select('play');
+    expect(menu.onPlaybackChange).toHaveBeenLastCalledWith(card, true);
+
+    menu.setPlaying(true);
+    menu.open();
+    const pause = menu.fallback?.items.find(item => item.key === 'pause');
+    if (!pause || !('onClick' in pause)) throw new Error('Missing fallback pause action');
+    expect(pause.label).toBe('Pause');
+    await act(async () => { await pause.onClick(); });
+    expect(menu.onPlaybackChange).toHaveBeenLastCalledWith(card, false);
+    menu.unmount();
+  });
+
+  it('uses the current language after a fallback download finishes and passes the original filename', async () => {
+    const menu = mountMenu();
+    let finish!: (path: string) => void;
+    mocks.fetchNodeDetailById.mockResolvedValue({ id: 12, libraryId: 3, type: 'file', name: '原始音轨', ext: 'flac' });
+    mocks.pickDownloadDirectoryFromDesktop.mockResolvedValue({ directoryPath: '/原样目录' });
+    mocks.getFileLink.mockResolvedValue('https://test.invalid/song');
+    mocks.downloadUrlToDesktopPath.mockReturnValue(new Promise<string>(resolve => { finish = resolve; }));
+    menu.open();
+    const download = menu.fallback?.items.find(item => item.key === 'download');
+    if (!download || !('onClick' in download)) throw new Error('Missing fallback download action');
+    expect(download.label).toBe('下载音频');
+    await act(async () => { void download.onClick(); });
+    expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith('https://test.invalid/song', '/原样目录', '原始音轨.flac');
+
+    menu.setLocale('en-US');
+    await act(async () => { finish('/原样目录/原始音轨.flac'); });
+    expect(mocks.toastSuccess).toHaveBeenCalledWith('Finished downloading 原始音轨.flac');
+    menu.open();
+    expect(menu.fallback?.items).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'download', label: 'Download audio' })]));
+    menu.unmount();
+  });
+
   it('downloads the actual audio file and locates the corresponding archive row', async () => {
     const menu = mountMenu();
     const download = nextNativeSelection();

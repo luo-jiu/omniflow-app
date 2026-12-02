@@ -62,7 +62,15 @@ export function createPluginClient(transport = globalThis.omniflowTransport) {
     for (const listener of events) { try { listener(event); } catch { /* A subscriber cannot break SDK delivery. */ } }
   });
   return Object.freeze({
-    context: () => request('context.get'),
+    context: async options => {
+      if (options?.watchLocale !== true) return request('context.get');
+      try {
+        return await request('context.get', { watchLocale: true });
+      } catch (error) {
+        if (error?.code !== 'BAD_REQUEST') throw error;
+        return request('context.get');
+      }
+    },
     ready: () => request('lifecycle.ready'),
     prepareWorkspaceCommand: async parameters => {
       const result = await request('workspace.prepare', { parameters });

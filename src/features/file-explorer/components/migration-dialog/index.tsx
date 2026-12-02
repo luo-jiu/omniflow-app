@@ -6,6 +6,11 @@ import {
   type StorageDistributionEntry,
 } from '@/modules/transfer-center/services/migration.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { useI18n } from '@/shared/i18n/react';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { formatMigrationBytes } from '@/modules/transfer-center/format-migration-bytes';
 
 interface MigrationDialogProps {
   visible: boolean;
@@ -19,18 +24,6 @@ interface MigrationDialogProps {
 
 const { Text } = Typography;
 
-function humanBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let value = bytes;
-  let i = 0;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i += 1;
-  }
-  return `${value.toFixed(value >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
 const MigrationDialog: React.FC<MigrationDialogProps> = ({
   visible,
   libraryId,
@@ -40,6 +33,7 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
   onCancel,
   onSuccess,
 }) => {
+  const { locale, t } = useI18n();
   const [loading, setLoading] = useState(false);
   const [distribution, setDistribution] = useState<StorageDistributionEntry[]>([]);
   const [target, setTarget] = useState<string>('');
@@ -61,7 +55,8 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
       .catch((err) => {
         if (canceled) return;
         runtimeLogger.error('storage distribution failed', err);
-        Toast.error(err?.message || '加载存储分布失败');
+        const t = getTranslator(getCurrentAppLanguage());
+        Toast.error(localizeApiError(err, t, t('transfer.migrationLoadingFailed')));
       })
       .finally(() => {
         if (!canceled) setLoading(false);
@@ -89,11 +84,11 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
 
   const handleConfirm = async () => {
     if (!target) {
-      Toast.warning('请选择目标存储');
+      Toast.warning(t('transfer.migrationSelectTarget'));
       return;
     }
     if (target === fullProvider) {
-      Toast.warning('已经在该存储上，无需迁移');
+      Toast.warning(t('transfer.migrationAlreadyThere'));
       return;
     }
     setSubmitting(true);
@@ -103,11 +98,12 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
         rootNodeId,
         targetProvider: target,
       });
-      Toast.success(`已入队迁移 ${result.plannedObjects} 个对象`);
+      Toast.success(getTranslator(getCurrentAppLanguage())('transfer.migrationQueued', { count: result.plannedObjects }));
       onSuccess(result.task?.id ?? null);
-    } catch (err: any) {
+    } catch (err) {
       runtimeLogger.error('enqueue migration failed', err);
-      Toast.error(err?.message || '入队迁移任务失败');
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(err, t, t('transfer.migrationQueueFailed')));
     } finally {
       setSubmitting(false);
     }
@@ -115,12 +111,12 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
 
   return (
     <Modal
-      title="迁移到其他存储"
+      title={t('transfer.migrationDialog')}
       visible={visible}
       onCancel={onCancel}
       onOk={handleConfirm}
-      okText={submitting ? '提交中...' : '开始迁移'}
-      cancelText="取消"
+      okText={submitting ? t('transfer.migrationSubmitting') : t('transfer.migrationStart')}
+      cancelText={t('transfer.cancel')}
       confirmLoading={submitting}
       maskClosable={!submitting}
       width={460}
@@ -133,22 +129,22 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <Text strong>{nodeName}</Text>
           <Text type="secondary" size="small">
-            共 {totalFiles} 个存储对象 · {humanBytes(totalBytes)}
+            {t('transfer.migrationTotal', { count: totalFiles, bytes: formatMigrationBytes(totalBytes, locale) })}
           </Text>
 
           <div>
             <Text size="small" type="tertiary">
-              当前分布：
+              {t('transfer.migrationDistribution')}
             </Text>
             <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
               {distribution.length === 0 && (
                 <Text size="small" type="quaternary">
-                  无存储对象
+                  {t('transfer.migrationNoObjects')}
                 </Text>
               )}
               {distribution.map((e) => (
                 <Text key={e.provider} size="small">
-                  {e.provider} · {e.fileCount} 个对象 · {humanBytes(e.totalBytes)}
+                  {t('transfer.migrationProvider', { provider: e.provider, count: e.fileCount, bytes: formatMigrationBytes(e.totalBytes, locale) })}
                 </Text>
               ))}
             </div>
@@ -156,15 +152,15 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
 
           <div>
             <Text size="small" type="tertiary" style={{ marginBottom: 4, display: 'block' }}>
-              目标存储：
+              {t('transfer.migrationDestination')}
             </Text>
             <Select
               value={target}
               onChange={(v) => setTarget(String(v ?? ''))}
-              placeholder="选择目标 provider"
+              placeholder={t('transfer.migrationPickProvider')}
               style={{ width: '100%' }}
               optionList={availableProviders.map((p) => ({
-                label: p === fullProvider ? `${p}（已全部在此）` : p,
+                label: p === fullProvider ? t('transfer.migrationAlreadyStored', { provider: p }) : p,
                 value: p,
                 disabled: p === fullProvider,
               }))}

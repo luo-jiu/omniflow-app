@@ -1,3 +1,4 @@
+import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { IconClose } from '@douyinfe/semi-icons'
@@ -21,6 +22,7 @@ export default function EmbeddedBrowserAutoFillBar({
   onDismiss,
   onUsernameFilled,
 }: EmbeddedBrowserAutoFillBarProps) {
+  const { t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [switching, setSwitching] = React.useState(false)
   const autoDismissTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -54,24 +56,25 @@ export default function EmbeddedBrowserAutoFillBar({
       if (result) {
         onUsernameFilled(result.username)
       }
-    } catch (err: any) {
-      Toast.error(err?.message || '切换账号失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.switchFailed'))
     } finally {
       setSwitching(false)
     }
-  }, [Toast, tabId, cancelAutoDismiss, onUsernameFilled])
+  }, [feedbackText, Toast, tabId, cancelAutoDismiss, onUsernameFilled])
 
   const otherAccounts = alternatives.filter((a) => a.username !== filledUsername)
 
   return (
     <AutoFillBarContainer>
       <div className="autofill-bar-text">
-        已自动填充 <strong>{filledUsername}</strong> 的密码
+        {t('browser-settings.passwords.autofilled', { username: filledUsername })}
       </div>
       <div className="autofill-bar-actions">
         {otherAccounts.length > 0 ? (
           <select
             className="autofill-bar-select"
+            aria-label={t('browser-settings.passwords.switch')}
             value=""
             disabled={switching}
             onChange={(e) => {
@@ -83,7 +86,7 @@ export default function EmbeddedBrowserAutoFillBar({
             onClick={cancelAutoDismiss}
           >
             <option value="" disabled>
-              切换账号
+              {t('browser-settings.passwords.switch')}
             </option>
             {otherAccounts.map((alt) => (
               <option key={alt.id} value={alt.id}>
@@ -96,7 +99,7 @@ export default function EmbeddedBrowserAutoFillBar({
           type="button"
           className="autofill-bar-btn-close"
           onClick={onDismiss}
-          aria-label="关闭"
+          aria-label={t('browser-settings.shared.close')}
         >
           <IconClose size="small" />
         </button>
@@ -124,10 +127,6 @@ const AutoFillBarContainer = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-
-    strong {
-      font-weight: 600;
-    }
   }
 
   .autofill-bar-actions {

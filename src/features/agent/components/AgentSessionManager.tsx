@@ -1,3 +1,5 @@
+import { getDateTimeFormatter, type AppLocale, type MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { Spin } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
@@ -261,20 +263,20 @@ const Manager = styled.section`
   }
 `;
 
-const RUN_STATUS_LABELS: Partial<Record<AgentRunStatus, string>> = {
-  awaiting_approval: '等待确认',
-  awaiting_interaction: '等待输入',
-  failed: '上一轮失败',
-  interrupted: '上一轮已中断',
-  running: '正在运行',
+const RUN_STATUS_LABELS: Partial<Record<AgentRunStatus, MessageKey>> = {
+  awaiting_approval: 'agent.sessions.approval',
+  awaiting_interaction: 'agent.sessions.input',
+  failed: 'agent.sessions.failed',
+  interrupted: 'agent.sessions.interrupted',
+  running: 'agent.sessions.running',
 };
 
-function formatSessionTime(value: string): string {
+function formatSessionTime(locale: AppLocale, value: string): string {
   const timestamp = new Date(value);
   if (Number.isNaN(timestamp.getTime())) return '';
   const now = new Date();
   const sameDay = timestamp.toDateString() === now.toDateString();
-  return new Intl.DateTimeFormat('zh-CN', sameDay
+  return getDateTimeFormatter(locale, sameDay
     ? { hour: '2-digit', minute: '2-digit' }
     : { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
     .format(timestamp);
@@ -327,6 +329,7 @@ export default function AgentSessionManager({
   sessions,
   total,
 }: AgentSessionManagerProps) {
+  const { locale, t } = useI18n();
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editingTitle, setEditingTitle] = React.useState('');
 
@@ -348,25 +351,25 @@ export default function AgentSessionManager({
     <Manager>
       <header className="agent-session-header">
         <button
-          aria-label="返回当前会话"
+          aria-label={t('agent.sessions.back')}
           className="agent-session-icon-button"
           onClick={onBack}
-          title="返回当前会话"
+          title={t('agent.sessions.back')}
           type="button"
         >
           <OutlineIcon name="back" />
         </button>
         <div className="agent-session-heading">
-          <h2 className="agent-session-title">{archived ? '归档会话' : '会话管理'}</h2>
+          <h2 className="agent-session-title">{archived ? t('agent.sessions.archived') : t('agent.sessions.manage')}</h2>
           <div className="agent-session-count">
-            {query ? `${total} 个匹配会话` : `${total} 个本机会话`}
+            {query ? t('agent.sessions.matching', { count: total }) : t('agent.sessions.local', { count: total })}
           </div>
         </div>
         {!archived ? <button
-          aria-label="新建 Agent 会话"
+          aria-label={t('agent.sessions.newAria')}
           className="agent-session-icon-button"
           onClick={onNew}
-          title="新建会话"
+          title={t('agent.workspace.newChat')}
           type="button"
         >
           <OutlineIcon name="plus" />
@@ -376,13 +379,13 @@ export default function AgentSessionManager({
       <label className="agent-session-search">
         <OutlineIcon name="search" />
         <input
-          aria-label="搜索 Agent 会话"
+          aria-label={t('agent.sessions.searchAria')}
           onChange={event => onQueryChange(event.target.value)}
-          placeholder="搜索会话"
+          placeholder={t('agent.sessions.search')}
           value={query}
         />
-        {onGroupFilterChange ? <select aria-label="筛选会话组" value={groupFilter} onChange={event => onGroupFilterChange(event.target.value)}>
-          <option value="all">全部分组</option><option value="__ungrouped">未分组</option>
+        {onGroupFilterChange ? <select aria-label={t('agent.sessions.filter')} value={groupFilter} onChange={event => onGroupFilterChange(event.target.value)}>
+          <option value="all">{t('agent.sessions.allGroups')}</option><option value="__ungrouped">{t('agent.sessions.ungrouped')}</option>
           {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select> : null}
       </label>
@@ -390,7 +393,7 @@ export default function AgentSessionManager({
       {loading ? (
         <div className="agent-session-loading"><Spin size="middle" /></div>
       ) : sessions.length === 0 ? (
-        <div className="agent-session-empty">{query ? '没有匹配的会话' : '还没有历史会话'}</div>
+        <div className="agent-session-empty">{query ? t('agent.sessions.noneMatching') : t('agent.sessions.none')}</div>
       ) : (
         <div className="agent-session-list">
           {sessions.map((session) => {
@@ -404,7 +407,7 @@ export default function AgentSessionManager({
               >
                 {editingId === session.id ? (
                   <input
-                    aria-label="会话标题"
+                    aria-label={t('agent.sessions.title')}
                     autoFocus
                     className="agent-session-rename"
                     maxLength={80}
@@ -424,37 +427,37 @@ export default function AgentSessionManager({
                     <span className="agent-session-row-title" title={session.title}>{session.title}</span>
                     <span
                       className="agent-session-preview"
-                      title={session.lastMessagePreview || '尚无消息'}
+                      title={session.lastMessagePreview || t('agent.sessions.noMessages')}
                     >
-                      {session.lastMessagePreview || '尚无消息'}
+                      {session.lastMessagePreview || t('agent.sessions.noMessages')}
                     </span>
                     <span className="agent-session-meta">
-                      <span>{groups.find(group => group.id === session.groupId)?.name || '未分组'}</span>
-                      <span>{formatSessionTime(session.updatedAt)}</span>
-                      <span>{session.messageCount} 条消息</span>
-                      {statusLabel ? <span className="agent-session-status">{statusLabel}</span> : null}
+                      <span>{groups.find(group => group.id === session.groupId)?.name || t('agent.sessions.ungrouped')}</span>
+                      <span>{formatSessionTime(locale, session.updatedAt)}</span>
+                      <span>{t('agent.sessions.messages', { count: session.messageCount })}</span>
+                      {statusLabel ? <span className="agent-session-status">{t(statusLabel)}</span> : null}
                     </span>
                   </button>
                 )}
                 {editingId !== session.id ? (
                   <div className="agent-session-actions">
                     {!archived ? <button
-                      aria-label={`重命名 ${session.title}`}
+                      aria-label={t('agent.sessions.renameName', { title: session.title })}
                       className="agent-session-icon-button"
                       onClick={() => beginRename(session)}
-                      title="重命名"
+                      title={t('agent.sessions.rename')}
                       type="button"
                     >
                       <OutlineIcon name="edit" />
                     </button> : null}
-                    {!archived && onMove ? <button className="agent-session-icon-button" type="button" title="移到组" aria-label={`移动 ${session.title}`} onClick={() => onMove(session)}><OutlineIcon name="folder" /></button> : null}
-                    {archived ? <button className="agent-session-icon-button" type="button" title="恢复会话" aria-label={`恢复 ${session.title}`} onClick={() => onRestore?.(session)}><OutlineIcon name="archive-restore" /></button> : null}
+                    {!archived && onMove ? <button className="agent-session-icon-button" type="button" title={t('agent.sessions.move')} aria-label={t('agent.sessions.moveName', { title: session.title })} onClick={() => onMove(session)}><OutlineIcon name="folder" /></button> : null}
+                    {archived ? <button className="agent-session-icon-button" type="button" title={t('agent.workspace.restoreChat')} aria-label={t('agent.sessions.restoreName', { title: session.title })} onClick={() => onRestore?.(session)}><OutlineIcon name="archive-restore" /></button> : null}
                     <button
-                      aria-label={`${archived ? '永久删除' : '归档'} ${session.title}`}
+                      aria-label={t(archived ? 'agent.sessions.permanentDeleteName' : 'agent.sessions.archiveName', { title: session.title })}
                       className="agent-session-icon-button"
                       onClick={() => archived ? onDelete(session) : onArchive?.(session)}
                       disabled={['running', 'preparing', 'awaiting_approval', 'awaiting_interaction'].includes(session.lastRunStatus || '')}
-                      title={archived ? '永久删除' : '归档'}
+                      title={archived ? t('agent.sessions.permanentDelete') : t('agent.sessions.archive')}
                       type="button"
                     >
                       <OutlineIcon name={archived ? 'trash' : 'archive'} />
@@ -471,7 +474,7 @@ export default function AgentSessionManager({
               onClick={onLoadMore}
               type="button"
             >
-              {loadingMore ? <Spin size="small" /> : '加载更多'}
+              {loadingMore ? <Spin size="small" /> : t('agent.sessions.loadMore')}
             </button>
           ) : null}
         </div>

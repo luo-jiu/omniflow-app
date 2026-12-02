@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 
 type EmbeddedBrowserResourceBulkBarProps = {
@@ -38,17 +39,20 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
   sameNameHiddenCount,
   selectedCount,
   selectedMergeableCount,
-}) => (
+}) => {
+  const { t } = useI18n();
+  return (
   <div className="resource-bulk-bar">
     <div className="resource-bulk-summary">
       <span>
-        已选 {selectedCount} 条
-        {selectedMergeableCount ? `，可合并 ${selectedMergeableCount} 条` : ''}
+        {selectedMergeableCount
+          ? t('capture.bulk.selectionWithMerge', { count: selectedCount, mergeable: selectedMergeableCount })
+          : t('capture.bulk.selection', { count: selectedCount })}
       </span>
       <span className="resource-bulk-status">
         {selectedCount
-          ? canMerge ? '已选中可合并的音视频' : '合并需要正好 2 条可合并媒体'
-          : '选择资源后可复制、下载或合并'}
+          ? canMerge ? t('capture.bulk.pair') : t('capture.bulk.needsPair')
+          : t('capture.bulk.help')}
       </span>
     </div>
     <div className="resource-bulk-actions">
@@ -58,7 +62,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!hasResources}
         onClick={onSelectAll}
       >
-        全选
+        {t('capture.bulk.all')}
       </button>
       <button
         type="button"
@@ -66,7 +70,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!hasResources}
         onClick={onInvertSelection}
       >
-        反选
+        {t('capture.bulk.invert')}
       </button>
       <button
         type="button"
@@ -74,7 +78,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!selectedCount}
         onClick={onClearSelection}
       >
-        取消
+        {t('capture.bulk.clear')}
       </button>
       <button
         type="button"
@@ -82,7 +86,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!selectedCount}
         onClick={onCopySelected}
       >
-        复制已选
+        {t('capture.bulk.copy')}
       </button>
       <button
         type="button"
@@ -90,7 +94,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!selectedCount}
         onClick={onDownloadSelected}
       >
-        下载已选
+        {t('capture.bulk.download')}
       </button>
       <button
         type="button"
@@ -98,7 +102,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!selectedCount}
         onClick={onProcessSelected}
       >
-        处理已选
+        {t('capture.bulk.process')}
       </button>
       <button
         type="button"
@@ -106,7 +110,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={disabled || !canMerge}
         onClick={onMergeSelected}
       >
-        合并已选
+        {t('capture.bulk.merge')}
       </button>
       <button
         type="button"
@@ -114,7 +118,7 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         disabled={!hasResources}
         onClick={onToggleExpandAll}
       >
-        {hasExpandedResources ? '收起全部' : '展开全部'}
+        {hasExpandedResources ? t('capture.bulk.collapse') : t('capture.bulk.expand')}
       </button>
       <button
         type="button"
@@ -122,11 +126,12 @@ const EmbeddedBrowserResourceBulkBar: React.FC<EmbeddedBrowserResourceBulkBarPro
         onClick={onToggleDedupeSameName}
       >
         {dedupeSameName && sameNameHiddenCount > 0
-          ? `筛除同名同大小 ${sameNameHiddenCount}`
-          : '筛除同名同大小'}
+          ? t('capture.bulk.deduped', { count: sameNameHiddenCount })
+          : t('capture.bulk.dedupe')}
       </button>
     </div>
   </div>
-);
+  );
+};
 
 export default EmbeddedBrowserResourceBulkBar;

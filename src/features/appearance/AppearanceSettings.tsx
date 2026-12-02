@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { ThemeButton } from '@/components/ui/theme-foundation';
@@ -166,10 +167,11 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
   showHeading?: boolean;
 }) {
   const controls = useContext(AppearanceControlContext);
+  const { t } = useI18n();
   const view = useContext(AppearanceViewContext);
   const activePreview = useRef<ThemeOperationToken | null>(null);
   const id = useId();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<'shell.appearance.invalid' | 'shell.appearance.saveFailed' | null>(null);
   const cancel = controls?.cancel;
   useEffect(() => () => { if (activePreview.current) cancel?.(activePreview.current); }, [cancel]);
   if (!controls || !view) return null;
@@ -188,9 +190,9 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
   const preview = (selection: ThemeSelection) => {
     try {
       activePreview.current = controls.preview(selection);
-      setError('');
+      setError(null);
     } catch {
-      setError('外观设置无效，请重试。');
+      setError('shell.appearance.invalid');
     }
   };
 
@@ -200,17 +202,17 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
     activePreview.current = null;
     const modeChanged = selected.mode !== controls.committedMode;
     if (controls.confirm(token)) {
-      setError('');
+      setError(null);
       if (modeChanged) onModeSaved(selected.mode);
     } else {
-      setError('保存失败，已恢复上次保存的外观。请重试。');
+      setError('shell.appearance.saveFailed');
     }
   };
 
   const cancelPreview = () => {
     if (activePreview.current) controls.cancel(activePreview.current);
     activePreview.current = null;
-    setError('');
+    setError(null);
   };
 
   const previewAccent = (color: string) => preview({
@@ -227,28 +229,28 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
   });
 
   return (
-    <Panel aria-label="外观设置">
-      {showHeading && <h3>外观</h3>}
-      <AppearanceRow id={modeId} title="显示模式" detail="选择固定的明暗模式，或随系统切换。">
+    <Panel aria-label={t('shell.appearance.panel')}>
+      {showHeading && <h3>{t('shell.appearance.heading')}</h3>}
+      <AppearanceRow id={modeId} title={t('shell.appearance.mode')} detail={t('shell.appearance.modeDescription')}>
         <AppearanceSelect id={modeId} value={selected.mode} onChange={mode => preview({ ...selected, mode: mode as ThemeSelection['mode'] })}>
-          <option value="system">跟随系统</option>
-          <option value="light">亮色</option>
-          <option value="dark">暗色</option>
+          <option value="system">{t('shell.appearance.system')}</option>
+          <option value="light">{t('shell.appearance.light')}</option>
+          <option value="dark">{t('shell.appearance.dark')}</option>
         </AppearanceSelect>
       </AppearanceRow>
-      <AppearanceRow id={paletteId} title="界面配色" detail="用于界面背景、按钮和选中状态。">
+      <AppearanceRow id={paletteId} title={t('shell.appearance.colors')} detail={t('shell.appearance.colorsDescription')}>
         <AppearanceSelect id={paletteId} value={selected.colorThemeId} onChange={colorThemeId => preview({ ...selected, colorThemeId })}>
-          {missingColor && <option value={selected.colorThemeId}>不可用的主题</option>}
-          {BUILT_IN_COLOR_THEMES.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+          {missingColor && <option value={selected.colorThemeId}>{t('shell.appearance.unavailableTheme')}</option>}
+          {BUILT_IN_COLOR_THEMES.map(item => <option value={item.id} key={item.id}>{t(item.nameKey)}</option>)}
         </AppearanceSelect>
       </AppearanceRow>
-      <AppearanceRow id={iconsId} title="文件和文件夹图标" detail="简约线条各款共用文件图标，文件夹可选不同的描边和底色。">
+      <AppearanceRow id={iconsId} title={t('shell.appearance.icons')} detail={t('shell.appearance.iconsDescription')}>
         <AppearanceSelect id={iconsId} value={selected.iconThemeId} onChange={iconThemeId => preview({ ...selected, iconThemeId })}>
-          {missingIcons && <option value={selected.iconThemeId}>不可用的图标包</option>}
-          {BUILT_IN_ICON_THEMES.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+          {missingIcons && <option value={selected.iconThemeId}>{t('shell.appearance.unavailableIcons')}</option>}
+          {BUILT_IN_ICON_THEMES.map(item => <option value={item.id} key={item.id}>{t(item.nameKey)}</option>)}
         </AppearanceSelect>
       </AppearanceRow>
-      <AppearanceRow id={accentId} title="强调色" detail="用于主要按钮、链接和焦点边框。">
+      <AppearanceRow id={accentId} title={t('shell.appearance.accent')} detail={t('shell.appearance.accentDescription')}>
         <div className="appearance-color-control">
           <span className="appearance-swatch" aria-hidden="true" style={{ backgroundColor: accentColor }} />
           <span aria-hidden="true">{accentColor.toUpperCase()}</span>
@@ -263,7 +265,7 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
       </AppearanceRow>
 
       {(missingColor || missingIcons) && (
-        <p className="appearance-status" role="status">已选外观不可用，当前显示内置外观。可重新选择或恢复默认。</p>
+        <p className="appearance-status" role="status">{t('shell.appearance.fallback')}</p>
       )}
       <footer className="appearance-footer">
         {onOpenPreview && (
@@ -273,19 +275,19 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
             aria-describedby={id + '-status'}
             disabled={isPreviewing}
           >
-            主题预览
+            {t('shell.appearance.preview')}
           </ThemeButton>
         )}
         <div className="appearance-actions">
-          <ThemeButton $variant="quiet" onClick={() => preview(defaultSelection('system'))}>恢复默认</ThemeButton>
-          <ThemeButton onClick={cancelPreview} disabled={!canApply}>取消预览</ThemeButton>
-          <ThemeButton $variant="primary" onClick={savePreview} disabled={!canApply}>保存外观</ThemeButton>
+          <ThemeButton $variant="quiet" onClick={() => preview(defaultSelection('system'))}>{t('shell.appearance.restore')}</ThemeButton>
+          <ThemeButton onClick={cancelPreview} disabled={!canApply}>{t('shell.appearance.cancel')}</ThemeButton>
+          <ThemeButton $variant="primary" onClick={savePreview} disabled={!canApply}>{t('shell.appearance.save')}</ThemeButton>
         </div>
       </footer>
       <p id={id + '-status'} className="appearance-status" role="status">
-        {isPreviewing ? '正在预览。保存或取消后可打开主题预览。' : '改动会即时预览，保存后在本机当前账号保留。'}
+        {isPreviewing ? t('shell.appearance.previewing') : t('shell.appearance.idle')}
       </p>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{t(error)}</p>}
       <MinimalFolderPreviews colorThemeId={selected.colorThemeId} />
     </Panel>
   );

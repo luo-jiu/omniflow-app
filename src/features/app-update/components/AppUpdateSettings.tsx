@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getNumberFormatter, type Translate } from '@/shared/i18n';
 import React from 'react';
 import { Button, Toast } from '@douyinfe/semi-ui';
 import { IconDownload, IconRestart } from '@douyinfe/semi-icons';
@@ -23,33 +25,34 @@ const INITIAL_SNAPSHOT: AppUpdateSnapshot = {
   supported: false,
 };
 
-function resolveStatusText(snapshot: AppUpdateSnapshot): string {
-  if (snapshot.message) return snapshot.message;
+function resolveStatusText(snapshot: AppUpdateSnapshot, t: Translate): string {
+
   switch (snapshot.status) {
     case 'checking':
-      return '正在检查更新';
+      return t('desktop.update.checking');
     case 'up-to-date':
-      return '当前已经是最新版本';
+      return t('desktop.update.latest');
     case 'available':
-      return `发现新版本 v${snapshot.availableVersion}`;
+      return t('desktop.update.newVersion', { version: snapshot.availableVersion ?? '' });
     case 'downloading':
-      return `正在下载 v${snapshot.availableVersion}`;
+      return t('desktop.update.downloadingVersion', { version: snapshot.availableVersion ?? '' });
     case 'verifying':
-      return `正在校验 v${snapshot.availableVersion}`;
+      return t('desktop.update.verifyingVersion', { version: snapshot.availableVersion ?? '' });
     case 'downloaded':
-      return `v${snapshot.availableVersion} 已准备完成`;
+      return t('desktop.update.readyVersion', { version: snapshot.availableVersion ?? '' });
     case 'installing':
-      return '正在退出并安装更新';
+      return t('desktop.update.installingMessage');
     case 'error':
-      return '更新失败，请重试';
+      return t('desktop.update.failed');
     case 'disabled':
-      return '当前构建未启用应用内更新';
+      return t('desktop.update.disabled');
     default:
-      return '可以检查是否有新版本';
+      return t('desktop.update.idle');
   }
 }
 
 const AppUpdateSettings: React.FC = () => {
+  const { t, locale } = useI18n();
   const [snapshot, setSnapshot] = React.useState<AppUpdateSnapshot>(INITIAL_SNAPSHOT);
 
   React.useEffect(() => {
@@ -78,28 +81,29 @@ const AppUpdateSettings: React.FC = () => {
       }
       setSnapshot(await checkForAppUpdate());
     } catch (error: any) {
-      Toast.error(error?.message || '更新操作失败');
+      Toast.error((locale === 'zh-CN' && error?.message) || t('desktop.update.actionFailed'));
     }
-  }, [snapshot.status]);
+  }, [locale, snapshot.status, t]);
 
   const busy = snapshot.status === 'checking'
     || snapshot.status === 'downloading'
     || snapshot.status === 'verifying'
     || snapshot.status === 'installing';
   const progressPercent = Math.max(0, Math.min(100, snapshot.progress?.percent ?? 0));
+  const progressLabel = getNumberFormatter(locale, { style: 'percent' }).format(progressPercent / 100);
   const actionLabel = snapshot.status === 'available'
-    ? '下载更新'
+    ? t('desktop.update.download')
     : snapshot.status === 'downloaded'
-      ? '重启并安装'
+      ? t('desktop.update.restart')
       : snapshot.status === 'checking'
-        ? '检查中'
+        ? t('desktop.update.checkingAction')
         : snapshot.status === 'downloading'
-          ? `${Math.round(progressPercent)}%`
+          ? progressLabel
           : snapshot.status === 'verifying'
-            ? '校验中'
+            ? t('desktop.update.verifyingAction')
             : snapshot.status === 'installing'
-              ? '安装中'
-              : '检查更新';
+              ? t('desktop.update.installingAction')
+              : t('desktop.update.check');
   const actionIcon = snapshot.status === 'available'
     ? <IconDownload />
     : snapshot.status === 'downloaded'
@@ -109,12 +113,12 @@ const AppUpdateSettings: React.FC = () => {
   return (
     <div className="setting-item app-update-setting">
       <div className="app-update-copy">
-        <div className="setting-title">软件更新</div>
+        <div className="setting-title">{t('desktop.update.title')}</div>
         <div className={`setting-desc ${snapshot.status === 'error' ? 'is-error' : ''}`}>
-          {resolveStatusText(snapshot)}
+          {(locale === 'zh-CN' && snapshot.status === 'error' && snapshot.message) || resolveStatusText(snapshot, t)}
         </div>
         {snapshot.status === 'downloading' ? (
-          <div className="app-update-progress" aria-label={`更新下载进度 ${Math.round(progressPercent)}%`}>
+          <div className="app-update-progress" aria-label={t('desktop.update.progress', { percent: progressLabel })}>
             <span style={{ width: `${progressPercent}%` }} />
           </div>
         ) : null}

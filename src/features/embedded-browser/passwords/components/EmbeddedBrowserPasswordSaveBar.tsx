@@ -1,3 +1,4 @@
+import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { IconClose } from '@douyinfe/semi-icons'
@@ -20,6 +21,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
   username,
   onDismiss,
 }: EmbeddedBrowserPasswordSaveBarProps) {
+  const { t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [saving, setSaving] = React.useState(false)
 
@@ -27,29 +29,29 @@ export default function EmbeddedBrowserPasswordSaveBar({
     setSaving(true)
     try {
       await saveCapturedCredential(credentialRequestId)
-      Toast.success('密码已保存')
+      Toast.success(feedbackText('browser-settings.passwords.saved'))
       onDismiss()
-    } catch (err: any) {
-      Toast.error(err?.message || '保存失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.saveFailed'))
     } finally {
       setSaving(false)
     }
-  }, [Toast, credentialRequestId, onDismiss])
+  }, [feedbackText, Toast, credentialRequestId, onDismiss])
 
   const handleBlacklist = React.useCallback(async () => {
     try {
       await blacklistPasswordDomain(domain)
-      Toast.info(`不再提示保存 ${domain} 的密码`)
+      Toast.info(feedbackText('browser-settings.passwords.blockSite', { domain }))
       onDismiss()
-    } catch (err: any) {
-      Toast.error(err?.message || '操作失败')
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.blockFailed'))
     }
-  }, [Toast, domain, onDismiss])
+  }, [feedbackText, Toast, domain, onDismiss])
 
   return (
     <SaveBarContainer>
       <div className="save-bar-text">
-        要保存 <strong>{domain}</strong> 的密码吗？用户名：<strong>{username}</strong>
+        {t('browser-settings.passwords.savePrompt', { domain, username })}
       </div>
       <div className="save-bar-actions">
         <button
@@ -58,7 +60,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
           onClick={handleSave}
           disabled={saving}
         >
-          保存
+          {t('browser-settings.passwords.save')}
         </button>
         <button
           type="button"
@@ -66,13 +68,13 @@ export default function EmbeddedBrowserPasswordSaveBar({
           onClick={handleBlacklist}
           disabled={saving}
         >
-          不再提示
+          {t('browser-settings.passwords.never')}
         </button>
         <button
           type="button"
           className="save-bar-btn-close"
           onClick={onDismiss}
-          aria-label="关闭"
+          aria-label={t('browser-settings.shared.close')}
         >
           <IconClose size="small" />
         </button>
@@ -100,10 +102,6 @@ const SaveBarContainer = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-
-    strong {
-      font-weight: 600;
-    }
   }
 
   .save-bar-actions {

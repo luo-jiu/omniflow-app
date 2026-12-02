@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import { getNumberFormatter } from '@/shared/i18n';
 import React from 'react';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import styled, { keyframes } from 'styled-components';
@@ -221,12 +223,14 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
   dockLeft?: boolean; onMoveRight?: () => void; onMoveLeft?: () => void; layoutMotionPending?: boolean;
   layoutTargetWidth?: number;
 }) {
+  const { locale, t } = useI18n();
+  const numbers = getNumberFormatter(locale);
   const workspaceActive = React.useContext(WorkspaceVisibilityContext);
   const [closedGroups, setClosedGroups] = React.useState<Record<string, boolean>>(
     () => loadAgentSessionGroupCollapse(storageKey),
   );
   const [visibleCounts, setVisibleCounts] = React.useState<Record<string, number>>({});
-  const sections = React.useMemo(() => directory ? [{ id: null, name: '未分组', count: directory.ungroupedCount },
+  const sections = React.useMemo(() => directory ? [{ id: null, name: null, count: directory.ungroupedCount },
     ...directory.groups.map(group => ({ id: group.id, name: group.name, count: group.sessionCount }))] : [], [directory]);
   const groupOpen = React.useCallback((id: string | null) =>
     !(closedGroups[agentGroupPageKey(id)] ?? !(id === null || id === currentGroupId)), [closedGroups, currentGroupId]);
@@ -450,9 +454,10 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
     }
   };
 
-  const sessionList = React.useMemo(() => <div className="peek-list" role="region" tabIndex={0} aria-label="最近会话">
-    {error ? <button className="peek-more" onClick={onRetry} type="button">{error} · 重试</button> : null}
+  const sessionList = React.useMemo(() => <div className="peek-list" role="region" tabIndex={0} aria-label={t('agent.sessions.recent')}>
+    {error ? <button className="peek-more" onClick={onRetry} type="button">{t('agent.sessions.retryError', { error })}</button> : null}
     {directory ? sections.map(section => {
+      const name = section.name ?? t('agent.sessions.ungrouped');
       const key = agentGroupPageKey(section.id);
       const page = pages[key];
       const visibleCount = visibleCounts[key] || SESSION_REVEAL_STEP;
@@ -461,10 +466,10 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
       return <section className="peek-group" key={key}>
         <div className="peek-group-head">
           <button className="peek-group-toggle" type="button" aria-expanded={expanded} onClick={() => toggleGroup(section.id)}>
-            <OutlineIcon name={expanded ? 'folder-open' : 'folder'} /><span className="peek-group-name" title={section.name}>{section.name}</span><span className="peek-group-count">{section.count}</span>
+            <OutlineIcon name={expanded ? 'folder-open' : 'folder'} /><span className="peek-group-name" title={name}>{name}</span><span className="peek-group-count">{numbers.format(section.count)}</span>
           </button>
-          <button className="peek-inline" type="button" disabled={busy} aria-label={`在${section.name}新建会话`} title="新建会话" onClick={() => onNewInGroup?.(section.id)}><OutlineIcon name="conversation-plus" variant="rounded" /></button>
-          {section.id ? <button className="peek-inline" type="button" aria-label={`${section.name}设置`} title="会话组设置" onClick={() => {
+          <button className="peek-inline" type="button" disabled={busy} aria-label={t('agent.sessions.newInGroup', { group: name })} title={t('agent.workspace.newChat')} onClick={() => onNewInGroup?.(section.id)}><OutlineIcon name="conversation-plus" variant="rounded" /></button>
+          {section.id ? <button className="peek-inline" type="button" aria-label={t('agent.sessions.groupSettingsName', { group: name })} title={t('agent.sessions.groupSettings')} onClick={() => {
             const group = directory.groups.find(item => item.id === section.id); if (group) onEditGroup?.(group);
           }}><OutlineIcon name="settings" variant="rounded" /></button> : null}
         </div>
@@ -476,23 +481,23 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
                 <OutlineIcon name="conversation" variant="rounded" inheritColor />
                 <span className="peek-title" title={session.title}>{session.title}</span>
               </button>
-              <button className="peek-inline peek-archive" type="button" title="归档" aria-label={`归档 ${session.title}`}
+              <button className="peek-inline peek-archive" type="button" title={t('agent.sessions.archive')} aria-label={t('agent.sessions.archiveName', { title: session.title })}
                 disabled={['running', 'preparing', 'awaiting_approval', 'awaiting_interaction'].includes(session.lastRunStatus || '') || (busy && session.id === activeSessionId)}
                 onClick={() => onArchive?.(session)}><OutlineIcon name="archive" variant="rounded" /></button>
               </div></div>
             </div>)}
-            {!page || page.loading ? <span className="peek-meta">正在加载…</span> : null}
-            {page?.error ? <button className="peek-more" type="button" onClick={() => onLoadGroup?.(section.id, Boolean(page.nextCursor))}>{page.error} · 重试</button> : null}
+            {!page || page.loading ? <span className="peek-meta">{t('agent.sessions.loading')}</span> : null}
+            {page?.error ? <button className="peek-more" type="button" onClick={() => onLoadGroup?.(section.id, Boolean(page.nextCursor))}>{t('agent.sessions.retryError', { error: page.error })}</button> : null}
             {entries.length > visibleCount || page?.nextCursor ? <button className="peek-more" type="button" disabled={page?.loading}
               onClick={() => {
                 const nextCount = Math.min(visibleCount, entries.length) + SESSION_REVEAL_STEP;
                 setVisibleCounts(current => ({ ...current, [key]: nextCount }));
                 if (nextCount > entries.length && page?.nextCursor) onLoadGroup?.(section.id, true);
-              }}>展开更多</button> : null}
+              }}>{t('agent.sessions.more')}</button> : null}
           </div>
         </div>
       </section>;
-    }) : sessions.length === 0 ? <div className="peek-meta peek-empty">{loading ? '正在加载…' : '暂无会话'}</div> : sessions.map(session => (
+    }) : sessions.length === 0 ? <div className="peek-meta peek-empty">{loading ? t('agent.sessions.loading') : t('agent.sessions.empty')}</div> : sessions.map(session => (
       <div className="peek-row" key={session.id} aria-current={session.id === activeSessionId || undefined}>
         <button className="peek-open" type="button" disabled={busy} onClick={() => { close(); onOpen(session); }}>
           <OutlineIcon name="conversation" variant="rounded" inheritColor />
@@ -501,7 +506,7 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
       </div>
     ))}
   </div>, [activeSessionId, busy, close, directory, error, groupOpen, loading, onArchive, onEditGroup,
-    onLoadGroup, onNewInGroup, onOpen, onRetry, pages, sections, sessions, toggleGroup, visibleCounts]);
+    numbers, onLoadGroup, onNewInGroup, onOpen, onRetry, pages, sections, sessions, t, toggleGroup, visibleCounts]);
 
   const renderCard = (side: DirectorySide) => {
     const isLeft = side === 'left';
@@ -523,7 +528,7 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
       aria-hidden={!surfaceVisible}
       {...(surfaceVisible ? {} : { inert: '' })}
       role={floating ? 'dialog' : undefined}
-      aria-label="会话目录"
+      aria-label={t('agent.sessions.directory')}
       aria-busy={loading}
       data-floating={floating}
       data-dragging={Boolean(surfaceDrag || transfer)}
@@ -574,7 +579,7 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
         onPointerCancel={finishDrag}
         onLostPointerCapture={settleDrag}
       >
-        <span className="peek-drag-label" role="button" tabIndex={0} aria-label="移动会话目录" title="拖动会话目录"
+        <span className="peek-drag-label" role="button" tabIndex={0} aria-label={t('agent.sessions.moveDirectory')} title={t('agent.sessions.dragDirectory')}
           onKeyDown={event => {
             if (!surfaceVisible || !workspaceActive || layoutMotionPending) return;
             if (dockedLeft && event.key === 'ArrowRight') {
@@ -595,18 +600,18 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
             if (top === null) return;
             event.preventDefault();
             setPreferredTop(clampAgentDirectoryPanelPosition(0, top, geometry.width, geometry.height, panelHeight).top);
-          }}>会话目录</span>
-        <span className="peek-count">{total} 个会话</span>
-        {onCreateGroup ? <button className="peek-inline" type="button" title="新建会话组" aria-label="新建会话组" onClick={onCreateGroup}><OutlineIcon name="folder-plus" variant="rounded" /></button> : null}
-        {floating ? <button className="peek-close" type="button" aria-label="收起会话目录" title="收起会话目录" onClick={() => close()}><OutlineIcon name={isLeft ? 'back' : 'forward'} /></button> : null}
+          }}>{t('agent.sessions.directory')}</span>
+        <span className="peek-count">{t('agent.sessions.count', { count: total })}</span>
+        {onCreateGroup ? <button className="peek-inline" type="button" title={t('agent.sessions.newGroup')} aria-label={t('agent.sessions.newGroup')} onClick={onCreateGroup}><OutlineIcon name="folder-plus" variant="rounded" /></button> : null}
+        {floating ? <button className="peek-close" type="button" aria-label={t('agent.sessions.closeDirectory')} title={t('agent.sessions.closeDirectory')} onClick={() => close()}><OutlineIcon name={isLeft ? 'back' : 'forward'} /></button> : null}
       </div>
       {sessionList}
       <div className="peek-foot">
-        <button className="peek-action" type="button" onClick={onManage}><OutlineIcon name="conversation" variant="rounded" />会话管理</button>
-        <button className="peek-action" type="button" disabled={busy} onClick={() => { close(); onNew(); }}><OutlineIcon name="conversation-plus" variant="rounded" />新建会话</button>
-        {onArchives ? <button className="peek-action" type="button" onClick={onArchives}><OutlineIcon name="archive" variant="rounded" />归档</button> : null}
+        <button className="peek-action" type="button" onClick={onManage}><OutlineIcon name="conversation" variant="rounded" />{t('agent.sessions.manage')}</button>
+        <button className="peek-action" type="button" disabled={busy} onClick={() => { close(); onNew(); }}><OutlineIcon name="conversation-plus" variant="rounded" />{t('agent.workspace.newChat')}</button>
+        {onArchives ? <button className="peek-action" type="button" onClick={onArchives}><OutlineIcon name="archive" variant="rounded" />{t('agent.sessions.archive')}</button> : null}
         <button className="peek-action peek-memory" type="button" disabled={busy} onClick={onMemories}
-          aria-label="长期记忆" title="长期记忆"><OutlineIcon name="bookmark" /></button>
+          aria-label={t('agent.sessions.memories')} title={t('agent.sessions.memories')}><OutlineIcon name="bookmark" /></button>
       </div>
     </Card>;
   };
@@ -620,11 +625,11 @@ export default function AgentSessionPeek({ sessions, total, activeSessionId, loa
       aria-hidden={!compact || open}
       tabIndex={compact && !open ? 0 : -1}
       type="button"
-      aria-label="会话目录"
+      aria-label={t('agent.sessions.directory')}
       aria-controls={dockedLeft ? `${cardId}-left` : cardId}
       aria-expanded={compact && open}
       aria-haspopup="dialog"
-      title="会话目录（可上下拖动）"
+      title={t('agent.sessions.dragBubble')}
       style={{ top: bubbleTop }}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary || !compact || open || !workspaceActive || layoutMotionPending) return;

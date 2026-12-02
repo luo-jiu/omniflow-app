@@ -1,0 +1,9 @@
+{
+  "common.cancel": "Cancel",
+  "common.contextMenu": "Context menu",
+  "common.closeTab": "Close tab",
+  "common.moreTabs": "More tabs",
+  "common.retry": "Retry",
+  "common.tags": "Tags: {names}",
+  "common.unavailable": "This information is unavailable"
+}

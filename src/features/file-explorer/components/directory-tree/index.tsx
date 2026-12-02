@@ -4,7 +4,7 @@ import { isNamespacedContributionId } from '@/features/extensions/contribution-r
 import { pluginManagementApi } from '@/service/plugins/plugin-management.api';
 import { getPluginCommandMenuItems, resolvePluginCommandMenuAction } from '@/features/plugin-commands/command-menu';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
-import React, { ReactNode, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import React, { ReactNode, useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
@@ -29,6 +29,10 @@ import {
 import { buildFileFullName, splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
 import { validateWindowsLikeFileName } from '@/utils/windowsFileName';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { getTranslator, type Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { localizeApiError } from '@/service/request/localize-api-error';
 import { resolveTreeRefreshTargetId } from '../../utils/tree-refresh-target';
 import { formatLibraryPath } from '../../utils/library-path';
 import { useFileViewer } from '@/hooks/useFileViewer';
@@ -74,6 +78,7 @@ import { findLoadedTreeLocatePath, resolveTreeLocatePath } from './utils/tree-lo
 import type { OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
+import { BUILT_IN_TYPE_LABELS, parseSetBuiltInTypeAction } from './context-menu/directory-mode-actions';
 import { isAllowedWorkspaceTabAction, isTabNodeAction } from './context-menu/directory-menu-items';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import type {
@@ -198,17 +203,6 @@ interface DragPreviewNodeData {
 const TREE_DRAG_PREVIEW_ATTR = 'data-omniflow-tree-drag-preview';
 const TREE_LOCATE_ROW_TIMEOUT_MS = 2000;
 
-const TREE_EXPAND_ICON = (
-  <span
-    className="tree-expand-icon"
-    role="button"
-    aria-label="展开或折叠目录"
-    onDoubleClick={containTreeExpandDoubleClick}
-  >
-    <IconChevronRightStroked className="tree-expand-icon-glyph" aria-hidden="true" />
-  </span>
-);
-
 const EMPTY_TREE_ICON = <></>;
 
 function removeStaleTreeDragPreviews() {
@@ -273,6 +267,12 @@ export default function DirectoryTree({
   browserModeOpen = false,
 }: DirectoryTreeProps) {
   const { closeTabByNodeId, tabs } = useFileViewer();
+  const { t } = useI18n();
+  const treeExpandIcon = useMemo(() => (
+    <span className="tree-expand-icon" role="button" aria-label={t('files.tree.expandOrCollapse')} onDoubleClick={containTreeExpandDoubleClick}>
+      <IconChevronRightStroked className="tree-expand-icon-glyph" aria-hidden="true" />
+    </span>
+  ), [t]);
   const appearance = useContext(AppearanceViewContext);
   const viewerAccountScope = useViewerAccountScope();
   const [sectionOpen, setSectionOpen] = useState(true);
@@ -367,7 +367,7 @@ export default function DirectoryTree({
     if (ROOT_PARENT_ID !== null) {
       return ROOT_PARENT_ID;
     }
-    Toast.warning('目录根节点初始化中，请稍后重试');
+    Toast.warning(t('files.feedback.rootPending'));
     return null;
   };
 
@@ -405,7 +405,7 @@ export default function DirectoryTree({
 
   const handleDownloadNode = async (node: any) => {
     if (!node) {
-      Toast.warning('请选择要下载的节点');
+      Toast.warning(t('files.feedback.chooseDownload'));
       return;
     }
 
@@ -421,7 +421,7 @@ export default function DirectoryTree({
       const fileName = buildNodeFileName(node) || `file-${node.id}`;
       const fileLink = await getFileLink(Number(node.id), libraryId);
       await downloadUrlToDesktopPath(fileLink, targetDirectory, fileName);
-      Toast.success(`下载完成：${fileName}`);
+      Toast.success(t('files.feedback.downloaded', { name: fileName }));
       return;
     }
 
@@ -469,7 +469,7 @@ export default function DirectoryTree({
     };
 
     await downloadSubtree(rootNodeId, rootRelativePath);
-    Toast.success(`下载完成：${folderName}`);
+    Toast.success(t('files.feedback.downloaded', { name: folderName }));
   };
 
   React.useLayoutEffect(() => {
@@ -628,7 +628,7 @@ export default function DirectoryTree({
     } catch (error) {
       if (!isCurrent()) return;
       runtimeLogger.warn('目录树定位节点失败:', error);
-      Toast.warning('无法在目录树中找到该节点，请稍后重试');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('files.feedback.locateMissing'));
     }
   }, [ROOT_PARENT_ID, allowRawOpen, ensureTreeChildForLocate, expandTreePathForLocate, libraryId, loadData, revealSidePanel]);
 
@@ -642,9 +642,8 @@ export default function DirectoryTree({
     } catch (error) {
       // Semi 只在加载 Promise 完成时清除转圈。加载状态仍由树数据决定，下次可重试。
       runtimeLogger.warn('展开目录失败:', error);
-      Toast.error(error instanceof Error && error.message
-        ? `展开目录失败：${error.message}`
-        : '展开目录失败，请重试');
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(error, t, t('files.feedback.expandFailed')));
     }
   };
 
@@ -723,7 +722,7 @@ export default function DirectoryTree({
       if (locateRequestRef.current !== pendingLocate.requestId) return;
       locateRequestRef.current += 1;
       setPendingLocate(null);
-      Toast.warning('目标未能显示在目录树中，请稍后重试');
+      Toast.warning(getTranslator(getCurrentAppLanguage())('files.feedback.locateNotShown'));
     }, TREE_LOCATE_ROW_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [pendingLocate]);
@@ -1024,7 +1023,7 @@ export default function DirectoryTree({
 
   const notifyExternalUploadBlocked = (reason: ExternalUploadResolution['blockedReason']) => {
     if (reason === 'archive') {
-      Toast.warning('归档模式目录不支持拖拽上传，请使用右键上传');
+      Toast.warning(t('files.feedback.archiveDragUpload'));
     }
   };
 
@@ -1090,14 +1089,14 @@ export default function DirectoryTree({
     const dragNode = info?.dragNode as any;
     const dropNode = info?.node as any;
     if (!dragNode || !dropNode) {
-      Toast.error('拖拽数据异常');
+      Toast.error(t('files.feedback.dragDataInvalid'));
       cancelDragMove();
       return;
     }
 
     const dropNodeId = Number(dropNode.id);
     if (!Number.isFinite(dropNodeId)) {
-      Toast.error('拖拽节点数据异常');
+      Toast.error(t('files.feedback.dragNodeInvalid'));
       cancelDragMove();
       return;
     }
@@ -1120,7 +1119,7 @@ export default function DirectoryTree({
         : (Number.isFinite(draggedNodeId) && draggedNodeId > 0 ? [draggedNodeId] : selectedNodeIds),
     ).map(node => Number(node.id));
     if (activeSelectionIds.length === 0) {
-      Toast.warning('请选择要移动的节点');
+      Toast.warning(t('files.feedback.chooseMove'));
       cancelDragMove();
       return;
     }
@@ -1147,7 +1146,7 @@ export default function DirectoryTree({
     } else {
       const dropNodeIsFolder = dropNode.isLeaf !== true;
       if (!dropNodeIsFolder) {
-        Toast.warning('请拖到文件夹上，或拖到节点间隙进行同级排序');
+        Toast.warning(t('files.feedback.dropOnFolder'));
         cancelDragMove();
         return;
       }
@@ -1166,7 +1165,7 @@ export default function DirectoryTree({
 
     const normalizedMoveNodes = normalizeMoveSelection(activeSelectionIds);
     if (normalizedMoveNodes.length === 0) {
-      Toast.warning('当前选中节点不可移动');
+      Toast.warning(t('files.feedback.cannotMoveSelected'));
       cancelDragMove();
       return;
     }
@@ -1177,7 +1176,7 @@ export default function DirectoryTree({
         continue;
       }
       if (newParentId === moveNodeId || isDescendantNodeById(newParentId, moveNodeId, parentMap)) {
-        Toast.warning('不能移动到自身或其子节点下');
+        Toast.warning(t('files.feedback.cannotMoveToDescendant'));
         cancelDragMove();
         return;
       }
@@ -1191,7 +1190,7 @@ export default function DirectoryTree({
       };
     }).filter(item => Number.isFinite(item.nodeId) && item.nodeId > 0);
     if (payloadItems.length === 0) {
-      Toast.error('节点名称异常，无法移动');
+      Toast.error(t('files.feedback.moveNameInvalid'));
       cancelDragMove();
       return;
     }
@@ -1207,11 +1206,11 @@ export default function DirectoryTree({
       if (onMoveSuccess && result.affectedParentIds.length > 0) {
         await onMoveSuccess({ affectedParentIds: result.affectedParentIds });
       }
-      Toast.success(payloadItems.length > 1 ? `已移动 ${payloadItems.length} 项` : '移动成功');
+      Toast.success(t(payloadItems.length > 1 ? 'files.feedback.movedMany' : 'files.feedback.movedOne', { count: payloadItems.length }));
       finishDragMove();
     } catch (error: any) {
       runtimeLogger.error('移动节点失败:', error);
-      Toast.error(error?.message || '移动失败');
+      Toast.error(localizeApiError(error, t, t('files.feedback.moveFailed')));
       cancelDragMove();
     } finally {
       dragDropPendingRef.current = false;
@@ -1371,7 +1370,7 @@ export default function DirectoryTree({
       : keys;
 
     if (blockedNewKeys.size > 0) {
-      Toast.info('该目录为内置类型，请右键选择“打开原始目录”');
+      Toast.info(t('files.feedback.rawFolderRequired'));
     }
 
     expandedKeysRef.current = filteredKeys;
@@ -1466,25 +1465,26 @@ export default function DirectoryTree({
 
   // 菜单行为
   const handleAction = async (action: string, node: any) => {
-    if (action === '复制路径' || action === '复制仓库路径' || action === '复制到' || action === '移动到') {
+    const t: Translate = (key, values) => getTranslator(getCurrentAppLanguage())(key, values);
+    if (action === 'copy-path' || action === 'copy-library-path' || action === 'copy-to' || action === 'move-to') {
       const source = node && findNodeByKey(treeDataRef.current, node.key);
       if (!source || source.id === ROOT_PARENT_ID) return;
       const backendScope = API_CONFIG.BASE_URL;
       const scope = menuScopeRef.current;
       const isCurrent = () => scope === menuScopeRef.current && API_CONFIG.BASE_URL === backendScope;
-      if (action === '复制路径' || action === '复制仓库路径') {
+      if (action === 'copy-path' || action === 'copy-library-path') {
         let path = buildNodeLogicalPath(treeDataRef.current, source, ROOT_PARENT_ID);
-        if (action === '复制仓库路径') {
+        if (action === 'copy-library-path') {
           const name = libraryTitle || (await fetchLibrary(libraryId)).name;
           if (!isCurrent()) return;
           path = formatLibraryPath(name, path);
         }
         await navigator.clipboard.writeText(path);
-        if (isCurrent()) Toast.success(action === '复制仓库路径' ? '已复制仓库路径' : '已复制相对路径');
+        if (isCurrent()) Toast.success(t(action === 'copy-library-path' ? 'files.feedback.copiedLibraryPath' : 'files.feedback.copiedRelativePath'));
         return;
       }
       if (!viewerAccountScope || !onPickFileDestination) return;
-      const operation = action === '复制到' ? 'copy' : 'move';
+      const operation = action === 'copy-to' ? 'copy' : 'move';
       const nodeId = source.id;
       const isFolder = resolveNodeType(source) === 'dir';
       const destination = await onPickFileDestination({
@@ -1502,7 +1502,9 @@ export default function DirectoryTree({
             libraryId, nodeId, parentId, conflictPolicy: 'auto_rename', ...(isFolder && { recursive: true }),
             ...(destination.libraryId !== libraryId && { targetLibraryId: destination.libraryId }),
           }, () => {
-            if (isCurrent()) Toast.info({ content: <>正在复制，<a href="#/transfer-center?tab=copy">查看进度</a></> });
+            if (isCurrent()) Toast.info({
+              content: <><span>{t('files.feedback.copying')} </span><a href="#/transfer-center?tab=copy">{t('files.feedback.viewCopyProgress')}</a></>,
+            });
           });
           notifyLibraryNodesMutated({
             ...mutationScope, libraryId: destination.libraryId, nodeId: result.node.id, parentId, affectedParentIds: [parentId],
@@ -1514,7 +1516,8 @@ export default function DirectoryTree({
             ...(crossLibrary && { targetLibraryId: destination.libraryId }),
           });
           if (result.movedCount !== 1 || !result.movedNodeIds.includes(nodeId)) {
-            throw new Error('移动回执无法确认，请检查目标目录');
+            Toast.error(t('files.feedback.movedUncertain'));
+            return;
           }
           if (crossLibrary && result.transferredNodeIds) {
             notifyLibraryFilesDeleted({ ...mutationScope, nodeIds: result.transferredNodeIds });
@@ -1524,30 +1527,33 @@ export default function DirectoryTree({
             notifyLibraryNodesMutated({ ...mutationScope, nodeId, parentId, affectedParentIds: result.affectedParentIds });
           }
         }
-        if (isCurrent()) Toast.success(`${operation === 'copy' ? '已复制到' : '已移动到'} ${destination.pathLabel}`);
+        if (isCurrent()) Toast.success(t(operation === 'copy' ? 'files.feedback.copiedTo' : 'files.feedback.movedTo', { path: destination.pathLabel }));
       } catch (error) {
         if (isCurrent() && error instanceof CopyCheckNeededError) {
-          Toast.warning({ content: <>复制结果待确认，<a href={error.href}>核对这次复制</a></>, duration: 8 });
+          Toast.warning({
+            content: <><span>{t('files.feedback.copyAwaitingCheck')} </span><a href={error.href}>{t('files.feedback.checkCopy')}</a></>,
+            duration: 8,
+          });
         } else if (isCurrent()) throw error;
       }
       return;
     }
 
-    if (action === '显示音频字幕文件' || action === '隐藏音频字幕文件') {
+    if (action === 'show-audio-subtitles' || action === 'hide-audio-subtitles') {
       if (!node || !onToggleAudioArchiveSubtitles) {
         return;
       }
       try {
-        await onToggleAudioArchiveSubtitles(node, action === '显示音频字幕文件');
-        Toast.success(action === '显示音频字幕文件' ? '已显示隐藏文件' : '已隐藏文件');
+        await onToggleAudioArchiveSubtitles(node, action === 'show-audio-subtitles');
+        Toast.success(t(action === 'show-audio-subtitles' ? 'files.feedback.hiddenFilesShown' : 'files.feedback.hiddenFilesHidden'));
       } catch (error: any) {
         runtimeLogger.error('切换音频字幕文件显示失败:', error);
-        Toast.error(error?.message || '切换隐藏文件失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.hiddenFilesFailed')));
       }
       return;
     }
 
-    if (action === '打开原始目录') {
+    if (action === 'open-raw-folder') {
       if (!node || String(node.type) === 'file') {
         return;
       }
@@ -1567,18 +1573,18 @@ export default function DirectoryTree({
           expandedKeysRef.current = nextExpandedKeys;
           onExpand(nextExpandedKeys);
         }
-        Toast.success('已打开原始目录');
+        Toast.success(t('files.feedback.rawFolderOpened'));
       } catch (error: any) {
         if (!isCurrent()) return;
         runtimeLogger.error('打开原始目录失败:', error);
-        Toast.error(error?.message || '打开原始目录失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.rawFolderFailed')));
       } finally {
         if (pendingOpens.get(node.key) === request) pendingOpens.delete(node.key);
       }
       return;
     }
 
-    if (action === '按名称排序') {
+    if (action === 'sort-by-name') {
       if (!node || String(node.type) === 'file') {
         return;
       }
@@ -1587,23 +1593,23 @@ export default function DirectoryTree({
         if (onMoveSuccess) {
           await onMoveSuccess({ affectedParentIds: [Number(node.id)] });
         }
-        Toast.success('已按名称排序');
+        Toast.success(t('files.feedback.sortedByName'));
       } catch (error: any) {
         runtimeLogger.error('按名称排序失败:', error);
-        Toast.error(error?.message || '按名称排序失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.sortFailed')));
       }
       return;
     }
 
-    if (action === '批量设置内置类型') {
+    if (action === 'batch-set-built-in-type') {
       if (!node || String(node.type) === 'file') {
-        Toast.warning('仅文件夹支持批量设置内置类型');
+        Toast.warning(t('files.feedback.batchTypeFoldersOnly'));
         return;
       }
       const currentBuiltInType = String(node?.builtInType || 'DEF').toUpperCase();
       const currentArchiveMode = Number(node?.archiveMode ?? 0) === 1 ? 1 : 0;
       if (currentArchiveMode !== 1 || currentBuiltInType === 'DEF') {
-        Toast.warning('仅归档模式且非 DEF 的文件夹支持该操作');
+        Toast.warning(t('files.feedback.batchTypeArchiveRequired'));
         return;
       }
       try {
@@ -1623,19 +1629,19 @@ export default function DirectoryTree({
           await onMoveSuccess({ affectedParentIds: [Number(node.id)] });
         }
         Toast.success(
-          `批量设置完成：共 ${result.dirChildren} 个子文件夹，实际更新 ${result.updatedCount} 个`,
+          t('files.feedback.batchTypeSucceeded', { total: result.dirChildren, updated: result.updatedCount }),
         );
       } catch (error: any) {
         runtimeLogger.error('批量设置内置类型失败:', error);
-        Toast.error(error?.message || '批量设置内置类型失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.batchTypeFailed')));
       }
       return;
     }
 
-    if (action.startsWith('设置内置类型:')) {
-      const nextBuiltInType = action.split(':')[1]?.trim()?.toUpperCase() || 'DEF';
+    const nextBuiltInType = parseSetBuiltInTypeAction(action);
+    if (nextBuiltInType && node) {
       if ((nextBuiltInType === 'VIDEO' || nextBuiltInType === 'AUDIO' || nextBuiltInType === 'GALLERY') && node.type !== 'dir') {
-        Toast.warning(`${nextBuiltInType} 内置类型仅支持文件夹`);
+        Toast.warning(t('files.feedback.typeFolderOnly', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
         return;
       }
       const currentArchiveMode = Number(node?.archiveMode ?? 0);
@@ -1661,22 +1667,22 @@ export default function DirectoryTree({
           collapseConfiguredDirectory(node);
         }
         if (nextBuiltInType === 'DEF') {
-          Toast.success(currentArchiveMode === 1 ? '已恢复默认类型，并关闭归档' : '已恢复默认类型');
+          Toast.success(t(currentArchiveMode === 1 ? 'files.feedback.typeResetAndArchiveDisabled' : 'files.feedback.typeReset'));
         } else {
-          Toast.success(`已设置为 ${nextBuiltInType}`);
+          Toast.success(t('files.feedback.typeChanged', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
         }
       } catch (error: any) {
         runtimeLogger.error('设置内置类型失败:', error);
-        Toast.error(error?.message || '设置内置类型失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.typeFailed')));
       }
       return;
     }
 
-    if (action.startsWith('设置归档模式:')) {
-      const nextArchiveMode = Number(action.split(':')[1] || 0) === 1 ? 1 : 0;
+    if (node && (action === 'archive-mode-on' || action === 'archive-mode-off')) {
+      const nextArchiveMode = action === 'archive-mode-on' ? 1 : 0;
       const currentBuiltInType = String(node?.builtInType || 'DEF').toUpperCase();
       if (nextArchiveMode === 1 && currentBuiltInType === 'DEF') {
-        Toast.warning('请先设置内置类型，再开启归档模式');
+        Toast.warning(t('files.feedback.typeRequired'));
         return;
       }
       try {
@@ -1693,35 +1699,35 @@ export default function DirectoryTree({
         if (String(node.type) === 'dir' && currentBuiltInType !== 'DEF') {
           collapseConfiguredDirectory(node);
         }
-        Toast.success(nextArchiveMode === 1 ? '已开启归档模式' : '已关闭归档模式');
+        Toast.success(t(nextArchiveMode === 1 ? 'files.feedback.archiveEnabled' : 'files.feedback.archiveDisabled'));
       } catch (error: any) {
         runtimeLogger.error('设置归档模式失败:', error);
-        Toast.error(error?.message || '设置归档模式失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.archiveFailed')));
       }
       return;
     }
 
-    if (action === '上传文件') {
+    if (action === 'upload-file') {
       await handlePickUploadFromDesktop('file', node);
       return;
     }
 
-    if (action === '上传文件夹') {
+    if (action === 'upload-folder') {
       await handlePickUploadFromDesktop('folder', node);
       return;
     }
 
-    if (action === '迁移到其他存储') {
+    if (action === 'migrate-storage') {
       const targetNodeId = Number(node?.id);
       if (!Number.isFinite(targetNodeId) || targetNodeId <= 0) {
-        Toast.warning('当前节点不支持迁移');
+        Toast.warning(t('files.feedback.cannotMigrate'));
         return;
       }
       try {
         const list = await fetchProviders();
         const providers = (list?.providers || []).map((p) => p.alias).filter(Boolean);
         if (providers.length === 0) {
-          Toast.warning('未配置任何存储 provider');
+          Toast.warning(t('files.feedback.noProviders'));
           return;
         }
         setMigrationProviders(providers);
@@ -1732,31 +1738,31 @@ export default function DirectoryTree({
         });
       } catch (error: any) {
         runtimeLogger.error('加载 provider 列表失败:', error);
-        Toast.error(error?.message || '加载存储 provider 失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.providersFailed')));
       }
       return;
     }
 
-    if (action === '下载') {
+    if (action === 'download') {
       try {
         await handleDownloadNode(node);
       } catch (error: any) {
         runtimeLogger.error('下载节点失败:', error);
-        Toast.error(error?.message || '下载失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.downloadFailed')));
       }
       return;
     }
 
-    if (action === '在浏览器打开') {
+    if (action === 'open-in-browser') {
       const nodeId = Number(node?.id);
       const fileExt = String(resolveNodeExt(node) || '').trim();
       const fileName = buildNodeFileName(node);
       if (!Number.isFinite(nodeId) || nodeId <= 0 || !fileName) {
-        Toast.warning('当前文件暂时无法在浏览器中打开');
+        Toast.warning(t('files.feedback.browserUnavailable'));
         return;
       }
       if (!fileExt) {
-        Toast.warning('当前文件没有可用后缀，请先配置后再重试');
+        Toast.warning(t('files.feedback.browserMissingExt'));
         return;
       }
       try {
@@ -1767,26 +1773,26 @@ export default function DirectoryTree({
         });
       } catch (error: any) {
         runtimeLogger.error('在浏览器打开文件失败:', error);
-        Toast.error(error?.message || '在浏览器打开失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.browserOpenFailed')));
       }
       return;
     }
 
-    if (action === '在媒体工具打开') {
+    if (action === 'open-media-tool') {
       if (!node || resolveNodeType(node) !== 'file') {
-        Toast.warning('请选择媒体文件');
+        Toast.warning(t('files.feedback.chooseMedia'));
         return;
       }
       try {
         await onOpenMediaTool?.(node);
       } catch (error: any) {
         runtimeLogger.error('打开媒体工具失败:', error);
-        Toast.error(error?.message || '打开媒体工具失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.mediaOpenFailed')));
       }
       return;
     }
 
-    if (action === '刷新') {
+    if (action === 'refresh') {
       if (node && resolveNodeType(node) !== 'dir') {
         return;
       }
@@ -1794,35 +1800,35 @@ export default function DirectoryTree({
         const id = resolveTreeRefreshTargetId(node ? { id: node.id, type: resolveNodeType(node) } : null, ROOT_PARENT_ID);
         if (!id || !onRefreshNode) throw new Error('目录尚未就绪，暂时无法刷新');
         await onRefreshNode(node || { id, type: 'dir', key: 'root' });
-        Toast.success('目录已刷新');
+        Toast.success(t('files.feedback.refreshed'));
       } catch (error: any) {
         runtimeLogger.error('刷新目录失败:', error);
-        Toast.error(error?.message || '刷新目录失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.refreshFailed')));
       }
       return;
     }
 
-    if (action === '新建文件') {
+    if (action === 'new-file') {
       const parentId = node ? Number(node.id) : Number(ROOT_PARENT_ID);
       const scope = menuScopeRef.current;
       const newFile = await showCreateFile(parentId);
       if (newFile && menuScopeRef.current === scope) {
         onUploadSuccess?.(node || { id: parentId, key: 'root' }, newFile);
       }
-    } else if (action === '新建文件夹') {
+    } else if (action === 'new-folder') {
       if (creatingDirectoryRef.current) {
         return;
       }
       const parentId = node ? Number(node.id) : ROOT_PARENT_ID;
       if (!Number.isFinite(parentId) || Number(parentId) <= 0) {
-        Toast.warning('目录根节点初始化中，请稍后重试');
+        Toast.warning(t('files.feedback.rootPending'));
         return;
       }
 
       creatingDirectoryRef.current = true;
       try {
         const newDirectory = await createNode({
-          name: '新建文件夹',
+          name: t('files.menu.newFolder'),
           parentId: Number(parentId),
           libraryId,
           type: 'dir',
@@ -1838,15 +1844,15 @@ export default function DirectoryTree({
         if (node && !expandedKeysRef.current.includes(String(node.key))) {
           ensureLazyLoadThenExpand(node);
         }
-        setEditingName(String(newDirectory.name || '新建文件夹'));
+        setEditingName(String(newDirectory.name || t('files.menu.newFolder')));
         setEditingKey(newDirectoryKey);
       } catch (error: any) {
         runtimeLogger.error('新建文件夹失败:', error);
-        Toast.error(error?.message || '新建文件夹失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.createFolderFailed')));
       } finally {
         creatingDirectoryRef.current = false;
       }
-    } else if (action === '重命名') {
+    } else if (action === 'rename') {
       const currentBaseName = node.data?.rawName || node.label || '';
       const currentExt = node.data?.rawExt ?? node.ext ?? '';
       const editingFullName = node.isLeaf
@@ -1855,7 +1861,7 @@ export default function DirectoryTree({
 
       setEditingKey(node.key);
       setEditingName(editingFullName);
-    } else if (action === '属性') {
+    } else if (action === 'props') {
       showNodeProperties(node);
     } else if (action === 'delete') {
       try {
@@ -1955,26 +1961,26 @@ export default function DirectoryTree({
         if (deleteError) {
           runtimeLogger.error('删除节点失败:', deleteError);
           if (deletedNodeKeys.length > 0) {
-            Toast.error(`已移入回收站 ${deletedNodeKeys.length} 项，剩余删除失败`);
+            Toast.error(t('files.feedback.deletePartial', { count: deletedNodeKeys.length }));
           } else {
-            Toast.error('删除失败');
+            Toast.error(t('files.feedback.deleteFailed'));
           }
           return;
         }
 
         if (draftCleanupFailed) {
-          Toast.warning('内容已移入回收站，但本地恢复数据可能未完整清理');
+          Toast.warning(t('files.feedback.trashLocalCleanup'));
         } else {
-          Toast.success(deleteTargets.length > 1 ? `已移入回收站 ${deleteTargets.length} 项` : '已移入回收站');
+          Toast.success(t(deleteTargets.length > 1 ? 'files.feedback.trashMany' : 'files.feedback.trashOne', { count: deleteTargets.length }));
         }
       } catch (error) {
         runtimeLogger.error('删除节点失败:', error);
-        Toast.error('删除失败');
+        Toast.error(t('files.feedback.deleteFailed'));
       }
     } else {
       // 其他操作暂时模拟
       runtimeLogger.debug(`👉 [${action}]`, node);
-      Toast.info({ content: `模拟：${action}`, duration: 2 });
+      Toast.warning(t('files.feedback.menuUnavailable'));
     }
   };
 
@@ -1982,7 +1988,7 @@ export default function DirectoryTree({
   const handleRenameConfirm = async (node: any) => {
     const inputName = editingName;
     if (inputName.trim() === '') {
-      Toast.warning('名称不能为空');
+      Toast.warning(t('files.feedback.nameRequired'));
       setEditingKey(null);
       return;
     }
@@ -2003,7 +2009,7 @@ export default function DirectoryTree({
 
     const validation = validateWindowsLikeFileName(inputName);
     if (!validation.valid) {
-      Toast.warning(validation.message);
+      Toast.warning(t('files.feedback.nameRequired'));
       return;
     }
 
@@ -2012,7 +2018,7 @@ export default function DirectoryTree({
       : { name: inputName, ext: '' };
 
     if (!next.name) {
-      Toast.warning('名称不能为空');
+      Toast.warning(t('files.feedback.nameRequired'));
       return;
     }
 
@@ -2024,7 +2030,7 @@ export default function DirectoryTree({
         ext: isFileNode ? next.ext : undefined,
       });
       
-      Toast.success('重命名成功');
+      Toast.success(getTranslator(getCurrentAppLanguage())('request.rename.succeeded'));
       if (onRenameSuccess) {
         onRenameSuccess(node.key, {
           name: next.name,
@@ -2033,9 +2039,10 @@ export default function DirectoryTree({
       }
       setEditingKey(null);
       setEditingName('');
-    } catch (error: any) {
+    } catch (error) {
       runtimeLogger.error('重命名失败:', error);
-      Toast.error(error.message || '重命名失败');
+      const t = getTranslator(getCurrentAppLanguage());
+      Toast.error(localizeApiError(error, t, t('request.rename.failed')));
       // 失败了也不一定要关闭，可以让用户继续改或者手动取消
     }
   };
@@ -2089,14 +2096,14 @@ export default function DirectoryTree({
             position: resolveMenuPosition(x, y, boundaryRect),
             submenuPreferredHorizontal: browserModeOpen ? 'left' : 'right',
           };
-        });
+        }, getCurrentAppLanguage());
         menuSessionRef.current = session;
         result = await session.result;
       } catch (error: any) {
         if (menuRequestRef.current !== opening || menuSessionRef.current !== session) return;
         menuSessionRef.current = null;
         runtimeLogger.error('打开目录右键菜单失败:', error);
-        Toast.error(error?.message || '打开右键菜单失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.menuOpenFailed')));
         return;
       }
 
@@ -2127,12 +2134,12 @@ export default function DirectoryTree({
           await directoryCommands.executeHost(result.action, undefined, {
             location: node === null ? 'root' : isFolder ? 'folder' : 'file',
             isMediaFile: isDirectoryMediaFile(node),
-            dispatchLegacyAction: async action => {
-              if (action === '新建标签') {
+            dispatch: async action => {
+              if (action === 'new-label') {
                 onCreateFileLabel?.();
                 return;
               }
-              if (action === '打标签' && targetNodeId > 0) {
+              if (action === 'file-labels' && targetNodeId > 0) {
                 onEditFileLabels?.({ nodeIds: targetNodeIds, targetName: targetNodeIds.length === 1 ? buildNodeFileName(node) : undefined });
                 return;
               }
@@ -2140,14 +2147,13 @@ export default function DirectoryTree({
             },
           });
         } else if (isNamespacedContributionId(result.action)) {
-          throw new Error('此菜单命令当前不可用');
+          Toast.error(t('files.feedback.menuUnavailable'));
         } else {
-          // Compatibility for existing mode/sort actions and older overlay bundles.
           await handleAction(result.action, node);
         }
       } catch (error: any) {
         runtimeLogger.error('执行目录菜单失败:', error);
-        Toast.error(error?.message || '执行菜单失败');
+        Toast.error(localizeApiError(error, t, t('files.feedback.menuActionFailed')));
       }
     })();
   };
@@ -2175,7 +2181,7 @@ export default function DirectoryTree({
       if (selectedIds.length !== 1) return;
       const node = findNodeById(treeDataRef.current, selectedIds[0]);
       if (!node || !visibleNodesByKey.has(node.key) || !isBuiltInFolderNode(node) || isRawOpenAllowed(node.key)) return;
-      return handleAction('打开原始目录', node);
+      return handleAction('open-raw-folder', node);
     },
     prepareCollapse(directoryKeys) {
       const branchKeys = directoryKeys === undefined ? undefined
@@ -2591,7 +2597,7 @@ export default function DirectoryTree({
             loadedKeys={loadedKeys}
             directory
             icon={EMPTY_TREE_ICON}
-            expandIcon={TREE_EXPAND_ICON}
+            expandIcon={treeExpandIcon}
             renderLabel={renderLabel}
             style={{ padding: '2px 0 2px 0' }}
           />
@@ -2627,7 +2633,7 @@ export default function DirectoryTree({
     {renderToolbar?.(selectedDirectoryKeys, sectionOpen, openRootContextMenu)}
     {libraryTitle && (
       <header className="tree-library-header" onContextMenu={event => event.preventDefault()}>
-        <DirectorySectionHeading title={libraryTitle} suffix="（仓库）" expanded={sectionOpen} controls={bodyId}
+        <DirectorySectionHeading title={libraryTitle} suffix={t('files.tree.librarySuffix')} expanded={sectionOpen} controls={bodyId}
           onToggle={() => {
             if (sectionOpen) {
               locateRequestRef.current += 1;

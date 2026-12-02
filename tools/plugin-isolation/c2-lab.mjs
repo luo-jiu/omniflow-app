@@ -3,6 +3,7 @@ import { registerPluginScheme } from '../../electron/service/extensions/isolated
 import { registerFirstPartyViewer } from '../../electron/service/extensions/first-party-viewer.ts';
 import { installWorkspaceTabWindows } from '../../electron/service/workspaceTabWindows.ts';
 import { installMainWindowNavigationGuard } from '../../electron/service/mainWindowNavigation.ts';
+import { bindWorkspaceLanguage } from '../../electron/service/workspaceLanguage.ts';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { writeFile } from 'node:fs/promises';
@@ -20,7 +21,7 @@ void (async()=>{
  let parent,second,server;let completed=false;
  try {
  await app.whenReady();
- let allowed=true;let metadata='v1';let objectVersion='"v1"';let storageCredentialLeak=false;
+ let allowed=true;let metadata='v1';let objectVersion='"v1"';let storageCredentialLeak=false;let storageReads=0;
  const bytes=Buffer.from(Array.from({length:250},(_,i)=>`row${i},"中文${i}"`).join('\r\n'));
  let origin;
  server=createServer((req,res)=>{
@@ -34,6 +35,7 @@ void (async()=>{
    res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:'0',data}));return;
   }
   if(req.url==='/bucket/key.csv') {
+   storageReads++;
    if(req.headers.authorization || req.headers.username) storageCredentialLeak=true;
    if(req.headers['if-match'] && req.headers['if-match']!==objectVersion) {res.writeHead(412);res.end();return;}
    const match=/^bytes=(\d+)-(\d+)$/.exec(req.headers.range??'');if(!match){res.writeHead(400);res.end();return;}
@@ -43,23 +45,34 @@ void (async()=>{
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://127.0.0.1:${server.address().port}`;
  parent=new BrowserWindow({show:false,width:900,height:700,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(work,'host-preload.cjs')}});
- const doc = path.join(work, 'workspace.html');
+ const doc = path.join(work, 'index.html');
  await writeFile(doc, '<h1>Trusted synthetic host</h1>');
  const documentUrl = pathToFileURL(doc).href;
  const workspace = installWorkspaceTabWindows(parent, documentUrl);
+ bindWorkspaceLanguage(parent, { rendererDist: work });
  installMainWindowNavigationGuard(parent.webContents, documentUrl, workspace.handlePopup);
  await parent.loadURL(documentUrl + '#/libraries/3');
  registerFirstPartyViewer(sender => [parent, second].find(window => window && !window.isDestroyed() && window.webContents === sender) ?? null,{getLayoutWindow: (owner, id, libraryId) => owner === parent ? workspace.getLayoutWindow(id, libraryId) : null, apiBaseUrl:origin+'/api',storageOrigins:[origin],packageDirectory:process.env.OMNIFLOW_LAB_SAMPLE,preloadPath:path.join(work,'preload.cjs')});
  await parent.webContents.executeJavaScript('window.events=[];electronPluginViewer.subscribe(event=>events.push(event)); true');
  const call=(method,...args)=>parent.webContents.executeJavaScript(`electronPluginViewer.${method}(...${JSON.stringify(args)})`);
+ const setLocale = locale => parent.webContents.executeJavaScript(`electronLanguage.publish(${JSON.stringify(locale)})`);
+ await setLocale('en-US');
  const input={clientId:'test-a',viewerId:'example.csv.table',nodeId:99,libraryId:3,token:'synthetic-token',username:'synthetic',theme:{schemaVersion:1,revision:1,mode:'light',colors:{'surface.app':'#ffffff','text.primary':'#222222'}},snapshot:null};
  pass('real-ipc-to-http-authority-open',(await call('open',input)).ok);
  await call('layout','test-a',{x:10,y:80,width:860,height:580});
  const current=()=>webContents.getAllWebContents().find(wc=>wc.getURL().startsWith('omniflow-extension:'));
  let plugin=current();await until(async()=>await plugin.executeJavaScript('document.getElementById("status").textContent.includes("250")'));
  pass('bounded-paged-csv-render',await plugin.executeJavaScript('document.querySelectorAll("tr").length===100'));
+ pass('csv-inherits-owner-locale', await plugin.executeJavaScript('document.documentElement.lang==="en-US" && document.getElementById("reload").textContent==="Reload"'));
  await plugin.executeJavaScript('document.getElementById("next").click()');
  await until(async()=>await parent.webContents.executeJavaScript('events.some(e=>e.type==="state" && e.snapshot.state.value.page===1)'));
+ const readsBeforeLocale = storageReads;
+ await setLocale('zh-CN');
+ await until(async () => await plugin.executeJavaScript('document.documentElement.lang === "zh-CN"'));
+ await setLocale('en-US');
+ await until(async () => await plugin.executeJavaScript('document.getElementById("page").textContent === "Page 2 / 3"'));
+ pass('csv-live-locale-keeps-page-and-resource', current() === plugin && storageReads === readsBeforeLocale
+   && await plugin.executeJavaScript('document.querySelector("td:nth-child(2)").textContent === "中文100"'));
  await parent.webContents.executeJavaScript("window.aux = window.open('about:blank', electronWorkspaceTabWindows.prepare('aux-1')); true");
  const aux = workspace.getLayoutWindow('aux-1', 3);
  const instance = parent.contentView.children[0];

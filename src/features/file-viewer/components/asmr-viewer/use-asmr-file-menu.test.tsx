@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import { getFileLabelPresetAction } from '@/shared/file-label-presets';
+import type { AppLocale } from '@/shared/i18n/locale';
+import { I18nProvider } from '@/shared/i18n/react';
 import { useAsmrFileMenu } from './use-asmr-file-menu';
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   getFileLink: vi.fn(),
   locateNodeInDirectoryTree: vi.fn(),
   showNodeProperties: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
@@ -25,7 +29,7 @@ vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDi
 vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
   useNodePropertiesOverlay: () => ({ showNodeProperties: mocks.showNodeProperties }),
 }));
-vi.mock('@douyinfe/semi-ui', () => ({ Toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { success: mocks.toastSuccess, error: mocks.toastError } }));
 
 const file = { id: 12, label: 'sample.unsupported' };
 const event = {
@@ -35,17 +39,21 @@ const event = {
 function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker) {
   let menu!: ReturnType<typeof useAsmrFileMenu>;
   let view!: TestRenderer.ReactTestRenderer;
+  let locale: AppLocale = 'zh-CN';
   function Probe({ enabled = true, resourceScope = 3 }: { enabled?: boolean; resourceScope?: number }) {
     menu = useAsmrFileMenu({ enabled, libraryId: 7, resourceScope });
     return null;
   }
-  const render = (enabled = true, resourceScope = 3) => <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
-    <Probe enabled={enabled} resourceScope={resourceScope} />
-  </LibraryWorkspaceControlsContext.Provider>;
+  const render = (enabled = true, resourceScope = 3) => <I18nProvider locale={locale}>
+    <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker }}>
+      <Probe enabled={enabled} resourceScope={resourceScope} />
+    </LibraryWorkspaceControlsContext.Provider>
+  </I18nProvider>;
   act(() => { view = TestRenderer.create(render()); });
   return {
     get fallback() { return menu.fallback; },
     open: (target: Parameters<typeof menu.open>[1] = file) => act(() => menu.open(event, target)),
+    setLocale: (next: AppLocale) => act(() => { locale = next; view.update(render()); }),
     changeDirectory: () => act(() => view.update(render(true, 8))),
     deactivate: () => act(() => view.update(render(false))),
     unmount: () => act(() => view.unmount()),
@@ -63,6 +71,64 @@ function nextNativeSelection() {
 beforeEach(() => vi.resetAllMocks());
 
 describe('ASMR file row context menu', () => {
+  it('reopens in English, preserving folder and file action ids in native and fallback paths', async () => {
+    const openPicker = vi.fn();
+    const menu = mountMenu({ libraryId: 7, open: openPicker });
+    const folder = { id: 14, label: '合集子目录', openFolder: vi.fn() };
+    const chinese = nextNativeSelection();
+    menu.open(folder);
+    expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
+      { key: 'open', label: '打开', actionIcon: 'open' },
+    ]) }));
+    await chinese.select('open');
+    expect(folder.openFolder).toHaveBeenCalledOnce();
+
+    menu.setLocale('en-US');
+    const english = nextNativeSelection();
+    menu.open(folder);
+    expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
+      { key: 'open', label: 'Open', actionIcon: 'open' },
+      { key: 'locate', label: 'Show in file tree', actionIcon: 'locate-in-tree' },
+      { key: 'properties', label: 'Properties', actionIcon: 'props' },
+      { key: 'file-labels', label: 'Tags…', actionIcon: 'file-labels' },
+    ]) }));
+    await english.select('locate');
+    expect(mocks.locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 7, nodeId: folder.id });
+
+    const original = { id: file.id, label: '原样文件.txt' };
+    mocks.pickDownloadDirectoryFromDesktop.mockResolvedValue({ directoryPath: '/原样目录' });
+    mocks.getFileLink.mockResolvedValue('https://test.invalid/file');
+    menu.open(original);
+    const download = menu.fallback?.items.find(item => item.key === 'download');
+    if (!download || !('onClick' in download)) throw new Error('Missing fallback download action');
+    expect(download.label).toBe('Download');
+    await act(async () => { await download.onClick(); });
+    expect(mocks.getFileLink).toHaveBeenCalledWith(original.id, 7);
+    expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith('https://test.invalid/file', '/原样目录', original.label);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith('Finished downloading 原样文件.txt');
+    menu.unmount();
+  });
+
+  it('localizes a missing download link and keeps canceled destination dialogs silent', async () => {
+    const menu = mountMenu();
+    menu.setLocale('en-US');
+    mocks.pickDownloadDirectoryFromDesktop.mockResolvedValueOnce({ canceled: true, directoryPath: '' })
+      .mockResolvedValueOnce({ canceled: false, directoryPath: '/downloads' });
+    mocks.getFileLink.mockResolvedValue('');
+    const cancel = nextNativeSelection();
+    menu.open();
+    await cancel.select('download');
+    expect(mocks.getFileLink).not.toHaveBeenCalled();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    const missing = nextNativeSelection();
+    menu.open();
+    await missing.select('download');
+    expect(mocks.toastError).toHaveBeenCalledWith("Couldn't get a link to this file");
+    expect(mocks.downloadUrlToDesktopPath).not.toHaveBeenCalled();
+    menu.unmount();
+  });
+
   it('downloads a right-clicked file even when it has no preview', async () => {
     const menu = mountMenu();
     const session = nextNativeSelection();

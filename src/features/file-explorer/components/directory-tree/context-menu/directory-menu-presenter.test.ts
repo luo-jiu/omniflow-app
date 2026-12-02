@@ -72,7 +72,7 @@ describe('directory menu session', () => {
     const target = { ...props, quickBuiltInTypes: true, node: { ...folder, builtInType: 'COMIC', archiveMode: 1 } };
     open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-audio' });
     await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({
-      type: 'action', action: '设置内置类型:AUDIO',
+      type: 'action', action: 'set-built-in-type:AUDIO',
     });
     const items = open.mock.calls[0][0].items;
     const index = items.findIndex(item => item.key === 'quick-built-in-types');
@@ -86,11 +86,30 @@ describe('directory menu session', () => {
     });
     open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-comic' });
     await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({
-      type: 'action', action: '设置内置类型:DEF',
+      type: 'action', action: 'set-built-in-type:DEF',
     });
     open.mockResolvedValueOnce({ type: 'action', key: 'archive-mode-off' });
     await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({
-      type: 'action', action: '设置归档模式:0',
+      type: 'action', action: 'archive-mode-off',
+    });
+  });
+
+  it('returns stable type and path operations from translated native menu labels', async () => {
+    const { open } = setup();
+    const target = { ...props, node: { ...folder, builtInType: 'DEF' } };
+    open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-comic' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement, 'en-US').result).resolves.toEqual({
+      type: 'action', action: 'set-built-in-type:COMIC',
+    });
+    expect(open.mock.calls[0][0].items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'built-in-type', label: 'Built-in type', children: expect.arrayContaining([
+        expect.objectContaining({ key: 'built-in-type-comic', label: 'Comic' }),
+      ]) }),
+      expect.objectContaining({ key: 'copy-library-path', label: 'Copy library path' }),
+    ]));
+    open.mockResolvedValueOnce({ type: 'action', key: 'copy-library-path' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement, 'en-US').result).resolves.toEqual({
+      type: 'action', action: 'omniflow.node.copy-library-path',
     });
   });
 
@@ -100,7 +119,7 @@ describe('directory menu session', () => {
     open.mockResolvedValue({ type: 'action', key: 'archive-mode-on' });
     await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
     await expect(openDirectoryContextMenu({ ...target, node: { ...folder, builtInType: 'ASMR' } }, 'outline', getPlacement).result)
-      .resolves.toEqual({ type: 'action', action: '设置归档模式:1' });
+      .resolves.toEqual({ type: 'action', action: 'archive-mode-on' });
     open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-gallery' });
     await expect(openDirectoryContextMenu({ ...target, isFolder: false, node: { ...folder, type: 'file' } }, 'outline', getPlacement).result)
       .resolves.toEqual({ type: 'cancel' });

@@ -1,3 +1,5 @@
+import { getTranslator, type AppLocale, type MessageKey } from './i18n';
+
 export const FILE_LABEL_PRESETS = [
   { presetKey: 'red', name: '红色', color: '#FF6566', outline: '#FF373C', previousColor: '#E34D59' },
   { presetKey: 'orange', name: '橙色', color: '#FFA45B', outline: '#FF8D29', previousColor: '#DF792D' },
@@ -9,6 +11,20 @@ export const FILE_LABEL_PRESETS = [
 ] as const;
 
 export type FileLabelPresetKey = typeof FILE_LABEL_PRESETS[number]['presetKey'];
+
+const presetNameKeys = {
+  red: 'tags.color.red',
+  orange: 'tags.color.orange',
+  yellow: 'tags.color.yellow',
+  green: 'tags.color.green',
+  blue: 'tags.color.blue',
+  indigo: 'tags.color.indigo',
+  violet: 'tags.color.violet',
+} as const satisfies Record<FileLabelPresetKey, MessageKey>;
+
+export function formatFileLabelPresetName(presetKey: FileLabelPresetKey, locale: AppLocale): string {
+  return getTranslator(locale)(presetNameKeys[presetKey]);
+}
 
 export function findFileLabelPreset(key: unknown) {
   return FILE_LABEL_PRESETS.find(preset => preset.presetKey === key);

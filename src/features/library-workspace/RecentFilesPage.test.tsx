@@ -8,6 +8,8 @@ import { observeFileLabelNodes } from '@/features/file-labels/services/observe-f
 import { readNodeFileLabelBadges } from '@/features/tag-management/services/tag.api';
 import { useRecentFiles } from '@/features/file-viewer/hooks/useRecentFiles';
 import type { RecentFileEntry } from '@/features/file-viewer/services/recent-files';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import RecentFilesPage from './RecentFilesPage';
 
 const openMenu = vi.hoisted(() => vi.fn());
@@ -68,6 +70,47 @@ it('keeps loading, empty and retry states distinct', () => {
   expect(view.root.findAllByType('p')).toHaveLength(0);
   act(() => view.root.findByType('button').props.onClick());
   expect(snapshot.refresh).toHaveBeenCalledOnce();
+});
+
+it('switches visible recent items, counts and accessible names without replacing selected rows or losing undo', async () => {
+  const snapshot = {
+    entries: [entry], loading: false, error: null, remove: vi.fn(async () => {}), restore: vi.fn(async () => {}), refresh: vi.fn(),
+  };
+  const onOpen = vi.fn();
+  const render = (locale: AppLocale) => <I18nProvider locale={locale}>
+    <RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={onOpen} />
+  </I18nProvider>;
+  vi.mocked(useRecentFiles).mockReturnValue(snapshot);
+  act(() => { view = TestRenderer.create(render('zh-CN')); });
+  const row = view.root.findByType('li');
+  act(() => row.props.onContextMenu({ clientX: 21, clientY: 30 }));
+  await act(() => openMenu.mock.lastCall?.[1][0].onClick());
+  const dateTime = row.findByType('time').props.dateTime;
+
+  act(() => view.update(render('en-US')));
+  expect(view.root.findByType('li')).toBe(row);
+  expect(row.props.className).toContain('is-selected');
+  expect(view.root.findByType('h2').children).toEqual(['Recently opened']);
+  expect(view.root.findByProps({ className: 'recent-heading' }).findByType('span').children).toEqual(['1 item']);
+  const open = row.findByProps({ 'aria-label': 'Open 漫画' });
+  expect(open.props.title).toBe('/测试/漫画');
+  expect(row.findByType('time').props.dateTime).toBe(dateTime);
+  expect(row.findByProps({ 'aria-label': 'More actions for 漫画' })).toBeTruthy();
+  act(() => open.props.onClick({ detail: 0 }));
+  expect(onOpen).toHaveBeenCalledWith(entry.id);
+  act(() => row.props.onContextMenu({ clientX: 21, clientY: 30 }));
+  expect(openMenu.mock.lastCall?.[1][0]).toMatchObject({ key: 'remove-recent', label: 'Remove from recently opened' });
+  const undo = view.root.findAllByType('button').find(node => node.children.includes('Undo'));
+  await act(() => undo?.props.onClick());
+  expect(snapshot.restore).toHaveBeenCalledWith(entry);
+
+  vi.mocked(useRecentFiles).mockReturnValue({ ...snapshot, entries: [entry, { ...entry, id: 22, name: '另一个文件' }] });
+  act(() => view.update(render('en-US')));
+  expect(view.root.findByProps({ className: 'recent-heading' }).findByType('span').children).toEqual(['2 items']);
+  vi.mocked(useRecentFiles).mockReturnValue({ ...snapshot, entries: [] });
+  act(() => view.update(render('en-US')));
+  expect(view.root.findByProps({ className: 'recent-heading' }).findByType('span').children).toEqual(['0 items']);
+  expect(view.root.findByType('p').children).toEqual(['No recently opened items']);
 });
 
 it('observes nearby recent rows and updates their overlapping labels when the file is retagged', async () => {

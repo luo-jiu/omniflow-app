@@ -1,7 +1,9 @@
+import { BUILT_IN_TYPE_LABELS, getSetBuiltInTypeAction } from './directory-mode-actions';
+import { DEFAULT_LOCALE, getTranslator, type AppLocale, type MessageKey } from '@/shared/i18n';
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
-import { getFileLabelPaletteEntries, type ArchiveFolderIconType, type DirectoryMenuIcon, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
+import { DIRECTORY_MENU_FOLDER_ICONS, getFileLabelPaletteEntries, type ArchiveFolderIconType, type DirectoryMenuIcon, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
@@ -24,27 +26,20 @@ export type DirectoryMenuStandardItem =
 
 export type DirectoryMenuItem = DirectoryMenuStandardItem | NativeFileLabelPaletteItem | NativeBuiltInTypePaletteItem;
 
-const folderTypeChoices = [
-  { type: 'DEF', label: '默认' },
-  { type: 'COMIC', label: '漫画' },
-  { type: 'ASMR', label: 'ASMR' },
-  { type: 'VIDEO', label: '视频' },
-  { type: 'AUDIO', label: '音频' },
-  { type: 'GALLERY', label: '图集' },
-] as const;
+const folderTypeChoices = DIRECTORY_MENU_FOLDER_ICONS;
 const fileTypeChoices = folderTypeChoices.slice(0, 3);
 
 function isBuiltInFolderIcon(type: string): type is ArchiveFolderIconType {
-  return folderTypeChoices.some(choice => choice.type !== 'DEF' && choice.type === type);
+  return folderTypeChoices.some(choice => choice !== 'DEF' && choice === type);
 }
 
-const TAB_LABELS: Record<WorkspaceTabMenuAction, string> = {
-  'split-tab': '分屏',
-  'unsplit-tab': '取消合并',
-  'swap-split': '交换左右',
-  'close-tab': '关闭',
-  'close-other-tabs': '关闭其他标签',
-  'close-all-tabs': '关闭全部标签',
+const TAB_LABELS: Record<WorkspaceTabMenuAction, MessageKey> = {
+  'split-tab': 'files.tab.split',
+  'unsplit-tab': 'files.tab.unsplit',
+  'swap-split': 'files.tab.swap',
+  'close-tab': 'files.tab.close',
+  'close-other-tabs': 'files.tab.closeOthers',
+  'close-all-tabs': 'files.tab.closeAll',
 };
 
 export function isAllowedWorkspaceTabAction(action: string, menu: WorkspaceTabMenu): action is WorkspaceTabMenuAction {
@@ -71,7 +66,8 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   quickBuiltInTypes?: boolean;
   fileLabelEntries?: readonly FileLabelPaletteEntry[];
   checkedFileLabelPresets?: readonly FileLabelPresetKey[];
-}): DirectoryMenuItem[] {
+}, locale: AppLocale = DEFAULT_LOCALE): DirectoryMenuItem[] {
+  const t = getTranslator(locale);
   const context = {
     location: node === null ? 'root' : isFolder ? 'folder' : 'file',
     isMediaFile: isDirectoryMediaFile(node),
@@ -80,7 +76,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     .filter(command => !tabMenu || isTabNodeAction(command.id))
     .filter(command => command.key !== 'new-label' || canCreateFileLabel)
     .map(command => ({
-      key: command.key, label: command.title, danger: command.danger, action: command.id,
+      key: command.key, label: t(command.titleKey), danger: command.danger, action: command.id,
       ...(tabMenu ? {} : { actionIcon: command.key }),
     }));
 
@@ -90,13 +86,13 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
       : ['close-all-tabs'];
     const splitActions: WorkspaceTabMenuAction[] = ['split-tab', 'swap-split', 'unsplit-tab'];
     const splitItems = splitActions.filter(action => isAllowedWorkspaceTabAction(action, tabMenu)).map(action => ({
-      key: action, label: action === 'unsplit-tab' && tabMenu.splitState === 'pending' ? '取消分屏' : TAB_LABELS[action], action,
+      key: action, label: t(action === 'unsplit-tab' && tabMenu.splitState === 'pending' ? 'files.tab.cancelSplit' : TAB_LABELS[action]), action,
     }));
     const tabItems: DirectoryMenuItem[] = [
       ...splitItems,
       ...(splitItems.length ? [{ type: 'divider' as const, key: 'tab-split-divider' }] : []),
       ...closeActions.map(action => ({
-        key: action, label: TAB_LABELS[action], action, disabled: !isAllowedWorkspaceTabAction(action, tabMenu),
+        key: action, label: t(TAB_LABELS[action]), action, disabled: !isAllowedWorkspaceTabAction(action, tabMenu),
       })),
     ];
     if (!node || !tabMenu.hasTarget) return tabItems;
@@ -128,8 +124,8 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   const isBuiltInFolder = isFolder && currentBuiltInType !== 'DEF';
   const isArchiveFolder = isBuiltInFolder && currentArchiveMode === 1;
   const audioSubtitleVisible = node.data?.audioArchiveSubtitlesVisible === true;
-  const subtitleLabel = audioSubtitleVisible ? '隐藏文件' : '显示隐藏文件';
-  const subtitleAction = audioSubtitleVisible ? '隐藏音频字幕文件' : '显示音频字幕文件';
+  const subtitleLabel = t(audioSubtitleVisible ? 'files.menu.hideHiddenFiles' : 'files.menu.showHiddenFiles');
+  const subtitleAction = audioSubtitleVisible ? 'hide-audio-subtitles' : 'show-audio-subtitles';
   const subtitleIcon = audioSubtitleVisible ? 'hide-hidden' : 'show-hidden';
   const subtitleToggle = {
     label: subtitleLabel,
@@ -142,34 +138,34 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   if (isFolder) {
     items.push(...commandItems('folder.create'), { type: 'divider', key: 'divider-basic-mode' });
   }
-  const typeEntries = (isFolder ? folderTypeChoices : fileTypeChoices).map(({ type, label }) => ({
+  const typeEntries = (isFolder ? folderTypeChoices : fileTypeChoices).map(type => ({
     key: `built-in-type-${type.toLowerCase()}`,
     icon: type,
-    label,
+    label: t(BUILT_IN_TYPE_LABELS[type]),
     checked: currentBuiltInType === type,
   }));
   items.push(quickBuiltInTypes ? {
     key: 'quick-built-in-types', type: 'built-in-type-palette', entries: typeEntries,
   } : {
-    key: 'built-in-type', label: '内置类型', actionIcon: 'built-in-type',
-    children: typeEntries.map(entry => ({ ...entry, action: `设置内置类型:${entry.icon}` })),
+    key: 'built-in-type', label: t('files.menu.builtInType'), actionIcon: 'built-in-type',
+    children: typeEntries.map(entry => ({ ...entry, action: getSetBuiltInTypeAction(entry.icon) })),
   });
 
   if (isFolder) {
     items.push(quickBuiltInTypes ? {
       key: currentArchiveMode ? 'archive-mode-off' : 'archive-mode-on',
-      label: currentArchiveMode ? '关闭归档' : '开启归档...',
-      action: currentArchiveMode ? '设置归档模式:0' : '设置归档模式:1',
+      label: t(currentArchiveMode ? 'files.menu.disableArchive' : 'files.menu.enableArchive'),
+      action: currentArchiveMode ? 'archive-mode-off' : 'archive-mode-on',
       actionIcon: 'archive-mode',
       ...(currentArchiveMode && isBuiltInFolderIcon(currentBuiltInType) && { archiveIconType: currentBuiltInType }),
       disabled: !currentArchiveMode && currentBuiltInType === 'DEF',
     } : {
       key: 'archive-mode',
-      label: '归档模式',
+      label: t('files.menu.archiveMode'),
       actionIcon: 'archive-mode',
       children: [
-        { key: 'archive-mode-off', label: '关闭', action: '设置归档模式:0', checked: currentArchiveMode === 0 },
-        { key: 'archive-mode-on', label: '开启', action: '设置归档模式:1', checked: currentArchiveMode === 1 },
+        { key: 'archive-mode-off', label: t('files.menu.modeOff'), action: 'archive-mode-off', checked: currentArchiveMode === 0 },
+        { key: 'archive-mode-on', label: t('files.menu.modeOn'), action: 'archive-mode-on', checked: currentArchiveMode === 1 },
       ],
     });
     if (quickBuiltInTypes && isBuiltInFolder) {
@@ -180,8 +176,8 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   if (isArchiveFolder) {
     items.push({
       key: 'batch-set-built-in-type',
-      label: '批量设置内置类型',
-      action: '批量设置内置类型',
+      label: t('files.menu.batchSetType'),
+      action: 'batch-set-built-in-type',
       actionIcon: 'batch-set-built-in-type',
       icon: isBuiltInFolderIcon(currentBuiltInType) ? currentBuiltInType : undefined,
       iconPlacement: 'trailing',
@@ -190,10 +186,10 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
   }
   if (isBuiltInFolder) {
     if (!isArchiveFolder) {
-      items.push({ key: 'open-raw-folder', label: '打开原始目录', action: '打开原始目录', actionIcon: 'open-raw-folder' });
+      items.push({ key: 'open-raw-folder', label: t('files.menu.openRawFolder'), action: 'open-raw-folder', actionIcon: 'open-raw-folder' });
     }
     if (currentBuiltInType === 'COMIC' || currentBuiltInType === 'AUDIO') {
-      items.push({ key: 'sort-by-name', label: '按名称排序', action: '按名称排序', actionIcon: 'sort-by-name' });
+      items.push({ key: 'sort-by-name', label: t('files.menu.sortByName'), action: 'sort-by-name', actionIcon: 'sort-by-name' });
     }
     if (currentBuiltInType === 'AUDIO' && currentArchiveMode === 1) {
       items.push({ key: 'toggle-audio-subtitles', ...subtitleToggle });
@@ -229,7 +225,7 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     if (pluginCommands.length) {
       items.push({
         key: 'plugin-commands',
-        label: '插件工具',
+        label: t('files.menu.pluginTools'),
         actionIcon: 'plugin-commands',
         children: pluginCommands.map(command => {
           const action = `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`;
@@ -262,7 +258,7 @@ export function resolveDirectoryMenuAction(items: DirectoryMenuItem[], key: stri
       if (getFileLabelPaletteEntries(item).some(entry => entry.key === key)) return key;
     } else if ('type' in item && item.type === 'built-in-type-palette') {
       const entry = item.entries.find(choice => choice.key === key && !choice.disabled);
-      if (entry) return `设置内置类型:${entry.checked ? 'DEF' : entry.icon}`;
+      if (entry) return getSetBuiltInTypeAction(entry.checked ? 'DEF' : entry.icon);
     } else if ('children' in item) {
       const action = resolveDirectoryMenuAction(item.children, key);
       if (action) return action;

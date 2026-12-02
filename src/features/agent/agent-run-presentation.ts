@@ -1,5 +1,6 @@
 import type { AgentRunSnapshot } from '@/shared/agent/agent.types';
 import type { AgentTimelineItem } from './agent-timeline';
+import { DEFAULT_LOCALE, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
 
 export function isAgentRunActive(run: AgentRunSnapshot): boolean {
   return ['preparing', 'running', 'awaiting_approval', 'awaiting_interaction'].includes(run.status);
@@ -17,18 +18,20 @@ export function projectAgentContinuationElapsed(attempts: AgentRunSnapshot[]): A
     : latest;
 }
 
-export function formatAgentRunElapsed(run: AgentRunSnapshot, now: number): string {
+export function formatAgentRunElapsed(run: AgentRunSnapshot, now: number, locale: AppLocale = DEFAULT_LOCALE): string {
+  const t = getTranslator(locale);
   const end = isAgentRunActive(run) ? now : Date.parse(run.finishedAt || run.updatedAt);
   const elapsed = Math.max(0, Math.floor((end - Date.parse(run.createdAt)) / 1000));
-  if (!Number.isFinite(elapsed)) return run.status === 'cancelled' ? '任务已停止' : '用时 --';
+  if (!Number.isFinite(elapsed)) return t(run.status === 'cancelled' ? 'agent.timeline.stopUnavailable' : 'agent.timeline.runUnavailable');
   const days = Math.floor(elapsed / 86400);
   const hours = Math.floor(elapsed % 86400 / 3600);
   const minutes = Math.floor(elapsed % 3600 / 60);
   const seconds = elapsed % 60;
-  const duration = [[days, 'd'], [hours, 'h'], [minutes, 'm'], [seconds, 's']]
-    .filter(([value]) => Number(value) > 0)
-    .map(([value, unit]) => `${value}${unit}`).join(' ') || '0s';
-  return run.status === 'cancelled' ? `你在 ${duration} 停止了任务` : `用时 ${duration}`;
+  const number = getNumberFormatter(locale);
+  const duration = ([[days, 'd'], [hours, 'h'], [minutes, 'm'], [seconds, 's']] as const)
+    .filter(([value]) => value > 0)
+    .map(([value, unit]) => `${number.format(value)}${unit}`).join(' ') || '0s';
+  return t(run.status === 'cancelled' ? 'agent.timeline.stoppedAfter' : 'agent.timeline.elapsed', { duration });
 }
 
 export function timelineItemRunId(item: AgentTimelineItem): string | undefined {

@@ -3,6 +3,9 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { LibraryWorkspaceControlsContext, type GalleryGridReturnAction } from '@/contexts/library-workspace-controls.context';
+import { ApiResponseError } from '@/service/request/api-error';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import GalleryViewer from './index';
 
 const mocks = vi.hoisted(() => ({
@@ -11,13 +14,16 @@ const mocks = vi.hoisted(() => ({
   openMenu: vi.fn(),
   pickDownloadDirectoryFromDesktop: vi.fn(),
   saveCroppedImageCopy: vi.fn(),
+  showNodeProperties: vi.fn(),
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
 }));
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Button: () => null,
   Modal: () => null,
   Spin: () => null,
-  Toast: { success: vi.fn(), warning: vi.fn() },
+  Toast: { error: mocks.toastError, success: mocks.toastSuccess, warning: vi.fn() },
   Tooltip: ({ children }: ComponentProps<'div'>) => children,
 }));
 vi.mock('@douyinfe/semi-icons', () => {
@@ -31,7 +37,7 @@ vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
   ViewerContextMenu: () => null,
 }));
 vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
-  useNodePropertiesOverlay: () => ({ showNodeProperties: vi.fn() }),
+  useNodePropertiesOverlay: () => ({ showNodeProperties: mocks.showNodeProperties }),
 }));
 vi.mock('@/features/file-explorer/services/desktop-download.api', () => ({
   downloadUrlToDesktopPath: mocks.downloadUrlToDesktopPath,
@@ -56,8 +62,12 @@ const previewUrl = 'omniflow-preview://fixture/cover.png';
 let viewer: TestRenderer.ReactTestRenderer;
 let imageStage: EventTarget;
 
-function gallery(active = true) {
-  return <GalleryViewer active={active} accountScope={null} contentRevision={null} folderNodeId={40} libraryId={3} tabId="gallery-test" />;
+function gallery(active = true, locale: AppLocale = 'zh-CN') {
+  return (
+    <I18nProvider locale={locale}>
+      <GalleryViewer active={active} accountScope={null} contentRevision={null} folderNodeId={40} libraryId={3} tabId="gallery-test" />
+    </I18nProvider>
+  );
 }
 
 beforeEach(async () => {
@@ -110,9 +120,37 @@ it('downloads the original HEIC node instead of its displayed PNG preview', asyn
   mocks.getFileLink.mockResolvedValue(originalUrl);
 
   openThumbnailMenu();
+  expect(menuAction('download').label).toBe('下载原文件');
+  const originalKeys = (mocks.openMenu.mock.lastCall?.[1] as ViewerMenuItem[]).map(item => item.key);
+  act(() => viewer.update(gallery(true, 'en-US')));
+  openThumbnailMenu();
+  expect((mocks.openMenu.mock.lastCall?.[1] as ViewerMenuItem[]).map(item => item.key)).toEqual(originalKeys);
+  expect(menuAction('preview').label).toBe('Preview in gallery');
+  expect(menuAction('download').label).toBe('Download original file');
+  expect(menuAction('locate-in-tree').label).toBe('Show in file tree');
+  expect(menuAction('props').label).toBe('Properties');
   await act(async () => { await menuAction('download').onClick(); });
+  await act(async () => { await menuAction('props').onClick(); });
   expect(mocks.getFileLink).toHaveBeenCalledWith(41, 3);
   expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith(originalUrl, '/downloads', '封面.heic');
+  expect(mocks.toastSuccess).toHaveBeenCalledWith('Finished downloading 封面.heic');
+  expect(mocks.showNodeProperties).toHaveBeenCalledWith({ id: 41, label: '封面.heic' });
+  act(() => viewer.update(gallery()));
+  openThumbnailMenu();
+  expect(menuAction('download').label).toBe('下载原文件');
+});
+
+it('uses the new language for an in-flight download error and keeps the request ID', async () => {
+  mocks.pickDownloadDirectoryFromDesktop.mockResolvedValue({ canceled: false, directoryPath: '/downloads' });
+  let rejectLink!: (error: Error) => void;
+  mocks.getFileLink.mockReturnValueOnce(new Promise((_, reject) => { rejectLink = reject; }));
+  openThumbnailMenu();
+  await act(async () => { void menuAction('download').onClick(); });
+  act(() => viewer.update(gallery(true, 'en-US')));
+  await act(async () => rejectLink(new ApiResponseError('旧诊断', 500, 'A000001', { requestId: 'gallery-fixture-request' })));
+  expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining("Couldn't download the file"));
+  expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('gallery-fixture-request'));
+  expect(mocks.downloadUrlToDesktopPath).not.toHaveBeenCalled();
 });
 
 it('opens file labels for the same source node from the grid and image detail', async () => {
@@ -155,7 +193,11 @@ it('uses the existing image actions and disables cropping until the image is rea
 
   act(() => { void menuAction('rotate-right').onClick(); });
   expect(image().props.style.transform).toContain('rotate(90deg)');
+  act(() => viewer.update(gallery(true, 'en-US')));
   openDetailMenu();
+  expect(menuAction('rotate-right').label).toBe('Rotate 90° clockwise');
+  expect(menuAction('reset-view').label).toBe('Reset view');
+  expect(menuAction('crop').label).toBe('Crop as a copy');
   expect(menuAction('crop').disabled).toBe(true);
 
   act(() => { void menuAction('reset-view').onClick(); });
@@ -264,10 +306,17 @@ it('saves the adjusted selection from the footer and locks the controls until th
   expect(cancel().props.disabled).toBe(true);
   expect(mocks.saveCroppedImageCopy).toHaveBeenCalledWith(expect.objectContaining({
     beforeNodeId: 41,
+    sourceFileName: '封面.heic',
     selection: expect.objectContaining({ width: cropBox.props.style.width }),
   }));
+  act(() => viewer.update(gallery(true, 'en-US')));
+  const englishSave = footer.findByProps({ 'aria-label': 'Save cropped copy' });
+  expect(englishSave.props.disabled).toBe(true);
+  expect(englishSave.props.children[1]).toBe('Saving…');
   await act(async () => resolveCopy({ id: 42, name: '封面 副本', ext: 'png' }));
   expect(viewer.root.findAllByProps({ className: 'image-crop-box' })).toHaveLength(0);
+  expect(mocks.toastSuccess).toHaveBeenCalledWith('Cropped copy saved');
+  act(() => viewer.update(gallery()));
   expect(footer.findByProps({ title: '图集位置' }).props.children.join('')).toBe('2 / 2');
 });
 

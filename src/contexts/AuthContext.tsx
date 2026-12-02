@@ -29,7 +29,7 @@ function mergeUserWithProfile(profile: {
     username: profile.username || fallback?.username || '',
     nickname: profile.nickname || fallback?.nickname,
     avatar: profile.avatar || fallback?.avatar,
-    ext: profile.ext || fallback?.ext,
+    ext: profile.ext === undefined ? fallback?.ext : profile.ext ?? undefined,
     email: profile.email ?? fallback?.email,
     phone: profile.phone ?? fallback?.phone,
   };
@@ -68,6 +68,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   useEffect(() => {
     let disposed = false;
+    const storageToken = auth.getToken();
     // A peer may sign out and immediately sign in as a different account.
     // Reload the trusted app document to discard every account-bound runtime.
     const accountChanged = (event: StorageEvent) => {
@@ -76,6 +77,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const flushed = flushWindowTextDrafts();
         setUser(null);
         void flushed.finally(() => window.location.reload());
+      }
+      if (!disposed && event.key === 'USER_INFO' && auth.getToken()) {
+        const latest = auth.getUserInfo();
+        setUser(current => current?.id && current.id === latest?.id ? latest : current);
       }
     };
     window.addEventListener('storage', accountChanged);
@@ -98,14 +103,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
       try {
         const profile = await fetchCurrentUserProfile();
-        if (disposed) {
+        if (disposed || storageToken !== auth.getToken()) {
           return;
         }
-        const mergedUser = mergeUserWithProfile(profile, userInfo);
+        const latest = auth.getUserInfo();
+        const mergedUser = mergeUserWithProfile(profile, latest ?? userInfo);
+        // A settings write may have committed while the bootstrap fetch was in flight.
+        if (latest?.id === profile.id && latest?.ext !== userInfo?.ext) mergedUser.ext = latest.ext;
         commitAuthenticatedUser(mergedUser);
       } catch (error) {
         runtimeLogger.warn('refresh current user profile failed, fallback to local cache', error);
-        if (!disposed && !userInfo) {
+        if (!disposed && storageToken === auth.getToken() && !userInfo) {
           const fallbackUsername = auth.getUsername();
           if (fallbackUsername) {
             const fallbackUser = { username: fallbackUsername } as User;

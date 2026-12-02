@@ -11,6 +11,8 @@ import { getDirectoryBuiltInIcon } from '@/features/file-explorer/utils/file-nod
 import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu } from '@/service/overlay/types';
 import { DIRECTORY_MENU_ICON_SIZE, DIRECTORY_MENU_TYPE_OUTLINE_SIZE, FILE_LABEL_PALETTE_LIMIT, getDirectoryArchiveIconColor, type DirectoryMenuIconTheme, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem } from '@/shared/directory-menu';
 import { getFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
+import type { Translate } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { buildDirectoryMenuItems, resolveDirectoryMenuAction, type DirectoryMenuStandardItem } from './directory-menu-items';
 
 interface DirectoryContextMenuProps {
@@ -99,8 +101,9 @@ function BuiltInTypePalette({ entries, onSelect }: {
   entries: NativeBuiltInTypePaletteItem['entries'];
   onSelect: (key: string) => void;
 }) {
+  const { t } = useI18n();
   return (
-    <TypeChoices role="group" aria-label="内置类型" onKeyDown={event => {
+    <TypeChoices role="group" aria-label={t('files.menu.builtInType')} onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
       const current = choices.indexOf(event.target as HTMLButtonElement);
@@ -112,7 +115,7 @@ function BuiltInTypePalette({ entries, onSelect }: {
     }}>
       {entries.map(entry => (
         <button key={entry.key} type="button" role="menuitemradio" aria-label={entry.label}
-          title={entry.checked ? `${entry.label}（当前）` : entry.label} aria-checked={entry.checked}
+          title={entry.checked ? t('files.menu.currentChoice', { label: entry.label }) : entry.label} aria-checked={entry.checked}
           disabled={entry.disabled} onClick={() => onSelect(entry.key)}>
           <span aria-hidden="true">{createBuiltInMenuIcon(entry.icon, undefined, DIRECTORY_MENU_ICON_SIZE)}</span>
         </button>
@@ -149,17 +152,17 @@ function createTrailingIconLabel(text: string, icon: React.ReactNode): React.Rea
   );
 }
 
-function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: string) => void, iconTheme: DirectoryMenuIconTheme): ContextMenuItem {
+function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: string) => void, iconTheme: DirectoryMenuIconTheme, t: Translate): ContextMenuItem {
   if ('type' in item) return item;
   if ('children' in item) {
     return {
       key: item.key,
       label: item.label,
       icon: item.actionIcon && <MenuActionIcon name={item.actionIcon} />,
-      children: item.children.map(child => toOverlayMenuItem(child, onAction, iconTheme)),
+      children: item.children.map(child => toOverlayMenuItem(child, onAction, iconTheme, t)),
     };
   }
-  const label = item.checked ? `${item.label}（当前）` : item.label;
+  const label = item.checked ? t('files.menu.currentChoice', { label: item.label }) : item.label;
   const trailing = item.iconPlacement === 'trailing';
   const icon = item.icon
     ? createBuiltInMenuIcon(item.icon, item.archiveMode, trailing ? TRAILING_TYPE_ICON_SIZE : DIRECTORY_MENU_ICON_SIZE)
@@ -194,13 +197,14 @@ const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   getPopupContainer,
 }) => {
   const iconTheme = resolveDirectoryMenuIconTheme(useContext(AppearanceViewContext));
+  const { locale, t } = useI18n();
   const select = (action: string) => onAction(action, node);
-  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes });
+  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }, locale);
   const items = entries.map((item): ContextMenuItem => {
     if ('type' in item && item.type === 'built-in-type-palette') {
       return {
         key: item.key,
-        label: '内置类型',
+        label: t('files.menu.builtInType'),
         render: () => <BuiltInTypePalette entries={item.entries} onSelect={key => {
           const action = resolveDirectoryMenuAction(entries, key);
           if (action) {
@@ -214,7 +218,7 @@ const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
       return 'entries' in item ? { ...item, onSelect: select }
         : { ...item, onSelect: (presetKey: FileLabelPresetKey) => select(getFileLabelPresetAction(presetKey)) };
     }
-    return toOverlayMenuItem(item, select, iconTheme);
+    return toOverlayMenuItem(item, select, iconTheme, t);
   });
   return (
     <DirectoryMenu

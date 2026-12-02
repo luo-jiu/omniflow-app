@@ -1,4 +1,5 @@
 import { clipboard, Menu, type BrowserWindow, type ContextMenuParams, type WebFrameMain } from 'electron'
+import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '../../src/shared/i18n'
 
 interface AddressSelection {
   tab: string
@@ -20,7 +21,7 @@ function readAddressSelection(frame: WebFrameMain, point?: { x: number; y: numbe
   })()`).catch(() => null) as Promise<AddressSelection | null>
 }
 
-export function installBrowserAddressEditMenu(window: BrowserWindow) {
+export function installBrowserAddressEditMenu(window: BrowserWindow, getLocale: () => AppLocale = () => DEFAULT_LOCALE) {
   const contents = window.webContents
   let revision = 0
   contents.on('context-menu', async (_event, params: ContextMenuParams) => {
@@ -44,12 +45,13 @@ export function installBrowserAddressEditMenu(window: BrowserWindow) {
     })
     const flags = params.editFlags
     const canPaste = flags.canPaste && clipboard.availableFormats().some(format => format.startsWith('text/'))
+    const t = getTranslator(getLocale())
     Menu.buildFromTemplate([
-      action('剪切', 'cut', 'X', flags.canCut && selection.hasSelection),
-      action('复制', 'copy', 'C', flags.canCopy && selection.hasSelection),
-      action('粘贴', 'paste', 'V', canPaste),
+      action(t('browser.address.cut'), 'cut', 'X', flags.canCut && selection.hasSelection),
+      action(t('browser.address.copy'), 'copy', 'C', flags.canCopy && selection.hasSelection),
+      action(t('browser.address.paste'), 'paste', 'V', canPaste),
       { type: 'separator' },
-      action('全选', 'selectAll', 'A', flags.canSelectAll && selection.hasText),
+      action(t('browser.address.selectAll'), 'selectAll', 'A', flags.canSelectAll && selection.hasText),
     ]).popup({ window, frame, x: params.x, y: params.y })
   })
 }

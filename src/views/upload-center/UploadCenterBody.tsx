@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
+import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import { Button, Empty, Progress, Tag, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
@@ -296,14 +298,14 @@ const Body = styled.div`
   }
 `;
 
-const STATUS_LABEL: Record<UploadTask['status'], string> = {
-  queued: '排队中',
-  uploading: '上传中',
-  success: '已完成',
-  failed: '失败',
-  canceled: '已取消',
-  paused: '已暂停',
-};
+const STATUS_LABEL = {
+  queued: 'upload.status.queued',
+  uploading: 'upload.status.uploading',
+  success: 'upload.status.success',
+  failed: 'upload.status.failed',
+  canceled: 'upload.status.canceled',
+  paused: 'upload.status.paused',
+} satisfies Record<UploadTask['status'], MessageKey>;
 
 const STATUS_COLOR: Record<UploadTask['status'], 'grey' | 'green' | 'red' | 'blue' | 'orange'> = {
   queued: 'grey',
@@ -584,6 +586,7 @@ interface GroupTreeViewProps {
 }
 
 const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedKeys, onToggleKey }) => {
+  const { locale, t } = useI18n();
   const structureKey = `${group.id}|${group.taskIds.length}|${group.taskIds[0] || ''}|${group.taskIds[group.taskIds.length - 1] || ''}`;
   const hasActiveFlow = group.uploading > 0 || group.queued > 0;
   const [effectiveStructureKey, setEffectiveStructureKey] = useState(structureKey);
@@ -652,8 +655,8 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
           </div>
 
           <div className="tree-meta">
-            <span>{node.fileCount} 项</span>
-            <span>{uploadManager.formatSize(node.totalBytes)}</span>
+            <span>{t('upload.itemCount', { count: node.fileCount })}</span>
+            <span>{uploadManager.formatSize(node.totalBytes, locale)}</span>
           </div>
         </div>
 
@@ -672,7 +675,7 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
                     }));
                   }}
                 >
-                  加载更多 ({childKeys.length - visibleLimit})
+                  {t('upload.treeMore', { count: childKeys.length - visibleLimit })}
                 </Button>
               </div>
             )}
@@ -684,13 +687,16 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
 
   const rootChildren = getNodeChildren(tree, null);
   if (rootChildren.length === 0) {
-    return <Empty image={null} description="目录为空" style={{ padding: '11px 0' }} />;
+    return <Empty image={null} description={t('upload.treeEmpty')} style={{ padding: '11px 0' }} />;
   }
 
   return <>{rootChildren.map((nodeKey) => renderNode(nodeKey, 0))}</>;
 };
 
 const UploadCenterBody: React.FC = () => {
+  const { locale, t } = useI18n();
+  const numbers = getNumberFormatter(locale);
+  const percentages = getNumberFormatter(locale, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const [tasks, setTasks] = useState<UploadTask[]>(() => uploadManager.getTasks());
   const [summary, setSummary] = useState<UploadTaskSummary>(() => uploadManager.getSummary());
   const [expandedGroupIds, setExpandedGroupIds] = useState<string[]>([]);
@@ -778,7 +784,7 @@ const UploadCenterBody: React.FC = () => {
       const now = Date.now();
       if (now - groupExpandLimitNoticeAtRef.current > 2000) {
         groupExpandLimitNoticeAtRef.current = now;
-        Toast.info(`最多同时展开 ${MAX_EXPANDED_GROUPS} 个上传分组，已自动折叠较早分组`);
+        Toast.info(t('upload.maxGroups', { count: MAX_EXPANDED_GROUPS }));
       }
     }
   };
@@ -807,7 +813,7 @@ const UploadCenterBody: React.FC = () => {
       const now = Date.now();
       if (now - treeExpandLimitNoticeAtRef.current > 2000) {
         treeExpandLimitNoticeAtRef.current = now;
-        Toast.info(`单个分组最多同时展开 ${MAX_EXPANDED_TREE_NODES_PER_GROUP} 个目录，已自动折叠较早目录`);
+        Toast.info(t('upload.maxFolders', { count: MAX_EXPANDED_TREE_NODES_PER_GROUP }));
       }
     }
   };
@@ -825,10 +831,10 @@ const UploadCenterBody: React.FC = () => {
     });
 
     if (canceledCount === 0) {
-      Toast.warning('当前分组没有可中断任务');
+      Toast.warning(t('upload.cancelUnavailable'));
       return;
     }
-    Toast.info(`已中断 ${canceledCount} 个任务`);
+    Toast.info(t('upload.canceledCount', { count: canceledCount }));
   };
 
   const handleRetryGroup = (group: UploadGroup) => {
@@ -843,22 +849,22 @@ const UploadCenterBody: React.FC = () => {
     });
 
     if (retriedCount === 0) {
-      Toast.warning('当前分组没有可重试任务');
+      Toast.warning(t('upload.retryUnavailable'));
       return;
     }
-    Toast.info(`已重试 ${retriedCount} 个任务`);
+    Toast.info(t('upload.retriedCount', { count: retriedCount }));
   };
 
   const handleRemoveGroupRecords = (group: UploadGroup) => {
     const activeCount = group.queued + group.uploading + group.paused;
     if (activeCount > 0) {
-      Toast.warning('进行中的任务需先中断或等待完成');
+      Toast.warning(t('upload.recordsActive'));
       return;
     }
 
     const removedCount = uploadManager.clearTaskRecords(group.taskIds);
     if (removedCount === 0) {
-      Toast.warning('当前分组没有可删除记录');
+      Toast.warning(t('upload.groupClearUnavailable'));
       return;
     }
 
@@ -870,13 +876,13 @@ const UploadCenterBody: React.FC = () => {
       expandedTreeKeysByGroupRef.current = next;
       return next;
     });
-    Toast.success(removedCount > 1 ? `已删除 ${removedCount} 条记录` : '已删除记录');
+    Toast.success(t('upload.clearedCount', { count: removedCount }));
   };
 
   const handleClearRecords = () => {
     const removedCount = uploadManager.clearTaskRecords();
     if (removedCount === 0) {
-      Toast.warning('没有可清空记录');
+      Toast.warning(t('upload.clearUnavailable'));
       return;
     }
 
@@ -884,22 +890,22 @@ const UploadCenterBody: React.FC = () => {
     expandedTreeKeysByGroupRef.current = {};
     setExpandedGroupIds([]);
     setExpandedTreeKeysByGroup({});
-    Toast.success(`已清空 ${removedCount} 条记录`);
+    Toast.success(t('upload.clearedCount', { count: removedCount }));
   };
 
   return (
     <Body>
       <div className="list-toolbar">
         <div className="summary">
-          <span>总任务 <strong>{summary.total}</strong></span>
-          <span>上传中 <strong>{summary.uploading}</strong></span>
-          <span>排队 <strong>{summary.queued}</strong></span>
-          <span>失败 <strong>{summary.failed}</strong></span>
+          <span>{t('upload.total')} <strong>{numbers.format(summary.total)}</strong></span>
+          <span>{t('upload.status.uploading')} <strong>{numbers.format(summary.uploading)}</strong></span>
+          <span>{t('upload.queued')} <strong>{numbers.format(summary.queued)}</strong></span>
+          <span>{t('upload.status.failed')} <strong>{numbers.format(summary.failed)}</strong></span>
         </div>
         <button
           type="button"
-          title="清空已结束记录"
-          aria-label="清空已结束记录"
+          title={t('upload.clearRecords')}
+          aria-label={t('upload.clearRecords')}
           className="icon-button record-delete"
           disabled={removableRecordCount === 0}
           onClick={handleClearRecords}
@@ -911,7 +917,7 @@ const UploadCenterBody: React.FC = () => {
       <div className="list">
         {groups.length === 0 ? (
           <div className="empty-state">
-            <Empty description="暂无上传任务" />
+            <Empty description={t('upload.empty')} />
           </div>
         ) : (
           visibleGroups.map((group) => {
@@ -920,11 +926,11 @@ const UploadCenterBody: React.FC = () => {
             const activeCount = group.queued + group.uploading + group.paused;
             const hasProgress = activeCount > 0;
             const percent = getProgressPercent(group);
-            const totalSize = uploadManager.formatSize(group.totalBytes);
+            const totalSize = uploadManager.formatSize(group.totalBytes, locale);
             const sizeLabel = hasProgress || (group.uploadedBytes > 0 && group.uploadedBytes < group.totalBytes)
-              ? `${uploadManager.formatSize(group.uploadedBytes)} / ${totalSize}`
+              ? `${uploadManager.formatSize(group.uploadedBytes, locale)} / ${totalSize}`
               : totalSize;
-            const speed = formatRate(group.speedBps);
+            const speed = formatRate(group.speedBps, locale);
             const eta = formatETA(getGroupEtaSeconds(group));
             const removableCount = group.success + group.failed + group.canceled;
             const removeDisabled = activeCount > 0 || removableCount === 0;
@@ -948,21 +954,21 @@ const UploadCenterBody: React.FC = () => {
                   </div>
                   <div className="group-heading">
                     <div className="name" title={group.label}>{group.label}</div>
-                    <Tag className="status-tag" color={STATUS_COLOR[status]}>{STATUS_LABEL[status]}</Tag>
+                    <Tag className="status-tag" color={STATUS_COLOR[status]}>{t(STATUS_LABEL[status])}</Tag>
                   </div>
-                  <span className="row-count">{group.fileCount} 项</span>
+                  <span className="row-count">{t('upload.itemCount', { count: group.fileCount })}</span>
                   <div className="row-details">
                     <div className="row-metrics">
                       {hasProgress && (
                         <>
                           <Progress
                             className="row-progress"
-                            aria-label={`${group.label} 上传进度`}
+                            aria-label={t('upload.progress', { name: group.label })}
                             percent={percent}
                             orbitStroke="var(--app-border-strong)"
                             showInfo={false}
                           />
-                          <span className="row-percent">{percent.toFixed(1)}%</span>
+                          <span className="row-percent">{percentages.format(percent / 100)}</span>
                         </>
                       )}
                       <span className="row-size" title={sizeLabel}>{sizeLabel}</span>
@@ -970,7 +976,7 @@ const UploadCenterBody: React.FC = () => {
                     {speed && (
                       <div className="row-timing">
                         <span>{speed}</span>
-                        {eta && <span>剩余 {eta}</span>}
+                        {eta && <span>{t('upload.eta', { eta })}</span>}
                       </div>
                     )}
                     <div className="row-actions">
@@ -982,7 +988,7 @@ const UploadCenterBody: React.FC = () => {
                           className="row-action-button"
                           onClick={() => handleCancelGroup(group)}
                         >
-                          中断
+                          {t('upload.cancel')}
                         </Button>
                       )}
                       {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
@@ -992,13 +998,13 @@ const UploadCenterBody: React.FC = () => {
                           className="row-action-button"
                           onClick={() => handleRetryGroup(group)}
                         >
-                          重试
+                          {t('upload.retry')}
                         </Button>
                       )}
                       <button
                         type="button"
-                        title="删除记录"
-                        aria-label="删除记录"
+                        title={t('upload.removeRecord')}
+                        aria-label={t('upload.removeRecord')}
                         className="icon-button record-delete"
                         disabled={removeDisabled}
                         onClick={() => handleRemoveGroupRecords(group)}
@@ -1031,7 +1037,7 @@ const UploadCenterBody: React.FC = () => {
                 setVisibleGroupCount(prev => Math.min(prev + GROUP_RENDER_STEP, groups.length));
               }}
             >
-              加载更多分组（剩余 {groups.length - visibleGroupCount}）
+              {t('upload.groupsMore', { count: groups.length - visibleGroupCount })}
             </Button>
           </div>
         )}

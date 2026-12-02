@@ -471,7 +471,7 @@ class FloatingVideoService {
     try {
       const opened = await api.open({
         src,
-        title: this.state.fileName || '视频',
+        title: this.state.fileName || '',
         currentTime,
         duration,
         isPlaying: wasPlaying,

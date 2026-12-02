@@ -1,3 +1,5 @@
+import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '@/shared/i18n';
+
 interface TextViewerLocalSaveBridge {
   saveDownloadFile: (defaultFileName: string, options?: {
     filters?: Array<{
@@ -19,24 +21,26 @@ function resolveFileExtension(fileName: string): string | null {
   return /^[a-z0-9]+$/i.test(extension) ? extension : null;
 }
 
-export function resolveTextFileDialogFilters(fileName: string) {
+export function resolveTextFileDialogFilters(fileName: string, locale: AppLocale = DEFAULT_LOCALE) {
+  const t = getTranslator(locale);
   const extension = resolveFileExtension(fileName);
   return extension
     ? [
-      { name: `${extension.toUpperCase()} 文件`, extensions: [extension] },
-      { name: '所有文件', extensions: ['*'] },
+      { name: t('viewer.text.extensionFiles', { extension: extension.toUpperCase() }), extensions: [extension] },
+      { name: t('viewer.text.allFiles'), extensions: ['*'] },
     ]
-    : [{ name: '所有文件', extensions: ['*'] }];
+    : [{ name: t('viewer.text.allFiles'), extensions: ['*'] }];
 }
 
 export async function saveTextContentToDesktop(
   bridge: TextViewerLocalSaveBridge,
   fileName: string,
   content: string,
+  locale: AppLocale = DEFAULT_LOCALE,
 ): Promise<string | null> {
-  const defaultFileName = String(fileName || '').trim() || '未命名.txt';
+  const defaultFileName = String(fileName || '').trim() || getTranslator(locale)('viewer.text.untitled');
   const saveResult = await bridge.saveDownloadFile(defaultFileName, {
-    filters: resolveTextFileDialogFilters(defaultFileName),
+    filters: resolveTextFileDialogFilters(defaultFileName, locale),
   });
   if (!saveResult || saveResult.canceled || !saveResult.filePath) return null;
   return bridge.writeTextFile(saveResult.filePath, content);

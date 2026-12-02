@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey, Translate } from '@/shared/i18n';
 import React from 'react';
 import EmbeddedBrowserCookieSettings from '@/features/embedded-browser/cookies/components/EmbeddedBrowserCookieSettings';
 import EmbeddedBrowserPasswordSettings from '@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSettings';
@@ -13,52 +15,53 @@ type BrowserSettingsWorkspaceProps = {
 };
 
 type BrowserSettingsCard = {
-  body: string;
-  chip: string;
+  body: MessageKey;
+  chip: MessageKey;
   section?: BrowserSettingsSection;
-  title: string;
+  title: MessageKey;
 };
 
 const browserSettingsCards: BrowserSettingsCard[] = [
   {
-    chip: '资源捕获',
+    chip: 'browser.settings.capture.chip',
     section: 'capture-rules',
-    title: '捕获规则',
-    body: '管理扩展名、MIME、正则规则和域名黑白名单，决定哪些网页资源会进入捕获列表。',
+    title: 'browser.settings.capture.title',
+    body: 'browser.settings.capture.body',
   },
   {
-    chip: '外部工具',
+    chip: 'browser.settings.tools.chip',
     section: 'external-tools',
-    title: '发送到外部下载器',
-    body: '配置 aria2 RPC、本地命令和 URL 协议，把当前资源直接发给外部下载工具。',
+    title: 'browser.settings.tools.title',
+    body: 'browser.settings.tools.body',
   },
   {
-    chip: 'Cookie 管理',
+    chip: 'browser.settings.cookies.chip',
     section: 'cookies',
-    title: 'Cookie 与站点数据',
-    body: '查看、搜索和清除内置浏览器的 Cookie，按域名管理站点登录态和站点数据。',
+    title: 'browser.settings.cookies.title',
+    body: 'browser.settings.cookies.body',
   },
   {
-    chip: '密码管理',
+    chip: 'browser.settings.passwords.chip',
     section: 'passwords',
-    title: '已保存的密码',
-    body: '查看和管理内置浏览器保存的网站登录密码，查看密码需要通过 Touch ID 验证。',
+    title: 'browser.settings.passwords.title',
+    body: 'browser.settings.passwords.body',
   },
   {
-    chip: '比较顺手',
-    title: '下载与文件行为',
-    body: '后续可以继续补默认下载位置、下载完成后的导入策略，以及网页文件打开时的处理偏好。',
+    chip: 'browser.settings.downloads.chip',
+    title: 'browser.settings.downloads.title',
+    body: 'browser.settings.downloads.body',
   },
   {
-    chip: '调试向',
-    title: '网页调试与兼容开关',
-    body: '比如 User-Agent、权限提示、资源捕获偏好、缓存重载和页面诊断，也比较适合集中放在这里。',
+    chip: 'browser.settings.debug.chip',
+    title: 'browser.settings.debug.title',
+    body: 'browser.settings.debug.body',
   },
 ];
 
 function renderSettingsCard(
   card: BrowserSettingsCard,
   onSectionChange: BrowserSettingsWorkspaceProps['onSectionChange'],
+  t: Translate,
 ) {
   const interactive = Boolean(card.section);
   const openSection = () => {
@@ -83,9 +86,9 @@ function renderSettingsCard(
           }
         : undefined}
     >
-      <span className="browser-settings-chip">{card.chip}</span>
-      <div className="browser-settings-card-title">{card.title}</div>
-      <div className="browser-settings-card-body">{card.body}</div>
+      <span className="browser-settings-chip">{t(card.chip)}</span>
+      <div className="browser-settings-card-title">{t(card.title)}</div>
+      <div className="browser-settings-card-body">{t(card.body)}</div>
     </div>
   );
 }
@@ -94,6 +97,7 @@ const BrowserSettingsWorkspace: React.FC<BrowserSettingsWorkspaceProps> = ({
   section,
   onSectionChange,
 }) => {
+  const { t } = useI18n();
   const handleBack = React.useCallback(() => {
     onSectionChange(null);
   }, [onSectionChange]);
@@ -133,19 +137,19 @@ const BrowserSettingsWorkspace: React.FC<BrowserSettingsWorkspaceProps> = ({
   return (
     <BrowserSettingsContent>
       <div className="browser-settings-hero">
-        <span className="browser-settings-eyebrow">浏览器设置</span>
+        <span className="browser-settings-eyebrow">{t('browser.settings.eyebrow')}</span>
         <div className="browser-settings-intro">
-          <div className="browser-settings-title">像浏览器内页一样放在主内容区域里</div>
+          <div className="browser-settings-title">{t('browser.settings.heading')}</div>
           <div className="browser-settings-description">
-            这里会逐步承接内置浏览器自己的配置。目录树和主框架不被遮挡，顶部也保留熟悉的标签页心智。
+            {t('browser.settings.description')}
           </div>
         </div>
       </div>
       <div className="browser-settings-grid">
-        {browserSettingsCards.map((card) => renderSettingsCard(card, onSectionChange))}
+        {browserSettingsCards.map((card) => renderSettingsCard(card, onSectionChange, t))}
       </div>
       <div className="browser-settings-footer">
-        现在先把结构做对，后面我们可以把每一项浏览器能力顺着这里往下加，不用再改头部布局。
+        {t('browser.settings.footer')}
       </div>
     </BrowserSettingsContent>
   );

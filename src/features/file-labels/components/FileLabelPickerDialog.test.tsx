@@ -1,6 +1,8 @@
 import { create, act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import { FileLabelPickerDialog, type FileLabelPickerView } from './FileLabelPickerDialog';
 
 vi.mock('@douyinfe/semi-ui', () => ({
@@ -12,9 +14,9 @@ vi.mock('@douyinfe/semi-ui', () => ({
 }));
 
 vi.mock('@/components/ui/compact-modal', () => ({
-  CompactModal: ({ children, title, onOk, onCancel }: {
-    children: ReactNode; title: ReactNode; onOk: () => void; onCancel: () => void;
-  }) => <section>
+  CompactModal: ({ children, title, okText, cancelText, onOk, onCancel }: {
+    children: ReactNode; title: ReactNode; okText: string; cancelText: string; onOk: () => void; onCancel: () => void;
+  }) => <section data-confirm-label={okText} data-cancel-label={cancelText}>
     <header>{title}</header>
     {children}
     <button type="button" onClick={onOk}>提交</button>
@@ -36,6 +38,56 @@ const view: FileLabelPickerView = {
 };
 
 describe('FileLabelPickerDialog', () => {
+  it('changes picker labels in place and applies the same draft with original file and tag names', () => {
+    const done = vi.fn();
+    const props: FileLabelPickerView = {
+      ...view,
+      count: 1,
+      targetName: '原始画页.png',
+      pageIndex: 1,
+      presets: [
+        { ...view.presets[0], id: -1, presetKey: 'red' },
+        { ...view.presets[0], id: 9, presetKey: 'orange', name: '小橙子' },
+      ],
+      error: { key: 'tags.filePicker.saveFailed', requestId: 'tags-42' },
+    };
+    const render = (locale: AppLocale) => <I18nProvider locale={locale}>
+      <FileLabelPickerDialog props={props} onResolve={done} onCancel={vi.fn()} />
+    </I18nProvider>;
+    const picker = create(render('zh-CN'));
+    const input = (label: string) => picker.root.find(node => node.type === 'input' && node.props['aria-label'] === label);
+    const button = (name: string) => picker.root.find(node => node.type === 'button' &&
+      (node.props['aria-label'] === name || node.props.children === name ||
+        Array.isArray(node.props.children) && node.props.children.includes(name)));
+    const check = (heading: string, apply: string, cancel: string, page: string, error: RegExp) => {
+      expect(picker.root.findByType('header').findByType('span').props.title).toBe(heading);
+      expect(picker.root.findByType('section').props).toMatchObject({ 'data-confirm-label': apply, 'data-cancel-label': cancel });
+      expect(picker.root.findByProps({ className: 'pager' }).findByType('span').props.children).toBe(page);
+      expect(picker.root.findByProps({ role: 'alert' }).props.children).toMatch(error);
+    };
+    check('标签 · 原始画页.png', '应用', '取消', '第 2 页', /无法保存文件标签.*tags-42/);
+    act(() => button('红色').props.onClick());
+    act(() => button('新建标签').props.onClick());
+    act(() => input('新标签名称').props.onChange({ target: { value: '归档草稿' } }));
+    act(() => input('搜索标签').props.onChange({ target: { value: '原关键词' } }));
+
+    act(() => picker.update(render('en-US')));
+    check('Tags · 原始画页.png', 'Apply', 'Cancel', 'Page 2', /Couldn't save file tags.*Request ID: tags-42/);
+    expect(button('Red').props['aria-checked']).toBe(true);
+    expect(button('小橙子').props['aria-checked']).toBe('mixed');
+    expect(button('Previous page').props.disabled).toBe(false);
+    expect(button('Next page').props.disabled).toBe(false);
+    expect(input('New tag name').props.value).toBe('归档草稿');
+    expect(input('Search tags').props.value).toBe('原关键词');
+    act(() => button('小橙子').props.onClick());
+    act(() => button('提交').props.onClick());
+    expect(done).toHaveBeenCalledWith({
+      type: 'confirm',
+      draft: { ...props.draft, desired: { '-1': true, 9: true }, customName: '归档草稿', creating: true },
+    });
+    act(() => picker.unmount());
+  });
+
   it('turns a partly applied tag into an explicit add and retains the delta across pages', () => {
     const done = vi.fn();
     const picker = create(<FileLabelPickerDialog props={view} onResolve={done} onCancel={vi.fn()} />);

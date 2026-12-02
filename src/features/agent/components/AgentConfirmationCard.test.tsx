@@ -16,6 +16,8 @@ import type {
 import AgentConfirmationCard from './AgentConfirmationCard';
 import { COMPUTER_ELEMENT_OPERATIONS } from '@/shared/computer-use/computer-use-contract';
 import { WINDOW_INPUT_OPERATIONS } from '@/shared/computer-use/window-input-contract';
+import { I18nProvider } from '@/shared/i18n/react';
+import type { AppLocale } from '@/shared/i18n/locale';
 
 vi.mock('@douyinfe/semi-icons', () => ({
   IconFolder: () => null,
@@ -60,16 +62,30 @@ describe('native menu confirmation', () => {
 });
 
 describe('plugin file-output confirmation', () => {
-  it('shows the immutable destination and content digest and passes the same action to approval', () => {
+  it.each(['historical', 'structured'])('shows the immutable %s destination and approves it after switching the open card to English', mode => {
     const action: AgentPluginFileOutputPreparedActionPublicV1 = { kind: 'plugin.file-output', version: 1, libraryId: 3,
       operationId: 'eaf4604e-5779-4a3c-8c3d-3eaf45c9aa68', pluginId: 'example.csv-export', pluginVersion: '0.1.0', packageFingerprint: 'a'.repeat(64),
       sourceNodeId: 8, parentId: 10, fileName: 'export.json', mediaType: 'application/json', providerId: 'local-minio', sizeBytes: 123, sha256: 'b'.repeat(64) };
     const input = approval(action); input.call.name = 'example.csv-export.export';
-    input.preview.details = [{ label: '来源文件', value: '原始数据.csv' }, { label: '目标目录', value: '导出结果' }];
-    const { renderer, onResolve } = renderCard(input);
+    input.preview.details = mode === 'historical'
+      ? [{ label: '来源文件', value: '原始数据.csv' }, { label: '目标目录', value: '导出结果' }]
+      : [{ label: '来源文件', value: 'ignored.csv' }, { kind: 'source-file', label: 'Unrelated label', value: '原始数据.csv' },
+        { kind: 'target-folder', label: 'Another label', value: '导出结果' }];
+    input.call.input = { sourceNodeId: 99, parentId: 100 };
+    const onResolve = vi.fn();
+    const card = (locale: AppLocale) => <I18nProvider locale={locale}>
+      <AgentConfirmationCard approval={input} busy={false} libraryId={3} onResolve={onResolve} />
+    </I18nProvider>;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(card('zh-CN')); });
+    renderers.push(renderer);
     const content = textContent(renderer.root);
     for (const expected of ['原始数据.csv', 'export.json', '导出结果', 'local-minio', '123 字节', action.sha256, '不覆盖现有文件']) expect(content).toContain(expected);
-    const allow = renderer.root.findAllByType('button').find(button => textContent(button) === '允许')!;
+    act(() => renderer.update(card('en-US')));
+    const english = textContent(renderer.root);
+    for (const expected of ['Save plugin output', 'Source file', 'Target folder', '原始数据.csv', '导出结果', '123 bytes', action.sha256]) expect(english).toContain(expected);
+    expect(english).not.toContain('ignored.csv');
+    const allow = renderer.root.findAllByType('button').find(button => textContent(button) === 'Allow')!;
     expect(allow.props.disabled).toBe(false); act(() => allow.props.onClick());
     expect(onResolve).toHaveBeenCalledWith(true, action);
     expect(renderer.root.findAllByType('input')).toHaveLength(0);
@@ -240,6 +256,30 @@ afterEach(() => {
 });
 
 describe('AgentConfirmationCard', () => {
+  it('approves the same frozen click-only grant after localizing the open card', () => {
+    const action = { kind: 'computer.observe' as const, version: 2 as const, libraryId: 3,
+      targetId: '237e3952-2a40-4c7b-b2f4-bec335a79cce', applicationLabel: 'OmniFlow', windowLabel: '测试窗口',
+      operations: ['press' as const] };
+    const input = approval(action);
+    input.call.name = 'computer.observe';
+    const onResolve = vi.fn();
+    const card = (locale: AppLocale) => <I18nProvider locale={locale}>
+      <AgentConfirmationCard approval={input} busy={false} libraryId={3} onResolve={onResolve} />
+    </I18nProvider>;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(card('zh-CN')); });
+    renderers.push(renderer);
+    const heading = renderer.root.findByType('h3');
+    expect(textContent(heading)).toBe('共享应用窗口并允许点击');
+
+    act(() => renderer.update(card('en-US')));
+    expect(textContent(heading)).toBe('Share this application window and allow clicks');
+    expect(renderer.root.findAllByType('dd').map(textContent)).toEqual(['OmniFlow', '测试窗口', 'Click controls']);
+    const allow = renderer.root.findAllByType('button').find(button => textContent(button) === 'Allow')!;
+    act(() => allow.props.onClick());
+    expect(onResolve).toHaveBeenCalledWith(true, action);
+  });
+
   it('separately displays and preserves the explicit directed input grant without trusting Tool input', () => {
     const action = { kind: 'computer.observe' as const, version: 2 as const, libraryId: 3,
       targetId: '237e3952-2a40-4c7b-b2f4-bec335a79cce', applicationLabel: 'OmniFlow', windowLabel: '测试窗口',

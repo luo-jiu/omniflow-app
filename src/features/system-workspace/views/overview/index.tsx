@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import type { FC } from 'react';
 import { systemWorkspaceMeta } from '../../registry';
 import {
@@ -14,7 +15,9 @@ const overviewItems = [
   'recycle-bin',
 ] as const;
 
-const OverviewWorkspace: FC<SystemWorkspaceViewProps> = ({ onOpenView }) => (
+const OverviewWorkspace: FC<SystemWorkspaceViewProps> = ({ onOpenView }) => {
+  const { t } = useI18n();
+  return (
   <SystemWorkspaceGrid>
     {overviewItems.map((view) => {
       const meta = systemWorkspaceMeta[view];
@@ -26,13 +29,14 @@ const OverviewWorkspace: FC<SystemWorkspaceViewProps> = ({ onOpenView }) => (
         >
           <span className="system-card-icon">{meta.icon}</span>
           <span className="system-card-main">
-            <span className="system-card-title">{meta.title}</span>
-            <span className="system-card-description">{meta.description}</span>
+            <span className="system-card-title">{t(meta.titleKey)}</span>
+            <span className="system-card-description">{t(meta.descriptionKey)}</span>
           </span>
         </SystemWorkspaceCard>
       );
     })}
   </SystemWorkspaceGrid>
-);
+  );
+};
 
 export default OverviewWorkspace;

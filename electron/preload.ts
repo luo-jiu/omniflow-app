@@ -664,26 +664,15 @@ contextBridge.exposeInMainWorld('electronSystemVideo', {
 });
 
 contextBridge.exposeInMainWorld('electronSystemVideoHost', {
-  onInit: (listener: (payload: {
-    src: string;
-    title: string;
-    currentTime: number;
-    duration?: number;
-    isPlaying: boolean;
-    volume: number;
-    muted: boolean;
-  }) => void) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, payload: {
-      src: string;
-      title: string;
-      currentTime: number;
-      duration?: number;
-      isPlaying: boolean;
-      volume: number;
-      muted: boolean;
-    }) => listener(payload);
+  onInit: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowInitPayload) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: import('./service/systemVideoWindowTypes').SystemVideoWindowInitPayload) => listener(payload);
     ipcRenderer.on('system-video-window:host:init', wrapped);
     return () => ipcRenderer.removeListener('system-video-window:host:init', wrapped);
+  },
+  onCopy: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCopy) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCopy) => listener(payload);
+    ipcRenderer.on('system-video-window:host:copy', wrapped);
+    return () => ipcRenderer.removeListener('system-video-window:host:copy', wrapped);
   },
   onCommand: (listener: (payload: { type: 'play' } | { type: 'pause' } | { type: 'seek'; time: number }) => void) => {
     const wrapped = (
@@ -1034,6 +1023,42 @@ contextBridge.exposeInMainWorld('electronAppearance', {
     const handler = (_event: Electron.IpcRendererEvent, view: import('../src/features/appearance/theme-view').ThemeView) => listener(view);
     ipcRenderer.on('appearance:changed', handler);
     return () => ipcRenderer.removeListener('appearance:changed', handler);
+  },
+});
+
+type AccountPreferenceBridge = import('../src/shared/account-preference-bridge').AccountPreferenceBridge;
+const accountPreferences: AccountPreferenceBridge = {
+  bind: session => ipcRenderer.invoke('account-preferences:bind', session),
+  save: (session, patch, selectionId) => ipcRenderer.invoke('account-preferences:save', session, patch, selectionId),
+  subscribe(listener) {
+    const receive = (_event: Electron.IpcRendererEvent, snapshot: import('../src/shared/account-preference-bridge').PreferenceSnapshot) => listener(snapshot);
+    ipcRenderer.on('account-preferences:changed', receive);
+    return () => ipcRenderer.removeListener('account-preferences:changed', receive);
+  },
+};
+contextBridge.exposeInMainWorld('electronAccountPreferences', accountPreferences);
+
+contextBridge.exposeInMainWorld('electronLanguage', {
+  publish: (locale: import('../src/shared/i18n/locale').AppLocale) => ipcRenderer.invoke('language:publish', locale),
+  observe: (listener: (snapshot: import('../src/service/i18n/desktop-language.api').DesktopLanguageSnapshot | null) => void) => {
+    type Snapshot = import('../src/service/i18n/desktop-language.api').DesktopLanguageSnapshot;
+    let disposed = false;
+    let revision = -1;
+    const receive = (snapshot: Snapshot) => {
+      if (disposed || snapshot.revision <= revision) return;
+      revision = snapshot.revision;
+      listener(snapshot);
+    };
+    const onChange = (_event: Electron.IpcRendererEvent, snapshot: Snapshot) => receive(snapshot);
+    ipcRenderer.on('language:changed', onChange);
+    void ipcRenderer.invoke('language:get').catch(() => null).then((snapshot: Snapshot | null) => {
+      if (snapshot) receive(snapshot);
+      else if (!disposed && revision === -1) listener(null);
+    });
+    return () => {
+      disposed = true;
+      ipcRenderer.removeListener('language:changed', onChange);
+    };
   },
 });
 

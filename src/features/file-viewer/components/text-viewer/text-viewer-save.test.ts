@@ -27,7 +27,7 @@ describe('Text viewer save feedback', () => {
       followUpDraftPersisted: false,
     })).toEqual({
       level: 'warning',
-      message: '文件已保存，但后续修改尚未写入草稿，请尽快再次保存',
+      messageKey: 'viewer.text.followUpDraftFailed',
     });
   });
 
@@ -46,7 +46,7 @@ describe('Text viewer save feedback', () => {
       followUpDraftPersisted: true,
     })).toEqual({
       level: 'success',
-      message: '已保存，后续修改已保留为草稿',
+      messageKey: 'viewer.text.savedWithDraft',
     });
   });
 });

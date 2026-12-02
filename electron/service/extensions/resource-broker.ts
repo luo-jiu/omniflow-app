@@ -1,9 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { LIMITS, type PluginMetadataFile, type ThemeSnapshot } from '../../../packages/plugin-sdk/index.js';
+import { LIMITS, type PluginLocaleSnapshot, type PluginMetadataFile, type ThemeSnapshot } from '../../../packages/plugin-sdk/index.js';
 import type { PluginManifest, PluginToolContribution, PluginWorkspaceContribution } from './manifest';
 import { validateToolOutput } from './tool-schema';
 import { decodeFileOutput } from './file-output';
 import { isThemeColor, isThemeRecord } from '../../../src/features/appearance/color-theme';
+import { isAppLocale } from '../../../src/shared/i18n/locale';
 
 export interface PluginToolExecution {
   contribution: PluginToolContribution;
@@ -114,6 +115,8 @@ export class PluginResourceBroker {
   private active = true;
   private granted = false;
   private ready = false;
+  private locale?: PluginLocaleSnapshot;
+  private watchingLocale = false;
   private invocationDelivered = false;
   private toolTerminal: 'open' | 'pending' | 'settled' = 'open';
   private toolTerminalOwner?: object;
@@ -158,7 +161,13 @@ export class PluginResourceBroker {
   }
   setReadGrant(granted: boolean) { this.granted = granted; if (!granted) { this.children.clear(); for (const controller of this.inFlight.values()) controller.abort(); } }
   setTheme(theme: ThemeSnapshot) { const next = validateTheme(theme); if (next.revision <= this.theme.revision) return false; this.theme = next; return true; }
+  setLocale(snapshot: PluginLocaleSnapshot): boolean {
+    if (!isAppLocale(snapshot.locale) || !Number.isSafeInteger(snapshot.revision) || snapshot.revision <= (this.locale?.revision ?? -1)) return false;
+    this.locale = { locale: snapshot.locale, revision: snapshot.revision };
+    return true;
+  }
   get isReady() { return this.ready; }
+  get wantsLocaleEvents() { return this.watchingLocale; }
   get alive() { return this.active; }
   heartbeat() { this.heartbeatNonce = randomUUID(); return { version: 1, type: 'heartbeat', nonce: this.heartbeatNonce }; }
   get heartbeatExpired() { return Date.now() - this.lastPong > LIMITS.heartbeatTimeoutMs; }
@@ -227,19 +236,25 @@ export class PluginResourceBroker {
   }
   private async execute(method: string, params: Record<string, unknown>, signal: AbortSignal, requestOwner: object): Promise<unknown> {
     if (method === 'context.get') {
-      fields(params, []);
+      const watchLocale = Object.prototype.hasOwnProperty.call(params, 'watchLocale');
+      fields(params, watchLocale ? ['watchLocale'] : []);
+      if (watchLocale) {
+        if (params.watchLocale !== true) throw new PluginFault('BAD_REQUEST', 'Invalid locale event option');
+        this.watchingLocale = true;
+      }
+      const presentation = { theme: this.theme, ...(this.locale && { locale: this.locale }) };
       if (isMetadataResourceAuthority(this.resource)) return { kind: 'tool', pluginId: this.manifest.id, toolId: this.execution!.contribution.id,
-        capabilities: ['resource.rename.propose', 'tool.invoke', 'lifecycle'], resource: null, readGranted: false, theme: this.theme };
+        capabilities: ['resource.rename.propose', 'tool.invoke', 'lifecycle'], resource: null, readGranted: false, ...presentation };
       if (this.workspaceExecution) return { kind: 'workspace', pluginId: this.manifest.id, workspaceId: this.workspaceExecution.contribution.id, commandId: this.workspaceExecution.contribution.commandId,
         capabilities: ['resource.read', 'theme', 'lifecycle', 'workspace.prepare'],
         resource: { kind: 'file', handle: this.handle, name: this.resource.name, size: this.resource.size, revision: this.resource.revision },
-        readGranted: this.granted, theme: this.theme };
+        readGranted: this.granted, ...presentation };
       if (this.execution) return { kind: 'tool', pluginId: this.manifest.id, toolId: this.execution.contribution.id,
         capabilities: ['resource.read', ...(this.execution.contribution.kind === 'file-output' ? ['resource.output.propose'] : []), 'tool.invoke', 'lifecycle'],
         ...(this.execution.contribution.kind === 'file-output' ? { output: structuredClone(this.execution.contribution.output) } : {}),
-        resource: { handle: this.handle, name: this.resource.name, size: this.resource.size, revision: this.resource.revision }, readGranted: this.granted, theme: this.theme };
+        resource: { handle: this.handle, name: this.resource.name, size: this.resource.size, revision: this.resource.revision }, readGranted: this.granted, ...presentation };
       return { pluginId: this.manifest.id, viewerId: this.manifest.viewers[0].id, capabilities: [...(this.resource.directory ? ['directory.read'] : []), 'resource.read', 'settings', 'state', 'theme', 'lifecycle'], resource: { ...(this.resource.directory ? { kind: 'directory' } : {}), handle: this.handle, name: this.resource.name, size: this.resource.size, revision: this.resource.revision },
-        readGranted: this.granted && this.manifest.permissions.includes('resource.read'), theme: this.theme };
+        readGranted: this.granted && this.manifest.permissions.includes('resource.read'), ...presentation };
     }
     if (method === 'lifecycle.ready') { fields(params, []); this.ready = true; this.lastPong = Date.now(); return null; }
     if (method === 'lifecycle.pong') { fields(params, ['nonce']); if (params.nonce !== this.heartbeatNonce) throw new PluginFault('BAD_REQUEST', 'Invalid heartbeat'); this.lastPong = Date.now(); return null; }

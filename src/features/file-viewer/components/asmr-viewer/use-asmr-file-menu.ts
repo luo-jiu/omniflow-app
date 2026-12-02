@@ -6,6 +6,10 @@ import { downloadUrlToDesktopPath, pickDownloadDirectoryFromDesktop } from '@/fe
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useFileLabelMenuItems } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import type { Translate } from '@/shared/i18n';
+import { useLiveI18n } from '@/shared/i18n/react';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 
 interface AsmrNodeMenuTarget {
   id: number;
@@ -13,17 +17,22 @@ interface AsmrNodeMenuTarget {
   openFolder?: () => Promise<void>;
 }
 
-async function downloadFile(target: AsmrNodeMenuTarget, libraryId: number, isCurrent: () => boolean) {
+async function downloadFile(target: AsmrNodeMenuTarget, libraryId: number, isCurrent: () => boolean, t: Translate) {
   try {
     const directory = await pickDownloadDirectoryFromDesktop();
     if (directory.canceled || !directory.directoryPath || !isCurrent()) return;
     const url = await getFileLink(target.id, libraryId);
     if (!isCurrent()) return;
-    if (!url) throw new Error('无法获取文件访问地址');
+    if (!url) {
+      Toast.error(t('media.download.fileLinkMissing'));
+      return;
+    }
     await downloadUrlToDesktopPath(url, directory.directoryPath, target.label);
-    if (isCurrent()) Toast.success(`下载完成：${target.label}`);
+    if (isCurrent()) Toast.success(t('files.feedback.downloaded', { name: target.label }));
   } catch (error) {
-    if (isCurrent()) throw error;
+    if (!isCurrent()) return;
+    runtimeLogger.error('下载 ASMR 文件失败:', error);
+    Toast.error(localizeApiError(error, t, t('media.download.failed')));
   }
 }
 
@@ -36,6 +45,7 @@ export function useAsmrFileMenu({
   libraryId: number | null;
   resourceScope: unknown;
 }) {
+  const { t, translate } = useLiveI18n();
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const fileLabelMenuItems = useFileLabelMenuItems();
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(enabled, resourceScope, libraryId);
@@ -56,24 +66,24 @@ export function useAsmrFileMenu({
     const isCurrent = () => generation.current === openedGeneration;
     const items: ViewerMenuItem[] = [
       target.openFolder
-        ? { key: 'open', label: '打开', actionIcon: 'open', onClick: target.openFolder }
-        : { key: 'download', label: '下载', actionIcon: 'download', onClick: () => downloadFile(target, libraryId, isCurrent) },
+        ? { key: 'open', label: t('media.menu.open'), actionIcon: 'open', onClick: target.openFolder }
+        : { key: 'download', label: t('files.menu.download'), actionIcon: 'download', onClick: () => downloadFile(target, libraryId, isCurrent, translate) },
       {
         key: 'locate',
-        label: '在目录树中定位',
+        label: t('media.menu.locate'),
         actionIcon: 'locate-in-tree',
         onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: target.id }),
       },
       {
         key: 'properties',
-        label: '属性',
+        label: t('files.menu.properties'),
         actionIcon: 'props',
         onClick: async () => { await showNodeProperties({ id: target.id, label: target.label }); },
       },
       ...fileLabelMenuItems(libraryId, target.id, target.label),
     ];
     openMenu(event, items);
-  }, [enabled, fileLabelMenuItems, libraryId, openMenu, showNodeProperties]);
+  }, [enabled, fileLabelMenuItems, libraryId, openMenu, showNodeProperties, t, translate]);
 
   return { open, close: closeMenu, fallback };
 }

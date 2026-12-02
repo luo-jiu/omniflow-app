@@ -1,6 +1,7 @@
 export type SearchWorkspaceMode = 'files' | 'web';
 
 export type BrowserTabKind = 'page' | 'settings';
+export type BrowserTitleSource = 'system' | 'page' | 'bookmark' | 'url';
 
 export type BrowserTab = {
   canGoBack?: boolean;
@@ -11,6 +12,7 @@ export type BrowserTab = {
   isLoading?: boolean;
   kind?: BrowserTabKind;
   title: string;
+  titleSource?: BrowserTitleSource;
   url: string;
 };
 
@@ -53,15 +55,23 @@ function normalizeBrowserTab(raw: BrowserTab | null | undefined): BrowserTab | n
   if (!id) {
     return null;
   }
+  const kind = raw.kind === 'settings' ? 'settings' : 'page';
+  const url = String(raw.url || '').trim();
+  const title = typeof raw.title === 'string' ? raw.title : '';
+  const titleSource = kind === 'settings' || !url ? 'system'
+    : raw.titleSource === 'page' || raw.titleSource === 'bookmark' || raw.titleSource === 'url'
+      ? raw.titleSource
+      : title ? 'page' : 'url';
   return {
     canGoBack: Boolean(raw.canGoBack),
     canGoForward: Boolean(raw.canGoForward),
     id,
     iconSourceUrl: typeof raw.iconSourceUrl === 'string' ? raw.iconSourceUrl.trim() : undefined,
     iconUrl: typeof raw.iconUrl === 'string' ? raw.iconUrl.trim() : undefined,
-    kind: raw.kind === 'settings' ? 'settings' : 'page',
-    title: String(raw.title || '').trim() || '新标签页',
-    url: String(raw.url || '').trim(),
+    kind,
+    title: titleSource === 'system' ? '' : title,
+    titleSource,
+    url,
   };
 }
 

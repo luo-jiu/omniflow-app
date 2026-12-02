@@ -1,3 +1,4 @@
+import { I18nProvider } from '@/shared/i18n/react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import PdfPageJump from './pdf-page-jump';
@@ -69,4 +70,27 @@ describe('PDF page jump', () => {
     expect(props.onJump).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
+});
+
+it('keeps an open page input and submits its page after a locale switch', () => {
+  const { renderer, props, input } = mountPageJump();
+  const render = (locale: 'zh-CN' | 'en-US') => <I18nProvider locale={locale}><PdfPageJump {...props} /></I18nProvider>;
+  act(() => renderer.update(render('zh-CN')));
+  act(() => renderer.root.findByType('button').props.onClick());
+  const field = renderer.root.findByType('input');
+  input.value = '99';
+
+  act(() => renderer.update(render('en-US')));
+  expect(renderer.root.findByType('input')).toBe(field);
+  expect(field.props['aria-label']).toBe('Target page, 1 through 80');
+  const submit = renderer.root.findByType('form').props.onSubmit;
+  const event = { preventDefault: vi.fn() };
+  act(() => submit(event));
+  expect(input.setCustomValidity).toHaveBeenLastCalledWith('Enter a whole number from 1 to 80');
+  expect(props.onJump).not.toHaveBeenCalled();
+
+  input.value = '60';
+  act(() => submit(event));
+  expect(props.onJump).toHaveBeenCalledWith(60);
+  act(() => renderer.unmount());
 });

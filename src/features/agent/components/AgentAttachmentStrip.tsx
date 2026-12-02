@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import { FileText, LoaderCircle, X } from 'lucide-react';
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
@@ -37,25 +38,26 @@ export function AgentAttachmentStrip({ entries, onRemove, scope, sessionId }: {
   entries: AgentAttachmentDraft[]; onRemove?: (key: string) => void;
   scope?: AgentAttachmentScope | null; sessionId?: string;
 }) {
+  const { t } = useI18n();
   const [previewKey, setPreviewKey] = React.useState<string | null>(null);
   const preview = entries.find(entry => entry.key === previewKey)?.attachment;
   if (!entries.length) return null;
-  return <><Strip $composer={Boolean(onRemove)} aria-label="消息附件" tabIndex={0}>{entries.map((entry, index) => {
+  return <><Strip $composer={Boolean(onRemove)} aria-label={t('agent.attachment.list')} tabIndex={0}>{entries.map((entry, index) => {
     const isImage = entry.attachment ? entry.attachment.kind === 'image' : entry.previewKind === 'image';
     const canPreview = Boolean(isImage && entry.attachment && scope && !entry.error);
     const Visual = canPreview ? 'button' : 'div';
     return <div className="attachment" data-kind={isImage ? 'image' : 'file'} data-removable={Boolean(onRemove)} key={entry.key} title={entry.name}>
       <Visual className={`attachment-visual${canPreview ? ' attachment-preview-trigger' : ''}`}
         type={canPreview ? 'button' : undefined}
-        aria-label={canPreview ? `预览 ${entry.name}` : undefined}
+        aria-label={canPreview ? t('agent.attachment.preview', { name: entry.name }) : undefined}
         onClick={canPreview ? () => setPreviewKey(entry.key) : undefined}
       >{isImage && entry.attachment?.thumbnail
-        ? <img src={entry.attachment.thumbnail} alt={`图片 ${index + 1}：${entry.name}`} />
+        ? <img src={entry.attachment.thumbnail} alt={t('agent.attachment.image', { index: index + 1, name: entry.name })} />
         : entry.attachment || entry.error ? <FileText size={20} strokeWidth={1.25} absoluteStrokeWidth aria-hidden="true" />
-          : <LoaderCircle size={20} strokeWidth={1.25} absoluteStrokeWidth aria-label="正在准备附件" />}
+          : <LoaderCircle size={20} strokeWidth={1.25} absoluteStrokeWidth aria-label={t('agent.attachment.preparing')} />}
         {!isImage && <span className="attachment-name">{entry.name}</span>}
       </Visual>
-      {onRemove && <button className="attachment-remove" type="button" aria-label={`移除 ${entry.name}`} title="移除附件" onClick={() => onRemove(entry.key)}><X size={10} strokeWidth={1.25} absoluteStrokeWidth aria-hidden="true" /></button>}
+      {onRemove && <button className="attachment-remove" type="button" aria-label={t('agent.attachment.removeNamed', { name: entry.name })} title={t('agent.attachment.remove')} onClick={() => onRemove(entry.key)}><X size={10} strokeWidth={1.25} absoluteStrokeWidth aria-hidden="true" /></button>}
       {entry.error && <span role="alert" className="attachment-error">{entry.error}</span>}
     </div>;
   })}</Strip>{preview && scope ? <AgentAttachmentPreview key={`${preview.id}:${sessionId || ''}:${scope.libraryId}:${scope.ownerScope.accountScope}:${scope.ownerScope.backendScope}`}

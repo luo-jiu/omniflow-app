@@ -1,3 +1,5 @@
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Toast } from '@douyinfe/semi-ui';
@@ -56,7 +58,7 @@ function DownloadsSurface({ button, items, host, onResult }: {
     }, error => {
       if (session.current !== opened) return;
       session.current = null;
-      Toast.error('无法打开下载列表，请重试');
+      Toast.error(getTranslator(getCurrentAppLanguage())('browser.download.openFailed'));
       runtimeLogger.warn('打开下载气泡失败', error);
       latest.current.onResult({ type: 'cancel' });
     });

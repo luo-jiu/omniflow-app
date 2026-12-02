@@ -1,3 +1,5 @@
+import { getDateTimeFormatter } from '@/shared/i18n';
+import { useI18n } from '@/shared/i18n/react';
 import type { BrowseLocation, FileLabelTransferSessions } from '../services/file-label-transfer';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
@@ -50,8 +52,6 @@ interface FileLabelResultsProps {
 
 type ViewMode = 'list' | 'grid';
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
-
 function getFullName(result: FileLabelResult) {
   const suffix = result.ext?.replace(/^\./, '');
   return result.type === 'file' && suffix && !result.name.toLowerCase().endsWith(`.${suffix.toLowerCase()}`)
@@ -70,9 +70,9 @@ function getResultIcon(result: FileLabelResult, expanded = false) {
     : getFileNodeIcon(result.ext, result.name, { mimeType: result.mimeType });
 }
 
-function getDisplayDate(value?: string) {
+function getDisplayDate(formatter: Intl.DateTimeFormat, value?: string) {
   const date = value ? new Date(value) : null;
-  return date && Number.isFinite(date.getTime()) ? dateFormat.format(date) : '—';
+  return date && Number.isFinite(date.getTime()) ? formatter.format(date) : '—';
 }
 
 function readViewMode(key: string): ViewMode {
@@ -145,6 +145,7 @@ const skipPageUpdates = () => () => {};
 function PageFooter({ end, pages, visible, viewport, automatic }: {
   end: PageEnd; pages: LabelPages; visible: boolean; viewport: RefObject<HTMLDivElement>; automatic: boolean;
 }) {
+  const { t } = useI18n();
   const { page, parentId, keyword, depth } = end;
   const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -163,10 +164,10 @@ function PageFooter({ end, pages, visible, viewport, automatic }: {
 
   if (page && !page.loading && !page.error && !page.cursor && page.entries.length) return null;
   return <ResultsStatus data-inline={depth > 0} style={{ '--result-depth': depth } as CSSProperties}>
-    {page?.error ? <><span role="alert">{page.error}</span><StatusButton type="button" onClick={() => void pages.load(parentId, keyword)}>重试</StatusButton></>
-      : !page || page.loading ? <span role="status">正在加载…</span>
-      : page.cursor ? <StatusButton type="button" ref={buttonRef} onClick={() => void pages.load(parentId, keyword, true)}>加载更多</StatusButton>
-      : <span role="status">{keyword ? '没有匹配的文件和目录' : parentId === null ? '暂无使用此标签的文件和目录' : '空文件夹'}</span>}
+    {page?.error ? <><span role="alert">{t('tags.results.failed')}</span><StatusButton type="button" onClick={() => void pages.load(parentId, keyword)}>{t('common.retry')}</StatusButton></>
+      : !page || page.loading ? <span role="status">{t('tags.results.loading')}</span>
+      : page.cursor ? <StatusButton type="button" ref={buttonRef} onClick={() => void pages.load(parentId, keyword, true)}>{t('tags.results.more')}</StatusButton>
+      : <span role="status">{keyword ? t('tags.results.noMatch') : parentId === null ? t('tags.results.empty') : t('tags.results.emptyFolder')}</span>}
   </ResultsStatus>;
 }
 
@@ -288,6 +289,8 @@ function LocationContent({
   current, visible, retainPreviews, location, locationCapture, pages, mode, onMode, history, currentIndex, onEnter, onJump, gridStyle,
   libraryId, accountScope = null, label, renderToolbar, onOpen, onReveal, onRemove,
 }: LocationResultsProps & { visible: boolean; retainPreviews: boolean }) {
+  const { locale, t } = useI18n();
+  const dateFormat = getDateTimeFormatter(locale, { dateStyle: 'short', timeStyle: 'short' });
   const { openMode } = useContext(DisplayContext)!;
   const [focusKey, setFocusKey] = useState(location.selected);
   const [selectedKeys, setSelectedKeys] = useState<string[]>(() => location.selectedKeys ?? (location.selected ? [location.selected] : []));
@@ -426,14 +429,14 @@ function LocationContent({
     const result = row.node;
     const tagged = Array.from(snapshot.values()).some(page => page.parentId === null && page.entries.some(entry => entry.id === result.id));
     openMenu(event, [
-      ...(canOpen(result) ? [{ key: 'open', label: '打开', actionIcon: 'open' as const, onClick: () => activate(row) }] : []),
+      ...(canOpen(result) ? [{ key: 'open', label: t('tags.results.open'), actionIcon: 'open' as const, onClick: () => activate(row) }] : []),
       ...(isBuiltInDirectory(result) ? [openMode === 'folder' ? {
-        key: 'open-built-in', label: '用内置查看器打开', actionIcon: 'open' as const, onClick: () => onOpen(result),
+        key: 'open-built-in', label: t('tags.results.openBuiltIn'), actionIcon: 'open' as const, onClick: () => onOpen(result),
       } : {
-        key: 'open-raw-folder', label: '打开原始目录', actionIcon: 'open-raw-folder' as const, onClick: () => enterDirectory(row),
+        key: 'open-raw-folder', label: t('files.menu.openRawFolder'), actionIcon: 'open-raw-folder' as const, onClick: () => enterDirectory(row),
       }] : []),
-      { key: 'locate', label: '在目录树中定位', actionIcon: 'locate-in-tree', onClick: () => onReveal(result) },
-      ...(tagged ? [{ key: 'remove-label', label: '移除此标签', actionIcon: 'file-labels' as const, onClick: async () => {
+      { key: 'locate', label: t('tags.results.reveal'), actionIcon: 'locate-in-tree', onClick: () => onReveal(result) },
+      ...(tagged ? [{ key: 'remove-label', label: t('tags.results.remove'), actionIcon: 'file-labels' as const, onClick: async () => {
         await onRemove(result);
         pages.removeLabel(result.id);
       } }] : []),
@@ -478,21 +481,21 @@ function LocationContent({
   }
 
   return (
-    <ResultsFrame hidden={!current} aria-label={folder ? `${label.name} · ${folder.name}` : `${label.name}标签的文件`}>
+    <ResultsFrame hidden={!current} aria-label={folder ? `${label.name} · ${folder.name}` : t('tags.results.label', { name: label.name })}>
       {visible && renderToolbar(
         <FileLabelToolbarControls mode={mode} onMode={onMode} filter={filter} onFilter={setFilter}
           folder={Boolean(folder)} focusRef={searchField} />
       )}
       {current && folder && (
         <ResultsPathBar>
-          <ResultsBreadcrumb aria-label="标签浏览路径">
+          <ResultsBreadcrumb aria-label={t('tags.results.breadcrumb')}>
             <ol>
               {history.map(({ folder: item }, index) => {
                 const isCurrent = index === currentIndex;
                 return <li key={item?.id ?? 'label'}>
                   {index > 0 && <span className="file-label-path-separator" aria-hidden="true">/</span>}
                   <button type="button" className={item ? undefined : 'file-label-path-root'}
-                    title={item?.name ?? label.name} aria-label={item ? undefined : `标签：${label.name}`}
+                    title={item?.name ?? label.name} aria-label={item ? undefined : t('tags.results.tagName', { name: label.name })}
                     aria-current={isCurrent ? 'location' : undefined} data-forward={index > currentIndex || undefined}
                     ref={isCurrent ? activeCrumb : undefined} onClick={() => onJump(index, readLocation())}>
                     {item ? <span>{item.name}</span> : <FileLabelSwatch color={label.color} presetKey={label.presetKey} />}
@@ -506,9 +509,9 @@ function LocationContent({
       <ResultsScroll ref={setViewport} aria-busy={top?.loading} onPointerDown={marquee.onPointerDown}
         onDragStart={isGrid ? event => event.preventDefault() : undefined}>
         {!isGrid && nodeRows.length > 0 && <ResultColumns aria-hidden="true">
-          <span>名称</span><span /><span>所在目录</span><span className="file-label-column-kind">类型</span><span className="file-label-column-date">更新时间</span>
+          <span>{t('tags.results.name')}</span><span /><span>{t('tags.results.location')}</span><span className="file-label-column-kind">{t('tags.results.type')}</span><span className="file-label-column-date">{t('tags.results.updatedAt')}</span>
         </ResultColumns>}
-        <ResultsList role={isGrid ? undefined : 'tree'} aria-multiselectable={isGrid ? undefined : true} aria-label={isGrid ? undefined : '文件列表'}
+        <ResultsList role={isGrid ? undefined : 'tree'} aria-multiselectable={isGrid ? undefined : true} aria-label={isGrid ? undefined : t('tags.results.tree')}
           className={isGrid ? 'file-label-results-grid' : undefined} style={isGrid ? gridStyle : undefined}>
           {rows.map(row => {
             if (!('node' in row)) return <PageFooter key={row.key} end={row} pages={pages} visible={visible} viewport={viewport} automatic={row.depth === 0} />;
@@ -520,7 +523,7 @@ function LocationContent({
             const isExpanded = !isGrid && expanded.has(row.key);
             const icon = getResultIcon(result, isExpanded);
             const props = {
-              'aria-label': `${name}，所在目录 ${path}`, 'data-file-label-result': result.id, 'data-result-key': row.key,
+              'aria-label': t('tags.results.entry', { name, path }), 'data-file-label-result': result.id, 'data-result-key': row.key,
               'data-file-label-node-id': result.id, 'data-grid-select-key': row.key,
               tabIndex: focused === row.key ? 0 : -1,
               onFocus: () => setFocusKey(row.key),
@@ -556,14 +559,14 @@ function LocationContent({
                 {caption}
               </ResultCard>;
             }
-            const kind = result.type === 'dir' ? '文件夹' : result.ext?.replace(/^\./, '').toUpperCase() || '文件';
-            const updatedAt = getDisplayDate(result.updatedAt);
+            const kind = result.type === 'dir' ? t('tags.results.folder') : result.ext?.replace(/^\./, '').toUpperCase() || t('tags.results.file');
+            const updatedAt = getDisplayDate(dateFormat, result.updatedAt);
             return <ResultRow key={row.key} {...props} role="treeitem" aria-level={row.depth + 1} aria-selected={highlighted.has(row.key)}
               data-cover-node-id={isFileListThumbnailSupported(result) ? result.id : undefined}
               aria-expanded={isDirectory ? isExpanded : undefined} className={highlighted.has(row.key) ? 'is-selected' : undefined}
               style={{ '--result-depth': row.depth } as CSSProperties} onClick={event => { if (!modifiedSelection(event, row.key)) selectOne(row.key); }}>
               <span className="file-label-row-name">
-                {isDirectory ? <button className="file-label-disclosure" type="button" tabIndex={-1} aria-label={`${isExpanded ? '收起' : '展开'} ${name}`}
+                {isDirectory ? <button className="file-label-disclosure" type="button" tabIndex={-1} aria-label={t(isExpanded ? 'tags.results.collapse' : 'tags.results.expand', { name })}
                   data-expanded={isExpanded} onClick={event => { event.stopPropagation(); if (event.detail < 2) toggle(row); }}>
                   <IconChevronRightStroked aria-hidden="true" />
                 </button> : <span className="file-label-disclosure" aria-hidden="true" />}
@@ -583,7 +586,7 @@ function LocationContent({
         </ResultsList>
         {marquee.box}
       </ResultsScroll>
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} />
+      <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('tags.results.menu')} />
     </ResultsFrame>
   );
 }
