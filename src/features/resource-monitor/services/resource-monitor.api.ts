@@ -344,3 +344,25 @@ export async function captureResourceMonitorSample(
   const body = await request(`/v1/resource-monitor/samples${query}`, { method: 'POST' });
   return body?.data as ResourceMonitorSample;
 }
+
+export interface LibraryOverview {
+  libraryId: number;
+  generatedAt: string;
+  physicalBytes: number;
+  fileCount: number;
+  unreachableFileCount: number;
+  unknownFileCount: number;
+  buckets: Array<{
+    provider: string;
+    bucket: string;
+    physicalBytes: number;
+    percent: number;
+    fileCount: number;
+    status: ResourceMonitorProbeStatus;
+  }>;
+}
+
+export async function fetchLibraryOverview(libraryId: number): Promise<LibraryOverview> {
+  const { data } = await request<{ data: LibraryOverview }>(`/v1/libraries/${libraryId}/overview`, { method: 'GET' });
+  return data;
+}

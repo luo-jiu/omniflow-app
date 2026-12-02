@@ -15,7 +15,7 @@ export function labelPageKey(parentId: number | null, keyword: string) {
 }
 
 /** One instance per label, account, library and revision. A branch can also be a navigation destination. */
-export function createLabelPages(libraryId: number, labelId: number, revision = 0) {
+export function createLabelPages(libraryId: number, labelId: number, revision = 0, restoreLengths?: ReadonlyMap<string, number>) {
   let pages = new Map<string, LabelPage>();
   const removedLabels = new Set<number>();
   const listeners = new Set<() => void>();
@@ -40,19 +40,28 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
     }
     const pending: LabelPage = { parentId, keyword, entries: previous?.entries ?? [], cursor: previous?.cursor, loading: true, request: Symbol() };
     publish(key, pending);
+    const entries = new Map(pending.entries.map(entry => [entry.id, entry]));
+    let cursor = pending.cursor;
     try {
-      const page = parentId !== null
-        ? await queryFileLabelChildren(libraryId, parentId, pending.cursor, keyword)
-        : labelId > 0 ? await queryFileLabelResults(libraryId, labelId, pending.cursor, keyword) : { entries: [] };
-      if (pages.get(key)?.request !== pending.request) return;
-      const entries = new Map(pending.entries.map(entry => [entry.id, entry]));
-      for (const entry of page.entries) entries.set(entry.id, entry);
-      if (parentId === null) for (const removed of removedLabels) entries.delete(removed);
-      publish(key, { ...pending, entries: [...entries.values()], cursor: page.nextCursor, loading: false, request: undefined });
+      // Keep the page loading until its previous length is available, so scroll restoration
+      // runs only after enough rows exist. Hidden branches are still read on demand.
+      const restoreLength = restoreLengths?.get(key) ?? 0;
+      for (;;) {
+        const page = parentId !== null
+          ? await queryFileLabelChildren(libraryId, parentId, cursor, keyword)
+          : labelId > 0 ? await queryFileLabelResults(libraryId, labelId, cursor, keyword) : { entries: [] };
+        if (pages.get(key)?.request !== pending.request) return;
+        const previousSize = entries.size;
+        for (const entry of page.entries) entries.set(entry.id, entry);
+        if (parentId === null) for (const removed of removedLabels) entries.delete(removed);
+        cursor = page.nextCursor;
+        if (!cursor || entries.size >= restoreLength || entries.size === previousSize) break;
+      }
+      publish(key, { ...pending, entries: [...entries.values()], cursor, loading: false, request: undefined });
     } catch (error) {
       const current = pages.get(key);
       if (current && current.request === pending.request) {
-        publish(key, { ...current, loading: false, request: undefined, error: error instanceof Error ? error.message : '读取节点失败' });
+        publish(key, { ...current, entries: [...entries.values()], cursor, loading: false, request: undefined, error: error instanceof Error ? error.message : '读取节点失败' });
       }
     }
   }

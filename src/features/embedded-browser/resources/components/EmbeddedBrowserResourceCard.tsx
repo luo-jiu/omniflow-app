@@ -1,4 +1,5 @@
-import { Popover, Toast } from '@douyinfe/semi-ui';
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
+import { Popover } from '@douyinfe/semi-ui';
 import React from 'react';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import EmbeddedBrowserResourceManifestTools from './EmbeddedBrowserResourceManifestTools';
@@ -67,6 +68,8 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
   resources,
   selected,
 }) => {
+  const feedback = useBrowserWindowFeedback();
+  const { toast: Toast } = feedback;
   const canSendToExternalTools = isHttpResource(resource) && externalToolOptions.length > 0 && Boolean(onDispatchExternalTool)
 
   const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
@@ -82,7 +85,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
         })
       },
     }))
-  ), [externalToolOptions, onDispatchExternalTool, resource])
+  ), [Toast, externalToolOptions, onDispatchExternalTool, resource])
 
   return (
     <div className={`resource-card ${selected ? 'is-selected' : ''}`}>
@@ -137,7 +140,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
               type="button"
               className="resource-card-btn"
               onClick={() => {
-                void previewResource(resource).catch((error: any) => {
+                void previewResource(resource, feedback).catch((error: any) => {
                   Toast.error(error?.message || '预览失败');
                 });
               }}
@@ -149,7 +152,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                 type="button"
                 className="resource-card-btn"
                 onClick={() => {
-                  void exportCapturedResource(resource).catch((error: any) => {
+                  void exportCapturedResource(resource, feedback).catch((error: any) => {
                     Toast.error(error?.message || '导出失败');
                   });
                 }}
@@ -161,7 +164,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                 type="button"
                 className="resource-card-btn"
                 onClick={() => {
-                  void copyResourceCurl(resource);
+                  void copyResourceCurl(resource, feedback);
                 }}
               >
                 复制 curl
@@ -172,7 +175,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                 type="button"
                 className="resource-card-btn"
                 onClick={() => {
-                  void copyResourceUrl(resource.url);
+                  void copyResourceUrl(resource.url, feedback);
                 }}
               >
                 复制链接
@@ -187,7 +190,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   type="button"
                   className="resource-card-btn"
                   onClick={() => {
-                    void openCapturedResource(resource).catch((error: any) => {
+                    void openCapturedResource(resource, feedback).catch((error: any) => {
                       Toast.error(error?.message || '打开失败');
                     });
                   }}
@@ -198,7 +201,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   type="button"
                   className="resource-card-btn"
                   onClick={() => {
-                    void exportCapturedResource(resource).catch((error: any) => {
+                    void exportCapturedResource(resource, feedback).catch((error: any) => {
                       Toast.error(error?.message || '导出失败');
                     });
                   }}
@@ -212,7 +215,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   type="button"
                   className="resource-card-btn"
                   onClick={() => {
-                    void copyResourceUrl(resource.url);
+                    void copyResourceUrl(resource.url, feedback);
                   }}
                 >
                   复制链接
@@ -221,7 +224,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
                   type="button"
                   className="resource-card-btn"
                   onClick={() => {
-                    void copyResourceCurl(resource);
+                    void copyResourceCurl(resource, feedback);
                   }}
                 >
                   复制 curl

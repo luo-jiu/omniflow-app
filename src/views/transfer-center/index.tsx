@@ -5,6 +5,7 @@ import { IconChevronLeft } from '@douyinfe/semi-icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import OpaquePageContainer from '@/components/OpaquePageContainer';
 import UploadTab from './tabs/UploadTab';
+import CopyTab from './tabs/CopyTab';
 import MigrationTab from './tabs/MigrationTab';
 import ProcessingTab from './tabs/ProcessingTab';
 
@@ -62,9 +63,9 @@ const Page = styled.div`
   }
 `;
 
-type TabKey = 'upload' | 'migration' | 'processing';
+type TabKey = 'upload' | 'copy' | 'migration' | 'processing';
 
-const TAB_KEYS: TabKey[] = ['upload', 'migration', 'processing'];
+const TAB_KEYS: TabKey[] = ['upload', 'copy', 'migration', 'processing'];
 
 function normalizeTabKey(value: string | null): TabKey {
   return TAB_KEYS.includes(value as TabKey) ? (value as TabKey) : 'upload';
@@ -80,6 +81,7 @@ const TransferCenter: React.FC = () => {
   const handleTabChange = (key: string) => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', key);
+    for (const name of ['operationId', 'libraryId', 'targetLibraryId']) next.delete(name);
     setSearchParams(next, { replace: true });
   };
 
@@ -101,6 +103,12 @@ const TransferCenter: React.FC = () => {
         <Tabs type="line" size="small" activeKey={activeKey} onChange={handleTabChange}>
           <TabPane tab="上传" itemKey="upload">
             <UploadTab />
+          </TabPane>
+          <TabPane tab="复制" itemKey="copy">
+            {activeKey === 'copy' && (
+              <CopyTab key={searchParams.get('operationId')} operationId={searchParams.get('operationId')}
+                source={Number(searchParams.get('libraryId'))} target={Number(searchParams.get('targetLibraryId'))} />
+            )}
           </TabPane>
           <TabPane tab="存储迁移" itemKey="migration">
             <MigrationTab />

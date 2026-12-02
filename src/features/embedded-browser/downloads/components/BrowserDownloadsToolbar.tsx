@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Toast } from '@douyinfe/semi-ui';
-import { openOverlaySession, type OverlaySession } from '@/service/overlay/overlay.api';
+import { openOverlaySession, openWorkspaceDownloadsOverlay, type OverlaySession } from '@/service/overlay/overlay.api';
 import type { BrowserDownloadAction, BrowserDownloadsOverlayResult } from '@/service/overlay/types';
+import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { buildBrowserDownloadsOverlayProps } from '../services/browser-downloads-overlay';
@@ -10,11 +11,13 @@ import type { BrowserDownloadItem } from '../types';
 import { BrowserDownloadsButton } from './BrowserDownloadsPanel';
 import { BrowserDownloadsPopover } from './BrowserDownloadsPopover';
 
-function DownloadsSurface({ button, items, onResult }: {
+function DownloadsSurface({ button, items, host, onResult }: {
+  host?: BrowserWorkspaceHost;
   button: HTMLButtonElement;
   items: BrowserDownloadItem[];
   onResult: (result: BrowserDownloadsOverlayResult) => void;
 }) {
+  const viewport = button.ownerDocument?.defaultView ?? window;
   const [anchor, setAnchor] = useState(() => button.getBoundingClientRect());
   useLayoutEffect(() => {
     const measure = () => setAnchor(button.getBoundingClientRect());
@@ -22,14 +25,14 @@ function DownloadsSurface({ button, items, onResult }: {
     observer.observe(button);
     const toolbar = button.closest('[role="toolbar"]');
     if (toolbar) observer.observe(toolbar);
-    window.addEventListener('resize', measure);
+    viewport.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', measure);
+      viewport.removeEventListener('resize', measure);
     };
-  }, [button]);
+  }, [button, viewport]);
 
-  const props = useMemo(() => buildBrowserDownloadsOverlayProps(items, anchor), [items, anchor]);
+  const props = useMemo(() => buildBrowserDownloadsOverlayProps(items, anchor, viewport), [items, anchor, viewport]);
   const latest = useRef({ props, onResult });
   const session = useRef<OverlaySession<'browser-downloads'> | null>(null);
   useLayoutEffect(() => {
@@ -42,7 +45,9 @@ function DownloadsSurface({ button, items, onResult }: {
 
   useLayoutEffect(() => {
     if (!window.electronOverlay) return;
-    const opened = openOverlaySession('browser-downloads', latest.current.props);
+    const opened = host
+      ? openWorkspaceDownloadsOverlay(host, latest.current.props)
+      : openOverlaySession('browser-downloads', latest.current.props);
     session.current = opened;
     void opened.result.then(result => {
       if (session.current !== opened) return;
@@ -60,16 +65,17 @@ function DownloadsSurface({ button, items, onResult }: {
       session.current = null;
       void opened.cancel().catch(error => runtimeLogger.warn('关闭下载气泡失败', error));
     };
-  }, []);
+  }, [host]);
 
   if (window.electronOverlay) return null;
   return createPortal(
     <BrowserDownloadsPopover props={props} onResolve={onResult} onCancel={() => onResult({ type: 'cancel' })} />,
-    getAppPopupContainer(),
+    host ? viewport.document.body : getAppPopupContainer(),
   );
 }
 
-export function BrowserDownloadsToolbar({ items, picking, onAction }: {
+export function BrowserDownloadsToolbar({ items, picking, host, onAction }: {
+  host?: BrowserWorkspaceHost;
   items: BrowserDownloadItem[];
   picking: boolean;
   onAction: (action: BrowserDownloadAction, id: string) => boolean;
@@ -89,7 +95,7 @@ export function BrowserDownloadsToolbar({ items, picking, onAction }: {
   return (
     <>
       <BrowserDownloadsButton buttonRef={buttonRef} items={items} open={visible} onToggle={() => setOpen(value => !value)} />
-      {visible && buttonRef.current && <DownloadsSurface button={buttonRef.current} items={items} onResult={handleResult} />}
+      {visible && buttonRef.current && <DownloadsSurface button={buttonRef.current} host={host} items={items} onResult={handleResult} />}
     </>
   );
 }

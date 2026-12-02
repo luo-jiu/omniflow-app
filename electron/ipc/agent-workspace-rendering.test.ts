@@ -21,9 +21,9 @@ vi.mock('../service/agent/computer/agent-first-party-controls', () => ({
 
 function fixture() {
   vi.clearAllMocks();
-  const contents = { id: 17, isDestroyed: vi.fn(() => false), mainFrame: { processId: 88, routingId: 2 } };
+  const contents = { id: 17, isDestroyed: vi.fn(() => false), mainFrame: { processId: 88, routingId: 2, url: 'file:///app#/libraries/3' } };
   const main = { webContents: contents, isDestroyed: vi.fn(() => false) };
-  const getMainWindow = vi.fn<() => BrowserWindow | null>(() => main as unknown as BrowserWindow);
+  const getMainWindow = vi.fn<(_sender: WebContents) => BrowserWindow | null>(() => main as unknown as BrowserWindow);
   const handlers = new Map<string, (event: IpcMainInvokeEvent, input?: unknown) => unknown>();
   const ipcMain = { handle: vi.fn((channel, handler) => { handlers.set(channel, handler); }) } as unknown as IpcMain;
   registerAgentIpc(ipcMain, { getMainWindow });
@@ -48,6 +48,19 @@ describe('Workspace drawing IPC boundary', () => {
     expect(mocks.unregister).toHaveBeenCalledWith(17, f.contents.mainFrame, token);
     expect(mocks.releaseRunOwner).not.toHaveBeenCalled();
     expect(mocks.releaseControlOwner).not.toHaveBeenCalled();
+  });
+
+  it('addresses the second workspace independently and refuses a different library in either direction', () => {
+    const f = fixture();
+    const second = { ...f.contents, id: 24, mainFrame: { ...f.contents.mainFrame, url: 'file:///app#/libraries/4' } };
+    const otherWindow = { ...f.main, webContents: second } as unknown as BrowserWindow;
+    const sender = second as unknown as WebContents;
+    f.getMainWindow.mockImplementation(source => source === sender ? otherWindow : f.main as unknown as BrowserWindow);
+    const event = { sender, senderFrame: second.mainFrame } as unknown as IpcMainInvokeEvent;
+    f.invoke('register', { libraryId: 4 }, event);
+    expect(mocks.register).toHaveBeenCalledWith(second, second.mainFrame, { libraryId: 4 });
+    expect(() => f.invoke('register', { libraryId: 3 }, event)).toThrow('资料库已变化');
+    expect(() => f.handlers.get('agent:chat:start')!(f.event, { appContext: { libraryId: 4 } })).toThrow('资料库已变化');
   });
 
   it.each(['different-window', 'child-frame', 'null-frame', 'missing-window', 'destroyed-window', 'destroyed-contents'] as const)(

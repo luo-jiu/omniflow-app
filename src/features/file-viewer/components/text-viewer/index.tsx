@@ -51,6 +51,7 @@ import {
 import { resolveTextSaveFeedback, saveTextWithRevision, TextFileConflictError } from './text-viewer-save';
 import { notifyLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { API_CONFIG } from '@/config/api';
+import { openTextEditLease, textEditLockName } from '@/features/file-viewer/services/text-edit-lease';
 import { readTextResource } from '@/service/request/read-text-resource';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/700.css';
@@ -227,6 +228,13 @@ const TextViewer: React.FC<TextViewerProps> = ({
       viewerKind: 'text',
     });
   }, [accountScope, libraryId, nodeId]);
+  // The lease follows the existing on-disk draft identity so older drafts remain recoverable.
+  const leaseName = textEditLockName(resourceIdentity);
+  const writerRef = useRef<string | null>(null);
+  const [lease, setLease] = useState<{ name: string; writer: boolean } | null>(null);
+  const requestEdit = useRef<() => void>(() => {});
+  const leasePending = leaseName !== null && lease?.name !== leaseName;
+  const readOnlyPeer = leaseName !== null && (leasePending || !lease?.writer);
   const resourceIdentityRef = useRef(resourceIdentity);
   resourceIdentityRef.current = resourceIdentity;
   const canUseEditorContent = active && content !== null && !isLoading && !errorMessage;
@@ -287,6 +295,9 @@ const TextViewer: React.FC<TextViewerProps> = ({
     // must never replace or delete it, including inactive/unmount flushes.
     if (draftRecoveryRef.current || draftHydratingRef.current) return true;
     const identity = bufferIdentityRef.current;
+    const bufferLease = textEditLockName(identity);
+    if (bufferLease && writerRef.current !== bufferLease) return true;
+    if (!isDirtyRef.current && draftPersistedRef.current) return true;
     if (!identity) {
       if (!isDirtyRef.current) return true;
       reportDraftFailure(new Error('Text draft requires a stable resource identity and revision'));
@@ -323,6 +334,25 @@ const TextViewer: React.FC<TextViewerProps> = ({
       }
     }
   }, [clearDraftTimer, reportDraftFailure, setDraftPersistedState]);
+
+  useEffect(() => {
+    if (!leaseName) return;
+    let mounted = true;
+    const handle = openTextEditLease(leaseName, {
+      canHandOff: () => !isDirtyRef.current && draftPersistedRef.current && !draftRecoveryRef.current
+        && !saveInFlightRef.current && !discardInFlightRef.current && !draftHydratingRef.current,
+      flush: flushDraft,
+      changed: writer => {
+        if (!mounted) return;
+        if (writer) writerRef.current = leaseName;
+        else if (writerRef.current === leaseName) writerRef.current = null;
+        setLease(previous => previous?.name === leaseName && previous.writer === writer ? previous : { name: leaseName, writer });
+      },
+      busy: () => Toast.info('另一窗口正在编辑，请先保存修改或关闭该标签页'),
+    });
+    requestEdit.current = handle.request;
+    return () => { mounted = false; handle.close(); };
+  }, [leaseName, flushDraft]);
 
   const scheduleDraftFlush = useCallback(() => {
     clearDraftTimer();
@@ -429,6 +459,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
   }, [applySessionSnapshotToEditor]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<TextViewerSessionSnapshot>>(() => ({
+    transferBlockReason: () => isDirtyRef.current || saveInFlightRef.current || draftRecoveryRef.current || draftHydratingRef.current
+      ? '请先保存或处理草稿，再移动此页' : null,
     capture: captureTextSessionSnapshot,
     restore: restoreTextSessionSnapshot,
     suspend: () => undefined,
@@ -491,9 +523,9 @@ const TextViewer: React.FC<TextViewerProps> = ({
   }, [scheduleSessionCapture]);
 
   useEffect(() => {
-    if (!url) return;
+    if (!url || leasePending) return;
     const providedRevision = normalizeProvidedRevision(contentRevision);
-    const loadKey = `${url}::${reloadToken}::${providedRevision ?? ''}`;
+    const loadKey = `${readOnlyPeer ? 'readonly:' : ''}${url}::${reloadToken}::${providedRevision ?? ''}`;
     if (loadedUrlRef.current === loadKey) return;
     let cancelled = false;
     setIsLoading(true);
@@ -541,7 +573,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         setDraftPersistedState(true);
         draftErrorShownRef.current = false;
 
-        if (!resourceIdentity || !currentDraftKey || !remoteRevision) return;
+        if (readOnlyPeer || !resourceIdentity || !currentDraftKey || !remoteRevision) return;
         try {
           const draft = await viewerDraftStore.readLatest(resourceIdentity);
           if (cancelled || !draft) return;
@@ -578,6 +610,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
     };
   }, [
     contentRevision,
+    leasePending,
+    readOnlyPeer,
     flushDraft,
     reloadToken,
     resourceIdentity,
@@ -628,7 +662,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   }, [clearDraftTimer, flushDraft]);
 
   const handleSave = useCallback(async () => {
-    if (!nodeId || !canUseEditorContent || !isDirtyRef.current || draftRecoveryRef.current || isSaving || saveInFlightRef.current) return;
+    if ((leaseName && writerRef.current !== leaseName) || !nodeId || !canUseEditorContent || !isDirtyRef.current || draftRecoveryRef.current || isSaving || saveInFlightRef.current) return;
     saveInFlightRef.current = true;
     setIsSaving(true);
     clearDraftTimer();
@@ -737,6 +771,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     }
   }, [
     canUseEditorContent,
+    leaseName,
     accountScope,
     libraryId,
     clearDraftTimer,
@@ -812,7 +847,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   }, [canUseEditorContent, fileName, isDownloading]);
 
   const handleRestoreDraft = useCallback(() => {
-    if (!draftRecovery || discardInFlightRef.current) return;
+    if ((leaseName && writerRef.current !== leaseName) || !draftRecovery || discardInFlightRef.current) return;
     // Restoring is an explicit choice to continue from this latest file version.
     // The original remote body remains untouched until a separate save succeeds.
     draftKeyRef.current = resourceIdentity
@@ -823,17 +858,17 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDraftPersistedState(false);
     scheduleDraftFlush();
     draftErrorShownRef.current = false;
-  }, [draftRecovery, resourceIdentity, scheduleDraftFlush, setDraftPersistedState, setEditorContent, updateDraftRecovery]);
+  }, [leaseName, draftRecovery, resourceIdentity, scheduleDraftFlush, setDraftPersistedState, setEditorContent, updateDraftRecovery]);
 
   const handlePreviewDraft = useCallback(() => {
-    if (!draftRecovery || discardInFlightRef.current) return;
+    if ((leaseName && writerRef.current !== leaseName) || !draftRecovery || discardInFlightRef.current) return;
     const nextPreview = !draftPreview;
     setEditorContent(nextPreview ? draftRecovery.draft.content : draftRecovery.remoteContent, false);
     setDraftPreview(nextPreview);
-  }, [draftPreview, draftRecovery, setEditorContent]);
+  }, [leaseName, draftPreview, draftRecovery, setEditorContent]);
 
   const handleDiscardDraft = useCallback(async () => {
-    if (!draftRecovery || !resourceIdentity || discardInFlightRef.current) return;
+    if ((leaseName && writerRef.current !== leaseName) || !draftRecovery || !resourceIdentity || discardInFlightRef.current) return;
     const recovery = draftRecovery;
     const identity = resourceIdentity;
     discardInFlightRef.current = true;
@@ -854,7 +889,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       discardInFlightRef.current = false;
       if (isAliveRef.current) setIsDiscardingDraft(false);
     }
-  }, [draftRecovery, resourceIdentity, setDraftPersistedState, setEditorContent, updateDraftRecovery]);
+  }, [leaseName, draftRecovery, resourceIdentity, setDraftPersistedState, setEditorContent, updateDraftRecovery]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -974,7 +1009,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         return;
       }
     }
-    if (draftRecoveryRef.current) return;
+    if (draftRecoveryRef.current || (leaseName && writerRef.current !== leaseName)) return;
     contentRef.current = value;
     setLineEnding('LF');
     setContent(value);
@@ -982,7 +1017,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDirtyState(value !== baseEditorContentRef.current);
     setDraftPersistedState(false);
     scheduleDraftFlush();
-  }, [scheduleDraftFlush, setDirtyState, setDraftPersistedState]);
+  }, [leaseName, scheduleDraftFlush, setDirtyState, setDraftPersistedState]);
 
   if (!active && content === null) return null;
 
@@ -990,7 +1025,13 @@ const TextViewer: React.FC<TextViewerProps> = ({
     <>
       <TextViewerSaveAsModalStyle />
       <TextViewerWrapper data-text-viewer aria-busy={isLoading || undefined}>
-      {active && draftRecovery && !isLoading && !errorMessage ? (
+      {active && readOnlyPeer && !leasePending && !errorMessage && (
+        <section className="draft-recovery-bar" aria-label="其他窗口正在编辑">
+          <span role="status">此文件已在另一窗口打开，当前只读。</span>
+          <Button size="small" theme="borderless" onClick={() => requestEdit.current()}>在此窗口编辑</Button>
+        </section>
+      )}
+      {active && !readOnlyPeer && draftRecovery && !isLoading && !errorMessage ? (
         <section className="draft-recovery-bar" aria-label="草稿恢复">
           <div className="draft-recovery-copy" role="status">
             <strong>{draftRecovery.conflict ? '文件已更新，未保存草稿仍保留' : '发现未保存草稿'}</strong>
@@ -1032,7 +1073,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
             onCreateEditor={handleEditorCreate}
             onUpdate={handleEditorUpdate}
             basicSetup={TEXT_EDITOR_BASIC_SETUP}
-            readOnly={draftRecovery !== null}
+            readOnly={readOnlyPeer || draftRecovery !== null}
           />
         </div>
       )}
@@ -1090,7 +1131,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
           <Button
             aria-label="保存"
             className="icon-action-btn"
-            disabled={!canUseEditorContent || draftRecovery !== null || !isDirty || isSaving}
+            disabled={readOnlyPeer || !canUseEditorContent || draftRecovery !== null || !isDirty || isSaving}
             icon={<OutlineIcon name="save" variant="rounded" inheritColor />}
             loading={isSaving && !saveAsVisible}
             size="small"

@@ -1,21 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Empty, Progress, Tag, Toast } from '@douyinfe/semi-ui';
-import { IconChevronDown, IconChevronRight } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
 import { uploadManager } from '@/utils/uploadManager';
 import type { UploadTask } from '@/modules/upload-center/model/upload-task.types';
 import type { UploadTaskSummary } from '@/modules/upload-center/model/upload-task.store';
 import { formatETA, formatRate } from '@/modules/upload-center/utils';
 
-// 上传中心列表主体：被 transfer-center 上传 tab 复用，不再带 Page 外框 / 页头 / 标题。
-// Page 外壳、标题、subtitle、返回按钮都由 views/transfer-center 的容器统一负责。
+// 资料库和传输中心的上传页签共用任务列表。
 const Body = styled.div`
+  container-type: inline-size;
+
   .summary {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(80px, 1fr));
-    gap: 9px;
-    margin-bottom: 15px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
 
   .list-toolbar {
@@ -23,126 +28,140 @@ const Body = styled.div`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 8px;
+    margin-bottom: 4px;
+    padding: 0 12px 4px;
+    border-bottom: 1px solid var(--app-border);
   }
 
-  .subtitle {
-    min-width: 0;
-    color: var(--semi-color-text-2);
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .summary > span {
     white-space: nowrap;
   }
 
-  .toolbar-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-shrink: 0;
+  .summary strong {
+    color: var(--app-text);
+    font-weight: 600;
   }
 
-  .toolbar-icon-button {
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    padding: 0 !important;
-    border-radius: 6px;
+  .icon-button {
+    ${workspaceToolbarIconButtonStyles}
+    flex: none;
   }
 
-  .summary-card {
-    border: 1px solid var(--semi-color-border);
-    border-radius: 8px;
-    padding: 9px 11px;
-    background: var(--semi-color-bg-0);
-  }
-
-  .summary-label {
-    font-size: 10px;
-    color: var(--semi-color-text-2);
-  }
-
-  .summary-value {
-    margin-top: 4px;
-    font-size: 17px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
+  .record-delete:hover:not(:disabled) {
+    color: var(--app-danger-text);
   }
 
   .list {
-    border: 1px solid var(--semi-color-border);
-    border-radius: 9px;
-    overflow: hidden;
-    background: var(--semi-color-bg-0);
+    ${stripedListStyles}
+    --striped-list-row-height: auto;
+    --upload-track-width: clamp(40px, 16cqi, 192px);
+    display: grid;
+    grid-template-columns: minmax(42px, max-content) minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .list > *, .group-details, .tree {
+    grid-column: 1 / -1;
   }
 
   .group-row {
-    padding: 12px 13px;
-    border-bottom: 1px solid var(--semi-color-border-light);
+    ${stripedListRowStyles}
+    padding: 5px 12px;
   }
 
-  .group-row:last-child {
-    border-bottom: none;
+  .group-row, .group-details {
+    display: grid;
+    grid-template-columns: subgrid;
   }
 
-  .row-head {
-    display: flex;
-    justify-content: space-between;
+  .group-more {
+    padding: 8px 12px;
+    text-align: center;
+  }
+
+  .group-details {
+    grid-template-areas:
+      'icons heading'
+      'count details';
     align-items: center;
-    gap: 8px;
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
 
-  .name-wrap {
+  .group-heading, .row-details {
     display: flex;
-    align-items: center;
-    gap: 7px;
     min-width: 0;
-    flex: 1;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .group-heading {
+    grid-area: heading;
+    justify-content: space-between;
+  }
+
+  .row-details {
+    grid-area: details;
+  }
+
+  .group-icons {
+    grid-area: icons;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
   }
 
   .name {
-    font-size: 11px;
+    color: var(--app-text);
+    font-size: 13px;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .row-meta {
-    margin-top: 7px;
-    display: grid;
-    grid-template-columns:
-      minmax(48px, 0.55fr)
-      minmax(150px, 1.25fr)
-      58px
-      86px
-      92px
-      minmax(136px, auto);
-    gap: 8px;
-    color: var(--semi-color-text-2);
-    font-size: 10px;
-    align-items: center;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .row-metric {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .row-count {
+    grid-area: count;
+    justify-self: end;
     white-space: nowrap;
   }
 
-  .row-metric.align-right {
+  .row-metrics,
+  .row-timing {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+  }
+
+  .row-metrics {
+    min-width: 0;
+  }
+
+  .has-progress .row-metrics {
+    display: grid;
+    grid-template-columns: var(--upload-track-width) 5.5ch minmax(0, auto);
+    gap: clamp(4px, 1.2cqi, 8px);
+  }
+
+  .row-percent {
     text-align: right;
+  }
+
+  .row-size {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .row-actions {
     display: flex;
+    flex: none;
+    margin-inline-start: auto;
     gap: 5px;
     justify-content: flex-end;
-    flex-shrink: 0;
-    min-width: 136px;
-    min-height: 25px;
+    align-items: center;
   }
 
   .row-action-button {
@@ -150,24 +169,14 @@ const Body = styled.div`
     min-height: 25px;
     padding: 0 7px;
     border-radius: 6px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
-  }
-
-  .row-icon-button {
-    width: 25px;
-    height: 25px;
-    min-width: 25px;
-    padding: 0 !important;
-    border-radius: 6px;
   }
 
   .tree {
     margin-top: 9px;
-    border: 1px solid var(--semi-color-border-light);
-    border-radius: 7px;
-    padding: 7px;
-    background: var(--semi-color-fill-0);
+    border-top: 1px solid var(--app-border);
+    padding-top: 4px;
   }
 
   .tree-row {
@@ -196,12 +205,12 @@ const Body = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .tree-meta {
-    font-size: 9px;
-    color: var(--semi-color-text-2);
+    font-size: 12px;
+    color: var(--app-text-secondary);
     display: grid;
     grid-template-columns: 44px 72px;
     align-items: center;
@@ -223,30 +232,23 @@ const Body = styled.div`
 
   .status-tag {
     min-width: 52px;
-    justify-content: center;
+    text-align: center;
     flex-shrink: 0;
     font-variant-numeric: tabular-nums;
   }
 
-  .semi-progress-line {
-    height: 4px;
+  .expand-button {
+    width: 24px;
+    height: 24px;
   }
 
-  .semi-button .semi-icon {
-    font-size: 12px;
-  }
-
-  .name-wrap > .semi-button,
-  .tree-left .semi-button {
-    width: 18px;
-    height: 18px;
-    min-width: 18px;
-    padding: 0 !important;
-    border-radius: 4px;
+  .expand-placeholder {
+    width: 24px;
+    flex: none;
   }
 
   .tree-more .semi-button,
-  .group-row > .semi-button {
+  .group-more > .semi-button {
     height: 24px;
     min-height: 24px;
     padding: 0 8px;
@@ -263,30 +265,33 @@ const Body = styled.div`
     font-size: 11px;
   }
 
-  @media (max-width: 760px) {
-    .summary {
-      grid-template-columns: repeat(2, minmax(100px, 1fr));
+  @container (max-width: 640px) {
+    .has-progress .row-details {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        'metrics metrics'
+        'timing actions';
+      gap: 0 8px;
     }
 
-    .list-toolbar {
-      align-items: flex-start;
+    .has-progress .row-count {
+      align-self: start;
     }
 
-    .subtitle {
-      white-space: normal;
+    .has-progress .row-metrics {
+      grid-area: metrics;
+      justify-content: start;
     }
 
-    .row-meta {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .has-progress .row-actions {
+      grid-area: actions;
     }
 
-    .row-metric.align-right {
-      text-align: left;
-    }
-
-    .row-actions {
-      justify-content: flex-start;
-      min-width: 0;
+    .row-timing {
+      grid-area: timing;
+      flex-wrap: wrap;
+      gap: 0 8px;
     }
   }
 `;
@@ -417,9 +422,9 @@ function applyTaskStats(target: UploadGroupStats, task: UploadTask): void {
 
 function getDominantStatus(stats: UploadGroupStats): UploadTask['status'] {
   if (stats.uploading > 0) return 'uploading';
-  if (stats.failed > 0) return 'failed';
   if (stats.queued > 0) return 'queued';
   if (stats.paused > 0) return 'paused';
+  if (stats.failed > 0) return 'failed';
   if (stats.success > 0) return 'success';
   return 'canceled';
 }
@@ -630,17 +635,19 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
         <div className="tree-row" style={{ paddingLeft: `${depth * 12 + 4}px` }}>
           <div className="tree-left">
             {isFolder ? (
-              <Button
-                type="tertiary"
-                theme="borderless"
-                icon={expanded ? <IconChevronDown /> : <IconChevronRight />}
-                style={{ padding: 1 }}
+              <button
+                type="button"
+                className="icon-button expand-button"
+                aria-label={node.name}
+                aria-expanded={expanded}
                 onClick={() => onToggleKey(node.key)}
-              />
+              >
+                <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-right'} />
+              </button>
             ) : (
-              <span style={{ width: 15 }} />
+              <span className="expand-placeholder" />
             )}
-            <span style={{ fontSize: 10 }}>{isFolder ? '📁' : '📄'}</span>
+            <OutlineIcon name={isFolder ? (expanded ? 'folder-open' : 'folder') : 'file-generic'} />
             <span className="tree-name" title={node.name}>{node.name}</span>
           </div>
 
@@ -883,39 +890,22 @@ const UploadCenterBody: React.FC = () => {
   return (
     <Body>
       <div className="list-toolbar">
-        <div className="subtitle">
-          默认仅展示分组，展开后按目录层级逐步查看
+        <div className="summary">
+          <span>总任务 <strong>{summary.total}</strong></span>
+          <span>上传中 <strong>{summary.uploading}</strong></span>
+          <span>排队 <strong>{summary.queued}</strong></span>
+          <span>失败 <strong>{summary.failed}</strong></span>
         </div>
-        <div className="toolbar-actions">
-          <Button
-            aria-label="清空已结束记录"
-            className="toolbar-icon-button"
-            disabled={removableRecordCount === 0}
-            icon={<OutlineIcon name="trash" />}
-            theme="borderless"
-            type="danger"
-            onClick={handleClearRecords}
-          />
-        </div>
-      </div>
-
-      <div className="summary">
-        <div className="summary-card">
-          <div className="summary-label">总任务</div>
-          <div className="summary-value">{summary.total}</div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">进行中</div>
-          <div className="summary-value">{summary.uploading}</div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">排队</div>
-          <div className="summary-value">{summary.queued}</div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">失败</div>
-          <div className="summary-value">{summary.failed}</div>
-        </div>
+        <button
+          type="button"
+          title="清空已结束记录"
+          aria-label="清空已结束记录"
+          className="icon-button record-delete"
+          disabled={removableRecordCount === 0}
+          onClick={handleClearRecords}
+        >
+          <OutlineIcon name="trash-stack" variant="rounded" inheritColor />
+        </button>
       </div>
 
       <div className="list">
@@ -926,88 +916,96 @@ const UploadCenterBody: React.FC = () => {
         ) : (
           visibleGroups.map((group) => {
             const status = getDominantStatus(group);
-            const percent = getProgressPercent(group);
             const expanded = expandedGroupIds.includes(group.id);
             const activeCount = group.queued + group.uploading + group.paused;
+            const hasProgress = activeCount > 0;
+            const percent = getProgressPercent(group);
+            const totalSize = uploadManager.formatSize(group.totalBytes);
+            const sizeLabel = hasProgress || (group.uploadedBytes > 0 && group.uploadedBytes < group.totalBytes)
+              ? `${uploadManager.formatSize(group.uploadedBytes)} / ${totalSize}`
+              : totalSize;
+            const speed = formatRate(group.speedBps);
+            const eta = formatETA(getGroupEtaSeconds(group));
             const removableCount = group.success + group.failed + group.canceled;
             const removeDisabled = activeCount > 0 || removableCount === 0;
 
             return (
               <div key={group.id} className="group-row">
-                <div className="row-head">
-                  <div className="name-wrap">
-                    {group.isFolder ? (
-                      <Button
-                        icon={expanded ? <IconChevronDown /> : <IconChevronRight />}
-                        size="small"
-                        theme="borderless"
-                        type="tertiary"
-                        style={{ padding: 1 }}
+                <div className={`group-details${hasProgress ? ' has-progress' : ''}`}>
+                  <div className="group-icons">
+                    {group.isFolder && (
+                      <button
+                        type="button"
+                        className="icon-button expand-button"
+                        aria-label={group.label}
+                        aria-expanded={expanded}
                         onClick={() => toggleGroup(group.id)}
-                      />
-                    ) : (
-                      <span style={{ width: 16 }} />
+                      >
+                        <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-right'} />
+                      </button>
                     )}
-                    <span style={{ fontSize: 11 }}>{group.isFolder ? '📁' : '📄'}</span>
-                    <div className="name" title={group.label}>{group.label}</div>
+                    <OutlineIcon name={group.isFolder ? (expanded ? 'folder-open' : 'folder') : 'file-generic'} />
                   </div>
-                  <Tag className="status-tag" color={STATUS_COLOR[status]}>{STATUS_LABEL[status]}</Tag>
-                </div>
-
-                <div style={{ marginTop: 7 }}>
-                  <Progress
-                    percent={percent}
-                    showInfo={false}
-                    stroke={status === 'failed' ? 'var(--semi-color-danger)' : undefined}
-                  />
-                </div>
-
-                <div className="row-meta">
-                  <span className="row-metric">{group.fileCount} 项</span>
-                  <span className="row-metric align-right">
-                    {uploadManager.formatSize(group.uploadedBytes)} / {uploadManager.formatSize(group.totalBytes)}
-                  </span>
-                  <span className="row-metric align-right">{percent.toFixed(1)}%</span>
-                  <span className="row-metric align-right">
-                    {group.uploading > 0 && group.speedBps > 0 ? formatRate(group.speedBps) : '—'}
-                  </span>
-                  {(() => {
-                    const eta = getGroupEtaSeconds(group);
-                    const etaText = eta != null ? formatETA(eta) : '';
-                    return <span className="row-metric align-right">剩余 {etaText || '—'}</span>;
-                  })()}
-                  <div className="row-actions">
-                    {(group.uploading > 0 || group.queued > 0 || group.paused > 0) && (
-                      <Button
-                        size="default"
-                        type="danger"
-                        theme="borderless"
-                        className="row-action-button"
-                        onClick={() => handleCancelGroup(group)}
-                      >
-                        中断
-                      </Button>
+                  <div className="group-heading">
+                    <div className="name" title={group.label}>{group.label}</div>
+                    <Tag className="status-tag" color={STATUS_COLOR[status]}>{STATUS_LABEL[status]}</Tag>
+                  </div>
+                  <span className="row-count">{group.fileCount} 项</span>
+                  <div className="row-details">
+                    <div className="row-metrics">
+                      {hasProgress && (
+                        <>
+                          <Progress
+                            className="row-progress"
+                            aria-label={`${group.label} 上传进度`}
+                            percent={percent}
+                            orbitStroke="var(--app-border-strong)"
+                            showInfo={false}
+                          />
+                          <span className="row-percent">{percent.toFixed(1)}%</span>
+                        </>
+                      )}
+                      <span className="row-size" title={sizeLabel}>{sizeLabel}</span>
+                    </div>
+                    {speed && (
+                      <div className="row-timing">
+                        <span>{speed}</span>
+                        {eta && <span>剩余 {eta}</span>}
+                      </div>
                     )}
-                    {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
-                      <Button
-                        size="default"
-                        theme="borderless"
-                        className="row-action-button"
-                        onClick={() => handleRetryGroup(group)}
+                    <div className="row-actions">
+                      {hasProgress && (
+                        <Button
+                          size="default"
+                          type="danger"
+                          theme="borderless"
+                          className="row-action-button"
+                          onClick={() => handleCancelGroup(group)}
+                        >
+                          中断
+                        </Button>
+                      )}
+                      {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
+                        <Button
+                          size="default"
+                          theme="borderless"
+                          className="row-action-button"
+                          onClick={() => handleRetryGroup(group)}
+                        >
+                          重试
+                        </Button>
+                      )}
+                      <button
+                        type="button"
+                        title="删除记录"
+                        aria-label="删除记录"
+                        className="icon-button record-delete"
+                        disabled={removeDisabled}
+                        onClick={() => handleRemoveGroupRecords(group)}
                       >
-                        重试失败项
-                      </Button>
-                    )}
-                    <Button
-                      aria-label="删除记录"
-                      className="row-icon-button"
-                      disabled={removeDisabled}
-                      icon={<OutlineIcon name="trash" />}
-                      size="default"
-                      theme="borderless"
-                      type="danger"
-                      onClick={() => handleRemoveGroupRecords(group)}
-                    />
+                        <OutlineIcon name="trash" variant="rounded" inheritColor />
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1026,7 +1024,7 @@ const UploadCenterBody: React.FC = () => {
           })
         )}
         {groups.length > visibleGroupCount && (
-          <div className="group-row" style={{ textAlign: 'center' }}>
+          <div className="group-more">
             <Button
               theme="borderless"
               onClick={() => {

@@ -8,6 +8,7 @@ import type {
 
 type OverlayWindowControllerOptions = {
   getMainWindow: () => BrowserWindow | null;
+  onCreate?: (window: BrowserWindow) => void;
   preloadPath: string;
   rendererDist: string;
   devServerUrl: string | undefined;
@@ -49,9 +50,7 @@ export function createOverlayWindowController(
 
     if (!screenListenerAttached) {
       // Attach lazily: `screen` module is only accessible after app 'ready'
-      screen.on('display-metrics-changed', () => {
-        syncBoundsFromMain();
-      });
+      screen.on('display-metrics-changed', syncBoundsFromMain);
       screenListenerAttached = true;
     }
 
@@ -77,6 +76,7 @@ export function createOverlayWindowController(
     });
 
     overlayWin = win;
+    options.onCreate?.(win);
     win.setIgnoreMouseEvents(true, { forward: true });
     win.setContentBounds(mainWindow.getContentBounds());
 
@@ -212,6 +212,8 @@ export function createOverlayWindowController(
   }
 
   function destroy() {
+    if (screenListenerAttached) screen.off('display-metrics-changed', syncBoundsFromMain);
+    screenListenerAttached = false;
     activeSpec = null;
     if (overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.destroy();

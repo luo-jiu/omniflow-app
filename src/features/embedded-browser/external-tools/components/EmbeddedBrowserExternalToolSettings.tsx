@@ -1,5 +1,6 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Button, Input, Spin, Switch, TextArea, Toast } from '@douyinfe/semi-ui'
+import { Button, Input, Spin, Switch, TextArea } from '@douyinfe/semi-ui'
 import { IconArrowLeft } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
 
@@ -68,6 +69,7 @@ function validateSettings(settings: EmbeddedBrowserExternalToolSettings): string
 export default function EmbeddedBrowserExternalToolSettings({
   onBack,
 }: EmbeddedBrowserExternalToolSettingsProps) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
   const [resetting, setResetting] = React.useState(false)
@@ -86,7 +88,7 @@ export default function EmbeddedBrowserExternalToolSettings({
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [Toast])
 
   React.useEffect(() => {
     void loadSettings()
@@ -131,7 +133,7 @@ export default function EmbeddedBrowserExternalToolSettings({
     } finally {
       setSaving(false)
     }
-  }, [draftSettings])
+  }, [Toast, draftSettings])
 
   const handleReset = React.useCallback(async () => {
     setResetting(true)
@@ -146,7 +148,7 @@ export default function EmbeddedBrowserExternalToolSettings({
     } finally {
       setResetting(false)
     }
-  }, [])
+  }, [Toast])
 
   return (
     <ExternalToolSettingsContainer>

@@ -1,3 +1,4 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import styled from 'styled-components';
 import {
@@ -6,7 +7,6 @@ import {
   Input,
   Popover,
   Tag,
-  Toast,
 } from '@douyinfe/semi-ui';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 
@@ -263,6 +263,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   onRefreshDirectory,
   resources,
 }) => {
+  const { toast: Toast, writeText } = useBrowserWindowFeedback();
   const [merging, setMerging] = React.useState(false);
   const [transcoding, setTranscoding] = React.useState(false);
   const [transcodeFormatDraft, setTranscodeFormatDraft] = React.useState('m4a');
@@ -353,7 +354,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     });
     const option = externalToolOptions.find((item) => item.key === toolKey);
     Toast.success(`已发送到${option?.label || '外部工具'}`);
-  }, [externalToolOptions]);
+  }, [Toast, externalToolOptions]);
 
   const activeExternalToolResources = React.useMemo<EmbeddedBrowserCapturedResource[]>(() => {
     if (activeMode === 'resources') {
@@ -388,7 +389,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         });
       },
     }))
-  ), [dispatchResourceToExternalTool, externalToolOptions, sendableExternalToolResources]);
+  ), [Toast, dispatchResourceToExternalTool, externalToolOptions, sendableExternalToolResources]);
 
   const createMediaOutputTargetSnapshot = React.useCallback(async (
     actionName: '合并' | '转格式' | 'HLS 下载' | 'MPD 下载',
@@ -429,6 +430,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       },
     };
   }, [
+    Toast,
     cleanupTaskTempImportDirectory,
     createTaskTempImportDirectory,
     importOutputToLibrary,
@@ -461,7 +463,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     } catch (error: any) {
       Toast.error(error?.message || '选择本地目录失败');
     }
-  }, []);
+  }, [Toast]);
 
   const handleMerge = React.useCallback(async () => {
     if (!mergePair) {
@@ -500,7 +502,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     } finally {
       setMerging(false);
     }
-  }, [createMediaOutputTargetSnapshot, internalDirectory, mergePair, saveTargetType]);
+  }, [Toast, createMediaOutputTargetSnapshot, internalDirectory, mergePair, saveTargetType]);
 
   const handleTranscode = React.useCallback(async () => {
     if (resources.length === 0) {
@@ -553,6 +555,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       setTranscoding(false);
     }
   }, [
+    Toast,
     createMediaOutputTargetSnapshot,
     internalDirectory,
     resources,
@@ -788,7 +791,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             selectedHlsVariantUrl={hlsTask.selectedHlsVariantUrl}
             verifyingHlsKey={hlsTask.verifyingHlsKey}
             onCopyFailedFragments={() => {
-              void navigator.clipboard.writeText((hlsTask.hlsTaskStatus.failedFragments || []).map((value) => `#${value}`).join(', ')).then(() => {
+              void writeText((hlsTask.hlsTaskStatus.failedFragments || []).map((value) => `#${value}`).join(', ')).then(() => {
                 Toast.success('失败分片编号已复制');
               });
             }}
@@ -796,7 +799,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
               if (!hlsTask.hlsRequest) {
                 return;
               }
-              void navigator.clipboard.writeText(JSON.stringify(hlsTask.hlsRequest.plan, null, 2)).then(() => {
+              void writeText(JSON.stringify(hlsTask.hlsRequest.plan, null, 2)).then(() => {
                 Toast.success('HLS 计划 JSON 已复制');
               });
             }}
@@ -839,7 +842,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
               if (!mpdTask.mpdRequest) {
                 return;
               }
-              void navigator.clipboard.writeText(JSON.stringify(mpdTask.mpdRequest.plan, null, 2)).then(() => {
+              void writeText(JSON.stringify(mpdTask.mpdRequest.plan, null, 2)).then(() => {
                 Toast.success('MPD 计划 JSON 已复制');
               });
             }}

@@ -1,3 +1,4 @@
+import { PluginWindowHosts } from './plugin-window-hosts';
 import { createHash, randomUUID } from 'node:crypto';
 import { BrowserWindow, type WebContents } from 'electron';
 import path from 'node:path';
@@ -49,7 +50,7 @@ interface ActiveExecution {
 
 export interface PluginCommandServiceOptions {
   manager: PluginManager;
-  getMainWindow(): BrowserWindow | null;
+  getMainWindow(sender: Electron.WebContents): BrowserWindow | null;
   store: PluginCommandStore;
   apiBaseUrl: string;
   preloadPath?: string;
@@ -60,7 +61,6 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
   const active = new Map<string, ActiveExecution>();
   const querying = new Set<string>();
   const broker = createAgentFileAuthorityBroker({ requestChannel: 'plugin-commands:file-authority:requested' });
-  let current: { parent: BrowserWindow; host: PluginDevelopmentHost; runtime: PluginToolRuntime } | undefined;
   let disposed = false;
   const backendScope = normalizeAgentOwnerScope({ accountScope: 'user:1', backendScope: options.apiBaseUrl }).backendScope;
   // Services share the same sandbox and file contracts, but resolve only command-approved contributions.
@@ -78,29 +78,28 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
     return { ownerScope, libraryId: input.libraryId };
   }
   function checkSender(sender: WebContents) {
-    const parent = options.getMainWindow();
+    const parent = options.getMainWindow(sender);
     if (disposed || !parent || parent.isDestroyed() || sender.isDestroyed() || sender !== parent.webContents) throw new Error('插件命令窗口已关闭');
     return parent;
   }
-  function publish(record: PluginCommandExecution) {
+  function publish(record: PluginCommandExecution, sender: WebContents) {
     options.store.save(record);
-    const parent = options.getMainWindow();
+    const parent = options.getMainWindow(sender);
     if (parent && !parent.isDestroyed() && !parent.webContents.isDestroyed()) {
       try { parent.webContents.send('plugin-commands:changed', structuredClone(record)); } catch { /* Persisted facts survive a closing renderer. */ }
     }
   }
   function update(execution: ActiveExecution, patch: Partial<PluginCommandExecution>) {
     const next = { ...execution.record, ...patch, revision: execution.record.revision + 1, updatedAt: new Date().toISOString() };
-    publish(next); execution.record = next;
+    publish(next, execution.sender); execution.record = next;
   }
+  const runtimes = new PluginWindowHosts(parent => {
+    const host = new PluginDevelopmentHost(parent, options.preloadPath ?? path.join(process.env.APP_ROOT ?? '', 'dist-plugins/plugin-preload.cjs'));
+    const runtime = new PluginToolRuntime(manager, host);
+    return { runtime, dispose() { runtime.dispose(); host.dispose(); } };
+  });
   function runtimeFor(sender: WebContents) {
-    const parent = checkSender(sender);
-    if (!current || current.parent !== parent) {
-      current?.runtime.dispose(); current?.host.dispose();
-      const host = new PluginDevelopmentHost(parent, options.preloadPath ?? path.join(process.env.APP_ROOT ?? '', 'dist-plugins/plugin-preload.cjs'));
-      current = { parent, host, runtime: new PluginToolRuntime(manager, host) };
-    }
-    return current.runtime;
+    return runtimes.get(checkSender(sender)).runtime;
   }
   async function assertCurrent(execution: ActiveExecution, signal: AbortSignal) {
     signal.throwIfAborted(); execution.controller.signal.throwIfAborted(); checkSender(execution.sender);
@@ -209,7 +208,7 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
       execution.timer.unref?.();
       active.set(record.id, execution);
       try {
-        publish(record);
+        publish(record, sender);
         onCreated?.(structuredClone(record));
         if (execution.kind !== 'rename-proposal' && execution.kind !== 'file-output') {
           const request = requestFor(execution);
@@ -311,13 +310,13 @@ export function createPluginCommandService(options: PluginCommandServiceOptions)
         const next: PluginCommandExecution = { ...record, result, originalResult: record.originalResult ?? record.result,
           status: result.ok ? 'completed' : 'commit-unknown', revision: record.revision + 1, updatedAt: checkedAt,
           receiptChecks: [...(record.receiptChecks ?? []), { checkedAt, state: result.ok ? 'committed' as const : 'commit_unknown' as const }].slice(-8) };
-        publish(next); return next;
+        publish(next, sender); return next;
       } finally { querying.delete(record.id); }
     },
     dispose() {
       if (disposed) return;
       detach(); for (const execution of active.values()) cancelExecution(execution);
-      current?.runtime.dispose(); current?.host.dispose(); current = undefined; disposed = true;
+      runtimes.dispose(); disposed = true;
     },
   };
 }

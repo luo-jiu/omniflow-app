@@ -36,8 +36,11 @@ function fixture(kind: 'rename' | 'output' = 'rename') {
   const manager = { catalog: () => ({ plugins: [plugin] }), resolveTool: vi.fn(() => ({ plugin, tool, registrationId: 'plugin-tool:' + 'b'.repeat(64) })), stillToolAllowed: vi.fn(() => true),
     attachRuntime: (listener: (id?: string) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
   const sender = { id: 9, isDestroyed: () => false, send: vi.fn() } as unknown as WebContents;
-  const parent = { webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow;
-  const service = createPluginCommandService({ manager: manager as unknown as PluginManager, getMainWindow: () => parent, store, apiBaseUrl: ownerScope.backendScope });
+  const parent = { once: vi.fn(), off: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow;
+  const other = { id: 10, isDestroyed: () => false, send: vi.fn() } as unknown as WebContents;
+  const otherParent = { ...parent, webContents: other } as BrowserWindow;
+  const windows = new Map([[sender, parent], [other, otherParent]]);
+  const service = createPluginCommandService({ manager: manager as unknown as PluginManager, getMainWindow: source => windows.get(source) ?? null, store, apiBaseUrl: ownerScope.backendScope });
   const input: PluginCommandPrepareRequest = { ownerScope, libraryId: 3, pluginId: plugin.id, commandId: command.id, nodeIds: kind === 'rename' ? [7, 8] : [7], parameters: kind === 'rename' ? { prefix: 'new-' } : { format: 'json' }, ...(kind === 'output' ? { destination: { parentId: 5, fileName: 'output.json' } } : {}) };
   const renameAction: AgentPreparedActionPublic = { kind: 'plugin.rename', version: 1, libraryId: 3, operationId: 'eaf4604e-5779-4a3c-8c3d-3eaf45c9aa68', pluginId: plugin.id,
     pluginVersion: plugin.version, packageFingerprint: plugin.fingerprint, items: [{ nodeId: 7, parentId: 5, oldName: 'one.csv', newName: 'new-one.csv' }] };
@@ -51,7 +54,7 @@ function fixture(kind: 'rename' | 'output' = 'rename') {
   mocks.outputExecute.mockImplementation(async (...args) => mocks.execute(...args));
   disposers.push(() => { service.dispose(); rmSync(directory, { recursive: true, force: true }); });
   const operation = (record: PluginCommandExecution) => ({ ownerScope, libraryId: 3, executionId: record.id, expectedRevision: record.revision });
-  return { store, storePath, service, sender, input, action, preparation, unknown, committed, manager, listeners, operation };
+  return { store, storePath, service, sender, other, input, action, preparation, unknown, committed, manager, listeners, operation };
 }
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => { for (const dispose of disposers.splice(0).reverse()) dispose(); });
@@ -117,6 +120,16 @@ describe('manual plugin command owner', () => {
     await f.service.approve(f.sender, f.operation(prepared));
     const restored = new PluginCommandStore(f.storePath).get(prepared.id)!;
     expect(restored.status).toBe('commit-unknown'); expect(restored.action).toEqual(f.action); expect(mocks.execute).toHaveBeenCalledOnce();
+  });
+  it('requires the requesting workspace to approve a mutation even when both windows show the same library', async () => {
+    const f = fixture();
+    const fromFirst = await f.service.prepare(f.sender, f.input);
+    const fromSecond = await f.service.prepare(f.other, f.input);
+    await expect(f.service.approve(f.other, f.operation(fromFirst))).rejects.toThrow('不属于当前窗口');
+    f.service.releaseOwner(f.sender.id);
+    expect(f.store.get(fromFirst.id)?.status).toBe('cancelled');
+    await expect(f.service.approve(f.other, f.operation(fromSecond))).resolves.toMatchObject({ status: 'completed' });
+    expect(mocks.execute).toHaveBeenCalledOnce();
   });
   it('rejects scope substitution, reserved resource parameters and duplicate approvals', async () => {
     const f = fixture(); await expect(f.service.prepare(f.sender, { ...f.input, parameters: { resource: { nodeId: 99 } } })).rejects.toThrow('参数无效');

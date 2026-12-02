@@ -1,3 +1,4 @@
+import type { WindowIpcBindings } from './workspaceWindowServices';
 import { ipcMain } from 'electron';
 import type { SystemVideoWindowController } from './systemVideoWindowController';
 import type {
@@ -6,26 +7,26 @@ import type {
   SystemVideoWindowStatePayload,
 } from './systemVideoWindowTypes';
 
-export function registerSystemVideoWindowIpcHandlers(controller: SystemVideoWindowController) {
-  ipcMain.handle('system-video-window:open', (_event, payload: SystemVideoWindowOpenPayload) => (
+export function registerSystemVideoWindowIpcHandlers(controller: SystemVideoWindowController, ipc: WindowIpcBindings = ipcMain) {
+  ipc.handle('system-video-window:open', (_event, payload: SystemVideoWindowOpenPayload) => (
     controller.open(payload)
   ));
 
-  ipcMain.handle('system-video-window:close', () => controller.close());
+  ipc.handle('system-video-window:close', () => controller.close());
 
-  ipcMain.handle('system-video-window:command', (_event, payload: SystemVideoWindowCommandPayload) => (
+  ipc.handle('system-video-window:command', (_event, payload: SystemVideoWindowCommandPayload) => (
     controller.sendCommand(payload)
   ));
 
-  ipcMain.on('system-video-window:host:ready', (event) => {
+  ipc.on('system-video-window:host:ready', (event) => {
     controller.markReady(event.sender);
   });
 
-  ipcMain.on('system-video-window:host:state', (_event, payload: SystemVideoWindowStatePayload) => {
+  ipc.on('system-video-window:host:state', (_event, payload: SystemVideoWindowStatePayload) => {
     controller.updateState(payload);
   });
 
-  ipcMain.on('system-video-window:host:close', () => {
+  ipc.on('system-video-window:host:close', () => {
     controller.close();
   });
 }

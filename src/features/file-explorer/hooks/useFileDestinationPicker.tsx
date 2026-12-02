@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { LibraryAccessRequest } from '@/shared/library-access-lock';
 import { libraryAccessApi } from '@/service/library-access.api';
 import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '../components/library-node-picker-modal';
 import { fetchRepositories, type Library } from '../services/file.api';
-import { parseLibraryDirectoryPath } from '../utils/library-path';
+import { readPickerRoot, readPickerBranch, resolvePickerDirectory, type PickerDirectoryAddress } from '../components/library-node-picker-modal/model';
+import { formatLibraryPath, parseLibraryDirectoryPath } from '../utils/library-path';
 
 interface DestinationRequest {
   operation: 'copy' | 'move';
@@ -11,7 +13,7 @@ interface DestinationRequest {
   sourceName: string;
 }
 
-type Destination = { id: number; pathLabel: string };
+type Destination = { id: number; libraryId: number; pathLabel: string };
 export type PickFileDestination = (request: DestinationRequest) => Promise<Destination | null>;
 
 interface PendingPicker {
@@ -21,6 +23,15 @@ interface PendingPicker {
   resolve: (result: Destination | null) => void;
 }
 
+async function ensureLibraryAccess(id: number, isCurrent: () => boolean, context?: LibraryAccessRequest['context']): Promise<boolean> {
+  const access = await libraryAccessApi.status(id, context);
+  if (!isCurrent()) return false;
+  if (access.unlocked) return true;
+  if (!access.supported || !libraryAccessApi.canVerify()) throw new Error('请在设置此仓库锁的 Mac 上解锁');
+  const verified = await libraryAccessApi.verify(id, 'unlock', context);
+  return isCurrent() && verified?.unlocked === true;
+}
+
 export function useFileDestinationPicker(libraryId: number, ownerKey: string | null, libraryTitle = '') {
   const scope = useMemo(() => ({ libraryId, ownerKey }), [libraryId, ownerKey]);
   const liveScope = useRef<typeof scope | null>(null);
@@ -28,6 +39,7 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
   const serial = useRef(0);
   const [shown, setShown] = useState<PendingPicker | null>(null);
   const [target, setTarget] = useState<{ key: number; id: number } | null>(null);
+  const [targetAccess, setTargetAccess] = useState<{ target: NonNullable<typeof target>; unlocked: boolean } | null>(null);
   const [catalog, setCatalog] = useState<{ key: number; libraries: Library[] } | null>(null);
   const [confirmation, setConfirmation] = useState<{ key: number; pending: boolean; message?: string } | null>(null);
   const checking = useRef<PendingPicker | null>(null);
@@ -62,6 +74,32 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
   }
   const targetLibrary = libraries.find(item => item.id === targetLibraryId);
   const isSameLibrary = targetLibraryId === libraryId;
+
+  const protectedTarget = !isSameLibrary && targetLibrary?.locked ? target : null;
+  const observedAccess = protectedTarget && targetAccess?.target === protectedTarget ? targetAccess : null;
+
+  useEffect(() => {
+    if (!protectedTarget) return;
+    let current = true;
+    let relocked = false;
+    const publish = (unlocked: boolean) => {
+      if (current) setTargetAccess({ target: protectedTarget, unlocked });
+    };
+    const unsubscribe = libraryAccessApi.onRelock(ids => {
+      if (ids.includes(protectedTarget.id)) {
+        relocked = true;
+        publish(false);
+      }
+    });
+    void libraryAccessApi.status(protectedTarget.id, 'picker-target').then(
+      access => publish(!relocked && access.unlocked),
+      () => publish(false),
+    );
+    return () => {
+      current = false;
+      unsubscribe?.();
+    };
+  }, [protectedTarget]);
 
   useEffect(() => {
     if (!ticket) return;
@@ -108,31 +146,34 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
 
   const verb = ticket?.request.operation === 'copy' ? '复制' : '移动';
 
-  async function confirmDestination(selection?: LibraryNodePickerSelection) {
+  async function confirmDestination(
+    choice: LibraryNodePickerSelection | (PickerDirectoryAddress & { pathLabel: string }),
+  ) {
     if (!ticket || pending.current !== ticket || checking.current === ticket) return;
-    if (selection && destinationDisabledReason(selection)) return;
-    if (isSameLibrary && !selection) return;
+    if ('node' in choice) {
+      if (destinationDisabledReason(choice)) return;
+    } else if (choice.libraryId !== targetLibraryId || isSameLibrary || (protectedTarget && !observedAccess)) return;
+    const isCurrent = () => pending.current === ticket;
     checking.current = ticket;
     try {
       if (!isSameLibrary || targetLibrary?.locked) {
         setConfirmation({ key: ticket.key, pending: true });
-        const access = await libraryAccessApi.status(targetLibraryId);
-        if (pending.current !== ticket) return;
-        if (!isSameLibrary) {
-          setConfirmation({
-            key: ticket.key,
-            pending: false,
-            message: access.unlocked ? `跨仓库${verb}暂未开放` : `目标仓库需要解锁。跨仓库${verb}暂未开放`,
-          });
-          return;
-        }
-        if (!access.unlocked) {
-          if (!access.supported || !libraryAccessApi.canVerify()) throw new Error('请在设置此仓库锁的 Mac 上解锁');
-          const verified = await libraryAccessApi.verify(libraryId, 'unlock');
-          if (pending.current !== ticket || !verified?.unlocked) return;
-        }
+        if (!isSameLibrary && !await ensureLibraryAccess(libraryId, isCurrent)) return;
+        if (!await ensureLibraryAccess(targetLibraryId, isCurrent, isSameLibrary ? undefined : 'picker-target')) return;
       }
-      if (selection) finish({ id: selection.node.id, pathLabel: selection.pathLabel });
+      let id: number;
+      if ('node' in choice) {
+        id = choice.node.id;
+      } else {
+        const root = await readPickerRoot(targetLibraryId);
+        if (!isCurrent()) return;
+        const resolved = await resolvePickerDirectory(root, choice.segments,
+          directoryId => readPickerBranch(directoryId, targetLibraryId, 'folders', true), isCurrent);
+        if (!isCurrent() || !resolved) return;
+        id = resolved.target.id;
+      }
+      finish({ id, libraryId: targetLibraryId, pathLabel: !isSameLibrary && targetLibrary
+        ? formatLibraryPath(targetLibrary.name, choice.pathLabel) : choice.pathLabel });
     } catch (error) {
       if (pending.current === ticket) {
         setConfirmation({ key: ticket.key, pending: false, message: error instanceof Error ? error.message : '无法确认仓库访问状态' });
@@ -160,10 +201,11 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
           setTarget({ key: ticket.key, id });
         },
         parsePath: input => parseLibraryDirectoryPath(input, targetLibraryId, libraries),
-        deferTree: !isSameLibrary && targetLibrary?.locked === true,
+        deferTree: !isSameLibrary && targetLibrary?.locked === true && !observedAccess?.unlocked,
+        checkingAccess: Boolean(protectedTarget && !observedAccess),
         confirming: currentConfirmation?.pending,
         confirmationError: currentConfirmation?.message,
-        onConfirmDeferred: () => void confirmDestination(),
+        onConfirmDeferred: address => void confirmDestination(address),
       }}
       initialNodeId={isSameLibrary ? ticket.request.currentParentId : null}
       unavailableSubtreeId={isSameLibrary ? ticket.request.sourceFolderId : undefined}

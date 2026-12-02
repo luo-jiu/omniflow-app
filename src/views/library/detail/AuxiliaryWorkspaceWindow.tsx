@@ -5,7 +5,7 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
 import { ContentToolbar } from './layout-styles';
 
-const Shell = styled.div`
+export const AuxiliaryWindowShell = styled.div`
   position: fixed; inset: 0; display: flex; flex-direction: column;
   color: var(--app-text); background: var(--app-bg); overflow: hidden;
   .primary-content-toolbar { padding-left: 84px; -webkit-app-region: drag; }
@@ -24,7 +24,7 @@ export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
 }) {
   const { onToolbar, windowId } = props;
   const toolbarRef = useCallback((node: HTMLDivElement | null) => onToolbar(windowId, node), [windowId, onToolbar]);
-  return createPortal(<Shell data-workspace-window={props.windowId}>
+  return createPortal(<AuxiliaryWindowShell data-workspace-window={props.windowId}>
     <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label="工作区工具">
       {props.onReturn && <div className="toolbar-left">
         <button type="button" className="toolbar-action-btn" title="返回上一级" aria-label="返回上一级" onClick={props.onReturn}>
@@ -42,5 +42,5 @@ export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
     <div className="workspace-body">
       <div className="workspace-view"><WorkspaceRail {...props} /><WorkspaceWindowBody {...props} /></div>
     </div>
-  </Shell>, props.target.document.body);
+  </AuxiliaryWindowShell>, props.target.document.body);
 }

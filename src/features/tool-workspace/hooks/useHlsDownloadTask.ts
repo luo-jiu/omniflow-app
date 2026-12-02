@@ -1,5 +1,5 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
-import { Toast } from '@douyinfe/semi-ui';
 
 import {
   parseHlsManifest as parseEmbeddedBrowserHlsManifest,
@@ -365,6 +365,7 @@ async function resolveMasterVariantToMediaPlan(input: {
 }
 
 export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const {
     createOutputTargetSnapshot,
     hlsRequest,
@@ -965,6 +966,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       setSavingHls(false);
     }
   }, [
+    Toast,
     hlsCanTuneLocalDownloader,
     hlsEffectiveVariant,
     hlsManualKeyInvalid,
@@ -1011,7 +1013,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     } catch (error: any) {
       Toast.error(error?.message || '字幕轨下载失败');
     }
-  }, [hlsRequest, outputDirectoryPath, selectedHlsSubtitleRenditionUrl]);
+  }, [Toast, hlsRequest, outputDirectoryPath, selectedHlsSubtitleRenditionUrl]);
 
   const handleRetryFailedHls = React.useCallback(async () => {
     if (!hlsRequest) {
@@ -1083,7 +1085,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     } finally {
       setSavingHls(false);
     }
-  }, [handleSaveHls, hlsRequest, hlsTaskStatus, onPersistOutput]);
+  }, [Toast, handleSaveHls, hlsRequest, hlsTaskStatus, onPersistOutput]);
 
   const handleStartLiveRecording = React.useCallback(async () => {
     if (!hlsRequest) {
@@ -1242,6 +1244,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       setSavingHls(false);
     }
   }, [
+    Toast,
     hlsCanTuneLocalDownloader,
     hlsManualKeyInvalid,
     hlsRequest,
@@ -1302,7 +1305,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     } finally {
       setSavingHls(false);
     }
-  }, [hlsRequest, hlsTaskStatus.requestId, onPersistOutput]);
+  }, [Toast, hlsRequest, hlsTaskStatus.requestId, onPersistOutput]);
 
   const handleVerifyHlsKey = React.useCallback(async () => {
     if (!hlsRequest) {
@@ -1352,7 +1355,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         setVerifyingHlsKey(false);
       }
     }
-  }, [hlsRequest, normalizedHlsManualKey]);
+  }, [Toast, hlsRequest, normalizedHlsManualKey]);
 
   return {
     canSelectVariant: hlsCanSelectVariant,

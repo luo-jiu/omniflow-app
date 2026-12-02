@@ -2,9 +2,9 @@ import { useCallback } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import {
   fetchNodeDetailById,
-  getAllDescendantsByNodeId,
   type NodeDetailDTO,
 } from '@/features/file-explorer/services/file.api';
+import { getNodeBucketUsage } from '../services/node-storage.api';
 import { openOverlay, openOverlaySession } from '@/service/overlay/overlay.api';
 import type { NodePropertiesOverlayProps } from '@/service/overlay/types';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
@@ -129,13 +129,14 @@ export function useNodePropertiesOverlay({
     const storageProviderLabel = String(detail.storageProviderLabel || '').trim();
     const storageProviderType = String(detail.storageProviderType || '').trim();
     const storageEndpoint = String(detail.storageEndpoint || '').trim();
-    const storageBucket = String(detail.storageBucket || '').trim();
+    const storageBucket = detail.storageBucketInferred ? '' : String(detail.storageBucket || '').trim();
     const storageKey = String(detail.storageKey || '').trim();
-    const storageProviderDisplay = storageProviderLabel && storageProvider
+    const storageProviderDisplay = storageProviderLabel && storageProvider && storageProviderLabel !== storageProvider
       ? `${storageProviderLabel}（${storageProvider}）`
-      : storageProviderLabel || storageProvider || '-';
+      : storageProviderLabel || storageProvider || '未记录';
 
-    const folderStatisticsValues = resolveFolderStatisticsValues(Number(detail.id), folderStatistics);
+    const hasStorage = Boolean(storageProvider || storageProviderLabel || storageBucket || storageEndpoint || storageKey || storageProviderType);
+    const folderStatisticsValues = resolveFolderStatisticsValues(folderStatistics);
 
     const renderPathName = (item: NodeDetailDTO): string => {
       const itemBaseName = String(item.name || '').trim();
@@ -168,7 +169,7 @@ export function useNodePropertiesOverlay({
           items: [
             { label: '位置', value: path },
             { label: '所属类型', value: '文件' },
-            { label: '大小', value: formatNodeFileSize(detail.fileSize ?? node?.data?.fileSize ?? node?.fileSize) },
+            { label: '大小', value: detail.fileSize === undefined ? '未记录' : formatNodeFileSize(detail.fileSize) },
             { label: '后缀', value: ext || '-' },
             { label: 'MIME', value: mimeType || '-' },
             { label: '创建时间', value: createdAt },
@@ -176,21 +177,22 @@ export function useNodePropertiesOverlay({
           ],
         },
         {
+          title: '存储位置',
+          message: hasStorage ? undefined : '尚未记录存储位置',
+          items: hasStorage ? [
+            { label: '存储服务', value: storageProviderDisplay },
+            { label: '存储桶', value: storageBucket || '未记录' },
+            { label: '服务类型', value: storageProviderType || '未记录' },
+            { label: '服务地址', value: storageEndpoint || '未记录' },
+            { label: '对象键', value: storageKey || '未记录' },
+          ] : [],
+        },
+        {
           title: '视图与模式',
           items: [
             { label: '内置类型', value: builtInTypeLabel },
             { label: '归档类型', value: archiveModeLabel },
             { label: '视图配置', value: viewMetaState },
-          ],
-        },
-        {
-          title: '物理存储',
-          items: [
-            { label: 'Provider', value: storageProviderDisplay },
-            { label: '类型', value: storageProviderType || '-' },
-            { label: 'Endpoint', value: storageEndpoint || '-' },
-            { label: 'Bucket', value: storageBucket || '-' },
-            { label: 'Object Key', value: storageKey || '-' },
           ],
         },
       ]
@@ -206,6 +208,7 @@ export function useNodePropertiesOverlay({
             { label: '修改时间', value: updatedAt },
           ],
         },
+        folderStatisticsValues.distribution,
         {
           title: '视图与模式',
           items: [
@@ -256,11 +259,11 @@ export function useNodePropertiesOverlay({
           pathDetails,
         });
         const session = openOverlaySession('node-properties', buildProps({ status: 'loading' }));
-        void getAllDescendantsByNodeId(nodeId, Number(libraryId)).then(
-          (descendantsResult) => {
+        void getNodeBucketUsage(Number(libraryId), nodeId).then(
+          (buckets) => {
             void session.updateProps(buildProps({
               status: 'ready',
-              descendants: Array.isArray(descendantsResult) ? descendantsResult : null,
+              buckets,
             })).catch((error) => {
               runtimeLogger.warn('文件夹属性统计结果未能更新到弹框:', error);
             });

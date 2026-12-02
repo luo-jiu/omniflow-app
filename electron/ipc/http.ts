@@ -109,7 +109,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       hasBody: Boolean(options.body),
     });
     return new Promise((resolve, reject) => {
-      const unlockHeader = libraryAccess?.headerFor(event, url, options.headers);
+      const unlockHeader = libraryAccess?.headerFor(event, url, options.headers, options.body);
       const request = net.request({ url, method: options.method || "GET", ...(unlockHeader && { redirect: 'error' }) });
 
       if (options.headers) {

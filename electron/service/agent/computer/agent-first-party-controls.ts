@@ -76,7 +76,7 @@ export interface FirstPartyVerifyRejectedDiagnostic {
 }
 export interface FirstPartyControlsDependencies {
   processId: number;
-  getMainWindow(): ControlWindow | null | undefined;
+  getMainWindow(sender: ControlContents): ControlWindow | null | undefined;
   cursor(): { x: number; y: number };
   applicationFocused?(): boolean | undefined;
   /** Debug-only, read-only native query with its own bounded timeout. No cached fallback. */
@@ -115,8 +115,9 @@ export function createAgentFirstPartyControls(dependencies: FirstPartyControlsDe
   const owners = new Map<number, Owner>();
   const pending = new Map<string, Pending>();
 
-  function trustedOwner(contentsId: number): ControlWindow | undefined {
-    const window = dependencies.getMainWindow();
+  function trustedOwner(contentsId: number, sender = owners.get(contentsId)?.contents): ControlWindow | undefined {
+    if (!sender) return undefined;
+    const window = dependencies.getMainWindow(sender);
     return window && !window.isDestroyed() && !window.webContents.isDestroyed()
       && window.webContents.id === contentsId ? window : undefined;
   }
@@ -157,7 +158,7 @@ export function createAgentFirstPartyControls(dependencies: FirstPartyControlsDe
     return owner;
   }
   function register(sender: ControlContents, frame: ControlFrame | null, input: unknown): FirstPartyRegistrationToken {
-    const window = trustedOwner(sender.id);
+    const window = trustedOwner(sender.id, sender);
     if (!window || window.webContents !== sender || !sameFrame(sender.mainFrame, frame)) throw inputError(false);
     const data = normalizeFirstPartyRegistration(input);
     const owner = ensureOwner(sender);
@@ -366,18 +367,18 @@ export function createAgentFirstPartyControls(dependencies: FirstPartyControlsDe
   return Object.freeze({ register, unregister, complete, releaseOwner, observe, verify, dispatch, releaseRun });
 }
 
-let getTrustedMainWindow: () => BrowserWindow | null = () => null;
+let getTrustedMainWindow: (sender: Electron.WebContents) => BrowserWindow | null = () => null;
 let observedApplicationFocus: boolean | undefined;
 try {
   // App activity has no isFocused getter in Electron; absence of an event remains unknown.
   app.on('did-become-active', () => { observedApplicationFocus = true; });
   app.on('did-resign-active', () => { observedApplicationFocus = false; });
 } catch { /* Optional diagnostics cannot prevent startup in a non-Electron test environment. */ }
-export function configureAgentFirstPartyControls(getMainWindow: () => BrowserWindow | null): void {
+export function configureAgentFirstPartyControls(getMainWindow: (sender: Electron.WebContents) => BrowserWindow | null): void {
   getTrustedMainWindow = getMainWindow;
 }
 export const agentFirstPartyControls = createAgentFirstPartyControls({ processId: process.pid,
-  getMainWindow: () => getTrustedMainWindow(), cursor: () => screen.getCursorScreenPoint(), applicationFocused: () => observedApplicationFocus,
+  getMainWindow: sender => getTrustedMainWindow(sender as Electron.WebContents), cursor: () => screen.getCursorScreenPoint(), applicationFocused: () => observedApplicationFocus,
   log: data => console.info('first-party-control-dispatch', data),
   ...(process.env.OMNIFLOW_COMPUTER_CONTROLS_DEBUG === '1'
     ? { nativeApplicationFocused: getAgentComputerParentActivity,

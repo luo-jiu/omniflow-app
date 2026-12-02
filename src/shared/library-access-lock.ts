@@ -3,6 +3,7 @@ export const LIBRARY_ACCESS_RECHECK_EVENT = 'omniflow:library-access-recheck';
 
 export interface LibraryAccessRequest {
   libraryId: number;
+  context?: 'picker-target';
   username: string;
   token: string;
 }

@@ -60,6 +60,14 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
   const orderStorageKey = `omniflow:file-label-order:v1:${scopeKey}`;
   const savedOrder = useMemo(() => accountScope ? readLabelOrder(orderStorageKey) : EMPTY_ORDER, [accountScope, orderStorageKey]);
   const [orderChange, setOrderChange] = useState<{ scopeKey: string; keys: readonly LabelKey[] }>();
+  useEffect(() => {
+    if (!accountScope || typeof window === 'undefined') return;
+    const applyPeerOrder = (event: StorageEvent) => {
+      if (event.key === orderStorageKey || event.key === null) setOrderChange({ scopeKey, keys: readLabelOrder(orderStorageKey) });
+    };
+    window.addEventListener('storage', applyPeerOrder);
+    return () => window.removeEventListener('storage', applyPeerOrder);
+  }, [accountScope, orderStorageKey, scopeKey]);
   const order = orderChange?.scopeKey === scopeKey ? orderChange.keys : savedOrder;
   const [catalog, setCatalog] = useState<CatalogState>();
   const [revision, refresh] = useReducer((current: number) => current + 1, 0);

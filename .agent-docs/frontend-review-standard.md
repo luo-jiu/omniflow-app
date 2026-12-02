@@ -119,6 +119,7 @@ views -> features -> components / hooks -> service / bridge -> backend or electr
 
 优先关注：
 
+- 页签拖入副窗后，在实际承载控件的窗口复核原生菜单、剪贴板、提示和网页尺寸。主窗隐藏时也要检查一次资源侧栏开合，确认原生网页边界与 DOM 容器一致。
 - 亮色 / 暗色 / 跟随系统是否都成立
 - 新页面和迁移组件是否复用[通用主题基础](../docs/theme-foundation.md)的表面、文字、选择及交互规则；已有共享入口能表达的状态，不再各页自写颜色。归档/状态语义须能与选中和键盘焦点叠加，不能用选中规则覆盖全部后代文字；样式配置不能替代原生disabled、ARIA或业务状态owner。
 - 迁移共享样式须核对实际消费者和CSS优先级：禁用不残留hover/active反馈，Semi显式variant保留前景/底色配对，片段的`font: inherit`不覆盖旧控件字号/字重/行高。主题变量变更运行`npm run theme:audit`，固定色候选结合[覆盖地图](../docs/theme-adoption-map.md)区分内容/品牌/状态，不按数量机械替换。

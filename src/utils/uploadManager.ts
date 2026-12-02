@@ -35,6 +35,21 @@ const defaultExecutor: UploadTaskExecutor = async (payload: UploadTaskExecutorPa
 export const uploadManager = new UploadManager(defaultExecutor);
 uploadManager.setMaxConcurrent(10);
 
+// The renderer owns its upload batches until they settle, even after its
+// workspace window closes. Only queue transitions cross the process boundary.
+if (typeof window !== 'undefined' && window.electronWindow?.setUploadActive) {
+  let active = false;
+  const stop = uploadManager.subscribe(() => {
+    const { queued, uploading } = uploadManager.getSummary();
+    const next = queued + uploading > 0;
+    if (next !== active) {
+      active = next;
+      window.electronWindow.setUploadActive?.(active);
+    }
+  });
+  import.meta.hot?.dispose(stop);
+}
+
 export type {
   UploadBatchHandle,
   UploadBatchOptions,

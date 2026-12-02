@@ -1137,7 +1137,7 @@ export function useRepositoryTree(
     expandedKeysRef.current = keys;
   }, [cancelTreeLevelExpansion, selectedRepository]);
 
-  const openTreeNode = useCallback(async (node: Node, isPreviewCurrent?: () => boolean, openInWindow = onFileOpen) => {
+  const openTreeNode = useCallback(async (node: Node, isPreviewCurrent?: () => boolean, openInWindow = onFileOpen, source?: 'recent') => {
     const owner = refreshOwnerRef.current;
     const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && (isPreviewCurrent?.() ?? true);
     const openFile: typeof onFileOpen = (...args) => {
@@ -1160,9 +1160,9 @@ export function useRepositoryTree(
         parentBuiltInType: payload.parentBuiltInType,
         parentArchiveMode: payload.parentArchiveMode,
       });
-      if (isPreviewCurrent && fileType === 'other') throw new Error('该文件类型暂不支持预览');
+      if (isPreviewCurrent && source !== 'recent' && fileType === 'other') throw new Error('该文件类型暂不支持预览');
 
-      let fileUrl = fileType === 'text'
+      let fileUrl = fileType === 'text' || source === 'recent'
         ? ''
         : fileCache.getLink(linkNodeId, selectedLibraryId);
       if (!fileUrl) {
@@ -1183,7 +1183,7 @@ export function useRepositoryTree(
           });
           fileUrl = await getFileLink(linkNodeId, selectedLibraryId, 60);
         }
-        if (fileUrl) {
+        if (fileUrl && source !== 'recent') {
           fileCache.setLink(linkNodeId, selectedLibraryId, fileUrl, 30);
         }
       } else {
@@ -1420,21 +1420,23 @@ export function useRepositoryTree(
     return openTreeNode(node);
   }, [openTreeNode]);
 
-  const openNodePreviewById = useCallback(async (nodeId: number, isRequestCurrent: () => boolean, openInWindow?: typeof onFileOpen) => {
+  const openNodePreviewById = useCallback(async (
+    nodeId: number, isRequestCurrent: () => boolean, openInWindow?: typeof onFileOpen, source?: 'recent',
+  ) => {
     const owner = refreshOwnerRef.current;
     const isCurrent = () => !disposedRef.current && refreshOwnerRef.current === owner && isRequestCurrent();
     try {
       const detail = await fetchNodeDetailById(nodeId);
       if (!isCurrent() || detail.libraryId !== libraryId || detail.id !== nodeId) return;
       if (detail.type === 'dir' && (detail.builtInType || 'DEF').toUpperCase() === 'DEF') {
-        throw new Error('此目录没有预览，请从标签结果中进入目录');
+        throw new Error('此目录没有内置预览，可在目录树中展开');
       }
       const tree = treesCacheRef.current[selectedRepository] || [];
       const loadedParent = detail.type === 'file' ? findNodeById(tree, detail.parentId) : null;
       const parent = loadedParent ?? (detail.type === 'file' && detail.parentId > 0
         ? await fetchNodeDetailById(detail.parentId) : null);
       if (!isCurrent() || (parent && parent.libraryId !== libraryId)) return;
-      await openTreeNode(mapToTreeNode(detail, parent ?? undefined), isCurrent, openInWindow);
+      await openTreeNode(mapToTreeNode(detail, parent ?? undefined), isCurrent, openInWindow, source);
     } catch (error) {
       if (isCurrent()) throw error;
     }

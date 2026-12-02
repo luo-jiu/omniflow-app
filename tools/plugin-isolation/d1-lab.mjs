@@ -31,7 +31,7 @@ void(async()=>{let parent,server;let completed=false;let manager;
   const range=/bytes=(\d+)-(\d+)/.exec(req.headers.range??'');if(req.url!=='/bucket/key.csv'||!range){res.writeHead(404);res.end();return;}
   const a=Number(range[1]),b=Number(range[2]);res.writeHead(206,{ETag:'"v1"','Content-Range':`bytes ${a}-${b}/${bytes.length}`});res.end(bytes.subarray(a,b+1));
  });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://127.0.0.1:${server.address().port}`;
- parent=new BrowserWindow({show:false,width:900,height:650,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(work,'host-preload.cjs')}});await parent.loadURL('data:text/html,<h1>Trusted D1 host</h1>');
+ parent=new BrowserWindow({show:false,width:900,height:650,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(work,'host-preload.cjs')}});await parent.loadURL('data:text/html,<h1>Trusted D1 host</h1>#/libraries/3');
  manager=new PluginManager(path.join(work,'plugins'),sample);await manager.initialize();registerPluginManagementIpc(manager,()=>parent);
  registerFirstPartyViewer(()=>parent,{manager,apiBaseUrl:origin+'/api',storageOrigins:[origin],preloadPath:path.join(work,'preload.cjs')});
  const call=(method,...args)=>parent.webContents.executeJavaScript(`electronPluginManagement.${method}(...${JSON.stringify(args)})`);

@@ -1,5 +1,6 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Button, Input, Modal, Spin, Switch, TextArea, Toast } from '@douyinfe/semi-ui'
+import { Button, Input, Modal, Spin, Switch, TextArea } from '@douyinfe/semi-ui'
 import { IconArrowLeft, IconDelete, IconPlus } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
@@ -83,6 +84,7 @@ function normalizeRuleSetDraft(ruleSet: EmbeddedBrowserCaptureRuleSet): Embedded
 export default function EmbeddedBrowserCaptureRuleSettings({
   onBack,
 }: EmbeddedBrowserCaptureRuleSettingsProps) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
   const [resetting, setResetting] = React.useState(false)
@@ -102,7 +104,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [Toast])
 
   React.useEffect(() => {
     void loadRuleSet()
@@ -188,7 +190,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
     } finally {
       setSaving(false)
     }
-  }, [draftRuleSet])
+  }, [Toast, draftRuleSet])
 
   const handleReset = React.useCallback(async () => {
     setResetting(true)
@@ -204,7 +206,7 @@ export default function EmbeddedBrowserCaptureRuleSettings({
     } finally {
       setResetting(false)
     }
-  }, [])
+  }, [Toast])
 
   const extensionText = React.useMemo(
     () => formatRuleList(draftRuleSet?.extensions || []),

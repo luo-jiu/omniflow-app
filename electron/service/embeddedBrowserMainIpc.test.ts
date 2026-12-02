@@ -23,10 +23,36 @@ vi.mock('electron', () => ({
 
 import { registerEmbeddedBrowserMainIpcHandlers } from './embeddedBrowserMainIpc'
 
+const sender = { mainFrame: {} }
+const ownerEvent = { sender, senderFrame: sender.mainFrame }
+const access = { getOwner: () => sender, ownsTab: () => true }
+
 describe('EmbeddedBrowser main IPC', () => {
   beforeEach(() => {
     electronMock.handle.mockClear()
     electronMock.handlers.clear()
+  })
+
+  it('only routes a workspace main frame to its own pages and forwards the local surface identity', async () => {
+    const other = { mainFrame: {} }
+    const activateTab = vi.fn()
+    const reload = vi.fn()
+    const handlers = {
+      activateTab, reload,
+      getOwner: (contents: unknown) => contents === sender || contents === other ? contents : null,
+      ownsTab: (contents: unknown, tabId: string) => contents === sender && tabId === 'first',
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0]
+    registerEmbeddedBrowserMainIpcHandlers(handlers)
+    const activate = electronMock.handlers.get('embedded-browser:activate-tab')!
+    const reloadTab = electronMock.handlers.get('embedded-browser:reload')!
+    const host = { windowId: 'child-1', libraryId: 3 }
+    activate({ sender, senderFrame: {} }, 'first', host)
+    expect(activateTab).not.toHaveBeenCalled()
+    activate(ownerEvent, 'first', host)
+    expect(activateTab).toHaveBeenCalledWith(sender, 'first', host)
+    expect(() => reloadTab({ sender: other, senderFrame: other.mainFrame }, 'first')).toThrow('不属于')
+    await reloadTab(ownerEvent, 'first')
+    expect(reload).toHaveBeenCalledWith('first')
   })
 
   it('hls.renderer-task-snapshot-ipc', () => {
@@ -41,7 +67,7 @@ describe('EmbeddedBrowser main IPC', () => {
     }]
     const listHlsTaskSnapshots = vi.fn(() => snapshots)
     const fallbackHandler = vi.fn()
-    const handlers = new Proxy({ listHlsTaskSnapshots }, {
+    const handlers = new Proxy({ ...access, listHlsTaskSnapshots }, {
       get: (target, property, receiver) => (
         Reflect.has(target, property)
           ? Reflect.get(target, property, receiver)
@@ -51,7 +77,7 @@ describe('EmbeddedBrowser main IPC', () => {
     registerEmbeddedBrowserMainIpcHandlers(handlers)
 
     const handler = electronMock.handlers.get('embedded-browser:resource:list-hls-task-snapshots')
-    expect(handler?.({}, 'tab-1')).toEqual(snapshots)
+    expect(handler?.(ownerEvent, 'tab-1')).toEqual(snapshots)
     expect(listHlsTaskSnapshots).toHaveBeenCalledWith('tab-1')
   })
 
@@ -71,7 +97,7 @@ describe('EmbeddedBrowser main IPC', () => {
     const discardDashRecording = vi.fn(async () => ({ ok: true }))
     const fallbackHandler = vi.fn()
     const handlers = new Proxy({
-      discardDashRecording,
+      ...access, discardDashRecording,
       listDashTaskSnapshots,
       startDashRecording,
       stopDashRecording,
@@ -84,13 +110,13 @@ describe('EmbeddedBrowser main IPC', () => {
     }) as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0]
     registerEmbeddedBrowserMainIpcHandlers(handlers)
 
-    await expect(electronMock.handlers.get('embedded-browser:resource:list-dash-task-snapshots')?.({}, 'tab-1'))
+    await expect(electronMock.handlers.get('embedded-browser:resource:list-dash-task-snapshots')?.(ownerEvent, 'tab-1'))
       .resolves.toEqual(snapshots)
-    await expect(electronMock.handlers.get('embedded-browser:resource:start-dash-recording')?.({}, 'tab-1', { requestId: 'request-1' }))
+    await expect(electronMock.handlers.get('embedded-browser:resource:start-dash-recording')?.(ownerEvent, 'tab-1', { requestId: 'request-1' }))
       .resolves.toEqual({ ok: true, requestId: 'request-1' })
-    await expect(electronMock.handlers.get('embedded-browser:resource:stop-dash-recording')?.({}, 'tab-1', { requestId: 'request-1' }))
+    await expect(electronMock.handlers.get('embedded-browser:resource:stop-dash-recording')?.(ownerEvent, 'tab-1', { requestId: 'request-1' }))
       .resolves.toEqual({ ok: true, outputPath: '/tmp/output.mp4' })
-    await expect(electronMock.handlers.get('embedded-browser:resource:discard-dash-recording')?.({}, 'tab-1', { requestId: 'request-1' }))
+    await expect(electronMock.handlers.get('embedded-browser:resource:discard-dash-recording')?.(ownerEvent, 'tab-1', { requestId: 'request-1' }))
       .resolves.toEqual({ ok: true })
     expect(startDashRecording).toHaveBeenCalledWith('tab-1', { requestId: 'request-1' })
     expect(stopDashRecording).toHaveBeenCalledWith('tab-1', { requestId: 'request-1' })
@@ -108,12 +134,10 @@ describe('EmbeddedBrowser main IPC', () => {
       url: 'https://media.example/video.mp4',
     }])
     const acknowledgeDownloadHandoff = vi.fn(async () => true)
-    const sender = { mainFrame: {} }
-    const ownerEvent = { sender, senderFrame: sender.mainFrame }
     const listActiveDownloads = vi.fn(() => [{ downloadId: 'active-1' }])
     const cancelDownload = vi.fn(async () => true)
     const fallbackHandler = vi.fn()
-    const handlers = new Proxy({ acknowledgeDownloadHandoff, listDownloadHandoff, listActiveDownloads, cancelDownload, getMainWebContents: () => sender }, {
+    const handlers = new Proxy({ acknowledgeDownloadHandoff, listDownloadHandoff, listActiveDownloads, cancelDownload, ...access }, {
       get: (target, property, receiver) => (
         Reflect.has(target, property)
           ? Reflect.get(target, property, receiver)
@@ -127,7 +151,7 @@ describe('EmbeddedBrowser main IPC', () => {
     await expect(electronMock.handlers.get('embedded-browser:download-handoff:acknowledge')?.(ownerEvent, 'download-1'))
       .resolves.toBe(true)
     expect(listDownloadHandoff).toHaveBeenCalledOnce()
-    expect(acknowledgeDownloadHandoff).toHaveBeenCalledWith('download-1')
+    expect(acknowledgeDownloadHandoff).toHaveBeenCalledWith(sender, 'download-1')
     const listActive = electronMock.handlers.get('embedded-browser:download:list-active')
     const cancel = electronMock.handlers.get('embedded-browser:download:cancel')
     expect(listActive?.(ownerEvent)).toEqual([{ downloadId: 'active-1' }])
@@ -136,6 +160,6 @@ describe('EmbeddedBrowser main IPC', () => {
     expect(cancel?.(ownerEvent, '')).toBe(false)
     await expect(cancel?.(ownerEvent, 'active-1')).resolves.toBe(true)
     expect(cancelDownload).toHaveBeenCalledTimes(1)
-    expect(cancelDownload).toHaveBeenCalledWith('active-1')
+    expect(cancelDownload).toHaveBeenCalledWith(sender, 'active-1')
   })
 })

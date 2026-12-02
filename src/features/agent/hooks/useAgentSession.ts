@@ -1,3 +1,4 @@
+import { libraryWindowScope, publishLibraryWindowChange } from '@/service/library-window-changes';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import React from 'react';
 import { isAgentRendererMutationTool } from '@/shared/agent/agent-library-actions';
@@ -195,6 +196,8 @@ export function useAgentSession({
       refreshedPublicationsRef.current.ids.add(activity.id);
       // Historical receipts still invalidate the tree; their names may have changed in a later operation.
       if (ownerScope && liveRename) for (const item of committedPluginRenameItems(activity, Number(appContext.libraryId))) {
+        publishLibraryWindowChange(libraryWindowScope(ownerScope.accountScope, ownerScope.backendScope, Number(appContext.libraryId)),
+          { kind: 'metadata', nodeId: item.nodeId });
         notifyLibraryNodesMutated({ ...ownerScope, libraryId: Number(appContext.libraryId), ...item, type: 'file', affectedParentIds: [item.parentId] });
       }
       affected.forEach(parent => parents.add(parent));

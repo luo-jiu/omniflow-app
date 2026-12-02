@@ -220,6 +220,20 @@ export class ViewerSessionRegistry {
     };
   }
 
+  getTabTransferSession(libraryId: number, tabId: string) {
+    for (const { registration } of this.liveEntries.values()) {
+      if (registration.key.libraryId !== libraryId || registration.key.tabId !== tabId) continue;
+      const { projectionReliable, pinReasons } = readLivePinProjection(registration);
+      const busy = !projectionReliable || pinReasons.some(reason => reason !== 'active');
+      return {
+        identity: registration.identity,
+        blocked: registration.adapter.transferBlockReason?.() ?? (busy ? '此查看器正在使用，请稍后移动' : null),
+        capture: () => this.captureLiveInstance(registration.key),
+      };
+    }
+    return null;
+  }
+
   captureTab(libraryId: number, tabId: string): ViewerLiveInstanceKey[] {
     const captured: ViewerLiveInstanceKey[] = [];
     for (const entry of this.liveEntries.values()) {

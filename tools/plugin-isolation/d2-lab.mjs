@@ -30,7 +30,7 @@ void(async()=>{let parent,server,manager;let completed=false;
   }
   const found=/^\/bucket\/(99|100|101)\.(json|csv|txt)$/.exec(req.url),range=/^bytes=(\d+)-(\d+)$/.exec(req.headers.range??'');if(!found||!range){res.writeHead(404);res.end();return;}const r=resource(Number(found[1])),a=Number(range[1]),b=Number(range[2]);res.writeHead(206,{ETag:'"'+r.version+'"','Content-Range':`bytes ${a}-${b}/${r.bytes.length}`});res.end(r.bytes.subarray(a,b+1));
  });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`http://127.0.0.1:${server.address().port}`;
- parent=new BrowserWindow({show:false,width:1000,height:700,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(work,'host-preload.cjs')}});await parent.loadURL('data:text/html,<h1>Trusted D2 host</h1>');
+ parent=new BrowserWindow({show:false,width:1000,height:700,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(work,'host-preload.cjs')}});await parent.loadURL('data:text/html,<h1>Trusted D2 host</h1>#/libraries/3');
  manager=new PluginManager(path.join(work,'plugins'),process.env.OMNIFLOW_LAB_SAMPLE);await manager.initialize();registerPluginManagementIpc(manager,()=>parent);registerFirstPartyViewer(()=>parent,{manager,apiBaseUrl:origin+'/api',storageOrigins:[origin],preloadPath:path.join(work,'preload.cjs')});
  const control=(method,...args)=>parent.webContents.executeJavaScript(`electronPluginManagement.${method}(...${JSON.stringify(args)})`);
  const viewer=(method,...args)=>parent.webContents.executeJavaScript(`electronPluginViewer.${method}(...${JSON.stringify(args)})`);

@@ -1,3 +1,4 @@
+import { captureLibraryWindowScope, publishLibraryWindowChange } from '@/service/library-window-changes';
 import { ipcRequest as request } from '@/service/request/ipcRequest';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
 
@@ -161,20 +162,26 @@ function libraryPayload(libraryId: number, payload: Partial<LibraryTagPayload>) 
 }
 
 export async function createLibraryTag(libraryId: number, payload: LibraryTagPayload): Promise<TagItem> {
+  const windowScope = captureLibraryWindowScope(libraryId);
   const body = await request('/v1/tags', { method: 'POST', body: JSON.stringify(libraryPayload(libraryId, payload)) });
+  publishLibraryWindowChange(windowScope, { kind: 'labels' });
   return body?.data as TagItem;
 }
 
 export async function updateLibraryTag(libraryId: number, id: number, payload: Partial<LibraryTagPayload>): Promise<TagItem> {
+  const windowScope = captureLibraryWindowScope(libraryId);
   assertPositiveId(id, '标签 ID');
   const body = await request(`/v1/tags/${id}`, { method: 'PUT', body: JSON.stringify(libraryPayload(libraryId, payload)) });
+  publishLibraryWindowChange(windowScope, { kind: 'labels' });
   return body?.data as TagItem;
 }
 
 export async function deleteLibraryTag(libraryId: number, id: number): Promise<void> {
+  const windowScope = captureLibraryWindowScope(libraryId);
   assertPositiveId(libraryId, '资料库');
   assertPositiveId(id, '标签 ID');
   await request(`/v1/tags/${id}?libraryId=${libraryId}`, { method: 'DELETE' });
+  publishLibraryWindowChange(windowScope, { kind: 'labels' });
 }
 
 function validateNodeTagState(state: NodeTagState | undefined, nodeId: number, libraryId: number): NodeTagState {
@@ -224,6 +231,7 @@ export async function readNodeFileLabelBadges(libraryId: number, nodeIds: readon
 export async function updateNodeTags(nodeId: number, input: {
   libraryId: number; addTagIds: number[]; removeTagIds: number[]; dryRun?: boolean;
 }): Promise<NodeTagState> {
+  const windowScope = captureLibraryWindowScope(input.libraryId);
   assertPositiveId(input.libraryId, '资料库');
   assertPositiveId(nodeId, '节点');
   const { dryRun, ...delta } = input;
@@ -233,6 +241,7 @@ export async function updateNodeTags(nodeId: number, input: {
   const payload = dryRun && body?.data?.dryRun === true ? body.data.result : body?.data;
   const state = validateNodeTagState(payload, nodeId, input.libraryId);
   if (state.dryRun !== Boolean(input.dryRun)) throw new Error('后端节点标签回执的预演状态不符');
+  if (!state.dryRun) publishLibraryWindowChange(windowScope, { kind: 'labels' });
   return state;
 }
 

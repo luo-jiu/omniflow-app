@@ -1,5 +1,6 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui'
+import { Input, Modal, Spin } from '@douyinfe/semi-ui'
 import { IconArrowLeft, IconChevronDown, IconChevronRight, IconDelete, IconSearch } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
@@ -17,6 +18,7 @@ type EmbeddedBrowserPasswordSettingsProps = {
 }
 
 export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrowserPasswordSettingsProps) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserPasswordDomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
   const [searchText, setSearchText] = React.useState('')
@@ -62,7 +64,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [Toast])
 
   React.useEffect(() => {
     void loadPasswords()
@@ -130,7 +132,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     } finally {
       setOperating(false)
     }
-  }, [loadPasswords])
+  }, [Toast, loadPasswords])
 
   const handleDeleteDomain = React.useCallback(async (domain: string) => {
     const group = groups.find((g) => g.domain === domain)
@@ -147,7 +149,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     } finally {
       setOperating(false)
     }
-  }, [groups, loadPasswords])
+  }, [Toast, groups, loadPasswords])
 
   const handleClearAll = React.useCallback(async () => {
     setOperating(true)
@@ -167,7 +169,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     } finally {
       setOperating(false)
     }
-  }, [loadPasswords])
+  }, [Toast, loadPasswords])
 
   const handleRevealPassword = React.useCallback(async (id: string) => {
     if (revealedPasswords.has(id)) {
@@ -202,7 +204,7 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
       }
       Toast.error(message)
     }
-  }, [revealedPasswords])
+  }, [Toast, revealedPasswords])
 
   return (
     <PasswordSettingsContainer>

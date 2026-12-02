@@ -1,6 +1,6 @@
 import styled from 'styled-components';
 import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
-import { focusVisibleStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { focusVisibleStyles, interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { fileIconGridStyles, fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
 
@@ -94,6 +94,7 @@ export const ResultsBreadcrumb = styled.nav`
 `;
 
 export const ResultsScroll = styled.div`
+  position: relative;
   ${workspaceScrollbarStyles}
   flex: 1 1 auto;
   min-height: 0;
@@ -218,6 +219,7 @@ export const ResultRow = styled.div`
 export const ResultCard = styled.button`
   ${focusVisibleStyles}
   ${fileIconItemStyles}
+  ${selectableItemStyles}
 
   &[data-selected='true'] .file-label-card-title {
     color: var(--app-accent);

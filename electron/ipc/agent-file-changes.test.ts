@@ -18,7 +18,7 @@ vi.mock('../service/agent/computer/agent-workspace-rendering', () => ({
 import { registerAgentIpc } from './agent';
 
 function fixture() {
-  const contents = Object.assign(new EventEmitter(), { id: 17, isDestroyed: () => false, mainFrame: { processId: 88, routingId: 2 } });
+  const contents = Object.assign(new EventEmitter(), { id: 17, isDestroyed: () => false, getURL: () => 'file:///app#/libraries/3', mainFrame: { processId: 88, routingId: 2, url: 'file:///app#/libraries/3' } });
   vi.spyOn(contents, 'once');
   const main = { webContents: contents, isDestroyed: () => false };
   const handlers = new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>();

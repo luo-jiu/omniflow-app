@@ -1,5 +1,13 @@
 import type { WorkspaceWindowLayer, WorkspaceWindowAction, WorkspaceWindowCloseReason, WorkspaceWindowOpening, WorkspaceWindowPoint } from '@/shared/workspace-tab-window'
 
+export function canOpenWorkspaceWindow() {
+  return Boolean(window.electronWindow?.newWorkspace)
+}
+
+export function openWorkspaceWindow(libraryId: number) {
+  return window.electronWindow?.newWorkspace?.(libraryId)
+}
+
 export function supportsWorkspaceTabWindows(): boolean {
   return typeof window !== 'undefined' && Boolean(window.electronWorkspaceTabWindows)
 }

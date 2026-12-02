@@ -10,7 +10,7 @@ interface IpcHttpResponse<T = unknown> {
 }
 
 export class IpcRequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); this.name = 'IpcRequestError'; }
+  constructor(message: string, readonly status: number, readonly apiCode?: string) { super(message); this.name = 'IpcRequestError'; }
 }
 
 type ApiBody = {
@@ -105,7 +105,7 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
 
     if (status >= 400 && !businessSuccess) {
       const message = getErrorMessage(body, `HTTP error! status: ${status}`);
-      throw new IpcRequestError(`${message} (${path})`, status);
+      throw new IpcRequestError(`${message} (${path})`, status, code);
     }
 
     if (isObject(body) && (body as ApiBody).success === false && !businessSuccess) {

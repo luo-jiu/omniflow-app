@@ -1,8 +1,13 @@
+import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
+import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window'
+import { EmbeddedBrowserTabOwners } from './embeddedBrowserTabOwners'
+import { ownsWorkspaceLibrary } from './workspaceLibraryRoute'
+import { EmbeddedBrowserViewHosts } from './embeddedBrowserViewHosts'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
-import { app, BrowserWindow, dialog, shell, WebContentsView, type WebFrameMain } from 'electron'
+import { app, BrowserWindow, dialog, shell, webContents, WebContentsView, type WebFrameMain } from 'electron'
 import { runtimeLogger } from '../runtimeLogger'
 import type { EmbeddedBrowserStagePageDragRequest } from '@/features/file-transfer/model/browser-drag-transfer'
 import type {
@@ -350,9 +355,10 @@ export function createEmbeddedBrowserMainController(
   let embeddedBrowserStagedOutputLeaseStore: StagedOutputLeaseStore | null = null
   let embeddedBrowserDownloadHandoffStore: DownloadHandoffStore | null = null
   const embeddedBrowserMseControlQueues = new Map<string, Promise<void>>()
-  let activeEmbeddedBrowserTabId: string | null = null
-  let selectedEmbeddedBrowserTabId: string | null = null
-  let embeddedBrowserPendingBounds: EmbeddedBrowserBounds | null = null
+  const tabOwners = new EmbeddedBrowserTabOwners(closeEmbeddedBrowserTab)
+  const downloadOwners = new Map<string, number>()
+  const downloadFiles = new Map<string, number>()
+  const viewHosts = new EmbeddedBrowserViewHosts(cancelEmbeddedBrowserLibraryFileDropRequests)
   let embeddedBrowserSessionConfigured = false
   let captureRuntime: EmbeddedBrowserCaptureRuntime | null = null
 
@@ -416,55 +422,50 @@ export function createEmbeddedBrowserMainController(
     })
   }
 
+  function sendTabEvent(tabId: string | undefined, channel: string, payload: unknown) {
+    const owner = tabOwners.get(tabId)
+    if (!owner || owner.isDestroyed()) return false
+    owner.send(channel, payload)
+    return true
+  }
+
   function emitEmbeddedBrowserState(payload: EmbeddedBrowserStatePayload) {
-    // 状态更新频繁，完整 iconUrl 可能很大，暂时关闭控制台输出以免拖慢开发环境。
-    // runtimeLogger.log('[embedded-browser:main]', payload)
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return
-    }
-    mainWindow.webContents.send('embedded-browser:state', payload)
+    sendTabEvent(payload.tabId, 'embedded-browser:state', payload)
+  }
+
+  function rememberDownloadFile(owner: Electron.WebContents, file?: string) {
+    if (!file) return
+    downloadFiles.set(file, owner.id)
   }
 
   function emitEmbeddedBrowserDownload(payload: EmbeddedBrowserDownloadPayload, downloadUrls?: string[]) {
+    const ownerId = downloadOwners.get(payload.downloadId)
+    const owner = tabOwners.get(payload.tabId) ?? (ownerId !== undefined ? webContents.fromId(ownerId) : null)
+    if (owner) downloadOwners.set(payload.downloadId, owner.id)
     if (payload.state === 'completed') {
       const expiresAt = getEmbeddedBrowserDownloadHandoffStore().record(payload, downloadUrls)
       if (expiresAt) payload = { ...payload, expiresAt }
+      if (owner && !owner.isDestroyed()) rememberDownloadFile(owner, payload.tempPath)
+    } else if (payload.state === 'cancelled' || payload.state === 'failed') {
+      downloadOwners.delete(payload.downloadId)
     }
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return false
-    }
-    mainWindow.webContents.send('embedded-browser:download', payload)
+    if (!owner || owner.isDestroyed()) return false
+    owner.send('embedded-browser:download', payload)
     return true
   }
 
   function emitEmbeddedBrowserResourceChange(payload: ResourceStateChange) {
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return
-    }
-    mainWindow.webContents.send('embedded-browser:resource-state-change', payload)
+    sendTabEvent(payload.tabId, 'embedded-browser:resource-state-change', payload)
   }
 
   function emitEmbeddedBrowserHlsTask(payload: EmbeddedBrowserHlsTaskEventInput) {
     const snapshot = embeddedBrowserHlsSessionOwner.recordTaskEvent(payload)
-    if (!snapshot) {
-      return
-    }
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return
-    }
-    mainWindow.webContents.send('embedded-browser:hls-task', snapshot)
+    if (snapshot) sendTabEvent(snapshot.tabId, 'embedded-browser:hls-task', snapshot)
   }
 
   function emitEmbeddedBrowserDashTask(payload: EmbeddedBrowserDashTaskEventInput) {
     const snapshot = embeddedBrowserDashSessionOwner.recordTaskEvent(payload)
-    if (!snapshot) return
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) return
-    mainWindow.webContents.send('embedded-browser:dash-task', snapshot)
+    if (snapshot) sendTabEvent(snapshot.tabId, 'embedded-browser:dash-task', snapshot)
   }
 
   function createEmbeddedBrowserHlsPlanTaskEventForwarder(input: {
@@ -494,11 +495,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   function emitEmbeddedBrowserLibraryFileDropResult(payload: LibraryFileBrowserDropResult) {
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return
-    }
-    mainWindow.webContents.send('embedded-browser:library-file-drop-result', payload)
+    sendTabEvent(payload.tabId, 'embedded-browser:library-file-drop-result', payload)
   }
 
   function beginEmbeddedBrowserLibraryFileDropRequest(tabId: string) {
@@ -531,12 +528,13 @@ export function createEmbeddedBrowserMainController(
     requests?.forEach((request) => request.abort())
   }
 
-  function selectEmbeddedBrowserTab(tabId: string | null) {
-    const normalizedTabId = String(tabId || '').trim() || null
-    if (selectedEmbeddedBrowserTabId && selectedEmbeddedBrowserTabId !== normalizedTabId) {
-      cancelEmbeddedBrowserLibraryFileDropRequests(selectedEmbeddedBrowserTabId)
-    }
-    selectedEmbeddedBrowserTabId = normalizedTabId
+  function resolveBrowserHost(sender: Electron.WebContents, host?: BrowserWorkspaceHost) {
+    const owner = options.resolveOwner ? options.resolveOwner(sender) : options.getMainWindow()
+    if (!owner || owner.isDestroyed() || owner.webContents !== sender) return null
+    if (host === undefined) return owner
+    if (!host || !ownsWorkspaceLibrary(sender, host.libraryId)) return null
+    if (host.windowId === 'main') return owner
+    return isWorkspaceChildId(host.windowId) ? options.getLayoutWindow?.(owner, host.windowId, host.libraryId) ?? null : null
   }
 
   function cleanupEmbeddedBrowserDroppedFilesForTab(tabId: string) {
@@ -597,7 +595,7 @@ export function createEmbeddedBrowserMainController(
     const normalizedTabId = String(tabId || '').trim()
     const payload = normalizeLibraryFileDropPayload(rawPayload)
     if (!normalizedTabId || !payload) return
-    if (activeEmbeddedBrowserTabId !== normalizedTabId) return
+    if (viewHosts.activeTab(viewHosts.host(normalizedTabId) ?? null) !== normalizedTabId) return
     if (!payload.frameCoordinateSupported) {
       emitEmbeddedBrowserLibraryFileDropResult({
         error: '暂不支持拖入跨域 iframe，请使用网页主页面的上传区域',
@@ -756,11 +754,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   function emitCredentialCaptured(payload: EmbeddedBrowserCapturedCredentialEvent) {
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return
-    }
-    mainWindow.webContents.send('embedded-browser:credential-captured', payload)
+    sendTabEvent(payload.tabId, 'embedded-browser:credential-captured', payload)
   }
 
   function emitCredentialAutoFilled(payload: {
@@ -769,11 +763,7 @@ export function createEmbeddedBrowserMainController(
     filledUsername: string
     alternatives: Array<{ id: string; username: string }>
   }) {
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return
-    }
-    mainWindow.webContents.send('embedded-browser:credential-autofilled', payload)
+    sendTabEvent(payload.tabId, 'embedded-browser:credential-autofilled', payload)
   }
 
   function resolveEmbeddedBrowserTabIdByWebContents(targetContents: Electron.WebContents) {
@@ -809,7 +799,10 @@ export function createEmbeddedBrowserMainController(
     void embeddedBrowserMseSpoolStore.sweepStale().catch(() => undefined)
     configureEmbeddedBrowserSession({
       decisionCache: embeddedBrowserFileSystemOriginDecisions,
-      options,
+      windowForContents(contents) {
+        const tabId = resolveEmbeddedBrowserTabIdByWebContents(contents)
+        return tabId ? browserWindowForTab(tabId) : null
+      },
     })
   }
 
@@ -985,11 +978,13 @@ export function createEmbeddedBrowserMainController(
       url?: string
     },
   ) {
+    if (!view.webContents || view.webContents.isDestroyed() || embeddedBrowserViews.get(tabId) !== view) return
+    const currentDocument = !payload.url || payload.url === view.webContents.getURL()
     emitEmbeddedBrowserState({
       canGoBack: view.webContents.canGoBack(),
       canGoForward: view.webContents.canGoForward(),
-      iconSourceUrl: payload.iconSourceUrl ?? embeddedBrowserIconSourceUrls.get(tabId),
-      iconUrl: payload.iconUrl ?? embeddedBrowserIconUrls.get(tabId),
+      iconSourceUrl: currentDocument ? embeddedBrowserIconSourceUrls.get(tabId) : '',
+      iconUrl: currentDocument ? embeddedBrowserIconUrls.get(tabId) : '',
       tabId,
       title: payload.title ?? getEmbeddedBrowserTitle(view),
       ...payload,
@@ -1015,38 +1010,27 @@ export function createEmbeddedBrowserMainController(
 
   function getEmbeddedBrowserView(tabId: string) {
     const view = embeddedBrowserViews.get(tabId)
-    if (!view || view.webContents.isDestroyed()) {
+    if (!view?.webContents || view.webContents.isDestroyed()) {
       embeddedBrowserViews.delete(tabId)
       embeddedBrowserLastCommittedUrls.delete(tabId)
       embeddedBrowserIconUrls.delete(tabId)
       embeddedBrowserIconSourceUrls.delete(tabId)
-      if (view) captureRuntime?.disposeWebContents(view.webContents.id)
+      if (view?.webContents) captureRuntime?.disposeWebContents(view.webContents.id)
       return null
     }
     return view
   }
 
-  function handleActiveViewInputShortcut(input: Electron.Input) {
-    if (!activeEmbeddedBrowserTabId) {
-      return false
-    }
-    const view = getEmbeddedBrowserView(activeEmbeddedBrowserTabId)
-    if (!view) {
-      activeEmbeddedBrowserTabId = null
-      return false
-    }
-    return handleEmbeddedBrowserInputShortcut(view.webContents, input)
+  function handleActiveViewInputShortcut(input: Electron.Input, window = options.getMainWindow()) {
+    const tabId = viewHosts.activeTab(window)
+    const view = tabId && getEmbeddedBrowserView(tabId)
+    return view ? handleEmbeddedBrowserInputShortcut(view.webContents, input) : false
   }
 
   function toggleActiveViewDevTools() {
-    if (!activeEmbeddedBrowserTabId) {
-      return false
-    }
-    const view = getEmbeddedBrowserView(activeEmbeddedBrowserTabId)
-    if (!view) {
-      activeEmbeddedBrowserTabId = null
-      return false
-    }
+    const tabId = viewHosts.activeTab(BrowserWindow.getFocusedWindow())
+    const view = tabId && getEmbeddedBrowserView(tabId)
+    if (!view) return false
     toggleEmbeddedBrowserDevTools(view.webContents)
     return true
   }
@@ -1574,7 +1558,12 @@ export function createEmbeddedBrowserMainController(
     return path.join(normalizedDirectory, `${baseName}-${Date.now()}${extension}`)
   }
 
-  async function resolveEmbeddedBrowserOutputPath(payload: {
+  function browserWindowForTab(tabId: string) {
+    const owner = tabOwners.get(tabId)
+    return viewHosts.host(tabId) ?? (owner && !owner.isDestroyed() ? resolveBrowserHost(owner) : null)
+  }
+
+  async function resolveEmbeddedBrowserOutputPath(tabId: string, payload: {
     defaultFileName: string
     filters?: Array<{ extensions: string[]; name: string }>
     outputDirectoryPath?: string
@@ -1589,18 +1578,14 @@ export function createEmbeddedBrowserMainController(
       return deriveEmbeddedBrowserPreferredOutputPath(targetDirectory, defaultFileName)
     }
 
-    const mainWindow = options.getMainWindow()
-    const targetWindow = mainWindow && !mainWindow.isDestroyed()
-      ? mainWindow
-      : undefined
+    const targetWindow = browserWindowForTab(tabId)
+    if (!targetWindow || targetWindow.isDestroyed()) return null
     const saveDialogOptions = {
       defaultPath: path.join(app.getPath('downloads'), defaultFileName),
       filters: payload.filters,
       showsTagField: false,
     }
-    const saveResult = targetWindow
-      ? await dialog.showSaveDialog(targetWindow, saveDialogOptions)
-      : await dialog.showSaveDialog(saveDialogOptions)
+    const saveResult = await dialog.showSaveDialog(targetWindow, saveDialogOptions)
     if (saveResult.canceled || !saveResult.filePath) {
       return null
     }
@@ -1648,7 +1633,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function downloadEmbeddedBrowserDirectFile(
-    _tabId: string,
+    tabId: string,
     payload: EmbeddedBrowserDirectFileDownloadPayload,
   ): Promise<EmbeddedBrowserDirectFileDownloadResponse> {
     const resourceUrl = String(payload.url || '').trim()
@@ -1660,7 +1645,7 @@ export function createEmbeddedBrowserMainController(
     }
 
     try {
-      const outputPath = await resolveEmbeddedBrowserOutputPath({
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName: deriveEmbeddedBrowserDirectFileName(resourceUrl, String(payload.suggestedFileName || '').trim() || 'resource.txt'),
         outputDirectoryPath: payload.outputDirectoryPath,
         useSystemSaveDialog: payload.useSystemSaveDialog,
@@ -1671,7 +1656,7 @@ export function createEmbeddedBrowserMainController(
           ok: false,
         }
       }
-      return await runRegisteredEmbeddedBrowserTransfer(_tabId, async (signal, taskId) => {
+      return await runRegisteredEmbeddedBrowserTransfer(tabId, async (signal, taskId) => {
         const result = await publishStagedOutput({
           fileName: path.basename(outputPath),
           ownerTaskId: taskId,
@@ -1720,7 +1705,7 @@ export function createEmbeddedBrowserMainController(
           signal,
           tabId: normalizedTabId,
         })
-        const outputPath = await resolveEmbeddedBrowserOutputPath({
+        const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
           defaultFileName: deriveEmbeddedBrowserDirectFileName(
             accessResult.resource.url,
             String(payload.suggestedFileName || '').trim() || 'resource',
@@ -1799,7 +1784,7 @@ export function createEmbeddedBrowserMainController(
 
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserMergedFileName(videoResource.fileName, audioResource.fileName)
-      const outputPath = await resolveEmbeddedBrowserOutputPath({
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -1888,17 +1873,13 @@ export function createEmbeddedBrowserMainController(
         resource.fileName,
         payload.suggestedFileName,
       )
-      const mainWindow = options.getMainWindow()
-      const targetWindow = mainWindow && !mainWindow.isDestroyed()
-        ? mainWindow
-        : undefined
+      const targetWindow = browserWindowForTab(normalizedTabId)
+      if (!targetWindow || targetWindow.isDestroyed()) return { cancelled: true, ok: false }
       const saveDialogOptions = {
         defaultPath: path.join(app.getPath('downloads'), defaultFileName),
         showsTagField: false,
       }
-      const saveResult = targetWindow
-        ? await dialog.showSaveDialog(targetWindow, saveDialogOptions)
-        : await dialog.showSaveDialog(saveDialogOptions)
+      const saveResult = await dialog.showSaveDialog(targetWindow, saveDialogOptions)
       if (saveResult.canceled || !saveResult.filePath) {
         return {
           cancelled: true,
@@ -1973,7 +1954,7 @@ export function createEmbeddedBrowserMainController(
 
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveTranscodedFileName(resource.fileName, outputFormat)
-      const outputPath = await resolveEmbeddedBrowserOutputPath({
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
           { extensions: [outputFormat], name: `${outputFormat.toUpperCase()} Media` },
@@ -2070,7 +2051,7 @@ export function createEmbeddedBrowserMainController(
       const requestId = String(payload.requestId || '').trim() || undefined
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(manifestUrl, kind)
-      const outputPath = await resolveEmbeddedBrowserOutputPath({
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -2255,7 +2236,7 @@ export function createEmbeddedBrowserMainController(
     let totalFragments: number | undefined
     const taskMode = useLocalTrackPlan ? 'local-plan' : 'direct-manifest'
     try {
-      outputPath = await resolveEmbeddedBrowserOutputPath({
+      outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName: String(payload.suggestedFileName || '').trim() || deriveEmbeddedBrowserManifestOutputFileName(videoManifestUrl, 'hls'),
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -2504,7 +2485,7 @@ export function createEmbeddedBrowserMainController(
     try {
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(payload.plan.manifestUrl, 'hls')
-      outputPath = await resolveEmbeddedBrowserOutputPath({
+      outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -2668,7 +2649,7 @@ export function createEmbeddedBrowserMainController(
     try {
       const suggestedFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(manifestUrl, 'hls')
-      outputPath = await resolveEmbeddedBrowserOutputPath({
+      outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName: suggestedFileName,
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -3112,7 +3093,7 @@ export function createEmbeddedBrowserMainController(
     try {
       const suggestedFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(manifestUrl, 'mpd')
-      const outputPath = await resolveEmbeddedBrowserOutputPath({
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName: suggestedFileName,
         filters: [{ extensions: ['mp4', 'm4a', 'webm'], name: '媒体文件' }],
         outputDirectoryPath: payload.outputDirectoryPath,
@@ -3413,7 +3394,7 @@ export function createEmbeddedBrowserMainController(
     try {
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(plan.manifestUrl, 'mpd')
-      const outputPath = await resolveEmbeddedBrowserOutputPath({
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
           { extensions: ['mp4', 'm4a', 'webm'], name: '媒体文件' },
@@ -3485,40 +3466,15 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
-  function syncEmbeddedBrowserViewBounds(view: WebContentsView) {
-    view.setBounds(embeddedBrowserPendingBounds ?? {
-      x: 0,
-      y: 0,
-      width: 0,
-      height: 0,
-    })
-  }
-
-  function detachActiveEmbeddedBrowserView(targetWindow: BrowserWindow) {
-    if (!activeEmbeddedBrowserTabId) {
-      return
-    }
-    const activeView = getEmbeddedBrowserView(activeEmbeddedBrowserTabId)
-    if (!activeView) {
-      activeEmbeddedBrowserTabId = null
-      return
-    }
-    if (targetWindow.contentView.children.includes(activeView)) {
-      targetWindow.contentView.removeChildView(activeView)
-    }
-    activeEmbeddedBrowserTabId = null
-  }
-
   function createEmbeddedBrowserView(tabId: string) {
-    const mainWindow = options.getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      return null
-    }
+    const owner = tabOwners.get(tabId)
+    if (!owner || owner.isDestroyed()) return null
     const view = createEmbeddedBrowserManagedView({
       createIfMissingProbe: tryInstallEmbeddedBrowserResourceProbe,
       currentUrls: embeddedBrowserLastCommittedUrls,
       debugEnabled: options.debugEnabled,
       emitTabState: emitEmbeddedBrowserTabState,
+      getOwner: () => tabOwners.get(tabId) ?? null,
       iconSourceUrls: embeddedBrowserIconSourceUrls,
       iconUrls: embeddedBrowserIconUrls,
       onAutoFillReady: (autoFillTabId, domain) => {
@@ -3615,7 +3571,6 @@ export function createEmbeddedBrowserMainController(
         void embeddedBrowserHlsHostLifecycle.onViewRenderProcessGone(crashedTabId)
         void embeddedBrowserDashHostLifecycle.onViewRenderProcessGone(crashedTabId)
       },
-      syncBounds: syncEmbeddedBrowserViewBounds,
       tabId,
       tryDispatchPendingOpenFile: async (targetTabId, view) => tryDispatchPendingEmbeddedBrowserOpenFile({
         attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
@@ -3651,23 +3606,12 @@ export function createEmbeddedBrowserMainController(
       return null
     }
     if (!tabId) {
-      detachActiveEmbeddedBrowserView(targetWindow)
+      viewHosts.deactivate(targetWindow)
       return null
     }
-    const createIfMissing = activateOptions.createIfMissing ?? false
-    const nextView = createIfMissing ? createEmbeddedBrowserView(tabId) : getEmbeddedBrowserView(tabId)
-    if (!nextView) {
-      detachActiveEmbeddedBrowserView(targetWindow)
-      return null
-    }
-    if (activeEmbeddedBrowserTabId && activeEmbeddedBrowserTabId !== tabId) {
-      detachActiveEmbeddedBrowserView(targetWindow)
-    }
-    syncEmbeddedBrowserViewBounds(nextView)
-    if (!targetWindow.contentView.children.includes(nextView)) {
-      targetWindow.contentView.addChildView(nextView)
-    }
-    activeEmbeddedBrowserTabId = tabId
+    const nextView = getEmbeddedBrowserView(tabId)
+      ?? (activateOptions.createIfMissing ? createEmbeddedBrowserView(tabId) : null)
+    viewHosts.show(targetWindow, tabId, nextView)
     return nextView
   }
 
@@ -3685,7 +3629,6 @@ export function createEmbeddedBrowserMainController(
     if (!normalizedTabId) {
       return
     }
-    selectEmbeddedBrowserTab(normalizedTabId)
     const view = activateEmbeddedBrowserTab(targetWindow, normalizedTabId, { createIfMissing: true })
     if (!view || view.webContents.isDestroyed()) {
       return
@@ -3752,10 +3695,7 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
-  async function closeEmbeddedBrowserTab(targetWindow: BrowserWindow | null, tabId: string) {
-    if (!targetWindow || targetWindow.isDestroyed()) {
-      return
-    }
+  async function closeEmbeddedBrowserTab(tabId: string, forgetOwner = true) {
     const normalizedTabId = String(tabId || '').trim()
     if (!normalizedTabId) {
       return
@@ -3764,12 +3704,8 @@ export function createEmbeddedBrowserMainController(
     const hlsCleanupPromise = embeddedBrowserHlsHostLifecycle.onTabClosed(normalizedTabId)
     cancelEmbeddedBrowserLibraryFileDropRequests(normalizedTabId)
     cleanupEmbeddedBrowserDroppedFilesForTab(normalizedTabId)
-    if (activeEmbeddedBrowserTabId === normalizedTabId) {
-      activeEmbeddedBrowserTabId = null
-    }
-    if (selectedEmbeddedBrowserTabId === normalizedTabId) {
-      selectEmbeddedBrowserTab(null)
-    }
+    const host = viewHosts.host(normalizedTabId)
+    if (host) viewHosts.deactivate(host)
     const view = getEmbeddedBrowserView(normalizedTabId)
     embeddedBrowserViews.delete(normalizedTabId)
     embeddedBrowserLastCommittedUrls.delete(normalizedTabId)
@@ -3777,6 +3713,7 @@ export function createEmbeddedBrowserMainController(
     embeddedBrowserIconSourceUrls.delete(normalizedTabId)
     clearEmbeddedBrowserPageDragSources(normalizedTabId)
     captureRuntime?.closeTab(normalizedTabId)
+    if (forgetOwner) tabOwners.forget(normalizedTabId)
     bumpEmbeddedBrowserOpenFileRequestVersion({
       requestVersions: embeddedBrowserOpenFileRequestVersions,
       tabId: normalizedTabId,
@@ -3789,22 +3726,16 @@ export function createEmbeddedBrowserMainController(
     await enqueueEmbeddedBrowserMseControl(normalizedTabId, async () => {
       await clearEmbeddedBrowserMseSpoolFiles({ tabId: normalizedTabId })
     })
-    if (view) {
-      if (targetWindow.contentView.children.includes(view)) {
-        targetWindow.contentView.removeChildView(view)
-      }
-      if (!view.webContents.isDestroyed()) {
-        view.webContents.close({ waitForBeforeUnload: false })
-      }
-    }
+    const contents = view?.webContents
+    if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
     await transferCleanupPromise
     await hlsCleanupPromise
   }
 
-  async function handleOpenTab(sender: Electron.WebContents, tabId: string, url?: string) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
+  async function handleOpenTab(sender: Electron.WebContents, tabId: string, url?: string, host?: BrowserWorkspaceHost) {
+    const targetWindow = resolveBrowserHost(sender, host)
+    if (!targetWindow || !tabOwners.claim(sender, tabId)) return
     const normalizedTabId = String(tabId || '').trim()
-    selectEmbeddedBrowserTab(normalizedTabId)
     bumpEmbeddedBrowserOpenFileRequestVersion({
       requestVersions: embeddedBrowserOpenFileRequestVersions,
       tabId: normalizedTabId,
@@ -3830,14 +3761,15 @@ export function createEmbeddedBrowserMainController(
     await loadEmbeddedBrowserUrl(targetWindow, normalizedTabId, normalizedUrl, 'open-exception', true)
   }
 
-  function handleActivateTab(sender: Electron.WebContents, tabId: string | null) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
-    selectEmbeddedBrowserTab(tabId)
+  function handleActivateTab(sender: Electron.WebContents, tabId: string | null, host?: BrowserWorkspaceHost) {
+    const targetWindow = resolveBrowserHost(sender, host)
+    if (!targetWindow || (tabId !== null && !tabOwners.claim(sender, tabId))) return
     activateEmbeddedBrowserTab(targetWindow, tabId, { createIfMissing: false })
   }
 
-  async function handleNavigate(sender: Electron.WebContents, tabId: string, url: string) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
+  async function handleNavigate(sender: Electron.WebContents, tabId: string, url: string, host?: BrowserWorkspaceHost) {
+    const targetWindow = resolveBrowserHost(sender, host)
+    if (!targetWindow || !tabOwners.claim(sender, tabId)) return
     const normalizedTabId = String(tabId || '').trim()
     cancelEmbeddedBrowserLibraryFileDropRequests(normalizedTabId)
     cleanupEmbeddedBrowserDroppedFilesForTab(normalizedTabId)
@@ -3859,8 +3791,10 @@ export function createEmbeddedBrowserMainController(
     pageUrl: string,
     sourceUrl: string,
     fileName: string,
+    host?: BrowserWorkspaceHost,
   ) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
+    const targetWindow = resolveBrowserHost(sender, host)
+    if (!targetWindow || !tabOwners.claim(sender, tabId)) return
     const normalizedTabId = String(tabId || '').trim()
     const normalizedPageUrl = String(pageUrl || '').trim()
     const normalizedSourceUrl = String(sourceUrl || '').trim()
@@ -3955,6 +3889,7 @@ export function createEmbeddedBrowserMainController(
     if (typeof clearHostResolverCache === 'function') {
       await clearHostResolverCache.call(browserSession).catch(() => undefined)
     }
+    if (getEmbeddedBrowserView(normalizedTabId) !== view) return false
     emitEmbeddedBrowserTabState(normalizedTabId, view, {
       details: 'clear-cache-reload',
       state: 'loading',
@@ -3976,7 +3911,8 @@ export function createEmbeddedBrowserMainController(
     if (!currentView || currentView.webContents.isDestroyed()) {
       return false
     }
-    const targetWindow = options.getMainWindow()
+    const owner = tabOwners.get(normalizedTabId)
+    const targetWindow = viewHosts.host(normalizedTabId) ?? (owner && resolveBrowserHost(owner))
     if (!targetWindow || targetWindow.isDestroyed()) {
       return false
     }
@@ -4008,7 +3944,8 @@ export function createEmbeddedBrowserMainController(
       state: 'loading',
       url: reloadUrl,
     })
-    await closeEmbeddedBrowserTab(targetWindow, normalizedTabId)
+    await closeEmbeddedBrowserTab(normalizedTabId, false)
+    if (!owner || tabOwners.get(normalizedTabId) !== owner) return false
     const nextView = activateEmbeddedBrowserTab(targetWindow, normalizedTabId, { createIfMissing: true })
     if (!nextView) {
       return false
@@ -4115,17 +4052,13 @@ export function createEmbeddedBrowserMainController(
             const defaultFileName = deriveEmbeddedBrowserExtractedResourceOutputFileName(
               resource.fileName,
             )
-            const mainWindow = options.getMainWindow()
-            const targetWindow = mainWindow && !mainWindow.isDestroyed()
-              ? mainWindow
-              : undefined
+            const targetWindow = browserWindowForTab(normalizedTabId)
+            if (!targetWindow || targetWindow.isDestroyed()) return false
             const saveDialogOptions = {
               defaultPath: path.join(app.getPath('downloads'), defaultFileName),
               showsTagField: false,
             }
-            const saveResult = targetWindow
-              ? await dialog.showSaveDialog(targetWindow, saveDialogOptions)
-              : await dialog.showSaveDialog(saveDialogOptions)
+            const saveResult = await dialog.showSaveDialog(targetWindow, saveDialogOptions)
             if (saveResult.canceled || !saveResult.filePath) {
               return false
             }
@@ -4356,58 +4289,53 @@ export function createEmbeddedBrowserMainController(
     return snapshot
   }
 
-  function handleSetBounds(sender: Electron.WebContents, bounds: EmbeddedBrowserBounds) {
-    const nextBounds = {
-      x: 0,
-      y: 0,
-      width: 0,
-      height: 0,
-    }
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
-    const zoomFactor = targetWindow && !targetWindow.isDestroyed()
-      ? Math.max(targetWindow.webContents.getZoomFactor(), 0.01)
-      : 1
-    nextBounds.x = Math.max(0, Math.round(bounds.x * zoomFactor))
-    nextBounds.y = Math.max(0, Math.round(bounds.y * zoomFactor))
-    nextBounds.width = Math.max(0, Math.round(bounds.width * zoomFactor))
-    nextBounds.height = Math.max(0, Math.round(bounds.height * zoomFactor))
-    embeddedBrowserPendingBounds = nextBounds
-    if (!activeEmbeddedBrowserTabId) {
-      return
-    }
-    const activeView = getEmbeddedBrowserView(activeEmbeddedBrowserTabId)
-    if (!activeView) {
-      return
-    }
-    activeView.setBounds(nextBounds)
+  function handleSetBounds(sender: Electron.WebContents, bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) {
+    const targetWindow = resolveBrowserHost(sender, host)
+    if (!targetWindow || !bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return
+    const zoom = targetWindow.webContents.getZoomFactor()
+    const toDip = (value: number) => Math.min(0x7fffffff, Math.max(0, Math.round(value * zoom)))
+    viewHosts.setBounds(targetWindow, {
+      x: toDip(bounds.x), y: toDip(bounds.y), width: toDip(bounds.width), height: toDip(bounds.height),
+    })
   }
 
   async function handleCloseTab(sender: Electron.WebContents, tabId: string) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
-    await closeEmbeddedBrowserTab(targetWindow, tabId)
+    if (tabOwners.get(tabId) === sender) await closeEmbeddedBrowserTab(tabId)
   }
 
-  async function handleCleanupDownloadFile(tempPath: string) {
-    try {
-      return await cleanupEmbeddedBrowserDownloadFile(tempPath)
-    } catch {
-      return false
-    }
+  async function handleCleanupDownloadFile(sender: Electron.WebContents, tempPath: string) {
+    const ownerId = downloadFiles.get(tempPath)
+    if (ownerId !== undefined && sender.id !== ownerId && webContents.fromId(ownerId)) return false
+    const removed = await cleanupEmbeddedBrowserDownloadFile(tempPath).catch(() => false)
+    if (removed) downloadFiles.delete(tempPath)
+    return removed
   }
 
-  async function handleListDownloadHandoff() {
-    return getEmbeddedBrowserDownloadHandoffStore().list()
+  async function handleListDownloadHandoff(sender: Electron.WebContents) {
+    const pending = await getEmbeddedBrowserDownloadHandoffStore().list()
+    if (sender.isDestroyed()) return []
+    return pending.filter(download => {
+      const ownerId = downloadOwners.get(download.downloadId)
+      const owner = ownerId !== undefined ? webContents.fromId(ownerId) : tabOwners.get(download.tabId)
+      // Persisted downloads from a previous app session are recovered once by the primary workspace.
+      if ((owner ?? options.getMainWindow()?.webContents) !== sender) return false
+      downloadOwners.set(download.downloadId, sender.id)
+      rememberDownloadFile(sender, download.tempPath)
+      return true
+    })
   }
 
-  async function handleAcknowledgeDownloadHandoff(downloadId: string) {
-    return getEmbeddedBrowserDownloadHandoffStore().acknowledge(downloadId)
+  async function handleAcknowledgeDownloadHandoff(sender: Electron.WebContents, downloadId: string) {
+    if (downloadOwners.get(downloadId) !== sender.id) return false
+    if (!await getEmbeddedBrowserDownloadHandoffStore().acknowledge(downloadId)) return false
+    downloadOwners.delete(downloadId)
+    return true
   }
 
-  async function handleStagePageDrag(input: EmbeddedBrowserStagePageDragRequest) {
-    const request = {
-      ...input,
-      tabId: String(input?.tabId || activeEmbeddedBrowserTabId || '').trim() || undefined,
-    }
+  async function handleStagePageDrag(sender: Electron.WebContents, input: EmbeddedBrowserStagePageDragRequest) {
+    const tabId = input?.tabId || viewHosts.activeTab(resolveBrowserHost(sender)) || undefined
+    if ((tabId && tabOwners.get(tabId) !== sender) || (input?.sessionId && !tabId)) throw new Error('网页不属于当前工作区')
+    const request = { ...input, tabId }
     return stageEmbeddedBrowserPageDrag(request, {
       browserSession: getEmbeddedBrowserSession(),
       fetchCapturedResource: async ({ resourceId, tabId: resourceTabId }) => {
@@ -4438,42 +4366,23 @@ export function createEmbeddedBrowserMainController(
     })
   }
 
-  function handleDeactivate(sender: Electron.WebContents) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
-    if (!targetWindow || targetWindow.isDestroyed()) {
-      return
-    }
-    selectEmbeddedBrowserTab(null)
-    detachActiveEmbeddedBrowserView(targetWindow)
+  function handleDeactivate(sender: Electron.WebContents, host?: BrowserWorkspaceHost) {
+    const targetWindow = resolveBrowserHost(sender, host)
+    if (targetWindow) viewHosts.deactivate(targetWindow)
   }
 
   async function handleCloseAll(sender: Electron.WebContents) {
-    const targetWindow = BrowserWindow.fromWebContents(sender) ?? options.getMainWindow()
-    if (!targetWindow || targetWindow.isDestroyed()) {
-      return
-    }
-    for (const tabId of embeddedBrowserLibraryFileDropRequests.keys()) {
-      cancelEmbeddedBrowserLibraryFileDropRequests(tabId)
-    }
-    await Promise.all(
-      Array.from(embeddedBrowserViews.keys()).map((tabId) => (
-        closeEmbeddedBrowserTab(targetWindow, tabId)
-      )),
-    )
-    activeEmbeddedBrowserTabId = null
-    selectEmbeddedBrowserTab(null)
-    clearEmbeddedBrowserPageDragSources()
-    emitEmbeddedBrowserState({ state: 'idle' })
+    if (!resolveBrowserHost(sender)) return
+    await tabOwners.closeAll(sender)
+    if (!sender.isDestroyed()) sender.send('embedded-browser:state', { state: 'idle' })
   }
 
   function registerIpcHandlers() {
     registerEmbeddedBrowserMainIpcHandlers({
-      getMainWebContents: () => {
-        const mainWindow = options.getMainWindow()
-        return mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
-      },
-      listActiveDownloads: listActiveEmbeddedBrowserDownloads,
-      cancelDownload: cancelEmbeddedBrowserDownload,
+      getOwner: sender => resolveBrowserHost(sender)?.webContents ?? null,
+      ownsTab: (sender, tabId) => tabOwners.get(tabId) === sender,
+      listActiveDownloads: sender => listActiveEmbeddedBrowserDownloads().filter(download => downloadOwners.get(download.downloadId) === sender.id),
+      cancelDownload: async (sender, id) => downloadOwners.get(id) === sender.id && cancelEmbeddedBrowserDownload(id),
       activateTab: handleActivateTab,
       cleanupDownloadFile: handleCleanupDownloadFile,
       acknowledgeDownloadHandoff: handleAcknowledgeDownloadHandoff,
@@ -4581,6 +4490,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function dispose() {
+    await tabOwners.closeAll()
     // Stop every tab-scoped output before tearing down capture and MSE owners.
     await defaultProcessingTaskRegistry.cancel({ all: true })
     const hlsCleanupPromise = embeddedBrowserHlsHostLifecycle.dispose()

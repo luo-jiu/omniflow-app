@@ -1,10 +1,13 @@
+import { registerWorkspaceFileTransfer, registerFileTransferChild, raiseFileTransferLayer, forgetFileTransferLayer } from './workspaceFileTransfer'
 import { randomUUID } from 'node:crypto'
+import { installBrowserAddressEditMenu } from './browserAddressEditMenu'
 import {
   ipcMain, screen, type BrowserWindow, type HandlerDetails, type IpcMainEvent, type Point, type WindowOpenHandlerResponse,
 } from 'electron'
 import {
   isWorkspaceChildId, WORKSPACE_WINDOW_STACK, WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE, type WorkspaceWindowOpening,
 } from '../../src/shared/workspace-tab-window'
+import { workspaceLibraryId } from './workspaceLibraryRoute'
 import { handleViewerZoomShortcut } from './viewerZoomShortcut'
 import { createWorkspaceTabMotion, workspaceDisplayPoint } from './workspaceTabMotion'
 import { applyMainWindowPlatformBehavior, getMainWindowPlatformOptions } from '../platform'
@@ -12,9 +15,9 @@ import { applyMainWindowPlatformBehavior, getMainWindowPlatformOptions } from '.
 function libraryScope(rawUrl: string, appDocument: string): string | null {
   try {
     const url = new URL(rawUrl)
-    const match = /^#\/libraries\/([1-9]\d*)\/?(?:\?.*)?$/.exec(url.hash)
+    const libraryId = workspaceLibraryId(rawUrl)
     url.hash = ''
-    return url.href === appDocument && match ? match[1] : null
+    return url.href === appDocument && libraryId !== null ? String(libraryId) : null
   } catch { return null }
 }
 
@@ -37,8 +40,10 @@ function openingBounds(owner: BrowserWindow, opening?: WorkspaceWindowOpening) {
   }
 }
 
-export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl: string) {
+export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl: string, onEmpty?: () => void) {
+  installBrowserAddressEditMenu(owner)
   const contents = owner.webContents
+  const ipc = contents.ipc ?? ipcMain
   const documentUrl = new URL(appDocumentUrl).href
   const windows = new Map<string, BrowserWindow>()
   const motion = new WeakMap<BrowserWindow, ReturnType<typeof createWorkspaceTabMotion>>()
@@ -69,6 +74,8 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     contents.send(WORKSPACE_WINDOW_STACK, layers)
   }
   function raised(id: string) {
+    const win = id === 'main' ? owner : windows.get(id)
+    if (win) raiseFileTransferLayer(win)
     frontToBack = [id, ...frontToBack.filter(other => other !== id)]
     publishLayers()
   }
@@ -83,6 +90,10 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     }
   }
   const unwatchMain = watchLayer(owner, 'main')
+  raiseFileTransferLayer(owner)
+  const disposePeer = registerWorkspaceFileTransfer(owner,
+    () => Number(libraryScope(contents.isDestroyed() ? '' : contents.mainFrame.url, documentUrl)) || null,
+    id => windows.get(id))
 
   function destroyChildren() {
     scope = null
@@ -135,11 +146,13 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     const { id } = admitted
     admitted = null
     windows.set(id, child)
+    registerFileTransferChild(child, owner, id)
     motion.set(child, createWorkspaceTabMotion(child, screen))
     frontToBack.push(id)
     const unwatch = watchLayer(child, id)
     publishLayers()
     applyMainWindowPlatformBehavior(child)
+    installBrowserAddressEditMenu(child)
     const page = child.webContents
     page.setZoomFactor(contents.getZoomFactor())
     page.on('before-input-event', (event, input) => {
@@ -151,10 +164,12 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     page.once('render-process-gone', () => invalidate(child))
     child.once('closed', () => {
       unwatch()
+      forgetFileTransferLayer(child)
       windows.delete(id)
       frontToBack = frontToBack.filter(other => other !== id)
       publishLayers()
       if (!contents.isDestroyed()) contents.send(WORKSPACE_WINDOW_CLOSED, id, invalidated.has(child) ? 'invalidated' : 'closed')
+      if (windows.size === 0) onEmpty?.()
     })
   }
   function control(event: IpcMainEvent, id: unknown, action: unknown, point: unknown) {
@@ -200,16 +215,17 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
   }
   const dispose = () => {
     unwatchMain()
-    ipcMain.off(WORKSPACE_WINDOW_PREPARE, prepare)
-    ipcMain.off(WORKSPACE_WINDOW_CONTROL, control)
+    disposePeer()
+    ipc.off(WORKSPACE_WINDOW_PREPARE, prepare)
+    ipc.off(WORKSPACE_WINDOW_CONTROL, control)
     contents.off('did-create-window', opened)
     contents.off('did-start-navigation', navigation)
     contents.off('render-process-gone', destroyChildren)
     destroyChildren()
   }
 
-  ipcMain.on(WORKSPACE_WINDOW_PREPARE, prepare)
-  ipcMain.on(WORKSPACE_WINDOW_CONTROL, control)
+  ipc.on(WORKSPACE_WINDOW_PREPARE, prepare)
+  ipc.on(WORKSPACE_WINDOW_CONTROL, control)
   contents.on('did-create-window', opened)
   contents.on('did-start-navigation', navigation)
   contents.on('render-process-gone', destroyChildren)
@@ -223,5 +239,5 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
     const child = windows.get(id)
     return scope === String(libraryId) && child && !child.isDestroyed() ? child : null
   }
-  return { handlePopup, getWindow, getLayoutWindow, relockLibraries, destroyChildren }
+  return { handlePopup, getWindow, getLayoutWindow, relockLibraries, destroyChildren, children: () => windows.values(), hasChildren: () => windows.size > 0 }
 }

@@ -1,29 +1,37 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { controlWorkspaceTabWindow, onWorkspaceTabWindowClosed, onWorkspaceTabWindowStack, openWorkspaceTabWindow, supportsWorkspaceTabWindows } from '@/service/workspace-tab-windows';
-import { completedWorkspaceTabOrder, createWorkspaceTabLayout, moveWorkspaceTab, reconcileWorkspaceTabs, removeWorkspaceWindow, type WorkspaceTabLayout } from './layout';
-import { beginWorkspaceTabGesture } from './workspace-tab-gesture';
+import { completedWorkspaceTabOrder, createWorkspaceTabLayout, moveWorkspaceTab, reconcileWorkspaceTabs, removeWorkspaceWindow, restoreDraggedWorkspaceTab, type WorkspaceTabLayout } from './layout';
+import { beginWorkspaceTabGesture, type WorkspacePeerGesture } from './workspace-tab-gesture';
 import { prepareAuxiliaryDocument } from './auxiliary-document';
 import { WorkspaceSurfaces } from './workspace-surfaces';
 
+// Both file and browser rails must honor an overlapping window when finding
+// the frontmost document under a drag.
+const gestureWindows = new Map<string, Window>();
+
 export function useWorkspaceTabWindows(
   ids: string[], initialActive: string | null, closeContents: (ids: string[]) => void,
-  commitFileOrder: (contentIds: readonly string[]) => void,
+  commitOrderForOwner: (contentIds: readonly string[]) => void,
+  sharedContentRef?: React.RefObject<HTMLDivElement>,
 ) {
   const [surfaces] = useState(() => new WorkspaceSurfaces());
   const [layout, setLayout] = useState(() => createWorkspaceTabLayout(ids, initialActive));
   const current = useRef(layout);
-  const primaryContentRef = useRef<HTMLDivElement>(null);
+  const ownContentRef = useRef<HTMLDivElement>(null);
+  const primaryContentRef = sharedContentRef ?? ownContentRef;
   const auxiliary = useRef(new Map<string, { id: string; window: Window; dispose: () => void }>());
   const layers = useRef([{ id: 'main', visible: true, fullscreen: false }]);
   const [focusedWindow, setFocusedWindow] = useState('main');
   const [windowIds, setWindowIds] = useState<string[]>([]);
+  const peer = useRef<WorkspacePeerGesture>();
   const snapshot = useRef<WorkspaceTabLayout | null>(null);
   const cancelInput = useRef<(() => void) | undefined>();
-  const latest = useRef({ ids, closeContents, commitFileOrder });
-  latest.current = { ids, closeContents, commitFileOrder };
+  const latest = useRef({ ids, closeContents, commitOrderForOwner });
+  latest.current = { ids, closeContents, commitOrderForOwner };
   const change = useCallback((update: (value: WorkspaceTabLayout) => WorkspaceTabLayout) => {
     const next = update(current.current);
+    if (next === current.current) return;
     current.current = next;
     setLayout(next);
   }, []);
@@ -39,6 +47,7 @@ export function useWorkspaceTabWindows(
     if (!entry) return;
     entry.dispose();
     auxiliary.current.delete(id);
+    gestureWindows.delete(id);
     layers.current = layers.current.filter(layer => layer.id !== id);
     setFocusedWindow(old => old === id ? 'main' : old);
     setWindowIds([...auxiliary.current.keys()]);
@@ -77,14 +86,22 @@ export function useWorkspaceTabWindows(
       });
       if (reason === 'closed' && closed.length) latest.current.closeContents(closed);
     });
+    const stopClosing = window.electronWindow?.onClosePrimaryTabs?.(() => {
+      cancelInput.current?.();
+      const tabs = current.current.windows.main?.tabs ?? [];
+      const closing = tabs.flatMap(tab => tab.right ? [tab.left, tab.right] : [tab.left]);
+      if (closing.length) latest.current.closeContents(closing);
+    });
     const windows = auxiliary.current;
     return () => {
       window.removeEventListener('focus', primaryFocused);
+      stopClosing?.();
       unwatchStack();
       remove();
       cancelInput.current?.();
       for (const entry of windows.values()) {
         entry.dispose();
+        gestureWindows.delete(entry.id);
         controlWorkspaceTabWindow(entry.id, 'close');
       }
       windows.clear();
@@ -93,7 +110,7 @@ export function useWorkspaceTabWindows(
 
   const commitOrder = useCallback((before: WorkspaceTabLayout, windowId: string, tabId: string) => {
     const ids = completedWorkspaceTabOrder(before, current.current, windowId, tabId);
-    if (ids) latest.current.commitFileOrder(ids);
+    if (ids) latest.current.commitOrderForOwner(ids);
   }, []);
   const reorder = useCallback((id: string, windowId: string, beforeId: string | null) => {
     const original = current.current;
@@ -103,9 +120,12 @@ export function useWorkspaceTabWindows(
 
   const start = useCallback((event: PointerEvent, tabId: string, owner: string) => {
     cancelInput.current?.();
+    if (snapshot.current) return; // A dropped page is awaiting confirmation from its receiving workspace.
+    const dragSelections = new Map<string, string | null>();
     cancelInput.current = beginWorkspaceTabGesture(event, tabId, owner, {
+      peer: peer.current,
       windows: () => layers.current.flatMap(({ id, visible }) => {
-        const win = id === 'main' ? window : auxiliary.current.get(id)?.window;
+        const win = id === 'main' ? window : gestureWindows.get(id);
         return win && !win.closed ? [{ id, window: win, visible }] : [];
       }),
       open: pointer => {
@@ -121,25 +141,32 @@ export function useWorkspaceTabWindows(
           releaseStyles();
         } };
         auxiliary.current.set(id, entry);
+        gestureWindows.set(id, win);
         if (!layers.current.some(layer => layer.id === id)) layers.current.push({ id, visible: false, fullscreen: false });
         setWindowIds([...auxiliary.current.keys()]);
         return entry;
       },
       begin: () => { snapshot.current = current.current; },
       moveTab: (id, target, before) => {
+        const previous = current.current;
         flushSync(() => change(value => moveWorkspaceTab(value, id, target, before)));
+        for (const [windowId, state] of Object.entries(current.current.windows)) {
+          if (state !== previous.windows[windowId]) dragSelections.set(windowId, state.activeId);
+        }
       },
       finish: cancelled => {
         const original = snapshot.current;
         snapshot.current = null;
         cancelInput.current = undefined;
         if (original) {
-          if (cancelled) change(() => reconcileWorkspaceTabs(original, latest.current.ids));
+          if (cancelled) change(value => restoreDraggedWorkspaceTab(
+            reconcileWorkspaceTabs(value, latest.current.ids), original, tabId, dragSelections,
+          ));
           else commitOrder(original, owner, tabId);
         }
         closeEmptyWindows();
       },
     });
-  }, [change, closeEmptyWindows, commitOrder, focus]);
-  return { layout, current, change, reorder, surfaces, windowIds, auxiliary, focusedWindow, focus, start, primaryContentRef, desktop: supportsWorkspaceTabWindows() };
+  }, [change, closeEmptyWindows, commitOrder, focus, primaryContentRef]);
+  return { peer, layout, current, change, reorder, surfaces, windowIds, auxiliary, focusedWindow, focus, start, primaryContentRef, desktop: supportsWorkspaceTabWindows() };
 }

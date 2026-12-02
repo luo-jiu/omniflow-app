@@ -27,35 +27,21 @@ export function getDefaultBookmarkTitle(rawUrl: string, fallback?: string | null
   return getURLHost(rawUrl) || rawUrl;
 }
 
-export function estimateBookmarkWidth(item: BrowserBookmarkItem) {
-  const title = String(item.title || item.url || '').trim();
-  const weightedTitleWidth = Array.from(title).reduce((total, char) => {
-    if (/[\u2e80-\u9fff\uff00-\uffef]/.test(char)) {
-      return total + 11;
-    }
-    if (/[A-Z]/.test(char)) {
-      return total + 7;
-    }
-    return total + 6;
-  }, 0);
-  return Math.min(Math.max(35 + weightedTitleWidth, 44), 120);
-}
+export const BOOKMARK_BAR_GAP = 4;
+export const BOOKMARK_MORE_WIDTH = 26;
 
-export function resolveVisibleBookmarkCount(items: BrowserBookmarkItem[], containerWidth: number) {
-  if (items.length === 0 || containerWidth <= 0) {
-    return items.length;
-  }
-  const moreButtonWidth = 42;
+export function resolveVisibleBookmarkCount(widths: readonly number[], containerWidth: number, totalCount = widths.length) {
   let usedWidth = 0;
-  for (let index = 0; index < items.length; index += 1) {
-    usedWidth += estimateBookmarkWidth(items[index]) + 6;
-    const remaining = items.length - index - 1;
-    const reserved = remaining > 0 ? moreButtonWidth : 0;
-    if (usedWidth + reserved > containerWidth) {
-      return Math.max(index, 0);
+  let countWithMore = 0;
+  for (let index = 0; index < widths.length; index += 1) {
+    usedWidth += widths[index] + (index === 0 ? 0 : BOOKMARK_BAR_GAP);
+    if (usedWidth > containerWidth) break;
+    if (index + 1 === totalCount) return totalCount;
+    if (usedWidth + BOOKMARK_BAR_GAP + BOOKMARK_MORE_WIDTH <= containerWidth) {
+      countWithMore = index + 1;
     }
   }
-  return items.length;
+  return countWithMore;
 }
 
 export function collectURLBookmarkItems(items: BrowserBookmarkItem[]) {

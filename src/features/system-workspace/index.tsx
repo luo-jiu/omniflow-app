@@ -37,12 +37,14 @@ const SystemWorkspace: FC<SystemWorkspaceProps> = ({
   const frameClassKey = activeView === 'settings' && settingsSection !== 'home'
     ? 'settings-detail'
     : activeView;
+  const isListView = activeView === 'uploads' || activeView === 'recycle-bin';
 
   return (
     <SystemWorkspaceRoot>
-      <SystemWorkspaceViewport className={frameClassKey === 'settings' ? 'settings-split-viewport' : undefined}>
+      <SystemWorkspaceViewport $listView={isListView}
+        className={frameClassKey === 'settings' ? 'settings-split-viewport' : undefined}>
         <div className={`system-workspace-center-frame system-workspace-frame-${frameClassKey}`}>
-          {activeView !== 'settings' && activeView !== 'profile' && <SystemWorkspaceHeader>
+          {!isListView && activeView !== 'settings' && activeView !== 'profile' && <SystemWorkspaceHeader>
             <div className="system-workspace-header-inner">
               <div className="system-workspace-title-group">
                 <span className="system-workspace-icon">{meta.icon}</span>
@@ -53,7 +55,7 @@ const SystemWorkspace: FC<SystemWorkspaceProps> = ({
               </div>
             </div>
           </SystemWorkspaceHeader>}
-          <SystemWorkspaceBody>
+          <SystemWorkspaceBody $listView={isListView}>
             <ViewComponent
               currentView={activeView}
               libraryId={libraryId}

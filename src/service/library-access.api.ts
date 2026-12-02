@@ -1,14 +1,14 @@
 import { fetchLibrary } from '@/features/file-explorer/services/file.api';
 import { suspendLibraryWorkspaceAccess } from '@/features/workspace-resource-release';
-import type { LibraryAccessAction, LibraryAccessState } from '@/shared/library-access-lock';
+import type { LibraryAccessAction, LibraryAccessRequest, LibraryAccessState } from '@/shared/library-access-lock';
 import { auth } from '@/utils/auth';
 import { registerAuthSessionRuntime } from './auth-session-release';
 
-function credentials(libraryId: number) {
+function credentials(libraryId: number, context?: LibraryAccessRequest['context']) {
   const username = auth.getUsername();
   const token = auth.getToken();
   if (!username || !token) throw new Error('请重新登录');
-  return { libraryId, username, token };
+  return { libraryId, username, token, ...(context && { context }) };
 }
 
 async function readAccessResult<T>(result: Promise<T>): Promise<T> {
@@ -24,15 +24,15 @@ async function readAccessResult<T>(result: Promise<T>): Promise<T> {
 
 export const libraryAccessApi = {
   canVerify: () => Boolean(window.electronLibraryAccess && window.electronWindow?.platform === 'darwin'),
-  async status(libraryId: number): Promise<LibraryAccessState> {
+  async status(libraryId: number, context?: LibraryAccessRequest['context']): Promise<LibraryAccessState> {
     const bridge = window.electronLibraryAccess;
-    if (bridge) return readAccessResult(bridge.status(credentials(libraryId)));
+    if (bridge) return readAccessResult(bridge.status(credentials(libraryId, context)));
     const library = await fetchLibrary(libraryId);
     return { supported: false, accessLocked: library.accessLocked === true, unlocked: library.accessLocked !== true };
   },
-  verify(libraryId: number, action: LibraryAccessAction) {
+  verify(libraryId: number, action: LibraryAccessAction, context?: LibraryAccessRequest['context']) {
     if (!window.electronLibraryAccess) throw new Error('此设备不支持仓库系统验证');
-    return readAccessResult(window.electronLibraryAccess.verify(credentials(libraryId), action));
+    return readAccessResult(window.electronLibraryAccess.verify(credentials(libraryId, context), action));
   },
   lock(libraryId: number) {
     return window.electronLibraryAccess?.lock(credentials(libraryId));

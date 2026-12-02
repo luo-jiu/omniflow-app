@@ -1,6 +1,7 @@
 import React from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { BOOKMARK_BAR_GAP, BOOKMARK_MORE_WIDTH } from '@/features/embedded-browser/bookmarks/tree';
 import {
   WORKSPACE_TOOLBAR_BUTTON_GAP as TOOLBAR_ACTION_GAP,
   workspaceToolbarIconButtonStyles,
@@ -9,7 +10,9 @@ import {
   BOOKMARK_FONT_SIZE,
   BOOKMARK_ICON_SIZE,
   BOOKMARK_ITEM_HEIGHT,
+  BOOKMARK_ITEM_MIN_WIDTH,
   BOOKMARK_TOOLBAR_HEIGHT,
+  BOOKMARK_TOOLBAR_INLINE_PADDING,
   BROWSER_INPUT_FONT_SIZE,
   BROWSER_INPUT_HEIGHT,
   BROWSER_TAB_FONT_SIZE,
@@ -292,11 +295,11 @@ export const SidePanelTree = styled.div`
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 5px 7px 4px;
+  padding: 5px 7px 0;
 `;
 
 export const SidePanelFooter = styled.div`
-  padding: 6px 9px;
+  padding: 2px 9px 6px;
   border-top: none;
   display: flex;
   align-items: center;
@@ -503,6 +506,8 @@ export const ContentToolbar = styled.div`
     background: var(--app-bg);
     border-bottom: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
     padding-left: 7px;
+
+    > .toolbar-left { transform: none; }
   }
 
   .toolbar-left {
@@ -534,6 +539,8 @@ export const ContentToolbar = styled.div`
   }
 
   .browser-tabs-list {
+    position: relative;
+    min-height: ${BROWSER_TAB_HEIGHT}px;
     flex: 1;
     min-width: 0;
     display: flex;
@@ -635,18 +642,6 @@ export const ContentToolbar = styled.div`
     color: var(--app-text);
   }
 
-  .browser-tab-btn.dragging {
-    opacity: 0.64;
-  }
-
-  .browser-tab-btn.drop-before {
-    box-shadow: inset 2px 0 0 var(--semi-color-primary);
-  }
-
-  .browser-tab-btn.drop-after {
-    box-shadow: inset -2px 0 0 var(--semi-color-primary);
-  }
-
   .browser-tab-title {
     flex: 1;
     min-width: 0;
@@ -685,6 +680,7 @@ export const ContentToolbar = styled.div`
 
   .toolbar-browser-form {
     width: 100%;
+    margin: 0;
     display: flex;
     align-items: center;
     -webkit-app-region: no-drag;
@@ -704,6 +700,14 @@ export const ContentToolbar = styled.div`
 
   .toolbar-browser-input:focus {
     border-color: var(--semi-color-primary);
+  }
+
+  .toolbar-bookmark-error {
+    max-width: 115px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--app-text-secondary);
   }
 
   .toolbar-right {
@@ -735,23 +739,26 @@ export const BookmarkToolbar = styled.div`
   border-bottom: 1px solid var(--app-border);
   background: color-mix(in srgb, var(--app-bg) 94%, var(--semi-color-fill-0) 6%);
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
-  padding: 0 7px;
+  gap: ${BOOKMARK_BAR_GAP}px;
+  padding: 0 ${BOOKMARK_TOOLBAR_INLINE_PADDING}px;
   -webkit-app-region: no-drag;
 
   .bookmark-bar-list {
     flex: 1;
     min-width: 0;
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 4px;
+    gap: ${BOOKMARK_BAR_GAP}px;
     overflow: hidden;
   }
 
   .bookmark-item {
     height: ${BOOKMARK_ITEM_HEIGHT}px;
-    min-width: 0;
+    box-sizing: border-box;
+    min-width: ${BOOKMARK_ITEM_MIN_WIDTH}px;
     max-width: 120px;
     border: 1px solid transparent;
     border-radius: 6px;
@@ -857,7 +864,8 @@ export const BookmarkToolbar = styled.div`
   }
 
   .bookmark-more-btn {
-    width: 26px;
+    box-sizing: border-box;
+    width: ${BOOKMARK_MORE_WIDTH}px;
     height: 26px;
     border-radius: 6px;
     border: 1px solid transparent;

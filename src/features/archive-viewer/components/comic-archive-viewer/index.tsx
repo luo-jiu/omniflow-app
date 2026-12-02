@@ -225,6 +225,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     setRenameSubmitting(true);
     try {
       await renameNode({
+        libraryId,
         id: renameTargetCard.id,
         name: nextName,
       });
@@ -242,7 +243,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     } finally {
       setRenameSubmitting(false);
     }
-  }, [renameInput, renameTargetCard]);
+  }, [libraryId, renameInput, renameTargetCard]);
 
   const handleDeleteCard = useCallback((card: ComicArchiveCard) => {
     if (!libraryId) {

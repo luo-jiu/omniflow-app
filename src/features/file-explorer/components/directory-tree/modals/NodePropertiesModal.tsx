@@ -116,6 +116,21 @@ const Content = styled.div`
     font-size: 11px;
     line-height: 1.45;
     color: var(--semi-color-text-2);
+    overflow-wrap: anywhere;
+  }
+
+  .properties-distribution .properties-field {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .properties-distribution .properties-field-label {
+    color: var(--semi-color-text-0);
+    font-size: 12px;
+  }
+
+  .properties-distribution .properties-field-value {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 
   .properties-field-value {
@@ -158,6 +173,8 @@ const ModalStyle = createGlobalStyle`
 
   .node-properties-modal .semi-modal-body {
     padding: 0 18px 9px !important;
+    max-height: calc(100vh - 100px);
+    overflow-y: auto;
   }
 
   .node-properties-modal .semi-modal-footer {
@@ -206,11 +223,12 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
 
           <div className="properties-grid">
             {sections.map((section) => (
-              <div key={section.title} className="properties-card">
+              <div key={section.title} className={`properties-card${section.layout ? ' properties-' + section.layout : ''}`}>
                 <div className="properties-card-title">{section.title}</div>
+                {section.message && <div className="properties-field-value" role="status">{section.message}</div>}
                 <div className="properties-fields">
-                  {section.items.map((item) => (
-                    <div key={`${section.title}-${item.label}`} className="properties-field">
+                  {section.items.map((item, index) => (
+                    <div key={`${item.label}-${index}`} className="properties-field">
                       <div className="properties-field-label">{item.label}</div>
                       <div className="properties-field-value">
                         {item.value || '-'}

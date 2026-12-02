@@ -12,6 +12,7 @@ function setupBrowserBridge() {
   type StateListener = Parameters<Window['electronEmbeddedBrowser']['onStateChange']>[0];
   let stateListener: StateListener | undefined;
   const bridge = {
+    setBounds: vi.fn(async () => undefined),
     activateTab: vi.fn(async () => undefined),
     deactivate: vi.fn(async () => undefined),
     onLibraryFileDropResult: vi.fn(() => () => undefined),
@@ -45,6 +46,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('resizes the native webpage with the detached document when its capture panel opens and closes', () => {
+  const bridge = setupBrowserBridge();
+  const host = { windowId: 'detached', libraryId: 3 };
+  let width = 1150;
+  let notify!: () => void;
+  let paint!: () => void;
+  const viewport = {
+    ResizeObserver: class {
+      constructor(onResize: () => void) { notify = onResize; }
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (callback: () => void) => { paint = callback; return 1; },
+    cancelAnimationFrame: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  };
+  act(() => {
+    renderer = TestRenderer.create(<EmbeddedBrowserPanel windowHost={host} activeTabId={null} onSubmitDraft={() => {}} />, {
+      createNodeMock: node => node.props.className === 'embedded-browser-host' ? {
+        ownerDocument: { defaultView: viewport }, getBoundingClientRect: () => ({ left: 0, top: 76, width, height: 700 }),
+      } : null,
+    });
+  });
+  paint();
+  for (const next of [890, 1150]) {
+    width = next;
+    notify();
+    paint();
+    expect(bridge.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 76, width, height: 700 }, host);
+  }
+});
+
 it.each([
   { entry: 'ordinary page', file: null },
   { entry: 'mapped file', file: { sourceUrl: 'https://files.test/chapter.pdf', fileName: 'chapter.pdf' } },
@@ -70,16 +102,16 @@ it.each([
   await act(async () => { renderer!.update(tree()); });
 
   expect(bridge.deactivate).toHaveBeenCalledOnce();
-  expect(bridge.activateTab.mock.calls).toEqual([[tabId]]);
+  expect(bridge.activateTab.mock.calls).toEqual([[tabId, undefined]]);
   expect(bridge.activateTab.mock.invocationCallOrder[0]).toBeGreaterThan(
     bridge.deactivate.mock.invocationCallOrder[0],
   );
   if (file) {
-    expect(bridge.openMappedFile.mock.calls).toEqual([[tabId, url, file.sourceUrl, file.fileName]]);
+    expect(bridge.openMappedFile.mock.calls).toEqual([[tabId, url, file.sourceUrl, file.fileName, undefined]]);
     expect(bridge.openTab).not.toHaveBeenCalled();
     expect(onFileHandled.mock.calls).toEqual([[tabId]]);
   } else {
-    expect(bridge.openTab.mock.calls).toEqual([[tabId, url]]);
+    expect(bridge.openTab.mock.calls).toEqual([[tabId, url, undefined]]);
     expect(bridge.openMappedFile).not.toHaveBeenCalled();
   }
 });
@@ -101,7 +133,7 @@ it('keeps the page surface clear during open, navigation and reload, and shows a
     ref.current?.navigate(tabId, url);
     bridge.emitState({ tabId, state: 'loading', message: '正在打开网页...' });
   });
-  expect(bridge.navigate).toHaveBeenCalledWith(tabId, url);
+  expect(bridge.navigate).toHaveBeenCalledWith(tabId, url, undefined);
   expect(notices()).toHaveLength(0);
 
   await act(async () => bridge.emitState({ tabId, state: 'error', message: '网页暂时无法访问' }));
@@ -120,13 +152,13 @@ describe('embedded browser download modal suspension', () => {
     await act(async () => {
       renderer = TestRenderer.create(panel('browser-tab', downloadUrl));
     });
-    expect(bridge.openTab.mock.calls).toEqual([['browser-tab', downloadUrl]]);
+    expect(bridge.openTab.mock.calls).toEqual([['browser-tab', downloadUrl, undefined]]);
 
     await act(async () => renderer?.update(panel('browser-tab', downloadUrl, true)));
     expect(bridge.deactivate).toHaveBeenCalledOnce();
     await act(async () => renderer?.update(panel('browser-tab', downloadUrl)));
 
-    expect(bridge.activateTab.mock.calls).toEqual([['browser-tab']]);
+    expect(bridge.activateTab.mock.calls).toEqual([['browser-tab', undefined]]);
     expect(bridge.openTab).toHaveBeenCalledOnce();
   });
 
@@ -148,7 +180,7 @@ describe('embedded browser download modal suspension', () => {
     await act(async () => { renderer = TestRenderer.create(panel('source', url, true)); });
     expect(bridge.openTab).not.toHaveBeenCalled();
     await act(async () => renderer?.update(panel('source', url)));
-    expect(bridge.openTab.mock.calls).toEqual([['source', url]]);
+    expect(bridge.openTab.mock.calls).toEqual([['source', url, undefined]]);
   });
 
   it('opens a newly selected browser tab after suspension ends', async () => {
@@ -165,8 +197,38 @@ describe('embedded browser download modal suspension', () => {
 
     expect(bridge.activateTab).not.toHaveBeenCalled();
     expect(bridge.openTab.mock.calls).toEqual([
-      ['previous-tab', downloadUrl],
-      ['new-tab', newUrl],
+      ['previous-tab', downloadUrl, undefined],
+      ['new-tab', newUrl, undefined],
     ]);
   });
+});
+
+it('moves an opened mapped page to another window and back without sending the file twice', async () => {
+  const bridge = setupBrowserBridge();
+  const opened = new Set<string>();
+  const url = 'https://example.test/player';
+  const tabId = 'recording';
+  const child = { libraryId: 3, windowId: 'aux' };
+  const tree = (inChild: boolean) => <EmbeddedBrowserPanel key={inChild ? 'child' : 'main'}
+    windowHost={inChild ? child : undefined} openedTabs={opened} activeTabId={tabId} currentUrl={url}
+    pendingFileOpen={{ fileName: 'track.flac', sourceUrl: 'https://files.test/track' }} onSubmitDraft={() => undefined} />;
+  await act(async () => { renderer = TestRenderer.create(tree(false)); });
+  await act(async () => { renderer!.update(tree(true)); });
+  await act(async () => { renderer!.update(tree(false)); });
+  expect(bridge.openMappedFile).toHaveBeenCalledOnce();
+  expect(bridge.openTab).not.toHaveBeenCalled();
+  expect(bridge.activateTab.mock.calls).toEqual([[tabId, child], [tabId, undefined]]);
+  expect(bridge.deactivate.mock.calls).toEqual([[undefined], [child]]);
+});
+
+it('registers a blank tab with its own host while keeping the new-tab page visible', async () => {
+  const bridge = setupBrowserBridge();
+  const child = { libraryId: 3, windowId: 'aux' };
+  await act(async () => {
+    renderer = TestRenderer.create(<EmbeddedBrowserPanel activeTabId="new" windowHost={child} currentUrl=""
+      onSubmitDraft={() => undefined} />);
+  });
+  expect(bridge.activateTab).toHaveBeenCalledWith('new', child);
+  expect(bridge.openTab).not.toHaveBeenCalled();
+  expect(renderer!.root.findAllByProps({ className: 'embedded-browser-empty-input' })).toHaveLength(1);
 });

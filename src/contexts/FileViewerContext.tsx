@@ -31,9 +31,12 @@ import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import { updateExistingFileViewerTabResource } from './file-viewer-tab-resource';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { subscribeLibraryFilesDeleted } from '@/features/file-viewer/services/file-deletion-events';
+import { watchPeerViewerChanges } from '@/features/file-viewer/services/library-peer-viewers';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { API_CONFIG } from '@/config/api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { libraryWindowScope } from '@/service/library-window-changes';
+import { recordRecentFileOpen } from '@/features/file-viewer/services/recent-files';
 import { matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { buildFileFullName, splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
 import {
@@ -266,6 +269,19 @@ export const FileViewerProvider: React.FC<{
   const skipPersistRef = React.useRef(false);
   const tabsRef = React.useRef(viewerState.tabs);
   tabsRef.current = viewerState.tabs;
+  useEffect(() => {
+    if (!viewerAccountScope || !libraryId) return;
+    return watchPeerViewerChanges({ accountScope: viewerAccountScope, backendScope: API_CONFIG.BASE_URL, libraryId }, () => {
+      const nodeIds = new Set<number>();
+      const archiveIds = new Set<number>();
+      for (const tab of tabsRef.current) {
+        if (tab.libraryId !== libraryId || !tab.nodeId) continue;
+        nodeIds.add(tab.nodeId);
+        if (tab.fileType?.endsWith('_archive')) archiveIds.add(tab.nodeId);
+      }
+      return { nodeIds, archiveIds };
+    });
+  }, [viewerAccountScope, libraryId]);
   useEffect(() => subscribeLibraryNodesMutated(event => {
     if (!matchesLibraryMutationScope(event, viewerAccountScope, API_CONFIG.BASE_URL, libraryId)
       || !event.nodeId || event.name === undefined) return;
@@ -451,6 +467,10 @@ export const FileViewerProvider: React.FC<{
         fileState: toFileState(activeTab),
       };
     });
+    const scope = libraryWindowScope(viewerAccountScope, API_CONFIG.BASE_URL, libraryId);
+    if (scope && nodeId && Number.isSafeInteger(nodeId) && nodeId > 0 && options?.recordRecent !== false) {
+      void recordRecentFileOpen(scope, nodeId).catch(error => runtimeLogger.warn('记录最近打开失败', error));
+    }
   };
 
   const setLoading = (loading: boolean, targetId?: string) => {
@@ -670,6 +690,10 @@ export const FileViewerProvider: React.FC<{
         setLoading,
         activateTab,
         closeTab,
+        releaseTransferredTab: id => {
+          releaseMediaForTab(id);
+          setViewerState(previous => closeTabInState(previous, id));
+        },
         closeTabByNodeId,
         reloadActiveTab,
         selectViewer,

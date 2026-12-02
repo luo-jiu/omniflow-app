@@ -1,3 +1,4 @@
+import type { TransferHit, TransferResult } from '@/shared/workspace-file-transfer';
 import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
 
 export interface WorkspaceGestureWindow {
@@ -13,6 +14,12 @@ export interface WorkspaceTabGestureHost {
   begin(): void;
   moveTab(tabId: string, targetId: string, beforeId: string | null): void;
   finish(cancel: boolean): void;
+  peer?: WorkspacePeerGesture;
+}
+export interface WorkspacePeerGesture {
+  preview(tabId: string, point: Point, carrier: string | null): Promise<TransferHit>;
+  drop(tabId: string, point: Point, carrier: string | null): Promise<TransferResult>;
+  clear(): void;
 }
 
 interface Point { x: number; y: number }
@@ -67,6 +74,9 @@ export function beginWorkspaceTabGesture(
   if (!source || !tab || tab.dataset.workspaceTabId !== tabId || down.button !== 0 || down.pointerType === 'touch') {
     return () => {};
   }
+  const railKind = tab.closest<HTMLElement>('[data-workspace-tab-rail]')?.dataset.workspaceTabRail;
+  if (railKind === undefined) return () => {};
+  const railSelector = `[data-workspace-tab-rail="${CSS.escape(railKind)}"]`;
   const sourceWindow = source.window;
   // The document root lives for the entire press, even when its tab or its
   // source rail moves into another document. Never capture on the tab itself.
@@ -86,6 +96,9 @@ export function beginWorkspaceTabGesture(
   let started = false;
   let ended = false;
   let frame = 0;
+  let previewBusy = false;
+  let previewQueued = false;
+  let overPeer = false;
   let painted: HTMLElement | null = null;
   let paintedOwner: WorkspaceGestureWindow | null = null;
   const rails = new Map<Window, HTMLElement>();
@@ -94,7 +107,7 @@ export function beginWorkspaceTabGesture(
     if (entry.window.closed) return null;
     const previous = rails.get(entry.window);
     if (previous?.isConnected) return previous;
-    const rail = entry.window.document.querySelector<HTMLElement>('[data-workspace-tab-rail]');
+    const rail = entry.window.document.querySelector<HTMLElement>(railSelector);
     if (rail) rails.set(entry.window, rail);
     return rail;
   }
@@ -201,6 +214,39 @@ export function beginWorkspaceTabGesture(
     return true;
   }
 
+  function dockLocally(point: Point) {
+    if (!floating || !carrier) return false;
+    const hit = dockTarget(point);
+    if (!hit) return false;
+    place(hit.target, hit.before);
+    floating = false;
+    anchor = point;
+    threshold = Math.max(1, hit.rail.querySelector('[data-workspace-tab-id]')?.getBoundingClientRect().height ?? tabRect.height);
+    controlWorkspaceTabWindow(carrier.id, carrier.id === sourceId ? 'park' : 'hide');
+    controlWorkspaceTabWindow(hit.target.id, 'raise');
+    return true;
+  }
+
+  function previewPeer() {
+    if (!host.peer || ended) return;
+    if (previewBusy) { previewQueued = true; return; }
+    previewBusy = true;
+    const point = last;
+    void host.peer.preview(tabId, point, floating ? carrier?.id ?? null : null).then(hit => {
+      if (ended || point !== last) return;
+      const wasOverPeer = overPeer;
+      overPeer = hit === 'peer';
+      if (hit === 'local' && dockLocally(point)) {
+        requestPaint();
+      } else if (wasOverPeer !== overPeer && floating && carrier) {
+        controlWorkspaceTabWindow(carrier.id, overPeer ? (carrier.id === sourceId ? 'park' : 'hide')
+          : (carrier.id === sourceId ? 'show' : 'show-passive'));
+      }
+    }).catch(() => {}).finally(() => {
+      previewBusy = false;
+      if (previewQueued) { previewQueued = false; previewPeer(); }
+    });
+  }
   function update(point: Point) {
     if (ended || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
     last = point;
@@ -211,19 +257,14 @@ export function beginWorkspaceTabGesture(
       host.begin();
       host.moveTab(tabId, sourceId, beforeId);
     }
-    if (!floating && Math.abs(point.y - anchor.y) >= threshold && tearOff(point)) return;
-    if (floating && carrier) {
-      const hit = dockTarget(point);
-      if (!hit) {
-        moveCarrier(point);
-        return;
-      }
-      place(hit.target, hit.before);
-      floating = false;
-      anchor = point;
-      threshold = Math.max(1, hit.rail.querySelector('[data-workspace-tab-id]')?.getBoundingClientRect().height ?? tabRect.height);
-      controlWorkspaceTabWindow(carrier.id, carrier.id === sourceId ? 'park' : 'hide');
-      controlWorkspaceTabWindow(hit.target.id, 'raise');
+    if (!floating && (Math.abs(point.y - anchor.y) >= threshold || !inWindow(owner.window, point)) && tearOff(point)) {
+      previewPeer();
+      return;
+    }
+    if (floating && (host.peer || !dockLocally(point))) {
+      moveCarrier(point);
+      previewPeer();
+      return;
     }
     requestPaint();
   }
@@ -272,15 +313,26 @@ export function beginWorkspaceTabGesture(
     capture.removeEventListener('lostpointercapture', cancelPointer);
     if (capture.hasPointerCapture(pointerId)) capture.releasePointerCapture(pointerId);
     if (!started) return;
-    if (cancel && carrier?.id === sourceId && !sourceWindow.closed) {
-      controlWorkspaceTabWindow(sourceId, 'move', originalPosition);
-      controlWorkspaceTabWindow(sourceId, 'show');
-    }
-    host.finish(cancel);
-    const destination = cancel ? source : owner;
-    if (destination && !destination.window.closed) {
-      if (floating && !cancel) controlWorkspaceTabWindow(destination.id, 'drop', last);
-      else controlWorkspaceTabWindow(destination.id, 'focus');
+    const finish = (cancel: boolean, transferred: boolean) => {
+      if (cancel && carrier?.id === sourceId && !sourceWindow.closed) {
+        controlWorkspaceTabWindow(sourceId, 'move', originalPosition);
+        controlWorkspaceTabWindow(sourceId, 'show');
+      }
+      host.finish(cancel);
+      const destination = cancel ? source : owner;
+      if (!transferred && destination && !destination.window.closed) {
+        if (floating && !cancel) controlWorkspaceTabWindow(destination.id, 'drop', last);
+        else controlWorkspaceTabWindow(destination.id, 'focus');
+      }
+    };
+    if (!cancel && host.peer && (floating || overPeer)) {
+      void host.peer.drop(tabId, last, floating ? carrier?.id ?? null : null).then(result => {
+        if (result === 'local') dockLocally(last);
+        finish(result === 'rejected', result === 'accepted');
+      }, () => finish(true, false)).finally(() => host.peer?.clear());
+    } else {
+      host.peer?.clear();
+      finish(cancel, false);
     }
     // Swallow the compatibility click which Chromium dispatches immediately
     // after a drag ends. A later independent click remains a regular click.

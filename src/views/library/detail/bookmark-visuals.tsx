@@ -42,19 +42,12 @@ const FaviconImage: React.FC<{
 }> = ({ alt = '', className, fallbackIcon = <IconGlobeStroke size="small" />, src, style }) => {
   const normalizedSrc = String(src || '').trim();
   const renderableSrc = canRenderImageUnderAppCsp(normalizedSrc) ? normalizedSrc : '';
-  const [loadState, setLoadState] = React.useState<'idle' | 'loaded' | 'error'>(() => (
-    renderableSrc ? 'idle' : 'error'
-  ));
-
-  React.useEffect(() => {
-    setLoadState(renderableSrc ? 'idle' : 'error');
-  }, [renderableSrc]);
-
-  const showFallback = !renderableSrc || loadState !== 'loaded';
+  // Each source gets its own keyed component so a late image event belongs to that source.
+  const [loaded, setLoaded] = React.useState(false);
 
   return (
     <>
-      {showFallback ? (
+      {!loaded ? (
         <span
           aria-hidden="true"
           className={`${className} favicon-fallback`}
@@ -71,10 +64,10 @@ const FaviconImage: React.FC<{
           src={renderableSrc}
           style={{
             ...style,
-            display: loadState === 'loaded' ? undefined : 'none',
+            display: loaded ? undefined : 'none',
           }}
-          onLoad={() => setLoadState('loaded')}
-          onError={() => setLoadState('error')}
+          onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(false)}
         />
       ) : null}
     </>
@@ -99,6 +92,7 @@ export const BookmarkVisual: React.FC<{
     || getPersistableBookmarkIconUrl(item.iconUrl);
   return (
     <FaviconImage
+      key={iconUrl}
       className="bookmark-favicon"
       src={iconUrl}
       style={{ height: 16, width: 16 }}
@@ -121,13 +115,14 @@ export const BrowserTabVisual: React.FC<{ cacheOwnerKey?: string; tab: BrowserTa
       </span>
     );
   }
-  const iconUrl = tab.iconUrl || getCachedFaviconDataUrl({
+  const iconUrl = tab.iconUrl ?? getCachedFaviconDataUrl({
     ownerKey: cacheOwnerKey,
     iconUrl: tab.iconSourceUrl,
     pageUrl: tab.url,
   });
   return (
     <FaviconImage
+      key={iconUrl}
       className="browser-tab-favicon"
       fallbackIcon={<OutlineIcon name="browser" inheritColor />}
       src={iconUrl}

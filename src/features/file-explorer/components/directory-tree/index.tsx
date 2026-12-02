@@ -1,3 +1,4 @@
+import { notifyLibraryFilesDeleted } from '@/features/file-viewer/services/file-deletion-events';
 import { directoryCommands, isDirectoryMediaFile } from '@/features/file-explorer/directory-commands';
 import { isNamespacedContributionId } from '@/features/extensions/contribution-registry';
 import { pluginManagementApi } from '@/service/plugins/plugin-management.api';
@@ -8,6 +9,7 @@ import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { Tree, Toast, Input } from '@douyinfe/semi-ui';
+import { CopyCheckNeededError } from '@/modules/transfer-center/services/copy-task.api';
 import { API_CONFIG } from '@/config/api';
 import { ResourceLabel } from '@/components/business/resource-label';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
@@ -128,7 +130,7 @@ interface DirectoryTreeProps {
     openRootContextMenu: React.MouseEventHandler<HTMLElement>,
   ) => ReactNode;
   libraryTitle?: string;
-  trailingContent?: ReactNode;
+  trailingSections?: ReactNode;
   treeData: any[];
   expandedKeys: string[];
   onExpand: (keys: string[]) => void;
@@ -238,7 +240,7 @@ export default function DirectoryTree({
   treeRef,
   renderToolbar,
   libraryTitle,
-  trailingContent,
+  trailingSections,
   treeData,
   expandedKeys,
   onExpand,
@@ -1391,7 +1393,8 @@ export default function DirectoryTree({
       };
     }
     // 浏览器模式：BrowserView 压在 DOM 之上，菜单必须呆在侧栏内
-    const rect = treeContainerRef.current?.getBoundingClientRect();
+    const treeViewport = treeContainerRef.current;
+    const rect = (treeViewport?.closest('.sidebar-container') ?? treeViewport)?.getBoundingClientRect();
     if (!rect) {
       return null;
     }
@@ -1497,19 +1500,35 @@ export default function DirectoryTree({
         if (operation === 'copy') {
           const result = await copyLibraryNode({
             libraryId, nodeId, parentId, conflictPolicy: 'auto_rename', ...(isFolder && { recursive: true }),
+            ...(destination.libraryId !== libraryId && { targetLibraryId: destination.libraryId }),
+          }, () => {
+            if (isCurrent()) Toast.info({ content: <>正在复制，<a href="#/transfer-center?tab=copy">查看进度</a></> });
           });
-          notifyLibraryNodesMutated({ ...mutationScope, nodeId: result.node.id, parentId, affectedParentIds: [parentId] });
+          notifyLibraryNodesMutated({
+            ...mutationScope, libraryId: destination.libraryId, nodeId: result.node.id, parentId, affectedParentIds: [parentId],
+          });
         } else {
-          if (parentId === source.parentId) return;
-          const result = await moveNodesBatch({ libraryId, newParentId: parentId, items: [{ nodeId }] });
+          const crossLibrary = destination.libraryId !== libraryId;
+          if (!crossLibrary && parentId === source.parentId) return;
+          const result = await moveNodesBatch({ libraryId, newParentId: parentId, items: [{ nodeId }],
+            ...(crossLibrary && { targetLibraryId: destination.libraryId }),
+          });
           if (result.movedCount !== 1 || !result.movedNodeIds.includes(nodeId)) {
             throw new Error('移动回执无法确认，请检查目标目录');
           }
-          notifyLibraryNodesMutated({ ...mutationScope, nodeId, parentId, affectedParentIds: result.affectedParentIds });
+          if (crossLibrary && result.transferredNodeIds) {
+            notifyLibraryFilesDeleted({ ...mutationScope, nodeIds: result.transferredNodeIds });
+            notifyLibraryNodesMutated({ ...mutationScope, affectedParentIds: result.affectedParentIds.filter(id => id !== parentId) });
+            notifyLibraryNodesMutated({ ...mutationScope, libraryId: destination.libraryId, nodeId, parentId, affectedParentIds: [parentId] });
+          } else {
+            notifyLibraryNodesMutated({ ...mutationScope, nodeId, parentId, affectedParentIds: result.affectedParentIds });
+          }
         }
         if (isCurrent()) Toast.success(`${operation === 'copy' ? '已复制到' : '已移动到'} ${destination.pathLabel}`);
       } catch (error) {
-        if (isCurrent()) throw error;
+        if (isCurrent() && error instanceof CopyCheckNeededError) {
+          Toast.warning({ content: <>复制结果待确认，<a href={error.href}>核对这次复制</a></>, duration: 8 });
+        } else if (isCurrent()) throw error;
       }
       return;
     }
@@ -1564,7 +1583,7 @@ export default function DirectoryTree({
         return;
       }
       try {
-        await sortComicChildrenByName(node.id);
+        await sortComicChildrenByName(node.id, libraryId);
         if (onMoveSuccess) {
           await onMoveSuccess({ affectedParentIds: [Number(node.id)] });
         }
@@ -1588,7 +1607,7 @@ export default function DirectoryTree({
         return;
       }
       try {
-        const result = await batchSetArchiveChildrenBuiltInType(Number(node.id));
+        const result = await batchSetArchiveChildrenBuiltInType(Number(node.id), libraryId);
         const visibleChildren = Array.isArray(node.children) ? node.children : [];
         visibleChildren.forEach((child: any) => {
           const childIsDir = String(child?.type || '').toLowerCase() === 'dir' || child?.isLeaf !== true;
@@ -1629,6 +1648,7 @@ export default function DirectoryTree({
       }
       try {
         await updateNodeConfig({
+          libraryId,
           id: node.id,
           builtInType: nextBuiltInType,
           archiveMode: nextArchiveMode,
@@ -1661,6 +1681,7 @@ export default function DirectoryTree({
       }
       try {
         await updateNodeConfig({
+          libraryId,
           id: node.id,
           builtInType: currentBuiltInType,
           archiveMode: nextArchiveMode,
@@ -1997,6 +2018,7 @@ export default function DirectoryTree({
 
     try {
       await renameNode({
+        libraryId,
         id: node.id,
         name: next.name,
         ext: isFileNode ? next.ext : undefined,
@@ -2465,7 +2487,6 @@ export default function DirectoryTree({
     <div 
       className="tree-container" 
       ref={treeContainerRef}
-      style={{ height: '100%', width: '100%' }}
       onClick={handleTreeSelectionClick}
       onContextMenu={(e) => {
         const target = e.target as HTMLElement | null;
@@ -2490,17 +2511,6 @@ export default function DirectoryTree({
         openRootContextMenu(e);
       }}
     >
-      {libraryTitle && (
-        <DirectorySectionHeading className="tree-library-title" title={libraryTitle} expanded={sectionOpen} controls={bodyId}
-          onToggle={() => {
-            if (sectionOpen) {
-              locateRequestRef.current += 1;
-              setPendingLocate(null);
-              dismissDirectoryMenu();
-            }
-            setSectionOpen(!sectionOpen);
-          }} />
-      )}
       <DirectorySectionBody
         className="custom-tree-wrapper"
         id={bodyId}
@@ -2588,12 +2598,9 @@ export default function DirectoryTree({
           </ExpandedDirectoryKeysContext.Provider>
         )}
       </DirectorySectionBody>
-
-      {trailingContent && (
-        <div className="tree-trailing-content" data-directory-tree-section>
-          {trailingContent}
-        </div>
-      )}
+      {trailingSections && <div className="tree-trailing-sections" data-directory-tree-section>
+        {trailingSections}
+      </div>}
 
       {/* 目录树右键菜单已迁移至 overlay 子窗口（见 docs/overlay-window-architecture.md） */}
       {/* 上传确认弹框已迁移至 overlay 子窗口（见 docs/overlay-window-architecture.md） */}
@@ -2618,6 +2625,19 @@ export default function DirectoryTree({
   return <>
     <DirectoryTreeIndentProperties />
     {renderToolbar?.(selectedDirectoryKeys, sectionOpen, openRootContextMenu)}
+    {libraryTitle && (
+      <header className="tree-library-header" onContextMenu={event => event.preventDefault()}>
+        <DirectorySectionHeading title={libraryTitle} suffix="（仓库）" expanded={sectionOpen} controls={bodyId}
+          onToggle={() => {
+            if (sectionOpen) {
+              locateRequestRef.current += 1;
+              setPendingLocate(null);
+              dismissDirectoryMenu();
+            }
+            setSectionOpen(!sectionOpen);
+          }} />
+      </header>
+    )}
     {tree}
   </>;
 }

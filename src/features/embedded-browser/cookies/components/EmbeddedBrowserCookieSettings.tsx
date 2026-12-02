@@ -1,5 +1,6 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui'
+import { Input, Modal, Spin } from '@douyinfe/semi-ui'
 import { IconArrowLeft, IconChevronDown, IconChevronRight, IconDelete, IconSearch } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
@@ -47,6 +48,7 @@ function truncateValue(value: string, maxLength = 40): string {
 }
 
 export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowserCookieSettingsProps) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserCookieDomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
   const [searchText, setSearchText] = React.useState('')
@@ -82,7 +84,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [Toast])
 
   React.useEffect(() => {
     void loadCookies()
@@ -140,7 +142,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     } finally {
       setOperating(false)
     }
-  }, [loadCookies])
+  }, [Toast, loadCookies])
 
   const handleRemoveSingleCookie = React.useCallback(async (cookie: EmbeddedBrowserCookie) => {
     setOperating(true)
@@ -154,7 +156,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     } finally {
       setOperating(false)
     }
-  }, [loadCookies])
+  }, [Toast, loadCookies])
 
   const handleClearAll = React.useCallback(async () => {
     setOperating(true)
@@ -169,7 +171,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     } finally {
       setOperating(false)
     }
-  }, [loadCookies])
+  }, [Toast, loadCookies])
 
   return (
     <CookieSettingsContainer>

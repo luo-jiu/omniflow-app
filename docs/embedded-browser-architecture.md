@@ -1,6 +1,6 @@
 # Embedded Browser 架构说明
 
-更新时间：2026-08-30
+更新时间：2026-12-01
 
 适用范围：`omniflow-app` 内置浏览器的 renderer UI、preload bridge、Electron main controller、资源捕捉、下载导入与缓存捕捉工具链。
 
@@ -80,7 +80,7 @@ library detail page
 
 - 浏览器 tab 列表和激活 tab id
 - 浏览器模式开关与工作区显示模式
-- 地址栏输入草稿
+- 地址栏输入草稿。顶部地址栏与新页中央的搜索框支持系统剪切、复制、粘贴和全选。菜单依据选区和剪贴板决定可用项，执行时再次核对窗口、页签与输入框。
 - 书签栏和资源面板是否显示
 - 浏览器设置入口和内部 settings tab
 - 地址栏下载入口、下载气泡与通用目录选择器的展示。下载任务由应用级协调器持有。
@@ -90,6 +90,8 @@ library detail page
 工作区监听 `embedded-browser:state` 并按 tab 更新标题、网址、站点图标和临时的 `isLoading`。切到浏览器设置或其他工作区时仍接收后台标签事件。由原生加载开始、停止和失败等边界更新 `isLoading`，标题、favicon 和导航提交快照可以在加载期间更新，继续沿用当前加载态。恢复浏览器现场时仅恢复标签的常规信息，加载状态从原生视图取得。
 
 加载反馈显示在标签的 `18px` 图标槽内，使用共享 `16px` 加载圈，减少动态效果时停转。加载结束显示站点 favicon，缺少图标或解码失败时显示透明底的线框地球。
+
+站点图标跟随当前网页文档。主进程按顺序尝试 Electron 上报的图标，文档加载完成时也读取页面声明的图标，并以站点根目录的 `/favicon.ico` 兜底。HTTP(S) 图标由主进程使用网页的浏览器会话读取。遇到需要页面上下文的同源图标时，在当前文档内重试，并用仅在该请求期间有效的标记将其排除在资源捕获之外。正文使用相同图片时仍按原捕获规则处理。Chromium 解码成功后才把缩略 PNG 发给页签并写入缓存。跨文档导航显式清空旧图，迟到的结果按导航和页签实例丢弃。主窗和拆出的浏览器窗口共用这条链路。
 
 应用文档中的网页链接由当前 `LibraryDetail` 的 `openWebUrl` 追加并激活新 browser tab，原文件/Agent 工作区现场不清空。子 viewer 经 `LibraryWorkspaceControlsContext` 请求打开，不创建另一份 tab owner。主窗口另由 `mainWindowNavigation` 拦截 renderer 发起的非应用文档导航、主 frame 重定向及新窗口请求，仅将 HTTP(S) 地址经 `app:open-web-url` / preload `electronEmbeddedBrowser.onOpenWebUrl` 投影给同一页面回调；renderer 的 `embedded-browser-navigation` service 校验并管理订阅，离开页面时解除。没有当前资料库接收者时仍阻止原导航，不创建无归属网页窗口。应用自身文档重载及 HashRouter 保留；该兜底仅作用于主窗口，不改变浏览器 `WebContentsView` 的站内导航或弹窗策略。
 
@@ -103,8 +105,8 @@ library detail page
   - `blank`
   - `attached`
 - 监听当前 tab 的错误，继续展示失败提示和下载交接提示。打开或刷新网页期间，正文区显示主题底色。
-- 通过 `ResizeObserver + requestAnimationFrame` 持续同步 host 区域给 main 的 `setBounds`。
-- 在空白、停用或卸载时调用 `deactivate()`，确保原生 view 从窗口中移除。
+- 通过 host 所在窗口的 `ResizeObserver` 和 `requestAnimationFrame` 将网页区域同步给 main 的 `setBounds`。副窗展开、拖宽和收起资源侧栏都使用副窗的布局时钟。
+- 空白页使用 DOM 搜索框，激活其页签时登记归属。面板停用或卸载时通过 `deactivate(host)` 移除该窗挂载的视图。
 
 它不负责维护 tab 列表，也不负责资源列表。
 
@@ -252,15 +254,17 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 
 ### 4.2 激活中的 view
 
-当前窗口同一时间只有一个 active embedded browser view 会被挂进窗口内容树。  
-切换 tab 时，main 会先 detach 旧 view，再 attach 新 view。
+每个完整工作窗口独立管理网页页签、浏览器模式和本次会话的资料库现场。两个完整窗口进入同一资料库时各有一份 renderer 内存缓存和独立的新页签 ID。同一完整窗口离开再进入资料库，可以恢复网页列表、活动页与网址。关闭窗口或退出应用后，这份内存缓存随 renderer 释放。
 
-这意味着：
+同一工作区里的轻量浏览器窗由原 renderer 渲染。网页页签可在栏内排序，纵向移动一个页签高度即可拖出。在另一道浏览器页签栏中线附近即可合回，同一次按住可以反复拆合。工具栏空白处可拖动整个窗口。副窗有独立的活动页、地址栏、导航和新建入口。完整窗口与副窗共用同一组书签、下载、资源捕获和设置按钮。收藏使用当前页网址，提交前复核服务器上的匹配项。设置在点击的窗口中打开，重复点击会选中本窗已有的设置页签。设置分区随页签拆合。[网页页签栏](../src/views/library/detail/BrowserTabRail.tsx) · [轻量浏览器窗](../src/views/library/detail/AuxiliaryBrowserWindow.tsx)
 
-- renderer 的 tab 列表可以有多个
-- 但窗口里同一时刻只显示一个原生页面
+空白新标签页在地址栏下显示单行书签栏。完整工作窗口与它拆出的窗口共用账号书签树和图标。各窗口按书签按钮的实际宽度从左到右排列，放不下的书签按原顺序收进「更多书签」。窗口拉宽后，能放下的书签回到栏内。书签文件夹和右键菜单在本窗展开，点击书签会在本窗的活动页打开网址，进入网页后收起书签栏。[书签栏](../src/views/library/detail/BrowserBookmarkBar.tsx)
+
+每个展示窗口同一时间挂载一个活动网页。主进程按窗口记录视口边界和已挂载视图，按页签 ID 记录创建它的完整工作窗口。拖动时把原有 `WebContentsView` 挂到目标窗口，网页中的表单、历史和当前文档随之保留。来源窗口选中自己的相邻页。关闭轻量窗会关闭该窗中的所有网页。[原生视图宿主](../electron/service/embeddedBrowserViewHosts.ts) · [网页归属](../electron/service/embeddedBrowserTabOwners.ts)
 
 ### 4.3 资源捕捉快照
+
+捕获面板复制链接、命令和下载计划时使用所在窗口的剪贴板。捕获、设置和媒体处理的反馈显示在发起操作的窗口，异步操作完成时也遵循这一归属。[窗口反馈](../src/features/embedded-browser/components/BrowserWindowFeedbackProvider.tsx)
 
 资源面板的数据也有分层：
 
@@ -389,7 +393,7 @@ EmbeddedBrowserPanel host DOM
 
 ### 5.3 下载导入链路
 
-普通网页附件由原浏览器会话接收，主进程通过 `NativeDownloadSession` 写入本机暂存，并发布开始、字节进度和终态。地址栏右侧的下载按钮显示活动状态。点击按钮后，下载列表沿按钮右缘向下弹出。桌面版在透明 Overlay 子窗口中展示气泡，网页继续显示在原位置，资源捕获面板可以同时保留。窗口缩小时，气泡收窄，超长列表在卡片内滚动。
+普通网页附件由原浏览器会话接收，主进程通过 `NativeDownloadSession` 写入本机暂存，并发布开始、字节进度和终态。地址栏右侧的下载按钮显示活动状态。点击按钮后，下载列表沿按钮右缘向下弹出。桌面版在透明 Overlay 子窗口中展示气泡，网页继续显示在原位置，资源捕获面板可以同时保留。窗口缩小时，气泡收窄，超长列表在卡片内滚动。副窗使用自己文档内的按钮坐标。主进程按发件工作区和资料库校验已登记的副窗，给该副窗创建专属下载 Overlay。窗口之间共享下载任务，在各自窗口打开、关闭列表及选择保存目录。
 
 - 「存入资料库」打开 `LibraryNodePickerModal` 的目录模式。此时才暂时移开原生网页。确认或取消选择后回到下载气泡。在账号、服务端和资料库范围内记住上次确认的目录。
 - 可以在下载期间选择目标。确认后记录资料库、目录和文件名，在下载结束前可以更改目录或取消自动存入。下载完成时，应用级协调器将已选目标的文件加入 UploadManager。还没选目录的文件进入「待保存」，用户可以稍后处理或通过系统保存框另存到本机。
@@ -398,6 +402,8 @@ EmbeddedBrowserPanel host DOM
 - 活动下载快照来自主进程当前会话。已完成待交付文件可在 24 小时暂存期内恢复。应用重启后，列表保留已中断的下载记录，并区分暂存过期、文件缺失和需要核对的入库结果。
 
 ### 5.4 资源捕捉链路
+
+每个浏览器窗口独立显示捕获侧栏，当前页签 ID 决定资源列表。侧栏展开或拖宽会缩小本窗网页的原生视图。轻量窗口中从捕获资源打开媒体处理或 HLS、DASH 任务时，处理工具在本窗展开，可用左上角返回原网页。
 
 资源捕捉分两类：
 
@@ -559,10 +565,11 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 - 用户为浏览器下载、文件复制或移动选择资料库目标目录时，`suspendForLibraryPicker` 为 true
 - `panelMode = idle`
-- `panelMode = blank`
 - 组件卸载
 
-面板清理时同时记录原生 view 已脱离窗口。React 重启同一组 effect 或资料库目标目录选择器关闭后，如果该标签的打开请求已经发出，面板通过 `activateTab(tabId)` 恢复原 view，保留网页现场并避免重复派发下载或映射文件。
+各展示面板向主进程报告所属窗口文档内的 CSS 坐标。副窗的 `openTab`、`activateTab`、`openMappedFile`、`navigate`、`setBounds` 和 `deactivate` 由完整工作窗口的 preload 发送，并携带副窗 ID 和资料库 ID。主进程校验该副窗在发件工作窗口和资料库下的登记。省略宿主参数时，操作发件工作窗口。
+
+同一工作区记录哪些页签已发起本次网页或映射文件的打开。面板重新挂载、网页跨窗或目录选择器关闭时，面板通过 `activateTab(tabId, host)` 恢复原生视图。单次文件交付和下载导航只在初次打开时派发。
 
 这条规则非常重要，因为它保证：
 

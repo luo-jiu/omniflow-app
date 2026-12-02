@@ -1,5 +1,5 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
-import { Toast } from '@douyinfe/semi-ui';
 
 import {
   downloadEmbeddedBrowserMpdPlan,
@@ -134,6 +134,7 @@ function deriveMpdOutputFileName(input: {
 }
 
 export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const {
     createOutputTargetSnapshot,
     mpdRequest,
@@ -286,6 +287,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
       }
     }
   }, [
+    Toast,
     createOutputTargetSnapshot,
     mpdRequest,
     onCleanupOutputDirectory,

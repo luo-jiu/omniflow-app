@@ -1,3 +1,4 @@
+import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { ipcMain } from 'electron'
 import type {
   EmbeddedBrowserBounds,
@@ -47,12 +48,13 @@ import type {
 } from '@/features/file-transfer/model/browser-drag-transfer'
 
 type EmbeddedBrowserMainIpcHandlers = {
-  getMainWebContents: () => Electron.WebContents | null
-  listActiveDownloads: () => unknown
-  cancelDownload: (downloadId: string) => Promise<boolean>
-  activateTab: (sender: Electron.WebContents, tabId: string | null) => void | Promise<void>
-  cleanupDownloadFile: (tempPath: string) => Promise<boolean>
-  acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>
+  getOwner: (sender: Electron.WebContents) => Electron.WebContents | null
+  ownsTab: (sender: Electron.WebContents, tabId: string) => boolean
+  listActiveDownloads: (sender: Electron.WebContents) => unknown
+  cancelDownload: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
+  activateTab: (sender: Electron.WebContents, tabId: string | null, host?: BrowserWorkspaceHost) => void | Promise<void>
+  cleanupDownloadFile: (sender: Electron.WebContents, tempPath: string) => Promise<boolean>
+  acknowledgeDownloadHandoff: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
   clearCapturedResources: (tabId: string) => unknown
   inspectResource: (
     tabId: string,
@@ -63,7 +65,7 @@ type EmbeddedBrowserMainIpcHandlers = {
   clearCatchMediaCache: (tabId: string) => Promise<boolean>
   closeAll: (sender: Electron.WebContents) => void | Promise<void>
   closeTab: (sender: Electron.WebContents, tabId: string) => void | Promise<void>
-  deactivate: (sender: Electron.WebContents) => void | Promise<void>
+  deactivate: (sender: Electron.WebContents, host?: BrowserWorkspaceHost) => void | Promise<void>
   downloadCatchMedia: (tabId: string) => Promise<boolean>
   downloadHlsManifest: (
     tabId: string,
@@ -126,23 +128,24 @@ type EmbeddedBrowserMainIpcHandlers = {
   goBack: (tabId: string) => Promise<void>
   goForward: (tabId: string) => Promise<void>
   listCapturedResources: (tabId: string) => unknown
-  listDownloadHandoff: () => Promise<unknown>
+  listDownloadHandoff: (sender: Electron.WebContents) => Promise<unknown>
   listHlsTaskSnapshots: (tabId: string) => EmbeddedBrowserHlsTaskEventPayload[]
   listDashTaskSnapshots: (tabId: string) => EmbeddedBrowserDashTaskEventPayload[]
   mergeMseResources: (
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceMergePayload,
   ) => Promise<unknown>
-  navigate: (sender: Electron.WebContents, tabId: string, url: string) => Promise<void>
+  navigate: (sender: Electron.WebContents, tabId: string, url: string, host?: BrowserWorkspaceHost) => Promise<void>
   openMappedFile: (
     sender: Electron.WebContents,
     tabId: string,
     pageUrl: string,
     sourceUrl: string,
     fileName: string,
+    host?: BrowserWorkspaceHost,
   ) => Promise<void>
   openResource: (tabId: string, resourceKey: string) => Promise<boolean>
-  openTab: (sender: Electron.WebContents, tabId: string, url?: string) => Promise<void>
+  openTab: (sender: Electron.WebContents, tabId: string, url?: string, host?: BrowserWorkspaceHost) => Promise<void>
   previewResource: (tabId: string, payload: EmbeddedBrowserResourcePreviewPayload) => Promise<boolean>
   readResource: (tabId: string, resourceKey: string) => Promise<EmbeddedBrowserExtractedResourcePayload | null>
   reload: (tabId: string) => Promise<void>
@@ -153,8 +156,8 @@ type EmbeddedBrowserMainIpcHandlers = {
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceSavePayload,
   ) => Promise<unknown>
-  setBounds: (sender: Electron.WebContents, bounds: EmbeddedBrowserBounds) => void | Promise<void>
-  stagePageDrag: (input: EmbeddedBrowserStagePageDragRequest) => Promise<EmbeddedBrowserStagedPageDragFile[]>
+  setBounds: (sender: Electron.WebContents, bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => void | Promise<void>
+  stagePageDrag: (sender: Electron.WebContents, input: EmbeddedBrowserStagePageDragRequest) => Promise<EmbeddedBrowserStagedPageDragFile[]>
   startCapturedResources: (tabId: string) => unknown
   startDeepResourceCapture: (tabId: string) => Promise<unknown>
   stopCapturedResources: (tabId: string) => unknown
@@ -192,286 +195,303 @@ type EmbeddedBrowserMainIpcHandlers = {
 }
 
 export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowserMainIpcHandlers) {
-  const isDownloadOwner = (event: Electron.IpcMainInvokeEvent) => (
-    event.sender === handlers.getMainWebContents() && event.senderFrame === event.sender.mainFrame
+  const isWorkspaceOwner = (event: Electron.IpcMainInvokeEvent) => (
+    event.sender != null && event.senderFrame != null && !event.senderFrame.detached
+    && event.senderFrame === event.sender.mainFrame && handlers.getOwner(event.sender) === event.sender
   )
-  ipcMain.handle('embedded-browser:open-tab', async (event, tabId: string, url?: string) => (
-    handlers.openTab(event.sender, tabId, url)
+  type IpcHandler = Parameters<typeof ipcMain.handle>[1]
+  function workspaceRequest(channel: string, handler: IpcHandler) {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isWorkspaceOwner(event)) throw new Error('无效的浏览器工作区')
+      return handler(event, ...args)
+    })
+  }
+
+  function tabRequest(channel: string, handler: IpcHandler) {
+    workspaceRequest(channel, (event, tabId, ...args) => {
+      if (!handlers.ownsTab(event.sender, tabId)) throw new Error('网页不属于当前工作区')
+      return handler(event, tabId, ...args)
+    })
+  }
+
+  ipcMain.handle('embedded-browser:open-tab', async (event, tabId: string, url?: string, host?: BrowserWorkspaceHost) => (
+    isWorkspaceOwner(event) && handlers.openTab(event.sender, tabId, url, host)
   ))
 
-  ipcMain.handle('embedded-browser:activate-tab', (event, tabId: string | null) => (
-    handlers.activateTab(event.sender, tabId)
+  ipcMain.handle('embedded-browser:activate-tab', (event, tabId: string | null, host?: BrowserWorkspaceHost) => (
+    isWorkspaceOwner(event) && handlers.activateTab(event.sender, tabId, host)
   ))
 
-  ipcMain.handle('embedded-browser:navigate', async (event, tabId: string, url: string) => (
-    handlers.navigate(event.sender, tabId, url)
+  ipcMain.handle('embedded-browser:navigate', async (event, tabId: string, url: string, host?: BrowserWorkspaceHost) => (
+    isWorkspaceOwner(event) && handlers.navigate(event.sender, tabId, url, host)
   ))
 
-  ipcMain.handle('embedded-browser:resolve-favicon', async (_event, payload: EmbeddedBrowserFaviconResolvePayload) => (
+  workspaceRequest('embedded-browser:resolve-favicon', async (_event, payload: EmbeddedBrowserFaviconResolvePayload) => (
     handlers.resolveFavicon(payload)
   ))
 
   ipcMain.handle(
     'embedded-browser:open-mapped-file',
-    async (event, tabId: string, pageUrl: string, sourceUrl: string, fileName: string) => (
-      handlers.openMappedFile(event.sender, tabId, pageUrl, sourceUrl, fileName)
+    async (event, tabId: string, pageUrl: string, sourceUrl: string, fileName: string, host?: BrowserWorkspaceHost) => (
+      isWorkspaceOwner(event) && handlers.openMappedFile(event.sender, tabId, pageUrl, sourceUrl, fileName, host)
     ),
   )
 
-  ipcMain.handle('embedded-browser:reload', async (_event, tabId: string) => handlers.reload(tabId))
-  ipcMain.handle('embedded-browser:clear-cache-reload', async (_event, tabId: string) => handlers.clearBrowserCache(tabId))
-  ipcMain.handle('embedded-browser:reset-page-storage', async (_event, tabId: string) => handlers.resetPageStorage(tabId))
-  ipcMain.handle('embedded-browser:go-back', async (_event, tabId: string) => handlers.goBack(tabId))
-  ipcMain.handle('embedded-browser:go-forward', async (_event, tabId: string) => handlers.goForward(tabId))
+  tabRequest('embedded-browser:reload', async (_event, tabId: string) => handlers.reload(tabId))
+  tabRequest('embedded-browser:clear-cache-reload', async (_event, tabId: string) => handlers.clearBrowserCache(tabId))
+  tabRequest('embedded-browser:reset-page-storage', async (_event, tabId: string) => handlers.resetPageStorage(tabId))
+  tabRequest('embedded-browser:go-back', async (_event, tabId: string) => handlers.goBack(tabId))
+  tabRequest('embedded-browser:go-forward', async (_event, tabId: string) => handlers.goForward(tabId))
 
-  ipcMain.handle('embedded-browser:resource:list', (_event, tabId: string) => handlers.listCapturedResources(tabId))
-  ipcMain.handle(
+  tabRequest('embedded-browser:resource:list', (_event, tabId: string) => handlers.listCapturedResources(tabId))
+  tabRequest(
     'embedded-browser:resource:list-hls-task-snapshots',
     (_event, tabId: string) => handlers.listHlsTaskSnapshots(tabId),
   )
-  ipcMain.handle('embedded-browser:resource:start', (_event, tabId: string) => handlers.startCapturedResources(tabId))
-  ipcMain.handle('embedded-browser:resource:stop', (_event, tabId: string) => handlers.stopCapturedResources(tabId))
-  ipcMain.handle('embedded-browser:resource:clear', (_event, tabId: string) => handlers.clearCapturedResources(tabId))
-  ipcMain.handle(
+  tabRequest('embedded-browser:resource:start', (_event, tabId: string) => handlers.startCapturedResources(tabId))
+  tabRequest('embedded-browser:resource:stop', (_event, tabId: string) => handlers.stopCapturedResources(tabId))
+  tabRequest('embedded-browser:resource:clear', (_event, tabId: string) => handlers.clearCapturedResources(tabId))
+  tabRequest(
     'embedded-browser:resource:inspect',
     async (_event, tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => (
       handlers.inspectResource(tabId, resourceId, encoding)
     ),
   )
 
-  ipcMain.handle('embedded-browser:resource:open', async (_event, tabId: string, resourceId: string) => (
+  tabRequest('embedded-browser:resource:open', async (_event, tabId: string, resourceId: string) => (
     handlers.openResource(tabId, resourceId)
   ))
-  ipcMain.handle('embedded-browser:resource:export', async (_event, tabId: string, resourceId: string) => (
+  tabRequest('embedded-browser:resource:export', async (_event, tabId: string, resourceId: string) => (
     handlers.exportResource(tabId, resourceId)
   ))
-  ipcMain.handle('embedded-browser:resource:read', async (_event, tabId: string, resourceId: string) => (
+  tabRequest('embedded-browser:resource:read', async (_event, tabId: string, resourceId: string) => (
     handlers.readResource(tabId, resourceId)
   ))
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:preview',
     async (_event, tabId: string, payload: EmbeddedBrowserResourcePreviewPayload) => (
       handlers.previewResource(tabId, payload)
     ),
   )
-  ipcMain.handle('embedded-browser:resource:catch-toolkit:get-state', async (_event, tabId: string) => (
+  tabRequest('embedded-browser:resource:catch-toolkit:get-state', async (_event, tabId: string) => (
     handlers.getCatchToolkitState(tabId)
   ))
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:catch-toolkit:update-state',
     async (_event, tabId: string, payload: Partial<EmbeddedBrowserCatchToolkitStatePayload>) => (
       handlers.updateCatchToolkitState(tabId, payload)
     ),
   )
-  ipcMain.handle('embedded-browser:resource:catch-toolkit:clear-cache', async (_event, tabId: string) => (
+  tabRequest('embedded-browser:resource:catch-toolkit:clear-cache', async (_event, tabId: string) => (
     handlers.clearCatchMediaCache(tabId)
   ))
-  ipcMain.handle('embedded-browser:resource:catch-toolkit:download', async (_event, tabId: string) => (
+  tabRequest('embedded-browser:resource:catch-toolkit:download', async (_event, tabId: string) => (
     handlers.downloadCatchMedia(tabId)
   ))
-  ipcMain.handle('embedded-browser:resource:catch-toolkit:restart', async (_event, tabId: string) => (
+  tabRequest('embedded-browser:resource:catch-toolkit:restart', async (_event, tabId: string) => (
     handlers.restartCatchMediaCapture(tabId)
   ))
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:merge-mse',
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceMergePayload) => (
       handlers.mergeMseResources(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:save',
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceSavePayload) => (
       handlers.saveResource(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:transcode',
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceTranscodePayload) => (
       handlers.transcodeResource(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-hls',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsDownloadPayload) => (
       handlers.downloadHlsManifest(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:start-hls-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsRecordingStartPayload) => (
       handlers.startHlsRecording(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:stop-hls-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsRecordingStopPayload) => (
       handlers.stopHlsRecording(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:discard-hls-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsRecordingDiscardPayload) => (
       handlers.discardHlsRecording(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:start-dash-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserDashRecordingStartPayload) => (
       handlers.startDashRecording(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:stop-dash-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserDashRecordingStopPayload) => (
       handlers.stopDashRecording(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:discard-dash-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserDashRecordingDiscardPayload) => (
       handlers.discardDashRecording(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-hls-tracks',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsTrackMergePayload) => (
       handlers.downloadHlsTracks(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-hls-plan',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsPlanDownloadPayload) => (
       handlers.downloadHlsPlan(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:retry-hls-plan-failed',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsPlanRetryPayload) => (
       handlers.retryHlsPlanFailed(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-mpd',
     async (_event, tabId: string, payload: EmbeddedBrowserMpdDownloadPayload) => (
       handlers.downloadMpdManifest(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-mpd-plan',
     async (_event, tabId: string, payload: EmbeddedBrowserMpdPlanDownloadPayload) => (
       handlers.downloadMpdPlan(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:list-dash-task-snapshots',
     async (_event, tabId: string) => handlers.listDashTaskSnapshots(tabId),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-direct-file',
     async (_event, tabId: string, payload: EmbeddedBrowserDirectFileDownloadPayload) => (
       handlers.downloadDirectFile(tabId, payload)
     ),
   )
-  ipcMain.handle(
+  tabRequest(
     'embedded-browser:resource:download-captured',
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceDownloadPayload) => (
       handlers.downloadCapturedResource(tabId, payload)
     ),
   )
-  ipcMain.handle('embedded-browser:resource:start-deep-capture', async (_event, tabId: string) => (
+  tabRequest('embedded-browser:resource:start-deep-capture', async (_event, tabId: string) => (
     handlers.startDeepResourceCapture(tabId)
   ))
-  ipcMain.handle('embedded-browser:set-bounds', (event, bounds: EmbeddedBrowserBounds) => (
-    handlers.setBounds(event.sender, bounds)
+  ipcMain.handle('embedded-browser:set-bounds', (event, bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => (
+    isWorkspaceOwner(event) && handlers.setBounds(event.sender, bounds, host)
   ))
-  ipcMain.handle(
+  workspaceRequest(
     'embedded-browser:page-drag:stage',
-    async (_event, input: EmbeddedBrowserStagePageDragRequest) => handlers.stagePageDrag(input),
+    async (event, input: EmbeddedBrowserStagePageDragRequest) => handlers.stagePageDrag(event.sender, input),
   )
   ipcMain.handle('embedded-browser:close-tab', (event, tabId: string) => (
-    handlers.closeTab(event.sender, tabId)
+    isWorkspaceOwner(event) && handlers.closeTab(event.sender, tabId)
   ))
   ipcMain.handle('embedded-browser:download:list-active', event => (
-    isDownloadOwner(event) ? handlers.listActiveDownloads() : []
+    isWorkspaceOwner(event) ? handlers.listActiveDownloads(event.sender) : []
   ))
   ipcMain.handle('embedded-browser:download:cancel', (event, downloadId: string) => (
-    isDownloadOwner(event) && typeof downloadId === 'string' && downloadId.length > 0 && downloadId.length <= 200
-      ? handlers.cancelDownload(downloadId) : false
+    isWorkspaceOwner(event) && typeof downloadId === 'string' && downloadId.length > 0 && downloadId.length <= 200
+      ? handlers.cancelDownload(event.sender, downloadId) : false
   ))
   ipcMain.handle('embedded-browser:download-handoff:list', async event => (
-    isDownloadOwner(event) ? handlers.listDownloadHandoff() : []
+    isWorkspaceOwner(event) ? handlers.listDownloadHandoff(event.sender) : []
   ))
   ipcMain.handle('embedded-browser:download-handoff:acknowledge', async (event, downloadId: string) => (
-    isDownloadOwner(event) && handlers.acknowledgeDownloadHandoff(downloadId)
+    isWorkspaceOwner(event) && handlers.acknowledgeDownloadHandoff(event.sender, downloadId)
   ))
   ipcMain.handle('embedded-browser:cleanup-download-file', async (event, tempPath: string) => (
-    isDownloadOwner(event) && handlers.cleanupDownloadFile(tempPath)
+    isWorkspaceOwner(event) && handlers.cleanupDownloadFile(event.sender, tempPath)
   ))
-  ipcMain.handle('embedded-browser:deactivate', (event) => handlers.deactivate(event.sender))
-  ipcMain.handle('embedded-browser:close-all', (event) => handlers.closeAll(event.sender))
+  ipcMain.handle('embedded-browser:deactivate', (event, host?: BrowserWorkspaceHost) => isWorkspaceOwner(event) && handlers.deactivate(event.sender, host))
+  ipcMain.handle('embedded-browser:close-all', (event) => isWorkspaceOwner(event) && handlers.closeAll(event.sender))
 
-  ipcMain.handle('embedded-browser:cookie:get', async (_event, filter?: EmbeddedBrowserCookieFilter) => (
+  workspaceRequest('embedded-browser:cookie:get', async (_event, filter?: EmbeddedBrowserCookieFilter) => (
     handlers.getCookies(filter)
   ))
-  ipcMain.handle('embedded-browser:cookie:remove', async (_event, url: string, name: string) => (
+  workspaceRequest('embedded-browser:cookie:remove', async (_event, url: string, name: string) => (
     handlers.removeCookie(url, name)
   ))
-  ipcMain.handle('embedded-browser:cookie:remove-domain', async (_event, domain: string) => (
+  workspaceRequest('embedded-browser:cookie:remove-domain', async (_event, domain: string) => (
     handlers.removeCookiesByDomain(domain)
   ))
-  ipcMain.handle('embedded-browser:cookie:remove-all', async () => (
+  workspaceRequest('embedded-browser:cookie:remove-all', async () => (
     handlers.removeAllCookies()
   ))
-  ipcMain.handle('embedded-browser:resource-capture-rules:get', async () => (
+  workspaceRequest('embedded-browser:resource-capture-rules:get', async () => (
     handlers.getResourceCaptureRules()
   ))
-  ipcMain.handle('embedded-browser:resource-capture-rules:update', async (_event, ruleSet: EmbeddedBrowserCaptureRuleSet) => (
+  workspaceRequest('embedded-browser:resource-capture-rules:update', async (_event, ruleSet: EmbeddedBrowserCaptureRuleSet) => (
     handlers.updateResourceCaptureRules(ruleSet)
   ))
-  ipcMain.handle('embedded-browser:resource-capture-rules:reset', async () => (
+  workspaceRequest('embedded-browser:resource-capture-rules:reset', async () => (
     handlers.resetResourceCaptureRules()
   ))
-  ipcMain.handle('embedded-browser:external-tools:get', async () => (
+  workspaceRequest('embedded-browser:external-tools:get', async () => (
     handlers.getExternalToolSettings()
   ))
-  ipcMain.handle('embedded-browser:external-tools:update', async (_event, settings: EmbeddedBrowserExternalToolSettings) => (
+  workspaceRequest('embedded-browser:external-tools:update', async (_event, settings: EmbeddedBrowserExternalToolSettings) => (
     handlers.updateExternalToolSettings(settings)
   ))
-  ipcMain.handle('embedded-browser:external-tools:reset', async () => (
+  workspaceRequest('embedded-browser:external-tools:reset', async () => (
     handlers.resetExternalToolSettings()
   ))
-  ipcMain.handle('embedded-browser:external-tools:list-enabled', async () => (
+  workspaceRequest('embedded-browser:external-tools:list-enabled', async () => (
     handlers.listEnabledExternalTools()
   ))
-  ipcMain.handle(
+  workspaceRequest(
     'embedded-browser:external-tools:dispatch',
-    async (_event, toolKey: EmbeddedBrowserExternalToolKey, payload: EmbeddedBrowserExternalToolDispatchRequest) => (
-      handlers.dispatchExternalTool(toolKey, payload)
-    ),
+    async (event, toolKey: EmbeddedBrowserExternalToolKey, payload: EmbeddedBrowserExternalToolDispatchRequest) => {
+      if (!handlers.ownsTab(event.sender, payload?.tabId)) throw new Error('网页不属于当前工作区')
+      return handlers.dispatchExternalTool(toolKey, payload)
+    },
   )
 
-  ipcMain.handle('embedded-browser:password:list', () => (
+  workspaceRequest('embedded-browser:password:list', () => (
     handlers.listPasswords()
   ))
-  ipcMain.handle('embedded-browser:password:get-decrypted', async (_event, id: string) => (
+  workspaceRequest('embedded-browser:password:get-decrypted', async (_event, id: string) => (
     handlers.getDecryptedPassword(id)
   ))
-  ipcMain.handle('embedded-browser:password:save-captured', async (_event, credentialRequestId: string) => (
+  workspaceRequest('embedded-browser:password:save-captured', async (_event, credentialRequestId: string) => (
     handlers.saveCapturedCredential(credentialRequestId)
   ))
-  ipcMain.handle('embedded-browser:password:delete', (_event, id: string) => (
+  workspaceRequest('embedded-browser:password:delete', (_event, id: string) => (
     handlers.deletePassword(id)
   ))
-  ipcMain.handle('embedded-browser:password:delete-all', () => (
+  workspaceRequest('embedded-browser:password:delete-all', () => (
     handlers.deleteAllPasswords()
   ))
-  ipcMain.handle('embedded-browser:password:blacklist-domain', (_event, domain: string) => (
+  workspaceRequest('embedded-browser:password:blacklist-domain', (_event, domain: string) => (
     handlers.blacklistDomain(domain)
   ))
-  ipcMain.handle('embedded-browser:password:is-blacklisted', (_event, domain: string) => (
+  workspaceRequest('embedded-browser:password:is-blacklisted', (_event, domain: string) => (
     handlers.isBlacklistedDomain(domain)
   ))
-  ipcMain.handle('embedded-browser:password:auto-fill', async (_event, tabId: string, passwordId: string) => (
+  tabRequest('embedded-browser:password:auto-fill', async (_event, tabId: string, passwordId: string) => (
     handlers.autoFillPassword(tabId, passwordId)
   ))
 }

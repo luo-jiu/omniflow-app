@@ -1,15 +1,17 @@
 import React, { createRef, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { subscribeLibraryNodesMutated } from '../../services/node-mutation-events';
 import { TREE_LOCATE_NODE_EVENT } from '@/features/file-explorer/services/tree-locate';
 import type { NativeDirectoryMenuRequest, NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import { DirectoryTreeToolbar } from './DirectoryTreeToolbar';
 import DirectoryTree, { type DirectoryTreeHandle } from './index';
 
-const { copyLibraryNode, fetchNodeDetailById, toastError } = vi.hoisted(() => ({
+const { copyLibraryNode, fetchNodeDetailById, toastError, toastInfo } = vi.hoisted(() => ({
   copyLibraryNode: vi.fn(),
   fetchNodeDetailById: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
 }));
 
 vi.mock('@douyinfe/semi-ui', async () => {
@@ -22,7 +24,7 @@ vi.mock('@douyinfe/semi-ui', async () => {
     const semi = require('@douyinfe/semi-ui') as typeof import('@douyinfe/semi-ui');
     return {
       ...semi,
-      Toast: { ...semi.Toast, error: toastError, success: vi.fn() },
+      Toast: { ...semi.Toast, error: toastError, info: toastInfo, success: vi.fn() },
       Tree: (props: React.ComponentProps<typeof semi.Tree>) => <semi.Tree {...props} motion={false} />,
     };
   } finally {
@@ -310,10 +312,12 @@ it('opens the same root menu from the toolbar and blank space at the event coord
   expect(onRefreshNode).toHaveBeenCalledWith(expect.objectContaining({ id: rootNodeId, key: 'root' }));
 });
 
-it('copies a collapsed folder recursively without loading its children into the tree', async () => {
+it.each([libraryId, 4])('copies a collapsed folder recursively into repository %i and refreshes its destination', async targetLibraryId => {
   const open = vi.fn().mockResolvedValue({ type: 'action', key: 'copy-to' });
   window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
-  const pick = vi.fn().mockResolvedValue({ id: rootNodeId, pathLabel: '/' });
+  const pick = vi.fn().mockResolvedValue({ id: rootNodeId, libraryId: targetLibraryId, pathLabel: '/' });
+  const mutation = vi.fn();
+  const unsubscribe = subscribeLibraryNodesMutated(mutation);
   copyLibraryNode.mockResolvedValueOnce({ node: { id: 55 } });
   await act(async () => { view = create(<TreeFixture onPickFileDestination={pick} />); });
   const row = view!.root.findByProps({ 'data-node-key': folder.key });
@@ -325,7 +329,13 @@ it('copies a collapsed folder recursively without loading its children into the 
   });
   expect(copyLibraryNode).toHaveBeenCalledWith({
     libraryId, nodeId: folder.id, parentId: rootNodeId, conflictPolicy: 'auto_rename', recursive: true,
-  });
+    ...(targetLibraryId !== libraryId && { targetLibraryId }),
+  }, expect.any(Function));
+  act(() => copyLibraryNode.mock.lastCall?.[1]());
+  const toast = toastInfo.mock.lastCall?.[0];
+  expect(toast.content.props.children[1].props.href).toBe('#/transfer-center?tab=copy');
+  unsubscribe();
+  expect(mutation.mock.calls).toEqual([[expect.objectContaining({ libraryId: targetLibraryId, affectedParentIds: [rootNodeId] })]]);
   expect(mockRead).not.toHaveBeenCalled();
 });
 
@@ -351,8 +361,8 @@ it('copies a nested file path with or without the repository namespace', async (
 it('discards a destination confirmed after the source tree unmounts', async () => {
   const open = vi.fn().mockResolvedValue({ type: 'action', key: 'copy-to' });
   window.electronDirectoryMenu = { open, cancel: vi.fn().mockResolvedValue(true) };
-  let confirm!: (destination: { id: number; pathLabel: string }) => void;
-  const pick = vi.fn(() => new Promise<{ id: number; pathLabel: string }>(resolve => { confirm = resolve; }));
+  let confirm!: (destination: { id: number; libraryId: number; pathLabel: string }) => void;
+  const pick = vi.fn(() => new Promise<{ id: number; libraryId: number; pathLabel: string }>(resolve => { confirm = resolve; }));
   await act(async () => { view = create(<TreeFixture onPickFileDestination={pick} />); });
   await clickArrow();
   const row = view!.root.findByProps({ 'data-node-key': child.key });
@@ -361,6 +371,6 @@ it('discards a destination confirmed after the source tree unmounts', async () =
   }));
   expect(pick).toHaveBeenCalledWith({ operation: 'copy', currentParentId: folder.id, sourceName: 'Page 1.txt' });
   act(() => { view!.unmount(); view = undefined; });
-  await act(async () => confirm({ id: rootNodeId, pathLabel: '/' }));
+  await act(async () => confirm({ id: rootNodeId, libraryId, pathLabel: '/' }));
   expect(copyLibraryNode).not.toHaveBeenCalled();
 });

@@ -1,7 +1,10 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ link: vi.fn() }));
+const mocks = vi.hoisted(() => ({ link: vi.fn(), recordRecent: vi.fn() }));
+vi.mock('@/features/file-viewer/services/recent-files', () => ({
+  recordRecentFileOpen: async (...args: unknown[]) => { mocks.recordRecent(...args); },
+}));
 vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.link }));
 vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: { releaseForTab: vi.fn() } }));
 vi.mock('@/features/file-viewer/services/floating-video.service', () => ({ floatingVideoService: { releaseForTab: vi.fn() } }));
@@ -22,6 +25,16 @@ function Probe() { viewer = React.useContext(FileViewerContext)!; return null; }
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.resetAllMocks(); });
 
 describe('file viewer external content changes', () => {
+  it('records library resource opens, including built-in folders, without counting tab activation or window handoff', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('url', 'notes.md', 'text', 9));
+    act(() => viewer.setFileUrl('gallery://library/3/node/11', '照片', 'gallery', 11));
+    act(() => viewer.activateTab('node:9'));
+    act(() => viewer.setFileUrl('url', 'notes.md', 'text', 9, { recordRecent: false }));
+    act(() => viewer.setFileUrl('local', 'local.txt', 'text', null));
+    const scope = JSON.stringify(['user:7', API_CONFIG.BASE_URL, 3]);
+    expect(mocks.recordRecent.mock.calls).toEqual([[scope, 9], [scope, 11]]);
+  });
   it('closes stale configured directory viewers and refreshes only affected archive tabs in scope', async () => {
     await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
     act(() => viewer.setFileUrl('audio-archive://library/3/node/8', 'songs', 'audio_archive', 8));

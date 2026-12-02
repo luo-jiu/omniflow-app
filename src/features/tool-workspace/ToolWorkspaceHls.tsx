@@ -1,3 +1,4 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import {
   Button,
@@ -8,7 +9,6 @@ import {
   Popover,
   Select,
   Tag,
-  Toast,
 } from '@douyinfe/semi-ui';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
@@ -302,6 +302,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
   selectedHlsVariantUrl,
   verifyingHlsKey,
 }) => {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const canRetryLiveExport = Boolean(
     hlsRequest?.plan.isLive
     && hlsTaskStatus.state === 'error'
@@ -320,7 +321,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
         });
       },
     }))
-  ), [externalToolOptions, onDispatchExternalTool]);
+  ), [Toast, externalToolOptions, onDispatchExternalTool]);
   const canSendToExternalTools = Boolean(
     hlsRequest
     && isHttpResource(hlsRequest.resource)

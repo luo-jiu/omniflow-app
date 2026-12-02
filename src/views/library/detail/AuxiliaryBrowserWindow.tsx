@@ -1,0 +1,104 @@
+import React from 'react';
+import { createPortal } from 'react-dom';
+import { ConfigProvider } from '@douyinfe/semi-ui';
+import { BrowserWindowFeedbackProvider } from '@/features/embedded-browser/components/BrowserWindowFeedbackProvider';
+import OutlineIcon from '@/components/ui/outline-icon';
+import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from '@/features/embedded-browser/components/EmbeddedBrowserPanel';
+import type { TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
+import ToolWorkspace from '@/features/tool-workspace';
+import type { ToolWorkspaceMediaRequest } from '@/features/tool-workspace/types';
+import BrowserTabRail, { type BrowserRailProps } from './BrowserTabRail';
+import BrowserBookmarkBar, { type BrowserBookmarkBarProps } from './BrowserBookmarkBar';
+import BrowserNavigationBar from './BrowserNavigationBar';
+import BrowserToolbarActions, { type BrowserToolbarActionsProps } from './BrowserToolbarActions';
+import BrowserCaptureAside from './BrowserCaptureAside';
+import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
+import { useBrowserToolbarBookmark } from './browser-toolbar-bookmark';
+import { BrowserWorkspace, BrowserWorkspaceMain, ContentToolbar } from './layout-styles';
+import { loadBrowserResourcePanelWidth, saveBrowserResourcePanelWidth } from './layout-constants';
+import { AuxiliaryWindowShell } from './AuxiliaryWorkspaceWindow';
+import { isBrowserSettingsTab } from './browser-tabs';
+
+type Props = {
+  target: Window;
+  windowId: string;
+  libraryId: number;
+  rootNodeId: number | null;
+  rail: BrowserRailProps;
+  openedTabs: Set<string>;
+  pendingFileOpen?: { fileName: string; sourceUrl: string };
+  onFileHandled: (id: string) => void;
+  normalizeUrl: (value: string) => string;
+  onNavigate: (id: string, url: string) => void;
+  bookmarkBar: Omit<BrowserBookmarkBarProps, 'onOpen' | 'currentPage' | 'ownerDocument'>;
+  onBookmark: BrowserToolbarActionsProps['onBookmark'];
+  onSettings: () => void;
+  settings: React.ReactNode;
+  downloadPreferenceKey: string | null;
+  onRevealDownload: (target: TreeLocateNodeDetail) => void;
+};
+
+export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, rootNodeId, rail, openedTabs,
+  pendingFileOpen, onFileHandled, normalizeUrl, onNavigate, bookmarkBar, onBookmark, onSettings, settings,
+  downloadPreferenceKey, onRevealDownload }: Props) {
+  const host = React.useMemo(() => ({ windowId, libraryId }), [windowId, libraryId]);
+  const tab = rail.tabs.find(item => item.id === rail.activeId) ?? null;
+  const ref = React.useRef<EmbeddedBrowserHandle>(null);
+  const [input, setInput] = React.useState(tab?.url ?? '');
+  const [capture, setCapture] = React.useState(false);
+  const [width, setWidth] = React.useState(() => loadBrowserResourcePanelWidth(libraryId));
+  const [downloadButton, setDownloadButton] = React.useState<HTMLSpanElement | null>(null);
+  const [picker, setPicker] = React.useState<string | null>(null);
+  const [processing, setProcessing] = React.useState<ToolWorkspaceMediaRequest | null>(null);
+  const bookmark = useBrowserToolbarBookmark(tab?.url ?? '', bookmarkBar.bookmarks);
+  React.useLayoutEffect(() => { setInput(tab?.url ?? ''); }, [tab?.id, tab?.url]);
+  React.useLayoutEffect(() => { setPicker(null); setProcessing(null); }, [tab?.id]);
+  const submit = (value: string) => {
+    const url = normalizeUrl(value);
+    if (!tab || !url) return;
+    setInput(url);
+    onNavigate(tab.id, url);
+    ref.current?.navigate(tab.id, url);
+  };
+  const isSettings = isBrowserSettingsTab(tab);
+  return createPortal(<ConfigProvider getPopupContainer={() => target.document.body}>
+    <BrowserWindowFeedbackProvider target={target}>
+      <AuxiliaryWindowShell data-workspace-window={windowId}>
+        <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label="浏览器标签页">
+          <div className="toolbar-spacer"><BrowserTabRail {...rail} /></div>
+        </ContentToolbar>
+        {isSettings ? settings : processing ? <>
+          <ContentToolbar role="toolbar" aria-label="媒体处理">
+            <button type="button" className="toolbar-action-btn" title="返回网页" onClick={() => setProcessing(null)}>
+              <OutlineIcon name="back" />
+            </button>
+          </ContentToolbar>
+          <ToolWorkspace libraryId={libraryId} rootNodeId={rootNodeId} selectedTreeNode={null} mediaProcessingRequest={processing} />
+        </> : <>
+          <BrowserNavigationBar tab={tab} input={input} onInput={setInput} onSubmit={submit} onReload={() => ref.current?.reload()}>
+            <BrowserToolbarActions key={tab?.id} tab={tab} bookmark={bookmark} onBookmark={onBookmark}
+              onDownloadButton={setDownloadButton} captureVisible={capture}
+              onToggleCapture={() => setCapture(value => !value)} onSettings={onSettings} />
+          </BrowserNavigationBar>
+          {tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar}
+            ownerDocument={target.document} currentPage={{ url: input, title: tab.title, iconSourceUrl: tab.iconSourceUrl }}
+            onOpen={item => { if (item.url) submit(item.url); }} />}
+          <BrowserWorkspace>
+            <BrowserWorkspaceMain>
+              <EmbeddedBrowserPanel ref={ref} windowHost={host} openedTabs={openedTabs}
+                activeTabId={tab?.id ?? null} currentUrl={tab?.url} onSubmitDraft={submit} suspendForLibraryPicker={!!picker}
+                pendingFileOpen={pendingFileOpen} onPendingFileOpenHandled={onFileHandled} />
+            </BrowserWorkspaceMain>
+            {capture && <BrowserCaptureAside width={width} activeTabId={rail.activeId} currentPageUrl={tab?.url}
+              onResize={next => { setWidth(next); saveBrowserResourcePanelWidth(libraryId, next); }}
+              onOpenHlsDownloadWorkspace={(resource, manifest, plan) => setProcessing({ kind: 'hls-download', id: Date.now(), resource, manifest, plan })}
+              onOpenMpdDownloadWorkspace={(resource, manifest, plan) => setProcessing({ kind: 'mpd-download', id: Date.now(), resource, manifest, plan })}
+              onOpenMediaProcessing={resources => setProcessing({ kind: 'resources', id: Date.now(), resources })} />}
+          </BrowserWorkspace>
+          <BrowserWorkspaceDownloads key={tab?.id} libraryId={libraryId} preferenceKey={downloadPreferenceKey}
+            buttonHost={downloadButton} host={host} pickerId={picker} onPickerChange={setPicker} onReveal={onRevealDownload} />
+        </>}
+      </AuxiliaryWindowShell>
+    </BrowserWindowFeedbackProvider>
+  </ConfigProvider>, target.document.body);
+}

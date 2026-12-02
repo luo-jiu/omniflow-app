@@ -5,6 +5,7 @@ import { useEmbeddedBrowserDownloadImport } from '@/features/embedded-browser/do
 import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal';
 import type { TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
 import type { BrowserDownloadAction } from '@/service/overlay/types';
+import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
 import type { BrowserDownloadItem } from '@/features/embedded-browser/downloads/types';
 
 interface Props {
@@ -14,7 +15,8 @@ interface Props {
   pickerId: string | null;
   onPickerChange: (id: string | null) => void;
   onReveal: (target: TreeLocateNodeDetail) => void;
-  onImportSuccess: (payload: { targetFolder: { id: number } }) => Promise<void>;
+  host?: BrowserWorkspaceHost;
+  onImportSuccess?: (payload: { targetFolder: { id: number } }) => Promise<void>;
 }
 
 function readLastDirectory(key: string | null) {
@@ -33,7 +35,7 @@ function acceptsDirectory(item?: BrowserDownloadItem) {
 
 // Keep frequent progress updates local to the browser controls.
 export default function BrowserWorkspaceDownloads({
-  libraryId, preferenceKey, buttonHost, pickerId, onPickerChange, onReveal, onImportSuccess,
+  libraryId, preferenceKey, buttonHost, pickerId, onPickerChange, onReveal, onImportSuccess, host,
 }: Props) {
   const { items, chooseTarget, clearTarget, retryImport, saveToDesktop, discard, cancelDownload } =
     useEmbeddedBrowserDownloadImport(libraryId, { onImportSuccess });
@@ -86,12 +88,13 @@ export default function BrowserWorkspaceDownloads({
   return (
     <>
       {buttonHost && createPortal(
-        <BrowserDownloadsToolbar key={preferenceKey ?? libraryId} items={items} picking={!!pickerId} onAction={handleAction} />,
+        <BrowserDownloadsToolbar key={preferenceKey ?? libraryId} items={items} picking={!!pickerId} host={host} onAction={handleAction} />,
         buttonHost,
       )}
       {pickerId && canChoose && buttonHost && (
         <LibraryNodePickerModal
           key={pickerId}
+          getPopupContainer={host ? () => buttonHost.ownerDocument.body : undefined}
           displayMode="folders"
           visible
           libraryId={libraryId}

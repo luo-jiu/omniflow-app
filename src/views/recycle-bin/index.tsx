@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Empty, Tag, Toast, Typography } from '@douyinfe/semi-ui';
+import { Button, Empty, Toast, Typography } from '@douyinfe/semi-ui';
 import { IconChevronLeft } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -163,6 +163,7 @@ const Page = styled.div`
     line-height: 1.3;
   }
 
+  .type,
   .size,
   .time {
     font-size: 12px;
@@ -182,11 +183,6 @@ const Page = styled.div`
     border-radius: 6px;
     font-size: 10px;
     font-weight: 600;
-  }
-
-  .semi-tag {
-    font-size: 10px;
-    line-height: 16px;
   }
 
   .empty-state {
@@ -424,7 +420,7 @@ const RecycleBin: React.FC = () => {
           </div>
           <div className="header-right">
             <Button
-              icon={<OutlineIcon name="trash" />}
+              icon={<OutlineIcon name="trash-stack" variant="rounded" inheritColor />}
               theme="borderless"
               type="danger"
               disabled={items.length === 0 || loading}
@@ -500,11 +496,7 @@ const RecycleBin: React.FC = () => {
                     </div>
                   )}
                 </div>
-                <div>
-                  <Tag color={item.type === 'dir' ? 'blue' : 'grey'}>
-                    {item.type === 'dir' ? '文件夹' : '文件'}
-                  </Tag>
-                </div>
+                <div className="type">{item.type === 'dir' ? '文件夹' : '文件'}</div>
                 <div className="time">{formatDeletedAt(item.deletedAt)}</div>
                 <div className="size">{item.type === 'file' ? formatBytes(item.fileSize) : '--'}</div>
                 <div className="actions">

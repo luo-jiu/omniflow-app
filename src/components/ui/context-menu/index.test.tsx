@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Divider: (props: React.HTMLAttributes<HTMLDivElement>) => <div {...props} />,
-  Popover: ({ children, content, onVisibleChange }: {
+  Popover: ({ children, content, onVisibleChange, position }: {
     children: React.ReactNode;
     content: React.ReactNode;
     onVisibleChange?: (visible: boolean) => void;
+    position?: string;
   }) => {
     const [visible, setVisible] = React.useState(false);
     const change = (next: boolean) => { setVisible(next); onVisibleChange?.(next); };
-    return <div data-popover onMouseEnter={() => change(true)} onMouseLeave={() => change(false)}>
+    return <div data-popover data-position={position} onMouseEnter={() => change(true)} onMouseLeave={() => change(false)}>
       {children}{visible ? content : null}
     </div>;
   },
@@ -119,6 +120,28 @@ describe('ContextMenu accessibility and existing activation', () => {
     expect(role('menu')).toHaveLength(1);
     expect(role('menuitem')[0].props['aria-expanded']).toBe(false);
     expect(role('menuitem')[0].props['aria-controls']).toBeUndefined();
+  });
+
+  it('places a submenu inside the window containing its trigger', () => {
+    let measure!: FrameRequestCallback;
+    const host = {
+      innerWidth: 400, innerHeight: 500,
+      requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => { measure = callback; return 1; }),
+      cancelAnimationFrame: vi.fn(),
+    };
+    const items: ContextMenuItem[] = [{ key: 'folder', label: '文件夹', children: [{ key: 'page', label: '书签' }] }];
+    act(() => {
+      renderer = TestRenderer.create(<ContextMenu items={items} />, { createNodeMock: () => ({
+        ownerDocument: { defaultView: host },
+        getBoundingClientRect: () => ({ left: 320, right: 380, top: 360, bottom: 390 }),
+      }) });
+    });
+    const popover = renderer!.root.findByProps({ 'data-popover': true });
+    act(() => popover.props.onMouseEnter());
+    expect(host.requestAnimationFrame).toHaveBeenCalledOnce();
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+    act(() => measure(0));
+    expect(popover.props['data-position']).toBe('leftBottom');
   });
 
   it('preserves a custom render wrapper as the activation owner', () => {

@@ -69,7 +69,7 @@ const ContextMenuSubmenuItem: React.FC<{
   getPopupContainer?: () => HTMLElement;
 }> = ({ childrenItems, className, content, data, onItemClick, submenuPosition, submenuPreferredHorizontal, boundaryRect, getPopupContainer: getPopupContainerProp }) => {
   const triggerRef = React.useRef<HTMLDivElement | null>(null);
-  const resolveFrameRef = React.useRef<number | null>(null);
+  const cancelPlacementFrame = React.useRef<(() => void) | null>(null);
   const triggerId = React.useId();
   const menuId = React.useId();
   // Popover retains visibility ownership; this state only projects its actual visibility to AX.
@@ -79,13 +79,15 @@ const ContextMenuSubmenuItem: React.FC<{
   );
 
   const resolvePreferredPosition = React.useCallback(() => {
-    if (submenuPosition !== 'auto' || !triggerRef.current) {
+    const trigger = triggerRef.current;
+    const host = trigger?.ownerDocument.defaultView;
+    if (submenuPosition !== 'auto' || !trigger || !host) {
       return;
     }
-    const nextPosition = resolveOverlayPlacement(triggerRef.current.getBoundingClientRect(), {
+    const nextPosition = resolveOverlayPlacement(trigger.getBoundingClientRect(), {
       preferredHorizontal: submenuPreferredHorizontal,
       preferredVertical: 'top',
-      boundaryRect,
+      boundaryRect: boundaryRect ?? { left: 0, top: 0, right: host.innerWidth, bottom: host.innerHeight },
     });
     setResolvedPosition((currentPosition) => (
       currentPosition === nextPosition ? currentPosition : nextPosition
@@ -93,13 +95,13 @@ const ContextMenuSubmenuItem: React.FC<{
   }, [boundaryRect, submenuPosition, submenuPreferredHorizontal]);
 
   const scheduleResolvePreferredPosition = React.useCallback(() => {
-    if (resolveFrameRef.current != null) {
-      window.cancelAnimationFrame(resolveFrameRef.current);
-    }
-    resolveFrameRef.current = window.requestAnimationFrame(() => {
-      resolveFrameRef.current = null;
+    const host = triggerRef.current?.ownerDocument.defaultView;
+    if (!host || cancelPlacementFrame.current) return;
+    const frame = host.requestAnimationFrame(() => {
+      cancelPlacementFrame.current = null;
       resolvePreferredPosition();
     });
+    cancelPlacementFrame.current = () => host.cancelAnimationFrame(frame);
   }, [resolvePreferredPosition]);
 
   const handleVisibleChange = React.useCallback((visible: boolean) => {
@@ -111,11 +113,9 @@ const ContextMenuSubmenuItem: React.FC<{
   }, [scheduleResolvePreferredPosition]);
 
   React.useEffect(() => () => {
-    if (resolveFrameRef.current != null) {
-      window.cancelAnimationFrame(resolveFrameRef.current);
-      resolveFrameRef.current = null;
-    }
-  }, []);
+    cancelPlacementFrame.current?.();
+    cancelPlacementFrame.current = null;
+  }, [resolvePreferredPosition]);
 
   return (
     <Popover

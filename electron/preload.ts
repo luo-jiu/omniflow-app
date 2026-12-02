@@ -1,5 +1,6 @@
 // 渲染进程中的Bridge API
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
 import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
 import {
@@ -88,6 +89,20 @@ import type {
 import {
   WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE, WORKSPACE_WINDOW_STACK, type WorkspaceWindowLayer, type WorkspaceTabWindowBridge, type WorkspaceWindowCloseReason,
 } from '../src/shared/workspace-tab-window'
+
+import { FILE_TRANSFER, type WorkspaceFileTransferBridge, type TransferEvent } from '../src/shared/workspace-file-transfer'
+contextBridge.exposeInMainWorld('electronWorkspaceFileTransfer', {
+  rail: value => ipcRenderer.send(FILE_TRANSFER + ':rail', value),
+  preview: value => ipcRenderer.invoke(FILE_TRANSFER + ':preview', value),
+  drop: (value, payload) => ipcRenderer.invoke(FILE_TRANSFER + ':drop', value, payload),
+  respond: (ticket, accepted) => ipcRenderer.send(FILE_TRANSFER + ':ack', ticket, accepted),
+  complete: (ticket, released) => ipcRenderer.send(FILE_TRANSFER + ':complete', ticket, released),
+  onEvent: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, value: TransferEvent) => listener(value)
+    ipcRenderer.on(FILE_TRANSFER, receive)
+    return () => { ipcRenderer.off(FILE_TRANSFER, receive) }
+  },
+} satisfies WorkspaceFileTransferBridge)
 
 contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
   onStack: listener => {
@@ -490,6 +505,22 @@ contextBridge.exposeInMainWorld('electronQQMusicLyrics', {
 
 // 窗口控制 API
 contextBridge.exposeInMainWorld('electronWindow', {
+  setEditorsActive: (active: boolean) => ipcRenderer.send('workspace:editors-active', active),
+  onFlushDrafts: (flush: () => Promise<boolean>) => {
+    const handle = (_event: Electron.IpcRendererEvent, ticket: string) => {
+      void Promise.resolve().then(flush).then(saved => ipcRenderer.send('workspace:drafts-settled', ticket, saved),
+        () => ipcRenderer.send('workspace:drafts-settled', ticket, false));
+    };
+    ipcRenderer.on('workspace:flush-drafts', handle);
+    return () => ipcRenderer.off('workspace:flush-drafts', handle);
+  },
+  setUploadActive: (active: boolean) => ipcRenderer.send('workspace:upload-active', active),
+  newWorkspace: (libraryId?: number) => ipcRenderer.invoke('workspace:new-window', libraryId),
+  onClosePrimaryTabs: (listener: () => void) => {
+    const notify = () => listener();
+    ipcRenderer.on('workspace:close-primary-tabs', notify);
+    return () => ipcRenderer.off('workspace:close-primary-tabs', notify);
+  },
   platform: process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
     ? process.platform
     : 'unknown',
@@ -532,6 +563,12 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.invoke('overlay:update', { requestId, props }),
   cancel: (requestId: string) =>
     ipcRenderer.invoke('overlay:cancel', { requestId }),
+  openWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string, props: unknown) =>
+    ipcRenderer.invoke('workspace-downloads:open', host, id, props),
+  updateWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string, props: unknown) =>
+    ipcRenderer.invoke('workspace-downloads:update', host, id, props),
+  cancelWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string) =>
+    ipcRenderer.invoke('workspace-downloads:cancel', host, id),
   onUploadProviderCheck: (listener: (attempt: UploadProviderCheckAttempt) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, attempt: UploadProviderCheckAttempt) => listener(attempt);
     ipcRenderer.on(DISPATCH_UPLOAD_PROVIDER_CHECK, wrapped);
@@ -674,22 +711,23 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.on('app:open-web-url', wrapped);
     return () => ipcRenderer.removeListener('app:open-web-url', wrapped);
   },
-  activateTab: (tabId: string | null) => ipcRenderer.invoke('embedded-browser:activate-tab', tabId),
+  activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:activate-tab', tabId, host),
   acknowledgeDownloadHandoff: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download-handoff:acknowledge', downloadId),
   cancelDownload: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download:cancel', downloadId),
   cleanupDownloadFile: (tempPath: string) => ipcRenderer.invoke('embedded-browser:cleanup-download-file', tempPath),
   closeAll: () => ipcRenderer.invoke('embedded-browser:close-all'),
   closeTab: (tabId: string) => ipcRenderer.invoke('embedded-browser:close-tab', tabId),
-  deactivate: () => ipcRenderer.invoke('embedded-browser:deactivate'),
+  deactivate: (host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:deactivate', host),
   goBack: (tabId: string) => ipcRenderer.invoke('embedded-browser:go-back', tabId),
   goForward: (tabId: string) => ipcRenderer.invoke('embedded-browser:go-forward', tabId),
-  navigate: (tabId: string, url: string) => ipcRenderer.invoke('embedded-browser:navigate', tabId, url),
+  navigate: (tabId: string, url: string, host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:navigate', tabId, url, host),
   openMappedFile: (
     tabId: string,
     pageUrl: string,
     sourceUrl: string,
     fileName: string,
-  ) => ipcRenderer.invoke('embedded-browser:open-mapped-file', tabId, pageUrl, sourceUrl, fileName),
+    host?: BrowserWorkspaceHost,
+  ) => ipcRenderer.invoke('embedded-browser:open-mapped-file', tabId, pageUrl, sourceUrl, fileName, host),
   stagePageDrag: (input: EmbeddedBrowserStagePageDragRequest) => (
     ipcRenderer.invoke('embedded-browser:page-drag:stage', input) as Promise<EmbeddedBrowserStagedPageDragFile[]>
   ),
@@ -737,7 +775,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.on('embedded-browser:resource-state-change', wrapped);
     return () => ipcRenderer.removeListener('embedded-browser:resource-state-change', wrapped);
   },
-  openTab: (tabId: string, url?: string) => ipcRenderer.invoke('embedded-browser:open-tab', tabId, url),
+  openTab: (tabId: string, url?: string, host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:open-tab', tabId, url, host),
   exportCapturedResource: (tabId: string, resourceId: string) =>
     ipcRenderer.invoke('embedded-browser:resource:export', tabId, resourceId),
   listCapturedResources: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:list', tabId) as Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>,
@@ -908,8 +946,8 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => (
     ipcRenderer.invoke('embedded-browser:resource:inspect', tabId, resourceId, encoding)
   ),
-  setBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
-    ipcRenderer.invoke('embedded-browser:set-bounds', bounds),
+  setBounds: (bounds: { x: number; y: number; width: number; height: number }, host?: BrowserWorkspaceHost) =>
+    ipcRenderer.invoke('embedded-browser:set-bounds', bounds, host),
   getCookies: (filter?: { domain?: string; name?: string; url?: string; path?: string }) =>
     ipcRenderer.invoke('embedded-browser:cookie:get', filter),
   removeCookie: (url: string, name: string) =>

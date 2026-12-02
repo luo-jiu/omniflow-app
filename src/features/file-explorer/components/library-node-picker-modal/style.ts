@@ -82,6 +82,7 @@ export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
   line-height: 1.4;
 
   .picker-tree {
+    position: relative;
     ${workspaceScrollbarStyles}
     box-sizing: border-box;
     height: var(--picker-tree-height);

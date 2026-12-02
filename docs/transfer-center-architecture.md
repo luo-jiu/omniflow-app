@@ -1,14 +1,15 @@
 # 传输中心前端架构
 
-## 三 tab 容器
+## 传输类型
 
-`/transfer-center` 是上传中心的扩展，三个 tab：
+`/transfer-center` 是上传中心的扩展，包含以下 tab：
 
 - **上传**（`UploadTab`）：沿用旧 upload-center 的 store / engine / 任务行模板
+- **复制**（`CopyTab`）按需挂载，展示本人可读取的耗时复制和失败任务
 - **存储迁移**（`MigrationTab`）：5 s 轮询 `GET /api/v1/migration/tasks`，渲染任务列表
 - **处理任务**（`ProcessingTab`）：占位，等转码 / 归档真实 executor 落地
 
-入口路径：`#/transfer-center?tab=upload|migration|processing`
+入口路径：`#/transfer-center?tab=upload|copy|migration|processing`
 
 旧路由 `/upload-center` 重定向到 `/transfer-center?tab=upload`，保留书签 / 嗅探链路兼容。
 
@@ -21,6 +22,7 @@ src/modules/upload-center/      # 上传引擎不动；保持原导出
 src/views/transfer-center/
   index.tsx                    # tabs 容器
   tabs/UploadTab.tsx           # = 旧 upload-center 主体
+  tabs/CopyTab.tsx             # 复制进度、结果和重锁清理
   tabs/MigrationTab.tsx        # 迁移列表 + 5 s 轮询 + 取消
   tabs/ProcessingTab.tsx       # 占位
 src/features/file-explorer/components/migration-dialog/  # 入队对话框
@@ -31,6 +33,7 @@ src/features/file-explorer/components/migration-dialog/  # 入队对话框
 | Tab | 数据源 | 更新机制 |
 |---|---|---|
 | 上传 | `UploadManager` store | `subscribe()` 320 ms 节流，事件驱动 |
+| 复制 | 后端 `GET /copy-tasks?visibleOnly=true` | 打开时获取，前台约 1.1 秒轮询，重锁立即丢弃旧列表 |
 | 迁移 | 后端 `GET /migration/tasks` | `setInterval(refresh, 5000)`，无事件推送 |
 | 处理 | 暂无 | — |
 
@@ -94,3 +97,10 @@ TransferCenter (tab=migration)
 - 任务详情 drawer（点击行展开 task items）
 - 跨任务批量取消
 - 处理任务 tab 真实落地
+
+
+## 复制操作
+
+目录树的「复制到…」确认后，先用 Web Locks 在同一账号和后端作用域内取得操作 ID，再向现有复制端点登记。待确认 ID 存在本机，每个键只含复制意图的 SHA-256 摘要；刷新、新窗口或网络回执丢失后再次选择同一目标，继续核对原操作。校验成功回执或取得明确失败结果后释放该 ID。进程中断或回执归属不明时保留原 ID。结果待确认提示中的「核对这次复制」按操作 ID 打开单项视图，快速任务也可查询。再次显式提交已过期的原操作时由服务端封存，取得明确失败后才能重新复制。
+
+一秒内完成时只提示结果。耗时操作出现「查看进度」链接；复制页显示已传输的字节、已经写完的文件数及后端结果。文件数不含目录，字节数由后端对象流提供。最终成功由同事务回执确认。关闭窗口后后端继续执行，其他可访问这两个库的窗口可读取结果。重新锁定时清空已有列表并忽略旧请求；列表查询需复核两端的访问授权。

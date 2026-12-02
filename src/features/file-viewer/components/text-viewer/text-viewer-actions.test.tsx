@@ -4,6 +4,7 @@ import { EditorState } from '@codemirror/state';
 
 const mocks = vi.hoisted(() => ({
   detail: vi.fn(), upload: vi.fn(), stage: vi.fn(), cleanup: vi.fn(), capture: vi.fn(), notify: vi.fn(),
+  editLease: vi.fn(), lockName: vi.fn((): string | null => null),
   dialog: vi.fn(), draftRead: vi.fn(), draftWrite: vi.fn<(key: unknown, content: string) => Promise<void>>(async () => undefined),
   draftDelete: vi.fn(async () => undefined), save: vi.fn(),
 }));
@@ -15,6 +16,7 @@ vi.mock('@douyinfe/semi-ui', () => ({
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconCopyAdd: () => null, IconDownload: () => null, IconSave: () => null }));
 vi.mock('@uiw/react-codemirror', () => ({ default: () => null }));
+vi.mock('@/features/file-viewer/services/text-edit-lease', () => ({ textEditLockName: mocks.lockName, openTextEditLease: mocks.editLease }));
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ resolvedTheme: 'dark' }) }));
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ updateFileTabResource: mocks.notify }) }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
@@ -60,6 +62,8 @@ afterEach(() => {
   renderer = undefined;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  mocks.lockName.mockReturnValue(null);
+  mocks.editLease.mockReset();
   mocks.draftRead.mockReset();
   mocks.draftWrite.mockResolvedValue(undefined);
   mocks.draftDelete.mockResolvedValue(undefined);
@@ -67,6 +71,28 @@ afterEach(() => {
 });
 
 describe('Text viewer save actions', () => {
+  it('keeps a peer read-only and recovers the existing draft when editing is handed over', async () => {
+    mocks.lockName.mockImplementation(() => 'resource');
+    let becomeWriter = () => {};
+    mocks.editLease.mockImplementation((_name, callbacks) => {
+      callbacks.changed(false);
+      becomeWriter = () => callbacks.changed(true);
+      return { request: becomeWriter, close() {} };
+    });
+    mocks.draftRead.mockResolvedValue({ key: { contentRevision: 'older' }, content: 'unsaved elsewhere' });
+    await mount();
+    expect(renderer!.root.findByType(CodeMirror).props.readOnly).toBe(true);
+    act(() => renderer!.root.findByType(CodeMirror).props.onChange('accidental change'));
+    await act(async () => renderer!.update(<TextViewer {...props} active={false} />));
+    expect(mocks.draftRead).not.toHaveBeenCalled();
+    expect(mocks.draftWrite).not.toHaveBeenCalled();
+    expect(mocks.draftDelete).not.toHaveBeenCalled();
+    await act(async () => { renderer!.update(<TextViewer {...props} />); becomeWriter(); });
+    await vi.waitFor(() => expect(renderer!.root.findByProps({ 'aria-label': '草稿恢复' })).toBeDefined());
+    expect(mocks.draftRead).toHaveBeenCalledOnce();
+    expect(mocks.draftDelete).not.toHaveBeenCalled();
+  });
+
   it('keeps recovery local to its document and previews both versions without replacing the stored draft', async () => {
     let finishRead!: (value: unknown) => void;
     mocks.draftRead.mockReturnValueOnce(new Promise(resolve => { finishRead = resolve; }));

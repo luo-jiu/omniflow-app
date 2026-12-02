@@ -116,5 +116,5 @@
     "vite-plugin-electron-renderer": "^0.14.5",
     "vitest": "^2.1.9"
   },
-  "main": "dist-electron/main.js"
+  "main": "desktop-main.mjs"
 }

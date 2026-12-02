@@ -17,7 +17,7 @@ async function until(test) { const start=Date.now(); while(!await test()) { if(D
 const checks=[];
 function pass(name,value) { assert.ok(value,name);checks.push(name);console.log('PASS '+name); }
 void (async()=>{
- let parent,server;let completed=false;
+ let parent,second,server;let completed=false;
  try {
  await app.whenReady();
  let allowed=true;let metadata='v1';let objectVersion='"v1"';let storageCredentialLeak=false;
@@ -49,7 +49,7 @@ void (async()=>{
  const workspace = installWorkspaceTabWindows(parent, documentUrl);
  installMainWindowNavigationGuard(parent.webContents, documentUrl, workspace.handlePopup);
  await parent.loadURL(documentUrl + '#/libraries/3');
- registerFirstPartyViewer(()=>parent,{getLayoutWindow: workspace.getLayoutWindow, apiBaseUrl:origin+'/api',storageOrigins:[origin],packageDirectory:process.env.OMNIFLOW_LAB_SAMPLE,preloadPath:path.join(work,'preload.cjs')});
+ registerFirstPartyViewer(sender => [parent, second].find(window => window && !window.isDestroyed() && window.webContents === sender) ?? null,{getLayoutWindow: (owner, id, libraryId) => owner === parent ? workspace.getLayoutWindow(id, libraryId) : null, apiBaseUrl:origin+'/api',storageOrigins:[origin],packageDirectory:process.env.OMNIFLOW_LAB_SAMPLE,preloadPath:path.join(work,'preload.cjs')});
  await parent.webContents.executeJavaScript('window.events=[];electronPluginViewer.subscribe(event=>events.push(event)); true');
  const call=(method,...args)=>parent.webContents.executeJavaScript(`electronPluginViewer.${method}(...${JSON.stringify(args)})`);
  const input={clientId:'test-a',viewerId:'example.csv.table',nodeId:99,libraryId:3,token:'synthetic-token',username:'synthetic',theme:{schemaVersion:1,revision:1,mode:'light',colors:{'surface.app':'#ffffff','text.primary':'#222222'}},snapshot:null};
@@ -88,12 +88,28 @@ void (async()=>{
  pass('changed-object-etag-rejected',await plugin.executeJavaScript('document.querySelectorAll("tr").length===0'));
  await call('release');await until(()=>!current());pass('account-release-stops-all',parent.contentView.children.length===0);
  pass('credentials-never-sent-to-storage',!storageCredentialLeak);
+ second = new BrowserWindow({show:false, width:800, height:600, webPreferences:{sandbox:true, contextIsolation:true, preload:path.join(work,'host-preload.cjs')}});
+ await second.loadURL(documentUrl + '#/libraries/3');
+ const callSecond = (method,...args) => second.webContents.executeJavaScript(`electronPluginViewer.${method}(...${JSON.stringify(args)})`);
+ pass('two-full-windows-open-independent-viewers',(await call('open',{...input,clientId:'primary'})).ok && (await callSecond('open',{...input,clientId:'secondary'})).ok);
+ const panelBounds = {x:0,y:50,width:700,height:500};
+ await call('layout','primary',panelBounds);
+ await callSecond('layout','secondary',panelBounds);
+ const secondPage = second.contentView.children[0]?.webContents;
+ pass('both-windows-display-their-own-native-csv',secondPage && secondPage !== parent.contentView.children[0]?.webContents && parent.contentView.children.length === 1);
+ await call('close','secondary');
+ await call('release');
+ pass('other-workspace-keeps-native-view',parent.contentView.children.length === 0 && second.contentView.children[0]?.webContents === secondPage && !secondPage.isDestroyed());
+ await second.webContents.executeJavaScript("location.hash = '/libraries/4'");
+ await until(() => secondPage.isDestroyed());
+ pass('switching-libraries-releases-previous-native-view',second.contentView.children.length === 0);
+ second.destroy();
  parent.destroy();
  parent=new BrowserWindow({show:false,width:900,height:700,webPreferences:{sandbox:true,contextIsolation:true,preload:path.join(work,'host-preload.cjs')}});
- await parent.loadURL('data:text/html,<h1>Recreated trusted host</h1>');
+ await parent.loadURL('data:text/html,<h1>Recreated trusted host</h1>#/libraries/3');
  pass('main-window-recreation-rebinds-host',(await call('open',{...input,clientId:'new-window'})).ok);
  await call('release');
  completed=true;
  } catch(error) {console.error(error.stack??String(error));}
- finally {await writeFile(path.join(work,'results.json'),JSON.stringify({completed,checks,electron:process.versions.electron,platform:process.platform},null,2));console.log(JSON.stringify({completed,work}));parent?.destroy();server?.close();app.exit(completed?0:1);}
+ finally {await writeFile(path.join(work,'results.json'),JSON.stringify({completed,checks,electron:process.versions.electron,platform:process.platform},null,2));console.log(JSON.stringify({completed,work}));second?.destroy();parent?.destroy();server?.close();app.exit(completed?0:1);}
 })();

@@ -1,25 +1,25 @@
 import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 
 type WindowControlIpcOptions = {
-  getMainWindow: () => BrowserWindow | null
+  getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null
 }
 
 const WINDOW_ACTIVATE_TOPMOST_DURATION_MS = 240
 
 export function registerWindowControlIpcHandlers(options: WindowControlIpcOptions) {
   ipcMain.handle('window-get-full-screen', (event) => {
-    const win = options.getMainWindow()
+    const win = options.getMainWindow(event.sender)
     if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return false
     return win.isFullScreen()
   })
 
   ipcMain.on('window-minimize', (event) => {
-    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow()
+    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow(event.sender)
     targetWindow?.minimize()
   })
 
   ipcMain.on('window-maximize', (event) => {
-    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow()
+    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow(event.sender)
     if (!targetWindow || targetWindow.isDestroyed()) {
       return
     }
@@ -32,18 +32,18 @@ export function registerWindowControlIpcHandlers(options: WindowControlIpcOption
   })
 
   ipcMain.on('window-close', (event) => {
-    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow()
+    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow(event.sender)
     targetWindow?.close()
   })
 
   ipcMain.on('window-set-theme-source', (event, source: 'light' | 'dark' | 'system') => {
-    if (event.sender === options.getMainWindow()?.webContents && event.senderFrame === event.sender.mainFrame && ['light', 'dark', 'system'].includes(source)) {
+    if (event.sender === options.getMainWindow(event.sender)?.webContents && event.senderFrame === event.sender.mainFrame && ['light', 'dark', 'system'].includes(source)) {
       nativeTheme.themeSource = source
     }
   })
 
   ipcMain.handle('window-activate', (event, temporaryOnTop: boolean = false) => {
-    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow()
+    const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? options.getMainWindow(event.sender)
     if (!targetWindow || targetWindow.isDestroyed()) {
       return false
     }

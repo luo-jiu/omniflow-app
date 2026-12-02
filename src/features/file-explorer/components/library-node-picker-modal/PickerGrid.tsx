@@ -2,7 +2,6 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { Spin } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { ThemeButton } from '@/components/ui/theme-foundation';
-import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
 import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { fileIconGridStyles } from '@/features/file-labels/components/file-icon-grid.styles';
@@ -18,8 +17,6 @@ const Grid = styled.div`
 `;
 
 const Tile = styled(ResultCard)`
-  ${selectableItemStyles}
-
   &[aria-disabled='true'] > span {
     opacity: 0.5;
   }
@@ -33,7 +30,7 @@ const Tile = styled(ResultCard)`
 interface PickerGridProps {
   branch: PickerBranch | null | undefined;
   rows: readonly { node: PickerNode; unavailable: boolean; fileIcon?: ReactNode }[];
-  selectedId: number | null;
+  selectedIds: readonly string[];
   focusedId: number | null;
   displayMode: LibraryNodePickerDisplayMode;
   label: string;
@@ -43,7 +40,7 @@ interface PickerGridProps {
   onRetry: () => void;
 }
 
-export function PickerGrid({ branch, rows, selectedId, focusedId, displayMode, label, onFocusNode, onSelect, onOpenFolder, onRetry }: PickerGridProps) {
+export function PickerGrid({ branch, rows, selectedIds, focusedId, displayMode, label, onFocusNode, onSelect, onOpenFolder, onRetry }: PickerGridProps) {
   if (!branch || branch.state === 'loading') {
     return <div className="picker-status" role="status"><Spin aria-label="正在加载目录" /></div>;
   }
@@ -58,8 +55,9 @@ export function PickerGrid({ branch, rows, selectedId, focusedId, displayMode, l
   if (rows.length === 0) {
     return <div className="picker-status" role="status">{displayMode === 'folders' ? '暂无子目录' : '此目录为空'}</div>;
   }
+  const selection = new Set(selectedIds);
   const tabStopId = rows.find(row => row.node.id === focusedId)?.node.id
-    ?? rows.find(row => row.node.id === selectedId)?.node.id
+    ?? rows.find(row => selection.has(String(row.node.id)))?.node.id
     ?? rows[0]?.node.id;
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -100,7 +98,7 @@ export function PickerGrid({ branch, rows, selectedId, focusedId, displayMode, l
     <Grid role="group" aria-label={label}>
       {rows.map(({ node, unavailable, fileIcon }, index) => {
         const name = pickerNodeName(node);
-        const selected = selectedId === node.id;
+        const selected = selection.has(String(node.id));
         const folder = node.type === 'dir';
         const artwork = folder ? getFileLabelFolderArtwork(node.builtInType, node.archiveMode) : null;
         return (
@@ -111,6 +109,7 @@ export function PickerGrid({ branch, rows, selectedId, focusedId, displayMode, l
             aria-pressed={canSelectNode(node, displayMode) ? selected : undefined}
             aria-disabled={unavailable || undefined}
             title={unavailable ? '此目录不可作为目标' : name}
+            data-grid-select-key={canSelectNode(node, displayMode) ? node.id : undefined}
             data-picker-node-id={node.id}
             data-selected={selected}
             tabIndex={tabStopId === node.id ? 0 : -1}

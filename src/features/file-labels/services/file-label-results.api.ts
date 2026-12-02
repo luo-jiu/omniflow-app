@@ -92,10 +92,16 @@ export function queryFileLabelChildren(libraryId: number, parentId: number, curs
   return queryPage(libraryId, { mode: 'children', parentId }, cursor, keyword);
 }
 
-export async function queryFolderArtworkCoverIds(libraryId: number, nodeId: number): Promise<number[]> {
+export async function queryLibraryNodeMetadata(libraryId: number, nodeId: number): Promise<FileLabelResult | null> {
   const { entries } = await queryPage(libraryId, { mode: 'node', nodeId });
-  const folder = entries[0];
+  const item = entries[0];
+  if (item && item.id !== nodeId) throw new Error('节点响应与请求的文件或目录不匹配');
+  return item ?? null;
+}
+
+export async function queryFolderArtworkCoverIds(libraryId: number, nodeId: number): Promise<number[]> {
+  const folder = await queryLibraryNodeMetadata(libraryId, nodeId);
   if (!folder) return [];
-  if (folder.id !== nodeId || folder.type !== 'dir') throw new Error('封面响应与目录不匹配');
+  if (folder.type !== 'dir') throw new Error('封面响应与目录不匹配');
   return folder.coverNodeIds ?? [];
 }

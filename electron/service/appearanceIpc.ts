@@ -1,13 +1,15 @@
+import type { WindowIpcBindings } from './workspaceWindowServices';
 import { ipcMain, nativeTheme, type BrowserWindow, type WebContents } from 'electron';
 import { validateThemeView, type ThemeView } from '../../src/features/appearance/theme-view';
 import { applyMainWindowAppearanceBackground } from './mainWindowBackground';
 
-export function registerAppearanceIpc(options: { getMainWindow: () => BrowserWindow | null; getOverlayWindow: () => BrowserWindow | null }) {
+export function registerAppearanceIpc(options: { getMainWindow: () => BrowserWindow | null; getOverlayWindow: () => BrowserWindow | null; extraOverlays?: () => BrowserWindow[] }, ipc: WindowIpcBindings = ipcMain) {
   let snapshot: ThemeView | null = null;
   let owner: WebContents | null = null;
   let claimedEpoch: string | null = null;
-  const trusted = (sender: WebContents) => sender === options.getMainWindow()?.webContents || sender === options.getOverlayWindow()?.webContents;
-  ipcMain.handle('appearance:claim', (event, epoch: unknown) => {
+  const overlays = () => [options.getOverlayWindow(), ...(options.extraOverlays?.() ?? [])].filter((win): win is BrowserWindow => !!win && !win.isDestroyed());
+  const trusted = (sender: WebContents) => sender === options.getMainWindow()?.webContents || overlays().some(win => sender === win.webContents);
+  ipc.handle('appearance:claim', (event, epoch: unknown) => {
     if (event.sender !== options.getMainWindow()?.webContents || event.senderFrame !== event.sender.mainFrame || typeof epoch !== 'string' || !epoch.trim() || epoch.length > 128) return false;
     if (owner !== event.sender) {
       owner = event.sender;
@@ -17,8 +19,8 @@ export function registerAppearanceIpc(options: { getMainWindow: () => BrowserWin
     if (claimedEpoch !== epoch) { snapshot = null; claimedEpoch = epoch; }
     return true;
   });
-  ipcMain.handle('appearance:get', event => event.senderFrame === event.sender.mainFrame && trusted(event.sender) ? snapshot : null);
-  ipcMain.handle('appearance:publish', (event, input: unknown) => {
+  ipc.handle('appearance:get', event => event.senderFrame === event.sender.mainFrame && trusted(event.sender) ? snapshot : null);
+  ipc.handle('appearance:publish', (event, input: unknown) => {
     const main = options.getMainWindow();
     if (!main || event.sender !== main.webContents || event.senderFrame !== event.sender.mainFrame) return false;
     const next = validateThemeView(input);
@@ -27,8 +29,7 @@ export function registerAppearanceIpc(options: { getMainWindow: () => BrowserWin
     snapshot = next;
     nativeTheme.themeSource = next.source;
     applyMainWindowAppearanceBackground(main, next.colors['surface.app']);
-    const overlay = options.getOverlayWindow();
-    if (overlay && !overlay.isDestroyed()) overlay.webContents.send('appearance:changed', next);
+    for (const overlay of overlays()) overlay.webContents.send('appearance:changed', next);
     return true;
   });
   // Main consumers read the same validated cache; no second theme owner or IPC.

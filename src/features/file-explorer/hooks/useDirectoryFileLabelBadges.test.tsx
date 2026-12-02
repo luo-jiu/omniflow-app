@@ -14,11 +14,30 @@ class Row {
 }
 const node = new Row(15);
 const mounted = new Set<Row>();
-const container = { current: { querySelectorAll: () => mounted, contains: (row: Row) => mounted.has(row) } as unknown as HTMLDivElement };
 const observe = vi.fn(), unobserve = vi.fn();
 let reportIntersection: IntersectionObserverCallback;
 let reportMutation: MutationCallback;
 let view: ReactTestRenderer | undefined;
+const ownerWindow = {
+  HTMLElement: Row,
+  Element: Row,
+  IntersectionObserver: class {
+    constructor(callback: IntersectionObserverCallback) { reportIntersection = callback; }
+    observe = observe;
+    unobserve = unobserve;
+    disconnect() {}
+  },
+  MutationObserver: class {
+    constructor(callback: MutationCallback) { reportMutation = callback; }
+    observe() {}
+    disconnect() {}
+  },
+};
+const container = { current: {
+  ownerDocument: { defaultView: ownerWindow },
+  querySelectorAll: () => mounted,
+  contains: (row: Row) => mounted.has(row),
+} as unknown as HTMLDivElement };
 
 function TestBadges({ libraryId }: { libraryId: number }) {
   const badges = useDirectoryFileLabelBadges(container, libraryId, 'user:12', true);
@@ -32,25 +51,11 @@ function intersect(target: Row, isIntersecting: boolean) {
 beforeEach(() => {
   mounted.clear();
   mounted.add(node);
-  vi.stubGlobal('HTMLElement', Row);
-  vi.stubGlobal('Element', Row);
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: IntersectionObserverCallback) { reportIntersection = callback; }
-    observe = observe;
-    unobserve = unobserve;
-    disconnect() {}
-  });
-  vi.stubGlobal('MutationObserver', class {
-    constructor(callback: MutationCallback) { reportMutation = callback; }
-    observe() {}
-    disconnect() {}
-  });
 });
 
 afterEach(() => {
   act(() => view?.unmount());
   vi.resetAllMocks();
-  vi.unstubAllGlobals();
 });
 
 it('batches near rows, invalidates changed badges, and discards reads from the previous library', async () => {

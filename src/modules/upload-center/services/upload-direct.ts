@@ -1,3 +1,4 @@
+import { captureLibraryWindowScope, publishLibraryWindowChange } from '@/service/library-window-changes';
 import {
   abortUploadSession,
   completeUploadSession,
@@ -98,6 +99,7 @@ async function completeWithReconciliation(
 }
 
 export async function runDirectUpload(input: DirectUploadInput): Promise<unknown> {
+  const windowScope = captureLibraryWindowScope(input.libraryId);
   const initResult = await initUploadSession({
     libraryId: input.libraryId,
     parentId: input.parentId,
@@ -228,6 +230,7 @@ export async function runDirectUpload(input: DirectUploadInput): Promise<unknown
     });
 
     cleanup();
+    publishLibraryWindowChange(windowScope, { kind: 'tree' });
     return node;
   } catch (err) {
     cleanup();

@@ -1,7 +1,6 @@
 import {
   IconApps,
   IconPulse,
-  IconUpload,
   IconUser,
 } from '@douyinfe/semi-icons';
 import type { ComponentType } from 'react';
@@ -27,17 +26,17 @@ export const systemWorkspaceMeta: Record<SystemWorkspaceView, SystemWorkspaceVie
   settings: {
     title: '设置',
     description: '调整当前客户端的常用偏好',
-    icon: <OutlineIcon name="settings" />,
+    icon: <OutlineIcon name="settings" variant="rounded" />,
   },
   uploads: {
     title: '上传中心',
     description: '查看后台上传队列和任务状态',
-    icon: <IconUpload />,
+    icon: <OutlineIcon name="upload" variant="rounded" />,
   },
   'recycle-bin': {
     title: '回收站',
     description: '恢复或清理当前资料库的已删除文件',
-    icon: <OutlineIcon name="trash" />,
+    icon: <OutlineIcon name="trash" variant="rounded" />,
   },
   profile: {
     title: '主页',

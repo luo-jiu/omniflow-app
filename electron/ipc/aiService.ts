@@ -23,7 +23,7 @@ import { aiServiceRunSessionRegistry } from '../service/aiServiceRunSession'
 import { assertMainWindowAIServiceSender } from './aiServiceAccess'
 
 interface RegisterAIServiceIpcOptions {
-  getMainWindow: () => BrowserWindow | null;
+  getMainWindow: (sender: Electron.WebContents) => BrowserWindow | null;
 }
 
 export function registerAIServiceIpc(

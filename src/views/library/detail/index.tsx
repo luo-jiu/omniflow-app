@@ -1,10 +1,18 @@
-import WelcomeView from '@/features/file-viewer/components/welcome-view';
+import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
+import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
+import RecentFilesPage from '@/features/library-workspace/RecentFilesPage';
+import { invalidateRecentFileMetadata } from '@/features/file-viewer/services/recent-files';
+import { DirectorySectionAction } from '@/features/file-explorer/components/directory-tree/DirectorySection';
+import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspace-file-transfer';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
 import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit } from '@/features/workspace-tabs/layout';
 import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
 import AuxiliaryWorkspaceWindow from './AuxiliaryWorkspaceWindow';
+import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
+import BrowserTabRail, { type BrowserRailProps } from './BrowserTabRail';
+import BrowserNavigationBar from './BrowserNavigationBar';
 import AppMain from "@/components/business/app-main";
 import OutlineIcon from '@/components/ui/outline-icon';
 import { FileLabelDisplayPreferences, FileLabelResults } from '@/features/file-labels/components/FileLabelResults';
@@ -19,6 +27,7 @@ import { findFileLabelPreset } from '@/shared/file-label-presets';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 import { useLibraryTitle } from './useLibraryTitle';
+import { reconcileOpenViewerNodes } from '@/features/file-viewer/services/reconcile-open-viewers';
 import type { FileTabsBarExtraTab } from "@/components/business/app-main/FileTabsBar";
 import {
   DirectorySidebar,
@@ -34,16 +43,9 @@ import { MediaRegistryProvider } from "@/contexts/MediaRegistryContext";
 import { useMediaEntries, useMediaRegistry } from "@/hooks/useMediaRegistry";
 import MediaHubPopover from "@/components/business/media-hub-popover";
 import { useFileViewer } from "@/hooks/useFileViewer";
-import {
-  IconPlus,
-  IconClose,
-  IconArrowLeft,
-  IconArrowRight,
-  IconMore,
-  IconEdit,
-} from "@douyinfe/semi-icons";
-import { Avatar, Input, Modal, Popover, Select, Toast } from '@douyinfe/semi-ui';
-import ContextMenu, { type ContextMenuItem } from "@/components/ui/context-menu";
+import { IconArrowLeft } from "@douyinfe/semi-icons";
+import BrowserBookmarkBar from "./BrowserBookmarkBar";
+import { Avatar, Popover, Toast } from '@douyinfe/semi-ui';
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
 import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from "@/features/embedded-browser/components/EmbeddedBrowserPanel";
 import { subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
@@ -52,7 +54,9 @@ import EmbeddedBrowserAutoFillBar from "@/features/embedded-browser/passwords/co
 import EmbeddedBrowserPasswordSaveBar from "@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSaveBar";
 import { subscribeCredentialAutoFilled, subscribeCredentialCaptured } from "@/features/embedded-browser/passwords/services/embedded-browser-password.api";
 import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
-import EmbeddedBrowserResourcePanel from "@/features/embedded-browser/resources/components/EmbeddedBrowserResourcePanel";
+import BrowserToolbarActions from './BrowserToolbarActions';
+import BrowserCaptureAside from './BrowserCaptureAside';
+import { useBrowserToolbarBookmark } from './browser-toolbar-bookmark';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
   EmbeddedBrowserHlsManifest,
@@ -69,22 +73,16 @@ import {
   deleteBrowserBookmark,
   fetchBrowserBookmarkTree,
   matchBrowserBookmark,
-  moveBrowserBookmark,
   updateBrowserBookmark,
   type BrowserBookmarkItem,
-  type BrowserBookmarkKind,
   type BrowserBookmarkMatchResult,
 } from "@/features/embedded-browser/services/browser-bookmark.api";
 import {
-  buildBookmarkParentOptions,
-  collectBookmarkFolderIds,
   collectURLBookmarkItems,
   getDefaultBookmarkTitle,
   getPersistableBookmarkIconUrl,
   isURLBookmark,
   replaceBookmarkIconInTree,
-  resolveVisibleBookmarkCount,
-  ROOT_BOOKMARK_PARENT_VALUE,
 } from "@/features/embedded-browser/bookmarks/tree";
 import {
   cacheResolvedFaviconDataUrl,
@@ -129,9 +127,6 @@ import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import { resolveFileTabId, type FileViewerOpenOptions } from '@/contexts/file-viewer.context';
 import { resolveFileViewerReturnOptions } from '@/contexts/file-viewer-return-target';
 import {
-  BOOKMARK_TOOLBAR_HORIZONTAL_PADDING,
-  MAX_BROWSER_RESOURCE_PANEL_WIDTH,
-  MIN_BROWSER_RESOURCE_PANEL_WIDTH,
   MIN_SIDE_PANEL_WIDTH,
   SIDE_PANEL_COLLAPSE_ANIMATION_MS,
   getMaxSidePanelWidth,
@@ -142,12 +137,7 @@ import {
 } from './layout-constants';
 import {
   ArchiveReturnIconSlot,
-  BookmarkContextMenuLayer,
-  BookmarkManagerContent,
-  BookmarkToolbar,
   BrowserWorkspace,
-  BrowserWorkspaceAside,
-  BrowserWorkspaceAsideResizeHandle,
   BrowserWorkspaceMain,
   ContentArea,
   ContentBody,
@@ -170,20 +160,17 @@ import {
   createBrowserSettingsTab,
   createEmptyBrowserTab,
   isBrowserSettingsTab,
-  reorderBrowserTabs,
   updateBrowserTabList,
+  applyBrowserPageState,
 } from './browser-tabs';
 import {
-  BookmarkVisual,
-  BrowserTabVisual,
-} from './bookmark-visuals';
-import {
   getBookmarkIconDisplaySignature,
-  getBookmarkManagerMeta,
   type BookmarkIconDisplayEntry,
 } from './bookmark-visual-helpers';
 
-type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey;
+type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey | 'recent';
+
+const recentTitle = '最近打开';
 
 function isLabelTab(tab: LibraryPanelTab | null): tab is FileLabelOrderKey {
   return typeof tab === 'number' || Boolean(findFileLabelPreset(tab));
@@ -192,32 +179,6 @@ function isLabelTab(tab: LibraryPanelTab | null): tab is FileLabelOrderKey {
 function panelTabId(tab: LibraryPanelTab) {
   return isLabelTab(tab) ? `file-label:${tab}` : `system:${tab}`;
 }
-
-type BookmarkContextMenuState = {
-  item: BrowserBookmarkItem | null;
-  x: number;
-  y: number;
-} | null;
-
-type BookmarkDropTarget = {
-  bookmarkId: number | null;
-  position: 'before' | 'after' | 'inside' | 'end';
-} | null;
-
-type BookmarkMenuDropTarget = {
-  bookmarkId: number;
-  parentId: number | null;
-  position: 'before' | 'after' | 'inside';
-} | null;
-
-type BookmarkEditDraft = {
-  item: BrowserBookmarkItem | null;
-  kind: BrowserBookmarkKind;
-  parentId: number | null;
-  title: string;
-  url: string;
-  iconUrl: string;
-} | null;
 
 const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) => {
   const { user } = useAuth();
@@ -242,7 +203,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const navigate = useNavigate();
   const location = useLocation();
   const sidePanelRef = React.useRef<HTMLDivElement>(null);
-  const browserResourcePanelRef = React.useRef<HTMLDivElement>(null);
   const directorySidebarRef = React.useRef<DirectorySidebarHandle | null>(null);
   const [directoryHeaderTarget, setDirectoryHeaderTarget] = React.useState<HTMLDivElement | null>(null);
   const handleBrowserDownloadImportSuccess = React.useCallback(async ({ targetFolder }: { targetFolder: { id: number } }) => {
@@ -256,28 +216,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     [workspaceCacheKey],
   );
   const browserRef = React.useRef<EmbeddedBrowserHandle | null>(null);
-  const browserTabsListRef = React.useRef<HTMLDivElement | null>(null);
-  const browserTabButtonRefMap = React.useRef<Map<string, HTMLButtonElement>>(new Map());
-  const bookmarkToolbarRef = React.useRef<HTMLDivElement | null>(null);
-  const bookmarkBarListRef = React.useRef<HTMLDivElement | null>(null);
-  const bookmarkButtonRefMap = React.useRef<Map<number, HTMLButtonElement>>(new Map());
-  const bookmarkMenuItemRefMap = React.useRef<Map<number, HTMLDivElement>>(new Map());
-  const pendingBrowserTabDragRef = React.useRef<{ started: boolean; tabId: string } | null>(null);
-  const browserTabMouseMoveListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const browserTabMouseUpListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const browserTabClickBlockUntilRef = React.useRef(0);
   const bookmarkIconHydrateKeysRef = React.useRef<Set<string>>(new Set());
   const bookmarkIconSyncKeyRef = React.useRef('');
-  const pendingBookmarkDragRef = React.useRef<{ bookmarkId: number; started: boolean } | null>(null);
-  const bookmarkMouseMoveListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const bookmarkMouseUpListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const bookmarkClickBlockUntilRef = React.useRef(0);
-  const pendingBookmarkMenuDragRef = React.useRef<{ bookmarkId: number; parentId: number | null; started: boolean } | null>(null);
-  const bookmarkMenuMouseMoveListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const bookmarkMenuMouseUpListenerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const bookmarkMenuClickBlockUntilRef = React.useRef(0);
-  const previousActiveBrowserTabIdRef = React.useRef<string | null>(null);
-  const previousBrowserTabCountRef = React.useRef(0);
   const [sidePanelWidth, setSidePanelWidth] = React.useState<number>(() => loadSidePanelWidth(libraryId));
   const [sidePanelCollapsed, setSidePanelCollapsed] = React.useState(false);
   const [sidePanelMotionSyncSignal, setSidePanelMotionSyncSignal] = React.useState(0);
@@ -292,29 +232,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   ));
   const [browserModeOpen, setBrowserModeOpen] = React.useState(initialWorkspaceState.browserModeOpen);
   const [browserTabs, setBrowserTabs] = React.useState<BrowserTab[]>(initialWorkspaceState.browserTabs);
-  const [activeBrowserTabId, setActiveBrowserTabId] = React.useState<string | null>(initialWorkspaceState.activeBrowserTabId);
-  const [draggingBrowserTabId, setDraggingBrowserTabId] = React.useState<string | null>(null);
-  const [browserTabsScrollMode, setBrowserTabsScrollMode] = React.useState(false);
   const [bookmarks, setBookmarks] = React.useState<BrowserBookmarkItem[]>([]);
+  const bookmarkRequestVersion = React.useRef(0);
   const [bookmarkIconDisplayUrls, setBookmarkIconDisplayUrls] = React.useState<Record<number, BookmarkIconDisplayEntry>>({});
-  const [bookmarkMatch, setBookmarkMatch] = React.useState<BrowserBookmarkMatchResult>({ matched: false, bookmark: null });
   const [bookmarkBarVisible, setBookmarkBarVisible] = React.useState(true);
-  const [visibleBookmarkCount, setVisibleBookmarkCount] = React.useState<number>(999);
-  const [bookmarkContextMenu, setBookmarkContextMenu] = React.useState<BookmarkContextMenuState>(null);
-  const [bookmarkEditDraft, setBookmarkEditDraft] = React.useState<BookmarkEditDraft>(null);
-  const [bookmarkManagerOpen, setBookmarkManagerOpen] = React.useState(false);
-  const [collapsedBookmarkFolderIds, setCollapsedBookmarkFolderIds] = React.useState<number[]>([]);
-  const [draggingBookmarkId, setDraggingBookmarkId] = React.useState<number | null>(null);
-  const [bookmarkDropTarget, setBookmarkDropTarget] = React.useState<BookmarkDropTarget>(null);
-  const [bookmarkMenuDropTarget, setBookmarkMenuDropTarget] = React.useState<BookmarkMenuDropTarget>(null);
   const [pendingBrowserFileOpenByTabId, setPendingBrowserFileOpenByTabId] = React.useState<Record<string, {
     fileName: string;
     sourceUrl: string;
   }>>({});
-  const [browserTabDropTarget, setBrowserTabDropTarget] = React.useState<{
-    position: 'before' | 'after';
-    tabId: string;
-  } | null>(null);
   const [browserInput, setBrowserInput] = React.useState(initialWorkspaceState.browserInput);
   const [searchMode, setSearchMode] = React.useState<SearchWorkspaceMode>(initialWorkspaceState.searchMode);
   const [searchDraft] = React.useState(initialWorkspaceState.searchDraft);
@@ -362,6 +287,28 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   ], [panelTabs, tabs]);
   const closeContentsRef = React.useRef<(ids: string[]) => void>(() => {});
   const workspace = useWorkspaceTabWindows(workspaceTabIds, activeTabId, ids => closeContentsRef.current(ids), fileOwner.commitTabOrder);
+  const browserTabIds = React.useMemo(() => browserTabs.map(tab => tab.id), [browserTabs]);
+  const closeBrowserContentsRef = React.useRef<(ids: string[]) => void>(() => {});
+  const openedBrowserViews = React.useRef(new Set<string>());
+  const browserWindows = useWorkspaceTabWindows(browserTabIds, initialWorkspaceState.activeBrowserTabId,
+    ids => closeBrowserContentsRef.current(ids), ordered => {
+      setBrowserTabs(current => {
+        const sorted = new Map(current.map(tab => [tab.id, tab]));
+        const moved = ordered.flatMap(id => sorted.has(id) ? [sorted.get(id)!] : []);
+        const order = new Set(ordered);
+        let i = 0;
+        return current.map(tab => order.has(tab.id) ? moved[i++] : tab);
+      });
+    }, workspace.primaryContentRef);
+  const { current: browserLayoutRef, change: changeBrowserLayout } = browserWindows;
+  const activeBrowserTabId = browserWindows.layout.windows.main.activeId;
+  const selectBrowserContent = React.useCallback((tabId: string, windowId = 'main') => {
+    changeBrowserLayout(layout => openWorkspaceContent(layout, windowId, tabId));
+  }, [changeBrowserLayout]);
+  const browserDataById = React.useMemo(() => new Map(browserTabs.map(tab => [tab.id, tab])), [browserTabs]);
+  const browserTabsFor = (id: string) => (browserWindows.layout.windows[id]?.tabs ?? []).flatMap(
+    group => browserDataById.get(group.id) ?? [],
+  );
   const { current: layoutRef, change: changeLayout } = workspace;
   const routeOpen = React.useCallback((id: string, windowId = 'main', replaceId?: string | null) => {
     changeLayout(layout => replaceId ? replaceWorkspaceContent(layout, windowId, replaceId, id) : openWorkspaceContent(layout, windowId, id));
@@ -384,19 +331,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     sidePanelCollapsed: boolean;
     sidePanelWidth: number;
   } | null>(null);
-  const latestBrowserResourcePanelWidthRef = React.useRef<number>(browserResourcePanelWidth);
   const detailWrapperRef = React.useRef<HTMLDivElement>(null);
   const sidePanelMotion = useSidePanelMotion(
     sidePanelRef, sidePanelCollapsed, sidePanelMotionSyncSignal,
   );
   const resizeMoveHandlerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
   const resizeUpHandlerRef = React.useRef<(() => void) | null>(null);
-  const browserResourcePanelResizeMoveHandlerRef = React.useRef<((event: MouseEvent) => void) | null>(null);
-  const browserResourcePanelResizeUpHandlerRef = React.useRef<(() => void) | null>(null);
   const sidePanelResizePreviewFrameRef = React.useRef<number | null>(null);
   const pendingSidePanelVisualWidthRef = React.useRef(sidePanelVisualWidth);
   const sidePanelDocumentDragReleaseRef = React.useRef<(() => void) | null>(null);
-  const browserResourcePanelDocumentDragReleaseRef = React.useRef<(() => void) | null>(null);
 
   const activeBrowserTab = React.useMemo(() => {
     if (!activeBrowserTabId) {
@@ -404,8 +347,18 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     }
     return browserTabs.find((tab) => tab.id === activeBrowserTabId) ?? null;
   }, [activeBrowserTabId, browserTabs]);
+  const bookmarkMatch = useBrowserToolbarBookmark(activeBrowserTab?.url ?? '', bookmarks);
+  const lastPrimaryBrowserTab = React.useRef(activeBrowserTabId);
+  React.useLayoutEffect(() => {
+    if (lastPrimaryBrowserTab.current === activeBrowserTabId) return;
+    lastPrimaryBrowserTab.current = activeBrowserTabId;
+    setBrowserInput(activeBrowserTab?.url ?? '');
+    setBookmarkBarVisible(Boolean(activeBrowserTab && !isBrowserSettingsTab(activeBrowserTab) && !activeBrowserTab.url));
+  }, [activeBrowserTab, activeBrowserTabId]);
   const activeBrowserTabIsSettings = isBrowserSettingsTab(activeBrowserTab);
-  const [browserSettingsSection, setBrowserSettingsSection] = React.useState<BrowserSettingsSection | null>(null);
+  const [browserSettingsSections, setBrowserSettingsSections] = React.useState<Record<string, BrowserSettingsSection | null>>({});
+  const renderBrowserSettings = (id: string) => <BrowserSettingsWorkspace section={browserSettingsSections[id] ?? null}
+    onSectionChange={section => setBrowserSettingsSections(previous => ({ ...previous, [id]: section }))} />;
   const [pendingCredential, setPendingCredential] = React.useState<{
     credentialRequestId: string
     domain: string
@@ -456,14 +409,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (activePageTabId) {
       return activePageTabId;
     }
-    for (let index = browserTabs.length - 1; index >= 0; index -= 1) {
-      const candidate = browserTabs[index];
-      if (!isBrowserSettingsTab(candidate)) {
-        return candidate.id;
-      }
+    for (const { id } of browserLayoutRef.current.windows.main.tabs.slice().reverse()) {
+      if (browserTabs.some(tab => tab.id === id && !isBrowserSettingsTab(tab))) return id;
     }
     return null;
-  }, [activeBrowserTabId, browserTabs]);
+  }, [activeBrowserTabId, browserTabs, browserLayoutRef]);
 
   const faviconCacheOwnerKey = React.useMemo(() => {
     const userId = Number(user?.id);
@@ -473,8 +423,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const username = String(user?.username || '').trim();
     return username ? `user:${username}` : '';
   }, [user?.id, user?.username]);
-
-  const bookmarkFolderIds = React.useMemo(() => collectBookmarkFolderIds(bookmarks), [bookmarks]);
 
   const getResolvedBookmarkDisplayIcon = React.useCallback((item: BrowserBookmarkItem) => {
     const entry = bookmarkIconDisplayUrls[item.id];
@@ -495,11 +443,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     });
   }, []);
 
-  const bookmarkParentOptions = React.useMemo(
-    () => buildBookmarkParentOptions(bookmarks, bookmarkEditDraft?.item ?? null),
-    [bookmarkEditDraft?.item, bookmarks],
-  );
-
   const cleanupResizeListeners = React.useCallback(() => {
     if (resizeMoveHandlerRef.current) {
       document.removeEventListener("mousemove", resizeMoveHandlerRef.current);
@@ -515,19 +458,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     }
     sidePanelDocumentDragReleaseRef.current?.();
     sidePanelDocumentDragReleaseRef.current = null;
-  }, []);
-
-  const cleanupBrowserResourcePanelResizeListeners = React.useCallback(() => {
-    if (browserResourcePanelResizeMoveHandlerRef.current) {
-      document.removeEventListener("mousemove", browserResourcePanelResizeMoveHandlerRef.current);
-      browserResourcePanelResizeMoveHandlerRef.current = null;
-    }
-    if (browserResourcePanelResizeUpHandlerRef.current) {
-      document.removeEventListener("mouseup", browserResourcePanelResizeUpHandlerRef.current);
-      browserResourcePanelResizeUpHandlerRef.current = null;
-    }
-    browserResourcePanelDocumentDragReleaseRef.current?.();
-    browserResourcePanelDocumentDragReleaseRef.current = null;
   }, []);
 
   const applySidePanelVisualWidthPreview = React.useCallback((nextWidth: number) => {
@@ -660,13 +590,13 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (!url) return;
     const next = createEmptyBrowserTab();
     setBrowserTabs((prev) => [...prev, { ...next.tab, title: url, url }]);
-    setActiveBrowserTabId(next.id);
+    selectBrowserContent(next.id);
     setBrowserModeOpen(true);
     setBookmarkBarVisible(false);
     setWorkspaceDisplayMode('browser');
     setBrowserInput(url);
     setSearchMode('web');
-  }, []);
+  }, [selectBrowserContent]);
 
   React.useEffect(() => subscribeWebUrlRequests(openWebUrl), [openWebUrl]);
 
@@ -696,7 +626,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   React.useEffect(() => {
     const restoredWidth = loadBrowserResourcePanelWidth(libraryId);
-    latestBrowserResourcePanelWidthRef.current = restoredWidth;
     setBrowserResourcePanelWidth(restoredWidth);
     setBrowserResourcePanelVisible(false);
   }, [libraryId]);
@@ -706,16 +635,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       cleanupResizeListeners();
     };
   }, [cleanupResizeListeners]);
-
-  React.useEffect(() => {
-    return () => {
-      cleanupBrowserResourcePanelResizeListeners();
-    };
-  }, [cleanupBrowserResourcePanelResizeListeners]);
-
-  React.useEffect(() => {
-    setCollapsedBookmarkFolderIds((current) => current.filter((id) => bookmarkFolderIds.includes(id)));
-  }, [bookmarkFolderIds]);
 
   React.useEffect(() => {
     const validBookmarkIds = new Set(collectURLBookmarkItems(bookmarks).map((item) => item.id));
@@ -777,45 +696,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     previewSidePanelVisualWidth,
     setSidePanelVisualWidth,
     sidePanelWidth,
-  ]);
-
-  const handleBrowserResourcePanelResizeMouseDown = React.useCallback((event: React.MouseEvent) => {
-    event.preventDefault();
-    cleanupBrowserResourcePanelResizeListeners();
-    const startX = event.clientX;
-    const startWidth = browserResourcePanelRef.current?.offsetWidth || browserResourcePanelWidth;
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      if (!browserResourcePanelRef.current) {
-        return;
-      }
-      const nextWidth = Math.max(
-        MIN_BROWSER_RESOURCE_PANEL_WIDTH,
-        Math.min(
-          MAX_BROWSER_RESOURCE_PANEL_WIDTH,
-          startWidth - (moveEvent.clientX - startX),
-        ),
-      );
-      browserResourcePanelRef.current.style.width = `${nextWidth}px`;
-      latestBrowserResourcePanelWidthRef.current = nextWidth;
-    };
-
-    const onMouseUp = () => {
-      const finalWidth = Math.floor(latestBrowserResourcePanelWidthRef.current);
-      setBrowserResourcePanelWidth(finalWidth);
-      saveBrowserResourcePanelWidth(libraryId, finalWidth);
-      cleanupBrowserResourcePanelResizeListeners();
-    };
-
-    browserResourcePanelResizeMoveHandlerRef.current = onMouseMove;
-    browserResourcePanelResizeUpHandlerRef.current = onMouseUp;
-    browserResourcePanelDocumentDragReleaseRef.current = beginDocumentDragSession('col-resize');
-    document.addEventListener("mousemove", onMouseMove);
-    document.addEventListener("mouseup", onMouseUp);
-  }, [
-    browserResourcePanelWidth,
-    cleanupBrowserResourcePanelResizeListeners,
-    libraryId,
   ]);
 
   const handleFileOpen = async (
@@ -894,158 +774,43 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, []);
 
   const reloadBookmarks = React.useCallback(async () => {
+    const version = ++bookmarkRequestVersion.current;
     try {
       const tree = await fetchBrowserBookmarkTree();
-      setBookmarks(tree);
+      if (version === bookmarkRequestVersion.current) setBookmarks(tree);
     } catch (error: any) {
-      Toast.error(error?.message || '书签加载失败');
+      if (version === bookmarkRequestVersion.current) Toast.error(error?.message || '书签加载失败');
     }
   }, []);
 
-  const refreshBookmarkMatch = React.useCallback(async (rawUrl: string) => {
-    const normalizedUrl = String(rawUrl || '').trim();
-    if (!normalizedUrl) {
-      setBookmarkMatch({ matched: false, bookmark: null });
-      return;
-    }
-    try {
-      const result = await matchBrowserBookmark(normalizedUrl);
-      setBookmarkMatch(result);
-    } catch {
-      setBookmarkMatch({ matched: false, bookmark: null });
-    }
-  }, []);
+  const sharedBookmarkBar = {
+    bookmarks, getDisplayIcon: getResolvedBookmarkDisplayIcon, faviconCacheOwnerKey, reloadBookmarks,
+    invalidateDisplayIcon: invalidateBookmarkDisplayIcon,
+  };
 
-  const openBookmarkEdit = React.useCallback((item: BrowserBookmarkItem) => {
-    setBookmarkEditDraft({
-      item,
-      kind: item.kind,
-      parentId: item.parentId ?? null,
-      title: item.title || '',
-      url: item.url || '',
-      iconUrl: getPersistableBookmarkIconUrl(item.iconUrl),
-    });
-  }, []);
-
-  const openBookmarkCreate = React.useCallback((kind: BrowserBookmarkKind, parentId: number | null = null) => {
-    const activeUrl = activeBrowserTab?.url || browserInput;
-    if (parentId != null) {
-      setCollapsedBookmarkFolderIds((current) => current.filter((id) => id !== parentId));
-    }
-    setBookmarkEditDraft({
-      item: null,
-      kind,
-      parentId,
-      title: kind === 'url' && activeUrl ? getDefaultBookmarkTitle(activeUrl, activeBrowserTab?.title) : '',
-      url: kind === 'url' ? activeUrl : '',
-      iconUrl: kind === 'url' && activeUrl ? getPersistableBookmarkIconUrl(activeBrowserTab?.iconSourceUrl) : '',
-    });
-  }, [activeBrowserTab, browserInput]);
-
-  const closeBookmarkContextMenu = React.useCallback(() => {
-    setBookmarkContextMenu(null);
-  }, []);
-
-  const saveBookmarkEditDraft = React.useCallback(async () => {
-    if (!bookmarkEditDraft) {
-      return;
-    }
-    const title = bookmarkEditDraft.title.trim();
-    if (!title) {
-      Toast.warning('请输入书签名称');
-      return;
-    }
-    const normalizedUrl = bookmarkEditDraft.url.trim();
-    const normalizedIconUrl = getPersistableBookmarkIconUrl(bookmarkEditDraft.iconUrl);
-    if (bookmarkEditDraft.kind === 'url' && !normalizedUrl) {
-      Toast.warning('请输入网址');
-      return;
-    }
-    const shouldInvalidateDisplayIcon = Boolean(
-      bookmarkEditDraft.kind === 'url'
-      && bookmarkEditDraft.item
-      && (
-        normalizedUrl !== String(bookmarkEditDraft.item.url || '').trim()
-        || normalizedIconUrl !== getPersistableBookmarkIconUrl(bookmarkEditDraft.item.iconUrl)
-      )
-    );
-    try {
-      if (bookmarkEditDraft.item) {
-        await updateBrowserBookmark(bookmarkEditDraft.item.id, {
-          title,
-          ...(bookmarkEditDraft.kind === 'url' ? { url: normalizedUrl } : {}),
-          iconUrl: normalizedIconUrl,
-        });
-        const currentParentId = bookmarkEditDraft.item.parentId ?? null;
-        if (bookmarkEditDraft.parentId !== currentParentId) {
-          await moveBrowserBookmark(bookmarkEditDraft.item.id, {
-            parentId: bookmarkEditDraft.parentId,
-          });
-        }
-        Toast.success('书签已更新');
-      } else {
-        await createBrowserBookmark({
-          parentId: bookmarkEditDraft.parentId,
-          kind: bookmarkEditDraft.kind,
-          title,
-          url: bookmarkEditDraft.kind === 'url' ? normalizedUrl : null,
-          iconUrl: normalizedIconUrl || null,
-        });
-        Toast.success(bookmarkEditDraft.kind === 'folder' ? '文件夹已创建' : '书签已创建');
-      }
-      if (shouldInvalidateDisplayIcon && bookmarkEditDraft.item) {
-        invalidateBookmarkDisplayIcon(bookmarkEditDraft.item.id);
-      }
-      setBookmarkEditDraft(null);
+  const changeBrowserBookmark = React.useCallback(async (tab: BrowserTab, match: BrowserBookmarkMatchResult) => {
+    const current = await matchBrowserBookmark(tab.url);
+    if (current.matched !== match.matched || current.bookmark?.id !== match.bookmark?.id) {
+      // Reflect edits from another window before changing the bookmark the user saw.
       await reloadBookmarks();
-      await refreshBookmarkMatch(activeBrowserTab?.url || '');
-    } catch (error: any) {
-      Toast.error(error?.message || '书签保存失败');
-    }
-  }, [activeBrowserTab, bookmarkEditDraft, invalidateBookmarkDisplayIcon, refreshBookmarkMatch, reloadBookmarks]);
-
-  const removeBookmark = React.useCallback(async (item: BrowserBookmarkItem) => {
-    try {
-      await deleteBrowserBookmark(item.id);
-      Toast.success('书签已删除');
-      await reloadBookmarks();
-      await refreshBookmarkMatch(activeBrowserTab?.url || '');
-    } catch (error: any) {
-      Toast.error(error?.message || '书签删除失败');
-    }
-  }, [activeBrowserTab, refreshBookmarkMatch, reloadBookmarks]);
-
-  const toggleActiveBookmark = React.useCallback(async () => {
-    const activeUrl = activeBrowserTab?.url || browserInput;
-    const normalizedUrl = String(activeUrl || '').trim();
-    if (!normalizedUrl) {
-      Toast.warning('当前没有可收藏的网址');
       return;
     }
-    try {
-      const title = getDefaultBookmarkTitle(normalizedUrl, activeBrowserTab?.title);
+    if (current.bookmark && current.matched) {
+      await deleteBrowserBookmark(current.bookmark.id);
+    } else {
       const created = await createBrowserBookmark({
-        kind: 'url',
-        title,
-        url: normalizedUrl,
-        iconUrl: getPersistableBookmarkIconUrl(activeBrowserTab?.iconSourceUrl) || null,
+        kind: 'url', url: tab.url, title: getDefaultBookmarkTitle(tab.url, tab.title),
+        iconUrl: getPersistableBookmarkIconUrl(tab.iconSourceUrl) || null,
       });
-      if (activeBrowserTab?.iconUrl) {
-        setBookmarkIconDisplayUrls((current) => ({
-          ...current,
-          [created.id]: {
-            dataUrl: activeBrowserTab.iconUrl as string,
-            signature: getBookmarkIconDisplaySignature(created),
-          },
+      if (tab.iconUrl) {
+        const dataUrl = tab.iconUrl;
+        setBookmarkIconDisplayUrls(current => ({
+          ...current, [created.id]: { dataUrl, signature: getBookmarkIconDisplaySignature(created) },
         }));
       }
-      setBookmarkMatch({ matched: true, bookmark: created });
-      Toast.success(bookmarkMatch.matched ? '已追加到书签栏' : '已加入书签栏');
-      await reloadBookmarks();
-    } catch (error: any) {
-      Toast.error(error?.message || '收藏操作失败');
     }
-  }, [activeBrowserTab, bookmarkMatch.matched, browserInput, reloadBookmarks]);
+    await reloadBookmarks();
+  }, [reloadBookmarks]);
 
   const toggleBrowserResourcePanel = React.useCallback(() => {
     setBrowserResourcePanelVisible(current => !current);
@@ -1074,7 +839,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           url: nextUrl,
         },
       ]);
-      void window.electronEmbeddedBrowser.openTab(targetTabId);
     } else {
       setBrowserTabs((prev) => updateBrowserTabList(prev, targetTabId!, (tab) => ({
         ...tab,
@@ -1082,418 +846,21 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         url: nextUrl,
       })));
     }
-    setActiveBrowserTabId(targetTabId);
+    selectBrowserContent(targetTabId);
     setBrowserInput(nextUrl);
     setBrowserModeOpen(true);
     setBookmarkBarVisible(false);
     setWorkspaceDisplayMode('browser');
     setSearchMode('web');
-    window.requestAnimationFrame(() => {
-      if (targetTabId) {
-        browserRef.current?.navigate(targetTabId, nextUrl);
+    // A newly created page opens from its URL on mount. An existing page needs
+    // an explicit navigation, even when it was previously in the background.
+    if (existingTabId) window.requestAnimationFrame(() => {
+      if (browserLayoutRef.current.windows.main.activeId === existingTabId) {
+        browserRef.current?.navigate(existingTabId, nextUrl);
       }
     });
-  }, [getPreferredBrowserPageTabId, normalizeBrowserUrl]);
+  }, [browserLayoutRef, getPreferredBrowserPageTabId, normalizeBrowserUrl, selectBrowserContent]);
 
-  const buildBookmarkContextMenuItems = React.useCallback((item: BrowserBookmarkItem | null): ContextMenuItem[] => {
-    const items: ContextMenuItem[] = [];
-    if (item) {
-      items.push({
-        key: 'edit',
-        label: '编辑',
-        icon: <IconEdit />,
-        onClick: () => openBookmarkEdit(item),
-      });
-      if (item.kind === 'folder') {
-        items.push({
-          key: 'new-url-inside',
-          label: '新建书签',
-          onClick: () => openBookmarkCreate('url', item.id),
-        });
-        items.push({
-          key: 'new-folder-inside',
-          label: '新建文件夹',
-          onClick: () => openBookmarkCreate('folder', item.id),
-        });
-      }
-      items.push({ key: 'divider-item', type: 'divider' });
-      items.push({
-        key: 'delete',
-        label: '删除',
-        danger: true,
-        onClick: () => {
-          void removeBookmark(item);
-        },
-      });
-    } else {
-      items.push({
-        key: 'new-url',
-        label: '新建书签',
-        onClick: () => openBookmarkCreate('url'),
-      });
-      items.push({
-        key: 'new-folder',
-        label: '新建文件夹',
-        onClick: () => openBookmarkCreate('folder'),
-      });
-    }
-    items.push({ key: 'divider-manager', type: 'divider' });
-    items.push({
-      key: 'manager',
-      label: '书签管理',
-      onClick: () => setBookmarkManagerOpen(true),
-    });
-    return items;
-  }, [openBookmarkCreate, openBookmarkEdit, removeBookmark]);
-
-  const toggleBookmarkFolderCollapsed = React.useCallback((folderId: number) => {
-    setCollapsedBookmarkFolderIds((current) => (
-      current.includes(folderId)
-        ? current.filter((id) => id !== folderId)
-        : [...current, folderId]
-    ));
-  }, []);
-
-  const expandAllBookmarkFolders = React.useCallback(() => {
-    setCollapsedBookmarkFolderIds([]);
-  }, []);
-
-  const collapseAllBookmarkFolders = React.useCallback(() => {
-    setCollapsedBookmarkFolderIds(bookmarkFolderIds);
-  }, [bookmarkFolderIds]);
-
-  const detachBookmarkDragListeners = React.useCallback(() => {
-    if (bookmarkMouseMoveListenerRef.current) {
-      window.removeEventListener('mousemove', bookmarkMouseMoveListenerRef.current);
-      bookmarkMouseMoveListenerRef.current = null;
-    }
-    if (bookmarkMouseUpListenerRef.current) {
-      window.removeEventListener('mouseup', bookmarkMouseUpListenerRef.current);
-      bookmarkMouseUpListenerRef.current = null;
-    }
-  }, []);
-
-  const clearBookmarkDragState = React.useCallback(() => {
-    pendingBookmarkDragRef.current = null;
-    setDraggingBookmarkId(null);
-    setBookmarkDropTarget(null);
-    detachBookmarkDragListeners();
-  }, [detachBookmarkDragListeners]);
-
-  const detachBookmarkMenuDragListeners = React.useCallback(() => {
-    if (bookmarkMenuMouseMoveListenerRef.current) {
-      window.removeEventListener('mousemove', bookmarkMenuMouseMoveListenerRef.current);
-      bookmarkMenuMouseMoveListenerRef.current = null;
-    }
-    if (bookmarkMenuMouseUpListenerRef.current) {
-      window.removeEventListener('mouseup', bookmarkMenuMouseUpListenerRef.current);
-      bookmarkMenuMouseUpListenerRef.current = null;
-    }
-  }, []);
-
-  const clearBookmarkMenuDragState = React.useCallback(() => {
-    pendingBookmarkMenuDragRef.current = null;
-    setBookmarkMenuDropTarget(null);
-    setBookmarkDropTarget(null);
-    detachBookmarkMenuDragListeners();
-  }, [detachBookmarkMenuDragListeners]);
-
-  const resolveBookmarkDropTarget = React.useCallback((
-    clientX: number,
-    draggedBookmarkId: number,
-  ): BookmarkDropTarget => {
-    const visibleRoots = bookmarks.slice(0, Math.min(visibleBookmarkCount, bookmarks.length));
-    const candidateItems = visibleRoots.filter((item) => item.id !== draggedBookmarkId);
-    if (candidateItems.length === 0) {
-      return null;
-    }
-
-    let nearest: { bookmarkId: number; distance: number; position: 'before' | 'after' | 'inside' } | null = null;
-    for (const item of candidateItems) {
-      const button = bookmarkButtonRefMap.current.get(item.id);
-      if (!button) {
-        continue;
-      }
-      const rect = button.getBoundingClientRect();
-      const midpoint = rect.left + rect.width / 2;
-      const folderInsideLeft = rect.left + rect.width * 0.28;
-      const folderInsideRight = rect.right - rect.width * 0.28;
-      const position: 'before' | 'after' | 'inside' = item.kind === 'folder' && clientX >= folderInsideLeft && clientX <= folderInsideRight
-        ? 'inside'
-        : (clientX < midpoint ? 'before' : 'after');
-      const distance = position === 'inside'
-        ? Math.abs(clientX - midpoint) * 0.25
-        : (clientX >= rect.left && clientX <= rect.right
-          ? Math.abs(clientX - midpoint) * 0.5
-          : Math.min(Math.abs(clientX - rect.left), Math.abs(clientX - rect.right)) + rect.width / 2);
-      if (!nearest || distance < nearest.distance) {
-        nearest = { bookmarkId: item.id, distance, position };
-      }
-    }
-    return nearest ? { bookmarkId: nearest.bookmarkId, position: nearest.position } : null;
-  }, [bookmarks, visibleBookmarkCount]);
-
-  const moveRootBookmark = React.useCallback(async (
-    draggedBookmarkId: number,
-    target: Exclude<BookmarkDropTarget, null>,
-  ) => {
-    try {
-      await moveBrowserBookmark(draggedBookmarkId, {
-        parentId: target.position === 'inside' ? target.bookmarkId : null,
-        beforeId: target.position === 'before' ? target.bookmarkId : null,
-        afterId: target.position === 'after' || target.position === 'end' ? target.bookmarkId : null,
-      });
-      await reloadBookmarks();
-    } catch (error: any) {
-      Toast.error(error?.message || '书签移动失败');
-    }
-  }, [reloadBookmarks]);
-
-  const resolveBookmarkBarDropTarget = React.useCallback((
-    clientX: number,
-    clientY: number,
-    draggedBookmarkId: number,
-  ): BookmarkDropTarget => {
-    const container = bookmarkBarListRef.current;
-    if (!container) {
-      return null;
-    }
-    const rect = container.getBoundingClientRect();
-    const verticalMargin = 16;
-    const horizontalMargin = 12;
-    if (
-      clientY < rect.top - verticalMargin
-      || clientY > rect.bottom + verticalMargin
-      || clientX < rect.left - horizontalMargin
-      || clientX > rect.right + horizontalMargin
-    ) {
-      return null;
-    }
-
-    const visibleRoots = bookmarks.slice(0, Math.min(visibleBookmarkCount, bookmarks.length));
-    const candidateItems = visibleRoots.filter((item) => item.id !== draggedBookmarkId);
-    if (!candidateItems.length) {
-      return { bookmarkId: null, position: 'end' };
-    }
-
-    const nearest = resolveBookmarkDropTarget(clientX, draggedBookmarkId);
-    if (nearest) {
-      return nearest;
-    }
-    const lastVisible = candidateItems[candidateItems.length - 1];
-    return {
-      bookmarkId: lastVisible?.id ?? null,
-      position: 'end',
-    };
-  }, [bookmarks, resolveBookmarkDropTarget, visibleBookmarkCount]);
-
-  const resolveBookmarkMenuDropTarget = React.useCallback((
-    clientX: number,
-    clientY: number,
-    parentId: number | null,
-    siblings: BrowserBookmarkItem[],
-    draggedBookmarkId: number,
-  ): BookmarkMenuDropTarget => {
-    const candidateItems = siblings.filter((item) => item.id !== draggedBookmarkId);
-    if (!candidateItems.length) {
-      return null;
-    }
-    let nearest: { bookmarkId: number; distance: number; position: 'before' | 'after' | 'inside' } | null = null;
-    let minTop = Number.POSITIVE_INFINITY;
-    let maxBottom = Number.NEGATIVE_INFINITY;
-    let minLeft = Number.POSITIVE_INFINITY;
-    let maxRight = Number.NEGATIVE_INFINITY;
-    for (const item of candidateItems) {
-      const element = bookmarkMenuItemRefMap.current.get(item.id);
-      if (!element) {
-        continue;
-      }
-      const rect = element.getBoundingClientRect();
-      minTop = Math.min(minTop, rect.top);
-      maxBottom = Math.max(maxBottom, rect.bottom);
-      minLeft = Math.min(minLeft, rect.left);
-      maxRight = Math.max(maxRight, rect.right);
-      const midpoint = rect.top + rect.height / 2;
-      const folderInsideLeft = rect.left + rect.width * 0.24;
-      const folderInsideRight = rect.right - rect.width * 0.2;
-      const position: 'before' | 'after' | 'inside' = item.kind === 'folder'
-        && clientX >= folderInsideLeft
-        && clientX <= folderInsideRight
-        && clientY >= rect.top
-        && clientY <= rect.bottom
-        ? 'inside'
-        : (clientY < midpoint ? 'before' : 'after');
-      const distance = position === 'inside'
-        ? Math.abs(clientY - midpoint) * 0.2
-        : (clientY >= rect.top && clientY <= rect.bottom
-          ? Math.abs(clientY - midpoint) * 0.5
-          : Math.min(Math.abs(clientY - rect.top), Math.abs(clientY - rect.bottom)) + rect.height / 2);
-      if (!nearest || distance < nearest.distance) {
-        nearest = { bookmarkId: item.id, distance, position };
-      }
-    }
-    if (!Number.isFinite(minTop) || !Number.isFinite(maxBottom) || !Number.isFinite(minLeft) || !Number.isFinite(maxRight)) {
-      return null;
-    }
-    const verticalMargin = 10;
-    const horizontalMargin = 16;
-    if (
-      clientY < minTop - verticalMargin
-      || clientY > maxBottom + verticalMargin
-      || clientX < minLeft - horizontalMargin
-      || clientX > maxRight + horizontalMargin
-    ) {
-      return null;
-    }
-    return nearest ? { bookmarkId: nearest.bookmarkId, parentId, position: nearest.position } : null;
-  }, []);
-
-  const moveBookmarkWithinFolder = React.useCallback(async (
-    draggedBookmarkId: number,
-    target: Exclude<BookmarkMenuDropTarget, null>,
-  ) => {
-    try {
-      await moveBrowserBookmark(draggedBookmarkId, {
-        parentId: target.position === 'inside' ? target.bookmarkId : target.parentId,
-        beforeId: target.position === 'before' ? target.bookmarkId : null,
-        afterId: target.position === 'after' ? target.bookmarkId : null,
-      });
-      await reloadBookmarks();
-    } catch (error: any) {
-      Toast.error(error?.message || '书签移动失败');
-    }
-  }, [reloadBookmarks]);
-
-  const buildBookmarkFolderMenuItems = React.useCallback((items: BrowserBookmarkItem[], parentId: number | null = null): ContextMenuItem[] => {
-    if (!items.length) {
-      return [{ key: 'empty', type: 'title', label: '空文件夹' }];
-    }
-    return items.map((item) => {
-      const renderDraggableItem = (content: React.ReactNode, onSelect?: () => void) => {
-        const isDropTarget = bookmarkMenuDropTarget?.bookmarkId === item.id && bookmarkMenuDropTarget.parentId === parentId;
-        const boxShadow = isDropTarget && bookmarkMenuDropTarget?.position !== 'inside'
-          ? (bookmarkMenuDropTarget?.position === 'before'
-            ? 'inset 0 2px 0 var(--semi-color-primary)'
-            : 'inset 0 -2px 0 var(--semi-color-primary)')
-          : undefined;
-        const background = isDropTarget && bookmarkMenuDropTarget?.position === 'inside'
-          ? 'var(--semi-color-primary-light-default)'
-          : undefined;
-        const border = isDropTarget && bookmarkMenuDropTarget?.position === 'inside'
-          ? '1px solid var(--semi-color-primary)'
-          : '1px solid transparent';
-        return (
-          <div
-            ref={(element) => {
-              if (element) {
-                bookmarkMenuItemRefMap.current.set(item.id, element);
-              } else {
-                bookmarkMenuItemRefMap.current.delete(item.id);
-              }
-            }}
-            style={{ background, border, borderRadius: 8, boxShadow }}
-            onClickCapture={() => {
-              if (!onSelect) {
-                return;
-              }
-              if (Date.now() < bookmarkMenuClickBlockUntilRef.current) {
-                return;
-              }
-              onSelect();
-            }}
-            onClick={() => {
-              // noop: click is handled in capture phase so the wrapped menu item
-              // cannot swallow it before navigation fires.
-            }}
-            onMouseDown={(event) => {
-              if (event.button !== 0) {
-                return;
-              }
-              pendingBookmarkMenuDragRef.current = {
-                bookmarkId: item.id,
-                parentId,
-                started: false,
-              };
-              setBookmarkMenuDropTarget(null);
-              detachBookmarkMenuDragListeners();
-
-              const handleMouseMove = (moveEvent: MouseEvent) => {
-                const pending = pendingBookmarkMenuDragRef.current;
-                if (!pending || pending.bookmarkId !== item.id) {
-                  return;
-                }
-                if (!pending.started) {
-                  if (Math.abs(moveEvent.clientY - event.clientY) < 6) {
-                    return;
-                  }
-                  pending.started = true;
-                  bookmarkMenuClickBlockUntilRef.current = Date.now() + 180;
-                }
-                const rootDropTarget = resolveBookmarkBarDropTarget(moveEvent.clientX, moveEvent.clientY, item.id);
-                setBookmarkDropTarget(rootDropTarget);
-                if (rootDropTarget) {
-                  setBookmarkMenuDropTarget(null);
-                  return;
-                }
-                setBookmarkMenuDropTarget(resolveBookmarkMenuDropTarget(moveEvent.clientX, moveEvent.clientY, parentId, items, item.id));
-              };
-
-              const handleMouseUp = (upEvent: MouseEvent) => {
-                const pending = pendingBookmarkMenuDragRef.current;
-                if (pending?.started) {
-                  const rootDropTarget = resolveBookmarkBarDropTarget(upEvent.clientX, upEvent.clientY, item.id);
-                  if (rootDropTarget) {
-                    void moveRootBookmark(item.id, rootDropTarget);
-                    clearBookmarkMenuDragState();
-                    return;
-                  }
-                  const finalDropTarget = resolveBookmarkMenuDropTarget(upEvent.clientX, upEvent.clientY, parentId, items, item.id);
-                  if (finalDropTarget) {
-                    void moveBookmarkWithinFolder(item.id, finalDropTarget);
-                  }
-                }
-                clearBookmarkMenuDragState();
-              };
-
-              bookmarkMenuMouseMoveListenerRef.current = handleMouseMove;
-              bookmarkMenuMouseUpListenerRef.current = handleMouseUp;
-              window.addEventListener('mousemove', handleMouseMove);
-              window.addEventListener('mouseup', handleMouseUp);
-            }}
-          >
-            {content}
-          </div>
-        );
-      };
-
-      if (item.kind === 'folder') {
-        return {
-          key: `folder:${item.id}`,
-          label: <span title={item.title || '未命名文件夹'}>{item.title || '未命名文件夹'}</span>,
-          icon: <span className="bookmark-folder-glyph" aria-hidden="true" />,
-          children: buildBookmarkFolderMenuItems(item.children || [], item.id),
-          render: renderDraggableItem,
-        };
-      }
-      return {
-        key: `url:${item.id}`,
-        label: <span title={item.title || item.url || '未命名书签'}>{item.title || item.url || '未命名书签'}</span>,
-        icon: <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getResolvedBookmarkDisplayIcon(item)} item={item} />,
-        render: (content) => renderDraggableItem(content, () => openBookmarkURL(item)),
-      };
-    });
-  }, [
-    bookmarkMenuDropTarget,
-    clearBookmarkMenuDragState,
-    detachBookmarkMenuDragListeners,
-    faviconCacheOwnerKey,
-    getResolvedBookmarkDisplayIcon,
-    moveBookmarkWithinFolder,
-    moveRootBookmark,
-    openBookmarkURL,
-    resolveBookmarkBarDropTarget,
-    resolveBookmarkMenuDropTarget,
-  ]);
 
   const applyBrowserTabUpdate = React.useCallback((tabId: string, updater: (tab: BrowserTab) => BrowserTab) => {
     setBrowserTabs((prev) => updateBrowserTabList(prev, tabId, updater));
@@ -1501,7 +868,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   React.useEffect(() => window.electronEmbeddedBrowser.onStateChange((payload) => {
     if (!payload.tabId) return;
-    if (payload.iconUrl) {
+    if (payload.details === 'page-favicon-updated' && payload.iconUrl) {
       cacheResolvedFaviconDataUrl({
         ownerKey: faviconCacheOwnerKey,
         dataUrl: payload.iconUrl,
@@ -1509,61 +876,43 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         pageUrl: payload.url,
       });
     }
-    applyBrowserTabUpdate(payload.tabId, (tab) => ({
-      ...tab,
-      canGoBack: payload.canGoBack ?? tab.canGoBack,
-      canGoForward: payload.canGoForward ?? tab.canGoForward,
-      iconSourceUrl: payload.iconSourceUrl || tab.iconSourceUrl,
-      iconUrl: payload.iconUrl || tab.iconUrl,
-      isLoading: payload.isLoading ?? tab.isLoading,
-      title: payload.title || tab.title || tab.url || '新标签页',
-      url: payload.url ?? tab.url,
-    }));
+    applyBrowserTabUpdate(payload.tabId, (tab) => applyBrowserPageState(tab, payload));
     if (payload.tabId === activeBrowserTabId && payload.state === 'ready' && payload.url) {
       setBrowserInput(payload.url);
     }
   }), [activeBrowserTabId, applyBrowserTabUpdate, faviconCacheOwnerKey]);
 
-  const createAndActivateBrowserTab = React.useCallback(() => {
+  const createAndActivateBrowserTab = React.useCallback((windowId = 'main') => {
     const next = createEmptyBrowserTab();
-    setBrowserTabs((prev) => [...prev, next.tab]);
-    setActiveBrowserTabId(next.id);
-    setBrowserModeOpen(true);
-    setBookmarkBarVisible(true);
-    setWorkspaceDisplayMode('browser');
-    setBrowserInput('');
-    setSearchMode('web');
-    void window.electronEmbeddedBrowser.openTab(next.id);
+    setBrowserTabs(prev => [...prev, next.tab]);
+    selectBrowserContent(next.id, windowId);
+    if (windowId === 'main') {
+      setBrowserModeOpen(true);
+      setBookmarkBarVisible(true);
+      setWorkspaceDisplayMode('browser');
+      setBrowserInput('');
+      setSearchMode('web');
+    }
     return next.id;
-  }, []);
+  }, [selectBrowserContent]);
 
   const openEmbeddedBrowser = React.useCallback(() => {
-    if (browserTabs.length > 0) {
-      const fallbackTabId = activeBrowserTabId ?? browserTabs[browserTabs.length - 1]?.id ?? null;
-      const fallbackTab = browserTabs.find((tab) => tab.id === fallbackTabId) ?? null;
-      const fallbackIsSettings = isBrowserSettingsTab(fallbackTab);
-      setBrowserModeOpen(true);
-      setBookmarkBarVisible(Boolean(fallbackTab && !fallbackIsSettings && !fallbackTab.url));
-      setWorkspaceDisplayMode('browser');
-      setActiveBrowserTabId(fallbackTabId);
-      setBrowserInput(fallbackIsSettings ? '' : (fallbackTab?.url ?? ''));
-      if (fallbackTabId) {
-        if (fallbackIsSettings) {
-          void window.electronEmbeddedBrowser.deactivate();
-        } else {
-          void window.electronEmbeddedBrowser.activateTab(fallbackTabId);
-        }
-      }
+    if (!activeBrowserTab) {
+      createAndActivateBrowserTab();
       return;
     }
-    createAndActivateBrowserTab();
-  }, [activeBrowserTabId, browserTabs, createAndActivateBrowserTab]);
+    setBrowserModeOpen(true);
+    setBookmarkBarVisible(!isBrowserSettingsTab(activeBrowserTab) && !activeBrowserTab.url);
+    setWorkspaceDisplayMode('browser');
+    setBrowserInput(activeBrowserTab.url);
+  }, [activeBrowserTab, createAndActivateBrowserTab]);
 
   const openFileWorkspace = React.useCallback(() => {
     setBrowserModeOpen(false);
     void window.electronEmbeddedBrowser.deactivate();
     setWorkspaceDisplayMode('file-viewer');
   }, []);
+
 
   const openToolsWorkspace = React.useCallback(() => {
     setBrowserModeOpen(false);
@@ -1588,6 +937,19 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   const openLabelKeys = React.useMemo(() => panelTabs.filter(isLabelTab), [panelTabs]);
   const fileLabels = useLibraryFileLabels(libraryId, openLabelKeys);
+  const previewTabs = React.useRef(tabs);
+  previewTabs.current = tabs;
+  const backendScope = API_CONFIG.BASE_URL;
+  const refreshOpenPreviews = React.useCallback(async (isCurrent: () => boolean) => {
+    if (!fileLabels.accountScope || !isCurrent()) return false;
+    invalidateRecentFileMetadata(fileLabels.scopeKey);
+    return reconcileOpenViewerNodes({ accountScope: fileLabels.accountScope, backendScope, libraryId },
+      () => previewTabs.current, () => isCurrent() && API_CONFIG.BASE_URL === backendScope);
+  }, [backendScope, fileLabels.accountScope, fileLabels.scopeKey, libraryId]);
+  const auxiliaryFileWindows = React.useMemo(() => workspace.windowIds.flatMap(id => {
+    const host = workspace.auxiliary.current.get(id)?.window;
+    return host && !host.closed ? [host] : [];
+  }), [workspace.auxiliary, workspace.windowIds]);
   const { destinationPicker, pickFileDestination } = useFileDestinationPicker(
     libraryId, fileLabels.accountScope ? fileLabels.scopeKey : null, libraryTitle,
   );
@@ -1597,25 +959,35 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const activeFileLabel = fileLabels.labels.find(label => panelTabId(getFileLabelOrderKey(label)) === mainContentId);
   const fileLabelResultsActive = isFileWorkspaceActive && !!activeFileLabel;
   const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
-  const pendingLabelPreview = React.useRef<symbol>();
-  const cancelLabelPreview = React.useCallback(() => {
-    pendingLabelPreview.current = undefined;
-  }, []);
-  React.useLayoutEffect(() => cancelLabelPreview, [cancelLabelPreview, fileLabelResultsActive, fileLabels.scopeKey, activeFileLabel?.id]);
+  const pendingNodePreviews = React.useRef(new Map<string, symbol>());
+  React.useLayoutEffect(() => {
+    const requests = pendingNodePreviews.current;
+    return () => requests.clear();
+  }, [fileLabels.scopeKey]);
+  React.useLayoutEffect(() => {
+    const requests = pendingNodePreviews.current;
+    return () => { requests.delete('main'); };
+  }, [isFileWorkspaceActive, mainContentId]);
 
-  const openFileLabelPreview = (nodeId: number, windowId: string) => {
+  const openWorkspaceNodePreview = (nodeId: number, windowId: string, source?: 'recent') => {
     const request = Symbol();
-    pendingLabelPreview.current = request;
-    const isCurrent = () => pendingLabelPreview.current === request;
+    const requests = pendingNodePreviews.current;
+    const origin = layoutRef.current.windows[windowId]?.activeId;
+    requests.set(windowId, request);
+    const isCurrent = () => requests.get(windowId) === request && layoutRef.current.windows[windowId]?.activeId === origin;
     void directorySidebarRef.current?.openNodePreviewById(nodeId, isCurrent, (url, name, type, id, options) =>
-      handleFileOpen(url, name, type, id, options, windowId)).catch(error => {
+      handleFileOpen(url, name, type, id, options, windowId), source).catch(error => {
       if (isCurrent()) Toast.error(error instanceof Error ? error.message : '无法打开，请确认文件仍在资料库中');
-    });
+    }).finally(() => { if (requests.get(windowId) === request) requests.delete(windowId); });
   };
   const openFileLabelResults = (tag: TagItem) => {
     if (tag.libraryId !== libraryId) return;
     fileLabels.rememberLabel(tag);
     openPanelTab(getFileLabelOrderKey(tag));
+  };
+  const openRecentFiles = () => {
+    if (!mainGroup && !panelTabs.includes('recent')) openFileWorkspace();
+    else openPanelTab('recent');
   };
   const { openFileLabelPicker, toggleQuickFileLabel, fileLabelPickerFallback } = useFileLabelPicker({
     libraryId,
@@ -1674,7 +1046,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, [activateTab]);
 
-  const restoreAfterSystemWorkspaceClose = React.useCallback((hasFileTabs: boolean) => {
+  const restoreAfterSystemWorkspaceClose = React.useCallback(() => {
     if (systemWorkspaceReturnMode === 'browser' && browserTabs.length > 0) {
       openEmbeddedBrowser();
       return;
@@ -1685,11 +1057,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       void window.electronEmbeddedBrowser.deactivate();
       return;
     }
-    if (systemWorkspaceReturnMode === 'file-viewer' && hasFileTabs) {
-      openFileWorkspace();
-      return;
-    }
-    showSearchHome();
+    if (systemWorkspaceReturnMode === 'search-home') showSearchHome();
+    else openFileWorkspace();
   }, [
     browserTabs.length,
     openEmbeddedBrowser,
@@ -1725,9 +1094,28 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (previous && openFiles.has(previous) && (previous === sibling || remainingPanels.length > 0 || systemWorkspaceReturnMode === 'file-viewer')) {
       activateWorkspaceFileTab(previous);
     } else if (remainingPanels.length === 0) {
-      restoreAfterSystemWorkspaceClose(openFiles.size > 0);
+      restoreAfterSystemWorkspaceClose();
     }
   }, [mainContentId, mainGroup, layoutRef, activateWorkspaceFileTab, fileLabels.scopeKey, panelTabs, restoreAfterSystemWorkspaceClose, systemWorkspaceReturnMode, tabs, workspaceDisplayMode]);
+
+  const labelSessions = React.useMemo(() => new FileLabelTransferSessions(fileLabels.scopeKey), [fileLabels.scopeKey]);
+  const transfer = useWorkspaceTransferContent({
+    account: fileLabels.accountScope, libraryId, files: fileOwner, workspace, labels: labelsByKey, labelSessions,
+    addLabel: tag => {
+      fileLabels.rememberLabel(tag);
+      const key = getFileLabelOrderKey(tag);
+      setPanelTabs(current => current.includes(key) ? current : [...current, key]);
+    },
+    removeLabels: closePanelTabs,
+    showMain: label => {
+      openFileWorkspace();
+      if (label) setWorkspaceDisplayMode('system');
+    },
+  });
+  const incomingFileTab = useWorkspaceFileTransfer({
+    workspace, account: fileLabels.accountScope, libraryId, backend: API_CONFIG.BASE_URL,
+    receiving: !browserModeOpen && (isFileWorkspaceActive || workspaceTabIds.length === 0), ...transfer,
+  });
 
   // Catalog changes may settle after the user has switched tabs or left the library.
   const livePanelCloser = React.useRef<{ scope: string; close: typeof closePanelTabs }>();
@@ -1756,12 +1144,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const systemWorkspaceTabItems = React.useMemo<FileTabsBarExtraTab[]>(() => (
     panelTabs.flatMap(tab => {
       const label = isLabelTab(tab) ? labelsByKey.get(tab) : undefined;
-      const title = isLabelTab(tab) ? label?.name : systemWorkspaceMeta[tab].title;
+      const systemView = tab === 'recent' || isLabelTab(tab) ? undefined : systemWorkspaceMeta[tab];
+      const title = tab === 'recent' ? recentTitle : label?.name ?? systemView?.title;
       if (!title) return [];
       return [{
         id: panelTabId(tab),
         title,
-        icon: label ? <FileLabelSwatch color={label.color} presetKey={label.presetKey} /> : undefined,
+        icon: tab === 'recent' ? <OutlineIcon name="recent-files" variant="rounded" inheritColor />
+          : label ? <FileLabelSwatch color={label.color} presetKey={label.presetKey} /> : systemView?.icon,
         compactIcon: Boolean(label),
         active: workspaceDisplayMode === 'system' && mainContentId === panelTabId(tab),
         onActivate: () => openPanelTab(tab),
@@ -1911,62 +1301,30 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
-  const activateBrowserTab = React.useCallback((tabId: string) => {
-    setActiveBrowserTabId(tabId);
-    setBrowserModeOpen(true);
-    setWorkspaceDisplayMode('browser');
-    const targetTab = browserTabs.find((tab) => tab.id === tabId) ?? null;
-    const targetIsSettings = isBrowserSettingsTab(targetTab);
-    setBookmarkBarVisible(Boolean(targetTab && !targetIsSettings && !targetTab.url));
-    setBrowserInput(targetIsSettings ? '' : (targetTab?.url ?? ''));
-    if (targetIsSettings) {
-      void window.electronEmbeddedBrowser.deactivate();
-      return;
+  const openBrowserSettings = React.useCallback((windowId = 'main') => {
+    const existing = browserLayoutRef.current.windows[windowId]?.tabs
+      .find(group => isBrowserSettingsTab(browserDataById.get(group.id)));
+    const settings = existing ? browserDataById.get(existing.id)! : createBrowserSettingsTab();
+    if (!existing) setBrowserTabs(prev => [...prev, settings]);
+    selectBrowserContent(settings.id, windowId);
+    if (windowId === 'main') {
+      setBrowserModeOpen(true);
+      setWorkspaceDisplayMode('browser');
+      setSearchMode('web');
     }
-    void window.electronEmbeddedBrowser.activateTab(tabId);
-  }, [browserTabs]);
+  }, [browserDataById, browserLayoutRef, selectBrowserContent]);
 
-  const openBrowserSettings = React.useCallback(() => {
-    const existingTab = browserTabs.find((tab) => isBrowserSettingsTab(tab)) ?? null;
-    if (existingTab) {
-      activateBrowserTab(existingTab.id);
-      return;
+  const closeBrowserContents = React.useCallback((ids: string[]) => {
+    const closing = new Set(ids);
+    for (const id of closing) {
+      openedBrowserViews.current.delete(id);
+      if (!isBrowserSettingsTab(browserDataById.get(id))) void window.electronEmbeddedBrowser.closeTab(id);
     }
-    const settingsTab = createBrowserSettingsTab();
-    setBrowserTabs((prev) => [...prev, settingsTab]);
-    setActiveBrowserTabId(settingsTab.id);
-    setBrowserModeOpen(true);
-    setBookmarkBarVisible(false);
-    setWorkspaceDisplayMode('browser');
-    setBrowserInput('');
-    setSearchMode('web');
-    void window.electronEmbeddedBrowser.deactivate();
-  }, [activateBrowserTab, browserTabs]);
-
-  const closeBrowserTab = React.useCallback((tabId: string) => {
-    const closingTab = browserTabs.find((tab) => tab.id === tabId);
-    if (!closingTab) return;
-
-    const nextTabs = browserTabs.filter((tab) => tab.id !== tabId);
-    const fallback = nextTabs[nextTabs.length - 1];
-    setBrowserTabs((prev) => prev.filter((tab) => tab.id !== tabId));
-    if (!fallback) {
-      createAndActivateBrowserTab();
-    } else if (activeBrowserTabId === tabId) {
-      activateBrowserTab(fallback.id);
-    }
-    setPendingBrowserFileOpenByTabId((prev) => {
-      if (!prev[tabId]) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[tabId];
-      return next;
-    });
-    if (!isBrowserSettingsTab(closingTab)) {
-      void window.electronEmbeddedBrowser.closeTab(tabId);
-    }
-  }, [activateBrowserTab, activeBrowserTabId, browserTabs, createAndActivateBrowserTab]);
+    setBrowserTabs(prev => prev.filter(tab => !closing.has(tab.id)));
+    setBrowserSettingsSections(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !closing.has(id))));
+    setPendingBrowserFileOpenByTabId(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !closing.has(id))));
+  }, [browserDataById]);
+  closeBrowserContentsRef.current = closeBrowserContents;
 
   const clearPendingBrowserFileOpen = React.useCallback((tabId: string) => {
     setPendingBrowserFileOpenByTabId((prev) => {
@@ -1979,23 +1337,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     });
   }, []);
 
-  const reorderBrowserTabList = React.useCallback((
-    draggedTabId: string,
-    targetTabId: string,
-    position: 'before' | 'after',
-  ) => {
-    setBrowserTabs((prev) => reorderBrowserTabs(prev, draggedTabId, targetTabId, position));
-  }, []);
-
   const submitBrowserInput = React.useCallback((rawValue: string, targetTabId?: string | null) => {
-    const resolvedTabId = targetTabId ?? getPreferredBrowserPageTabId();
-    if (!resolvedTabId) {
-      return;
-    }
     const nextUrl = normalizeBrowserUrl(rawValue);
     if (!nextUrl) {
       return;
     }
+    const resolvedTabId = targetTabId ?? getPreferredBrowserPageTabId() ?? createAndActivateBrowserTab();
     setBrowserInput(nextUrl);
     setBrowserModeOpen(true);
     setBookmarkBarVisible(false);
@@ -2007,12 +1354,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       title: (tab.url && tab.title) || nextUrl,
     }));
     browserRef.current?.navigate(resolvedTabId, nextUrl);
-  }, [applyBrowserTabUpdate, getPreferredBrowserPageTabId, normalizeBrowserUrl]);
-
-  const handleBrowserSubmit = React.useCallback((event: React.FormEvent) => {
-    event.preventDefault();
-    submitBrowserInput(browserInput);
-  }, [browserInput, submitBrowserInput]);
+  }, [applyBrowserTabUpdate, createAndActivateBrowserTab, getPreferredBrowserPageTabId, normalizeBrowserUrl]);
 
   const submitBrowserDraft = React.useCallback((draftValue: string) => {
     submitBrowserInput(draftValue);
@@ -2055,7 +1397,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           sourceUrl,
         },
       }));
-      setActiveBrowserTabId(next.id);
+      selectBrowserContent(next.id);
       setBrowserModeOpen(true);
       setWorkspaceDisplayMode('browser');
       setSearchMode('web');
@@ -2067,7 +1409,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       }
       Toast.error(error?.message || '在浏览器打开失败');
     }
-  }, [libraryId]);
+  }, [libraryId, selectBrowserContent]);
 
   const handleToolbarRefresh = React.useCallback(() => {
     if (browserModeOpen) {
@@ -2094,113 +1436,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     </button>
   ) : null;
 
-  const handleBrowserBack = React.useCallback(() => {
-    if (!activeBrowserTabId) {
-      return;
-    }
-    void window.electronEmbeddedBrowser.goBack(activeBrowserTabId);
-  }, [activeBrowserTabId]);
-
-  const handleBrowserForward = React.useCallback(() => {
-    if (!activeBrowserTabId) {
-      return;
-    }
-    void window.electronEmbeddedBrowser.goForward(activeBrowserTabId);
-  }, [activeBrowserTabId]);
-
-  const detachBrowserTabDragListeners = React.useCallback(() => {
-    if (browserTabMouseMoveListenerRef.current) {
-      window.removeEventListener('mousemove', browserTabMouseMoveListenerRef.current);
-      browserTabMouseMoveListenerRef.current = null;
-    }
-    if (browserTabMouseUpListenerRef.current) {
-      window.removeEventListener('mouseup', browserTabMouseUpListenerRef.current);
-      browserTabMouseUpListenerRef.current = null;
-    }
-  }, []);
-
-  const clearBrowserTabDragState = React.useCallback(() => {
-    pendingBrowserTabDragRef.current = null;
-    setDraggingBrowserTabId(null);
-    setBrowserTabDropTarget(null);
-    detachBrowserTabDragListeners();
-  }, [detachBrowserTabDragListeners]);
-
-  const resolveBrowserTabDropTarget = React.useCallback((
-    clientX: number,
-    draggedTabId: string,
-  ): { position: 'before' | 'after'; tabId: string } | null => {
-    const candidateTabs = browserTabs.filter((tab) => tab.id !== draggedTabId);
-    if (candidateTabs.length === 0) {
-      return null;
-    }
-
-    let nearest: { distance: number; position: 'before' | 'after'; tabId: string } | null = null;
-    for (const tab of candidateTabs) {
-      const button = browserTabButtonRefMap.current.get(tab.id);
-      if (!button) {
-        continue;
-      }
-      const rect = button.getBoundingClientRect();
-      const midpoint = rect.left + rect.width / 2;
-      const position: 'before' | 'after' = clientX < midpoint ? 'before' : 'after';
-      const distance = clientX >= rect.left && clientX <= rect.right
-        ? Math.abs(clientX - midpoint) * 0.5
-        : Math.min(Math.abs(clientX - rect.left), Math.abs(clientX - rect.right)) + rect.width / 2;
-      if (!nearest || distance < nearest.distance) {
-        nearest = { distance, position, tabId: tab.id };
-      }
-    }
-
-    return nearest ? { tabId: nearest.tabId, position: nearest.position } : null;
-  }, [browserTabs]);
-
-  const handleBrowserTabsWheel = React.useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (!event.shiftKey) {
-      return;
-    }
-    const container = browserTabsListRef.current;
-    if (!container) {
-      return;
-    }
-    if (container.scrollWidth <= container.clientWidth + 1) {
-      return;
-    }
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (!Number.isFinite(delta) || Math.abs(delta) < 0.1) {
-      return;
-    }
-    event.preventDefault();
-    container.scrollLeft += delta;
-  }, []);
-
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Shift') {
-        setBrowserTabsScrollMode(true);
-      }
-    };
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Shift') {
-        setBrowserTabsScrollMode(false);
-      }
-    };
-    const handleWindowBlur = () => {
-      setBrowserTabsScrollMode(false);
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', handleWindowBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleWindowBlur);
-    };
-  }, []);
-
   React.useEffect(() => {
     void reloadBookmarks();
+    return () => { bookmarkRequestVersion.current += 1; };
   }, [reloadBookmarks]);
 
   React.useEffect(() => {
@@ -2262,18 +1500,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             },
           }));
           setBookmarks((current) => replaceBookmarkIconInTree(current, item.id, sourceIconUrl));
-          setBookmarkMatch((current) => {
-            if (!current.bookmark || current.bookmark.id !== item.id) {
-              return current;
-            }
-            return {
-              ...current,
-              bookmark: {
-                ...current.bookmark,
-                iconUrl: sourceIconUrl,
-              },
-            };
-          });
         } catch {
           // Keep the old value visible for troubleshooting; the next URL/icon change will retry.
           bookmarkIconHydrateKeysRef.current.delete(cacheKey);
@@ -2289,10 +1515,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   }, [bookmarkIconDisplayUrls, bookmarks, faviconCacheOwnerKey, reloadBookmarks]);
 
   React.useEffect(() => {
-    void refreshBookmarkMatch(activeBrowserTab?.url || '');
-  }, [activeBrowserTab?.url, refreshBookmarkMatch]);
-
-  React.useEffect(() => {
     if (browserModeOpen && activeBrowserTab?.url && bookmarkBarVisible) {
       setBookmarkBarVisible(false);
     }
@@ -2302,14 +1524,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const displayIconUrl = String(activeBrowserTab?.iconUrl || '').trim();
     const sourceIconUrl = getPersistableBookmarkIconUrl(activeBrowserTab?.iconSourceUrl);
     const bookmark = bookmarkMatch.bookmark;
-    if (displayIconUrl) {
-      cacheResolvedFaviconDataUrl({
-        ownerKey: faviconCacheOwnerKey,
-        dataUrl: displayIconUrl,
-        iconUrl: sourceIconUrl,
-        pageUrl: activeBrowserTab?.url,
-      });
-    }
     if (!bookmarkMatch.matched || !bookmark?.id || (!displayIconUrl && !sourceIconUrl)) {
       return;
     }
@@ -2354,126 +1568,19 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             },
           };
         });
-        setBookmarkMatch((current) => {
-          if (!current.bookmark || current.bookmark.id !== bookmark.id) {
-            return current;
-          }
-          return {
-            ...current,
-            bookmark: {
-              ...current.bookmark,
-              iconUrl: sourceIconUrl,
-            },
-          };
-        });
         void reloadBookmarks();
       })
       .catch(() => undefined);
-  }, [activeBrowserTab?.iconSourceUrl, activeBrowserTab?.iconUrl, activeBrowserTab?.url, bookmarkMatch, faviconCacheOwnerKey, reloadBookmarks]);
-
-  React.useEffect(() => {
-    const toolbar = bookmarkToolbarRef.current;
-    const container = bookmarkBarListRef.current;
-    if (!toolbar && !container) {
-      return;
-    }
-    const syncVisibleCount = () => {
-      const availableWidth = Math.max(
-        0,
-        Number((toolbar ?? container)?.clientWidth || 0) - BOOKMARK_TOOLBAR_HORIZONTAL_PADDING,
-      );
-      setVisibleBookmarkCount(resolveVisibleBookmarkCount(bookmarks, availableWidth));
-    };
-    const resizeObserver = new ResizeObserver(syncVisibleCount);
-    if (toolbar) {
-      resizeObserver.observe(toolbar);
-    }
-    if (container) {
-      resizeObserver.observe(container);
-    }
-    syncVisibleCount();
-    window.addEventListener('resize', syncVisibleCount);
-    return () => {
-      resizeObserver.disconnect();
-      window.removeEventListener('resize', syncVisibleCount);
-    };
-  }, [
-    activeBrowserTab?.url,
-    bookmarkBarVisible,
-    bookmarks,
-    browserModeOpen,
-    browserResourcePanelVisible,
-    browserResourcePanelWidth,
-  ]);
-
-  React.useEffect(() => {
-    const container = bookmarkBarListRef.current;
-    if (!container) {
-      return;
-    }
-    if (container.scrollWidth <= container.clientWidth + 1) {
-      return;
-    }
-    setVisibleBookmarkCount((current) => {
-      const renderedCount = Math.min(current, bookmarks.length);
-      return Math.max(0, renderedCount - 1);
-    });
-  }, [
-    bookmarks,
-    visibleBookmarkCount,
-    bookmarkBarVisible,
-    browserModeOpen,
-    browserResourcePanelVisible,
-    browserResourcePanelWidth,
-  ]);
-
-  React.useEffect(() => {
-    if (!bookmarkContextMenu) {
-      return;
-    }
-    const close = () => setBookmarkContextMenu(null);
-    window.addEventListener('click', close);
-    window.addEventListener('blur', close);
-    return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('blur', close);
-    };
-  }, [bookmarkContextMenu]);
-
-  React.useEffect(() => {
-    if (!browserModeOpen || !activeBrowserTabId) {
-      previousActiveBrowserTabIdRef.current = activeBrowserTabId;
-      previousBrowserTabCountRef.current = browserTabs.length;
-      return;
-    }
-    const activeTabChanged = previousActiveBrowserTabIdRef.current !== activeBrowserTabId;
-    const tabCountIncreased = browserTabs.length > previousBrowserTabCountRef.current;
-    previousActiveBrowserTabIdRef.current = activeBrowserTabId;
-    previousBrowserTabCountRef.current = browserTabs.length;
-    if (!activeTabChanged && !tabCountIncreased) {
-      return;
-    }
-    const button = browserTabButtonRefMap.current.get(activeBrowserTabId);
-    if (!button) {
-      return;
-    }
-    window.requestAnimationFrame(() => {
-      button.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-        inline: 'nearest',
-      });
-    });
-  }, [activeBrowserTabId, browserModeOpen, browserTabs.length]);
+  }, [activeBrowserTab?.iconSourceUrl, activeBrowserTab?.iconUrl, bookmarkMatch, reloadBookmarks]);
 
   React.useEffect(() => {
     if (browserModeOpen) {
       return;
     }
     if (workspaceDisplayMode === 'browser') {
-      setWorkspaceDisplayMode(activeTabId ? 'file-viewer' : 'search-home');
+      setWorkspaceDisplayMode('file-viewer');
     }
-  }, [activeTabId, browserModeOpen, workspaceDisplayMode]);
+  }, [browserModeOpen, workspaceDisplayMode]);
 
   React.useEffect(() => {
     const nextWorkspaceState: LibraryDetailWorkspaceState = {
@@ -2500,249 +1607,29 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   React.useEffect(() => {
     return () => {
-      clearBrowserTabDragState();
-      clearBookmarkDragState();
-      clearBookmarkMenuDragState();
       if (!isDisposingLibraryWorkspace(libraryId)) {
         saveLibraryDetailWorkspaceState(workspaceCacheKey, latestWorkspaceStateRef.current);
       }
       void window.electronEmbeddedBrowser.deactivate();
     };
   }, [
-    clearBookmarkDragState,
-    clearBookmarkMenuDragState,
-    clearBrowserTabDragState,
     libraryId,
     workspaceCacheKey,
   ]);
 
-  const visibleBookmarks = bookmarks.slice(0, Math.min(visibleBookmarkCount, bookmarks.length));
-  const overflowBookmarks = bookmarks.slice(visibleBookmarks.length);
-
-  const renderBookmarkButton = (item: BrowserBookmarkItem) => {
-    const isFolder = item.kind === 'folder';
-    const dropClass = bookmarkDropTarget?.bookmarkId === item.id && draggingBookmarkId !== item.id
-      ? ` drop-${bookmarkDropTarget.position}`
-      : '';
-    const button = (
-      <button
-        key={item.id}
-        ref={(element) => {
-          if (element) {
-            bookmarkButtonRefMap.current.set(item.id, element);
-          } else {
-            bookmarkButtonRefMap.current.delete(item.id);
-          }
-        }}
-        type="button"
-        className={`bookmark-item${draggingBookmarkId === item.id ? ' dragging' : ''}${dropClass}`}
-        title={item.title}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          setBookmarkContextMenu({ item, x: event.clientX, y: event.clientY });
-        }}
-        onMouseDown={(event) => {
-          if (event.button !== 0) {
-            return;
-          }
-          pendingBookmarkDragRef.current = {
-            bookmarkId: item.id,
-            started: false,
-          };
-          setBookmarkDropTarget(null);
-          detachBookmarkDragListeners();
-
-          const handleMouseMove = (moveEvent: MouseEvent) => {
-            const pending = pendingBookmarkDragRef.current;
-            if (!pending || pending.bookmarkId !== item.id) {
-              return;
-            }
-            if (!pending.started) {
-              if (Math.abs(moveEvent.clientX - event.clientX) < 6) {
-                return;
-              }
-              pending.started = true;
-              setDraggingBookmarkId(item.id);
-              bookmarkClickBlockUntilRef.current = Date.now() + 180;
-            }
-            setBookmarkDropTarget(resolveBookmarkDropTarget(moveEvent.clientX, item.id));
-          };
-
-          const handleMouseUp = (upEvent: MouseEvent) => {
-            const pending = pendingBookmarkDragRef.current;
-            if (pending?.started) {
-              const finalDropTarget = resolveBookmarkDropTarget(upEvent.clientX, item.id);
-              if (finalDropTarget) {
-                void moveRootBookmark(item.id, finalDropTarget);
-              }
-            }
-            clearBookmarkDragState();
-          };
-
-          bookmarkMouseMoveListenerRef.current = handleMouseMove;
-          bookmarkMouseUpListenerRef.current = handleMouseUp;
-          window.addEventListener('mousemove', handleMouseMove);
-          window.addEventListener('mouseup', handleMouseUp);
-        }}
-        onClick={() => {
-          if (Date.now() < bookmarkClickBlockUntilRef.current) {
-            return;
-          }
-          if (!isFolder) {
-            openBookmarkURL(item);
-          }
-        }}
-      >
-        <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getResolvedBookmarkDisplayIcon(item)} item={item} />
-        <span className="bookmark-title">{item.title || item.url || '未命名'}</span>
-      </button>
-    );
-
-    if (!isFolder) {
-      return button;
-    }
-    return (
-      <Popover
-        key={item.id}
-        trigger="click"
-        showArrow={false}
-        position="bottomLeft"
-        spacing={6}
-        getPopupContainer={getAppPopupContainer}
-          content={
-            <ContextMenu
-              items={buildBookmarkFolderMenuItems(item.children || [], item.id)}
-              className="directory-context-menu bookmark-folder-context-menu"
-            />
-          }
-        >
-        {button}
-      </Popover>
-    );
+  const browserRailProps = (windowId: string): BrowserRailProps => {
+    const group = browserWindows.layout.windows[windowId];
+    return {
+      tabs: browserTabsFor(windowId), activeId: group?.activeId ?? null, cacheOwnerKey: faviconCacheOwnerKey,
+      onSelect: id => selectBrowserContent(id, windowId),
+      onClose: id => {
+        closeBrowserContents([id]);
+        if (windowId === 'main' && group.tabs.length === 1) createAndActivateBrowserTab();
+      },
+      onAdd: () => createAndActivateBrowserTab(windowId),
+      onStart: (event, id) => browserWindows.start(event, id, windowId),
+    };
   };
-
-  const moveBookmarkInManager = async (
-    item: BrowserBookmarkItem,
-    siblings: BrowserBookmarkItem[],
-    index: number,
-    direction: 'up' | 'down',
-    parentId: number | null,
-  ) => {
-    const target = direction === 'up' ? siblings[index - 1] : siblings[index + 1];
-    if (!target) {
-      return;
-    }
-    try {
-      await moveBrowserBookmark(item.id, {
-        parentId,
-        beforeId: direction === 'up' ? target.id : null,
-        afterId: direction === 'down' ? target.id : null,
-      });
-      await reloadBookmarks();
-    } catch (error: any) {
-      Toast.error(error?.message || '书签移动失败');
-    }
-  };
-
-  const renderBookmarkManagerRows = (
-    items: BrowserBookmarkItem[],
-    depth = 0,
-    parentId: number | null = null,
-  ): React.ReactNode => {
-    if (!items.length && depth === 0) {
-      return <div className="bookmark-manager-empty">暂无书签</div>;
-    }
-    return items.map((item, index) => (
-      <React.Fragment key={item.id}>
-        <div className="bookmark-manager-row" style={{ paddingLeft: 8 + depth * 18 }}>
-          {item.kind === 'folder' ? (
-            <button
-              type="button"
-              className="bookmark-manager-disclosure"
-              onClick={() => toggleBookmarkFolderCollapsed(item.id)}
-              title={collapsedBookmarkFolderIds.includes(item.id) ? '展开文件夹' : '收起文件夹'}
-            >
-              <span className={`bookmark-manager-disclosure-icon ${collapsedBookmarkFolderIds.includes(item.id) ? '' : 'expanded'}`}>
-                <IconArrowRight size="small" />
-              </span>
-            </button>
-          ) : (
-            <span className="bookmark-manager-disclosure placeholder" aria-hidden="true" />
-          )}
-          <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getResolvedBookmarkDisplayIcon(item)} item={item} />
-          <div className="bookmark-manager-body">
-            <span className="bookmark-manager-title" title={item.title || item.url || ''}>
-              {item.title || item.url || '未命名'}
-            </span>
-            <span className="bookmark-manager-meta" title={item.kind === 'folder' ? '' : item.url || ''}>
-              {getBookmarkManagerMeta(item)}
-            </span>
-          </div>
-          <span className="bookmark-manager-actions">
-            {item.kind === 'folder' ? (
-              <>
-                <button
-                  type="button"
-                  className="bookmark-manager-action"
-                  onClick={() => openBookmarkCreate('url', item.id)}
-                >
-                  新建书签
-                </button>
-                <button
-                  type="button"
-                  className="bookmark-manager-action"
-                  onClick={() => openBookmarkCreate('folder', item.id)}
-                >
-                  新建文件夹
-                </button>
-              </>
-            ) : null}
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              disabled={index === 0}
-              onClick={() => {
-                void moveBookmarkInManager(item, items, index, 'up', parentId);
-              }}
-            >
-              上移
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              disabled={index >= items.length - 1}
-              onClick={() => {
-                void moveBookmarkInManager(item, items, index, 'down', parentId);
-              }}
-            >
-              下移
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              onClick={() => openBookmarkEdit(item)}
-            >
-              编辑
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action danger"
-              onClick={() => {
-                void removeBookmark(item);
-              }}
-            >
-              删除
-            </button>
-          </span>
-        </div>
-        {item.children?.length && !collapsedBookmarkFolderIds.includes(item.id)
-          ? renderBookmarkManagerRows(item.children, depth + 1, item.id)
-          : null}
-      </React.Fragment>
-    ));
-  };
-
   const downloadPreferenceKey = agentOwnerScope
     ? JSON.stringify(['browser-download-directory', agentOwnerScope.backendScope, agentOwnerScope.accountScope, libraryId])
     : null;
@@ -2820,6 +1707,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   };
   const primaryWindowProps: WorkspaceWindowProps = { owner: workspace, windowId: 'main', files: tabs,
     panels: systemWorkspaceTabItems, onCloseContents: closeContents, onSelect: onSelectContent, onContextMenu: openWorkspaceTabContextMenu };
+  const recentId = panelTabId('recent');
+  const renderRecentFiles = (windowId: string, active: boolean) => (
+    <RecentFilesPage libraryId={libraryId} accountScope={fileLabels.accountScope} backendScope={backendScope}
+      active={active} onOpen={nodeId => openWorkspaceNodePreview(nodeId, windowId, 'recent')} />
+  );
   const setAuxToolbar = React.useCallback((id: string, node: HTMLDivElement | null) => {
     setAuxToolbars(state => {
       if (state[id] === node || (!state[id] && !node)) return state;
@@ -2876,6 +1768,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             onCreateFileLabel={fileLabels.accountScope ? createFileLabel : undefined}
             fileLabelScope={fileLabels.accountScope ? fileLabels.scopeKey : undefined}
             onRefreshFileLabels={refreshFileLabels}
+            onRefreshOpenPreviews={refreshOpenPreviews}
+            auxiliaryWindows={auxiliaryFileWindows}
             quickFileLabels={fileLabels.quickLabels}
             onToggleQuickFileLabel={toggleQuickFileLabel}
             onRootNodeIdChange={setTreeRootNodeId}
@@ -2884,22 +1778,26 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             }}
             onOpenFileInBrowser={handleOpenFileInBrowser}
             browserModeOpen={browserModeOpen}
-            trailingContent={fileLabels.accountScope && (
-              <FileLabelSidebar
-                key={fileLabels.scopeKey}
-                libraryId={libraryId}
-                labels={fileLabels.labels}
-                activeLabelId={fileLabelResultsActive ? activeFileLabel?.id ?? null : null}
-                onSelect={openFileLabelResults}
-                onReorder={fileLabels.reorderLabel}
-                onCreate={createFileLabel}
-                onRename={renameLabel}
-                onProperties={showLabelProperties}
-                onDelete={confirmDeleteLabel}
-                hasMore={fileLabels.hasMore}
-                onLoadMore={fileLabels.loadMore}
-              />
-            )}
+            trailingSections={<>
+              <DirectorySectionAction title={recentTitle}
+                active={isFileWorkspaceActive && (!mainGroup || mainContentId === recentId)} onOpen={openRecentFiles} />
+              {fileLabels.accountScope && (
+                <FileLabelSidebar
+                  key={fileLabels.scopeKey}
+                  libraryId={libraryId}
+                  labels={fileLabels.labels}
+                  activeLabelId={fileLabelResultsActive ? activeFileLabel?.id ?? null : null}
+                  onSelect={openFileLabelResults}
+                  onReorder={fileLabels.reorderLabel}
+                  onCreate={createFileLabel}
+                  onRename={renameLabel}
+                  onProperties={showLabelProperties}
+                  onDelete={confirmDeleteLabel}
+                  hasMore={fileLabels.hasMore}
+                  onLoadMore={fileLabels.loadMore}
+                />
+              )}
+            </>}
           />
         </SidePanelTree>
 
@@ -2917,21 +1815,21 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               onClick={() => openPanelTab('uploads')}
               title="上传中心"
             >
-              <OutlineIcon name="upload" variant="rounded" />
+              {systemWorkspaceMeta.uploads.icon}
             </button>
             <button
               className="footer-btn"
               onClick={() => openPanelTab('recycle-bin')}
               title="回收站"
             >
-              <OutlineIcon name="trash" variant="rounded" />
+              {systemWorkspaceMeta['recycle-bin'].icon}
             </button>
             <button
               className="footer-btn"
               onClick={() => openPanelTab('settings')}
               title="设置"
             >
-              <OutlineIcon name="settings" variant="rounded" />
+              {systemWorkspaceMeta.settings.icon}
             </button>
           </div>
           <div className="footer-right">
@@ -2956,6 +1854,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       </SidePanel>
 
       <ContentArea ref={workspace.primaryContentRef}>
+        {incomingFileTab}
         <ContentToolbar className="primary-content-toolbar">
           <div className="toolbar-left">
             <button
@@ -3023,108 +1922,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           </div>
           <div className="toolbar-spacer">
             {browserModeOpen ? (
-              <div
-                ref={browserTabsListRef}
-                className={`browser-tabs-list ${browserTabsScrollMode ? 'scroll-mode' : ''}`}
-                onWheelCapture={handleBrowserTabsWheel}
-              >
-                {browserTabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    className={`browser-tab-btn ${tab.id === activeBrowserTabId ? 'active' : ''}${draggingBrowserTabId === tab.id ? ' dragging' : ''}${browserTabDropTarget?.tabId === tab.id && browserTabDropTarget.position === 'before' && draggingBrowserTabId !== tab.id ? ' drop-before' : ''}${browserTabDropTarget?.tabId === tab.id && browserTabDropTarget.position === 'after' && draggingBrowserTabId !== tab.id ? ' drop-after' : ''}`}
-                    aria-busy={tab.isLoading || undefined}
-                    ref={(element) => {
-                      if (element) {
-                        browserTabButtonRefMap.current.set(tab.id, element);
-                      } else {
-                        browserTabButtonRefMap.current.delete(tab.id);
-                      }
-                    }}
-                    onMouseDown={(event) => {
-                      if (event.button !== 0) {
-                        return;
-                      }
-                      pendingBrowserTabDragRef.current = {
-                        started: false,
-                        tabId: tab.id,
-                      };
-                      setBrowserTabDropTarget(null);
-                      detachBrowserTabDragListeners();
-
-                      const handleMouseMove = (moveEvent: MouseEvent) => {
-                        const pending = pendingBrowserTabDragRef.current;
-                        if (!pending || pending.tabId !== tab.id) {
-                          return;
-                        }
-                        if (!pending.started) {
-                          if (Math.abs(moveEvent.clientX - event.clientX) < 6) {
-                            return;
-                          }
-                          pending.started = true;
-                          setDraggingBrowserTabId(tab.id);
-                          browserTabClickBlockUntilRef.current = Date.now() + 180;
-                        }
-                        setBrowserTabDropTarget(resolveBrowserTabDropTarget(moveEvent.clientX, tab.id));
-                      };
-
-                      const handleMouseUp = (upEvent: MouseEvent) => {
-                        const pending = pendingBrowserTabDragRef.current;
-                        if (pending?.started) {
-                          const finalDropTarget = resolveBrowserTabDropTarget(upEvent.clientX, tab.id);
-                          if (finalDropTarget) {
-                            reorderBrowserTabList(tab.id, finalDropTarget.tabId, finalDropTarget.position);
-                          }
-                        }
-                        clearBrowserTabDragState();
-                      };
-
-                      browserTabMouseMoveListenerRef.current = handleMouseMove;
-                      browserTabMouseUpListenerRef.current = handleMouseUp;
-                      window.addEventListener('mousemove', handleMouseMove);
-                      window.addEventListener('mouseup', handleMouseUp);
-                    }}
-                    onClick={() => {
-                      if (Date.now() < browserTabClickBlockUntilRef.current) {
-                        return;
-                      }
-                      activateBrowserTab(tab.id);
-                    }}
-                  >
-                    <BrowserTabVisual cacheOwnerKey={faviconCacheOwnerKey} tab={tab} />
-                    <span className="browser-tab-title">{tab.title || tab.url || '新标签页'}</span>
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      className="browser-tab-close"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        closeBrowserTab(tab.id);
-                      }}
-                      onMouseDown={(event) => {
-                        event.stopPropagation();
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          closeBrowserTab(tab.id);
-                        }
-                      }}
-                    >
-                      <IconClose />
-                    </span>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="browser-tabs-add"
-                  onClick={createAndActivateBrowserTab}
-                  title="新建浏览器标签"
-                >
-                  <IconPlus />
-                </button>
-              </div>
+              <BrowserTabRail {...browserRailProps('main')} />
             ) : null}
           </div>
           <div className="toolbar-right">
@@ -3176,111 +1974,16 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           <WorkspaceRail {...primaryWindowProps} />}
         {browserModeOpen && !activeBrowserTabIsSettings ? (
           <>
-            <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label="浏览器工具栏">
-              <div className="toolbar-left">
-                <button
-                  type="button"
-                  className="toolbar-action-btn"
-                  onClick={handleBrowserBack}
-                  title="后退"
-                  disabled={!activeBrowserTab?.canGoBack}
-                >
-                  <OutlineIcon name="back" />
-                </button>
-                <button
-                  type="button"
-                  className="toolbar-action-btn"
-                  onClick={handleBrowserForward}
-                  title="前进"
-                  disabled={!activeBrowserTab?.canGoForward}
-                >
-                  <OutlineIcon name="forward" />
-                </button>
-                <button
-                  type="button"
-                  className="toolbar-action-btn"
-                  onClick={handleToolbarRefresh}
-                  title="刷新网页"
-                >
-                  <OutlineIcon name="refresh" />
-                </button>
-              </div>
-              <div className="toolbar-spacer">
-                <form className="toolbar-browser-form" onSubmit={handleBrowserSubmit}>
-                  <input
-                    className="toolbar-browser-input"
-                    value={browserInput}
-                    onChange={(event) => setBrowserInput(event.target.value)}
-                    placeholder="输入网址后回车"
-                    spellCheck={false}
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                  />
-                </form>
-              </div>
-              <div className="toolbar-right">
-                <button
-                  type="button"
-                  className="toolbar-action-btn"
-                  onClick={toggleActiveBookmark}
-                  title={bookmarkMatch.matched ? '取消收藏' : '加入书签栏'}
-                  aria-pressed={bookmarkMatch.matched}
-                  disabled={!String(activeBrowserTab?.url || '').trim()}
-                >
-                  <OutlineIcon name="star" selected={bookmarkMatch.matched} />
-                </button>
-                <span ref={setDownloadButtonHost} style={{ display: 'contents' }} />
-                <button
-                  type="button"
-                  className={`toolbar-action-btn ${browserResourcePanelVisible ? 'is-active' : ''}`}
-                  onClick={toggleBrowserResourcePanel}
-                  title={browserResourcePanelVisible ? '折叠资源捕获面板' : '展开资源捕获面板'}
-                  aria-label={browserResourcePanelVisible ? '折叠资源捕获面板' : '展开资源捕获面板'}
-                >
-                  <OutlineIcon name="activity" selected={browserResourcePanelVisible} />
-                </button>
-                <button
-                  type="button"
-                  className="toolbar-action-btn"
-                  onClick={openBrowserSettings}
-                  title="浏览器设置"
-                  aria-label="浏览器设置"
-                >
-                  <OutlineIcon name="settings" />
-                </button>
-              </div>
-            </ContentToolbar>
+            <BrowserNavigationBar tab={activeBrowserTab} input={browserInput} onInput={setBrowserInput}
+              onSubmit={submitBrowserDraft} onReload={handleToolbarRefresh}>
+              <BrowserToolbarActions key={activeBrowserTabId} tab={activeBrowserTab} bookmark={bookmarkMatch}
+                onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
+                captureVisible={browserResourcePanelVisible} onToggleCapture={toggleBrowserResourcePanel}
+                onSettings={() => openBrowserSettings()} />
+            </BrowserNavigationBar>
             {bookmarkBarVisible && !activeBrowserTab?.url ? (
-              <BookmarkToolbar
-                ref={bookmarkToolbarRef}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  setBookmarkContextMenu({ item: null, x: event.clientX, y: event.clientY });
-                }}
-              >
-                <div ref={bookmarkBarListRef} className="bookmark-bar-list">
-                  {visibleBookmarks.map((item) => renderBookmarkButton(item))}
-                </div>
-                {overflowBookmarks.length ? (
-                  <Popover
-                    trigger="click"
-                    showArrow={false}
-                    position="bottomRight"
-                    spacing={6}
-                    getPopupContainer={getAppPopupContainer}
-                    content={
-                      <ContextMenu
-                        items={buildBookmarkFolderMenuItems(overflowBookmarks)}
-                        className="directory-context-menu bookmark-folder-context-menu"
-                      />
-                    }
-                  >
-                    <button type="button" className="bookmark-more-btn" title="更多书签">
-                      <IconMore />
-                    </button>
-                  </Popover>
-                ) : null}
-              </BookmarkToolbar>
+              <BrowserBookmarkBar key={activeBrowserTabId} {...sharedBookmarkBar} ownerDocument={document} onOpen={openBookmarkURL}
+                currentPage={{ url: browserInput, title: activeBrowserTab?.title, iconSourceUrl: activeBrowserTab?.iconSourceUrl }} />
             ) : null}
           </>
         ) : null}
@@ -3304,7 +2007,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         ) : null}
         <ContentBody>
           <div className={`workspace-pane ${isFileWorkspaceActive ? 'active' : 'inactive'}`} aria-hidden={!isFileWorkspaceActive}>
-            <WorkspaceWindowBody {...primaryWindowProps} empty={<WelcomeView />} />
+            <WorkspaceWindowBody {...primaryWindowProps} empty={isFileWorkspaceActive && renderRecentFiles('main', true)} />
           </div>
           <div hidden style={{ display: 'none' }} ref={workspace.surfaces.setParking} />
           <AppMain hideTabsBar presentation={{ visible: visibleContents, render: renderSurface }} />
@@ -3313,13 +2016,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               <BrowserWorkspace>
                 <BrowserWorkspaceMain>
                   {activeBrowserTabIsSettings ? (
-                    <BrowserSettingsWorkspace
-                      section={browserSettingsSection}
-                      onSectionChange={setBrowserSettingsSection}
-                    />
+                    renderBrowserSettings(activeBrowserTab!.id)
                   ) : (
                     <EmbeddedBrowserPanel
                       ref={browserRef}
+                      openedTabs={openedBrowserViews.current}
                       activeTabId={activeBrowserTabId}
                       boundsSyncDurationMs={SIDE_PANEL_COLLAPSE_ANIMATION_MS}
                       boundsSyncSignal={sidePanelMotionSyncSignal}
@@ -3338,21 +2039,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   )}
                 </BrowserWorkspaceMain>
                 {browserResourcePanelVisible && !activeBrowserTabIsSettings ? (
-                  <BrowserWorkspaceAside
-                    ref={browserResourcePanelRef}
-                    style={{ width: `${browserResourcePanelWidth}px` }}
-                  >
-                    <BrowserWorkspaceAsideResizeHandle
-                      onMouseDown={handleBrowserResourcePanelResizeMouseDown}
-                    />
-                    <EmbeddedBrowserResourcePanel
-                      activeTabId={activeBrowserTabId}
-                      currentPageUrl={activeBrowserTab?.url ?? ''}
-                      onOpenHlsDownloadWorkspace={openHlsDownloadWorkspace}
-                      onOpenMpdDownloadWorkspace={openMpdDownloadWorkspace}
-                      onOpenMediaProcessing={openMediaProcessingWorkspace}
-                    />
-                  </BrowserWorkspaceAside>
+                  <BrowserCaptureAside width={browserResourcePanelWidth}
+                    onResize={width => { setBrowserResourcePanelWidth(width); saveBrowserResourcePanelWidth(libraryId, width); }}
+                    activeTabId={activeBrowserTabId} currentPageUrl={activeBrowserTab?.url ?? ''}
+                    onOpenHlsDownloadWorkspace={openHlsDownloadWorkspace} onOpenMpdDownloadWorkspace={openMpdDownloadWorkspace}
+                    onOpenMediaProcessing={openMediaProcessingWorkspace} />
                 ) : null}
               </BrowserWorkspace>
             </div>
@@ -3394,7 +2085,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               />
             </div>
           ) : null}
-          {panelTabs.filter(tab => !isLabelTab(tab)).map(view =>
+          {panelTabs.includes('recent') && renderSurface(recentId, renderRecentFiles(
+            locateWorkspaceTab(workspace.layout, recentId)?.windowId ?? 'main', visibleContents.has(recentId),
+          ))}
+          {panelTabs.filter(tab => tab !== 'recent' && !isLabelTab(tab)).map(view =>
             <React.Fragment key={panelTabId(view)}>{renderSurface(panelTabId(view),
               <RetainedWorkspacePane active={visibleContents.has(panelTabId(view))}>
                 <SystemWorkspace activeView={view as SystemWorkspaceView} libraryId={libraryId}
@@ -3411,13 +2105,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
               const toolbar = toolbarForContent(id);
               return <React.Fragment key={id}>{renderSurface(id, <RetainedWorkspacePane active={visible}>
                 <FileLabelResults
+                  transfers={labelSessions}
                   libraryId={libraryId}
                   accountScope={fileLabels.accountScope}
                   label={label}
                   revision={fileLabels.revision}
                   renderToolbar={controls => visible && toolbar && createPortal(controls, toolbar)}
-                  onOpen={node => openFileLabelPreview(node.id, windowId)}
-                  onNavigate={cancelLabelPreview}
+                  onOpen={node => openWorkspaceNodePreview(node.id, windowId)}
+                  onNavigate={() => { pendingNodePreviews.current.delete(windowId); }}
                   onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
                   onRemove={node => fileLabels.removeLabel(node.id, label.id)}
                 />
@@ -3426,6 +2121,22 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           </FileLabelDisplayPreferences>}
         </ContentBody>
       </ContentArea>
+      {browserWindows.windowIds.map(windowId => {
+        const target = browserWindows.auxiliary.current.get(windowId)?.window;
+        if (!target || target.closed) return null;
+        const rail = browserRailProps(windowId);
+        return <AuxiliaryBrowserWindow key={windowId} target={target} windowId={windowId} libraryId={libraryId}
+          rail={rail} openedTabs={openedBrowserViews.current} normalizeUrl={normalizeBrowserUrl}
+          onNavigate={(id, url) => applyBrowserTabUpdate(id, tab => ({ ...tab, url }))}
+          pendingFileOpen={rail.activeId ? pendingBrowserFileOpenByTabId[rail.activeId] : undefined}
+          onFileHandled={clearPendingBrowserFileOpen}
+          bookmarkBar={sharedBookmarkBar} onBookmark={changeBrowserBookmark} onSettings={() => openBrowserSettings(windowId)}
+          downloadPreferenceKey={downloadPreferenceKey} onRevealDownload={target => {
+            controlWorkspaceTabWindow('main', 'focus');
+            revealBrowserDownload(target);
+          }}
+          rootNodeId={treeRootNodeId} settings={rail.activeId ? renderBrowserSettings(rail.activeId) : null} />;
+      })}
       {workspace.windowIds.map(id => {
         const win = workspace.auxiliary.current.get(id)?.window;
         if (!win || win.closed) return null;
@@ -3449,125 +2160,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       {fileLabelManagementFallback}
       {/* Electron applies app regions in document order, so this guard follows the toolbar. */}
       <TitlebarSidePanelToggleDragGuard aria-hidden="true" />
-      {bookmarkContextMenu ? (
-        <BookmarkContextMenuLayer
-          style={{ left: bookmarkContextMenu.x, top: bookmarkContextMenu.y }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <ContextMenu
-            items={buildBookmarkContextMenuItems(bookmarkContextMenu.item)}
-            className="directory-context-menu"
-            onItemClick={closeBookmarkContextMenu}
-          />
-        </BookmarkContextMenuLayer>
-      ) : null}
-      <Modal
-        title={
-          bookmarkEditDraft?.item
-            ? (bookmarkEditDraft.kind === 'folder' ? '编辑文件夹' : '编辑书签')
-            : (bookmarkEditDraft?.kind === 'folder' ? '新建文件夹' : '新建书签')
-        }
-        visible={Boolean(bookmarkEditDraft)}
-        onCancel={() => setBookmarkEditDraft(null)}
-        onOk={() => {
-          void saveBookmarkEditDraft();
-        }}
-        okText="保存"
-        cancelText="取消"
-      >
-        {bookmarkEditDraft ? (
-          <form
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void saveBookmarkEditDraft();
-            }}
-          >
-            <Input
-              value={bookmarkEditDraft.title}
-              placeholder="名称"
-              onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, title: value } : draft)}
-            />
-            <Select
-              value={bookmarkEditDraft.parentId == null ? ROOT_BOOKMARK_PARENT_VALUE : String(bookmarkEditDraft.parentId)}
-              onChange={(value) => {
-                const nextValue = String(value);
-                setBookmarkEditDraft((draft) => draft ? {
-                  ...draft,
-                  parentId: nextValue === ROOT_BOOKMARK_PARENT_VALUE ? null : Number(nextValue),
-                } : draft);
-              }}
-            >
-              {bookmarkParentOptions.map((option) => (
-                <Select.Option key={option.value} value={option.value}>
-                  {option.label}
-                </Select.Option>
-              ))}
-            </Select>
-            {bookmarkEditDraft.kind === 'url' ? (
-              <>
-                <Input
-                  value={bookmarkEditDraft.url}
-                  placeholder="网址"
-                  onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, url: value } : draft)}
-                />
-                <Input
-                  value={bookmarkEditDraft.iconUrl}
-                  placeholder="图标地址"
-                  onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, iconUrl: value } : draft)}
-                />
-              </>
-            ) : null}
-          </form>
-        ) : null}
-      </Modal>
-      <Modal
-        title="书签管理"
-        visible={bookmarkManagerOpen}
-        onCancel={() => setBookmarkManagerOpen(false)}
-        footer={null}
-        width={860}
-      >
-        <BookmarkManagerContent>
-          <div className="bookmark-manager-toolbar">
-            <div className="bookmark-manager-toolbar-actions">
-              <button
-                type="button"
-                className="bookmark-manager-action"
-                onClick={() => openBookmarkCreate('url')}
-              >
-                新建书签
-              </button>
-              <button
-                type="button"
-                className="bookmark-manager-action"
-                onClick={() => openBookmarkCreate('folder')}
-              >
-                新建文件夹
-              </button>
-            </div>
-            <div className="bookmark-manager-toolbar-right">
-              <button
-                type="button"
-                className="bookmark-manager-action"
-                onClick={expandAllBookmarkFolders}
-                disabled={!bookmarkFolderIds.length || collapsedBookmarkFolderIds.length === 0}
-              >
-                展开全部
-              </button>
-              <button
-                type="button"
-                className="bookmark-manager-action"
-                onClick={collapseAllBookmarkFolders}
-                disabled={!bookmarkFolderIds.length || collapsedBookmarkFolderIds.length === bookmarkFolderIds.length}
-              >
-                收起全部
-              </button>
-            </div>
-          </div>
-          {renderBookmarkManagerRows(bookmarks)}
-        </BookmarkManagerContent>
-      </Modal>
       <BrowserWorkspaceDownloads
         libraryId={libraryId}
         preferenceKey={downloadPreferenceKey}

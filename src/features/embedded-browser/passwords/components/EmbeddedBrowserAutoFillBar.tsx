@@ -1,5 +1,5 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Toast } from '@douyinfe/semi-ui'
 import { IconClose } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
 import { requestAutoFillPassword } from '../services/embedded-browser-password.api'
@@ -21,6 +21,7 @@ export default function EmbeddedBrowserAutoFillBar({
   onDismiss,
   onUsernameFilled,
 }: EmbeddedBrowserAutoFillBarProps) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [switching, setSwitching] = React.useState(false)
   const autoDismissTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const interactedRef = React.useRef(false)
@@ -58,7 +59,7 @@ export default function EmbeddedBrowserAutoFillBar({
     } finally {
       setSwitching(false)
     }
-  }, [tabId, cancelAutoDismiss, onUsernameFilled])
+  }, [Toast, tabId, cancelAutoDismiss, onUsernameFilled])
 
   const otherAccounts = alternatives.filter((a) => a.username !== filledUsername)
 

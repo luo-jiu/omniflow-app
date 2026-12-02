@@ -134,6 +134,29 @@ export function moveWorkspaceTab(layout: WorkspaceTabLayout, groupId: string, ta
   return withWindow(next, targetWindowId, { tabs: targetTabs, activeId: tab.id });
 }
 
+/** Undo this drag while retaining other windows' edits and closures during an asynchronous drop. */
+export function restoreDraggedWorkspaceTab(
+  current: WorkspaceTabLayout, original: WorkspaceTabLayout, groupId: string,
+  dragSelections: ReadonlyMap<string, string | null>,
+) {
+  const start = locateWorkspaceTab(original, groupId);
+  const end = locateWorkspaceTab(current, groupId);
+  if (!start || !end || end.tab.id !== groupId) return current;
+  const targetId = current.windows[start.windowId] ? start.windowId : MAIN_WORKSPACE_WINDOW;
+  const targetIds = new Set(current.windows[targetId].tabs.map(tab => tab.id));
+  const oldTabs = original.windows[start.windowId].tabs;
+  const index = oldTabs.indexOf(start.tab);
+  const before = targetId === start.windowId ? oldTabs.slice(index + 1).find(tab => targetIds.has(tab.id)) : null;
+  let restored = moveWorkspaceTab(current, groupId, targetId, before?.id ?? null);
+  for (const [id, selectedByDrag] of dragSelections) {
+    const live = current.windows[id];
+    if (!live || (targetId !== start.windowId && id === targetId)) continue;
+    const preferred = live.activeId === selectedByDrag ? original.windows[id]?.activeId : live.activeId;
+    if (preferred) restored = activateWorkspaceTab(restored, id, preferred);
+  }
+  return restored;
+}
+
 /** Commit relative order only if the moved group ended in its original rail and passed a neighbour. */
 export function completedWorkspaceTabOrder(before: WorkspaceTabLayout, after: WorkspaceTabLayout, windowId: string, groupId: string): string[] | null {
   const original = before.windows[windowId]?.tabs;

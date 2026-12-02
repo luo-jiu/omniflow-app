@@ -65,7 +65,13 @@ export interface StorageDistributionEntry {
 }
 
 export interface StorageDistributionResult {
-  byProvider: StorageDistributionEntry[];
+  byProvider: Array<{
+    provider: string;
+    file_count?: number;
+    total_bytes?: number;
+    fileCount?: number;
+    totalBytes?: number;
+  }>;
 }
 
 interface IpcHttpResponse<T = unknown> {
@@ -207,5 +213,14 @@ export async function getStorageDistribution(
     `/v1/libraries/${libraryId}/storage-distribution?nodeId=${nodeId}`,
     { method: 'GET' },
   );
-  return Array.isArray(res?.byProvider) ? res.byProvider : [];
+  if (!Array.isArray(res?.byProvider)) throw new Error('存储分布数据异常');
+  return res.byProvider.map(row => {
+    const fileCount = row?.fileCount ?? row?.file_count;
+    const totalBytes = row?.totalBytes ?? row?.total_bytes;
+    if (typeof row?.provider !== 'string' || typeof fileCount !== 'number' || !Number.isSafeInteger(fileCount) || fileCount < 0
+      || typeof totalBytes !== 'number' || !Number.isSafeInteger(totalBytes) || totalBytes < 0) {
+      throw new Error('存储分布数据异常');
+    }
+    return { provider: row.provider, fileCount, totalBytes };
+  });
 }

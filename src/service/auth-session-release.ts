@@ -1,3 +1,4 @@
+import { flushWindowTextDrafts } from '@/features/file-viewer/services/text-edit-lease';
 import { auth } from '@/utils/auth';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 
@@ -101,6 +102,7 @@ export function listenAuthSessionCleared(listener: () => void) {
 export async function clearAuthSessionAndDisposeWorkspaces(options: ClearAuthSessionOptions = {}) {
   const reason = options.reason || 'auth session cleared';
   disposeAuthSessionRuntimes();
+  await flushWindowTextDrafts();
   await disposeWorkspaces(reason);
   clearAuthState();
   if (options.redirectToLogin) {

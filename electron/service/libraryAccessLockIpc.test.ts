@@ -52,7 +52,10 @@ it('scopes the successful device proof, revokes the grant on screen lock and dis
   Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'darwin' });
   const { contents, window } = createWindow();
   const event = { sender: contents, senderFrame: contents.mainFrame } as unknown as IpcMainInvokeEvent;
-  const broker = registerLibraryAccessLockIpc(() => window, base);
+  const peer = createWindow();
+  const peerEvent = { sender: peer.contents, senderFrame: peer.contents.mainFrame } as unknown as IpcMainInvokeEvent;
+  const registered = [window, peer.window];
+  const broker = registerLibraryAccessLockIpc(sender => registered.find(win => win.webContents === sender) ?? null, base, undefined, () => registered);
   const verify = () => mocks.ipc.get('library-access:verify')!(event, owner, 'unlock');
   const accessPath = `${base}/v1/libraries/42/access-lock`;
   let revoked = false;
@@ -86,6 +89,7 @@ it('scopes the successful device proof, revokes the grant on screen lock and dis
     expect(broker.headerFor(event, libraryUrl, { ...ownerHeaders, username: 'someone-else' })).toBeUndefined();
     expect(broker.headerFor(event, 'https://other.fixture.invalid/api/v1/libraries/42', ownerHeaders)).toBeUndefined();
     expect(broker.headerFor(event, 'https://api.fixture.invalid/outside/v1/libraries/42', ownerHeaders)).toBeUndefined();
+    expect(broker.headerFor(peerEvent, libraryUrl, ownerHeaders)).toEqual([grantHeader, grant]);
     const { contents: foreign } = createWindow();
     const foreignEvent = { sender: foreign, senderFrame: foreign.mainFrame } as unknown as IpcMainInvokeEvent;
     expect(broker.headerFor(foreignEvent, libraryUrl, ownerHeaders)).toBeUndefined();
@@ -106,6 +110,8 @@ it('scopes the successful device proof, revokes the grant on screen lock and dis
     expect(signal?.aborted).toBe(true);
     expect(revoked).toBe(true);
     expect(contents.send).toHaveBeenCalledWith('library-access:relock', [owner.libraryId]);
+    expect(peer.contents.send).toHaveBeenCalledWith('library-access:relock', [owner.libraryId]);
+    expect(broker.headerFor(peerEvent, libraryUrl, ownerHeaders)).toBeUndefined();
     expect(broker.headerFor(event, libraryUrl, ownerHeaders)).toBeUndefined();
 
     finishSigning('fixture-signature');
@@ -114,6 +120,37 @@ it('scopes the successful device proof, revokes the grant on screen lock and dis
     mocks.power.get('unlock-screen')!();
     await expect(mocks.ipc.get('library-access:status')!(event, owner)).resolves.toMatchObject({ unlocked: false });
     expect(broker.headerFor(event, libraryUrl, ownerHeaders)).toBeUndefined();
+  } finally {
+    await broker.clear();
+  }
+});
+
+it('selects grants for both copy endpoints even after the ordinary header limit is reached', async () => {
+  Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'darwin' });
+  const { contents, window } = createWindow();
+  const event = { sender: contents, senderFrame: contents.mainFrame } as unknown as IpcMainInvokeEvent;
+  const broker = registerLibraryAccessLockIpc(() => window, base);
+  const token = (id: number) => String(id).padStart(43, 'A');
+  mocks.sign.mockResolvedValue('fixture-signature');
+  mocks.fetch.mockImplementation(async url => {
+    if (url.endsWith('/challenge')) return Response.json({ data: { challengeId: 'c', challenge: challenge.toString('base64') } });
+    if (url.endsWith('/unlock')) return new Response(null, { status: 204 });
+    const match = url.match(/libraries\/(\d+)\/access-lock\/verify$/);
+    if (!match) throw new Error(`Unexpected mock request: ${url}`);
+    return Response.json({ data: { accessLocked: true, unlockToken: token(Number(match[1])), expiresAt: new Date(Date.now() + 300_000).toISOString() } });
+  });
+  try {
+    for (let id = 40; id <= 57; id++) {
+      await mocks.ipc.get('library-access:verify')!(event, { ...owner, libraryId: id, ...(id > 40 && { context: 'picker-target' }) }, 'unlock');
+    }
+    expect(broker.headerFor(event, `${base}/v1/nodes/335`, ownerHeaders)?.[1].split(',')).toContain(token(40));
+    expect(broker.headerFor(event, `${base}/v1/nodes/library/41/root`, ownerHeaders)).toEqual([grantHeader, token(41)]);
+    expect(broker.headerFor(event, `${base}/v1/nodes/555/children?libraryId=41`, ownerHeaders)).toEqual([grantHeader, token(41)]);
+    for (const url of [`${base}/v1/nodes/882/copy`, `${base}/v1/nodes/move/batch`]) {
+      expect(broker.headerFor(event, url, ownerHeaders, JSON.stringify({ libraryId: 40, targetLibraryId: 41 })))
+        .toEqual([grantHeader, [token(40), token(41)].join(',')]);
+      expect(broker.headerFor(event, url, ownerHeaders, JSON.stringify({ libraryId: 41 }))).toEqual([grantHeader, token(41)]);
+    }
   } finally {
     await broker.clear();
   }

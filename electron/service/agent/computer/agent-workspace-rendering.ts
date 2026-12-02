@@ -26,7 +26,7 @@ interface Owner {
   cleanup: () => void;
 }
 interface WorkspaceRenderingDependencies {
-  getMainWindow(): WorkspaceWindow | null | undefined;
+  getMainWindow(sender: WorkspaceContents): WorkspaceWindow | null | undefined;
   keepOwnerRendering(contentsId: number): () => void;
   createId?: () => string;
 }
@@ -50,7 +50,7 @@ export function createAgentWorkspaceRendering(dependencies: WorkspaceRenderingDe
   const owners = new Map<number, Owner>();
   let shuttingDown = false;
   function trustedOwner(sender: WorkspaceContents): boolean {
-    const window = dependencies.getMainWindow();
+    const window = dependencies.getMainWindow(sender);
     return !!window && !window.isDestroyed() && !sender.isDestroyed()
       && window.webContents === sender && window.webContents.id === sender.id;
   }
@@ -147,10 +147,10 @@ export function createAgentWorkspaceRendering(dependencies: WorkspaceRenderingDe
   return Object.freeze({ register, unregister, releaseOwner, shutdown });
 }
 
-let getTrustedMainWindow: () => BrowserWindow | null = () => null;
-export function configureAgentWorkspaceRendering(getMainWindow: () => BrowserWindow | null): void {
+let getTrustedMainWindow: (sender: Electron.WebContents) => BrowserWindow | null = () => null;
+export function configureAgentWorkspaceRendering(getMainWindow: (sender: Electron.WebContents) => BrowserWindow | null): void {
   getTrustedMainWindow = getMainWindow;
 }
 export const agentWorkspaceRendering = createAgentWorkspaceRendering({
-  getMainWindow: () => getTrustedMainWindow(), keepOwnerRendering: agentRenderingLeases.keepOwnerRendering,
+  getMainWindow: sender => getTrustedMainWindow(sender as Electron.WebContents), keepOwnerRendering: agentRenderingLeases.keepOwnerRendering,
 });

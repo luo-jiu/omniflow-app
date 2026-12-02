@@ -9,17 +9,21 @@ const api = vi.hoisted(() => ({
   children: vi.fn(),
   detail: vi.fn(),
   root: vi.fn(),
+  list: vi.fn(),
+  status: vi.fn(),
+  verify: vi.fn(),
+  onRelock: vi.fn(),
 }));
 
 vi.mock('@/features/file-explorer/services/file.api', () => ({
-  fetchRepositories: async () => [{ id: 3, name: 'win', accessLocked: false }],
+  fetchRepositories: api.list,
   fetchNodeDetailById: api.detail,
   getChildrenByNodeId: api.children,
   getLibraryRootNodeId: api.root,
 }));
 
 vi.mock('@/service/library-access.api', () => ({
-  libraryAccessApi: { status: vi.fn(), verify: vi.fn(), canVerify: () => true },
+  libraryAccessApi: { status: api.status, verify: api.verify, onRelock: api.onRelock, canVerify: () => true },
 }));
 
 vi.mock('@/components/ui/compact-modal', () => ({
@@ -136,6 +140,7 @@ async function locate() {
 beforeEach(() => {
   vi.resetAllMocks();
   props = { displayMode: 'folders', libraryId, visible: true, onCancel, onConfirm };
+  api.list.mockResolvedValue([{ id: 3, name: 'win', accessLocked: false }]);
   api.root.mockResolvedValue(rootId);
   api.detail.mockImplementation(async (id: number) => [collection, nested].find(node => node.id === id));
   api.children.mockImplementation(async (id: number) => {
@@ -373,6 +378,56 @@ describe('file destination picker', () => {
     return { result };
   }
 
+  it.each([true, false])('reads a protected destination tree only with an existing grant (unlocked=%s)', async unlocked => {
+    api.list.mockResolvedValue([{ id: 3, name: 'win' }, { id: 4, name: '私有', accessLocked: true }]);
+    api.status.mockImplementation(async id => ({ unlocked: id === 3 || unlocked, supported: true }));
+    api.root.mockImplementation(async id => id === 4 ? 40 : rootId);
+    const target = { id: 41, parentId: 40, libraryId: 4, type: 'dir', name: '备份' };
+    api.children.mockImplementation(async id => id === 40 ? [target] : []);
+    await mount();
+    const { result } = await open('copy', rootId);
+    await typePath('私有:///备份');
+    await locate();
+    expect(api.status.mock.calls).toEqual([[4, 'picker-target']]);
+    expect(api.verify).not.toHaveBeenCalled();
+    if (unlocked) {
+      expect(row('备份').props['aria-selected']).toBe(true);
+      expect(api.root).toHaveBeenCalledWith(4);
+      expect(api.children).toHaveBeenCalledWith(40, 4);
+      await confirm();
+      expect(await result).toEqual({ id: 41, libraryId: 4, pathLabel: '私有:///备份' });
+    } else {
+      expect(textContent(displayedPath())).toBe('/备份');
+      expect(findRow('备份')).toBeUndefined();
+      expect(api.root).not.toHaveBeenCalledWith(4);
+      expect(api.children).not.toHaveBeenCalledWith(40, 4);
+      await act(async () => renderer!.root.findByType(LibraryNodePickerModal).props.onCancel());
+      expect(await result).toBeNull();
+    }
+  });
+
+  it('hides a relocked target and preserves its selected directory through authentication', async () => {
+    api.list.mockResolvedValue([{ id: 3, name: 'win' }, { id: 4, name: '私有', accessLocked: true }]);
+    let unlocked = true;
+    api.status.mockImplementation(async id => ({ unlocked: id === 3 || unlocked, supported: true }));
+    api.root.mockImplementation(async id => id === 4 ? 40 : rootId);
+    const target = { id: 41, parentId: 40, libraryId: 4, type: 'dir', name: '备份' };
+    api.children.mockImplementation(async id => id === 40 ? [target] : []);
+    await mount();
+    const { result } = await open('copy', rootId);
+    await typePath('私有:///');
+    await locate();
+    await select('备份');
+    unlocked = false;
+    await act(async () => api.onRelock.mock.calls[0][0]([4]));
+    expect(findRow('备份')).toBeUndefined();
+    expect(textContent(displayedPath())).toBe('/备份');
+    api.verify.mockResolvedValueOnce({ unlocked: true });
+    await confirm();
+    expect(api.verify.mock.calls).toEqual([[4, 'unlock', 'picker-target']]);
+    expect(await result).toEqual({ id: 41, libraryId: 4, pathLabel: '私有:///备份' });
+  });
+
   it('starts at the source folder, blocks a no-op move, and accepts the root by ID', async () => {
     await mount();
     const { result } = await open('move', collection.id);
@@ -385,20 +440,20 @@ describe('file destination picker', () => {
     await act(async () => renderer!.root.findByProps({ 'aria-label': '选择仓库根目录' }).props.onClick());
     expect(confirmButton().props.disabled).toBe(false);
     await confirm();
-    expect(await result).toEqual({ id: rootId, pathLabel: '/' });
+    expect(await result).toEqual({ libraryId, id: rootId, pathLabel: '/' });
   });
 
   it('can copy into the same folder and can move from root into a child', async () => {
     await mount();
     const copy = await open('copy', collection.id);
     await confirm();
-    expect(await copy.result).toEqual({ id: collection.id, pathLabel: '/素材' });
+    expect(await copy.result).toEqual({ libraryId, id: collection.id, pathLabel: '/素材' });
 
     const move = await open('move', null);
     expect(confirmButton().props.disabled).toBe(true);
     await select(collection.name);
     await confirm();
-    expect(await move.result).toEqual({ id: collection.id, pathLabel: '/素材' });
+    expect(await move.result).toEqual({ libraryId, id: collection.id, pathLabel: '/素材' });
   });
 
   it.each(['copy', 'move'] as const)('preserves the chosen %s destination while switching between list and grid', async operation => {
@@ -423,7 +478,7 @@ describe('file destination picker', () => {
     expect(gridTile(nested.id).props['aria-pressed']).toBe(true);
     expect(api.children.mock.calls.filter(([id]) => id === collection.id)).toHaveLength(1);
     await confirm();
-    expect(await result).toEqual({ id: nested.id, pathLabel: '/素材/歌词' });
+    expect(await result).toEqual({ libraryId, id: nested.id, pathLabel: '/素材/歌词' });
   });
 
   it.each(['copy', 'move'] as const)('blocks the source folder and every descendant for %s', async operation => {
@@ -465,7 +520,7 @@ describe('file destination picker', () => {
     await select(sibling.name);
     expect(renderer!.root.findAllByProps({ role: 'status' })).toHaveLength(0);
     await confirm();
-    expect(await result).toEqual({ id: sibling.id, pathLabel: '/素材二' });
+    expect(await result).toEqual({ libraryId, id: sibling.id, pathLabel: '/素材二' });
   });
 
   it.each(['copy', 'move'] as const)('honors destination rules after navigating by path for %s', async operation => {
@@ -484,7 +539,7 @@ describe('file destination picker', () => {
     expect(confirmButton().props.disabled).toBe(false);
     expect(textContent(displayedPath())).toBe('整理');
     await confirm();
-    expect(await result).toEqual({ id: sibling.id, pathLabel: '/整理' });
+    expect(await result).toEqual({ libraryId, id: sibling.id, pathLabel: '/整理' });
   });
 
   it('cancels superseded requests, owner changes and dismissal without accepting stale actions', async () => {

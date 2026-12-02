@@ -85,3 +85,57 @@ it('drops a late read after the workspace closes and never interleaves requests'
   expect(refreshLabels).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('rechecks open previews after external moves and retries independently of the tree in a visible detached window', async () => {
+  documentState.hidden = true;
+  const hostDocument = Object.assign(new EventTarget(), { hidden: false });
+  const host = Object.assign(new EventTarget(), { closed: false, document: hostDocument }) as unknown as Window;
+  const readRevision = vi.fn().mockResolvedValue(versions);
+  const refreshTree = vi.fn().mockResolvedValue(true);
+  const refreshOpenPreviews = vi.fn().mockResolvedValue(true);
+  stop = watchLibraryTreeRevision({ readRevision, refreshTree, refreshOpenPreviews, refreshLabels: async () => {}, auxiliaryWindows: [host] });
+  await flush();
+  readRevision.mockResolvedValue({ ...versions, treeRevision: '2' });
+  refreshOpenPreviews.mockRejectedValueOnce(new Error('offline'));
+  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(10000);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(refreshTree).toHaveBeenCalledTimes(2);
+  expect(refreshOpenPreviews).toHaveBeenCalledTimes(3);
+  hostDocument.hidden = true;
+  await vi.advanceTimersByTimeAsync(10000);
+  readRevision.mockResolvedValue({ ...versions, treeRevision: '3' });
+  hostDocument.hidden = false;
+  hostDocument.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  expect(refreshOpenPreviews).toHaveBeenCalledTimes(4);
+});
+
+it('combines bursts of window receipts, including a commit that arrives during a server read', async () => {
+  let deliver!: () => void;
+  class Channel {
+    set onmessage(handler: (event: { data: unknown }) => void) {
+      deliver = () => handler({ data: { source: 'peer', change: { kind: 'tree' } } });
+    }
+    close() {}
+  }
+  Object.assign(window, { BroadcastChannel: Channel });
+  const readRevision = vi.fn().mockResolvedValue(versions);
+  const refreshTree = vi.fn().mockResolvedValue(true);
+  stop = watchLibraryTreeRevision({ windowScope: 'example', readRevision, refreshTree, refreshLabels: async () => {} });
+  await flush();
+  let firstRead!: (revision: typeof versions) => void;
+  readRevision.mockImplementationOnce(() => new Promise(resolve => { firstRead = resolve; }));
+  deliver();
+  await vi.advanceTimersByTimeAsync(35);
+  deliver();
+  await vi.advanceTimersByTimeAsync(5);
+  expect(readRevision).toHaveBeenCalledTimes(2);
+  deliver(); deliver();
+  firstRead(versions);
+  await flush();
+  readRevision.mockResolvedValue({ ...versions, treeRevision: '3' });
+  await vi.advanceTimersByTimeAsync(40);
+  expect(readRevision).toHaveBeenCalledTimes(3);
+  expect(refreshTree).toHaveBeenCalledTimes(2);
+});

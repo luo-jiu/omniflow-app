@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
-import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import styled from 'styled-components';
@@ -11,11 +11,9 @@ import { useViewerContextMenu, ViewerContextMenu, type ViewerMenuItem } from '@/
 import { getFileLabelOrderKey, QUICK_FILE_LABEL_COUNT, type FileLabelOrderKey } from '../services/file-label-quick-actions';
 
 const LabelSection = styled.section`
-  margin-top: 4px;
   min-width: 0;
-  padding: 4px 10px 7px;
 
-  > ${DirectorySectionBody} { margin-top: 2px; }
+  > ${DirectorySectionBody} { margin: 2px 10px 0; }
 `;
 
 const LabelList = styled.div`
@@ -23,6 +21,7 @@ const LabelList = styled.div`
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  > * { flex-shrink: 0; }
 
   &[hidden] { display: none; }
 `;
@@ -129,6 +128,7 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
   const [sectionOpen, setSectionOpen] = useState(true);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const bodyId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const rowLeft = useRef(0);
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(sectionOpen, showAll, libraryId);
@@ -138,10 +138,11 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
   const observeMore = showAll && Boolean(hasMore && onLoadMore);
   useEffect(() => {
     const sentinel = moreRef.current;
-    if (!sectionOpen || !observeMore || !sentinel || !onLoadMore || typeof IntersectionObserver === 'undefined') return;
+    const root = listRef.current?.closest('.tree-container');
+    if (!sectionOpen || !observeMore || !sentinel || !root || !onLoadMore || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) onLoadMore();
-    }, { root: sentinel.closest('.tree-container'), rootMargin: '100px 0px' });
+    }, { root, rootMargin: '100px 0px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [sectionOpen, observeMore, onLoadMore]);
@@ -157,6 +158,13 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
       { type: 'divider', key: 'before-delete' },
       { key: 'delete', label: '删除', actionIcon: 'delete', danger: true, onClick: () => onDelete(label) },
     ]);
+  };
+
+  const findVisibleDropTarget: CollisionDetection = args => {
+    const list = listRef.current;
+    const point = args.pointerCoordinates;
+    if (!list || !point || !list.contains(list.ownerDocument.elementFromPoint(point.x, point.y))) return [];
+    return pointerWithin(args);
   };
 
   function dropLabel({ active, over }: DragEndEvent) {
@@ -184,9 +192,9 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
     <LabelSection aria-label="文件标签">
       <DirectorySectionHeading title="标签" expanded={sectionOpen} controls={bodyId} onToggle={() => setSectionOpen(open => !open)} />
       <DirectorySectionBody id={bodyId} data-expanded={sectionOpen} {...(sectionOpen ? {} : { inert: '' })}>
-        <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={dropLabel}>
+        <DndContext sensors={sensors} collisionDetection={findVisibleDropTarget} onDragEnd={dropLabel}>
           <SortableContext items={visibleKeys} strategy={verticalListSortingStrategy}>
-            <LabelList>
+            <LabelList ref={listRef}>
               {rows}
               {observeMore && <div ref={moreRef} style={{ height: 1 }} aria-hidden="true" />}
             </LabelList>

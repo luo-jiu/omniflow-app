@@ -34,11 +34,11 @@ export const SystemWorkspaceRoot = styled.section`
   overflow: hidden;
 `;
 
-export const SystemWorkspaceViewport = styled.div`
+export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px 24px 24px;
+  padding: ${({ $listView }) => $listView ? '12px 10px' : '18px 24px 24px'};
   display: flex;
   container-type: inline-size;
 
@@ -78,19 +78,10 @@ export const SystemWorkspaceViewport = styled.div`
     min-width: 0;
   }
 
-  .system-workspace-frame-uploads,
-  .system-workspace-frame-recycle-bin {
-    width: 760px;
-    min-width: 760px;
-    margin: 0 auto;
-  }
-
   @container (max-width: 808px) {
     .system-workspace-frame-settings,
     .system-workspace-frame-resource-monitor,
-    .system-workspace-frame-profile,
-    .system-workspace-frame-uploads,
-    .system-workspace-frame-recycle-bin {
+    .system-workspace-frame-profile {
       margin-left: 0;
       margin-right: 0;
     }
@@ -107,12 +98,6 @@ export const SystemWorkspaceViewport = styled.div`
   .system-workspace-frame-resource-monitor .system-workspace-header-inner,
   .system-workspace-frame-profile .system-workspace-header-inner,
   .system-workspace-frame-settings-detail .system-workspace-header-inner {
-    width: 100%;
-    margin: 0;
-  }
-
-  .system-workspace-frame-uploads .system-workspace-header-inner,
-  .system-workspace-frame-recycle-bin .system-workspace-header-inner {
     width: 100%;
     margin: 0;
   }
@@ -184,8 +169,8 @@ export const SystemWorkspaceHeader = styled.div`
 
 `;
 
-export const SystemWorkspaceBody = styled.div`
-  padding: 18px 0 24px;
+export const SystemWorkspaceBody = styled.div<{ $listView: boolean }>`
+  padding: ${({ $listView }) => $listView ? '0' : '18px 0 24px'};
 
   .system-workspace-frame-settings & {
     display: flex;
@@ -211,7 +196,7 @@ export const SystemWorkspaceBody = styled.div`
 
   &::before {
     content: "";
-    display: block;
+    display: ${({ $listView }) => $listView ? 'none' : 'block'};
     width: 100%;
     height: 1px;
     margin: 0 0 13px;

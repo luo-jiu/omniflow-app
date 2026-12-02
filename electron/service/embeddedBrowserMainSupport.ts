@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import {
-  BrowserWindow,
+  type BrowserWindow,
   dialog,
   session,
   type Session,
@@ -15,12 +15,11 @@ import {
 import type {
   EmbeddedBrowserFaviconResolvePayload,
   EmbeddedBrowserFaviconResolveResult,
-  EmbeddedBrowserMainControllerOptions,
 } from './embeddedBrowserMainTypes'
 
 type ConfigureEmbeddedBrowserSessionOptions = {
   decisionCache: Map<string, boolean>
-  options: EmbeddedBrowserMainControllerOptions
+  windowForContents: (contents: Electron.WebContents) => BrowserWindow | null
 }
 
 type InitializeEmbeddedBrowserMainBridgesOptions = {
@@ -47,6 +46,7 @@ function isEmbeddedBrowserFileSystemPermission(permission: string) {
 async function confirmEmbeddedBrowserFileSystemOrigin(
   options: ConfigureEmbeddedBrowserSessionOptions,
   origin: string,
+  requestingWindow: BrowserWindow,
 ) {
   const normalizedOrigin = resolveEmbeddedBrowserOrigin(origin)
   if (!normalizedOrigin) {
@@ -58,11 +58,7 @@ async function confirmEmbeddedBrowserFileSystemOrigin(
     return cachedDecision
   }
 
-  const focusedWindow = BrowserWindow.getFocusedWindow()
-    ?? options.options.getMainWindow()
-    ?? BrowserWindow.getAllWindows()[0]
-    ?? undefined
-  const { response } = await dialog.showMessageBox(focusedWindow, {
+  const { response } = await dialog.showMessageBox(requestingWindow, {
     type: 'question',
     buttons: ['拒绝', '允许'],
     defaultId: 1,
@@ -78,7 +74,7 @@ async function confirmEmbeddedBrowserFileSystemOrigin(
 }
 
 async function resolveRestrictedPathAccessAction(
-  options: EmbeddedBrowserMainControllerOptions,
+  requestingWindow: BrowserWindow,
   details: { origin: string; path: string },
 ) {
   const normalizedOrigin = resolveEmbeddedBrowserOrigin(details.origin)
@@ -86,11 +82,7 @@ async function resolveRestrictedPathAccessAction(
     return 'deny' as const
   }
 
-  const focusedWindow = BrowserWindow.getFocusedWindow()
-    ?? options.getMainWindow()
-    ?? BrowserWindow.getAllWindows()[0]
-    ?? undefined
-  const { response } = await dialog.showMessageBox(focusedWindow, {
+  const { response } = await dialog.showMessageBox(requestingWindow, {
     type: 'question',
     buttons: ['换个目录', '允许这次访问', '拒绝'],
     defaultId: 0,
@@ -114,12 +106,13 @@ export function configureEmbeddedBrowserSession(
 ) {
   const browserSession = session.fromPartition(EMBEDDED_BROWSER_PARTITION)
 
-  browserSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
-    if (!isEmbeddedBrowserFileSystemPermission(String(permission))) {
+  browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const requestingWindow = contents && options.windowForContents(contents)
+    if (!requestingWindow || !isEmbeddedBrowserFileSystemPermission(String(permission))) {
       callback(false)
       return
     }
-    void confirmEmbeddedBrowserFileSystemOrigin(options, details.requestingUrl || '').then((granted) => {
+    void confirmEmbeddedBrowserFileSystemOrigin(options, details.requestingUrl || '', requestingWindow).then((granted) => {
       callback(granted)
     }).catch(() => {
       callback(false)
@@ -128,7 +121,9 @@ export function configureEmbeddedBrowserSession(
 
   browserSession.on('file-system-access-restricted', (event, details, callback) => {
     event.preventDefault()
-    void resolveRestrictedPathAccessAction(options.options, details).then((action) => {
+    const requestingWindow = details.webContents && options.windowForContents(details.webContents)
+    if (!requestingWindow) { callback('deny'); return }
+    void resolveRestrictedPathAccessAction(requestingWindow, details).then((action) => {
       callback(action)
     }).catch(() => {
       callback('deny')
@@ -247,32 +242,48 @@ function getEmbeddedBrowserFaviconMimeType(iconUrl: string, contentType?: string
   return 'image/png'
 }
 
-async function fetchEmbeddedBrowserFaviconDataUrl(browserSession: Session, iconUrl: string) {
-  if (!iconUrl || iconUrl.startsWith('data:')) {
-    return iconUrl
+export const MAX_FAVICON_BYTES = 1024 * 1024
+
+// This function also runs in the website's isolated world. Keep its limits
+// explicit and use only web APIs shared by both environments.
+export async function readFaviconBlob(response: Response, maxBytes: number) {
+  const contentType = response.headers.get('content-type') || ''
+  if (!response.ok || /^(?:text\/html|application\/(?:xhtml\+xml|json))\b/i.test(contentType)
+    || Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel()
+    return null
   }
-  try {
-    const response = await browserSession.fetch(iconUrl)
-    if (!response.ok) {
-      return ''
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  let chunk = await reader.read()
+  while (!chunk.done) {
+    size += chunk.value.length
+    if (size > maxBytes) {
+      await reader.cancel()
+      return null
     }
-    const content = Buffer.from(await response.arrayBuffer())
-    if (content.length === 0) {
-      return ''
-    }
-    const mimeType = getEmbeddedBrowserFaviconMimeType(iconUrl, response.headers.get('content-type'))
-    return `data:${mimeType};base64,${content.toString('base64')}`
-  } catch (error) {
-    runtimeLogger.warn('embedded browser favicon load failed', {
-      error: error instanceof Error ? error.message : String(error),
-      iconUrl,
-    })
-    return ''
+    chunks.push(chunk.value)
+    chunk = await reader.read()
   }
+  return size ? new Blob(chunks, { type: contentType }) : null
 }
 
-export function loadEmbeddedBrowserFaviconDataUrl(view: WebContentsView, iconUrl: string) {
-  return fetchEmbeddedBrowserFaviconDataUrl(view.webContents.session, iconUrl)
+export async function fetchEmbeddedBrowserFaviconDataUrl(browserSession: Session, iconUrl: string) {
+  if (/^data:image\//i.test(iconUrl)) {
+    return iconUrl.length <= MAX_FAVICON_BYTES * 1.4 ? iconUrl : ''
+  }
+  if (!/^https?:\/\//i.test(iconUrl)) return ''
+  try {
+    const response = await browserSession.fetch(iconUrl, { signal: AbortSignal.timeout(5000) })
+    const blob = await readFaviconBlob(response, MAX_FAVICON_BYTES)
+    if (!blob) return ''
+    const mimeType = getEmbeddedBrowserFaviconMimeType(iconUrl, blob.type)
+    return `data:${mimeType};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`
+  } catch {
+    return ''
+  }
 }
 
 function extractEmbeddedBrowserFaviconCandidates(html: string, pageUrl: string) {

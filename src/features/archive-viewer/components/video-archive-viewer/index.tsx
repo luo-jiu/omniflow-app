@@ -349,10 +349,14 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const [sessionRestoreRevision, setSessionRestoreRevision] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [inlinePreviewCardId, setInlinePreviewCardId] = useState<number | null>(null);
+  const transferGuardRef = useRef<string | null>(null);
   const [renameDialogVisible, setRenameDialogVisible] = useState(false);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [renameTargetCard, setRenameTargetCard] = useState<VideoArchiveCard | null>(null);
   const [renameInput, setRenameInput] = useState('');
+
+  transferGuardRef.current = inlinePreviewCardId !== null ? '请先停止卡片预览，再移动此页'
+    : renameDialogVisible || renameSubmitting ? '请先完成重命名' : null;
 
   const changeInlinePreview = useCallback((cardId: number, shouldPlay: boolean) => {
     setInlinePreviewCardId(current => shouldPlay ? cardId : current === cardId ? null : current);
@@ -432,6 +436,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   }, [folderNodeId, restoreViewMode]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<ArchiveCardSessionSnapshot>>(() => ({
+    transferBlockReason: () => transferGuardRef.current,
     capture: captureSessionSnapshot,
     restore: restoreSessionSnapshot,
     suspend: () => undefined,
@@ -479,6 +484,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     setRenameSubmitting(true);
     try {
       await renameNode({
+        libraryId,
         id: renameTargetCard.id,
         name: nextName,
       });
@@ -496,7 +502,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     } finally {
       setRenameSubmitting(false);
     }
-  }, [renameInput, renameTargetCard]);
+  }, [libraryId, renameInput, renameTargetCard]);
 
   const handleDeleteCard = useCallback((card: VideoArchiveCard) => {
     if (!libraryId) {

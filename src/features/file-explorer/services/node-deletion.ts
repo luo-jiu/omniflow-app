@@ -1,3 +1,4 @@
+import { captureLibraryWindowScope, publishLibraryWindowChange } from '@/service/library-window-changes';
 import {
   clearRecycleBin,
   deleteNodeAndChildren,
@@ -165,6 +166,7 @@ export function createNodeDeletionService(dependencies: NodeDeletionDependencies
   const softDeleteNodeSubtree = async (
     options: NodeDeletionOptions,
   ): Promise<NodeDeletionResult> => {
+    const windowScope = captureLibraryWindowScope(options.libraryId);
     const collected = await collectSubtreeNodeIdsBestEffort(
       options.ancestorId,
       options.libraryId,
@@ -172,6 +174,7 @@ export function createNodeDeletionService(dependencies: NodeDeletionDependencies
     );
     await options.beforeDelete?.();
     await dependencies.deleteNodeAndChildren(options.ancestorId, options.libraryId);
+    publishLibraryWindowChange(windowScope, { kind: 'deleted', nodeIds: collected.failed ? undefined : collected.nodeIds });
     await options.onDeleted?.(collected.nodeIds);
     const cleanup = await discardDeletedNodeLocalState(
       options.accountScope,
@@ -188,12 +191,14 @@ export function createNodeDeletionService(dependencies: NodeDeletionDependencies
   const hardDeleteNodeSubtree = async (
     options: NodeDeletionOptions,
   ): Promise<NodeDeletionResult> => {
+    const windowScope = captureLibraryWindowScope(options.libraryId);
     const collected = await collectSubtreeNodeIdsBestEffort(
       options.ancestorId,
       options.libraryId,
       options.expectedDescendantCount,
     );
     await dependencies.hardDeleteNodeAndChildren(options.ancestorId, options.libraryId);
+    publishLibraryWindowChange(windowScope, { kind: 'deleted', nodeIds: collected.failed ? undefined : collected.nodeIds });
     const cleanup = await discardDeletedNodeLocalState(
       options.accountScope,
       options.libraryId,
@@ -209,6 +214,7 @@ export function createNodeDeletionService(dependencies: NodeDeletionDependencies
   const clearRecycleBinWithViewerCleanup = async (
     options: ClearRecycleBinOptions,
   ): Promise<ClearRecycleBinResult> => {
+    const windowScope = captureLibraryWindowScope(options.libraryId);
     const collected = await Promise.all(
       options.items.map((item) => (
         collectSubtreeNodeIdsBestEffort(
@@ -220,6 +226,8 @@ export function createNodeDeletionService(dependencies: NodeDeletionDependencies
     );
     const deletedNodeIds = Array.from(new Set(collected.flatMap((item) => item.nodeIds)));
     const clearedCount = await dependencies.clearRecycleBin(options.libraryId);
+    const subtreeCollectionFailed = collected.some(item => item.failed);
+    publishLibraryWindowChange(windowScope, { kind: 'deleted', nodeIds: subtreeCollectionFailed ? undefined : deletedNodeIds });
     const cleanup = await discardDeletedNodeLocalState(
       options.accountScope,
       options.libraryId,
@@ -229,7 +237,7 @@ export function createNodeDeletionService(dependencies: NodeDeletionDependencies
       clearedCount,
       deletedNodeIds,
       ...cleanup,
-      subtreeCollectionFailed: collected.some((item) => item.failed),
+      subtreeCollectionFailed,
     };
   };
 

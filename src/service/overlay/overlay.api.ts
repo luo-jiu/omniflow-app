@@ -1,3 +1,4 @@
+import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
 import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckResult } from '@/shared/upload-confirm-overlay';
 import type { OverlayPropsMap, OverlayResultMap, OverlayType, UploadConfirmOverlayProps } from './types';
 
@@ -78,4 +79,17 @@ export function openUploadConfirmOverlaySession(
 
 export function checkOverlayUploadProvider(requestId: string, storageProvider: string): Promise<UploadProviderCheckResult> {
   return window.electronOverlayHost.checkUploadProvider({ requestId, storageProvider });
+}
+
+export function openWorkspaceDownloadsOverlay(
+  host: BrowserWorkspaceHost,
+  props: OverlayPropsMap['browser-downloads'],
+): OverlaySession<'browser-downloads'> {
+  const bridge = window.electronOverlay;
+  const id = crypto.randomUUID();
+  return {
+    result: bridge.openWorkspaceDownloads(host, id, props),
+    updateProps: next => bridge.updateWorkspaceDownloads(host, id, next),
+    cancel: () => bridge.cancelWorkspaceDownloads(host, id),
+  };
 }

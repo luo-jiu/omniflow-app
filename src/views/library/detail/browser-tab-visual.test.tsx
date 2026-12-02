@@ -1,16 +1,19 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
-import type { BrowserTab } from './workspace-state';
+import { getCachedFaviconDataUrl } from '@/features/embedded-browser/services/favicon-cache';
+import { createDefaultLibraryDetailWorkspaceState, normalizeLibraryDetailWorkspaceState, type BrowserTab } from './workspace-state';
+import { applyBrowserPageState } from './browser-tabs';
 import { BrowserTabVisual } from './bookmark-visuals';
 
 vi.mock('@/features/embedded-browser/services/favicon-cache', () => ({
-  getCachedFaviconDataUrl: () => undefined,
+  getCachedFaviconDataUrl: vi.fn(() => ''),
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconGlobeStroke: () => null }));
 
+const iconUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="green"/></svg>');
+const tab: BrowserTab = { id: 'page', title: 'Example', url: 'https://example.test/', iconSourceUrl: '/favicon.svg', iconUrl };
+
 it('replaces the site icon with the spinner and restores the site icon once loading ends', () => {
-  const iconUrl = 'data:image/png;base64,AA==';
-  const tab: BrowserTab = { id: 'page', title: 'Example', url: 'https://example.test/', iconUrl };
   let renderer!: TestRenderer.ReactTestRenderer;
   act(() => { renderer = TestRenderer.create(<BrowserTabVisual tab={{ ...tab, isLoading: true }} />); });
   expect(renderer.root.findAllByType('img')).toHaveLength(0);
@@ -24,5 +27,42 @@ it('replaces the site icon with the spinner and restores the site icon once load
 
   act(() => renderer.root.findByType('img').props.onError());
   expect(renderer.root.findByType('svg').props.className).toMatch(/lucide-globe/);
+  act(() => renderer.unmount());
+});
+
+it('preserves an explicit clear through later IPC events and restoration even with an old origin icon', () => {
+  const cleared = applyBrowserPageState(tab, { url: 'https://example.test/next', iconSourceUrl: '', iconUrl: '' });
+  const titled = applyBrowserPageState(cleared, { title: 'New document' });
+  const [restored] = normalizeLibraryDetailWorkspaceState({
+    ...createDefaultLibraryDetailWorkspaceState(), browserTabs: [titled],
+  }).browserTabs;
+  expect(restored).toMatchObject({ title: 'New document', iconSourceUrl: '', iconUrl: '' });
+  const getCached = vi.mocked(getCachedFaviconDataUrl).mockReturnValue(iconUrl);
+  let renderer!: TestRenderer.ReactTestRenderer;
+  try {
+    act(() => { renderer = TestRenderer.create(<BrowserTabVisual tab={restored} />); });
+    expect(getCached).not.toHaveBeenCalled();
+    expect(renderer.root.findAllByType('img')).toHaveLength(0);
+    act(() => renderer.update(<BrowserTabVisual tab={{ ...restored, iconUrl: undefined }} />));
+    expect(renderer.root.findByType('img').props.src).toBe(iconUrl);
+  } finally {
+    act(() => renderer.unmount());
+    getCached.mockReset();
+  }
+});
+
+it('ignores load and error callbacks from the previous icon after its source changes', () => {
+  let renderer!: TestRenderer.ReactTestRenderer;
+  act(() => { renderer = TestRenderer.create(<BrowserTabVisual tab={tab} />); });
+  const old = renderer.root.findByType('img').props;
+  act(() => old.onLoad());
+  const replacement = iconUrl.replace('green', 'blue');
+  act(() => renderer.update(<BrowserTabVisual tab={{ ...tab, iconUrl: replacement }} />));
+  act(() => old.onLoad());
+  expect(renderer.root.findByType('img').props.style.display).toBe('none');
+  act(() => renderer.root.findByType('img').props.onLoad());
+  act(() => old.onError());
+  expect(renderer.root.findAllByType('svg')).toHaveLength(0);
+  expect(renderer.root.findByType('img').props.src).toBe(replacement);
   act(() => renderer.unmount());
 });

@@ -31,6 +31,10 @@
 
 ---
 
+### 浏览器副窗的下载气泡
+
+打开气泡时，工作区提交副窗 ID、资料库 ID 和按钮在副窗视口中的位置。桌面层验证发件主 frame 和当前库，在其登记的副窗上创建透明下载窗口。该通道只接受浏览器下载气泡。每个副窗拥有独立的打开、更新、收起和关闭生命周期，下载任务和主题继续使用原来的所有者。[窗口服务](../electron/service/workspaceWindowServices.ts) · [下载按钮](../src/features/embedded-browser/downloads/components/BrowserDownloadsToolbar.tsx)
+
 ## 2. 架构全景
 
 ### 2.1 窗口

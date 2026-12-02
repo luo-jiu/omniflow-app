@@ -2,7 +2,12 @@ import React from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 
+import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
+
 type EmbeddedBrowserPanelProps = {
+  windowHost?: BrowserWorkspaceHost;
+  // Shared by the browser presentation surfaces in this workspace session.
+  openedTabs?: Set<string>;
   activeTabId: string | null;
   boundsSyncDurationMs?: number;
   boundsSyncSignal?: number;
@@ -32,14 +37,14 @@ type EmbeddedBrowserPanelMode = 'idle' | 'blank' | 'attached';
 
 const EMBEDDED_BROWSER_EMPTY_VISUAL_OFFSET_PX = -100;
 
-function syncEmbeddedBrowserBounds(host: HTMLElement) {
+function syncEmbeddedBrowserBounds(host: HTMLElement, windowHost?: BrowserWorkspaceHost) {
   const rect = host.getBoundingClientRect();
   void window.electronEmbeddedBrowser.setBounds({
     x: Math.round(rect.left),
     y: Math.round(rect.top),
     width: Math.round(rect.width),
     height: Math.round(rect.height),
-  });
+  }, windowHost);
 }
 
 const BrowserSurface = styled.div`
@@ -121,6 +126,7 @@ const BrowserSurface = styled.div`
 
   .embedded-browser-empty-form {
     width: 100%;
+    margin: 0;
     display: flex;
     align-items: center;
     gap: 7px;
@@ -160,6 +166,8 @@ const BrowserSurface = styled.div`
 const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBrowserPanelProps>(
   ({
     activeTabId,
+    windowHost,
+    openedTabs,
     boundsSyncDurationMs = 0,
     boundsSyncSignal = 0,
     currentUrl = '',
@@ -194,7 +202,8 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         }
 
         try {
-          await window.electronEmbeddedBrowser.navigate(nextTabId, normalizedUrl);
+          openedTabs?.add(nextTabId);
+          await window.electronEmbeddedBrowser.navigate(nextTabId, normalizedUrl, windowHost);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (message.includes('ERR_ABORTED')) {
@@ -203,7 +212,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           setNotice({ tabId: nextTabId, message: '页面加载失败', details: message });
         }
       },
-      [],
+      [openedTabs, windowHost],
     );
 
     React.useImperativeHandle(ref, () => ({
@@ -217,12 +226,12 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         setNotice(null);
         if (!String(currentUrl || '').trim()) {
           setEmptyDraftValue('');
-          void window.electronEmbeddedBrowser.deactivate();
+          void window.electronEmbeddedBrowser.deactivate(windowHost);
           return;
         }
         void window.electronEmbeddedBrowser.reload(activeTabId);
       },
-    }), [activeTabId, currentUrl, requestNavigation]);
+    }), [activeTabId, currentUrl, requestNavigation, windowHost]);
 
     React.useEffect(() => (
       window.electronEmbeddedBrowser.onStateChange((payload) => {
@@ -261,7 +270,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       const wasSuspended = nativeViewSuspendedRef.current;
       nativeViewSuspendedRef.current = suspendForLibraryPicker;
       if (suspendForLibraryPicker) {
-        void window.electronEmbeddedBrowser.deactivate();
+        void window.electronEmbeddedBrowser.deactivate(windowHost);
         return;
       }
       if (panelMode !== 'attached') {
@@ -271,7 +280,10 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           pendingKey: null,
           tabId: null,
         };
-        void window.electronEmbeddedBrowser.deactivate();
+        // A blank tab still owns its toolbar actions and capture queries. Selecting
+        // it registers the tab without creating a WebContentsView.
+        if (activeTabId) void window.electronEmbeddedBrowser.activateTab(activeTabId, windowHost);
+        else void window.electronEmbeddedBrowser.deactivate(windowHost);
         return;
       }
       if (!activeTabId) {
@@ -285,7 +297,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       if (!needsPendingDispatch && !needsTabAttach) {
         if (wasSuspended) {
           // Restore the live view without replaying navigation or a mapped file request.
-          void window.electronEmbeddedBrowser.activateTab(activeTabId);
+          void window.electronEmbeddedBrowser.activateTab(activeTabId, windowHost);
         }
         return;
       }
@@ -295,15 +307,20 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       lastNativeAttachRef.current = { pendingKey, tabId: activeTabId };
       const openCurrentTab = async () => {
         try {
-          if (pendingFileOpen) {
+          if (openedTabs?.has(activeTabId)) {
+            await window.electronEmbeddedBrowser.activateTab(activeTabId, windowHost);
+          } else if (pendingFileOpen) {
+            openedTabs?.add(activeTabId);
             await window.electronEmbeddedBrowser.openMappedFile(
               activeTabId,
               currentUrl,
               pendingFileOpen.sourceUrl,
               pendingFileOpen.fileName,
+              windowHost,
             );
           } else {
-            await window.electronEmbeddedBrowser.openTab(activeTabId, currentUrl);
+            openedTabs?.add(activeTabId);
+            await window.electronEmbeddedBrowser.openTab(activeTabId, currentUrl, windowHost);
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -316,7 +333,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       };
 
       void openCurrentTab();
-    }, [activeTabId, currentUrl, onPendingFileOpenHandled, panelMode, pendingFileOpen, suspendForLibraryPicker]);
+    }, [activeTabId, currentUrl, onPendingFileOpenHandled, panelMode, pendingFileOpen, suspendForLibraryPicker, openedTabs, windowHost]);
 
     React.useLayoutEffect(() => {
       const host = hostRef.current;
@@ -324,34 +341,34 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         return;
       }
 
+      const win = host.ownerDocument.defaultView!;
       let rafId = 0;
       const syncBounds = () => {
         rafId = 0;
-        syncEmbeddedBrowserBounds(host);
+        syncEmbeddedBrowserBounds(host, windowHost);
       };
 
       const requestSync = () => {
         if (rafId) {
           return;
         }
-        rafId = window.requestAnimationFrame(syncBounds);
+        rafId = win.requestAnimationFrame(syncBounds);
       };
 
-      const resizeObserver = new ResizeObserver(() => {
-        requestSync();
-      });
+      // A detached toolbar and webpage follow the child document's layout cycle.
+      const resizeObserver = new win.ResizeObserver(requestSync);
       resizeObserver.observe(host);
-      window.addEventListener('resize', requestSync);
+      win.addEventListener('resize', requestSync);
       requestSync();
 
       return () => {
         resizeObserver.disconnect();
-        window.removeEventListener('resize', requestSync);
+        win.removeEventListener('resize', requestSync);
         if (rafId) {
-          window.cancelAnimationFrame(rafId);
+          win.cancelAnimationFrame(rafId);
         }
       };
-    }, []);
+    }, [windowHost]);
 
     React.useLayoutEffect(() => {
       if (!boundsSyncSignal) {
@@ -364,34 +381,35 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       }
 
       let rafId = 0;
-      const startedAt = window.performance.now();
+      const win = host.ownerDocument.defaultView!;
+      const startedAt = win.performance.now();
       const syncUntil = startedAt + Math.max(0, boundsSyncDurationMs) + 80;
 
       const syncFrame = () => {
-        syncEmbeddedBrowserBounds(host);
-        if (window.performance.now() < syncUntil) {
-          rafId = window.requestAnimationFrame(syncFrame);
+        syncEmbeddedBrowserBounds(host, windowHost);
+        if (win.performance.now() < syncUntil) {
+          rafId = win.requestAnimationFrame(syncFrame);
           return;
         }
         rafId = 0;
       };
 
-      rafId = window.requestAnimationFrame(syncFrame);
+      rafId = win.requestAnimationFrame(syncFrame);
 
       return () => {
         if (rafId) {
-          window.cancelAnimationFrame(rafId);
+          win.cancelAnimationFrame(rafId);
         }
       };
-    }, [boundsSyncDurationMs, boundsSyncSignal]);
+    }, [boundsSyncDurationMs, boundsSyncSignal, windowHost]);
 
     React.useEffect(() => {
       return () => {
         // React can restart effects while keeping the tab's dispatch record.
         nativeViewSuspendedRef.current = true;
-        void window.electronEmbeddedBrowser.deactivate();
+        void window.electronEmbeddedBrowser.deactivate(windowHost);
       };
-    }, []);
+    }, [windowHost]);
 
     const activeNotice = notice?.tabId === activeTabId ? notice : null;
     const statusMessage = activeNotice?.message || (panelMode === 'idle' ? '输入网址后回车' : '');
@@ -419,6 +437,8 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
                 }}
               >
                 <input
+                  data-browser-address-field="new-tab"
+                  data-browser-address-tab={activeTabId ?? ''}
                   className="embedded-browser-empty-input"
                   value={emptyDraftValue}
                   onChange={(event) => setEmptyDraftValue(event.target.value)}

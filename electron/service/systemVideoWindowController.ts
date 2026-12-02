@@ -8,6 +8,7 @@ import type {
 
 type SystemVideoWindowControllerOptions = {
   getMainWindow: () => BrowserWindow | null;
+  onCreate?: (window: BrowserWindow) => void;
   preloadPath: string;
   rendererDist: string;
   devServerUrl?: string;
@@ -68,6 +69,7 @@ export function createSystemVideoWindowController(
     });
 
     videoWin = win;
+    options.onCreate?.(win);
     readyPromise = new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => failStartup(), READY_TIMEOUT_MS);
       settleReady = (ready) => {

@@ -53,3 +53,14 @@ describe('file label browse pages', () => {
     expect(pages.snapshot().get(labelPageKey(null, ''))?.entries).toEqual([]);
   });
 });
+
+it('re-reads the number of rows visited before a transfer and leaves other branches lazy', async () => {
+  const restored = new Map([[labelPageKey(null, ''), 2], [labelPageKey(36, ''), 20]]);
+  const pages = createLabelPages(42, 8, 0, restored);
+  vi.mocked(queryFileLabelResults)
+    .mockResolvedValueOnce({ entries: [folder], nextCursor: 'next' })
+    .mockResolvedValueOnce({ entries: [{ ...folder, id: folder.id + 1 }], nextCursor: 'later' });
+  await pages.load(null, '');
+  expect(pages.snapshot().get(labelPageKey(null, ''))?.entries).toHaveLength(2);
+  expect(pages.snapshot().get(labelPageKey(36, ''))).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -106,7 +107,7 @@ describe('AT2 plugin faults through Agent, admission, access and SQLite settleme
 
   function fixture(options: Options = {}) {
     const sender = { id: 77, isDestroyed: () => false, send: vi.fn() };
-    const parent = { webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow;
+    const parent = Object.assign(new EventEmitter(), { webContents: sender, isDestroyed: () => false }) as unknown as BrowserWindow;
     const resource: OpenedResourceAuthority = { accountScope: OWNER_SCOPE.accountScope, libraryId: 3, nodeId: 11,
       name: 'test.csv', size: 4, revision: 'revision-1', authorize: async () => true,
       currentRevision: async () => 'revision-1', readRange: async () => new Uint8Array() };

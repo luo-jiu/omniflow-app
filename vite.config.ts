@@ -1,7 +1,9 @@
 import { defineConfig, loadEnv } from 'vite'
 import os from 'node:os'
+import { rmSync } from 'node:fs'
 import path from 'node:path'
 import electron from 'vite-plugin-electron/simple'
+import type { ElectronOptions } from 'vite-plugin-electron'
 import react from '@vitejs/plugin-react'
 import { directoryMenuBitmaps } from './tools/directory-menu-bitmaps'
 
@@ -76,8 +78,16 @@ function resolveNetworkOrigins(mode: string): {
   }
 }
 
+const startDevDesktop: NonNullable<ElectronOptions['onstart']> = ({ startup }) =>
+  startup(['.'], { env: { ...process.env, OMNIFLOW_DEV_BUILD_PID: String(process.pid) } })
+
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
+  const devOutput = command === 'serve' && !process.env.VITEST ? 'dist-electron-dev-' + process.pid : undefined
+  if (devOutput) process.once('exit', () => {
+    try { rmSync(path.resolve(__dirname, devOutput), { recursive: true, force: true }) } catch { /* may still be in use on Windows */ }
+  })
+  const desktopOutput = devOutput ?? 'dist-electron'
   const { connectSources } = resolveNetworkOrigins(mode);
   const env = loadEnv(mode, process.cwd(), '');
   const apiBaseUrl = normalizeBaseUrl(
@@ -101,7 +111,7 @@ export default defineConfig(({ mode }) => {
     react(),
     electron({
       main: {
-        onstart({ startup }) { startup(['.']); },
+        onstart: startDevDesktop,
         // Shortcut of `build.lib.entry`.
         entry: { main: 'electron/main.ts', 'agent-document-worker': 'electron/service/agent/documents/document-worker.ts',
           'agent-file-diff-worker': 'electron/service/agent/agent-file-diff-worker.ts' },
@@ -113,6 +123,7 @@ export default defineConfig(({ mode }) => {
             __OMNIFLOW_UPDATE_BASE_URL__: JSON.stringify(updateBaseUrl),
           },
           build: {
+            outDir: desktopOutput,
             minify: false,
             rollupOptions: {
               // The Tree-sitter CommonJS runtime derives its own URL from __filename
@@ -123,10 +134,14 @@ export default defineConfig(({ mode }) => {
         },
       },
       preload: {
+        onstart(args) {
+          if ('electronApp' in process && process.electronApp) args.reload()
+          else return startDevDesktop(args)
+        },
         // Shortcut of `build.rollupOptions.input`.
         // Preload scripts may contain Web assets, so use the `build.rollupOptions.input` instead `build.lib.entry`.
         input: path.join(__dirname, 'electron/preload.ts'),
-        vite: { build: { rollupOptions: { output: { format: 'cjs', entryFileNames: 'preload.cjs' } } } },
+        vite: { build: { outDir: desktopOutput, rollupOptions: { output: { format: 'cjs', entryFileNames: 'preload.cjs' } } } },
       },
       // Ployfill the Electron and Node.js API for Renderer process.
       // If you want use Node.js in Renderer process, the `nodeIntegration` needs to be enabled in the Main process.

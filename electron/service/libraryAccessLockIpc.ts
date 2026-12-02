@@ -14,17 +14,18 @@ function sameSession(left: LibraryAccessRequest | undefined, right: LibraryAcces
   return Boolean(left && right && left.token === right.token && left.username === right.username);
 }
 
-export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow | null, backendUrl: string, onRelock?: (ids: readonly number[]) => void) {
+export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null, backendUrl: string, onRelock?: (ids: readonly number[]) => void, getWindows?: () => BrowserWindow[]) {
   const api = new URL(backendUrl);
   const base = api.href.replace(/\/+$/, '');
   const grants = new Map<number, Grant>();
+  const activeLibraries = new WeakMap<Electron.WebContents, number>();
   let identity: LibraryAccessRequest | undefined;
   let operation: AbortController | undefined;
   let screenLocked = false;
   let sessionInactive = false;
 
   function isOwner(event: IpcMainInvokeEvent) {
-    const window = getMainWindow();
+    const window = getMainWindow(event.sender);
     const frame = event.senderFrame;
     return Boolean(window && !window.isDestroyed() && !event.sender.isDestroyed()
       && event.sender === window.webContents && frame && frame === event.sender.mainFrame && !frame.detached && !frame.isDestroyed());
@@ -33,9 +34,8 @@ export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow 
   function notify(libraryIds: readonly number[]) {
     if (!libraryIds.length) return;
     onRelock?.(libraryIds);
-    const window = getMainWindow();
-    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-      window.webContents.send('library-access:relock', libraryIds);
+    for (const window of getWindows?.() ?? [getMainWindow()]) {
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('library-access:relock', libraryIds);
     }
   }
 
@@ -93,6 +93,7 @@ export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow 
     }
     if (!sameSession(identity, input)) void clear();
     identity = input;
+    if (input.context !== 'picker-target') activeLibraries.set(event.sender, input.libraryId);
     return input;
   }
 
@@ -234,7 +235,7 @@ export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow 
     proofFor(owner: LibraryAccessRequest) {
       return liveGrant(owner)?.token;
     },
-    headerFor(event: IpcMainInvokeEvent, rawUrl: string, inputHeaders: Record<string, unknown> | undefined) {
+    headerFor(event: IpcMainInvokeEvent, rawUrl: string, inputHeaders: Record<string, unknown> | undefined, body?: unknown) {
       if (!grants.size || !isOwner(event) || screenLocked || sessionInactive || !identity || !inputHeaders) return undefined;
       let url: URL;
       try { url = new URL(rawUrl); } catch { return undefined; }
@@ -242,7 +243,34 @@ export function registerLibraryAccessLockIpc(getMainWindow: () => BrowserWindow 
         || url.username || url.password) return undefined;
       const headers = new Headers(Object.entries(inputHeaders).filter((pair): pair is [string, string] => typeof pair[1] === 'string'));
       if (headers.get('authorization') !== `Bearer ${identity.token}` || headers.get('username') !== identity.username) return undefined;
-      const activeGrant = liveGrant(identity);
+      const copyStatus = /\/v1\/copy-tasks\/[a-f0-9-]{36}$/.test(url.pathname) && url.searchParams.has('libraryId');
+      const transfer = typeof body === 'string' && /\/v1\/nodes\/(?:\d+\/copy|move\/batch)$/.test(url.pathname);
+      if (copyStatus || transfer) {
+        // 两库操作和进度查询都优先携带源库及目标库的授权。
+        let ids: Set<number>;
+        if (copyStatus) {
+          ids = new Set([Number(url.searchParams.get('libraryId')), Number(url.searchParams.get('targetLibraryId'))]);
+        } else {
+          let payload;
+          try { payload = JSON.parse(body as string); } catch { return undefined; }
+          ids = new Set([payload?.libraryId, payload?.targetLibraryId ?? payload?.libraryId]);
+        }
+        const tokens: string[] = [];
+        for (const libraryId of ids) {
+          if (!Number.isSafeInteger(libraryId) || libraryId <= 0) return undefined;
+          const grant = liveGrant({ ...identity, libraryId });
+          if (grant) tokens.push(grant.token);
+        }
+        return tokens.length ? [HEADER, tokens.join(',')] as const : undefined;
+      }
+      // The picker reads a foreign root and its children without switching the owning workspace.
+      const target = url.pathname.match(/\/v1\/nodes\/library\/(\d+)\/root$/)?.[1]
+        ?? (/\/v1\/nodes\/\d+\/children$/.test(url.pathname) ? url.searchParams.get('libraryId') : null);
+      if (target) {
+        const grant = liveGrant({ ...identity, libraryId: Number(target) });
+        return grant ? [HEADER, grant.token] as const : undefined;
+      }
+      const activeGrant = liveGrant({ ...identity, libraryId: activeLibraries.get(event.sender) ?? identity.libraryId });
       const tokens = [...grants.values()].filter(entry => entry !== activeGrant && entry.expiresAt > Date.now())
         .slice(-(MAX_GRANTS_PER_REQUEST - Number(Boolean(activeGrant)))).map(entry => entry.token);
       if (activeGrant) tokens.push(activeGrant.token);

@@ -28,6 +28,7 @@ declare namespace NodeJS {
 
 // Used in Renderer process, expose in `preload.ts`
 interface Window {
+  electronWorkspaceFileTransfer?: import('../src/shared/workspace-file-transfer').WorkspaceFileTransferBridge;
   electronWorkspaceTabWindows?: import('../src/shared/workspace-tab-window').WorkspaceTabWindowBridge;
   electronLibraryAccess?: import('../src/shared/library-access-lock').LibraryAccessLockBridge;
   electronPluginWorkspace: import('../src/shared/plugins/workspace.types').PluginWorkspaceBridge;
@@ -429,6 +430,11 @@ interface Window {
   };
 
   electronWindow: {
+    setEditorsActive?: (active: boolean) => void;
+    onFlushDrafts?: (flush: () => Promise<boolean>) => () => void;
+    setUploadActive?: (active: boolean) => void;
+    newWorkspace?: (libraryId?: number) => Promise<boolean>;
+    onClosePrimaryTabs?: (listener: () => void) => () => void;
     platform: 'darwin' | 'win32' | 'linux' | 'unknown';
     minimize: () => void;
     maximize: () => void;
@@ -445,6 +451,9 @@ interface Window {
     open: <T = unknown>(type: string, props: unknown, requestId?: string) => Promise<T>;
     update: (requestId: string, props: unknown) => Promise<boolean>;
     cancel: (requestId: string) => Promise<boolean>;
+    openWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserDownloadsOverlayProps) => Promise<import('../src/service/overlay/types').BrowserDownloadsOverlayResult>;
+    updateWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserDownloadsOverlayProps) => Promise<boolean>;
+    cancelWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
     onUploadProviderCheck: (listener: (attempt: import('../src/shared/upload-confirm-overlay').UploadProviderCheckAttempt) => void) => () => void;
     replyUploadProviderCheck: (reply: import('../src/shared/upload-confirm-overlay').UploadProviderCheckReply) => Promise<boolean>;
   };
@@ -596,6 +605,8 @@ type EmbeddedBrowserCatchToolkitState = {
   videoSizeBytes: number;
 };
 
+type BrowserWorkspaceHost = import('../src/shared/browser-workspace-host').BrowserWorkspaceHost;
+
 interface Window {
   electronPluginWorkspace: import('../src/shared/plugins/workspace.types').PluginWorkspaceBridge;
   electronPluginCommands: import('../src/shared/plugins/manual-command.types').PluginCommandsBridge;
@@ -603,7 +614,7 @@ interface Window {
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
   electronEmbeddedBrowser: {
     onOpenWebUrl: (listener: (payload: { url: string }) => void) => () => void;
-    activateTab: (tabId: string | null) => Promise<void>;
+    activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => Promise<void>;
     acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>;
     cancelDownload: (downloadId: string) => Promise<boolean>;
     listActiveDownloads: () => Promise<import('./service/embedded-browser/processing/native-download-session').NativeDownloadSessionPayload[]>;
@@ -620,7 +631,7 @@ interface Window {
     }>;
     closeAll: () => Promise<void>;
     closeTab: (tabId: string) => Promise<void>;
-    deactivate: () => Promise<void>;
+    deactivate: (host?: BrowserWorkspaceHost) => Promise<void>;
     exportCapturedResource: (tabId: string, resourceId: string) => Promise<boolean>;
     goBack: (tabId: string) => Promise<void>;
     goForward: (tabId: string) => Promise<void>;
@@ -641,7 +652,7 @@ interface Window {
     }>>;
     listHlsTaskSnapshots: (tabId: string) => Promise<import('./service/embeddedBrowserMainTypes').EmbeddedBrowserHlsTaskEventPayload[]>;
     listDashTaskSnapshots: (tabId: string) => Promise<import('./service/embeddedBrowserMainTypes').EmbeddedBrowserDashTaskEventPayload[]>;
-    navigate: (tabId: string, url: string) => Promise<void>;
+    navigate: (tabId: string, url: string, host?: BrowserWorkspaceHost) => Promise<void>;
     onLibraryFileDropResult: (
       listener: (payload: import('@/features/file-transfer/model/file-transfer').LibraryFileBrowserDropResult) => void,
     ) => () => void;
@@ -817,7 +828,7 @@ interface Window {
     resetPageStorageAndReload: (tabId: string) => Promise<boolean>;
     downloadCatchMedia: (tabId: string) => Promise<boolean>;
     restartCatchMediaCapture: (tabId: string) => Promise<boolean>;
-    openMappedFile: (tabId: string, pageUrl: string, sourceUrl: string, fileName: string) => Promise<void>;
+    openMappedFile: (tabId: string, pageUrl: string, sourceUrl: string, fileName: string, host?: BrowserWorkspaceHost) => Promise<void>;
     resolveFavicon: (payload: { iconUrl?: string; pageUrl?: string }) => Promise<{
       dataUrl: string;
       iconUrl: string;
@@ -835,9 +846,9 @@ interface Window {
     onResourceStateChange: (
       listener: (payload: import('./service/embedded-browser/contracts/captured-resource').ResourceStateChange) => void,
     ) => () => void;
-    openTab: (tabId: string, url?: string) => Promise<void>;
+    openTab: (tabId: string, url?: string, host?: BrowserWorkspaceHost) => Promise<void>;
     reload: (tabId: string) => Promise<void>;
-    setBounds: (bounds: EmbeddedBrowserBounds) => Promise<void>;
+    setBounds: (bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => Promise<void>;
     startDeepResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     startResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     stopResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;

@@ -1,5 +1,5 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Toast } from '@douyinfe/semi-ui'
 
 import { uploadManager } from '@/utils/uploadManager'
 import {
@@ -35,6 +35,7 @@ function toUploadFile(input: {
 }
 
 export function useResourceImportToLibrary(input: UseResourceImportToLibraryInput) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const { libraryId, onImportSuccess } = input
   const [importingOutputPath, setImportingOutputPath] = React.useState<string | null>(null)
 
@@ -96,7 +97,7 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
         current === normalizedOutputPath ? null : current
       ))
     }
-  }, [libraryId, onImportSuccess])
+  }, [Toast, libraryId, onImportSuccess])
 
   return {
     cleanupTaskTempImportDirectory,

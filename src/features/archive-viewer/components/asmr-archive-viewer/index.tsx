@@ -405,6 +405,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     setRenameSubmitting(true);
     try {
       await renameNode({
+        libraryId,
         id: renameTargetCard.id,
         name: nextName,
       });
@@ -422,7 +423,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     } finally {
       setRenameSubmitting(false);
     }
-  }, [renameInput, renameTargetCard]);
+  }, [libraryId, renameInput, renameTargetCard]);
 
   const handleDeleteCard = useCallback((card: AsmrArchiveCard) => {
     if (!libraryId) {

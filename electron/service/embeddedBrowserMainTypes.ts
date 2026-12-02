@@ -6,6 +6,8 @@ export type { EmbeddedBrowserStatePayload } from './embedded-browser/contracts/t
 export type EmbeddedBrowserMainControllerOptions = {
   debugEnabled: boolean
   getMainWindow: () => BrowserWindow | null
+  resolveOwner?: (sender: Electron.WebContents) => BrowserWindow | null
+  getLayoutWindow?: (owner: BrowserWindow, id: string, libraryId: number) => BrowserWindow | null
 }
 
 export type EmbeddedBrowserFaviconResolvePayload = {

@@ -17,7 +17,7 @@ import {
 import { assertMainWindowQQMusicLyricsSender } from './aiServiceAccess';
 
 interface RegisterQQMusicLyricsIpcOptions {
-  getMainWindow: () => BrowserWindow | null;
+  getMainWindow: (sender: Electron.WebContents) => BrowserWindow | null;
 }
 
 async function runOperation<T>(task: () => Promise<T>): Promise<QQMusicLyricsOperation<T>> {
@@ -47,7 +47,7 @@ export function registerQQMusicLyricsIpc(
   });
 
   ipcMain.handle('qqmusic-lyrics:request-cache-access', (event) => {
-    const owner = options.getMainWindow();
+    const owner = options.getMainWindow(event.sender);
     assertMainWindowQQMusicLyricsSender(event, () => owner);
     return runOperation<QQMusicLyricsStatus | null>(async () => {
       if (process.platform !== 'darwin' || !owner || accessDialogOpen) return null;

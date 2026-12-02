@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { withFaviconPageRequest } from '../../favicon-page-requests'
 import { NetworkContextVault } from '../state/network-context-vault'
 import { ResourceStateStore, type ResourceStateChange } from '../state/resource-state-store'
 import {
@@ -110,6 +111,21 @@ function createHarness() {
 }
 
 describe('network.first-byte-long-response', () => {
+  it('excludes only the active tab-icon retry, while capturing a page request for the same asset', async () => {
+    const { webRequest, changes } = createHarness()
+    const url = new URL('https://page.example/cover.png')
+    const request = (id: number, href: string) => {
+      webRequest.sendHeaders!(sendDetails(id, href))
+      webRequest.responseStarted!({ ...responseDetails(id, href), responseHeaders: { 'Content-Type': ['image/png'] } })
+    }
+    await withFaviconPageRequest(41, url, async marked => {
+      request(1, marked)
+      expect(changes).toHaveLength(0)
+      request(2, url.href)
+      expect(changes).toHaveLength(1)
+    })
+  })
+
   it('publishes a classified resource at response start without waiting for completion', () => {
     const harness = createHarness()
     const url = 'https://media.example/long-response.mp4'

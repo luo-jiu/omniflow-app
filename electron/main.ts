@@ -12,11 +12,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import registerIpcHandlers from './ipc'
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
-import { registerAppearanceIpc } from './service/appearanceIpc'
+import { createWorkspaceWindowServices } from './service/workspaceWindowServices'
 import { registerWindowControlIpcHandlers } from './service/windowControlIpc'
 import { registerDirectoryMenuIpcHandlers } from './service/directoryMenuIpc'
 import { registerPdfFileActions } from './service/pdfFileActions'
 import { handleViewerZoomShortcut } from './service/viewerZoomShortcut'
+import { installWorkspaceDraftClose } from './service/workspaceDraftClose'
 import { installWorkspaceTabWindows } from './service/workspaceTabWindows'
 import { installMainWindowNavigationGuard } from './service/mainWindowNavigation'
 import {
@@ -24,10 +25,6 @@ import {
   refreshMainWindowBackground,
   syncMainWindowBackground,
 } from './service/mainWindowBackground'
-import { createOverlayWindowController } from './service/overlayWindowController'
-import { registerOverlayWindowIpcHandlers } from './service/overlayWindowIpc'
-import { createSystemVideoWindowController } from './service/systemVideoWindowController'
-import { registerSystemVideoWindowIpcHandlers } from './service/systemVideoWindowIpc'
 import { registerAppUpdateIpcHandlers } from './service/appUpdateIpc'
 import { createAppGracefulShutdown } from './service/appGracefulShutdown'
 import { agentMediaArtifactStore } from './service/agent/agent-media-artifact-store'
@@ -69,7 +66,7 @@ protocol.registerSchemesAsPrivileged([
 process.env.APP_ROOT = path.join(__dirname, '..')
 
 export const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
-export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
+export const MAIN_DIST = __dirname
 export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
 
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
@@ -239,34 +236,30 @@ function scheduleSaveWindowState(win: BrowserWindow) {
   }, WINDOW_STATE_SAVE_DEBOUNCE_MS)
 }
 
+const workspaces = new Map<BrowserWindow, {
+  tabs: ReturnType<typeof installWorkspaceTabWindows>
+  services: ReturnType<typeof createWorkspaceWindowServices>
+  retired: boolean
+  drafts: ReturnType<typeof installWorkspaceDraftClose>
+}>()
+function primaryWorkspace() {
+  return [...workspaces.entries()].find(([window, state]) => !state.retired && !window.isDestroyed())?.[0] ?? null
+}
+
+function resolveOwner(sender?: Electron.WebContents) {
+  if (!sender) return mainWindow
+  const owner = BrowserWindow.fromWebContents(sender)
+  return owner && workspaces.has(owner) && owner.webContents === sender ? owner : null
+}
+
 const embeddedBrowserMainController = createEmbeddedBrowserMainController({
   debugEnabled: ENABLE_EMBEDDED_BROWSER_DEBUG,
   getMainWindow: () => mainWindow,
+  resolveOwner,
+  getLayoutWindow: (owner, id, libraryId) => workspaces.get(owner)?.tabs.getLayoutWindow(id, libraryId) ?? null,
 })
 
-const overlayWindowController = createOverlayWindowController({
-  getMainWindow: () => mainWindow,
-  preloadPath: path.join(MAIN_DIST, 'preload.cjs'),
-  rendererDist: RENDERER_DIST,
-  devServerUrl: VITE_DEV_SERVER_URL,
-})
-
-const systemVideoWindowController = createSystemVideoWindowController({
-  getMainWindow: () => mainWindow,
-  preloadPath: path.join(MAIN_DIST, 'preload.cjs'),
-  rendererDist: RENDERER_DIST,
-  devServerUrl: VITE_DEV_SERVER_URL,
-})
-
-let workspaceTabWindows: ReturnType<typeof installWorkspaceTabWindows> | undefined
-
-function createWindow() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.show()
-    mainWindow.focus()
-    return mainWindow
-  }
-
+function createWindow(libraryId?: number) {
   const appIconPath = getAppIconPath()
   const persistedWindowState = readPersistedWindowState()
   const initialWidth = persistedWindowState?.width ?? DEFAULT_WINDOW_WIDTH
@@ -291,11 +284,33 @@ function createWindow() {
     autoHideMenuBar: true,
     ...(appIconPath ? { icon: appIconPath } : {}),
   })
-  mainWindow = win
+  mainWindow ??= win
   applyMainWindowPlatformBehavior(win)
   syncMainWindowBackground(win)
   const documentUrl = VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href
-  workspaceTabWindows = installWorkspaceTabWindows(win, documentUrl)
+  let uploading = false
+  const retireWhenIdle = () => {
+    if (!isQuitting && workspaces.get(win)?.retired && !uploading && !win.isDestroyed() && !workspaceTabWindows.hasChildren()) win.close()
+  }
+  const workspaceTabWindows = installWorkspaceTabWindows(win, documentUrl, retireWhenIdle)
+  win.webContents.ipc.on('workspace:upload-active', (event, active: unknown) => {
+    if (event.senderFrame !== win.webContents.mainFrame || typeof active !== 'boolean') return
+    uploading = active
+    retireWhenIdle()
+  })
+  win.webContents.on('render-process-gone', () => { uploading = false; retireWhenIdle() })
+  const services = createWorkspaceWindowServices(win, {
+    preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
+  }, workspaceTabWindows.getLayoutWindow)
+  const drafts = installWorkspaceDraftClose(win)
+  workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false })
+  const overlayWindowController = services.overlay
+  win.webContents.ipc.handle('workspace:new-window', (event, id: unknown) => {
+    if (event.senderFrame !== win.webContents.mainFrame || event.senderFrame?.detached) return false
+    if (id !== undefined && (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) return false
+    createWindow(id as number | undefined)
+    return true
+  })
   const disposeNavigationGuard = installMainWindowNavigationGuard(win.webContents, documentUrl, workspaceTabWindows.handlePopup)
   win.once('closed', disposeNavigationGuard)
 
@@ -364,25 +379,41 @@ function createWindow() {
     overlayWindowController.restoreActive()
   })
 
+  let preparingClose = false
+  let draftsSettled = false
   win.on('close', (event) => {
-    saveWindowState(win)
-    if (process.platform === 'darwin' && !isQuitting) {
+    if (!isQuitting && !draftsSettled && drafts.hasEditors()) {
       event.preventDefault()
+      if (!preparingClose) {
+        preparingClose = true
+        void drafts.flush().then(saved => {
+          preparingClose = false
+          if (saved && !win.isDestroyed()) { draftsSettled = true; win.close() }
+        })
+      }
+      return
+    }
+    draftsSettled = false
+    saveWindowState(win)
+    if (!isQuitting && (workspaceTabWindows.hasChildren() || uploading)) {
+      event.preventDefault()
+      const workspace = workspaces.get(win)
+      if (workspace) workspace.retired = true
+      if (mainWindow === win) mainWindow = primaryWorkspace()
       win.hide()
+      win.webContents.send('workspace:close-primary-tabs')
+      return
     }
   })
 
   win.on('closed', () => {
-    if (mainWindow === win) {
-      mainWindow = null
-      workspaceTabWindows = undefined
-    }
-    overlayWindowController.destroy()
-    systemVideoWindowController.destroy()
+    workspaces.delete(win)
+    if (mainWindow === win) mainWindow = primaryWorkspace()
+    services.dispose()
   })
 
   win.webContents.on('before-input-event', (event, input) => {
-    if (embeddedBrowserMainController.handleActiveViewInputShortcut(input)) {
+    if (embeddedBrowserMainController.handleActiveViewInputShortcut(input, win)) {
       event.preventDefault()
       return
     }
@@ -411,9 +442,9 @@ function createWindow() {
   })
 
   if (VITE_DEV_SERVER_URL) {
-    void win.loadURL(VITE_DEV_SERVER_URL)
+    void win.loadURL(documentUrl + (libraryId ? '#/libraries/' + libraryId : ''))
   } else {
-    void win.loadFile(path.join(RENDERER_DIST, 'index.html'))
+    void win.loadFile(path.join(RENDERER_DIST, 'index.html'), libraryId ? { hash: '/libraries/' + libraryId } : undefined)
   }
 
   return win
@@ -421,7 +452,13 @@ function createWindow() {
 
 let mainIpc: ReturnType<typeof registerIpcHandlers> | undefined
 const appGracefulShutdown = createAppGracefulShutdown({
+  canQuit: async () => {
+    const results = await Promise.allSettled([...workspaces.values()].map(({ drafts }) => drafts.flush()))
+    return results.every(result => result.status === 'fulfilled' && result.value)
+  },
   cleanup: async () => {
+    isQuitting = true
+    for (const { tabs } of workspaces.values()) tabs.destroyChildren()
     const revokingLibraryUnlocks = mainIpc?.revokeLibraryUnlocks()
     agentWorkspaceRendering.shutdown()
     appUpdateService.dispose()
@@ -430,8 +467,7 @@ const appGracefulShutdown = createAppGracefulShutdown({
     if (mainWindow && !mainWindow.isDestroyed()) {
       saveWindowState(mainWindow)
     }
-    overlayWindowController.destroy()
-    systemVideoWindowController.destroy()
+    for (const { services } of workspaces.values()) services.dispose()
     let agentSettled = await agentOrchestrator.shutdown()
     disposePluginWorkspaceService()
     disposePluginCommandService()
@@ -455,11 +491,7 @@ const appGracefulShutdown = createAppGracefulShutdown({
   quit: () => app.quit(),
 })
 
-app.on('before-quit', (event) => {
-  isQuitting = true
-  workspaceTabWindows?.destroyChildren()
-  appGracefulShutdown.handleBeforeQuit(event)
-})
+app.on('before-quit', appGracefulShutdown.handleBeforeQuit)
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
@@ -467,17 +499,20 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('activate', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore()
-    }
-    mainWindow.show()
-    mainWindow.focus()
-    return
-  }
+function workspaceWindows() {
+  return [...workspaces].flatMap(([owner, { retired, tabs }]) =>
+    [...(retired ? [] : [owner]), ...tabs.children()].filter(win => !win.isDestroyed()))
+}
 
-  if (BrowserWindow.getAllWindows().length === 0) {
+app.on('activate', () => {
+  const candidates = workspaceWindows()
+  // Let AppKit restore the previously frontmost document, including a detached tab.
+  if (candidates.some(win => win.isVisible() && !win.isMinimized() && win.getOpacity() > 0)) return
+  const minimized = candidates.find(win => win.isMinimized())
+  if (minimized) {
+    minimized.restore()
+    minimized.focus()
+  } else {
     createWindow()
   }
 })
@@ -509,44 +544,51 @@ app.whenReady().then(async () => {
   await agentMediaArtifactStore.sweepExpired().catch((error) => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
-  mainIpc = registerIpcHandlers({ getMainWindow: () => mainWindow, onLibraryRelock: ids => workspaceTabWindows?.relockLibraries(ids) })
-  registerDirectoryMenuIpcHandlers({ getMainWindow: () => mainWindow, getWorkspaceWindow: id => workspaceTabWindows?.getWindow(id) ?? null })
+  mainIpc = registerIpcHandlers({ getMainWindow: resolveOwner, getWindows: () => [...workspaces.keys()], onLibraryRelock: ids => { for (const { tabs } of workspaces.values()) tabs.relockLibraries(ids) } })
+  registerDirectoryMenuIpcHandlers({ getMainWindow: resolveOwner, getWorkspaceWindow: (id, owner) => workspaces.get(owner)?.tabs.getWindow(id) ?? null })
   registerPdfFileActions({
-    getMainWindow: () => mainWindow,
+    getMainWindow: resolveOwner,
     appDocumentUrl: VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
   })
   if (process.platform === 'darwin') {
     const manager = new PluginManager(path.join(app.getPath('userData'), 'plugins-v1'), path.join(process.env.APP_ROOT, 'dist-plugins/csv'), process.env.OMNIFLOW_DISABLE_THIRD_PARTY === '1' || app.commandLine.hasSwitch('disable-third-party-plugins'))
     await manager.initialize()
-    registerPluginManagementIpc(manager, () => mainWindow)
-    registerFirstPartyViewer(() => mainWindow, {
+    registerPluginManagementIpc(manager, resolveOwner, () => [...workspaces.keys()])
+    registerFirstPartyViewer(resolveOwner, {
       manager, libraryUnlockProof: mainIpc.libraryUnlockProof,
-      getLayoutWindow: (id, libraryId) => workspaceTabWindows?.getLayoutWindow(id, libraryId) ?? null,
+      getLayoutWindow: (owner, id, libraryId) => workspaces.get(owner)?.tabs.getLayoutWindow(id, libraryId) ?? null,
     })
-    configureAgentPluginService({ manager, getMainWindow: () => mainWindow })
-    registerPluginCommandIpc(manager, () => mainWindow, path.join(app.getPath('userData'), 'plugin-command-history-v1.json'))
-    registerPluginWorkspaceIpc(manager, () => mainWindow)
+    configureAgentPluginService({ manager, getMainWindow: resolveOwner })
+    registerPluginCommandIpc(manager, resolveOwner, path.join(app.getPath('userData'), 'plugin-command-history-v1.json'))
+    registerPluginWorkspaceIpc(manager, resolveOwner)
   }
   registerWindowControlIpcHandlers({
-    getMainWindow: () => mainWindow,
+    getMainWindow: resolveOwner,
   })
   embeddedBrowserMainController.registerIpcHandlers()
-  const appearance = registerAppearanceIpc({ getMainWindow: () => mainWindow, getOverlayWindow: () => overlayWindowController.getWindow() })
-  configureAgentComputerAppearance(appearance.getAccentColor)
-  const overlayAccess = registerOverlayWindowIpcHandlers(overlayWindowController)
-  configureAgentComputerAssociatedMenu(createAgentComputerAssociatedMenu({
-    getMainWindow: () => mainWindow, controller: overlayWindowController, access: overlayAccess,
-  }))
-  registerSystemVideoWindowIpcHandlers(systemVideoWindowController)
+  const primaryServices = () => mainWindow ? workspaces.get(mainWindow)?.services : undefined
+  configureAgentComputerAppearance(() => primaryServices()?.theme.getAccentColor())
+  const associatedMenu = (contentsId: number | undefined) => {
+    const entry = [...workspaces].find(([win]) => !win.isDestroyed() && win.webContents.id === contentsId)
+    if (!entry) return undefined
+    const [win, { services }] = entry
+    return createAgentComputerAssociatedMenu({
+      getMainWindow: () => win, controller: services.overlay, access: services.access,
+    })
+  }
+  configureAgentComputerAssociatedMenu({
+    current: (window, identity) => associatedMenu(identity.ownerWebContentsId)?.current(window, identity),
+    prepareCompletion: (window, identity) => associatedMenu(identity.ownerWebContentsId)?.prepareCompletion(window, identity),
+  })
   registerAppUpdateIpcHandlers(ipcMain, appUpdateService)
 
   const toggleActiveDevToolsFromMenu = () => {
     if (embeddedBrowserMainController.toggleActiveViewDevTools()) {
       return
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.toggleDevTools()
-    }
+    const focused = BrowserWindow.getFocusedWindow()
+    const target = focused && workspaceWindows().includes(focused) ? focused : mainWindow
+    if (target && !target.isDestroyed()) target.webContents.toggleDevTools()
   }
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(process.platform === 'darwin'
@@ -597,6 +639,7 @@ app.whenReady().then(async () => {
     {
       label: 'Window',
       submenu: [
+        { label: '新建工作区窗口', accelerator: 'CommandOrControl+N', click: () => { createWindow() } },
         { role: 'minimize' },
         { role: 'close' },
         ...(process.platform === 'darwin'
@@ -612,6 +655,4 @@ app.whenReady().then(async () => {
 
   createWindow()
   appUpdateService.initialize()
-  // Pre-create overlay window so it's ready when first spec arrives
-  void overlayWindowController.ensureReady()
 })

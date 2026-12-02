@@ -1,4 +1,4 @@
-import { Toast } from '@douyinfe/semi-ui';
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import PanelShell from './EmbeddedBrowserResourcePanel.styles';
 import EmbeddedBrowserCatchToolkitCard from './EmbeddedBrowserCatchToolkitCard';
@@ -96,6 +96,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   onOpenMpdDownloadWorkspace,
   onOpenMediaProcessing,
 }) => {
+  const feedback = useBrowserWindowFeedback();
+  const { toast: Toast, writeText } = feedback;
   const {
     captureEnabled,
     clearResources,
@@ -285,9 +287,9 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       Toast.warning('先勾选要复制的资源');
       return;
     }
-    await navigator.clipboard.writeText(manualMergeSelectedResources.map((resource) => resource.url).join('\n'));
+    await writeText(manualMergeSelectedResources.map((resource) => resource.url).join('\n'));
     Toast.success('已复制勾选资源链接');
-  }, [manualMergeSelectedResources]);
+  }, [Toast, writeText, manualMergeSelectedResources]);
 
   const toggleExtensionFilter = React.useCallback((key: string) => {
     setExtensionFilterIds((previous) => {
@@ -320,7 +322,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     })
     const option = externalToolOptions.find((item) => item.key === toolKey)
     Toast.success(`已发送到${option?.label || '外部工具'}`)
-  }, [externalToolOptions])
+  }, [Toast, externalToolOptions])
 
   const expandAllFilteredResources = React.useCallback(() => {
     setExpandedResourceIds(displayResources.map((resource) => resource.id));
@@ -346,7 +348,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     } finally {
       setActionLoading(null);
     }
-  }, []);
+  }, [Toast]);
 
   const disabled = !activeTabId;
   const recorderMode = Boolean(activeTabId && deepCaptureEnabled);
@@ -365,7 +367,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
         void copySelectedResourceLinks();
       }}
       onDownloadSelected={() => {
-        void downloadSelectedResources(manualMergeSelectedResources).catch((error: any) => {
+        void downloadSelectedResources(manualMergeSelectedResources, feedback).catch((error: any) => {
           Toast.error(error?.message || '下载已选失败');
         });
       }}
@@ -375,7 +377,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
           Toast.warning('勾选一条视频和一条音频后再合并');
           return;
         }
-        void mergeCapturedResources(manualMergePair).catch((error: any) => {
+        void mergeCapturedResources(manualMergePair, { toast: Toast }).catch((error: any) => {
           Toast.error(error?.message || '合并失败');
         });
       }}
@@ -633,7 +635,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
               className="resource-panel-btn"
               disabled={disabled || actionLoading !== null}
               onClick={() => {
-                void mergeCapturedResources(mergeablePair).catch((error: any) => {
+                void mergeCapturedResources(mergeablePair, { toast: Toast }).catch((error: any) => {
                   Toast.error(error?.message || '合并失败');
                 });
               }}

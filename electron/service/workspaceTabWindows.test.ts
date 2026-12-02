@@ -15,7 +15,7 @@ import { installWorkspaceTabWindows } from './workspaceTabWindows'
 function fixtureWindow() {
   const frame = { url: 'file:///app/index.html#/libraries/3', detached: false, isDestroyed: () => false }
   const webContents = Object.assign(new EventEmitter(), {
-    mainFrame: frame, send: vi.fn(), isDestroyed: () => false, getZoomFactor: vi.fn(() => 1), setZoomFactor: vi.fn(), setWindowOpenHandler: vi.fn(),
+    ipc: { on: mocks.on, off: mocks.off, handle: vi.fn() }, mainFrame: frame, send: vi.fn(), isDestroyed: () => false, getZoomFactor: vi.fn(() => 1), setZoomFactor: vi.fn(), setWindowOpenHandler: vi.fn(),
   })
   const base = new EventEmitter()
   let visible = false, closed = false, minimized = false, fullscreen = false, opacity = 1

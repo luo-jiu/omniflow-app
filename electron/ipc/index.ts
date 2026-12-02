@@ -13,11 +13,11 @@ import { registerAgentIpc } from './agent'
 import { registerQQMusicLyricsIpc } from './qqMusicLyrics'
 import { registerLibraryAccessLockIpc } from '../service/libraryAccessLockIpc'
 
-export default function registerIpcHandlers(options: { getMainWindow: () => BrowserWindow | null; onLibraryRelock?: (ids: readonly number[]) => void }) {
+export default function registerIpcHandlers(options: { getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null; getWindows?: () => BrowserWindow[]; onLibraryRelock?: (ids: readonly number[]) => void }) {
   registerFileIpc(ipcMain)
   // registerConfigIpc(ipcMain)
   registerSystemIpc(ipcMain)
-  const libraryAccess = registerLibraryAccessLockIpc(options.getMainWindow, __OMNIFLOW_API_BASE_URL__, options.onLibraryRelock)
+  const libraryAccess = registerLibraryAccessLockIpc(options.getMainWindow, __OMNIFLOW_API_BASE_URL__, options.onLibraryRelock, options.getWindows)
   registerHttpIpc(ipcMain, libraryAccess)
   registerMediaToolIpc(ipcMain)
   registerImagePreviewIpc(ipcMain)

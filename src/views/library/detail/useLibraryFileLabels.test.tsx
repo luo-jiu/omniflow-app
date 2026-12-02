@@ -265,3 +265,22 @@ it('keeps a newly opened picker result during a refresh and ignores a missing ta
     act(() => view.unmount());
   }
 });
+
+it('updates shortcut order after the other window reorders the same library', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null });
+  vi.mocked(queryLibraryTags).mockResolvedValue({ entries: [label(42, 1), label(42, 2)], hasMore: false });
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() { sidebar = useLibraryFileLabels(42); return null; }
+  let view!: ReturnType<typeof create>;
+  try {
+    await act(async () => { view = create(<Probe />); });
+    const key = 'omniflow:file-label-order:v1:' + sidebar.scopeKey;
+    values.set(key, JSON.stringify([2, 1]));
+    act(() => { window.dispatchEvent(Object.assign(new Event('storage'), { key: key + '.other' })); });
+    expect(sidebar.labels.map(tag => tag.id)).toEqual([1, 2]);
+    act(() => { window.dispatchEvent(Object.assign(new Event('storage'), { key })); });
+    expect(sidebar.labels.map(tag => tag.id)).toEqual([2, 1]);
+  } finally { act(() => view?.unmount()); vi.unstubAllGlobals(); }
+});

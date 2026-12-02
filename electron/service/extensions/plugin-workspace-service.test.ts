@@ -25,7 +25,7 @@ function fixture() {
   const manager = { resolveWorkspace: vi.fn(() => ({ plugin, workspace, directory: '/installed/json' })), stillWorkspaceAllowed: vi.fn(() => true),
     attachRuntime: (listener: (id?: string) => void) => { callbacks.add(listener); return () => { callbacks.delete(listener); }; }, started: vi.fn(), stopped: vi.fn(), requestFailed: vi.fn() };
   const sender = { id: 9, isDestroyed: () => false, send: vi.fn() } as unknown as WebContents;
-  const parent = { webContents: sender, isDestroyed: () => false, getContentSize: () => [1000, 700] } as unknown as BrowserWindow;
+  const parent = { once: vi.fn(), off: vi.fn(), webContents: sender, isDestroyed: () => false, getContentSize: () => [1000, 700] } as unknown as BrowserWindow;
   const records: PluginCommandExecution[] = [];
   const commandService = { prepare: vi.fn(async (_sender, _input, onCreated) => {
     const record = { id: 'execution-id', revision: 1, status: 'preparing' } as PluginCommandExecution;

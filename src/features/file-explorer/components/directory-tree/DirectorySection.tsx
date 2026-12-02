@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
+import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 
 export const DIRECTORY_SECTION_FONT_SIZE = '13px';
 
@@ -8,60 +9,71 @@ const HEADING_MOTION = '180ms ease-in-out';
 
 const Heading = styled.h2`
   margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: fit-content;
-  max-width: 100%;
+  padding-inline: 4px;
+  width: 100%;
   box-sizing: border-box;
   color: var(--app-text-secondary);
   font-size: ${DIRECTORY_SECTION_FONT_SIZE};
   font-weight: 600;
   line-height: 18px;
-
-  > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &:hover > button, > button:focus-visible {
-    opacity: 1;
-    pointer-events: auto;
-  }
 `;
 
-const Toggle = styled.button`
-  ${focusVisibleStyles}
-  display: grid;
+const Title = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+const Suffix = styled.span`
   flex: none;
-  place-items: center;
-  width: 20px;
-  height: 18px;
-  padding: 0;
+  color: var(--app-text-muted);
+  font-weight: 400;
+`;
+
+const Chevron = styled.span`
+  margin-inline-start: auto;
+  flex: none;
+  display: inline-flex;
+  color: var(--app-text-muted);
+  opacity: 0;
+  transition: rotate ${HEADING_MOTION};
+
+  @media (hover: none) { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+`;
+
+const SectionAction = styled.button`
+  ${selectableItemStyles}
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 6px;
   border: 0;
   border-radius: var(--app-radius-small);
-  background: transparent;
-  color: var(--app-text-muted);
+  color: inherit;
+  font: inherit;
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
 
-  &:hover, &:active { color: var(--app-text); }
-
-  > span { rotate: 0deg; transition: rotate ${HEADING_MOTION}; }
-  &[aria-expanded='true'] > span { rotate: 90deg; }
-
-  @media (hover: none) {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    > span { transition: none; }
-  }
+  &[aria-expanded='true'] ${Chevron} { rotate: 90deg; }
+  &:hover ${Chevron}, &:focus-visible ${Chevron} { opacity: 1; }
 `;
+
+export function DirectorySectionAction({ title, active, onOpen }: {
+  title: string;
+  active: boolean;
+  onOpen: () => void;
+}) {
+  const [selected, setSelected] = useState(false);
+  return <Heading data-directory-tree-section>
+    <SectionAction type="button" aria-current={active ? 'page' : undefined} data-selected={active && selected}
+      onClick={() => { setSelected(true); onOpen(); }} onBlur={() => setSelected(false)}>
+      <Title>{title}</Title>
+    </SectionAction>
+  </Heading>;
+}
 
 export const DirectorySectionBody = styled.div`
   interpolate-size: allow-keywords;
@@ -83,20 +95,22 @@ export const DirectorySectionBody = styled.div`
   }
 `;
 
-export function DirectorySectionHeading({ title, expanded, controls, onToggle, className }: {
+export function DirectorySectionHeading({ title, suffix, expanded, controls, onToggle, className }: {
   title: string;
+  suffix?: string;
   expanded: boolean;
   controls: string;
   onToggle: () => void;
   className?: string;
 }) {
   return (
-    <Heading className={className} aria-label={title} data-directory-tree-section>
-      <span title={title}>{title}</span>
-      <Toggle type="button" aria-label={`${expanded ? '折叠' : '展开'}${title}`} aria-expanded={expanded}
+    <Heading className={className} aria-label={suffix ? title + suffix : title} data-directory-tree-section>
+      <SectionAction type="button" aria-label={`${expanded ? '折叠' : '展开'}${title}`} aria-expanded={expanded}
         aria-controls={controls} onClick={onToggle}>
-        <OutlineIcon name="chevron-right" inheritColor />
-      </Toggle>
+        <Title title={title}>{title}</Title>
+        {suffix && <Suffix>{suffix}</Suffix>}
+        <Chevron aria-hidden="true"><OutlineIcon name="chevron-right" inheritColor /></Chevron>
+      </SectionAction>
     </Heading>
   );
 }

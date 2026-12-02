@@ -1,5 +1,5 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Toast } from '@douyinfe/semi-ui'
 import { IconClose } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
 import {
@@ -20,6 +20,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
   username,
   onDismiss,
 }: EmbeddedBrowserPasswordSaveBarProps) {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [saving, setSaving] = React.useState(false)
 
   const handleSave = React.useCallback(async () => {
@@ -33,7 +34,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
     } finally {
       setSaving(false)
     }
-  }, [credentialRequestId, onDismiss])
+  }, [Toast, credentialRequestId, onDismiss])
 
   const handleBlacklist = React.useCallback(async () => {
     try {
@@ -43,7 +44,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
     } catch (err: any) {
       Toast.error(err?.message || '操作失败')
     }
-  }, [domain, onDismiss])
+  }, [Toast, domain, onDismiss])
 
   return (
     <SaveBarContainer>

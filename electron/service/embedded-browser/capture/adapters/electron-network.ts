@@ -1,3 +1,4 @@
+import { isFaviconPageRequest } from '../../favicon-page-requests'
 import {
   evaluateCatCatchPageUrlPolicy,
   isCatCatchSpecialPageUrl,
@@ -234,7 +235,7 @@ export class ElectronNetworkCaptureAdapter {
     if (this.disposed) return
     const webContentsId = normalizeWebContentsId(details.webContentsId)
     const requestId = normalizeRequestId(details.id)
-    if (webContentsId === null || !requestId) return
+    if (webContentsId === null || !requestId || isFaviconPageRequest(webContentsId, details.url)) return
     const key = requestKey(webContentsId, requestId)
     const previous = this.pendingEvents.get(key)
     if (previous) this.options.vault.finishRequest(previous)

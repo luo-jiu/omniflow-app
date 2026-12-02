@@ -2,7 +2,8 @@ const ATTRIBUTE = 'data-file-label-node-id';
 const SELECTOR = `[${ATTRIBUTE}]`;
 
 export function observeFileLabelNodes(root: HTMLElement, onChange: (ids: readonly number[]) => void) {
-  if (typeof IntersectionObserver === 'undefined') return;
+  const host = root.ownerDocument.defaultView;
+  if (!host?.IntersectionObserver) return;
   const nearby = new Map<HTMLElement, number>();
   let observing = true;
   const publish = () => onChange([...new Set(nearby.values())]);
@@ -15,7 +16,7 @@ export function observeFileLabelNodes(root: HTMLElement, onChange: (ids: readonl
     return true;
   }
 
-  const observer = new IntersectionObserver(entries => {
+  const observer = new host.IntersectionObserver(entries => {
     if (!observing) return;
     let changed = false;
     for (const entry of entries) {
@@ -25,19 +26,19 @@ export function observeFileLabelNodes(root: HTMLElement, onChange: (ids: readonl
   }, { root, rootMargin: '160px 0px' });
 
   // Rows may be replaced after tree animations or reused with a different page ID.
-  const mutations = new MutationObserver(records => {
+  const mutations = new host.MutationObserver(records => {
     const candidates = new Set<HTMLElement>();
     const add = (node: Node) => {
-      if (!(node instanceof HTMLElement)) return;
+      if (!(node instanceof host.HTMLElement)) return;
       if (node.matches(SELECTOR)) candidates.add(node);
       else node.querySelectorAll<HTMLElement>(SELECTOR).forEach(row => candidates.add(row));
     };
     for (const record of records) {
       if (record.type === 'attributes') {
-        if (record.target instanceof HTMLElement) candidates.add(record.target);
+        if (record.target instanceof host.HTMLElement) candidates.add(record.target);
         continue;
       }
-      if (record.target instanceof Element && record.target.closest(SELECTOR)) continue;
+      if (record.target instanceof host.Element && record.target.closest(SELECTOR)) continue;
       record.removedNodes.forEach(add);
       record.addedNodes.forEach(add);
     }

@@ -1,3 +1,4 @@
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import styled from 'styled-components';
 import {
@@ -6,7 +7,6 @@ import {
   Popover,
   Select,
   Tag,
-  Toast,
 } from '@douyinfe/semi-ui';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
@@ -126,6 +126,7 @@ const ToolWorkspaceMpd: React.FC<ToolWorkspaceMpdProps> = ({
   onSetSelectedAudioRepresentationId,
   onSetSelectedVideoRepresentationId,
 }) => {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
     externalToolOptions.map((tool) => ({
       key: tool.key,
@@ -139,7 +140,7 @@ const ToolWorkspaceMpd: React.FC<ToolWorkspaceMpdProps> = ({
         });
       },
     }))
-  ), [externalToolOptions, onDispatchExternalTool]);
+  ), [Toast, externalToolOptions, onDispatchExternalTool]);
   const canSendToExternalTools = Boolean(
     mpdRequest
     && isHttpResource(mpdRequest.resource)

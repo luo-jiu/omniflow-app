@@ -1,3 +1,4 @@
+import { PluginWindowHosts } from './plugin-window-hosts';
 import { app, type BrowserWindow, type WebContents } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -12,7 +13,7 @@ import { PluginFault, validateTheme } from './resource-broker';
 
 interface Options {
   manager: PluginManager;
-  getMainWindow(): BrowserWindow | null;
+  getMainWindow(sender: Electron.WebContents): BrowserWindow | null;
   commands(): ReturnType<typeof createPluginCommandService> | undefined;
   apiBaseUrl: string;
   storageOrigins: readonly string[];
@@ -50,10 +51,10 @@ function destination(value: unknown): PluginWorkspaceDestination | undefined {
 export function createPluginWorkspaceService(options: Options) {
   const entries = new Map<string, Entry>();
   const backendScope = normalizeAgentOwnerScope({ accountScope: 'user:1', backendScope: options.apiBaseUrl }).backendScope;
-  let host: { parent: BrowserWindow; runtime: PluginDevelopmentHost } | undefined;
+  const hosts = new PluginWindowHosts(parent => new PluginDevelopmentHost(parent, options.preloadPath ?? path.join(process.env.APP_ROOT ?? app.getAppPath(), 'dist-plugins/plugin-preload.cjs')));
   let disposed = false;
   function parentFor(sender: WebContents) {
-    const parent = options.getMainWindow();
+    const parent = options.getMainWindow(sender);
     if (disposed || !parent || parent.isDestroyed() || sender.isDestroyed() || sender !== parent.webContents) return fault('FORBIDDEN');
     return parent;
   }
@@ -140,10 +141,7 @@ export function createPluginWorkspaceService(options: Options) {
           fingerprint: resolved.plugin.fingerprint, commandId: command.id, fileOutput: tool.kind === 'file-output', controller: new AbortController(),
           bounds: null, counted: false, preparing: false, visible: false };
         entries.set(raw.clientId, entry);
-        if (!host || host.parent !== parent) {
-          host?.runtime.dispose();
-          host = { parent, runtime: new PluginDevelopmentHost(parent, options.preloadPath ?? path.join(process.env.APP_ROOT ?? app.getAppPath(), 'dist-plugins/plugin-preload.cjs')) };
-        }
+        const host = hosts.get(parent);
         const bound = entry;
         const resource = await openLibraryResource({ apiBaseUrl: options.apiBaseUrl, storageOrigins: options.storageOrigins,
           libraryId: raw.libraryId, nodeId: raw.nodeId, token: raw.token, username: raw.username, signal: entry.controller.signal });
@@ -151,7 +149,7 @@ export function createPluginWorkspaceService(options: Options) {
         const resourceAccount = createHash('sha256').update(JSON.stringify([new URL(backendScope + '/').href, Number(scope.accountScope.slice(5))])).digest('hex');
         if (resource.accountScope !== resourceAccount) return fault('FORBIDDEN');
         current(raw.clientId, bound);
-        const instance = await host.runtime.load(resolved.directory, resource, raw.theme, true, {
+        const instance = await host.load(resolved.directory, resource, raw.theme, true, {
           externalLayout: true, expectedFingerprint: resolved.plugin.fingerprint, signal: bound.controller.signal,
           workspaceExecution: { contribution: resolved.workspace, prepare: (parameters, signal) => requestPreparation(raw.clientId, bound, parameters, signal) },
           onDiagnostic: event => options.manager.requestFailed(bound.pluginId, event),
@@ -170,20 +168,20 @@ export function createPluginWorkspaceService(options: Options) {
     release(sender: WebContents) { parentFor(sender); for (const [id, entry] of entries) if (entry.sender === sender) stop(id); },
     releaseOwner(senderId: number) { for (const [id, entry] of entries) if (entry.sender.id === senderId) stop(id); },
     theme(sender: WebContents, id: string, theme: ThemeSnapshot) {
-      parentFor(sender); const entry = entries.get(id); if (!entry) return;
+      parentFor(sender); const entry = entries.get(id); if (!entry || entry.sender !== sender) return;
       current(id, entry); validateTheme(theme);
       if (theme.revision <= entry.input.theme.revision) return;
       entry.input.theme = structuredClone(theme); entry.instance?.setTheme(theme);
     },
     destination(sender: WebContents, id: string, value: PluginWorkspaceDestination | null) {
-      parentFor(sender); const entry = entries.get(id); if (!entry) return;
+      parentFor(sender); const entry = entries.get(id); if (!entry || entry.sender !== sender) return;
       current(id, entry);
       if (pending(entry)) return fault('CONFLICT');
       if (!entry.fileOutput && value !== null) return fault('BAD_REQUEST');
       entry.input.destination = destination(value);
     },
     layout(sender: WebContents, id: string, input: Electron.Rectangle | null) {
-      const parent = parentFor(sender); const entry = entries.get(id); if (!entry) return;
+      const parent = parentFor(sender); const entry = entries.get(id); if (!entry || entry.sender !== sender) return;
       current(id, entry);
       if (input && (!['x', 'y', 'width', 'height'].every(key => Number.isFinite(input[key as keyof Electron.Rectangle])) || input.width < 0 || input.height < 0)) return fault('BAD_REQUEST');
       const [width, height] = parent.getContentSize();
@@ -193,6 +191,6 @@ export function createPluginWorkspaceService(options: Options) {
       entry.bounds = bounds && bounds.width > 0 && bounds.height > 0 ? bounds : null;
       render(entry);
     },
-    dispose() { if (disposed) return; release(); detach(); host?.runtime.dispose(); host = undefined; disposed = true; },
+    dispose() { if (disposed) return; release(); detach(); hosts.dispose(); disposed = true; },
   };
 }

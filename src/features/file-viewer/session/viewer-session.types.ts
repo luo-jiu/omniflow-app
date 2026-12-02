@@ -37,6 +37,7 @@ export interface ViewerSessionAdapter<TPayload = unknown> {
   estimateSnapshotBytes: () => number;
   estimateHotCostUnits?: () => number | null;
   getPinReasons: () => ViewerSessionPinReason[];
+  transferBlockReason?: () => string | null;
 }
 
 export interface ViewerLiveRegistration<TPayload = unknown> {

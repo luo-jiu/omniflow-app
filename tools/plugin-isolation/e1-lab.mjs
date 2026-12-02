@@ -50,7 +50,7 @@ void (async () => {
     pass('new-directory-permission-visible', review.addedPermissions.includes('directory.read'));
     await manager.commit(review.ticket); await manager.action('example.comic', 'enable'); await manager.action('example.comic', 'approve-read');
     parent = new BrowserWindow({ show: true, width: 900, height: 700, webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(work, 'host-preload.cjs') } });
-    await parent.loadURL('data:text/html,<h1>Synthetic directory host</h1>');
+    await parent.loadURL('data:text/html,<h1>Synthetic directory host</h1>#/libraries/3');
     registerFirstPartyViewer(() => parent, { apiBaseUrl: origin + '/api', storageOrigins: [origin], manager, preloadPath: path.join(work, 'preload.cjs') });
     await parent.webContents.executeJavaScript('window.events=[];electronPluginViewer.subscribe(event=>events.push(event));true');
     const call = (method, ...args) => parent.webContents.executeJavaScript(`electronPluginViewer.${method}(...${JSON.stringify(args)})`);

@@ -16,9 +16,10 @@ vi.mock('electron', async () => {
       webContents = Object.assign(new EventEmitter(), {
         debugger: new EventEmitter(),
         executeJavaScript: vi.fn().mockResolvedValue({ title: '测试网页' }),
+        executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue(''),
         getURL: vi.fn(() => 'https://page.example/'),
         getUserAgent: () => 'Browser',
-        isDestroyed: () => false,
+        isDestroyed: vi.fn(() => false),
         isLoading: vi.fn(() => true),
         setWindowOpenHandler: vi.fn(),
         setZoomFactor: vi.fn(),
@@ -32,11 +33,12 @@ import { createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe } from '
 function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve(false)) {
   const tabId = 'test-tab'
   const emitTabState = vi.fn<Parameters<typeof createEmbeddedBrowserView>[0]['emitTabState']>()
-  const view = createEmbeddedBrowserView({
+  const view: Electron.WebContentsView = createEmbeddedBrowserView({
     createIfMissingProbe: async () => false,
     currentUrls: new Map(),
     debugEnabled: true,
     emitTabState,
+    getOwner: () => view.webContents,
     iconSourceUrls: new Map(),
     iconUrls: new Map(),
     onAutoFillReady: vi.fn(),
@@ -46,13 +48,13 @@ function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve
     onPageDragPayload: vi.fn(),
     onViewDestroyed: vi.fn(),
     onViewRenderProcessGone: vi.fn(),
-    syncBounds: vi.fn(),
     tabId,
     tryDispatchPendingOpenFile,
     views: new Map(),
   })
   const webContents = view.webContents as unknown as EventEmitter & {
     isLoading: ReturnType<typeof vi.fn<() => boolean>>
+    isDestroyed: ReturnType<typeof vi.fn<() => boolean>>
   }
   return { emitTabState, tabId, view, webContents }
 }
@@ -104,6 +106,15 @@ describe('Embedded browser loading projection', () => {
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(emitTabState).toHaveBeenCalledTimes(3)
     expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, expect.objectContaining({ isLoading: true }))
+  })
+
+  it('drops a favicon arriving after Electron has released the closed view’s WebContents', async () => {
+    const { view, webContents, emitTabState } = createTabViewFixture()
+    webContents.emit('page-favicon-updated', {}, ['data:image/png;base64,Zg=='])
+    webContents.isDestroyed.mockReturnValue(true)
+    Object.defineProperty(view, 'webContents', { value: undefined })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(emitTabState).not.toHaveBeenCalled()
   })
 
   it('clears loading after a main-frame failure or a renderer crash', () => {

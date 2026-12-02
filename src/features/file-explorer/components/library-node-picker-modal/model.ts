@@ -1,4 +1,4 @@
-import { fetchNodeDetailById, getChildrenByNodeId } from '../../services/file.api';
+import { fetchNodeDetailById, getChildrenByNodeId, getLibraryRootNodeId } from '../../services/file.api';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 
 export type LibraryNodePickerDisplayMode = 'folders' | 'files' | 'all';
@@ -32,6 +32,12 @@ export type PickerBranch =
 export interface PickerDirectoryAddress {
   libraryId: number;
   segments: readonly string[];
+}
+
+export async function readPickerRoot(libraryId: number): Promise<PickerNode> {
+  const id = await getLibraryRootNodeId(libraryId);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('未找到资料库根目录');
+  return { id, libraryId, name: 'root', parentId: 0, type: 'dir' };
 }
 
 export async function resolvePickerDirectory(

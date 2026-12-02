@@ -7,6 +7,7 @@ import { notifyLibraryNodesMutated, type LibraryNodeMutation } from '@/features/
 import { readNodeFileLabelBadges, type NodeFileLabelBadgesEntry } from '@/features/tag-management/services/tag.api';
 import { setFileLabelOpenMode } from '../hooks/useFileLabelOpenMode';
 import { queryFileLabelChildren, queryFileLabelResults } from '../services/file-label-results.api';
+import { FileLabelTransferSessions } from '../services/file-label-transfer';
 import { FileLabelDisplayPreferences, FileLabelResults, type FileLabelResult } from './FileLabelResults';
 
 const { openMenu, thumbnails } = vi.hoisted(() => ({
@@ -646,4 +647,59 @@ it('keeps the typed filter while the provisional preset resolves to its real ID'
   await act(async () => { renderer!.update(render(33)); });
   expect(searchFields(renderer!.root)[0].props.value).toBe('漫画');
   expect(queryFileLabelResults).toHaveBeenCalledWith(42, 33, undefined, '漫画');
+});
+
+it('restores the current label folder, filter and expanded rows when another window adopts the tab', async () => {
+  const scope = 'scope';
+  const source = new FileLabelTransferSessions(scope);
+  const destination = new FileLabelTransferSessions(scope);
+  const dir: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'dir', name: '音乐' };
+  const nested: FileLabelResult = { id: 13, libraryId: 42, parentId: 12, type: 'dir', name: '曲目' };
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir] });
+  vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [nested] });
+  const props = { libraryId: 42, accountScope: 'fixture', label: { id: 5, name: '红色', color: '#f00', sortOrder: 0, enabled: 1 },
+    onOpen: vi.fn(), onReveal: vi.fn(), onRemove: vi.fn(), renderToolbar: (controls: React.ReactNode) => controls };
+  await act(async () => { renderer = create(<FileLabelResults {...props} transfers={source} />); });
+  act(() => activeSection(renderer!.root).findByProps({ 'aria-label': '紧凑网格' }).props.onClick());
+  await act(async () => { activeSection(renderer!.root).findByProps({ 'data-file-label-result': 12 }).props.onDoubleClick(); });
+  act(() => activeSection(renderer!.root).findByProps({ 'aria-label': '列表' }).props.onClick());
+  await act(async () => { resultRow(renderer!.root, 13).props.onKeyDown({ key: 'ArrowRight', preventDefault() {} }); });
+  const field = openNameFilter(renderer!.root);
+  act(() => field.props.onChange({ target: { value: '雨' } }));
+  const state = source.capture(5)!;
+  expect(state.locations[state.index]).toMatchObject({ filter: '雨', expanded: ['/13'], folder: { id: 12 } });
+  destination.prepare(5, structuredClone(state));
+  await act(async () => { renderer!.unmount(); renderer = create(<FileLabelResults {...props} transfers={destination} />); });
+  expect(currentBreadcrumbName(renderer!.root)).toBe('音乐');
+  expect(destination.capture(5)?.locations[1]).toMatchObject({ filter: '雨', expanded: ['/13'] });
+});
+
+it('preserves multiple selected results through layout and window changes without opening a file', async () => {
+  const files: FileLabelResult[] = [12, 13, 14].map(id => ({
+    id, libraryId: 42, parentId: 1, type: 'file', name: `文件${id}`, ext: 'txt',
+  }));
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: files });
+  const source = new FileLabelTransferSessions('scope');
+  const props = {
+    libraryId: 42, label: { id: 5, name: '红色', color: '#f00', enabled: 1, sortOrder: 0 },
+    onOpen: vi.fn(), onReveal: vi.fn(), onRemove: vi.fn(), renderToolbar: (controls: React.ReactNode) => controls,
+  };
+  await act(async () => { renderer = create(<FileLabelResults {...props} transfers={source} />); });
+  const section = () => activeSection(renderer!.root);
+  const switchTo = (name: string) => act(() => section().findByProps({ 'aria-label': name }).props.onClick());
+  act(() => resultRow(renderer!.root, 12).props.onClick());
+  act(() => resultRow(renderer!.root, 14).props.onClick({ shiftKey: true }));
+  switchTo('紧凑网格');
+  const card = (id: number) => section().find(item => item.type === 'button' && item.props['data-file-label-result'] === id);
+  for (const file of files) expect(card(file.id).props['aria-pressed']).toBe(true);
+  act(() => card(13).props.onFocus());
+  act(() => card(13).props.onClick({ detail: 1, metaKey: true }));
+  expect(props.onOpen).not.toHaveBeenCalled();
+  expect(card(13).props['aria-pressed']).toBe(false);
+  const state = source.capture(5)!;
+  const destination = new FileLabelTransferSessions('scope');
+  destination.prepare(5, structuredClone(state));
+  await act(async () => { renderer!.unmount(); renderer = create(<FileLabelResults {...props} transfers={destination} />); });
+  switchTo('列表');
+  expect(files.map(file => resultRow(renderer!.root, file.id).props['aria-selected'])).toEqual([true, false, true]);
 });

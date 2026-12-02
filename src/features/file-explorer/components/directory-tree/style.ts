@@ -36,6 +36,8 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     flex-direction: column;
     width: 100%;
     height: 100%;
+    box-sizing: border-box;
+    padding-top: 3px;
     overflow: hidden;
   }
 
@@ -47,12 +49,13 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
   .tree-container {
     flex: 1;
+    min-height: 0;
     container-type: inline-size;
     overflow-y: auto;
     overflow-x: hidden;
     box-sizing: border-box;
     position: relative;
-    padding: 3px 1px 7px 1px;
+    padding: 0 1px 7px;
     overscroll-behavior: contain;
     font-size: 13px;
     scrollbar-width: thin;
@@ -66,12 +69,19 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     height: 8px;
   }
 
-  .tree-library-title {
-    padding: 0 10px 2px;
+  .tree-library-header {
+    flex: none;
+    margin: 0 1px 2px;
   }
 
-  .tree-trailing-content {
-    inline-size: 100%;
+  .tree-trailing-sections {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .custom-tree-wrapper[data-expanded='true'] + .tree-trailing-sections {
+    padding-top: 6px;
   }
 
   .tree-container::-webkit-scrollbar-track {

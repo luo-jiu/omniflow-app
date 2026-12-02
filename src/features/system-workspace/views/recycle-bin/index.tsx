@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Empty, Tag, Toast } from '@douyinfe/semi-ui';
+import { Empty, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
+import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import {
   fetchRecycleBinItems,
   type RecycleBinItem,
@@ -19,70 +22,35 @@ import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import type { SystemWorkspaceViewProps } from '../../types';
 
 const RecycleBinWorkspaceWrapper = styled.div`
+  ${stripedListStyles}
+  ${workspaceScrollbarStyles}
+  --striped-list-row-height: 52px;
   width: 100%;
-
-  .recycle-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 14px;
-  }
-
-  .recycle-summary {
-    min-width: 0;
-    color: var(--semi-color-text-2);
-    font-size: 12px;
-    line-height: 1.55;
-  }
-
-  .recycle-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .toolbar-button {
-    height: 27px;
-    min-height: 27px;
-    padding: 0 9px;
-    border-radius: 7px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .toolbar-button .semi-icon,
-  .row-action-button .semi-icon {
-    font-size: 12px;
-  }
+  overflow-x: auto;
 
   .list {
-    border: 1px solid var(--semi-color-border);
-    border-radius: 9px;
-    overflow: hidden;
-    background: var(--semi-color-bg-0);
+    min-width: 435px;
   }
 
   .row {
     display: grid;
-    grid-template-columns: minmax(134px, 1.3fr) 67px 121px 80px 121px;
+    grid-template-columns: minmax(110px, 2.4fr) minmax(70px, 0.6fr) minmax(116px, 1fr) minmax(62px, 0.55fr) 60px;
     align-items: center;
     gap: 9px;
-    padding: 11px 12px;
-    border-bottom: 1px solid var(--semi-color-border-light);
+    padding: 0 10px;
+    box-sizing: border-box;
   }
 
-  .row.header-row {
+  .header-row {
+    min-height: 36px;
+    border-bottom: 1px solid var(--app-border);
     font-size: 12px;
-    color: var(--semi-color-text-2);
-    background: var(--semi-color-fill-0);
+    color: var(--app-text-secondary);
     font-weight: 600;
   }
 
-  .row:last-child {
-    border-bottom: none;
+  .item-row {
+    ${stripedListRowStyles}
   }
 
   .name {
@@ -93,7 +61,7 @@ const RecycleBinWorkspaceWrapper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
   }
 
@@ -104,7 +72,7 @@ const RecycleBinWorkspaceWrapper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    margin-top: 4px;
+    margin-top: 2px;
     font-size: 12px;
     color: var(--semi-color-text-2);
   }
@@ -126,30 +94,31 @@ const RecycleBinWorkspaceWrapper = styled.div`
     line-height: 1.3;
   }
 
+  .type,
   .size,
   .time {
     font-size: 12px;
-    color: var(--semi-color-text-2);
+    color: var(--app-text-secondary);
+    white-space: nowrap;
+  }
+
+  .size, .time {
+    font-variant-numeric: tabular-nums;
   }
 
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 5px;
+    gap: 4px;
   }
 
-  .row-action-button {
-    height: 25px;
-    min-height: 25px;
-    padding: 0 7px;
-    border-radius: 6px;
-    font-size: 10px;
-    font-weight: 600;
+  .icon-button {
+    ${workspaceToolbarIconButtonStyles}
+    color: var(--app-text-secondary);
   }
 
-  .semi-tag {
-    font-size: 10px;
-    line-height: 16px;
+  .icon-button.danger:not(:disabled) {
+    color: var(--app-danger-text);
   }
 
   .empty-state {
@@ -157,19 +126,14 @@ const RecycleBinWorkspaceWrapper = styled.div`
   }
 
   .empty-state .semi-empty-description {
-    font-size: 11px;
+    font-size: 12px;
   }
 
-  @media (max-width: 760px) {
-    .recycle-toolbar {
-      align-items: flex-start;
-      flex-direction: column;
-    }
-
+  @container (width < 560px) {
     .row {
-      grid-template-columns: minmax(120px, 1fr) 59px 94px 60px 101px;
-      gap: 5px;
-      padding: 8px 9px;
+      grid-template-columns: minmax(94px, 1fr) 60px 108px 52px 60px;
+      gap: 6px;
+      padding-inline: 8px;
     }
   }
 `;
@@ -270,13 +234,6 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
     void loadItems();
   }, [loadItems]);
 
-  const summaryText = useMemo(() => {
-    if (!validLibraryId) {
-      return '当前资料库 ID 无效，无法加载回收站';
-    }
-    return `共 ${items.length} 条记录。默认删除会进入回收站，可恢复或彻底删除。`;
-  }, [items.length, validLibraryId]);
-
   const toggleStorageExpanded = useCallback((itemId: number) => {
     setExpandedStorageIds((prev) => {
       const next = new Set(prev);
@@ -371,48 +328,28 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
 
   return (
     <RecycleBinWorkspaceWrapper>
-      <div className="recycle-toolbar">
-        <div className="recycle-summary">{summaryText}</div>
-        <div className="recycle-actions">
-          <Button
-            icon={<OutlineIcon name="trash" />}
-            theme="borderless"
-            type="danger"
-            disabled={items.length === 0 || loading}
-            onClick={() => void handleClearRecycleBin()}
-            className="toolbar-button"
-          >
-            清空
-          </Button>
-          <Button
-            icon={<OutlineIcon name="refresh" />}
-            theme="borderless"
-            loading={loading}
-            onClick={() => void loadItems()}
-            className="toolbar-button"
-          >
-            刷新
-          </Button>
-        </div>
-      </div>
-
-      <div className="list">
-        <div className="row header-row">
-          <div>名称</div>
-          <div>类型</div>
-          <div>删除时间</div>
-          <div>大小</div>
-          <div style={{ textAlign: 'right' }}>操作</div>
-        </div>
-
-        {items.length === 0 ? (
-          <div className="empty-state">
-            <Empty description="回收站为空" />
+      <div className="list" role="table" aria-label="回收站记录" aria-busy={loading}>
+        <div className="row header-row" role="row">
+          <div role="columnheader">名称</div>
+          <div role="columnheader">类型</div>
+          <div role="columnheader">删除时间</div>
+          <div role="columnheader">大小</div>
+          <div className="actions" role="columnheader" aria-label="操作">
+            <button type="button" className="icon-button danger" title="清空回收站" aria-label="清空回收站"
+              disabled={items.length === 0 || loading} onClick={() => void handleClearRecycleBin()}>
+              <OutlineIcon name="trash-stack" variant="rounded" inheritColor />
+            </button>
+            <button type="button" className="icon-button" title="刷新" aria-label="刷新"
+              disabled={!validLibraryId || loading} onClick={() => void loadItems()}>
+              <OutlineIcon name={loading ? 'loading' : 'refresh'} inheritColor />
+            </button>
           </div>
-        ) : (
-          items.map(item => (
-            <div className="row" key={item.id}>
-              <div className="name">
+        </div>
+
+        <div role="rowgroup">
+          {items.map(item => (
+            <div className="row item-row" role="row" key={item.id}>
+              <div className="name" role="cell">
                 <div className="name-text" title={item.name}>
                   {item.name}
                   {item.type === 'file' && item.ext ? `.${item.ext}` : ''}
@@ -449,36 +386,29 @@ const RecycleBinWorkspace: React.FC<SystemWorkspaceViewProps> = ({ libraryId }) 
                   </div>
                 )}
               </div>
-              <div>
-                <Tag color={item.type === 'dir' ? 'blue' : 'grey'}>
-                  {item.type === 'dir' ? '文件夹' : '文件'}
-                </Tag>
+              <div className="type" role="cell">
+                {item.type === 'dir' ? '文件夹' : '文件'}
               </div>
-              <div className="time">{formatDeletedAt(item.deletedAt)}</div>
-              <div className="size">{item.type === 'file' ? formatBytes(item.fileSize) : '--'}</div>
-              <div className="actions">
-                <Button
-                  size="default"
-                  theme="borderless"
-                  className="row-action-button"
-                  onClick={() => void handleRestore(item)}
-                >
-                  恢复
-                </Button>
-                <Button
-                  size="default"
-                  theme="borderless"
-                  type="danger"
-                  className="row-action-button"
-                  onClick={() => openHardDeleteConfirm(item)}
-                >
-                  彻底删除
-                </Button>
+              <div className="time" role="cell">{formatDeletedAt(item.deletedAt)}</div>
+              <div className="size" role="cell">{item.type === 'file' ? formatBytes(item.fileSize) : '--'}</div>
+              <div className="actions" role="cell">
+                <button type="button" className="icon-button" title="恢复" aria-label={`恢复 ${item.name}`}
+                  disabled={loading} onClick={() => void handleRestore(item)}>
+                  <OutlineIcon name="archive-restore" inheritColor />
+                </button>
+                <button type="button" className="icon-button danger"
+                  title="彻底删除" aria-label={`彻底删除 ${item.name}`}
+                  disabled={loading} onClick={() => openHardDeleteConfirm(item)}>
+                  <OutlineIcon name="trash" variant="rounded" inheritColor />
+                </button>
               </div>
             </div>
-          ))
-        )}
+          ))}
+        </div>
       </div>
+      {items.length === 0 && !loading && <div className="empty-state">
+        <Empty description={validLibraryId ? '回收站为空' : '当前资料库 ID 无效，无法加载回收站'} />
+      </div>}
     </RecycleBinWorkspaceWrapper>
   );
 };

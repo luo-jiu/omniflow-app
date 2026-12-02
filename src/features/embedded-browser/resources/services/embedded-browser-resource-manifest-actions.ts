@@ -1,3 +1,4 @@
+import { defaultBrowserFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
   EmbeddedBrowserHlsManifest,
@@ -111,7 +112,7 @@ async function readManifestResourceText(resource: EmbeddedBrowserCapturedResourc
   };
 }
 
-export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResource) {
+export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResource, writeText = defaultBrowserFeedback.writeText) {
   const { text, url } = await readManifestResourceText(resource);
   if (!text.includes('#EXTM3U')) {
     throw new Error('这条资源不像 HLS manifest');
@@ -126,7 +127,7 @@ export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResour
     manifestUrl: resource.url,
   });
   const planText = JSON.stringify(plan, null, 2);
-  await navigator.clipboard.writeText(planText);
+  await writeText(planText);
   return {
     manifest,
     plan,
@@ -155,7 +156,7 @@ export async function saveHlsResourceWithFfmpeg(resource: EmbeddedBrowserCapture
   return result;
 }
 
-export async function analyzeMpdResource(resource: EmbeddedBrowserCapturedResource) {
+export async function analyzeMpdResource(resource: EmbeddedBrowserCapturedResource, writeText = defaultBrowserFeedback.writeText) {
   const { text, url } = await readManifestResourceText(resource);
   const manifest = parseEmbeddedBrowserMpdDocument({
     baseUrl: url || resource.url,
@@ -167,7 +168,7 @@ export async function analyzeMpdResource(resource: EmbeddedBrowserCapturedResour
     manifestUrl: resource.url,
   });
   const planText = JSON.stringify(plan, null, 2);
-  await navigator.clipboard.writeText(planText);
+  await writeText(planText);
   return {
     manifest,
     plan,

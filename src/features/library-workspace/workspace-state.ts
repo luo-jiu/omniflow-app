@@ -33,7 +33,7 @@ const defaultLibraryDetailWorkspaceState: LibraryDetailWorkspaceState = {
   browserTabs: [],
   searchDraft: '',
   searchMode: 'files',
-  workspaceDisplayMode: 'search-home',
+  workspaceDisplayMode: 'file-viewer',
 };
 
 export function createDefaultLibraryDetailWorkspaceState(): LibraryDetailWorkspaceState {
@@ -57,8 +57,8 @@ function normalizeBrowserTab(raw: BrowserTab | null | undefined): BrowserTab | n
     canGoBack: Boolean(raw.canGoBack),
     canGoForward: Boolean(raw.canGoForward),
     id,
-    iconSourceUrl: String(raw.iconSourceUrl || '').trim() || undefined,
-    iconUrl: String(raw.iconUrl || '').trim() || undefined,
+    iconSourceUrl: typeof raw.iconSourceUrl === 'string' ? raw.iconSourceUrl.trim() : undefined,
+    iconUrl: typeof raw.iconUrl === 'string' ? raw.iconUrl.trim() : undefined,
     kind: raw.kind === 'settings' ? 'settings' : 'page',
     title: String(raw.title || '').trim() || '新标签页',
     url: String(raw.url || '').trim(),
@@ -87,15 +87,11 @@ export function normalizeLibraryDetailWorkspaceState(
   const browserModeOpen = Boolean(raw.browserModeOpen && activeBrowserTabId && browserTabs.length > 0);
   const searchMode: SearchWorkspaceMode = raw.searchMode === 'web' ? 'web' : 'files';
 
-  let workspaceDisplayMode: WorkspaceDisplayMode = raw.workspaceDisplayMode === 'file-viewer'
-    ? 'file-viewer'
-    : raw.workspaceDisplayMode === 'browser'
-      ? 'browser'
-      : raw.workspaceDisplayMode === 'tools'
-        ? 'tools'
-        : 'search-home';
+  let workspaceDisplayMode: WorkspaceDisplayMode = raw.workspaceDisplayMode === 'search-home'
+    || raw.workspaceDisplayMode === 'browser' || raw.workspaceDisplayMode === 'tools'
+    ? raw.workspaceDisplayMode : 'file-viewer';
   if (workspaceDisplayMode === 'browser' && !browserModeOpen) {
-    workspaceDisplayMode = 'search-home';
+    workspaceDisplayMode = 'file-viewer';
   }
 
   const browserInput = String(raw.browserInput || '').trim() || activeBrowserTab?.url || '';

@@ -1,3 +1,4 @@
+import { canOpenWorkspaceWindow, openWorkspaceWindow } from '@/service/workspace-tab-windows'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, Popover, Toast } from '@douyinfe/semi-ui'
@@ -23,6 +24,7 @@ import { useAuth } from '@/hooks/useAuth'
 import QuickAccessSidebar from './components/quick-access-sidebar'
 import type { QuickAccessMode } from './components/quick-access-sidebar'
 import LibraryCard from './components/library-card'
+import { LibraryOverviewModal } from '@/features/resource-monitor/components/LibraryOverviewModal'
 import LibraryCreateModal from './components/library-create-modal'
 import type { Library } from "@/features/file-explorer/services/file.api"
 import { useMediaEntries } from '@/hooks/useMediaRegistry'
@@ -59,6 +61,9 @@ const LibraryPage: React.FC = () => {
     toggleStar
   } = useLibraryPage()
 
+  const [overview, setOverview] = useState<{ library: Library; account: string | null } | null>(null)
+  const closeOverview = React.useCallback(() => setOverview(null), [])
+  const overviewVisible = overview !== null && overview.account === viewerAccountScope && isLoggedIn
   const [createVisible, setCreateVisible] = useState(false)
   const [createName, setCreateName] = useState('')
   const [editingLibraryId, setEditingLibraryId] = useState<number | null>(null)
@@ -70,7 +75,10 @@ const LibraryPage: React.FC = () => {
 
   const renameSubmitRef = useRef<number | null>(null)
   const accessIntent = useRef(0)
-  useLayoutEffect(() => () => { accessIntent.current += 1 }, [viewerAccountScope, librarySystemView])
+  useLayoutEffect(() => {
+    setOverview(null)
+    return () => { accessIntent.current += 1 }
+  }, [viewerAccountScope, librarySystemView])
 
   const clearRenameDraft = () => {
     setEditingLibraryId(null)
@@ -139,7 +147,7 @@ const LibraryPage: React.FC = () => {
   const backendScope = API_CONFIG.BASE_URL
   const menuScope = useMemo(() => ({ viewerAccountScope, backendScope, quickAccessMode, libraries }), [viewerAccountScope, backendScope, quickAccessMode, libraries])
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(
-    librarySystemView === null && !createVisible && !isInlineRenameVisible && renamingLibraryId === null,
+    librarySystemView === null && !createVisible && !overviewVisible && !isInlineRenameVisible && renamingLibraryId === null,
     menuScope,
     null,
   )
@@ -293,6 +301,12 @@ const LibraryPage: React.FC = () => {
 
   const openLibraryMenu = (event: React.MouseEvent, library: Library, position?: { x: number; y: number }) => {
     openMenu(event, [
+      ...(canOpenWorkspaceWindow() ? [{
+        key: 'open-in-window', label: '在新窗口中打开', actionIcon: 'open-raw-folder' as const,
+        onClick: () => withLibraryAccess(library, async () => { await openWorkspaceWindow(library.id) }, true),
+      }] : []),
+      { key: 'overview', label: '仓库概览', actionIcon: 'props',
+        onClick: () => withLibraryAccess(library, () => setOverview({ library, account: viewerAccountScope })) },
       ...(library.accessLocked === false && libraryAccessApi.canVerify() ? [
         { key: 'enable-lock', label: '加锁…', actionIcon: 'lock' as const, onClick: () => changeLibraryLock(library, true) },
       ] : []),
@@ -453,6 +467,8 @@ const LibraryPage: React.FC = () => {
 
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" ariaLabel="仓库操作" />
 
+      {overviewVisible && <LibraryOverviewModal key={overview.library.id} libraryId={overview.library.id}
+        name={overview.library.name} onClose={closeOverview} />}
       <LibraryCreateModal
         visible={createVisible}
         name={createName}

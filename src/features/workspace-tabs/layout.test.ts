@@ -1,9 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { completedWorkspaceTabOrder, activateWorkspaceTab, beginWorkspaceSplit, createWorkspaceTabLayout, focusWorkspacePane, getWorkspaceSplitState, locateWorkspaceTab, moveWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, removeWorkspaceWindow, resizeWorkspaceSplit, swapWorkspaceSplit } from './layout';
+import { completedWorkspaceTabOrder, activateWorkspaceTab, beginWorkspaceSplit, createWorkspaceTabLayout, focusWorkspacePane, getWorkspaceSplitState, locateWorkspaceTab, moveWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, removeWorkspaceWindow, resizeWorkspaceSplit, restoreDraggedWorkspaceTab, swapWorkspaceSplit } from './layout';
 
 const initial = () => createWorkspaceTabLayout(['comic', 'note', 'gallery'], 'gallery');
 
 describe('workspace tab placement', () => {
+  it('returns a rejected drag to the main window when its original window closed, keeping another split', () => {
+    let original = moveWorkspaceTab(initial(), 'comic', 'source', null);
+    original = moveWorkspaceTab(original, 'gallery', 'source', null);
+    let pending = moveWorkspaceTab(original, 'comic', 'carrier', null);
+    pending = removeWorkspaceWindow(pending, 'source');
+    pending = beginWorkspaceSplit(pending, 'main', 'note');
+    const restored = restoreDraggedWorkspaceTab(pending, original, 'comic', new Map([['source', 'gallery'], ['carrier', 'comic']]));
+    expect(restored.windows.source).toBeUndefined();
+    expect(restored.windows.main.tabs.map(tab => tab.id)).toEqual(['note', 'comic']);
+    expect(restored.windows.main.tabs[0].split).toBe(true);
+    expect(restored.windows.main.activeId).toBe('comic');
+    expect(restored.windows.carrier.tabs).toEqual([]);
+  });
+  it('restores the original slot and respects a fresh selection made during the handoff', () => {
+    const original = initial();
+    let pending = moveWorkspaceTab(original, 'note', 'carrier', null);
+    pending = activateWorkspaceTab(pending, 'main', 'comic');
+    const restored = restoreDraggedWorkspaceTab(pending, original, 'note', new Map([['main', 'gallery'], ['carrier', 'note']]));
+    expect(restored.windows.main.tabs.map(tab => tab.id)).toEqual(['comic', 'note', 'gallery']);
+    expect(restored.windows.main.activeId).toBe('comic');
+  });
+
   it('keeps selection and order per window, including when the main window is emptied', () => {
     const layout = moveWorkspaceTab(initial(), 'gallery', 'aux', null);
     expect(layout.windows.main).toMatchObject({ activeId: 'note' });

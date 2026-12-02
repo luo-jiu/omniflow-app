@@ -74,14 +74,14 @@ async function pruneOpenedPdfs(root: string) {
 }
 
 export function registerPdfFileActions(options: {
-  getMainWindow: () => BrowserWindow | null
+  getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null
   appDocumentUrl: string
 }) {
   const trustedDocument = documentIdentity(options.appDocumentUrl)
   let active = false
 
   function getTrustedWindow(event: IpcMainInvokeEvent) {
-    const win = options.getMainWindow()
+    const win = options.getMainWindow(event.sender)
     const frame = event.senderFrame
     if (!win || win.isDestroyed() || event.sender !== win.webContents || !frame
       || frame !== event.sender.mainFrame || frame.detached || frame.isDestroyed()

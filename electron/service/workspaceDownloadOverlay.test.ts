@@ -1,0 +1,40 @@
+import { EventEmitter } from 'node:events';
+import type { BrowserWindow } from 'electron';
+import { expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(), update: vi.fn(), cancel: vi.fn(), destroy: vi.fn(),
+}));
+vi.mock('electron', () => ({}));
+vi.mock('./overlayWindowController', () => ({
+  createOverlayWindowController: () => ({ getWindow: () => null, syncBoundsFromMain() {}, restoreActive() {}, destroy: mocks.destroy }),
+}));
+vi.mock('./overlayWindowIpc', () => ({ registerOverlayWindowIpcHandlers: () => mocks }));
+vi.mock('./appearanceIpc', () => ({ registerAppearanceIpc: () => ({}) }));
+vi.mock('./systemVideoWindowController', () => ({ createSystemVideoWindowController: () => ({ destroy() {} }) }));
+vi.mock('./systemVideoWindowIpc', () => ({ registerSystemVideoWindowIpcHandlers() {} }));
+
+import { createWorkspaceWindowServices } from './workspaceWindowServices';
+
+it('admits only the registered child in the sender frame and library for the downloads overlay', () => {
+  const frame = { detached: false, url: 'file:///app/index.html#/libraries/3' };
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const sender = { mainFrame: frame, ipc: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } };
+  const win = { webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow;
+  const child = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as BrowserWindow;
+  const existing = { windowId: 'child-a', libraryId: 3 };
+  createWorkspaceWindowServices(win, { preloadPath: '', rendererDist: '' }, id => id === existing.windowId ? child : null);
+  const open = handlers.get('workspace-downloads:open')!;
+  const event = { sender, senderFrame: frame };
+  const args = ['id', { items: [] }] as const;
+  expect(open({ ...event, senderFrame: { ...frame } }, existing, ...args)).toEqual({ type: 'cancel' });
+  expect(open(event, { ...existing, libraryId: 7 }, ...args)).toEqual({ type: 'cancel' });
+  expect(open(event, { ...existing, windowId: 'child-b' }, ...args)).toEqual({ type: 'cancel' });
+  expect(mocks.open).not.toHaveBeenCalled();
+  open(event, existing, ...args);
+  expect(mocks.open).toHaveBeenCalledOnce();
+  expect(mocks.open).toHaveBeenCalledWith(event, { requestId: 'id', type: 'browser-downloads', props: { items: [] } });
+  child.emit('closed');
+  expect(mocks.destroy).toHaveBeenCalledOnce();
+  expect(handlers.get('workspace-downloads:cancel')!(event, existing, 'id')).toBe(false);
+});

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ windows: [] as any[] }));
 vi.mock('electron', () => ({
-  screen: { on: vi.fn() },
+  screen: { on: vi.fn(), off: vi.fn() },
   BrowserWindow: class extends EventEmitter {
     visible = false;
     destroyed = false;

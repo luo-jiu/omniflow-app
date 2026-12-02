@@ -1,7 +1,9 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ children: vi.fn(), account: 'user:7' }));
-vi.mock('../services/file.api', () => ({ getChildrenByNodeId: mocks.children, getLibraryRootNodeId: async () => 100 }));
+const mocks = vi.hoisted(() => ({ children: vi.fn(), detail: vi.fn(), link: vi.fn(), account: 'user:7' }));
+vi.mock('../services/file.api', () => ({
+  getChildrenByNodeId: mocks.children, fetchNodeDetailById: mocks.detail, getFileLink: mocks.link, getLibraryRootNodeId: async () => 100,
+}));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
 vi.mock('@/features/workspace-resource-release', () => ({ isDisposingLibraryWorkspace: () => false }));
 vi.mock('../utils/file-node-icon', async importOriginal => ({
@@ -19,7 +21,7 @@ let renderer: TestRenderer.ReactTestRenderer;
 let tree: ReturnType<typeof useRepositoryTree>;
 function Probe() { tree = useRepositoryTree(3); return null; }
 const event = { accountScope: 'user:7', backendScope: API_CONFIG.BASE_URL, libraryId: 3, affectedParentIds: [100] };
-beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => null }); });
+beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() }); });
 afterEach(() => { act(() => renderer?.unmount()); clearAllRepositoryTreeSnapshots(); vi.resetAllMocks(); vi.unstubAllGlobals(); mocks.account = 'user:7'; });
 
 it('refreshes real parents immediately and ignores events for other owners', async () => {
@@ -74,6 +76,24 @@ it('does not let an older parent response overwrite a later mutation refresh', a
 function node(id: number, parentId: number, type: NodeRespDTO['type']): NodeRespDTO {
   return { id, parentId, type, libraryId: 3, name: `${type}-${id}` };
 }
+
+it('reopens a recent raw file by its current node identity and rejects a node from another library', async () => {
+  const file = { ...node(841, 100, 'file'), name: 'raw', ext: 'bin' };
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'file_link_cache_3_841'
+    ? JSON.stringify({ value: 'previous-server-link', expireAt: Date.now() + 60000 }) : null });
+  mocks.children.mockResolvedValue([file]);
+  mocks.detail.mockImplementation(async id => id === 100 ? node(100, 0, 'dir') : file);
+  mocks.link.mockResolvedValue('fresh-link');
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const open = vi.fn();
+  await expect(tree.openNodePreviewById(file.id, () => true, open)).rejects.toThrow('暂不支持');
+  await tree.openNodePreviewById(file.id, () => true, open, 'recent');
+  expect(mocks.link).toHaveBeenCalledWith(file.id, 3, 60);
+  expect(open.mock.calls).toEqual([['fresh-link', 'raw.bin', 'other', file.id, { tabTypeLabel: null }]]);
+  mocks.detail.mockResolvedValue({ ...file, libraryId: 4 });
+  await tree.openNodePreviewById(file.id, () => true, open, 'recent');
+  expect(open).toHaveBeenCalledTimes(1);
+});
 
 it('enables only matched subtitle toggles and respects the whole-archive override', async () => {
   const archive = { ...node(9, 100, 'dir'), builtInType: 'AUDIO', archiveMode: 1 };

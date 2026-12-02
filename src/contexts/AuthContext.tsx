@@ -1,4 +1,5 @@
 import React, { useState, useEffect, ReactNode } from 'react';
+import { flushWindowTextDrafts } from '@/features/file-viewer/services/text-edit-lease';
 import { auth } from '@/utils/auth';
 import { loginService } from '@/service/authService';
 import { AuthContext, type User } from './auth.context';
@@ -67,6 +68,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   useEffect(() => {
     let disposed = false;
+    // A peer may sign out and immediately sign in as a different account.
+    // Reload the trusted app document to discard every account-bound runtime.
+    const accountChanged = (event: StorageEvent) => {
+      if (!disposed && (event.key === null || (event.key === 'AUTH_TOKEN' && event.newValue !== event.oldValue))) {
+        disposed = true;
+        const flushed = flushWindowTextDrafts();
+        setUser(null);
+        void flushed.finally(() => window.location.reload());
+      }
+    };
+    window.addEventListener('storage', accountChanged);
 
     const bootstrapAuthState = async () => {
       const userInfo = auth.getUserInfo();
@@ -110,6 +122,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     void bootstrapAuthState();
     return () => {
       disposed = true;
+      window.removeEventListener('storage', accountChanged);
     };
   }, [commitAuthenticatedUser]);
 
@@ -151,6 +164,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
     return { success: false, message: result.message };
   };
+
+  useEffect(() => window.electronWindow?.onFlushDrafts?.(flushWindowTextDrafts), []);
 
   const logout = async () => {
     await clearAuthSessionAndDisposeWorkspaces({ reason: 'manual logout' });

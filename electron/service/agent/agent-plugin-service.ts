@@ -1,3 +1,4 @@
+import { PluginWindowHosts } from '../extensions/plugin-window-hosts';
 import { createAgentPluginRenameService, type AgentPluginRenameRequest } from './agent-plugin-rename';
 import { createAgentPluginFileOutputService, type AgentPluginFileOutputRequest } from './agent-plugin-file-output';
 import type { AgentToolMainPreparedExecution, AgentMainCommitSettlement } from './agent-tool-registry';
@@ -23,30 +24,28 @@ export interface AgentPluginToolRequest {
 }
 export interface AgentPluginServiceOptions {
   manager: PluginManager;
-  getMainWindow(): BrowserWindow | null;
+  getMainWindow(sender: Electron.WebContents): BrowserWindow | null;
   preloadPath?: string;
   openResource?: typeof openAgentPluginResource;
 }
 
 /** 插件执行只从主进程的 Agent 调用上下文进入，无 renderer launch IPC。 */
 export function createAgentPluginService(options: AgentPluginServiceOptions) {
-  let current: { parent: BrowserWindow; host: PluginDevelopmentHost; runtime: PluginToolRuntime } | undefined;
   let disposed = false;
   const calls = new Set<AbortController>();
   const checkSender = (sender: WebContents) => {
-    const parent = options.getMainWindow();
+    const parent = options.getMainWindow(sender);
     if (disposed || !parent || parent.isDestroyed() || sender.isDestroyed() || parent.webContents !== sender) throw new PluginFault('FORBIDDEN', 'Agent window unavailable');
     return parent;
   };
-  const runtimeFor = (sender: WebContents) => {
-    const parent = checkSender(sender);
-    if (!current || current.parent !== parent) {
-      current?.runtime.dispose(); current?.host.dispose();
-      const host = new PluginDevelopmentHost(parent, options.preloadPath ?? path.join(process.env.APP_ROOT ?? '', 'dist-plugins/plugin-preload.cjs'));
-      current = { parent, host, runtime: new PluginToolRuntime(options.manager, host) };
-    }
-    return current.runtime;
-  };
+  const runtimes = new PluginWindowHosts(parent => {
+    const host = new PluginDevelopmentHost(parent, options.preloadPath ?? path.join(process.env.APP_ROOT ?? '', 'dist-plugins/plugin-preload.cjs'));
+    const runtime = new PluginToolRuntime(options.manager, host);
+    return { runtime, dispose() { runtime.dispose(); host.dispose(); } };
+  });
+  function runtimeFor(sender: WebContents) {
+    return runtimes.get(checkSender(sender)).runtime;
+  }
   const detach = options.manager.attachRuntime((id, reason) => {
     outputs.revoke(id);
     // Pending resource acquisition is also part of a call; its per-package filter lives below.
@@ -140,7 +139,7 @@ export function createAgentPluginService(options: AgentPluginServiceOptions) {
       if (disposed) return; disposed = true; detach();
       outputs.revoke();
       for (const controller of calls) controller.abort();
-      current?.runtime.dispose(); current?.host.dispose(); current = undefined;
+      runtimes.dispose();
     },
   };
 }

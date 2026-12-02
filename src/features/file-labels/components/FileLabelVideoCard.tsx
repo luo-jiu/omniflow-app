@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
@@ -54,7 +54,7 @@ const VideoFrame = styled.span`
   }
 `;
 
-type CardProps = Omit<HTMLAttributes<HTMLDivElement>, 'onClick' | 'onDoubleClick' | 'onBlur'> & {
+type CardProps = Omit<HTMLAttributes<HTMLDivElement>, 'onClick' | 'onDoubleClick' | 'onBlur' | 'onSelect'> & {
   nodeId: number;
   name: string;
   selected: boolean;
@@ -62,7 +62,7 @@ type CardProps = Omit<HTMLAttributes<HTMLDivElement>, 'onClick' | 'onDoubleClick
   fallback: ReactNode;
   sources: ReturnType<typeof useFileLabelVideoSources>;
   retainPreviews?: boolean;
-  onSelect: () => void;
+  onSelect: (event: MouseEvent<HTMLElement>) => void;
   onOpen: () => void;
 };
 
@@ -158,7 +158,7 @@ export function FileLabelVideoCard({
     onClick={event => {
       if (event.detail > 1) return;
       event.currentTarget.focus({ preventScroll: true });
-      onSelect();
+      onSelect(event);
     }}
     onDoubleClick={onOpen}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) pause(); }}>

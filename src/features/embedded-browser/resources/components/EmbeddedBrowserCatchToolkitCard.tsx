@@ -1,4 +1,4 @@
-import { Toast } from '@douyinfe/semi-ui';
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import type { EmbeddedBrowserCatchToolkitState } from '../types';
 
@@ -47,6 +47,7 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
   onRestartCapture,
   onUpdateState,
 }) => {
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [manualNameDraft, setManualNameDraft] = React.useState(state.manualFileName);
   const [selectorDraft, setSelectorDraft] = React.useState(state.selectorRule);
   const [regexDraft, setRegexDraft] = React.useState(state.regexRule);

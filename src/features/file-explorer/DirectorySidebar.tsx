@@ -22,7 +22,7 @@ interface Props {
   libraryId: number;
   libraryTitle?: string;
   headerTarget?: HTMLElement | null;
-  trailingContent?: React.ReactNode;
+  trailingSections?: React.ReactNode;
   onFileOpen?: (
     fileUrl: string,
     fileName: string,
@@ -42,6 +42,8 @@ interface Props {
   onEditFileLabels?: (request: { nodeIds: number[]; targetName?: string }) => void;
   fileLabelScope?: string;
   onRefreshFileLabels?: () => Promise<void>;
+  onRefreshOpenPreviews?: (isCurrent: () => boolean) => Promise<boolean>;
+  auxiliaryWindows?: readonly Window[];
   quickFileLabels?: readonly TagItem[];
   onToggleQuickFileLabel?: (request: { nodeIds: readonly number[]; label: TagItem }) => Promise<void>;
   onSelectionChange?: (payload: {
@@ -58,7 +60,7 @@ interface Props {
 
 export interface DirectorySidebarHandle {
   openTabContextMenu: DirectoryTreeHandle['openTabContextMenu'];
-  openNodePreviewById: (nodeId: number, isRequestCurrent: () => boolean, openInWindow?: Props['onFileOpen']) => Promise<void>;
+  openNodePreviewById: (nodeId: number, isRequestCurrent: () => boolean, openInWindow?: Props['onFileOpen'], source?: 'recent') => Promise<void>;
   refreshNodeSubtree: (nodeId: number) => Promise<void>;
 }
 
@@ -93,7 +95,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   libraryId,
   libraryTitle,
   headerTarget,
-  trailingContent,
+  trailingSections,
   onFileOpen,
   onOpenFileInBrowser,
   onOpenMediaTool,
@@ -103,6 +105,8 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   onEditFileLabels,
   fileLabelScope,
   onRefreshFileLabels,
+  onRefreshOpenPreviews,
+  auxiliaryWindows,
   quickFileLabels,
   onToggleQuickFileLabel,
   onRootNodeIdChange,
@@ -146,11 +150,14 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   React.useLayoutEffect(() => {
     if (!fileLabelScope || !onRefreshFileLabels || !rootNodeId) return;
     return watchLibraryTreeRevision({
+      windowScope: fileLabelScope,
       readRevision: () => getLibraryTreeRevision(libraryId),
       refreshTree: isCurrent => refreshVisibleTree(() => isCurrent() && !directoryTreeRef.current?.isEditingNode()),
       refreshLabels: onRefreshFileLabels,
+      refreshOpenPreviews: onRefreshOpenPreviews,
+      auxiliaryWindows,
     });
-  }, [fileLabelScope, libraryId, onRefreshFileLabels, refreshVisibleTree, rootNodeId]);
+  }, [fileLabelScope, libraryId, onRefreshFileLabels, onRefreshOpenPreviews, auxiliaryWindows, refreshVisibleTree, rootNodeId]);
 
   React.useLayoutEffect(() => {
     setDirectorySelectionActive(false);
@@ -344,7 +351,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           renderToolbar={renderToolbar}
           treeData={currentTreeData}
           libraryTitle={libraryTitle}
-          trailingContent={trailingContent}
+          trailingSections={trailingSections}
           onOpenPluginCommand={onOpenPluginCommand}
           onPickFileDestination={onPickFileDestination}
           onCreateFileLabel={onCreateFileLabel}

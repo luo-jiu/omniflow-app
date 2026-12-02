@@ -94,3 +94,20 @@ it('preserves the current tab when a background split loses one member', () => {
   expect(onSelect).not.toHaveBeenCalled();
   expect(tab(panel.id).props.role).toBe('button');
 });
+
+it('keeps the layout stable when browser tab metadata changes during a selection', () => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+  const renders: Array<string | null> = [];
+  function Harness({ titles }: { titles: string[] }) {
+    const ids = titles.map((_, i) => String(i));
+    const owner = useWorkspaceTabWindows(ids, '0', vi.fn(), vi.fn());
+    renders.push(owner.layout.windows.main.activeId);
+    return <button onClick={() => owner.change(layout => activateWorkspaceTab(layout, 'main', '1'))} />;
+  }
+  act(() => { view = create(<Harness titles={['A', 'B']} />); });
+  act(() => {
+    view.root.findByType('button').props.onClick();
+    view.update(<Harness titles={['A1', 'B1']} />);
+  });
+  expect(renders).toEqual(['0', '1']);
+});

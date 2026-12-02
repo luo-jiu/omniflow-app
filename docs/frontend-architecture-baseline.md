@@ -141,7 +141,7 @@ views -> features -> components / hooks -> service / preload bridge -> electron 
 - `tools`
 - `system`
 
-`search-home` 当前承载资料库默认的内置 Agent 工作区，不存在独立 `agent-home` 模式。Agent 的 Session / Run / ToolRun 不进入 `LibraryDetailWorkspaceState`，页面只向 Agent 投影当前资料库和目录树上下文。
+资料库首次进入 `file-viewer`，空白工作区显示本库的最近打开记录。`search-home` 承载内置 Agent 工作区。Agent 的 Session / Run / ToolRun 不进入 `LibraryDetailWorkspaceState`，页面只向 Agent 投影当前资料库和目录树上下文。
 
 对应状态定义位于：
 

@@ -53,4 +53,20 @@ describe('App graceful shutdown', () => {
     expect(onError).toHaveBeenCalledWith(failure);
     expect(quit).toHaveBeenCalledOnce();
   });
+  it('keeps all workspaces intact after a failed draft flush and allows a later quit', async () => {
+    const canQuit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const cleanup = vi.fn(async () => {});
+    const quit = vi.fn();
+    const shutdown = createAppGracefulShutdown({ canQuit, cleanup, quit, onError: vi.fn() });
+    const event = { preventDefault: vi.fn() };
+    shutdown.handleBeforeQuit(event);
+    await shutdown.waitForCleanup();
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(quit).not.toHaveBeenCalled();
+    shutdown.handleBeforeQuit(event);
+    await shutdown.waitForCleanup();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+  });
+
 });

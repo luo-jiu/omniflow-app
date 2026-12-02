@@ -37,6 +37,7 @@ type SplitTabMember = {
 export type FileTabsBarExtraTab = {
   id: string;
   title: string;
+  /** Omit for the system icon. Pass null for a text-only tab. */
   icon?: React.ReactNode;
   compactIcon?: boolean;
   splitMembers?: readonly [SplitTabMember, SplitTabMember];
@@ -548,6 +549,7 @@ export function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; s
 
 export function ExtraTabIcon({ tab, showTooltip = true }: { tab: FileTabsBarExtraTab; showTooltip?: boolean }) {
   if (tab.splitMembers) return <>{tab.splitMembers[0].icon}</>;
+  if (tab.icon === null) return null;
   const hasCustomIcon = tab.icon != null;
   return (
     <TabIconSlot

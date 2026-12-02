@@ -1,4 +1,4 @@
-import { Toast } from '@douyinfe/semi-ui';
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
@@ -65,6 +65,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
   resource,
   resources,
 }) => {
+  const { toast: Toast, writeText } = useBrowserWindowFeedback();
   const [hlsAnalysis, setHlsAnalysis] = React.useState<HlsAnalysisState>({ loading: false });
   const [mpdAnalysis, setMpdAnalysis] = React.useState<MpdAnalysisState>({ loading: false });
   const canAnalyzeHls = isHlsResource(resource);
@@ -76,7 +77,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
       error: undefined,
       loading: true,
     }));
-    void analyzeHlsResource(resource)
+    void analyzeHlsResource(resource, writeText)
       .then((result) => {
         setHlsAnalysis({
           keyVerification: undefined,
@@ -96,7 +97,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         });
         Toast.error(error?.message || 'HLS 解析失败');
       });
-  }, [resource]);
+  }, [Toast, writeText, resource]);
 
   const handleAnalyzeMpd = React.useCallback(() => {
     setMpdAnalysis((previous) => ({
@@ -104,7 +105,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
       error: undefined,
       loading: true,
     }));
-    void analyzeMpdResource(resource)
+    void analyzeMpdResource(resource, writeText)
       .then((result) => {
         setMpdAnalysis({
           loading: false,
@@ -121,7 +122,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         });
         Toast.error(error?.message || 'MPD 解析失败');
       });
-  }, [resource]);
+  }, [Toast, writeText, resource]);
 
   const handleVerifyHlsKey = React.useCallback(() => {
     if (!hlsAnalysis.manifest) {
@@ -171,7 +172,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         }));
         Toast.error(error?.message || 'key 验证失败');
       });
-  }, [hlsAnalysis.manifest, resource, resources]);
+  }, [Toast, hlsAnalysis.manifest, resource, resources]);
 
   const handleSaveHls = React.useCallback(() => {
     setHlsAnalysis((previous) => ({
@@ -194,7 +195,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           saveLoading: false,
         }));
       });
-  }, [resource]);
+  }, [Toast, resource]);
 
   const handleSaveMpd = React.useCallback(() => {
     setMpdAnalysis((previous) => ({
@@ -217,7 +218,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           saveLoading: false,
         }));
       });
-  }, [resource]);
+  }, [Toast, resource]);
 
   if (!canAnalyzeHls && !canAnalyzeMpd) {
     return null;
@@ -317,7 +318,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 type="button"
                 className="resource-card-btn"
                 onClick={() => {
-                  void navigator.clipboard.writeText(hlsAnalysis.planText || '').then(() => {
+                  void writeText(hlsAnalysis.planText || '').then(() => {
                     Toast.success('下载计划 JSON 已复制');
                   });
                 }}
@@ -371,7 +372,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 type="button"
                 className="resource-card-btn"
                 onClick={() => {
-                  void navigator.clipboard.writeText(mpdAnalysis.planText || '').then(() => {
+                  void writeText(mpdAnalysis.planText || '').then(() => {
                     Toast.success('下载计划 JSON 已复制');
                   });
                 }}

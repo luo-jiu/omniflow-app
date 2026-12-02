@@ -6,8 +6,8 @@ import {
 } from './embeddedBrowserService'
 import {
   collectEmbeddedBrowserDebugMeta,
-  loadEmbeddedBrowserFaviconDataUrl,
 } from './embeddedBrowserMainSupport'
+import { bindEmbeddedBrowserTabFavicon } from './embeddedBrowserTabFavicon'
 import { type EmbeddedBrowserStatePayload } from './embeddedBrowserMainTypes'
 import {
   type BoundPageProbeDocument,
@@ -49,6 +49,7 @@ type CreateEmbeddedBrowserViewOptions = {
       url?: string
     },
   ) => void
+  getOwner: () => WebContents | null
   iconSourceUrls: Map<string, string>
   iconUrls: Map<string, string>
   onAutoFillReady: (tabId: string, domain: string) => void
@@ -58,7 +59,6 @@ type CreateEmbeddedBrowserViewOptions = {
   onPageDragPayload: (tabId: string, payload: Record<string, unknown>) => void
   onViewDestroyed: (tabId: string) => void
   onViewRenderProcessGone: (tabId: string) => void
-  syncBounds: (view: WebContentsView) => void
   tabId: string
   tryDispatchPendingOpenFile: (tabId: string, view: WebContentsView) => Promise<boolean>
   views: Map<string, WebContentsView>
@@ -80,7 +80,7 @@ export function createEmbeddedBrowserView(
   options: CreateEmbeddedBrowserViewOptions,
 ) {
   const existingView = options.views.get(options.tabId)
-  if (existingView && !existingView.webContents.isDestroyed()) {
+  if (existingView?.webContents && !existingView.webContents.isDestroyed()) {
     return existingView
   }
 
@@ -91,29 +91,31 @@ export function createEmbeddedBrowserView(
       partition: EMBEDDED_BROWSER_PARTITION,
     },
   })
+  // Electron can clear view.webContents as soon as the native surface is destroyed.
+  const contents = view.webContents
+  const isCurrentView = () => options.views.get(options.tabId) === view && !contents.isDestroyed()
   const libraryFileDropNonce = crypto.randomBytes(32).toString('hex')
-  const installLibraryFileDropScript = () => view.webContents.executeJavaScriptInIsolatedWorld(
+  const installLibraryFileDropScript = () => contents.executeJavaScriptInIsolatedWorld(
     EMBEDDED_BROWSER_LIBRARY_FILE_DROP_WORLD_ID,
     [{ code: createEmbeddedBrowserLibraryFileDropScript(libraryFileDropNonce) }],
     true,
   )
-  view.webContents.setZoomFactor(1)
-  const currentUserAgent = view.webContents.getUserAgent()
+  contents.setZoomFactor(1)
+  const currentUserAgent = contents.getUserAgent()
   if (currentUserAgent.includes('Electron')) {
-    view.webContents.setUserAgent(
+    contents.setUserAgent(
       currentUserAgent.replace(/\sElectron\/[^\s]+/g, ''),
     )
   }
-  options.syncBounds(view)
   options.views.set(options.tabId, view)
 
-  view.webContents.on('before-input-event', (event, input) => {
-    if (handleEmbeddedBrowserInputShortcut(view.webContents, input)) {
+  contents.on('before-input-event', (event, input) => {
+    if (handleEmbeddedBrowserInputShortcut(contents, input)) {
       event.preventDefault()
     }
   })
-  view.webContents.on('context-menu', (_event, params) => {
-    showEmbeddedBrowserContextMenu(view.webContents, params)
+  contents.on('context-menu', (_event, params) => {
+    showEmbeddedBrowserContextMenu(contents, params)
   })
 
   let removeDevToolsInputListener: (() => void) | null = null
@@ -121,9 +123,9 @@ export function createEmbeddedBrowserView(
     removeDevToolsInputListener?.()
     removeDevToolsInputListener = null
   }
-  view.webContents.on('devtools-opened', () => {
+  contents.on('devtools-opened', () => {
     cleanupDevToolsInputListener()
-    const devToolsWebContents = view.webContents.devToolsWebContents
+    const devToolsWebContents = contents.devToolsWebContents
     if (!devToolsWebContents || devToolsWebContents.isDestroyed()) {
       return
     }
@@ -132,8 +134,8 @@ export function createEmbeddedBrowserView(
         return
       }
       event.preventDefault()
-      if (!view.webContents.isDestroyed()) {
-        view.webContents.closeDevTools()
+      if (!contents.isDestroyed()) {
+        contents.closeDevTools()
       }
     }
     devToolsWebContents.on('before-input-event', handleDevToolsInput)
@@ -142,32 +144,43 @@ export function createEmbeddedBrowserView(
     }
   })
 
+  const resetFavicon = bindEmbeddedBrowserTabFavicon(contents, isCurrentView, options.getOwner, (source, pixels) => {
+    options.iconSourceUrls.set(options.tabId, source)
+    options.iconUrls.set(options.tabId, pixels)
+    options.emitTabState(options.tabId, view, {
+      details: 'page-favicon-updated',
+      iconSourceUrl: source,
+      iconUrl: pixels,
+      state: 'ready',
+      url: contents.getURL(),
+    })
+  })
   let loadingRevision = 0
-  const isCurrentView = () => options.views.get(options.tabId) === view && !view.webContents.isDestroyed()
-  view.webContents.on('did-start-loading', () => {
+  contents.on('did-start-loading', () => {
     if (!isCurrentView()) return
     loadingRevision += 1
     options.emitTabState(options.tabId, view, {
       details: 'did-start-loading',
       isLoading: true,
       state: 'loading',
-      url: view.webContents.getURL() || options.currentUrls.get(options.tabId) || undefined,
+      url: contents.getURL() || options.currentUrls.get(options.tabId) || undefined,
     })
   })
-  view.webContents.on('dom-ready', () => {
+  contents.on('dom-ready', () => {
+    if (!isCurrentView()) return
     void options.createIfMissingProbe(options.tabId, view)
-    view.webContents.executeJavaScript(createCredentialDetectionScript(), true).catch(() => {})
-    view.webContents.executeJavaScript(
+    contents.executeJavaScript(createCredentialDetectionScript(), true).catch(() => {})
+    contents.executeJavaScript(
       createEmbeddedBrowserPageDragSourceScript(options.tabId),
       true,
     ).catch(() => {})
     installLibraryFileDropScript().catch(() => {})
   })
-  view.webContents.on(
+  contents.on(
     'did-frame-finish-load',
     (_event, _isMainFrame, frameProcessId, frameRoutingId) => {
-      if (view.webContents.isDestroyed()) return
-      const frame = [view.webContents.mainFrame, ...view.webContents.mainFrame.framesInSubtree]
+      if (!isCurrentView()) return
+      const frame = [contents.mainFrame, ...contents.mainFrame.framesInSubtree]
         .find((candidate) => (
           candidate.processId === frameProcessId
           && candidate.routingId === frameRoutingId
@@ -178,19 +191,19 @@ export function createEmbeddedBrowserView(
       ).catch(() => {})
     },
   )
-  view.webContents.on('did-stop-loading', async () => {
+  contents.on('did-stop-loading', async () => {
     if (!isCurrentView()) return
     const stoppedRevision = ++loadingRevision
-    const committedUrl = view.webContents.getURL() || ''
+    const committedUrl = contents.getURL() || ''
     options.currentUrls.set(options.tabId, committedUrl)
-    if (!view.webContents.isLoading()) {
+    if (!contents.isLoading()) {
       options.emitTabState(options.tabId, view, { isLoading: false })
     }
     const isCurrentStop = () => (
       stoppedRevision === loadingRevision
       && isCurrentView()
-      && !view.webContents.isLoading()
-      && view.webContents.getURL() === committedUrl
+      && !contents.isLoading()
+      && contents.getURL() === committedUrl
     )
     await options.tryDispatchPendingOpenFile(options.tabId, view)
     if (!isCurrentStop()) return
@@ -203,48 +216,32 @@ export function createEmbeddedBrowserView(
       url: committedUrl || undefined,
     })
   })
-  view.webContents.on('did-navigate', (_event, url) => {
+  contents.on('did-navigate', (_event, url) => {
+    if (!isCurrentView()) return
+    resetFavicon()
+    options.iconSourceUrls.delete(options.tabId)
+    options.iconUrls.delete(options.tabId)
     options.onDocumentNavigated(options.tabId, url)
     options.currentUrls.set(options.tabId, url)
-    options.emitTabState(options.tabId, view, { details: 'did-navigate', state: 'ready', url })
+    options.emitTabState(options.tabId, view, { details: 'did-navigate', iconSourceUrl: '', iconUrl: '', state: 'ready', url })
     void options.tryDispatchPendingOpenFile(options.tabId, view)
   })
-  view.webContents.on('did-navigate-in-page', (_event, url) => {
+  contents.on('did-navigate-in-page', (_event, url) => {
+    if (!isCurrentView()) return
     options.currentUrls.set(options.tabId, url)
     options.emitTabState(options.tabId, view, { details: 'did-navigate-in-page', state: 'ready', url })
     void options.tryDispatchPendingOpenFile(options.tabId, view)
   })
-  view.webContents.on('page-title-updated', (_event, title) => {
+  contents.on('page-title-updated', (_event, title) => {
+    if (!isCurrentView()) return
     options.emitTabState(options.tabId, view, {
       details: 'page-title-updated',
       state: 'ready',
       title: title || undefined,
-      url: options.currentUrls.get(options.tabId) || view.webContents.getURL() || undefined,
+      url: options.currentUrls.get(options.tabId) || contents.getURL() || undefined,
     })
   })
-  view.webContents.on('page-favicon-updated', (_event, favicons) => {
-    const iconUrl = favicons
-      .map((item) => String(item || '').trim())
-      .find((item) => item) || ''
-    if (!iconUrl) {
-      return
-    }
-    void loadEmbeddedBrowserFaviconDataUrl(view, iconUrl).then((faviconDataUrl) => {
-      if (!faviconDataUrl || view.webContents.isDestroyed()) {
-        return
-      }
-      options.iconSourceUrls.set(options.tabId, iconUrl)
-      options.iconUrls.set(options.tabId, faviconDataUrl)
-      options.emitTabState(options.tabId, view, {
-        details: 'page-favicon-updated',
-        iconSourceUrl: iconUrl,
-        iconUrl: faviconDataUrl,
-        state: 'ready',
-        url: options.currentUrls.get(options.tabId) || view.webContents.getURL() || undefined,
-      })
-    })
-  })
-  view.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+  contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3 || !isMainFrame || !isCurrentView()) {
       return
     }
@@ -257,32 +254,34 @@ export function createEmbeddedBrowserView(
       url: validatedURL,
     })
   })
-  view.webContents.on('render-process-gone', (_event, details) => {
-    options.onViewRenderProcessGone(options.tabId)
+  contents.on('render-process-gone', (_event, details) => {
     if (!isCurrentView()) return
+    options.onViewRenderProcessGone(options.tabId)
     loadingRevision += 1
     options.emitTabState(options.tabId, view, {
       details: `render-process-gone:${details.reason}`,
       isLoading: false,
       state: 'error',
       message: `页面渲染进程异常退出：${details.reason}`,
-      url: options.currentUrls.get(options.tabId) || view.webContents.getURL() || undefined,
+      url: options.currentUrls.get(options.tabId) || contents.getURL() || undefined,
     })
   })
-  view.webContents.debugger.on('detach', () => {
-    embeddedBrowserProbeNewDocumentScriptIds.delete(view.webContents)
+  contents.debugger.on('detach', () => {
+    embeddedBrowserProbeNewDocumentScriptIds.delete(contents)
   })
-  view.webContents.on('devtools-closed', () => {
+  contents.on('devtools-closed', () => {
     cleanupDevToolsInputListener()
-    if (!view.webContents.isDestroyed()) {
+    if (isCurrentView()) {
       void options.createIfMissingProbe(options.tabId, view)
     }
   })
-  view.webContents.once('destroyed', () => {
+  contents.once('destroyed', () => {
     cleanupDevToolsInputListener()
-    options.onViewDestroyed(options.tabId)
+    const replacement = options.views.get(options.tabId)
+    if (!replacement || replacement === view) options.onViewDestroyed(options.tabId)
   })
-  view.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+  contents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (!isCurrentView()) return
     if (typeof message === 'string' && message.startsWith(EMBEDDED_BROWSER_CREDENTIAL_CONSOLE_PREFIX)) {
       try {
         options.onCredentialPayload(options.tabId, JSON.parse(message.slice(EMBEDDED_BROWSER_CREDENTIAL_CONSOLE_PREFIX.length)))
@@ -335,13 +334,13 @@ export function createEmbeddedBrowserView(
         state: 'ready',
         message,
         meta: [`console-level=${level}`],
-        url: options.currentUrls.get(options.tabId) || view.webContents.getURL() || undefined,
+        url: options.currentUrls.get(options.tabId) || contents.getURL() || undefined,
       })
     }
   })
   const loadPopupUrlInCurrentTab = (url: string, details: string) => {
     const normalizedUrl = String(url || '').trim()
-    if (!isEmbeddedBrowserPopupNavigableUrl(normalizedUrl) || view.webContents.isDestroyed()) {
+    if (!isEmbeddedBrowserPopupNavigableUrl(normalizedUrl) || !isCurrentView()) {
       return false
     }
     options.currentUrls.set(options.tabId, normalizedUrl)
@@ -350,7 +349,7 @@ export function createEmbeddedBrowserView(
       state: 'loading',
       url: normalizedUrl,
     })
-    void view.webContents.loadURL(normalizedUrl).catch((error) => {
+    void contents.loadURL(normalizedUrl).catch((error) => {
       runtimeLogger.warn('embedded browser popup navigation failed', {
         error: error instanceof Error ? error.message : String(error),
         tabId: options.tabId,
@@ -360,7 +359,7 @@ export function createEmbeddedBrowserView(
     return true
   }
 
-  view.webContents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url }) => {
     if (isEmbeddedBrowserPopupPlaceholderUrl(url)) {
       return {
         action: 'allow',
@@ -374,16 +373,17 @@ export function createEmbeddedBrowserView(
     loadPopupUrlInCurrentTab(url, 'window-open')
     return { action: 'deny' }
   })
-  view.webContents.on('did-create-window', (popupWindow, details) => {
+  contents.on('did-create-window', (popupWindow, details) => {
+    const popupContents = popupWindow.webContents
     let closeTimer: ReturnType<typeof setTimeout> | null = null
     const cleanupPopup = () => {
       if (closeTimer) {
         clearTimeout(closeTimer)
         closeTimer = null
       }
-      if (!popupWindow.webContents.isDestroyed()) {
-        popupWindow.webContents.removeListener('will-navigate', handlePopupNavigation)
-        popupWindow.webContents.removeListener('did-start-navigation', handlePopupNavigation)
+      if (!popupContents.isDestroyed()) {
+        popupContents.removeListener('will-navigate', handlePopupNavigation)
+        popupContents.removeListener('did-start-navigation', handlePopupNavigation)
       }
       popupWindow.removeListener('closed', cleanupPopup)
     }
@@ -432,40 +432,43 @@ export async function installEmbeddedBrowserResourceProbe(
     next: BoundPageProbeDocument
   } | null,
 ) {
-  if (!documents || view.webContents.isDestroyed()) {
+  const contents = view.webContents
+  if (!documents || !contents || contents.isDestroyed()) {
     return false
   }
   try {
-    if (!view.webContents.debugger.isAttached()) {
-      view.webContents.debugger.attach('1.3')
+    if (!contents.debugger.isAttached()) {
+      contents.debugger.attach('1.3')
     }
-    const existingScriptId = embeddedBrowserProbeNewDocumentScriptIds.get(view.webContents)
+    const existingScriptId = embeddedBrowserProbeNewDocumentScriptIds.get(contents)
     if (existingScriptId) {
       try {
-        await view.webContents.debugger.sendCommand('Page.removeScriptToEvaluateOnNewDocument', {
+        await contents.debugger.sendCommand('Page.removeScriptToEvaluateOnNewDocument', {
           identifier: existingScriptId,
         })
       } catch {
         // The previous script may belong to a detached or already reset debugger session.
       }
-      embeddedBrowserProbeNewDocumentScriptIds.delete(view.webContents)
+      embeddedBrowserProbeNewDocumentScriptIds.delete(contents)
     }
-    await view.webContents.debugger.sendCommand('Page.enable')
-    const result = await view.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+    await contents.debugger.sendCommand('Page.enable')
+    const result = await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
       source: documents.next.script,
     }) as { identifier?: string }
     if (result.identifier) {
-      embeddedBrowserProbeNewDocumentScriptIds.set(view.webContents, result.identifier)
+      embeddedBrowserProbeNewDocumentScriptIds.set(contents, result.identifier)
     }
   } catch (error) {
+    if (contents.isDestroyed()) return false
     runtimeLogger.warn('embedded browser resource probe document-start install failed', {
       error: error instanceof Error ? error.message : String(error),
       tabId,
-      url: view.webContents.getURL() || '',
+      url: contents.getURL() || '',
     })
   }
   try {
-    const mainFrame = view.webContents.mainFrame
+    if (contents.isDestroyed()) return false
+    const mainFrame = contents.mainFrame
     const frames = mainFrame
       ? [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
       : []
@@ -478,14 +481,15 @@ export async function installEmbeddedBrowserResourceProbe(
         }
       }))
     } else {
-      await view.webContents.executeJavaScript(documents.current.script, true)
+      await contents.executeJavaScript(documents.current.script, true)
     }
     return true
   } catch (error) {
+    if (contents.isDestroyed()) return false
     runtimeLogger.warn('embedded browser resource probe install failed', {
       error: error instanceof Error ? error.message : String(error),
       tabId,
-      url: view.webContents.getURL() || '',
+      url: contents.getURL() || '',
     })
     return false
   }

@@ -1,3 +1,5 @@
+import { trackCopy, verifiedCopyReceipt, type CopyReceipt, type CopyRequest } from '@/modules/transfer-center/services/copy-task.api';
+import { captureLibraryWindowScope, publishLibraryWindowChange } from '@/service/library-window-changes';
 import { ipcRequest as request } from '@/service/request/ipcRequest';
 import type { ArchiveBuiltInType } from '@/shared/file-viewer-types';
 import { runDirectUpload, UploadReceiptError } from '@/modules/upload-center/services/upload-direct';
@@ -114,6 +116,8 @@ function normalizeRecycleStorageLocationPayload(source: Record<string, unknown>)
 
 function normalizeNodeDetailPayload(source: Record<string, unknown>): NodeDetailDTO {
   const normalized = normalizeNodePayload(source);
+  const rawSize = normalized.fileSize ?? normalized.file_size;
+  const size = typeof rawSize === 'number' || (typeof rawSize === 'string' && rawSize.trim()) ? Number(rawSize) : NaN;
   return {
     createdAt: toOptionalString(normalized.createdAt ?? normalized.created_at),
     id: toNumberOrDefault(normalized.id),
@@ -123,13 +127,14 @@ function normalizeNodeDetailPayload(source: Record<string, unknown>): NodeDetail
     libraryId: toNumberOrDefault(normalized.libraryId ?? normalized.library_id),
     ext: toOptionalString(normalized.ext),
     mimeType: toOptionalString(normalized.mimeType ?? normalized.mime_type),
-    fileSize: toOptionalNumber(normalized.fileSize ?? normalized.file_size),
+    fileSize: Number.isSafeInteger(size) && size >= 0 ? size : undefined,
     storageKey: toOptionalString(normalized.storageKey ?? normalized.storage_key),
     storageProvider: toOptionalString(normalized.storageProvider ?? normalized.storage_provider),
     storageProviderType: toOptionalString(normalized.storageProviderType ?? normalized.storage_provider_type),
     storageProviderLabel: toOptionalString(normalized.storageProviderLabel ?? normalized.storage_provider_label),
     storageEndpoint: toOptionalString(normalized.storageEndpoint ?? normalized.storage_endpoint),
     storageBucket: toOptionalString(normalized.storageBucket ?? normalized.storage_bucket),
+    ...((normalized.storageBucketInferred ?? normalized.storage_bucket_inferred) === true && { storageBucketInferred: true }),
     builtInType: toOptionalString(normalized.builtInType ?? normalized.built_in_type),
     archiveMode: toOptionalNumber(normalized.archiveMode ?? normalized.archive_mode),
     updatedAt: toOptionalString(normalized.updatedAt ?? normalized.updated_at),
@@ -287,6 +292,7 @@ export interface NodeDetailDTO {
   storageProviderLabel?: string;
   storageEndpoint?: string;
   storageBucket?: string;
+  storageBucketInferred?: boolean;
   builtInType?: string;
   archiveMode?: number;
   updatedAt?: string;
@@ -314,6 +320,7 @@ export async function updateNodeFileContent(payload: {
   contentType?: string;
   storageProvider?: string;
 }): Promise<NodeDetailDTO> {
+  const windowScope = captureLibraryWindowScope(payload.libraryId);
   const body = await request(`/v1/nodes/${payload.nodeId}/content${payload.expectedStorageKey === undefined ? '' : '/conditional'}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -328,6 +335,7 @@ export async function updateNodeFileContent(payload: {
   if (!data || typeof data !== 'object') {
     throw new Error('文件内容保存响应数据异常');
   }
+  publishLibraryWindowChange(windowScope, { kind: 'content', nodeId: payload.nodeId });
   return normalizeNodeDetailPayload(data as Record<string, unknown>);
 }
 
@@ -385,6 +393,7 @@ export async function createNode(payload: {
   conflictPolicy?: NodeNameConflictPolicy;
 }) {
   // 后端期望 type 为数字：0=文件夹，1=文件
+  const windowScope = captureLibraryWindowScope(payload.libraryId);
   const body = await request('/v1/nodes', {
     method: 'POST',
     body: JSON.stringify({
@@ -397,15 +406,18 @@ export async function createNode(payload: {
     }),
   });
   const d = body.data;
+  publishLibraryWindowChange(windowScope, { kind: 'tree' });
   return normalizeNodePayload(d as Record<string, unknown>, payload.type);
 }
 
 // 重命名节点
 export async function renameNode(payload: {
   id: number;
+  libraryId?: number | null;
   name: string;
   ext?: string;
 }) {
+  const windowScope = captureLibraryWindowScope(payload.libraryId);
   const body = await request(`/v1/nodes/${payload.id}/rename`, {
     method: 'PATCH',
     body: JSON.stringify({
@@ -414,6 +426,7 @@ export async function renameNode(payload: {
       ext: payload.ext ?? '',
     }),
   });
+  publishLibraryWindowChange(windowScope, { kind: 'metadata', nodeId: payload.id });
   return body.data;
 }
 
@@ -426,6 +439,7 @@ export async function updateNodeConfig(payload: {
   archiveMode?: number;
   viewMeta?: string | null;
 }) {
+  const windowScope = captureLibraryWindowScope(payload.libraryId);
   const body = await request(`/v1/nodes/${payload.id}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -437,6 +451,9 @@ export async function updateNodeConfig(payload: {
       viewMeta: payload.viewMeta,
     }),
   });
+  if (payload.builtInType !== undefined || payload.archiveMode !== undefined) {
+    publishLibraryWindowChange(windowScope, { kind: 'configuration', nodeId: payload.id });
+  }
   return body.data;
 }
 
@@ -445,25 +462,15 @@ export interface MoveNodesBatchItemPayload {
   name?: string;
 }
 
-export async function copyLibraryNode({ nodeId, ...body }: {
-  nodeId: number;
-  libraryId: number;
-  parentId: number;
-  name?: string;
-  recursive?: boolean;
-  conflictPolicy?: 'error' | 'auto_rename';
-}) {
-  const response = await request<{ data: { node: NodeDetailDTO; copiedCount: number } }>(`/v1/nodes/${nodeId}/copy`, {
-    method: 'POST', body: JSON.stringify(body),
-  });
-  const result = response?.data;
-  const node = result?.node;
-  if (!node || !Number.isSafeInteger(node.id) || node.id <= 0 || node.id === nodeId
-    || node.libraryId !== body.libraryId || node.parentId !== body.parentId
-    || (node.type !== 'dir' && node.type !== 'file') || typeof node.name !== 'string' || !node.name
-    || !Number.isSafeInteger(result.copiedCount) || result.copiedCount < 1 || result.copiedCount > 1000) {
-    throw new Error('复制回执无法确认，请检查目标目录');
-  }
+export async function copyLibraryNode({ nodeId, ...body }: CopyRequest, onSlow?: () => void) {
+  const targetLibraryId = body.targetLibraryId ?? body.libraryId;
+  const windowScope = captureLibraryWindowScope(targetLibraryId);
+  const result = onSlow
+    ? await trackCopy({ nodeId, ...body }, onSlow)
+    : verifiedCopyReceipt((await request<{ data: CopyReceipt }>(`/v1/nodes/${nodeId}/copy`, {
+      method: 'POST', body: JSON.stringify(body),
+    }))?.data, { nodeId, ...body });
+  publishLibraryWindowChange(windowScope, { kind: 'tree' });
   return result;
 }
 
@@ -471,6 +478,7 @@ export interface MoveNodesBatchResult {
   movedCount: number;
   affectedParentIds: number[];
   movedNodeIds: number[];
+  transferredNodeIds?: number[];
 }
 
 // 移动节点（单拖/多拖统一走批量接口）
@@ -479,6 +487,7 @@ export async function moveNodesBatch(payload: {
   newParentId: number;
   beforeNodeId?: number | null;
   libraryId: number;
+  targetLibraryId?: number;
 }): Promise<MoveNodesBatchResult> {
   const normalizedItems = (payload.items || [])
     .map((item) => ({
@@ -487,12 +496,16 @@ export async function moveNodesBatch(payload: {
     }))
     .filter(item => Number.isFinite(item.nodeId) && item.nodeId > 0);
 
+  const windowScope = captureLibraryWindowScope(payload.libraryId);
+  const crossLibrary = payload.targetLibraryId !== undefined && payload.targetLibraryId !== payload.libraryId;
+  const targetScope = crossLibrary ? captureLibraryWindowScope(payload.targetLibraryId) : null;
   const body = await request('/v1/nodes/move/batch', {
     method: 'PATCH',
     body: JSON.stringify({
       newParentId: payload.newParentId,
       beforeNodeId: payload.beforeNodeId ?? null,
       libraryId: payload.libraryId,
+      ...(crossLibrary && { targetLibraryId: payload.targetLibraryId }),
       items: normalizedItems,
     }),
   });
@@ -501,22 +514,45 @@ export async function moveNodesBatch(payload: {
   const affectedRaw = Array.isArray(data.affectedParentIds) ? data.affectedParentIds : [];
   const movedRaw = Array.isArray(data.movedNodeIds) ? data.movedNodeIds : [];
 
+  const movedNodeIds = movedRaw.map(item => toNumberOrDefault(item)).filter(id => id > 0);
+  const transferred = data.transferredNodeIds;
+  if (crossLibrary) {
+    const transferredSet = new Set(Array.isArray(transferred) ? transferred : []);
+    const selectedIds = new Set(normalizedItems.map(item => item.nodeId));
+    if (!Array.isArray(transferred) || !transferred.length || transferredSet.size !== transferred.length
+      || !transferred.every(id => Number.isSafeInteger(id) && id > 0)
+      || !movedNodeIds.length || !movedNodeIds.every(id => transferredSet.has(id) && selectedIds.has(id))
+      || !normalizedItems.every(item => transferredSet.has(item.nodeId))
+      || movedNodeIds.length !== data.movedCount
+      || !affectedRaw.includes(payload.newParentId)) {
+      throw new Error('移动回执无法确认，请检查源目录和目标目录');
+    }
+    publishLibraryWindowChange(windowScope, { kind: 'transferred', nodeIds: transferred });
+    publishLibraryWindowChange(targetScope, { kind: 'tree' });
+  } else {
+    publishLibraryWindowChange(windowScope, { kind: 'tree' });
+  }
+  const renamedIds = new Set(normalizedItems.filter(item => item.name).map(item => item.nodeId));
+  for (const nodeId of movedNodeIds) {
+    if (!crossLibrary && renamedIds.has(nodeId)) publishLibraryWindowChange(windowScope, { kind: 'metadata', nodeId });
+  }
   return {
     movedCount: toNumberOrDefault(data.movedCount),
     affectedParentIds: affectedRaw
       .map(item => toNumberOrDefault(item))
       .filter(item => item > 0),
-    movedNodeIds: movedRaw
-      .map(item => toNumberOrDefault(item))
-      .filter(item => item > 0),
+    movedNodeIds,
+    ...(crossLibrary && { transferredNodeIds: transferred as number[] }),
   };
 }
 
 // 内置类型目录：按名称重排直接子项（后端沿用历史 comic 路由，当前支持 COMIC / AUDIO）
-export async function sortComicChildrenByName(nodeId: number) {
+export async function sortComicChildrenByName(nodeId: number, libraryId?: number) {
+  const windowScope = captureLibraryWindowScope(libraryId);
   const body = await request(`/v1/nodes/${nodeId}/comic/sort-by-name`, {
     method: 'PATCH',
   });
+  publishLibraryWindowChange(windowScope, { kind: 'tree' });
   return body.data;
 }
 
@@ -531,12 +567,15 @@ export interface BatchSetArchiveChildrenBuiltInTypeResult {
 
 export async function batchSetArchiveChildrenBuiltInType(
   nodeId: number,
+  libraryId?: number,
 ): Promise<BatchSetArchiveChildrenBuiltInTypeResult> {
+  const windowScope = captureLibraryWindowScope(libraryId);
   const body = await request(`/v1/nodes/${nodeId}/archive/built-in-type/batch-set`, {
     method: 'PATCH',
   });
 
   const payload = (body?.data ?? {}) as Record<string, unknown>;
+  if (Number(payload.updatedCount) > 0) publishLibraryWindowChange(windowScope, { kind: 'tree' });
   return {
     nodeId: toNumberOrDefault(payload.nodeId),
     libraryId: toNumberOrDefault(payload.libraryId),
@@ -700,9 +739,11 @@ export async function fetchRecycleBinItems(libraryId: number): Promise<RecycleBi
 }
 
 export async function restoreNodeAndChildren(ancestorId: number, libraryId: number): Promise<boolean> {
+  const windowScope = captureLibraryWindowScope(libraryId);
   const body = await request(`/v1/nodes/${ancestorId}/library/${libraryId}/restore`, {
     method: 'PATCH',
   });
+  if (body?.data) publishLibraryWindowChange(windowScope, { kind: 'tree' });
   return Boolean(body?.data);
 }
 

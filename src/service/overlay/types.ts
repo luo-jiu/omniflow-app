@@ -74,6 +74,8 @@ export type NodePropertiesOverlayField = {
 export type NodePropertiesOverlaySection = {
   title: string;
   items: NodePropertiesOverlayField[];
+  message?: string;
+  layout?: 'distribution';
 };
 
 export type NodePropertiesOverlayIcon = {

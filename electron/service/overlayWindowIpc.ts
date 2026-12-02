@@ -1,4 +1,5 @@
-import { ipcMain, type BrowserWindow, type WebContents, type WebFrameMain } from 'electron';
+import type { WindowIpcBindings } from './workspaceWindowServices';
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import {
   DISPATCH_UPLOAD_PROVIDER_CHECK,
@@ -83,7 +84,7 @@ function mainFrameNavigation(args: unknown[]): boolean {
   return details?.isMainFrame === true || args[3] === true;
 }
 
-export function registerOverlayWindowIpcHandlers(controller: OverlayWindowController): OverlayWindowMainAccess {
+export function registerOverlayWindowIpcHandlers(controller: OverlayWindowController, ipc: WindowIpcBindings = ipcMain) {
   let currentRequest: Pending | null = null;
   const queue: Pending[] = [];
   let epoch = 0;
@@ -263,7 +264,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     return true;
   }
 
-  ipcMain.handle('overlay:open', async (event, payload: OverlayOpenPayload) => {
+  async function open(event: IpcMainInvokeEvent, payload: OverlayOpenPayload) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.sender.isDestroyed()) {
       throw new Error('invalid overlay sender frame');
     }
@@ -304,9 +305,9 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
         promote(pending);
       }
     });
-  });
+  }
 
-  ipcMain.handle('overlay:update', (event, payload: OverlayUpdatePayload) => {
+  function update(event: IpcMainInvokeEvent, payload: OverlayUpdatePayload) {
     const requestId = String(payload?.requestId || '').trim();
     if (!requestId) return false;
     const pending = findPending(requestId);
@@ -318,18 +319,22 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
       controller.updateSpec({ requestId, props: payload.props });
     }
     return true;
-  });
+  }
 
-  ipcMain.handle('overlay:cancel', (event, payload: OverlayCancelPayload) => {
+  function cancel(event: IpcMainInvokeEvent, payload: OverlayCancelPayload) {
     const requestId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
     if (!OVERLAY_REQUEST_ID_PATTERN.test(requestId)) return false;
     const pending = findPending(requestId);
     if (!pending || !isOwner(pending, event)) return false;
 
     return cancelPending(pending);
-  });
+  }
 
-  ipcMain.handle(REQUEST_UPLOAD_PROVIDER_CHECK, (event, payload: UploadProviderCheckRequest): UploadProviderCheckResult | Promise<UploadProviderCheckResult> => {
+  ipc.handle('overlay:open', open);
+  ipc.handle('overlay:update', update);
+  ipc.handle('overlay:cancel', cancel);
+
+  ipc.handle(REQUEST_UPLOAD_PROVIDER_CHECK, (event, payload: UploadProviderCheckRequest): UploadProviderCheckResult | Promise<UploadProviderCheckResult> => {
     const pending = currentRequest;
     const provider = payload?.storageProvider;
     if (!pending || pending.type !== 'upload-confirm' || pending.requestId !== payload?.requestId
@@ -366,7 +371,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     });
   });
 
-  ipcMain.handle(REPLY_UPLOAD_PROVIDER_CHECK, (event, payload: UploadProviderCheckReply) => {
+  ipc.handle(REPLY_UPLOAD_PROVIDER_CHECK, (event, payload: UploadProviderCheckReply) => {
     const pending = currentRequest;
     const check = pending?.uploadProviderCheck;
     const result = payload?.result;
@@ -389,7 +394,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     return true;
   });
 
-  ipcMain.on('overlay:host:resolve', (event, payload: OverlayResolvePayload) => {
+  ipc.on('overlay:host:resolve', (event, payload: OverlayResolvePayload) => {
     if (!currentRequest || currentRequest.requestId !== payload?.requestId || !isHost(event)
       || currentRequest.hostWindow !== host?.window) return;
     if (currentRequest.type === 'upload-confirm' && (payload.result as { type?: string } | null)?.type !== 'cancel') return;
@@ -400,7 +405,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     advanceQueueOrIdle();
   });
 
-  ipcMain.on('overlay:host:ready', (event) => {
+  ipc.on('overlay:host:ready', (event) => {
     observeHost();
     if (!isHost(event, false)) return;
     host!.frame = event.senderFrame!;
@@ -411,7 +416,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     controller.markReady(event.sender);
   });
 
-  ipcMain.on('overlay:host:dismiss', (event, payload: OverlayDismissFromRendererPayload) => {
+  ipc.on('overlay:host:dismiss', (event, payload: OverlayDismissFromRendererPayload) => {
     if (!currentRequest || currentRequest.requestId !== payload?.requestId || !isHost(event)
       || currentRequest.hostWindow !== host?.window) return;
     epoch++;
@@ -422,6 +427,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     advanceQueueOrIdle();
   });
   return Object.freeze({
+    open, update, cancel,
     dismissCurrent: (frozenToken: object) => {
       const pending = currentRequest;
       if (!pending || pending !== frozenToken || !host || pending.hostWindow !== host.window

@@ -44,6 +44,7 @@ export interface FileViewerVideoPlaylist {
 }
 
 export interface FileViewerOpenOptions {
+  recordRecent?: boolean;
   viewerId?: string;
   contentRevision?: string | null;
   tabTypeLabel?: string | null;
@@ -116,6 +117,7 @@ export interface FileViewerContextType {
   setLoading: (loading: boolean, targetId?: string) => void;
   activateTab: (tabId: string) => void;
   closeTab: (tabId: string) => void;
+  releaseTransferredTab?: (tabId: string) => void;
   closeTabByNodeId: (nodeId: number) => void;
   reloadActiveTab: (targetId?: string) => void;
   selectViewer: (tabId: string, viewerId: string, remember?: boolean) => void;

@@ -133,7 +133,7 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <Text strong>{nodeName}</Text>
           <Text type="secondary" size="small">
-            共 {totalFiles} 个文件 · {humanBytes(totalBytes)}
+            共 {totalFiles} 个存储对象 · {humanBytes(totalBytes)}
           </Text>
 
           <div>
@@ -148,7 +148,7 @@ const MigrationDialog: React.FC<MigrationDialogProps> = ({
               )}
               {distribution.map((e) => (
                 <Text key={e.provider} size="small">
-                  {e.provider} · {e.fileCount} 文件 · {humanBytes(e.totalBytes)}
+                  {e.provider} · {e.fileCount} 个对象 · {humanBytes(e.totalBytes)}
                 </Text>
               ))}
             </div>

@@ -49,7 +49,7 @@ function fixture() {
   const listeners = new Set<(id?: string, reason?: PluginRuntimeStopReason) => void>();
   const source = sourceFor();
   const sender = { id: 9, isDestroyed: vi.fn(() => false) } as unknown as WebContents;
-  const parent = { webContents: sender, isDestroyed: vi.fn(() => false) } as unknown as BrowserWindow;
+  const parent = { once: vi.fn(), off: vi.fn(), webContents: sender, isDestroyed: vi.fn(() => false) } as unknown as BrowserWindow;
   const getMainWindow = vi.fn(() => parent);
   const manager = {
     attachRuntime: vi.fn((callback: (id?: string, reason?: PluginRuntimeStopReason) => void) => { listeners.add(callback); return () => listeners.delete(callback); }),

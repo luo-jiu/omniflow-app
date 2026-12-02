@@ -214,8 +214,8 @@ function menuTemplate(
 }
 
 export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWindow }: {
-  getMainWindow: () => BrowserWindow | null;
-  getWorkspaceWindow?: (id: string) => BrowserWindow | null;
+  getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null;
+  getWorkspaceWindow?: (id: string, owner: BrowserWindow) => BrowserWindow | null;
 }) {
   if (process.platform !== 'darwin') return;
   // Load the native palette while setting up IPC, before the first right-click.
@@ -228,7 +228,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
   } | null = null;
 
   function getOwner(event: IpcMainInvokeEvent): MenuOwner | null {
-    const window = getMainWindow();
+    const window = getMainWindow(event.sender);
     if (!window || window.isDestroyed() || event.sender !== window.webContents || event.sender.isDestroyed()) return null;
     try {
       const frame = event.senderFrame;
@@ -251,7 +251,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
     if (!isRequest(request)) throw new Error('invalid directory menu request');
     if (active?.requestId === request.requestId) throw new Error('directory menu request already exists');
     const workspaceWindowId = request.workspaceWindowId;
-    const targetWindow = workspaceWindowId ? getWorkspaceWindow?.(workspaceWindowId) : owner.window;
+    const targetWindow = workspaceWindowId ? getWorkspaceWindow?.(workspaceWindowId, owner.window) : owner.window;
     if (!targetWindow || targetWindow.isDestroyed()) return CANCELLED;
     const window = targetWindow;
     const contents = event.sender;
@@ -271,7 +271,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
       );
       let menu: Menu;
       const onClick = (key: string) => {
-        if (!ownsMenu(event, owner) || (workspaceWindowId && getWorkspaceWindow?.(workspaceWindowId) !== window)) {
+        if (!ownsMenu(event, owner) || (workspaceWindowId && getWorkspaceWindow?.(workspaceWindowId, owner.window) !== window)) {
           finish(CANCELLED, true);
         } else {
           finish({ type: 'action', key }, false);
