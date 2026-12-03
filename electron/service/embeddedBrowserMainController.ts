@@ -9,6 +9,11 @@ import { ownsWorkspaceLibrary } from './workspaceLibraryRoute'
 import { EmbeddedBrowserViewHosts } from './embeddedBrowserViewHosts'
 import os from 'node:os'
 import path from 'node:path'
+import { BrowserSiteCertificates } from './browserSiteCertificate'
+import { bindBrowserSiteSecurity } from './browserSiteSecurity'
+import { EmbeddedBrowserHistory } from './embeddedBrowserHistory'
+import { installBrowserAddressPopup } from './browserAddressPopup'
+import { BrowserHistoryStore } from './embeddedBrowserHistoryStore'
 import { createHash, randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rm, rmdir, stat } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, shell, webContents, WebContentsView, type WebFrameMain } from 'electron'
@@ -297,6 +302,19 @@ function runRegisteredEmbeddedBrowserTransfer<Result>(
 export function createEmbeddedBrowserMainController(
   options: EmbeddedBrowserMainControllerOptions,
 ) {
+  const certificates = new BrowserSiteCertificates()
+  const siteSecurity = new WeakMap<Electron.WebContents, ReturnType<typeof bindBrowserSiteSecurity>>()
+  const addressPopups = new WeakMap<Electron.WebContents, ReturnType<typeof installBrowserAddressPopup>>()
+  const backend = new URL(__OMNIFLOW_API_BASE_URL__)
+  const history = new EmbeddedBrowserHistory(new BrowserHistoryStore(() => path.join(app.getPath('userData'), 'browser-history.sqlite3')),
+    backend.origin + backend.pathname.replace(/\/+$/, ''), owner => {
+      certificates.clear(owner)
+      addressPopups.get(owner)?.dismiss()
+      for (const [id, view] of embeddedBrowserViews) {
+        if (tabOwners.get(id) === owner && view.webContents) siteSecurity.get(view.webContents)?.release()
+      }
+    })
+  const historyRecorders = new Map<string, ReturnType<EmbeddedBrowserHistory['createRecorder']>>()
   type EmbeddedBrowserHlsRetrySession = {
     onDiscard?: () => Promise<void>
     audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan']
@@ -378,7 +396,42 @@ export function createEmbeddedBrowserMainController(
   const tabOwners = new EmbeddedBrowserTabOwners(closeEmbeddedBrowserTab)
   const downloadOwners = new Map<string, number>()
   const downloadFiles = new Map<string, number>()
-  const viewHosts = new EmbeddedBrowserViewHosts(cancelEmbeddedBrowserLibraryFileDropRequests)
+  const viewHosts = new EmbeddedBrowserViewHosts(tabId => {
+    cancelEmbeddedBrowserLibraryFileDropRequests(tabId)
+    const owner = tabOwners.get(tabId)
+    if (owner) addressPopups.get(owner)?.dismiss(tabId)
+  }, tabId => {
+    if (historyRecorders.get(tabId)?.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
+  })
+
+  function activeSiteSecurity(sender: Electron.WebContents, tabId: string) {
+    if (tabOwners.get(tabId) !== sender || !historyRecorders.get(tabId)?.hasSession()) return null
+    const host = viewHosts.host(tabId)
+    const contents = getEmbeddedBrowserView(tabId)?.webContents
+    if (!host || host.isDestroyed() || !contents || viewHosts.activeTab(host) !== tabId) return null
+    const security = siteSecurity.get(contents)
+    return security ? { host, revision: viewHosts.revision(host), security } : null
+  }
+
+  async function readSiteCookieCount(sender: Electron.WebContents, tabId: string) {
+    const site = activeSiteSecurity(sender, tabId)
+    if (!site) return null
+    const result = await site.security.readCookieCount()
+    const current = activeSiteSecurity(sender, tabId)
+    return current?.security === site.security && current.host === site.host && current.revision === site.revision ? result : null
+  }
+
+  function installAddressPopup(owner: BrowserWindow, documentUrl: string) {
+    const sender = owner.webContents
+    const popup = installBrowserAddressPopup(owner, documentUrl, tabId => {
+      if (!history.hasSession(sender) || tabOwners.get(tabId) !== sender) return null
+      const parent = viewHosts.host(tabId)
+      const page = getEmbeddedBrowserView(tabId)?.webContents
+      return parent && page && viewHosts.activeTab(parent) === tabId ? { parent, page } : null
+    })
+    addressPopups.set(sender, popup)
+    return popup.handlePopup
+  }
   let embeddedBrowserSessionConfigured = false
   const hlsPreviews = new HlsPreviewSessions()
   let captureRuntime: EmbeddedBrowserCaptureRuntime | null = null
@@ -807,6 +860,7 @@ export function createEmbeddedBrowserMainController(
       return
     }
     embeddedBrowserSessionConfigured = true
+    certificates.install(getEmbeddedBrowserSession())
     void cleanupStaleEmbeddedBrowserOpenFiles().catch(() => undefined)
     void cleanupStaleEmbeddedBrowserDownloadFiles().catch((error) => {
       runtimeLogger.warn('embedded browser download staging cleanup failed', {
@@ -3383,11 +3437,19 @@ export function createEmbeddedBrowserMainController(
   function createEmbeddedBrowserView(tabId: string) {
     const owner = tabOwners.get(tabId)
     if (!owner || owner.isDestroyed()) return null
+    const recorder = historyRecorders.get(tabId) ?? history.createRecorder(owner)
+    historyRecorders.set(tabId, recorder)
     const getPopupParent = () => browserWindowForTab(tabId)
     const initiatingSites = new WeakMap<Electron.WebContents, () => string>()
     const googleSignIn = { getLocale: () => options.getLocale?.(owner), openInChrome: openEmbeddedBrowserSiteInChrome }
     const view = createEmbeddedBrowserManagedView({
       getPopupParent,
+      history: recorder,
+      historyMappedUrl: () => embeddedBrowserPendingOpenFiles.get(tabId)?.pageUrl,
+      onOpenHistory: () => {
+        const host = viewHosts.host(tabId)
+        return Boolean(host && viewHosts.activeTab(host) === tabId && sendTabEvent(tabId, 'embedded-browser:history:open', tabId))
+      },
       onPopupCreated: (popup, source) => {
         const getSite = bindGoogleSignInRefusal(popup.webContents, {
           ...googleSignIn, siteUrl: initiatingSites.get(source)?.() ?? source.getURL(), getParent: () => popup,
@@ -3484,6 +3546,11 @@ export function createEmbeddedBrowserMainController(
       runtimeLogger.error('embedded browser capture owner registration failed', { tabId })
       return null
     }
+    if (!siteSecurity.has(view.webContents)) {
+      siteSecurity.set(view.webContents, bindBrowserSiteSecurity(view.webContents, () => {
+        if (recorder.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
+      }, certificates, owner, recorder.hasSession))
+    }
     serviceWorkerTimingModes.set(view, bindServiceWorkerTiming(
       view.webContents,
       () => captureRuntime?.bindServiceWorkerTimingDocument(view.webContents.id) ?? null,
@@ -3571,10 +3638,10 @@ export function createEmbeddedBrowserMainController(
     try {
       await view.webContents.loadURL(normalizedUrl)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (message.includes('ERR_ABORTED')) {
-        return
-      }
+      // Electron includes the entire attempted URL in loadURL errors, including secrets.
+      // Rejected IPC handlers are automatically printed in the main process.
+      const message = String(error instanceof Error ? error.message : error).match(/^(?:Error: )?(ERR_[A-Z_]+)/)?.[1] ?? 'ERR_FAILED'
+      if (message === 'ERR_ABORTED') return
       if (embeddedBrowserViews.get(normalizedTabId) === view && !view.webContents.isDestroyed()) {
         emitEmbeddedBrowserTabState(normalizedTabId, view, {
           details: errorDetails,
@@ -3584,7 +3651,7 @@ export function createEmbeddedBrowserMainController(
           url: normalizedUrl,
         })
       }
-      throw error
+      throw new Error(message)
     }
   }
 
@@ -3607,7 +3674,10 @@ export function createEmbeddedBrowserMainController(
     embeddedBrowserIconSourceUrls.delete(normalizedTabId)
     clearEmbeddedBrowserPageDragSources(normalizedTabId)
     captureRuntime?.closeTab(normalizedTabId)
-    if (forgetOwner) tabOwners.forget(normalizedTabId)
+    if (forgetOwner) {
+      historyRecorders.delete(normalizedTabId)
+      tabOwners.forget(normalizedTabId)
+    }
     bumpEmbeddedBrowserOpenFileRequestVersion({
       requestVersions: embeddedBrowserOpenFileRequestVersions,
       tabId: normalizedTabId,
@@ -4284,7 +4354,11 @@ export function createEmbeddedBrowserMainController(
   }
 
   function registerIpcHandlers() {
+    history.start()
     registerEmbeddedBrowserMainIpcHandlers({
+      readSiteSecurity: (sender, tabId) => activeSiteSecurity(sender, tabId)?.security.read(embeddedBrowserFileSystemOriginDecisions) ?? null,
+      readSiteCookieCount,
+      history,
       getOwner: sender => resolveBrowserHost(sender)?.webContents ?? null,
       ownsTab: (sender, tabId) => tabOwners.get(tabId) === sender,
       listActiveDownloads: sender => listActiveEmbeddedBrowserDownloads().filter(download => downloadOwners.get(download.downloadId) === sender.id),
@@ -4385,6 +4459,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function dispose() {
+    const historyCleanup = history.close().catch(() => runtimeLogger.warn('Browser history shutdown failed'))
     await tabOwners.closeAll()
     // Stop every tab-scoped output before tearing down capture and MSE owners.
     await defaultProcessingTaskRegistry.cancel({ all: true })
@@ -4424,9 +4499,12 @@ export function createEmbeddedBrowserMainController(
     })
     await hlsCleanupPromise
     await dashCleanupPromise
+    await historyCleanup
   }
 
   return {
+    history,
+    installAddressPopup,
     configureSession,
     dispose,
     handleActiveViewInputShortcut,

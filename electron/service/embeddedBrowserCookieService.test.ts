@@ -5,7 +5,7 @@ import {
 } from './embeddedBrowserCookieService'
 
 const store = vi.hoisted(() => ({
-  command: vi.fn(), attach: vi.fn(), close: vi.fn(), clearStorageData: vi.fn(), flushStore: vi.fn(),
+  command: vi.fn(), attach: vi.fn(), close: vi.fn(), clearStorageData: vi.fn(), flushStore: vi.fn(), get: vi.fn(),
 }))
 vi.mock('electron', () => ({
   WebContentsView: class {
@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
   },
 }))
 vi.mock('./embeddedBrowserService', () => ({
-  getEmbeddedBrowserSession: () => ({ clearStorageData: store.clearStorageData, cookies: { flushStore: store.flushStore } }),
+  getEmbeddedBrowserSession: () => ({ clearStorageData: store.clearStorageData, cookies: { flushStore: store.flushStore, get: store.get } }),
 }))
 
 const base = {
@@ -27,6 +27,14 @@ const partitionKey = { topLevelSite: 'https://top.test', hasCrossSiteAncestor: t
 
 describe('embedded browser cookie deletion', () => {
   beforeEach(() => vi.resetAllMocks())
+
+  it('keeps secure-only partitioned cookies out of a matching plain HTTP entry', async () => {
+    const plain = { ...base, secure: false }
+    store.command.mockResolvedValue({ cookies: [plain, { ...base, partitionKey }] })
+    store.get.mockResolvedValue([plain])
+    const rows = await getEmbeddedBrowserCookies({ url: 'http://app.example.test/' })
+    expect(rows.map(row => row.secure)).toEqual([false])
+  })
 
   it('addresses a cookie by its raw domain, path, name, and partition', async () => {
     const nested = { ...base, path: '/accounts/file%3Fname' }

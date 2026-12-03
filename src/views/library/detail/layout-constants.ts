@@ -12,7 +12,7 @@ export const BROWSER_TAB_ICON_SIZE = 18;
 export const BROWSER_TAB_FONT_SIZE = 11;
 export const BOOKMARK_ICON_SIZE = 16;
 export const BOOKMARK_FONT_SIZE = 11;
-export const BROWSER_INPUT_FONT_SIZE = 12;
+export const BROWSER_INPUT_FONT_SIZE = 14;
 export const BROWSER_TAB_HEIGHT = 28;
 export const BOOKMARK_TOOLBAR_HEIGHT = 30;
 export const BOOKMARK_ITEM_HEIGHT = 26;
@@ -30,7 +30,6 @@ export const SIDE_PANEL_TOGGLE_ICON_SIZE = 18;
 export const CONTENT_TOOLBAR_COLLAPSED_SAFE_SPACE = SIDE_PANEL_TOGGLE_VISUAL_LEFT + SIDE_PANEL_TOGGLE_SIZE + 4;
 export const WINDOWS_CONTENT_TOOLBAR_COLLAPSED_SAFE_SPACE = WINDOWS_SIDE_PANEL_TOGGLE_VISUAL_LEFT + SIDE_PANEL_TOGGLE_SIZE + 4;
 export const SIDE_PANEL_COLLAPSE_ANIMATION_MS = 180;
-export const BROWSER_SETTINGS_TAB_ID = 'browser-internal:settings';
 
 export function getMaxSidePanelWidth(containerWidth: number, viewportWidth: number, minContentWidth = 0): number {
   const maxWidth = Math.max(0, Math.floor(Math.min(viewportWidth * 0.8, containerWidth - minContentWidth)));

@@ -1,4 +1,8 @@
-import { ipcRequest as request } from '@/service/request/ipcRequest';
+import { ipcRequest } from '@/service/request/ipcRequest';
+
+function request(path: string, options: RequestInit) {
+  return ipcRequest(path, { ...options, privateDiagnosticLabel: 'browser-bookmarks' });
+}
 
 export type BrowserBookmarkKind = 'url' | 'folder';
 

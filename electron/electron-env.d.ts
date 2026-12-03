@@ -464,6 +464,9 @@ interface Window {
     openWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserDownloadsOverlayProps) => Promise<import('../src/service/overlay/types').BrowserDownloadsOverlayResult>;
     updateWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserDownloadsOverlayProps) => Promise<boolean>;
     cancelWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
+    openWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserSiteInfoOverlayProps) => Promise<import('../src/service/overlay/types').BrowserSiteInfoOverlayResult>;
+    updateWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserSiteInfoOverlayProps) => Promise<boolean>;
+    cancelWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
     onUploadProviderCheck: (listener: (attempt: import('../src/shared/upload-confirm-overlay').UploadProviderCheckAttempt) => void) => () => void;
     replyUploadProviderCheck: (reply: import('../src/shared/upload-confirm-overlay').UploadProviderCheckReply) => Promise<boolean>;
   };
@@ -581,6 +584,9 @@ interface Window {
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
   electronEmbeddedBrowser: {
+    siteSecurity: import('../src/shared/browser-site-security').BrowserSiteSecurityBridge;
+    addressPopup: import('../src/shared/browser-address-popup').BrowserAddressPopupBridge;
+    history: import('../src/shared/browser-history').BrowserHistoryBridge;
     onOpenWebUrl: (listener: (payload: { url: string }) => void) => () => void;
     activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => Promise<void>;
     acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>;

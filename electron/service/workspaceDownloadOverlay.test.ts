@@ -16,7 +16,11 @@ vi.mock('./systemVideoWindowIpc', () => ({ registerSystemVideoWindowIpcHandlers(
 
 import { createWorkspaceWindowServices } from './workspaceWindowServices';
 
-it('admits only the registered child in the sender frame and library for the downloads overlay', () => {
+it.each([
+  ['workspace-downloads', 'browser-downloads', { items: [] }],
+  ['workspace-site-info', 'browser-site-info', { host: 'example.test' }],
+] as const)('admits only the registered child in the sender frame and library for %s', (channel, type, props) => {
+  vi.clearAllMocks();
   const frame = { detached: false, url: 'file:///app/index.html#/libraries/3' };
   const handlers = new Map<string, (...args: any[]) => any>();
   const sender = { mainFrame: frame, ipc: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } };
@@ -24,17 +28,17 @@ it('admits only the registered child in the sender frame and library for the dow
   const child = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as BrowserWindow;
   const existing = { windowId: 'child-a', libraryId: 3 };
   createWorkspaceWindowServices(win, { preloadPath: '', rendererDist: '' }, id => id === existing.windowId ? child : null);
-  const open = handlers.get('workspace-downloads:open')!;
+  const open = handlers.get(channel + ':open')!;
   const event = { sender, senderFrame: frame };
-  const args = ['id', { items: [] }] as const;
+  const args = ['id', props] as const;
   expect(open({ ...event, senderFrame: { ...frame } }, existing, ...args)).toEqual({ type: 'cancel' });
   expect(open(event, { ...existing, libraryId: 7 }, ...args)).toEqual({ type: 'cancel' });
   expect(open(event, { ...existing, windowId: 'child-b' }, ...args)).toEqual({ type: 'cancel' });
   expect(mocks.open).not.toHaveBeenCalled();
   open(event, existing, ...args);
   expect(mocks.open).toHaveBeenCalledOnce();
-  expect(mocks.open).toHaveBeenCalledWith(event, { requestId: 'id', type: 'browser-downloads', props: { items: [] } });
+  expect(mocks.open).toHaveBeenCalledWith(event, { requestId: 'id', type, props });
   child.emit('closed');
   expect(mocks.destroy).toHaveBeenCalledOnce();
-  expect(handlers.get('workspace-downloads:cancel')!(event, existing, 'id')).toBe(false);
+  expect(handlers.get(channel + ':cancel')!(event, existing, 'id')).toBe(false);
 });

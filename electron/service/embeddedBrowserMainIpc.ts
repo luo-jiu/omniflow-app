@@ -51,7 +51,12 @@ import type {
   EmbeddedBrowserStagedPageDragFile,
 } from '@/features/file-transfer/model/browser-drag-transfer'
 
+import type { EmbeddedBrowserHistory } from './embeddedBrowserHistory'
+
 type EmbeddedBrowserMainIpcHandlers = {
+  readSiteSecurity: (sender: Electron.WebContents, tabId: string) => import('../../src/shared/browser-site-security').BrowserSiteSecurity | null
+  readSiteCookieCount: (sender: Electron.WebContents, tabId: string) => Promise<{ origin: string; count: number } | null>
+  history: Pick<EmbeddedBrowserHistory, 'suggest' | 'list' | 'remove' | 'previewClear' | 'clear'>
   getOwner: (sender: Electron.WebContents) => Electron.WebContents | null
   ownsTab: (sender: Electron.WebContents, tabId: string) => boolean
   listActiveDownloads: (sender: Electron.WebContents) => unknown
@@ -225,6 +230,14 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
       return handler(event, tabId, ...args)
     })
   }
+
+  tabRequest('embedded-browser:site-security:read', (event, tabId) => handlers.readSiteSecurity(event.sender, tabId))
+  tabRequest('embedded-browser:site-security:cookie-count', (event, tabId) => handlers.readSiteCookieCount(event.sender, tabId))
+  workspaceRequest('embedded-browser:history:suggest', (event, query) => handlers.history.suggest(event.sender, query))
+  workspaceRequest('embedded-browser:history:list', (event, input) => handlers.history.list(event.sender, input))
+  workspaceRequest('embedded-browser:history:remove', (event, id) => handlers.history.remove(event.sender, id))
+  workspaceRequest('embedded-browser:history:preview-clear', (event, range) => handlers.history.previewClear(event.sender, range))
+  workspaceRequest('embedded-browser:history:clear', (event, token) => handlers.history.clear(event.sender, token))
 
   ipcMain.handle('embedded-browser:open-tab', async (event, tabId: string, url?: string, host?: BrowserWorkspaceHost) => (
     isWorkspaceOwner(event) && handlers.openTab(event.sender, tabId, url, host)

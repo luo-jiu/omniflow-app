@@ -3,7 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
-import { createBrowserSettingsTab, createBrowserTab } from './browser-tabs';
+import { createBrowserInternalTab, createBrowserTab } from './browser-tabs';
 
 // Only the native window/IPC and unrelated feature panels are replaced. The
 // bookmark button, tab rail and EmbeddedBrowserPanel run their real handlers.
@@ -44,13 +44,13 @@ it('opens a new-tab bookmark on the active detached page and hides the bar on we
   };
   vi.stubGlobal('window', { electronEmbeddedBrowser: bridge });
   vi.stubGlobal('localStorage', { getItem: () => null, removeItem: vi.fn() });
-  const target = { document: { body: {} } } as Window;
+  const target = { document: { body: {} }, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as Window;
   const link: BrowserBookmarkItem = {
     id: 18, ownerUserId: 52, sortOrder: 0, kind: 'url', title: '参考资料', url: 'https://example.test/reference',
   };
   const firstBlank = createBrowserTab();
   const secondBlank = createBrowserTab();
-  const settings = createBrowserSettingsTab();
+  const settings = createBrowserInternalTab('settings');
   const openedTabs = new Set<string>();
   const observedNavigation = vi.fn();
   function DetachedWindow() {
@@ -65,7 +65,7 @@ it('opens a new-tab bookmark on the active detached page and hides the bar on we
       }}
       bookmarkBar={{ bookmarks: [link], getDisplayIcon: () => undefined, faviconCacheOwnerKey: 'test',
         reloadBookmarks: vi.fn(), invalidateDisplayIcon: vi.fn() }}
-      onBookmark={vi.fn()} onSettings={vi.fn()} settings={<p>设置内容</p>}
+      onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={<p>设置内容</p>}
       downloadPreferenceKey={null} onRevealDownload={vi.fn()} />;
   }
   await act(async () => { renderer = TestRenderer.create(<DetachedWindow />); });

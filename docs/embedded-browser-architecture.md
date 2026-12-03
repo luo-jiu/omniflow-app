@@ -83,7 +83,7 @@ library detail page
 - 浏览器模式开关与工作区显示模式
 - 地址栏输入草稿。顶部地址栏与新页中央的搜索框支持系统剪切、复制、粘贴和全选。菜单依据选区和剪贴板决定可用项，执行时再次核对窗口、页签与输入框。
 - 书签栏和资源面板是否显示
-- 浏览器设置入口和内部 settings tab
+- 地址栏的设置与历史记录入口，以及各窗口自己的内置标签
 - 地址栏下载入口、下载气泡与通用目录选择器的展示。下载任务由应用级协调器持有。
 
 它可以编排浏览器行为，但不应该直接理解 main 里的 view 生命周期细节。
@@ -388,6 +388,31 @@ library detail submit / click
 - 在网页正文普通点击隐式 `noopener` 的 `target="_blank"` 链接，仍在带地址栏和资源捕捉面板的当前标签导航。按键修饰的点击、下载、显式 `rel="opener"`、按钮和脚本弹窗沿用网页交互。
 - 网页通过 `window.open` 打开登录窗时，主进程创建可见的沙箱子窗，标题显示当前来源。网页可先打开 `about:blank`，再用原窗口句柄跳转。Chromium 处理命名窗口、表单 POST、`window.opener`、`postMessage` 和关闭。子窗与原标签共用内置浏览器会话，原文档换页、关闭或进程退出会清理子窗。
 - Google 拒绝内置浏览器登录时，只有来自 `https://accounts.google.com` 的授权或错误页面显示明确的浏览器拒绝提示，才弹出「在 Chrome 中打开？」。取消或离开该页面即结束这次确认。确定后打开原网站首页，用户在 Chrome 重新发起登录。交接地址只含协议、主机和端口，授权页的参数和两个浏览器的登录会话各自保留。在其他账号错误、普通选账号页面和无响应时均不触发外部打开。[登录弹窗](../electron/service/embeddedBrowserPopups.ts) · [拒绝检测与确认](../electron/service/embeddedBrowserGoogleSignIn.ts) · [Google OAuth 嵌入式浏览器说明](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#authorization-errors)
+
+#### 地址栏与网站信息
+
+网址使用 14px 字号。浏览状态突出真实主机与端口，路径、查询和片段使用次级文字色。普通 HTTPS 地址可以省略协议和开头的 `www.`。HTTP 保留协议，其他子域与非默认端口继续显示。第一次单击选中整行简化网址；再次单击展开完整网址并在点击位置放置光标。整行复制使用完整地址。主窗与分离窗采用同一交互。[地址显示规则](../src/features/embedded-browser/components/browser-address-presentation.ts) · [地址栏](../src/features/embedded-browser/components/BrowserAddressCombobox.tsx)
+
+地址框左侧的网站信息按钮描述当前页面。当网址草稿改为另一目标时，收起该按钮。面板可以查看连接状态、协议与加密套件，查看可用证书的主体、签发者、有效期、序列号及 SHA-256 指纹。HTTP、证书验证失败和缺少安全信息分别显示对应状态。认定安全须有 Chromium 对当前主文档的连接证据。主进程按活动标签和工作区会话提供只读快照，导航和标签归属变化会使旧结果失效。[数据契约](../src/shared/browser-site-security.ts) · [站点信息面板](../src/features/embedded-browser/site-info/BrowserSiteInfoPanel.tsx)
+
+站点面板还可查看适用于当前网址的 Cookie 数量、此站点访问所选文件的权限，以及当前页面的标题和来源。Cookie 管理与浏览器设置在发起操作的窗口打开。通过站点面板打开 Cookie 管理时，列表按访问地址过滤，删除操作限于列出的条目。全局清理入口位于浏览器设置。浮层只接收计数。
+
+当前主框架、加载标识和最终响应地址匹配后，主进程从该响应读取 TLS 协议与加密套件。证书链来自 Chromium 提供的证书或该主机验证时收到的证书。接收验证回执时始终调用 `callback(-3)` 交由 Chromium 判定，页面连接状态由文档自己的结果决定。匹配证书身份、签发者和有效期后才补充序列号和指纹。查看面板无需重新连接网站。加载失败时，主进程保留 Chromium 错误码，并在 Node 输出导航警告前移除网址。[证书处理](../electron/service/browserSiteCertificate.ts) · [Electron 证书验证接口](https://www.electronjs.org/docs/latest/api/session#sessetcertificateverifyprocproc)
+
+#### 本机浏览历史
+
+在地址栏的下载入口旁点击历史图标，或在浏览器内按 macOS `⌘Y`、Windows / Linux `Ctrl+H`，会在当前窗口选中已有的历史标签，首次使用时创建。选择记录会在同一窗口另开网页标签。切回历史标签时保留搜索词、页码和滚动位置。页面按本地日期分组，标题、域名和网址都可搜索。搜索框按向下键可进入列表，方向键移动，Enter 打开，Delete 或 Backspace 删除当前访问。
+
+点击工具栏地址框或新标签页中央输入框，会展开当前账号最近访问的最多八个不同网址。输入域名、网址或部分标题会更新候选，可以省略协议和 `www.`，网址前缀优先，其余匹配按访问时间倒序。用方向键选择候选，Tab 将选中项填入输入框，尚未选择时补全第一项。单击候选或选中后按 Enter 在当前标签打开。直接输入搜索词并按 Enter 仍走当前搜索引擎。Esc 收起候选，输入法选词期间由输入法处理按键。
+
+主窗和分离窗各自持有输入焦点与候选状态。胶囊形地址框下方展开独立面板，四角使用主题中圆角。面板覆盖书签栏或网页，展开、过滤和收起时均保持网页视口尺寸和滚动位置。窄窗中面板使用工具栏可用宽度，网址从域名开始显示，悬停和读屏可取得完整网址。补全查询与历史页共享主进程的账号边界、保留期与本地图标。SQLite 通过包含网址与标题的索引筛选历史，只为入选的最多八行读取图标。[地址栏交互](../src/features/embedded-browser/components/BrowserAddressCombobox.tsx) · [候选查询](../electron/service/embeddedBrowserHistoryStore.ts)
+
+- **访问来源。** 主进程只接收已归属标签的主框架提交。跨文档导航取 `did-navigate` 的最终地址和响应状态，页内导航检查 `did-navigate-in-page` 的 `isMainFrame`。同一标签连续提交同一个可重开地址时合并，之后返回该页会产生新的访问。普通页面锚点归到所在页面，路径、查询参数和 `#/`、`#!/` 路由参与地址区分。开启捕获的重载、切换标签、移窗都沿用已有访问。
+- **落盘边界。** 接收成功提交的 HTTP(S) 网页，排除资料库文件映射、子框架、纯下载、失败导航和工作区内页。写入前检查 URL 的用户信息、凭据参数、OAuth 回调和带签名的临时链接。标签图标缓存写入页面和图标地址前也复用这项检查。标题与图标迟到时按访问 ID 更新。图标沿用访问期间已解码的本地 PNG，列表以线框地球补位。敏感网页的工具栏星标先在已加载的书签树里匹配。普通网页继续向服务端查询匹配结果，书签诊断省略查询参数与响应正文。
+- **账号与窗口。** 历史复用完整工作区已绑定的可信账号会话，以服务端地址和稳定用户 ID 划分。分离窗口通过所属工作区访问同一份记录，已有网页继续使用原浏览器 partition。退出或更换账号使旧视图的记录资格、清理凭证与未完成查询失效。网页沙箱的 preload 没有历史接口。
+- **存储与清理。** 主进程独占用户目录中的 `browser-history.sqlite3`，按访问时间及递增 ID 倒序查询，每页最多 100 条。查询只返回最近 90 天的记录，启动及运行期间每小时清理过期行。搜索按字面匹配，也可用中文片段查找百分号编码的地址。显示历史的窗口会收到变更通知并重新查询。用户可删除一次访问，也可预览最近一小时、当地今天或全部访问的条数。确认凭证绑定本次会话、时间上下界和预览时的最大 ID，实际删除数量由数据库返回。删除仅作用于访问表。资料库的「最近打开」继续由文件工作区维护。
+
+入口与数据契约见[标签装配](../src/views/library/detail/browser-tabs.ts)、[历史页](../src/features/embedded-browser/history/BrowserHistoryPage.tsx)、[历史 IPC 类型](../src/shared/browser-history.ts)和[主进程历史服务](../electron/service/embeddedBrowserHistory.ts)。回归步骤见[前端验证矩阵](frontend-validation-matrix.md)。
 
 ### 5.2 Bounds 同步链路
 

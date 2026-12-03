@@ -20,6 +20,7 @@ import {
 
 type EmbeddedBrowserCookieSettingsProps = {
   onBack: () => void
+  siteUrl?: string
 }
 
 type ClearSelection = {
@@ -52,7 +53,7 @@ function cookieScope(cookie: EmbeddedBrowserCookie, t: Translate): string {
   return [path, partition].filter(Boolean).join(' · ')
 }
 
-export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowserCookieSettingsProps) {
+export default function EmbeddedBrowserCookieSettings({ onBack, siteUrl }: EmbeddedBrowserCookieSettingsProps) {
   const { locale, t, feedbackText } = useBrowserSettingsI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserCookieDomainGroup[]>([])
@@ -91,7 +92,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     setLoading(true)
     setLoadFailed(false)
     try {
-      const cookies = await fetchEmbeddedBrowserCookies()
+      const cookies = siteUrl ? await fetchEmbeddedBrowserCookies({ url: siteUrl }) : await fetchEmbeddedBrowserCookies()
       if (request === latestRead.current) setGroups(groupCookiesByDomain(cookies))
     } catch {
       if (request !== latestRead.current) return
@@ -100,7 +101,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     } finally {
       if (request === latestRead.current) setLoading(false)
     }
-  }, [])
+  }, [siteUrl])
 
   React.useEffect(() => {
     void loadCookies()
@@ -170,7 +171,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
       if (domain) {
         await removeEmbeddedBrowserCookiesByDomain(domain, ids)
         Toast.success(feedbackText('browser-settings.cookies.domainCleared', { domain }))
-      } else {
+      } else if (!siteUrl) {
         await removeAllEmbeddedBrowserCookies()
         Toast.success(feedbackText('browser-settings.cookies.cleared'))
         setExpandedDomains(new Set())
@@ -197,7 +198,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
             <OutlineIcon name="back" inheritColor />
           </button>
           <div className="site-heading-text">
-            <h1>{t('browser-settings.cookies.title')}</h1>
+            <h1>{siteUrl ? t('browser.siteInfo.siteCookies', { host: new URL(siteUrl).host }) : t('browser-settings.cookies.title')}</h1>
             {!loading && !loadFailed && (
               <span className="site-total">{t('browser-settings.cookies.count', { count: totalCookieCount })}</span>
             )}
@@ -214,7 +215,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
             showClear
           />
         </div>
-        <button
+        {!siteUrl && <button
           type="button"
           className="site-clear"
           onClick={() => setClearSelection({
@@ -224,7 +225,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
           disabled={operating || totalCookieCount === 0}
         >
           {t('browser-settings.cookies.clearAll')}
-        </button>
+        </button>}
       </header>
 
       <CookieList className="site-list">

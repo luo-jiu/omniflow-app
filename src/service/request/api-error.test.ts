@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { fetchBrowserBookmarkTree, matchBrowserBookmark } from '@/features/embedded-browser/services/browser-bookmark.api';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 import { getTranslator } from '@/shared/i18n';
 import { LIBRARY_ACCESS_RECHECK_EVENT } from '@/shared/library-access-lock';
 import { completeUploadSession } from '@/modules/upload-center/services/upload-session.api';
@@ -81,4 +83,29 @@ it('keeps authentication cleanup and diagnostics for unauthorized IPC responses'
     redirectToLogin: true,
     expectedSession: { token: 'fixture', username: 'fixture' },
   });
+});
+
+it('redacts bookmark response bodies, failures and auth release reasons without altering the match request', async () => {
+  const visit = 'https://fixture.test/visit?query=PRIVATE-HISTORY-MARKER';
+  vi.mocked(runtimeLogger.debug).mockClear();
+  vi.mocked(runtimeLogger.error).mockClear();
+  const network = setup(200, { data: { matched: true, bookmark: { url: visit } } });
+  await expect(matchBrowserBookmark(visit)).resolves.toMatchObject({ matched: true, bookmark: { url: visit } });
+  expect(network.fetch.mock.calls[0]).toContainEqual(expect.stringContaining(encodeURIComponent(visit)));
+  setup(200, { data: [{ url: visit }] });
+  await expect(fetchBrowserBookmarkTree()).resolves.toEqual([{ url: visit }]);
+
+  for (const status of [400, 401]) {
+    setup(status, { message: visit, params: { visited: visit } });
+    await expect(matchBrowserBookmark(visit)).rejects.toMatchObject({ status });
+    expect(runtimeLogger.error).toHaveBeenLastCalledWith(expect.any(String), { operation: 'browser-bookmarks', status });
+  }
+  expect(clearSession).toHaveBeenLastCalledWith({
+    reason: 'ipc auth expired browser-bookmarks', redirectToLogin: true,
+    expectedSession: { token: 'fixture', username: 'fixture' },
+  });
+  vi.stubGlobal('window', { electronAPI: { fetch: vi.fn().mockRejectedValue(new Error(visit)) } });
+  await expect(matchBrowserBookmark(visit)).rejects.toThrow();
+  expect(runtimeLogger.error).toHaveBeenLastCalledWith(expect.any(String), { operation: 'browser-bookmarks', status: undefined });
+  expect(JSON.stringify(vi.mocked(runtimeLogger.debug).mock.calls)).not.toContain('PRIVATE-HISTORY-MARKER');
 });

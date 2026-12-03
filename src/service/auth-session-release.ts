@@ -82,6 +82,13 @@ async function disposeWorkspaces(reason: string) {
   await pendingWorkspaceDispose;
 }
 
+// Revoke the trusted desktop binding before asynchronous draft/workspace teardown.
+export function releaseDesktopAccountBinding() {
+  if (typeof window !== 'undefined') {
+    void window.electronAccountPreferences?.bind(null).catch(() => undefined);
+  }
+}
+
 function clearAuthState() {
   disposeAuthSessionRuntimes();
   auth.clear();
@@ -101,10 +108,11 @@ export function listenAuthSessionCleared(listener: () => void) {
 }
 
 export async function clearAuthSessionAndDisposeWorkspaces(options: ClearAuthSessionOptions = {}) {
-  const expected = options.expectedSession;
-  const sessionIsCurrent = () => !expected || (expected.token === auth.getToken() && expected.username === auth.getUsername());
+  const expected = options.expectedSession ?? { token: auth.getToken(), username: auth.getUsername() };
+  const sessionIsCurrent = () => expected.token === auth.getToken() && expected.username === auth.getUsername();
   if (!sessionIsCurrent()) return;
   const reason = options.reason || 'auth session cleared';
+  releaseDesktopAccountBinding();
   disposeAuthSessionRuntimes();
   await flushWindowTextDrafts();
   if (!sessionIsCurrent()) return;

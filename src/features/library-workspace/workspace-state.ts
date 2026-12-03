@@ -1,6 +1,7 @@
 export type SearchWorkspaceMode = 'files' | 'web';
 
-export type BrowserTabKind = 'page' | 'settings';
+export type BrowserInternalTabKind = 'settings' | 'history';
+export type BrowserTabKind = 'page' | BrowserInternalTabKind;
 export type BrowserTitleSource = 'system' | 'page' | 'bookmark' | 'url';
 
 export type BrowserTab = {
@@ -15,6 +16,10 @@ export type BrowserTab = {
   titleSource?: BrowserTitleSource;
   url: string;
 };
+
+export function isBrowserInternalTab(tab: BrowserTab | null | undefined) {
+  return tab?.kind === 'settings' || tab?.kind === 'history';
+}
 
 export type WorkspaceDisplayMode = 'search-home' | 'file-viewer' | 'browser' | 'tools' | 'system';
 
@@ -55,10 +60,10 @@ function normalizeBrowserTab(raw: BrowserTab | null | undefined): BrowserTab | n
   if (!id) {
     return null;
   }
-  const kind = raw.kind === 'settings' ? 'settings' : 'page';
-  const url = String(raw.url || '').trim();
+  const kind = raw.kind === 'settings' || raw.kind === 'history' ? raw.kind : 'page';
+  const url = kind === 'page' ? String(raw.url || '').trim() : '';
   const title = typeof raw.title === 'string' ? raw.title : '';
-  const titleSource = kind === 'settings' || !url ? 'system'
+  const titleSource = !url ? 'system'
     : raw.titleSource === 'page' || raw.titleSource === 'bookmark' || raw.titleSource === 'url'
       ? raw.titleSource
       : title ? 'page' : 'url';

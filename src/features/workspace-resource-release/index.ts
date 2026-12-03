@@ -17,6 +17,7 @@ import {
   clearAllLibraryDetailWorkspaceStates,
   clearLibraryDetailWorkspaceState,
   loadLibraryDetailWorkspaceState,
+  isBrowserInternalTab,
 } from '@/features/library-workspace/workspace-state';
 import {
   viewerSessionColdRuntime,
@@ -116,7 +117,7 @@ export async function disposeLibraryWorkspace(
     });
     const cacheKey = workspaceCacheKey(normalizedLibraryId);
     const workspaceState = loadLibraryDetailWorkspaceState(cacheKey);
-    const browserTabIds = workspaceState.browserTabs.map((tab) => tab.id);
+    const browserTabIds = workspaceState.browserTabs.filter(tab => !isBrowserInternalTab(tab)).map(tab => tab.id);
     const result = await closeEmbeddedBrowserTabs(browserTabIds);
 
     globalAudioPlayer.releaseForLibrary(normalizedLibraryId);
@@ -152,7 +153,7 @@ export async function suspendLibraryWorkspaceAccess(libraryId: number) {
   const end = beginLibraryDisposing(libraryId);
   try {
     const cacheKey = workspaceCacheKey(libraryId);
-    const browserTabIds = loadLibraryDetailWorkspaceState(cacheKey).browserTabs.map(tab => tab.id);
+    const browserTabIds = loadLibraryDetailWorkspaceState(cacheKey).browserTabs.filter(tab => !isBrowserInternalTab(tab)).map(tab => tab.id);
     clearPendingActivationForLibrary(libraryId);
     globalAudioPlayer.releaseForLibrary(libraryId);
     floatingVideoService.releaseForLibrary(libraryId);

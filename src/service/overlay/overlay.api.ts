@@ -93,3 +93,14 @@ export function openWorkspaceDownloadsOverlay(
     cancel: () => bridge.cancelWorkspaceDownloads(host, id),
   };
 }
+
+export function openBrowserSiteInfoOverlay(host: BrowserWorkspaceHost | undefined, props: OverlayPropsMap['browser-site-info']): OverlaySession<'browser-site-info'> {
+  if (!host) return openOverlaySession('browser-site-info', props);
+  const bridge = window.electronOverlay;
+  const id = crypto.randomUUID();
+  return {
+    result: bridge.openWorkspaceSiteInfo(host, id, props),
+    updateProps: next => bridge.updateWorkspaceSiteInfo(host, id, next),
+    cancel: () => bridge.cancelWorkspaceSiteInfo(host, id),
+  };
+}

@@ -2,6 +2,7 @@ import React from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { stripedListStyles } from '@/components/ui/striped-list-styles';
+import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { BOOKMARK_BAR_GAP, BOOKMARK_MORE_WIDTH } from '@/features/embedded-browser/bookmarks/tree';
 import {
   WORKSPACE_TOOLBAR_BUTTON_GAP as TOOLBAR_ACTION_GAP,
@@ -563,8 +564,9 @@ export const ContentToolbar = styled.div`
     width: 26px;
     height: 26px;
     margin-left: 3px;
-    border-radius: 6px;
-    border: 1px solid var(--app-border);
+    padding: 0;
+    border-radius: 50%;
+    border: 0;
     background: color-mix(in srgb, var(--app-bg) 92%, transparent);
     color: var(--app-text-muted);
     display: inline-flex;
@@ -581,12 +583,17 @@ export const ContentToolbar = styled.div`
     color: var(--app-text);
   }
 
+  .browser-tabs-add,
+  .browser-tab-btn {
+    ${focusVisibleStyles}
+  }
+
   .browser-tab-btn {
     min-width: 94px;
     max-width: 174px;
     height: ${BROWSER_TAB_HEIGHT}px;
     padding: 0 9px;
-    border-radius: 6px;
+    border-radius: var(--app-radius-medium);
     border: 1px solid var(--app-border);
     background: var(--app-bg-elevated);
     color: var(--app-text-muted);
@@ -673,6 +680,8 @@ export const ContentToolbar = styled.div`
   }
 
   .toolbar-browser-form {
+    --browser-address-inset: 9px;
+    position: relative;
     width: 100%;
     margin: 0;
     display: flex;
@@ -680,14 +689,49 @@ export const ContentToolbar = styled.div`
     -webkit-app-region: no-drag;
   }
 
+  .toolbar-browser-form[data-has-site-info] { --browser-address-inset: 33px; }
+  .browser-address-site-info {
+    position: absolute;
+    inset-inline-start: 3px;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .browser-address-display {
+    position: absolute;
+    inset: 1px 9px 1px var(--browser-address-inset);
+    display: grid;
+    grid-template-columns: max-content minmax(0, max-content) minmax(0, 1fr);
+    align-items: center;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+    color: var(--app-text-secondary);
+    white-space: pre;
+    font-size: ${BROWSER_INPUT_FONT_SIZE}px;
+  }
+  .browser-address-prefix { grid-column: 1; }
+  .browser-address-host {
+    color: var(--app-text);
+    grid-column: 2;
+    min-width: 0;
+    direction: rtl;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+  }
+  .browser-address-tail { grid-column: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar-browser-form[data-presenting-address] .toolbar-browser-input { color: transparent; }
   .toolbar-browser-input {
     width: 100%;
     height: ${BROWSER_INPUT_HEIGHT}px;
-    border-radius: 6px;
+    border-radius: var(--app-radius-large);
     border: 1px solid var(--app-border);
     background: var(--app-bg-elevated);
     color: var(--app-text);
-    padding: 0 8px;
+    font-family: inherit;
+    padding: 0 8px 0 calc(var(--browser-address-inset) - 1px);
     outline: none;
     font-size: ${BROWSER_INPUT_FONT_SIZE}px;
   }

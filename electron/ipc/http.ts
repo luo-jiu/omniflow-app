@@ -9,20 +9,21 @@ import { StringDecoder } from 'node:string_decoder';
 import { runtimeLogger } from '../runtimeLogger';
 import type { registerLibraryAccessLockIpc } from '../service/libraryAccessLockIpc';
 
-const SENSITIVE_QUERY_PARAM = /(?:authorization|credential|password|secret|signature|token|api[-_]?key)/i;
+// Query values can themselves be complete visited URLs (notably bookmark matching).
+function requestPathForLog(value: string): string {
+  try { return new URL(value).pathname; }
+  catch { return '<invalid-url>'; }
+}
 
-function sanitizeUrlForLog(value: string): string {
-  try {
-    const parsed = new URL(value);
-    for (const key of Array.from(parsed.searchParams.keys())) {
-      if (SENSITIVE_QUERY_PARAM.test(key)) {
-        parsed.searchParams.set(key, '<redacted>');
-      }
-    }
-    return parsed.toString();
-  } catch {
-    return '<invalid-url>';
-  }
+function reportFetchFailure(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  // Electron also prints rejected IPC handlers. Preserve the network failure code
+  // when a transport includes the attempted URL in its message.
+  const safe = /https?(?::|%3a)/i.test(message)
+    ? message.match(/\b(?:ERR_[A-Z_]+|E[A-Z]{3,})\b/)?.[0] ?? 'ERR_FAILED'
+    : message;
+  runtimeLogger.error('HTTP request failed:', safe);
+  throw new Error(safe);
 }
 
 function escapeMultipartDispositionValue(value: string): string {
@@ -105,7 +106,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
     runtimeLogger.debug("http:fetch start");
     runtimeLogger.debug("http:fetch request:", {
       method: options.method || "GET",
-      url: sanitizeUrlForLog(url),
+      path: requestPathForLog(url),
       headerNames: Object.keys(options.headers || {}),
       hasBody: Boolean(options.body),
     });
@@ -125,7 +126,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
         if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
         runtimeLogger.debug("http:fetch response");
         runtimeLogger.debug("http:fetch status:", response.statusCode);
-        runtimeLogger.debug("http:fetch headers:", response.headers);
+        runtimeLogger.debug("http:fetch header names:", Object.keys(response.headers));
 
         response.on("data", (chunk) => {
           runtimeLogger.debug(`http:fetch chunk length: ${chunk.length}`);
@@ -150,22 +151,19 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
           });
         });
       });
-      request.on("error", (err) => {
-        runtimeLogger.error("http:fetch error:", err);
-        reject(err);
-      });
+      request.on("error", reject);
       if (options.body) {
         request.write(options.body);
       }
       request.end();
-    });
+    }).catch(reportFetchFailure);
   });
 
   ipcMain.handle("http:fetch-binary", async (event, url: string, options: any = {}) => {
     runtimeLogger.debug("http:fetch-binary start");
     runtimeLogger.debug("http:fetch-binary request:", {
       method: options.method || "GET",
-      url: sanitizeUrlForLog(url),
+      path: requestPathForLog(url),
       headerNames: Object.keys(options.headers || {}),
     });
     return new Promise((resolve, reject) => {
@@ -242,7 +240,6 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
         if (settled) {
           return;
         }
-        runtimeLogger.error("http:fetch-binary error:", err);
         safeReject(err);
       });
       if (options.body) {
@@ -255,7 +252,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
           request.abort();
         }, timeoutMs);
       }
-    });
+    }).catch(reportFetchFailure);
   });
 
   // 单 multipart/form-data POST：仅服务于头像这类小文件、走后端代理保存的旧链路。

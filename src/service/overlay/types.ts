@@ -187,7 +187,19 @@ export type BrowserDownloadsOverlayResult =
   | { type: 'action'; action: BrowserDownloadAction; downloadId: string }
   | { type: 'cancel' };
 
+export interface BrowserSiteInfoOverlayProps {
+  anchor: { leftFraction: number; bottomFraction: number };
+  host: string;
+  origin: string;
+  title: string;
+  security: import('@/shared/browser-site-security').BrowserSiteSecurity | null;
+  cookieCount: number | null;
+}
+
+export type BrowserSiteInfoOverlayResult = { type: 'cancel' | 'open-cookies' | 'open-settings' };
+
 export type OverlayResultMap = {
+  'browser-site-info': BrowserSiteInfoOverlayResult;
   'browser-downloads': BrowserDownloadsOverlayResult;
   'create-file': CreateFileResult;
   'delete-confirm': DeleteConfirmResult;
@@ -200,6 +212,7 @@ export type OverlayResultMap = {
 };
 
 export type OverlayPropsMap = {
+  'browser-site-info': BrowserSiteInfoOverlayProps;
   'browser-downloads': BrowserDownloadsOverlayProps;
   'create-file': CreateFileOverlayProps;
   'delete-confirm': DeleteConfirmOverlayProps;

@@ -31,9 +31,15 @@
 
 ---
 
-### 浏览器副窗的下载气泡
+### 浏览器副窗的下载和网站信息气泡
 
-打开气泡时，工作区提交副窗 ID、资料库 ID 和按钮在副窗视口中的位置。桌面层验证发件主 frame 和当前库，在其登记的副窗上创建透明下载窗口。该通道只接受浏览器下载气泡。每个副窗拥有独立的打开、更新、收起和关闭生命周期，下载任务和主题继续使用原来的所有者。[窗口服务](../electron/service/workspaceWindowServices.ts) · [下载按钮](../src/features/embedded-browser/downloads/components/BrowserDownloadsToolbar.tsx)
+打开气泡时，工作区提交副窗 ID、资料库 ID 和按钮在副窗视口中的位置。桌面层验证发件主 frame 和当前库，在其登记的副窗上显示透明浮层。下载和网站信息使用各自固定的气泡类型，复用窗口、主题、语言和请求生命周期。网站信息面板展示主进程提供的安全状态，Cookie 管理和设置命令由打开气泡的工作区执行。[窗口服务](../electron/service/workspaceWindowServices.ts) · [下载按钮](../src/features/embedded-browser/downloads/components/BrowserDownloadsToolbar.tsx) · [网站信息按钮](../src/features/embedded-browser/site-info/BrowserSiteInfoButton.tsx)
+
+### 地址栏历史候选
+
+输入、方向键、Tab 和输入法组合由原地址框处理。空白标签中的候选可以直接叠在工作区上。活动网页由原生 `WebContentsView` 显示时，工作区使用一次性票据打开透明、无焦点的子窗口。主进程按页签归属选择实际主窗或分离窗为父窗口，将候选矩形从父窗的 CSS 像素换算为屏幕坐标。面板使用独立的四角中圆角轮廓。打开和筛选候选时，书签栏和网页视口维持原有位置。
+
+工作区持有候选数据，在子窗口内渲染列表。子窗口只覆盖候选面板附近的区域，面板内的鼠标选择返回原标签，面板外的网页继续接收点击。失焦、切换标签、窗口销毁或账号解绑时释放窗口。主进程只受理工作区顶层 frame 发起的浮层请求，并复核其账号会话、标签与网页宿主。[浮层宿主](../electron/service/browserAddressPopup.ts) · [地址栏交互](../src/features/embedded-browser/components/BrowserAddressCombobox.tsx)
 
 ## 2. 架构全景
 

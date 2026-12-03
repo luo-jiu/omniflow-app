@@ -19,6 +19,7 @@ export type BrowserSettingsSection = keyof typeof panels;
 
 type BrowserSettingsWorkspaceProps = {
   section: BrowserSettingsSection | null;
+  cookieUrl?: string;
   onSectionChange: (section: BrowserSettingsSection | null) => void;
 };
 
@@ -42,7 +43,7 @@ const groups: {
   },
 ];
 
-export default function BrowserSettingsWorkspace({ section, onSectionChange }: BrowserSettingsWorkspaceProps) {
+export default function BrowserSettingsWorkspace({ section, onSectionChange, cookieUrl }: BrowserSettingsWorkspaceProps) {
   const { t } = useI18n();
   const previousSection = React.useRef(section);
   const page = React.useRef<HTMLDivElement>(null);
@@ -59,7 +60,9 @@ export default function BrowserSettingsWorkspace({ section, onSectionChange }: B
   return (
     <BrowserSettingsContent key={section ?? 'home'}>
       {Panel ? (
-        <div ref={page} className="browser-settings-panel"><Panel onBack={handleBack} /></div>
+        <div ref={page} className="browser-settings-panel">{section === 'cookies'
+          ? <EmbeddedBrowserCookieSettings key={cookieUrl ?? ''} onBack={handleBack} siteUrl={cookieUrl} />
+          : <Panel onBack={handleBack} />}</div>
       ) : (
         <div ref={page} className="browser-settings-home">
           <h1 className="browser-settings-title">{t('browser.settings.heading')}</h1>

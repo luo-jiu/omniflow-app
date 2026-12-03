@@ -28,6 +28,9 @@ import {
   showEmbeddedBrowserContextMenu,
 } from './embeddedBrowserInputShortcuts'
 
+import type { EmbeddedBrowserHistory } from './embeddedBrowserHistory'
+import { matchesBrowserHistoryShortcut } from '../../src/shared/browser-history-shortcut'
+
 const embeddedBrowserProbeScripts = new WeakMap<WebContents, { id: string; script: string }>()
 
 type CreateEmbeddedBrowserViewOptions = {
@@ -45,6 +48,9 @@ type CreateEmbeddedBrowserViewOptions = {
       url?: string
     },
   ) => void
+  history?: Pick<ReturnType<EmbeddedBrowserHistory['createRecorder']>, 'start' | 'commit' | 'title' | 'favicon'>
+  historyMappedUrl?: () => string | undefined
+  onOpenHistory?: () => boolean
   getOwner: () => WebContents | null
   getPopupParent?: () => BrowserWindow | null
   onPopupCreated?: (popup: BrowserWindow, source: WebContents) => void
@@ -99,6 +105,11 @@ export function createEmbeddedBrowserView(
   options.views.set(options.tabId, view)
 
   contents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && matchesBrowserHistoryShortcut(process.platform === 'darwin', input.key, input)
+      && isCurrentView() && options.onOpenHistory?.()) {
+      event.preventDefault()
+      return
+    }
     if (handleEmbeddedBrowserInputShortcut(contents, input)) {
       event.preventDefault()
     }
@@ -143,7 +154,27 @@ export function createEmbeddedBrowserView(
       state: 'ready',
       url: contents.getURL(),
     })
+  }, () => options.history?.favicon(contents.getURL()))
+  let historyDocumentEligible = false
+  let historyDocumentMapped = false
+  let documentTitle = ''
+  let awaitingDocumentTitle = false
+  let mappedNavigation = false
+  contents.on('did-start-navigation', event => {
+    if (!event.isMainFrame || !isCurrentView()) return
+    options.history?.start()
+    if (!event.isSameDocument) mappedNavigation = event.url === options.historyMappedUrl?.()
   })
+  const mappedEntries = new Map<number, string>()
+  const rememberHistoryEntry = (url: string, inPage: boolean) => {
+    const index = contents.navigationHistory?.getActiveIndex()
+    historyDocumentMapped = Boolean((!inPage && (mappedNavigation || url === options.historyMappedUrl?.())) || (inPage && historyDocumentMapped)
+      || (index !== undefined && mappedEntries.get(index) === url))
+    if (index !== undefined) {
+      if (historyDocumentMapped) mappedEntries.set(index, url)
+      else mappedEntries.delete(index)
+    }
+  }
   let loadingRevision = 0
   contents.on('did-start-loading', () => {
     if (!isCurrentView()) return
@@ -205,8 +236,14 @@ export function createEmbeddedBrowserView(
       url: committedUrl || undefined,
     })
   })
-  contents.on('did-navigate', (_event, url) => {
+  contents.on('did-navigate', (_event, url, httpResponseCode) => {
     if (!isCurrentView()) return
+    documentTitle = options.history ? contents.getTitle() : ''
+    awaitingDocumentTitle = true
+    rememberHistoryEntry(url, false)
+    historyDocumentEligible = !historyDocumentMapped && httpResponseCode >= 200 && httpResponseCode < 400
+      && httpResponseCode !== 204 && httpResponseCode !== 205
+    options.history?.commit(url, historyDocumentEligible)
     resetFavicon()
     options.iconSourceUrls.delete(options.tabId)
     options.iconUrls.delete(options.tabId)
@@ -215,14 +252,33 @@ export function createEmbeddedBrowserView(
     options.emitTabState(options.tabId, view, { details: 'did-navigate', iconSourceUrl: '', iconUrl: '', state: 'ready', url })
     void options.tryDispatchPendingOpenFile(options.tabId, view)
   })
-  contents.on('did-navigate-in-page', (_event, url) => {
-    if (!isCurrentView()) return
+  contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (!isMainFrame || !isCurrentView()) return
+    awaitingDocumentTitle = false
+    rememberHistoryEntry(url, true)
+    if (options.history) {
+      const title = contents.getTitle()
+      // pushState often fires before its route updates document.title.
+      options.history.commit(url, historyDocumentEligible && !historyDocumentMapped && !contents.mainFrame.url.startsWith('chrome-error:'),
+        title !== documentTitle ? title : '', true)
+      documentTitle = title
+    }
     options.currentUrls.set(options.tabId, url)
     options.emitTabState(options.tabId, view, { details: 'did-navigate-in-page', state: 'ready', url })
     void options.tryDispatchPendingOpenFile(options.tabId, view)
   })
+  contents.on('did-finish-load', () => {
+    if (awaitingDocumentTitle && isCurrentView() && options.history) {
+      documentTitle = contents.getTitle()
+      options.history.title(contents.getURL(), documentTitle)
+    }
+  })
   contents.on('page-title-updated', (_event, title) => {
     if (!isCurrentView()) return
+    if (options.history && contents.getTitle() === title) {
+      documentTitle = title
+      options.history.title(contents.getURL(), title)
+    }
     options.emitTabState(options.tabId, view, {
       details: 'page-title-updated',
       state: 'ready',
@@ -233,6 +289,12 @@ export function createEmbeddedBrowserView(
   contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3 || !isMainFrame || !isCurrentView()) {
       return
+    }
+    // Failed provisional navigation can leave the previously committed document usable.
+    // Only discard its visit when Chromium actually displays the failed target/error page.
+    if (options.history && (contents.getURL() === validatedURL || contents.mainFrame.url.startsWith('chrome-error:'))) {
+      historyDocumentEligible = false
+      options.history.commit('', false)
     }
     loadingRevision += 1
     options.emitTabState(options.tabId, view, {
@@ -384,12 +446,10 @@ async function installProbeDocuments(tabId: string, contents: WebContents, getDo
         embeddedBrowserProbeScripts.set(contents, { id: result.identifier, script: documents.next.script })
       }
     }
-  } catch (error) {
+  } catch {
     if (contents.isDestroyed()) return false
     runtimeLogger.warn('embedded browser resource probe document-start install failed', {
-      error: error instanceof Error ? error.message : String(error),
       tabId,
-      url: contents.getURL() || '',
     })
   }
   try {
@@ -399,12 +459,10 @@ async function installProbeDocuments(tabId: string, contents: WebContents, getDo
     if (!current) return false
     await applyToProbeFrames(contents, current.script)
     return true
-  } catch (error) {
+  } catch {
     if (contents.isDestroyed()) return false
     runtimeLogger.warn('embedded browser resource probe install failed', {
-      error: error instanceof Error ? error.message : String(error),
       tabId,
-      url: contents.getURL() || '',
     })
     return false
   }

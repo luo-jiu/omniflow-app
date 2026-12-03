@@ -48,6 +48,26 @@ describe('native browser surfaces', () => {
     expect(hosts.host('B')).toBeUndefined()
   })
 
+  it('notifies only after a live tab is mounted and again when the same view changes windows', () => {
+    const main = surface(), child = surface(), view = page()
+    const selected = vi.fn((id: string) => {
+      const window = hosts.host(id)!
+      expect(hosts.activeTab(window)).toBe(id)
+      expect(window.contentView.children).toContain(view)
+    })
+    const hosts = new EmbeddedBrowserViewHosts(vi.fn(), selected)
+    hosts.show(main.window, 'A', null)
+    expect(selected).not.toHaveBeenCalled()
+    hosts.show(main.window, 'A', view)
+    const before = hosts.revision(main.window)
+    hosts.show(main.window, 'A', view)
+    expect(selected).toHaveBeenCalledTimes(1)
+    hosts.show(child.window, 'A', view)
+    expect(hosts.revision(main.window)).not.toBe(before)
+    hosts.show(main.window, 'A', view)
+    expect(selected).toHaveBeenCalledTimes(3)
+  })
+
   it('forgets only the closed window, including a blank selected page', () => {
     const hosts = new EmbeddedBrowserViewHosts(vi.fn())
     const main = surface()

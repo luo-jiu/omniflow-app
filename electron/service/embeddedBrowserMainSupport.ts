@@ -330,11 +330,8 @@ export async function resolveEmbeddedBrowserBookmarkFavicon(
       if (response.ok && /text\/html|application\/xhtml\+xml/i.test(contentType)) {
         candidates.push(...extractEmbeddedBrowserFaviconCandidates(await response.text(), pageUrl))
       }
-    } catch (error) {
-      runtimeLogger.warn('embedded browser favicon page inspect failed', {
-        error: error instanceof Error ? error.message : String(error),
-        pageUrl,
-      })
+    } catch {
+      runtimeLogger.warn('embedded browser favicon page inspect failed')
     }
     try {
       const origin = new URL(pageUrl).origin

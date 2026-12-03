@@ -160,6 +160,10 @@ export function bindAccountPreferences(
   window: BrowserWindow,
   trusted: (event: IpcMainInvokeEvent) => boolean,
   preferences: ReturnType<typeof createAccountPreferenceCoordinator>,
+  history?: {
+    bind: (owner: Electron.WebContents, session: PreferenceSession | null) => void;
+    release: (owner: Electron.WebContents) => void;
+  },
 ) {
   const contents = window.webContents;
   let boundSession: PreferenceSession | undefined;
@@ -169,12 +173,20 @@ export function bindAccountPreferences(
     dispose = undefined;
     boundSession = undefined;
   };
-  window.once('closed', detach);
-  contents.on('render-process-gone', detach);
+  const releaseDocument = () => { detach(); history?.release(contents); };
+  window.once('closed', releaseDocument);
+  contents.on('render-process-gone', releaseDocument);
+  contents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) releaseDocument();
+  });
   contents.ipc.handle('account-preferences:bind', (event, session: unknown) => {
     if (!trusted(event)) return null;
     detach();
-    if (!validSession(session)) return null;
+    if (!validSession(session)) {
+      history?.bind(contents, null);
+      return null;
+    }
+    history?.bind(contents, session);
     boundSession = session;
     const frame = event.senderFrame;
     const binding = preferences.bind(session, snapshot => {

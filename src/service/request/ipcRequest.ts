@@ -85,6 +85,8 @@ export async function ipcRequestBinary(path: string, maxBytes: number) {
  * IPC 请求封装 (通过主进程转发)
  */
 export async function ipcRequest<T = any>(path: string, options?: any): Promise<T> {
+  // Some routes embed a visited address in the request and can echo it in every response field.
+  const diagnosticPath = options?.privateDiagnosticLabel ?? path;
   try {
     const token = auth.getToken();
     const username = auth.getUsername();
@@ -114,30 +116,32 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
 
     if (status === 401 || code === 'A00200') {
       await clearAuthSessionAndDisposeWorkspaces({
-        reason: `ipc auth expired ${path}`,
+        reason: `ipc auth expired ${diagnosticPath}`,
         redirectToLogin: true,
         expectedSession: { token, username },
       });
-      throw new ApiResponseError(`登录状态已失效，请重新登录 (${path})`, status, code, readApiErrorDetails(body));
+      throw new ApiResponseError(`登录状态已失效，请重新登录 (${diagnosticPath})`, status, code, readApiErrorDetails(body));
     }
 
     if (status >= 400 && !businessSuccess) {
       const message = getErrorMessage(body, `HTTP error! status: ${status}`);
-      throw new IpcRequestError(`${message} (${path})`, status, code, readApiErrorDetails(body));
+      throw new IpcRequestError(`${message} (${diagnosticPath})`, status, code, readApiErrorDetails(body));
     }
 
     if (isObject(body) && (body as ApiBody).success === false && !businessSuccess) {
       const message = getErrorMessage(body, 'Request failed');
-      throw new ApiResponseError(`${message} (${path})`, status, code, readApiErrorDetails(body));
+      throw new ApiResponseError(`${message} (${diagnosticPath})`, status, code, readApiErrorDetails(body));
     }
 
     runtimeLogger.debug(
       "📦 IPC Renderer 收到数据:",
-      options?.sensitiveResponse ? '[sensitive response omitted]' : body,
+      options?.sensitiveResponse || options?.privateDiagnosticLabel ? '[sensitive response omitted]' : body,
     );
     return body as T;
   } catch (err) {
-    runtimeLogger.error('❌ IPC Renderer 请求失败:', err);
+    runtimeLogger.error('❌ IPC Renderer 请求失败:', options?.privateDiagnosticLabel
+      ? { operation: diagnosticPath, status: err instanceof ApiResponseError ? err.status : undefined }
+      : err);
     throw err;
   }
 }

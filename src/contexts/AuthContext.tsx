@@ -10,6 +10,7 @@ import {
   disposeAuthSessionRuntimes,
   listenAuthSessionCleared,
   registerAuthSessionWorkspaceDisposer,
+  releaseDesktopAccountBinding,
   startAuthSessionRuntimes,
 } from '@/service/auth-session-release';
 import { disposeSessionWorkspaces } from '@/features/workspace-resource-release';
@@ -74,6 +75,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const accountChanged = (event: StorageEvent) => {
       if (!disposed && (event.key === null || (event.key === 'AUTH_TOKEN' && event.newValue !== event.oldValue))) {
         disposed = true;
+        releaseDesktopAccountBinding();
         const flushed = flushWindowTextDrafts();
         setUser(null);
         void flushed.finally(() => window.location.reload());
@@ -135,8 +137,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [commitAuthenticatedUser]);
 
   const login = async (username: string, password: string) => {
+    const previousToken = auth.getToken();
     const result = await loginService.login(username, password);
     if (result.success) {
+      const token = auth.getToken();
+      const signedInAs = auth.getUsername();
+      if (previousToken && previousToken !== token) releaseDesktopAccountBinding();
       let nextUser = (result.userInfo || { username }) as User;
       try {
         const profile = await fetchCurrentUserProfile();
@@ -144,6 +150,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       } catch (error) {
         runtimeLogger.warn('fetch profile after login failed, fallback to login response', error);
       }
+      // A peer login or a 401 during the profile request may already have replaced this token.
+      if (!token || token !== auth.getToken() || signedInAs !== auth.getUsername()) return { success: false };
       commitAuthenticatedUser(nextUser);
       return { success: true };
     }

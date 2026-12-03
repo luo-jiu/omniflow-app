@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runtimeLogger } from '../runtimeLogger';
 import { registerHttpIpc } from './http';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
@@ -12,7 +13,7 @@ function setupBinaryRequest() {
   request.mockReturnValue(client);
   const handlers = new Map<string, Invoke>();
   registerHttpIpc({ handle: (channel: string, handler: Invoke) => handlers.set(channel, handler) } as unknown as Electron.IpcMain);
-  const load = (channel = 'http:fetch-binary') => handlers.get(channel)!(null, 'http://localhost:8850/api/fixture', { timeoutMs: 50 });
+  const load = (channel = 'http:fetch-binary', url = 'http://localhost:8850/api/fixture') => handlers.get(channel)!(null, url, { timeoutMs: 50 });
   return { client, load };
 }
 
@@ -53,4 +54,30 @@ it('keeps a structured error and public Chinese message intact across HTTP chunk
   response.emit('data', bytes.subarray(split));
   response.emit('end');
   await expect(result).resolves.toMatchObject({ status: 409, body });
+});
+
+it('omits a visited URL from bookmark request, response and IPC failure diagnostics', async () => {
+  const debug = vi.spyOn(runtimeLogger, 'debug').mockImplementation(() => {});
+  const error = vi.spyOn(runtimeLogger, 'error').mockImplementation(() => {});
+  try {
+    const { client, load } = setupBinaryRequest();
+    const page = 'https://article.test/read?token=synthetic-private';
+    const endpoint = 'https://workspace.test/api/v1/browser-bookmarks/match?url=' + encodeURIComponent(page);
+    const pending = load('http:fetch', endpoint);
+    const headers = { location: page };
+    const response = Object.assign(new EventEmitter(), { statusCode: 200, headers });
+    client.emit('response', response);
+    response.emit('end');
+    await expect(pending).resolves.toMatchObject({ headers });
+
+    const failed = load('http:fetch', endpoint);
+    client.emit('error', new Error('net::ERR_CONNECTION_RESET for ' + endpoint));
+    await expect(failed).rejects.toThrow(/^ERR_CONNECTION_RESET$/);
+    const diagnostics = JSON.stringify([...debug.mock.calls, ...error.mock.calls]);
+    expect(diagnostics).toContain('/api/v1/browser-bookmarks/match');
+    expect(diagnostics).not.toMatch(/article\.test|synthetic-private/i);
+  } finally {
+    debug.mockRestore();
+    error.mockRestore();
+  }
 });

@@ -2,7 +2,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { getCachedFaviconDataUrl } from '@/features/embedded-browser/services/favicon-cache';
 import { createDefaultLibraryDetailWorkspaceState, normalizeLibraryDetailWorkspaceState, type BrowserTab } from './workspace-state';
-import { applyBrowserPageState, createBrowserSettingsTab, createBrowserTab, getBrowserContentTitle, getBrowserTabTitle } from './browser-tabs';
+import { applyBrowserPageState, createBrowserInternalTab, createBrowserTab, getBrowserContentTitle, getBrowserTabTitle } from './browser-tabs';
 import { BrowserTabVisual } from './bookmark-visuals';
 import { getTranslator } from '@/shared/i18n';
 import { getDefaultBookmarkTitle } from '@/features/embedded-browser/bookmarks/tree';
@@ -16,14 +16,14 @@ const tab: BrowserTab = { id: 'page', title: 'Example', url: 'https://example.te
 
 it('translates restored empty and settings tabs while preserving a real page or bookmark named 新标签页', () => {
   const blank = { ...createBrowserTab(), title: '新标签页', titleSource: undefined };
-  const settings = createBrowserSettingsTab();
+  const settings = createBrowserInternalTab('settings');
   const page = applyBrowserPageState(createBrowserTab(), { title: '新标签页', url: 'https://example.test/', titleSource: 'page' });
   const restored = normalizeLibraryDetailWorkspaceState({
-    ...createDefaultLibraryDetailWorkspaceState(), browserTabs: [blank, settings, page],
+    ...createDefaultLibraryDetailWorkspaceState(), browserTabs: [blank, settings, page, createBrowserInternalTab('history')],
   }).browserTabs;
 
-  expect(restored.map(item => getBrowserTabTitle(item, getTranslator('zh-CN')))).toEqual(['新标签页', '设置', '新标签页']);
-  expect(restored.map(item => getBrowserTabTitle(item, getTranslator('en-US')))).toEqual(['New tab', 'Settings', '新标签页']);
+  expect(restored.map(item => getBrowserTabTitle(item, getTranslator('zh-CN')))).toEqual(['新标签页', '设置', '新标签页', '历史记录']);
+  expect(restored.map(item => getBrowserTabTitle(item, getTranslator('en-US')))).toEqual(['New tab', 'Settings', '新标签页', 'History']);
   expect(getDefaultBookmarkTitle(page.url, getBrowserContentTitle(page))).toBe('新标签页');
   expect(getDefaultBookmarkTitle(page.url, getBrowserContentTitle(restored[0]))).toBe('example.test');
 });

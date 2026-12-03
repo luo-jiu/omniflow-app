@@ -55,6 +55,43 @@ describe('EmbeddedBrowser main IPC', () => {
     expect(reload).toHaveBeenCalledWith('first')
   })
 
+  it.each([
+    ['list', 'list', { query: 'fixture' }],
+    ['suggest', 'suggest', 'fixture'],
+    ['remove', 'remove', 1],
+    ['preview-clear', 'previewClear', 'today'],
+    ['clear', 'clear', 'synthetic-preview'],
+  ] as const)('restricts history %s to a trusted workspace main frame', (channel, method, input) => {
+    const operation = vi.fn()
+    registerEmbeddedBrowserMainIpcHandlers({
+      ...access, history: { [method]: operation },
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const invoke = electronMock.handlers.get(`embedded-browser:history:${channel}`)!
+    const webpage = { mainFrame: {} }
+    expect(() => invoke({ sender: webpage, senderFrame: webpage.mainFrame }, input)).toThrow()
+    expect(() => invoke({ sender, senderFrame: {} }, input)).toThrow()
+    expect(operation).not.toHaveBeenCalled()
+    invoke(ownerEvent, input)
+    expect(operation).toHaveBeenCalledWith(sender, input)
+  })
+
+  it.each([
+    ['read', 'readSiteSecurity'], ['cookie-count', 'readSiteCookieCount'],
+  ] as const)('restricts site-security %s to an owning workspace main frame', (channel, method) => {
+    const read = vi.fn()
+    registerEmbeddedBrowserMainIpcHandlers({
+      ...access, ownsTab: (_contents: unknown, id: string) => id === 'own', [method]: read,
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const invoke = electronMock.handlers.get('embedded-browser:site-security:' + channel)!
+    const page = { mainFrame: {} }
+    expect(() => invoke({ sender: page, senderFrame: page.mainFrame }, 'own')).toThrow()
+    expect(() => invoke({ sender, senderFrame: {} }, 'own')).toThrow()
+    expect(() => invoke(ownerEvent, 'other')).toThrow()
+    expect(read).not.toHaveBeenCalled()
+    invoke(ownerEvent, 'own')
+    expect(read).toHaveBeenCalledWith(sender, 'own')
+  })
+
   it('hls.renderer-task-snapshot-ipc', () => {
     const snapshots: EmbeddedBrowserHlsTaskEventPayload[] = [{
       manifestUrl: 'https://example.com/live.m3u8',

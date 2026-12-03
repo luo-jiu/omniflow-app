@@ -304,6 +304,18 @@ it('lists ignored sites, restores one and keeps the other after switching langua
   expect(view.root.findByProps({ 'aria-label': 'Allow password saving prompts for two.example.test' })).toBeTruthy()
 })
 
+it('opens cookie management from site information with the current page scope', async () => {
+  const siteUrl = 'https://www.example.test/news/'
+  const getCookies = vi.fn(async () => [])
+  vi.stubGlobal('window', { electronEmbeddedBrowser: { getCookies } })
+  await act(async () => {
+    view = TestRenderer.create(renderSettings('en-US', <CookieSettings onBack={onBack} siteUrl={siteUrl} />))
+  })
+  expect(getCookies).toHaveBeenCalledWith({ url: siteUrl })
+  expect(view.root.findByType('h1').children).toEqual(['Cookies for www.example.test'])
+  expect(view.root.findAllByProps({ className: 'site-clear' })).toHaveLength(0)
+})
+
 it.each([
   ['cookies', 'Could not load cookies', 'No cookies yet'],
   ['passwords', 'Could not load passwords', 'No saved passwords'],

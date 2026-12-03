@@ -6,6 +6,7 @@ import { registerPluginManagementIpc } from './service/extensions/plugin-managem
 import { registerPluginScheme } from './service/extensions/isolated-view'
 import { registerFirstPartyViewer } from './service/extensions/first-party-viewer'
 import { app, BrowserWindow, ipcMain, Menu, protocol, screen } from 'electron'
+import { redactNavigationWarning } from './runtimeLogger'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -53,6 +54,8 @@ import {
 } from './platform'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+process.prependListener('warning', redactNavigationWarning)
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -315,7 +318,7 @@ function createWindow(libraryId?: number) {
   const services = createWorkspaceWindowServices(win, {
     preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
   }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
-  bindAccountPreferences(win, services.language.trusted, accountPreferences)
+  bindAccountPreferences(win, services.language.trusted, accountPreferences, embeddedBrowserMainController.history)
   const drafts = installWorkspaceDraftClose(win)
   workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false })
   const overlayWindowController = services.overlay
@@ -325,7 +328,9 @@ function createWindow(libraryId?: number) {
     createWindow(id as number | undefined)
     return true
   })
-  const disposeNavigationGuard = installMainWindowNavigationGuard(win.webContents, documentUrl, workspaceTabWindows.handlePopup)
+  const addressPopup = embeddedBrowserMainController.installAddressPopup(win, documentUrl)
+  const disposeNavigationGuard = installMainWindowNavigationGuard(win.webContents, documentUrl,
+    request => addressPopup(request) ?? workspaceTabWindows.handlePopup(request))
   win.once('closed', disposeNavigationGuard)
 
   if (persistedWindowState?.maximized) {

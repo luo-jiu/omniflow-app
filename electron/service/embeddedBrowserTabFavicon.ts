@@ -78,6 +78,7 @@ export function bindEmbeddedBrowserTabFavicon(
   isCurrentView: () => boolean,
   getOwner: () => WebContents | null,
   publish: (source: string, pixels: string) => void,
+  captureHistoryVisit?: () => ((pixels: string) => void) | undefined,
 ) {
   let revision = 0
   let nativeUrls: string[] = []
@@ -93,7 +94,7 @@ export function bindEmbeddedBrowserTabFavicon(
     pending = new Map()
   }
 
-  async function resolveCandidates() {
+  async function resolveCandidates(updateHistory = captureHistoryVisit?.()) {
     if (!isCurrentView()) return
     const page = URL.parse(contents.getURL())
     if (!page || !['https:', 'http:'].includes(page.protocol)) return
@@ -114,6 +115,7 @@ export function bindEmbeddedBrowserTabFavicon(
       if (current !== revision || !isCurrentView()) return
       if (pixels) {
         resolved = url.href
+        updateHistory?.(pixels)
         publish(url.href, pixels)
         return
       }
@@ -128,10 +130,11 @@ export function bindEmbeddedBrowserTabFavicon(
   contents.on('did-finish-load', async () => {
     if (!isCurrentView() || resolved || !/^https?:\/\//i.test(contents.getURL())) return
     const document = pending
+    const updateHistory = captureHistoryVisit?.()
     const links = await contents.executeJavaScriptInIsolatedWorld(FAVICON_WORLD, [{ code: PAGE_ICON_LINKS }]).catch(() => [])
     if (document !== pending || !isCurrentView() || resolved) return
     pageLinks = Array.isArray(links) ? links.filter(link => typeof link === 'string') : []
-    void resolveCandidates()
+    void resolveCandidates(updateHistory)
   })
   return reset
 }

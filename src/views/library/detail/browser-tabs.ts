@@ -1,7 +1,4 @@
-import {
-  BROWSER_SETTINGS_TAB_ID,
-} from './layout-constants';
-import type { BrowserTab } from './workspace-state';
+import { isBrowserInternalTab, type BrowserTab, type BrowserInternalTabKind } from './workspace-state';
 import type { EmbeddedBrowserStatePayload } from '../../../../electron/service/embedded-browser/contracts/tab-state';
 import type { Translate } from '@/shared/i18n';
 
@@ -21,20 +18,16 @@ export function createBrowserTab(): BrowserTab {
   };
 }
 
-export function createBrowserSettingsTab(): BrowserTab {
+export function createBrowserInternalTab(kind: BrowserInternalTabKind): BrowserTab {
   return {
     canGoBack: false,
     canGoForward: false,
-    id: `${BROWSER_SETTINGS_TAB_ID}:${crypto.randomUUID()}`,
-    kind: 'settings',
+    id: `browser-internal:${kind}:${crypto.randomUUID()}`,
+    kind,
     title: '',
     titleSource: 'system',
     url: '',
   };
-}
-
-export function isBrowserSettingsTab(tab: BrowserTab | null | undefined) {
-  return tab?.kind === 'settings';
 }
 
 export function applyBrowserPageState(tab: BrowserTab, payload: EmbeddedBrowserStatePayload): BrowserTab {
@@ -54,12 +47,13 @@ export function applyBrowserPageState(tab: BrowserTab, payload: EmbeddedBrowserS
 }
 
 export function getBrowserContentTitle(tab: BrowserTab | null | undefined): string | undefined {
-  if (!tab || tab.kind === 'settings' || tab.titleSource === 'system' || tab.titleSource === 'url') return undefined;
+  if (!tab || isBrowserInternalTab(tab) || tab.titleSource === 'system' || tab.titleSource === 'url') return undefined;
   return tab.title || undefined;
 }
 
 export function getBrowserTabTitle(tab: BrowserTab, t: Translate): string {
-  if (isBrowserSettingsTab(tab)) return t('browser.settings.title');
+  if (tab.kind === 'history') return t('browser.history.title');
+  if (tab.kind === 'settings') return t('browser.settings.title');
   return getBrowserContentTitle(tab) || tab.url || t('browser.tab.blank');
 }
 

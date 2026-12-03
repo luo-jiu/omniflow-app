@@ -1,3 +1,5 @@
+import { browserHistoryUrl } from '@/shared/browser-history-url';
+
 type FaviconCacheEntry = {
   dataUrl: string;
   updatedAt: number;
@@ -171,7 +173,13 @@ export function cacheResolvedFaviconDataUrl(
   if (!isPersistableFaviconDataUrl(lookup.dataUrl)) {
     return;
   }
-  const cacheKeys = buildLookupKeys(lookup);
+  // Page and icon URLs become localStorage keys. Apply the same privacy check
+  // to their original fragments and query strings as a recorded navigation.
+  if (lookup.pageUrl && !browserHistoryUrl(lookup.pageUrl)) return;
+  const cacheKeys = buildLookupKeys({
+    ...lookup,
+    iconUrl: lookup.iconUrl && browserHistoryUrl(lookup.iconUrl) ? lookup.iconUrl : undefined,
+  });
   if (!cacheKeys.length) {
     return;
   }

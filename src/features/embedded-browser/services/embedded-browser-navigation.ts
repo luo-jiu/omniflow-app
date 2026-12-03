@@ -7,3 +7,7 @@ export function subscribeWebUrlRequests(listener: (url: string) => void): () => 
     if (url) listener(url);
   }) ?? (() => undefined);
 }
+
+export function subscribeBrowserHistoryShortcut(listener: (tabId: string) => void): () => void {
+  return window.electronEmbeddedBrowser?.history?.onOpen(listener) ?? (() => undefined);
+}

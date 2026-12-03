@@ -4,7 +4,7 @@ import { auth } from '@/utils/auth';
 
 export function currentPreferenceSession(user: User | null): PreferenceSession | null {
   const token = auth.getToken();
-  if (!user?.id || !token || auth.getUserInfo()?.id !== user.id) return null;
+  if (!user?.id || !token || auth.getUserInfo()?.id !== user.id || auth.getUsername() !== user.username) return null;
   return { id: user.id, username: user.username, token };
 }
 

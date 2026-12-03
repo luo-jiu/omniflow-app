@@ -1,5 +1,6 @@
 import { useI18n } from '@/shared/i18n/react';
 import { useRef, useState } from 'react';
+import { getDesktopPlatform } from '@/platform';
 import OutlineIcon from '@/components/ui/outline-icon';
 import type { BrowserBookmarkMatchResult } from '@/features/embedded-browser/services/browser-bookmark.api';
 import type { BrowserTab } from './workspace-state';
@@ -11,12 +12,14 @@ export interface BrowserToolbarActionsProps {
   onDownloadButton: (element: HTMLSpanElement | null) => void;
   captureVisible: boolean;
   onToggleCapture: () => void;
+  onHistory: () => void;
   onSettings: () => void;
 }
 
 export default function BrowserToolbarActions({ tab, bookmark, onBookmark, onDownloadButton,
-  captureVisible, onToggleCapture, onSettings }: BrowserToolbarActionsProps) {
+  captureVisible, onToggleCapture, onHistory, onSettings }: BrowserToolbarActionsProps) {
   const { t } = useI18n();
+  const mac = getDesktopPlatform() === 'macos';
   const busy = useRef(false);
   const [error, setError] = useState(false);
   const toggleBookmark = async () => {
@@ -36,6 +39,11 @@ export default function BrowserToolbarActions({ tab, bookmark, onBookmark, onDow
     <button type="button" className="toolbar-action-btn" onClick={() => void toggleBookmark()}
       title={bookmark.matched ? t('browser.toolbar.removeBookmark') : t('browser.toolbar.bookmark')} aria-pressed={bookmark.matched} disabled={!tab?.url}>
       <OutlineIcon name="star" selected={bookmark.matched} />
+    </button>
+    <button type="button" className="toolbar-action-btn" onClick={onHistory}
+      title={t('browser.history.shortcutHint', { shortcut: mac ? '⌘Y' : 'Ctrl+H' })}
+      aria-label={t('browser.history.title')} aria-keyshortcuts={mac ? 'Meta+Y' : 'Control+H'}>
+      <OutlineIcon name="recent-files" variant="rounded" />
     </button>
     <span ref={onDownloadButton} style={{ display: 'contents' }} />
     <button type="button" className={`toolbar-action-btn ${captureVisible ? 'is-active' : ''}`}

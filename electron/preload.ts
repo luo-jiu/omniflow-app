@@ -1,3 +1,6 @@
+import {
+  ADDRESS_POPUP_PREPARE, ADDRESS_POPUP_PLACE, ADDRESS_POPUP_CLOSE, ADDRESS_POPUP_CLOSED, type BrowserAddressPopupBridge,
+} from '../src/shared/browser-address-popup'
 import type { HlsPreviewRead } from './service/embedded-browser/contracts/hls-preview'
 // 渲染进程中的Bridge API
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
@@ -574,6 +577,12 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.invoke('workspace-downloads:update', host, id, props),
   cancelWorkspaceDownloads: (host: BrowserWorkspaceHost, id: string) =>
     ipcRenderer.invoke('workspace-downloads:cancel', host, id),
+  openWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: unknown) =>
+    ipcRenderer.invoke('workspace-site-info:open', host, id, props),
+  updateWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: unknown) =>
+    ipcRenderer.invoke('workspace-site-info:update', host, id, props),
+  cancelWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string) =>
+    ipcRenderer.invoke('workspace-site-info:cancel', host, id),
   onUploadProviderCheck: (listener: (attempt: UploadProviderCheckAttempt) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, attempt: UploadProviderCheckAttempt) => listener(attempt);
     ipcRenderer.on(DISPATCH_UPLOAD_PROVIDER_CHECK, wrapped);
@@ -699,7 +708,46 @@ contextBridge.exposeInMainWorld('electronSystemVideoHost', {
   close: () => ipcRenderer.send('system-video-window:host:close'),
 });
 
+const history: import('../src/shared/browser-history').BrowserHistoryBridge = {
+  suggest: query => ipcRenderer.invoke('embedded-browser:history:suggest', query),
+  list: input => ipcRenderer.invoke('embedded-browser:history:list', input),
+  remove: id => ipcRenderer.invoke('embedded-browser:history:remove', id),
+  previewClear: range => ipcRenderer.invoke('embedded-browser:history:preview-clear', range),
+  clear: token => ipcRenderer.invoke('embedded-browser:history:clear', token),
+  onChanged: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, reason: import('../src/shared/browser-history').BrowserHistoryChange) => listener(reason);
+    ipcRenderer.on('embedded-browser:history:changed', wrapped);
+    return () => ipcRenderer.removeListener('embedded-browser:history:changed', wrapped);
+  },
+  onOpen: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, tabId: string) => listener(tabId);
+    ipcRenderer.on('embedded-browser:history:open', wrapped);
+    return () => ipcRenderer.removeListener('embedded-browser:history:open', wrapped);
+  },
+};
+const addressPopup: BrowserAddressPopupBridge = {
+  prepare: tabId => ipcRenderer.sendSync(ADDRESS_POPUP_PREPARE, tabId),
+  place: (ticket, rect) => ipcRenderer.send(ADDRESS_POPUP_PLACE, ticket, rect),
+  close: ticket => ipcRenderer.send(ADDRESS_POPUP_CLOSE, ticket),
+  onClosed: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, ticket: string) => listener(ticket);
+    ipcRenderer.on(ADDRESS_POPUP_CLOSED, wrapped);
+    return () => ipcRenderer.removeListener(ADDRESS_POPUP_CLOSED, wrapped);
+  },
+};
+const siteSecurity: import('../src/shared/browser-site-security').BrowserSiteSecurityBridge = {
+  read: tabId => ipcRenderer.invoke('embedded-browser:site-security:read', tabId),
+  readCookieCount: tabId => ipcRenderer.invoke('embedded-browser:site-security:cookie-count', tabId),
+  onChanged: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, tabId: string) => listener(tabId);
+    ipcRenderer.on('embedded-browser:site-security:changed', wrapped);
+    return () => ipcRenderer.removeListener('embedded-browser:site-security:changed', wrapped);
+  },
+};
 contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
+  siteSecurity,
+  addressPopup,
+  history,
   onOpenWebUrl: (listener: (payload: { url: string }) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: { url: string }) => listener(payload);
     ipcRenderer.on('app:open-web-url', wrapped);

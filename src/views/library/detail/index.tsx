@@ -17,6 +17,10 @@ import AuxiliaryWorkspaceWindow from './AuxiliaryWorkspaceWindow';
 import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
 import BrowserTabRail, { type BrowserRailProps } from './BrowserTabRail';
 import BrowserNavigationBar from './BrowserNavigationBar';
+import { BrowserSiteInfoButton } from '@/features/embedded-browser/site-info/BrowserSiteInfoButton';
+import { useBrowserAddressEditing } from './use-browser-address-editing';
+import BrowserHistoryPage from '@/features/embedded-browser/history/BrowserHistoryPage';
+import { useBrowserHistoryShortcut } from './use-browser-history-shortcut';
 import AppMain from "@/components/business/app-main";
 import OutlineIcon from '@/components/ui/outline-icon';
 import { FileLabelDisplayPreferences, FileLabelResults } from '@/features/file-labels/components/FileLabelResults';
@@ -52,7 +56,7 @@ import BrowserBookmarkBar from "./BrowserBookmarkBar";
 import { Avatar, Popover, Toast } from '@douyinfe/semi-ui';
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
 import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from "@/features/embedded-browser/components/EmbeddedBrowserPanel";
-import { subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
+import { subscribeBrowserHistoryShortcut, subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
 import { normalizeWebUrl } from '@/shared/web-url';
 import BrowserCredentialBars from "@/features/embedded-browser/passwords/components/BrowserCredentialBars";
 import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
@@ -121,6 +125,8 @@ import {
   loadLibraryDetailWorkspaceState,
   saveLibraryDetailWorkspaceState,
   type BrowserTab,
+  type BrowserInternalTabKind,
+  isBrowserInternalTab,
   type LibraryDetailWorkspaceState,
   type SearchWorkspaceMode,
   type WorkspaceDisplayMode,
@@ -159,9 +165,8 @@ import {
 } from './layout-styles';
 import { useSidePanelMotion } from './useSidePanelMotion';
 import {
-  createBrowserSettingsTab,
+  createBrowserInternalTab,
   createEmptyBrowserTab,
-  isBrowserSettingsTab,
   updateBrowserTabList,
   applyBrowserPageState,
   getBrowserContentTitle,
@@ -351,22 +356,23 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     }
     return browserTabs.find((tab) => tab.id === activeBrowserTabId) ?? null;
   }, [activeBrowserTabId, browserTabs]);
+  const { urlAtFocus, onEditingChange } = useBrowserAddressEditing(activeBrowserTab?.url ?? '', setBrowserInput);
   const bookmarkMatch = useBrowserToolbarBookmark(activeBrowserTab?.url ?? '', bookmarks);
   const lastPrimaryBrowserTab = React.useRef(activeBrowserTabId);
   React.useLayoutEffect(() => {
     if (lastPrimaryBrowserTab.current === activeBrowserTabId) return;
     lastPrimaryBrowserTab.current = activeBrowserTabId;
     setBrowserInput(activeBrowserTab?.url ?? '');
-    setBookmarkBarVisible(Boolean(activeBrowserTab && !isBrowserSettingsTab(activeBrowserTab) && !activeBrowserTab.url));
+    setBookmarkBarVisible(Boolean(activeBrowserTab && !isBrowserInternalTab(activeBrowserTab) && !activeBrowserTab.url));
   }, [activeBrowserTab, activeBrowserTabId]);
-  const activeBrowserTabIsSettings = isBrowserSettingsTab(activeBrowserTab);
-  const [browserSettingsSections, setBrowserSettingsSections] = React.useState<Record<string, BrowserSettingsSection | null>>({});
-  const renderBrowserSettings = (id: string) => <BrowserSettingsWorkspace section={browserSettingsSections[id] ?? null}
-    onSectionChange={section => setBrowserSettingsSections(previous => ({ ...previous, [id]: section }))} />;
+  const activeBrowserTabIsInternal = isBrowserInternalTab(activeBrowserTab);
+  const [browserSettingsSections, setBrowserSettingsSections] = React.useState<Record<string, { section: BrowserSettingsSection | null; cookieUrl?: string }>>({});
+  const renderBrowserSettings = (id: string) => <BrowserSettingsWorkspace section={browserSettingsSections[id]?.section ?? null} cookieUrl={browserSettingsSections[id]?.cookieUrl}
+    onSectionChange={section => setBrowserSettingsSections(previous => ({ ...previous, [id]: { section } }))} />;
   const getPreferredBrowserPageTabId = React.useCallback(() => {
     const activePageTabId = (
       activeBrowserTabId
-      && browserTabs.some((tab) => tab.id === activeBrowserTabId && !isBrowserSettingsTab(tab))
+      && browserTabs.some((tab) => tab.id === activeBrowserTabId && !isBrowserInternalTab(tab))
     )
       ? activeBrowserTabId
       : null;
@@ -374,7 +380,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       return activePageTabId;
     }
     for (const { id } of browserLayoutRef.current.windows.main.tabs.slice().reverse()) {
-      if (browserTabs.some(tab => tab.id === id && !isBrowserSettingsTab(tab))) return id;
+      if (browserTabs.some(tab => tab.id === id && !isBrowserInternalTab(tab))) return id;
     }
     return null;
   }, [activeBrowserTabId, browserTabs, browserLayoutRef]);
@@ -549,12 +555,13 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     setSidePanelVisualWidth(restoredWidth);
   }, [cleanupResizeListeners, setSidePanelVisualWidth]);
 
-  const openWebUrl = React.useCallback((input: string) => {
+  const openWebUrl = React.useCallback((input: string, windowId = 'main') => {
     const url = normalizeWebUrl(input);
     if (!url) return;
     const next = createEmptyBrowserTab();
     setBrowserTabs((prev) => [...prev, { ...next.tab, title: url, url }]);
-    selectBrowserContent(next.id);
+    selectBrowserContent(next.id, windowId);
+    if (windowId !== 'main') return;
     setBrowserModeOpen(true);
     setBookmarkBarVisible(false);
     setWorkspaceDisplayMode('browser');
@@ -843,10 +850,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       });
     }
     applyBrowserTabUpdate(payload.tabId, (tab) => applyBrowserPageState(tab, payload));
-    if (payload.tabId === activeBrowserTabId && payload.state === 'ready' && payload.url) {
+    if (urlAtFocus.current === null && payload.tabId === activeBrowserTabId && payload.state === 'ready' && payload.url) {
       setBrowserInput(payload.url);
     }
-  }), [activeBrowserTabId, applyBrowserTabUpdate, faviconCacheOwnerKey]);
+  }), [activeBrowserTabId, applyBrowserTabUpdate, faviconCacheOwnerKey, urlAtFocus]);
 
   const createAndActivateBrowserTab = React.useCallback((windowId = 'main') => {
     const next = createEmptyBrowserTab();
@@ -868,7 +875,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       return;
     }
     setBrowserModeOpen(true);
-    setBookmarkBarVisible(!isBrowserSettingsTab(activeBrowserTab) && !activeBrowserTab.url);
+    setBookmarkBarVisible(!isBrowserInternalTab(activeBrowserTab) && !activeBrowserTab.url);
     setWorkspaceDisplayMode('browser');
     setBrowserInput(activeBrowserTab.url);
   }, [activeBrowserTab, createAndActivateBrowserTab]);
@@ -1269,12 +1276,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
-  const openBrowserSettings = React.useCallback((windowId = 'main') => {
-    const existing = browserLayoutRef.current.windows[windowId]?.tabs
-      .find(group => isBrowserSettingsTab(browserDataById.get(group.id)));
-    const settings = existing ? browserDataById.get(existing.id)! : createBrowserSettingsTab();
-    if (!existing) setBrowserTabs(prev => [...prev, settings]);
-    selectBrowserContent(settings.id, windowId);
+  const openBrowserInternalPage = React.useCallback((kind: BrowserInternalTabKind, windowId = 'main', section?: BrowserSettingsSection | null, cookieUrl?: string) => {
+    const group = browserLayoutRef.current.windows[windowId];
+    if (!group) return;
+    const existing = group.tabs.map(item => browserDataById.get(item.id)).find(tab => tab?.kind === kind);
+    const tab = existing ?? createBrowserInternalTab(kind);
+    if (!existing) setBrowserTabs(prev => [...prev, tab]);
+    if (kind === 'settings' && section !== undefined) setBrowserSettingsSections(current => ({ ...current, [tab.id]: { section, cookieUrl } }));
+    selectBrowserContent(tab.id, windowId);
     if (windowId === 'main') {
       setBrowserModeOpen(true);
       setWorkspaceDisplayMode('browser');
@@ -1282,11 +1291,33 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     }
   }, [browserDataById, browserLayoutRef, selectBrowserContent]);
 
+  const openMainHistory = React.useCallback(() => openBrowserInternalPage('history'), [openBrowserInternalPage]);
+  useBrowserHistoryShortcut(workspaceDisplayMode === 'browser' ? window : null, openMainHistory, workspace.primaryContentRef);
+  React.useEffect(() => subscribeBrowserHistoryShortcut(tabId => {
+    const layout = browserLayoutRef.current;
+    const windowId = locateWorkspaceTab(layout, tabId)?.windowId;
+    if (!windowId || layout.windows[windowId]?.activeId !== tabId) return;
+    if (windowId === 'main' && workspaceDisplayMode !== 'browser') return;
+    openBrowserInternalPage('history', windowId);
+  }), [browserLayoutRef, openBrowserInternalPage, workspaceDisplayMode]);
+
+  function renderHistoryTabs(windowId: string, activeId: string | null) {
+    return browserTabsFor(windowId).filter(tab => tab.kind === 'history').map(tab => {
+      const active = tab.id === activeId;
+      return <div key={JSON.stringify([tab.id, agentOwnerScope?.backendScope, user?.id])}
+        className={active ? 'workspace-pane active' : undefined} hidden={!active}
+        style={active ? { display: 'flex', flex: 1, minWidth: 0, minHeight: 0 } : { display: 'none' }}>
+        <BrowserHistoryPage tabId={tab.id} active={active} onOpenUrl={url => openWebUrl(url, windowId)}
+          onNewTab={() => createAndActivateBrowserTab(windowId)} />
+      </div>;
+    });
+  }
+
   const closeBrowserContents = React.useCallback((ids: string[]) => {
     const closing = new Set(ids);
     for (const id of closing) {
       openedBrowserViews.current.delete(id);
-      if (!isBrowserSettingsTab(browserDataById.get(id))) void window.electronEmbeddedBrowser.closeTab(id);
+      if (!isBrowserInternalTab(browserDataById.get(id))) void window.electronEmbeddedBrowser.closeTab(id);
     }
     setBrowserTabs(prev => prev.filter(tab => !closing.has(tab.id)));
     setBrowserSettingsSections(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !closing.has(id))));
@@ -1941,14 +1972,16 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         </ContentToolbar>
         {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&
           <WorkspaceRail {...primaryWindowProps} />}
-        {browserModeOpen && !activeBrowserTabIsSettings ? (
+        {browserModeOpen && !activeBrowserTabIsInternal ? (
           <>
             <BrowserNavigationBar tab={activeBrowserTab} input={browserInput} onInput={setBrowserInput}
-              onSubmit={submitBrowserDraft} onReload={handleToolbarRefresh}>
+              siteInfo={activeBrowserTab?.url && <BrowserSiteInfoButton tabId={activeBrowserTab.id} url={activeBrowserTab.url}
+                title={getBrowserContentTitle(activeBrowserTab)} onSettings={(section, cookieUrl) => openBrowserInternalPage('settings', 'main', section ?? null, cookieUrl)} />}
+              onEditingChange={onEditingChange} onSubmit={submitBrowserDraft} onReload={handleToolbarRefresh}>
               <BrowserToolbarActions key={activeBrowserTabId} tab={activeBrowserTab} bookmark={bookmarkMatch}
                 onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
                 captureVisible={browserResourcePanelVisible} onToggleCapture={toggleBrowserResourcePanel}
-                onSettings={() => openBrowserSettings()} />
+                onHistory={openMainHistory} onSettings={() => openBrowserInternalPage('settings')} />
             </BrowserNavigationBar>
             {bookmarkBarVisible && !activeBrowserTab?.url ? (
               <BrowserBookmarkBar key={activeBrowserTabId} {...sharedBookmarkBar} ownerDocument={document} onOpen={openBookmarkURL}
@@ -1956,7 +1989,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             ) : null}
           </>
         ) : null}
-        {workspaceDisplayMode === 'browser' && !activeBrowserTabIsSettings &&
+        {workspaceDisplayMode === 'browser' && !activeBrowserTabIsInternal &&
           <BrowserCredentialBars key={activeBrowserTabId} tabId={activeBrowserTabId} />}
         <ContentBody>
           <div className={`workspace-pane ${isFileWorkspaceActive ? 'active' : 'inactive'}`} aria-hidden={!isFileWorkspaceActive}>
@@ -1964,12 +1997,13 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           </div>
           <div hidden style={{ display: 'none' }} ref={workspace.surfaces.setParking} />
           <AppMain hideTabsBar presentation={{ visible: visibleContents, render: renderSurface }} />
-          {workspaceDisplayMode === 'browser' ? (
+          {renderHistoryTabs('main', workspaceDisplayMode === 'browser' ? activeBrowserTabId : null)}
+          {workspaceDisplayMode === 'browser' && activeBrowserTab?.kind !== 'history' ? (
             <div className="workspace-pane active">
               <BrowserWorkspace>
                 <BrowserWorkspaceMain>
-                  {activeBrowserTabIsSettings ? (
-                    renderBrowserSettings(activeBrowserTab!.id)
+                  {activeBrowserTab?.kind === 'settings' ? (
+                    renderBrowserSettings(activeBrowserTab.id)
                   ) : (
                     <EmbeddedBrowserPanel
                       ref={browserRef}
@@ -1991,7 +2025,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                     />
                   )}
                 </BrowserWorkspaceMain>
-                {browserResourcePanelVisible && !activeBrowserTabIsSettings ? (
+                {browserResourcePanelVisible && !activeBrowserTabIsInternal ? (
                   <BrowserCaptureAside width={browserResourcePanelWidth}
                     onResize={width => { setBrowserResourcePanelWidth(width); saveBrowserResourcePanelWidth(libraryId, width); }}
                     activeTabId={activeBrowserTabId} currentPageUrl={activeBrowserTab?.url ?? ''}
@@ -2085,11 +2119,13 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           }))}
           pendingFileOpen={rail.activeId ? pendingBrowserFileOpenByTabId[rail.activeId] : undefined}
           onFileHandled={clearPendingBrowserFileOpen}
-          bookmarkBar={sharedBookmarkBar} onBookmark={changeBrowserBookmark} onSettings={() => openBrowserSettings(windowId)}
+          bookmarkBar={sharedBookmarkBar} onBookmark={changeBrowserBookmark} onHistory={() => openBrowserInternalPage('history', windowId)}
+          onSettings={(section, cookieUrl) => openBrowserInternalPage('settings', windowId, section, cookieUrl)}
           downloadPreferenceKey={downloadPreferenceKey} onRevealDownload={target => {
             controlWorkspaceTabWindow('main', 'focus');
             revealBrowserDownload(target);
           }}
+          historyTabs={renderHistoryTabs(windowId, rail.activeId)}
           rootNodeId={treeRootNodeId} settings={rail.activeId ? renderBrowserSettings(rail.activeId) : null} />;
       })}
       {workspace.windowIds.map(id => {

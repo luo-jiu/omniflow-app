@@ -43,7 +43,7 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
   const video = createSystemVideoWindowController({ ...common, getLocale: language.getLocale,
     onCreate(host) { videos.bind(host); language.bindHost(host, 'system-video.html') } })
   const access = registerOverlayWindowIpcHandlers(overlay, overlays.register)
-  function createChildDownloads(child: BrowserWindow) {
+  function createChildOverlay(child: BrowserWindow) {
     const bindings = windowBindings()
     const popup = createOverlayWindowController({ ...common, getMainWindow: () => child.isDestroyed() ? null : child,
       onCreate(host) { bindings.bind(host); bindOverlayView(host) } })
@@ -56,32 +56,36 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
     child.on('hide', () => popup.getWindow()?.hide())
     child.on('minimize', () => popup.getWindow()?.hide())
     child.once('closed', () => {
-      childDownloads.delete(child)
+      childOverlays.delete(child)
       popup.destroy()
     })
     return { handlers, popup }
   }
-  const childDownloads = new Map<BrowserWindow, ReturnType<typeof createChildDownloads>>()
-  function downloadsFor(event: IpcMainInvokeEvent, host: BrowserWorkspaceHost | undefined, create = false) {
+  const childOverlays = new Map<BrowserWindow, ReturnType<typeof createChildOverlay>>()
+  function overlayFor(event: IpcMainInvokeEvent, host: BrowserWorkspaceHost | undefined, create = false) {
     if (!host || !isWorkspaceChildId(host.windowId) || !Number.isSafeInteger(host.libraryId)
       || win.isDestroyed() || event.sender !== win.webContents || !event.senderFrame || event.senderFrame.detached
       || event.senderFrame !== win.webContents.mainFrame || workspaceLibraryId(event.senderFrame.url) !== host.libraryId) return
     const child = getChild(host.windowId, host.libraryId)
     if (!child || child.isDestroyed()) return
-    if (create && !childDownloads.has(child)) childDownloads.set(child, createChildDownloads(child))
-    return childDownloads.get(child)?.handlers
+    if (create && !childOverlays.has(child)) childOverlays.set(child, createChildOverlay(child))
+    return childOverlays.get(child)?.handlers
   }
-  win.webContents.ipc.handle('workspace-downloads:open', (event, host, requestId, props) => {
-    const session = downloadsFor(event, host, true)
-    if (!session) return { type: 'cancel' }
-    return session.open(event, { requestId, props, type: 'browser-downloads' })
-  })
-  win.webContents.ipc.handle('workspace-downloads:update', (event, host, requestId, props) =>
-    downloadsFor(event, host)?.update(event, { requestId, props }) ?? false)
-  win.webContents.ipc.handle('workspace-downloads:cancel', (event, host, requestId) =>
-    downloadsFor(event, host)?.cancel(event, { requestId }) ?? false)
+  function bindChildPopover(channel: string, type: 'browser-downloads' | 'browser-site-info') {
+    win.webContents.ipc.handle(channel + ':open', (event, host, requestId, props) => {
+      const session = overlayFor(event, host, true)
+      if (!session) return { type: 'cancel' }
+      return session.open(event, { requestId, props, type })
+    })
+    win.webContents.ipc.handle(channel + ':update', (event, host, requestId, props) =>
+      overlayFor(event, host)?.update(event, { requestId, props }) ?? false)
+    win.webContents.ipc.handle(channel + ':cancel', (event, host, requestId) =>
+      overlayFor(event, host)?.cancel(event, { requestId }) ?? false)
+  }
+  bindChildPopover('workspace-downloads', 'browser-downloads')
+  bindChildPopover('workspace-site-info', 'browser-site-info')
   const theme = registerAppearanceIpc({ getMainWindow, getOverlayWindow: overlay.getWindow,
-    extraOverlays: () => [...childDownloads.values()].flatMap(({ popup }) => popup.getWindow() ?? []) }, appearance.register)
+    extraOverlays: () => [...childOverlays.values()].flatMap(({ popup }) => popup.getWindow() ?? []) }, appearance.register)
   registerSystemVideoWindowIpcHandlers(video, videos.register)
   overlays.bind(win)
   videos.bind(win)

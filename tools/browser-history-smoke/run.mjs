@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sqlite3 from 'sqlite3';
+import { assertNodeSupervisor, runFixture } from '../computer-use/safe-fixture-launcher.mjs';
+
+assertNodeSupervisor();
+// macOS 14.4 (Darwin 23.4) introduced window capture scoped to this process.
+const [kernelMajor, kernelMinor] = os.release().split('.').map(Number);
+const supportsAppKit = process.platform === 'darwin' && (kernelMajor > 23 || (kernelMajor === 23 && kernelMinor >= 4));
+const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-history-smoke-'));
+const fixture = fileURLToPath(new URL('./fixture.cjs', import.meta.url));
+// Build the test addon into this synthetic run only. The Electron process
+// remains behind the existing single-instance supervisor and spawns no helper.
+const clickSource = fileURLToPath(new URL('./window-click.mm', import.meta.url));
+if (supportsAppKit) execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang++', '-std=c++17', '-fobjc-arc',
+  '-bundle', '-undefined', 'dynamic_lookup', '-framework', 'AppKit', '-framework', 'ScreenCaptureKit', '-framework', 'CoreGraphics', '-framework', 'CoreFoundation', '-DNAPI_VERSION=8',
+  '-I', path.resolve(path.dirname(process.execPath), '../include/node'), clickSource,
+  '-o', path.join(directory, 'window-click.node')], { stdio: 'inherit', timeout: 30_000 });
+const publicHttps = process.argv.includes('--site-info-public');
+const siteInfo = publicHttps || process.argv.includes('--site-info');
+let tlsOrigin = '';
+let tlsServer;
+const tlsCounts = { connections:0, pages:0, scripts:0 };
+const libraries = [{ id: 601, name: 'Reserved' }, { id: 602, name: 'Fixture Win' }, { id: 603, name: 'Fixture Other' }];
+const requests = { icons: 0, pages: 0 };
+const loggedNavigationPhases = [];
+let origin;
+let english = false;
+let addressPhase = false;
+const bookmarks = new Map();
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url, origin);
+  const json = data => {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ code: 0, success: true, data }));
+  };
+  const account = request.headers.username === 'fixture-b' ? 702 : 701;
+  async function readBody() {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    return JSON.parse(body);
+  }
+  if (url.pathname.startsWith('/api/')) {
+    if (url.pathname === '/api/v1/auth/login') {
+      const { username } = await readBody();
+      assert.ok(['fixture-a', 'fixture-b'].includes(username));
+      return json({ token: 'token-' + username, username, userInfo: { id: username === 'fixture-a' ? 701 : 702, username } });
+    }
+    if (url.pathname === '/api/v1/user/me') return json({
+      id: account, username: account === 701 ? 'fixture-a' : 'fixture-b',
+      ext: JSON.stringify({ omniflowPreferencesV1: { language: english ? 'en-US' : 'zh-CN' } }),
+    });
+    if (url.pathname === '/api/v1/libraries/scroll') return json(libraries);
+    if (url.pathname.includes('/601')) { response.writeHead(403).end(); return; }
+    if (url.pathname.endsWith('/access-lock')) return json({ accessLocked: false, unlocked: true });
+    if (url.pathname.endsWith('/root')) return json(802);
+    if (url.pathname.endsWith('/tree-revision')) return json({ treeRevision: '1', labelRevision: '1' });
+    const library = libraries.slice(1).find(item => url.pathname === '/api/v1/libraries/' + item.id);
+    if (library) return json(library);
+    if (url.pathname.endsWith('/browser-bookmarks') && request.method === 'POST') {
+      const bookmark = { ...await readBody(), id: 904, ownerUserId: account, sortOrder: 1 };
+      bookmarks.set(account, bookmark);
+      return json(bookmark);
+    }
+    if (addressPhase && url.pathname.endsWith('/browser-bookmarks/tree')) return json(Array.from({ length: 8 }, (_, n) => ({
+      id: 920 + n, ownerUserId: account, kind: 'url', iconUrl:origin + '/favicon.svg', sortOrder: n, title: 'Bookmark fixture ' + (n+1), url: origin + '/bookmarked-' + n,
+    })));
+    if (url.pathname.endsWith('/browser-bookmarks/tree')) return json(bookmarks.has(account) ? [bookmarks.get(account)] : []);
+    if (url.pathname.endsWith('/browser-bookmarks/match')) {
+      const bookmark = bookmarks.get(account);
+      return json(bookmark?.url === url.searchParams.get('url') ? { matched: true, bookmark } : { matched: false });
+    }
+    return json([]);
+  }
+  if (url.pathname === '/site-info-counts') return json(tlsCounts);
+  if (url.pathname === '/site-http') return response.writeHead(200,{'Content-Type':'text/html'}).end(
+    '<!doctype html><title>Local HTTP</title><body><h1>Local HTTP</h1><script>document.documentElement.dataset.proof=location.protocol</script>');
+  if (url.pathname === '/counts') return json(requests);
+  if (url.pathname === '/redirect') {
+    response.writeHead(302, { Location: origin.replace('127.0.0.1', 'localhost') + '/article?edition=7' }).end();
+    return;
+  }
+  if (url.pathname === '/favicon.svg') {
+    requests.icons++;
+    response.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="teal"/></svg>');
+    return;
+  }
+  if (url.pathname === '/download') {
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename=fixture.txt' }).end('synthetic download');
+    return;
+  }
+  if (url.pathname === '/uncommitted') { request.socket.destroy(); return; }
+  if (url.origin !== origin && url.hostname !== 'localhost') { response.writeHead(404).end(); return; }
+  requests.pages++;
+  const title = url.pathname === '/article' ? 'Synthetic lighthouse' : 'Fixture ' + url.pathname.replace(/[^a-z0-9-]/gi, '');
+  response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(
+    '<!doctype html><title>' + title + '</title><link rel="icon" href="/favicon.svg"><p>' + title + '</p>' +
+    (url.pathname === '/address-current' ? '<style>body{background:#a7d3ca;color:#183c35;font:18px system-ui;padding:16px}article{height:68px;border-bottom:1px solid #528c80}</style>' +
+      Array.from({length:36},(_,n)=>'<article>Scrollable fixture · section '+(n+1)+'</article>').join('') : '') +
+    (url.pathname === '/article' ? '<iframe src="/frame"></iframe>' : ''),
+  );
+});
+server.on('connect', (_request, socket) => socket.destroy());
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+origin = 'http://127.0.0.1:' + server.address().port;
+
+async function phase(name, userDataSuffix = 'history-smoke') {
+  addressPhase = name.startsWith('address-');
+  const result = await runFixture({ fixture, durationMs: 60_000, maxProcesses: 16, env: {
+    OMNIFLOW_HISTORY_SMOKE_DIR: directory, OMNIFLOW_HISTORY_SMOKE_PHASE: name,
+    OMNIFLOW_SITE_TLS_ORIGIN:tlsOrigin, OMNIFLOW_SITE_PUBLIC_HTTPS: publicHttps ? '1' : '',
+    OMNIFLOW_HISTORY_SMOKE_ORIGIN: origin, OMNIFLOW_USER_DATA_SUFFIX: userDataSuffix,
+    OMNIFLOW_ENABLE_RUNTIME_LOGS: 'true', OMNIFLOW_DISABLE_THIRD_PARTY: '1', VITE_DEV_SERVER_URL: '', ELECTRON_RENDERER_URL: '',
+  } });
+  const report = await readFile(path.join(directory, name + '.json'), 'utf8').catch(() => '(no report)');
+  console.log(name, JSON.stringify(result), report);
+  assert.equal(result.reason, 'completed');
+  assert.equal(result.cleanupConfirmed, true);
+  assert.equal(result.exitCode, 0);
+  assert.equal(JSON.parse(report).passed, true);
+  // Bookmarks may query their own API with the active address, including an
+  // address the history classifier correctly rejected. Check encoded forms too.
+  const log = (await readFile(path.join(result.runDirectory, 'fixture.log'), 'utf8')).toLowerCase();
+  const local = origin.replace('127.0.0.1', 'localhost');
+  const addresses = [local + '/article', local + '/oauth/callback', local + '/download?',
+    origin + '/detached', origin + '/mapped', origin + '/volume/', origin + '/after-snapshot',
+    origin + '/address-current', origin + '/updated-in-background', 'fixture-no-matching-entry-anywhere'];
+  if (tlsOrigin) addresses.push(tlsOrigin+'/site-failed');
+  if (addresses.some(address => log.includes(address) || log.includes(encodeURIComponent(address).toLowerCase()))) {
+    loggedNavigationPhases.push(name);
+  }
+}
+
+async function seedOlderVisits() {
+  // The production process is fully stopped. Copy the scope of the real visit.
+  const dbPath = path.join(directory, 'omniflow-app-history-smoke', 'browser-history.sqlite3');
+  // Verify the on-disk result, including any remaining SQLite WAL from this
+  // isolated profile, before any volume data or bulk deletes can change it.
+  for (const file of [dbPath, dbPath + '-wal']) {
+    const bytes = await readFile(file).catch(error => {
+      if (file.endsWith('-wal') && error.code === 'ENOENT') return Buffer.alloc(0);
+      throw error;
+    });
+    for (const excluded of ['/oauth/callback', 'X-Amz-Signature', 'fixture:dummy@', '/mapped/subpage', '/local-page.html']) {
+      assert.ok(!bytes.includes(excluded), 'An excluded fixture navigation reached history storage');
+    }
+  }
+  const db = await new Promise((resolve, reject) => {
+    const handle = new sqlite3.Database(dbPath, sqlite3.OPEN_READWRITE, error => error ? reject(error) : resolve(handle));
+  });
+  const execute = (sql, ...params) => new Promise((resolve, reject) =>
+    db.run(sql, params, error => error ? reject(error) : resolve()));
+  try {
+    const baseTime = Date.now() - 3 * 86_400_000;
+    await execute(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
+      INSERT INTO visits(scope,visitedAt,url,title,domain,iconUrl)
+      SELECT (SELECT scope FROM visits ORDER BY id LIMIT 1), ?+i, ? || '/volume/' || i, 'Volume entry ' || i,
+        '127.0.0.1', '' FROM n`, baseTime, origin);
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1); yesterday.setHours(11, 0, 0, 0);
+    for (const [title, at] of [['Day marker', yesterday.getTime()], ['Midnight marker', new Date().setHours(0, 0, 0, 0)], ['Expired marker', Date.now() - 91 * 86_400_000]]) {
+      await execute("INSERT INTO visits(scope,visitedAt,url,title,domain) SELECT scope,?,?,?,'127.0.0.1' FROM visits ORDER BY id LIMIT 1",
+        at, origin + '/marker', title);
+    }
+  } finally {
+    await new Promise((resolve, reject) => db.close(error => error ? reject(error) : resolve()));
+  }
+}
+
+try {
+  console.log('Temporary synthetic profile and results:', directory);
+  if (siteInfo) {
+    assert.ok(supportsAppKit,'The site-information UI fixture requires macOS 14.4 or later');
+    const certificate = path.join(directory,'synthetic-local-cert.pem'), key = path.join(directory,'synthetic-local-key.pem');
+    execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-sha256','-days','2',
+      '-subj','/CN=OmniFlow synthetic localhost','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost',
+      '-addext','basicConstraints=critical,CA:FALSE','-addext','extendedKeyUsage=serverAuth',
+      '-out',certificate,'-keyout',key],{stdio:'ignore'});
+    tlsServer = createTlsServer({key:await readFile(key),cert:await readFile(certificate)},(request,response)=>{
+      if (request.url==='/site-failed') tlsCounts.pages++;
+      if (request.url==='/script-ran') tlsCounts.scripts++;
+      response.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><script>fetch("/script-ran")</script>Untrusted fixture');
+    });
+    tlsServer.on('connection',()=>tlsCounts.connections++);
+    await new Promise(resolve=>tlsServer.listen(0,'127.0.0.1',resolve));
+    tlsOrigin='https://127.0.0.1:'+tlsServer.address().port;
+    for (const locale of ['zh','en']) {
+      english=locale==='en';
+      await phase('site-'+locale,'site-info-'+locale);
+    }
+    assert.ok(tlsCounts.connections>=2);
+    assert.equal(tlsCounts.pages,0);
+    assert.equal(tlsCounts.scripts,0);
+  } else {
+    await mkdir(path.join(directory, 'omniflow-app-history-smoke', 'browser-history.sqlite3'), {recursive:true});
+    await phase('recovery');
+    await phase('navigation');
+    await seedOlderVisits();
+    for (const language of supportsAppKit ? ['zh', 'en'] : []) {
+      const name = 'address-' + language;
+      const suffix = 'history-smoke-' + language;
+      const cloned = path.join(directory, 'omniflow-app-' + suffix);
+      await mkdir(cloned);
+      await copyFile(path.join(directory, 'omniflow-app-history-smoke', 'browser-history.sqlite3'), path.join(cloned, 'browser-history.sqlite3'));
+      english = language === 'en';
+      await phase(name, suffix);
+    }
+    if (!supportsAppKit) console.log('Skipping address-field coordinate and capture checks, which require macOS 14.4 or later.');
+    english = true;
+    await phase('restart');
+  }
+  await writeFile(path.join(directory, 'requests.json'), JSON.stringify(requests));
+  assert.deepEqual(loggedNavigationPhases, [], 'A fixture navigation address appeared in the diagnostic log');
+} finally { tlsServer?.closeAllConnections(); tlsServer?.close(); server.closeAllConnections(); server.close(); }

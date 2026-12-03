@@ -88,8 +88,8 @@ export async function getEmbeddedBrowserCookies(
     if (!filter || !Object.keys(filter).length) return cookies.map(toBrowserCookie)
     // Preserve Electron's existing URL/domain filter semantics for API callers.
     const matching = await getEmbeddedBrowserSession().cookies.get(filter)
-    const identity = (c: { domain?: string; path?: string; name: string; value: string }) =>
-      JSON.stringify([c.domain, c.path, c.name, c.value])
+    const identity = (c: { domain?: string; path?: string; name: string; value: string; secure?: boolean }) =>
+      JSON.stringify([c.domain, c.path, c.name, c.value, Boolean(c.secure)])
     const keys = new Set(matching.map(identity))
     return cookies.filter(cookie => keys.has(identity(cookie))).map(toBrowserCookie)
   })

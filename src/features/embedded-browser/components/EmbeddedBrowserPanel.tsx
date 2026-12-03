@@ -4,6 +4,7 @@ import { getCurrentAppLanguage } from '@/features/user/preferences/app-language'
 import React from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
+import BrowserAddressCombobox from './BrowserAddressCombobox';
 
 import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
 
@@ -140,13 +141,13 @@ const BrowserSurface = styled.div`
     flex: 1;
     min-width: 0;
     height: 38px;
-    border-radius: 8px;
+    border-radius: var(--app-radius-large);
     border: 1px solid var(--app-border);
     background: var(--app-bg-elevated);
     color: var(--app-text);
     padding: 0 11px;
     outline: none;
-    font-size: 11px;
+    font-size: 14px;
   }
 
   .embedded-browser-empty-input:focus {
@@ -442,25 +443,11 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
                 <h1 className="embedded-browser-empty-title">Omniflow</h1>
                 <p className="embedded-browser-empty-subtitle">{t('browser.panel.subtitle')}</p>
               </div>
-              <form
-                className="embedded-browser-empty-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  onSubmitDraft(emptyDraftValue);
-                }}
-              >
-                <input
-                  data-browser-address-field="new-tab"
-                  data-browser-address-tab={activeTabId ?? ''}
-                  className="embedded-browser-empty-input"
-                  value={emptyDraftValue}
-                  onChange={(event) => setEmptyDraftValue(event.target.value)}
-                  placeholder={t('browser.panel.placeholder')}
-                />
-                <button type="submit" className="embedded-browser-empty-submit">
-                  {t('browser.panel.open')}
-                </button>
-              </form>
+              <BrowserAddressCombobox key={activeTabId} kind="new-tab" tabId={activeTabId} currentUrl=""
+                input={emptyDraftValue} onInput={setEmptyDraftValue} onSubmit={onSubmitDraft}
+                formClassName="embedded-browser-empty-form" inputClassName="embedded-browser-empty-input"
+                placeholder={t('browser.panel.placeholder')}
+                submitButton={<button type="submit" className="embedded-browser-empty-submit">{t('browser.panel.open')}</button>} />
             </div>
           </div>
         ) : null}

@@ -8,7 +8,7 @@ import {
   getPersistableBookmarkIconUrl,
 } from '@/features/embedded-browser/bookmarks/tree';
 import type { BrowserTab } from './workspace-state';
-import { isBrowserSettingsTab } from './browser-tabs';
+import { isBrowserInternalTab } from './workspace-state';
 import type { BookmarkIconDisplayEntry } from './bookmark-visual-helpers';
 
 function canRenderImageUnderAppCsp(rawSrc: string) {
@@ -94,10 +94,10 @@ export const BookmarkVisual: React.FC<{
 };
 
 export const BrowserTabVisual: React.FC<{ cacheOwnerKey?: string; tab: BrowserTab }> = ({ cacheOwnerKey, tab }) => {
-  if (isBrowserSettingsTab(tab)) {
+  if (isBrowserInternalTab(tab)) {
     return (
       <span className="browser-tab-favicon favicon-fallback" aria-hidden="true">
-        <OutlineIcon name="settings" variant="rounded" inheritColor />
+        <OutlineIcon name={tab.kind === 'history' ? 'recent-files' : 'settings'} variant="rounded" inheritColor />
       </span>
     );
   }

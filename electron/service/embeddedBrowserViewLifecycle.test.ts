@@ -30,10 +30,12 @@ vi.mock('electron', async () => {
 
 import { createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe, suspendEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
 
-function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve(false)) {
+function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve(false),
+  recording: Pick<Parameters<typeof createEmbeddedBrowserView>[0], 'history' | 'historyMappedUrl'> = {}) {
   const tabId = 'test-tab'
   const emitTabState = vi.fn<Parameters<typeof createEmbeddedBrowserView>[0]['emitTabState']>()
   const view: Electron.WebContentsView = createEmbeddedBrowserView({
+    ...recording,
     createIfMissingProbe: async () => false,
     currentUrls: new Map(),
     debugEnabled: true,
@@ -129,6 +131,62 @@ describe('Embedded browser loading projection', () => {
     webContents.emit('did-start-loading')
     webContents.emit('render-process-gone', {}, { reason: 'crashed' })
     expect(emitTabState).toHaveBeenLastCalledWith(tabId, view, expect.objectContaining({ isLoading: false, state: 'error' }))
+  })
+})
+
+describe('native visit selection', () => {
+  it('follows committed main documents and SPA routes, including failed provisionals and mapped file reloads', () => {
+    const history = { start: vi.fn(), commit: vi.fn(), title: vi.fn(), favicon: vi.fn() }
+    let mapped: string | undefined
+    let index = 0
+    let title = 'First article'
+    const { view, webContents } = createTabViewFixture(undefined, { history, historyMappedUrl: () => mapped })
+    const frame = { url: '' }
+    Object.assign(view.webContents, { getTitle: () => title, getURL: () => frame.url, mainFrame: frame,
+      navigationHistory: { getActiveIndex: () => index } })
+    const page = 'https://page.example/first'
+    const commit = (url: string, status = 200) => {
+      frame.url = url
+      webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url })
+      webContents.emit('did-navigate', {}, url, status)
+    }
+    const spa = (url: string, main = true) => {
+      if (main) { index++; frame.url = url }
+      webContents.emit('did-navigate-in-page', {}, url, main)
+    }
+    commit(page)
+    webContents.emit('page-title-updated', {}, title)
+    spa('https://frame.test/bad', false)
+    expect(history.commit.mock.calls).toEqual([[page, true]])
+    expect(history.title).toHaveBeenCalledWith(page, 'First article')
+    spa(page + '?q=second')
+    expect(history.commit).toHaveBeenLastCalledWith(page + '?q=second', true, '', true)
+    title = 'Second article'
+    webContents.emit('page-title-updated', {}, title)
+    expect(history.title).toHaveBeenLastCalledWith(page + '?q=second', title)
+    webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://download.test/file', true)
+    webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'https://uncommitted.test/', true)
+    spa(page + '?q=third')
+    expect(history.commit).toHaveBeenLastCalledWith(page + '?q=third', true, '', true)
+    frame.url = 'chrome-error://chromewebdata/'
+    webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://unreachable.test/', true)
+    spa('https://unreachable.test/#anchor')
+    expect(history.commit).toHaveBeenLastCalledWith('https://unreachable.test/#anchor', false, '', true)
+    commit(page + '/missing', 404)
+    spa(page + '/missing?x=1')
+    expect(history.commit).toHaveBeenLastCalledWith(page + '/missing?x=1', false, '', true)
+    mapped = page + '/mapping'
+    commit(mapped)
+    expect(history.commit).toHaveBeenLastCalledWith(mapped, false)
+    mapped = undefined
+    const editor = page + '/mapping/edited'
+    spa(editor)
+    expect(history.commit).toHaveBeenLastCalledWith(editor, false, '', true)
+    commit(editor)
+    expect(history.commit).toHaveBeenLastCalledWith(editor, false)
+    index++
+    commit(page)
+    expect(history.commit).toHaveBeenLastCalledWith(page, true)
   })
 })
 
