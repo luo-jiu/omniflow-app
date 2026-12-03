@@ -40,6 +40,9 @@ export function embeddedBrowserPageProbeHostApiBody() {
         ? msePageAdapter?.readResource(normalizedResourceKey)
         : Promise.resolve(null)
     },
+    setPlayerTargetMode(mode) {
+      return msePageAdapter?.setPlayerTargetMode(mode) ?? false
+    },
     restartCatchMediaCapture() {
       return msePageAdapter?.restart()
     },
@@ -48,6 +51,7 @@ export function embeddedBrowserPageProbeHostApiBody() {
       for (const key of [
         'autoDownloadOnComplete',
         'autoSeekToBufferedEnd',
+        'muteWhileAutoSeeking',
         'clearCacheOnComplete',
         'restartAlwaysFromBeginning',
         'saveEveryGigabyte',

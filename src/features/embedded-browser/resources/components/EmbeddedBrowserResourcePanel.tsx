@@ -40,6 +40,7 @@ import {
   getResourceExtensionFilterKey,
   matchesResourceFilter,
   mergeCapturedResources,
+  formatCaptureProcessingError,
 } from '../services/embedded-browser-resource-panel-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
@@ -470,7 +471,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
           return;
         }
         void mergeCapturedResources(manualMergePair, { toast: Toast }).catch((error: any) => {
-          Toast.error((locale === 'zh-CN' && error?.message) || t('capture.panel.mergeFailed'));
+          Toast.error(formatCaptureProcessingError(error?.message, locale, t('capture.panel.mergeFailed')));
         });
       }}
       onProcessSelected={() => {
@@ -577,7 +578,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
           </button>
         </div>
         {bufferedTracks.length > 0 && <span className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</span>}
-        <EmbeddedBrowserCatchToolkitCard tabId={activeTabId} active={bufferedCaptureEnabled} disabled={busy} resources={bufferedTracks} />
+        <EmbeddedBrowserCatchToolkitCard key={activeTabId} tabId={activeTabId} active={bufferedCaptureEnabled} disabled={busy} resources={bufferedTracks} />
       </div>}
       <div className="resource-panel-body" hidden={view !== 'resources'}>
         {showOptions && (

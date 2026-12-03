@@ -10,8 +10,7 @@ import { EmbeddedBrowserViewHosts } from './embeddedBrowserViewHosts'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants as fsConstants } from 'node:fs'
-import { access, appendFile, copyFile, mkdir, mkdtemp, readFile, rm, rmdir, stat, truncate } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, rmdir, stat } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, shell, webContents, WebContentsView, type WebFrameMain } from 'electron'
 import { discoverFfprobe } from './ffmpegRuntime'
 import { resolveTempImportStagingRoot } from './stagedFilePolicy'
@@ -22,7 +21,8 @@ import type {
   LibraryFileBrowserDropResult,
 } from '@/features/file-transfer/model/file-transfer'
 import { getFileTransferDownloadUrlBroker } from './fileTransferRuntime'
-import type { EmbeddedBrowserCatchToolkitStatePayload } from './embeddedBrowserCatchToolkitPageBridge'
+import { createEmbeddedBrowserPlayerTargetModeScript, type EmbeddedBrowserCatchToolkitStatePayload } from './embeddedBrowserCatchToolkitPageBridge'
+import { BufferedPlayerTarget, type BufferedPlayerFrame, type BufferedPlayerRequest } from './embedded-browser/orchestration/buffered-player-target'
 import {
   getEmbeddedBrowserCatchToolkitState,
   runEmbeddedBrowserCatchToolkitAction,
@@ -218,7 +218,7 @@ import {
   EmbeddedBrowserHlsSessionOwner,
 } from './embedded-browser/processing/hls-session-owner'
 import { resolveHlsMediaSelection } from './embedded-browser/processing/hls-media-selection'
-import { MseSpoolStore } from './embedded-browser/processing/mse-spool'
+import { MseSpoolStore, writeMseSpoolSnapshot } from './embedded-browser/processing/mse-spool'
 import { defaultProcessingTaskRegistry } from './embedded-browser/processing/task-registry'
 import { StreamingTransfer } from './embedded-browser/processing/streaming-transfer'
 import { StagedOutputLeaseStore } from './embedded-browser/processing/staged-output-lease'
@@ -367,10 +367,14 @@ export function createEmbeddedBrowserMainController(
   )
   const embeddedBrowserMseSpoolStore = new MseSpoolStore()
   const embeddedBrowserStreamingTransfer = new StreamingTransfer()
+  const bufferedPlayerTargets = new WeakMap<WebContentsView, BufferedPlayerTarget>()
+  const pendingPlayerRefresh = new WeakSet<WebContentsView>()
+  const playerRefreshTimers = new Map<WebContentsView, ReturnType<typeof setTimeout>>()
   const msePreviewExpiryTimers = new Set<ReturnType<typeof setTimeout>>()
   let embeddedBrowserStagedOutputLeaseStore: StagedOutputLeaseStore | null = null
   let embeddedBrowserDownloadHandoffStore: DownloadHandoffStore | null = null
   const embeddedBrowserMseControlQueues = new Map<string, Promise<void>>()
+  const embeddedBrowserMseSaveQueues = new Map<string, Promise<void>>()
   const tabOwners = new EmbeddedBrowserTabOwners(closeEmbeddedBrowserTab)
   const downloadOwners = new Map<string, number>()
   const downloadFiles = new Map<string, number>()
@@ -407,15 +411,16 @@ export function createEmbeddedBrowserMainController(
   function enqueueEmbeddedBrowserMseControl(
     tabId: string,
     task: () => Promise<void>,
+    queue = embeddedBrowserMseControlQueues,
   ) {
-    const previous = embeddedBrowserMseControlQueues.get(tabId) || Promise.resolve()
+    const previous = queue.get(tabId) || Promise.resolve()
     const next = previous
       .catch(() => undefined)
       .then(task)
-    embeddedBrowserMseControlQueues.set(tabId, next)
+    queue.set(tabId, next)
     void next.finally(() => {
-      if (embeddedBrowserMseControlQueues.get(tabId) === next) {
-        embeddedBrowserMseControlQueues.delete(tabId)
+      if (queue.get(tabId) === next) {
+        queue.delete(tabId)
       }
     }).catch(() => undefined)
     return next
@@ -710,6 +715,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function appendEmbeddedBrowserMseSpoolChunk(tabId: string, payload: {
+    spoolOffset?: number
     mseRevision?: number
     base64: string
     fileName?: string
@@ -733,7 +739,7 @@ export function createEmbeddedBrowserMainController(
     const chunk = Buffer.from(normalizedBase64, 'base64')
     return embeddedBrowserMseSpoolStore.append({
       chunk,
-      revision: payload.mseRevision,
+      revision: payload.mseRevision, offset: payload.spoolOffset,
       fileName: payload.fileName,
       mimeType: payload.mimeType,
       resourceKey: normalizedResourceKey,
@@ -847,6 +853,11 @@ export function createEmbeddedBrowserMainController(
       emitChange: emitEmbeddedBrowserResourceChange,
       fetch: (url, init) => browserSession.fetch(url, init),
       onProbeControlPayload: (tabId, payload) => {
+        if (payload.event === 'mse-player-change') {
+          const view = getEmbeddedBrowserView(tabId)
+          if (view) scheduleBufferedPlayerRefresh(tabId, view)
+          return
+        }
         const controlPayload = authorizeMseControlPayload({
           payload,
           resolveResourceKey: (currentTabId, resourceKey) => (
@@ -864,13 +875,8 @@ export function createEmbeddedBrowserMainController(
         }
         if (controlPayload.event === 'mse-flush') {
           void enqueueEmbeddedBrowserMseControl(tabId, async () => {
-            if (controlPayload.trimBeforeHeader) {
-              await clearEmbeddedBrowserMseSpoolFiles({
-                resourceKey: controlPayload.resourceKey,
-                tabId,
-              })
-            }
             await appendEmbeddedBrowserMseSpoolChunk(tabId, {
+              spoolOffset: controlPayload.spoolOffset,
               base64: controlPayload.base64 || '',
               mseRevision: controlPayload.mseRevision,
               fileName: controlPayload.fileName,
@@ -881,47 +887,24 @@ export function createEmbeddedBrowserMainController(
           })
           return
         }
-        if (controlPayload.event === 'mse-complete') {
+        if (controlPayload.event === 'mse-complete' || controlPayload.event === 'mse-save') {
+          // Export may wait for a newer flush or run FFmpeg. Neither should
+          // block the append queue that has to satisfy that very snapshot.
+          const pendingWrites = embeddedBrowserMseControlQueues.get(tabId)
           void enqueueEmbeddedBrowserMseControl(tabId, async () => {
-            await withEmbeddedBrowserView(tabId, async (view) => {
-              const downloaded = await runEmbeddedBrowserMseDownloadTask(tabId, view, { triggerKey: controlPayload.resourceKey })
-              if (!downloaded) {
-                runtimeLogger.warn('embedded browser MSE automatic download produced no output', {
-                  tabId,
-                  resourceKey: controlPayload.resourceKey,
-                })
-              }
-            })
-          }).catch((error) => {
-            runtimeLogger.warn('embedded browser MSE automatic download failed', {
-              error: error instanceof Error ? error.message : String(error),
-              resourceKey: controlPayload.resourceKey,
-              tabId,
-            })
-          })
-          return
-        }
-        if (controlPayload.event === 'mse-save') {
-          void enqueueEmbeddedBrowserMseControl(tabId, async () => {
+            await pendingWrites
             await withEmbeddedBrowserView(tabId, async (view) => {
               const downloaded = await runEmbeddedBrowserMseDownloadTask(tabId, view, {
-                clearAfterDownload: !controlPayload.checkpoint,
+                periodic: controlPayload.event === 'mse-save',
                 checkpoint: controlPayload.checkpoint,
                 triggerKey: controlPayload.resourceKey,
               })
               if (!downloaded) {
-                runtimeLogger.warn('embedded browser MSE periodic save produced no output', {
-                  tabId,
-                  resourceKey: controlPayload.resourceKey,
-                })
+                runtimeLogger.warn('embedded browser MSE automatic save produced no output', { tabId, resourceKey: controlPayload.resourceKey })
               }
             })
-          }).catch((error) => {
-            runtimeLogger.warn('embedded browser MSE periodic save failed', {
-              error: error instanceof Error ? error.message : String(error),
-              resourceKey: controlPayload.resourceKey,
-              tabId,
-            })
+          }, embeddedBrowserMseSaveQueues).catch((error) => {
+            runtimeLogger.warn('embedded browser MSE automatic save failed', { error: String(error), tabId, resourceKey: controlPayload.resourceKey })
           })
           return
         }
@@ -1107,7 +1090,15 @@ export function createEmbeddedBrowserMainController(
       return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
     }
     const view = getEmbeddedBrowserView(normalizedTabId)
-    if (view) serviceWorkerTimingModes.get(view)?.(isCaptureFeatureEnabled(mode, 'network'))
+    if (view) {
+      serviceWorkerTimingModes.get(view)?.(isCaptureFeatureEnabled(mode, 'network'))
+      if (isCaptureFeatureEnabled(mode, 'buffered')) {
+        if (!bufferedPlayerTargets.has(view)) bufferedPlayerTargets.set(view, new BufferedPlayerTarget())
+        scheduleBufferedPlayerRefresh(normalizedTabId, view)
+      } else {
+        forgetBufferedPlayer(view)
+      }
+    }
     return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
   }
 
@@ -1232,6 +1223,10 @@ export function createEmbeddedBrowserMainController(
       audioResourceKey: pairState?.audioResourceKey || '',
       audioSizeBytes: pairState?.audioSizeBytes || 0,
       autoSeekToBufferedEnd: firstState.autoSeekToBufferedEnd,
+      muteWhileAutoSeeking: firstState.muteWhileAutoSeeking,
+      playerTargetStatus: 'idle',
+      playerCandidateCount: states.reduce((sum, frame) => sum + frame.playerCandidateCount, 0),
+      playerCandidatesPending: states.some(frame => frame.playerCandidatesPending),
       autoDownloadOnComplete: firstState.autoDownloadOnComplete,
       capturedMediaSizeBytes: states.reduce((totalBytes, state) => {
         return totalBytes + Math.max(0, Number(state.capturedMediaSizeBytes || 0))
@@ -1297,6 +1292,9 @@ export function createEmbeddedBrowserMainController(
       audioResourceKey: '',
       audioSizeBytes: 0,
       autoSeekToBufferedEnd: false,
+      muteWhileAutoSeeking: true,
+      playerTargetStatus: 'idle',
+      playerCandidateCount: 0,
       autoDownloadOnComplete: false,
       capturedMediaSizeBytes: 0,
       clearCacheOnComplete: false,
@@ -1323,7 +1321,7 @@ export function createEmbeddedBrowserMainController(
       selectorWarning: '',
       selectorRule: '',
       streamCount: 0,
-      trimExtraMediaHeaders: true,
+      trimExtraMediaHeaders: false,
       videoResourceKey: '',
       videoSizeBytes: 0,
     }
@@ -1333,23 +1331,29 @@ export function createEmbeddedBrowserMainController(
     tabId: string,
     view: WebContentsView,
     resourceKey: string,
+    selection: 'export' | 'original' = 'export',
   ): Promise<EmbeddedBrowserExtractedResourceFile | null> {
     const frames = getEmbeddedBrowserFrameList(view)
     const executors = frames.length
       ? frames.map(frame => (script: string) => frame.executeJavaScript(script, true))
       : [(script: string) => view.webContents.executeJavaScript(script, true)]
     for (const execute of executors) {
-      // A flush reported by the page can be waiting for its disk write. Read
-      // again on a mismatch so an export never silently omits that prefix.
+      const capture = await extractEmbeddedBrowserResourceFromPage(execute, resourceKey).catch(() => null)
+      if (!capture || capture.resourceKey !== resourceKey) continue
+      const startOffset = selection === 'original' ? 0 : capture.mseExportOffset ?? 0
+      const spoolBytes = capture.spoolBytes ?? 0
+      if (spoolBytes < 0 || startOffset < 0 || startOffset >= spoolBytes + Buffer.byteLength(capture.base64, 'base64')) return null
+      if (!spoolBytes) {
+        const base64 = startOffset ? Buffer.from(capture.base64, 'base64').subarray(startOffset).toString('base64') : capture.base64
+        return { ...capture, base64, mseExportOffset: startOffset }
+      }
+      // Hold the page snapshot fixed while console delivery and disk catch up.
       for (let attempt = 0; attempt < 4; attempt++) {
-        const previous = await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
-        const capture = await extractEmbeddedBrowserResourceFromPage(execute, resourceKey).catch(() => null)
-        if (!capture) break
-        if (capture.resourceKey !== resourceKey) break
-        if (!capture.spoolBytes) return capture.base64 ? capture : null
-        const spool = previous && previous.bytesWritten === capture.spoolBytes && previous.revision === capture.spoolRevision
-          ? previous : await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
-        if (!spool || spool.bytesWritten !== capture.spoolBytes || spool.revision !== capture.spoolRevision) {
+        await embeddedBrowserMseControlQueues.get(tabId)
+        const spool = await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
+        // Each append requires its exact original offset, and a retired track
+        // receives a new key. A later revision still contains this prefix.
+        if (!spool || spool.bytesWritten < spoolBytes || (spool.revision ?? -1) < (capture.spoolRevision ?? 0)) {
           if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 75))
           continue
         }
@@ -1362,16 +1366,11 @@ export function createEmbeddedBrowserMainController(
           : container === 'video/mp2t' ? 'ts' : container.endsWith('/mp4') ? 'mp4' : 'bin'
         const lease = await leases.create({ fileName: `buffered-track.${extension}`, ownerTaskId: tabId, purpose: 'mse-capture-snapshot' })
         try {
-          // Header replacement allocates a fresh spool directory. This path
-          // can only grow by appending, so its captured prefix is immutable.
-          await copyFile(spool.filePath, lease.path, fsConstants.COPYFILE_FICLONE)
-          const copied = await stat(lease.path)
-          if (copied.size < capture.spoolBytes) throw new Error('MSE_CAPTURE_INCOMPLETE')
-          if (copied.size > capture.spoolBytes) await truncate(lease.path, capture.spoolBytes)
-          if (capture.base64) await appendFile(lease.path, Buffer.from(capture.base64, 'base64'))
+          await writeMseSpoolSnapshot(spool.filePath, lease.path, spoolBytes, Buffer.from(capture.base64, 'base64'), startOffset)
           return {
             fileName: capture.fileName, filePath: lease.path, mimeType: capture.mimeType,
-            mseRevision: capture.mseRevision, mseSnapshotLeaseId: lease.leaseId, resourceKey, streamType: capture.streamType,
+            mseExportOffset: startOffset, mseReinitialized: capture.mseReinitialized, mseRevision: capture.mseRevision,
+            mseSnapshotLeaseId: lease.leaseId, resourceKey, streamType: capture.streamType,
           }
         } catch (error) {
           await leases.release(lease.leaseId)
@@ -1388,6 +1387,8 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function acknowledgeSavedMseTracks(view: WebContentsView, files: EmbeddedBrowserExtractedResourceFile[], force = false) {
+    // Keep the original pair recoverable if either exported track was shortened.
+    if (files.some(file => file.mseExportOffset)) return
     const tracks = files.filter(file => file.resourceKey?.startsWith('mse-stream:') && Number.isSafeInteger(file.mseRevision))
       .map(file => ({ resourceKey: file.resourceKey, revision: file.mseRevision }))
     if (!tracks.length) return
@@ -1400,7 +1401,7 @@ export function createEmbeddedBrowserMainController(
   async function downloadEmbeddedBrowserMseResourcesToDownloads(
     tabId: string,
     view: WebContentsView,
-    options: { checkpoint?: number; clearAfterDownload?: boolean; signal?: AbortSignal; triggerKey?: string } = {},
+    options: { checkpoint?: number; periodic?: boolean; signal?: AbortSignal; triggerKey?: string } = {},
   ) {
     const throwIfAborted = () => {
       if (options.signal?.aborted) {
@@ -1431,7 +1432,7 @@ export function createEmbeddedBrowserMainController(
       for (const resourceKey of resourceKeys) {
         try {
           throwIfAborted()
-          const resource = await extractEmbeddedBrowserMseResourceFromFrames(tabId, view, resourceKey)
+          const resource = await extractEmbeddedBrowserMseResourceFromFrames(tabId, view, resourceKey, options.periodic ? 'original' : 'export')
           if (resource) {
             if (options.checkpoint) {
               const parsed = path.parse(resource.fileName)
@@ -1545,7 +1546,8 @@ export function createEmbeddedBrowserMainController(
         const audio = files.find(file => file?.streamType === 'audio')
         const video = files.find(file => file?.streamType === 'video')
         let savedAll = true
-        if (group.length === 2 && group[0]?.resource.mseGroupId && audio && video && await stagePair(video, audio)) {
+        if (group.length === 2 && group[0]?.resource.mseGroupId
+          && audio && video && !files.some(file => file?.mseReinitialized && !file.mseExportOffset) && await stagePair(video, audio)) {
           downloaded = true
         } else {
           for (const file of files) {
@@ -1565,7 +1567,7 @@ export function createEmbeddedBrowserMainController(
           }
         }
         throwIfAborted()
-        if (savedAll && !options.checkpoint) await acknowledgeSavedMseTracks(view, files.filter((file): file is EmbeddedBrowserExtractedResourceFile => Boolean(file)), options.clearAfterDownload)
+        if (savedAll && !options.checkpoint) await acknowledgeSavedMseTracks(view, files.filter((file): file is EmbeddedBrowserExtractedResourceFile => Boolean(file)), options.periodic)
       }
       throwIfAborted()
       return downloaded
@@ -1577,7 +1579,7 @@ export function createEmbeddedBrowserMainController(
   async function runEmbeddedBrowserMseDownloadTask(
     tabId: string,
     view: WebContentsView,
-    options: { checkpoint?: number; clearAfterDownload?: boolean; triggerKey?: string } = {},
+    options: { checkpoint?: number; periodic?: boolean; triggerKey?: string } = {},
   ) {
     return runRegisteredEmbeddedBrowserTransfer(
       tabId,
@@ -3429,6 +3431,7 @@ export function createEmbeddedBrowserMainController(
         )
       },
       onViewDestroyed: (destroyedTabId) => {
+        forgetBufferedPlayer(view)
         hlsPreviews.release(destroyedTabId)
         cancelEmbeddedBrowserLibraryFileDropRequests(destroyedTabId)
         cleanupEmbeddedBrowserDroppedFilesForTab(destroyedTabId)
@@ -3597,6 +3600,7 @@ export function createEmbeddedBrowserMainController(
     const host = viewHosts.host(normalizedTabId)
     if (host) viewHosts.deactivate(host)
     const view = getEmbeddedBrowserView(normalizedTabId)
+    if (view) forgetBufferedPlayer(view)
     embeddedBrowserViews.delete(normalizedTabId)
     embeddedBrowserLastCommittedUrls.delete(normalizedTabId)
     embeddedBrowserIconUrls.delete(normalizedTabId)
@@ -3896,7 +3900,7 @@ export function createEmbeddedBrowserMainController(
         const normalizedTabId = String(tabId || '').trim()
         const normalizedResourceKey = resolvedResourceKey
         if (normalizedResourceKey.startsWith('mse-stream:')) {
-          const resource = await extractEmbeddedBrowserResourceFromFrames(normalizedTabId, view, normalizedResourceKey)
+          const resource = await extractEmbeddedBrowserMseResourceFromFrames(normalizedTabId, view, normalizedResourceKey, 'original')
           if (resource?.base64) {
             return runEmbeddedBrowserResourcePreview(
               script => view.webContents.executeJavaScript(script, true),
@@ -4058,91 +4062,121 @@ export function createEmbeddedBrowserMainController(
     }).then((result) => Boolean(result))
   }
 
-  async function handleGetCatchToolkitState(tabId: string) {
-    return withEmbeddedBrowserView(tabId, async (view) => {
-      try {
-        const readState = async () => {
-          const frames = getEmbeddedBrowserFrameList(view)
-          if (!frames.length) {
-            return await getEmbeddedBrowserCatchToolkitState(
-              (script) => view.webContents.executeJavaScript(script, true),
-            )
-          }
-          const states = await Promise.all(frames.map(async (frame) => {
-            try {
-              return await getEmbeddedBrowserCatchToolkitState(
-                (script) => frame.executeJavaScript(script, true),
-              )
-            } catch {
-              return null
-            }
-          }))
-          return mergeCatchToolkitStatePayloads(states.filter((state): state is EmbeddedBrowserCatchToolkitStatePayload => Boolean(state)))
-        }
-        return await readState() || await createMissingCatchToolkitProbeState(view)
-      } catch (error) {
-        runtimeLogger.warn('embedded browser catch toolkit get state failed', {
-          error: error instanceof Error ? error.message : String(error),
-          tabId: String(tabId || '').trim(),
-          url: view.webContents.getURL() || embeddedBrowserLastCommittedUrls.get(String(tabId || '').trim()) || '',
-        })
-        return null
-      }
-    })
+  function forgetBufferedPlayer(view: WebContentsView) {
+    bufferedPlayerTargets.get(view)?.dispose()
+    bufferedPlayerTargets.delete(view)
+    pendingPlayerRefresh.delete(view)
+    clearTimeout(playerRefreshTimers.get(view))
+    playerRefreshTimers.delete(view)
   }
 
-  async function handleUpdateCatchToolkitState(
+  function scheduleBufferedPlayerRefresh(tabId: string, view: WebContentsView) {
+    const target = bufferedPlayerTargets.get(view)
+    if (!target) return
+    if (playerRefreshTimers.has(view)) {
+      pendingPlayerRefresh.add(view)
+      return
+    }
+    // Page hints only request a fresh observation. They never supply a command or a target.
+    const timer = setTimeout(() => {
+      if (bufferedPlayerTargets.get(view) !== target || getEmbeddedBrowserView(tabId) !== view) {
+        playerRefreshTimers.delete(view)
+        return
+      }
+      pendingPlayerRefresh.delete(view)
+      void inspectBufferedPlayers(tabId, 'observe').finally(() => {
+        if (playerRefreshTimers.get(view) !== timer) return
+        playerRefreshTimers.delete(view)
+        if (pendingPlayerRefresh.delete(view)) scheduleBufferedPlayerRefresh(tabId, view)
+      })
+    }, 120)
+    playerRefreshTimers.set(view, timer)
+  }
+
+  async function inspectBufferedPlayers(
     tabId: string,
-    payload: Partial<EmbeddedBrowserCatchToolkitStatePayload>,
+    request: BufferedPlayerRequest,
+    preferences?: Partial<EmbeddedBrowserCatchToolkitStatePayload>,
   ) {
-    return withEmbeddedBrowserView(tabId, async (view) => {
-      try {
-        const frames = getEmbeddedBrowserFrameList(view)
-        if (!frames.length) {
-          return await updateEmbeddedBrowserCatchToolkitState(
-            (script) => view.webContents.executeJavaScript(script, true),
-            payload,
+    const view = getEmbeddedBrowserView(tabId)
+    if (!view) return null
+    const target = bufferedPlayerTargets.get(view)
+    const inspect = async () => {
+      if (getEmbeddedBrowserView(tabId) !== view || bufferedPlayerTargets.get(view) !== target) return null
+      const frames = getEmbeddedBrowserFrameList(view)
+      const top = view.webContents.mainFrame
+      const entries = await Promise.all(frames.map(async frame => {
+        try {
+          const id = frame.processId + ':' + frame.frameToken
+          const execute = (script: string) => frame.executeJavaScript(script)
+          const state = preferences
+            ? await updateEmbeddedBrowserCatchToolkitState(execute, preferences)
+            : await getEmbeddedBrowserCatchToolkitState(execute)
+          if (!state) return null
+          return { id, state, frame, execute }
+        } catch {
+          return null // A subframe can detach between enumeration and inspection.
+        }
+      }))
+      if (view.webContents.isDestroyed() || top !== view.webContents.mainFrame || bufferedPlayerTargets.get(view) !== target) return null
+      const current = entries.filter((entry): entry is NonNullable<typeof entry> => entry !== null && !entry.frame.detached)
+      const merged = mergeCatchToolkitStatePayloads(current.map(entry => entry.state))
+      if (!merged || !target) return { state: merged, performed: false }
+      const activeFrames: BufferedPlayerFrame[] = current.map(({ id, state, execute, frame }) => ({
+        id, state,
+        setMode: async mode => {
+          if (frame.detached || bufferedPlayerTargets.get(view) !== target) return false
+          const needsPreferences = (mode === 'auto' || mode === 'confirm') && (
+            state.autoSeekToBufferedEnd !== merged.autoSeekToBufferedEnd ||
+            state.restartAlwaysFromBeginning !== merged.restartAlwaysFromBeginning ||
+            state.muteWhileAutoSeeking !== merged.muteWhileAutoSeeking
           )
-        }
-        const states = await Promise.all(frames.map(async (frame) => {
-          try {
-            return await updateEmbeddedBrowserCatchToolkitState(
-              (script) => frame.executeJavaScript(script, true),
-              payload,
-            )
-          } catch {
-            return null
-          }
-        }))
-        return mergeCatchToolkitStatePayloads(states.filter((state): state is EmbeddedBrowserCatchToolkitStatePayload => Boolean(state)))
-      } catch (error) {
-        runtimeLogger.warn('embedded browser catch toolkit update state failed', {
-          error: error instanceof Error ? error.message : String(error),
-          payload,
-          tabId: String(tabId || '').trim(),
-          url: view.webContents.getURL() || embeddedBrowserLastCommittedUrls.get(String(tabId || '').trim()) || '',
-        })
-        return null
-      }
-    })
+          const script = createEmbeddedBrowserPlayerTargetModeScript(mode, state.diagnostics.installedAt, needsPreferences ? {
+            autoSeekToBufferedEnd: merged.autoSeekToBufferedEnd,
+            restartAlwaysFromBeginning: merged.restartAlwaysFromBeginning,
+            muteWhileAutoSeeking: merged.muteWhileAutoSeeking,
+          } : undefined)
+          return (await execute(script)) === true
+        },
+        restart: () => runEmbeddedBrowserCatchToolkitAction(
+          script => frame.executeJavaScript(script, true), 'restartCatchMediaCapture', state.diagnostics.installedAt,
+        ),
+      }))
+      const { performed, ...selection } = await target.reconcile(activeFrames, request)
+      return { state: { ...merged, ...selection }, performed }
+    }
+    try {
+      return target ? await target.serialize(inspect) : await inspect()
+    } catch (error) {
+      runtimeLogger.warn('embedded browser buffered player inspection failed', { error: String(error), tabId, request })
+      return null
+    }
   }
 
-  async function handleCatchToolkitAction(
-    tabId: string,
-    action: 'clearCatchMediaCache' | 'restartCatchMediaCapture',
-    logKey: string,
-  ) {
+  async function handleGetCatchToolkitState(tabId: string) {
+    const result = await inspectBufferedPlayers(tabId, 'observe')
+    if (result?.state) return result.state
+    return withEmbeddedBrowserView(tabId, createMissingCatchToolkitProbeState)
+  }
+
+  async function handleUpdateCatchToolkitState(tabId: string, payload: Partial<EmbeddedBrowserCatchToolkitStatePayload>) {
+    const toggling = typeof payload.autoSeekToBufferedEnd === 'boolean' || typeof payload.restartAlwaysFromBeginning === 'boolean'
+    const request = !toggling ? 'observe' : payload.autoSeekToBufferedEnd || payload.restartAlwaysFromBeginning ? 'enable' : 'disable'
+    return (await inspectBufferedPlayers(tabId, request, payload))?.state ?? null
+  }
+
+  async function handleClearCatchMediaCache(tabId: string) {
     return withEmbeddedBrowserView(tabId, async (view) => {
       try {
         const snapshot = captureRuntime?.getSnapshot(tabId)
-        const clearKeys = action === 'clearCatchMediaCache' && snapshot?.status === 'active'
+        const clearKeys = snapshot?.status === 'active'
           ? snapshot.resources.filter(item => item.resourceType === 'mse-stream').map(item => captureRuntime?.resolvePageResourceKey(tabId, item.id)).filter((key): key is string => Boolean(key))
           : []
         const frames = getEmbeddedBrowserFrameList(view)
         const executors = frames.length
           ? frames.map(frame => (script: string) => frame.executeJavaScript(script, true))
           : [(script: string) => view.webContents.executeJavaScript(script, true)]
-        const results = await Promise.all(executors.map(execute => runEmbeddedBrowserCatchToolkitAction(execute, action).catch(() => false)))
+        const results = await Promise.all(executors.map(execute => runEmbeddedBrowserCatchToolkitAction(execute, 'clearCatchMediaCache').catch(() => false)))
         if (clearKeys.length) {
           for (const key of clearKeys) captureRuntime?.removeMseTrack(tabId, key)
           await enqueueEmbeddedBrowserMseControl(tabId, async () => {
@@ -4151,7 +4185,7 @@ export function createEmbeddedBrowserMainController(
         }
         return results.some(Boolean) || clearKeys.length > 0
       } catch (error) {
-        runtimeLogger.warn(`embedded browser catch toolkit ${logKey} failed`, {
+        runtimeLogger.warn('embedded browser catch toolkit clear cache failed', {
           error: error instanceof Error ? error.message : String(error),
           tabId: String(tabId || '').trim(),
           url: view.webContents.getURL() || embeddedBrowserLastCommittedUrls.get(String(tabId || '').trim()) || '',
@@ -4261,7 +4295,7 @@ export function createEmbeddedBrowserMainController(
       clearBrowserCache: handleClearCacheAndReload,
       clearCapturedResources: clearEmbeddedBrowserCaptureResources,
       inspectResource: inspectEmbeddedBrowserCapturedResource,
-      clearCatchMediaCache: (tabId) => handleCatchToolkitAction(tabId, 'clearCatchMediaCache', 'clear cache'),
+      clearCatchMediaCache: handleClearCatchMediaCache,
       closeAll: handleCloseAll,
       closeTab: handleCloseTab,
       deactivate: handleDeactivate,
@@ -4301,7 +4335,8 @@ export function createEmbeddedBrowserMainController(
       reload: handleReload,
       resetPageStorage: handleResetPageStorageAndReload,
       resolveFavicon: resolveEmbeddedBrowserBookmarkFavicon,
-      restartCatchMediaCapture: (tabId) => handleCatchToolkitAction(tabId, 'restartCatchMediaCapture', 'restart'),
+      pickCatchMediaPlayer: async (tabId, picking = true) => (await inspectBufferedPlayers(tabId, picking ? 'pick' : 'cancel'))?.performed ?? false,
+      restartCatchMediaCapture: async tabId => (await inspectBufferedPlayers(tabId, 'restart'))?.performed ?? false,
       saveResource: saveEmbeddedBrowserCapturedResourceForRenderer,
       setBounds: handleSetBounds,
       stagePageDrag: handleStagePageDrag,
@@ -4357,8 +4392,9 @@ export function createEmbeddedBrowserMainController(
     const dashCleanupPromise = embeddedBrowserDashHostLifecycle.dispose()
     captureRuntime?.dispose()
     captureRuntime = null
-    await Promise.allSettled(Array.from(embeddedBrowserMseControlQueues.values()))
+    await Promise.allSettled([...embeddedBrowserMseControlQueues.values(), ...embeddedBrowserMseSaveQueues.values()])
     embeddedBrowserMseControlQueues.clear()
+    embeddedBrowserMseSaveQueues.clear()
     await embeddedBrowserMseSpoolStore.dispose()
     for (const tabId of embeddedBrowserLibraryFileDropRequests.keys()) {
       cancelEmbeddedBrowserLibraryFileDropRequests(tabId)
@@ -4378,6 +4414,7 @@ export function createEmbeddedBrowserMainController(
     embeddedBrowserPendingOpenFiles.clear()
     embeddedBrowserAttachedOpenFiles.clear()
     await embeddedBrowserDownloadHandoffStore?.flush().catch(() => undefined)
+    for (const view of playerRefreshTimers.keys()) forgetBufferedPlayer(view)
     for (const timer of msePreviewExpiryTimers) clearTimeout(timer)
     msePreviewExpiryTimers.clear()
     await embeddedBrowserStagedOutputLeaseStore?.dispose().catch((error) => {

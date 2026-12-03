@@ -41,6 +41,7 @@ describe('Cat Catch page-origin toolkit state', () => {
     expect(stateA.getState()).toEqual({
       autoDownloadOnComplete: false,
       autoSeekToBufferedEnd: false,
+      muteWhileAutoSeeking: true,
       clearCacheOnComplete: false,
       manualFileName: '',
       regexRule: '',
@@ -66,13 +67,14 @@ describe('Cat Catch page-origin toolkit state', () => {
     expect(originA.values).toEqual(new Map([
       [key('autoDownloadOnComplete'), 'checked'],
       [key('autoSeekToBufferedEnd'), 'checked'],
+      [key('muteWhileAutoSeeking'), 'checked'],
       [key('clearCacheOnComplete'), ''],
       [key('manualFileName'), 'episode-7'],
       [key('regexRule'), 'Episode (\\d+)'],
       [key('restartAlwaysFromBeginning'), 'checked'],
       [key('saveEveryGigabyte'), 'checked'],
       [key('selectorRule'), '#title'],
-      [key('trimExtraMediaHeaders'), 'checked'],
+      [key('exportLastSegment'), 'checked'],
     ]))
     expect(stateB.getState().autoDownloadOnComplete).toBe(false)
     expect(stateB.getState().saveEveryGigabyte).toBe(false)
@@ -90,6 +92,17 @@ describe('Cat Catch page-origin toolkit state', () => {
       regexWarning: '',
       selectorRule: '',
       selectorWarning: '',
+    })
+  })
+
+  it('preserves explicit mute and export choices without inheriting the old cleanup setting', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(key('trimExtraMediaHeaders'), 'checked')
+    const first = createCatchToolkitState({ storage })
+    expect(first.getState()).toMatchObject({ muteWhileAutoSeeking: true, trimExtraMediaHeaders: false })
+    first.update({ muteWhileAutoSeeking: false, trimExtraMediaHeaders: true })
+    expect(createCatchToolkitState({ storage }).getState()).toMatchObject({
+      muteWhileAutoSeeking: false, trimExtraMediaHeaders: true,
     })
   })
 
@@ -129,7 +142,8 @@ describe('Cat Catch page-origin toolkit state', () => {
     expect(blockedDocument.getState()).toMatchObject({
       autoDownloadOnComplete: false,
       manualFileName: '',
-      trimExtraMediaHeaders: true,
+      muteWhileAutoSeeking: true,
+      trimExtraMediaHeaders: false,
     })
     expect(() => blockedDocument.update({
       autoDownloadOnComplete: true,

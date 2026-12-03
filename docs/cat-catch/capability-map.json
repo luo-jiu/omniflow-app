@@ -758,8 +758,8 @@
         "mse.periodic-large-output-uses-total-bytes",
         "mse.completion-respects-capture-gate",
         "mse.complete-clear-without-streams",
-        "mse.auto-buffer-seek-uses-first-range",
-        "mse.auto-restart-polls-playing-media",
+        "mse.auto-buffer-seek-uses-current-range",
+        "mse.restart-only-selected-player",
         "mse.cross-flush-header-trim",
         "mse.snapshot-header-trim",
         "mse.confirmed-save-cleans-only-the-exact-track-revision",
@@ -774,20 +774,20 @@
         "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.periodic-large-output-uses-total-bytes",
         "electron/service/embedded-browser/cat-catch-port/mse/runtime.test.ts#mse.completion-respects-capture-gate",
         "electron/service/embedded-browser/cat-catch-port/mse/runtime.test.ts#mse.complete-clear-without-streams",
-        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.auto-buffer-seek-uses-first-range",
-        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.auto-restart-polls-playing-media",
+        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.auto-buffer-seek-uses-current-range",
+        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.restart-only-selected-player",
         "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.cross-flush-header-trim",
-        "electron/service/embedded-browser/processing/mse-spool.test.ts#mse.header-trim-replaces-earlier-flush",
+        "electron/service/embedded-browser/processing/mse-spool.test.ts#mse.last-segment-export-preserves-original-spool",
         "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.snapshot-header-trim",
         "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.confirmed-save-cleans-only-the-exact-track-revision",
         "electron/service/embeddedBrowserMseRealOutput.test.ts#mse.independent-fragments-and-multitrack-checkpoints"
       ],
       "acceptedDifferences": [
-        "OmniFlow reads a non-destructive track snapshot for saving and emits an authorized trimBeforeHeader marker so the main-owned spool can discard earlier flushed bytes before appending a later initialization header without reading the entire large file back into page memory; Cat Catch performs this decision over its in-memory catchMedia list.",
+        "OmniFlow keeps all original append data and records the last MP4/WebM initialization header offset. When the user chooses the last segment at export, the host copies a bounded slice into a separate snapshot. Full-track previews and periodic backups continue to use the original bytes. For tracks with repeated initialization headers, automatic saves preserve the original tracks separately and manual FFmpeg processing requires choosing the last segment.",
         "OmniFlow keeps Cat Catch's capture actions but renders them through the integrated toolkit instead of copying the extension overlay and delayed filename/tips updates.",
         "Cat Catch retries a native MediaSource method from its catch block; OmniFlow lets the native playback exception propagate once to avoid a duplicate side effect."
       ],
-      "notes": "The production page adapter installs the fixed target MSE runtime and keeps DOM actions, filename/Blob handling, and the page-origin toolkit projection at the platform boundary. Pure runtime and probe tests cover append/endOfStream, the optional capture gate, per-track flush/reset, retention limits, successful delivery acknowledgement and retention on failure, first-range auto-buffer seeking, bounded auto-restart polling for already-playing media, cross-flush header replacement, non-destructive snapshots, and periodic output decodability. Automatic, periodic, and toolkit-triggered MSE output run as a tab-scoped `mse-download` task with a shared AbortSignal; the main spool and staged output contracts preserve large-output behavior without page-side full-file materialization."
+      "notes": "The production page adapter installs the fixed target MSE runtime and keeps DOM actions, filename/Blob handling, and the page-origin toolkit projection at the platform boundary. Pure runtime and probe tests cover append/endOfStream, the optional capture gate, per-track flush/reset, retention limits, successful delivery acknowledgement and retention on failure, forward seeking in the selected player’s current buffered range, and replay scoped to the locked player, export-only selection across flushes, non-destructive snapshots, and periodic output decodability. Automatic, periodic, and toolkit-triggered MSE output run as a tab-scoped `mse-download` task with a shared AbortSignal; the main spool and staged output contracts preserve large-output behavior without page-side full-file materialization."
     },
     {
       "id": "mse.main-spool-lifecycle",

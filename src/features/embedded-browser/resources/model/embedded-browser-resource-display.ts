@@ -3,6 +3,11 @@ import { findMergeableResourcePair } from './embedded-browser-resource.presentat
 import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
+export function formatCaptureProcessingError(message: string | undefined, locale: AppLocale, fallback: string) {
+  if (message === 'MSE_MULTIPLE_INITIALIZATIONS') return getTranslator(locale)('capture.toolkit.multipleSegments');
+  return (locale === 'zh-CN' && message) || fallback;
+}
+
 export function formatBytes(value?: number, locale: AppLocale = DEFAULT_LOCALE) {
   if (!value || value <= 0) {
     return getTranslator(locale)('capture.card.unknownSize');

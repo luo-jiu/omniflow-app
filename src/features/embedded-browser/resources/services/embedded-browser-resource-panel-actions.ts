@@ -1,6 +1,7 @@
 export {
   createManualMergePair,
   formatBytes,
+  formatCaptureProcessingError,
   formatCapturedAt,
   formatResourceOrigin,
   formatResourceTitle,

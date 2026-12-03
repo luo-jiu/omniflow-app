@@ -158,6 +158,7 @@ type EmbeddedBrowserMainIpcHandlers = {
   reload: (tabId: string) => Promise<void>
   resetPageStorage: (tabId: string) => Promise<boolean>
   resolveFavicon: (payload: EmbeddedBrowserFaviconResolvePayload) => Promise<unknown>
+  pickCatchMediaPlayer: (tabId: string, picking?: boolean) => Promise<boolean>
   restartCatchMediaCapture: (tabId: string) => Promise<boolean>
   saveResource: (
     tabId: string,
@@ -299,6 +300,9 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   )
   tabRequest('embedded-browser:resource:catch-toolkit:clear-cache', async (_event, tabId: string) => (
     handlers.clearCatchMediaCache(tabId)
+  ))
+  tabRequest('embedded-browser:resource:catch-toolkit:pick-player', async (_event, tabId: string, picking = true) => (
+    typeof picking === 'boolean' && handlers.pickCatchMediaPlayer(tabId, picking)
   ))
   tabRequest('embedded-browser:resource:catch-toolkit:restart', async (_event, tabId: string) => (
     handlers.restartCatchMediaCapture(tabId)

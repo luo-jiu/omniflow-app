@@ -59,6 +59,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
   const catchToolkitProjection = {
     autoDownloadOnComplete: false,
     autoSeekToBufferedEnd: false,
+    muteWhileAutoSeeking: true,
     clearCacheOnComplete: false,
     manualFileName: '',
     regexRule: '',
@@ -67,7 +68,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
     saveEveryGigabyte: false,
     selectorRule: '',
     selectorWarning: '',
-    trimExtraMediaHeaders: true,
+    trimExtraMediaHeaders: false,
   }
 
   function getCurrentDocumentTitle() {

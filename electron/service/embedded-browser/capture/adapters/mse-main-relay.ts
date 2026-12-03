@@ -2,13 +2,13 @@ export type AuthorizedMseControlPayload = {
   base64?: string
   checkpoint?: number
   mseRevision?: number
+  spoolOffset?: number
   removed?: boolean
   event: 'mse-complete' | 'mse-flush' | 'mse-reset' | 'mse-save'
   fileName?: string
   mimeType?: string
   resourceKey: string
   streamType?: 'audio' | 'video'
-  trimBeforeHeader?: boolean
 }
 
 type AuthorizeMseControlPayloadInput = {
@@ -51,14 +51,16 @@ export function authorizeMseControlPayload(
   }
 
   const base64 = normalizeString(input.payload.base64)
+  const spoolOffset = input.payload.spoolOffset
   if (
-    !base64
+    typeof spoolOffset !== 'number' || !Number.isSafeInteger(spoolOffset) || spoolOffset < 0
+    || !base64
     || base64.length > MAX_BASE64_LENGTH
     || base64.length % 4 !== 0
     || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)
   ) return null
   return {
-    base64,
+    base64, spoolOffset,
     mseRevision: typeof input.payload.mseRevision === 'number' && Number.isSafeInteger(input.payload.mseRevision) ? input.payload.mseRevision : undefined,
     event,
     fileName: typeof input.payload.fileName === 'string'
@@ -69,6 +71,5 @@ export function authorizeMseControlPayload(
       : undefined,
     resourceKey,
     streamType,
-    trimBeforeHeader: input.payload.trimBeforeHeader === true,
   }
 }

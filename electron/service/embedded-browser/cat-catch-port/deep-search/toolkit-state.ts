@@ -9,6 +9,7 @@
 export type CatchToolkitPreferences = {
   autoDownloadOnComplete: boolean
   autoSeekToBufferedEnd: boolean
+  muteWhileAutoSeeking: boolean
   clearCacheOnComplete: boolean
   manualFileName: string
   regexRule: string
@@ -51,24 +52,26 @@ export function createCatchToolkitState(
   const storageKeys = {
     autoDownloadOnComplete: 'OmniflowCatchToolkit:autoDownloadOnComplete',
     autoSeekToBufferedEnd: 'OmniflowCatchToolkit:autoSeekToBufferedEnd',
+    muteWhileAutoSeeking: 'OmniflowCatchToolkit:muteWhileAutoSeeking',
     clearCacheOnComplete: 'OmniflowCatchToolkit:clearCacheOnComplete',
     manualFileName: 'OmniflowCatchToolkit:manualFileName',
     regexRule: 'OmniflowCatchToolkit:regexRule',
     restartAlwaysFromBeginning: 'OmniflowCatchToolkit:restartAlwaysFromBeginning',
     saveEveryGigabyte: 'OmniflowCatchToolkit:saveEveryGigabyte',
     selectorRule: 'OmniflowCatchToolkit:selectorRule',
-    trimExtraMediaHeaders: 'OmniflowCatchToolkit:trimExtraMediaHeaders',
+    trimExtraMediaHeaders: 'OmniflowCatchToolkit:exportLastSegment',
   }
   const createDefaults = (): CatchToolkitPreferences => ({
     autoDownloadOnComplete: false,
     autoSeekToBufferedEnd: false,
+    muteWhileAutoSeeking: true,
     clearCacheOnComplete: false,
     manualFileName: '',
     regexRule: '',
     restartAlwaysFromBeginning: false,
     saveEveryGigabyte: false,
     selectorRule: '',
-    trimExtraMediaHeaders: true,
+    trimExtraMediaHeaders: false,
   })
   const readString = (key: string) => {
     try {
@@ -81,7 +84,8 @@ export function createCatchToolkitState(
   const readChecked = (key: string, fallback: boolean) => {
     try {
       if (!options.storage) return fallback
-      return options.storage.getItem(key) === 'checked'
+      const stored = options.storage.getItem(key)
+      return stored === null ? fallback : stored === 'checked'
     } catch {
       return fallback
     }
@@ -143,6 +147,7 @@ export function createCatchToolkitState(
       storageKeys.autoSeekToBufferedEnd,
       defaults.autoSeekToBufferedEnd,
     ),
+    muteWhileAutoSeeking: readChecked(storageKeys.muteWhileAutoSeeking, defaults.muteWhileAutoSeeking),
     clearCacheOnComplete: readChecked(
       storageKeys.clearCacheOnComplete,
       defaults.clearCacheOnComplete,
@@ -167,6 +172,7 @@ export function createCatchToolkitState(
   const persist = () => {
     writeChecked(storageKeys.autoDownloadOnComplete, preferences.autoDownloadOnComplete)
     writeChecked(storageKeys.autoSeekToBufferedEnd, preferences.autoSeekToBufferedEnd)
+    writeChecked(storageKeys.muteWhileAutoSeeking, preferences.muteWhileAutoSeeking)
     writeChecked(storageKeys.clearCacheOnComplete, preferences.clearCacheOnComplete)
     writeString(storageKeys.manualFileName, preferences.manualFileName)
     writeString(storageKeys.regexRule, preferences.regexRule)
@@ -192,6 +198,9 @@ export function createCatchToolkitState(
     }
     if (typeof payload.autoSeekToBufferedEnd === 'boolean') {
       preferences.autoSeekToBufferedEnd = payload.autoSeekToBufferedEnd
+    }
+    if (typeof payload.muteWhileAutoSeeking === 'boolean') {
+      preferences.muteWhileAutoSeeking = payload.muteWhileAutoSeeking
     }
     if (typeof payload.clearCacheOnComplete === 'boolean') {
       preferences.clearCacheOnComplete = payload.clearCacheOnComplete

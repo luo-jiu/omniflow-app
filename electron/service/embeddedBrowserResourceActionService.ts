@@ -63,6 +63,8 @@ export async function extractEmbeddedBrowserResourceFromPage(
     fileName: payload.fileName,
     spoolRevision: Number.isSafeInteger(payload.spoolRevision) ? payload.spoolRevision : undefined,
     spoolBytes: Number.isSafeInteger(payload.spoolBytes) ? payload.spoolBytes : undefined,
+    mseReinitialized: payload.mseReinitialized === true,
+    mseExportOffset: Number.isSafeInteger(payload.mseExportOffset) ? payload.mseExportOffset : undefined,
     mseRevision: Number.isSafeInteger(payload.mseRevision) ? payload.mseRevision : undefined,
     mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : undefined,
     resourceKey: typeof payload.resourceKey === 'string' ? payload.resourceKey : normalizedResourceKey,

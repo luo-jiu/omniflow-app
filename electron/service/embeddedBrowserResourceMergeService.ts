@@ -9,6 +9,8 @@ import { defaultFfmpegTaskExecutor } from './embedded-browser/processing/ffmpeg-
 export type EmbeddedBrowserExtractedResourceFile = {
   mseSnapshotLeaseId?: string
   mseRevision?: number
+  mseExportOffset?: number
+  mseReinitialized?: boolean
   base64?: string
   fileName: string
   filePath?: string
@@ -234,10 +236,18 @@ async function prepareResourceMergeInput(
   }
 }
 
+function ensureMseTrackCanBeProcessed(resource: EmbeddedBrowserExtractedResourceFile) {
+  if (resource.mseReinitialized && !resource.mseExportOffset) {
+    throw new Error('MSE_MULTIPLE_INITIALIZATIONS')
+  }
+}
+
 export async function mergeEmbeddedBrowserResourceTracks(
   request: EmbeddedBrowserResourceMergeRequest,
 ): Promise<EmbeddedBrowserResourceMergeResult> {
   throwIfEmbeddedBrowserResourceOperationAborted(request.signal)
+  ensureMseTrackCanBeProcessed(request.video)
+  ensureMseTrackCanBeProcessed(request.audio)
   if (!String(request.outputPath || '').trim()) {
     throw new Error('输出路径不能为空')
   }
@@ -274,6 +284,7 @@ export async function transcodeEmbeddedBrowserResource(
   request: EmbeddedBrowserResourceTranscodeRequest,
 ): Promise<EmbeddedBrowserResourceMergeResult> {
   throwIfEmbeddedBrowserResourceOperationAborted(request.signal)
+  ensureMseTrackCanBeProcessed(request.resource)
   if (!String(request.outputPath || '').trim()) {
     throw new Error('输出路径不能为空')
   }

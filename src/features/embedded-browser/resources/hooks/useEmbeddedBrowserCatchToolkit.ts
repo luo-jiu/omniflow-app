@@ -3,6 +3,7 @@ import type { EmbeddedBrowserCatchToolkitState } from '../types';
 import {
   clearEmbeddedBrowserCatchMediaCache,
   getEmbeddedBrowserCatchToolkitState,
+  pickEmbeddedBrowserCatchMediaPlayer,
   restartEmbeddedBrowserCatchMediaCapture,
   updateEmbeddedBrowserCatchToolkitState,
 } from '../services/embedded-browser-catch-toolkit.api';
@@ -15,6 +16,9 @@ const EMPTY_TOOLKIT_STATE: EmbeddedBrowserCatchToolkitState = {
   audioResourceKey: '',
   audioSizeBytes: 0,
   autoSeekToBufferedEnd: false,
+  muteWhileAutoSeeking: true,
+  playerCandidateCount: 0,
+  playerTargetStatus: 'idle',
   autoDownloadOnComplete: false,
   capturedMediaSizeBytes: 0,
   clearCacheOnComplete: false,
@@ -40,133 +44,75 @@ const EMPTY_TOOLKIT_STATE: EmbeddedBrowserCatchToolkitState = {
   selectorWarning: '',
   selectorRule: '',
   streamCount: 0,
-  trimExtraMediaHeaders: true,
+  trimExtraMediaHeaders: false,
   videoResourceKey: '',
   videoSizeBytes: 0,
 };
 
-export function useEmbeddedBrowserCatchToolkit(
-  activeTabId: string | null,
-  enabled: boolean,
-) {
+export function useEmbeddedBrowserCatchToolkit(tabId: string) {
   const [loading, setLoading] = React.useState(false);
   const [state, setState] = React.useState<EmbeddedBrowserCatchToolkitState>(EMPTY_TOOLKIT_STATE);
-  const mutationCountRef = React.useRef(0);
+  const mutations = React.useRef(0);
+  const revision = React.useRef(0);
 
-  const refresh = React.useCallback(async (options?: { force?: boolean }) => {
-    if (!activeTabId || !enabled) {
-      setState(EMPTY_TOOLKIT_STATE);
-      return EMPTY_TOOLKIT_STATE;
-    }
-    const nextState = await getEmbeddedBrowserCatchToolkitState(activeTabId);
-    if (!nextState) {
-      if (options?.force || mutationCountRef.current === 0) {
-        setState(EMPTY_TOOLKIT_STATE);
-      }
-      return EMPTY_TOOLKIT_STATE;
-    }
-    if (options?.force || mutationCountRef.current === 0) {
-      setState(nextState);
-    }
-    return nextState;
-  }, [activeTabId, enabled]);
+  const refresh = React.useCallback(async () => {
+    const request = ++revision.current;
+    const next = await getEmbeddedBrowserCatchToolkitState(tabId);
+    if (request === revision.current) setState(next ?? EMPTY_TOOLKIT_STATE);
+  }, [tabId]);
 
   React.useEffect(() => {
-    void refresh().catch(() => undefined);
+    let reading = false;
+    const poll = async () => {
+      if (reading || mutations.current > 0) return;
+      reading = true;
+      try {
+        await refresh();
+      } catch {
+        // Navigation may temporarily detach the guest. Keep the last known state until the next poll.
+      } finally {
+        reading = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => window.clearInterval(timer);
   }, [refresh]);
 
-  React.useEffect(() => {
-    if (!activeTabId || !enabled) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void refresh().catch(() => undefined);
-    }, 1500);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [activeTabId, enabled, refresh]);
-
-  const updateState = React.useCallback(async (payload: Partial<EmbeddedBrowserCatchToolkitState>) => {
-    if (!activeTabId || !enabled) {
-      return EMPTY_TOOLKIT_STATE;
-    }
-    mutationCountRef.current += 1;
+  const perform = async <T,>(action: (tabId: string) => Promise<T>) => {
+    mutations.current++;
+    revision.current++;
     setLoading(true);
     try {
-      const nextState = await updateEmbeddedBrowserCatchToolkitState(activeTabId, payload);
-      if (!nextState) {
-        setState(EMPTY_TOOLKIT_STATE);
-        return EMPTY_TOOLKIT_STATE;
-      }
-      setState(nextState);
-      return nextState;
+      return await action(tabId);
     } finally {
-      mutationCountRef.current = Math.max(0, mutationCountRef.current - 1);
-      setLoading(false);
+      mutations.current--;
+      setLoading(mutations.current > 0);
     }
-  }, [activeTabId, enabled]);
+  };
 
-  const clearCache = React.useCallback(async () => {
-    if (!activeTabId || !enabled) {
-      return false;
-    }
-    mutationCountRef.current += 1;
-    setLoading(true);
-    try {
-      const success = await clearEmbeddedBrowserCatchMediaCache(activeTabId);
-      await refresh({ force: true });
-      return success;
-    } finally {
-      mutationCountRef.current = Math.max(0, mutationCountRef.current - 1);
-      setLoading(false);
-    }
-  }, [activeTabId, enabled, refresh]);
+  const updateState = (payload: Partial<EmbeddedBrowserCatchToolkitState>) => perform(async tabId => {
+    const next = await updateEmbeddedBrowserCatchToolkitState(tabId, payload);
+    if (!next) throw new Error();
+    setState(next);
+    return next;
+  });
 
-  const performExport = React.useCallback(async <T,>(operation: (tabId: string) => Promise<T>) => {
-    if (!activeTabId || !enabled) return null;
-    mutationCountRef.current += 1;
-    setLoading(true);
-    try {
-      const result = await operation(activeTabId);
-      await refresh({ force: true });
-      return result;
-    } finally {
-      mutationCountRef.current -= 1;
-      setLoading(mutationCountRef.current > 0);
-    }
-  }, [activeTabId, enabled, refresh]);
-
-  const mergeCapturedMedia = (videoResourceId: string, audioResourceId: string) =>
-    performExport(tabId => mergeEmbeddedBrowserCapturedMseResources(tabId, { videoResourceId, audioResourceId }));
-
-  const saveCapturedMedia = (resourceId: string) =>
-    performExport(tabId => localSaveDeliveryAdapter.run(tabId, { resourceId }));
-
-  const restartCapture = React.useCallback(async () => {
-    if (!activeTabId || !enabled) {
-      return false;
-    }
-    mutationCountRef.current += 1;
-    setLoading(true);
-    try {
-      const success = await restartEmbeddedBrowserCatchMediaCapture(activeTabId);
-      await refresh({ force: true });
-      return success;
-    } finally {
-      mutationCountRef.current = Math.max(0, mutationCountRef.current - 1);
-      setLoading(false);
-    }
-  }, [activeTabId, enabled, refresh]);
+  const performAndRefresh = <T,>(action: (tabId: string) => Promise<T>) => perform(async tabId => {
+    const result = await action(tabId);
+    // A delayed poll must not undo the state change or mask a completed export.
+    await refresh().catch(() => undefined);
+    return result;
+  });
 
   return {
-    clearCache,
-    enabled: Boolean(activeTabId && enabled),
+    clearCache: () => performAndRefresh(clearEmbeddedBrowserCatchMediaCache),
     loading,
-    mergeCapturedMedia,
-    refresh,
-    restartCapture,
-    saveCapturedMedia,
+    mergeCapturedMedia: (videoResourceId: string, audioResourceId: string) => performAndRefresh(
+      tabId => mergeEmbeddedBrowserCapturedMseResources(tabId, { videoResourceId, audioResourceId })),
+    pickPlayer: (picking: boolean) => performAndRefresh(tabId => pickEmbeddedBrowserCatchMediaPlayer(tabId, picking)),
+    restartCapture: () => performAndRefresh(restartEmbeddedBrowserCatchMediaCapture),
+    saveCapturedMedia: (resourceId: string) => performAndRefresh(tabId => localSaveDeliveryAdapter.run(tabId, { resourceId })),
     state,
     updateState,
   };

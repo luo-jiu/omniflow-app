@@ -571,28 +571,7 @@ type EmbeddedBrowserCapturedResourceMergeResponse = {
   outputPath?: string;
 };
 
-type EmbeddedBrowserCatchToolkitState = {
-  audioResourceKey: string;
-  audioSizeBytes: number;
-  autoSeekToBufferedEnd: boolean;
-  autoDownloadOnComplete: boolean;
-  capturedMediaSizeBytes: number;
-  clearCacheOnComplete: boolean;
-  currentFileName: string;
-  isCaptureComplete: boolean;
-  manualFileName: string;
-  primaryResourceKey: string;
-  regexWarning: string;
-  regexRule: string;
-  restartAlwaysFromBeginning: boolean;
-  saveEveryGigabyte: boolean;
-  selectorWarning: string;
-  selectorRule: string;
-  streamCount: number;
-  trimExtraMediaHeaders: boolean;
-  videoResourceKey: string;
-  videoSizeBytes: number;
-};
+type EmbeddedBrowserCatchToolkitState = import('./service/embeddedBrowserCatchToolkitPageBridge').EmbeddedBrowserCatchToolkitStatePayload;
 
 type BrowserWorkspaceHost = import('../src/shared/browser-workspace-host').BrowserWorkspaceHost;
 
@@ -827,6 +806,7 @@ interface Window {
     clearCatchMediaCache: (tabId: string) => Promise<boolean>;
     clearCacheAndReload: (tabId: string) => Promise<boolean>;
     resetPageStorageAndReload: (tabId: string) => Promise<boolean>;
+    pickCatchMediaPlayer: (tabId: string, picking?: boolean) => Promise<boolean>;
     restartCatchMediaCapture: (tabId: string) => Promise<boolean>;
     openMappedFile: (tabId: string, pageUrl: string, sourceUrl: string, fileName: string, host?: BrowserWorkspaceHost) => Promise<void>;
     resolveFavicon: (payload: { iconUrl?: string; pageUrl?: string }) => Promise<{

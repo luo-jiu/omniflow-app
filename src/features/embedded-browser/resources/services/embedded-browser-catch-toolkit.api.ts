@@ -8,7 +8,7 @@ function assertDesktopSupport() {
 
 export async function getEmbeddedBrowserCatchToolkitState(tabId: string) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.getCatchToolkitState(tabId) as Promise<EmbeddedBrowserCatchToolkitState | null>;
+  return window.electronEmbeddedBrowser.getCatchToolkitState(tabId);
 }
 
 export async function updateEmbeddedBrowserCatchToolkitState(
@@ -16,7 +16,7 @@ export async function updateEmbeddedBrowserCatchToolkitState(
   payload: Partial<EmbeddedBrowserCatchToolkitState>,
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.updateCatchToolkitState(tabId, payload) as Promise<EmbeddedBrowserCatchToolkitState | null>;
+  return window.electronEmbeddedBrowser.updateCatchToolkitState(tabId, payload);
 }
 
 export async function clearEmbeddedBrowserCatchMediaCache(tabId: string) {
@@ -27,4 +27,9 @@ export async function clearEmbeddedBrowserCatchMediaCache(tabId: string) {
 export async function restartEmbeddedBrowserCatchMediaCapture(tabId: string) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.restartCatchMediaCapture(tabId) as Promise<boolean>;
+}
+
+export async function pickEmbeddedBrowserCatchMediaPlayer(tabId: string, picking: boolean) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.pickCatchMediaPlayer(tabId, picking);
 }

@@ -56,6 +56,12 @@ function normalizeCatchToolkitStatePayload(
   return {
     audioResourceKey: payload.audioResourceKey,
     audioSizeBytes: payload.audioSizeBytes,
+    muteWhileAutoSeeking: payload.muteWhileAutoSeeking !== false,
+    playerCandidateCount: typeof payload.playerCandidateCount === 'number' && Number.isSafeInteger(payload.playerCandidateCount) && payload.playerCandidateCount >= 0
+      ? payload.playerCandidateCount : 0,
+    playerCandidatesPending: payload.playerCandidatesPending === true,
+    playerTargetStatus: payload.playerTargetStatus && ['idle', 'waiting', 'picking', 'picked', 'locked', 'released'].includes(payload.playerTargetStatus)
+      ? payload.playerTargetStatus : 'idle',
     autoSeekToBufferedEnd: payload.autoSeekToBufferedEnd,
     autoDownloadOnComplete: payload.autoDownloadOnComplete,
     capturedMediaSizeBytes: payload.capturedMediaSizeBytes,
@@ -73,7 +79,7 @@ function normalizeCatchToolkitStatePayload(
       mediaSourceHooked: payload.diagnostics.mediaSourceHooked,
       sourceBufferCount: payload.diagnostics.sourceBufferCount,
     },
-      isCaptureComplete: payload.isCaptureComplete,
+    isCaptureComplete: payload.isCaptureComplete,
     manualFileName: payload.manualFileName,
     primaryResourceKey: payload.primaryResourceKey,
     regexWarning: payload.regexWarning,
@@ -109,9 +115,10 @@ export async function updateEmbeddedBrowserCatchToolkitState(
 export async function runEmbeddedBrowserCatchToolkitAction(
   executeScript: EmbeddedBrowserPageScriptExecutor,
   action: 'clearCatchMediaCache' | 'restartCatchMediaCapture',
+  expectedInstalledAt?: number,
 ) {
   const result = await executeScript(
-    createEmbeddedBrowserCatchToolkitActionScript(action),
+    createEmbeddedBrowserCatchToolkitActionScript(action, expectedInstalledAt),
   )
   return Boolean(result)
 }

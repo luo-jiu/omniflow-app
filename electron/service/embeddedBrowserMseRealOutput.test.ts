@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 import { installMsePageAdapter, type InstallMsePageAdapterInput } from './embedded-browser/capture/adapters/mse-page'
+import { writeMseSpoolSnapshot } from './embedded-browser/processing/mse-spool'
 import { installMseRuntime } from './embedded-browser/cat-catch-port/mse/runtime'
 
 import {
@@ -90,7 +91,7 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real MSE output', 
         emitControl(event) {
           const key = String(event.resourceKey)
           if (event.event === 'mse-flush') {
-            const data = event.trimBeforeHeader ? [] : spooled.get(key) || []
+            const data = spooled.get(key) || []
             data.push(Buffer.from(String(event.base64), 'base64'))
             spooled.set(key, data)
           }
@@ -169,6 +170,33 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real MSE output', 
         await mergeEmbeddedBrowserResourceTracks({ ffmpegPath: ffmpegPath!, outputPath,
           video: { fileName: 'video.mp4', filePath: vPath }, audio: { fileName: 'audio.mp4', filePath: aPath } })
         await expectMseOutput(outputPath)
+
+        // A new period can supply another init for each track. Even with
+        // last-segment export enabled, automatic backups retain both periods.
+        for (let index = 0; index < Math.max(video.length, audio.length); index++) {
+          if (video[index]) v.appendBuffer(Uint8Array.from(video[index]).buffer)
+          if (audio[index]) a.appendBuffer(Uint8Array.from(audio[index]).buffer)
+        }
+        player.endOfStream()
+        const full = multi.outputs[multi.outputs.length - 1]
+        const saved = []
+        for (const [index, track] of multi.adapter.runtime.getSnapshot().streams.entries()) {
+          const onePeriod = Buffer.concat(index ? audio : video)
+          expect(full.files[index]).toEqual(Buffer.concat([onePeriod, onePeriod]))
+          const key = 'mse-stream:' + track.streamId
+          const selection = await multi.adapter.readResource(key)
+          expect(selection).toMatchObject({ mseExportOffset: onePeriod.length, spoolBytes: onePeriod.length * 2 })
+          const source = path.join(dir, index + '-full.mp4')
+          const output = path.join(dir, index + '-last.mp4')
+          await writeFile(source, full.files[index])
+          await writeMseSpoolSnapshot(source, output, full.files[index].length, Buffer.alloc(0), Number(selection!.mseExportOffset))
+          expect(await readFile(output)).toEqual(onePeriod)
+          expect(await readFile(source)).toEqual(full.files[index])
+          saved.push({ fileName: track.streamId + '.mp4', filePath: output, mseReinitialized: true, mseExportOffset: onePeriod.length })
+        }
+        const selectedOutput = path.join(dir, 'selected-period.mp4')
+        await mergeEmbeddedBrowserResourceTracks({ ffmpegPath: ffmpegPath!, outputPath: selectedOutput, video: saved[0], audio: saved[1] })
+        await expectMseOutput(selectedOutput)
       } finally { multi.adapter.dispose() }
     } finally { await rm(dir, { recursive: true, force: true }) }
   })

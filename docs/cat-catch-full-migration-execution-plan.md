@@ -73,7 +73,7 @@ OmniFlow 不运行 Cat Catch 浏览器扩展，而是把与产品目标相关的
 - production page adapter 按固定 XHR/fetch/TextDecoder/root-string 分支顺序组合 runtime、document session 与 page helper，负责 DOMContentLoaded 调度、generated resource 物化和 nested Worker observation 回放；只有一套 Deep hooks。
 - generated-resource page owner 接管 signature 去重、Blob/base64 bytes、文件名和 open/export/read，并把非自身 key 委托给 MSE handler；production probe 能从 main-owned resource key 读回 Cat Catch 归一化 manifest bytes。
 - production MSE 已切到 `cat-catch-port/mse/runtime.ts` + `capture/adapters/mse-page.ts` 的唯一 page owner；runtime 持有 MediaSource/SourceBuffer 观察、per-track retention、flush/reset 和 drain，adapter 负责页面动作、文件名/Blob、bounded auto-restart polling 与 probe relay。`processing/mse-spool.ts#MseSpoolStore` 持有 main 临时文件、预算、TTL 和导航/tab/process 生命周期清理；已 flush 的轨道在 main 下载路径中逐轨读取。自动完成动作在 main 侧优先合并音视频，再通过 embedded-browser staging root 发布标准下载完成事件，renderer 不再执行第二次自动保存。纯 runtime、spool lifecycle、relay authorization、synthetic output contract、条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe output、失败 partial output 清理、零退出非空文件校验和 production probe characterization 均已有证据，MSE unit 已关闭；资料库交付、应用重启恢复和 crash quarantine 仍由 output-integration 独立负责。
-- Catch Toolkit 的八项产品偏好由 production page-origin owner 持有，固定 `"checked"`、空字符串删除、selector/regex 验证、重载恢复、新 origin 重置和 storage 被阻止时的内存降级；既有 get/update bridge 使用该 owner，并只向 MSE actions 同步运行投影。
+- Catch Toolkit 的产品偏好由 production page-origin owner 持有，固定 `"checked"`、空字符串删除、selector/regex 验证、重载恢复、新 origin 重置和 storage 被阻止时的内存降级；既有 get/update bridge 使用该 owner，并只向 MSE actions 同步运行投影。
 - discovery 已从一次性 helper 收敛为可序列化 document session，跨 JSON/fetch/XHR 观察保留 emitted/base/pending 状态；相对 manifest 可以在后续 hook 才出现媒体 URL 时按新 base 回放，一次性 `discoverResources` 只保留为测试和兼容 facade。
 - 网络捕捉由 production `EmbeddedBrowserCaptureRuntime` 唯一注册 `onSendHeaders -> onResponseStarted -> terminal cleanup`，旧 `onCompleted` 识别 bridge 已删除。
 - request context 由 main-only bounded vault 持有容量、TTL、owner 和 purpose；renderer 只接收 header capability，不接收 Cookie/Authorization 值。
@@ -367,11 +367,15 @@ tools/cat-catch-lab/fixtures/<fixture-id>/
 
 ### 13.2 从网页播放取得缓存
 
-「缓存捕捉」采集网页播放器写入 MediaSource 的媒体字节，适用于在网页上播放的内容。已加载页面首次启用会重载，以便在播放器创建缓冲区前开始监听。返回列表、隐藏侧栏、重新进入已有会话只切换展示。同文档暂停后保留轨道，继续捕捉从新的追加开始；暂停期间写入的字节需要重播才能取得。[启停与文档切换](../electron/service/embeddedBrowserMainController.ts)
+「缓存捕捉」采集网页播放器写入 MediaSource 的媒体字节，适用于在网页上播放的内容。已加载页面首次启用会重载，以便在播放器创建缓冲区前开始监听。返回列表、隐藏侧栏、重新进入已有会话只切换展示。同文档暂停后保留轨道，继续捕捉从下一次追加开始。要补录之前的内容，需要网页再次写入这些字节，单纯回拨播放时间可能直接复用已有缓冲。[启停与文档切换](../electron/service/embeddedBrowserMainController.ts)
 
-普通捕获、缓存捕捉和可选深度搜索分别启停。清空普通列表保留缓存，清空缓存保留普通资源。缓存视图从等待播放变为显示各播放器的轨道和累计字节。每条原轨可单独预览和保存。内存中的小轨在来源页内播放，已写入临时文件的轨道可交给本机播放器。同一播放器有多条候选音轨或视频轨时由用户选择，再用 FFmpeg 合并。停止后仍可保存。重抓、清理和侧栏的网页重载操作在涉及已收数据时给出提示。旧缓存绑定来源文档，离开网页、关闭标签或网页崩溃前需先保存需要的内容。[缓存侧栏](../src/features/embedded-browser/resources/components/EmbeddedBrowserCatchToolkitCard.tsx)
+普通捕获、缓存捕捉和可选深度搜索分别启停。清空普通列表保留缓存，清空缓存保留普通资源。缓存视图从等待播放变为显示各播放器的轨道和累计字节。每条原轨可单独预览和保存。内存中的小轨在来源页内播放，已写入临时文件的轨道可交给本机播放器。同一播放器有多条候选音轨或视频轨时由用户选择，再用 FFmpeg 合并。停止后仍可保存。「从头播放」保留轨道，清理数据有独立确认。旧缓存绑定来源文档，离开网页、关闭标签或网页崩溃前需先保存需要的内容。[缓存侧栏](../src/features/embedded-browser/resources/components/EmbeddedBrowserCatchToolkitCard.tsx)
 
 保存后的清理以输出成功为条件，取消、失败及保存期间新收到的数据应能继续导出。每 1 GB 保存时，单轨 fMP4 在可独立解码的片段边界切分并带上初始化信息；无法确认边界、分离音视频轨或其他容器保存累计快照。结束时补最后一份。自动保存、跳至缓冲尾和重复文件头处理使用同一套页面捕获与主进程暂存机制。[页面缓冲操作](../electron/service/embedded-browser/capture/adapters/mse-page.ts)
+
+开启自动跳转后，主进程统计当前标签页各文档中可见的播放器。唯一候选自动锁定，多候选时点网页中的视频画面，或取消选择。锁定期间滚动信息流不会切换目标。只在当前连续缓冲段内向前跳，留出约 5 秒给播放器继续加载。临时静音默认开启，手动开声后遵循用户选择，保存的音轨保持原样。「从头播放」只回拨选中的播放器，并在确认已回到开头且正在播放后提示成功。锁定控制哪个画面和选择导出哪组轨道是两个操作，同一个 MediaSource 里先后出现的广告与正片仍可能属于同组。[跨文档选择](../electron/service/embedded-browser/orchestration/buffered-player-target.ts) · [播放控制](../electron/service/embedded-browser/capture/adapters/mse-player-control.ts)
+
+默认导出保留所有已捕捉字节。有多次初始化时，可以选择「仅导出最后一段」。该选项只改变导出范围，原轨预览和每 GB 备份仍可取得完整数据。只保存了末段时，即使启用了保存后清理，也保留原轨供再次导出。包含多个文件头的原轨可能有重复时间轴，手动合并或转码会提示先选择末段或保存原始轨道。[落盘和快照](../electron/service/embedded-browser/processing/mse-spool.ts)
 
 ### 13.3 验收与复测
 

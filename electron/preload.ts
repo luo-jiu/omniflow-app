@@ -797,26 +797,11 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     url: string;
   }) => ipcRenderer.invoke('embedded-browser:resource:preview', tabId, payload),
   getCatchToolkitState: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:get-state', tabId),
-  updateCatchToolkitState: (tabId: string, payload: {
-    autoSeekToBufferedEnd?: boolean;
-    autoDownloadOnComplete?: boolean;
-    capturedMediaSizeBytes?: number;
-    clearCacheOnComplete?: boolean;
-    currentFileName?: string;
-    isCaptureComplete?: boolean;
-    manualFileName?: string;
-    regexWarning?: string;
-    regexRule?: string;
-    restartAlwaysFromBeginning?: boolean;
-    saveEveryGigabyte?: boolean;
-    selectorWarning?: string;
-    selectorRule?: string;
-    streamCount?: number;
-    trimExtraMediaHeaders?: boolean;
-  }) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:update-state', tabId, payload),
+  updateCatchToolkitState: (tabId: string, payload: Partial<import('./service/embedded-browser/cat-catch-port/deep-search/toolkit-state').CatchToolkitPreferences>) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:update-state', tabId, payload),
   clearCatchMediaCache: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:clear-cache', tabId),
   clearCacheAndReload: (tabId: string) => ipcRenderer.invoke('embedded-browser:clear-cache-reload', tabId),
   resetPageStorageAndReload: (tabId: string) => ipcRenderer.invoke('embedded-browser:reset-page-storage', tabId),
+  pickCatchMediaPlayer: (tabId: string, picking = true) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:pick-player', tabId, picking),
   restartCatchMediaCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:restart', tabId),
   mergeCapturedMseResources: (tabId: string, payload: {
     audioResourceId?: string;

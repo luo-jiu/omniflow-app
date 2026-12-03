@@ -66,6 +66,20 @@ describe('EmbeddedBrowser MSE merge output handoff', () => {
     spawnMock.mockReset()
   })
 
+  it('refuses to process an untrimmed track with repeated initialization headers', async () => {
+    const merge = createMergeRequest('unused.mp4')
+    await expect(mergeEmbeddedBrowserResourceTracks({
+      ...merge,
+      audio: { ...merge.audio, mseReinitialized: true },
+    })).rejects.toThrow('MSE_MULTIPLE_INITIALIZATIONS')
+    const transcode = createTranscodeRequest('unused.mp4')
+    await expect(transcodeEmbeddedBrowserResource({
+      ...transcode,
+      resource: { ...transcode.resource, mseReinitialized: true, mseExportOffset: 0 },
+    })).rejects.toThrow('MSE_MULTIPLE_INITIALIZATIONS')
+    expect(spawnMock).not.toHaveBeenCalled()
+  })
+
   it('mse.merge-failure-cleans-partial-output', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-mse-merge-failure-test-'))
     const outputPath = path.join(directory, 'partial.mp4')

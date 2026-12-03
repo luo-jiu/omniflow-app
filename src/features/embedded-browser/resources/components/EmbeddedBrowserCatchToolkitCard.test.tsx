@@ -1,0 +1,77 @@
+import TestRenderer, { act } from 'react-test-renderer';
+import { afterEach, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@/shared/i18n/react';
+import { createCatchToolkitState } from '../../../../../electron/service/embedded-browser/cat-catch-port/deep-search/toolkit-state';
+import type { EmbeddedBrowserCatchToolkitState } from '../types';
+import EmbeddedBrowserCatchToolkitCard from './EmbeddedBrowserCatchToolkitCard';
+
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { success: vi.fn(), error: vi.fn() } }));
+
+let view: TestRenderer.ReactTestRenderer;
+afterEach(() => {
+  act(() => view?.unmount());
+  vi.unstubAllGlobals();
+});
+
+it('guides player selection, respects a mute opt-out, and only confirms clearing the buffer', async () => {
+  let state: EmbeddedBrowserCatchToolkitState = {
+    ...createCatchToolkitState().getState(),
+    audioResourceKey: '', audioSizeBytes: 0, capturedMediaSizeBytes: 500,
+    currentFileName: 'episode', isCaptureComplete: false, primaryResourceKey: '',
+    streamCount: 1, videoResourceKey: 'mse-stream:1', videoSizeBytes: 500,
+    playerCandidateCount: 2, playerTargetStatus: 'idle',
+    diagnostics: { appendBufferCount: 1, frameUrl: '', hookErrors: 0, installedAt: 1, lastAppendAt: 1,
+      lastError: '', mediaSourceAvailable: true, mediaSourceHooked: true, sourceBufferCount: 1 },
+  };
+  let poll!: () => Promise<void>;
+  const bridge = {
+    getCatchToolkitState: vi.fn(async () => state),
+    updateCatchToolkitState: vi.fn(async (_tab: string, change: Partial<EmbeddedBrowserCatchToolkitState>) => {
+      state = { ...state, ...change };
+      if (change.autoSeekToBufferedEnd) state.playerTargetStatus = 'picking';
+      return state;
+    }),
+    pickCatchMediaPlayer: vi.fn(async (_tab: string, picking: boolean) => { state = { ...state, playerTargetStatus: picking ? 'picking' : 'released' }; return true; }),
+    restartCatchMediaCapture: vi.fn(async () => true), clearCatchMediaCache: vi.fn(async () => true),
+  };
+  vi.stubGlobal('window', {
+    setInterval: (update: typeof poll) => { poll = update; return 1; }, clearInterval: vi.fn(),
+    electronEmbeddedBrowser: bridge,
+  });
+  await act(async () => {
+    view = TestRenderer.create(<I18nProvider locale="en-US">
+      <EmbeddedBrowserCatchToolkitCard active disabled={false} resources={[]} tabId="tab-a" />
+    </I18nProvider>);
+  });
+  const button = (label: string) => view.root.findByProps({ children: label, type: 'button' });
+  const toggle = (text: string) => view.root.find(node => node.type === 'label' &&
+    node.findAll(child => child.type === 'span' && child.children.includes(text)).length === 1).findByType('input');
+  const click = async (label: string) => { await act(async () => { button(label).props.onClick(); }); };
+  expect(button('Play from start').props.disabled).toBe(true);
+  expect(toggle('Export only the last segment').props.checked).toBe(false);
+  await act(async () => { toggle('Skip ahead through buffered media').props.onChange({ target: { checked: true } }); });
+  expect(view.root.findByProps({ role: 'status' }).children).toEqual(['Click the player you want to control on the page.']);
+  expect(toggle('Mute the player while skipping ahead').props.checked).toBe(true);
+
+  let finishOldPoll!: (old: EmbeddedBrowserCatchToolkitState) => void;
+  const old = state;
+  bridge.getCatchToolkitState.mockImplementationOnce(() => new Promise(resolve => { finishOldPoll = resolve; }));
+  poll();
+  await act(async () => { toggle('Mute the player while skipping ahead').props.onChange({ target: { checked: false } }); });
+  await act(async () => { finishOldPoll(old); });
+  expect(toggle('Mute the player while skipping ahead').props.checked).toBe(false);
+  state = { ...state, playerTargetStatus: 'locked' };
+  await act(async () => { poll(); });
+  await click('Play from start');
+  expect(bridge.restartCatchMediaCapture).toHaveBeenCalledWith('tab-a');
+  expect(bridge.clearCatchMediaCache).not.toHaveBeenCalled();
+  await click('Change player');
+  expect(bridge.pickCatchMediaPlayer).toHaveBeenCalledWith('tab-a', true);
+  await click('Cancel selection');
+  expect(bridge.pickCatchMediaPlayer).toHaveBeenCalledWith('tab-a', false);
+  expect(view.root.findByProps({ role: 'status' }).children).toEqual(['Player control stopped. Choose a player to continue.']);
+  expect(button('Play from start').props.disabled).toBe(true);
+  await click('Clear page buffer');
+  expect(view.root.findByProps({ className: 'resource-toolkit-confirm' })).toBeDefined();
+  expect(bridge.clearCatchMediaCache).not.toHaveBeenCalled();
+});

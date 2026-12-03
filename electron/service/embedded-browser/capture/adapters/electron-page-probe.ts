@@ -49,7 +49,7 @@ type ActiveDocumentRoute = BoundPageProbeDocument & {
   navigationGeneration: number
 }
 
-const supportedControlEvents = new Set(['mse-complete', 'mse-flush', 'mse-reset', 'mse-save'])
+const supportedControlEvents = new Set(['mse-complete', 'mse-flush', 'mse-reset', 'mse-save', 'mse-player-change'])
 
 function normalizeTabId(value: unknown) {
   const tabId = String(value ?? '').trim()

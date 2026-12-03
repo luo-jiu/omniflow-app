@@ -28,6 +28,7 @@ import {
   formatBytes,
   formatResourceTitle,
   mergeCapturedResources,
+  formatCaptureProcessingError,
   transcodeCapturedResource,
 } from '@/features/embedded-browser/resources/services/embedded-browser-resource-panel-actions';
 import {
@@ -487,7 +488,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       if (outputTarget && !outputProduced) {
         await outputTarget.cleanupOutputDirectory();
       }
-      Toast.error(((outputProduced || locale === 'zh-CN') && error?.message) || t('capture.panel.mergeFailed'));
+      Toast.error((outputProduced && error?.message) || formatCaptureProcessingError(error?.message, locale, t('capture.panel.mergeFailed')));
     } finally {
       setMerging(false);
     }
@@ -541,7 +542,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       if (outputTarget && !outputProduced) {
         await outputTarget.cleanupOutputDirectory();
       }
-      Toast.error(((outputProduced || locale === 'zh-CN') && error?.message) || t('capture.feedback.convertFailed'));
+      Toast.error((outputProduced && error?.message) || formatCaptureProcessingError(error?.message, locale, t('capture.feedback.convertFailed')));
     } finally {
       setTranscoding(false);
     }

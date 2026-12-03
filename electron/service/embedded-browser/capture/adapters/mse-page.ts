@@ -5,10 +5,13 @@ import {
   type MseRuntime,
   type MseStreamSnapshot,
 } from '../../cat-catch-port/mse/runtime'
+import { createMsePlayerControl } from './mse-player-control'
+import type { PlayerTargetMode } from '../../../embeddedBrowserCatchToolkitPageBridge'
 
 type MsePageToolkitPreferences = {
   autoDownloadOnComplete: boolean
   autoSeekToBufferedEnd: boolean
+  muteWhileAutoSeeking?: boolean
   clearCacheOnComplete: boolean
   manualFileName: string
   regexRule: string
@@ -26,7 +29,7 @@ type MsePageHostProbe = {
   getCatchToolkitState?: () => Record<string, unknown>
   openResource?: (resourceKey: string) => boolean
   readResource?: (resourceKey: string) => Promise<Record<string, unknown> | null>
-  restartCatchMediaCapture?: () => boolean
+  restartCatchMediaCapture?: () => boolean | Promise<boolean>
 }
 
 type MsePageScope = typeof globalThis & {
@@ -37,14 +40,15 @@ export type MsePageAdapter = {
   clear: (groupId?: string) => boolean
   clearSavedTracks: (tracks: { resourceKey: string; revision: number }[], force?: boolean) => void
   dispose: () => void
-  ensureTrackedMediaObserver: () => void
+  syncPlayerPreferences: () => void
   exportResource: (resourceKey: string) => boolean
   getState: () => Record<string, unknown>
   isDisposed: () => boolean
+  setPlayerTargetMode: (mode: PlayerTargetMode) => boolean
   setCaptureEnabled: (enabled: boolean) => void
   publishTracks: () => void
   readResource: (resourceKey: string) => Promise<Record<string, unknown> | null>
-  restart: () => boolean
+  restart: () => boolean | Promise<boolean>
   runtime: MseRuntime
 }
 
@@ -64,7 +68,10 @@ export type InstallMsePageAdapterInput = {
 }
 
 /** Thin page adapter for the fixed Cat Catch MSE runtime. */
-export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePageAdapter {
+export function installMsePageAdapter(
+  input: InstallMsePageAdapterInput,
+  createPlayerControl = createMsePlayerControl,
+): MsePageAdapter {
   const adapterSentinel = '__OMNIFLOW_CAT_CATCH_MSE_PAGE_ADAPTER_V1__'
   // Keep each console relay small enough to serialize within a frame during playback.
   const flushThresholdBytes = 512 * 1024
@@ -78,12 +85,6 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
 
   const blobUrls = new Map<string, string>()
   const lastReports = new Map<string, { bufferCount: number; mseComplete: boolean; totalBytes: number }>()
-  const restartTimers = new Map<HTMLMediaElement, {
-    expiryTimer: ReturnType<typeof input.scope.setTimeout>
-    pollTimer: ReturnType<typeof input.scope.setInterval>
-  }>()
-  const trackedMediaElements = new WeakSet<HTMLMediaElement>()
-  const restartedMediaElements = new WeakSet<HTMLMediaElement>()
   let disposed = false
   let lastAppendAt = 0
   let lastError = ''
@@ -92,7 +93,9 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
   const pendingCuts = new Set<string>()
   const spooled = new Map<string, { size: number; revision: number }>()
   const lastFlushSizes = new Map<string, number>()
-  let observer: MutationObserver | null = null
+  const playerControl = createPlayerControl(input.scope, input.document, input.preferences, () => {
+    if (captureEnabled && !disposed) input.emitControl({ event: 'mse-player-change' })
+  })
 
   const createResourceKey = (streamId: string) => `mse-stream:${streamId}`
   const resolveStreamId = (resourceKey: string) => {
@@ -115,31 +118,6 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     } catch {
       // The document may already have released its URL registry.
     }
-  }
-  const getBytes = (chunk: ArrayBuffer) => new input.scope.Uint8Array(chunk)
-  const isHeaderChunk = (chunk: ArrayBuffer) => {
-    const data = getBytes(chunk)
-    return (
-      data.length > 8
-      && data[4] === 0x66
-      && data[5] === 0x74
-      && data[6] === 0x79
-      && data[7] === 0x70
-    ) || (
-      data.length > 4
-      && data[0] === 0x1A
-      && data[1] === 0x45
-      && data[2] === 0xDF
-      && data[3] === 0xA3
-    )
-  }
-  const normalizeBuffers = (buffers: ArrayBuffer[]) => {
-    if (!input.preferences.trimExtraMediaHeaders || buffers.length <= 1) return buffers
-    let lastHeaderIndex = -1
-    buffers.forEach((chunk, index) => {
-      if (isHeaderChunk(chunk)) lastHeaderIndex = index
-    })
-    return lastHeaderIndex > 0 ? buffers.slice(lastHeaderIndex) : buffers
   }
   const emitStream = (stream: MseStreamSnapshot) => {
     input.emitCapture({
@@ -174,10 +152,9 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     emitStream(stream)
   }
   const flushToMain = (event: MseFlushEvent) => {
-    const chunks = normalizeBuffers(event.chunks)
+    const chunks = event.chunks
     const combined = chunks.length === 1 ? chunks[0] : input.combineArrayBuffers(chunks)
     if (!combined?.byteLength) return false
-    const trimBeforeHeader = input.preferences.trimExtraMediaHeaders && event.chunks.some(isHeaderChunk)
     const metadata = {
       capturedAt: Date.now(),
       event: 'mse-flush',
@@ -189,10 +166,10 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     }
     for (let offset = 0; offset < combined.byteLength; offset += flushThresholdBytes) {
       const part = combined.byteLength <= flushThresholdBytes ? combined : combined.slice(offset, offset + flushThresholdBytes)
-      input.emitControl({ ...metadata, base64: input.arrayBufferToBase64(part), trimBeforeHeader: offset === 0 && trimBeforeHeader })
+      input.emitControl({ ...metadata, spoolOffset: event.flushedBytes + offset, base64: input.arrayBufferToBase64(part) })
     }
     spooled.set(event.streamId, {
-      size: (trimBeforeHeader ? 0 : spooled.get(event.streamId)?.size || 0) + combined.byteLength,
+      size: event.flushedBytes + combined.byteLength,
       revision: event.revision,
     })
     return true
@@ -292,6 +269,8 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
       audioSizeBytes: audioStream?.totalBytes || 0,
       autoDownloadOnComplete: input.preferences.autoDownloadOnComplete,
       autoSeekToBufferedEnd: input.preferences.autoSeekToBufferedEnd,
+      muteWhileAutoSeeking: input.preferences.muteWhileAutoSeeking !== false,
+      ...playerControl.getState(),
       capturedMediaSizeBytes: snapshot.totalBytes,
       clearCacheOnComplete: input.preferences.clearCacheOnComplete,
       currentFileName: input.resolveFileName(),
@@ -322,15 +301,14 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     }
   }
   const createBlobUrl = (streamId: string) => {
-    const currentUrl = blobUrls.get(streamId)
-    if (currentUrl) return currentUrl
+    revokeBlobUrl(streamId)
     const stream = getStream(streamId)
     const buffers = runtime.readStream(streamId)
     if (!stream || !buffers?.length || stream.flushedBytes > 0) return ''
-    const blobUrl = input.scope.URL.createObjectURL(new input.scope.Blob(
-      normalizeBuffers(buffers),
-      { type: stream.mimeType },
-    ))
+    const original = new input.scope.Blob(buffers, { type: stream.mimeType })
+    const selected = input.preferences.trimExtraMediaHeaders && stream.lastHeaderOffset
+      ? original.slice(stream.lastHeaderOffset, undefined, stream.mimeType) : original
+    const blobUrl = input.scope.URL.createObjectURL(selected)
     blobUrls.set(streamId, blobUrl)
     reportStream(stream, true)
     return blobUrl
@@ -340,13 +318,15 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     const stream = getStream(streamId)
     const buffers = runtime.readStream(streamId)
     if (!stream || !buffers || (!buffers.length && !stream.flushedBytes)) return null
-    const combined = buffers.length ? input.combineArrayBuffers(normalizeBuffers(buffers)) : null
-    const prefix = input.preferences.trimExtraMediaHeaders && buffers.some(isHeaderChunk) ? undefined : spooled.get(streamId)
+    const combined = buffers.length ? input.combineArrayBuffers(buffers) : null
+    const prefix = spooled.get(streamId)
     return {
       base64: combined ? input.arrayBufferToBase64(combined) : '',
       mseRevision: stream.revision,
       spoolBytes: prefix?.size || 0,
       spoolRevision: prefix?.revision,
+      mseReinitialized: stream.lastHeaderOffset > 0,
+      mseExportOffset: input.preferences.trimExtraMediaHeaders ? stream.lastHeaderOffset : 0,
       fileName: streamFileName(stream),
       mimeType: stream.mimeType,
       resourceKey,
@@ -366,23 +346,6 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     anchor.remove()
     return true
   }
-  const clearRestartTimer = (element: HTMLMediaElement) => {
-    const timers = restartTimers.get(element)
-    if (!timers) return
-    input.scope.clearInterval(timers.pollTimer)
-    input.scope.clearTimeout(timers.expiryTimer)
-    restartTimers.delete(element)
-  }
-  const resetMediaElementForCapture = (element: HTMLMediaElement) => {
-    if (!captureEnabled || !input.preferences.restartAlwaysFromBeginning || restartedMediaElements.has(element)) return
-    restartedMediaElements.add(element)
-    clearRestartTimer(element)
-    try {
-      element.currentTime = 0
-    } catch {
-      // Some page-owned media elements reject programmatic seeking.
-    }
-  }
   const clear = (groupId?: string) => {
     const tracks = runtime.getSnapshot().streams.filter(track => !groupId || track.mseGroupId === groupId)
     for (const track of tracks) {
@@ -392,77 +355,6 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
     }
     return tracks.length > 0
   }
-  const attachMediaElement = (element: HTMLMediaElement) => {
-    if (!input.preferences.restartAlwaysFromBeginning) return
-    const pollTimer = input.scope.setInterval(() => {
-      if (!element.paused) resetMediaElementForCapture(element)
-    }, 500)
-    const expiryTimer = input.scope.setTimeout(() => {
-      clearRestartTimer(element)
-    }, 5000)
-    restartTimers.set(element, { expiryTimer, pollTimer })
-    element.addEventListener('play', () => {
-      resetMediaElementForCapture(element)
-    }, { once: true })
-  }
-  const attachProgressObserver = (element: HTMLMediaElement) => {
-    element.addEventListener('progress', () => {
-      if (!captureEnabled || !input.preferences.autoSeekToBufferedEnd) return
-      try {
-        if (!element.buffered?.length) return
-        const bufferedEnd = element.buffered.end(0)
-        const duration = Number.isFinite(element.duration) ? element.duration : 0
-        if (duration > 0 && bufferedEnd >= duration) return
-        const targetTime = Math.max(bufferedEnd - 5, 0)
-        if (Math.abs(element.currentTime - targetTime) > 1) element.currentTime = targetTime
-      } catch {
-        // Sparse buffer ranges can disappear while they are inspected.
-      }
-    })
-  }
-  const attachMediaObservers = (element: HTMLMediaElement) => {
-    if (trackedMediaElements.has(element)) return
-    trackedMediaElements.add(element)
-    attachProgressObserver(element)
-    attachMediaElement(element)
-  }
-  const ensureTrackedMediaObserver = () => {
-    if (!captureEnabled || !input.document || observer || typeof input.scope.MutationObserver === 'undefined') return
-    input.document.querySelectorAll('video, audio').forEach((node) => {
-      if (node instanceof input.scope.HTMLMediaElement) attachMediaObservers(node)
-    })
-    const target = input.document.body || input.document.documentElement
-    if (!target) return
-    observer = new input.scope.MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          if (!(node instanceof input.scope.Element)) continue
-          if (node instanceof input.scope.HTMLMediaElement) attachMediaObservers(node)
-          node.querySelectorAll('video, audio').forEach((child) => {
-            if (child instanceof input.scope.HTMLMediaElement) attachMediaObservers(child)
-          })
-        }
-      }
-    })
-    observer.observe(target, { childList: true, subtree: true })
-  }
-  const restart = () => {
-    if (!captureEnabled || !input.document) return false
-    let restarted = false
-    input.document.querySelectorAll('video, audio').forEach((node) => {
-      if (!(node instanceof input.scope.HTMLMediaElement)) return
-      try {
-        node.currentTime = 0
-        if (!restarted) clear()
-        restarted = true
-        void node.play().catch(() => undefined)
-      } catch {
-        // Ignore elements that cannot be controlled by the page runtime.
-      }
-    })
-    return restarted
-  }
-
   const adapter: MsePageAdapter = {
     clear,
     clearSavedTracks(tracks, force) {
@@ -480,38 +372,36 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
       if (disposed) return
       disposed = true
       captureEnabled = false
-      observer?.disconnect()
-      observer = null
-      for (const element of restartTimers.keys()) clearRestartTimer(element)
+      playerControl.setEnabled(false)
       for (const streamId of blobUrls.keys()) revokeBlobUrl(streamId)
       runtime.dispose()
       if (scopeRecord[adapterSentinel] === adapter) delete scopeRecord[adapterSentinel]
     },
-    ensureTrackedMediaObserver,
+    syncPlayerPreferences: () => { if (captureEnabled) playerControl.syncPreferences() },
     exportResource,
     getState: buildState,
     publishTracks() {
       for (const stream of runtime.getSnapshot().streams) reportStream(stream, true)
     },
     isDisposed: () => disposed,
+    setPlayerTargetMode: mode => (mode === 'off' || (captureEnabled && !disposed)) && playerControl.setMode(mode),
     setCaptureEnabled(enabled) {
-      if (disposed || captureEnabled === enabled) return
+      if (disposed) return
+      if (captureEnabled === enabled) {
+        if (enabled) playerControl.syncPreferences()
+        return
+      }
       captureEnabled = enabled
-      if (enabled) {
-        ensureTrackedMediaObserver()
-      } else {
+      playerControl.setEnabled(enabled)
+      if (!enabled) {
         // Publish the last few appends even when they fell below the regular update threshold.
         adapter.publishTracks()
-        observer?.disconnect()
-        observer = null
-        for (const element of restartTimers.keys()) clearRestartTimer(element)
       }
     },
     readResource,
-    restart,
+    restart: () => captureEnabled && playerControl.restart(),
     runtime,
   }
-  ensureTrackedMediaObserver()
   Object.defineProperty(scopeRecord, adapterSentinel, {
     configurable: true,
     value: adapter,
@@ -521,6 +411,7 @@ export function installMsePageAdapter(input: InstallMsePageAdapterInput): MsePag
 
 export function createMsePageAdapterBodySource() {
   return [
+    `const createMsePlayerControl = (${createMsePlayerControl.toString()});`,
     `const installMseRuntime = ${createMseRuntimeInstallerSource()};`,
     `const installMsePageAdapter = (${installMsePageAdapter.toString()});`,
     'const msePageAdapter = installMsePageAdapter({',
@@ -535,6 +426,6 @@ export function createMsePageAdapterBodySource() {
     '  preferences: catchToolkitProjection,',
     '  resolveFileName: resolveMseCaptureFileName,',
     '  scope: globalScope,',
-    '});',
+    '}, createMsePlayerControl);',
   ].join('\n')
 }

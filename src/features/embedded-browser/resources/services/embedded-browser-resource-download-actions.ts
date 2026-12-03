@@ -190,7 +190,7 @@ export async function mergeCapturedResources(resources: {
     return mergeResult;
   }
   if (!mergeResult.ok) {
-    throw new Error((getCurrentAppLanguage() === 'zh-CN' && mergeResult.error) || t('capture.panel.mergeFailed'));
+    throw new Error(mergeResult.error || t('capture.panel.mergeFailed'));
   }
   if (!options?.suppressSuccessToast) {
     (options?.toast ?? defaultBrowserFeedback.toast).success(t('capture.feedback.merged'));
@@ -231,7 +231,7 @@ export async function transcodeCapturedResource(
     return result;
   }
   if (!result.ok) {
-    throw new Error((getCurrentAppLanguage() === 'zh-CN' && result.error) || t('capture.feedback.convertFailed'));
+    throw new Error(result.error || t('capture.feedback.convertFailed'));
   }
   if (!options?.suppressSuccessToast) {
     (options?.toast ?? defaultBrowserFeedback.toast).success(t('capture.feedback.converted'));

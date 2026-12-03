@@ -374,6 +374,14 @@ const PanelShell = styled.aside`
     line-height: 1.5;
   }
 
+  .resource-toolkit-player-status, .resource-toolkit-export-hint {
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    line-height: 1.45;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .resource-toolkit-player-status:empty { display: none; }
   .resource-toolkit-track-group { display: grid; gap: 6px; min-width: 0; }
   .resource-toolkit-track { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .resource-toolkit-track label { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -9,6 +9,8 @@ export type EmbeddedBrowserExtractedResourcePayload = {
   spoolRevision?: number
   spoolBytes?: number
   mseRevision?: number
+  mseExportOffset?: number
+  mseReinitialized?: boolean
   base64: string
   fileName: string
   mimeType?: string

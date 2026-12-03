@@ -1,10 +1,15 @@
-export type EmbeddedBrowserCatchToolkitStatePayload = {
+import type { CatchToolkitState } from './embedded-browser/cat-catch-port/deep-search/toolkit-state'
+
+export type PlayerTargetStatus = 'idle' | 'waiting' | 'picking' | 'picked' | 'locked' | 'released'
+export type PlayerTargetMode = 'auto' | 'pick' | 'off' | 'confirm'
+
+export type EmbeddedBrowserCatchToolkitStatePayload = CatchToolkitState & {
+  playerCandidateCount: number
+  playerCandidatesPending?: boolean
+  playerTargetStatus: PlayerTargetStatus
   audioResourceKey: string
   audioSizeBytes: number
-  autoSeekToBufferedEnd: boolean
-  autoDownloadOnComplete: boolean
   capturedMediaSizeBytes: number
-  clearCacheOnComplete: boolean
   currentFileName: string
   diagnostics: {
     appendBufferCount: number
@@ -19,16 +24,8 @@ export type EmbeddedBrowserCatchToolkitStatePayload = {
     sourceBufferCount: number
   }
   isCaptureComplete: boolean
-  manualFileName: string
   primaryResourceKey: string
-  regexWarning: string
-  regexRule: string
-  restartAlwaysFromBeginning: boolean
-  saveEveryGigabyte: boolean
-  selectorWarning: string
-  selectorRule: string
   streamCount: number
-  trimExtraMediaHeaders: boolean
   videoResourceKey: string
   videoSizeBytes: number
 }
@@ -61,14 +58,34 @@ export function createEmbeddedBrowserCatchToolkitUpdateStateScript(
 
 export function createEmbeddedBrowserCatchToolkitActionScript(
   action: 'clearCatchMediaCache' | 'restartCatchMediaCapture',
+  expectedInstalledAt?: number,
 ) {
   return `
     (() => {
       const probe = window.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__
+      ${checkCatchToolkitDocument(expectedInstalledAt)}
       const handler = probe && typeof probe[${JSON.stringify(action)}] === 'function'
         ? probe[${JSON.stringify(action)}]
         : null
       return handler ? handler() : false
     })()
   `
+}
+
+function checkCatchToolkitDocument(expectedInstalledAt?: number) {
+  return expectedInstalledAt === undefined ? ''
+    : `if (probe?.getCatchToolkitState?.()?.diagnostics?.installedAt !== ${JSON.stringify(expectedInstalledAt)}) return false;`
+}
+
+export function createEmbeddedBrowserPlayerTargetModeScript(
+  mode: PlayerTargetMode,
+  expectedInstalledAt?: number,
+  playbackPreferences?: Pick<CatchToolkitState, 'autoSeekToBufferedEnd' | 'muteWhileAutoSeeking' | 'restartAlwaysFromBeginning'>,
+) {
+  return `(() => {
+    const probe = window.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__
+    ${checkCatchToolkitDocument(expectedInstalledAt)}
+    ${playbackPreferences ? `probe?.updateCatchToolkitState?.(${JSON.stringify(playbackPreferences)});` : ''}
+    return Boolean(probe?.setPlayerTargetMode?.(${JSON.stringify(mode)}))
+  })()`
 }

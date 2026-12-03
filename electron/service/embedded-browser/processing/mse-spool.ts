@@ -1,4 +1,6 @@
-import { appendFile, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import { constants, createReadStream, createWriteStream } from 'node:fs'
+import { appendFile, copyFile, mkdtemp, readdir, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { pipeline } from 'node:stream/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -16,6 +18,7 @@ export type MseSpoolFile = {
 }
 
 export type MseSpoolAppendInput = {
+  offset?: number
   revision?: number
   chunk: Uint8Array
   fileName?: string
@@ -66,6 +69,29 @@ function sanitizeFileName(value: string) {
   }
   safeName = safeName.trim()
   return safeName || 'media.bin'
+}
+
+// Capture bytes only grow at this path. Copy exactly the prefix witnessed by
+// the page, even if the next append finishes while the snapshot is being made.
+export async function writeMseSpoolSnapshot(
+  sourcePath: string, outputPath: string, spoolBytes: number, tail: Buffer, startOffset: number,
+) {
+  if (!Number.isSafeInteger(spoolBytes) || !Number.isSafeInteger(startOffset) || spoolBytes <= 0
+    || startOffset < 0 || startOffset >= spoolBytes + tail.length) throw new Error('MSE_CAPTURE_INCOMPLETE')
+  if (startOffset >= spoolBytes) {
+    await writeFile(outputPath, tail.subarray(startOffset - spoolBytes))
+    return
+  }
+  if (!startOffset) {
+    await copyFile(sourcePath, outputPath, constants.COPYFILE_FICLONE)
+    const size = (await stat(outputPath)).size
+    if (size < spoolBytes) throw new Error('MSE_CAPTURE_INCOMPLETE')
+    if (size > spoolBytes) await truncate(outputPath, spoolBytes)
+  } else {
+    await pipeline(createReadStream(sourcePath, { start: startOffset, end: spoolBytes - 1 }), createWriteStream(outputPath))
+    if ((await stat(outputPath)).size !== spoolBytes - startOffset) throw new Error('MSE_CAPTURE_INCOMPLETE')
+  }
+  if (tail.length) await appendFile(outputPath, tail)
 }
 
 export class MseSpoolStore {
@@ -126,6 +152,9 @@ export class MseSpoolStore {
       .then(async () => {
         if (this.disposed) throw new Error('MSE 暂存已关闭')
         let entry = this.entries.get(key)
+        if (input.offset !== undefined && input.offset !== (entry?.bytesWritten ?? 0)) {
+          throw new Error('MSE_CAPTURE_INCOMPLETE')
+        }
         let created = false
         if (!entry) {
           const directoryPath = await mkdtemp(path.join(

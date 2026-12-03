@@ -30,6 +30,7 @@ export type MseRuntimeScope = {
 }
 
 export type MseStreamSnapshot = {
+  lastHeaderOffset: number
   mseComplete: boolean
   mseGroupId: string
   part: number
@@ -176,6 +177,7 @@ export function installMseRuntime(input: InstallMseRuntimeInput): MseRuntime {
   }
   const streamSnapshot = (stream: MseStreamState): MseStreamSnapshot => ({
     revision: stream.revision,
+    lastHeaderOffset: stream.lastHeaderOffset,
     part: stream.part,
     splitCandidate: stream.splitCandidate,
     mseComplete: stream.mseComplete,
@@ -265,6 +267,7 @@ export function installMseRuntime(input: InstallMseRuntimeInput): MseRuntime {
         stream.buffers = []
         continue
       }
+      stream.lastHeaderOffset = 0
       stream.buffers = stream.initialBuffer ? [stream.initialBuffer] : []
       stream.bufferCount = stream.buffers.length
       stream.flushedBytes = 0
@@ -293,7 +296,7 @@ export function installMseRuntime(input: InstallMseRuntimeInput): MseRuntime {
     const size = header?.byteLength || 0
     const stream: MseStreamState = {
       binding, bufferCount: header ? 1 : 0, buffers: header ? [header] : [],
-      flushedBytes: 0, initialBuffer: header, mimeType: binding.mimeType,
+      flushedBytes: 0, lastHeaderOffset: 0, initialBuffer: header, mimeType: binding.mimeType,
       mseComplete: false, mseGroupId: binding.group.id, retainedBytes: size,
       part: binding.group.part, splitCandidate: false, revision: ++revision, streamId, streamType: binding.streamType, totalBytes: size,
     }
@@ -418,8 +421,15 @@ export function installMseRuntime(input: InstallMseRuntimeInput): MseRuntime {
           stream.binding.init = initializationData(chunk)
           initialRetainedBytes += chunk.byteLength
         }
+        const prefix = new Uint8Array(chunk, 0, Math.min(chunk.byteLength, 8))
+        if (prefix[4] === 0x66 && prefix[5] === 0x74 && prefix[6] === 0x79 && prefix[7] === 0x70
+          || prefix[0] === 0x1a && prefix[1] === 0x45 && prefix[2] === 0xdf && prefix[3] === 0xa3) {
+          stream.lastHeaderOffset = stream.totalBytes
+        }
         stream.splitCandidate = false
-        if (periodic && stream.binding.init && /^(video|audio)\/mp4/i.test(stream.mimeType)) {
+        // After a new initialization segment, the first header is no longer
+        // guaranteed to describe later fragments. Use cumulative backups.
+        if (periodic && !stream.lastHeaderOffset && stream.binding.init && /^(video|audio)\/mp4/i.test(stream.mimeType)) {
           const entries = boxes(new DataView(chunk), 0, chunk.byteLength)
           stream.splitCandidate = entries.length > 0 && entries[entries.length - 1].type === 'mdat'
         }

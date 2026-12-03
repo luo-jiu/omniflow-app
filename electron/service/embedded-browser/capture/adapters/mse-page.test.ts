@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { installMseRuntime } from '../../cat-catch-port/mse/runtime'
+import { createMsePlayerControl } from './mse-player-control'
 import { installMsePageAdapter, type InstallMsePageAdapterInput } from './mse-page'
 
 class FakeSourceBuffer {
@@ -20,37 +21,56 @@ class FakeMediaSource {
   endOfStream() {}
 }
 
-class FakeMediaElement {
-  readonly listeners = new Map<string, () => void>()
-  readonly endCalls: number[] = []
-  readonly buffered = {
-    length: 2,
-    end: (index: number) => {
-      this.endCalls.push(index)
-      return index === 0 ? 10 : 100
-    },
-  }
+class FakeMediaElement extends EventTarget {
+  src = 'blob:fixture'
+  srcObject = null
+  get currentSrc() { return this.src }
+  paused = false
+  muted = false
+  ended = false
+  seeking = false
+  isConnected = true
+  preview = false
+  visible = true
   duration = 200
-  currentTime = 0
-  paused = true
-
-  addEventListener(type: string, listener: () => void) {
-    this.listeners.set(type, listener)
+  currentTime = 62
+  ranges = [[0, 10], [60, 90]]
+  get buffered() {
+    const ranges = this.ranges
+    return { length: ranges.length, start: (i: number) => ranges[i][0], end: (i: number) => ranges[i][1] }
   }
-
-  trigger(type: string) {
-    this.listeners.get(type)?.()
-  }
+  get seekable() { return this.buffered }
+  getAttribute() { return this.src }
+  checkVisibility() { return this.visible }
+  getBoundingClientRect() { return { left: 20, top: 30, right: 340, bottom: 210, width: 320, height: 180 } }
+  closest() { return this.preview ? {} : null }
+  trigger(type: string) { this.dispatchEvent(new Event(type)) }
+  play = vi.fn(async () => { this.paused = false; this.trigger('play') })
 }
 
-class FakeMutationObserver {
-  constructor(callback: () => void) {
-    void callback
+function pageWithPlayers(...elements: FakeMediaElement[]) {
+  let click: ((event: unknown) => void) | undefined
+  const controls = vi.fn()
+  const prefs = {
+    autoDownloadOnComplete: false, autoSeekToBufferedEnd: true, muteWhileAutoSeeking: true, clearCacheOnComplete: false,
+    manualFileName: '', regexRule: '', regexWarning: '', restartAlwaysFromBeginning: false,
+    saveEveryGigabyte: false, selectorRule: '', selectorWarning: '', trimExtraMediaHeaders: false,
   }
-
-  disconnect() {}
-
-  observe() {}
+  const adapter = installMsePageAdapter({
+    arrayBufferToBase64: buffer => Buffer.from(buffer).toString('base64'),
+    combineArrayBuffers: buffers => Uint8Array.from(Buffer.concat(buffers.map(buffer => Buffer.from(buffer)))).buffer,
+    document: {
+      querySelectorAll: () => elements, addEventListener: (_type: string, listener: typeof click) => { click = listener },
+      removeEventListener: () => { click = undefined },
+    } as unknown as Document,
+    emitCapture: vi.fn(), emitControl: controls, guessExtension: () => 'mp4', hostProbe: {},
+    installRuntime: installMseRuntime, preferences: prefs, resolveFileName: () => 'fixture',
+    scope: { ArrayBuffer, Blob, Element: FakeMediaElement, HTMLMediaElement: FakeMediaElement, MediaSource: FakeMediaSource,
+      innerHeight: 600, innerWidth: 800, Uint8Array, setTimeout, clearTimeout } as unknown as InstallMsePageAdapterInput['scope'],
+  })
+  return { adapter, controls, prefs, click(media: FakeMediaElement, trusted = true) {
+    click?.({ isTrusted: trusted, button: 0, composedPath: () => [media], preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() })
+  } }
 }
 
 describe('MSE page adapter', () => {
@@ -119,7 +139,7 @@ describe('MSE page adapter', () => {
     adapter.dispose()
   })
 
-  it('mse.cross-flush-header-trim', () => {
+  it('mse.cross-flush-header-trim', async () => {
     const controls: Array<Record<string, unknown>> = []
     const adapter = installMsePageAdapter({
       arrayBufferToBase64: (buffer) => Buffer.from(buffer).toString('base64'),
@@ -176,13 +196,16 @@ describe('MSE page adapter', () => {
 
     const flushes = controls.filter(control => control.event === 'mse-flush')
     expect(flushes).toHaveLength(2)
-    expect(flushes[0]).toMatchObject({ trimBeforeHeader: false })
-    expect(flushes[1]).toMatchObject({ trimBeforeHeader: true })
+    expect(Buffer.concat(flushes.map(part => Buffer.from(String(part.base64), 'base64'))))
+      .toEqual(Buffer.from([1, 2, 3, 4, 0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, 5]))
+    expect(flushes.every(part => !('trimBeforeHeader' in part))).toBe(true)
+    const key = String(flushes[0].resourceKey)
+    expect(await adapter.readResource(key)).toMatchObject({ spoolBytes: 13, mseExportOffset: 4 })
     adapter.dispose()
   })
 
   it('mse.snapshot-header-trim', async () => {
-    const adapter = installMsePageAdapter({
+    const input: InstallMsePageAdapterInput = {
       arrayBufferToBase64: (buffer) => Buffer.from(buffer).toString('base64'),
       combineArrayBuffers: (buffers) => {
         const combined = new Uint8Array(buffers.reduce((total, buffer) => total + buffer.byteLength, 0))
@@ -229,7 +252,8 @@ describe('MSE page adapter', () => {
         location: { href: 'https://page.example/watch' },
         setTimeout: vi.fn(),
       } as unknown as InstallMsePageAdapterInput['scope'],
-    })
+    }
+    const adapter = installMsePageAdapter(input)
 
     const mediaSource = new FakeMediaSource()
     const sourceBuffer = mediaSource.addSourceBuffer('video/webm')
@@ -240,150 +264,228 @@ describe('MSE page adapter', () => {
     const snapshot = await adapter.readResource('mse-stream:webm-drain')
     expect(snapshot).toMatchObject({
       base64: Buffer.from([0x1A, 0x45, 0xDF, 0xA3, 5]).toString('base64'),
-      spoolBytes: 0,
+      spoolBytes: 4, mseExportOffset: 4,
     })
     expect(await adapter.readResource('mse-stream:webm-drain')).toEqual(snapshot)
+    input.preferences.trimExtraMediaHeaders = false
+    expect(await adapter.readResource('mse-stream:webm-drain')).toMatchObject({ ...snapshot, mseExportOffset: 0 })
     adapter.dispose()
   })
 
-  it('mse.auto-buffer-seek-uses-first-range', () => {
-    const mediaElement = new FakeMediaElement()
-    const adapter = installMsePageAdapter({
-      arrayBufferToBase64: (buffer) => Buffer.from(buffer).toString('base64'),
-      combineArrayBuffers: (buffers) => {
-        const combined = new Uint8Array(buffers.reduce((total, buffer) => total + buffer.byteLength, 0))
-        let offset = 0
-        for (const buffer of buffers) {
-          const bytes = new Uint8Array(buffer)
-          combined.set(bytes, offset)
-          offset += bytes.byteLength
-        }
-        return combined.buffer
-      },
-      document: {
-        body: {},
-        documentElement: {},
-        querySelectorAll: () => [mediaElement],
-      } as unknown as Document,
-      emitCapture: vi.fn(),
-      emitControl: vi.fn(),
-      guessExtension: () => 'mp4',
-      hostProbe: {},
-      installRuntime: (runtimeInput) => installMseRuntime(runtimeInput),
-      preferences: {
-        autoDownloadOnComplete: false,
-        autoSeekToBufferedEnd: true,
-        clearCacheOnComplete: false,
-        manualFileName: '',
-        regexRule: '',
-        regexWarning: '',
-        restartAlwaysFromBeginning: false,
-        saveEveryGigabyte: false,
-        selectorRule: '',
-        selectorWarning: '',
-        trimExtraMediaHeaders: true,
-      },
-      resolveFileName: () => 'fixture',
-      scope: {
-        ArrayBuffer,
-        Blob,
-        Element: class FakeElement {},
-        HTMLMediaElement: FakeMediaElement,
-        MediaSource: FakeMediaSource,
-        MutationObserver: FakeMutationObserver,
-        URL: {
-          createObjectURL: () => 'blob:fixture',
-          revokeObjectURL: vi.fn(),
-        },
-        Uint8Array,
-        location: { href: 'https://page.example/watch' },
-        setTimeout: vi.fn(),
-      } as unknown as InstallMsePageAdapterInput['scope'],
-    })
-
-    mediaElement.trigger('progress')
-
-    expect(mediaElement.endCalls).toEqual([0])
-    expect(mediaElement.currentTime).toBe(5)
-    adapter.dispose()
-  })
-
-  it('mse.auto-restart-polls-playing-media', () => {
-    vi.useFakeTimers()
+  it('mse.auto-buffer-seek-uses-current-range', () => {
+    const movie = new FakeMediaElement(), inlinePreview = new FakeMediaElement()
+    const { adapter, controls, click } = pageWithPlayers(movie, inlinePreview)
     try {
-      const mediaElement = new FakeMediaElement()
-      const clear = vi.fn(() => true)
-      const adapter = installMsePageAdapter({
-        arrayBufferToBase64: (buffer) => Buffer.from(buffer).toString('base64'),
-        combineArrayBuffers: (buffers) => {
-          const combined = new Uint8Array(buffers.reduce((total, buffer) => total + buffer.byteLength, 0))
-          let offset = 0
-          for (const buffer of buffers) {
-            const bytes = new Uint8Array(buffer)
-            combined.set(bytes, offset)
-            offset += bytes.byteLength
-          }
-          return combined.buffer
-        },
-        document: {
-          body: {},
-          documentElement: {},
-          querySelectorAll: () => [mediaElement],
-        } as unknown as Document,
-        emitCapture: vi.fn(),
-        emitControl: vi.fn(),
-        guessExtension: () => 'mp4',
-        hostProbe: {},
-        installRuntime: (runtimeInput) => {
-          const runtime = installMseRuntime(runtimeInput)
-          vi.spyOn(runtime, 'clear').mockImplementation(clear)
-          return runtime
-        },
-        preferences: {
-          autoDownloadOnComplete: false,
-          autoSeekToBufferedEnd: false,
-          clearCacheOnComplete: false,
-          manualFileName: '',
-          regexRule: '',
-          regexWarning: '',
-          restartAlwaysFromBeginning: true,
-          saveEveryGigabyte: false,
-          selectorRule: '',
-          selectorWarning: '',
-          trimExtraMediaHeaders: true,
-        },
-        resolveFileName: () => 'fixture',
-        scope: {
-          ArrayBuffer,
-          Blob,
-          Element: class FakeElement {},
-          HTMLMediaElement: FakeMediaElement,
-          MediaSource: FakeMediaSource,
-          MutationObserver: FakeMutationObserver,
-          URL: {
-            createObjectURL: () => 'blob:fixture',
-            revokeObjectURL: vi.fn(),
-          },
-          Uint8Array,
-          location: { href: 'https://page.example/watch' },
-          setInterval,
-          setTimeout,
-          clearInterval,
-          clearTimeout,
-        } as unknown as InstallMsePageAdapterInput['scope'],
-      })
+      expect(adapter.getState()).toMatchObject({ playerCandidateCount: 2, playerTargetStatus: 'idle' })
+      expect(adapter.setPlayerTargetMode('auto')).toBe(false)
+      expect(adapter.setPlayerTargetMode('pick')).toBe(true)
+      click(movie, false)
+      expect(adapter.getState().playerTargetStatus).toBe('picking')
+      click(movie)
+      expect(adapter.getState().playerTargetStatus).toBe('picked')
+      movie.trigger('progress')
+      expect(movie.currentTime).toBe(62)
+      expect(movie.muted).toBe(false)
+      expect(adapter.setPlayerTargetMode('confirm')).toBe(true)
+      expect(movie.muted).toBe(true)
+      movie.trigger('progress')
+      inlinePreview.trigger('progress')
+      expect(movie.currentTime).toBe(85)
+      expect(inlinePreview.currentTime).toBe(62)
+      expect(inlinePreview.muted).toBe(false)
+      movie.trigger('seeking')
+      movie.trigger('seeked')
+      movie.currentTime = 88
+      movie.trigger('progress')
+      expect(movie.currentTime).toBe(88)
+      movie.currentTime = 22
+      movie.trigger('progress')
+      expect(movie.currentTime).toBe(22)
+      expect(adapter.getState().playerTargetStatus).toBe('released')
+      expect(movie.muted).toBe(false)
+      expect(controls.mock.calls).toEqual([[{ event: 'mse-player-change' }], [{ event: 'mse-player-change' }]])
+    } finally { adapter.dispose() }
+  })
 
-      mediaElement.currentTime = 37
-      mediaElement.paused = false
-      vi.advanceTimersByTime(500)
+  it('preserves mute preferences, pauses jumps and relinquishes manual seeking or replaced players', () => {
+    const movie = new FakeMediaElement(), preview = new FakeMediaElement()
+    preview.preview = true
+    const { adapter, prefs } = pageWithPlayers(movie, preview)
+    try {
+      expect(adapter.getState().playerCandidateCount).toBe(1)
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      movie.paused = true
+      movie.trigger('pause')
+      movie.trigger('progress')
+      expect(movie.muted).toBe(false)
+      expect(movie.currentTime).toBe(62)
+      movie.paused = false
+      movie.trigger('play')
+      expect(movie.muted).toBe(true)
+      movie.muted = false
+      movie.trigger('volumechange')
+      adapter.syncPlayerPreferences()
+      expect(movie.muted).toBe(false)
+      movie.currentTime = 34
+      movie.trigger('seeking')
+      expect(adapter.getState().playerTargetStatus).toBe('released')
+      movie.currentTime = 62
+      movie.muted = true
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      adapter.setPlayerTargetMode('off')
+      expect(movie.muted).toBe(true)
+      movie.muted = false
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      prefs.muteWhileAutoSeeking = false
+      adapter.syncPlayerPreferences()
+      expect(movie.muted).toBe(false)
+      prefs.muteWhileAutoSeeking = true
+      adapter.syncPlayerPreferences()
+      expect(movie.muted).toBe(true)
+      movie.src = 'blob:replacement'
+      movie.trigger('loadedmetadata')
+      expect(movie.muted).toBe(false)
+      expect(adapter.getState().playerTargetStatus).toBe('released')
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      movie.isConnected = false
+      movie.trigger('progress')
+      expect(adapter.getState().playerTargetStatus).toBe('released')
+      expect(movie.muted).toBe(false)
+      expect(preview.muted).toBe(false)
+    } finally { adapter.dispose() }
+  })
 
-      expect(mediaElement.currentTime).toBe(0)
-      expect(clear).not.toHaveBeenCalled()
-      adapter.dispose()
+  it('checks clipping through ancestor frames before automatically controlling a guest player', () => {
+    const movie = new FakeMediaElement()
+    const changed = vi.fn(), disconnect = vi.fn()
+    let deliver!: (entries: unknown[]) => void
+    const scope = { HTMLMediaElement: FakeMediaElement, innerHeight: 600, innerWidth: 800,
+      IntersectionObserver: class {
+        constructor(callback: typeof deliver) { deliver = callback }
+        observe() {}
+        disconnect = disconnect
+      },
+    } as unknown as typeof globalThis
+    const ctl = createMsePlayerControl(scope, { defaultView: { parent: {}, removeEventListener: vi.fn() },
+      querySelectorAll: () => [movie] } as unknown as Document,
+    { autoSeekToBufferedEnd: true, restartAlwaysFromBeginning: false }, changed)
+    const report = (visible: boolean) => deliver([{ target: movie, isIntersecting: visible,
+      intersectionRect: { width: visible ? 80 : 0, height: visible ? 60 : 0 } }])
+    expect(ctl.getState()).toMatchObject({ playerCandidatesPending: true, playerCandidateCount: 0 })
+    report(false)
+    expect(ctl.getState()).toMatchObject({ playerCandidatesPending: false, playerCandidateCount: 0 })
+    expect(ctl.setMode('auto')).toBe(false)
+    report(true)
+    report(true)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(ctl.setMode('auto')).toBe(true)
+    expect(movie.muted).toBe(true)
+    movie.duration = 90
+    movie.trigger('timeupdate')
+    expect(movie.currentTime).toBe(62)
+    expect(movie.muted).toBe(false)
+    movie.duration = 200
+    movie.trigger('timeupdate')
+    expect(movie.muted).toBe(true)
+    movie.currentTime = 92
+    movie.trigger('timeupdate')
+    expect(ctl.getState().playerTargetStatus).toBe('released')
+    expect(movie.muted).toBe(false)
+    ctl.setEnabled(false)
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(ctl.getState()).toMatchObject({ playerCandidatesPending: false, playerCandidateCount: 0 })
+  })
+
+  it('accepts a click through a custom control layer only when the video under the pointer is unambiguous', () => {
+    const movie = new FakeMediaElement(), other = new FakeMediaElement()
+    const listeners = new Map<string, (event: unknown) => void>()
+    const behind = [movie, other]
+    const ctl = createMsePlayerControl({ Element: FakeMediaElement, HTMLMediaElement: FakeMediaElement,
+      innerHeight: 600, innerWidth: 800 } as unknown as typeof globalThis, {
+      elementsFromPoint: () => behind, querySelectorAll: () => [movie, other],
+      addEventListener: (type: string, fn: (event: unknown) => void) => { listeners.set(type, fn) },
+      removeEventListener: (type: string) => { listeners.delete(type) },
+    } as unknown as Document, { autoSeekToBufferedEnd: true, restartAlwaysFromBeginning: false }, vi.fn())
+    const event = { type: 'click', isPrimary: true, isTrusted: true, button: 0, detail: 1,
+      preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), composedPath: () => [] }
+    ctl.setMode('pick')
+    listeners.get('click')!(event)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    expect(ctl.getState().playerTargetStatus).toBe('picking')
+    behind.pop()
+    listeners.get('pointerdown')!(event)
+    listeners.get('click')!(event)
+    expect(event.preventDefault).toHaveBeenCalledTimes(2)
+    expect(listeners.size).toBe(0)
+    expect(ctl.getState().playerTargetStatus).toBe('picked')
+    expect(movie.muted).toBe(false)
+    expect(ctl.setMode('confirm')).toBe(true)
+    expect(movie.muted).toBe(true)
+    ctl.setMode('off')
+    expect(movie.muted).toBe(false)
+  })
+
+  it('mse.restart-only-selected-player', async () => {
+    const movie = new FakeMediaElement(), other = new FakeMediaElement()
+    const { adapter, prefs, click } = pageWithPlayers(movie, other)
+    try {
+      const track = new FakeMediaSource().addSourceBuffer('audio/mp4')
+      track.appendBuffer(Uint8Array.of(42).buffer)
+      const [before] = adapter.runtime.getSnapshot().streams
+      prefs.restartAlwaysFromBeginning = true
+      expect(adapter.restart()).toBe(false)
+      adapter.setPlayerTargetMode('pick')
+      click(movie)
+      expect(adapter.setPlayerTargetMode('confirm')).toBe(true)
+      expect(movie.currentTime).toBe(0)
+      movie.trigger('seeked')
+      movie.currentTime = 44
+      movie.paused = true
+      movie.trigger('pause')
+      expect(await adapter.restart()).toBe(true)
+      expect(movie.currentTime).toBe(0)
+      expect(movie.play).toHaveBeenCalledOnce()
+      expect(other.currentTime).toBe(62)
+      expect(other.play).not.toHaveBeenCalled()
+      expect(adapter.runtime.getSnapshot().streams).toEqual([before])
+      expect(await adapter.readResource('mse-stream:' + before.streamId)).toMatchObject({ base64: 'Kg==' })
+      adapter.setCaptureEnabled(false)
+      expect(movie.muted).toBe(false)
+      movie.trigger('play')
+      movie.trigger('progress')
+      expect(movie.currentTime).toBe(0)
+      expect(adapter.restart()).toBe(false)
+    } finally { adapter.dispose() }
+  })
+
+  it('reports refused playback, an unseekable start and a stalled seek without hanging', async () => {
+    vi.useFakeTimers()
+    const movie = new FakeMediaElement()
+    const { adapter } = pageWithPlayers(movie)
+    try {
+      movie.paused = true
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      movie.play.mockRejectedValueOnce(new Error('play refused'))
+      expect(await adapter.restart()).toBe(false)
+      expect(movie.currentTime).toBe(0)
+      movie.ranges = [[40, 90]]
+      movie.currentTime = 64
+      expect(adapter.restart()).toBe(false)
+      expect(movie.currentTime).toBe(64)
+      movie.ranges = []
+      expect(adapter.restart()).toBe(false)
+      expect(movie.play).toHaveBeenCalledTimes(1)
+      movie.ranges = [[0, 90]]
+      movie.seeking = true
+      movie.paused = false
+      const result = adapter.restart()
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(await result).toBe(false)
+      const changed = adapter.restart()
+      adapter.setCaptureEnabled(false)
+      expect(await changed).toBe(false)
       expect(vi.getTimerCount()).toBe(0)
-    } finally {
-      vi.useRealTimers()
-    }
+    } finally { adapter.dispose(); vi.useRealTimers() }
   })
 
   it('mse.confirmed-save-cleans-only-the-exact-track-revision', async () => {

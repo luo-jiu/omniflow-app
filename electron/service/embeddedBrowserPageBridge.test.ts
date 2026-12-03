@@ -4,6 +4,7 @@ import {
   createEmbeddedBrowserCatchToolkitActionScript,
   createEmbeddedBrowserCatchToolkitGetStateScript,
   createEmbeddedBrowserCatchToolkitUpdateStateScript,
+  createEmbeddedBrowserPlayerTargetModeScript,
 } from './embeddedBrowserCatchToolkitPageBridge'
 import {
   createEmbeddedBrowserResourceExtractScript,
@@ -57,6 +58,22 @@ describe('Embedded browser page bridge contracts', () => {
       createEmbeddedBrowserCatchToolkitGetStateScript(),
       undefined,
     )).toBeNull()
+  })
+
+  it('keeps a delayed player selection or replay from acting on the next document in the frame', () => {
+    const probe = {
+      getCatchToolkitState: () => ({ diagnostics: { installedAt: 42 } }),
+      setPlayerTargetMode: vi.fn(() => true),
+      restartCatchMediaCapture: vi.fn(() => true),
+    }
+    expect(executePageScript(createEmbeddedBrowserPlayerTargetModeScript('confirm', 41), probe)).toBe(false)
+    expect(executePageScript(createEmbeddedBrowserCatchToolkitActionScript('restartCatchMediaCapture', 41), probe)).toBe(false)
+    expect(probe.setPlayerTargetMode).not.toHaveBeenCalled()
+    expect(probe.restartCatchMediaCapture).not.toHaveBeenCalled()
+    expect(executePageScript(createEmbeddedBrowserPlayerTargetModeScript('pick', 42), probe)).toBe(true)
+    expect(probe.setPlayerTargetMode).toHaveBeenCalledWith('pick')
+    expect(executePageScript(createEmbeddedBrowserCatchToolkitActionScript('restartCatchMediaCapture', 42), probe)).toBe(true)
+    expect(probe.restartCatchMediaCapture).toHaveBeenCalledOnce()
   })
 
   it('deep.generated-resource-page-bridge-contract', async () => {
