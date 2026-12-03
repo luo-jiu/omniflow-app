@@ -1,6 +1,6 @@
 # Cat Catch 全面迁移执行计划
 
-更新时间：2026-08-30
+更新时间：2026-12-02
 
 状态：生效。当前固定迁移目标为 `2cb981d7c2f4614732edccc167c4b5793d1cb138`，32 项 capability 已完成固定目标下的初次 production cutover；后续进入真实宿主、资料库交付、crash recovery 和长时间稳定性的地毯式补测阶段。
 
@@ -54,8 +54,8 @@ OmniFlow 不运行 Cat Catch 浏览器扩展，而是把与产品目标相关的
 | --- | --- |
 | repository | `https://github.com/xifangczy/cat-catch` |
 | branch | `master` |
-| baseline / observed / migration target | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
-| description | `2.7.2-22-g2cb981d` |
+| baseline / migration target | `2cb981d7c2f4614732edccc167c4b5793d1cb138`（`2.7.2-22-g2cb981d`） |
+| observedHead | `33b21ba98995d01602cd289f082754fa00ccf042`（`2.7.4-24-g33b21ba`） |
 | reviewedThrough | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
 | portedThrough | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
 
@@ -354,3 +354,35 @@ tools/cat-catch-lab/fixtures/<fixture-id>/
 2. `mse-runtime` 已关闭。后续只补固定上游差分、生产等价大媒体、外部网站真实播放器页面和真实下载导入等第二阶段证据；不把这些补测缺口倒写成新的 runtime owner 或长期同步框架。
 3. `dash-engine` parser-planner 与 timeline-download-merge 已关闭：同身份静态多 Period 串接、availability-bounded `r=-1`、dynamic duration-only 窗口、client clock offset、有限 dynamic snapshot 下载、main XML/fetch adapter、live session owner、增量追加和 start/stop/discard IPC 由契约测试锁定；真实静态与 dynamic-refresh ffprobe output 已通过条件式真实二进制测试，复杂/无界输入保持显式 reject。后续只在上游变化或真实回归时增量维护 DASH。
 4. 所有 32 项 capability 均已有 target owner，7 个 cutover unit 均已关闭并标记为 `verified`；transfer unit 的 3 项能力与 `processing.main-task-registry` 由 `cat-catch-port/processing/transfer-engine.ts#TransferEngine`、`processing/native-download-session.ts#NativeDownloadSession`、`processing/streaming-transfer.ts#StreamingTransfer` 和 `processing/task-registry.ts#ProcessingTaskRegistry` 持有。`cat-catch:smoke-host` 已提供隔离真实 Electron 的 Cookie/Authorization 页面捕捉/opaque authority/download/crash/replacement/save/cleanup 证据，`cat-catch:smoke-large-host` 把同一链扩到 64 MiB 并以流式 SHA-256 校验，`cat-catch:smoke-save-dialog` 已在 macOS 真实系统保存框中分别覆盖取消、确认、production save IPC、同字节输出与 staging/journal 清理；HLS/DASH live 已补 32 个重叠窗口的 bounded continuity 与 5 分钟真实 timer/filesystem append，`cat-catch:smoke-protocol-large` 与 `cat-catch:smoke-protocol-multi-gib` 已分别用总 512 MiB 和总 2 GiB 验证 async sink 与磁盘 part 顺序拼接，`cat-catch:smoke-ffmpeg-large` 已补 production merge/transcode 的真实大媒体预算，`cat-catch:smoke-real-media` 已补公开真实 HLS/DASH 的 parser-to-FFprobe 闭环；后续 output-integration 只补完整 OmniFlow 登录态窗口、跨平台宿主、真实资料库交付、外部网站真实登录流程和更长宿主墙钟等第二阶段证据。Staged lease 继续是 main-only 实现边界，不再把 renderer lease IPC 当作待办，也不把宿主证据缺口描述成尚未完成的初次 port。
+
+## 13. 右侧栏的普通资源捕获与缓存捕捉
+
+2026-12-03 确认产品范围。优先让用户辨认网页中可用的媒体、在列表里预览 M3U8、保存所选清晰度，以及保存播放器实际收到的缓存。常见的直链音视频、HLS 点播和直播沿用现有处理能力；已有 DASH 下载、字幕和其他捕获结果保留原入口。新格式按实际使用频率和样片排优先级，每次交付要覆盖发现、识别、适用的预览或输出，以及失败后的操作。猫抓是行为参考，扩展专属界面和低频功能按需评估。此次参考的上游源码为 `project/cat-catch` 的 `33b21ba`。
+
+### 13.1 从资源列表确认内容
+
+主窗和分离窗共用右侧栏。普通捕获按当前标签页显示一张资源列表，清单排在前面。文件名或路径明确标有 1080p、720p 等清晰度时，较高的一档靠前；实际尺寸由清单或播放器提供。有清单时，密钥、初始化数据和媒体分片默认折叠，条数可见，仍可独立展开。正则、扩展名和同名同大小筛选收在更多操作中。来源不明的条目保留，单凭文件名相似、长度相同或分辨率未知不能判断两个清单是同一视频。[列表实现](../src/features/embedded-browser/resources/components/EmbeddedBrowserResourcePanel.tsx)
+
+展开 HLS 读取清单和可用的媒体信息，点击「预览」才启动播放器和请求视频分片。独立的媒体清单各自可预览；主清单支持明确选择清晰度及关联音轨。「保存视频」和「打开 M3U8」沿用该选择。详情区分声明码率与分片采样估值，只对有时长和码率的点播估算体积。缺少媒体描述时可从实际播放取得尺寸。直播显示直播状态。收起详情、改看另一条或进入缓存视图会释放播放器。只有网址的 Service Worker 计时条目标明限制。[HLS 详情](../src/features/embedded-browser/resources/components/HlsResourceDetails.tsx) · [按需播放器](../src/features/embedded-browser/resources/services/hls-preview-player.ts)
+
+### 13.2 从网页播放取得缓存
+
+「缓存捕捉」采集网页播放器写入 MediaSource 的媒体字节，适用于在网页上播放的内容。已加载页面首次启用会重载，以便在播放器创建缓冲区前开始监听。返回列表、隐藏侧栏、重新进入已有会话只切换展示。同文档暂停后保留轨道，继续捕捉从新的追加开始；暂停期间写入的字节需要重播才能取得。[启停与文档切换](../electron/service/embeddedBrowserMainController.ts)
+
+普通捕获、缓存捕捉和可选深度搜索分别启停。清空普通列表保留缓存，清空缓存保留普通资源。缓存视图从等待播放变为显示各播放器的轨道和累计字节。每条原轨可单独预览和保存。内存中的小轨在来源页内播放，已写入临时文件的轨道可交给本机播放器。同一播放器有多条候选音轨或视频轨时由用户选择，再用 FFmpeg 合并。停止后仍可保存。重抓、清理和侧栏的网页重载操作在涉及已收数据时给出提示。旧缓存绑定来源文档，离开网页、关闭标签或网页崩溃前需先保存需要的内容。[缓存侧栏](../src/features/embedded-browser/resources/components/EmbeddedBrowserCatchToolkitCard.tsx)
+
+保存后的清理以输出成功为条件，取消、失败及保存期间新收到的数据应能继续导出。每 1 GB 保存时，单轨 fMP4 在可独立解码的片段边界切分并带上初始化信息；无法确认边界、分离音视频轨或其他容器保存累计快照。结束时补最后一份。自动保存、跳至缓冲尾和重复文件头处理使用同一套页面捕获与主进程暂存机制。[页面缓冲操作](../electron/service/embedded-browser/capture/adapters/mse-page.ts)
+
+### 13.3 验收与复测
+
+- 同一网页两条独立清单，分别预览和拖动 720p / 1080p。再从含独立音轨的主清单选择 720p，核对画面、传到工作区的选择与保存文件的音视频流。未点预览时只允许加载清单；切换预览后资源列表条数应保持稳定。
+- 同一网页两个播放器，普通捕获和缓存同时工作。暂停、清空普通列表后继续追加缓存，停止缓存，分别校验原轨字节与双轨合并文件。反向清理缓存时核对普通列表。测试取消保存、写入失败、分段和正在写入时保存，分别核对输出范围及剩余数据。
+- 后续交互评审优先使用实际遇到的网页，尤其是大量无扩展名资源、同页多个播放器、受站点会话约束的清单和长直播；按具体样片复现后再调整默认折叠和详情密度。已执行的检查和实测边界见[前端验证矩阵](frontend-validation-matrix.md#资源侧栏缓存捕捉和-m3u8-的复测)。
+
+### 13.4 旧实现核对与清理
+
+Git 记录中，`2f00cdb` 已移除旧网络监听和状态存储，`2877772`、`6780dd4` 移除旧缓存操作和深搜探针，`2b7c095` 移除旧 HLS 下载器和前端解析器，`eee159e` 移除旧 MPD 本地下载器。应用内有一套捕获引擎，主窗和分离窗共享侧栏；workspace 的上游参考仓库独立保留。
+
+- 缓存工具统一按所选轨道保存或合并，移除无调用方的旧手动下载回调与 IPC。可重复读取的缓冲快照取代会消耗数据的页面读取入口。
+- 移除无 UI 调用方的 `downloadEmbeddedBrowserHlsTracks` 前端包装。主进程的双轨入口仍承担两个独立捕获的子清单按各自来源授权合并的能力，已有单独的合同测试。
+- 生产注入脚本的打包名称替换表移除 34 个已失效名称。脚本装配继续使用生产探针，同一文档按已启用的功能安装所需监听。[注入模板](../electron/service/embeddedBrowserResourceProbeScriptTemplate.ts)

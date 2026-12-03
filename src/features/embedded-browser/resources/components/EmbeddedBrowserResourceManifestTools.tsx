@@ -1,8 +1,10 @@
+import type { HlsMediaSelection } from '../../../../../electron/service/embedded-browser/processing/hls-media-selection';
 import { useI18n } from '@/shared/i18n/react';
 import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
+import { HlsResourceDetails } from './HlsResourceDetails';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
   EmbeddedBrowserHlsManifest,
@@ -48,10 +50,13 @@ type MpdAnalysisState = {
 }
 
 type EmbeddedBrowserResourceManifestToolsProps = {
+  expanded: boolean
+  previewActive: boolean
   onOpenHlsDownloadWorkspace?: (
     resource: EmbeddedBrowserCapturedResource,
     manifest: EmbeddedBrowserHlsManifest,
     plan: EmbeddedBrowserHlsDownloadPlan,
+    selection?: HlsMediaSelection,
   ) => void
   onOpenMpdDownloadWorkspace?: (
     resource: EmbeddedBrowserCapturedResource,
@@ -63,6 +68,7 @@ type EmbeddedBrowserResourceManifestToolsProps = {
 }
 
 const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceManifestToolsProps> = ({
+  expanded, previewActive,
   onOpenHlsDownloadWorkspace,
   onOpenMpdDownloadWorkspace,
   resource,
@@ -75,33 +81,35 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
   const canAnalyzeHls = isHlsResource(resource);
   const canAnalyzeMpd = isMpdResource(resource);
 
-  const handleAnalyzeHls = React.useCallback(() => {
-    setHlsAnalysis((previous) => ({
-      ...previous,
-      error: undefined,
-      loading: true,
-    }));
-    void analyzeHlsResource(resource, writeText)
-      .then((result) => {
-        setHlsAnalysis({
-          keyVerification: undefined,
-          keyVerificationLoading: false,
-          loading: false,
-          manifest: result.manifest,
-          plan: result.plan,
-          planText: result.planText,
-        });
-        Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.hlsCopied'));
-      })
-      .catch((error: any) => {
-        setHlsAnalysis({
-          error: error?.message || 'UNKNOWN_ERROR',
-          keyVerificationLoading: false,
-          loading: false,
-        });
-        Toast.error(getTranslator(getCurrentAppLanguage())('capture.manifest.hlsAnalyzeFailed'));
-      });
-  }, [Toast, writeText, resource]);
+  const [selection, setSelection] = React.useState<HlsMediaSelection>({});
+  const pending = React.useRef<ReturnType<typeof analyzeHlsResource>>();
+  const mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const handleAnalyzeHls = React.useCallback((openTools = false) => {
+    if (hlsAnalysis.manifest && hlsAnalysis.plan) {
+      if (openTools) onOpenHlsDownloadWorkspace?.(resource, hlsAnalysis.manifest, hlsAnalysis.plan, selection);
+      return;
+    }
+    const promise = pending.current ?? analyzeHlsResource(resource);
+    pending.current = promise;
+    setHlsAnalysis(previous => ({ ...previous, error: undefined, loading: true }));
+    void promise.then(result => {
+      if (!mounted.current) return;
+      setHlsAnalysis({ ...result, loading: false });
+      if (openTools) onOpenHlsDownloadWorkspace?.(resource, result.manifest, result.plan, selection);
+    }).catch(() => {
+      if (mounted.current) setHlsAnalysis({ error: 'HLS_INVALID_PLAYLIST', loading: false });
+    }).finally(() => { if (pending.current === promise) pending.current = undefined; });
+  }, [resource, hlsAnalysis.manifest, hlsAnalysis.plan, onOpenHlsDownloadWorkspace, selection]);
+
+  React.useEffect(() => {
+    if (expanded && canAnalyzeHls && !hlsAnalysis.manifest && !hlsAnalysis.error && !pending.current
+      && (!resource.method || resource.method.toUpperCase() === 'GET')) handleAnalyzeHls();
+  }, [expanded, canAnalyzeHls, resource.method, hlsAnalysis.manifest, hlsAnalysis.error, handleAnalyzeHls]);
 
   const handleAnalyzeMpd = React.useCallback(() => {
     setMpdAnalysis((previous) => ({
@@ -109,7 +117,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
       error: undefined,
       loading: true,
     }));
-    void analyzeMpdResource(resource, writeText)
+    void analyzeMpdResource(resource)
       .then((result) => {
         setMpdAnalysis({
           loading: false,
@@ -117,7 +125,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           plan: result.plan,
           planText: result.planText,
         });
-        Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.mpdCopied'));
+
       })
       .catch((error: any) => {
         setMpdAnalysis({
@@ -126,7 +134,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         });
         Toast.error(getTranslator(getCurrentAppLanguage())('capture.manifest.mpdAnalyzeFailed'));
       });
-  }, [Toast, writeText, resource]);
+  }, [Toast, resource]);
 
   const handleVerifyHlsKey = React.useCallback(() => {
     if (!hlsAnalysis.manifest) {
@@ -183,7 +191,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
       ...previous,
       saveLoading: true,
     }));
-    void saveHlsResourceWithFfmpeg(resource)
+    void saveHlsResourceWithFfmpeg(resource, selection)
       .then((result) => {
         if (result.cancelled) {
           return;
@@ -199,7 +207,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
           saveLoading: false,
         }));
       });
-  }, [Toast, resource]);
+  }, [Toast, resource, selection]);
 
   const handleSaveMpd = React.useCallback(() => {
     setMpdAnalysis((previous) => ({
@@ -230,30 +238,21 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
 
   return (
     <>
+      {canAnalyzeHls && expanded && <HlsResourceDetails resource={resource} manifest={hlsAnalysis.manifest}
+        active={previewActive} selection={selection} setSelection={setSelection} />}
+      {hlsAnalysis.loading && expanded && <span role="status">{t('capture.manifest.analyzing')}</span>}
       {hlsAnalysis.manifest ? (
         <div className="resource-hls-analysis">
           <div>
             <strong>HLS：</strong>
             {hlsAnalysis.manifest.isMaster ? t('capture.manifest.master') : t('capture.manifest.media')}
-            {' · '}
-            {hlsAnalysis.manifest.isLive ? t('capture.manifest.live') : t('capture.manifest.recorded')}
+            {!hlsAnalysis.manifest.isMaster && (
+              <> · {t(hlsAnalysis.manifest.isLive ? 'capture.manifest.live' : 'capture.manifest.recorded')}</>
+            )}
           </div>
-          <div>
-            variants {hlsAnalysis.manifest.variants.length}
-            {' · '}
-            segments {hlsAnalysis.manifest.segmentCount}
-            {' · '}
-            keys {hlsAnalysis.manifest.keys.length}
-            {' · '}
-            maps {hlsAnalysis.manifest.maps.length}
-            {' · '}
-            {Math.round(hlsAnalysis.manifest.durationSeconds)}s
-          </div>
-          {hlsAnalysis.manifest.variants[0] ? (
-            <code>{hlsAnalysis.manifest.variants[0].url}</code>
-          ) : hlsAnalysis.manifest.segments[0] ? (
-            <code>{hlsAnalysis.manifest.segments[0].url}</code>
-          ) : null}
+          {hlsAnalysis.manifest.isMaster && <div>
+            {t('capture.manifest.variantCount', { count: hlsAnalysis.manifest.variants.length })}
+          </div>}
           {hlsAnalysis.keyVerification ? (
             <div>
               <strong>{t('capture.manifest.keyVerification')}</strong>
@@ -267,7 +266,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         </div>
       ) : hlsAnalysis.error ? (
         <div className="resource-hls-analysis">
-          {t('capture.manifest.hlsAnalyzeFailed')}{locale === 'zh-CN' && hlsAnalysis.error !== 'UNKNOWN_ERROR' ? `：${hlsAnalysis.error}` : ''}
+          {t('capture.preview.playlistError')}
         </div>
       ) : null}
       {mpdAnalysis.manifest ? (
@@ -304,18 +303,13 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
             <button
               type="button"
               className="resource-card-btn primary"
-              disabled={hlsAnalysis.saveLoading}
-              onClick={handleSaveHls}
-            >
-              {hlsAnalysis.saveLoading ? t('capture.manifest.saving') : t('capture.manifest.saveHls')}
-            </button>
-            <button
-              type="button"
-              className="resource-card-btn"
               disabled={hlsAnalysis.loading}
-              onClick={handleAnalyzeHls}
+              onClick={() => handleAnalyzeHls(Boolean(onOpenHlsDownloadWorkspace))}
             >
-              {hlsAnalysis.loading ? t('capture.manifest.analyzing') : t('capture.manifest.analyzeHls')}
+              {t(hlsAnalysis.loading ? 'capture.manifest.analyzing' : onOpenHlsDownloadWorkspace ? 'capture.manifest.openHls' : 'capture.manifest.analyzeHls')}
+            </button>
+            <button type="button" className="resource-card-btn" disabled={hlsAnalysis.saveLoading || !/^https?:/i.test(resource.url)} onClick={handleSaveHls}>
+              {t(hlsAnalysis.saveLoading ? 'capture.manifest.saving' : 'capture.manifest.quickSave')}
             </button>
             {hlsAnalysis.planText ? (
               <button
@@ -323,22 +317,11 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 className="resource-card-btn"
                 onClick={() => {
                   void writeText(hlsAnalysis.planText || '').then(() => {
-                    Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.copiedPlan'));
-                  });
+                    Toast.success(t('capture.manifest.copiedPlan'));
+                  }).catch(() => Toast.error(t('capture.manifest.copyFailed')));
                 }}
               >
                 {t('capture.manifest.copyPlan')}
-              </button>
-            ) : null}
-            {hlsAnalysis.plan && onOpenHlsDownloadWorkspace ? (
-              <button
-                type="button"
-                className="resource-card-btn"
-                onClick={() => {
-                  onOpenHlsDownloadWorkspace(resource, hlsAnalysis.manifest!, hlsAnalysis.plan!);
-                }}
-              >
-                {t('capture.manifest.openTools')}
               </button>
             ) : null}
             {hlsAnalysis.manifest?.keys.length ? (
@@ -377,8 +360,8 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
                 className="resource-card-btn"
                 onClick={() => {
                   void writeText(mpdAnalysis.planText || '').then(() => {
-                    Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.copiedPlan'));
-                  });
+                    Toast.success(t('capture.manifest.copiedPlan'));
+                  }).catch(() => Toast.error(t('capture.manifest.copyFailed')));
                 }}
               >
                 {t('capture.manifest.copyPlan')}

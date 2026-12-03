@@ -1,10 +1,11 @@
+import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import type { MessageKey } from '@/shared/i18n'
 import type { EmbeddedBrowserCapturedResource } from '../types'
 
 export type EmbeddedBrowserResourceSection = {
-  description: MessageKey
   items: EmbeddedBrowserCapturedResource[]
   key: string
+  player?: number
   title: MessageKey
 }
 
@@ -36,6 +37,15 @@ function isManifestResource(resource: EmbeddedBrowserCapturedResource) {
   return resource.kind === 'manifest'
 }
 
+// A quality label in the filename helps order candidates before a playlist is opened.
+// Query strings can contain signed IDs and unrelated numbers.
+function namedVideoHeight(resource: EmbeddedBrowserCapturedResource) {
+  const path = resource.url.split(/[?#]/, 1)[0].replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '')
+  const label = (resource.name || '') + '/' + path
+  const match = label.match(/(?:^|[/._ -])(?:\d{2,5}x(\d{3,4})|(\d{3,4})p(?:\d{2})?)(?=$|[/._ -])/i)
+  return match ? Number(match[1] || match[2]) : 0
+}
+
 function isKeyResource(resource: EmbeddedBrowserCapturedResource) {
   return resource.kind === 'key'
 }
@@ -57,9 +67,6 @@ function isMediaSegmentCandidate(resource: EmbeddedBrowserCapturedResource) {
   if (resource.kind !== 'media') {
     return false
   }
-  if (isInitSegmentCandidate(resource)) {
-    return false
-  }
   const url = resource.url.toLowerCase()
   return (
     resource.ext === 'm4s'
@@ -68,153 +75,57 @@ function isMediaSegmentCandidate(resource: EmbeddedBrowserCapturedResource) {
   )
 }
 
-function inferPlayableResourceRole(resource: EmbeddedBrowserCapturedResource) {
-  if (resource.streamType === 'audio' || resource.streamType === 'video') {
-    return resource.streamType
-  }
-  const mimeType = String(resource.mimeType || '').toLowerCase()
-  if (mimeType.startsWith('audio/')) {
-    return 'audio' as const
-  }
-  if (mimeType.startsWith('video/')) {
-    return 'video' as const
-  }
-  if (/(^|[/_.-])audio([/_.-]|$)/i.test(resource.url)) {
-    return 'audio' as const
-  }
-  if (/(^|[/_.-])video([/_.-]|$)/i.test(resource.url)) {
-    return 'video' as const
-  }
-  if (/(mp4a|aac|opus|vorbis|mp3|flac)/i.test(mimeType)) {
-    return 'audio' as const
-  }
-  if (/(avc1|av01|hev1|hvc1|vp8|vp9|theora)/i.test(mimeType)) {
-    return 'video' as const
-  }
-  return undefined
-}
-
-function pickPrimaryPlayableResources(resources: EmbeddedBrowserCapturedResource[]) {
-  const playableResources = resources.filter(isMseCapturedResource)
-  if (!playableResources.length) {
-    return []
-  }
-
-  return [...playableResources].sort((left, right) => {
-    const getStreamOrder = (value: EmbeddedBrowserCapturedResource) => {
-      const role = inferPlayableResourceRole(value)
-      if (role === 'video') return 0
-      if (role === 'audio') return 1
-      return 2
-    }
-    const orderDelta = getStreamOrder(left) - getStreamOrder(right)
-    if (orderDelta !== 0) {
-      return orderDelta
-    }
-    return (right.contentLength || 0) - (left.contentLength || 0)
-  })
-}
-
-export function findMergeableResourcePair(resources: EmbeddedBrowserCapturedResource[]) {
-  const primaryPlayableResources = pickPrimaryPlayableResources(resources)
-  const inferredVideo = primaryPlayableResources.find((resource) => inferPlayableResourceRole(resource) === 'video')
-  const inferredAudio = primaryPlayableResources.find((resource) => (
-    resource.id !== inferredVideo?.id && inferPlayableResourceRole(resource) === 'audio'
-  ))
-  if (inferredVideo && inferredAudio) {
-    return {
-      audio: inferredAudio,
-      video: inferredVideo,
-    } satisfies EmbeddedBrowserMergeableResourcePair
-  }
-
-  if (primaryPlayableResources.length < 2) {
-    return null
-  }
-
-  const sortedBySize = [...primaryPlayableResources].sort((left, right) => {
-    const sizeDelta = (right.contentLength || 0) - (left.contentLength || 0)
-    if (sizeDelta !== 0) {
-      return sizeDelta
-    }
-    return right.capturedAt - left.capturedAt
-  })
-  const [largestResource, secondLargestResource] = sortedBySize
-  if (!largestResource || !secondLargestResource || largestResource.id === secondLargestResource.id) {
-    return null
-  }
-
-  return {
-    audio: inferPlayableResourceRole(largestResource) === 'audio' ? largestResource : secondLargestResource,
-    video: inferPlayableResourceRole(secondLargestResource) === 'video' ? secondLargestResource : largestResource,
-  } satisfies EmbeddedBrowserMergeableResourcePair
+export function findMergeableResourcePair(resources: EmbeddedBrowserCapturedResource[]): EmbeddedBrowserMergeableResourcePair | null {
+  const tracks = resources.filter(isMseCapturedResource)
+  if (tracks.length !== 2) return null
+  const [first, second] = tracks
+  if (!first.mseGroupId || first.mseGroupId !== second.mseGroupId || first.tabId !== second.tabId || first.id === second.id) return null
+  const firstRole = getCapturedTrackRole(first)
+  const secondRole = getCapturedTrackRole(second)
+  if (firstRole === 'audio' && secondRole === 'video') return { audio: first, video: second }
+  if (firstRole === 'video' && secondRole === 'audio') return { audio: second, video: first }
+  return null
 }
 
 export function createEmbeddedBrowserResourceSections(
   resources: EmbeddedBrowserCapturedResource[],
 ): EmbeddedBrowserResourceSection[] {
-  const primaryPlayableResources = pickPrimaryPlayableResources(resources)
-  const keys = resources.filter(isKeyResource)
-  if (primaryPlayableResources.length > 0) {
-    const sections: EmbeddedBrowserResourceSection[] = [
-      {
-        description: 'capture.section.playable.description',
-        items: primaryPlayableResources,
-        key: 'playable-media',
-        title: 'capture.section.playable.title',
-      },
-    ]
-    if (keys.length > 0) {
-      sections.push({
-        description: 'capture.section.keys.description',
-        items: keys,
-        key: 'keys',
-        title: 'capture.section.keys.title',
-      })
-    }
-    return sections
+  const sections: EmbeddedBrowserResourceSection[] = [
+    { items: [], key: 'manifests', title: 'capture.section.manifests.title' },
+    { items: [], key: 'playable-media', title: 'capture.section.playable.title' },
+    { items: [], key: 'other-media', title: 'capture.section.other.title' },
+    { items: [], key: 'keys', title: 'capture.section.keys.title' },
+    { items: [], key: 'init-segments', title: 'capture.section.init.title' },
+    { items: [], key: 'media-segments', title: 'capture.section.segments.title' },
+  ]
+  const [manifests, buffered, other, keys, init, segments] = sections
+  for (const resource of resources) {
+    if (isManifestResource(resource)) manifests.items.push(resource)
+    else if (isMseCapturedResource(resource)) buffered.items.push(resource)
+    else if (isKeyResource(resource)) keys.items.push(resource)
+    else if (isInitSegmentCandidate(resource)) init.items.push(resource)
+    else if (isMediaSegmentCandidate(resource)) segments.items.push(resource)
+    else other.items.push(resource)
   }
-
-  const manifests = resources.filter(isManifestResource)
-  const initSegments = resources.filter(isInitSegmentCandidate)
-  const mediaSegments = resources.filter(isMediaSegmentCandidate)
-  const otherMedia = resources.filter((resource) => (
-    !isManifestResource(resource)
-    && !isKeyResource(resource)
-    && !isInitSegmentCandidate(resource)
-    && !isMediaSegmentCandidate(resource)
-  ))
-
-  return ([
-    {
-      description: 'capture.section.keys.description',
-      items: keys,
-      key: 'keys',
-      title: 'capture.section.keys.title',
-    },
-    {
-      description: 'capture.section.manifests.description',
-      items: manifests,
-      key: 'manifests',
-      title: 'capture.section.manifests.title',
-    },
-    {
-      description: 'capture.section.init.description',
-      items: initSegments,
-      key: 'init-segments',
-      title: 'capture.section.init.title',
-    },
-    {
-      description: 'capture.section.segments.description',
-      items: mediaSegments,
-      key: 'media-segments',
-      title: 'capture.section.segments.title',
-    },
-    {
-      description: 'capture.section.other.description',
-      items: otherMedia,
-      key: 'other-media',
-      title: 'capture.section.other.title',
-    },
-  ] satisfies EmbeddedBrowserResourceSection[]).filter((section) => section.items.length > 0)
+  if (manifests.items.length > 1) {
+    const ranked = manifests.items.map(item => ({ item, height: namedVideoHeight(item) }))
+    ranked.sort((left, right) => right.height - left.height)
+    manifests.items = ranked.map(entry => entry.item)
+  }
+  const groups = new Map<string, EmbeddedBrowserCapturedResource[]>()
+  for (const track of buffered.items) {
+    const key = track.mseGroupId || ''
+    const group = groups.get(key)
+    if (group) group.push(track)
+    else groups.set(key, [track])
+  }
+  if (groups.size > 1) {
+    let player = 0
+    const orderedGroups = [...groups].sort(([a], [b]) => a.localeCompare(b))
+    const groupedSections = orderedGroups.map(([id, items]) => ({
+      ...buffered, key: 'playable-media-' + id, items, player: id ? ++player : undefined,
+    }))
+    sections.splice(sections.indexOf(buffered), 1, ...groupedSections)
+  }
+  return sections.filter(section => section.items.length > 0)
 }

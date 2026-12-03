@@ -16,6 +16,8 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
     }
   }
   if (globalScope.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__) {
+    globalScope.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.bindCaptureTransport?.(consolePrefix)
+    globalScope.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.configureCapture?.(captureBuffered, captureSearch)
     return 'already-installed'
   }
 
@@ -26,6 +28,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
   const currentLocationHost = typeof globalScope.location?.hostname === 'string'
     ? globalScope.location.hostname
     : 'resource'
+  const captureTransport = { prefix: consolePrefix }
   const workerRelayKey = '__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_RELAY__'
   const originalConsoleInfo = typeof console.info === 'function'
     ? console.info.bind(console)
@@ -199,6 +202,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
 
   function arrayBufferToBase64(buffer: ArrayBuffer) {
     const bytes = new Uint8Array(buffer)
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
     const chunkSize = 0x8000
     let binary = ''
     for (let index = 0; index < bytes.length; index += chunkSize) {
@@ -222,7 +226,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
 
   function emitProbeConsolePayload(payload: Record<string, unknown>) {
     try {
-      originalConsoleInfo(consolePrefix + JSON.stringify(payload))
+      originalConsoleInfo(captureTransport.prefix + JSON.stringify(payload))
     } catch {
       // Probe transport failures must not alter page behavior.
     }
@@ -245,6 +249,8 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
       ext: payload.ext,
       kind: payload.kind || classifyKind(payload.url, payload.mimeType),
       mimeType: payload.mimeType,
+      mseGroupId: payload.mseGroupId,
+      mseComplete: payload.mseComplete,
       pageUrl: currentLocationHref,
       resourceKey: payload.resourceKey,
       resourceType: payload.resourceType || 'probe',

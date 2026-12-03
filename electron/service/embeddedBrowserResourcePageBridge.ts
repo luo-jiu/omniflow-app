@@ -6,20 +6,14 @@ export type EmbeddedBrowserResourcePreviewPayload = {
 }
 
 export type EmbeddedBrowserExtractedResourcePayload = {
+  spoolRevision?: number
+  spoolBytes?: number
+  mseRevision?: number
   base64: string
   fileName: string
   mimeType?: string
   resourceKey?: string
   streamType?: 'audio' | 'video'
-}
-
-export type EmbeddedBrowserDrainedMseResourcePayload = {
-  base64?: string
-  fileName: string
-  mimeType?: string
-  resourceKey: string
-  streamType?: 'audio' | 'video'
-  trimBeforeHeader?: boolean
 }
 
 export function createEmbeddedBrowserResourceProbeActionScript(
@@ -39,6 +33,7 @@ export function createEmbeddedBrowserResourceProbeActionScript(
 
 export function createEmbeddedBrowserResourcePreviewScript(
   payload: EmbeddedBrowserResourcePreviewPayload,
+  options?: { bufferedBase64?: string; closeLabel?: string; errorLabel?: string },
 ) {
   return `
     (() => {
@@ -46,6 +41,7 @@ export function createEmbeddedBrowserResourcePreviewScript(
       const overlayId = '__omniflow_embedded_browser_resource_preview__'
       const previous = document.getElementById(overlayId)
       if (previous) {
+        previous.dispatchEvent(new Event('omniflow-close-preview'))
         previous.remove()
       }
 
@@ -90,7 +86,7 @@ export function createEmbeddedBrowserResourcePreviewScript(
       header.style.gap = '12px'
 
       const title = document.createElement('div')
-      title.textContent = preview.title || (streamType === 'audio' ? '音频预览' : '视频预览')
+      title.textContent = preview.title || ''
       title.style.color = '#e2e8f0'
       title.style.fontSize = '14px'
       title.style.fontWeight = '600'
@@ -99,23 +95,33 @@ export function createEmbeddedBrowserResourcePreviewScript(
 
       const close = document.createElement('button')
       close.type = 'button'
-      close.textContent = '关闭'
+      close.textContent = ${JSON.stringify(options?.closeLabel || '×')}
       close.style.border = '1px solid rgba(148, 163, 184, 0.28)'
       close.style.background = 'transparent'
       close.style.color = '#cbd5e1'
       close.style.borderRadius = '999px'
       close.style.padding = '6px 12px'
       close.style.cursor = 'pointer'
-      close.addEventListener('click', () => {
-        overlay.remove()
-      })
       header.appendChild(close)
 
       const media = document.createElement(streamType === 'audio' ? 'audio' : 'video')
       media.controls = true
       media.autoplay = true
       media.preload = 'auto'
-      media.src = preview.url
+      const bufferedBase64 = ${JSON.stringify(options?.bufferedBase64 || '')}
+      const playbackUrl = bufferedBase64 ? URL.createObjectURL(new Blob([
+        Uint8Array.from(atob(bufferedBase64), character => character.charCodeAt(0))
+      ], { type: mimeType })) : preview.url
+      media.src = playbackUrl
+      const dismiss = () => {
+        media.pause()
+        media.removeAttribute('src')
+        media.load()
+        if (bufferedBase64) URL.revokeObjectURL(playbackUrl)
+        overlay.remove()
+      }
+      close.addEventListener('click', dismiss)
+      overlay.addEventListener('omniflow-close-preview', dismiss, { once: true })
       if (streamType === 'video') {
         media.setAttribute('playsinline', 'true')
         media.style.width = '100%'
@@ -135,13 +141,20 @@ export function createEmbeddedBrowserResourcePreviewScript(
 
       overlay.addEventListener('click', (event) => {
         if (event.target === overlay) {
-          overlay.remove()
+          dismiss()
         }
       })
 
       panel.appendChild(header)
       panel.appendChild(media)
-      panel.appendChild(meta)
+      if (preview.url) panel.appendChild(meta)
+      const errorLabel = ${JSON.stringify(options?.errorLabel || '')}
+      media.addEventListener('error', () => {
+        if (!errorLabel || !overlay.isConnected) return
+        meta.textContent = errorLabel
+        meta.setAttribute('role', 'alert')
+        panel.appendChild(meta)
+      })
       overlay.appendChild(panel)
       root.appendChild(overlay)
 
@@ -157,18 +170,6 @@ export function createEmbeddedBrowserResourceExtractScript(resourceKey: string) 
       const probe = window.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__
       const handler = probe && typeof probe.readResource === 'function'
         ? probe.readResource
-        : null
-      return handler ? handler(${JSON.stringify(resourceKey)}) : null
-    })()
-  `
-}
-
-export function createEmbeddedBrowserResourceDrainMseScript(resourceKey: string) {
-  return `
-    (() => {
-      const probe = window.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__
-      const handler = probe && typeof probe.drainResource === 'function'
-        ? probe.drainResource
         : null
       return handler ? handler(${JSON.stringify(resourceKey)}) : null
     })()

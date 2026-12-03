@@ -31,6 +31,7 @@ export type EmbeddedBrowserCapturedCredential = {
 }
 
 export type EmbeddedBrowserCapturedCredentialEvent = {
+  update: boolean
   credentialRequestId: string
   domain: string
   username: string

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { discoverFfmpeg } from './ffmpegRuntime'
 import { constants as fsConstants } from 'node:fs'
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -7,6 +7,8 @@ import { Buffer } from 'node:buffer'
 import { defaultFfmpegTaskExecutor } from './embedded-browser/processing/ffmpeg-executor'
 
 export type EmbeddedBrowserExtractedResourceFile = {
+  mseSnapshotLeaseId?: string
+  mseRevision?: number
   base64?: string
   fileName: string
   filePath?: string
@@ -43,14 +45,6 @@ export type EmbeddedBrowserResourceTranscodeRequest = {
   signal?: AbortSignal
 }
 
-const COMMON_FFMPEG_PATHS = [
-  process.env.OMNIFLOW_FFMPEG_PATH,
-  '/opt/homebrew/bin/ffmpeg',
-  '/usr/local/bin/ffmpeg',
-  '/usr/bin/ffmpeg',
-  'ffmpeg',
-].filter((value): value is string => Boolean(value))
-
 const FFMPEG_HTTP_HEADER_BLACKLIST = new Set([
   'accept-encoding',
   'connection',
@@ -78,46 +72,14 @@ function throwIfEmbeddedBrowserResourceOperationAborted(signal?: AbortSignal) {
   throw error
 }
 
-async function canExecuteFile(candidatePath: string) {
-  if (!candidatePath || candidatePath === 'ffmpeg') {
-    return false
-  }
-  try {
-    await access(candidatePath, fsConstants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function canExecuteCommand(candidateCommand: string) {
-  return new Promise<boolean>((resolve) => {
-    const child = spawn(candidateCommand, ['-version'], {
-      stdio: 'ignore',
-    })
-    child.once('error', () => resolve(false))
-    child.once('exit', (code) => resolve(code === 0))
-  })
-}
-
 export async function resolveEmbeddedBrowserFfmpegPath(preferredPath?: string) {
-  const candidates = [
-    String(preferredPath || '').trim() || undefined,
-    ...COMMON_FFMPEG_PATHS,
-  ].filter((value, index, list): value is string => Boolean(value) && list.indexOf(value) === index)
-
-  for (const candidate of candidates) {
-    if (candidate === 'ffmpeg') {
-      if (await canExecuteCommand(candidate)) {
-        return candidate
-      }
-      continue
-    }
-    if (await canExecuteFile(candidate)) {
-      return candidate
-    }
+  if (preferredPath && path.isAbsolute(preferredPath)) {
+    try {
+      await access(preferredPath, fsConstants.X_OK)
+      return preferredPath
+    } catch { /* Fall back to system discovery. */ }
   }
-  return null
+  return (await discoverFfmpeg())?.path ?? null
 }
 
 export function buildEmbeddedBrowserResourceMergeArgs(request: {
@@ -133,6 +95,8 @@ export function buildEmbeddedBrowserResourceMergeArgs(request: {
     ...request.audio.inputArgs,
     '-i',
     request.audio.path,
+    '-map', '0:v:0',
+    '-map', '1:a:0',
     '-c',
     'copy',
     request.outputPath,

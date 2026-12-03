@@ -24,6 +24,20 @@ type LiveSession = {
 }
 
 describe('EmbeddedBrowser HLS session owner', () => {
+  it('releases the originating renderer destination only when a retained task is discarded', async () => {
+    const owner = new EmbeddedBrowserHlsSessionOwner({ removeWorkDirectory: async () => undefined })
+    const released = vi.fn().mockResolvedValue(undefined)
+    const session = { tabId: 'tab', requestId: 'job', workDirectoryPath: '/tmp/job', onDiscard: released }
+    owner.upsertRetry(session)
+    owner.takeRetry('job', 'tab')
+    await owner.clear({ tabId: 'tab' })
+    expect(released).not.toHaveBeenCalled()
+    owner.upsertRetry(session)
+    await createEmbeddedBrowserHlsHostLifecycle(owner).onTabClosed('tab')
+    await owner.dispose()
+    expect(released).toHaveBeenCalledOnce()
+  })
+
   it('hls.session-owner-tab-cleanup', async () => {
     const removedDirectories: string[] = []
     const firstDiscard = vi.fn(async () => undefined)

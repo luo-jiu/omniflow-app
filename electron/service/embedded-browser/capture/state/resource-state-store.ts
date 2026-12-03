@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 
 import { classifyResourceFingerprint } from '../../cat-catch-port/network/classifier'
 import {
+  isCaptureFeatureEnabled,
   CAPTURE_MODES,
   CAPTURED_RESOURCE_KINDS,
   type ActiveResourceStateSnapshot,
@@ -60,6 +61,8 @@ export type CapturedResourceMetadataInput = {
   resourceKey?: string
   resourceType?: string
   statusCode?: number
+  mseGroupId?: string
+  mseComplete?: boolean
   streamType?: CapturedResourceStreamType
   url: string
 }
@@ -87,6 +90,7 @@ export type ResourceWriteDecision =
   | 'capture-disabled'
   | 'context-already-owned'
   | 'duplicate'
+  | 'filtered'
   | 'invalid'
   | 'stale-binding'
 
@@ -107,6 +111,7 @@ export type NavigationCommitResult = {
 }
 
 export type ResourceStateStoreOptions = {
+  getPageTitle?: (tabId: string) => string | undefined
   createResourceId?: () => string
   maxResourcesPerTab?: number
   now?: () => number
@@ -126,18 +131,21 @@ type NormalizedResourceMetadata = {
   resourceType?: string
   source: CapturedResourceSource
   statusCode?: number
+  mseGroupId?: string
+  mseComplete?: boolean
   streamType?: CapturedResourceStreamType
   url: string
 }
 
 type StoredResource = NormalizedResourceMetadata & {
+  pageTitle?: string
   capturedIncarnation: number
   capturedNavigationGeneration: number
   capturedPageOrigin: string | null
   capturedWebContentsId: number
   context?: NetworkContextProjection
   expiresAt: number
-  fingerprintEpoch?: number
+  ownsFingerprint?: boolean
   id: string
   sequence: number
   tabId: string
@@ -145,7 +153,6 @@ type StoredResource = NormalizedResourceMetadata & {
 
 type TabOwnerState = {
   captureMode: CaptureMode
-  fingerprintEpoch: number
   fingerprints: Set<string>
   incarnation: number
   navigationGeneration: number
@@ -213,6 +220,10 @@ function normalizePageOrigin(value: unknown) {
   }
 }
 
+function isBufferedTrack(resource: { source: CapturedResourceSource; resourceType?: string }) {
+  return resource.source === 'probe' && resource.resourceType === 'mse-stream'
+}
+
 function normalizeCaptureMode(value: unknown) {
   const mode = String(value || '') as CaptureMode
   return captureModeSet.has(mode) ? mode : null
@@ -257,6 +268,8 @@ function normalizeResourceMetadata(
     resourceType: normalizeOptionalString(input.resourceType)?.toLowerCase(),
     source,
     statusCode,
+    mseGroupId: source === 'probe' && input.resourceType === 'mse-stream' ? input.mseGroupId : undefined,
+    mseComplete: source === 'probe' && input.resourceType === 'mse-stream' ? input.mseComplete : undefined,
     streamType,
     url,
   }
@@ -316,9 +329,12 @@ function projectResource(resource: StoredResource): CapturedResourceProjection {
     method: resource.method,
     mimeType: resource.mimeType,
     name: resource.name,
+    pageTitle: resource.pageTitle,
     resourceType: resource.resourceType,
     source: resource.source,
     statusCode: resource.statusCode,
+    mseGroupId: resource.mseGroupId,
+    mseComplete: resource.mseComplete,
     streamType: resource.streamType,
     tabId: resource.tabId,
     url: resource.url,
@@ -350,6 +366,8 @@ function storedMetadata(resource: StoredResource): NormalizedResourceMetadata {
     resourceType: resource.resourceType,
     source: resource.source,
     statusCode: resource.statusCode,
+    mseGroupId: resource.mseGroupId,
+    mseComplete: resource.mseComplete,
     streamType: resource.streamType,
     url: resource.url,
   }
@@ -371,6 +389,8 @@ function mergeStableMetadata(
     resourceType: next.resourceType ?? previous.resourceType,
     source: next.source,
     statusCode: next.statusCode ?? previous.statusCode,
+    mseGroupId: previous.mseGroupId ?? next.mseGroupId,
+    mseComplete: next.mseComplete ?? previous.mseComplete,
     streamType: next.streamType ?? previous.streamType,
     url: next.url,
   }
@@ -381,6 +401,7 @@ function buildStableProbeKey(navigationGeneration: number, resourceKey: string) 
 }
 
 export class ResourceStateStore {
+  private readonly getPageTitle?: ResourceStateStoreOptions['getPageTitle']
   private readonly contextOwners = new Map<string, ContextOwner>()
   private readonly createResourceId: () => string
   private incarnationSequence = 0
@@ -394,6 +415,7 @@ export class ResourceStateStore {
   private readonly tombstones = new Map<string, DisposedResourceStateSnapshot>()
 
   constructor(options: ResourceStateStoreOptions = {}) {
+    this.getPageTitle = options.getPageTitle
     this.createResourceId = options.createResourceId
       || (() => crypto.randomBytes(18).toString('base64url'))
     this.maxResourcesPerTab = normalizePositiveInteger(
@@ -424,7 +446,6 @@ export class ResourceStateStore {
 
     const state: TabOwnerState = {
       captureMode: 'off',
-      fingerprintEpoch: 0,
       fingerprints: new Set<string>(),
       incarnation: ++this.incarnationSequence,
       navigationGeneration: 0,
@@ -457,6 +478,10 @@ export class ResourceStateStore {
     return tombstone ? { ...tombstone } : null
   }
 
+  getCaptureMode(tabId: string): CaptureMode {
+    return this.getTab(tabId)?.captureMode ?? 'off'
+  }
+
   setCaptureMode(tabId: string, captureMode: CaptureMode): ResourceStateModeChange | null {
     const state = this.getTab(tabId)
     const normalizedMode = normalizeCaptureMode(captureMode)
@@ -481,6 +506,14 @@ export class ResourceStateStore {
 
     let change: ResourceStateResetChange | null = null
     if (input.clearResources !== false) this.clearStateResources(state)
+    else {
+      // A retained history may expire once the document no longer owns those bytes.
+      const expiresAt = this.now() + this.resourceTtlMs
+      for (const resource of state.resources.values()) {
+        if (resource.expiresAt === Infinity) resource.expiresAt = expiresAt
+      }
+    }
+    state.fingerprints.clear()
     state.navigationGeneration += 1
     state.pageOrigin = normalizePageOrigin(pageUrl)
     if (input.clearResources !== false) {
@@ -500,7 +533,7 @@ export class ResourceStateStore {
   ): ResourceWriteResult {
     const state = this.getCurrentState(input.binding)
     if (!state) return this.rejectWrite('stale-binding', input.context)
-    if (state.captureMode === 'off') return this.rejectWrite('capture-disabled', input.context)
+    if (!isCaptureFeatureEnabled(state.captureMode, 'network')) return this.rejectWrite('capture-disabled', input.context)
     const now = this.now()
     const metadata = normalizeResourceMetadata(input.metadata, 'network', now)
     if (!metadata) return this.rejectWrite('invalid', input.context)
@@ -509,13 +542,7 @@ export class ResourceStateStore {
       return { change: null, decision: 'context-already-owned', resource: null }
     }
 
-    const capacityChange = this.resetAtCapacity(state, context)
-    if (capacityChange) {
-      return { change: capacityChange, decision: 'capacity-reset', resource: null }
-    }
-
     const fingerprintDecision = classifyResourceFingerprint({
-      capturedResourceCount: state.resources.size,
       checkDuplicates: options.checkDuplicates,
       fingerprints: state.fingerprints,
       url: metadata.url,
@@ -524,14 +551,14 @@ export class ResourceStateStore {
       return this.rejectWrite('duplicate', context)
     }
 
-    const fingerprintEpoch = fingerprintDecision.effect === 'record'
-      ? state.fingerprintEpoch
-      : undefined
+    const capacityResult = this.resetAtCapacity(state, context)
+    if (capacityResult) return capacityResult
+
     let resource: StoredResource
     try {
       resource = this.createStoredResource(state, metadata, {
         context,
-        fingerprintEpoch,
+        ownsFingerprint: fingerprintDecision.effect === 'record',
         now,
       })
     } catch (error) {
@@ -541,10 +568,6 @@ export class ResourceStateStore {
 
     if (fingerprintDecision.effect === 'record') {
       state.fingerprints.add(fingerprintDecision.fingerprint)
-    } else if (fingerprintDecision.effect === 'record-then-reset') {
-      state.fingerprints.add(fingerprintDecision.fingerprint)
-      state.fingerprints.clear()
-      state.fingerprintEpoch += 1
     }
 
     this.addStoredResource(state, resource)
@@ -558,12 +581,16 @@ export class ResourceStateStore {
   }
 
   upsertProbeResource(input: {
+    documentTiming?: boolean
     binding: TabCaptureBinding
     metadata: CapturedResourceMetadataInput
   }): ResourceWriteResult {
     const state = this.getCurrentState(input.binding)
     if (!state) return { change: null, decision: 'stale-binding', resource: null }
-    if (state.captureMode !== 'deep') {
+    const feature = input.documentTiming && input.metadata.resourceType === 'service-worker'
+      ? 'network'
+      : input.metadata.resourceType === 'mse-stream' ? 'buffered' : 'search'
+    if (!isCaptureFeatureEnabled(state.captureMode, feature)) {
       return { change: null, decision: 'capture-disabled', resource: null }
     }
     const now = this.now()
@@ -572,6 +599,8 @@ export class ResourceStateStore {
       return { change: null, decision: 'invalid', resource: null }
     }
 
+    // A worker can let requests fall through to the network. Keep the actual response when present.
+    if (input.documentTiming && state.fingerprints.has(metadata.url)) return this.rejectWrite('duplicate')
     const stableKey = buildStableProbeKey(state.navigationGeneration, metadata.resourceKey)
     const existingId = state.stableProbeIds.get(stableKey)
     const existing = existingId ? state.resources.get(existingId) : undefined
@@ -584,7 +613,7 @@ export class ResourceStateStore {
         capturedNavigationGeneration: state.navigationGeneration,
         capturedPageOrigin: state.pageOrigin,
         capturedWebContentsId: state.webContentsId,
-        expiresAt: now + this.resourceTtlMs,
+        expiresAt: isBufferedTrack(mergedMetadata) ? Infinity : now + this.resourceTtlMs,
         sequence: ++this.resourceSequence,
       }
       state.resources.set(existing.id, updated)
@@ -596,10 +625,8 @@ export class ResourceStateStore {
       }
     }
 
-    const capacityChange = this.resetAtCapacity(state)
-    if (capacityChange) {
-      return { change: capacityChange, decision: 'capacity-reset', resource: null }
-    }
+    const capacityResult = this.resetAtCapacity(state)
+    if (capacityResult) return capacityResult
 
     const resource = this.createStoredResource(state, metadata, { now })
     this.addStoredResource(state, resource)
@@ -666,12 +693,34 @@ export class ResourceStateStore {
     return [this.upsertChange(state, [resource])]
   }
 
-  clearResources(tabId: string): ResourceStateResetChange | null {
+  removeMseTrack(tabId: string, resourceKey: string): ResourceStateRemoveChange | null {
     const state = this.getTab(tabId)
     if (!state) return null
-    this.clearStateResources(state)
+    const id = state.stableProbeIds.get(buildStableProbeKey(state.navigationGeneration, resourceKey))
+    const resource = id && state.resources.get(id)
+    if (!resource || resource.resourceType !== 'mse-stream') return null
+    this.removeStoredResource(state, resource)
     this.bumpRevision(state)
-    return this.activeResetChange(state, 'clear')
+    return { ...this.toStamp(state), type: 'remove', reason: 'clear', resourceIds: [resource.id] }
+  }
+
+  clearResources(tabId: string): ResourceStateResetChange | ResourceStateRemoveChange | null {
+    const state = this.getTab(tabId)
+    return state ? this.clearDiscoveryResources(state, 'clear') : null
+  }
+
+  private clearDiscoveryResources(state: TabOwnerState, cause: 'clear' | 'capacity') {
+    const resources = Array.from(state.resources.values())
+    if (!resources.some(isBufferedTrack)) {
+      this.clearStateResources(state)
+      this.bumpRevision(state)
+      return this.activeResetChange(state, cause)
+    }
+    const removed = resources.filter(resource => !isBufferedTrack(resource))
+    if (!removed.length) return null
+    for (const resource of removed) this.removeStoredResource(state, resource)
+    this.bumpRevision(state)
+    return { ...this.toStamp(state), type: 'remove' as const, reason: cause, resourceIds: removed.map(resource => resource.id) }
   }
 
   disposeTab(tabId: string) {
@@ -813,19 +862,20 @@ export class ResourceStateStore {
     metadata: NormalizedResourceMetadata,
     input: {
       context?: NetworkContextProjection
-      fingerprintEpoch?: number
+      ownsFingerprint?: boolean
       now: number
     },
   ): StoredResource {
     return {
       ...metadata,
+      pageTitle: metadata.kind === 'manifest' ? this.getPageTitle?.(state.tabId)?.trim().slice(0, 512) || undefined : undefined,
       capturedIncarnation: state.incarnation,
       capturedNavigationGeneration: state.navigationGeneration,
       capturedPageOrigin: state.pageOrigin,
       capturedWebContentsId: state.webContentsId,
       context: cloneContextProjection(input.context),
-      expiresAt: input.now + this.resourceTtlMs,
-      fingerprintEpoch: input.fingerprintEpoch,
+      expiresAt: isBufferedTrack(metadata) ? Infinity : input.now + this.resourceTtlMs,
+      ownsFingerprint: input.ownsFingerprint,
       id: this.createUniqueResourceId(),
       sequence: ++this.resourceSequence,
       tabId: state.tabId,
@@ -864,12 +914,11 @@ export class ResourceStateStore {
   private resetAtCapacity(
     state: TabOwnerState,
     candidateContext?: NetworkContextProjection,
-  ) {
+  ): ResourceWriteResult | null {
     if (state.resources.size < this.maxResourcesPerTab) return null
-    this.clearStateResources(state)
+    const change = this.clearDiscoveryResources(state, 'capacity')
     this.releaseInputContext(candidateContext)
-    this.bumpRevision(state)
-    return this.activeResetChange(state, 'capacity')
+    return { change, decision: 'capacity-reset', resource: null }
   }
 
   private rejectWrite(
@@ -910,7 +959,7 @@ export class ResourceStateStore {
         state.stableProbeIds.delete(stableKey)
       }
     }
-    if (resource.fingerprintEpoch === state.fingerprintEpoch) {
+    if (resource.ownsFingerprint && resource.capturedNavigationGeneration === state.navigationGeneration) {
       state.fingerprints.delete(resource.url)
     }
     const contextRef = resource.context?.contextRef
@@ -937,7 +986,6 @@ export class ResourceStateStore {
     }
     state.resources.clear()
     state.fingerprints.clear()
-    state.fingerprintEpoch += 1
     state.stableProbeIds.clear()
     this.releaseContextRefs(contextRefs)
   }

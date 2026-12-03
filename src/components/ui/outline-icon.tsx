@@ -1,9 +1,9 @@
 import {
   Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpToLine, BookOpen, Bookmark,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp,
-  CloudUpload, Columns2, Copy, Database, FastForward, File, FileArchive, FileAudio, FileImage, FilePenLine, FileText, FileVideo,
+  CloudUpload, Columns2, Cookie, Copy, Database, Download, FastForward, File, FileArchive, FileAudio, FileImage, FilePenLine, FileText, FileVideo,
   FolderClosed, FolderInput, FolderOpen,
-  FolderPlus, GalleryVertical, Globe, History, House, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
+  FolderPlus, GalleryVertical, Globe, History, House, KeyRound, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
   Music2, PanelRight, Pause, PictureInPicture2, Play, Plus, RectangleVertical, Repeat, Repeat1, Rewind,
   RotateCw, Search, Settings, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Sparkles, SquareTerminal,
   Star, Tags, Trash2, Volume1, Volume2, VolumeX, Wrench,
@@ -26,6 +26,7 @@ const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: Hi
   'volume-low': Volume1, 'volume-high': Volume2, muted: VolumeX, 'panel-right': PanelRight,
   'picture-in-picture': PictureInPicture2, 'wide-enter': ChevronsLeftRight, 'wide-exit': ChevronsRightLeft,
   maximize: Maximize, minimize: Minimize, minus: Minus, music: Music2, database: Database,
+  download: Download, cookie: Cookie, key: KeyRound,
   'chevron-down': ChevronDown, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'chevron-up': ChevronUp };
 
 export type OutlineIconName = keyof typeof icons;

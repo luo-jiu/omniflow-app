@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HlsLiveTask } from './hls-live-task'
+import { HlsLiveCapture } from './hls-live-capture'
 
 const MANIFEST_URL = 'https://live.example/channel/index.m3u8'
 
@@ -30,6 +31,39 @@ describe('HLS live task', () => {
     await Promise.all(cleanupDirectories.splice(0).map(directory => (
       rm(directory, { force: true, recursive: true })
     )))
+  })
+
+  it('freezes both tracks at stop, then repairs only the missing chunk without advancing the frozen windows', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-live-pair-'))
+    cleanupDirectories.push(root)
+    let count = 2
+    let missing = true
+    const requests: string[] = []
+    const fetch = async (url: string) => {
+      const name = new URL(url).pathname
+      requests.push(name)
+      if (name.endsWith('.m3u8')) {
+        const playlist = createLiveManifest(100, count).replace('#EXTINF:', '#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n#EXTINF:')
+        return new Response(playlist)
+      }
+      if (missing && name === '/audio/segment-102.ts') return new Response(null, { status: 404 })
+      return new Response('media')
+    }
+    const options = (track: string) => ({ fetch, manifestUrl: 'https://example.org/' + track + '/index.m3u8' })
+    const capture = new HlsLiveCapture(root, options('video'), options('audio'))
+    await capture.start()
+    count = 3
+    const { signal } = new AbortController()
+    await expect(capture.stop(signal)).rejects.toThrow('404')
+    count = 4
+    missing = false
+    requests.length = 0
+    const result = await capture.stop(signal)
+    expect(requests).toEqual(['/audio/segment-102.ts'])
+    expect(result).toMatchObject({ totalFragments: 6, continuousTimeline: true, durationSeconds: 6,
+      programStartSeconds: Date.parse('2026-01-01T00:00:00Z') / 1000, audio: { totalFragments: 3 } })
+    expect(await readFile(result.audio!.playlistPath, 'utf8')).toContain('segments/00003.ts')
+    await capture.discard()
   })
 
   it('hls.live-bounded-continuity', async () => {

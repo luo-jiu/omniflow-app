@@ -55,7 +55,7 @@ export function getDesktopFfprobeCandidates(
       : []),
     ...(platform === 'win32'
       ? []
-      : ['/opt/homebrew/bin/ffprobe', '/usr/local/bin/ffprobe', '/usr/bin/ffprobe']),
+      : ['/opt/homebrew/bin/ffprobe', '/usr/local/bin/ffprobe', '/usr/bin/ffprobe', '/opt/local/bin/ffprobe', '/home/linuxbrew/.linuxbrew/bin/ffprobe']),
     ...pathCandidates,
   ].filter((candidate, index, candidates) => (
     pathApi.isAbsolute(candidate) && candidates.indexOf(candidate) === index
@@ -89,7 +89,7 @@ export function getDesktopFfmpegCandidates(
       : []),
     ...(platform === 'win32'
       ? []
-      : ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']),
+      : ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg', '/opt/local/bin/ffmpeg', '/home/linuxbrew/.linuxbrew/bin/ffmpeg']),
     ...pathCandidates,
   ].filter((candidate, index, candidates) => (
     pathApi.isAbsolute(candidate) && candidates.indexOf(candidate) === index

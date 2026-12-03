@@ -1,5 +1,6 @@
-import type { ResourceStateChange } from '../contracts/captured-resource'
+import { hasPageCapture, type ResourceStateChange } from '../contracts/captured-resource'
 import { PageProbeCaptureAdapter } from '../capture/adapters/page-probe'
+import type { CompiledOmniFlowCaptureSettings } from '../capture/policy/omniflow-capture-policy'
 import type { NetworkContextVault } from '../capture/state/network-context-vault'
 import {
   type CaptureMode,
@@ -32,6 +33,7 @@ export type EmbeddedBrowserLifecycleNetworkAdapter = {
 
 export type EmbeddedBrowserLifecycleOptions = {
   emitChange: (change: ResourceStateChange) => void
+  getCaptureSettings?: () => CompiledOmniFlowCaptureSettings | undefined
   store: ResourceStateStore
   vault: NetworkContextVault
 }
@@ -192,11 +194,9 @@ export class EmbeddedBrowserLifecycle {
       return null
     }
     const binding = this.options.store.getCaptureBinding(tabId)
-    const snapshot = this.options.store.getSnapshot(tabId)
     if (
       !binding
-      || snapshot?.status !== 'active'
-      || snapshot.captureMode !== 'deep'
+      || !hasPageCapture(this.options.store.getCaptureMode(tabId))
       || binding.incarnation !== registration.binding.incarnation
       || binding.navigationGeneration !== registration.binding.navigationGeneration
       || binding.webContentsId !== webContentsId
@@ -206,6 +206,7 @@ export class EmbeddedBrowserLifecycle {
     return new PageProbeCaptureAdapter({
       binding,
       emitChange: this.options.emitChange,
+      getCaptureSettings: this.options.getCaptureSettings,
       store: this.options.store,
     })
   }

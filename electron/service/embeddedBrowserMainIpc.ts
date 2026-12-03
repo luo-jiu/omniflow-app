@@ -1,5 +1,7 @@
+import type { HlsPreviewBridge } from './embedded-browser/contracts/hls-preview'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { ipcMain } from 'electron'
+import { CAPTURE_FEATURES, type CaptureFeature } from './embedded-browser/contracts/captured-resource'
 import type {
   EmbeddedBrowserBounds,
   EmbeddedBrowserCapturedResourceMergePayload,
@@ -7,6 +9,7 @@ import type {
   EmbeddedBrowserCapturedResourceTranscodePayload,
   EmbeddedBrowserFaviconResolvePayload,
   EmbeddedBrowserHlsDownloadPayload,
+  EmbeddedBrowserHlsSelectionPayload,
   EmbeddedBrowserHlsRecordingDiscardPayload,
   EmbeddedBrowserHlsRecordingStartPayload,
   EmbeddedBrowserHlsRecordingStopPayload,
@@ -32,6 +35,7 @@ import type {
 } from './embedded-browser/contracts/capture-settings'
 import type {
   EmbeddedBrowserExternalToolDispatchRequest,
+  EmbeddedBrowserExternalToolReceipt,
   EmbeddedBrowserExternalToolKey,
   EmbeddedBrowserExternalToolOption,
   EmbeddedBrowserExternalToolSettings,
@@ -66,7 +70,10 @@ type EmbeddedBrowserMainIpcHandlers = {
   closeAll: (sender: Electron.WebContents) => void | Promise<void>
   closeTab: (sender: Electron.WebContents, tabId: string) => void | Promise<void>
   deactivate: (sender: Electron.WebContents, host?: BrowserWorkspaceHost) => void | Promise<void>
-  downloadCatchMedia: (tabId: string) => Promise<boolean>
+  openHlsPreview: HlsPreviewBridge['openHlsPreview']
+  readHlsPreview: HlsPreviewBridge['readHlsPreview']
+  closeHlsPreview: HlsPreviewBridge['closeHlsPreview']
+  inspectHlsSelection: (tabId: string, payload: EmbeddedBrowserHlsSelectionPayload) => Promise<unknown>
   downloadHlsManifest: (
     tabId: string,
     payload: EmbeddedBrowserHlsDownloadPayload,
@@ -158,6 +165,7 @@ type EmbeddedBrowserMainIpcHandlers = {
   ) => Promise<unknown>
   setBounds: (sender: Electron.WebContents, bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => void | Promise<void>
   stagePageDrag: (sender: Electron.WebContents, input: EmbeddedBrowserStagePageDragRequest) => Promise<EmbeddedBrowserStagedPageDragFile[]>
+  setCaptureFeature: (tabId: string, feature: CaptureFeature, enabled: boolean) => Promise<unknown>
   startCapturedResources: (tabId: string) => unknown
   startDeepResourceCapture: (tabId: string) => Promise<unknown>
   stopCapturedResources: (tabId: string) => unknown
@@ -170,8 +178,8 @@ type EmbeddedBrowserMainIpcHandlers = {
     payload: Partial<EmbeddedBrowserCatchToolkitStatePayload>,
   ) => Promise<unknown>
   getCookies: (filter?: EmbeddedBrowserCookieFilter) => Promise<EmbeddedBrowserCookie[]>
-  removeCookie: (url: string, name: string) => Promise<void>
-  removeCookiesByDomain: (domain: string) => Promise<void>
+  removeCookie: (id: string) => Promise<void>
+  removeCookiesByDomain: (domain: string, ids: string[]) => Promise<void>
   removeAllCookies: () => Promise<void>
   getResourceCaptureRules: () => Promise<EmbeddedBrowserCaptureRuleSet>
   updateResourceCaptureRules: (ruleSet: EmbeddedBrowserCaptureRuleSet) => Promise<EmbeddedBrowserCaptureRuleSet>
@@ -183,15 +191,18 @@ type EmbeddedBrowserMainIpcHandlers = {
   dispatchExternalTool: (
     toolKey: EmbeddedBrowserExternalToolKey,
     payload: EmbeddedBrowserExternalToolDispatchRequest,
-  ) => Promise<void>
+  ) => Promise<EmbeddedBrowserExternalToolReceipt>
   listPasswords: () => EmbeddedBrowserSavedPasswordEntry[]
-  getDecryptedPassword: (id: string) => Promise<string>
-  saveCapturedCredential: (credentialRequestId: string) => Promise<EmbeddedBrowserSavedPasswordEntry>
+  getDecryptedPassword: (id: string, sender: Electron.WebContents) => Promise<string>
+  saveCapturedCredential: (credentialRequestId: string, sender: Electron.WebContents) => Promise<EmbeddedBrowserSavedPasswordEntry>
+  deleteSitePasswords: (domain: string, ids: string[]) => void
   deletePassword: (id: string) => boolean
   deleteAllPasswords: () => void
   blacklistDomain: (domain: string) => void
+  listBlacklistedDomains: () => string[]
+  removeBlacklistedDomain: (domain: string) => void
   isBlacklistedDomain: (domain: string) => boolean
-  autoFillPassword: (tabId: string, passwordId: string) => Promise<{ username: string } | null>
+  autoFillPassword: (tabId: string, passwordId: string, documentId: string) => Promise<{ username: string } | null>
 }
 
 export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowserMainIpcHandlers) {
@@ -248,6 +259,10 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     'embedded-browser:resource:list-hls-task-snapshots',
     (_event, tabId: string) => handlers.listHlsTaskSnapshots(tabId),
   )
+  tabRequest('embedded-browser:resource:set-feature', (_event, tabId: string, feature: CaptureFeature, enabled: boolean) => {
+    if (!CAPTURE_FEATURES.includes(feature) || typeof enabled !== 'boolean') return null
+    return handlers.setCaptureFeature(tabId, feature, enabled)
+  })
   tabRequest('embedded-browser:resource:start', (_event, tabId: string) => handlers.startCapturedResources(tabId))
   tabRequest('embedded-browser:resource:stop', (_event, tabId: string) => handlers.stopCapturedResources(tabId))
   tabRequest('embedded-browser:resource:clear', (_event, tabId: string) => handlers.clearCapturedResources(tabId))
@@ -285,9 +300,6 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:resource:catch-toolkit:clear-cache', async (_event, tabId: string) => (
     handlers.clearCatchMediaCache(tabId)
   ))
-  tabRequest('embedded-browser:resource:catch-toolkit:download', async (_event, tabId: string) => (
-    handlers.downloadCatchMedia(tabId)
-  ))
   tabRequest('embedded-browser:resource:catch-toolkit:restart', async (_event, tabId: string) => (
     handlers.restartCatchMediaCapture(tabId)
   ))
@@ -308,6 +320,13 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceTranscodePayload) => (
       handlers.transcodeResource(tabId, payload)
     ),
+  )
+  tabRequest('embedded-browser:hls-preview:open', (_event, tabId, resourceId) => handlers.openHlsPreview(tabId, resourceId))
+  tabRequest('embedded-browser:hls-preview:read', (_event, tabId, request) => handlers.readHlsPreview(tabId, request))
+  tabRequest('embedded-browser:hls-preview:close', (_event, tabId, sessionId, requestId) => handlers.closeHlsPreview(tabId, sessionId, requestId))
+  tabRequest(
+    'embedded-browser:resource:inspect-hls-selection',
+    async (_event, tabId: string, payload: EmbeddedBrowserHlsSelectionPayload) => handlers.inspectHlsSelection(tabId, payload),
   )
   tabRequest(
     'embedded-browser:resource:download-hls',
@@ -432,11 +451,11 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   workspaceRequest('embedded-browser:cookie:get', async (_event, filter?: EmbeddedBrowserCookieFilter) => (
     handlers.getCookies(filter)
   ))
-  workspaceRequest('embedded-browser:cookie:remove', async (_event, url: string, name: string) => (
-    handlers.removeCookie(url, name)
+  workspaceRequest('embedded-browser:cookie:remove', async (_event, id: string) => (
+    handlers.removeCookie(id)
   ))
-  workspaceRequest('embedded-browser:cookie:remove-domain', async (_event, domain: string) => (
-    handlers.removeCookiesByDomain(domain)
+  workspaceRequest('embedded-browser:cookie:remove-domain', async (_event, domain: string, ids: string[]) => (
+    handlers.removeCookiesByDomain(domain, ids)
   ))
   workspaceRequest('embedded-browser:cookie:remove-all', async () => (
     handlers.removeAllCookies()
@@ -473,25 +492,28 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   workspaceRequest('embedded-browser:password:list', () => (
     handlers.listPasswords()
   ))
-  workspaceRequest('embedded-browser:password:get-decrypted', async (_event, id: string) => (
-    handlers.getDecryptedPassword(id)
+  workspaceRequest('embedded-browser:password:get-decrypted', async (event, id: string) => (
+    handlers.getDecryptedPassword(id, event.sender)
   ))
-  workspaceRequest('embedded-browser:password:save-captured', async (_event, credentialRequestId: string) => (
-    handlers.saveCapturedCredential(credentialRequestId)
+  workspaceRequest('embedded-browser:password:save-captured', async (event, credentialRequestId: string) => (
+    handlers.saveCapturedCredential(credentialRequestId, event.sender)
   ))
   workspaceRequest('embedded-browser:password:delete', (_event, id: string) => (
     handlers.deletePassword(id)
   ))
+  workspaceRequest('embedded-browser:password:delete-site', (_event, domain: string, ids: string[]) => handlers.deleteSitePasswords(domain, ids))
   workspaceRequest('embedded-browser:password:delete-all', () => (
     handlers.deleteAllPasswords()
   ))
   workspaceRequest('embedded-browser:password:blacklist-domain', (_event, domain: string) => (
     handlers.blacklistDomain(domain)
   ))
+  workspaceRequest('embedded-browser:password:list-blacklisted', () => handlers.listBlacklistedDomains())
+  workspaceRequest('embedded-browser:password:remove-blacklisted', (_event, domain: string) => handlers.removeBlacklistedDomain(domain))
   workspaceRequest('embedded-browser:password:is-blacklisted', (_event, domain: string) => (
     handlers.isBlacklistedDomain(domain)
   ))
-  tabRequest('embedded-browser:password:auto-fill', async (_event, tabId: string, passwordId: string) => (
-    handlers.autoFillPassword(tabId, passwordId)
+  tabRequest('embedded-browser:password:auto-fill', async (_event, tabId: string, passwordId: string, documentId: string) => (
+    handlers.autoFillPassword(tabId, passwordId, documentId)
   ))
 }

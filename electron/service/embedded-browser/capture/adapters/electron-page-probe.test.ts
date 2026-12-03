@@ -114,6 +114,7 @@ describe('Deep search secure relay', () => {
     lifecycle.setCaptureMode('tab-forgery', 'deep')
     const adapter = new ElectronPageProbeEventAdapter({
       createDocumentToken: () => 'document_token_for_deep_relay',
+      getCaptureMode: () => store.getCaptureMode('tab-forgery'),
       lifecycle,
       tabId: 'tab-forgery',
       webContents,
@@ -162,6 +163,7 @@ describe('network.probe-console-generation-routing', () => {
     ]
     const adapter = new ElectronPageProbeEventAdapter({
       createDocumentToken: () => tokens.shift() || '',
+      getCaptureMode: () => store.getCaptureMode('tab-probe'),
       lifecycle,
       onControlPayload: (payload) => {
         controlPayloads.push(payload)
@@ -251,7 +253,9 @@ describe('network.probe-console-generation-routing', () => {
     webContents.emitConsole(`${second.consolePrefix}${JSON.stringify({
       url: 'https://cdn.example/stopped.mp4',
     })}`)
-    expect(controlPayloads).toHaveLength(4)
+    webContents.emitConsole(`${second.consolePrefix}${JSON.stringify({ event: 'mse-flush', resourceKey: 'mse:stopped' })}`)
+    expect(controlPayloads).toHaveLength(5)
+    expect(controlPayloads.at(-1)).toEqual({ event: 'mse-reset', resourceKey: 'mse:stopped' })
     expect(resourceIndex).toBe(2)
     expect(adapter.bindCurrentDocument()).toBeNull()
     expect(adapter.prepareNextDocument()).toBeNull()
@@ -295,6 +299,7 @@ describe('network.probe-console-generation-routing', () => {
     const tokens = ['current_document_token_000001', 'next_document_token_00000002']
     const adapter = new ElectronPageProbeEventAdapter({
       createDocumentToken: () => tokens.shift() || '',
+      getCaptureMode: () => store.getCaptureMode('tab-next'),
       lifecycle,
       tabId: 'tab-next',
       webContents,

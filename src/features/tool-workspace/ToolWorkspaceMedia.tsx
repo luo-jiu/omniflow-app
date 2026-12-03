@@ -1,3 +1,6 @@
+import FfmpegStatus from '@/features/media-tools/FfmpegStatus';
+import { useI18n } from '@/shared/i18n/react';
+import { dispatchWithFeedback } from '@/features/embedded-browser/external-tools/services/dispatch-with-feedback';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import styled from 'styled-components';
@@ -17,7 +20,6 @@ import {
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
 import {
-  dispatchEmbeddedBrowserExternalTool,
   listEmbeddedBrowserEnabledExternalTools,
   subscribeEmbeddedBrowserExternalToolsUpdated,
 } from '@/features/embedded-browser/external-tools/services/embedded-browser-external-tool.api';
@@ -263,6 +265,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   onRefreshDirectory,
   resources,
 }) => {
+  const { locale, t } = useI18n();
   const { toast: Toast, writeText } = useBrowserWindowFeedback();
   const [merging, setMerging] = React.useState(false);
   const [transcoding, setTranscoding] = React.useState(false);
@@ -291,8 +294,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
 
   const isLocalSaveTarget = saveTargetType === 'local';
   const internalTargetMissing = saveTargetType === 'internal' && !internalDirectory;
-  const localOutputPathHint = localOutputDirectory || defaultLocalOutputDirectory || '默认下载目录';
-  const primaryActionLabelSuffix = saveTargetType === 'local' ? '保存' : '导入';
+  const localOutputPathHint = localOutputDirectory || defaultLocalOutputDirectory || t('media.tool.defaultDirectory');
 
   React.useEffect(() => {
     let cancelled = false;
@@ -348,12 +350,8 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     toolKey: EmbeddedBrowserExternalToolOption['key'],
     resource: EmbeddedBrowserCapturedResource,
   ) => {
-    await dispatchEmbeddedBrowserExternalTool(toolKey, {
-      resourceId: resource.id,
-      tabId: resource.tabId,
-    });
-    const option = externalToolOptions.find((item) => item.key === toolKey);
-    Toast.success(`已发送到${option?.label || '外部工具'}`);
+    const tool = externalToolOptions.find((item) => item.key === toolKey);
+    if (tool) await dispatchWithFeedback(tool, [resource], Toast);
   }, [Toast, externalToolOptions]);
 
   const activeExternalToolResources = React.useMemo<EmbeddedBrowserCapturedResource[]>(() => {
@@ -376,23 +374,13 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       key: tool.key,
       label: tool.label,
       onClick: () => {
-        void (async () => {
-          if (!sendableExternalToolResources.length) {
-            Toast.warning('还没有可发送的资源');
-            return;
-          }
-          for (const resource of sendableExternalToolResources) {
-            await dispatchResourceToExternalTool(tool.key, resource);
-          }
-        })().catch((error: any) => {
-          Toast.error(error?.message || '发送到外部工具失败');
-        });
+        void dispatchWithFeedback(tool, sendableExternalToolResources, Toast);
       },
     }))
-  ), [Toast, dispatchResourceToExternalTool, externalToolOptions, sendableExternalToolResources]);
+  ), [Toast, externalToolOptions, sendableExternalToolResources]);
 
   const createMediaOutputTargetSnapshot = React.useCallback(async (
-    actionName: '合并' | '转格式' | 'HLS 下载' | 'MPD 下载',
+    operation: 'merge' | 'transcode' | 'hls' | 'mpd',
   ): Promise<MediaOutputTargetSnapshot> => {
     const currentSaveTargetType = saveTargetType;
     const currentInternalDirectory = internalDirectory;
@@ -403,30 +391,28 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         cleanupOutputDirectory: async () => undefined,
         outputDirectoryPath: currentLocalOutputDirectory,
         persistOutput: async () => {
-          Toast.success(`已完成${actionName}，已保存到本地`);
+          Toast.success(t('media.tool.outputSaved', { operation }));
         },
       };
     }
 
     if (!currentInternalDirectory) {
-      throw new Error('请选择资源库目录');
+      throw new Error(t('media.tool.needDestination'));
     }
 
     const taskOutputDirectoryPath = await createTaskTempImportDirectory();
+    let handedToImporter = false;
     return {
       cleanupOutputDirectory: async () => {
-        await cleanupTaskTempImportDirectory(taskOutputDirectoryPath);
+        if (!handedToImporter) await cleanupTaskTempImportDirectory(taskOutputDirectoryPath);
       },
       outputDirectoryPath: taskOutputDirectoryPath,
       persistOutput: async (outputPath: string) => {
-        try {
-          await importOutputToLibrary(outputPath, {
-            id: currentInternalDirectory.node.id,
-            pathLabel: currentInternalDirectory.pathLabel,
-          }, actionName);
-        } finally {
-          await cleanupTaskTempImportDirectory(taskOutputDirectoryPath);
-        }
+        handedToImporter = true;
+        await importOutputToLibrary(outputPath, {
+          id: currentInternalDirectory.node.id,
+          pathLabel: currentInternalDirectory.pathLabel,
+        }, taskOutputDirectoryPath);
       },
     };
   }, [
@@ -434,6 +420,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     cleanupTaskTempImportDirectory,
     createTaskTempImportDirectory,
     importOutputToLibrary,
+    t,
     internalDirectory,
     localOutputDirectory,
     saveTargetType,
@@ -441,14 +428,14 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
 
   const hlsTask = useHlsDownloadTask({
     hlsRequest,
-    createOutputTargetSnapshot: async () => await createMediaOutputTargetSnapshot('HLS 下载'),
+    createOutputTargetSnapshot: async () => await createMediaOutputTargetSnapshot('hls'),
     outputDirectoryPath: localOutputDirectory || undefined,
     onPersistOutput: async () => undefined,
   });
 
   const mpdTask = useMpdDownloadTask({
     mpdRequest,
-    createOutputTargetSnapshot: async () => await createMediaOutputTargetSnapshot('MPD 下载'),
+    createOutputTargetSnapshot: async () => await createMediaOutputTargetSnapshot('mpd'),
     onPersistOutput: async () => undefined,
   });
 
@@ -459,27 +446,27 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         return;
       }
       setLocalOutputDirectory(result.directoryPath);
-      Toast.success('已选择本地保存目录');
+      Toast.success(t('media.tool.selectedLocal'));
     } catch (error: any) {
-      Toast.error(error?.message || '选择本地目录失败');
+      Toast.error((locale === 'zh-CN' && error?.message) || t('media.tool.pickDestinationError'));
     }
-  }, [Toast]);
+  }, [Toast, locale, t]);
 
   const handleMerge = React.useCallback(async () => {
     if (!mergePair) {
-      Toast.warning('需要一条视频和一条音频，或可识别的 MSE 音视频流');
+      Toast.warning(t('capture.panel.mergeNeedsPair'));
       return;
     }
     if (saveTargetType === 'internal' && !internalDirectory) {
       setInternalPathRequired(true);
-      Toast.warning('资源库目录必须选择');
+      Toast.warning(t('media.tool.needDestination'));
       return;
     }
     setMerging(true);
     let outputProduced = false;
     let outputTarget: MediaOutputTargetSnapshot | null = null;
     try {
-      outputTarget = await createMediaOutputTargetSnapshot('合并');
+      outputTarget = await createMediaOutputTargetSnapshot('merge');
       const result = await mergeCapturedResources(mergePair, {
         outputDirectoryPath: outputTarget.outputDirectoryPath,
         suppressSuccessToast: true,
@@ -490,7 +477,9 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         return;
       }
       if (!result?.outputPath) {
-        throw new Error('合并已完成，但未返回输出路径');
+        await outputTarget.cleanupOutputDirectory();
+        Toast.error(t('media.tool.noOutput'));
+        return;
       }
       outputProduced = true;
       await outputTarget.persistOutput(result.outputPath);
@@ -498,19 +487,19 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       if (outputTarget && !outputProduced) {
         await outputTarget.cleanupOutputDirectory();
       }
-      Toast.error(error?.message || '合并失败');
+      Toast.error(((outputProduced || locale === 'zh-CN') && error?.message) || t('capture.panel.mergeFailed'));
     } finally {
       setMerging(false);
     }
-  }, [Toast, createMediaOutputTargetSnapshot, internalDirectory, mergePair, saveTargetType]);
+  }, [Toast, createMediaOutputTargetSnapshot, internalDirectory, locale, mergePair, saveTargetType, t]);
 
   const handleTranscode = React.useCallback(async () => {
     if (resources.length === 0) {
-      Toast.warning('先从资源面板送入要处理的媒体');
+      Toast.warning(t('capture.panel.selectProcess'));
       return;
     }
     if (resources.length > 1) {
-      Toast.warning('转格式先支持单个媒体资源；多条资源请先只勾选一条');
+      Toast.warning(t('capture.feedback.convertOne'));
       return;
     }
     const [resource] = resources;
@@ -519,19 +508,19 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     }
     if (saveTargetType === 'internal' && !internalDirectory) {
       setInternalPathRequired(true);
-      Toast.warning('资源库目录必须选择');
+      Toast.warning(t('media.tool.needDestination'));
       return;
     }
     const outputFormat = normalizeMediaTranscodeFormat(transcodeFormatDraft);
     if (!outputFormat) {
-      Toast.warning('请输入 1-12 位字母或数字格式，例如 mp3、m4a、mp4');
+      Toast.warning(t('capture.feedback.invalidFormat'));
       return;
     }
     setTranscoding(true);
     let outputProduced = false;
     let outputTarget: MediaOutputTargetSnapshot | null = null;
     try {
-      outputTarget = await createMediaOutputTargetSnapshot('转格式');
+      outputTarget = await createMediaOutputTargetSnapshot('transcode');
       const result = await transcodeCapturedResource(resource, outputFormat, {
         outputDirectoryPath: outputTarget.outputDirectoryPath,
         suppressSuccessToast: true,
@@ -542,7 +531,9 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         return;
       }
       if (!result?.outputPath) {
-        throw new Error('转格式已完成，但未返回输出路径');
+        await outputTarget.cleanupOutputDirectory();
+        Toast.error(t('media.tool.noOutput'));
+        return;
       }
       outputProduced = true;
       await outputTarget.persistOutput(result.outputPath);
@@ -550,7 +541,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       if (outputTarget && !outputProduced) {
         await outputTarget.cleanupOutputDirectory();
       }
-      Toast.error(error?.message || '转格式失败');
+      Toast.error(((outputProduced || locale === 'zh-CN') && error?.message) || t('capture.feedback.convertFailed'));
     } finally {
       setTranscoding(false);
     }
@@ -560,6 +551,8 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     internalDirectory,
     resources,
     saveTargetType,
+    locale,
+    t,
     transcodeFormatDraft,
   ]);
 
@@ -599,7 +592,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         </div>
         <div className="header-tags">
           <Tag color="blue">工作区模式</Tag>
-          <Tag color="green">本地 ffmpeg</Tag>
+          <FfmpegStatus />
           {activeMode === 'resources' ? (
             <Tag color="cyan">{resources.length} 条资源</Tag>
           ) : activeMode === 'hls-download' ? (
@@ -655,7 +648,6 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
           onPickSavePath={handlePickSavePath}
           onToggleSaveTargetType={toggleSaveTargetType}
           savePathDisplay={savePathDisplay}
-          saveTargetType={saveTargetType}
         />
 
         {activeMode === 'resources' ? (
@@ -670,7 +662,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                 <div className="operations-lane">
                   <div className="action-cluster merge-cluster">
                     <Button loading={merging} disabled={!mergePair} type="primary" onClick={() => void handleMerge()}>
-                      {`合并&${primaryActionLabelSuffix}`}
+                      {t(isLocalSaveTarget ? 'media.tool.mergeSave' : 'media.tool.mergeImport')}
                     </Button>
                     {canSendToExternalTools ? (
                       <Popover
@@ -684,7 +676,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                           />
                         )}
                       >
-                        <Button>发送到外部工具</Button>
+                        <Button>{t('capture.card.sendTo')}</Button>
                       </Popover>
                     ) : null}
                     <span className={`merge-status ${mergePair ? 'ok' : ''}`}>
@@ -719,7 +711,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                       </div>
                     </div>
                     <Button loading={transcoding} disabled={resources.length === 0} onClick={() => void handleTranscode()}>
-                      {`转换&${primaryActionLabelSuffix}`}
+                      {t(isLocalSaveTarget ? 'media.tool.convertSave' : 'media.tool.convertImport')}
                     </Button>
                   </div>
                 </div>
@@ -767,6 +759,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             hlsRangeEnd={hlsTask.hlsRangeEnd}
             hlsRangeStart={hlsTask.hlsRangeStart}
             hlsRequest={hlsTask.hlsRequest}
+            hlsSelectionState={hlsTask.isLive}
             hlsSegmentQueryDraft={hlsTask.hlsSegmentQueryDraft}
             hlsSegmentQueryEnabled={hlsTask.hlsSegmentQueryEnabled}
             hlsSelectedAudioRendition={hlsTask.hlsSelectedAudioRendition}
@@ -792,29 +785,31 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             verifyingHlsKey={hlsTask.verifyingHlsKey}
             onCopyFailedFragments={() => {
               void writeText((hlsTask.hlsTaskStatus.failedFragments || []).map((value) => `#${value}`).join(', ')).then(() => {
-                Toast.success('失败分片编号已复制');
-              });
+                Toast.success(t('capture.feedback.failedSegmentsCopied'));
+              }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
             }}
             onCopyPlan={() => {
               if (!hlsTask.hlsRequest) {
                 return;
               }
               void writeText(JSON.stringify(hlsTask.hlsRequest.plan, null, 2)).then(() => {
-                Toast.success('HLS 计划 JSON 已复制');
-              });
+                Toast.success(t('capture.manifest.copiedPlan'));
+              }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
             }}
             onDownloadSelectedSubtitle={hlsTask.handlers.onDownloadSelectedSubtitle}
             onDispatchExternalTool={async (toolKey) => {
               if (!hlsTask.hlsRequest) {
-                throw new Error('当前没有可发送的 HLS 资源');
+                Toast.error(t('capture.external.resource'));
+                return;
               }
               await dispatchResourceToExternalTool(toolKey, hlsTask.hlsRequest.resource);
             }}
             onRetryFailed={hlsTask.handlers.onRetryFailed}
             onSaveHls={hlsTask.handlers.onSaveHls}
-            saveActionLabel={`下载&${primaryActionLabelSuffix}`}
+            saveActionLabel={t(isLocalSaveTarget ? 'media.tool.downloadSave' : 'media.tool.downloadImport')}
             onStartLiveRecording={hlsTask.handlers.onStartLiveRecording}
             onStopLiveRecording={hlsTask.handlers.onStopLiveRecording}
+            onDiscardLiveRecording={hlsTask.handlers.onDiscardLiveRecording}
             onSetSelectedHlsAudioRenditionUrl={hlsTask.handlers.onSetSelectedHlsAudioRenditionUrl}
             onSetSelectedHlsSubtitleRenditionUrl={hlsTask.handlers.onSetSelectedHlsSubtitleRenditionUrl}
             onSetHlsManualKeyDraft={hlsTask.handlers.onSetHlsManualKeyDraft}
@@ -834,7 +829,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             mpdRequest={mpdTask.mpdRequest}
             mpdTaskStatus={mpdTask.mpdTaskStatus}
             savingMpd={mpdTask.savingMpd}
-            saveActionLabel={`下载&${primaryActionLabelSuffix}`}
+            saveActionLabel={t(isLocalSaveTarget ? 'media.tool.downloadSave' : 'media.tool.downloadImport')}
             selectedAudioRepresentationId={mpdTask.selectedAudioRepresentationId}
             selectedVideoRepresentationId={mpdTask.selectedVideoRepresentationId}
             videoRepresentationOptions={mpdTask.videoRepresentationOptions}
@@ -843,12 +838,13 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                 return;
               }
               void writeText(JSON.stringify(mpdTask.mpdRequest.plan, null, 2)).then(() => {
-                Toast.success('MPD 计划 JSON 已复制');
-              });
+                Toast.success(t('capture.manifest.copiedPlan'));
+              }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
             }}
             onDispatchExternalTool={async (toolKey) => {
               if (!mpdTask.mpdRequest) {
-                throw new Error('当前没有可发送的 MPD 资源');
+                Toast.error(t('capture.external.resource'));
+                return;
               }
               await dispatchResourceToExternalTool(toolKey, mpdTask.mpdRequest.resource);
             }}

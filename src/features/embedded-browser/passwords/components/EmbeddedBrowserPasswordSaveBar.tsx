@@ -1,7 +1,8 @@
 import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { IconClose } from '@douyinfe/semi-icons'
+import OutlineIcon from '@/components/ui/outline-icon'
+import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles'
 import styled from 'styled-components'
 import {
   blacklistPasswordDomain,
@@ -12,6 +13,7 @@ type EmbeddedBrowserPasswordSaveBarProps = {
   credentialRequestId: string
   domain: string
   username: string
+  update: boolean
   onDismiss: () => void
 }
 
@@ -19,6 +21,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
   credentialRequestId,
   domain,
   username,
+  update,
   onDismiss,
 }: EmbeddedBrowserPasswordSaveBarProps) {
   const { t, feedbackText } = useBrowserSettingsI18n()
@@ -51,7 +54,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
   return (
     <SaveBarContainer>
       <div className="save-bar-text">
-        {t('browser-settings.passwords.savePrompt', { domain, username })}
+        {t(update ? 'browser-settings.passwords.updatePrompt' : 'browser-settings.passwords.savePrompt', { domain, username })}
       </div>
       <div className="save-bar-actions">
         <button
@@ -60,7 +63,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
           onClick={handleSave}
           disabled={saving}
         >
-          {t('browser-settings.passwords.save')}
+          {t(update ? 'browser-settings.passwords.update' : 'browser-settings.passwords.save')}
         </button>
         <button
           type="button"
@@ -75,8 +78,9 @@ export default function EmbeddedBrowserPasswordSaveBar({
           className="save-bar-btn-close"
           onClick={onDismiss}
           aria-label={t('browser-settings.shared.close')}
+          title={t('browser-settings.shared.close')}
         >
-          <IconClose size="small" />
+          <OutlineIcon name="close" variant="rounded" inheritColor />
         </button>
       </div>
     </SaveBarContainer>
@@ -148,21 +152,6 @@ const SaveBarContainer = styled.div`
   }
 
   .save-bar-btn-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--app-text-muted);
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-
-    &:hover {
-      background: color-mix(in srgb, transparent 88%, var(--semi-color-fill-0) 12%);
-      color: var(--app-text);
-    }
+    ${workspaceToolbarIconButtonStyles}
   }
 `

@@ -1,5 +1,8 @@
 export type AuthorizedMseControlPayload = {
   base64?: string
+  checkpoint?: number
+  mseRevision?: number
+  removed?: boolean
   event: 'mse-complete' | 'mse-flush' | 'mse-reset' | 'mse-save'
   fileName?: string
   mimeType?: string
@@ -42,7 +45,9 @@ export function authorizeMseControlPayload(
     ? input.payload.streamType
     : undefined
   if (event === 'mse-complete' || event === 'mse-reset' || event === 'mse-save') {
-    return { event, resourceKey, streamType }
+    const checkpoint = input.payload.checkpoint
+    if (event === 'mse-save' && typeof checkpoint === 'number' && Number.isSafeInteger(checkpoint) && checkpoint > 0) return { event, resourceKey, streamType, checkpoint }
+    return { event, resourceKey, streamType, ...(event === 'mse-reset' && input.payload.removed === true ? { removed: true } : {}) }
   }
 
   const base64 = normalizeString(input.payload.base64)
@@ -54,6 +59,7 @@ export function authorizeMseControlPayload(
   ) return null
   return {
     base64,
+    mseRevision: typeof input.payload.mseRevision === 'number' && Number.isSafeInteger(input.payload.mseRevision) ? input.payload.mseRevision : undefined,
     event,
     fileName: typeof input.payload.fileName === 'string'
       ? input.payload.fileName

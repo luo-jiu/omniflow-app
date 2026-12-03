@@ -256,7 +256,15 @@ function resolveOwner(sender?: Electron.WebContents) {
   return owner && workspaces.has(owner) && owner.webContents === sender ? owner : null
 }
 
+function browserWorkspaceLocale(sender: Electron.WebContents) {
+  const owner = resolveOwner(sender)
+  return owner ? workspaces.get(owner)?.services.language.getLocale() : DEFAULT_LOCALE
+}
+
 const embeddedBrowserMainController = createEmbeddedBrowserMainController({
+  getLocale: browserWorkspaceLocale,
+  getPasswordRevealReason: sender => getTranslator(browserWorkspaceLocale(sender))('browser-settings.passwords.verifyReason'),
+  credentialPreloadPath: path.join(MAIN_DIST, 'browser-credential-preload.cjs'),
   debugEnabled: ENABLE_EMBEDDED_BROWSER_DEBUG,
   getMainWindow: () => mainWindow,
   resolveOwner,

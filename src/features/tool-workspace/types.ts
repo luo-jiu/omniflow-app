@@ -25,6 +25,7 @@ export interface ToolWorkspaceMediaResourceRequest {
 export interface ToolWorkspaceMediaHlsRequest {
   id: number;
   kind: 'hls-download';
+  selection?: import('../../../electron/service/embedded-browser/processing/hls-media-selection').HlsMediaSelection;
   manifest: EmbeddedBrowserHlsManifest;
   plan: EmbeddedBrowserHlsDownloadPlan;
   resource: EmbeddedBrowserCapturedResource;

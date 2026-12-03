@@ -1,0 +1,40 @@
+import TestRenderer, { act } from 'react-test-renderer';
+import { afterEach, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@/shared/i18n/react';
+import { useResourceImportToLibrary } from './useResourceImportToLibrary';
+
+const { createBatch } = vi.hoisted(() => ({ createBatch: vi.fn() }));
+vi.mock('@/utils/uploadManager', () => ({ uploadManager: { createBatch } }));
+vi.mock('@/features/embedded-browser/browser-window-feedback', () => ({
+  useBrowserWindowFeedback: () => ({ toast: {} }),
+}));
+
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it.each(['stat', 'queue'])('keeps the completed file when %s fails before an upload exists', async failure => {
+  const directory = '/stage/job-one';
+  const filePath = directory + '/complete.mp4';
+  const getTempImportFileInfo = vi.fn().mockResolvedValue({ name: 'complete.mp4', filePath, size: 12 });
+  if (failure === 'stat') getTempImportFileInfo.mockRejectedValue(new Error('IPC unavailable'));
+  createBatch.mockImplementation(() => { throw new Error('Queue unavailable'); });
+  const revealStagedMediaOutput = vi.fn().mockResolvedValue(true);
+  const cleanupTempImportPath = vi.fn();
+  vi.stubGlobal('window', { electronAPI: { getTempImportFileInfo, revealStagedMediaOutput, cleanupTempImportPath } });
+  let hook!: ReturnType<typeof useResourceImportToLibrary>;
+  function Harness() {
+    hook = useResourceImportToLibrary({ libraryId: 3 });
+    return null;
+  }
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<I18nProvider locale="en-US"><Harness /></I18nProvider>);
+  });
+  await act(async () => {
+    await expect(hook.importOutputToLibrary(filePath, { id: 5, pathLabel: 'Test' }, directory))
+      .rejects.toThrow(filePath);
+  });
+  expect(revealStagedMediaOutput).toHaveBeenCalledWith(filePath);
+  expect(cleanupTempImportPath).not.toHaveBeenCalled();
+  expect(hook.importingOutputPath).toBeNull();
+  act(() => renderer.unmount());
+});

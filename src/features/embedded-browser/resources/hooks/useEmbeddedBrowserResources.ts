@@ -2,17 +2,16 @@ import React from 'react';
 import {
   clearEmbeddedBrowserCapturedResources,
   listEmbeddedBrowserCapturedResources,
-  startEmbeddedBrowserDeepResourceCapture,
-  startEmbeddedBrowserResourceCapture,
-  stopEmbeddedBrowserResourceCapture,
+  setEmbeddedBrowserCaptureFeature,
   subscribeEmbeddedBrowserResources,
 } from '../services/embedded-browser-resource.api';
 import type {
+  CaptureFeature,
   EmbeddedBrowserCapturedResource,
   EmbeddedBrowserResourceCaptureSnapshot,
   EmbeddedBrowserResourceStateSnapshot,
 } from '../types';
-import { CapturedResourceContract } from '../types';
+import { CapturedResourceContract, isCaptureFeatureEnabled } from '../types';
 
 const EMPTY_RESOURCES: EmbeddedBrowserCapturedResource[] = [];
 
@@ -118,6 +117,9 @@ export function useEmbeddedBrowserResources(activeTabId: string | null) {
     }
   }, [activeTabId, commitSnapshot, requestSnapshot]);
 
+  const setFeature = (feature: CaptureFeature, enabled: boolean) =>
+    runForActiveTab(id => setEmbeddedBrowserCaptureFeature(id, feature, enabled));
+
   const activeSnapshot = activeTabId
     ? (snapshotsByTabId[activeTabId] ?? createEmptySnapshot(activeTabId))
     : null;
@@ -125,13 +127,17 @@ export function useEmbeddedBrowserResources(activeTabId: string | null) {
   const resources = activeSnapshot?.status === 'active' ? activeSnapshot.resources : EMPTY_RESOURCES;
 
   return {
-    captureEnabled: captureMode !== 'off',
+    captureEnabled: isCaptureFeatureEnabled(captureMode, 'network'),
+    bufferedCaptureEnabled: isCaptureFeatureEnabled(captureMode, 'buffered'),
     clearResources: () => runForActiveTab(clearEmbeddedBrowserCapturedResources),
-    deepCaptureEnabled: captureMode === 'deep',
+    deepCaptureEnabled: isCaptureFeatureEnabled(captureMode, 'search'),
     loading,
     resources,
-    startCapture: () => runForActiveTab(startEmbeddedBrowserResourceCapture),
-    startDeepCapture: () => runForActiveTab(startEmbeddedBrowserDeepResourceCapture),
-    stopCapture: () => runForActiveTab(stopEmbeddedBrowserResourceCapture),
+    startCapture: () => setFeature('network', true),
+    startBufferedCapture: () => setFeature('buffered', true),
+    stopBufferedCapture: () => setFeature('buffered', false),
+    startDeepCapture: () => setFeature('search', true),
+    stopDeepCapture: () => setFeature('search', false),
+    stopCapture: () => setFeature('network', false),
   };
 }

@@ -164,7 +164,7 @@ describe('Cat Catch MSE runtime', () => {
   })
 
   it('mse.completion-respects-capture-gate', () => {
-    let captureEnabled = false
+    let captureEnabled = true
     const onComplete = vi.fn()
     const runtime = installMseRuntime({
       createStreamId: () => 'gated-video',
@@ -178,7 +178,10 @@ describe('Cat Catch MSE runtime', () => {
     })
     const mediaSource = new FakeMediaSource()
     const sourceBuffer = mediaSource.addSourceBuffer('video/mp4')
+    captureEnabled = false
     sourceBuffer.appendBuffer(new Uint8Array([1, 2, 3]).buffer)
+    mediaSource.addSourceBuffer('audio/mp4')
+    expect(runtime.getSnapshot()).toMatchObject({ streamCount: 1, appendBufferCount: 0 })
 
     mediaSource.endOfStream()
     expect(runtime.getSnapshot().isComplete).toBe(false)
@@ -202,13 +205,48 @@ describe('Cat Catch MSE runtime', () => {
     const mediaSource = new FakeMediaSource()
 
     mediaSource.endOfStream()
-    expect(runtime.getSnapshot().isComplete).toBe(true)
-    expect(runtime.clear()).toBe(true)
+    expect(runtime.getSnapshot().isComplete).toBe(false)
+    expect(runtime.clear()).toBe(false)
     expect(runtime.getSnapshot()).toMatchObject({
       isComplete: false,
       retainedBytes: 0,
       streamCount: 0,
     })
     runtime.dispose()
+  })
+
+  it('observes both native calling conventions once and limits completion and clearing to the owning source', () => {
+    const originalAppend = FakeSourceBuffer.prototype.appendBuffer
+    const runtime = installMseRuntime({
+      scope: { ArrayBuffer, MediaSource: FakeMediaSource, SourceBuffer: FakeSourceBuffer, Uint8Array },
+    })
+    try {
+      const first = new FakeMediaSource()
+      const second = new FakeMediaSource()
+      const video = first.addSourceBuffer('video/mp4')
+      const audio = first.addSourceBuffer('audio/mp4')
+      const preview = second.addSourceBuffer('video/mp4')
+      video.appendBuffer(Uint8Array.of(1))
+      FakeSourceBuffer.prototype.appendBuffer.call(video, Uint8Array.of(2, 3))
+      audio.appendBuffer(Uint8Array.of(4))
+      preview.appendBuffer(Uint8Array.of(5))
+      first.endOfStream()
+      const [v, a, p] = runtime.getSnapshot().streams
+      expect(v?.mseGroupId).toEqual(a?.mseGroupId)
+      expect(v?.mseGroupId).not.toEqual(p?.mseGroupId)
+      expect(v).toMatchObject({ mseComplete: true, totalBytes: 3, bufferCount: 2 })
+      expect(a?.mseComplete).toBe(true)
+      expect(p?.mseComplete).toBe(false)
+      expect(runtime.getSnapshot().isComplete).toBe(false)
+      expect(video.appended).toHaveLength(2)
+      video.appendBuffer(Uint8Array.of(6))
+      expect(runtime.getSnapshot().streams.every(stream => !stream.mseComplete)).toBe(true)
+      first.endOfStream()
+      runtime.clear(v!.mseGroupId)
+      expect(runtime.getSnapshot().streams).toEqual([p])
+    } finally {
+      runtime.dispose()
+    }
+    expect(FakeSourceBuffer.prototype.appendBuffer).toBe(originalAppend)
   })
 })

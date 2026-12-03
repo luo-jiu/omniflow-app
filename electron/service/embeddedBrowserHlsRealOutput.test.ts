@@ -15,7 +15,9 @@ import {
 } from './embedded-browser/cat-catch-port/hls/parser'
 import { createHlsDownloadPlan } from './embedded-browser/cat-catch-port/hls/plan'
 import { defaultHlsTaskExecutor } from './embedded-browser/processing/hls-task'
-import { downloadEmbeddedBrowserManifestResource } from './embeddedBrowserResourceManifestDownloadService'
+import { HlsLiveCapture } from './embedded-browser/processing/hls-live-capture'
+import { alignHlsLiveTracks, probeHlsLiveTrack } from './embedded-browser/processing/hls-live-alignment'
+import { downloadEmbeddedBrowserManifestResource, downloadEmbeddedBrowserManifestTracks } from './embeddedBrowserResourceManifestDownloadService'
 import { downloadEmbeddedBrowserHlsLocalTracks } from './embedded-browser/processing/hls-local-track-merge'
 
 const ffmpegPath = await resolveDesktopFfmpegPath()
@@ -90,6 +92,60 @@ function encryptHlsAes128Bytes(
 }
 
 describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real HLS output', () => {
+  it('records a live video playlist and its changing audio playlist into one MP4 with the original timing', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'omniflow-real-dual-live-'))
+    const { signal } = new AbortController()
+    let initial = true
+    const primary = path.join(root, 'video.m3u8')
+    const secondary = path.join(root, 'audio.m3u8')
+    const fetch = async (url: string) => {
+      const name = path.basename(new URL(url).pathname)
+      const content = await readFile(path.join(root, name))
+      if (!name.endsWith('.m3u8')) return new Response(Uint8Array.from(content))
+      const lines = content.toString('utf8').split('#EXTINF:')
+      const snapshot = initial ? lines.slice(0, 3).join('#EXTINF:') : lines.join('#EXTINF:')
+      return new Response(snapshot.replace('#EXT-X-ENDLIST', ''))
+    }
+    const capture = new HlsLiveCapture(path.join(root, 'capture'),
+      { fetch, manifestUrl: 'https://fixture.invalid/video.m3u8' },
+      { fetch, manifestUrl: 'https://fixture.invalid/audio.m3u8' })
+    try {
+      const sources = [
+        ['-i', 'color=size=160x96:rate=12:duration=4', '-c:v', 'libx264', '-g', '12', '-f', 'hls', '-hls_time', '1', primary],
+        ['-i', 'sine=frequency=440:sample_rate=44100:duration=4', '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', secondary],
+      ]
+      for (const args of sources) {
+        const process = spawnSync(ffmpegPath!, ['-v', 'error', '-f', 'lavfi', ...args], { encoding: 'utf8' })
+        expect(process.status, process.stderr).toBe(0)
+      }
+      await capture.start()
+      initial = false
+      const video = await capture.stop(signal)
+      const audio = video.audio!
+      const [videoTime, audioTime] = await Promise.all([
+        probeHlsLiveTrack(ffprobePath!, video.playlistPath, 'v', signal),
+        probeHlsLiveTrack(ffprobePath!, audio.playlistPath, 'a', signal),
+      ])
+      const outputPath = path.join(root, 'result.mp4')
+      await downloadEmbeddedBrowserManifestTracks({
+        ...alignHlsLiveTracks(video, audio, videoTime, audioTime), ffmpegPath: ffmpegPath!, outputPath,
+        videoManifestUrl: video.playlistPath, audioManifestUrl: audio.playlistPath, signal,
+      })
+      await expectMp4Output(outputPath, [{ codecName: 'h264', codecType: 'video' }, { codecName: 'aac', codecType: 'audio' }])
+      const probe = spawnSync(ffprobePath!, ['-v', 'error', '-count_frames', '-show_entries', 'stream=start_time,duration,nb_read_frames', '-of', 'json', outputPath], { encoding: 'utf8' })
+      expect(probe.status, probe.stderr).toBe(0)
+      const [outputVideo, outputAudio] = JSON.parse(probe.stdout).streams
+      expect(Number(outputVideo.nb_read_frames)).toBe(48)
+      expect(Number(outputAudio.nb_read_frames)).toBeGreaterThanOrEqual(173)
+      expect(Number(outputVideo.start_time) - Number(outputAudio.start_time)).toBeCloseTo(videoTime.start - audioTime.start, 2)
+      expect(Number(outputVideo.duration)).toBeCloseTo(videoTime.end - videoTime.start, 2)
+      expect(Number(outputAudio.duration)).toBeCloseTo(audioTime.end - audioTime.start, 2)
+    } finally {
+      await capture.discard()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('hls.real-ffmpeg-ffprobe-output', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-real-output-test-'))
     const playlistPath = path.join(directory, 'source.m3u8')

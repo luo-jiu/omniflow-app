@@ -38,6 +38,7 @@ afterEach(() => {
 it('opens a new-tab bookmark on the active detached page and hides the bar on webpages and settings', async () => {
   const navigate = vi.fn();
   const bridge = {
+    onCredentialCaptured: vi.fn(() => () => {}), onCredentialAutoFilled: vi.fn(() => () => {}),
     navigate, activateTab: vi.fn(), deactivate: vi.fn(), openTab: vi.fn(),
     onStateChange: () => () => {}, onLibraryFileDropResult: () => () => {},
   };

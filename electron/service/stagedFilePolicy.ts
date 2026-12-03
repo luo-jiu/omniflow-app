@@ -1,10 +1,27 @@
 import path from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
 
 export const STAGED_FILE_NAME_MAX_BYTES = 240;
 export const TEMP_IMPORT_STAGING_DIR_NAME = 'omniflow-import-staging';
 
 export function resolveTempImportStagingRoot(tempDirectoryPath: string): string {
   return path.join(path.resolve(tempDirectoryPath), TEMP_IMPORT_STAGING_DIR_NAME);
+}
+
+/** Only an actual export directly inside an app-created import job may be revealed. */
+export async function resolveStagedMediaOutput(tempDirectoryPath: string, outputPath: string) {
+  if (typeof outputPath !== 'string' || !path.isAbsolute(outputPath)) return null;
+  const root = resolveTempImportStagingRoot(tempDirectoryPath);
+  const relative = path.relative(root, path.resolve(outputPath));
+  const parts = relative.split(path.sep);
+  if (parts.length !== 2 || !/^job-[\w-]+$/.test(parts[0])) return null;
+  try {
+    const [canonicalRoot, filePath] = await Promise.all([realpath(root), realpath(outputPath)]);
+    if (filePath !== path.join(canonicalRoot, relative) || !(await stat(filePath)).isFile()) return null;
+    return filePath;
+  } catch {
+    return null;
+  }
 }
 
 function truncateUtf8(value: string, maximumBytes: number): string {

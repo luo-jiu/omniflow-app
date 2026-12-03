@@ -2,7 +2,6 @@ import React from 'react';
 import type { EmbeddedBrowserCatchToolkitState } from '../types';
 import {
   clearEmbeddedBrowserCatchMediaCache,
-  downloadEmbeddedBrowserCatchMedia,
   getEmbeddedBrowserCatchToolkitState,
   restartEmbeddedBrowserCatchMediaCapture,
   updateEmbeddedBrowserCatchToolkitState,
@@ -73,7 +72,7 @@ export function useEmbeddedBrowserCatchToolkit(
   }, [activeTabId, enabled]);
 
   React.useEffect(() => {
-    void refresh();
+    void refresh().catch(() => undefined);
   }, [refresh]);
 
   React.useEffect(() => {
@@ -124,82 +123,25 @@ export function useEmbeddedBrowserCatchToolkit(
     }
   }, [activeTabId, enabled, refresh]);
 
-  const downloadMedia = React.useCallback(async () => {
-    if (!activeTabId || !enabled) {
-      return false;
-    }
+  const performExport = React.useCallback(async <T,>(operation: (tabId: string) => Promise<T>) => {
+    if (!activeTabId || !enabled) return null;
     mutationCountRef.current += 1;
     setLoading(true);
     try {
-      const success = await downloadEmbeddedBrowserCatchMedia(activeTabId);
+      const result = await operation(activeTabId);
       await refresh({ force: true });
-      return success;
+      return result;
     } finally {
-      mutationCountRef.current = Math.max(0, mutationCountRef.current - 1);
-      setLoading(false);
+      mutationCountRef.current -= 1;
+      setLoading(mutationCountRef.current > 0);
     }
   }, [activeTabId, enabled, refresh]);
 
-  const mergeCapturedMedia = React.useCallback(async () => {
-    if (!activeTabId || !enabled) {
-      return null;
-    }
-    if (!state.videoResourceKey || !state.audioResourceKey) {
-      return null;
-    }
-    mutationCountRef.current += 1;
-    setLoading(true);
-    try {
-      const result = await mergeEmbeddedBrowserCapturedMseResources(activeTabId, {
-        audioResourceId: state.audioResourceKey,
-        suggestedFileName: state.currentFileName ? `${state.currentFileName}.mp4` : undefined,
-        videoResourceId: state.videoResourceKey,
-      });
-      await refresh({ force: true });
-      return result;
-    } finally {
-      mutationCountRef.current = Math.max(0, mutationCountRef.current - 1);
-      setLoading(false);
-    }
-  }, [
-    activeTabId,
-    enabled,
-    refresh,
-    state.audioResourceKey,
-    state.currentFileName,
-    state.videoResourceKey,
-  ]);
+  const mergeCapturedMedia = (videoResourceId: string, audioResourceId: string) =>
+    performExport(tabId => mergeEmbeddedBrowserCapturedMseResources(tabId, { videoResourceId, audioResourceId }));
 
-  const saveCapturedMedia = React.useCallback(async () => {
-    if (!activeTabId || !enabled) {
-      return null;
-    }
-    const resourceId = state.primaryResourceKey || state.videoResourceKey || state.audioResourceKey;
-    if (!resourceId) {
-      return null;
-    }
-    mutationCountRef.current += 1;
-    setLoading(true);
-    try {
-      const result = await localSaveDeliveryAdapter.run(activeTabId, {
-        resourceId,
-        suggestedFileName: state.currentFileName || undefined,
-      });
-      await refresh({ force: true });
-      return result;
-    } finally {
-      mutationCountRef.current = Math.max(0, mutationCountRef.current - 1);
-      setLoading(false);
-    }
-  }, [
-    activeTabId,
-    enabled,
-    refresh,
-    state.audioResourceKey,
-    state.currentFileName,
-    state.primaryResourceKey,
-    state.videoResourceKey,
-  ]);
+  const saveCapturedMedia = (resourceId: string) =>
+    performExport(tabId => localSaveDeliveryAdapter.run(tabId, { resourceId }));
 
   const restartCapture = React.useCallback(async () => {
     if (!activeTabId || !enabled) {
@@ -219,7 +161,6 @@ export function useEmbeddedBrowserCatchToolkit(
 
   return {
     clearCache,
-    downloadMedia,
     enabled: Boolean(activeTabId && enabled),
     loading,
     mergeCapturedMedia,

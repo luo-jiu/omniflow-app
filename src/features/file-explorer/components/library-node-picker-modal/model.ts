@@ -4,6 +4,7 @@ import { buildFileFullName } from '@/utils/fileTreeSettings';
 export type LibraryNodePickerDisplayMode = 'folders' | 'files' | 'all';
 
 export type LibraryNodePickerNode = {
+  mimeType?: string;
   ext?: string;
   id: number;
   libraryId: number;
@@ -21,7 +22,6 @@ export type LibraryNodePickerSelection = {
 export type PickerNode = LibraryNodePickerNode & {
   archiveMode?: number;
   builtInType?: string;
-  mimeType?: string;
 };
 
 export type PickerBranch =
@@ -168,7 +168,7 @@ export function buildPickerSelection(
   const { ext, id, libraryId, name, parentId, type } = node;
   return {
     breadcrumb,
-    node: { ext, id, libraryId, name, parentId, type },
+    node: { ext, id, libraryId, name, parentId, type, ...(node.mimeType ? { mimeType: node.mimeType } : {}) },
     pathLabel: `/${pathSegments.join('/')}`,
   };
 }

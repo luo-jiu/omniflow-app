@@ -2,11 +2,9 @@ export {
   createManualMergePair,
   formatBytes,
   formatCapturedAt,
-  formatMergeResourceLabel,
   formatResourceOrigin,
   formatResourceTitle,
   getResourceExtensionFilterKey,
-  isManuallyMergeableResource,
   matchesResourceFilter,
 } from '../model/embedded-browser-resource-display';
 export {

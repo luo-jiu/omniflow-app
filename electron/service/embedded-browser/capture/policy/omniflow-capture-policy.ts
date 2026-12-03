@@ -22,6 +22,7 @@ export type OmniFlowNetworkResourceClassification = Omit<
 > & {
   kind?: CapturedResourceKind
   reason: NetworkResourceClassification['reason']
+    | 'capture-filter'
     | 'omniflow-document'
     | 'omniflow-image'
     | 'omniflow-key'
@@ -60,7 +61,7 @@ export type CompiledOmniFlowCaptureSettings = {
 
 export type OmniFlowProductCapturePolicy = Pick<
   CompiledOmniFlowCaptureSettings,
-  'allowsProductResource'
+  'allowsProductResource' | 'allowsResourceUrl'
 >
 
 const imageExtensions = new Set([
@@ -169,7 +170,10 @@ function compileExtensionSettings(extensions: Set<string>): CatCatchExtensionRul
 
 function compileMimeSettings(mimeTypes: Set<string>): CatCatchMimeRule[] {
   const known = new Set<string>()
-  const rules = CAT_CATCH_DEFAULT_MIME_RULES.map((rule) => {
+  // The port checks wildcards first. A disabled video/* must leave room for an explicit video/mp4.
+  const explicitFamilies = new Set(Array.from(mimeTypes, type => type.split('/')[0]))
+  const rules = CAT_CATCH_DEFAULT_MIME_RULES.filter(rule => !rule.type.endsWith('/*')
+    || mimeTypes.has(rule.type) || !explicitFamilies.has(rule.type.split('/')[0])).map((rule) => {
     known.add(rule.type)
     return { ...rule, state: mimeTypes.has(rule.type) }
   })
@@ -181,13 +185,26 @@ function compileMimeSettings(mimeTypes: Set<string>): CatCatchMimeRule[] {
 }
 
 function compileRegexSettings(settings: readonly OmniFlowCaptureRegexSetting[]) {
-  return settings.map((setting): CatCatchRegexRule => ({
+  const rules = settings.map((setting): CatCatchRegexRule => ({
     blackList: Boolean(setting.blacklist),
     ext: normalizeExtension(setting.ext),
     regex: String(setting.pattern || ''),
     state: setting.enabled !== false,
     type: String(setting.flags || '').trim() || 'ig',
   }))
+  return [...rules.filter(rule => rule.blackList), ...rules.filter(rule => !rule.blackList)]
+}
+
+// Parentheses group normal matching expressions. Only a captured HTTP(S) address is a rewrite.
+function resolveGroupedUrl(match: RegExpExecArray, originalUrl: string) {
+  const captured = match.slice(1).join('')
+  try {
+    const url = /^https?%3a/i.test(captured) ? decodeURIComponent(captured) : captured
+    if (/^https?:\/\//i.test(url) && new URL(url).hostname) return url
+  } catch {
+    // A partial protocol or encoded fragment is an ordinary group, not a destination.
+  }
+  return originalUrl
 }
 
 /** Compiles the persisted OmniFlow settings without reimplementing Cat Catch rules. */
@@ -219,7 +236,6 @@ export function compileOmniFlowCaptureSettings(
       const hostname = extractHostname(url) || extractHostname(pageUrl)
       if (
         domainWhitelist.length > 0
-        && hostname
         && !domainWhitelist.some(domain => matchesDomain(hostname, domain))
       ) {
         return false
@@ -258,8 +274,16 @@ export function classifyOmniFlowNetworkResource(
   rules: CatCatchCompiledRules,
   productPolicy?: OmniFlowProductCapturePolicy,
 ): OmniFlowNetworkResourceClassification {
-  const upstream = classifyResource(input, rules)
+  const upstream = classifyResource(input, rules, productPolicy ? resolveGroupedUrl : undefined)
   if (upstream.decision === 'capture') {
+    if (productPolicy && upstream.url !== input.url
+      && (!productPolicy.allowsResourceUrl({ url: upstream.url })
+        || classifyResource({ stage: 'request', url: upstream.url }, rules, resolveGroupedUrl).decision === 'reject')) {
+      return { decision: 'reject', reason: 'capture-filter', url: input.url }
+    }
+    if (upstream.reason === 'resource-type' && productPolicy && !productPolicy.allowsProductResource(input)) {
+      return { decision: 'ignore', reason: 'capture-filter', url: input.url }
+    }
     const productKind = upstream.kind === 'other'
       ? classifyOmniFlowOnlyResource({
         extension: upstream.extension,
@@ -313,6 +337,24 @@ export function classifyOmniFlowNetworkResource(
     reason: `omniflow-${kind}`,
     url: input.url,
   }
+}
+
+export function classifyConfiguredProbeResource(
+  input: OmniFlowResourceSignalInput,
+  settings: CompiledOmniFlowCaptureSettings,
+  pageOrigin: string | null,
+): OmniFlowResourceSignalInput | null {
+  if (!settings.allowsResourceUrl({ url: input.url, pageUrl: pageOrigin ?? undefined })) return null
+  const request = classifyOmniFlowNetworkResource({ stage: 'request', url: input.url }, settings.rules, settings)
+  if (request.decision === 'reject') return null
+  if (request.decision === 'capture') {
+    return { ...input, url: request.url, extension: request.extension || input.extension }
+  }
+  const response = classifyOmniFlowNetworkResource({ ...input, stage: 'response' }, settings.rules, settings)
+  if (response.decision === 'capture') return input
+  // A page-generated blob has no filename. Its discovery may supply a format independently of the URL.
+  if (response.decision === 'ignore' && input.extension && settings.allowsProductResource(input)) return input
+  return null
 }
 
 export function classifyOmniFlowProbeResourceKind(

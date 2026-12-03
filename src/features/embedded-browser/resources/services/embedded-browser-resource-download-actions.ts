@@ -1,3 +1,5 @@
+import { getTranslator, type Translate } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { defaultBrowserFeedback, type BrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import {
   isMseCapturedResource,
@@ -15,7 +17,10 @@ import {
 import {
   isHttpResource,
 } from './embedded-browser-resource-request';
+import { isHlsResource, saveHlsResourceWithFfmpeg } from './embedded-browser-resource-manifest-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
+
+const t: Translate = (key, values) => getTranslator(getCurrentAppLanguage())(key, values);
 
 function sanitizeDownloadFileName(input: string) {
   return String(input || '')
@@ -35,8 +40,12 @@ function getResourceDownloadFileName(resource: EmbeddedBrowserCapturedResource, 
 }
 
 export async function copyResourceUrl(url: string, feedback = defaultBrowserFeedback) {
-  await feedback.writeText(url);
-  feedback.toast.success('链接已复制');
+  try {
+    await feedback.writeText(url);
+    feedback.toast.success(t('capture.feedback.linkCopied'));
+  } catch {
+    feedback.toast.error(t('capture.feedback.copyFailed'));
+  }
 }
 
 function shellEscape(value: string) {
@@ -55,8 +64,12 @@ function buildResourceCurlCommand(resource: EmbeddedBrowserCapturedResource) {
 }
 
 export async function copyResourceCurl(resource: EmbeddedBrowserCapturedResource, feedback = defaultBrowserFeedback) {
-  await feedback.writeText(buildResourceCurlCommand(resource));
-  feedback.toast.success('curl 已复制');
+  try {
+    await feedback.writeText(buildResourceCurlCommand(resource));
+    feedback.toast.success(t('capture.feedback.curlCopied'));
+  } catch {
+    feedback.toast.error(t('capture.feedback.copyFailed'));
+  }
 }
 
 export function openResourceUrl(url: string) {
@@ -75,7 +88,7 @@ export async function previewResource(resource: EmbeddedBrowserCapturedResource,
     url: resource.url,
   });
   if (!previewed) {
-    throw new Error('页面内预览失败');
+    throw new Error(t('capture.card.previewFailed'));
   }
 }
 
@@ -86,9 +99,9 @@ export async function openCapturedResource(resource: EmbeddedBrowserCapturedReso
   }
   const opened = await openEmbeddedBrowserCapturedResource(resource.tabId, resource.id);
   if (!opened) {
-    throw new Error('当前页面里的流还没有准备好，先继续播放几秒再试试');
+    throw new Error(t('capture.feedback.streamNotReady'));
   }
-  feedback.toast.success('已打开预览');
+  feedback.toast.success(t('capture.feedback.previewOpened'));
 }
 
 export async function exportCapturedResource(resource: EmbeddedBrowserCapturedResource, feedback = defaultBrowserFeedback) {
@@ -98,14 +111,14 @@ export async function exportCapturedResource(resource: EmbeddedBrowserCapturedRe
   }
   const exported = await exportEmbeddedBrowserCapturedResource(resource.tabId, resource.id);
   if (!exported) {
-    throw new Error('当前页面里的流还没有准备好，先继续播放几秒再试试');
+    throw new Error(t('capture.feedback.streamNotReady'));
   }
-  feedback.toast.success('已触发导出');
+  feedback.toast.success(t('capture.feedback.exportStarted'));
 }
 
 export async function downloadSelectedResources(resources: EmbeddedBrowserCapturedResource[], feedback = defaultBrowserFeedback) {
   if (!resources.length) {
-    feedback.toast.warning('先勾选要下载的资源');
+    feedback.toast.warning(t('capture.feedback.selectDownload'));
     return;
   }
   const pageManagedResources = resources.filter((resource) => (
@@ -120,31 +133,40 @@ export async function downloadSelectedResources(resources: EmbeddedBrowserCaptur
     await exportCapturedResource(resource, feedback);
   }
 
+  let processed = pageManagedResources.length;
   if (httpResources.length > 0) {
     if (!window.electronAPI?.pickDownloadDirectory) {
-      throw new Error('当前环境不支持下载已选资源');
+      throw new Error(t('capture.feedback.downloadUnavailable'));
     }
     const pickResult = await window.electronAPI.pickDownloadDirectory();
     if (!pickResult || pickResult.canceled || !pickResult.directoryPath) {
       return;
     }
     for (const [index, resource] of httpResources.entries()) {
-      const result = await downloadEmbeddedBrowserCapturedResource(resource.tabId, {
+      const result = isHlsResource(resource)
+        ? await saveHlsResourceWithFfmpeg(resource, {
+            outputDirectoryPath: pickResult.directoryPath,
+            suggestedFileName: getResourceDownloadFileName(resource, httpResources.length > 1 ? index : 0).replace(/\.(?:m3u8?|mp4)$/i, '') + '.mp4',
+            useSystemSaveDialog: false,
+          })
+        : await downloadEmbeddedBrowserCapturedResource(resource.tabId, {
         outputDirectoryPath: pickResult.directoryPath,
         resourceId: resource.id,
         suggestedFileName: getResourceDownloadFileName(resource, httpResources.length > 1 ? index : 0),
         useSystemSaveDialog: false,
       });
-      if (!result.ok && !result.cancelled) {
-        throw new Error(result.error || '资源下载失败');
+      if (result.cancelled) continue;
+      if (!result.ok) {
+        throw new Error((getCurrentAppLanguage() === 'zh-CN' && result.error) || t('capture.panel.downloadFailed'));
       }
+      processed += 1;
     }
   }
 
   if (unsupportedResources.length > 0) {
-    feedback.toast.warning(`${unsupportedResources.length} 条资源暂时不能直接下载，已跳过`);
+    feedback.toast.warning(t('capture.feedback.downloadSkipped', { count: unsupportedResources.length }));
   }
-  feedback.toast.success(`已处理 ${resources.length - unsupportedResources.length} 条资源`);
+  if (processed) feedback.toast.success(t('capture.feedback.downloadProcessed', { count: processed }));
 }
 
 type EmbeddedBrowserResourceOutputOptions = {
@@ -168,10 +190,10 @@ export async function mergeCapturedResources(resources: {
     return mergeResult;
   }
   if (!mergeResult.ok) {
-    throw new Error(mergeResult.error || '合并失败');
+    throw new Error((getCurrentAppLanguage() === 'zh-CN' && mergeResult.error) || t('capture.panel.mergeFailed'));
   }
   if (!options?.suppressSuccessToast) {
-    (options?.toast ?? defaultBrowserFeedback.toast).success('已完成音视频合并');
+    (options?.toast ?? defaultBrowserFeedback.toast).success(t('capture.feedback.merged'));
   }
   return mergeResult;
 }
@@ -179,7 +201,7 @@ export async function mergeCapturedResources(resources: {
 function normalizeTranscodeOutputFormat(input: string) {
   const normalized = String(input || '').trim().replace(/^\.+/, '').toLowerCase();
   if (!/^[a-z0-9]{1,12}$/.test(normalized)) {
-    throw new Error('请输入 1-12 位字母或数字格式，例如 mp3、m4a、mp4');
+    throw new Error(t('capture.feedback.invalidFormat'));
   }
   return normalized;
 }
@@ -209,10 +231,10 @@ export async function transcodeCapturedResource(
     return result;
   }
   if (!result.ok) {
-    throw new Error(result.error || '转格式失败');
+    throw new Error((getCurrentAppLanguage() === 'zh-CN' && result.error) || t('capture.feedback.convertFailed'));
   }
   if (!options?.suppressSuccessToast) {
-    (options?.toast ?? defaultBrowserFeedback.toast).success('已完成转格式');
+    (options?.toast ?? defaultBrowserFeedback.toast).success(t('capture.feedback.converted'));
   }
   return result;
 }

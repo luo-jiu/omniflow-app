@@ -322,6 +322,123 @@ describe('EmbeddedBrowserCaptureRuntime', () => {
     runtime.dispose()
   })
 
+  it('applies saved filters to the network and the already-bound deep document, including page-generated media', () => {
+    const webRequest = new FakeWebRequest()
+    const runtime = new EmbeddedBrowserCaptureRuntime({
+      captureSettings: compileOmniFlowCaptureSettings({
+        domainWhitelist: ['studio.test'],
+        domainBlacklist: ['blocked.studio.test'],
+        extensions: ['mp4', 'm3u8'],
+        mimeTypes: ['video/mp4'],
+        regexRules: [
+          { pattern: '/(preview|trailer)/' },
+          { blacklist: true, pattern: '/private/' },
+        ],
+      }),
+      emitChange: () => {},
+      fetch: async () => new Response('fixture'),
+      webRequest,
+    })
+    const tabId = 'filter-test'
+    const view = new FakeWebContents(51, 'https://studio.test/watch')
+    runtime.registerView({ tabId, webContents: view })
+    runtime.setCaptureMode(tabId, 'deep')
+    const document = runtime.bindProbeDocument(tabId)
+    if (!document) throw new Error('Expected a bound deep document')
+    const probe = (url: string, metadata: Record<string, string> = {}) =>
+      view.emitConsole(document.consolePrefix + JSON.stringify({ url, ...metadata }))
+    let nextId = 0
+    const network = (url: string) => {
+      const id = ++nextId
+      webRequest.sendHeaders?.(sendDetails(id, 51, url))
+      webRequest.responseStarted?.(responseDetails(id, 51, url))
+    }
+    const urls = () => {
+      const snapshot = runtime.getSnapshot(tabId)
+      if (snapshot?.status !== 'active') throw new Error('Expected active capture')
+      return snapshot.resources.map(resource => resource.url).sort()
+    }
+
+    for (const url of [
+      'https://external.test/asset.mp4',
+      'https://blocked.studio.test/asset.mp4',
+      'https://cdn.studio.test/preview/private/100',
+    ]) {
+      network(url)
+      probe(url)
+    }
+    expect(urls()).toEqual([])
+    const expected = [
+      'https://cdn.studio.test/network.mp4',
+      'https://cdn.studio.test/preview/100',
+      'blob:https://studio.test/manifest',
+      'blob:https://studio.test/mse',
+    ]
+    network(expected[0])
+    probe(expected[1])
+    probe(expected[2], { ext: 'm3u8' })
+    probe(expected[3], { resourceType: 'mse-stream', mimeType: 'video/mp4; codecs=avc1' })
+    expect(urls()).toEqual([...expected].sort())
+
+    runtime.updateCaptureSettings(compileOmniFlowCaptureSettings({ domainWhitelist: ['other.test'], extensions: ['m3u8'] }))
+    probe('data:application/vnd.apple.mpegurl,fixture', { ext: 'm3u8' })
+    probe('blob:https://studio.test/next-manifest', { ext: 'm3u8' })
+    probe('https://studio.test/next.m3u8')
+    runtime.updateCaptureSettings(compileOmniFlowCaptureSettings({}))
+    network('https://cdn.studio.test/ineligible.mp4')
+    probe('https://cdn.studio.test/ineligible.mp4')
+    probe('blob:https://studio.test/ineligible', { ext: 'mp4' })
+    expect(urls()).toEqual([...expected].sort())
+    runtime.dispose()
+  })
+
+  it('records buffered tracks without network or search, preserves them across ordinary clears, and removes stopped tracks on request', () => {
+    const webRequest = new FakeWebRequest()
+    const runtime = new EmbeddedBrowserCaptureRuntime({
+      emitChange: () => {},
+      fetch: async () => new Response('fixture'),
+      webRequest,
+    })
+    const tabId = 'tab-buffer'
+    const view = new FakeWebContents(51, 'https://studio.test/watch')
+    runtime.registerView({ tabId, webContents: view })
+    runtime.setCaptureMode(tabId, 'buffered')
+    const document = runtime.bindProbeDocument(tabId)!
+    const emit = (payload: object) => view.emitConsole(document.consolePrefix + JSON.stringify(payload))
+    const track = { url: 'blob:https://studio.test/track', resourceType: 'mse-stream', resourceKey: 'mse-stream:one', mimeType: 'video/mp4', contentLength: 64 }
+    const snapshot = () => {
+      const result = runtime.getSnapshot(tabId)
+      if (result?.status !== 'active') throw new Error('Missing capture state')
+      return result.resources
+    }
+    const network = (id: number) => {
+      const url = 'https://studio.test/video.mp4'
+      webRequest.sendHeaders?.(sendDetails(id, 51, url))
+      webRequest.responseStarted?.(responseDetails(id, 51, url))
+    }
+
+    emit(track)
+    emit({ url: 'https://studio.test/search.m3u8', ext: 'm3u8' })
+    network(1)
+    expect(snapshot().map(row => row.url)).toEqual([track.url])
+    runtime.setCaptureMode(tabId, 'network+buffered')
+    expect(runtime.bindProbeDocument(tabId)?.consolePrefix).toBe(document.consolePrefix)
+    network(2)
+    expect(snapshot()).toHaveLength(2)
+    runtime.clearResources(tabId)
+    expect(snapshot().map(row => row.url)).toEqual([track.url])
+    runtime.setCaptureMode(tabId, 'search')
+    emit({ ...track, contentLength: 100 })
+    expect(snapshot()[0]?.contentLength).toBe(64)
+    emit({ url: 'https://studio.test/search.m3u8', ext: 'm3u8' })
+    expect(snapshot()).toHaveLength(2)
+    runtime.setCaptureMode(tabId, 'off')
+    expect(runtime.bindProbeDocument(tabId)).toBeNull()
+    runtime.removeMseTrack(tabId, track.resourceKey)
+    expect(snapshot().map(row => row.url)).toEqual(['https://studio.test/search.m3u8'])
+    runtime.dispose()
+  })
+
   it('network.opaque-probe-resource-resolution resolves a current probe resource id to its main-only page key', () => {
     const webRequest = new FakeWebRequest()
     let resourceIndex = 0

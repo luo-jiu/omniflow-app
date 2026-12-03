@@ -181,7 +181,7 @@ describe('MSE page adapter', () => {
     adapter.dispose()
   })
 
-  it('mse.drain-header-trim', () => {
+  it('mse.snapshot-header-trim', async () => {
     const adapter = installMsePageAdapter({
       arrayBufferToBase64: (buffer) => Buffer.from(buffer).toString('base64'),
       combineArrayBuffers: (buffers) => {
@@ -237,10 +237,12 @@ describe('MSE page adapter', () => {
     adapter.runtime.flush()
     sourceBuffer.appendBuffer(new Uint8Array([0x1A, 0x45, 0xDF, 0xA3, 5]).buffer)
 
-    expect(adapter.drainResource('mse-stream:webm-drain')).toMatchObject({
+    const snapshot = await adapter.readResource('mse-stream:webm-drain')
+    expect(snapshot).toMatchObject({
       base64: Buffer.from([0x1A, 0x45, 0xDF, 0xA3, 5]).toString('base64'),
-      trimBeforeHeader: true,
+      spoolBytes: 0,
     })
+    expect(await adapter.readResource('mse-stream:webm-drain')).toEqual(snapshot)
     adapter.dispose()
   })
 
@@ -376,11 +378,56 @@ describe('MSE page adapter', () => {
       vi.advanceTimersByTime(500)
 
       expect(mediaElement.currentTime).toBe(0)
-      expect(clear).toHaveBeenCalledTimes(1)
+      expect(clear).not.toHaveBeenCalled()
       adapter.dispose()
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('mse.confirmed-save-cleans-only-the-exact-track-revision', async () => {
+    const prefs = {
+      autoDownloadOnComplete: false, autoSeekToBufferedEnd: false, clearCacheOnComplete: true,
+      manualFileName: '', regexRule: '', regexWarning: '', restartAlwaysFromBeginning: false,
+      saveEveryGigabyte: false, selectorRule: '', selectorWarning: '', trimExtraMediaHeaders: true,
+    }
+    const controls: Array<Record<string, unknown>> = []
+    const adapter = installMsePageAdapter({
+      arrayBufferToBase64: buffer => Buffer.from(buffer).toString('base64'),
+      combineArrayBuffers: buffers => Uint8Array.from(Buffer.concat(buffers.map(value => Buffer.from(value)))).buffer,
+      emitCapture: vi.fn(), emitControl: value => controls.push(value), guessExtension: () => 'mp4',
+      hostProbe: {}, installRuntime: installMseRuntime, preferences: prefs, resolveFileName: () => 'capture',
+      scope: { ArrayBuffer, Blob, MediaSource: FakeMediaSource, Uint8Array, setTimeout } as unknown as InstallMsePageAdapterInput['scope'],
+    })
+    try {
+      const source = new FakeMediaSource()
+      const audio = source.addSourceBuffer('audio/mp4')
+      const video = source.addSourceBuffer('video/mp4')
+      audio.appendBuffer(Uint8Array.of(1).buffer)
+      video.appendBuffer(Uint8Array.of(2).buffer)
+      const [audioTrack, videoTrack] = adapter.runtime.getSnapshot().streams
+      const key = 'mse-stream:' + audioTrack.streamId
+      source.endOfStream()
+      await new Promise(resolve => setTimeout(resolve, 1))
+      expect(controls).toEqual([])
+      expect((await adapter.readResource(key))?.base64).toBe('AQ==')
+      // The user may cancel the dialog, or another append may arrive before a save finishes.
+      audio.appendBuffer(Uint8Array.of(3).buffer)
+      adapter.clearSavedTracks([{ resourceKey: key, revision: audioTrack.revision }])
+      expect((await adapter.readResource(key))?.base64).toBe('AQM=')
+      const latest = adapter.runtime.getSnapshot().streams[0]
+      prefs.clearCacheOnComplete = false
+      adapter.clearSavedTracks([{ resourceKey: key, revision: latest.revision }])
+      expect(await adapter.readResource(key)).toBeTruthy()
+      prefs.clearCacheOnComplete = true
+      adapter.setCaptureEnabled(false)
+      adapter.clearSavedTracks([{ resourceKey: key, revision: latest.revision }])
+      expect(await adapter.readResource(key)).toBeNull()
+      expect((await adapter.readResource('mse-stream:' + videoTrack.streamId))?.base64).toBe('Ag==')
+      expect(controls).toEqual([expect.objectContaining({ event: 'mse-reset', removed: true, resourceKey: key })])
+    } finally {
+      adapter.dispose()
     }
   })
 
@@ -446,9 +493,17 @@ describe('MSE page adapter', () => {
 
     sourceBuffer.appendBuffer(new Uint8Array([5, 6, 7, 8]).buffer)
     expect(controls.filter(control => control.event === 'mse-save')).toHaveLength(2)
+    expect(adapter.runtime.getSnapshot().streams).toHaveLength(1)
+    expect(controls.filter(control => control.event === 'mse-save').map(control => control.checkpoint)).toEqual([1, 2])
     adapter.clear()
     sourceBuffer.appendBuffer(new Uint8Array([9, 10, 11, 12]).buffer)
     expect(controls.filter(control => control.event === 'mse-save')).toHaveLength(3)
+    sourceBuffer.appendBuffer(Uint8Array.of(13).buffer)
+    mediaSource.endOfStream()
+    const saved = controls.filter(control => control.event === 'mse-save')
+    expect(saved).toHaveLength(4)
+    expect(new Set(saved.map(control => control.resourceKey)).size).toBe(2)
+    expect(saved[3].checkpoint).toBeUndefined()
     adapter.dispose()
   })
 

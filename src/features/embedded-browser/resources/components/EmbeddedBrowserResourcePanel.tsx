@@ -1,8 +1,11 @@
+import type { HlsMediaSelection } from '../../../../../electron/service/embedded-browser/processing/hls-media-selection';
+import { isServiceWorkerTimingResource } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import { dispatchWithFeedback } from '../../external-tools/services/dispatch-with-feedback';
 import { useI18n } from '@/shared/i18n/react';
-import { getNumberFormatter, getTranslator, type MessageKey } from '@/shared/i18n';
-import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
+import OutlineIcon from '@/components/ui/outline-icon';
 import PanelShell from './EmbeddedBrowserResourcePanel.styles';
 import EmbeddedBrowserCatchToolkitCard from './EmbeddedBrowserCatchToolkitCard';
 import EmbeddedBrowserResourceBulkBar from './EmbeddedBrowserResourceBulkBar';
@@ -16,10 +19,8 @@ import type {
   EmbeddedBrowserMpdDownloadPlan,
   EmbeddedBrowserMpdManifest,
 } from '../model/embedded-browser-mpd-manifest';
-import { useEmbeddedBrowserCatchToolkit } from '../hooks/useEmbeddedBrowserCatchToolkit';
 import { useEmbeddedBrowserResources } from '../hooks/useEmbeddedBrowserResources';
 import {
-  dispatchEmbeddedBrowserExternalTool,
   listEmbeddedBrowserEnabledExternalTools,
   subscribeEmbeddedBrowserExternalToolsUpdated,
 } from '@/features/embedded-browser/external-tools/services/embedded-browser-external-tool.api';
@@ -29,14 +30,14 @@ import {
 } from '../services/embedded-browser-resource.api';
 import {
   createEmbeddedBrowserResourceSections,
-  findMergeableResourcePair,
+  isMseCapturedResource,
+  type EmbeddedBrowserResourceSection,
 } from '../model/embedded-browser-resource.presentation';
 import {
   createManualMergePair,
   downloadSelectedResources,
   formatResourceTitle,
   getResourceExtensionFilterKey,
-  isManuallyMergeableResource,
   matchesResourceFilter,
   mergeCapturedResources,
 } from '../services/embedded-browser-resource-panel-actions';
@@ -50,6 +51,7 @@ type EmbeddedBrowserResourcePanelProps = {
     resource: EmbeddedBrowserCapturedResource,
     manifest: EmbeddedBrowserHlsManifest,
     plan: EmbeddedBrowserHlsDownloadPlan,
+    selection?: HlsMediaSelection,
   ) => void;
   onOpenMpdDownloadWorkspace?: (
     resource: EmbeddedBrowserCapturedResource,
@@ -59,7 +61,7 @@ type EmbeddedBrowserResourcePanelProps = {
   onOpenMediaProcessing?: (resources: EmbeddedBrowserCapturedResource[]) => void;
 };
 
-type ResourceDisplayMode = 'all' | 'filtered';
+type CaptureAction = 'network' | 'buffered' | 'search' | 'clear' | 'cache' | 'reset';
 
 const RESOURCE_FILTER_STORAGE_KEY = 'embedded-browser:resource-filter-regex';
 const RESOURCE_DEDUPE_SAME_NAME_STORAGE_KEY = 'embedded-browser:resource-dedupe-same-name';
@@ -91,6 +93,64 @@ function getSameNameDedupeKey(resource: EmbeddedBrowserCapturedResource) {
   ].join('::');
 }
 
+const SECTION_PAGE_SIZE = 16;
+
+function ResourceSection({ section, children, compact, initiallyCollapsed }: {
+  compact: boolean;
+  initiallyCollapsed: boolean;
+  section: EmbeddedBrowserResourceSection;
+  children: (resource: EmbeddedBrowserCapturedResource) => React.ReactNode;
+}) {
+  const { locale, t } = useI18n();
+  const [userCollapsed, setUserCollapsed] = React.useState<boolean | null>(null);
+  const collapsed = userCollapsed ?? initiallyCollapsed;
+  const [requestedPage, setRequestedPage] = React.useState(0);
+  const sectionElement = React.useRef<HTMLDivElement>(null);
+  const total = section.items.length;
+  const lastPage = Math.ceil(total / SECTION_PAGE_SIZE) - 1;
+  const page = Math.min(requestedPage, lastPage);
+  const start = page * SECTION_PAGE_SIZE;
+  const end = Math.min(total, start + SECTION_PAGE_SIZE);
+  const title = section.player ? t('capture.section.playerTracks', { player: section.player }) : t(section.title);
+
+  function changePage(nextPage: number) {
+    const element = sectionElement.current;
+    const viewport = element?.closest('.resource-panel-body');
+    if (element && viewport && element.getBoundingClientRect().top < viewport.getBoundingClientRect().top) {
+      element.scrollIntoView({ block: 'start', inline: 'nearest' });
+    }
+    setRequestedPage(nextPage);
+  }
+
+  return (
+    <div className="resource-section" ref={sectionElement}>
+      {(!compact || lastPage > 0) && <div className={lastPage > 0 ? 'resource-section-header is-paged' : 'resource-section-header'}>
+        <div className="resource-section-title-row">
+          {compact ? <span className="resource-section-title">{title}</span> : (
+            <button type="button" className="resource-section-disclosure" aria-expanded={!collapsed}
+              onClick={() => setUserCollapsed(!collapsed)}>
+              <OutlineIcon name={collapsed ? 'chevron-right' : 'chevron-down'} inheritColor />
+              {title}
+            </button>
+          )}
+          {!collapsed && lastPage > 0 ? (
+            <div className="resource-section-paging">
+              <span aria-live="polite">{t('capture.section.range', { start: start + 1, end, total })}</span>
+              <button type="button" className="resource-card-btn" disabled={page === 0}
+                title={t('capture.section.previous', { section: title })} aria-label={t('capture.section.previous', { section: title })}
+                onClick={() => changePage(page - 1)}><OutlineIcon name="chevron-left" inheritColor /></button>
+              <button type="button" className="resource-card-btn" disabled={page === lastPage}
+                title={t('capture.section.next', { section: title })} aria-label={t('capture.section.next', { section: title })}
+                onClick={() => changePage(page + 1)}><OutlineIcon name="chevron-right" inheritColor /></button>
+            </div>
+          ) : <div className="resource-section-count">{getNumberFormatter(locale).format(total)}</div>}
+        </div>
+      </div>}
+      {!collapsed && section.items.slice(start, end).map(children)}
+    </div>
+  );
+}
+
 const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> = ({
   activeTabId,
   className,
@@ -104,19 +164,29 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const { toast: Toast, writeText } = feedback;
   const {
     captureEnabled,
+    bufferedCaptureEnabled,
     clearResources,
     deepCaptureEnabled,
     loading,
-    resources,
+    resources: capturedResources,
+    startBufferedCapture,
+    stopBufferedCapture,
+    stopDeepCapture,
     startCapture,
     startDeepCapture,
     stopCapture,
   } = useEmbeddedBrowserResources(activeTabId);
-  const catchToolkit = useEmbeddedBrowserCatchToolkit(activeTabId, deepCaptureEnabled);
-  const [actionLoading, setActionLoading] = React.useState<'start' | 'deep' | 'stop' | 'clear' | 'cache' | 'reset' | null>(null);
+  const resources = React.useMemo(() => capturedResources.filter(item => !isMseCapturedResource(item)), [capturedResources]);
+  const bufferedTracks = React.useMemo(() => capturedResources.filter(isMseCapturedResource), [capturedResources]);
+  const [view, setView] = React.useState<'resources' | 'buffered'>('resources');
+  const [previewId, setPreviewId] = React.useState<string | null>(null);
+  const [showOptions, setShowOptions] = React.useState(false);
+  const optionsId = React.useId();
+  const [pendingReload, setPendingReload] = React.useState<'cache' | 'reset' | null>(null);
+  const [actionLoading, setActionLoading] = React.useState<CaptureAction | null>(null);
   const [filterDraft, setFilterDraft] = React.useState(loadResourceFilterDraft);
   const [dedupeSameName, setDedupeSameName] = React.useState(loadDedupeSameName);
-  const [resourceDisplayMode, setResourceDisplayMode] = React.useState<ResourceDisplayMode>('all');
+  const [filterEnabled, setFilterEnabled] = React.useState(false);
   const [extensionFilterIds, setExtensionFilterIds] = React.useState<string[]>([]);
   const [expandedResourceIds, setExpandedResourceIds] = React.useState<string[]>([]);
   const [manualMergeSelectedIds, setManualMergeSelectedIds] = React.useState<string[]>([]);
@@ -172,11 +242,11 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   }, [filterDraft]);
 
   const regexFilteredResources = React.useMemo(() => {
-    if (filterError) {
+    if (!filterEnabled || filterError) {
       return [];
     }
     return resources.filter((resource) => matchesResourceFilter(resource, filterPattern));
-  }, [filterError, filterPattern, resources]);
+  }, [filterEnabled, filterError, filterPattern, resources]);
 
   const dedupedResources = React.useMemo(() => {
     if (!dedupeSameName) {
@@ -213,9 +283,11 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   }, [dedupedResources]);
 
   React.useEffect(() => {
+    if (!filterEnabled) return;
     const availableKeys = new Set(extensionOptions.map((option) => option.key));
-    setExtensionFilterIds((previous) => previous.filter((key) => availableKeys.has(key)));
-  }, [extensionOptions]);
+    setExtensionFilterIds(previous => previous.every(key => availableKeys.has(key))
+      ? previous : previous.filter(key => availableKeys.has(key)));
+  }, [extensionOptions, filterEnabled]);
 
   const ruleFilteredResources = React.useMemo(() => {
     if (!extensionFilterIds.length) {
@@ -227,36 +299,28 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     ));
   }, [extensionFilterIds, dedupedResources]);
 
-  const displayResources = resourceDisplayMode === 'all'
-    ? resources
-    : ruleFilteredResources;
-
+  const displayResources = filterEnabled ? ruleFilteredResources : resources;
   const resourceSections = React.useMemo(
     () => createEmbeddedBrowserResourceSections(displayResources),
     [displayResources],
   );
-  const mergeablePair = React.useMemo(
-    () => findMergeableResourcePair(displayResources),
-    [displayResources],
+  const hasManifest = resourceSections.some(section => section.key === 'manifests');
+  const hasPagedSection = resourceSections.some(section => section.items.length > SECTION_PAGE_SIZE);
+  const pageScope = filterEnabled ? JSON.stringify([filterDraft, dedupeSameName, extensionFilterIds]) : '';
+  const expandedIds = React.useMemo(() => new Set(expandedResourceIds), [expandedResourceIds]);
+  const selectedIds = React.useMemo(() => new Set(manualMergeSelectedIds), [manualMergeSelectedIds]);
+  const manualMergeSelectedResources = React.useMemo(
+    () => displayResources.filter(resource => selectedIds.has(resource.id)),
+    [displayResources, selectedIds],
   );
-  const manualMergeSelectedResources = React.useMemo(() => (
-    manualMergeSelectedIds
-      .map((resourceId) => displayResources.find((resource) => resource.id === resourceId))
-      .filter(Boolean) as EmbeddedBrowserCapturedResource[]
-  ), [displayResources, manualMergeSelectedIds]);
   const manualMergePair = React.useMemo(
     () => createManualMergePair(manualMergeSelectedResources),
     [manualMergeSelectedResources],
   );
-  const selectedMergeableCount = React.useMemo(
-    () => manualMergeSelectedResources.filter(isManuallyMergeableResource).length,
-    [manualMergeSelectedResources],
-  );
-
   React.useEffect(() => {
-    setManualMergeSelectedIds((previous) => (
-      previous.filter((resourceId) => displayResources.some((resource) => resource.id === resourceId))
-    ));
+    const visibleIds = new Set(displayResources.map(resource => resource.id));
+    setManualMergeSelectedIds(previous => previous.every(id => visibleIds.has(id))
+      ? previous : previous.filter(id => visibleIds.has(id)));
   }, [displayResources]);
 
   const toggleResourceSelection = React.useCallback((
@@ -288,12 +352,16 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
 
   const copySelectedResourceLinks = React.useCallback(async () => {
     if (!manualMergeSelectedResources.length) {
-      Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.selectCopy'));
+      Toast.warning(t('capture.panel.selectCopy'));
       return;
     }
-    await writeText(manualMergeSelectedResources.map((resource) => resource.url).join('\n'));
-    Toast.success(getTranslator(getCurrentAppLanguage())('capture.panel.copied'));
-  }, [Toast, writeText, manualMergeSelectedResources]);
+    try {
+      await writeText(manualMergeSelectedResources.map((resource) => resource.url).join('\n'));
+      Toast.success(t('capture.panel.copied'));
+    } catch {
+      Toast.error(t('capture.feedback.copyFailed'));
+    }
+  }, [Toast, writeText, manualMergeSelectedResources, t]);
 
   const toggleExtensionFilter = React.useCallback((key: string) => {
     setExtensionFilterIds((previous) => {
@@ -308,6 +376,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     resource: EmbeddedBrowserCapturedResource,
     expanded: boolean,
   ) => {
+    if (!expanded) setPreviewId(current => current === resource.id ? null : current);
     setExpandedResourceIds((previous) => {
       if (expanded) {
         return previous.includes(resource.id) ? previous : [...previous, resource.id];
@@ -320,13 +389,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     toolKey: EmbeddedBrowserExternalToolOption['key'],
     resource: EmbeddedBrowserCapturedResource,
   ) => {
-    await dispatchEmbeddedBrowserExternalTool(toolKey, {
-      resourceId: resource.id,
-      tabId: resource.tabId,
-    })
-    const option = externalToolOptions.find((item) => item.key === toolKey)
-    const translate = getTranslator(getCurrentAppLanguage())
-    Toast.success(translate('capture.panel.sent', { name: option?.label || translate('capture.panel.externalTool') }))
+    const tool = externalToolOptions.find((item) => item.key === toolKey)
+    if (tool) await dispatchWithFeedback(tool, [resource], Toast)
   }, [Toast, externalToolOptions])
 
   const expandAllFilteredResources = React.useCallback(() => {
@@ -334,37 +398,60 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   }, [displayResources]);
 
   const collapseAllResourceDetails = React.useCallback(() => {
+    setPreviewId(null);
     setExpandedResourceIds([]);
   }, []);
 
   const runAction = React.useCallback(async (
-    nextAction: 'start' | 'deep' | 'stop' | 'clear' | 'cache' | 'reset',
+    nextAction: CaptureAction,
     runner: () => Promise<unknown>,
     successMessage?: MessageKey,
   ) => {
     setActionLoading(nextAction);
     try {
-      await runner();
+      const result = await runner();
+      if (result === false || result == null) {
+        Toast.error(t('capture.panel.actionFailed'));
+        return;
+      }
       if (successMessage) {
-        Toast.success(getTranslator(getCurrentAppLanguage())(successMessage));
+        Toast.success(t(successMessage));
       }
     } catch (error: any) {
-      Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.actionFailed'));
+      Toast.error((locale === 'zh-CN' && error?.message) || t('capture.panel.actionFailed'));
     } finally {
       setActionLoading(null);
     }
-  }, [Toast]);
+  }, [Toast, t, locale]);
 
   const disabled = !activeTabId;
-  const recorderMode = Boolean(activeTabId && deepCaptureEnabled);
+  const busy = disabled || loading || actionLoading !== null;
+
+  function reloadFor(action: 'cache' | 'reset', confirmed = false) {
+    if (bufferedTracks.length && !confirmed) {
+      setPendingReload(action);
+      return;
+    }
+    setPendingReload(null);
+    switch (action) {
+      case 'cache':
+        if (activeTabId) void runAction(action, () => clearEmbeddedBrowserCacheAndReload(activeTabId), 'capture.panel.done.cache');
+        break;
+      case 'reset':
+        if (activeTabId) void runAction(action, () => resetEmbeddedBrowserPageStorageAndReload(activeTabId), 'capture.panel.done.reset');
+        break;
+    }
+  }
 
   const bulkBar = (
     <EmbeddedBrowserResourceBulkBar
       canMerge={Boolean(manualMergePair)}
-      dedupeSameName={dedupeSameName}
+      canDownload={!manualMergeSelectedResources.some(isServiceWorkerTimingResource)}
+      canProcess={Boolean(onOpenMediaProcessing && (manualMergePair || (
+        manualMergeSelectedResources.length === 1 && manualMergeSelectedResources[0].kind === 'media'
+        && manualMergeSelectedResources[0].source === 'probe' && !isServiceWorkerTimingResource(manualMergeSelectedResources[0])
+      )))}
       disabled={disabled || actionLoading !== null}
-      hasExpandedResources={expandedResourceIds.length > 0}
-      hasResources={displayResources.length > 0}
       onClearSelection={() => {
         setManualMergeSelectedIds([]);
       }}
@@ -373,45 +460,31 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       }}
       onDownloadSelected={() => {
         void downloadSelectedResources(manualMergeSelectedResources, feedback).catch((error: any) => {
-          Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.downloadFailed'));
+          Toast.error((locale === 'zh-CN' && error?.message) || t('capture.panel.downloadFailed'));
         });
       }}
       onInvertSelection={invertFilteredResourceSelection}
       onMergeSelected={() => {
         if (!manualMergePair) {
-          Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.mergeNeedsPair'));
+          Toast.warning(t('capture.panel.mergeNeedsPair'));
           return;
         }
         void mergeCapturedResources(manualMergePair, { toast: Toast }).catch((error: any) => {
-          Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.mergeFailed'));
+          Toast.error((locale === 'zh-CN' && error?.message) || t('capture.panel.mergeFailed'));
         });
       }}
       onProcessSelected={() => {
         if (!manualMergeSelectedResources.length) {
-          Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.selectProcess'));
+          Toast.warning(t('capture.panel.selectProcess'));
           return;
         }
         if (!onOpenMediaProcessing) {
-          Toast.warning(getTranslator(getCurrentAppLanguage())('capture.panel.noWorkspace'));
+          Toast.warning(t('capture.panel.noWorkspace'));
           return;
         }
         onOpenMediaProcessing(manualMergeSelectedResources);
       }}
-      onSelectAll={selectAllFilteredResources}
-      onToggleDedupeSameName={() => {
-        setDedupeSameName((value) => !value);
-        setResourceDisplayMode('filtered');
-      }}
-      onToggleExpandAll={() => {
-        if (expandedResourceIds.length > 0) {
-          collapseAllResourceDetails();
-          return;
-        }
-        expandAllFilteredResources();
-      }}
-      sameNameHiddenCount={resourceDisplayMode === 'filtered' ? sameNameHiddenCount : 0}
       selectedCount={manualMergeSelectedResources.length}
-      selectedMergeableCount={selectedMergeableCount}
     />
   );
 
@@ -423,28 +496,21 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
         </div>
       ) : displayResources.length === 0 ? (
         <div className="resource-panel-empty">
-          {resourceDisplayMode === 'filtered' && filterError
-            ? t('capture.panel.invalidFilter')
-            : captureEnabled
-              ? resourceDisplayMode === 'filtered'
-                ? t('capture.panel.noMatch')
-                : t('capture.panel.empty')
-              : t('capture.panel.enableHint')}
+          {filterEnabled && filterError ? t('capture.panel.invalidFilter')
+            : filterEnabled && resources.length ? t('capture.panel.noMatch')
+            : captureEnabled || deepCaptureEnabled ? t('capture.panel.empty') : t('capture.panel.enableHint')}
         </div>
       ) : (
         resourceSections.map((section) => (
-          <div key={section.key} className="resource-section">
-            <div className="resource-section-header">
-              <div className="resource-section-title-row">
-                <div className="resource-section-title">{t(section.title)}</div>
-                <div className="resource-section-count">{getNumberFormatter(locale).format(section.items.length)}</div>
-              </div>
-              <div className="resource-section-description">{t(section.description)}</div>
-            </div>
-            {section.items.map((resource) => (
+          <ResourceSection key={JSON.stringify([activeTabId, pageScope, section.key])} section={section}
+            compact={section.key === 'manifests' || section.key === 'other-media'}
+            initiallyCollapsed={hasManifest && ['keys', 'init-segments', 'media-segments'].includes(section.key)}>
+            {resource => (
               <EmbeddedBrowserResourceCard
                 externalToolOptions={externalToolOptions}
-                expanded={expandedResourceIds.includes(resource.id)}
+                expanded={expandedIds.has(resource.id)}
+                previewActive={previewId === resource.id && view === 'resources'}
+                onPreviewActiveChange={active => setPreviewId(current => active ? resource.id : current === resource.id ? null : current)}
                 key={resource.id}
                 onDispatchExternalTool={handleDispatchExternalTool}
                 onOpenHlsDownloadWorkspace={onOpenHlsDownloadWorkspace}
@@ -452,11 +518,11 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 onToggleDetails={toggleResourceDetails}
                 onToggleSelection={toggleResourceSelection}
                 resource={resource}
-                resources={displayResources}
-                selected={manualMergeSelectedIds.includes(resource.id)}
+                resources={resources}
+                selected={selectedIds.has(resource.id)}
               />
-            ))}
-          </div>
+            )}
+          </ResourceSection>
         ))
       )}
     </>
@@ -466,271 +532,178 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     <PanelShell className={className}>
       <div className="resource-panel-header">
         <div className="resource-panel-title-row">
-          <h3 className="resource-panel-title">{t('capture.panel.title')}</h3>
+          {view === 'buffered' && <button type="button" className="resource-panel-options-button"
+            aria-label={t('capture.panel.backToList')} title={t('capture.panel.backToList')} onClick={() => { setPendingReload(null); setView('resources'); }}>
+            <OutlineIcon name="chevron-left" inheritColor />
+          </button>}
+          <h3 className="resource-panel-title">{t(view === 'buffered' ? 'capture.panel.buffered' : 'capture.panel.title')}</h3>
+          {view === 'resources' && <button className="resource-panel-options-button" type="button" aria-label={t('capture.panel.options')}
+            title={t('capture.panel.options')} aria-expanded={showOptions} aria-controls={optionsId}
+            onClick={() => setShowOptions(open => !open)}>
+            <OutlineIcon name="tools" inheritColor />
+          </button>}
         </div>
-        <p className="resource-panel-subtitle">
-          {currentPageUrl
-            ? t('capture.panel.page', { url: currentPageUrl })
-            : t('capture.panel.tabHint')}
-        </p>
-        <div className="resource-panel-badges">
-          <span className={`resource-panel-badge ${captureEnabled ? 'is-active' : ''}`}>
-            {captureEnabled ? t('capture.panel.on') : t('capture.panel.off')}
-          </span>
-          <span className={`resource-panel-badge ${deepCaptureEnabled ? 'is-active' : ''}`}>
-            {deepCaptureEnabled ? t('capture.panel.deepOn') : t('capture.panel.deepOff')}
-          </span>
-          <span className="resource-panel-badge">
-            {loading ? t('capture.panel.loading') : t('capture.panel.shown', { shown: displayResources.length, total: resources.length })}
-          </span>
+        {view === 'resources' && <div className="resource-panel-actions">
+          <button type="button" className="resource-panel-btn primary" disabled={busy}
+            onClick={() => void runAction('network', captureEnabled ? stopCapture : startCapture)}>
+            <OutlineIcon name={captureEnabled ? 'pause' : 'activity'} inheritColor />
+            {t(captureEnabled ? 'capture.panel.stop' : 'capture.panel.start')}
+          </button>
+          <button type="button" className="resource-panel-btn" disabled={busy}
+            title={t(bufferedCaptureEnabled || bufferedTracks.length ? 'capture.panel.showBuffer' : 'capture.panel.bufferedHint')}
+            onClick={() => {
+              setPreviewId(null);
+              setView('buffered');
+              if (!bufferedCaptureEnabled && !bufferedTracks.length) void runAction('buffered', startBufferedCapture, 'capture.panel.done.mse');
+            }}>
+            <OutlineIcon name="database" inheritColor />
+            {t(bufferedCaptureEnabled ? 'capture.panel.bufferedOn' : 'capture.panel.buffered')}
+          </button>
+        </div>}
+      </div>
+      {pendingReload && <div className="resource-reload-notice" role="alert">
+        <span>{t('capture.panel.discardOnReload')}</span>
+        <div className="resource-more-actions">
+          <button type="button" className="resource-card-btn" onClick={() => setPendingReload(null)}>{t('capture.panel.keepPage')}</button>
+          <button type="button" className="resource-card-btn" disabled={busy} onClick={() => reloadFor(pendingReload, true)}>{t('capture.panel.reloadAnyway')}</button>
         </div>
-        <div className="resource-panel-filter">
-          <div className="resource-panel-filter-label">
-            {t('capture.panel.regexHelp')}
-          </div>
-          <div className="resource-panel-filter-row">
-            <input
-              className="resource-panel-filter-input"
-              value={filterDraft}
-              onChange={(event) => {
-                setFilterDraft(event.target.value);
-                setResourceDisplayMode('filtered');
-              }}
-              placeholder={t('capture.panel.regexPlaceholder')}
-            />
-            <button
-              type="button"
-              className="resource-panel-filter-reset"
-              onClick={() => {
-                setFilterDraft(DEFAULT_MEDIA_RESOURCE_REGEX);
-                setResourceDisplayMode('filtered');
-              }}
-            >
-              {t('capture.panel.reset')}
-            </button>
-          </div>
-          {filterError ? (
-            <div className="resource-panel-filter-error">
-              {filterError === 'INVALID_REGEXP' ? t('capture.panel.invalidRegex') : t('capture.panel.regexError', { reason: filterError })}
-            </div>
-          ) : null}
-          <div className="resource-display-mode">
-            <button
-              type="button"
-              className={`resource-extension-chip ${resourceDisplayMode === 'all' ? 'is-active' : ''}`}
-              onClick={() => {
-                setResourceDisplayMode('all');
-              }}
-            >
-              {t('capture.panel.allCount', { count: resources.length })}
-            </button>
-            <button
-              type="button"
-              className={`resource-extension-chip ${resourceDisplayMode === 'filtered' ? 'is-active' : ''}`}
-              onClick={() => {
-                setResourceDisplayMode('filtered');
-              }}
-            >
-              {t('capture.panel.filteredCount', { count: ruleFilteredResources.length })}
-            </button>
-          </div>
-          {resourceDisplayMode === 'filtered' && extensionOptions.length > 0 ? (
-            <div className="resource-extension-filter">
-              <button
-                type="button"
-                className={`resource-extension-chip ${extensionFilterIds.length === 0 ? 'is-active' : ''}`}
-                onClick={() => {
-                  setExtensionFilterIds([]);
-                }}
-              >
-                {t('capture.panel.extCount', { count: dedupedResources.length })}
-              </button>
-              {extensionOptions.map((option) => {
-                const active = extensionFilterIds.includes(option.key);
-                return (
+      </div>}
+      {view === 'buffered' && activeTabId && <div className="resource-panel-body">
+        <div className="resource-session-actions">
+          <button type="button" className="resource-panel-btn" disabled={busy}
+            title={t(bufferedCaptureEnabled ? 'capture.panel.stopBufferHint' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.bufferedHint')}
+            onClick={() => bufferedCaptureEnabled ? void runAction('buffered', stopBufferedCapture) : void runAction('buffered', startBufferedCapture, 'capture.panel.done.mse')}>
+            {t(bufferedCaptureEnabled ? 'capture.panel.stopBuffer' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.startBuffer')}
+          </button>
+        </div>
+        {bufferedTracks.length > 0 && <span className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</span>}
+        <EmbeddedBrowserCatchToolkitCard tabId={activeTabId} active={bufferedCaptureEnabled} disabled={busy} resources={bufferedTracks} />
+      </div>}
+      <div className="resource-panel-body" hidden={view !== 'resources'}>
+        {showOptions && (
+          <section id={optionsId} className="resource-options">
+            {currentPageUrl && <div className="resource-panel-subtitle" title={currentPageUrl}>{currentPageUrl}</div>}
+            <div className="resource-panel-filter">
+              <div className="resource-panel-filter-label">
+                {t('capture.panel.regexHelp')}
+              </div>
+              <div className="resource-panel-filter-row">
+                <input
+                  className="resource-panel-filter-input"
+                  value={filterDraft}
+                  onChange={(event) => {
+                    setFilterDraft(event.target.value);
+                    setFilterEnabled(true);
+                  }}
+                  placeholder={t('capture.panel.regexPlaceholder')}
+                />
+                <button
+                  type="button"
+                  className="resource-panel-filter-reset"
+                  onClick={() => {
+                    setFilterDraft(DEFAULT_MEDIA_RESOURCE_REGEX);
+                    setFilterEnabled(true);
+                  }}
+                >
+                  {t('capture.panel.reset')}
+                </button>
+              </div>
+              {filterError ? (
+                <div className="resource-panel-filter-error">
+                  {filterError === 'INVALID_REGEXP' ? t('capture.panel.invalidRegex') : t('capture.panel.regexError', { reason: filterError })}
+                </div>
+              ) : null}
+              <label className="resource-filter-toggle">
+                <input type="checkbox" checked={filterEnabled} onChange={event => setFilterEnabled(event.target.checked)} />
+                {t('capture.panel.useFilter')}
+              </label>
+              {filterEnabled && extensionOptions.length > 0 ? (
+                <div className="resource-extension-filter">
                   <button
-                    key={option.key}
                     type="button"
-                    className={`resource-extension-chip ${active ? 'is-active' : ''}`}
+                    className={`resource-extension-chip ${extensionFilterIds.length === 0 ? 'is-active' : ''}`}
                     onClick={() => {
-                      toggleExtensionFilter(option.key);
+                      setExtensionFilterIds([]);
                     }}
                   >
-                    {option.key} {option.count}
+                    {t('capture.panel.extCount', { count: dedupedResources.length })}
                   </button>
-                );
-              })}
+                  {extensionOptions.map((option) => {
+                    const active = extensionFilterIds.includes(option.key);
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        className={`resource-extension-chip ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          toggleExtensionFilter(option.key);
+                        }}
+                      >
+                        {option.key} {option.count}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
-        <div className="resource-panel-actions">
-          <button
-            type="button"
-            className="resource-panel-btn primary"
-            disabled={disabled || actionLoading !== null}
-            onClick={() => {
-              void runAction('start', startCapture, 'capture.panel.done.start');
-            }}
-          >
-            {t('capture.panel.start')}
-          </button>
-          <button
-            type="button"
-            className="resource-panel-btn"
-            disabled={disabled || actionLoading !== null}
-            onClick={() => {
-              void runAction('deep', startDeepCapture, 'capture.panel.done.deep');
-            }}
-          >
-            {t('capture.panel.deep')}
-          </button>
-          <button
-            type="button"
-            className="resource-panel-btn"
-            disabled={disabled || actionLoading !== null}
-            onClick={() => {
-              void runAction('stop', stopCapture, 'capture.panel.done.stop');
-            }}
-          >
-            {t('capture.panel.stop')}
-          </button>
-          <button
-            type="button"
-            className="resource-panel-btn"
-            disabled={disabled || actionLoading !== null}
-            onClick={() => {
-              void runAction('clear', clearResources, 'capture.panel.done.clear');
-            }}
-          >
-            {t('capture.panel.clear')}
-          </button>
-          <button
-            type="button"
-            className="resource-panel-btn"
-            disabled={disabled || actionLoading !== null}
-            onClick={() => {
-              void runAction('cache', async () => {
-                if (!activeTabId) {
-                  return false;
-                }
-                return clearEmbeddedBrowserCacheAndReload(activeTabId);
-              }, 'capture.panel.done.cache');
-            }}
-          >
-            {t('capture.panel.reload')}
-          </button>
-          <button
-            type="button"
-            className="resource-panel-btn"
-            disabled={disabled || actionLoading !== null}
-            onClick={() => {
-              void runAction('reset', async () => {
-                if (!activeTabId) {
-                  return false;
-                }
-                return resetEmbeddedBrowserPageStorageAndReload(activeTabId);
-              }, 'capture.panel.done.reset');
-            }}
-          >
-            {t('capture.panel.resetPage')}
-          </button>
-          {mergeablePair ? (
-            <button
-              type="button"
-              className="resource-panel-btn"
-              disabled={disabled || actionLoading !== null}
-              onClick={() => {
-                void mergeCapturedResources(mergeablePair, { toast: Toast }).catch((error: any) => {
-                  Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.panel.mergeFailed'));
-                });
-              }}
-            >
-              {t('capture.panel.merge')}
-            </button>
-          ) : null}
-        </div>
-        <details className="resource-more-shell">
-          <summary>{t('capture.panel.more')}</summary>
-          <div className="resource-more-actions">
-            <button
-              type="button"
-              className="resource-card-btn"
-              disabled={disabled || actionLoading !== null}
-              onClick={() => {
-                void runAction('deep', startDeepCapture, 'capture.panel.done.deep');
-              }}
-            >
-              {t('capture.panel.deepSearch')}
-            </button>
-            <button
-              type="button"
-              className="resource-card-btn"
-              disabled={disabled || actionLoading !== null}
-              onClick={() => {
-                void runAction('deep', startDeepCapture, 'capture.panel.done.mse');
-              }}
-            >
-              {t('capture.panel.buffered')}
-            </button>
-            <button
-              type="button"
-              className="resource-card-btn"
-              disabled={!displayResources.length}
-              onClick={expandAllFilteredResources}
-            >
-              {t('capture.panel.expand')}
-            </button>
-            <button
-              type="button"
-              className="resource-card-btn"
-              disabled={!expandedResourceIds.length}
-              onClick={collapseAllResourceDetails}
-            >
-              {t('capture.panel.collapse')}
-            </button>
-            <button
-              type="button"
-              className="resource-card-btn"
-              onClick={() => {
-                setFilterDraft(DEFAULT_MEDIA_RESOURCE_REGEX);
-                setExtensionFilterIds([]);
-                setResourceDisplayMode('filtered');
-              }}
-            >
-              {t('capture.panel.resetFilter')}
-            </button>
-          </div>
-        </details>
-      </div>
-      <div className="resource-panel-bulk-shell">
-        {bulkBar}
-      </div>
-      <div className="resource-panel-body">
-        {recorderMode ? (
-          <EmbeddedBrowserCatchToolkitCard
-            disabled={disabled}
-            loading={catchToolkit.loading}
-            onClearCache={catchToolkit.clearCache}
-            onMergeCapturedMedia={catchToolkit.mergeCapturedMedia}
-            onRestartCapture={catchToolkit.restartCapture}
-            onSaveCapturedMedia={catchToolkit.saveCapturedMedia}
-            onUpdateState={catchToolkit.updateState}
-            state={catchToolkit.state}
-          />
-        ) : null}
-        {recorderMode ? (
-          <details className="resource-debug-shell">
-            <summary>
-              <span>{t('capture.panel.details')}</span>
-              <span>{t('capture.panel.count', { count: displayResources.length })}</span>
-            </summary>
-            <div className="resource-debug-content">
-              {resourceExplorer}
+            <div className="resource-more-actions">
+              <button type="button" className="resource-card-btn" disabled={busy}
+                aria-pressed={deepCaptureEnabled}
+                onClick={() => deepCaptureEnabled ? void runAction('search', stopDeepCapture) : void runAction('search', startDeepCapture)}>
+                {t(deepCaptureEnabled ? 'capture.panel.stopDeepSearch' : 'capture.panel.deepSearch')}
+              </button>
+              <button type="button" className="resource-card-btn" onClick={() => {
+                setDedupeSameName(value => !value);
+                setFilterEnabled(true);
+              }} aria-pressed={dedupeSameName}>
+                {dedupeSameName && sameNameHiddenCount ? t('capture.bulk.deduped', { count: sameNameHiddenCount }) : t('capture.bulk.dedupe')}
+              </button>
+              <button type="button" className="resource-card-btn" disabled={!displayResources.length}
+                onClick={expandedResourceIds.length ? collapseAllResourceDetails : expandAllFilteredResources}>
+                {t(expandedResourceIds.length ? 'capture.bulk.collapse' : 'capture.bulk.expand')}
+              </button>
+              <button
+                type="button"
+                className="resource-panel-btn"
+                disabled={disabled || actionLoading !== null}
+                onClick={() => {
+                  void runAction('clear', clearResources, 'capture.panel.done.clear');
+                }}
+              >
+                {t('capture.panel.clear')}
+              </button>
+              <button
+                type="button"
+                className="resource-panel-btn"
+                disabled={disabled || actionLoading !== null}
+                onClick={() => reloadFor('cache')}
+              >
+                {t('capture.panel.reload')}
+              </button>
+              <button
+                type="button"
+                className="resource-panel-btn"
+                disabled={disabled || actionLoading !== null}
+                onClick={() => reloadFor('reset')}
+              >
+                {t('capture.panel.resetPage')}
+              </button>
             </div>
-          </details>
-        ) : (
-          resourceExplorer
+          </section>
         )}
+        {resources.length > 0 && <div className="resource-list-toolbar">
+          <span>{filterEnabled
+            ? t('capture.panel.shown', { shown: displayResources.length, total: resources.length })
+            : t('capture.panel.count', { count: resources.length })}</span>
+          {displayResources.length > 0 && <button type="button" className="resource-list-select"
+            title={hasPagedSection && selectedIds.size !== displayResources.length ? t('capture.bulk.allPagesHint') : undefined}
+            onClick={selectedIds.size === displayResources.length ? () => setManualMergeSelectedIds([]) : selectAllFilteredResources}>
+            {selectedIds.size === displayResources.length ? t('capture.bulk.clear')
+              : hasPagedSection ? t('capture.bulk.allPages', { count: displayResources.length }) : t('capture.bulk.all')}
+          </button>}
+        </div>}
+        {manualMergeSelectedResources.length > 0 && bulkBar}
+        {resourceExplorer}
       </div>
     </PanelShell>
   );

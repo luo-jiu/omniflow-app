@@ -22,6 +22,7 @@ export type CapturedResourceInspectionRequest = {
 export type CapturedResourceInspectionResult = {
   body: string
   contentType?: string
+  finalUrl?: string
   encoding: CapturedResourceInspectionEncoding
   receivedBytes: number
   resource: CapturedResourceFetchResult['resource']
@@ -65,7 +66,7 @@ function isHlsManifestResource(
     || /\.m3u8?(?:$|[?#])/.test(url)
 }
 
-async function readBoundedBody(response: Response, maxBytes: number) {
+export async function readBoundedBody(response: Response, maxBytes: number) {
   if (!response.body) {
     return {
       bytes: Buffer.alloc(0),
@@ -155,6 +156,7 @@ export class CapturedResourceInspectionService {
         ? body.bytes.toString('base64')
         : new TextDecoder().decode(body.bytes),
       contentType,
+      finalUrl: result.response.url || result.finalUrl,
       encoding,
       receivedBytes: body.bytes.byteLength,
       resource: result.resource,

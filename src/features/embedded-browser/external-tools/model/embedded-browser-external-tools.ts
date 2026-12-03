@@ -38,6 +38,12 @@ export type EmbeddedBrowserExternalToolDispatchRequest = {
   tabId: string
 }
 
+export type EmbeddedBrowserExternalToolReceipt =
+  | { status: 'queued'; gid: string }
+  | { status: 'command-started' | 'protocol-opened' }
+  | { status: 'failed'; reason: 'disabled' | 'invalid-url' | 'timeout' | 'unconfirmed' | 'connection' | 'rejected' | 'command' | 'command-template' | 'protocol' | 'resource' }
+  | { status: 'failed'; reason: 'http'; httpStatus: number }
+
 export type EmbeddedBrowserExternalToolDispatchPayload = {
   fileName?: string
   headers?: Record<string, string>

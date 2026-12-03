@@ -277,62 +277,37 @@ describe('state.capacity-ttl-dedupe', () => {
     expect(releasedContexts).toEqual(['shared-context'])
   })
 
-  it('preserves the current fingerprint epoch when an old resource expires', () => {
+  it('expires old rows independently of a new navigation using the same URL', () => {
     let now = 0
-    const { store } = createStore({
-      now: () => now,
-      resourceTtlMs: 100,
-    })
-    const binding = registerCapturingTab(store)
-    const reusedUrl = 'https://media.example/reused.mp4'
-
-    expect(recordNetworkResource(store, binding, {
-      capturedAt: 0,
-      url: reusedUrl,
-    }).decision).toBe('accepted')
+    const { store } = createStore({ now: () => now, resourceTtlMs: 100 })
+    const first = registerCapturingTab(store)
+    const url = 'https://media.example/reused.mp4'
+    expect(recordNetworkResource(store, first, { url }).decision).toBe('accepted')
+    const second = store.commitNavigation({ binding: first, pageUrl: 'https://page.example/two', clearResources: false })!.binding
     now = 50
-    for (let index = 1; index < 499; index += 1) {
-      expect(recordNetworkResource(store, binding, {
-        capturedAt: now,
-        url: `https://media.example/unique-${index}.mp4`,
-      }).decision).toBe('accepted')
-    }
-    expect(recordNetworkResource(store, binding, {
-      capturedAt: now,
-      url: 'https://media.example/fingerprint-reset.mp4',
-    }).decision).toBe('accepted')
-
-    now = 60
-    expect(recordNetworkResource(store, binding, {
-      capturedAt: now,
-      url: reusedUrl,
-    }).decision).toBe('accepted')
-    expect(getActiveSnapshot(store, binding.tabId).resources).toHaveLength(501)
-
+    expect(recordNetworkResource(store, second, { url }).decision).toBe('accepted')
     now = 100
-    expect(store.sweepExpired()).toMatchObject([{
-      reason: 'ttl',
-      resourceIds: ['resource-1'],
-      type: 'remove',
-    }])
-    expect(recordNetworkResource(store, binding, {
-      capturedAt: now,
-      url: reusedUrl,
-    }).decision).toBe('duplicate')
+    expect(store.sweepExpired()).toHaveLength(1)
+    expect(recordNetworkResource(store, second, { url }).decision).toBe('duplicate')
+    now = 151
+    store.sweepExpired()
+    expect(recordNetworkResource(store, second, { url }).decision).toBe('accepted')
   })
 
-  it('matches the upstream 500/501 dedupe boundary', () => {
-    const { store } = createStore()
+  it('deduplicates repeated media requests in long lists, including at capacity', () => {
+    const { store } = createStore({ maxResourcesPerTab: 505 })
     const binding = registerCapturingTab(store)
-    for (let index = 0; index < 501; index += 1) {
+    for (let index = 0; index < 505; index += 1) {
       expect(recordNetworkResource(store, binding, {
         url: `https://media.example/boundary-${index}.mp4`,
       }).decision).toBe('accepted')
     }
-
-    expect(recordNetworkResource(store, binding, {
-      url: 'https://media.example/boundary-500.mp4',
-    }).decision).toBe('accepted')
+    for (let retry = 0; retry < 20; retry += 1) {
+      expect(recordNetworkResource(store, binding, {
+        url: 'https://media.example/boundary-500.mp4',
+      }).decision).toBe('duplicate')
+    }
+    expect(getActiveSnapshot(store, binding.tabId).resources).toHaveLength(505)
   })
 
   it('keeps stable probe updates within one generation and isolates the next document', () => {
@@ -434,6 +409,25 @@ describe('state.capacity-ttl-dedupe', () => {
       capturedNavigationGeneration: 1,
       capturedPageOrigin: 'https://other-page.example',
     })
+  })
+
+  it('keeps current buffered tracks available after catalog overflow, expiry, and network stop', () => {
+    let now = 0
+    const { store } = createStore({ maxResourcesPerTab: 2, now: () => now, resourceTtlMs: 100 })
+    const binding = registerCapturingTab(store)
+    const track = store.upsertProbeResource({
+      binding,
+      metadata: { kind: 'media', resourceKey: 'mse-stream:video', resourceType: 'mse-stream', url: 'mse://capturing/video' },
+    }).resource!
+    const ordinary = recordNetworkResource(store, binding).resource!
+    expect(recordNetworkResource(store, binding, { url: 'https://media.example/more.mp4' })).toMatchObject({
+      decision: 'capacity-reset', change: { reason: 'capacity', type: 'remove', resourceIds: [ordinary.id] },
+    })
+    now = 101
+    store.setCaptureMode(binding.tabId, 'off')
+    expect(store.sweepExpired()).toEqual([])
+    expect(store.getOwnedResource(binding.tabId, track.id)?.resourceKey).toBe('mse-stream:video')
+    expect(store.removeMseTrack(binding.tabId, 'mse-stream:video')).toMatchObject({ resourceIds: [track.id] })
   })
 
   it('matches upstream overflow reset and removes expired entries on explicit maintenance', () => {

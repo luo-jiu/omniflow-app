@@ -24,11 +24,6 @@ export async function clearEmbeddedBrowserCatchMediaCache(tabId: string) {
   return window.electronEmbeddedBrowser.clearCatchMediaCache(tabId) as Promise<boolean>;
 }
 
-export async function downloadEmbeddedBrowserCatchMedia(tabId: string) {
-  assertDesktopSupport();
-  return window.electronEmbeddedBrowser.downloadCatchMedia(tabId) as Promise<boolean>;
-}
-
 export async function restartEmbeddedBrowserCatchMediaCapture(tabId: string) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.restartCatchMediaCapture(tabId) as Promise<boolean>;

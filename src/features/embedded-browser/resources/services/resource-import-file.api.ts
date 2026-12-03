@@ -22,3 +22,8 @@ export async function cleanupTempImportPath(targetPath: string): Promise<boolean
   assertDesktopSupport()
   return Boolean(await window.electronAPI.cleanupTempImportPath(targetPath))
 }
+
+export async function revealStagedMediaOutput(filePath: string): Promise<boolean> {
+  assertDesktopSupport()
+  return window.electronAPI.revealStagedMediaOutput(filePath)
+}

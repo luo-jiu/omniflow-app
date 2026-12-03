@@ -60,7 +60,7 @@ export function createEmbeddedBrowserCatchToolkitUpdateStateScript(
 }
 
 export function createEmbeddedBrowserCatchToolkitActionScript(
-  action: 'clearCatchMediaCache' | 'downloadCatchMedia' | 'restartCatchMediaCapture',
+  action: 'clearCatchMediaCache' | 'restartCatchMediaCapture',
 ) {
   return `
     (() => {

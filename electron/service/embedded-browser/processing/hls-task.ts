@@ -1,6 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import {
   EmbeddedBrowserFragmentDownloader,
   type EmbeddedBrowserDownloadByteRange,
@@ -49,6 +49,7 @@ export type EmbeddedBrowserHlsLocalDownloadPlan = {
 }
 
 export type EmbeddedBrowserHlsLocalDownloadRequest = {
+  requireAllFragments?: boolean
   /** Cat Catch cache-fallback compatibility for image-prefixed media bytes. */
   preprocessFragments?: boolean
   fetch?: EmbeddedBrowserFragmentFetch
@@ -701,19 +702,17 @@ function buildLocalPlaylist(input: {
   return `${lines.filter(Boolean).join('\n')}\n`
 }
 
+async function hasCachedFragment(filePath: string) {
+  const file = await stat(filePath).catch(() => undefined)
+  return Boolean(file?.isFile() && file.size > 0)
+}
+
 async function filterExistingPlaylistFragments(input: {
   fragmentPaths: string[]
   fragments: EmbeddedBrowserHlsLocalDownloadFragment[]
   outputDirectoryPath: string
 }) {
-  const existence = await Promise.all(input.fragmentPaths.map(async (relativePath) => {
-    try {
-      await access(path.join(input.outputDirectoryPath, relativePath))
-      return true
-    } catch {
-      return false
-    }
-  }))
+  const existence = await Promise.all(input.fragmentPaths.map(relativePath => hasCachedFragment(path.join(input.outputDirectoryPath, relativePath))))
 
   return input.fragments.reduce<{
     fragmentPaths: string[]
@@ -833,6 +832,14 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     const fileName = `${String(fragmentIndex + 1).padStart(5, '0')}.${extension}`
     return path.posix.join('segments', fileName)
   })
+  // VOD retries must also recover a missing cached file before publishing.
+  if (requestedFragmentIndexes && request.requireAllFragments) {
+    await Promise.all(fragmentPaths.map(async (relativePath, index) => {
+      if (!await hasCachedFragment(path.join(outputDirectoryPath, relativePath))) {
+        requestedFragmentIndexes.add(plan.fragments[index].index ?? index)
+      }
+    }))
+  }
   const fragmentsToDownload = requestedFragmentIndexes
     ? plan.fragments
       .filter((fragment, index) => requestedFragmentIndexes.has(typeof fragment.index === 'number' ? fragment.index : index))
@@ -860,12 +867,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
       if (requestedFragmentIndexes.has(sourceIndex)) {
         return 0
       }
-      try {
-        await access(path.join(outputDirectoryPath, relativePath))
-        return 1
-      } catch {
-        return 0
-      }
+      return await hasCachedFragment(path.join(outputDirectoryPath, relativePath)) ? 1 : 0
     }))).reduce<number>((sum, value) => sum + value, 0)
     : 0
 
@@ -899,6 +901,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
       }
       const outputPath = path.join(outputDirectoryPath, relativePath)
       try {
+        if (!buffer.byteLength) throw new Error('HLS_INCOMPLETE')
         await writeFile(outputPath, new Uint8Array(buffer), { signal })
       } catch (error) {
         await rm(outputPath, { force: true }).catch(() => undefined)
@@ -1026,7 +1029,8 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
         })
         reject(failure)
       })
-      downloader.start()
+      if (fragmentsToDownload.length) downloader.start()
+      else resolve()
     })
   } finally {
     downloader.destroy()
@@ -1061,6 +1065,9 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     fragments: plan.fragments,
     outputDirectoryPath,
   })
+  if (request.requireAllFragments && existingPlaylistContent.fragments.length !== plan.fragments.length) {
+    throw new Error('HLS_INCOMPLETE')
+  }
   const playlistText = buildLocalPlaylist({
     fragmentPaths: existingPlaylistContent.fragmentPaths,
     fragments: existingPlaylistContent.fragments.map(clearLocallyDecryptedHlsKeys),
@@ -1176,6 +1183,7 @@ export class HlsTaskExecutor {
         suggestedThreadCount: request.plan.suggestedThreadCount,
       },
       preprocessFragments: true,
+      requireAllFragments: true,
       signal: request.signal,
       workDirectoryPath: request.workDirectoryPath,
     })

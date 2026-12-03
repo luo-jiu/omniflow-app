@@ -120,7 +120,8 @@ describe('Embedded browser MSE page runtime', () => {
       setTimeout: setTimeoutSpy,
     })
 
-    const script = createEmbeddedBrowserPageProbeDocumentScript()
+    const originalFetch = context.fetch
+    const script = createEmbeddedBrowserPageProbeDocumentScript({ buffered: true, search: false })
     const installResult = runInContext(script, context)
     expect({
       installError: runInContext(
@@ -139,6 +140,12 @@ describe('Embedded browser MSE page runtime', () => {
     expect(runInContext(script, context)).toBe('already-installed')
     expect(runInContext('MediaSource.prototype.addSourceBuffer', context))
       .toBe(installedAddSourceBuffer)
+    expect(context.fetch).toBe(originalFetch)
+    const searchOnly = createEmbeddedBrowserPageProbeDocumentScript({ buffered: false, search: true })
+    expect(runInContext(searchOnly, context)).toBe('already-installed')
+    expect(context.fetch).not.toBe(originalFetch)
+    expect(runInContext(script, context)).toBe('already-installed')
+    expect(context.fetch).toBe(originalFetch)
     const observed = JSON.parse(runInContext(`
       (() => {
         const mediaSource = new MediaSource();
@@ -177,6 +184,22 @@ describe('Embedded browser MSE page runtime', () => {
     })
     expect(observed.resourceKey).toMatch(/^mse-stream:/)
 
+    runInContext(searchOnly, context)
+    runInContext('globalThis.__MSE_FIXTURE_MEDIA_SOURCE__.sourceBuffers[0].appendBuffer(new Uint8Array([99]).buffer)', context)
+    const stoppedSize = runInContext('globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.getCatchToolkitState().capturedMediaSizeBytes', context)
+    expect(stoppedSize).toBe(4)
+    runInContext(script, context)
+
+    // A document-start installation may precede the committed top-level route.
+    const newPrefix = 'current-document:'
+    const reboundScript = createEmbeddedBrowserPageProbeDocumentScript({ consolePrefix: newPrefix })
+    expect(runInContext(reboundScript, context)).toBe('already-installed')
+    expect(runInContext('MediaSource.prototype.addSourceBuffer', context)).toBe(installedAddSourceBuffer)
+    expect(consoleMessages.filter(message => message.startsWith(newPrefix)).map(message => (
+      JSON.parse(message.slice(newPrefix.length))
+    ))).toEqual([expect.objectContaining({ resourceKey: observed.resourceKey, contentLength: 4 })])
+    // Resume the fixture's original collector and assert that the retained bytes are still readable.
+    runInContext(script, context)
     const read = await runInContext(
       `globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.readResource(${JSON.stringify(observed.resourceKey)})`,
       context,
@@ -195,18 +218,13 @@ describe('Embedded browser MSE page runtime', () => {
       'globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.getCatchToolkitState().isCaptureComplete',
       context,
     )).toBe(true)
-    expect(setTimeoutSpy.mock.calls.filter((call) => call[1] === 500)).toHaveLength(1)
+    // Completion is relayed once to main for both memory and spooled tracks.
+    expect(consoleMessages.filter(message => message.includes('"event":"mse-complete"'))).toHaveLength(1)
     expect(runInContext(
       `globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.openResource(${JSON.stringify(observed.resourceKey)})`,
       context,
-    )).toBe(true)
-    const mseBlobUrl = open.mock.calls[0]?.[0]
-    expect(mseBlobUrl).toMatch(/^blob:mse-runtime-/)
-    expect(open).toHaveBeenCalledWith(
-      mseBlobUrl,
-      '_blank',
-      'noopener,noreferrer',
-    )
+    )).toBe(false)
+    expect(open).not.toHaveBeenCalled()
     expect(runInContext(
       `globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.exportResource(${JSON.stringify(observed.resourceKey)})`,
       context,
@@ -214,24 +232,15 @@ describe('Embedded browser MSE page runtime', () => {
     expect(anchors).toHaveLength(1)
     expect(anchors[0]).toMatchObject({
       download: 'MSE Fixture-video.mp4',
-      href: mseBlobUrl,
+      href: expect.stringMatching(/^blob:mse-runtime-/),
     })
     expect(anchors[0]?.click).toHaveBeenCalledOnce()
     expect(anchors[0]?.remove).toHaveBeenCalledOnce()
 
-    const drained = runInContext(
-      `globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.drainResource(${JSON.stringify(observed.resourceKey)})`,
-      context,
-    ) as Record<string, unknown>
-    expect(drained).toMatchObject({
-      base64: 'AQIDBA==',
-      resourceKey: observed.resourceKey,
-      streamType: 'video',
-    })
     await expect(runInContext(
       `globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.readResource(${JSON.stringify(observed.resourceKey)})`,
       context,
-    )).resolves.toBeNull()
+    )).resolves.toMatchObject({ base64: 'AQIDBA==', resourceKey: observed.resourceKey, streamType: 'video' })
 
     const capturePayloads = consoleMessages
       .filter(message => message.startsWith(EMBEDDED_BROWSER_RESOURCE_CONSOLE_PREFIX))
@@ -252,7 +261,7 @@ describe('Embedded browser MSE page runtime', () => {
       expect.objectContaining({
         contentLength: 4,
         resourceKey: observed.resourceKey,
-        url: mseBlobUrl,
+        url: expect.stringMatching(/^blob:mse-runtime-/),
       }),
     ]))
   })

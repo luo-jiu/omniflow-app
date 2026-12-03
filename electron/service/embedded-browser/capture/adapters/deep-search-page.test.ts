@@ -122,29 +122,23 @@ function executeTargetBody(input: {
   }
   let materializedIndex = 0
   const factory = Function(
-    'consumeWorkerRelayMessage',
-    'createProbeBlobResource',
-    'document',
-    'emit',
-    'emitGeneratedResource',
-    'globalScope',
-    'textToBase64',
-    'workerRelayKey',
+    'document', 'emit', 'globalScope', 'pageGeneratedResourceStore', 'workerRelayKey',
     `${createDeepSearchPageAdapterBodySource()}
-return globalScope.__OMNIFLOW_DEEP_SEARCH_PAGE_ADAPTER_V1__;`,
+return deepSearchPageAdapter;`,
   )
   return factory(
-    vi.fn(() => false),
-    (payload: Record<string, unknown>) => {
-      const resource = { ...payload, url: `blob:materialized-${++materializedIndex}` }
-      input.materialized.push(resource)
-      return resource
-    },
     document,
     (payload: Record<string, unknown>) => input.captures.push(payload),
-    (payload: Record<string, unknown>) => input.generated.push(payload),
     input.scope,
-    (text: string) => Buffer.from(text).toString('base64'),
+    {
+      emitGeneratedResource: (payload: Record<string, unknown>) => input.generated.push(payload),
+      materializeGeneratedResource: (payload: Record<string, unknown>) => {
+        const resource = { ...payload, url: `blob:materialized-${++materializedIndex}` }
+        input.materialized.push(resource)
+        return resource
+      },
+      textToBase64: (text: string) => Buffer.from(text).toString('base64'),
+    },
     '__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_RELAY__',
   ) as DeepSearchPageAdapter
 }

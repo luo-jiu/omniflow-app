@@ -6,6 +6,7 @@ export type MseSpoolFile = {
   bytesWritten: number
   directoryPath: string
   fileName: string
+  revision?: number
   filePath: string
   mimeType?: string
   resourceKey: string
@@ -15,6 +16,7 @@ export type MseSpoolFile = {
 }
 
 export type MseSpoolAppendInput = {
+  revision?: number
   chunk: Uint8Array
   fileName?: string
   mimeType?: string
@@ -154,6 +156,7 @@ export class MseSpoolStore {
           }
           throw error
         }
+        entry.revision = input.revision
         entry.bytesWritten += chunk.byteLength
         entry.updatedAt = this.now()
         if (input.mimeType) entry.mimeType = input.mimeType

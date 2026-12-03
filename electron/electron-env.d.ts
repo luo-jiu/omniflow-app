@@ -132,6 +132,7 @@ interface Window {
     }>;
     cleanupStagedTextFile: (stagedPath: string) => Promise<boolean>;
     cleanupTempImportPath: (targetPath: string) => Promise<boolean>;
+    revealStagedMediaOutput: (filePath: string) => Promise<boolean>;
     fileTransferGetDownloadUrlEnvironment: () => Promise<import('@/features/file-transfer/model/file-transfer').FileTransferDownloadUrlEnvironment | null>;
     fileTransferRegisterInternalDropClaim: (input: {
       claimId: string;
@@ -148,8 +149,10 @@ interface Window {
       error: string;
       fileName?: string;
     }) => Promise<boolean>;
+    getFfmpegStatus: () => Promise<import('../src/shared/media-ffmpeg').FfmpegRuntimeStatus>;
+    installFfmpeg: () => Promise<import('../src/shared/media-ffmpeg').FfmpegRuntimeStatus>;
+    openFfmpegDownloadPage: () => Promise<void>;
     processMediaFile: (payload: {
-      ffmpegPath?: string;
       inputFileName?: string;
       inputUrl: string;
       operation: 'extract-audio' | 'compress-video';
@@ -524,24 +527,8 @@ interface Window {
   };
 }
 
-type EmbeddedBrowserCookie = {
-  name: string;
-  value: string;
-  domain: string;
-  path: string;
-  secure: boolean;
-  httpOnly: boolean;
-  sameSite: 'unspecified' | 'no_restriction' | 'lax' | 'strict';
-  expirationDate?: number;
-  session: boolean;
-};
-
-type EmbeddedBrowserCookieFilter = {
-  domain?: string;
-  name?: string;
-  url?: string;
-  path?: string;
-};
+type EmbeddedBrowserCookie = import('./service/embeddedBrowserCookieService').EmbeddedBrowserCookie;
+type EmbeddedBrowserCookieFilter = import('./service/embeddedBrowserCookieService').EmbeddedBrowserCookieFilter;
 
 type EmbeddedBrowserSavedPasswordEntry = {
   id: string;
@@ -553,6 +540,7 @@ type EmbeddedBrowserSavedPasswordEntry = {
 };
 
 type EmbeddedBrowserCapturedCredentialEvent = {
+  update: boolean
   credentialRequestId: string;
   domain: string;
   username: string;
@@ -561,6 +549,7 @@ type EmbeddedBrowserCapturedCredentialEvent = {
 };
 
 type EmbeddedBrowserAutoFilledEvent = {
+  documentId: string;
   tabId: string;
   domain: string;
   filledUsername: string;
@@ -623,6 +612,7 @@ interface Window {
     inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => Promise<{
       body: string;
       contentType?: string;
+      finalUrl?: string;
       encoding: 'base64' | 'utf8';
       receivedBytes: number;
       resource: Omit<import('./service/embedded-browser/contracts/captured-resource').CapturedResourceProjection, 'context'>;
@@ -669,6 +659,7 @@ interface Window {
     readCapturedResource: (tabId: string, resourceId: string) => Promise<{
       base64: string;
       fileName: string;
+      pageUrl?: string;
       mimeType?: string;
       resourceKey: string;
       streamType?: 'audio' | 'video';
@@ -698,7 +689,16 @@ interface Window {
       suggestedFileName?: string;
       useSystemSaveDialog?: boolean;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
+    openHlsPreview: import('./service/embedded-browser/contracts/hls-preview').HlsPreviewBridge['openHlsPreview']
+    readHlsPreview: import('./service/embedded-browser/contracts/hls-preview').HlsPreviewBridge['readHlsPreview']
+    closeHlsPreview: import('./service/embedded-browser/contracts/hls-preview').HlsPreviewBridge['closeHlsPreview']
+    inspectHlsSelection: (tabId: string, payload: { resourceId: string; variantUrl?: string; audioRenditionUrl?: string }) =>
+      Promise<{ isLive?: boolean; durationSeconds?: number; error?: string }>;
     downloadHlsManifest: (tabId: string, payload: {
+      variantUrl?: string;
+      audioRenditionUrl?: string;
+      manualKeyBase64?: string;
+    segmentQuery?: string;
       durationSeconds?: number;
       ffmpegPath?: string;
       outputDirectoryPath?: string;
@@ -708,6 +708,7 @@ interface Window {
       useSystemSaveDialog?: boolean;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     startHlsRecording: (tabId: string, payload: {
+      audioRenditionUrl?: string;
       ffmpegPath?: string;
       headers?: Record<string, string>;
       manifestUrl?: string;
@@ -826,7 +827,6 @@ interface Window {
     clearCatchMediaCache: (tabId: string) => Promise<boolean>;
     clearCacheAndReload: (tabId: string) => Promise<boolean>;
     resetPageStorageAndReload: (tabId: string) => Promise<boolean>;
-    downloadCatchMedia: (tabId: string) => Promise<boolean>;
     restartCatchMediaCapture: (tabId: string) => Promise<boolean>;
     openMappedFile: (tabId: string, pageUrl: string, sourceUrl: string, fileName: string, host?: BrowserWorkspaceHost) => Promise<void>;
     resolveFavicon: (payload: { iconUrl?: string; pageUrl?: string }) => Promise<{
@@ -837,6 +837,7 @@ interface Window {
       listener: (payload: import('./service/embedded-browser/contracts/tab-state').EmbeddedBrowserStatePayload) => void,
     ) => () => void;
     onDownload: (listener: (payload: import('./service/embedded-browser/processing/native-download-session').NativeDownloadSessionPayload) => void) => () => void;
+    onHlsRetryReleased: (listener: (payload: { tabId: string; requestId: string }) => void) => () => void;
     onHlsTask: (
       listener: (payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserHlsTaskEventPayload) => void,
     ) => () => void;
@@ -849,12 +850,13 @@ interface Window {
     openTab: (tabId: string, url?: string, host?: BrowserWorkspaceHost) => Promise<void>;
     reload: (tabId: string) => Promise<void>;
     setBounds: (bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => Promise<void>;
+    setCaptureFeature: (tabId: string, feature: import('./service/embedded-browser/contracts/captured-resource').CaptureFeature, enabled: boolean) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     startDeepResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     startResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     stopResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     getCookies: (filter?: EmbeddedBrowserCookieFilter) => Promise<EmbeddedBrowserCookie[]>;
-    removeCookie: (url: string, name: string) => Promise<void>;
-    removeCookiesByDomain: (domain: string) => Promise<void>;
+    removeCookie: (id: string) => Promise<void>;
+    removeCookiesByDomain: (domain: string, ids: string[]) => Promise<void>;
     removeAllCookies: () => Promise<void>;
     getResourceCaptureRules: () => Promise<import('./service/embedded-browser/contracts/capture-settings').EmbeddedBrowserCaptureRuleSet>;
     updateResourceCaptureRules: (
@@ -870,15 +872,18 @@ interface Window {
     dispatchExternalTool: (
       toolKey: import('@/features/embedded-browser/external-tools/model/embedded-browser-external-tools').EmbeddedBrowserExternalToolKey,
       payload: import('@/features/embedded-browser/external-tools/model/embedded-browser-external-tools').EmbeddedBrowserExternalToolDispatchRequest,
-    ) => Promise<void>;
+    ) => Promise<import('@/features/embedded-browser/external-tools/model/embedded-browser-external-tools').EmbeddedBrowserExternalToolReceipt>;
     listPasswords: () => Promise<EmbeddedBrowserSavedPasswordEntry[]>;
     getDecryptedPassword: (id: string) => Promise<string>;
     saveCapturedCredential: (credentialRequestId: string) => Promise<EmbeddedBrowserSavedPasswordEntry>;
     deletePassword: (id: string) => Promise<boolean>;
+    deleteSitePasswords: (domain: string, ids: string[]) => Promise<void>;
     deleteAllPasswords: () => Promise<void>;
     blacklistDomain: (domain: string) => Promise<void>;
+    listBlacklistedDomains: () => Promise<string[]>;
+    removeBlacklistedDomain: (domain: string) => Promise<void>;
     isBlacklistedDomain: (domain: string) => Promise<boolean>;
-    autoFillPassword: (tabId: string, passwordId: string) => Promise<{ username: string } | null>;
+    autoFillPassword: (tabId: string, passwordId: string, documentId: string) => Promise<{ username: string } | null>;
     onCredentialCaptured: (listener: (payload: EmbeddedBrowserCapturedCredentialEvent) => void) => () => void;
     onCredentialAutoFilled: (listener: (payload: EmbeddedBrowserAutoFilledEvent) => void) => () => void;
   };

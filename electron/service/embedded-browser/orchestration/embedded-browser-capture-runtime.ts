@@ -1,3 +1,5 @@
+import { PageProbeCaptureAdapter } from '../capture/adapters/page-probe'
+import type { DocumentTimingResource } from '../capture/adapters/service-worker-timing'
 import type { CatCatchCompiledRules } from '../cat-catch-port/network/rules'
 import {
   ElectronNetworkCaptureAdapter,
@@ -20,7 +22,7 @@ import {
   type ResourceStateStoreOptions,
   type TabCaptureBinding,
 } from '../capture/state/resource-state-store'
-import type { ResourceStateChange, ResourceStateSnapshot } from '../contracts/captured-resource'
+import { hasPageCapture, isCaptureFeatureEnabled, isServiceWorkerTimingResource, type ResourceStateChange, type ResourceStateSnapshot } from '../contracts/captured-resource'
 import {
   CapturedResourceAccessService,
   type CapturedResourceFetch,
@@ -100,6 +102,7 @@ export class EmbeddedBrowserCaptureRuntime {
       releaseContext: contextRef => this.vault.release(contextRef),
     })
     this.lifecycle = new EmbeddedBrowserLifecycle({
+      getCaptureSettings: () => this.networkAdapter.getCaptureSettings(),
       emitChange: options.emitChange,
       store: this.store,
       vault: this.vault,
@@ -149,6 +152,7 @@ export class EmbeddedBrowserCaptureRuntime {
     const adapter = new ElectronPageProbeEventAdapter({
       createDocumentToken: this.options.createDocumentToken,
       lifecycle: this.lifecycle,
+      getCaptureMode: () => this.store.getCaptureMode(binding.tabId),
       onControlPayload: payload => this.options.onProbeControlPayload?.(binding.tabId, payload),
       onError: error => this.options.onProbeError?.(binding.tabId, error),
       tabId: binding.tabId,
@@ -169,12 +173,23 @@ export class EmbeddedBrowserCaptureRuntime {
     return binding
   }
 
+  bindServiceWorkerTimingDocument(webContentsId: number) {
+    const binding = this.lifecycle.resolveBindingByWebContentsId(webContentsId)
+    if (this.disposed || !binding?.pageOrigin) return null
+    const adapter = new PageProbeCaptureAdapter({
+      binding,
+      emitChange: this.options.emitChange,
+      getCaptureSettings: () => this.networkAdapter.getCaptureSettings(),
+      store: this.store,
+    })
+    return (resource: DocumentTimingResource) => adapter.captureDocumentTiming(resource)
+  }
+
   bindProbeDocument(tabId: string): BoundPageProbeDocument | null {
     if (this.disposed) return null
     const normalizedTabId = normalizeTabId(tabId)
     if (!normalizedTabId) return null
-    const snapshot = this.store.getSnapshot(normalizedTabId)
-    if (snapshot?.status !== 'active' || snapshot.captureMode !== 'deep') return null
+    if (!hasPageCapture(this.store.getCaptureMode(normalizedTabId))) return null
     return this.probeRegistrationsByTabId.get(normalizedTabId)?.adapter.bindCurrentDocument()
       || null
   }
@@ -183,8 +198,7 @@ export class EmbeddedBrowserCaptureRuntime {
     if (this.disposed) return null
     const normalizedTabId = normalizeTabId(tabId)
     if (!normalizedTabId) return null
-    const snapshot = this.store.getSnapshot(normalizedTabId)
-    if (snapshot?.status !== 'active' || snapshot.captureMode !== 'deep') return null
+    if (!hasPageCapture(this.store.getCaptureMode(normalizedTabId))) return null
     return this.probeRegistrationsByTabId.get(normalizedTabId)?.adapter.prepareNextDocument()
       || null
   }
@@ -194,7 +208,7 @@ export class EmbeddedBrowserCaptureRuntime {
     return this.store.getSnapshot(tabId)
   }
 
-  resolvePageResourceKey(tabId: string, resourceId: string): string | null {
+  private getCurrentProbeResource(tabId: string, resourceId: string) {
     if (this.disposed) return null
     const normalizedTabId = normalizeTabId(tabId)
     const normalizedResourceId = String(resourceId ?? '').trim()
@@ -206,6 +220,7 @@ export class EmbeddedBrowserCaptureRuntime {
       !binding
       || !resource
       || resource.source !== 'probe'
+      || isServiceWorkerTimingResource(resource)
       || !resource.resourceKey
       || resource.capturedIncarnation !== binding.incarnation
       || resource.capturedNavigationGeneration !== binding.navigationGeneration
@@ -214,7 +229,15 @@ export class EmbeddedBrowserCaptureRuntime {
     ) {
       return null
     }
-    return resource.resourceKey
+    return resource
+  }
+
+  resolvePageResourceKey(tabId: string, resourceId: string): string | null {
+    return this.getCurrentProbeResource(tabId, resourceId)?.resourceKey || null
+  }
+
+  resolvePageResourceId(tabId: string, resourceKey: string): string | null {
+    return this.getCurrentProbeResource(tabId, resourceKey)?.id || null
   }
 
   resolveResourceIdByUrl(tabId: string, url: string): string | null {
@@ -227,6 +250,7 @@ export class EmbeddedBrowserCaptureRuntime {
 
   setCaptureMode(tabId: string, captureMode: CaptureMode) {
     if (this.disposed) return null
+    if (!isCaptureFeatureEnabled(captureMode, 'network')) this.networkAdapter.discardPendingForTab(tabId)
     return this.lifecycle.setCaptureMode(tabId, captureMode)
   }
 
@@ -235,8 +259,15 @@ export class EmbeddedBrowserCaptureRuntime {
     return this.networkAdapter.updateCaptureSettings(captureSettings)
   }
 
+  removeMseTrack(tabId: string, resourceKey: string) {
+    if (this.disposed) return
+    const change = this.store.removeMseTrack(tabId, resourceKey)
+    if (change) this.options.emitChange(change)
+  }
+
   clearResources(tabId: string) {
     if (this.disposed) return null
+    this.networkAdapter.discardPendingForTab(tabId)
     return this.lifecycle.clearResources(tabId)
   }
 

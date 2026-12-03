@@ -23,6 +23,7 @@ export function createHlsDownloadPlan(input: {
 }): EmbeddedBrowserHlsDownloadPlan {
   const { manifest } = input
   const fragments = manifest.segments.map((segment) => ({
+    ...(segment.programDateTimeSeconds === undefined ? {} : { programDateTimeSeconds: segment.programDateTimeSeconds }),
     byteRange: segment.byteRange,
     discontinuitySequence: segment.discontinuitySequence,
     duration: segment.duration,

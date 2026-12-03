@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import {
@@ -33,36 +34,7 @@ import {
   Panel,
 } from './styles';
 
-type HlsTaskStage = 'preparing' | 'downloading-fragments' | 'rewriting-playlist' | 'ffmpeg' | 'completed' | 'error';
-
-type HlsTaskLogEntry = {
-  createdAt: number;
-  id: string;
-  level: 'error' | 'info' | 'success';
-  mode?: 'direct-manifest' | 'local-plan';
-  stage?: HlsTaskStage;
-  text: string;
-};
-
-type HlsTaskStatus = {
-  bytesReceived?: number;
-  bytesTotal?: number;
-  completedFragments: number;
-  durationSeconds?: number;
-  error?: string;
-  etaSeconds?: number;
-  ffmpegSpeedText?: string;
-  failedFragments?: number[];
-  lastOutputPath?: string;
-  logs: HlsTaskLogEntry[];
-  mode?: 'direct-manifest' | 'local-plan';
-  processedSeconds?: number;
-  requestId?: string;
-  speedBps?: number;
-  stage?: HlsTaskStage;
-  state: 'idle' | 'running' | 'success' | 'error';
-  totalFragments: number;
-};
+import type { HlsTaskStage, HlsTaskStatus } from './hooks/useHlsDownloadTask';
 
 type HlsVariantOption = {
   label: string;
@@ -76,6 +48,7 @@ type HlsRenditionOption = {
 };
 
 type ToolWorkspaceHlsProps = {
+  hlsSelectionState?: boolean | null;
   canSelectVariant: boolean;
   canTuneLocalDownloader: boolean;
   disableSubtitleDownload?: boolean;
@@ -121,8 +94,9 @@ type ToolWorkspaceHlsProps = {
   onDispatchExternalTool?: (toolKey: EmbeddedBrowserExternalToolOption['key']) => Promise<void>;
   onRetryFailed: () => void;
   onSaveHls: () => void;
-  onStartLiveRecording: () => void;
+  onStartLiveRecording: (track?: 'video' | 'audio') => void;
   onStopLiveRecording: () => void;
+  onDiscardLiveRecording: () => void;
   onSetSelectedHlsAudioRenditionUrl: (value: string) => void;
   onSetSelectedHlsSubtitleRenditionUrl: (value: string) => void;
   onSetHlsManualKeyDraft: (value: string) => void;
@@ -259,6 +233,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
   hlsRangeEnd,
   hlsRangeStart,
   hlsRequest,
+  hlsSelectionState,
   hlsSegmentQueryDraft,
   hlsSegmentQueryEnabled,
   hlsSelectedAudioRendition,
@@ -285,6 +260,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
   onSaveHls,
   onStartLiveRecording,
   onStopLiveRecording,
+  onDiscardLiveRecording,
   onSetSelectedHlsAudioRenditionUrl,
   onSetSelectedHlsSubtitleRenditionUrl,
   onSetHlsManualKeyDraft,
@@ -302,12 +278,13 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
   selectedHlsVariantUrl,
   verifyingHlsKey,
 }) => {
+  const { t } = useI18n();
   const { toast: Toast } = useBrowserWindowFeedback();
-  const canRetryLiveExport = Boolean(
-    hlsRequest?.plan.isLive
-    && hlsTaskStatus.state === 'error'
-    && hlsTaskStatus.requestId,
-  );
+  const isLive = hlsSelectionState ?? (hlsRequest?.plan.isMaster ? undefined : hlsRequest?.plan.isLive);
+  const hasSeparateLiveAudio = Boolean(isLive && hlsSelectedAudioRendition?.url
+    && hlsSelectedAudioRendition.url !== (selectedHlsVariantUrl || hlsSelectedVariant?.url));
+  const canRetryLiveExport = Boolean(hlsTaskStatus.canRetryLiveExport);
+  const recordingLocked = hlsLiveRecordingState !== 'idle' || canRetryLiveExport;
   const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
     externalToolOptions.map((tool) => ({
       key: tool.key,
@@ -316,12 +293,12 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
         if (!onDispatchExternalTool) {
           return;
         }
-        void onDispatchExternalTool(tool.key).catch((error: any) => {
-          Toast.error(error?.message || '发送到外部工具失败');
+        void onDispatchExternalTool(tool.key).catch(() => {
+          Toast.error(t('capture.card.externalFailed'));
         });
       },
     }))
-  ), [Toast, externalToolOptions, onDispatchExternalTool]);
+  ), [Toast, externalToolOptions, onDispatchExternalTool, t]);
   const canSendToExternalTools = Boolean(
     hlsRequest
     && isHttpResource(hlsRequest.resource)
@@ -343,13 +320,9 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
   return (
     <Panel>
       <div className="panel-title">HLS 计划摘要</div>
-      <div className="panel-desc">
-        这里显示从资源面板解析后送来的 HLS 下载计划。网络 manifest 继续走 ffmpeg 主链；
-        blob 或页内内存 manifest 现在会走本地 downloader + 本地 playlist + ffmpeg。
-      </div>
       <ActionRow>
         <Tag color="light-blue">{hlsRequest.plan.isMaster ? 'Master playlist' : 'Media playlist'}</Tag>
-        <Tag color={hlsRequest.plan.isLive ? 'orange' : 'green'}>{hlsRequest.plan.isLive ? '直播' : '点播'}</Tag>
+        {typeof isLive === 'boolean' && <Tag color={isLive ? 'orange' : 'green'}>{t(isLive ? 'capture.hls.live' : 'capture.hls.vod')}</Tag>}
         <Tag color="cyan">{hlsRequest.plan.fragmentCount} 个分片</Tag>
         <Tag color="grey">keys {hlsRequest.plan.keys.length}</Tag>
         <Tag color="grey">maps {hlsRequest.plan.maps.length}</Tag>
@@ -386,16 +359,17 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
       {canSelectVariant ? (
         <>
           <div className="panel-desc" style={{ marginBottom: 7 }}>
-            这是一个网络 master playlist。默认保持“自动”让 ffmpeg 自己选；如果你想明确锁到某个清晰度，可以在这里指定变体。
+            {t('capture.hls.variantHelp')}
           </div>
           <ActionRow>
             <Select
+              disabled={recordingLocked}
               value={selectedHlsVariantUrl || undefined}
-              placeholder="自动（沿用原始 manifest）"
+              placeholder={t('capture.hls.autoQuality')}
               onChange={(value) => onSetSelectedHlsVariantUrl(String(value || ''))}
               style={{ minWidth: 224 }}
             >
-              <Select.Option value="">自动（沿用原始 manifest）</Select.Option>
+              <Select.Option value="">{t('capture.hls.autoQuality')}</Select.Option>
               {hlsVariantOptions.map((option) => (
                 <Select.Option key={option.value} value={option.value}>
                   {option.label}
@@ -439,6 +413,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
               {hlsAudioRenditionOptions.length ? (
                 <ActionRow>
                   <Select
+                    disabled={recordingLocked}
                     value={selectedHlsAudioRenditionUrl || undefined}
                     placeholder="自动（沿用默认音轨）"
                     onChange={(value) => onSetSelectedHlsAudioRenditionUrl(String(value || ''))}
@@ -520,7 +495,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
       {canTuneLocalDownloader ? (
         <>
           <div className="panel-desc" style={{ marginBottom: 7 }}>
-            这是 Cat Catch 那套最常用的下载控制。当前先补线程数和分片范围；一旦改了这里，就会切到本地 downloader 主链，不再让 ffmpeg 直接拉整条 manifest。
+            {t('capture.hls.rangeHelp')}
           </div>
           <ActionRow>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -606,24 +581,27 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
         ) : null}
       </ActionRow>
       <ActionRow>
-        {hlsRequest.plan.isLive ? (
+        {isLive ? (
           <Button
             disabled={disableSaveAction}
             loading={savingHls && (hlsLiveRecordingState === 'starting' || hlsLiveRecordingState === 'stopping')}
             type={hlsLiveRecordingState === 'recording' ? 'danger' : 'primary'}
-            onClick={hlsLiveRecordingState === 'recording' || canRetryLiveExport ? onStopLiveRecording : onStartLiveRecording}
+            onClick={hlsLiveRecordingState === 'recording' || canRetryLiveExport ? onStopLiveRecording : () => onStartLiveRecording()}
           >
-            {canRetryLiveExport
-              ? '重试导出'
-              : hlsLiveRecordingState === 'recording'
-              ? '停止录制'
-              : hlsLiveRecordingState === 'starting'
-                ? '开始录制中'
-                : hlsLiveRecordingState === 'stopping'
-                  ? '停止录制中'
-                  : '开始录制'}
+            {t(canRetryLiveExport ? 'capture.hls.recordingRetry' : hlsLiveRecordingState === 'recording'
+              ? 'capture.hls.stopRecording' : hlsLiveRecordingState === 'starting' ? 'capture.hls.startingRecording'
+              : hlsLiveRecordingState === 'stopping' ? 'capture.hls.exportingRecording'
+              : hasSeparateLiveAudio ? 'capture.hls.recordBoth' : 'capture.hls.startRecording')}
           </Button>
         ) : null}
+        {canRetryLiveExport && <Button onClick={onDiscardLiveRecording}>{t('capture.hls.discardRecording')}</Button>}
+        {hasSeparateLiveAudio && hlsLiveRecordingState === 'idle' && !canRetryLiveExport && (
+          <>
+            <Button disabled={disableSaveAction || savingHls} onClick={() => onStartLiveRecording('video')}>{t('capture.hls.recordVideoOnly')}</Button>
+            <Button disabled={disableSaveAction || savingHls} onClick={() => onStartLiveRecording('audio')}>{t('capture.hls.recordAudioOnly')}</Button>
+
+          </>
+        )}
         <Button
           disabled={hlsAes128KeyCount === 0}
           loading={verifyingHlsKey}
@@ -631,7 +609,7 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
         >
           {verifyingHlsKey ? '验证中' : '验证 key'}
         </Button>
-        <Button disabled={hlsRequest.plan.isLive || disableSaveAction} loading={savingHls && !hlsRequest.plan.isLive} type="primary" onClick={onSaveHls}>
+        <Button disabled={isLive || disableSaveAction} loading={savingHls && !isLive} type="primary" onClick={onSaveHls}>
           {saveActionLabel}
         </Button>
         {canSendToExternalTools ? (
@@ -646,11 +624,11 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
               />
             )}
           >
-            <Button>发送到外部工具</Button>
+            <Button>{t('capture.card.sendTo')}</Button>
           </Popover>
         ) : null}
         <Button
-          disabled={savingHls || hlsTaskStatus.state === 'running' || hlsLiveRecordingState === 'recording' || hlsLiveRecordingState === 'stopping'}
+          disabled={Boolean(isLive) || savingHls || hlsTaskStatus.state === 'running'}
           onClick={onRetryFailed}
         >
           {hlsTaskStatus.state === 'error'
@@ -669,9 +647,6 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
             复制失败分片
           </Button>
         ) : null}
-        <Tag color={!/^https?:\/\//i.test(selectedHlsVariantUrl || hlsRequest.plan.manifestUrl) || normalizedHlsManualKey || hlsSegmentQueryEnabled || hlsUsingCustomThreadCount || hlsUsingFragmentRange ? 'orange' : 'green'}>
-          {!/^https?:\/\//i.test(selectedHlsVariantUrl || hlsRequest.plan.manifestUrl) || normalizedHlsManualKey || hlsSegmentQueryEnabled || hlsUsingCustomThreadCount || hlsUsingFragmentRange ? '本地 downloader 主链' : '网络 manifest 主链'}
-        </Tag>
         {selectedHlsVariantUrl ? (
           <Tag color="white">
             <span title={hlsSelectedVariantLabel || selectedHlsVariantUrl}>
@@ -685,17 +660,11 @@ const ToolWorkspaceHls: React.FC<ToolWorkspaceHlsProps> = ({
         {hlsSelectedSubtitleRendition ? (
           <Tag color="purple">字幕：{formatHlsRenditionLabel(hlsSelectedSubtitleRendition)}</Tag>
         ) : null}
-        {hlsRequest.plan.isLive ? (
+        {isLive ? (
           <Tag color={canRetryLiveExport ? 'orange' : hlsLiveRecordingState === 'recording' ? 'red' : hlsLiveRecordingState === 'starting' || hlsLiveRecordingState === 'stopping' ? 'orange' : 'grey'}>
-            {canRetryLiveExport
-              ? '等待重试导出'
-              : hlsLiveRecordingState === 'recording'
-              ? '直播录制中'
-              : hlsLiveRecordingState === 'starting'
-                ? '启动录制'
-                : hlsLiveRecordingState === 'stopping'
-                  ? '停止录制'
-                  : '未开始录制'}
+            {t(canRetryLiveExport ? 'capture.hls.exportPending' : hlsLiveRecordingState === 'recording'
+              ? 'capture.hls.recordingActive' : hlsLiveRecordingState === 'starting' ? 'capture.hls.startingRecording'
+              : hlsLiveRecordingState === 'stopping' ? 'capture.hls.exportingRecording' : 'capture.hls.recordingIdle')}
           </Tag>
         ) : null}
       </ActionRow>

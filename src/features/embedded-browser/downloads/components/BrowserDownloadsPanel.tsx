@@ -1,7 +1,6 @@
 import { useI18n } from '@/shared/i18n/react';
 import { getDateTimeFormatter, getNumberFormatter, type MessageKey } from '@/shared/i18n';
 import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { Ellipsis } from 'lucide-react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { formatSize } from '@/utils/formatSize';
@@ -131,7 +130,7 @@ function DownloadRow({ item, expanded, onMore, actions }: {
       {hasMore && (
         <button className="icon-action more" type="button" aria-expanded={expanded} title={t('browser.download.more')}
           aria-label={t('browser.download.fileMore', { name: fileName })} onClick={onMore}>
-          <Ellipsis size={16} aria-hidden="true" />
+          <OutlineIcon name="more-horizontal" variant="rounded" inheritColor />
         </button>
       )}
       <div className="item-body">

@@ -10,6 +10,7 @@ import ToolWorkspace from '@/features/tool-workspace';
 import type { ToolWorkspaceMediaRequest } from '@/features/tool-workspace/types';
 import BrowserTabRail, { type BrowserRailProps } from './BrowserTabRail';
 import BrowserBookmarkBar, { type BrowserBookmarkBarProps } from './BrowserBookmarkBar';
+import BrowserCredentialBars from '@/features/embedded-browser/passwords/components/BrowserCredentialBars';
 import BrowserNavigationBar from './BrowserNavigationBar';
 import BrowserToolbarActions, { type BrowserToolbarActionsProps } from './BrowserToolbarActions';
 import BrowserCaptureAside from './BrowserCaptureAside';
@@ -85,6 +86,7 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
           {tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar}
             ownerDocument={target.document} currentPage={{ url: input, title: getBrowserContentTitle(tab), iconSourceUrl: tab.iconSourceUrl }}
             onOpen={item => { if (item.url) submit(item.url, item.title); }} />}
+          <BrowserCredentialBars key={`credentials:${tab?.id}`} tabId={tab?.id} />
           <BrowserWorkspace>
             <BrowserWorkspaceMain>
               <EmbeddedBrowserPanel ref={ref} windowHost={host} openedTabs={openedTabs}
@@ -93,7 +95,7 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
             </BrowserWorkspaceMain>
             {capture && <BrowserCaptureAside width={width} activeTabId={rail.activeId} currentPageUrl={tab?.url}
               onResize={next => { setWidth(next); saveBrowserResourcePanelWidth(libraryId, next); }}
-              onOpenHlsDownloadWorkspace={(resource, manifest, plan) => setProcessing({ kind: 'hls-download', id: Date.now(), resource, manifest, plan })}
+              onOpenHlsDownloadWorkspace={(resource, manifest, plan, selection) => setProcessing({ kind: 'hls-download', id: Date.now(), resource, manifest, plan, selection })}
               onOpenMpdDownloadWorkspace={(resource, manifest, plan) => setProcessing({ kind: 'mpd-download', id: Date.now(), resource, manifest, plan })}
               onOpenMediaProcessing={resources => setProcessing({ kind: 'resources', id: Date.now(), resources })} />}
           </BrowserWorkspace>

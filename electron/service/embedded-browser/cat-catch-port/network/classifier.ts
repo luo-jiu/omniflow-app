@@ -41,13 +41,11 @@ export type NetworkResourceInput = {
 
 export type ResourceFingerprintDecision = {
   decision: 'accept' | 'duplicate'
-  effect: 'none' | 'record' | 'record-then-reset'
+  effect: 'none' | 'record'
   fingerprint: string
 }
 
 const attachmentFilename = /filename="?([^"]+)"?/
-const duplicateScanResourceLimit = 500
-const fingerprintResetSize = 500
 const manifestExtensions = new Set(['m3u8', 'm3u', 'mpd'])
 const subtitleExtensions = new Set(['srt', 'vtt'])
 const manifestMimeTypes = new Set([
@@ -130,6 +128,7 @@ function capture(input: {
 function classifyRequest(
   input: NetworkResourceInput,
   rules: CatCatchCompiledRules,
+  resolveGroupedUrl?: (match: RegExpExecArray, originalUrl: string) => string,
 ): NetworkResourceClassification {
   let parsedUrl: URL
   try {
@@ -150,12 +149,16 @@ function classifyRequest(
     let url = input.url
     if (match.length > 1) {
       try {
-        const captures = match.slice(1).map(value => decodeURIComponent(value))
-        if (!captures[0].startsWith('https://') && !captures[0].startsWith('http://')) {
-          // This odd prefix is the pinned behavior for custom relative captures.
-          captures[0] = `${parsedUrl.protocol}//${input.url}`
+        if (resolveGroupedUrl) {
+          url = resolveGroupedUrl(match, input.url)
+        } else {
+          const captures = match.slice(1).map(value => decodeURIComponent(value))
+          if (!captures[0].startsWith('https://') && !captures[0].startsWith('http://')) {
+            // This odd prefix is the pinned behavior for custom relative captures.
+            captures[0] = `${parsedUrl.protocol}//${input.url}`
+          }
+          url = captures.join('')
         }
-        url = captures.join('')
       } catch {
         return { decision: 'ignore', reason: 'invalid-regex-capture', url: input.url }
       }
@@ -289,24 +292,24 @@ function classifyResponse(
 export function classifyResource(
   input: NetworkResourceInput,
   rules: CatCatchCompiledRules,
+  resolveGroupedUrl?: (match: RegExpExecArray, originalUrl: string) => string,
 ): NetworkResourceClassification {
   return input.stage === 'request'
-    ? classifyRequest(input, rules)
+    ? classifyRequest(input, rules, resolveGroupedUrl)
     : classifyResponse(input, rules)
 }
 
 /**
  * Pure transition for the upstream's exact-URL dedupe. The state adapter owns
- * one Set per tab and applies the returned record/reset instructions.
+ * one Set per captured document and removes entries when their rows expire.
  */
 export function classifyResourceFingerprint(input: {
-  capturedResourceCount: number
   checkDuplicates?: boolean
   fingerprints: ReadonlySet<string>
   url: string
 }): ResourceFingerprintDecision {
   const fingerprint = input.url
-  if (input.checkDuplicates === false || input.capturedResourceCount > duplicateScanResourceLimit) {
+  if (input.checkDuplicates === false) {
     return {
       decision: 'accept',
       effect: 'none',
@@ -322,9 +325,7 @@ export function classifyResourceFingerprint(input: {
   }
   return {
     decision: 'accept',
-    effect: input.fingerprints.size + 1 >= fingerprintResetSize
-      ? 'record-then-reset'
-      : 'record',
+    effect: 'record',
     fingerprint,
   }
 }

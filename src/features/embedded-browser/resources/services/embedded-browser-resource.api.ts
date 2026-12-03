@@ -1,4 +1,7 @@
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import type {
+  CaptureFeature,
   EmbeddedBrowserResourceStateChange,
   EmbeddedBrowserResourceStateSnapshot,
 } from '../types';
@@ -45,6 +48,11 @@ export async function listEmbeddedBrowserCapturedResources(tabId: string) {
   return window.electronEmbeddedBrowser.listCapturedResources(tabId) as Promise<EmbeddedBrowserResourceStateSnapshot | null>;
 }
 
+export function subscribeEmbeddedBrowserHlsRetryReleased(listener: (payload: { tabId: string; requestId: string }) => void) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.onHlsRetryReleased(listener);
+}
+
 export function subscribeEmbeddedBrowserHlsTask(
   listener: (payload: EmbeddedBrowserHlsTaskProjection) => void,
 ) {
@@ -69,19 +77,9 @@ export async function listEmbeddedBrowserDashTaskSnapshots(tabId: string) {
   return window.electronEmbeddedBrowser.listDashTaskSnapshots(tabId);
 }
 
-export async function startEmbeddedBrowserResourceCapture(tabId: string) {
+export async function setEmbeddedBrowserCaptureFeature(tabId: string, feature: CaptureFeature, enabled: boolean) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.startResourceCapture(tabId) as Promise<EmbeddedBrowserResourceStateSnapshot | null>;
-}
-
-export async function stopEmbeddedBrowserResourceCapture(tabId: string) {
-  assertDesktopSupport();
-  return window.electronEmbeddedBrowser.stopResourceCapture(tabId) as Promise<EmbeddedBrowserResourceStateSnapshot | null>;
-}
-
-export async function startEmbeddedBrowserDeepResourceCapture(tabId: string) {
-  assertDesktopSupport();
-  return window.electronEmbeddedBrowser.startDeepResourceCapture(tabId) as Promise<EmbeddedBrowserResourceStateSnapshot | null>;
+  return window.electronEmbeddedBrowser.setCaptureFeature(tabId, feature, enabled);
 }
 
 export async function clearEmbeddedBrowserCapturedResources(tabId: string) {
@@ -123,6 +121,7 @@ export async function readEmbeddedBrowserCapturedResource(tabId: string, resourc
   return window.electronEmbeddedBrowser.readCapturedResource(tabId, resourceId) as Promise<{
     base64: string;
     fileName: string;
+    pageUrl?: string;
     mimeType?: string;
     streamType?: 'audio' | 'video';
   } | null>;
@@ -199,9 +198,38 @@ export async function transcodeEmbeddedBrowserCapturedResource(
   }>;
 }
 
+const hlsErrors = {
+  HLS_CAPTURE_EXPIRED: 'capture.hls.expired',
+  HLS_DUAL_ADVANCED: 'capture.hls.dualAdvanced',
+  HLS_FFMPEG_UNAVAILABLE: 'capture.hls.needsFfmpeg',
+  HLS_FFPROBE_UNAVAILABLE: 'capture.hls.needsRecordingFfprobe',
+  HLS_LIVE_BUSY: 'capture.hls.recordingBusy',
+  HLS_LIVE_ALIGNMENT: 'capture.hls.recordingAlignment',
+  HLS_INVALID_SELECTION: 'capture.hls.invalidSelection',
+  HLS_INVALID_PLAYLIST: 'capture.hls.invalidMedia',
+  HLS_INCOMPLETE: 'capture.hls.incomplete',
+  HLS_LIVE_RECORDING_REQUIRED: 'capture.hls.needsRecording',
+} as const;
+
+function localizeHlsError<T extends { error?: string }>(result: T) {
+  const key = hlsErrors[result.error as keyof typeof hlsErrors];
+  return key ? { ...result, error: getTranslator(getCurrentAppLanguage())(key) } : result;
+}
+
+export async function inspectEmbeddedBrowserHlsSelection(tabId: string, payload: {
+  resourceId: string; variantUrl?: string; audioRenditionUrl?: string;
+}) {
+  assertDesktopSupport();
+  return localizeHlsError(await window.electronEmbeddedBrowser.inspectHlsSelection(tabId, payload));
+}
+
 export async function downloadEmbeddedBrowserHlsManifest(
   tabId: string,
   payload: {
+    variantUrl?: string;
+    audioRenditionUrl?: string;
+    manualKeyBase64?: string;
+    segmentQuery?: string;
     durationSeconds?: number;
     ffmpegPath?: string;
     outputDirectoryPath?: string;
@@ -212,18 +240,21 @@ export async function downloadEmbeddedBrowserHlsManifest(
   },
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.downloadHlsManifest(tabId, payload) as Promise<{
+  const result = await window.electronEmbeddedBrowser.downloadHlsManifest(tabId, payload) as {
+    failedFragments?: number[];
     cancelled?: boolean;
     error?: string;
     ffmpegPath?: string;
     ok: boolean;
     outputPath?: string;
-  }>;
+  };
+  return localizeHlsError(result);
 }
 
 export async function startEmbeddedBrowserHlsRecording(
   tabId: string,
   payload: {
+    audioRenditionUrl?: string;
     ffmpegPath?: string;
     manifestUrl: string;
     manualKeyBase64?: string;
@@ -237,12 +268,13 @@ export async function startEmbeddedBrowserHlsRecording(
   },
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.startHlsRecording(tabId, payload) as Promise<{
+  const result = await window.electronEmbeddedBrowser.startHlsRecording(tabId, payload) as {
     cancelled?: boolean;
     error?: string;
     ok: boolean;
     requestId?: string;
-  }>;
+  };
+  return localizeHlsError(result);
 }
 
 export async function stopEmbeddedBrowserHlsRecording(
@@ -252,13 +284,14 @@ export async function stopEmbeddedBrowserHlsRecording(
   },
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.stopHlsRecording(tabId, payload) as Promise<{
+  const result = await window.electronEmbeddedBrowser.stopHlsRecording(tabId, payload) as {
     cancelled?: boolean;
     error?: string;
     ffmpegPath?: string;
     ok: boolean;
     outputPath?: string;
-  }>;
+  };
+  return localizeHlsError(result);
 }
 
 export async function discardEmbeddedBrowserHlsRecording(
@@ -308,31 +341,6 @@ export async function discardEmbeddedBrowserDashRecording(
   return window.electronEmbeddedBrowser.discardDashRecording(tabId, payload);
 }
 
-export async function downloadEmbeddedBrowserHlsTracks(
-  tabId: string,
-  payload: {
-    audioResourceId: string;
-    durationSeconds?: number;
-    ffmpegPath?: string;
-    outputDirectoryPath?: string;
-    requestId?: string;
-    segmentQuery?: string;
-    sourceResourceId?: string;
-    suggestedFileName?: string;
-    useSystemSaveDialog?: boolean;
-    videoResourceId: string;
-  },
-) {
-  assertDesktopSupport();
-  return window.electronEmbeddedBrowser.downloadHlsTracks(tabId, payload) as Promise<{
-    cancelled?: boolean;
-    error?: string;
-    ffmpegPath?: string;
-    ok: boolean;
-    outputPath?: string;
-  }>;
-}
-
 export async function downloadEmbeddedBrowserHlsPlan(
   tabId: string,
   payload: {
@@ -347,13 +355,15 @@ export async function downloadEmbeddedBrowserHlsPlan(
   },
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.downloadHlsPlan(tabId, payload) as Promise<{
+  const result = await window.electronEmbeddedBrowser.downloadHlsPlan(tabId, payload) as {
+    failedFragments?: number[];
     cancelled?: boolean;
     error?: string;
     ffmpegPath?: string;
     ok: boolean;
     outputPath?: string;
-  }>;
+  };
+  return localizeHlsError(result);
 }
 
 export async function downloadEmbeddedBrowserDirectFile(
@@ -401,13 +411,15 @@ export async function retryEmbeddedBrowserHlsPlanFailed(
   },
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.retryHlsPlanFailed(tabId, payload) as Promise<{
+  const result = await window.electronEmbeddedBrowser.retryHlsPlanFailed(tabId, payload) as {
+    failedFragments?: number[];
     cancelled?: boolean;
     error?: string;
     ffmpegPath?: string;
     ok: boolean;
     outputPath?: string;
-  }>;
+  };
+  return localizeHlsError(result);
 }
 
 export async function downloadEmbeddedBrowserMpdManifest(

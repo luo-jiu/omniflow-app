@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { app, safeStorage, systemPreferences } from 'electron'
 import { runtimeLogger } from '../runtimeLogger'
@@ -16,6 +16,7 @@ const CREDENTIAL_CACHE_TTL_MS = 60_000
 let cachedStore: EmbeddedBrowserPasswordStore | null = null
 const credentialCache = new Map<string, {
   credential: EmbeddedBrowserCapturedCredential
+  expected: EmbeddedBrowserSavedPassword | undefined
   timer: ReturnType<typeof setTimeout>
 }>()
 
@@ -35,28 +36,32 @@ function loadPasswordStore(): EmbeddedBrowserPasswordStore {
   try {
     const raw = readFileSync(storePath, 'utf-8')
     const parsed = JSON.parse(raw) as EmbeddedBrowserPasswordStore
-    cachedStore = {
-      passwords: Array.isArray(parsed.passwords) ? parsed.passwords : [],
-      blacklistedDomains: Array.isArray(parsed.blacklistedDomains) ? parsed.blacklistedDomains : [],
+    if (!Array.isArray(parsed.passwords) || (parsed.blacklistedDomains !== undefined && !Array.isArray(parsed.blacklistedDomains))) {
+      throw new Error('Invalid password store format')
     }
+    cachedStore = { ...parsed, blacklistedDomains: parsed.blacklistedDomains ?? [] }
     return cachedStore
-  } catch (error) {
-    runtimeLogger.warn('embedded browser password store load failed', {
-      error: error instanceof Error ? error.message : String(error),
-    })
-    cachedStore = { passwords: [], blacklistedDomains: [] }
-    return cachedStore
+  } catch {
+    // Parsing errors may contain fragments of the source file.
+    runtimeLogger.warn('embedded browser password store unavailable')
+    throw new Error('Credential storage unavailable')
   }
 }
 
 function savePasswordStore(store: EmbeddedBrowserPasswordStore) {
-  cachedStore = store
   const storePath = getStorePath()
   const storeDir = path.dirname(storePath)
   if (!existsSync(storeDir)) {
     mkdirSync(storeDir, { recursive: true })
   }
-  writeFileSync(storePath, JSON.stringify(store, null, 2), 'utf-8')
+  const pending = storePath + '.' + crypto.randomUUID() + '.tmp'
+  try {
+    writeFileSync(pending, JSON.stringify(store), { mode: 0o600 })
+    renameSync(pending, storePath)
+    cachedStore = store
+  } finally {
+    rmSync(pending, { force: true })
+  }
 }
 
 function toEntry(saved: EmbeddedBrowserSavedPassword): EmbeddedBrowserSavedPasswordEntry {
@@ -75,14 +80,19 @@ export function listEmbeddedBrowserPasswords(): EmbeddedBrowserSavedPasswordEntr
   return store.passwords.map(toEntry)
 }
 
-export function getEmbeddedBrowserPasswordsForDomain(domain: string): EmbeddedBrowserSavedPasswordEntry[] {
-  const normalizedDomain = String(domain || '').trim().toLowerCase()
-  if (!normalizedDomain) {
-    return []
-  }
-  const store = loadPasswordStore()
-  return store.passwords
-    .filter((p) => p.domain === normalizedDomain)
+export function credentialOrigin(pageUrl: string, domain?: string): string | null {
+  try {
+    const url = new URL(pageUrl)
+    if (domain !== undefined && url.hostname !== domain.toLowerCase()) return null
+    if (url.protocol === 'https:') return url.origin
+    if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(url.hostname))) return url.origin
+  } catch { /* Old records with no trustworthy page URL remain manageable in Settings. */ }
+  return null
+}
+
+export function getEmbeddedBrowserPasswordsForOrigin(origin: string) {
+  return loadPasswordStore().passwords
+    .filter(entry => credentialOrigin(entry.pageUrl, entry.domain) === origin)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map(toEntry)
 }
@@ -104,47 +114,24 @@ export function decryptEmbeddedBrowserPasswordForAutoFill(id: string): string | 
   }
 }
 
-export function hasEmbeddedBrowserMatchingPassword(domain: string, username: string): boolean {
-  const normalizedDomain = String(domain || '').trim().toLowerCase()
-  const normalizedUsername = String(username || '').trim()
-  if (!normalizedDomain || !normalizedUsername) {
-    return false
-  }
-  const store = loadPasswordStore()
-  return store.passwords.some((p) => p.domain === normalizedDomain && p.username === normalizedUsername)
+function matchingEntry(credential: EmbeddedBrowserCapturedCredential) {
+  const origin = credentialOrigin(credential.pageUrl, credential.domain)
+  if (!origin) throw new Error('Invalid credential origin')
+  return loadPasswordStore().passwords.find(entry => credentialOrigin(entry.pageUrl, entry.domain) === origin && entry.username === credential.username)
 }
 
-export function saveEmbeddedBrowserPassword(
-  credential: EmbeddedBrowserCapturedCredential,
-): EmbeddedBrowserSavedPasswordEntry {
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('系统加密服务不可用，无法保存密码')
-  }
+function savePassword(credential: EmbeddedBrowserCapturedCredential, existing?: EmbeddedBrowserSavedPassword) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Credential storage unavailable')
   const store = loadPasswordStore()
-  const encryptedPassword = safeStorage.encryptString(credential.password).toString('base64')
   const now = Date.now()
-  const existing = store.passwords.find(
-    (p) => p.domain === credential.domain && p.username === credential.username,
-  )
-  if (existing) {
-    existing.encryptedPassword = encryptedPassword
-    existing.pageUrl = credential.pageUrl
-    existing.updatedAt = now
-    savePasswordStore(store)
-    return toEntry(existing)
+  const entry: EmbeddedBrowserSavedPassword = {
+    id: existing?.id ?? crypto.randomUUID(), createdAt: existing?.createdAt ?? now, updatedAt: now,
+    domain: credential.domain, username: credential.username, pageUrl: credential.pageUrl,
+    encryptedPassword: safeStorage.encryptString(credential.password).toString('base64'),
   }
-  const newEntry: EmbeddedBrowserSavedPassword = {
-    id: crypto.randomUUID(),
-    domain: credential.domain,
-    username: credential.username,
-    encryptedPassword,
-    pageUrl: credential.pageUrl,
-    createdAt: now,
-    updatedAt: now,
-  }
-  store.passwords.push(newEntry)
-  savePasswordStore(store)
-  return toEntry(newEntry)
+  const passwords = existing ? store.passwords.map(item => item.id === existing.id ? entry : item) : [...store.passwords, entry]
+  savePasswordStore({ ...store, passwords })
+  return toEntry(entry)
 }
 
 export function deleteEmbeddedBrowserPassword(id: string): boolean {
@@ -153,20 +140,26 @@ export function deleteEmbeddedBrowserPassword(id: string): boolean {
   if (index === -1) {
     return false
   }
-  store.passwords.splice(index, 1)
-  savePasswordStore(store)
+  savePasswordStore({ ...store, passwords: store.passwords.filter(p => p.id !== id) })
   return true
+}
+
+export function deleteEmbeddedBrowserSitePasswords(domain: string, ids: string[]) {
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string') || !domain) throw new Error('Invalid password selection')
+  const selected = new Set(ids)
+  const store = loadPasswordStore()
+  const passwords = store.passwords.filter(entry => entry.domain !== domain || !selected.has(entry.id))
+  if (passwords.length !== store.passwords.length) savePasswordStore({ ...store, passwords })
 }
 
 export function deleteAllEmbeddedBrowserPasswords(): void {
   const store = loadPasswordStore()
-  store.passwords = []
-  savePasswordStore(store)
+  savePasswordStore({ ...store, passwords: [] })
 }
 
-export async function getEmbeddedBrowserDecryptedPassword(id: string): Promise<string> {
+export async function getEmbeddedBrowserDecryptedPassword(id: string, verificationReason: string): Promise<string> {
   if (process.platform === 'darwin') {
-    await systemPreferences.promptTouchID('查看已保存的密码')
+    await systemPreferences.promptTouchID(verificationReason)
   }
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('系统加密服务不可用')
@@ -180,46 +173,76 @@ export async function getEmbeddedBrowserDecryptedPassword(id: string): Promise<s
   return safeStorage.decryptString(buffer)
 }
 
-export function addEmbeddedBrowserBlacklistedDomain(domain: string): void {
-  const normalizedDomain = String(domain || '').trim().toLowerCase()
-  if (!normalizedDomain) {
-    return
-  }
+function normalizeDomain(domain: string) {
+  return typeof domain === 'string' ? domain.trim().toLowerCase() : ''
+}
+
+export function listEmbeddedBrowserBlacklistedDomains(): string[] {
+  const domains = loadPasswordStore().blacklistedDomains.map(normalizeDomain).filter(Boolean)
+  return [...new Set(domains)].sort((a, b) => a.localeCompare(b))
+}
+
+export function removeEmbeddedBrowserBlacklistedDomain(domain: string): void {
+  const normalized = normalizeDomain(domain)
+  if (!normalized) return
   const store = loadPasswordStore()
-  if (!store.blacklistedDomains.includes(normalizedDomain)) {
-    store.blacklistedDomains.push(normalizedDomain)
-    savePasswordStore(store)
+  const remaining = store.blacklistedDomains.filter(value => normalizeDomain(value) !== normalized)
+  if (remaining.length !== store.blacklistedDomains.length) {
+    savePasswordStore({ ...store, blacklistedDomains: remaining })
   }
 }
 
-export function isEmbeddedBrowserBlacklistedDomain(domain: string): boolean {
-  const normalizedDomain = String(domain || '').trim().toLowerCase()
-  if (!normalizedDomain) {
-    return false
-  }
+export function addEmbeddedBrowserBlacklistedDomain(domain: string): void {
+  const normalized = normalizeDomain(domain)
+  if (!normalized) return
   const store = loadPasswordStore()
-  return store.blacklistedDomains.includes(normalizedDomain)
+  if (!isEmbeddedBrowserBlacklistedDomain(normalized)) {
+    savePasswordStore({ ...store, blacklistedDomains: [...store.blacklistedDomains, normalized] })
+  }
+  forgetMatchingCredentials(credential => normalizeDomain(credential.domain) === normalized)
+}
+
+export function isEmbeddedBrowserBlacklistedDomain(domain: string): boolean {
+  const normalized = normalizeDomain(domain)
+  return Boolean(normalized) && loadPasswordStore().blacklistedDomains.some(value => normalizeDomain(value) === normalized)
 }
 
 export function cacheEmbeddedBrowserCredential(
   credential: EmbeddedBrowserCapturedCredential,
-): string {
+) {
+  if (!safeStorage.isEncryptionAvailable() || isEmbeddedBrowserBlacklistedDomain(credential.domain)) return null
+  // Only the latest submitted login in a tab can be confirmed.
+  forgetEmbeddedBrowserCredentials(credential.tabId)
+  const existing = matchingEntry(credential)
+  if (existing && decryptEmbeddedBrowserPasswordForAutoFill(existing.id) === credential.password) return null
   const requestId = crypto.randomUUID()
-  const timer = setTimeout(() => {
-    credentialCache.delete(requestId)
-  }, CREDENTIAL_CACHE_TTL_MS)
-  credentialCache.set(requestId, { credential, timer })
-  return requestId
+  const timer = setTimeout(() => credentialCache.delete(requestId), CREDENTIAL_CACHE_TTL_MS)
+  credentialCache.set(requestId, { credential, expected: existing, timer })
+  return { credentialRequestId: requestId, update: Boolean(existing) }
 }
 
-export function consumeEmbeddedBrowserCachedCredential(
-  requestId: string,
-): EmbeddedBrowserCapturedCredential | null {
-  const entry = credentialCache.get(requestId)
-  if (!entry) {
-    return null
+function forgetMatchingCredentials(matches: (credential: EmbeddedBrowserCapturedCredential) => boolean) {
+  for (const [id, entry] of credentialCache) {
+    if (matches(entry.credential)) {
+      clearTimeout(entry.timer)
+      credentialCache.delete(id)
+    }
   }
-  clearTimeout(entry.timer)
-  credentialCache.delete(requestId)
-  return entry.credential
+}
+
+export function forgetEmbeddedBrowserCredentials(tabId: string) {
+  forgetMatchingCredentials(credential => credential.tabId === tabId)
+}
+
+export function saveCapturedBrowserPassword(id: string, ownsTab: (tabId: string) => boolean) {
+  const pending = credentialCache.get(id)
+  if (!pending || !ownsTab(pending.credential.tabId)) throw new Error('Credential prompt expired')
+  const { credential, expected } = pending
+  if (isEmbeddedBrowserBlacklistedDomain(credential.domain) || matchingEntry(credential) !== expected) {
+    forgetEmbeddedBrowserCredentials(credential.tabId)
+    throw new Error('Credential changed')
+  }
+  const result = savePassword(credential, expected)
+  forgetEmbeddedBrowserCredentials(credential.tabId)
+  return result
 }

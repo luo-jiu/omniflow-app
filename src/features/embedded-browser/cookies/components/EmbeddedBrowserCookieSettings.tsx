@@ -2,10 +2,13 @@ import { getDateTimeFormatter, type AppLocale, type Translate } from '@/shared/i
 import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Input, Modal, Spin } from '@douyinfe/semi-ui'
-import { IconArrowLeft, IconChevronDown, IconChevronRight, IconDelete, IconSearch } from '@douyinfe/semi-icons'
+import { Button, Input, Spin } from '@douyinfe/semi-ui'
+import OutlineIcon from '@/components/ui/outline-icon'
 import styled from 'styled-components'
-import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
+import { BrowserSettingsLoadError } from '../../components/BrowserSettingsLoadError'
+import { CompactModal } from '@/components/ui/compact-modal'
+import { useWorkspaceModalHost } from '@/components/ui/use-workspace-modal-host'
+import { BrowserSiteSettings } from '../../components/browser-site-settings-styles'
 import {
   fetchEmbeddedBrowserCookies,
   groupCookiesByDomain,
@@ -19,10 +22,11 @@ type EmbeddedBrowserCookieSettingsProps = {
   onBack: () => void
 }
 
-function buildCookieRemoveUrl(cookie: EmbeddedBrowserCookie): string {
-  const domain = cookie.domain.replace(/^\./, '')
-  const scheme = cookie.secure ? 'https' : 'http'
-  return `${scheme}://${domain}${cookie.path}`
+type ClearSelection = {
+  domain?: string
+  ids: string[]
+  count: number
+  matched: number
 }
 
 function formatExpiration(cookie: EmbeddedBrowserCookie, locale: AppLocale, t: Translate): string {
@@ -40,11 +44,12 @@ function formatExpiration(cookie: EmbeddedBrowserCookie, locale: AppLocale, t: T
   }).format(date)
 }
 
-function truncateValue(value: string, maxLength = 40): string {
-  if (value.length <= maxLength) {
-    return value
-  }
-  return value.slice(0, maxLength) + '…'
+function cookieScope(cookie: EmbeddedBrowserCookie, t: Translate): string {
+  const path = cookie.path === '/' ? '' : cookie.path
+  const partition = cookie.partitionKeyOpaque
+    ? t('browser-settings.cookies.partitioned')
+    : cookie.partitionKey?.topLevelSite
+  return [path, partition].filter(Boolean).join(' · ')
 }
 
 export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowserCookieSettingsProps) {
@@ -52,12 +57,16 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
   const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserCookieDomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [loadFailed, setLoadFailed] = React.useState(false)
   const [searchText, setSearchText] = React.useState('')
   const [expandedDomains, setExpandedDomains] = React.useState<Set<string>>(new Set())
   const [detailCookie, setDetailCookie] = React.useState<EmbeddedBrowserCookie | null>(null)
-  const [clearAllConfirmVisible, setClearAllConfirmVisible] = React.useState(false)
+  const [clearSelection, setClearSelection] = React.useState<ClearSelection | null>(null)
+  const rootRef = React.useRef<HTMLDivElement>(null)
   const [operating, setOperating] = React.useState(false)
 
+  const confirmHost = useWorkspaceModalHost(Boolean(clearSelection), () => setClearSelection(null), !operating, rootRef.current?.ownerDocument)
+  const detailHost = useWorkspaceModalHost(Boolean(detailCookie), () => setDetailCookie(null), !operating, rootRef.current?.ownerDocument)
   const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const [debouncedSearch, setDebouncedSearch] = React.useState('')
 
@@ -75,20 +84,27 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     }
   }, [searchText])
 
+  const latestRead = React.useRef<symbol>()
   const loadCookies = React.useCallback(async () => {
+    const request = Symbol()
+    latestRead.current = request
     setLoading(true)
+    setLoadFailed(false)
     try {
       const cookies = await fetchEmbeddedBrowserCookies()
-      setGroups(groupCookiesByDomain(cookies))
+      if (request === latestRead.current) setGroups(groupCookiesByDomain(cookies))
     } catch {
-      Toast.error(feedbackText('browser-settings.cookies.loadFailed'))
+      if (request !== latestRead.current) return
+      setGroups([])
+      setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (request === latestRead.current) setLoading(false)
     }
-  }, [feedbackText, Toast])
+  }, [])
 
   React.useEffect(() => {
     void loadCookies()
+    return () => { latestRead.current = undefined }
   }, [loadCookies])
 
   const filteredGroups = React.useMemo(() => {
@@ -107,7 +123,7 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
       if (matchedCookies.length > 0) {
         result.push({
           domain: group.domain,
-          cookieCount: matchedCookies.length,
+          cookieCount: group.cookieCount,
           cookies: matchedCookies,
         })
       }
@@ -132,23 +148,10 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     })
   }, [])
 
-  const handleRemoveDomain = React.useCallback(async (domain: string) => {
-    setOperating(true)
-    try {
-      await removeEmbeddedBrowserCookiesByDomain(domain)
-      Toast.success(feedbackText('browser-settings.cookies.domainCleared', { domain }))
-      await loadCookies()
-    } catch {
-      Toast.error(feedbackText('browser-settings.cookies.deleteFailed'))
-    } finally {
-      setOperating(false)
-    }
-  }, [feedbackText, Toast, loadCookies])
-
   const handleRemoveSingleCookie = React.useCallback(async (cookie: EmbeddedBrowserCookie) => {
     setOperating(true)
     try {
-      await removeEmbeddedBrowserCookie(buildCookieRemoveUrl(cookie), cookie.name)
+      await removeEmbeddedBrowserCookie(cookie.id)
       Toast.success(feedbackText('browser-settings.cookies.deleted', { name: cookie.name }))
       setDetailCookie(null)
       await loadCookies()
@@ -159,189 +162,216 @@ export default function EmbeddedBrowserCookieSettings({ onBack }: EmbeddedBrowse
     }
   }, [feedbackText, Toast, loadCookies])
 
-  const handleClearAll = React.useCallback(async () => {
+  const handleClearSelection = async () => {
+    if (!clearSelection || operating) return
+    const { domain, ids } = clearSelection
     setOperating(true)
     try {
-      await removeAllEmbeddedBrowserCookies()
-      Toast.success(feedbackText('browser-settings.cookies.cleared'))
-      setClearAllConfirmVisible(false)
-      setExpandedDomains(new Set())
-      await loadCookies()
+      if (domain) {
+        await removeEmbeddedBrowserCookiesByDomain(domain, ids)
+        Toast.success(feedbackText('browser-settings.cookies.domainCleared', { domain }))
+      } else {
+        await removeAllEmbeddedBrowserCookies()
+        Toast.success(feedbackText('browser-settings.cookies.cleared'))
+        setExpandedDomains(new Set())
+      }
     } catch {
       Toast.error(feedbackText('browser-settings.cookies.clearFailed'))
     } finally {
+      setClearSelection(null)
+      await loadCookies()
       setOperating(false)
     }
-  }, [feedbackText, Toast, loadCookies])
+  }
 
   return (
-    <CookieSettingsContainer>
-      <div className="cookie-header">
-        <div className="cookie-header-left">
+    <BrowserSiteSettings ref={rootRef}>
+      <header className="site-header">
+        <div className="site-heading">
           <button
             type="button"
-            className="cookie-back-btn"
+            className="site-back"
             onClick={onBack}
             aria-label={t('browser-settings.shared.back')}
           >
-            <IconArrowLeft size="large" />
+            <OutlineIcon name="back" inheritColor />
           </button>
-          <div className="cookie-header-title">{t('browser-settings.cookies.title')}</div>
-          {!loading && (
-            <span className="cookie-header-count">{t('browser-settings.cookies.count', { count: totalCookieCount })}</span>
-          )}
+          <div className="site-heading-text">
+            <h1>{t('browser-settings.cookies.title')}</h1>
+            {!loading && !loadFailed && (
+              <span className="site-total">{t('browser-settings.cookies.count', { count: totalCookieCount })}</span>
+            )}
+          </div>
+        </div>
+        <div className="site-search">
+          <Input
+            prefix={<OutlineIcon name="search" variant="rounded" inheritColor />}
+            clearIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
+            placeholder={t('browser-settings.cookies.search')}
+            aria-label={t('browser-settings.cookies.search')}
+            value={searchText}
+            onChange={(v) => setSearchText(v)}
+            showClear
+          />
         </div>
         <button
           type="button"
-          className="cookie-clear-all-btn"
-          onClick={() => setClearAllConfirmVisible(true)}
+          className="site-clear"
+          onClick={() => setClearSelection({
+            ids: [], count: totalCookieCount,
+            matched: filteredGroups.reduce((sum, group) => sum + group.cookies.length, 0),
+          })}
           disabled={operating || totalCookieCount === 0}
         >
           {t('browser-settings.cookies.clearAll')}
         </button>
-      </div>
+      </header>
 
-      <div className="cookie-search">
-        <Input
-          prefix={<IconSearch />}
-          placeholder={t('browser-settings.cookies.search')}
-          aria-label={t('browser-settings.cookies.search')}
-          value={searchText}
-          onChange={(v) => setSearchText(v)}
-          showClear
-          size="large"
-        />
-      </div>
-
-      <div className="cookie-list">
+      <CookieList className="site-list">
         {loading ? (
-          <div className="cookie-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
-            <Spin size="large" />
+          <div className="site-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
+            <Spin size="small" indicator={<OutlineIcon name="loading" inheritColor />} />
           </div>
+        ) : loadFailed ? (
+          <div className="site-empty"><BrowserSettingsLoadError message={t('browser-settings.cookies.loadFailed')} onRetry={loadCookies} /></div>
         ) : filteredGroups.length === 0 ? (
-          <div className="cookie-empty">
-            <div className="cookie-empty-text">
+          <div className="site-empty">
+            <div className="site-empty-text">
               {debouncedSearch ? t('browser-settings.cookies.noMatch') : t('browser-settings.cookies.empty')}
             </div>
           </div>
         ) : (
-          filteredGroups.map((group) => {
-            const isExpanded = expandedDomains.has(group.domain)
-            return (
-              <div key={group.domain} className="cookie-domain-group">
-                <div
-                  className="cookie-domain-row"
-                  aria-expanded={isExpanded}
-                  onClick={() => toggleDomain(group.domain)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      toggleDomain(group.domain)
-                    }
-                  }}
-                >
-                  <span className="cookie-domain-chevron">
-                    {isExpanded ? <IconChevronDown size="small" /> : <IconChevronRight size="small" />}
-                  </span>
-                  <span className="cookie-domain-name">{group.domain}</span>
-                  <span className="cookie-domain-count">{t('browser-settings.cookies.domainCount', { count: group.cookieCount })}</span>
-                  <button
-                    type="button"
-                    className="cookie-domain-delete-btn"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void handleRemoveDomain(group.domain)
-                    }}
-                    disabled={operating}
-                    title={t('browser-settings.cookies.clearDomain', { domain: group.domain })}
-                    aria-label={t('browser-settings.cookies.clearDomain', { domain: group.domain })}
-                  >
-                    <IconDelete size="small" />
-                  </button>
-                </div>
-                {isExpanded && (
-                  <div className="cookie-items">
-                    {group.cookies.map((cookie, idx) => (
-                      <div
-                        key={`${cookie.name}-${cookie.path}-${idx}`}
-                        className="cookie-item-row"
-                        onClick={() => setDetailCookie(cookie)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            setDetailCookie(cookie)
+          <>
+            <div className="cookie-columns">
+              <span>{t('browser-settings.cookies.siteOrName')}</span>
+              <span className="cookie-value-label">{t('browser-settings.cookies.value')}</span>
+              <span>{t('browser-settings.cookies.expires')}</span>
+            </div>
+            <div className="cookie-rows">
+              {filteredGroups.map((group) => {
+                const isExpanded = expandedDomains.has(group.domain)
+                return (
+                  <React.Fragment key={group.domain}>
+                    <div className="site-domain">
+                      <button className="site-domain-toggle" type="button"
+                        aria-expanded={isExpanded} onClick={() => toggleDomain(group.domain)}>
+                        <span className="site-chevron">
+                          <OutlineIcon name={isExpanded ? 'chevron-down' : 'chevron-right'} inheritColor />
+                        </span>
+                        <OutlineIcon name="browser" inheritColor />
+                        <span className="site-domain-name" title={group.domain}>{group.domain}</span>
+                        <span className="site-domain-count">{group.cookies.length < group.cookieCount
+                          ? t('browser-settings.cookies.matchedCount', { matched: group.cookies.length, count: group.cookieCount })
+                          : t('browser-settings.cookies.domainCount', { count: group.cookieCount })}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="site-delete"
+                        onClick={() => {
+                          const all = groups.find(entry => entry.domain === group.domain)
+                          if (all) {
+                            const ids = all.cookies.filter(cookie => !cookie.partitionKeyOpaque).map(cookie => cookie.id)
+                            setClearSelection({ domain: all.domain, ids, count: all.cookieCount, matched: group.cookies.length })
                           }
                         }}
+                        disabled={operating}
+                        title={t('browser-settings.cookies.clearDomain', { domain: group.domain })}
+                        aria-label={t('browser-settings.cookies.clearDomain', { domain: group.domain })}
                       >
-                        <span className="cookie-item-name">{cookie.name}</span>
-                        <span className="cookie-item-value">{truncateValue(cookie.value)}</span>
-                        <span className="cookie-item-expires">{formatExpiration(cookie, locale, t)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )
-          })
+                        <OutlineIcon name="trash" variant="rounded" inheritColor />
+                      </button>
+                    </div>
+                    {isExpanded && group.cookies.map((cookie, index) => {
+                      const scope = cookieScope(cookie, t)
+                      return (
+                        <button type="button"
+                          key={cookie.partitionKeyOpaque ? `opaque-${index}` : cookie.id}
+                          className="site-item cookie-item"
+                          onClick={() => setDetailCookie(cookie)}
+                        >
+                          <span className="cookie-identity">
+                            <OutlineIcon name="cookie" inheritColor />
+                            <span className="cookie-item-name" title={cookie.name}>
+                              {cookie.name || t('browser-settings.cookies.unnamed')}
+                              {scope && <small title={scope}>{scope}</small>}
+                            </span>
+                          </span>
+                          <span className="cookie-item-value">{cookie.value || '—'}</span>
+                          <span className="cookie-item-expires">{formatExpiration(cookie, locale, t)}</span>
+                        </button>
+                      )
+                    })}
+                  </React.Fragment>
+                )
+              })}
+            </div>
+          </>
         )}
-      </div>
+      </CookieList>
 
-      <Modal
-        title={t('browser-settings.cookies.clearAll')}
-        visible={clearAllConfirmVisible}
-        onOk={handleClearAll}
-        onCancel={() => setClearAllConfirmVisible(false)}
+      <CompactModal
+        closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
+        {...confirmHost}
+        title={clearSelection?.domain ? t('browser-settings.cookies.clearDomain', { domain: clearSelection.domain }) : t('browser-settings.cookies.clearAll')}
+        visible={Boolean(clearSelection)}
+        onOk={handleClearSelection}
         confirmLoading={operating}
         okText={t('browser-settings.shared.clear')}
-        okButtonProps={{ type: 'danger' } as any}
+        okButtonProps={{ type: 'danger', disabled: Boolean(clearSelection?.domain && !clearSelection.ids.length) }}
+        cancelButtonProps={{ disabled: operating }}
         cancelText={t('common.cancel')}
+        closable={!operating}
         maskClosable={false}
         centered
-        width={480}
       >
-        <p style={{ fontSize: 16, lineHeight: 1.6, margin: 0 }}>
-          {t('browser-settings.cookies.clearConfirm')}
-        </p>
-      </Modal>
+        {clearSelection && <p>
+          {clearSelection.domain
+            ? t('browser-settings.cookies.domainConfirm', { domain: clearSelection.domain, count: clearSelection.ids.length })
+            : t('browser-settings.cookies.clearConfirm')}
+          {clearSelection.matched < clearSelection.count && <> {t('browser-settings.cookies.filteredConfirm', { matched: clearSelection.matched })}</>}
+          {clearSelection.domain && clearSelection.ids.length < clearSelection.count && <> {t('browser-settings.cookies.opaqueGroup', { count: clearSelection.count - clearSelection.ids.length })}</>}
+        </p>}
+      </CompactModal>
 
-      <Modal
+      <CompactModal
+        closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
+        {...detailHost}
         title={t('browser-settings.cookies.detail')}
         visible={detailCookie !== null}
-        onCancel={() => setDetailCookie(null)}
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button
-              type="button"
-              className="cookie-detail-delete-btn"
+            <Button
+              type="danger" theme="borderless" size="small"
               onClick={() => detailCookie && handleRemoveSingleCookie(detailCookie)}
-              disabled={operating}
+              disabled={operating || detailCookie?.partitionKeyOpaque}
             >
               {t('browser-settings.cookies.deleteOne')}
-            </button>
+            </Button>
           </div>
         }
         maskClosable
         centered
-        width={560}
+        width="min(480px, calc(100% - 24px))"
       >
         {detailCookie && (
-          <div className="cookie-detail-grid">
+          <CookieDetails>
             <DetailRow label={t('browser-settings.cookies.name')} value={detailCookie.name} />
             <DetailRow label={t('browser-settings.cookies.value')} value={detailCookie.value} scrollable />
             <DetailRow label={t('browser-settings.cookies.domain')} value={detailCookie.domain} />
             <DetailRow label={t('browser-settings.cookies.path')} value={detailCookie.path} />
             <DetailRow label={t('browser-settings.cookies.expires')} value={formatExpiration(detailCookie, locale, t)} />
+            {detailCookie.partitionKey && <>
+              <DetailRow label={t('browser-settings.cookies.partitionSite')} value={detailCookie.partitionKey.topLevelSite} />
+              <DetailRow label={t('browser-settings.cookies.crossSiteAncestor')} value={detailCookie.partitionKey.hasCrossSiteAncestor ? t('browser-settings.cookies.yes') : t('browser-settings.cookies.no')} />
+            </>}
+            {detailCookie.partitionKeyOpaque && <p>{t('browser-settings.cookies.opaquePartition')}</p>}
             <DetailRow label="HttpOnly" value={detailCookie.httpOnly ? t('browser-settings.cookies.yes') : t('browser-settings.cookies.no')} />
             <DetailRow label="Secure" value={detailCookie.secure ? t('browser-settings.cookies.yes') : t('browser-settings.cookies.no')} />
             <DetailRow label="SameSite" value={detailCookie.sameSite} />
-          </div>
+          </CookieDetails>
         )}
-      </Modal>
-    </CookieSettingsContainer>
+      </CompactModal>
+    </BrowserSiteSettings>
   )
 }
 
@@ -354,316 +384,78 @@ function DetailRow({ label, value, scrollable }: { label: string; value: string;
   )
 }
 
-const CookieSettingsContainer = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  height: 100%;
-  min-height: 0;
 
-  .cookie-header {
+const CookieList = styled.div`
+  --striped-list-row-height: 30px;
+  --cookie-tracks: minmax(0, 1fr) minmax(0, 1fr) 144px;
+  --cookie-cell-padding: 8px;
+  --cookie-column-gap: 16px;
+  .site-domain-toggle {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-shrink: 0;
+    justify-content: flex-start;
+    gap: 6px;
+    padding-inline-start: var(--cookie-cell-padding);
   }
-
-  .cookie-header-left {
+  .site-domain-name { font-size: 13px; }
+  .site-domain-count { flex: none; }
+  .cookie-columns, .site-item.cookie-item {
+    display: grid;
+    grid-template-columns: var(--cookie-tracks);
+    column-gap: var(--cookie-column-gap);
+    align-items: center;
+    padding-inline: var(--cookie-cell-padding);
+  }
+  .cookie-columns {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    min-height: 28px;
+    background-color: var(--app-bg);
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    border-bottom: 1px solid var(--app-border);
+  }
+  .cookie-columns > :last-child, .cookie-item-expires { text-align: end; }
+  .site-item.cookie-item {
+    padding-block: 3px;
+    min-height: var(--striped-list-row-height);
+  }
+  .cookie-identity {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     min-width: 0;
+    /* One tree level, then the empty disclosure slot used by a leaf. */
+    padding-inline-start: calc(20px + 16px + 6px);
   }
-
-  .cookie-back-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 8px;
-    border: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
-    color: var(--app-text);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: border-color 0.15s;
-
-    &:hover {
-      border-color: var(--semi-color-primary);
-    }
-  }
-
-  .cookie-header-title {
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--app-text);
-    line-height: 1.3;
-    white-space: nowrap;
-  }
-
-  .cookie-header-count {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .cookie-clear-all-btn {
-    height: 40px;
-    padding: 0 18px;
-    border-radius: 8px;
-    border: 1px solid var(--semi-color-danger);
-    background: transparent;
-    color: var(--semi-color-danger);
-    font-size: 16px;
-    font-weight: 600;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s, color 0.15s;
-
-    &:hover:not(:disabled) {
-      background: var(--semi-color-danger);
-      color: #fff;
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-  }
-
-  .cookie-search {
-    flex-shrink: 0;
-
-    .semi-input-wrapper {
-      height: 40px;
-      font-size: 16px;
-      border-radius: 8px;
-    }
-  }
-
-  .cookie-list {
-    ${workspaceScrollbarStyles}
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    border: 1px solid var(--app-border);
-    border-radius: 10px;
-    background: var(--app-bg-elevated);
-  }
-
-  .cookie-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 200px;
-  }
-
-  .cookie-empty-text {
-    font-size: 16px;
-    color: var(--app-text-muted);
-  }
-
-  .cookie-domain-group {
-    &:not(:last-child) {
-      border-bottom: 1px solid var(--app-border);
-    }
-  }
-
-  .cookie-domain-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 16px;
-    cursor: pointer;
-    user-select: none;
-    transition: background 0.1s;
-
-    &:hover {
-      background: color-mix(in srgb, var(--app-bg-elevated) 80%, var(--semi-color-fill-0) 20%);
-    }
-  }
-
-  .cookie-domain-chevron {
-    display: inline-flex;
-    align-items: center;
-    color: var(--app-text-muted);
-    flex-shrink: 0;
-  }
-
-  .cookie-domain-name {
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--app-text);
-    min-width: 0;
+  .cookie-item-name, .cookie-item-name small, .cookie-item-value {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
-  .cookie-domain-count {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    flex-shrink: 0;
-    margin-left: auto;
+  .cookie-item-name { font-size: 13px; font-weight: 500; }
+  .cookie-item-name small, .cookie-item-value, .cookie-item-expires {
+    color: var(--app-text-secondary);
+    font-size: 12px;
+    font-weight: 400;
   }
-
-  .cookie-domain-delete-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--app-text-muted);
-    cursor: pointer;
-    flex-shrink: 0;
-    opacity: 0;
-    transition: opacity 0.15s, color 0.15s, background 0.15s;
-
-    .cookie-domain-row:hover & {
-      opacity: 1;
+  .cookie-item-name small { display: block; }
+  .cookie-item-value { font-family: ui-monospace, monospace; }
+  .cookie-item-expires { font-variant-numeric: tabular-nums; }
+  @container browser-site-settings (max-width: 520px) {
+    & {
+      --cookie-tracks: minmax(0, 1fr) min(43%, 144px);
+      --cookie-column-gap: 8px;
     }
-
-    &:hover {
-      color: var(--semi-color-danger);
-      background: color-mix(in srgb, transparent 88%, var(--semi-color-danger) 12%);
-    }
-
-    &:disabled {
-      opacity: 0.3;
-      cursor: not-allowed;
-    }
+    .cookie-item-value, .cookie-value-label { display: none; }
   }
+`
 
-  .cookie-items {
-    border-top: 1px solid var(--app-border);
-    background: var(--app-bg);
-  }
-
-  .cookie-item-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 16px 10px 44px;
-    cursor: pointer;
-    transition: background 0.1s;
-
-    &:hover {
-      background: color-mix(in srgb, var(--app-bg) 80%, var(--semi-color-fill-0) 20%);
-    }
-
-    &:not(:last-child) {
-      border-bottom: 1px solid color-mix(in srgb, var(--app-border) 50%, transparent 50%);
-    }
-  }
-
-  .cookie-item-name {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--app-text);
-    min-width: 100px;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .cookie-item-value {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: 'SF Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
-  }
-
-  .cookie-item-expires {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-
-  .cookie-detail-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .cookie-detail-row {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .cookie-detail-label {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--app-text-muted);
-  }
-
-  .cookie-detail-value {
-    font-size: 16px;
-    line-height: 1.5;
-    color: var(--app-text);
-    word-break: break-all;
-    user-select: text;
-
-    &.scrollable {
-      ${workspaceScrollbarStyles}
-      max-height: 120px;
-      overflow-y: auto;
-      padding: 8px 10px;
-      border-radius: 6px;
-      background: var(--app-bg);
-      border: 1px solid var(--app-border);
-      font-family: 'SF Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
-      font-size: 15px;
-    }
-  }
-
-  .cookie-detail-delete-btn {
-    height: 40px;
-    padding: 0 18px;
-    border-radius: 8px;
-    border: 1px solid var(--semi-color-danger);
-    background: transparent;
-    color: var(--semi-color-danger);
-    font-size: 16px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-
-    &:hover:not(:disabled) {
-      background: var(--semi-color-danger);
-      color: #fff;
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-  }
-
-  @media (max-width: 1040px) {
-    .cookie-header-title {
-      font-size: 20px;
-    }
-
-    .cookie-item-row {
-      padding-left: 36px;
-    }
-
-    .cookie-item-name {
-      max-width: 140px;
-    }
-  }
+const CookieDetails = styled.div`
+  display: grid;
+  gap: 8px;
+  .cookie-detail-row { display: grid; grid-template-columns: minmax(64px, 25%) minmax(0, 1fr); gap: 10px; }
+  .cookie-detail-label { color: var(--app-text-secondary); font-size: 12px; }
+  .cookie-detail-value { font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+  .cookie-detail-value.scrollable { max-height: 100px; overflow-y: auto; white-space: pre-wrap; }
 `

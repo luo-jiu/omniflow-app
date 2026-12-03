@@ -1,6 +1,6 @@
 # Embedded Browser 架构说明
 
-更新时间：2026-12-01
+更新时间：2026-12-02
 
 适用范围：`omniflow-app` 内置浏览器的 renderer UI、preload bridge、Electron main controller、资源捕捉、下载导入与缓存捕捉工具链。
 
@@ -49,7 +49,8 @@ OmniFlow 的 embedded browser 不是单纯的 React 组件，而是“renderer �
 - Main 密码服务
   - `electron/service/embeddedBrowserPasswordTypes.ts`
   - `electron/service/embeddedBrowserPasswordService.ts`
-  - `electron/service/embeddedBrowserCredentialDetectionScript.ts`
+  - `electron/service/embeddedBrowserCredentialPage.ts`
+  - `electron/browser-credential-preload.ts`
 - Preload bridge
   - `electron/preload.ts`
 - IPC 注册
@@ -141,10 +142,12 @@ library detail page
 - DASH live 停止后的冻结轨道合并也经过同一 `publishStagedOutput` lease，只有 ffmpeg 成功并完成 claim 后才结束 live session、删除 recorder workdir；轮询期间的 active recorder workdir 由 live session owner 单独管理并按 tab/view/退出生命周期清理。固定 Cat Catch 不持久化 active recorder，因此跨页面/跨进程续录不是当前 owner 的 parity 职责。
 - 已捕获资源转码也通过 `publishStagedOutput` 先写 lease，再发布到用户目标；输出格式、保存对话框和 renderer 最终 `outputPath` 契约保持不变。转码执行现在由 `runRegisteredEmbeddedBrowserTransfer` 按 tab 登记，关闭 tab、view 销毁或 renderer 崩溃会通过共享 `AbortSignal` 终止 ffmpeg 并清理 partial output；它仍不自动进入 UploadManager handoff。
 - MSE 手动音视频合并也通过 `publishStagedOutput` 保护最终用户目标，并与转码一样登记到 tab-scoped processing task；MSE 自动完成/周期保存仍写入 embedded-browser download staging root 并发布 download/import 事件，两者交付语义保持分离。
-- 工具区当前承接两条 HLS 主线：
-  - 网络 manifest：默认继续走 `ffmpeg` 直拉，但 direct 只接受 renderer 从当前 active resource snapshot 找到的精确 opaque `resourceId`；独立音视频轨分别提交 `videoResourceId / audioResourceId`，main 独立兑换两个 URL 和 protected header 集，再把 header 分别绑定到对应 ffmpeg 输入。若同时启用 fragment query，renderer 另提交 captured master 的 opaque `sourceResourceId`，main 校验两个 child 均属于该 master、恢复 `EXT-X-DEFINE` 变量，并为 video/audio 生成两条本地 plan 后合并。所选 variant/rendition 尚未被当前页面捕捉时会在启动保存/ffmpeg 前明确拒绝，不把父 manifest 的权限复用于任意子 URL。
-  - blob / 页内内存 manifest：走 Electron main 本地 downloader，先生成 local workdir 和 rewritten local playlist，再交给 `ffmpeg`；wrapper 只有在进程零退出且目标文件存在、为普通文件并且非空时才报告成功。自动化在本机存在 ffmpeg/ffprobe 时生成极小 clear/AES-128 AAC HLS，以及 AES-128 加密 fMP4/H264 视频与独立 AES-128/AAC 音轨，验证单轨输出和双轨合并均得到带预期流、正时长的 MP4；二进制缺失的平台明确 skip 该 integration。
-- 网络 master playlist 已补第一版 variant 选择；默认保持“自动”，也可锁到具体 variant URL 后再走 `ffmpeg`。
+- HLS 资源卡的保存、下载已选和工作台点播保存均生成可播放的 MP4。主进程用根清单的捕获 ID 重新读取清单，默认选择码率最高的变体，并按该变体声明的音轨组选取 DEFAULT、AUTOSELECT 或第一条音轨。无 URI 的音轨随视频传输。显式选择的子清单必须属于实际返回的主清单，跨 URL 请求不会继承父清单的凭证。
+- 需要保留播放清单文本时，可在可重放的 HTTP HLS 资源详情中选择「另存原始清单」。只读取清单的原始响应字节，使用系统保存框，无需 FFmpeg。
+- HLS 点播开始时保存资料库、文件夹和暂存目录。切换工具再回来补片仍然使用原任务的目标。主进程清理失败任务时按标签页和请求 ID 通知原窗口释放暂存目录。文件进入上传队列后，由上传中心处理后续导入重试。
+- 标签页所属工作区通过只读 IPC `embedded-browser:resource:inspect-hls-selection` 查询当前所选媒体清单的直播状态。主清单可以同时列出点播或直播变体，只有所选媒体清单的结束标志决定保存或录制入口。复用音视频的直播可直接录制。独立音轨直播默认同时录制所选视频和同组音频，一次停止生成有声 MP4；也可显式选「仅录视频」或「仅录音频」。双轨会在传输前检测 FFmpeg、FFprobe，在停止时一起刷新并冻结两条清单。导出前核对分片连续性、媒体包的实际起止和可用的节目时钟，保留编码引入的轻微起始偏移。无法确认时间对齐时提示取消或分轨录制。
+- 点播保存和录制在传输分片前检测 FFmpeg。点播分片先在当前任务的工作目录里完整落盘，再将本地清单封装进暂存文件，成功发布到最终目标后才报告完成。单轨和双轨都能在当前标签页内保留网络失败的分片编号，重试时复用已有分片。资源卡或批量操作再次保存同一条失败任务时重试原目标。关闭标签页或退出应用会清理会话。
+- blob / 页内内存 manifest：走 Electron main 本地 downloader，先生成 local workdir 和 rewritten local playlist，再交给 `ffmpeg`；wrapper 只有在进程零退出且目标文件存在、为普通文件并且非空时才报告成功。自动化在本机存在 ffmpeg/ffprobe 时生成极小 clear/AES-128 AAC HLS，以及 AES-128 加密 fMP4/H264 视频与独立 AES-128/AAC 音轨，验证单轨输出和双轨合并均得到带预期流、正时长的 MP4；二进制缺失的平台明确 skip 该 integration。
 - master variant 列表按固定 hls.js 1.6.16 的 `parseMasterPlaylist -> MANIFEST_PARSED data.levels` 生成：`EXT-X-I-FRAME-STREAM-INF` 不进入可选普通 level；只要存在至少一个全部 codec 可识别的普通 level，就剔除混入未知 codec 的 level；没有普通 level 的 master 直接拒绝。若所有普通 level 都只含未知 codec，pure parser 会保留它们交给 ffmpeg 边界尝试，而不把 renderer 的 MediaSource 支持结果当作 main 执行权限。
 - 同一 level identity（`PATHWAY-ID / BANDWIDTH / RESOLUTION / FRAME-RATE / CODECS / VIDEO-RANGE / HDCP-LEVEL`）和同一解析后 URI 被重复声明时，pure parser 只保留一个 variant；即使重复 URI 被其他 URI 隔开，也会按首次出现顺序去重合并全部 AUDIO/SUBTITLES group。兼容单值字段继续指向首组，plan 同时携带完整 group 数组；工具区的音轨/字幕过滤、当前组展示和候选高亮都消费完整集合。固定 hls.js 的 `MANIFEST_LOADED` 会保留跨 URI 声明并为无显式 pathway 的项生成 synthetic pathway，但 Cat Catch 实际生成选择项所消费的 `MANIFEST_PARSED` 只暴露首 URI；显式相同 `PATHWAY-ID` 时还会把后续 URI 的 group 挂到首 URI。OmniFlow 为避免数据损失，保留每个 identity/URI 为独立可选项，不赋予它们 fallback 顺序或 failover 语义。
 - master rendition 列表对应 Cat Catch `MANIFEST_PARSED` 的 `audioTracks + subtitleTracks`，只接受大小写精确的 `TYPE=AUDIO` / `TYPE=SUBTITLES`。CLOSED-CAPTIONS、未知、缺失或小写 TYPE 不进入工具区选择，也不能借 captured master 获得 child authority；合法无 URI 音轨保留空 URL，缺失 NAME 回退 LANGUAGE，缺失 DEFAULT/AUTOSELECT/FORCED 归一为 `false`，与固定 `parseMasterPlaylistMedia` 输出一致。
@@ -184,7 +187,7 @@ library detail page
 
 宿主取消证据补充：`ProcessingTaskRegistry.run` 现在持有普通 AbortSignal output 的共享 registration/settled/release 生命周期，controller 不再内置重复 helper。同一隔离 Electron smoke 通过慢速 HTTP、`StreamingTransfer` 与 `publishStagedOutput` 在取消前实际写出 65,536 bytes，随后按 tab 只取消一个 streaming task，并确认目标文件、流式 partial、磁盘/内存 lease 和 registry 全部清理；file-backed MSE 在 256 MiB source 的 partial copy 阶段中断且不发 completion；HLS/DASH 又分别通过 production session owner 和 task executor 在慢速分片传输 65,536 bytes 后取消，确认 AbortError、merge 未调用以及 target、lease、workdir、DASH part 和 registry 清理；真实 FFmpeg 在写出 32 bytes partial 后取消 outer task，确认 process tree 收口；production MSE 双轨 merge 则用两个真实 fragmented MP4 慢速输入，在视频 `30,720` bytes、音频 `512` bytes 后取消并清理 staged output；native `DownloadItem` 取消证据也保持通过。FFmpeg 不可发现时相关 smoke 明确报告 `supported=false`。因此上段开放边界现在特指系统保存框、资料库、完整登录态应用与 Windows，不包含已经覆盖的 native、普通 streaming、file-backed MSE、MSE merge、HLS/DASH 静态传输、共享 FFmpeg staged output 或已审计的薄 wrapper。
 
-- live HLS 走显式“开始录制 / 停止录制”主线，停止后才交给 `ffmpeg` 导出。切换到另一条 HLS 请求或卸载工具组件时，会把未导出的 live session 当作放弃处理，并清理该任务冻结的输出目录；这与固定上游的页面局部 `recorder` / `recorderLast` / `fileStream` 生命周期一致，上游 `beforeunload` 也会 abort 文件流，不能把 active session 描述成可跨卸载或跨进程恢复。recorder 的 manifest/segment 请求共用一个 `AbortController`，discard 会中止在途请求；`EmbeddedBrowserHlsSessionOwner` 按 tab/request 归属 active direct/track/plan/retry/live-export 任务、retry/live 会话和最多 32 条最新安全任务投影。生产 controller 把页面导航、tab close、view 销毁、render-process loss 和 controller dispose 都收敛到唯一 HLS host lifecycle：先取消并等待匹配的 active fetch/ffmpeg，再清理任务投影、discard recorder、删除 workdir；close/close-all IPC 和应用 graceful shutdown 都会等待该清理完成，已经被先前生命周期事件取走的 session cleanup 也会纳入 dispose 等待。manifest/track ffmpeg runner 在取消或非零退出后删除 partial output。
+- 直播任务由来源标签页持有。切换工具后，回到原清单仍能停止并交付至录制开始时选定的目录。停止时若缺片，仅补尚未写入的分片；补片或封装失败保留冻结数据，重试成功后才发布最终文件。用户取消、来源页面导航/关闭、视图销毁或应用退出会取消并清理源录制会话。
 - 工具区也可直接发起 HLS key 验证；候选会合并 manifest key URL、当前 tab 已捕获 key 资源和工具区手动输入 key。
 - staged output 发布到已有目标时先尝试同文件系统原子 `rename`；Windows 或其他不允许覆盖的场景使用同目录临时备份，替换失败会恢复旧目标，跨设备复制路径复用同一回滚逻辑，避免交付失败造成用户已有文件丢失。
 - 当前 `master playlist + 手动 key` 已要求先明确选择具体 variant，再回到现有本地主链。
@@ -221,7 +224,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - 资源捕捉规则管理（读取、更新、恢复默认）
 - 外部工具管理（读取设置、更新设置、恢复默认、列出已启用工具、执行分发）
 - Cookie 管理（查询、删除单条、按域名删除、全部清除）
-- 密码管理（列表、解密查看、保存凭据、删除、黑名��、凭据捕获事件）
+- 密码管理（列表、解密查看、保存凭据、删除、站点例外、凭据捕获事件）
 
 `embeddedBrowserMainIpc.ts` 只负责 channel 到 handler 的转发，不承担业务规则。
 
@@ -275,7 +278,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - 默认捕捉规则会识别常见媒体、manifest、key、图片和字幕 / 歌词资源；字幕 / 歌词包含 `vtt/srt/ass/ssa/ttml/lrc/qrc/krc/yrc/trc/ksc/sbv/dfxp/smi/sami/scc/stl/sub/idx/sup/lyric/lyrics/webvtt` 等扩展名，并覆盖常见 VTT、SRT、ASS、SSA、SubRip、TTML MIME
 - renderer 里的 `useEmbeddedBrowserResources` 再按 `tabId` 聚合成 snapshot
 - 当前页面资源面板只读“活动 tab 的快照”
-- 资源面板有“全部 / 筛选”两个显示模式：“全部”直接显示活动 tab 快照里的全部资源；“筛选”才应用 renderer 本地正则、同名同大小去重和扩展名 chip
+- 普通资源列表展示当前标签的网络与深搜发现，HLS 清单位于前面。用户在更多操作中启用列表筛选。展开清单读取描述，点击预览才加载媒体分片。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
 - 资源面板的筛选正则和“筛除同名同大小”开关是 renderer 本地偏好，分别持久化在 `embedded-browser:resource-filter-regex` 和 `embedded-browser:resource-dedupe-same-name`，不改变 main 侧捕捉快照
 
 #### 页面运行时歌词提取经验
@@ -344,8 +347,7 @@ copy(toLrc(comp?.lyricData?.lyricList || comp?.state?.lyric || []))
 
 ### 4.4 缓存捕捉工具态
 
-缓存捕捉工具态不是 React 本地拼出来的，它来自页面中注入的 probe runtime。  
-renderer 只是拉取和更新这份 page-side 状态，包括：
+缓存工具的选项和诊断来自来源文档的探针，资源、轨道及可保存字节由主进程按标签页维护。侧栏只在查看缓存会话时查询工具状态；查询本身不会安装探针。页面选项包括：
 
 - `autoSeekToBufferedEnd`
 - `autoDownloadOnComplete`
@@ -353,6 +355,14 @@ renderer 只是拉取和更新这份 page-side 状态，包括：
 - `restartAlwaysFromBeginning`
 - `trimExtraMediaHeaders`
 - 文件名规则与诊断信息
+
+### FFmpeg 检测与安装
+
+「媒体文件处理」和「资源捕获处理」调用同一个 Electron 服务。打开页面或点重新检测时，检查显式配置、应用资源目录、系统常见安装位置和应用进程的 PATH。实际执行 `-version` 并核对程序名称后才确认可用。FFmpeg 版本显示在页面上，悬停可查看路径和 FFprobe 版本。单独安装 FFmpeg 时仍可处理媒体文件，独立音视频直播合录还需 FFprobe 来核对时间轴。单纯发现网址、列出清单和捕获缓冲区可以在尚未安装 FFmpeg 时使用。
+
+在安装了标准路径 Homebrew 的 macOS 或 Linux 上，用户点击安装后，主进程执行固定的 `brew install ffmpeg`。同一时刻只有一个安装任务，完成后重新检测。其他环境提供官方下载页，安装好后可点击重新检测。检测和打开工具页面本身不会安装软件。[Homebrew 软件包](https://formulae.brew.sh/formula/ffmpeg) · [FFmpeg 下载](https://ffmpeg.org/download.html)
+
+「媒体文件处理」可在页内选择当前资料库的音视频，也可从目录树右键打开。选中文件后可指定本地目录或目标资料库目录，并使用该文件适用的处理操作。工具生成的媒体入队后，上传中心持有暂存文件直至重试成功、取消或移除失败记录。如果成品已生成但上传任务未能建立，应用保留文件，并在系统文件管理器中定位它，供用户取回。
 
 ## 5. 关键链路
 
@@ -375,7 +385,9 @@ library detail submit / click
 - 地址栏和 tab URL 的 source of truth 在页面层，不在 `EmbeddedBrowserPanel`。
 - `EmbeddedBrowserPanel` 只负责把“当前应该显示哪个 tab、应该打开什么 URL”转给 main。
 - 真正导航结果以后续 `state` 事件为准。
-- 页面触发 `window.open` / `_blank` 时，main 侧会把普通目标 URL 收敛到当前 tab；如果新窗口先是 `about:blank` 占位窗口，会短暂创建隐藏窗口承接后续脚本导航，拿到真实 URL 后再回灌当前 tab 并关闭隐藏窗口，避免地址栏停在 `about:blank`。
+- 在网页正文普通点击隐式 `noopener` 的 `target="_blank"` 链接，仍在带地址栏和资源捕捉面板的当前标签导航。按键修饰的点击、下载、显式 `rel="opener"`、按钮和脚本弹窗沿用网页交互。
+- 网页通过 `window.open` 打开登录窗时，主进程创建可见的沙箱子窗，标题显示当前来源。网页可先打开 `about:blank`，再用原窗口句柄跳转。Chromium 处理命名窗口、表单 POST、`window.opener`、`postMessage` 和关闭。子窗与原标签共用内置浏览器会话，原文档换页、关闭或进程退出会清理子窗。
+- Google 拒绝内置浏览器登录时，只有来自 `https://accounts.google.com` 的授权或错误页面显示明确的浏览器拒绝提示，才弹出「在 Chrome 中打开？」。取消或离开该页面即结束这次确认。确定后打开原网站首页，用户在 Chrome 重新发起登录。交接地址只含协议、主机和端口，授权页的参数和两个浏览器的登录会话各自保留。在其他账号错误、普通选账号页面和无响应时均不触发外部打开。[登录弹窗](../electron/service/embeddedBrowserPopups.ts) · [拒绝检测与确认](../electron/service/embeddedBrowserGoogleSignIn.ts) · [Google OAuth 嵌入式浏览器说明](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#authorization-errors)
 
 ### 5.2 Bounds 同步链路
 
@@ -415,7 +427,7 @@ EmbeddedBrowserPanel host DOM
 - 由 main 侧的浏览器网络能力记录
 - 以 `embedded-browser:resource-state-change` 事件推回 renderer
 
-全面迁移中的 network chain 已由 production controller 实例化 `EmbeddedBrowserCaptureRuntime`，它组合唯一 `ElectronNetworkCaptureAdapter`、每个 view 唯一 `ElectronPageProbeEventAdapter`、`PageProbeCaptureAdapter`、Cat Catch/OmniFlow 分层 policy、main-only context vault、revisioned `ResourceStateStore`、安全跨进程合同、`EmbeddedBrowserLifecycle`、main-only resource access consumer 和 bounded inspection。lifecycle 只在 capture mode 为 deep 时签发 probe ingress；console transport 分别持有当前文档和预签的下一 navigation generation 随机 token，document-start token 只有在预期 binding 变为当前 owner 后才被提升，上一文档 token 随即失效，每条消息仍会复核 binding。普通无 key discovery 由 main 派生 stable key，MSE flush/reset 保持独立控制路径；需要操作 probe/MSE 私有 page key 时，main 只能用 opaque `tabId/resourceId` 解析，并再次校验当前 incarnation、navigation、page origin 与 WebContents owner，renderer 永远不接触该 key。产品 policy 显式补充 image/key/document/expanded-subtitle，不能覆盖 Cat Catch regex blacklist；现有持久化 extension/MIME/regex/domain 设置由 `capture-settings-store` 保持原 JSON/schema 行为，编译后可在不替换 `webRequest` listener 的情况下原地更新。access consumer 的 transport 必须由 production adapter 注入并绑定到捕捉 tab 的 Electron session，不能回退到主进程全局 `fetch`。资源状态事件、opaque inspection、普通资源下载、probe open/export/read 和 external-tool dispatch 已接入 production IPC/preload/renderer；已捕获 URL 的页面拖拽暂存也通过当前 tab 的 opaque `resourceId` 进入 main authority，data/blob、未捕获资源和多资源 fallback 仍使用受限平台 adapter；HLS direct/track 只接受当前 tab 的精确 opaque resource authority，HLS/DASH 计划下载的已捕获 URL 也会由 main 按当前 tab/URL 解析 authority 并注入本地 downloader，未捕获计划 URL 回退到 embedded session；HLS live 的 selected child 会先经 captured source authority 校验，随后只有 main 解析出的未捕获 key/map/media URL 才回退到 embedded session。DASH 直拉、计划 shape、派生字幕 URL 和旧 catch toolkit 分属后续 unit。network-capture 原子切换已删除旧 bridge/state/classifier/main header DTO，禁止再注册第二套 `webRequest` listener；逐项状态以 Cat Catch capability map 为准。
+全面迁移中的 network chain 已由 production controller 实例化 `EmbeddedBrowserCaptureRuntime`，它组合唯一 `ElectronNetworkCaptureAdapter`、每个 view 唯一 `ElectronPageProbeEventAdapter`、`PageProbeCaptureAdapter`、Cat Catch/OmniFlow 分层 policy、main-only context vault、revisioned `ResourceStateStore`、安全跨进程合同、`EmbeddedBrowserLifecycle`、main-only resource access consumer 和 bounded inspection。lifecycle 在开启缓存或深度搜索时签发相应的页面探针入口；console transport 分别持有当前文档和预签的下一 navigation generation 随机 token，document-start token 只有在预期 binding 变为当前 owner 后才被提升，上一文档 token 随即失效，每条消息仍会复核 binding。普通无 key discovery 由 main 派生 stable key，MSE flush/reset 保持独立控制路径；需要操作 probe/MSE 私有 page key 时，main 只能用 opaque `tabId/resourceId` 解析，并再次校验当前 incarnation、navigation、page origin 与 WebContents owner，renderer 永远不接触该 key。产品 policy 显式补充 image/key/document/expanded-subtitle，不能覆盖 Cat Catch regex blacklist；现有持久化 extension/MIME/regex/domain 设置由 `capture-settings-store` 保持原 JSON/schema 行为，编译后可在不替换 `webRequest` listener 的情况下原地更新。access consumer 的 transport 必须由 production adapter 注入并绑定到捕捉 tab 的 Electron session，不能回退到主进程全局 `fetch`。资源状态事件、opaque inspection、普通资源下载、probe open/export/read 和 external-tool dispatch 已接入 production IPC/preload/renderer；已捕获 URL 的页面拖拽暂存也通过当前 tab 的 opaque `resourceId` 进入 main authority，data/blob、未捕获资源和多资源 fallback 仍使用受限平台 adapter；HLS direct/track 只接受当前 tab 的精确 opaque resource authority，HLS/DASH 计划下载的已捕获 URL 也会由 main 按当前 tab/URL 解析 authority 并注入本地 downloader，未捕获计划 URL 回退到 embedded session；HLS live 的 selected child 会先经 captured source authority 校验，随后只有 main 解析出的未捕获 key/map/media URL 才回退到 embedded session。DASH 直拉、计划 shape、派生字幕 URL 和旧 catch toolkit 分属后续 unit。network-capture 原子切换已删除旧 bridge/state/classifier/main header DTO，禁止再注册第二套 `webRequest` listener；逐项状态以 Cat Catch capability map 为准。
 
 #### 深度捕捉
 
@@ -489,6 +501,10 @@ renderer 的资源列表不应该关心“这个资源是来自网络还是来�
 
 ### 5.7 缓存捕捉与合并链路
 
+缓存捕捉按同一页面内的 MediaSource 区分播放器。停止捕捉后页面继续播放，侧栏保留已收的轨道用于保存。捕捉从启用时开始，先前已经交给播放器的字节需要刷新重播。连续追加使用最大 512 KiB 的中继分包，主进程按顺序重组。保存读取指定版本的磁盘前缀和内存尾部；只有成功交付且版本仍匹配的轨道才能按用户选项清理。周期保存以可解码边界独立切分，无法确认时保留累计快照。
+
+网络捕获额外接收顶层文档实际通过 Service Worker 取得的资源计时记录。主进程按文档和标签页归属展示逻辑 URL。只有链接时，界面提供复制并标明限制。Worker 自行发出的内部请求没有可靠的标签页归属。
+
 缓存捕捉工具链路：
 
 ```text
@@ -517,33 +533,9 @@ renderer catch toolkit action
 
 ### 5.8 密码管理链路
 
-密码管理分为凭据检测和密码存储两部分：
+第三方网页使用独立的沙箱 preload 识别登录表单。main 按 WebContents、当前顶层文档和精确来源校验请求。首次保存和改密均由所属工作区确认，多账号切换由当前文档回执。设置页可单独请求解密，在 macOS 上须通过系统身份验证。
 
-#### 凭据检测
-
-- `dom-ready` 时注入轻量检测脚本（`embeddedBrowserCredentialDetectionScript.ts`）
-- 脚本在 capture 阶段监听 `submit` 和 submit 按钮 `click`
-- 通过 `console.info(__OMNIFLOW_CREDENTIAL__:JSON)` 发送凭据到 main
-- main 校验后缓存凭据（60 秒 TTL），只发 `credentialRequestId` 给 renderer
-- renderer 显示保存通知条
-
-#### 密码存储
-
-- renderer 用 `credentialRequestId` 请求保存
-- main 从缓存取出明文 → `safeStorage.encryptString()` → 写入 `embedded-browser-passwords.json`
-- 查看密码需 `systemPreferences.promptTouchID()` 后 `safeStorage.decryptString()`
-
-密码明文不会到达 renderer 进程。
-
-#### 自动填充
-
-- 检测脚本发现密码输入框后通过 `console.info(__OMNIFLOW_AUTOFILL_READY__:JSON)` 通知 main
-- main 按域名查找已保存凭据，`decryptEmbeddedBrowserPasswordForAutoFill()` 解密（不触发 Touch ID）
-- 通过 `executeJavaScript` 直接在 WebContentsView 页面调用 `window.__OMNIFLOW_FILL_CREDENTIAL__()` 填充表单
-- 使用 `nativeSetter`（HTMLInputElement.prototype.value 的原始 setter）兼容 React 等框架
-- 多账号时通知 renderer 显示切换通知条；renderer 可通过 `autoFillPassword` IPC 切换
-- 已保存的 domain+username 提交时不再弹出保存提示（`hasEmbeddedBrowserMatchingPassword` 检查）
-- MutationObserver 确保 SPA 动态渲染的登录表单也能触发自动填充
+密码来源、兼容旧条目、Cookie 删除范围、规则优先级、下载器回执和回归步骤集中记录在[浏览器设置功能契约与验收](embedded-browser-settings.md)。
 
 ### 5.9 DevTools 与网页缩放
 
@@ -579,16 +571,9 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 - 原生 view 不会在看不见时继续挂在窗口里
 - 文件模式和搜索模式不会被浏览器 view 覆盖
 
-### 6.2 深度捕捉启动规则
+### 6.2 资源捕获的启停与作用域
 
-当前 deep capture 的行为是：
-
-1. main 先把 tab 的 deep capture 标记打开
-2. 对已存在 view 安装 probe
-3. 如果页面已加载 URL，则 `reloadIgnoringCache()`
-
-因此“深度捕捉”不是纯前端状态切换，而是会影响页面生命周期。  
-未来改这个交互时，必须写清楚是否仍然要求刷新。
+普通网络捕获、缓存捕捉、深度搜索由主进程按标签独立控制。首次为已加载的网页开启缓存捕捉时安装文档启动探针并重载；已有缓存轨道时恢复同一文档的捕捉。启停普通捕获和深搜时沿用当前文档。普通列表清空只移除发现记录，缓存的清理和从头重抓是独立操作。离开来源文档前需要保存所需轨道。
 
 ### 6.3 关闭 tab 规则
 

@@ -108,7 +108,7 @@ export async function updateEmbeddedBrowserCatchToolkitState(
 
 export async function runEmbeddedBrowserCatchToolkitAction(
   executeScript: EmbeddedBrowserPageScriptExecutor,
-  action: 'clearCatchMediaCache' | 'downloadCatchMedia' | 'restartCatchMediaCapture',
+  action: 'clearCatchMediaCache' | 'restartCatchMediaCapture',
 ) {
   const result = await executeScript(
     createEmbeddedBrowserCatchToolkitActionScript(action),

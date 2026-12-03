@@ -1,7 +1,8 @@
 import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
-import { IconArrowRight, IconEdit } from '@douyinfe/semi-icons';
-import { Input, Modal, Select } from '@douyinfe/semi-ui';
+import OutlineIcon from '@/components/ui/outline-icon';
+import { Input, Modal } from '@douyinfe/semi-ui';
+import { CompactSelect } from '@/components/ui/compact-select';
 import type { ContextMenuItem } from '@/components/ui/context-menu';
 import { getDocumentPopupContainer } from '@/utils/popup-container';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
@@ -163,18 +164,20 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
       items.push({
         key: 'edit',
         label: t('browser.bookmark.edit'),
-        icon: <IconEdit />,
+        icon: <OutlineIcon name="pencil" variant="rounded" inheritColor />,
         onClick: () => openBookmarkEdit(item),
       });
       if (item.kind === 'folder') {
         items.push({
           key: 'new-url-inside',
           label: t('browser.bookmark.add'),
+          icon: <OutlineIcon name="star" inheritColor />,
           onClick: () => openBookmarkCreate('url', item.id),
         });
         items.push({
           key: 'new-folder-inside',
           label: t('browser.bookmark.addFolder'),
+          icon: <OutlineIcon name="folder-plus" variant="rounded" inheritColor />,
           onClick: () => openBookmarkCreate('folder', item.id),
         });
       }
@@ -182,6 +185,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
       items.push({
         key: 'delete',
         label: t('browser.bookmark.delete'),
+        icon: <OutlineIcon name="trash" variant="rounded" inheritColor />,
         danger: true,
         onClick: () => {
           void removeBookmark(item);
@@ -191,11 +195,13 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
       items.push({
         key: 'new-url',
         label: t('browser.bookmark.add'),
+        icon: <OutlineIcon name="star" inheritColor />,
         onClick: () => openBookmarkCreate('url'),
       });
       items.push({
         key: 'new-folder',
         label: t('browser.bookmark.addFolder'),
+        icon: <OutlineIcon name="folder-plus" variant="rounded" inheritColor />,
         onClick: () => openBookmarkCreate('folder'),
       });
     }
@@ -203,6 +209,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     items.push({
       key: 'manager',
       label: t('browser.bookmark.manage'),
+      icon: <OutlineIcon name="list" inheritColor />,
       onClick: () => setBookmarkManagerOpen(true),
     });
     return items;
@@ -261,17 +268,18 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
             <button
               type="button"
               className="bookmark-manager-disclosure"
+              aria-expanded={!collapsedBookmarkFolderIds.includes(item.id)}
               onClick={() => toggleBookmarkFolderCollapsed(item.id)}
               title={collapsedBookmarkFolderIds.includes(item.id) ? t('browser.bookmark.expandFolder') : t('browser.bookmark.collapseFolder')}
             >
               <span className={`bookmark-manager-disclosure-icon ${collapsedBookmarkFolderIds.includes(item.id) ? '' : 'expanded'}`}>
-                <IconArrowRight size="small" />
+                <OutlineIcon name="chevron-right" inheritColor />
               </span>
             </button>
           ) : (
             <span className="bookmark-manager-disclosure placeholder" aria-hidden="true" />
           )}
-          <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />
+          <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} expanded={!collapsedBookmarkFolderIds.includes(item.id)} />
           <div className="bookmark-manager-body">
             <span className="bookmark-manager-title" title={item.title || item.url || ''}>
               {item.title || item.url || t('browser.bookmark.unnamed')}
@@ -350,6 +358,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     <Modal
       getPopupContainer={getPopupContainer}
       closeOnEsc={false}
+      closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
       title={
         bookmarkEditDraft?.item
           ? (bookmarkEditDraft.kind === 'folder' ? t('browser.bookmark.editFolder') : t('browser.bookmark.editBookmark'))
@@ -376,7 +385,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
             placeholder={t('browser.bookmark.name')}
             onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, title: value } : draft)}
           />
-          <Select
+          <CompactSelect
             getPopupContainer={getPopupContainer}
             optionList={bookmarkParentOptions}
             value={bookmarkEditDraft.parentId == null ? ROOT_BOOKMARK_PARENT_VALUE : String(bookmarkEditDraft.parentId)}
@@ -408,6 +417,7 @@ export default function BrowserBookmarkManagement({ bookmarks, currentPage, owne
     <Modal
       getPopupContainer={getPopupContainer}
       closeOnEsc={false}
+      closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
       title={t('browser.bookmark.manage')}
       visible={bookmarkManagerOpen}
       onCancel={() => setBookmarkManagerOpen(false)}

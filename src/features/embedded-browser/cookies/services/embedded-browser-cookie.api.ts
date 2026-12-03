@@ -18,18 +18,17 @@ export async function fetchEmbeddedBrowserCookies(
 }
 
 export async function removeEmbeddedBrowserCookie(
-  url: string,
-  name: string,
+  id: string,
 ): Promise<void> {
   assertDesktopSupport()
-  return window.electronEmbeddedBrowser.removeCookie(url, name)
+  return window.electronEmbeddedBrowser.removeCookie(id)
 }
 
 export async function removeEmbeddedBrowserCookiesByDomain(
-  domain: string,
+  domain: string, ids: string[],
 ): Promise<void> {
   assertDesktopSupport()
-  return window.electronEmbeddedBrowser.removeCookiesByDomain(domain)
+  return window.electronEmbeddedBrowser.removeCookiesByDomain(domain, ids)
 }
 
 export async function removeAllEmbeddedBrowserCookies(): Promise<void> {

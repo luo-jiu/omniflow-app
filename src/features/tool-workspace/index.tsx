@@ -125,6 +125,7 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
       return;
     }
     initializedLibraryIdRef.current = libraryId;
+    setLibraryMediaRequest(null);
     subtitleTranslation.resetState();
     setWorkspaceState(loadToolWorkspaceState(libraryId));
   }, [libraryId, subtitleTranslation]);

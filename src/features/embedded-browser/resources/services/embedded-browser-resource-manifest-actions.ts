@@ -1,8 +1,8 @@
-import { defaultBrowserFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
   EmbeddedBrowserHlsManifest,
 } from '../../../../../electron/service/embedded-browser/contracts/hls';
+import { isServiceWorkerTimingResource } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import {
   parseHlsManifest as parseEmbeddedBrowserHlsManifest,
 } from '../../../../../electron/service/embedded-browser/cat-catch-port/hls/parser';
@@ -24,6 +24,7 @@ import {
   type EmbeddedBrowserMpdManifest,
 } from '../model/embedded-browser-mpd-manifest';
 import {
+  downloadEmbeddedBrowserCapturedResource,
   downloadEmbeddedBrowserHlsManifest,
   downloadEmbeddedBrowserMpdManifest,
   inspectEmbeddedBrowserCapturedResource,
@@ -32,23 +33,24 @@ import {
 import {
   decodeBase64Text,
   fetchResourceBinaryBase64,
+  isHttpResource,
   withResourceRefererHeader,
 } from './embedded-browser-resource-request';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
-function deriveHlsDownloadFileName(resource: EmbeddedBrowserCapturedResource) {
+function deriveHlsDownloadFileName(resource: EmbeddedBrowserCapturedResource, extension: 'mp4' | 'm3u8' = 'mp4') {
   try {
     const fileName = decodeURIComponent(new URL(resource.url).pathname.split('/').filter(Boolean).pop() || '')
       .replace(/\.(m3u8|m3u)$/i, '')
       .replace(/[\\/:*?"<>|]+/g, '_')
       .trim();
     if (fileName) {
-      return `${fileName}.mp4`;
+      return `${fileName}.${extension}`;
     }
   } catch {
     // Fall through to a stable fallback.
   }
-  return 'hls-media.mp4';
+  return extension === 'mp4' ? 'hls-media.mp4' : 'playlist.m3u8';
 }
 
 function deriveMpdDownloadFileName(resource: EmbeddedBrowserCapturedResource) {
@@ -79,6 +81,20 @@ export function isHlsResource(resource: EmbeddedBrowserCapturedResource) {
   );
 }
 
+export function canSaveOriginalHlsManifest(resource: EmbeddedBrowserCapturedResource) {
+  return isHlsResource(resource) && isHttpResource(resource) && !isServiceWorkerTimingResource(resource)
+    && (!resource.method || resource.method.toUpperCase() === 'GET');
+}
+
+export async function saveOriginalHlsManifest(resource: EmbeddedBrowserCapturedResource) {
+  if (!canSaveOriginalHlsManifest(resource)) return { ok: false, cancelled: false };
+  return downloadEmbeddedBrowserCapturedResource(resource.tabId, {
+    resourceId: resource.id,
+    suggestedFileName: deriveHlsDownloadFileName(resource, 'm3u8'),
+    useSystemSaveDialog: true,
+  });
+}
+
 export function isMpdResource(resource: EmbeddedBrowserCapturedResource) {
   const extension = String(resource.ext || '').toLowerCase();
   const mimeType = String(resource.mimeType || '').toLowerCase();
@@ -98,7 +114,7 @@ async function readManifestResourceText(resource: EmbeddedBrowserCapturedResourc
     }
     return {
       text: decodeBase64Text(extracted.base64),
-      url: resource.url,
+      url: /^https?:/i.test(resource.url) ? resource.url : extracted.pageUrl || resource.url,
     };
   }
 
@@ -106,13 +122,14 @@ async function readManifestResourceText(resource: EmbeddedBrowserCapturedResourc
   if (inspected.status < 200 || inspected.status >= 400) {
     throw new Error(`manifest 请求失败：HTTP ${inspected.status}`);
   }
+  if (inspected.truncated) throw new Error('MANIFEST_SIZE_LIMIT');
   return {
     text: inspected.body,
-    url: inspected.resource.url,
+    url: inspected.finalUrl || inspected.resource.url,
   };
 }
 
-export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResource, writeText = defaultBrowserFeedback.writeText) {
+export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResource) {
   const { text, url } = await readManifestResourceText(resource);
   if (!text.includes('#EXTM3U')) {
     throw new Error('这条资源不像 HLS manifest');
@@ -127,7 +144,6 @@ export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResour
     manifestUrl: resource.url,
   });
   const planText = JSON.stringify(plan, null, 2);
-  await writeText(planText);
   return {
     manifest,
     plan,
@@ -139,13 +155,14 @@ export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResour
   };
 }
 
-export async function saveHlsResourceWithFfmpeg(resource: EmbeddedBrowserCapturedResource) {
+export async function saveHlsResourceWithFfmpeg(resource: EmbeddedBrowserCapturedResource, options: { variantUrl?: string; audioRenditionUrl?: string; outputDirectoryPath?: string; useSystemSaveDialog?: boolean; suggestedFileName?: string } = {}) {
   if (!/^https?:\/\//i.test(resource.url)) {
     throw new Error('当前只支持直接保存网络 m3u8，blob 或页内内存 m3u8 先用“解析 HLS”看下载计划');
   }
   const result = await downloadEmbeddedBrowserHlsManifest(resource.tabId, {
     resourceId: resource.id,
     suggestedFileName: deriveHlsDownloadFileName(resource),
+    ...options,
   });
   if (result.cancelled) {
     return result;
@@ -156,7 +173,7 @@ export async function saveHlsResourceWithFfmpeg(resource: EmbeddedBrowserCapture
   return result;
 }
 
-export async function analyzeMpdResource(resource: EmbeddedBrowserCapturedResource, writeText = defaultBrowserFeedback.writeText) {
+export async function analyzeMpdResource(resource: EmbeddedBrowserCapturedResource) {
   const { text, url } = await readManifestResourceText(resource);
   const manifest = parseEmbeddedBrowserMpdDocument({
     baseUrl: url || resource.url,
@@ -168,7 +185,6 @@ export async function analyzeMpdResource(resource: EmbeddedBrowserCapturedResour
     manifestUrl: resource.url,
   });
   const planText = JSON.stringify(plan, null, 2);
-  await writeText(planText);
   return {
     manifest,
     plan,

@@ -1,6 +1,6 @@
 import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
-import { IconMore } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import type { ContextMenuItem } from '@/components/ui/context-menu';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import { moveBrowserBookmark, type BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
@@ -389,7 +389,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
         return {
           key: `folder:${item.id}`,
           label: <span title={item.title || t('browser.bookmark.unnamedFolder')}>{item.title || t('browser.bookmark.unnamedFolder')}</span>,
-          icon: <span className="bookmark-folder-glyph" aria-hidden="true" />,
+          icon: <BookmarkVisual item={item} />,
           children: buildBookmarkFolderMenuItems(item.children || [], item.id),
           render: renderDraggableItem,
         };
@@ -530,7 +530,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
           }
         }}
       >
-        <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />
+        <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} expanded={folderMenu?.id === item.id} />
         <span className="bookmark-title">{item.title || item.url || t('browser.bookmark.unnamed')}</span>
       </button>
     );
@@ -547,7 +547,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
         <button type="button" className="bookmark-more-btn" title={t('browser.bookmark.more')}
           aria-haspopup="menu" aria-expanded={folderMenu?.id === 'overflow'}
           onClick={event => toggleFolder('overflow', event.currentTarget)}>
-          <IconMore />
+          <OutlineIcon name="more-horizontal" variant="rounded" inheritColor />
         </button>
       )}
     </BookmarkToolbar>

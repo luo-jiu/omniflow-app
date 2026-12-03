@@ -1,158 +1,88 @@
-import { useI18n } from '@/shared/i18n/react';
-import type { MessageKey, Translate } from '@/shared/i18n';
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey } from '@/shared/i18n';
+import OutlineIcon from '@/components/ui/outline-icon';
 import EmbeddedBrowserCookieSettings from '@/features/embedded-browser/cookies/components/EmbeddedBrowserCookieSettings';
 import EmbeddedBrowserPasswordSettings from '@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSettings';
 import EmbeddedBrowserCaptureRuleSettings from '@/features/embedded-browser/resources/components/EmbeddedBrowserCaptureRuleSettings';
 import EmbeddedBrowserExternalToolSettings from '@/features/embedded-browser/external-tools/components/EmbeddedBrowserExternalToolSettings';
 import { BrowserSettingsContent } from './layout-styles';
 
-export type BrowserSettingsSection = 'cookies' | 'passwords' | 'capture-rules' | 'external-tools';
+const panels = {
+  'capture-rules': EmbeddedBrowserCaptureRuleSettings,
+  'external-tools': EmbeddedBrowserExternalToolSettings,
+  cookies: EmbeddedBrowserCookieSettings,
+  passwords: EmbeddedBrowserPasswordSettings,
+};
+
+export type BrowserSettingsSection = keyof typeof panels;
 
 type BrowserSettingsWorkspaceProps = {
   section: BrowserSettingsSection | null;
   onSectionChange: (section: BrowserSettingsSection | null) => void;
 };
 
-type BrowserSettingsCard = {
-  body: MessageKey;
-  chip: MessageKey;
-  section?: BrowserSettingsSection;
+const groups: {
   title: MessageKey;
-};
-
-const browserSettingsCards: BrowserSettingsCard[] = [
+  items: { section: BrowserSettingsSection; icon: React.ReactElement; title: MessageKey; description: MessageKey }[];
+}[] = [
   {
-    chip: 'browser.settings.capture.chip',
-    section: 'capture-rules',
-    title: 'browser.settings.capture.title',
-    body: 'browser.settings.capture.body',
+    title: 'browser.settings.resourcesGroup',
+    items: [
+      { section: 'capture-rules', icon: <OutlineIcon name="activity" inheritColor />, title: 'browser-settings.capture.title', description: 'browser.settings.capture.body' },
+      { section: 'external-tools', icon: <OutlineIcon name="download" variant="rounded" inheritColor />, title: 'browser-settings.external.title', description: 'browser.settings.tools.body' },
+    ],
   },
   {
-    chip: 'browser.settings.tools.chip',
-    section: 'external-tools',
-    title: 'browser.settings.tools.title',
-    body: 'browser.settings.tools.body',
-  },
-  {
-    chip: 'browser.settings.cookies.chip',
-    section: 'cookies',
-    title: 'browser.settings.cookies.title',
-    body: 'browser.settings.cookies.body',
-  },
-  {
-    chip: 'browser.settings.passwords.chip',
-    section: 'passwords',
-    title: 'browser.settings.passwords.title',
-    body: 'browser.settings.passwords.body',
-  },
-  {
-    chip: 'browser.settings.downloads.chip',
-    title: 'browser.settings.downloads.title',
-    body: 'browser.settings.downloads.body',
-  },
-  {
-    chip: 'browser.settings.debug.chip',
-    title: 'browser.settings.debug.title',
-    body: 'browser.settings.debug.body',
+    title: 'browser.settings.privacyGroup',
+    items: [
+      { section: 'cookies', icon: <OutlineIcon name="cookie" inheritColor />, title: 'browser-settings.cookies.title', description: 'browser.settings.cookies.body' },
+      { section: 'passwords', icon: <OutlineIcon name="key" inheritColor />, title: 'browser-settings.passwords.title', description: 'browser.settings.passwords.body' },
+    ],
   },
 ];
 
-function renderSettingsCard(
-  card: BrowserSettingsCard,
-  onSectionChange: BrowserSettingsWorkspaceProps['onSectionChange'],
-  t: Translate,
-) {
-  const interactive = Boolean(card.section);
-  const openSection = () => {
-    if (card.section) {
-      onSectionChange(card.section);
-    }
-  };
-
-  return (
-    <div
-      key={card.title}
-      className={`browser-settings-card ${interactive ? 'browser-settings-card-clickable' : ''}`}
-      onClick={interactive ? openSection : undefined}
-      role={interactive ? 'button' : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      onKeyDown={interactive
-        ? (event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              openSection();
-            }
-          }
-        : undefined}
-    >
-      <span className="browser-settings-chip">{t(card.chip)}</span>
-      <div className="browser-settings-card-title">{t(card.title)}</div>
-      <div className="browser-settings-card-body">{t(card.body)}</div>
-    </div>
-  );
-}
-
-const BrowserSettingsWorkspace: React.FC<BrowserSettingsWorkspaceProps> = ({
-  section,
-  onSectionChange,
-}) => {
+export default function BrowserSettingsWorkspace({ section, onSectionChange }: BrowserSettingsWorkspaceProps) {
   const { t } = useI18n();
-  const handleBack = React.useCallback(() => {
-    onSectionChange(null);
-  }, [onSectionChange]);
-
-  if (section === 'cookies') {
-    return (
-      <BrowserSettingsContent>
-        <EmbeddedBrowserCookieSettings onBack={handleBack} />
-      </BrowserSettingsContent>
-    );
-  }
-
-  if (section === 'passwords') {
-    return (
-      <BrowserSettingsContent>
-        <EmbeddedBrowserPasswordSettings onBack={handleBack} />
-      </BrowserSettingsContent>
-    );
-  }
-
-  if (section === 'capture-rules') {
-    return (
-      <BrowserSettingsContent>
-        <EmbeddedBrowserCaptureRuleSettings onBack={handleBack} />
-      </BrowserSettingsContent>
-    );
-  }
-
-  if (section === 'external-tools') {
-    return (
-      <BrowserSettingsContent>
-        <EmbeddedBrowserExternalToolSettings onBack={handleBack} />
-      </BrowserSettingsContent>
-    );
-  }
+  const previousSection = React.useRef(section);
+  const page = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (previousSection.current !== section) {
+      const selector = section ? 'button' : `[data-section="${previousSection.current}"]`;
+      page.current?.querySelector<HTMLButtonElement>(selector)?.focus();
+    }
+    previousSection.current = section;
+  }, [section]);
+  const handleBack = React.useCallback(() => onSectionChange(null), [onSectionChange]);
+  const Panel = section && panels[section];
 
   return (
-    <BrowserSettingsContent>
-      <div className="browser-settings-hero">
-        <span className="browser-settings-eyebrow">{t('browser.settings.eyebrow')}</span>
-        <div className="browser-settings-intro">
-          <div className="browser-settings-title">{t('browser.settings.heading')}</div>
-          <div className="browser-settings-description">
-            {t('browser.settings.description')}
-          </div>
+    <BrowserSettingsContent key={section ?? 'home'}>
+      {Panel ? (
+        <div ref={page} className="browser-settings-panel"><Panel onBack={handleBack} /></div>
+      ) : (
+        <div ref={page} className="browser-settings-home">
+          <h1 className="browser-settings-title">{t('browser.settings.heading')}</h1>
+          {groups.map(group => (
+            <section className="browser-settings-group" key={group.title}>
+              <h2>{t(group.title)}</h2>
+              <div className="browser-settings-list">
+                {group.items.map(item => (
+                  <button key={item.section} type="button" className="browser-settings-card"
+                    data-section={item.section} onClick={() => onSectionChange(item.section)}>
+                    <span className="browser-settings-glyph">{item.icon}</span>
+                    <span className="browser-settings-copy">
+                      <span className="browser-settings-card-title">{t(item.title)}</span>
+                      <span className="browser-settings-card-body">{t(item.description)}</span>
+                    </span>
+                    <OutlineIcon name="chevron-right" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
         </div>
-      </div>
-      <div className="browser-settings-grid">
-        {browserSettingsCards.map((card) => renderSettingsCard(card, onSectionChange, t))}
-      </div>
-      <div className="browser-settings-footer">
-        {t('browser.settings.footer')}
-      </div>
+      )}
     </BrowserSettingsContent>
   );
-};
-
-export default BrowserSettingsWorkspace;
+}

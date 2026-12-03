@@ -27,6 +27,7 @@ export type EmbeddedBrowserHlsLocalTrackMergeEvent = HlsLocalDownloadEvent & {
 export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
   audio: HlsLocalTrack
   ffmpegPath?: string
+  fragmentIndexes?: number[]
   onEvent?: (event: EmbeddedBrowserHlsLocalTrackMergeEvent) => void
   onProgress?: (payload: {
     processedSeconds?: number
@@ -48,7 +49,11 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
     audio: { bytesReceived: 0, completedFragments: 0 },
     video: { bytesReceived: 0, completedFragments: 0 },
   }
+  const failures: Record<'audio' | 'video', number[]> = { audio: [], video: [] }
   const forwardTrackEvent = (track: 'audio' | 'video') => (event: HlsLocalDownloadEvent) => {
+    if (event.failedFragments) {
+      failures[track] = event.failedFragments.map(index => track === 'audio' ? index + input.video.plan.fragmentCount : index)
+    }
     const progress = progressByTrack[track]
     if (typeof event.bytesReceived === 'number') progress.bytesReceived = event.bytesReceived
     if (typeof event.bytesTotal === 'number') progress.bytesTotal = event.bytesTotal
@@ -63,6 +68,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
     )
     input.onEvent?.({
       ...event,
+      failedFragments: failures.video.length || failures.audio.length ? [...failures.video, ...failures.audio] : undefined,
       bytesReceived: audioProgress.bytesReceived + videoProgress.bytesReceived,
       bytesTotal: hasCompleteByteTotals
         ? audioProgress.bytesTotal! + videoProgress.bytesTotal!
@@ -89,6 +95,8 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
   const downloads = [
     defaultHlsTaskExecutor.downloadToLocalWorkDirectory({
       fetch: input.video.fetch,
+      fragmentIndexes: input.fragmentIndexes?.filter(index => index < input.video.plan.fragmentCount),
+      requireAllFragments: true,
       onEvent: forwardTrackEvent('video'),
       plan: input.video.plan,
       preprocessFragments: true,
@@ -97,6 +105,8 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
     }),
     defaultHlsTaskExecutor.downloadToLocalWorkDirectory({
       fetch: input.audio.fetch,
+      fragmentIndexes: input.fragmentIndexes?.filter(index => index >= input.video.plan.fragmentCount).map(index => index - input.video.plan.fragmentCount),
+      requireAllFragments: true,
       onEvent: forwardTrackEvent('audio'),
       plan: input.audio.plan,
       preprocessFragments: true,

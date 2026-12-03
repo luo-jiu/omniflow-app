@@ -29,6 +29,8 @@ export type EmbeddedBrowserManifestDownloadResult = {
 }
 
 export type EmbeddedBrowserManifestTrackMergeRequest = {
+  audioOffset?: number
+  videoOffset?: number
   audioHeaders?: Record<string, string>
   audioManifestUrl: string
   durationSeconds?: number
@@ -126,16 +128,18 @@ export function buildEmbeddedBrowserManifestTrackMergeArgs(request: EmbeddedBrow
     ...videoHeaderArgs,
     '-progress',
     'pipe:1',
+    ...(request.videoOffset ? ['-itsoffset', String(request.videoOffset)] : []),
     '-i',
     request.videoManifestUrl,
     ...inputPolicyArgs,
     ...audioHeaderArgs,
+    ...(request.audioOffset ? ['-itsoffset', String(request.audioOffset)] : []),
     '-i',
     request.audioManifestUrl,
     '-map',
-    '0:v:0?',
+    '0:v:0',
     '-map',
-    '1:a:0?',
+    '1:a:0',
     '-c',
     'copy',
     '-movflags',

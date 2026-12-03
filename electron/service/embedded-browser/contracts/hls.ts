@@ -29,6 +29,7 @@ export type EmbeddedBrowserHlsMap = {
 }
 
 export type EmbeddedBrowserHlsSegment = {
+  programDateTimeSeconds?: number
   byteRange?: EmbeddedBrowserHlsByteRange
   discontinuitySequence: number
   duration: number
@@ -106,6 +107,7 @@ export type EmbeddedBrowserHlsDownloadMapRef = {
 }
 
 export type EmbeddedBrowserHlsDownloadFragment = {
+  programDateTimeSeconds?: number
   byteRange?: EmbeddedBrowserHlsByteRange
   discontinuitySequence: number
   duration: number

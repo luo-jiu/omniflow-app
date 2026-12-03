@@ -1,3 +1,5 @@
+import { useI18n } from '@/shared/i18n/react'
+import { releaseAfterStagedUpload } from '../services/staged-upload-lifetime'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 
@@ -12,6 +14,7 @@ import {
   cleanupTempImportPath,
   createTempImportDirectory,
   getTempImportFileInfo,
+  revealStagedMediaOutput,
 } from '../services/resource-import-file.api'
 
 type FileWithPath = File & { path: string }
@@ -35,6 +38,7 @@ function toUploadFile(input: {
 }
 
 export function useResourceImportToLibrary(input: UseResourceImportToLibraryInput) {
+  const { t } = useI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
   const { libraryId, onImportSuccess } = input
   const [importingOutputPath, setImportingOutputPath] = React.useState<string | null>(null)
@@ -54,15 +58,14 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
   const importOutputToLibrary = React.useCallback(async (
     outputPath: string,
     targetFolder: { id: number; pathLabel: string },
-    actionName: string,
+    stagingDirectory: string,
   ) => {
     const normalizedOutputPath = String(outputPath || '').trim()
-    if (!normalizedOutputPath) {
-      throw new Error('缺少可导入的输出文件')
-    }
-
+    const release = () => { void cleanupTaskTempImportDirectory(stagingDirectory) }
+    let queued = false
     setImportingOutputPath(normalizedOutputPath)
     try {
+      if (!normalizedOutputPath) throw new Error(t('media.tool.outputMissing'))
       const fileInfo = await getTempImportFileInfo(normalizedOutputPath)
       const file = toUploadFile({
         name: fileInfo.name,
@@ -76,28 +79,32 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
         relativePath: fileInfo.name,
       })
       const batch = uploadManager.createBatch([createUploadTaskInput(file, target)])
+      queued = true
+      releaseAfterStagedUpload(uploadManager, batch.taskIds[0], release)
       const terminal = await resolveUploadBatchTerminal(batch)
       if (terminal !== 'completed') {
-        throw new Error(`已完成${actionName}，但导入到资源库失败`)
+        throw new Error(t(terminal === 'cancelled' ? 'media.tool.importCancelled' : 'media.tool.importRetry'))
       }
 
-      await cleanupTempImportPath(normalizedOutputPath).catch(() => false)
-      const outputDirectoryPath = normalizedOutputPath.replace(/[\\/][^\\/]+$/, '')
-      if (outputDirectoryPath && outputDirectoryPath !== normalizedOutputPath) {
-        await cleanupTempImportPath(outputDirectoryPath).catch(() => false)
-      }
       try {
         await onImportSuccess?.({ parentId: targetFolder.id })
       } catch (error: any) {
-        Toast.warning(error?.message || '目录刷新失败，请稍后手动刷新目录树')
+        Toast.warning(error?.message || t('media.tool.refreshFailed'))
       }
-      Toast.success(`已完成${actionName}，已导入资源库`)
+      Toast.success(t('media.tool.imported'))
+    } catch (error) {
+      if (!queued && normalizedOutputPath) {
+        const revealed = await revealStagedMediaOutput(normalizedOutputPath).catch(() => false)
+        if (revealed) throw new Error(t('media.tool.importRetained', { path: normalizedOutputPath }))
+      }
+      throw error
     } finally {
+      if (!normalizedOutputPath) release()
       setImportingOutputPath((current) => (
         current === normalizedOutputPath ? null : current
       ))
     }
-  }, [Toast, libraryId, onImportSuccess])
+  }, [Toast, cleanupTaskTempImportDirectory, libraryId, onImportSuccess, t])
 
   return {
     cleanupTaskTempImportDirectory,

@@ -9,42 +9,39 @@
 // @ts-nocheck
 export function embeddedBrowserPageProbeHostApiBody() {
   globalScope.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__ = {
-    clearCatchMediaCache() {
-      return msePageAdapter.clear()
+    bindCaptureTransport(prefix: string) {
+      if (captureTransport.prefix === prefix) return
+      captureTransport.prefix = prefix
+      msePageAdapter?.publishTracks()
     },
-    downloadCatchMedia() {
-      return msePageAdapter.download()
+    clearSavedMseTracks(tracks, force = false) {
+      return msePageAdapter?.clearSavedTracks(tracks, force)
     },
-    drainResource(resourceKey: string) {
-      const normalizedResourceKey = String(resourceKey || '')
-      return normalizedResourceKey.startsWith('mse-stream:')
-        ? msePageAdapter.drainResource(normalizedResourceKey)
-        : null
+    clearCatchMediaCache(groupId?: string) {
+      return msePageAdapter?.clear(groupId)
     },
     exportResource(resourceKey: string) {
       const normalizedResourceKey = String(resourceKey || '')
       return normalizedResourceKey.startsWith('mse-stream:')
-        ? msePageAdapter.exportResource(normalizedResourceKey)
+        ? msePageAdapter?.exportResource(normalizedResourceKey)
         : false
     },
     getCatchToolkitState() {
-      return msePageAdapter.getState()
+      return msePageAdapter?.getState()
     },
     installedAt: Date.now(),
-    openResource(resourceKey: string) {
-      const normalizedResourceKey = String(resourceKey || '')
-      return normalizedResourceKey.startsWith('mse-stream:')
-        ? msePageAdapter.openResource(normalizedResourceKey)
-        : false
+    openResource() {
+      // Buffered media is presented by the host in the visible guest document.
+      return false
     },
     readResource(resourceKey: string) {
       const normalizedResourceKey = String(resourceKey || '')
       return normalizedResourceKey.startsWith('mse-stream:')
-        ? msePageAdapter.readResource(normalizedResourceKey)
+        ? msePageAdapter?.readResource(normalizedResourceKey)
         : Promise.resolve(null)
     },
     restartCatchMediaCapture() {
-      return msePageAdapter.restart()
+      return msePageAdapter?.restart()
     },
     seen,
     updateCatchToolkitState(payload: Partial<ProbeCatchToolkitState>) {
@@ -61,7 +58,7 @@ export function embeddedBrowserPageProbeHostApiBody() {
       for (const key of ['manualFileName', 'regexRule', 'selectorRule'] as const) {
         if (typeof payload[key] === 'string') catchToolkitProjection[key] = payload[key]
       }
-      return msePageAdapter.getState()
+      return msePageAdapter?.getState()
     },
   }
 }

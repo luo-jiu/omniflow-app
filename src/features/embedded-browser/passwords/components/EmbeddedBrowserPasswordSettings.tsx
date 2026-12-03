@@ -1,14 +1,19 @@
 import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { Input, Modal, Spin } from '@douyinfe/semi-ui'
-import { IconArrowLeft, IconChevronDown, IconChevronRight, IconDelete, IconSearch } from '@douyinfe/semi-icons'
-import styled from 'styled-components'
-import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
+import { Input, Spin } from '@douyinfe/semi-ui'
+import OutlineIcon from '@/components/ui/outline-icon'
+import { CompactModal } from '@/components/ui/compact-modal'
+import { useWorkspaceModalHost } from '@/components/ui/use-workspace-modal-host'
+import { BrowserSettingsLoadError } from '../../components/BrowserSettingsLoadError'
+import { BrowserSiteSettings } from '../../components/browser-site-settings-styles'
 import {
   deleteAllSavedPasswords,
+  deleteSitePasswords,
   deleteSavedPassword,
   fetchSavedPasswords,
+  fetchIgnoredPasswordDomains,
+  allowPasswordSaving,
   getDecryptedPassword,
   groupPasswordsByDomain,
   type EmbeddedBrowserPasswordDomainGroup,
@@ -23,10 +28,16 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
   const { toast: Toast } = useBrowserWindowFeedback();
   const [groups, setGroups] = React.useState<EmbeddedBrowserPasswordDomainGroup[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [loadFailed, setLoadFailed] = React.useState(false)
+  const [ignoredDomains, setIgnoredDomains] = React.useState<string[]>([])
   const [searchText, setSearchText] = React.useState('')
   const [expandedDomains, setExpandedDomains] = React.useState<Set<string>>(new Set())
   const [clearAllConfirmVisible, setClearAllConfirmVisible] = React.useState(false)
+  const [removal, setRemoval] = React.useState<{ domain: string; ids: string[]; matched: number } | null>(null)
   const [operating, setOperating] = React.useState(false)
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const siteDialogHost = useWorkspaceModalHost(Boolean(removal), () => { if (!operating) setRemoval(null) }, !operating, rootRef.current?.ownerDocument)
+  const clearDialogHost = useWorkspaceModalHost(clearAllConfirmVisible, () => { if (!operating) setClearAllConfirmVisible(false) }, !operating, rootRef.current?.ownerDocument)
   const [revealedPasswords, setRevealedPasswords] = React.useState<Map<string, string>>(new Map())
   const revealTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
@@ -56,22 +67,46 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     }
   }, [])
 
+  const latestRead = React.useRef<symbol>()
   const loadPasswords = React.useCallback(async () => {
+    const request = Symbol()
+    latestRead.current = request
     setLoading(true)
+    setLoadFailed(false)
     try {
-      const entries = await fetchSavedPasswords()
+      const [entries, ignored] = await Promise.all([fetchSavedPasswords(), fetchIgnoredPasswordDomains()])
+      if (latestRead.current !== request) return
       setGroups(groupPasswordsByDomain(entries))
+      setIgnoredDomains(ignored)
     } catch {
-      Toast.error(feedbackText('browser-settings.passwords.loadFailed'))
+      if (latestRead.current !== request) return
+      setGroups([])
+      setIgnoredDomains([])
+      setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (latestRead.current === request) setLoading(false)
     }
-  }, [feedbackText, Toast])
+  }, [])
 
   React.useEffect(() => {
     void loadPasswords()
+    return () => { latestRead.current = undefined }
   }, [loadPasswords])
 
+  const restoreSaving = async (domain: string) => {
+    setOperating(true)
+    try {
+      await allowPasswordSaving(domain)
+      await loadPasswords()
+      Toast.success(feedbackText('browser-settings.passwords.allowSuccess', { domain }))
+    } catch {
+      Toast.error(feedbackText('browser-settings.passwords.allowFailed'))
+    } finally {
+      setOperating(false)
+    }
+  }
+
+  const visibleIgnoredDomains = ignoredDomains.filter(domain => domain.includes(debouncedSearch))
   const filteredGroups = React.useMemo(() => {
     if (!debouncedSearch) {
       return groups
@@ -136,22 +171,27 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
     }
   }, [feedbackText, Toast, loadPasswords])
 
-  const handleDeleteDomain = React.useCallback(async (domain: string) => {
-    const group = groups.find((g) => g.domain === domain)
-    if (!group) return
+  const handleDeleteDomain = async () => {
+    if (!removal) return
     setOperating(true)
     try {
-      for (const entry of group.passwords) {
-        await deleteSavedPassword(entry.id)
+      await deleteSitePasswords(removal.domain, removal.ids)
+      setRemoval(null)
+      for (const id of removal.ids) {
+        clearTimeout(revealTimersRef.current.get(id))
+        revealTimersRef.current.delete(id)
       }
-      Toast.success(feedbackText('browser-settings.passwords.domainDeleted', { domain }))
+      setRevealedPasswords(current => {
+        const next = new Map(current)
+        for (const id of removal.ids) next.delete(id)
+        return next
+      })
+      Toast.success(feedbackText('browser-settings.passwords.domainDeleted', { domain: removal.domain }))
       await loadPasswords()
     } catch {
       Toast.error(feedbackText('browser-settings.passwords.deleteFailed'))
-    } finally {
-      setOperating(false)
-    }
-  }, [feedbackText, Toast, groups, loadPasswords])
+    } finally { setOperating(false) }
+  }
 
   const handleClearAll = React.useCallback(async () => {
     setOperating(true)
@@ -206,118 +246,112 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
   }, [feedbackText, Toast, revealedPasswords])
 
   return (
-    <PasswordSettingsContainer>
-      <div className="pwd-header">
-        <div className="pwd-header-left">
+    <BrowserSiteSettings ref={rootRef}>
+      <header className="site-header">
+        <div className="site-heading">
           <button
             type="button"
-            className="pwd-back-btn"
+            className="site-back"
             onClick={onBack}
             aria-label={t('browser-settings.shared.back')}
           >
-            <IconArrowLeft size="large" />
+            <OutlineIcon name="back" inheritColor />
           </button>
-          <div className="pwd-header-title">{t('browser-settings.passwords.title')}</div>
-          {!loading && (
-            <span className="pwd-header-count">{t('browser-settings.passwords.count', { count: totalCount })}</span>
-          )}
+          <div className="site-heading-text">
+            <h1>{t('browser-settings.passwords.title')}</h1>
+            {!loading && !loadFailed && (
+              <span className="site-total">{t('browser-settings.passwords.count', { count: totalCount })}</span>
+            )}
+          </div>
+        </div>
+        <div className="site-search">
+          <Input
+            prefix={<OutlineIcon name="search" variant="rounded" inheritColor />}
+            clearIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
+            placeholder={t('browser-settings.passwords.search')}
+            aria-label={t('browser-settings.passwords.search')}
+            value={searchText}
+            onChange={(v) => setSearchText(v)}
+            showClear
+          />
         </div>
         <button
           type="button"
-          className="pwd-clear-all-btn"
+          className="site-clear"
           onClick={() => setClearAllConfirmVisible(true)}
           disabled={operating || totalCount === 0}
         >
           {t('browser-settings.passwords.clearAll')}
         </button>
-      </div>
+      </header>
 
-      <div className="pwd-search">
-        <Input
-          prefix={<IconSearch />}
-          placeholder={t('browser-settings.passwords.search')}
-          aria-label={t('browser-settings.passwords.search')}
-          value={searchText}
-          onChange={(v) => setSearchText(v)}
-          showClear
-          size="large"
-        />
-      </div>
-
-      <div className="pwd-list">
+      <div className="site-list">
         {loading ? (
-          <div className="pwd-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
-            <Spin size="large" />
+          <div className="site-empty" role="status" aria-label={t('browser-settings.shared.loading')}>
+            <Spin size="small" indicator={<OutlineIcon name="loading" inheritColor />} />
           </div>
-        ) : filteredGroups.length === 0 ? (
-          <div className="pwd-empty">
-            <div className="pwd-empty-text">
+        ) : loadFailed ? (
+          <div className="site-empty"><BrowserSettingsLoadError message={t('browser-settings.passwords.loadFailed')} onRetry={loadPasswords} /></div>
+        ) : filteredGroups.length === 0 && visibleIgnoredDomains.length === 0 ? (
+          <div className="site-empty">
+            <div className="site-empty-text">
               {debouncedSearch ? t('browser-settings.passwords.noMatch') : t('browser-settings.passwords.empty')}
             </div>
           </div>
         ) : (
           filteredGroups.map((group) => {
+            const all = groups.find(item => item.domain === group.domain)!
             const isExpanded = expandedDomains.has(group.domain)
             return (
-              <div key={group.domain} className="pwd-domain-group">
-                <div
-                  className="pwd-domain-row"
-                  aria-expanded={isExpanded}
-                  onClick={() => toggleDomain(group.domain)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      toggleDomain(group.domain)
-                    }
-                  }}
-                >
-                  <span className="pwd-domain-chevron">
-                    {isExpanded ? <IconChevronDown size="small" /> : <IconChevronRight size="small" />}
-                  </span>
-                  <span className="pwd-domain-name">{group.domain}</span>
-                  <span className="pwd-domain-count">{t('browser-settings.passwords.domainCount', { count: group.passwordCount })}</span>
+              <div key={group.domain} className="site-group">
+                <div className="site-domain">
+                  <button className="site-domain-toggle" type="button"
+                    aria-expanded={isExpanded} onClick={() => toggleDomain(group.domain)}>
+                    <span className="site-chevron">
+                      <OutlineIcon name={isExpanded ? 'chevron-down' : 'chevron-right'} inheritColor />
+                    </span>
+                    <span className="site-domain-name">{group.domain}</span>
+                    <span className="site-domain-count">{all.passwordCount === group.passwordCount ? t('browser-settings.passwords.domainCount', { count: group.passwordCount }) : t('browser-settings.passwords.matches', { matched: group.passwordCount, total: all.passwordCount })}</span>
+                  </button>
                   <button
                     type="button"
-                    className="pwd-domain-delete-btn"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void handleDeleteDomain(group.domain)
+                    className="site-delete"
+                    onClick={() => {
+                      setRemoval({ domain: group.domain, ids: all.passwords.map(entry => entry.id), matched: group.passwordCount })
                     }}
                     disabled={operating}
                     title={t('browser-settings.passwords.deleteDomain', { domain: group.domain })}
                     aria-label={t('browser-settings.passwords.deleteDomain', { domain: group.domain })}
                   >
-                    <IconDelete size="small" />
+                    <OutlineIcon name="trash" variant="rounded" inheritColor />
                   </button>
                 </div>
                 {isExpanded && (
-                  <div className="pwd-items">
+                  <div className="site-items">
                     {group.passwords.map((entry) => {
                       const revealed = revealedPasswords.get(entry.id)
                       return (
-                        <div key={entry.id} className="pwd-item-row">
+                        <div key={entry.id} className="site-item pwd-item">
                           <span className="pwd-item-username">{entry.username}</span>
                           <span className="pwd-item-password">
                             {revealed != null ? revealed : '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'}
                           </span>
                           <button
                             type="button"
-                            className="pwd-item-reveal-btn"
+                            className="site-link"
                             onClick={() => handleRevealPassword(entry.id)}
                           >
                             {revealed != null ? t('browser-settings.passwords.hide') : t('browser-settings.passwords.reveal')}
                           </button>
                           <button
                             type="button"
-                            className="pwd-item-delete-btn"
+                            className="site-delete"
                             onClick={() => handleDeletePassword(entry.id)}
                             disabled={operating}
                             title={t('browser-settings.passwords.deleteOne')}
                             aria-label={t('browser-settings.passwords.deleteOne')}
                           >
-                            <IconDelete size="small" />
+                            <OutlineIcon name="trash" variant="rounded" inheritColor />
                           </button>
                         </div>
                       )
@@ -328,320 +362,45 @@ export default function EmbeddedBrowserPasswordSettings({ onBack }: EmbeddedBrow
             )
           })
         )}
+        {!loading && visibleIgnoredDomains.length > 0 && <section aria-label={t('browser-settings.passwords.ignoredSites')}>
+          <h2 className="pwd-ignored-title">{t('browser-settings.passwords.ignoredSites')}</h2>
+          {visibleIgnoredDomains.map(domain => <div className="site-item pwd-ignored-item" key={domain}>
+            <span className="site-domain-name">{domain}</span>
+            <button type="button" className="site-link" disabled={operating}
+              aria-label={t('browser-settings.passwords.allowSite', { domain })} onClick={() => restoreSaving(domain)}>
+              {t('browser-settings.passwords.allowSaving')}
+            </button>
+          </div>)}
+        </section>}
       </div>
 
-      <Modal
+      {removal && <CompactModal {...siteDialogHost} visible centered className="app-compact-confirm" width="min(380px, calc(100% - 24px))"
+        closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
+        title={t('browser-settings.passwords.removeSiteTitle', { domain: removal.domain })}
+        maskClosable={false} closable={!operating} cancelButtonProps={{ disabled: operating }}
+        confirmLoading={operating} onOk={handleDeleteDomain}
+        okButtonProps={{ type: 'danger' }} okText={t('browser-settings.shared.clear')} cancelText={t('common.cancel')}>
+        {t('browser-settings.passwords.removeSiteScope', { matched: removal.matched, total: removal.ids.length })}
+      </CompactModal>}
+      <CompactModal
+        closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
+        {...clearDialogHost}
         title={t('browser-settings.passwords.clearAll')}
         visible={clearAllConfirmVisible}
         onOk={handleClearAll}
-        onCancel={() => setClearAllConfirmVisible(false)}
+        closable={!operating}
+        cancelButtonProps={{ disabled: operating }}
         confirmLoading={operating}
         okText={t('browser-settings.shared.clear')}
-        okButtonProps={{ type: 'danger' } as any}
+        okButtonProps={{ type: 'danger' }}
         cancelText={t('common.cancel')}
         maskClosable={false}
         centered
-        width={480}
       >
-        <p style={{ fontSize: 16, lineHeight: 1.6, margin: 0 }}>
+        <p>
           {t('browser-settings.passwords.clearConfirm')}
         </p>
-      </Modal>
-    </PasswordSettingsContainer>
+      </CompactModal>
+    </BrowserSiteSettings>
   )
 }
-
-const PasswordSettingsContainer = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  height: 100%;
-  min-height: 0;
-
-  .pwd-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-shrink: 0;
-  }
-
-  .pwd-header-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .pwd-back-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 8px;
-    border: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
-    color: var(--app-text);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: border-color 0.15s;
-
-    &:hover {
-      border-color: var(--semi-color-primary);
-    }
-  }
-
-  .pwd-header-title {
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--app-text);
-    line-height: 1.3;
-    white-space: nowrap;
-  }
-
-  .pwd-header-count {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .pwd-clear-all-btn {
-    height: 40px;
-    padding: 0 18px;
-    border-radius: 8px;
-    border: 1px solid var(--semi-color-danger);
-    background: transparent;
-    color: var(--semi-color-danger);
-    font-size: 16px;
-    font-weight: 600;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s, color 0.15s;
-
-    &:hover:not(:disabled) {
-      background: var(--semi-color-danger);
-      color: #fff;
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-  }
-
-  .pwd-search {
-    flex-shrink: 0;
-
-    .semi-input-wrapper {
-      height: 40px;
-      font-size: 16px;
-      border-radius: 8px;
-    }
-  }
-
-  .pwd-list {
-    ${workspaceScrollbarStyles}
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    border: 1px solid var(--app-border);
-    border-radius: 10px;
-    background: var(--app-bg-elevated);
-  }
-
-  .pwd-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 200px;
-  }
-
-  .pwd-empty-text {
-    font-size: 16px;
-    color: var(--app-text-muted);
-  }
-
-  .pwd-domain-group {
-    &:not(:last-child) {
-      border-bottom: 1px solid var(--app-border);
-    }
-  }
-
-  .pwd-domain-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 16px;
-    cursor: pointer;
-    user-select: none;
-    transition: background 0.1s;
-
-    &:hover {
-      background: color-mix(in srgb, var(--app-bg-elevated) 80%, var(--semi-color-fill-0) 20%);
-    }
-  }
-
-  .pwd-domain-chevron {
-    display: inline-flex;
-    align-items: center;
-    color: var(--app-text-muted);
-    flex-shrink: 0;
-  }
-
-  .pwd-domain-name {
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--app-text);
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .pwd-domain-count {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    flex-shrink: 0;
-    margin-left: auto;
-  }
-
-  .pwd-domain-delete-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--app-text-muted);
-    cursor: pointer;
-    flex-shrink: 0;
-    opacity: 0;
-    transition: opacity 0.15s, color 0.15s, background 0.15s;
-
-    .pwd-domain-row:hover & {
-      opacity: 1;
-    }
-
-    &:hover {
-      color: var(--semi-color-danger);
-      background: color-mix(in srgb, transparent 88%, var(--semi-color-danger) 12%);
-    }
-
-    &:disabled {
-      opacity: 0.3;
-      cursor: not-allowed;
-    }
-  }
-
-  .pwd-items {
-    border-top: 1px solid var(--app-border);
-    background: var(--app-bg);
-  }
-
-  .pwd-item-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 16px 10px 44px;
-    transition: background 0.1s;
-
-    &:hover {
-      background: color-mix(in srgb, var(--app-bg) 80%, var(--semi-color-fill-0) 20%);
-    }
-
-    &:not(:last-child) {
-      border-bottom: 1px solid color-mix(in srgb, var(--app-border) 50%, transparent 50%);
-    }
-  }
-
-  .pwd-item-username {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--app-text);
-    min-width: 100px;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .pwd-item-password {
-    font-size: 16px;
-    color: var(--app-text-muted);
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: 'SF Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
-    user-select: text;
-  }
-
-  .pwd-item-reveal-btn {
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--app-border);
-    background: transparent;
-    color: var(--semi-color-primary);
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: border-color 0.15s, background 0.15s;
-
-    &:hover {
-      border-color: var(--semi-color-primary);
-      background: color-mix(in srgb, transparent 92%, var(--semi-color-primary) 8%);
-    }
-  }
-
-  .pwd-item-delete-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--app-text-muted);
-    cursor: pointer;
-    flex-shrink: 0;
-    opacity: 0;
-    transition: opacity 0.15s, color 0.15s, background 0.15s;
-
-    .pwd-item-row:hover & {
-      opacity: 1;
-    }
-
-    &:hover {
-      color: var(--semi-color-danger);
-      background: color-mix(in srgb, transparent 88%, var(--semi-color-danger) 12%);
-    }
-
-    &:disabled {
-      opacity: 0.3;
-      cursor: not-allowed;
-    }
-  }
-
-  @media (max-width: 1040px) {
-    .pwd-header-title {
-      font-size: 20px;
-    }
-
-    .pwd-item-row {
-      padding-left: 36px;
-    }
-
-    .pwd-item-username {
-      max-width: 140px;
-    }
-  }
-`

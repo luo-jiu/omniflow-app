@@ -1,13 +1,20 @@
+import { DEFAULT_LOCALE, getTranslator } from '../../src/shared/i18n'
+import { fetchUncapturedHlsPreviewUrl, HlsPreviewSessions } from './embedded-browser/processing/hls-preview'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window'
+import { bindGoogleSignInRefusal } from './embeddedBrowserGoogleSignIn'
+import { openEmbeddedBrowserSiteInChrome } from '../platform/openInChrome'
 import { EmbeddedBrowserTabOwners } from './embeddedBrowserTabOwners'
 import { ownsWorkspaceLibrary } from './workspaceLibraryRoute'
 import { EmbeddedBrowserViewHosts } from './embeddedBrowserViewHosts'
 import os from 'node:os'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
+import { access, appendFile, copyFile, mkdir, mkdtemp, readFile, rm, rmdir, stat, truncate } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, shell, webContents, WebContentsView, type WebFrameMain } from 'electron'
+import { discoverFfprobe } from './ffmpegRuntime'
+import { resolveTempImportStagingRoot } from './stagedFilePolicy'
 import { runtimeLogger } from '../runtimeLogger'
 import type { EmbeddedBrowserStagePageDragRequest } from '@/features/file-transfer/model/browser-drag-transfer'
 import type {
@@ -30,20 +37,19 @@ import {
   removeEmbeddedBrowserCookie,
   removeEmbeddedBrowserCookiesByDomain,
 } from './embeddedBrowserCookieService'
+import { bindEmbeddedBrowserCredentialPage, switchEmbeddedBrowserAccount } from './embeddedBrowserCredentialPage'
 import type { EmbeddedBrowserCapturedCredentialEvent } from './embeddedBrowserPasswordTypes'
 import {
   addEmbeddedBrowserBlacklistedDomain,
-  cacheEmbeddedBrowserCredential,
-  consumeEmbeddedBrowserCachedCredential,
-  decryptEmbeddedBrowserPasswordForAutoFill,
   deleteAllEmbeddedBrowserPasswords,
   deleteEmbeddedBrowserPassword,
+  deleteEmbeddedBrowserSitePasswords,
   getEmbeddedBrowserDecryptedPassword,
-  getEmbeddedBrowserPasswordsForDomain,
-  hasEmbeddedBrowserMatchingPassword,
   isEmbeddedBrowserBlacklistedDomain,
+  listEmbeddedBrowserBlacklistedDomains,
+  removeEmbeddedBrowserBlacklistedDomain,
   listEmbeddedBrowserPasswords,
-  saveEmbeddedBrowserPassword,
+  saveCapturedBrowserPassword,
 } from './embeddedBrowserPasswordService'
 import {
   type EmbeddedBrowserBounds,
@@ -98,7 +104,6 @@ import {
   type EmbeddedBrowserPendingOpenFile,
 } from './embeddedBrowserOpenFileFlow'
 import {
-  drainEmbeddedBrowserMseResourceFromPage,
   extractEmbeddedBrowserResourceFromPage,
   runEmbeddedBrowserResourcePreview,
   runEmbeddedBrowserResourceProbeAction,
@@ -140,13 +145,14 @@ import {
   resolveHlsCapturedMediaPlan,
   resolveHlsLiveParentVariableList,
   resolveHlsManifestAuthority,
-  resolveHlsTrackParentVariableList,
   resolveHlsTrackAuthorities,
 } from './embedded-browser/integrations/hls-manifest-authority'
 import {
   createEmbeddedBrowserView as createEmbeddedBrowserManagedView,
   installEmbeddedBrowserResourceProbe,
+  suspendEmbeddedBrowserResourceProbe,
 } from './embeddedBrowserViewLifecycle'
+import { bindServiceWorkerTiming } from './embedded-browser/capture/adapters/service-worker-timing'
 import { EmbeddedBrowserCaptureRuntime } from './embedded-browser/orchestration/embedded-browser-capture-runtime'
 import {
   compileOmniFlowCaptureSettings,
@@ -155,6 +161,8 @@ import type {
   ResourceStateChange,
   ResourceStateSnapshot,
 } from './embedded-browser/contracts/captured-resource'
+import { isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
+import { mergeCapturedNetworkTracks } from './embedded-browser/processing/captured-network-track-merge'
 import type { ExternalToolKey } from './embedded-browser/integrations/external-tools'
 import {
   EMBEDDED_BROWSER_RESOURCE_INSTALL_ERROR_KEY,
@@ -166,6 +174,7 @@ import {
 } from './embedded-browser/processing/mse-download-output'
 import {
   deriveEmbeddedBrowserMergedFileName,
+  resolveEmbeddedBrowserFfmpegPath,
   mergeEmbeddedBrowserResourceTracks,
   normalizeEmbeddedBrowserResourceTranscodeFormat,
   transcodeEmbeddedBrowserResource,
@@ -179,7 +188,6 @@ import {
   deriveEmbeddedBrowserManifestOutputFileName,
   downloadEmbeddedBrowserManifestResource,
   downloadEmbeddedBrowserManifestTracks,
-  type EmbeddedBrowserManifestDownloadKind,
 } from './embeddedBrowserResourceManifestDownloadService'
 import {
   defaultHlsTaskExecutor,
@@ -193,9 +201,9 @@ import {
 } from './embedded-browser/processing/dash-task'
 import type { DashRepresentation } from './embedded-browser/cat-catch-port/dash/parser'
 import { mergeDashTaskTracksToOutput } from './embedded-browser/processing/dash-output'
-import {
-  HlsLiveTask,
-} from './embedded-browser/processing/hls-live-task'
+import type { HlsLiveTaskOptions } from './embedded-browser/processing/hls-live-task'
+import { HlsLiveCapture } from './embedded-browser/processing/hls-live-capture'
+import { alignHlsLiveTracks, probeHlsLiveTrack } from './embedded-browser/processing/hls-live-alignment'
 import {
   createEmbeddedBrowserDashHostLifecycle,
   EmbeddedBrowserDashLiveSessionOwner,
@@ -209,6 +217,7 @@ import {
   createEmbeddedBrowserHlsHostLifecycle,
   EmbeddedBrowserHlsSessionOwner,
 } from './embedded-browser/processing/hls-session-owner'
+import { resolveHlsMediaSelection } from './embedded-browser/processing/hls-media-selection'
 import { MseSpoolStore } from './embedded-browser/processing/mse-spool'
 import { defaultProcessingTaskRegistry } from './embedded-browser/processing/task-registry'
 import { StreamingTransfer } from './embedded-browser/processing/streaming-transfer'
@@ -289,6 +298,8 @@ export function createEmbeddedBrowserMainController(
   options: EmbeddedBrowserMainControllerOptions,
 ) {
   type EmbeddedBrowserHlsRetrySession = {
+    onDiscard?: () => Promise<void>
+    audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan']
     failedFragments: number[]
     ffmpegPath?: string
     manualKeyBase64?: string
@@ -304,7 +315,10 @@ export function createEmbeddedBrowserMainController(
     ffmpegPath?: string
     manifestUrl: string
     outputPath: string
-    recorder: HlsLiveTask
+    recorder: HlsLiveCapture
+    ffprobePath?: string
+    onDiscard?: () => Promise<void>
+    stopping?: boolean
     requestId: string
     tabId: string
     workDirectoryPath?: string
@@ -327,6 +341,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   const embeddedBrowserViews = new Map<string, WebContentsView>()
+  const serviceWorkerTimingModes = new WeakMap<WebContentsView, (enabled: boolean) => void>()
   const embeddedBrowserLastCommittedUrls = new Map<string, string>()
   const embeddedBrowserIconUrls = new Map<string, string>()
   const embeddedBrowserIconSourceUrls = new Map<string, string>()
@@ -352,6 +367,7 @@ export function createEmbeddedBrowserMainController(
   )
   const embeddedBrowserMseSpoolStore = new MseSpoolStore()
   const embeddedBrowserStreamingTransfer = new StreamingTransfer()
+  const msePreviewExpiryTimers = new Set<ReturnType<typeof setTimeout>>()
   let embeddedBrowserStagedOutputLeaseStore: StagedOutputLeaseStore | null = null
   let embeddedBrowserDownloadHandoffStore: DownloadHandoffStore | null = null
   const embeddedBrowserMseControlQueues = new Map<string, Promise<void>>()
@@ -360,6 +376,7 @@ export function createEmbeddedBrowserMainController(
   const downloadFiles = new Map<string, number>()
   const viewHosts = new EmbeddedBrowserViewHosts(cancelEmbeddedBrowserLibraryFileDropRequests)
   let embeddedBrowserSessionConfigured = false
+  const hlsPreviews = new HlsPreviewSessions()
   let captureRuntime: EmbeddedBrowserCaptureRuntime | null = null
 
   function getEmbeddedBrowserStagedOutputLeaseStore() {
@@ -481,6 +498,7 @@ export function createEmbeddedBrowserMainController(
       } else if (event.failedFragments?.length) {
         input.onFailedFragments(event.failedFragments)
       }
+      if (event.stage === 'completed') return
       emitEmbeddedBrowserHlsTask({
         ...event,
         durationSeconds: input.plan.durationSeconds,
@@ -692,6 +710,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function appendEmbeddedBrowserMseSpoolChunk(tabId: string, payload: {
+    mseRevision?: number
     base64: string
     fileName?: string
     mimeType?: string
@@ -714,6 +733,7 @@ export function createEmbeddedBrowserMainController(
     const chunk = Buffer.from(normalizedBase64, 'base64')
     return embeddedBrowserMseSpoolStore.append({
       chunk,
+      revision: payload.mseRevision,
       fileName: payload.fileName,
       mimeType: payload.mimeType,
       resourceKey: normalizedResourceKey,
@@ -758,6 +778,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   function emitCredentialAutoFilled(payload: {
+    documentId: string
     tabId: string
     domain: string
     filledUsername: string
@@ -816,6 +837,10 @@ export function createEmbeddedBrowserMainController(
       return
     }
     captureRuntime = new EmbeddedBrowserCaptureRuntime({
+      resourceStateOptions: { getPageTitle: tabId => {
+        const view = getEmbeddedBrowserView(tabId)
+        return view && !view.webContents.isDestroyed() ? getEmbeddedBrowserTitle(view) : undefined
+      } },
       captureSettings: compileOmniFlowCaptureSettings(
         listEmbeddedBrowserCaptureSettings(),
       ),
@@ -847,6 +872,7 @@ export function createEmbeddedBrowserMainController(
             }
             await appendEmbeddedBrowserMseSpoolChunk(tabId, {
               base64: controlPayload.base64 || '',
+              mseRevision: controlPayload.mseRevision,
               fileName: controlPayload.fileName,
               mimeType: controlPayload.mimeType,
               resourceKey: controlPayload.resourceKey,
@@ -858,7 +884,7 @@ export function createEmbeddedBrowserMainController(
         if (controlPayload.event === 'mse-complete') {
           void enqueueEmbeddedBrowserMseControl(tabId, async () => {
             await withEmbeddedBrowserView(tabId, async (view) => {
-              const downloaded = await runEmbeddedBrowserMseDownloadTask(tabId, view)
+              const downloaded = await runEmbeddedBrowserMseDownloadTask(tabId, view, { triggerKey: controlPayload.resourceKey })
               if (!downloaded) {
                 runtimeLogger.warn('embedded browser MSE automatic download produced no output', {
                   tabId,
@@ -879,7 +905,9 @@ export function createEmbeddedBrowserMainController(
           void enqueueEmbeddedBrowserMseControl(tabId, async () => {
             await withEmbeddedBrowserView(tabId, async (view) => {
               const downloaded = await runEmbeddedBrowserMseDownloadTask(tabId, view, {
-                clearAfterDownload: true,
+                clearAfterDownload: !controlPayload.checkpoint,
+                checkpoint: controlPayload.checkpoint,
+                triggerKey: controlPayload.resourceKey,
               })
               if (!downloaded) {
                 runtimeLogger.warn('embedded browser MSE periodic save produced no output', {
@@ -898,6 +926,7 @@ export function createEmbeddedBrowserMainController(
           return
         }
         if (controlPayload.event === 'mse-reset') {
+          if (controlPayload.removed) captureRuntime?.removeMseTrack(tabId, controlPayload.resourceKey)
           void enqueueEmbeddedBrowserMseControl(tabId, async () => {
             await clearEmbeddedBrowserMseSpoolFiles({
               resourceKey: controlPayload.resourceKey,
@@ -917,11 +946,13 @@ export function createEmbeddedBrowserMainController(
     })
   }
 
-  function createEmbeddedBrowserCapturedResourceFetch(tabId: string, seedResourceId?: string): EmbeddedBrowserFragmentFetch {
+  function createEmbeddedBrowserCapturedResourceFetch(tabId: string, seedResourceId?: string, preview = false): EmbeddedBrowserFragmentFetch {
     const browserSession = getEmbeddedBrowserSession()
     const normalizedSeedResourceId = String(seedResourceId || '').trim()
     return async (input, init) => {
       const resourceUrl = String(input || '').trim()
+      // A web manifest may refer to inline media, but cannot authorize a local file or app protocol.
+      if (!/^(?:https?:\/\/|data:|blob:)/i.test(resourceUrl)) return new Response(null, { status: 400 })
       let resourceId = captureRuntime?.resolveResourceIdByUrl(tabId, resourceUrl)
       if (!resourceId && normalizedSeedResourceId && captureRuntime) {
         const seedGrant = captureRuntime.access.redeem({
@@ -943,8 +974,10 @@ export function createEmbeddedBrowserMainController(
           signal: init?.signal || undefined,
           tabId,
         })
+        if (preview && !accessResult.response.url) Object.defineProperty(accessResult.response, 'url', { value: accessResult.finalUrl })
         return accessResult.response
       }
+      if (preview) return fetchUncapturedHlsPreviewUrl(resourceUrl, init || {}, (url, options) => browserSession.fetch(url, options))
       const fallbackHeaders = new Headers()
       const rendererHeaders = new Headers(init?.headers)
       for (const headerName of ['accept', 'range']) {
@@ -1037,14 +1070,28 @@ export function createEmbeddedBrowserMainController(
     return true
   }
 
+  const suspendingProbeViews = new WeakSet<WebContentsView>()
+  const captureModeTransitions = new Map<string, Promise<ResourceStateSnapshot | null>>()
+
+  function changeResourceCaptureMode(tabId: string, selectMode: (current: CaptureMode) => CaptureMode) {
+    const apply = () => applyCaptureMode(tabId, selectMode)
+    const prior = captureModeTransitions.get(tabId)
+    const result = prior ? prior.then(apply, apply) : apply()
+    captureModeTransitions.set(tabId, result)
+    const cleanup = () => {
+      if (captureModeTransitions.get(tabId) === result) captureModeTransitions.delete(tabId)
+    }
+    void result.then(cleanup, cleanup)
+    return result
+  }
+
   async function tryInstallEmbeddedBrowserResourceProbe(tabId: string, view: WebContentsView) {
-    const current = captureRuntime?.bindProbeDocument(tabId) || null
-    const next = captureRuntime?.prepareNextProbeDocument(tabId) || null
-    return installEmbeddedBrowserResourceProbe(
-      tabId,
-      view,
-      current && next ? { current, next } : null,
-    )
+    return installEmbeddedBrowserResourceProbe(tabId, view, () => {
+      if (suspendingProbeViews.has(view)) return null
+      const current = captureRuntime?.bindProbeDocument(tabId)
+      const next = captureRuntime?.prepareNextProbeDocument(tabId)
+      return current && next ? { current, next } : null
+    })
   }
 
   function getEmbeddedBrowserCaptureSnapshot(tabId: string): ResourceStateSnapshot | null {
@@ -1053,21 +1100,62 @@ export function createEmbeddedBrowserMainController(
 
   function setEmbeddedBrowserCaptureMode(
     tabId: string,
-    mode: 'deep' | 'network' | 'off',
+    mode: CaptureMode,
   ): ResourceStateSnapshot | null {
     const normalizedTabId = String(tabId || '').trim()
     if (!normalizedTabId || !captureRuntime?.setCaptureMode(normalizedTabId, mode)) {
       return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
     }
+    const view = getEmbeddedBrowserView(normalizedTabId)
+    if (view) serviceWorkerTimingModes.get(view)?.(isCaptureFeatureEnabled(mode, 'network'))
     return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
+  }
+
+  async function applyCaptureMode(tabId: string, selectMode: (current: CaptureMode) => CaptureMode) {
+    const before = getEmbeddedBrowserCaptureSnapshot(tabId)
+    if (before?.status !== 'active') return before
+    const mode = selectMode(before.captureMode)
+    if (mode === before.captureMode) return before
+    const view = getEmbeddedBrowserView(tabId)
+    const buffered = isCaptureFeatureEnabled(mode, 'buffered')
+    const bufferingChanged = buffered !== isCaptureFeatureEnabled(before.captureMode, 'buffered')
+    const search = isCaptureFeatureEnabled(mode, 'search')
+    const searchChanged = search !== isCaptureFeatureEnabled(before.captureMode, 'search')
+    if (!view || (!bufferingChanged && !searchChanged)) return setEmbeddedBrowserCaptureMode(tabId, mode)
+
+    if (!hasPageCapture(mode) || (bufferingChanged && !buffered)) {
+      suspendingProbeViews.add(view)
+      try {
+        await suspendEmbeddedBrowserResourceProbe(view, search)
+      } catch (error) {
+        runtimeLogger.warn('embedded browser page capture suspension failed', { error: String(error), tabId })
+      }
+      try {
+        // Finish already accepted writes before the new mode closes the MSE control route.
+        await embeddedBrowserMseControlQueues.get(tabId)
+      } finally {
+        suspendingProbeViews.delete(view)
+      }
+    }
+    if (getEmbeddedBrowserView(tabId) !== view) return getEmbeddedBrowserCaptureSnapshot(tabId)
+    setEmbeddedBrowserCaptureMode(tabId, mode)
+    if (hasPageCapture(mode) && !view.webContents.isDestroyed()) {
+      await tryInstallEmbeddedBrowserResourceProbe(tabId, view)
+      const resume = before.resources.some(resource => resource.source === 'probe' && resource.resourceType === 'mse-stream')
+      if (bufferingChanged && buffered && !resume && !view.webContents.isDestroyed() && view.webContents.getURL()) {
+        view.webContents.reloadIgnoringCache()
+      }
+    }
+    return getEmbeddedBrowserCaptureSnapshot(tabId)
+  }
+
+  function setCaptureFeature(tabId: string, feature: CaptureFeature, enabled: boolean) {
+    return changeResourceCaptureMode(tabId, current => changeCaptureFeature(current, feature, enabled))
   }
 
   function clearEmbeddedBrowserCaptureResources(tabId: string): ResourceStateSnapshot | null {
     const normalizedTabId = String(tabId || '').trim()
     captureRuntime?.clearResources(normalizedTabId)
-    void enqueueEmbeddedBrowserMseControl(normalizedTabId, async () => {
-      await clearEmbeddedBrowserMseSpoolFiles({ tabId: normalizedTabId })
-    })
     return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
   }
 
@@ -1132,23 +1220,17 @@ export function createEmbeddedBrowserMainController(
     if (!firstState) {
       return null
     }
-    const chooseLargestTrack = (
-      key: 'audioResourceKey' | 'primaryResourceKey' | 'videoResourceKey',
-      sizeKey: 'audioSizeBytes' | 'capturedMediaSizeBytes' | 'videoSizeBytes',
-    ) => states
-      .filter((state) => state[key])
-      .sort((left, right) => Math.max(0, Number(right[sizeKey] || 0)) - Math.max(0, Number(left[sizeKey] || 0)))[0]
-
-    const audioState = chooseLargestTrack('audioResourceKey', 'audioSizeBytes')
-    const primaryState = chooseLargestTrack('primaryResourceKey', 'capturedMediaSizeBytes')
-    const videoState = chooseLargestTrack('videoResourceKey', 'videoSizeBytes')
+    // A pair must come from a single unambiguous source, including across frames.
+    const activeStates = states.filter(state => state.streamCount > 0)
+    const pairState = activeStates.length === 1 ? activeStates[0] : undefined
+    const primaryState = [...activeStates].sort((a, b) => b.capturedMediaSizeBytes - a.capturedMediaSizeBytes)[0]
     const diagnosticStates = states.map((state) => state.diagnostics)
     const installedAtValues = diagnosticStates
       .map((diagnostics) => diagnostics.installedAt)
       .filter((value) => value > 0)
     return {
-      audioResourceKey: audioState?.audioResourceKey || '',
-      audioSizeBytes: states.reduce((totalBytes, state) => totalBytes + Math.max(0, Number(state.audioSizeBytes || 0)), 0),
+      audioResourceKey: pairState?.audioResourceKey || '',
+      audioSizeBytes: pairState?.audioSizeBytes || 0,
       autoSeekToBufferedEnd: firstState.autoSeekToBufferedEnd,
       autoDownloadOnComplete: firstState.autoDownloadOnComplete,
       capturedMediaSizeBytes: states.reduce((totalBytes, state) => {
@@ -1168,7 +1250,7 @@ export function createEmbeddedBrowserMainController(
         mediaSourceHooked: diagnosticStates.some((diagnostics) => diagnostics.mediaSourceHooked),
         sourceBufferCount: diagnosticStates.reduce((totalCount, diagnostics) => totalCount + Math.max(0, Number(diagnostics.sourceBufferCount || 0)), 0),
       },
-      isCaptureComplete: states.some((state) => state.isCaptureComplete),
+      isCaptureComplete: activeStates.length > 0 && activeStates.every(state => state.isCaptureComplete),
       manualFileName: firstState.manualFileName,
       primaryResourceKey: primaryState?.primaryResourceKey || '',
       regexWarning: states.map((state) => state.regexWarning).find(Boolean) || '',
@@ -1179,8 +1261,8 @@ export function createEmbeddedBrowserMainController(
       selectorRule: firstState.selectorRule,
       streamCount: states.reduce((totalCount, state) => totalCount + Math.max(0, Number(state.streamCount || 0)), 0),
       trimExtraMediaHeaders: firstState.trimExtraMediaHeaders,
-      videoResourceKey: videoState?.videoResourceKey || '',
-      videoSizeBytes: states.reduce((totalBytes, state) => totalBytes + Math.max(0, Number(state.videoSizeBytes || 0)), 0),
+      videoResourceKey: pairState?.videoResourceKey || '',
+      videoSizeBytes: pairState?.videoSizeBytes || 0,
     }
   }
 
@@ -1252,82 +1334,73 @@ export function createEmbeddedBrowserMainController(
     view: WebContentsView,
     resourceKey: string,
   ): Promise<EmbeddedBrowserExtractedResourceFile | null> {
-    const currentSpoolFile = await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
     const frames = getEmbeddedBrowserFrameList(view)
-    const drainFromExecutor = async (
-      executeScript: (script: string) => Promise<unknown>,
-    ) => drainEmbeddedBrowserMseResourceFromPage(executeScript, resourceKey)
-
-    const drained = !frames.length
-      ? await drainFromExecutor((script) => view.webContents.executeJavaScript(script, true))
-      : await (async () => {
-          for (const frame of frames) {
-            try {
-              const resource = await drainFromExecutor((script) => frame.executeJavaScript(script, true))
-              if (resource) {
-                return resource
-              }
-            } catch {
-              // Ignore frames that navigated or do not contain the probe.
-            }
+    const executors = frames.length
+      ? frames.map(frame => (script: string) => frame.executeJavaScript(script, true))
+      : [(script: string) => view.webContents.executeJavaScript(script, true)]
+    for (const execute of executors) {
+      // A flush reported by the page can be waiting for its disk write. Read
+      // again on a mismatch so an export never silently omits that prefix.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const previous = await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
+        const capture = await extractEmbeddedBrowserResourceFromPage(execute, resourceKey).catch(() => null)
+        if (!capture) break
+        if (capture.resourceKey !== resourceKey) break
+        if (!capture.spoolBytes) return capture.base64 ? capture : null
+        const spool = previous && previous.bytesWritten === capture.spoolBytes && previous.revision === capture.spoolRevision
+          ? previous : await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
+        if (!spool || spool.bytesWritten !== capture.spoolBytes || spool.revision !== capture.spoolRevision) {
+          if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 75))
+          continue
+        }
+        const leases = getEmbeddedBrowserStagedOutputLeaseStore()
+        // This snapshot can be opened in the system player. A website's file
+        // name never determines the file extension handed to the OS.
+        const container = String(capture.mimeType || '').split(';')[0].toLowerCase()
+        const extension = container.endsWith('/webm') ? 'webm' : container === 'audio/mp4' ? 'm4a'
+          : container === 'audio/mpeg' ? 'mp3' : container.endsWith('/ogg') ? 'ogg'
+          : container === 'video/mp2t' ? 'ts' : container.endsWith('/mp4') ? 'mp4' : 'bin'
+        const lease = await leases.create({ fileName: `buffered-track.${extension}`, ownerTaskId: tabId, purpose: 'mse-capture-snapshot' })
+        try {
+          // Header replacement allocates a fresh spool directory. This path
+          // can only grow by appending, so its captured prefix is immutable.
+          await copyFile(spool.filePath, lease.path, fsConstants.COPYFILE_FICLONE)
+          const copied = await stat(lease.path)
+          if (copied.size < capture.spoolBytes) throw new Error('MSE_CAPTURE_INCOMPLETE')
+          if (copied.size > capture.spoolBytes) await truncate(lease.path, capture.spoolBytes)
+          if (capture.base64) await appendFile(lease.path, Buffer.from(capture.base64, 'base64'))
+          return {
+            fileName: capture.fileName, filePath: lease.path, mimeType: capture.mimeType,
+            mseRevision: capture.mseRevision, mseSnapshotLeaseId: lease.leaseId, resourceKey, streamType: capture.streamType,
           }
-          return null
-        })()
-
-    if (!currentSpoolFile) {
-      if (!drained?.base64) {
-        return null
-      }
-      return {
-        base64: drained.base64,
-        fileName: drained.fileName,
-        mimeType: drained.mimeType,
-        resourceKey,
-        streamType: drained.streamType,
+        } catch (error) {
+          await leases.release(lease.leaseId)
+          throw error
+        }
       }
     }
+    return null
+  }
 
-    if (drained?.trimBeforeHeader) {
-      await clearEmbeddedBrowserMseSpoolFiles({
-        resourceKey,
-        tabId,
-      })
-    }
+  async function releaseMseSnapshots(files: EmbeddedBrowserExtractedResourceFile[]) {
+    const leaseIds = files.flatMap(file => file.mseSnapshotLeaseId ? [file.mseSnapshotLeaseId] : [])
+    if (leaseIds.length) await Promise.allSettled(leaseIds.map(id => getEmbeddedBrowserStagedOutputLeaseStore().release(id)))
+  }
 
-    if (drained?.base64) {
-      await appendEmbeddedBrowserMseSpoolChunk(tabId, {
-        base64: drained.base64,
-        fileName: drained.fileName,
-        mimeType: drained.mimeType,
-        resourceKey,
-        streamType: drained.streamType,
-      })
-    }
-
-    const nextSpoolFile = await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
-    if (nextSpoolFile) {
-      return {
-        fileName: drained?.fileName || nextSpoolFile.fileName,
-        filePath: nextSpoolFile.filePath,
-        mimeType: drained?.mimeType || nextSpoolFile.mimeType,
-        resourceKey,
-        streamType: drained?.streamType || nextSpoolFile.streamType,
-      }
-    }
-    if (!drained?.base64) return null
-    return {
-      base64: drained.base64,
-      fileName: drained.fileName,
-      mimeType: drained.mimeType,
-      resourceKey,
-      streamType: drained.streamType,
-    }
+  async function acknowledgeSavedMseTracks(view: WebContentsView, files: EmbeddedBrowserExtractedResourceFile[], force = false) {
+    const tracks = files.filter(file => file.resourceKey?.startsWith('mse-stream:') && Number.isSafeInteger(file.mseRevision))
+      .map(file => ({ resourceKey: file.resourceKey, revision: file.mseRevision }))
+    if (!tracks.length) return
+    const script = `globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__?.clearSavedMseTracks?.(${JSON.stringify(tracks)}, ${force})`
+    const frames = getEmbeddedBrowserFrameList(view)
+    if (frames.length) await Promise.allSettled(frames.map(frame => frame.executeJavaScript(script, true)))
+    else await view.webContents.executeJavaScript(script, true).catch(() => undefined)
   }
 
   async function downloadEmbeddedBrowserMseResourcesToDownloads(
     tabId: string,
     view: WebContentsView,
-    options: { clearAfterDownload?: boolean; signal?: AbortSignal } = {},
+    options: { checkpoint?: number; clearAfterDownload?: boolean; signal?: AbortSignal; triggerKey?: string } = {},
   ) {
     const throwIfAborted = () => {
       if (options.signal?.aborted) {
@@ -1340,148 +1413,171 @@ export function createEmbeddedBrowserMainController(
       return false
     }
 
-    const resourceKeys = Array.from(new Set(snapshot.resources
-      .filter(resource => resource.kind === 'media' && resource.resourceType === 'mse-stream')
-      .map(resource => captureRuntime?.resolvePageResourceKey(tabId, resource.id) || '')
-      .filter(Boolean)))
+    const tracks = snapshot.resources.filter(resource => resource.kind === 'media' && resource.resourceType === 'mse-stream')
+      .map(resource => ({ resource, key: captureRuntime?.resolvePageResourceKey(tabId, resource.id) || '' }))
+      .filter(track => track.key)
+    const trigger = options.triggerKey ? tracks.find(track => track.key === options.triggerKey) : undefined
+    if (options.triggerKey && !trigger) return false
+    const selected = trigger ? tracks.filter(track => (
+      track.key === trigger.key || (trigger.resource.mseGroupId && track.resource.mseGroupId === trigger.resource.mseGroupId)
+    )) : tracks
+    const resourceKeys = selected.map(track => track.key)
     if (!resourceKeys.length) {
       return false
     }
 
-    const toolkitState = await handleGetCatchToolkitState(tabId).catch(() => null)
     const extractedResources: EmbeddedBrowserExtractedResourceFile[] = []
-    for (const resourceKey of resourceKeys) {
-      try {
-        throwIfAborted()
-        const resource = await extractEmbeddedBrowserMseResourceFromFrames(tabId, view, resourceKey)
-        throwIfAborted()
-        if (!resource) {
-          continue
-        }
-        extractedResources.push(resource)
-      } catch (error) {
-        if (isEmbeddedBrowserAbortError(error)) {
-          throw error
-        }
-        runtimeLogger.warn('embedded browser MSE resource download failed', {
-          error: error instanceof Error ? error.message : String(error),
-          resourceKey,
-          tabId,
-        })
-      }
-    }
-
-    if (!extractedResources.length) {
-      return false
-    }
-
-    const pageUrl = view.webContents.getURL() || embeddedBrowserLastCommittedUrls.get(tabId) || undefined
-    const stagingRootPath = getEmbeddedBrowserDownloadStagingRoot()
-    const stageResource = async (
-      resource: EmbeddedBrowserExtractedResourceFile,
-      outputFileName = resource.fileName,
-      outputPath?: string,
-    ) => {
-      throwIfAborted()
-      const targetPath = outputPath || await createMseDownloadStagingPath({
-        fileName: outputFileName,
-        stagingRootPath,
-      })
-      await stageMseDownloadResource({
-        emitCompleted: () => emitMseDownloadCompleted({
-          emitDownload: emitEmbeddedBrowserDownload,
-          fileName: outputFileName,
-          filePath: targetPath,
-          mimeType: resource.mimeType,
-          pageUrl,
-          resourceKey: resource.resourceKey || 'mse-stream:captured',
-          streamType: resource.streamType,
-          tabId,
-          url: resource.url,
-        }),
-        filePath: targetPath,
-        resource,
-        signal: options.signal,
-        writeResource: !outputPath,
-        writeResourceToFile: async (resourceToWrite, stagedPath) => {
-          await saveEmbeddedBrowserExtractedResourceFile(resourceToWrite, stagedPath, {
-            signal: options.signal,
-          })
-        },
-      })
-    }
-
-    const videoResource = extractedResources.find(resource => resource.streamType === 'video')
-    const audioResource = extractedResources.find(resource => resource.streamType === 'audio')
-    let downloaded = false
-    if (videoResource && audioResource) {
-      const mergedFileName = deriveEmbeddedBrowserMergedFileName(
-        videoResource.fileName,
-        audioResource.fileName,
-      )
-      const mergedOutputPath = await createMseDownloadStagingPath({
-        fileName: mergedFileName,
-        stagingRootPath,
-      })
-      try {
-        throwIfAborted()
-        await mergeEmbeddedBrowserResourceTracks({
-          audio: audioResource,
-          outputPath: mergedOutputPath,
-          signal: options.signal,
-          video: videoResource,
-        })
-        await stageResource({
-          fileName: mergedFileName,
-          filePath: mergedOutputPath,
-          mimeType: 'video/mp4',
-          resourceKey: 'mse-stream:merged',
-          streamType: 'video',
-        }, mergedFileName, mergedOutputPath)
-        downloaded = true
-      } catch (error) {
-        await rm(mergedOutputPath, { force: true }).catch(() => undefined)
-        if (isEmbeddedBrowserAbortError(error)) {
-          throw error
-        }
-        runtimeLogger.warn('embedded browser MSE track merge failed; falling back to per-track output', {
-          error: error instanceof Error ? error.message : String(error),
-          tabId,
-        })
-      }
-    }
-
-    if (!downloaded) {
-      for (const resource of extractedResources) {
+    try {
+      for (const resourceKey of resourceKeys) {
         try {
           throwIfAborted()
-          await stageResource(resource, deriveEmbeddedBrowserExtractedResourceOutputFileName(resource.fileName))
-          downloaded = true
+          const resource = await extractEmbeddedBrowserMseResourceFromFrames(tabId, view, resourceKey)
+          if (resource) {
+            if (options.checkpoint) {
+              const parsed = path.parse(resource.fileName)
+              resource.fileName = `${parsed.name}-snapshot${options.checkpoint}${parsed.ext}`
+            }
+            extractedResources.push(resource)
+          }
+          throwIfAborted()
         } catch (error) {
           if (isEmbeddedBrowserAbortError(error)) {
             throw error
           }
-          runtimeLogger.warn('embedded browser MSE resource staging failed', {
+          runtimeLogger.warn('embedded browser MSE resource download failed', {
             error: error instanceof Error ? error.message : String(error),
-            resourceKey: resource.resourceKey,
+            resourceKey,
             tabId,
           })
         }
       }
-    }
 
-    throwIfAborted()
-    if (downloaded && (options.clearAfterDownload || toolkitState?.clearCacheOnComplete)) {
-      await handleCatchToolkitAction(tabId, 'clearCatchMediaCache', 'clear after MSE download')
-      await clearEmbeddedBrowserMseSpoolFiles({ tabId })
+      if (!extractedResources.length) {
+        return false
+      }
+
+      const pageUrl = view.webContents.getURL() || embeddedBrowserLastCommittedUrls.get(tabId) || undefined
+      const stagingRootPath = getEmbeddedBrowserDownloadStagingRoot()
+      const stageResource = async (
+        resource: EmbeddedBrowserExtractedResourceFile,
+        outputFileName = resource.fileName,
+        outputPath?: string,
+      ) => {
+        throwIfAborted()
+        const targetPath = outputPath || await createMseDownloadStagingPath({
+          fileName: outputFileName,
+          stagingRootPath,
+        })
+        await stageMseDownloadResource({
+          emitCompleted: () => emitMseDownloadCompleted({
+            emitDownload: emitEmbeddedBrowserDownload,
+            fileName: outputFileName,
+            filePath: targetPath,
+            mimeType: resource.mimeType,
+            pageUrl,
+            resourceKey: resource.resourceKey || 'mse-stream:captured',
+            streamType: resource.streamType,
+            tabId,
+            url: resource.url,
+          }),
+          filePath: targetPath,
+          resource,
+          signal: options.signal,
+          writeResource: !outputPath,
+          writeResourceToFile: async (resourceToWrite, stagedPath) => {
+            await saveEmbeddedBrowserExtractedResourceFile(resourceToWrite, stagedPath, {
+              signal: options.signal,
+            })
+          },
+        })
+      }
+
+      const stagePair = async (videoResource: EmbeddedBrowserExtractedResourceFile, audioResource: EmbeddedBrowserExtractedResourceFile) => {
+        const mergedFileName = deriveEmbeddedBrowserMergedFileName(
+          videoResource.fileName,
+          audioResource.fileName,
+        )
+        const mergedOutputPath = await createMseDownloadStagingPath({
+          fileName: mergedFileName,
+          stagingRootPath,
+        })
+        try {
+          throwIfAborted()
+          await mergeEmbeddedBrowserResourceTracks({
+            audio: audioResource,
+            outputPath: mergedOutputPath,
+            signal: options.signal,
+            video: videoResource,
+          })
+          await stageResource({
+            fileName: mergedFileName,
+            filePath: mergedOutputPath,
+            mimeType: 'video/mp4',
+            resourceKey: 'mse-stream:merged',
+            streamType: 'video',
+          }, mergedFileName, mergedOutputPath)
+          return true
+        } catch (error) {
+          await rm(mergedOutputPath, { force: true }).catch(() => undefined)
+          if (isEmbeddedBrowserAbortError(error)) {
+            throw error
+          }
+          runtimeLogger.warn('embedded browser MSE track merge failed; falling back to per-track output', {
+            error: error instanceof Error ? error.message : String(error),
+            tabId,
+          })
+        }
+        return false
+      }
+
+      let downloaded = false
+      // Use the main-owned resource registry to group tracks. Unattributed tracks stay independent.
+      const extractedByKey = new Map(extractedResources.map(resource => [resource.resourceKey, resource]))
+      const groups = new Map<string, typeof selected>()
+      for (const track of selected) {
+        const groupKey = track.resource.mseGroupId || track.key
+        const group = groups.get(groupKey) || []
+        group.push(track)
+        groups.set(groupKey, group)
+      }
+      for (const group of groups.values()) {
+        const files = group.map(track => extractedByKey.get(track.key))
+        const audio = files.find(file => file?.streamType === 'audio')
+        const video = files.find(file => file?.streamType === 'video')
+        let savedAll = true
+        if (group.length === 2 && group[0]?.resource.mseGroupId && audio && video && await stagePair(video, audio)) {
+          downloaded = true
+        } else {
+          for (const file of files) {
+            if (!file) {
+              savedAll = false
+              continue
+            }
+            try {
+              throwIfAborted()
+              await stageResource(file, deriveEmbeddedBrowserExtractedResourceOutputFileName(file.fileName))
+              downloaded = true
+            } catch (error) {
+              if (isEmbeddedBrowserAbortError(error)) throw error
+              savedAll = false
+              runtimeLogger.warn('embedded browser MSE resource staging failed', { error: String(error), resourceKey: file.resourceKey, tabId })
+            }
+          }
+        }
+        throwIfAborted()
+        if (savedAll && !options.checkpoint) await acknowledgeSavedMseTracks(view, files.filter((file): file is EmbeddedBrowserExtractedResourceFile => Boolean(file)), options.clearAfterDownload)
+      }
+      throwIfAborted()
+      return downloaded
+    } finally {
+      await releaseMseSnapshots(extractedResources)
     }
-    return downloaded
   }
 
   async function runEmbeddedBrowserMseDownloadTask(
     tabId: string,
     view: WebContentsView,
-    options: { clearAfterDownload?: boolean } = {},
+    options: { checkpoint?: number; clearAfterDownload?: boolean; triggerKey?: string } = {},
   ) {
     return runRegisteredEmbeddedBrowserTransfer(
       tabId,
@@ -1498,12 +1594,7 @@ export function createEmbeddedBrowserMainController(
     view: WebContentsView,
     resourceKey: string,
   ) {
-    if (String(resourceKey || '').startsWith('mse-stream:')) {
-      const mseResource = await extractEmbeddedBrowserMseResourceFromFrames(tabId, view, resourceKey)
-      if (mseResource) {
-        return mseResource
-      }
-    }
+    if (resourceKey.startsWith('mse-stream:')) return extractEmbeddedBrowserMseResourceFromFrames(tabId, view, resourceKey)
     const frames = getEmbeddedBrowserFrameList(view)
     if (!frames.length) {
       return extractEmbeddedBrowserResourceFromPage(
@@ -1708,10 +1799,8 @@ export function createEmbeddedBrowserMainController(
           tabId: normalizedTabId,
         })
         const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
-          defaultFileName: deriveEmbeddedBrowserDirectFileName(
-            accessResult.resource.url,
-            String(payload.suggestedFileName || '').trim() || 'resource',
-          ),
+          defaultFileName: String(payload.suggestedFileName || '').trim()
+            || deriveEmbeddedBrowserDirectFileName(accessResult.resource.url, 'resource'),
           outputDirectoryPath: payload.outputDirectoryPath,
           useSystemSaveDialog: payload.useSystemSaveDialog,
         })
@@ -1754,38 +1843,28 @@ export function createEmbeddedBrowserMainController(
     const normalizedTabId = String(tabId || '').trim()
     const audioResourceId = String(payload.audioResourceId || '').trim()
     const videoResourceId = String(payload.videoResourceId || '').trim()
-    const audioResourceKey = captureRuntime?.resolvePageResourceKey(normalizedTabId, audioResourceId) || ''
-    const videoResourceKey = captureRuntime?.resolvePageResourceKey(normalizedTabId, videoResourceId) || ''
-    if (
-      !normalizedTabId
-      || !audioResourceKey
-      || !videoResourceKey
-    ) {
-      return {
-        error: '缺少要合并的音频或视频资源',
-        ok: false,
-      }
+    const runtime = captureRuntime
+    const snapshot = runtime?.getSnapshot(normalizedTabId)
+    const tracks = snapshot?.status === 'active' ? snapshot.resources : []
+    const audioId = runtime?.resolvePageResourceId(normalizedTabId, audioResourceId) || audioResourceId
+    const videoId = runtime?.resolvePageResourceId(normalizedTabId, videoResourceId) || videoResourceId
+    const audio = tracks.find(track => track.id === audioId && track.kind === 'media' && getCapturedTrackRole(track) === 'audio')
+    const video = tracks.find(track => track.id === videoId && track.kind === 'media' && getCapturedTrackRole(track) === 'video')
+    const networkPair = audio?.source === 'network' && video?.source === 'network'
+      && /^https?:\/\//i.test(audio.url) && /^https?:\/\//i.test(video.url)
+    const bufferedPair = audio?.resourceType === 'mse-stream' && video?.resourceType === 'mse-stream'
+      && Boolean(audio.mseGroupId) && audio.mseGroupId === video.mseGroupId
+    if (!runtime || !audio || !video || (!networkPair && !bufferedPair)) {
+      return { error: '缺少要合并的音频或视频资源', ok: false }
     }
-
+    const savedTracks: EmbeddedBrowserExtractedResourceFile[] = []
     try {
-      const extractedResources = await withEmbeddedBrowserView(
-        normalizedTabId,
-        async (view) => Promise.all([
-          extractEmbeddedBrowserResourceFromFrames(normalizedTabId, view, audioResourceKey),
-          extractEmbeddedBrowserResourceFromFrames(normalizedTabId, view, videoResourceKey),
-        ]),
-      )
-      const audioResource = extractedResources?.[0] || null
-      const videoResource = extractedResources?.[1] || null
-      if (!audioResource || !videoResource) {
-        return {
-          error: '当前音频或视频资源还没有整理完成，先继续播放几秒再试试',
-          ok: false,
-        }
-      }
-
-      const defaultFileName = String(payload.suggestedFileName || '').trim()
-        || deriveEmbeddedBrowserMergedFileName(videoResource.fileName, audioResource.fileName)
+      const suggestedName = String(payload.suggestedFileName || '').trim()
+      const captureName = bufferedPair && !suggestedName ? (await handleGetCatchToolkitState(normalizedTabId))?.currentFileName : ''
+      const defaultFileName = suggestedName || deriveEmbeddedBrowserMergedFileName(
+          captureName || video.name || deriveEmbeddedBrowserDirectFileName(video.url, 'video'),
+          audio.name || deriveEmbeddedBrowserDirectFileName(audio.url, 'audio'),
+        )
       const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
@@ -1808,21 +1887,39 @@ export function createEmbeddedBrowserMainController(
           fileName: path.basename(outputPath),
           mimeType: 'video/mp4',
           ownerTaskId: taskId,
-          purpose: 'mse-resource-merge',
+          purpose: networkPair ? 'network-resource-merge' : 'mse-resource-merge',
           store: getEmbeddedBrowserStagedOutputLeaseStore(),
           targetPath: outputPath,
           write: async (stagedPath) => {
+            if (networkPair) {
+              const merged = await mergeCapturedNetworkTracks({
+                access: runtime.access, audioId: audio.id, ffmpegPath: payload.ffmpegPath, outputPath: stagedPath,
+                signal, store: getEmbeddedBrowserStagedOutputLeaseStore(), tabId: normalizedTabId, taskId,
+                transfer: embeddedBrowserStreamingTransfer, videoId: video.id,
+              })
+              ffmpegPath = merged.ffmpegPath
+              return
+            }
+            const audioKey = runtime.resolvePageResourceKey(normalizedTabId, audio.id)
+            const videoKey = runtime.resolvePageResourceKey(normalizedTabId, video.id)
+            if (!audioKey || !videoKey) throw new Error('MSE_CAPTURE_EXPIRED')
+            const files = await withEmbeddedBrowserView(normalizedTabId, async view => {
+              for (const key of [audioKey, videoKey]) {
+                const file = await extractEmbeddedBrowserMseResourceFromFrames(normalizedTabId, view, key)
+                if (!file) return null
+                savedTracks.push(file)
+              }
+              return savedTracks
+            })
+            if (!files || files.length !== 2) throw new Error('当前音频或视频资源还没有整理完成，先继续播放几秒再试试')
             const mergeResult = await mergeEmbeddedBrowserResourceTracks({
-              audio: audioResource,
-              ffmpegPath: payload.ffmpegPath,
-              outputPath: stagedPath,
-              signal,
-              video: videoResource,
+              audio: files[0], ffmpegPath: payload.ffmpegPath, outputPath: stagedPath, signal, video: files[1],
             })
             ffmpegPath = mergeResult.ffmpegPath
           },
         }),
       )
+      if (savedTracks.length) await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, savedTracks)).catch(() => undefined)
       return {
         ffmpegPath,
         ok: true,
@@ -1842,6 +1939,8 @@ export function createEmbeddedBrowserMainController(
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
+    } finally {
+      await releaseMseSnapshots(savedTracks)
     }
   }
 
@@ -1859,6 +1958,7 @@ export function createEmbeddedBrowserMainController(
       }
     }
 
+    const snapshots: EmbeddedBrowserExtractedResourceFile[] = []
     try {
       const resource = await withEmbeddedBrowserView(
         normalizedTabId,
@@ -1871,6 +1971,7 @@ export function createEmbeddedBrowserMainController(
         }
       }
 
+      snapshots.push(resource)
       const defaultFileName = deriveEmbeddedBrowserExtractedResourceOutputFileName(
         resource.fileName,
         payload.suggestedFileName,
@@ -1895,6 +1996,7 @@ export function createEmbeddedBrowserMainController(
         saveResult.filePath,
         'captured-resource-local-save',
       )
+      await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, [resource])).catch(() => undefined)
       return {
         ok: true,
         outputPath,
@@ -1912,6 +2014,8 @@ export function createEmbeddedBrowserMainController(
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
+    } finally {
+      await releaseMseSnapshots(snapshots)
     }
   }
 
@@ -1942,6 +2046,7 @@ export function createEmbeddedBrowserMainController(
       }
     }
 
+    const snapshots: EmbeddedBrowserExtractedResourceFile[] = []
     try {
       const resource = await withEmbeddedBrowserView(
         normalizedTabId,
@@ -1954,6 +2059,7 @@ export function createEmbeddedBrowserMainController(
         }
       }
 
+      snapshots.push(resource)
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveTranscodedFileName(resource.fileName, outputFormat)
       const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
@@ -2011,449 +2117,161 @@ export function createEmbeddedBrowserMainController(
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
+    } finally {
+      await releaseMseSnapshots(snapshots)
     }
   }
 
-  async function downloadEmbeddedBrowserManifestResourceForRenderer(
-    tabId: string,
-    payload: EmbeddedBrowserHlsDownloadPayload | EmbeddedBrowserMpdDownloadPayload,
-    kind: EmbeddedBrowserManifestDownloadKind,
-  ): Promise<EmbeddedBrowserHlsDownloadResponse | EmbeddedBrowserMpdDownloadResponse> {
-    const normalizedTabId = String(tabId || '').trim()
-    const resourceId = String(payload.resourceId || '').trim()
-    const hlsAuthority = kind === 'hls'
-      ? resolveHlsManifestAuthority(captureRuntime?.access || null, {
-          resourceId,
-          tabId: normalizedTabId,
-        })
-      : null
-    const mpdGrant = kind === 'mpd' && resourceId && captureRuntime
-      ? captureRuntime.access.redeem({ purpose: 'resource-download', resourceId, tabId: normalizedTabId })
-      : null
-    const mpdPayload = payload as EmbeddedBrowserMpdDownloadPayload
-    const manifestUrl = String(
-      hlsAuthority?.manifestUrl
-      || mpdGrant?.resource.url
-      || (kind === 'mpd' ? mpdPayload.manifestUrl : '')
-      || '',
-    ).trim()
-    const requestHeaders = hlsAuthority?.headers
-      || (mpdGrant ? Object.fromEntries(mpdGrant.headers) : mpdPayload.headers)
-    if ((kind === 'hls' && !hlsAuthority) || (kind === 'mpd' && resourceId && !mpdGrant)) {
-      return { error: '捕捉资源已过期或不属于当前页面', ok: false }
-    }
-    if (!normalizedTabId || !manifestUrl) {
-      return {
-        error: kind === 'hls' ? '缺少要下载的 m3u8 地址' : '缺少要下载的 mpd 地址',
-        ok: false,
+  async function openHlsPreview(tabId: string, resourceId: string) {
+    const snapshot = captureRuntime?.getSnapshot(tabId)
+    const resource = snapshot?.status === 'active' && snapshot.resources.find(item => item.id === resourceId)
+    if (!resource || resource.kind !== 'manifest' || isServiceWorkerTimingResource(resource)
+      || (resource.method && resource.method.toUpperCase() !== 'GET')) throw new Error('HLS_CAPTURE_EXPIRED')
+    const pageKey = captureRuntime?.resolvePageResourceKey(tabId, resourceId)
+    const hasAuthority = () => pageKey
+      ? captureRuntime?.resolvePageResourceKey(tabId, resourceId) === pageKey
+      : !!captureRuntime?.access.redeem({ tabId, resourceId, purpose: 'resource-inspection' })
+    if (!hasAuthority()) throw new Error('HLS_CAPTURE_EXPIRED')
+    const capturedFetch = createEmbeddedBrowserCapturedResourceFetch(tabId, resourceId, true)
+    return hlsPreviews.open(tabId, resource.url, async (url, init) => {
+      if (url === resource.url && pageKey) {
+        const result = await handleReadResource(tabId, resourceId)
+        if (!result?.base64 || result.base64.length > 6 * 1024 * 1024) throw new Error('HLS_INVALID_PLAYLIST')
+        const response = new Response(Buffer.from(result.base64, 'base64'))
+        const baseUrl = /^https?:/i.test(url) ? url : getEmbeddedBrowserView(tabId)?.webContents.getURL()
+        if (baseUrl) Object.defineProperty(response, 'url', { value: baseUrl })
+        return response
       }
-    }
+      return capturedFetch(url, init)
+    }, hasAuthority)
+  }
 
+  async function readCapturedHlsSelection(tabId: string, payload: EmbeddedBrowserHlsDownloadPayload, signal?: AbortSignal) {
+    const authority = resolveHlsManifestAuthority(captureRuntime?.access || null, { resourceId: payload.resourceId, tabId })
+    if (!authority) throw new Error('HLS_CAPTURE_EXPIRED')
+    return resolveHlsMediaSelection({
+      audioRenditionUrl: payload.audioRenditionUrl,
+      fetch: createEmbeddedBrowserCapturedResourceFetch(tabId, authority.resourceId),
+      manifestUrl: authority.manifestUrl,
+      segmentQuery: payload.segmentQuery,
+      signal,
+      variantUrl: payload.variantUrl,
+    })
+  }
+
+  async function inspectEmbeddedBrowserHlsSelection(tabId: string, payload: EmbeddedBrowserHlsDownloadPayload) {
     try {
-      const requestId = String(payload.requestId || '').trim() || undefined
-      const defaultFileName = String(payload.suggestedFileName || '').trim()
-        || deriveEmbeddedBrowserManifestOutputFileName(manifestUrl, kind)
-      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
-        defaultFileName,
-        filters: [
-          { extensions: ['mp4'], name: 'MP4 Video' },
-        ],
-        outputDirectoryPath: payload.outputDirectoryPath,
-        useSystemSaveDialog: payload.useSystemSaveDialog,
-      })
-      if (!outputPath) {
-        return {
-          cancelled: true,
-          ok: false,
-        }
-      }
-
-      const outputOwnerTaskId = `manifest-output-${randomUUID()}`
-
-      if (kind === 'hls') {
-        emitEmbeddedBrowserHlsTask({
-          durationSeconds: payload.durationSeconds,
-          manifestUrl,
-          message: '开始准备网络 manifest 下载',
-          mode: 'direct-manifest',
-          requestId,
-          stage: 'preparing',
-          status: 'running',
-          tabId: normalizedTabId,
-        })
-        emitEmbeddedBrowserHlsTask({
-          durationSeconds: payload.durationSeconds,
-          manifestUrl,
-          message: '已交给 ffmpeg 直拉处理',
-          mode: 'direct-manifest',
-          requestId,
-          stage: 'ffmpeg',
-          status: 'running',
-          tabId: normalizedTabId,
-        })
-      }
-
-      const executeManifestDownload = async (
-        signal?: AbortSignal,
-        ownerTaskId = outputOwnerTaskId,
-      ) => {
-        let ffmpegPath = ''
-        const published = await publishStagedOutput({
-          fileName: path.basename(outputPath),
-          mimeType: kind === 'hls' ? 'video/mp4' : undefined,
-          ownerTaskId,
-          purpose: kind === 'hls' ? 'hls-manifest-download' : 'mpd-manifest-download',
-          store: getEmbeddedBrowserStagedOutputLeaseStore(),
-          targetPath: outputPath,
-          write: async (stagedPath) => {
-            const result = await downloadEmbeddedBrowserManifestResource({
-              durationSeconds: payload.durationSeconds,
-              ffmpegPath: payload.ffmpegPath,
-              headers: requestHeaders,
-              kind,
-              manifestUrl,
-              onProgress: kind === 'hls'
-                ? (progress) => {
-                    emitEmbeddedBrowserHlsTask({
-                      durationSeconds: payload.durationSeconds,
-                      ffmpegSpeedText: progress.speedText,
-                      manifestUrl,
-                      mode: 'direct-manifest',
-                      processedSeconds: progress.processedSeconds,
-                      requestId,
-                      stage: 'ffmpeg',
-                      status: 'running',
-                      tabId: normalizedTabId,
-                    })
-                  }
-                : undefined,
-              outputPath: stagedPath,
-              signal,
-            })
-            ffmpegPath = result.ffmpegPath
-          },
-        })
-        return {
-          ffmpegPath,
-          outputPath: published.outputPath,
-        }
-      }
-      const result = kind === 'hls'
-        ? await embeddedBrowserHlsSessionOwner.runActiveTask({
-            requestId,
-            tabId: normalizedTabId,
-          }, executeManifestDownload)
-        : await runRegisteredEmbeddedBrowserTransfer(
-            normalizedTabId,
-            (signal, taskId) => executeManifestDownload(signal, taskId),
-          )
-      if (kind === 'hls') {
-        emitEmbeddedBrowserHlsTask({
-          durationSeconds: payload.durationSeconds,
-          manifestUrl,
-          message: 'HLS 下载完成',
-          mode: 'direct-manifest',
-          outputPath: result.outputPath,
-          requestId,
-          stage: 'completed',
-          status: 'success',
-          tabId: normalizedTabId,
-        })
-      }
-      return {
-        ffmpegPath: result.ffmpegPath,
-        ok: true,
-        outputPath: result.outputPath,
-      }
+      const { video, audio } = await runRegisteredEmbeddedBrowserTransfer(tabId, signal => readCapturedHlsSelection(tabId, payload, signal))
+      return { isLive: video.isLive || Boolean(audio?.isLive), durationSeconds: video.durationSeconds }
     } catch (error) {
-      if (isEmbeddedBrowserAbortError(error)) {
-        return { cancelled: true, ok: false }
-      }
-      if (kind === 'hls') {
-        emitEmbeddedBrowserHlsTask({
-          durationSeconds: payload.durationSeconds,
-          error: error instanceof Error ? error.message : String(error),
-          manifestUrl,
-          message: error instanceof Error ? error.message : String(error),
-          mode: 'direct-manifest',
-          requestId: String(payload.requestId || '').trim() || undefined,
-          stage: 'error',
-          status: 'error',
-          tabId: normalizedTabId,
-        })
-      }
-      runtimeLogger.warn('embedded browser manifest download failed', {
-        error: error instanceof Error ? error.message : String(error),
-        kind,
-        manifestUrl,
-        tabId: normalizedTabId,
-      })
-      return {
-        error: error instanceof Error ? error.message : String(error),
-        ok: false,
-      }
+      return { error: error instanceof Error ? error.message : String(error) }
     }
   }
 
-  async function downloadEmbeddedBrowserHlsResource(
+  const quickHlsSaves = new Map<string, Promise<EmbeddedBrowserHlsDownloadResponse>>()
+  function downloadEmbeddedBrowserHlsResource(tabId: string, payload: EmbeddedBrowserHlsDownloadPayload) {
+    if (payload.requestId) return saveCapturedHlsResource(tabId, payload)
+    if (!resolveHlsManifestAuthority(captureRuntime?.access || null, { resourceId: payload.resourceId, tabId })) {
+      return Promise.resolve({ ok: false, error: 'HLS_CAPTURE_EXPIRED' } satisfies EmbeddedBrowserHlsDownloadResponse)
+    }
+    const destination = [tabId, payload.resourceId, payload.outputDirectoryPath, payload.suggestedFileName,
+      payload.variantUrl, payload.audioRenditionUrl, payload.segmentQuery, payload.useSystemSaveDialog]
+    const requestId = 'hls-save-' + createHash('sha256').update(JSON.stringify(destination)).digest('hex')
+    const active = quickHlsSaves.get(requestId)
+    if (active) return active
+    const download = embeddedBrowserHlsSessionOwner.getRetry(requestId, tabId)
+      ? retryEmbeddedBrowserHlsPlanFailedFragments(tabId, { requestId })
+      : saveCapturedHlsResource(tabId, { ...payload, requestId })
+    quickHlsSaves.set(requestId, download)
+    return download.finally(() => quickHlsSaves.delete(requestId))
+  }
+
+  async function saveCapturedHlsResource(
     tabId: string,
     payload: EmbeddedBrowserHlsDownloadPayload,
   ): Promise<EmbeddedBrowserHlsDownloadResponse> {
-    return downloadEmbeddedBrowserManifestResourceForRenderer(tabId, payload, 'hls')
+    try {
+      const { video, audio } = await runRegisteredEmbeddedBrowserTransfer(tabId, signal => readCapturedHlsSelection(tabId, payload, signal))
+      if (video.isLive || audio?.isLive) return { ok: false, error: 'HLS_LIVE_RECORDING_REQUIRED' }
+      if (audio && payload.manualKeyBase64) return { ok: false, error: 'HLS_DUAL_ADVANCED' }
+      return handleEmbeddedBrowserHlsPlanDownload(tabId, { ...payload, plan: video }, audio)
+    } catch (error) {
+      if (isEmbeddedBrowserAbortError(error)) return { cancelled: true, ok: false }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
   }
 
   async function downloadEmbeddedBrowserHlsTracksResource(
     tabId: string,
     payload: EmbeddedBrowserHlsTrackMergePayload,
   ): Promise<EmbeddedBrowserHlsTrackMergeResponse> {
-    const normalizedTabId = String(tabId || '').trim()
-    const useLocalTrackPlan = typeof payload.segmentQuery === 'string'
-    const authorities = resolveHlsTrackAuthorities(captureRuntime?.access || null, {
-      audioResourceId: payload.audioResourceId,
-      tabId: normalizedTabId,
-      videoResourceId: payload.videoResourceId,
-    })
-    const videoManifestUrl = authorities?.video.manifestUrl || ''
-    const audioManifestUrl = authorities?.audio.manifestUrl || ''
-    const requestId = String(payload.requestId || '').trim() || undefined
-    if (!authorities) {
-      return {
-        error: '视频或音轨 manifest 未被当前页面捕捉，或捕捉记录已过期',
-        ok: false,
-      }
+    const access = captureRuntime?.access || null
+    const authorities = resolveHlsTrackAuthorities(access, { ...payload, tabId })
+    if (!authorities) return { ok: false, error: '视频或音轨 manifest 未被当前页面捕捉，或捕捉记录已过期' }
+    if (payload.sourceResourceId) {
+      return downloadEmbeddedBrowserHlsResource(tabId, {
+        ...payload,
+        audioRenditionUrl: authorities.audio.manifestUrl,
+        resourceId: payload.sourceResourceId,
+        variantUrl: authorities.video.manifestUrl,
+      })
     }
-    if (useLocalTrackPlan && !resolveHlsManifestAuthority(captureRuntime?.access || null, {
-      resourceId: payload.sourceResourceId,
-      tabId: normalizedTabId,
-    })) {
-      return {
-        error: 'HLS master 捕捉资源已过期或不属于当前页面',
-        ok: false,
-      }
-    }
-
-    let outputPath: string | null = null
-    let localWorkDirectoryPath = ''
-    let taskDurationSeconds = payload.durationSeconds
-    let totalFragments: number | undefined
-    const taskMode = useLocalTrackPlan ? 'local-plan' : 'direct-manifest'
     try {
-      outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
-        defaultFileName: String(payload.suggestedFileName || '').trim() || deriveEmbeddedBrowserManifestOutputFileName(videoManifestUrl, 'hls'),
-        filters: [
-          { extensions: ['mp4'], name: 'MP4 Video' },
-        ],
-        outputDirectoryPath: payload.outputDirectoryPath,
-        useSystemSaveDialog: payload.useSystemSaveDialog,
-      })
-      if (!outputPath) {
-        return {
-          cancelled: true,
-          ok: false,
-        }
-      }
-      const resolvedOutputPath = outputPath
-
-      emitEmbeddedBrowserHlsTask({
-        durationSeconds: taskDurationSeconds,
-        manifestUrl: videoManifestUrl,
-        message: '开始下载并合并视频/音轨',
-        mode: taskMode,
-        requestId,
-        stage: 'preparing',
-        status: 'running',
-        tabId: normalizedTabId,
-      })
-
-      const result = await embeddedBrowserHlsSessionOwner.runActiveTask({
-        requestId,
-        tabId: normalizedTabId,
-      }, async (signal) => {
-        let ffmpegPath = ''
-        const published = await publishStagedOutput({
-          fileName: path.basename(resolvedOutputPath),
-          mimeType: 'video/mp4',
-          ownerTaskId: `hls-track-output-${randomUUID()}`,
-          purpose: useLocalTrackPlan ? 'hls-track-plan-merge' : 'hls-track-manifest-merge',
-          store: getEmbeddedBrowserStagedOutputLeaseStore(),
-          targetPath: resolvedOutputPath,
-          write: async (stagedPath) => {
-            let result: Awaited<ReturnType<typeof downloadEmbeddedBrowserManifestTracks>>
-            if (!useLocalTrackPlan) {
-              result = await downloadEmbeddedBrowserManifestTracks({
-                audioHeaders: authorities.audio.headers,
-                audioManifestUrl,
-                durationSeconds: payload.durationSeconds,
-                ffmpegPath: payload.ffmpegPath,
-                onProgress: payload.durationSeconds
-                  ? (progress) => {
-                    emitEmbeddedBrowserHlsTask({
-                      durationSeconds: payload.durationSeconds,
-                      ffmpegSpeedText: progress.speedText,
-                      manifestUrl: videoManifestUrl,
-                      message: '正在通过 ffmpeg 合并视频和音轨',
-                      mode: 'direct-manifest',
-                      processedSeconds: progress.processedSeconds,
-                      requestId,
-                      stage: 'ffmpeg',
-                      status: 'running',
-                      tabId: normalizedTabId,
-                    })
-                  }
-                  : undefined,
-                outputPath: stagedPath,
-                signal,
-                videoHeaders: authorities.video.headers,
-                videoManifestUrl,
-              })
-            } else {
-              const parentVariableList = await resolveHlsTrackParentVariableList(
-                captureRuntime?.access || null,
-                {
-                  audioManifestUrl,
-                  signal,
-                  sourceResourceId: payload.sourceResourceId,
-                  tabId: normalizedTabId,
-                  videoManifestUrl,
-                },
-              )
-              const [video, audio] = await Promise.all([
-                resolveHlsCapturedMediaPlan(captureRuntime?.access || null, {
-                  parentVariableList,
-                  resourceId: authorities.video.resourceId,
-                  segmentQuery: payload.segmentQuery,
-                  signal,
-                  tabId: normalizedTabId,
-                }),
-                resolveHlsCapturedMediaPlan(captureRuntime?.access || null, {
-                  parentVariableList,
-                  resourceId: authorities.audio.resourceId,
-                  segmentQuery: payload.segmentQuery,
-                  signal,
-                  tabId: normalizedTabId,
-                }),
-              ])
-              if (!video || !audio) {
-                throw new Error('视频或音轨 manifest 捕捉资源已过期')
-              }
-              taskDurationSeconds = Math.max(video.plan.durationSeconds, audio.plan.durationSeconds)
-              totalFragments = video.plan.fragmentCount + audio.plan.fragmentCount
-              localWorkDirectoryPath = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-track-'))
-              result = await downloadEmbeddedBrowserHlsLocalTracks({
-                audio: {
-                  fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, audio.authority.resourceId),
-                  plan: audio.plan,
-                },
-                ffmpegPath: payload.ffmpegPath,
-                onEvent: (event) => {
-                  emitEmbeddedBrowserHlsTask({
-                    bytesReceived: event.bytesReceived,
-                    bytesTotal: event.bytesTotal,
-                    completedFragments: event.completedFragments,
-                    durationSeconds: taskDurationSeconds,
-                    error: event.error,
-                    etaSeconds: event.etaSeconds,
-                    manifestUrl: videoManifestUrl,
-                    message: event.message,
-                    mode: 'local-plan',
-                    requestId,
-                    speedBps: event.speedBps,
-                    stage: event.stage,
-                    status: event.status,
-                    tabId: normalizedTabId,
-                    totalFragments: event.totalFragments || totalFragments,
-                  })
-                },
-                onProgress: (progress) => {
-                  emitEmbeddedBrowserHlsTask({
-                    completedFragments: totalFragments,
-                    durationSeconds: taskDurationSeconds,
-                    ffmpegSpeedText: progress.speedText,
-                    manifestUrl: videoManifestUrl,
-                    message: '正在通过 ffmpeg 合并本地视频和音轨',
-                    mode: 'local-plan',
-                    processedSeconds: progress.processedSeconds,
-                    requestId,
-                    stage: 'ffmpeg',
-                    status: 'running',
-                    tabId: normalizedTabId,
-                    totalFragments,
-                  })
-                },
-                outputPath: stagedPath,
-                signal,
-                video: {
-                  fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, video.authority.resourceId),
-                  plan: video.plan,
-                },
-                workDirectoryPath: localWorkDirectoryPath,
-              })
-            }
-            ffmpegPath = result.ffmpegPath
-          },
-        })
-        return {
-          ffmpegPath,
-          outputPath: published.outputPath,
-        }
-      })
-
-      emitEmbeddedBrowserHlsTask({
-        completedFragments: totalFragments,
-        durationSeconds: taskDurationSeconds,
-        manifestUrl: videoManifestUrl,
-        message: 'HLS 视频/音轨合并完成',
-        mode: taskMode,
-        outputPath: result.outputPath,
-        requestId,
-        stage: 'completed',
-        status: 'success',
-        tabId: normalizedTabId,
-        totalFragments,
-      })
-      return {
-        ffmpegPath: result.ffmpegPath,
-        ok: true,
-        outputPath: result.outputPath,
-      }
+      const [video, audio] = await runRegisteredEmbeddedBrowserTransfer(tabId, signal => Promise.all([
+        resolveHlsCapturedMediaPlan(access, { ...payload, resourceId: authorities.video.resourceId, signal, tabId }),
+        resolveHlsCapturedMediaPlan(access, { ...payload, resourceId: authorities.audio.resourceId, signal, tabId }),
+      ]))
+      if (!video || !audio) return { ok: false, error: '视频或音轨 manifest 捕捉资源已过期' }
+      if (video.plan.isLive || audio.plan.isLive) return { ok: false, error: 'HLS_LIVE_RECORDING_REQUIRED' }
+      return handleEmbeddedBrowserHlsPlanDownload(tabId, {
+        ...payload, resourceId: authorities.video.resourceId, plan: video.plan,
+      }, audio.plan)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      emitEmbeddedBrowserHlsTask({
-        durationSeconds: taskDurationSeconds,
-        error: message,
-        manifestUrl: videoManifestUrl,
-        message,
-        mode: taskMode,
-        requestId,
-        stage: 'error',
-        status: 'error',
-        tabId: normalizedTabId,
-        totalFragments,
-      })
-      if (error instanceof Error && error.name === 'AbortError') {
-        return {
-          cancelled: true,
-          ok: false,
-        }
-      }
-      return {
-        error: message,
-        ok: false,
-      }
-    } finally {
-      if (localWorkDirectoryPath) {
-        await rm(localWorkDirectoryPath, { force: true, recursive: true }).catch(() => undefined)
-      }
+      if (isEmbeddedBrowserAbortError(error)) return { cancelled: true, ok: false }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
+  }
+
+  async function executeHlsOutput(input: Parameters<typeof defaultHlsTaskExecutor.executePlanToOutput>[0] & {
+    audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan']
+    fetch: EmbeddedBrowserFragmentFetch
+  }) {
+    if (!input.audioPlan) return defaultHlsTaskExecutor.executePlanToOutput(input)
+    const totalFragments = input.plan.fragmentCount + input.audioPlan.fragmentCount
+    const result = await downloadEmbeddedBrowserHlsLocalTracks({
+      audio: { fetch: input.fetch, plan: input.audioPlan },
+      ffmpegPath: input.ffmpegPath,
+      fragmentIndexes: input.fragmentIndexes,
+      onEvent: input.onEvent,
+      onProgress: progress => input.onEvent?.({
+        completedFragments: totalFragments, ffmpegSpeedText: progress.speedText, processedSeconds: progress.processedSeconds,
+        stage: 'ffmpeg', status: 'running', totalFragments,
+      }),
+      outputPath: input.outputPath,
+      signal: input.signal,
+      video: { fetch: input.fetch, plan: input.plan },
+      workDirectoryPath: input.workDirectoryPath,
+    })
+    input.onEvent?.({ completedFragments: totalFragments, outputPath: result.outputPath, stage: 'completed', status: 'success', totalFragments })
+    return result
+  }
+
+  async function releaseHlsOutputDestination(owner: Electron.WebContents | undefined | null, tabId: string, requestId: string, directory: string) {
+    if (path.dirname(directory) === resolveTempImportStagingRoot(app.getPath('temp')) && /^job-/.test(path.basename(directory))) {
+      await rmdir(directory).catch(() => undefined)
+    }
+    if (owner && !owner.isDestroyed()) owner.send('embedded-browser:hls-retry-released', { requestId, tabId })
   }
 
   async function handleEmbeddedBrowserHlsPlanDownload(
     tabId: string,
     payload: EmbeddedBrowserHlsPlanDownloadPayload,
+    audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan'],
   ): Promise<EmbeddedBrowserHlsPlanDownloadResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const resourceId = String(payload.resourceId || '').trim() || undefined
-    await clearEmbeddedBrowserHlsRetrySessions({ tabId: normalizedTabId })
+    const owner = tabOwners.get(normalizedTabId)
+    if (payload.requestId) await clearEmbeddedBrowserHlsRetrySessions({ tabId: normalizedTabId, requestId: payload.requestId })
     if (!normalizedTabId || !payload.plan || !Array.isArray(payload.plan.fragments) || payload.plan.fragments.length === 0) {
       return {
         error: '缺少可下载的 HLS 计划',
@@ -2474,6 +2292,9 @@ export function createEmbeddedBrowserMainController(
         ok: false,
       }
     }
+
+    const executablePath = await resolveEmbeddedBrowserFfmpegPath(payload.ffmpegPath)
+    if (!executablePath) return { ok: false, error: 'HLS_FFMPEG_UNAVAILABLE' }
 
     let latestFailedFragments: number[] | undefined
     let outputPath: string | null = null
@@ -2516,9 +2337,10 @@ export function createEmbeddedBrowserMainController(
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: outputPath,
         write: async (stagedPath) => {
-          const result = await defaultHlsTaskExecutor.executePlanToOutput({
+          const result = await executeHlsOutput({
+            audioPlan,
             fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, resourceId),
-            ffmpegPath: payload.ffmpegPath,
+            ffmpegPath: executablePath,
             manualKeyBase64: payload.manualKeyBase64,
             onEvent: createEmbeddedBrowserHlsPlanTaskEventForwarder({
               onFailedFragments: failedFragments => {
@@ -2541,6 +2363,13 @@ export function createEmbeddedBrowserMainController(
           ffmpegPath = result.ffmpegPath
         },
       })
+      emitEmbeddedBrowserHlsTask({
+        completedFragments: payload.plan.fragmentCount + (audioPlan?.fragmentCount || 0),
+        durationSeconds: payload.plan.durationSeconds, manifestUrl: payload.plan.manifestUrl,
+        message: 'HLS 下载完成', mode: 'local-plan', outputPath: published.outputPath,
+        requestId, stage: 'completed', status: 'success', tabId: normalizedTabId,
+        totalFragments: payload.plan.fragmentCount + (audioPlan?.fragmentCount || 0),
+      })
       latestFailedFragments = undefined
       return {
         ffmpegPath,
@@ -2551,9 +2380,12 @@ export function createEmbeddedBrowserMainController(
       const wasAborted = activeTask?.signal.aborted
         || (error instanceof Error && error.name === 'AbortError')
       if (!wasAborted && requestId && workDirectoryPath && outputPath && latestFailedFragments?.length) {
+        const directory = path.dirname(outputPath)
         embeddedBrowserHlsSessionOwner.upsertRetry({
+          onDiscard: () => releaseHlsOutputDestination(owner, normalizedTabId, requestId, directory),
+          audioPlan,
           failedFragments: latestFailedFragments,
-          ffmpegPath: payload.ffmpegPath,
+          ffmpegPath: executablePath,
           manualKeyBase64: payload.manualKeyBase64,
           outputPath,
           plan: payload.plan,
@@ -2568,6 +2400,7 @@ export function createEmbeddedBrowserMainController(
       }
       emitEmbeddedBrowserHlsTask({
         durationSeconds: payload.plan.durationSeconds,
+        failedFragments: latestFailedFragments,
         error: error instanceof Error ? error.message : String(error),
         manifestUrl: payload.plan.manifestUrl,
         message: error instanceof Error ? error.message : String(error),
@@ -2576,7 +2409,7 @@ export function createEmbeddedBrowserMainController(
         stage: 'error',
         status: 'error',
         tabId: normalizedTabId,
-        totalFragments: payload.plan.fragmentCount,
+        totalFragments: payload.plan.fragmentCount + (audioPlan?.fragmentCount || 0),
         usingManualKey: Boolean(payload.manualKeyBase64),
       })
       runtimeLogger.warn('embedded browser hls plan download failed', {
@@ -2591,6 +2424,7 @@ export function createEmbeddedBrowserMainController(
         }
       }
       return {
+        failedFragments: retainRetrySession ? latestFailedFragments : undefined,
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
@@ -2608,6 +2442,7 @@ export function createEmbeddedBrowserMainController(
   ): Promise<EmbeddedBrowserHlsRecordingStartResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const requestedManifestUrl = String(payload.manifestUrl || '').trim()
+    const audioUrl = payload.audioRenditionUrl?.trim()
     const requestedResourceId = String(payload.resourceId || '').trim() || undefined
     const requestId = String(payload.requestId || '').trim() || undefined
     if (!normalizedTabId || !requestId || !/^https?:\/\//i.test(requestedManifestUrl)) {
@@ -2635,23 +2470,37 @@ export function createEmbeddedBrowserMainController(
     const manifestUrl = authorityGrant?.resource.url === requestedManifestUrl
       ? authorityGrant.resource.url
       : requestedManifestUrl
-    const manifestHeaders = authorityGrant?.resource.url === manifestUrl
-      ? Object.fromEntries(authorityGrant.headers)
-      : {}
-
     const existingSession = embeddedBrowserHlsSessionOwner.findLiveByTab(normalizedTabId)
     if (existingSession) {
       return {
-        error: '当前 tab 仍有未完成的直播录制，请先停止录制或重试导出',
+        error: 'HLS_LIVE_BUSY',
         ok: false,
       }
     }
 
-    let outputPath: string | null = null
+    const executablePath = await resolveEmbeddedBrowserFfmpegPath(payload.ffmpegPath)
+    if (!executablePath) return { ok: false, error: 'HLS_FFMPEG_UNAVAILABLE' }
+
+    const ffprobePath = audioUrl ? (await discoverFfprobe({
+      environment: { ...process.env, OMNIFLOW_FFMPEG_PATH: executablePath },
+    }))?.path : undefined
+    if (audioUrl && !ffprobePath) return { ok: false, error: 'HLS_FFPROBE_UNAVAILABLE' }
+    if (audioUrl && !requestedResourceId) return { ok: false, error: 'HLS_INVALID_SELECTION' }
+
+    let ownedSession: EmbeddedBrowserHlsLiveRecordingSession | undefined
+    let rootDirectory: string | undefined
+    const task = embeddedBrowserHlsSessionOwner.beginActiveTask({ requestId, tabId: normalizedTabId })
     try {
+      if (audioUrl && requestedResourceId) {
+        const selected = await readCapturedHlsSelection(normalizedTabId, {
+          resourceId: requestedResourceId, variantUrl: requestedManifestUrl, audioRenditionUrl: audioUrl,
+        }, task.signal)
+        if (!selected.video.isLive || !selected.audio?.isLive) throw new Error('HLS_INVALID_SELECTION')
+      }
+      task.signal.throwIfAborted()
       const suggestedFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(manifestUrl, 'hls')
-      outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName: suggestedFileName,
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -2678,62 +2527,55 @@ export function createEmbeddedBrowserMainController(
       })
 
       const parentVariableAccess = captureRuntime?.access || null
-      const recorder = new HlsLiveTask({
+      const totals = {
+        video: { bytesReceived: 0, completedFragments: 0, totalFragments: 0 },
+        audio: { bytesReceived: 0, completedFragments: 0, totalFragments: 0 },
+      }
+      const trackOptions = (url: string, track: 'video' | 'audio'): HlsLiveTaskOptions => ({
         fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, authorityResourceId),
-        headers: manifestHeaders,
-        manifestUrl,
+        manifestUrl: url,
         manualKeyBase64: payload.manualKeyBase64,
-        onEvent: (event) => {
+        resolveParentVariableList: requestedResourceId && parentVariableAccess
+          ? signal => resolveHlsLiveParentVariableList(parentVariableAccess, {
+              selectedManifestUrl: url, signal, sourceResourceId: requestedResourceId, tabId: normalizedTabId,
+            })
+          : undefined,
+        onEvent: event => {
+          if (ownedSession?.stopping) return
+          const stats = totals[track]
+          stats.bytesReceived = event.bytesReceived ?? stats.bytesReceived
+          stats.completedFragments = event.completedFragments ?? stats.completedFragments
+          stats.totalFragments = event.totalFragments ?? stats.totalFragments
           emitEmbeddedBrowserHlsTask({
-            bytesReceived: event.bytesReceived,
-            bytesTotal: event.bytesTotal,
-            completedFragments: event.completedFragments,
-            durationSeconds: event.durationSeconds,
-            error: event.error,
-            etaSeconds: event.etaSeconds,
-            failedFragments: event.failedFragments,
-            manifestUrl,
-            message: event.message,
-            mode: 'local-plan',
-            requestId,
-            speedBps: event.speedBps,
-            stage: event.stage,
-            status: event.status,
-            tabId: normalizedTabId,
-            totalFragments: event.totalFragments,
+            ...event, manifestUrl, requestId, mode: 'local-plan', tabId: normalizedTabId,
+            bytesReceived: totals.video.bytesReceived + totals.audio.bytesReceived,
+            completedFragments: totals.video.completedFragments + totals.audio.completedFragments,
+            totalFragments: totals.video.totalFragments + totals.audio.totalFragments,
             usingManualKey: Boolean(payload.manualKeyBase64),
           })
         },
-        resolveParentVariableList: requestedResourceId && parentVariableAccess
-          ? signal => resolveHlsLiveParentVariableList(parentVariableAccess, {
-              selectedManifestUrl: manifestUrl,
-              signal,
-              sourceResourceId: requestedResourceId,
-              tabId: normalizedTabId,
-            })
-          : undefined,
         segmentQuery: typeof payload.segmentQuery === 'string' ? payload.segmentQuery : undefined,
         suggestedThreadCount: payload.suggestedThreadCount,
       })
-
-      embeddedBrowserHlsSessionOwner.upsertLive({
-        ffmpegPath: payload.ffmpegPath,
-        manifestUrl,
-        outputPath,
-        recorder,
-        requestId,
-        tabId: normalizedTabId,
-      })
-      await recorder.start()
-      embeddedBrowserHlsSessionOwner.upsertLive({
-        ffmpegPath: payload.ffmpegPath,
-        manifestUrl,
-        outputPath,
-        recorder,
-        requestId,
-        tabId: normalizedTabId,
-        workDirectoryPath: recorder.getCurrentWorkDirectoryPath(),
-      })
+      rootDirectory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-live-'))
+      task.signal.throwIfAborted()
+      if (embeddedBrowserHlsSessionOwner.findLiveByTab(normalizedTabId)) throw new Error('HLS_LIVE_BUSY')
+      const recorder = new HlsLiveCapture(rootDirectory, trackOptions(manifestUrl, 'video'), audioUrl ? trackOptions(audioUrl, 'audio') : undefined)
+      const owner = tabOwners.get(normalizedTabId)
+      ownedSession = {
+        ffmpegPath: executablePath, ffprobePath: ffprobePath || undefined,
+        manifestUrl, outputPath, recorder, requestId, tabId: normalizedTabId, workDirectoryPath: rootDirectory,
+        onDiscard: () => releaseHlsOutputDestination(owner, normalizedTabId, requestId, path.dirname(outputPath)),
+      }
+      embeddedBrowserHlsSessionOwner.upsertLive(ownedSession)
+      const abort = () => { void recorder.discard() }
+      task.signal.addEventListener('abort', abort, { once: true })
+      try {
+        await recorder.start()
+        task.signal.throwIfAborted()
+     } finally {
+        task.signal.removeEventListener('abort', abort)
+      }
       emitEmbeddedBrowserHlsTask({
         manifestUrl,
         message: '直播录制已开始，继续等待你手动停止',
@@ -2749,7 +2591,13 @@ export function createEmbeddedBrowserMainController(
         requestId,
       }
     } catch (error) {
-      await clearEmbeddedBrowserHlsLiveRecordingSessions({ requestId, tabId: normalizedTabId })
+      if (ownedSession && embeddedBrowserHlsSessionOwner.getLive(requestId, normalizedTabId) === ownedSession) {
+        if (!task.signal.aborted) ownedSession.onDiscard = undefined
+        await clearEmbeddedBrowserHlsLiveRecordingSessions({ requestId, tabId: normalizedTabId })
+      } else if (rootDirectory) {
+        await rm(rootDirectory, { recursive: true, force: true }).catch(() => undefined)
+      }
+      if (task.signal.aborted) return { ok: false, cancelled: true }
       emitEmbeddedBrowserHlsTask({
         error: error instanceof Error ? error.message : String(error),
         manifestUrl,
@@ -2765,6 +2613,8 @@ export function createEmbeddedBrowserMainController(
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
+    } finally {
+      task.complete()
     }
   }
 
@@ -2788,7 +2638,8 @@ export function createEmbeddedBrowserMainController(
       }
     }
 
-    let stopResult: Awaited<ReturnType<HlsLiveTask['stop']>> | null = null
+    if (session.stopping) return { ok: false, error: 'HLS_LIVE_BUSY' }
+    session.stopping = true
     let activeTask: {
       complete: () => void
       signal: AbortSignal
@@ -2808,8 +2659,7 @@ export function createEmbeddedBrowserMainController(
         status: 'running',
         tabId: normalizedTabId,
       })
-      stopResult = await session.recorder.stop()
-      const completedRecording = stopResult
+      const completedRecording = await session.recorder.stop(activeSignal)
       session.workDirectoryPath = completedRecording.workDirectoryPath
       emitEmbeddedBrowserHlsTask({
         completedFragments: completedRecording.totalFragments,
@@ -2833,12 +2683,10 @@ export function createEmbeddedBrowserMainController(
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: session.outputPath,
         write: async (stagedPath) => {
-          const result = await downloadEmbeddedBrowserManifestResource({
+          const options = {
             durationSeconds: completedRecording.durationSeconds,
             ffmpegPath: session.ffmpegPath,
-            kind: 'hls',
-            manifestUrl: completedRecording.playlistPath,
-            onProgress: (progress) => {
+            onProgress: (progress: { processedSeconds?: number; speedText?: string }) => {
               emitEmbeddedBrowserHlsTask({
                 completedFragments: completedRecording.totalFragments,
                 durationSeconds: completedRecording.durationSeconds,
@@ -2855,7 +2703,25 @@ export function createEmbeddedBrowserMainController(
             },
             outputPath: stagedPath,
             signal: activeSignal,
-          })
+          }
+          let result
+          if (completedRecording.audio) {
+            const audio = completedRecording.audio
+            if (!session.ffprobePath) throw new Error('HLS_FFPROBE_UNAVAILABLE')
+            const [videoWindow, audioWindow] = await Promise.allSettled([
+              probeHlsLiveTrack(session.ffprobePath, completedRecording.playlistPath, 'v', activeSignal),
+              probeHlsLiveTrack(session.ffprobePath, audio.playlistPath, 'a', activeSignal),
+            ])
+            if (videoWindow.status === 'rejected') throw videoWindow.reason
+            if (audioWindow.status === 'rejected') throw audioWindow.reason
+            const offsets = alignHlsLiveTracks(completedRecording, audio, videoWindow.value, audioWindow.value)
+            result = await downloadEmbeddedBrowserManifestTracks({
+              ...options, ...offsets,
+              videoManifestUrl: completedRecording.playlistPath, audioManifestUrl: audio.playlistPath,
+            })
+          } else {
+            result = await downloadEmbeddedBrowserManifestResource({ ...options, kind: 'hls', manifestUrl: completedRecording.playlistPath })
+          }
           ffmpegPath = result.ffmpegPath
         },
       })
@@ -2892,9 +2758,6 @@ export function createEmbeddedBrowserMainController(
         status: 'error',
         tabId: normalizedTabId,
       })
-      if (!stopResult) {
-        await clearEmbeddedBrowserHlsLiveRecordingSessions({ requestId, tabId: normalizedTabId })
-      }
       if (wasAborted) {
         return {
           cancelled: true,
@@ -2906,6 +2769,7 @@ export function createEmbeddedBrowserMainController(
         ok: false,
       }
     } finally {
+      session.stopping = false
       activeTask?.complete()
     }
   }
@@ -2957,6 +2821,9 @@ export function createEmbeddedBrowserMainController(
       }
     }
 
+    const executablePath = await resolveEmbeddedBrowserFfmpegPath(session.ffmpegPath)
+    if (!executablePath) return { ok: false, error: 'HLS_FFMPEG_UNAVAILABLE', failedFragments: session.failedFragments }
+
     let latestFailedFragments: number[] | undefined = session.failedFragments
     let retainRetrySession = false
     let activeTask: {
@@ -2978,9 +2845,10 @@ export function createEmbeddedBrowserMainController(
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: session.outputPath,
         write: async (stagedPath) => {
-          const result = await defaultHlsTaskExecutor.executePlanToOutput({
+          const result = await executeHlsOutput({
+            audioPlan: session.audioPlan,
             fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, session.resourceId),
-            ffmpegPath: session.ffmpegPath,
+            ffmpegPath: executablePath,
             fragmentIndexes: session.failedFragments.map((value) => value - 1).filter((value) => value >= 0),
             manualKeyBase64: session.manualKeyBase64,
             onEvent: createEmbeddedBrowserHlsPlanTaskEventForwarder({
@@ -3003,6 +2871,13 @@ export function createEmbeddedBrowserMainController(
           })
           ffmpegPath = result.ffmpegPath
         },
+      })
+      emitEmbeddedBrowserHlsTask({
+        completedFragments: session.plan.fragmentCount + (session.audioPlan?.fragmentCount || 0),
+        durationSeconds: session.plan.durationSeconds, manifestUrl: session.plan.manifestUrl,
+        message: 'HLS 下载完成', mode: 'local-plan', outputPath: published.outputPath,
+        requestId, stage: 'completed', status: 'success', tabId: normalizedTabId,
+        totalFragments: session.plan.fragmentCount + (session.audioPlan?.fragmentCount || 0),
       })
       latestFailedFragments = undefined
       embeddedBrowserHlsSessionOwner.takeRetry(requestId, normalizedTabId)
@@ -3048,6 +2923,7 @@ export function createEmbeddedBrowserMainController(
         }
       }
       return {
+        failedFragments: retainRetrySession ? latestFailedFragments : undefined,
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
@@ -3060,7 +2936,41 @@ export function createEmbeddedBrowserMainController(
     tabId: string,
     payload: EmbeddedBrowserMpdDownloadPayload,
   ): Promise<EmbeddedBrowserMpdDownloadResponse> {
-    return downloadEmbeddedBrowserManifestResourceForRenderer(tabId, payload, 'mpd')
+    const resourceId = String(payload.resourceId || '').trim()
+    const grant = resourceId && captureRuntime?.access.redeem({ purpose: 'resource-download', resourceId, tabId })
+    if (resourceId && !grant) return { ok: false, error: '捕捉资源已过期或不属于当前页面' }
+    const manifestUrl = (grant && grant.resource.url) || payload.manifestUrl
+    if (!tabId || !manifestUrl) return { ok: false, error: '缺少要下载的 mpd 地址' }
+    try {
+      const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
+        defaultFileName: payload.suggestedFileName || deriveEmbeddedBrowserManifestOutputFileName(manifestUrl, 'mpd'),
+        filters: [{ extensions: ['mp4'], name: 'MP4 Video' }],
+        outputDirectoryPath: payload.outputDirectoryPath,
+        useSystemSaveDialog: payload.useSystemSaveDialog,
+      })
+      if (!outputPath) return { cancelled: true, ok: false }
+      return await runRegisteredEmbeddedBrowserTransfer(tabId, async (signal, ownerTaskId) => {
+        let ffmpegPath = ''
+        const result = await publishStagedOutput({
+          fileName: path.basename(outputPath), ownerTaskId, purpose: 'mpd-manifest-download',
+          store: getEmbeddedBrowserStagedOutputLeaseStore(), targetPath: outputPath,
+          write: async stagedPath => {
+            const output = await downloadEmbeddedBrowserManifestResource({
+              durationSeconds: payload.durationSeconds,
+              ffmpegPath: payload.ffmpegPath,
+              headers: grant ? Object.fromEntries(grant.headers) : payload.headers,
+              kind: 'mpd', manifestUrl, outputPath: stagedPath, signal,
+            })
+            ffmpegPath = output.ffmpegPath
+          },
+        })
+        return { ffmpegPath, ok: true, outputPath: result.outputPath }
+      })
+    } catch (error) {
+      if (isEmbeddedBrowserAbortError(error)) return { cancelled: true, ok: false }
+      runtimeLogger.warn('embedded browser manifest download failed', { kind: 'mpd', tabId, error: String(error) })
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
   }
 
   async function startEmbeddedBrowserDashRecordingResource(
@@ -3471,7 +3381,22 @@ export function createEmbeddedBrowserMainController(
   function createEmbeddedBrowserView(tabId: string) {
     const owner = tabOwners.get(tabId)
     if (!owner || owner.isDestroyed()) return null
+    const getPopupParent = () => browserWindowForTab(tabId)
+    const initiatingSites = new WeakMap<Electron.WebContents, () => string>()
+    const googleSignIn = { getLocale: () => options.getLocale?.(owner), openInChrome: openEmbeddedBrowserSiteInChrome }
     const view = createEmbeddedBrowserManagedView({
+      getPopupParent,
+      onPopupCreated: (popup, source) => {
+        const getSite = bindGoogleSignInRefusal(popup.webContents, {
+          ...googleSignIn, siteUrl: initiatingSites.get(source)?.() ?? source.getURL(), getParent: () => popup,
+        })
+        initiatingSites.set(popup.webContents, getSite)
+      },
+      bindCurrentProbeFrame: (frameTabId, frameView, frame) => {
+        if (suspendingProbeViews.has(frameView)) return
+        const doc = captureRuntime?.bindProbeDocument(frameTabId)
+        if (doc) void frame.executeJavaScript(doc.script, true).catch(() => undefined)
+      },
       createIfMissingProbe: tryInstallEmbeddedBrowserResourceProbe,
       currentUrls: embeddedBrowserLastCommittedUrls,
       debugEnabled: options.debugEnabled,
@@ -3479,61 +3404,9 @@ export function createEmbeddedBrowserMainController(
       getOwner: () => tabOwners.get(tabId) ?? null,
       iconSourceUrls: embeddedBrowserIconSourceUrls,
       iconUrls: embeddedBrowserIconUrls,
-      onAutoFillReady: (autoFillTabId, domain) => {
-        const entries = getEmbeddedBrowserPasswordsForDomain(domain)
-        if (!entries.length) {
-          return
-        }
-        const target = entries[0]
-        const password = decryptEmbeddedBrowserPasswordForAutoFill(target.id)
-        if (!password) {
-          return
-        }
-        const view = getEmbeddedBrowserView(autoFillTabId)
-        if (!view || view.webContents.isDestroyed()) {
-          return
-        }
-        const fillScript = `window.__OMNIFLOW_FILL_CREDENTIAL__(${JSON.stringify(target.username)}, ${JSON.stringify(password)})`
-        view.webContents.executeJavaScript(fillScript, true).catch(() => {})
-        if (entries.length > 1) {
-          emitCredentialAutoFilled({
-            tabId: autoFillTabId,
-            domain,
-            filledUsername: target.username,
-            alternatives: entries.map((e) => ({ id: e.id, username: e.username })),
-          })
-        }
-      },
-      onCredentialPayload: (credentialTabId, payload) => {
-        const username = typeof payload.username === 'string' ? payload.username.trim() : ''
-        const password = typeof payload.password === 'string' ? payload.password : ''
-        const domain = typeof payload.domain === 'string' ? payload.domain.trim().toLowerCase() : ''
-        const pageUrl = typeof payload.pageUrl === 'string' ? payload.pageUrl : ''
-        if (!username || !password || !domain) {
-          return
-        }
-        if (isEmbeddedBrowserBlacklistedDomain(domain)) {
-          return
-        }
-        if (hasEmbeddedBrowserMatchingPassword(domain, username)) {
-          return
-        }
-        const credentialRequestId = cacheEmbeddedBrowserCredential({
-          domain,
-          username,
-          password,
-          pageUrl,
-          tabId: credentialTabId,
-        })
-        emitCredentialCaptured({
-          credentialRequestId,
-          domain,
-          username,
-          pageUrl,
-          tabId: credentialTabId,
-        })
-      },
+      credentialPreloadPath: options.credentialPreloadPath,
       onDocumentNavigated: (navigatedTabId) => {
+        hlsPreviews.release(navigatedTabId)
         const navigatedView = getEmbeddedBrowserView(navigatedTabId)
         if (navigatedView) setLastEmbeddedBrowserDownload(navigatedView.webContents)
         cancelEmbeddedBrowserLibraryFileDropRequests(navigatedTabId)
@@ -3556,6 +3429,7 @@ export function createEmbeddedBrowserMainController(
         )
       },
       onViewDestroyed: (destroyedTabId) => {
+        hlsPreviews.release(destroyedTabId)
         cancelEmbeddedBrowserLibraryFileDropRequests(destroyedTabId)
         cleanupEmbeddedBrowserDroppedFilesForTab(destroyedTabId)
         void defaultProcessingTaskRegistry.cancel({ tabId: destroyedTabId })
@@ -3566,6 +3440,7 @@ export function createEmbeddedBrowserMainController(
         void embeddedBrowserDashHostLifecycle.onViewDestroyed(destroyedTabId)
       },
       onViewRenderProcessGone: (crashedTabId) => {
+        hlsPreviews.release(crashedTabId)
         void defaultProcessingTaskRegistry.cancel({ tabId: crashedTabId })
         void enqueueEmbeddedBrowserMseControl(crashedTabId, async () => {
           await clearEmbeddedBrowserMseSpoolFiles({ tabId: crashedTabId })
@@ -3583,6 +3458,16 @@ export function createEmbeddedBrowserMainController(
       }),
       views: embeddedBrowserViews,
     })
+    initiatingSites.set(view.webContents, bindGoogleSignInRefusal(view.webContents, {
+      ...googleSignIn,
+      getParent: () => {
+        const host = getPopupParent()
+        return host && viewHosts.activeTab(host) === tabId ? host : null
+      },
+    }))
+    bindEmbeddedBrowserCredentialPage(view.webContents, tabId,
+      () => Boolean(view.webContents && !view.webContents.isDestroyed() && embeddedBrowserViews.get(tabId) === view),
+      emitCredentialCaptured, emitCredentialAutoFilled)
     const binding = captureRuntime?.registerView({
       pageUrl: embeddedBrowserLastCommittedUrls.get(tabId) || view.webContents.getURL(),
       tabId,
@@ -3596,6 +3481,10 @@ export function createEmbeddedBrowserMainController(
       runtimeLogger.error('embedded browser capture owner registration failed', { tabId })
       return null
     }
+    serviceWorkerTimingModes.set(view, bindServiceWorkerTiming(
+      view.webContents,
+      () => captureRuntime?.bindServiceWorkerTimingDocument(view.webContents.id) ?? null,
+    ))
     return view
   }
 
@@ -3952,7 +3841,7 @@ export function createEmbeddedBrowserMainController(
       return false
     }
     setEmbeddedBrowserCaptureMode(normalizedTabId, previousCaptureMode)
-    if (previousCaptureMode === 'deep') {
+    if (hasPageCapture(previousCaptureMode)) {
       await tryInstallEmbeddedBrowserResourceProbe(normalizedTabId, nextView)
     }
     await loadEmbeddedBrowserUrl(targetWindow, normalizedTabId, reloadUrl, 'navigate-exception')
@@ -3993,6 +3882,12 @@ export function createEmbeddedBrowserMainController(
     })
   }
 
+  function previewLabels(tabId: string) {
+    const owner = tabOwners.get(tabId)
+    const t = getTranslator((owner && options.getLocale?.(owner)) || DEFAULT_LOCALE)
+    return { closeLabel: t('capture.preview.close'), errorLabel: t('capture.card.previewFailed') }
+  }
+
   async function handleOpenResource(tabId: string, resourceId: string) {
     const resolvedResourceKey = captureRuntime?.resolvePageResourceKey(tabId, resourceId)
     if (!resolvedResourceKey) return false
@@ -4002,10 +3897,34 @@ export function createEmbeddedBrowserMainController(
         const normalizedResourceKey = resolvedResourceKey
         if (normalizedResourceKey.startsWith('mse-stream:')) {
           const resource = await extractEmbeddedBrowserResourceFromFrames(normalizedTabId, view, normalizedResourceKey)
-          if (resource && 'filePath' in resource && resource.filePath) {
-            const openError = await shell.openPath(resource.filePath)
-            return !openError
+          if (resource?.base64) {
+            return runEmbeddedBrowserResourcePreview(
+              script => view.webContents.executeJavaScript(script, true),
+              { url: '', title: resource.fileName, mimeType: resource.mimeType, streamType: resource.streamType },
+              { bufferedBase64: resource.base64, ...previewLabels(tabId) },
+            )
           }
+          if (resource && 'filePath' in resource && resource.filePath) {
+            let opened = false
+            try {
+              if (path.extname(resource.filePath) === '.bin') return false
+              opened = !(await shell.openPath(resource.filePath))
+              return opened
+            } finally {
+              if (!opened) await releaseMseSnapshots([resource])
+              else if (resource.mseSnapshotLeaseId) {
+                // No player-close callback exists for a system application. Give
+                // it time to read/seek, then release even if OmniFlow stays open.
+                const timer = setTimeout(() => {
+                  msePreviewExpiryTimers.delete(timer)
+                  void releaseMseSnapshots([resource])
+                }, 12 * 60 * 60 * 1000)
+                timer.unref()
+                msePreviewExpiryTimers.add(timer)
+              }
+            }
+          }
+          return false
         }
         const frames = getEmbeddedBrowserFrameList(view)
         if (!frames.length) {
@@ -4043,35 +3962,9 @@ export function createEmbeddedBrowserMainController(
   async function handleExportResource(tabId: string, resourceId: string) {
     const resolvedResourceKey = captureRuntime?.resolvePageResourceKey(tabId, resourceId)
     if (!resolvedResourceKey) return false
+    if (resolvedResourceKey.startsWith('mse-stream:')) return (await saveEmbeddedBrowserCapturedResourceForRenderer(tabId, { resourceId })).ok
     return withEmbeddedBrowserView(tabId, async (view) => {
       try {
-        const normalizedTabId = String(tabId || '').trim()
-        const normalizedResourceKey = resolvedResourceKey
-        if (normalizedResourceKey.startsWith('mse-stream:')) {
-          const resource = await extractEmbeddedBrowserResourceFromFrames(normalizedTabId, view, normalizedResourceKey)
-          if (resource) {
-            const defaultFileName = deriveEmbeddedBrowserExtractedResourceOutputFileName(
-              resource.fileName,
-            )
-            const targetWindow = browserWindowForTab(normalizedTabId)
-            if (!targetWindow || targetWindow.isDestroyed()) return false
-            const saveDialogOptions = {
-              defaultPath: path.join(app.getPath('downloads'), defaultFileName),
-              showsTagField: false,
-            }
-            const saveResult = await dialog.showSaveDialog(targetWindow, saveDialogOptions)
-            if (saveResult.canceled || !saveResult.filePath) {
-              return false
-            }
-            const outputPath = await publishEmbeddedBrowserExtractedResource(
-              normalizedTabId,
-              resource,
-              saveResult.filePath,
-              'captured-resource-local-export',
-            )
-            return Boolean(outputPath)
-          }
-        }
         const frames = getEmbeddedBrowserFrameList(view)
         if (!frames.length) {
           return await runEmbeddedBrowserResourceProbeAction(
@@ -4109,15 +4002,18 @@ export function createEmbeddedBrowserMainController(
     const resolvedResourceKey = captureRuntime?.resolvePageResourceKey(tabId, resourceId)
     if (!resolvedResourceKey) return null
     return withEmbeddedBrowserView(tabId, async (view) => {
+      const snapshots: EmbeddedBrowserExtractedResourceFile[] = []
       try {
         const resource = await extractEmbeddedBrowserResourceFromFrames(String(tabId || '').trim(), view, resolvedResourceKey)
         if (!resource) {
           return null
         }
+        snapshots.push(resource)
         if (typeof resource.base64 === 'string') {
           return {
             base64: resource.base64,
             fileName: resource.fileName,
+            pageUrl: view.webContents.getURL(),
             mimeType: resource.mimeType,
             streamType: resource.streamType,
           }
@@ -4129,6 +4025,7 @@ export function createEmbeddedBrowserMainController(
         return {
           base64: fileBuffer.toString('base64'),
           fileName: resource.fileName,
+          pageUrl: view.webContents.getURL(),
           mimeType: resource.mimeType,
           streamType: resource.streamType,
         }
@@ -4140,6 +4037,8 @@ export function createEmbeddedBrowserMainController(
           url: view.webContents.getURL() || embeddedBrowserLastCommittedUrls.get(String(tabId || '').trim()) || '',
         })
         return null
+      } finally {
+        await releaseMseSnapshots(snapshots)
       }
     })
   }
@@ -4147,7 +4046,7 @@ export function createEmbeddedBrowserMainController(
   async function handlePreviewResource(tabId: string, payload: EmbeddedBrowserResourcePreviewPayload) {
     return withEmbeddedBrowserResourceScriptExecutor(tabId, async (executeScript) => {
       try {
-        return await runEmbeddedBrowserResourcePreview(executeScript, payload)
+        return await runEmbeddedBrowserResourcePreview(executeScript, payload, previewLabels(tabId))
       } catch (error) {
         runtimeLogger.warn('embedded browser network resource preview failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -4180,11 +4079,6 @@ export function createEmbeddedBrowserMainController(
           }))
           return mergeCatchToolkitStatePayloads(states.filter((state): state is EmbeddedBrowserCatchToolkitStatePayload => Boolean(state)))
         }
-        const currentState = await readState()
-        if (currentState) {
-          return currentState
-        }
-        await tryInstallEmbeddedBrowserResourceProbe(String(tabId || '').trim(), view)
         return await readState() || await createMissingCatchToolkitProbeState(view)
       } catch (error) {
         runtimeLogger.warn('embedded browser catch toolkit get state failed', {
@@ -4235,35 +4129,27 @@ export function createEmbeddedBrowserMainController(
 
   async function handleCatchToolkitAction(
     tabId: string,
-    action: 'clearCatchMediaCache' | 'downloadCatchMedia' | 'restartCatchMediaCapture',
+    action: 'clearCatchMediaCache' | 'restartCatchMediaCapture',
     logKey: string,
   ) {
     return withEmbeddedBrowserView(tabId, async (view) => {
       try {
-        if (action === 'downloadCatchMedia') {
-          const downloadedFromMain = await runEmbeddedBrowserMseDownloadTask(tabId, view)
-          if (downloadedFromMain) {
-            return true
-          }
-        }
+        const snapshot = captureRuntime?.getSnapshot(tabId)
+        const clearKeys = action === 'clearCatchMediaCache' && snapshot?.status === 'active'
+          ? snapshot.resources.filter(item => item.resourceType === 'mse-stream').map(item => captureRuntime?.resolvePageResourceKey(tabId, item.id)).filter((key): key is string => Boolean(key))
+          : []
         const frames = getEmbeddedBrowserFrameList(view)
-        if (!frames.length) {
-          return await runEmbeddedBrowserCatchToolkitAction(
-            (script) => view.webContents.executeJavaScript(script, true),
-            action,
-          )
+        const executors = frames.length
+          ? frames.map(frame => (script: string) => frame.executeJavaScript(script, true))
+          : [(script: string) => view.webContents.executeJavaScript(script, true)]
+        const results = await Promise.all(executors.map(execute => runEmbeddedBrowserCatchToolkitAction(execute, action).catch(() => false)))
+        if (clearKeys.length) {
+          for (const key of clearKeys) captureRuntime?.removeMseTrack(tabId, key)
+          await enqueueEmbeddedBrowserMseControl(tabId, async () => {
+            for (const resourceKey of clearKeys) await clearEmbeddedBrowserMseSpoolFiles({ tabId, resourceKey })
+          })
         }
-        const results = await Promise.all(frames.map(async (frame) => {
-          try {
-            return await runEmbeddedBrowserCatchToolkitAction(
-              (script) => frame.executeJavaScript(script, true),
-              action,
-            )
-          } catch {
-            return false
-          }
-        }))
-        return results.some(Boolean)
+        return results.some(Boolean) || clearKeys.length > 0
       } catch (error) {
         runtimeLogger.warn(`embedded browser catch toolkit ${logKey} failed`, {
           error: error instanceof Error ? error.message : String(error),
@@ -4273,21 +4159,6 @@ export function createEmbeddedBrowserMainController(
         return false
       }
     }).then((result) => Boolean(result))
-  }
-
-  async function handleStartDeepResourceCapture(tabId: string) {
-    const normalizedTabId = String(tabId || '').trim()
-    const snapshot = setEmbeddedBrowserCaptureMode(normalizedTabId, 'deep')
-    const view = getEmbeddedBrowserView(normalizedTabId)
-    if (view && !view.webContents.isDestroyed()) {
-      if (view.webContents.getURL()) {
-        await tryInstallEmbeddedBrowserResourceProbe(normalizedTabId, view)
-        view.webContents.reloadIgnoringCache()
-      } else {
-        await tryInstallEmbeddedBrowserResourceProbe(normalizedTabId, view)
-      }
-    }
-    return snapshot
   }
 
   function handleSetBounds(sender: Electron.WebContents, bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) {
@@ -4394,7 +4265,10 @@ export function createEmbeddedBrowserMainController(
       closeAll: handleCloseAll,
       closeTab: handleCloseTab,
       deactivate: handleDeactivate,
-      downloadCatchMedia: (tabId) => handleCatchToolkitAction(tabId, 'downloadCatchMedia', 'download'),
+      openHlsPreview,
+      readHlsPreview: (tabId, request) => hlsPreviews.read(tabId, request),
+      closeHlsPreview: async (tabId, sessionId, requestId) => { if (typeof sessionId === 'string') hlsPreviews.release(tabId, sessionId, requestId) },
+      inspectHlsSelection: inspectEmbeddedBrowserHlsSelection,
       downloadHlsManifest: downloadEmbeddedBrowserHlsResource,
       startHlsRecording: startEmbeddedBrowserHlsRecordingResource,
       stopHlsRecording: stopEmbeddedBrowserHlsRecordingResource,
@@ -4431,9 +4305,11 @@ export function createEmbeddedBrowserMainController(
       saveResource: saveEmbeddedBrowserCapturedResourceForRenderer,
       setBounds: handleSetBounds,
       stagePageDrag: handleStagePageDrag,
-      startCapturedResources: (tabId) => setEmbeddedBrowserCaptureMode(tabId, 'network'),
-      startDeepResourceCapture: handleStartDeepResourceCapture,
-      stopCapturedResources: (tabId) => setEmbeddedBrowserCaptureMode(tabId, 'off'),
+      setCaptureFeature,
+      // Older renderers selected a complete mode with these three IPCs.
+      startCapturedResources: tabId => changeResourceCaptureMode(tabId, () => 'network'),
+      startDeepResourceCapture: tabId => changeResourceCaptureMode(tabId, () => 'deep'),
+      stopCapturedResources: tabId => changeResourceCaptureMode(tabId, () => 'off'),
       transcodeResource: transcodeEmbeddedBrowserCapturedResourceForRenderer,
       updateCatchToolkitState: handleUpdateCatchToolkitState,
       getCookies: getEmbeddedBrowserCookies,
@@ -4457,35 +4333,18 @@ export function createEmbeddedBrowserMainController(
       listEnabledExternalTools: async () => listEnabledEmbeddedBrowserExternalToolOptions(),
       dispatchExternalTool: dispatchCapturedResourceToExternalTool,
       listPasswords: listEmbeddedBrowserPasswords,
-      getDecryptedPassword: getEmbeddedBrowserDecryptedPassword,
-      saveCapturedCredential: async (credentialRequestId) => {
-        const credential = consumeEmbeddedBrowserCachedCredential(credentialRequestId)
-        if (!credential) {
-          throw new Error('凭据已过期或不存在，请重新登录后再保存')
-        }
-        return saveEmbeddedBrowserPassword(credential)
-      },
+      getDecryptedPassword: (id, sender) => getEmbeddedBrowserDecryptedPassword(id, options.getPasswordRevealReason(sender)),
+      saveCapturedCredential: async (id, sender) => saveCapturedBrowserPassword(id, tabId => tabOwners.get(tabId) === sender),
       deletePassword: deleteEmbeddedBrowserPassword,
+      deleteSitePasswords: deleteEmbeddedBrowserSitePasswords,
       deleteAllPasswords: deleteAllEmbeddedBrowserPasswords,
       blacklistDomain: addEmbeddedBrowserBlacklistedDomain,
       isBlacklistedDomain: isEmbeddedBrowserBlacklistedDomain,
-      autoFillPassword: async (autoFillTabId, passwordId) => {
-        const store = listEmbeddedBrowserPasswords()
-        const entry = store.find((p) => p.id === passwordId)
-        if (!entry) {
-          return null
-        }
-        const password = decryptEmbeddedBrowserPasswordForAutoFill(passwordId)
-        if (!password) {
-          return null
-        }
-        const view = getEmbeddedBrowserView(autoFillTabId)
-        if (!view || view.webContents.isDestroyed()) {
-          return null
-        }
-        const fillScript = `window.__OMNIFLOW_FILL_CREDENTIAL__(${JSON.stringify(entry.username)}, ${JSON.stringify(password)})`
-        await view.webContents.executeJavaScript(fillScript, true).catch(() => {})
-        return { username: entry.username }
+      listBlacklistedDomains: listEmbeddedBrowserBlacklistedDomains,
+      removeBlacklistedDomain: removeEmbeddedBrowserBlacklistedDomain,
+      autoFillPassword: async (autoFillTabId, passwordId, documentId) => {
+        const contents = getEmbeddedBrowserView(autoFillTabId)?.webContents
+        return contents && !contents.isDestroyed() ? switchEmbeddedBrowserAccount(contents, passwordId, documentId) : null
       },
     })
   }
@@ -4519,6 +4378,8 @@ export function createEmbeddedBrowserMainController(
     embeddedBrowserPendingOpenFiles.clear()
     embeddedBrowserAttachedOpenFiles.clear()
     await embeddedBrowserDownloadHandoffStore?.flush().catch(() => undefined)
+    for (const timer of msePreviewExpiryTimers) clearTimeout(timer)
+    msePreviewExpiryTimers.clear()
     await embeddedBrowserStagedOutputLeaseStore?.dispose().catch((error) => {
       runtimeLogger.warn('embedded browser staged output lease shutdown cleanup failed', {
         error: error instanceof Error ? error.message : String(error),

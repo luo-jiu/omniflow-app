@@ -1,9 +1,7 @@
 import {
-  createEmbeddedBrowserResourceDrainMseScript,
   createEmbeddedBrowserResourceExtractScript,
   createEmbeddedBrowserResourcePreviewScript,
   createEmbeddedBrowserResourceProbeActionScript,
-  type EmbeddedBrowserDrainedMseResourcePayload,
   type EmbeddedBrowserExtractedResourcePayload,
   type EmbeddedBrowserResourcePreviewPayload,
 } from './embeddedBrowserResourcePageBridge'
@@ -30,13 +28,14 @@ export async function runEmbeddedBrowserResourceProbeAction(
 export async function runEmbeddedBrowserResourcePreview(
   executeScript: EmbeddedBrowserPageScriptExecutor,
   payload: EmbeddedBrowserResourcePreviewPayload,
+  options?: { bufferedBase64?: string; closeLabel?: string; errorLabel?: string },
 ) {
   const normalizedUrl = String(payload.url || '').trim()
-  if (!normalizedUrl) {
+  if (!normalizedUrl && !options?.bufferedBase64) {
     return false
   }
   const result = await executeScript(
-    createEmbeddedBrowserResourcePreviewScript(payload),
+    createEmbeddedBrowserResourcePreviewScript(payload, options),
   )
   return Boolean(result)
 }
@@ -62,40 +61,13 @@ export async function extractEmbeddedBrowserResourceFromPage(
   return {
     base64: payload.base64,
     fileName: payload.fileName,
+    spoolRevision: Number.isSafeInteger(payload.spoolRevision) ? payload.spoolRevision : undefined,
+    spoolBytes: Number.isSafeInteger(payload.spoolBytes) ? payload.spoolBytes : undefined,
+    mseRevision: Number.isSafeInteger(payload.mseRevision) ? payload.mseRevision : undefined,
     mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : undefined,
     resourceKey: typeof payload.resourceKey === 'string' ? payload.resourceKey : normalizedResourceKey,
     streamType: payload.streamType === 'audio' || payload.streamType === 'video'
       ? payload.streamType
       : undefined,
   } satisfies EmbeddedBrowserExtractedResourcePayload
-}
-
-export async function drainEmbeddedBrowserMseResourceFromPage(
-  executeScript: EmbeddedBrowserPageScriptExecutor,
-  resourceKey: string,
-) {
-  const normalizedResourceKey = String(resourceKey || '').trim()
-  if (!normalizedResourceKey) {
-    return null
-  }
-  const result = await executeScript(
-    createEmbeddedBrowserResourceDrainMseScript(normalizedResourceKey),
-  )
-  if (!result || typeof result !== 'object') {
-    return null
-  }
-  const payload = result as Partial<EmbeddedBrowserDrainedMseResourcePayload>
-  if (typeof payload.fileName !== 'string') {
-    return null
-  }
-  return {
-    base64: typeof payload.base64 === 'string' ? payload.base64 : undefined,
-    fileName: payload.fileName,
-    mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : undefined,
-    resourceKey: typeof payload.resourceKey === 'string' ? payload.resourceKey : normalizedResourceKey,
-    streamType: payload.streamType === 'audio' || payload.streamType === 'video'
-      ? payload.streamType
-      : undefined,
-    trimBeforeHeader: payload.trimBeforeHeader === true,
-  } satisfies EmbeddedBrowserDrainedMseResourcePayload
 }

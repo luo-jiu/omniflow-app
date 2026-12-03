@@ -1,9 +1,34 @@
 import { describe, expect, it } from 'vitest'
 
 import { ResourceStateStore, type ResourceStateChange } from '../state/resource-state-store'
+import { NetworkContextVault } from '../state/network-context-vault'
+import { CapturedResourceAccessService } from '../../integrations/captured-resource-access'
 import { PageProbeCaptureAdapter } from './page-probe'
 
 describe('network.probe-store-handoff', () => {
+  it('retains worker links for their observed document without granting replay', () => {
+    const store = new ResourceStateStore()
+    const binding = store.registerTab({ tabId: 'sw-tab', webContentsId: 23, pageUrl: 'https://site.test' })!.binding
+    const observed = { url: 'https://site.test/offline.mp4' }
+    const adapter = new PageProbeCaptureAdapter({ binding, store, emitChange: () => {} })
+    expect(adapter.captureDocumentTiming(observed).decision).toBe('capture-disabled')
+    store.setCaptureMode(binding.tabId, 'network')
+    const result = adapter.captureDocumentTiming(observed)
+    expect(result.resource).toMatchObject({ ...observed, source: 'probe', resourceType: 'service-worker' })
+    expect(adapter.captureDocumentTiming(observed).resource?.id).toBe(result.resource?.id)
+    expect(result.resource?.context).toBeUndefined()
+    const access = new CapturedResourceAccessService({ store, vault: new NetworkContextVault(), fetch })
+    expect(access.redeem({ tabId: binding.tabId, resourceId: result.resource!.id, purpose: 'resource-download' })).toBeNull()
+    const passthrough = 'https://site.test/online.mp4'
+    store.recordNetworkResource({ binding, metadata: { url: passthrough, kind: 'media' } })
+    expect(adapter.captureDocumentTiming({ url: passthrough }).decision).toBe('duplicate')
+    store.setCaptureMode(binding.tabId, 'deep')
+    expect(adapter.capture({ ...observed, resourceKey: 'document-timing:fake' }).decision).toBe('invalid')
+    expect(adapter.capture({ ...observed, resourceType: 'service-worker' }).decision).toBe('invalid')
+    store.commitNavigation({ binding, pageUrl: 'https://site.test/another-page' })
+    expect(adapter.captureDocumentTiming(observed).decision).toBe('stale-binding')
+  })
+
   it('upserts stable probe resources only for the bound deep-capture document', () => {
     const changes: ResourceStateChange[] = []
     let resourceIndex = 0

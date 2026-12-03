@@ -1,11 +1,13 @@
+import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { app, shell } from 'electron'
 
+import { expandExternalToolArguments, parseExternalToolCommand } from '../../src/features/embedded-browser/external-tools/model/command-template'
 import { runtimeLogger } from '../runtimeLogger'
 import { terminateDesktopProcessTree } from '../platform/processTree'
 import { defaultProcessingTaskRegistry } from './embedded-browser/processing/task-registry'
@@ -13,6 +15,7 @@ import type {
   EmbeddedBrowserExternalToolDispatchPayload,
   EmbeddedBrowserExternalToolKey,
   EmbeddedBrowserExternalToolOption,
+  EmbeddedBrowserExternalToolReceipt,
   EmbeddedBrowserExternalToolSettings,
 } from '../../src/features/embedded-browser/external-tools/model/embedded-browser-external-tools'
 import {
@@ -83,7 +86,14 @@ function persistSettings(settings: EmbeddedBrowserExternalToolSettings) {
   if (!existsSync(directoryPath)) {
     mkdirSync(directoryPath, { recursive: true })
   }
-  writeFileSync(storePath, JSON.stringify(settings, null, 2), 'utf8')
+  const temporaryPath = `${storePath}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporaryPath, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 })
+    renameSync(temporaryPath, storePath)
+  } finally {
+    if (existsSync(temporaryPath)) rmSync(temporaryPath, { force: true })
+  }
+  cachedSettings = settings
 }
 
 function getSettings() {
@@ -161,16 +171,35 @@ function applyTemplate(template: string, context: Record<string, string>) {
   return String(template || '').replace(/\{([a-zA-Z0-9]+)\}/g, (_match, key) => context[key] ?? '')
 }
 
+function readAria2Receipt(body: string, requestId: string): EmbeddedBrowserExternalToolReceipt {
+  try {
+    const reply = JSON.parse(body)
+    if (reply?.jsonrpc === '2.0' && reply.id === requestId) {
+      if (!('result' in reply) && Number.isInteger(reply.error?.code) && typeof reply.error.message === 'string') {
+        return { status: 'failed', reason: 'rejected' }
+      }
+      if (!('error' in reply) && typeof reply.result === 'string' && /^[0-9a-f]{16}$/i.test(reply.result) && reply.result !== '0000000000000000') {
+        return { status: 'queued', gid: reply.result }
+      }
+    }
+  } catch {
+    // A proxy or login page can reply with HTTP 200 without ever reaching aria2.
+  }
+  return { status: 'failed', reason: 'unconfirmed' }
+}
+
 async function dispatchToAria2(
   settings: EmbeddedBrowserExternalToolSettings,
   input: EmbeddedBrowserExternalToolDispatchPayload,
-) {
-  const rpcUrl = String(settings.aria2.rpcUrl || '').trim()
-  if (!rpcUrl) {
-    throw new Error('请先填写 aria2 RPC 地址')
+): Promise<EmbeddedBrowserExternalToolReceipt> {
+  let rpcUrl: URL
+  try {
+    rpcUrl = new URL(settings.aria2.rpcUrl)
+    if (rpcUrl.protocol !== 'http:' && rpcUrl.protocol !== 'https:') throw new Error()
+  } catch {
+    return { status: 'failed', reason: 'invalid-url' }
   }
-  const parsedUrl = new URL(rpcUrl)
-  const transport = parsedUrl.protocol === 'https:' ? https : http
+  const transport = rpcUrl.protocol === 'https:' ? https : http
   const context = buildDispatchContext(settings, input)
   const params: unknown[] = []
   if (settings.aria2.secret) {
@@ -178,57 +207,60 @@ async function dispatchToAria2(
   }
   params.push([input.url])
   params.push({
-    dir: context.downloadDir,
+    dir: settings.aria2.downloadDir || undefined,
     header: Object.entries(input.headers || {}).map(([headerName, headerValue]) => `${headerName}: ${headerValue}`),
     out: context.fileName,
     referer: context.referer || undefined,
     'user-agent': context.userAgent || undefined,
   })
 
+  const requestId = randomUUID()
   const payload = JSON.stringify({
-    id: `omniflow-${Date.now()}`,
+    id: requestId,
     jsonrpc: '2.0',
     method: 'aria2.addUri',
     params,
   })
 
-  await new Promise<void>((resolve, reject) => {
-    const request = transport.request({
+  return new Promise((resolve) => {
+    const request = transport.request(rpcUrl, {
+      method: 'POST',
       headers: {
         'content-length': Buffer.byteLength(payload),
         'content-type': 'application/json',
       },
-      hostname: parsedUrl.hostname,
-      method: 'POST',
-      path: `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`,
-      port: parsedUrl.port ? Number(parsedUrl.port) : undefined,
-      protocol: parsedUrl.protocol,
     }, (response) => {
+      const httpStatus = response.statusCode ?? 0
+      if (httpStatus < 200 || httpStatus >= 300) {
+        resolve({ status: 'failed', reason: 'http', httpStatus })
+        response.destroy()
+        return
+      }
       const chunks: Buffer[] = []
-      response.on('data', (chunk) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-      })
-      response.on('end', () => {
-        const responseText = Buffer.concat(chunks).toString('utf8')
-        if ((response.statusCode || 0) < 200 || (response.statusCode || 0) >= 300) {
-          reject(new Error(`aria2 RPC 请求失败：HTTP ${response.statusCode || 0}`))
+      let bytes = 0
+      response.on('error', () => resolve({ status: 'failed', reason: 'unconfirmed' }))
+      response.on('data', (chunk: Buffer) => {
+        bytes += chunk.length
+        if (bytes > 64 * 1024) {
+          resolve({ status: 'failed', reason: 'unconfirmed' })
+          response.destroy()
           return
         }
-        try {
-          const parsed = JSON.parse(responseText) as { error?: { message?: string } }
-          if (parsed.error?.message) {
-            reject(new Error(parsed.error.message))
-            return
-          }
-        } catch {
-          // allow non-json success payloads
-        }
-        resolve()
+        chunks.push(chunk)
       })
+      response.on('end', () => resolve(readAria2Receipt(Buffer.concat(chunks).toString('utf8'), requestId)))
     })
-    request.on('error', reject)
-    request.write(payload)
-    request.end()
+    // A timeout after sending addUri can mean the task is already queued. Never retry it automatically.
+    const deadline = setTimeout(() => {
+      resolve({ status: 'failed', reason: 'timeout' })
+      request.destroy()
+    }, 10_000)
+    request.once('close', () => clearTimeout(deadline))
+    request.on('error', (error: NodeJS.ErrnoException) => {
+      const reason = error.code === 'ECONNREFUSED' || error.code === 'ENOTFOUND' ? 'connection' : 'unconfirmed'
+      resolve({ status: 'failed', reason })
+    })
+    request.end(payload)
   })
 }
 
@@ -255,19 +287,14 @@ async function dispatchToCommand(
   settings: EmbeddedBrowserExternalToolSettings,
   input: EmbeddedBrowserExternalToolDispatchPayload,
 ) {
-  const template = String(settings.command.template || '').trim()
-  if (!template) {
-    throw new Error('请先填写命令模板')
-  }
-  const command = applyTemplate(template, buildDispatchContext(settings, input)).trim()
-  if (!command) {
-    throw new Error('命令模板展开后为空')
-  }
+  const template = parseExternalToolCommand(settings.command.template)
+  if (!template) return { status: 'failed', reason: 'command-template' } as const
+  const args = expandExternalToolArguments(template, buildDispatchContext(settings, input), input.headers || {})
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, {
+    const child = spawn(template.executable, args, {
       cwd: String(settings.command.workingDirectory || '').trim() || undefined,
       detached: true,
-      shell: true,
+      shell: false,
       stdio: 'ignore',
       windowsHide: true,
     })
@@ -349,10 +376,7 @@ async function dispatchToCommand(
       }
       settled = true
       cleanup()
-      runtimeLogger.warn('embedded browser external command spawn failed', {
-        command,
-        error: error.message,
-      })
+      runtimeLogger.warn('embedded browser external command launch failed')
       reject(error)
     }
 
@@ -387,6 +411,7 @@ async function dispatchToCommand(
       resolveLaunch()
     }, 800)
   })
+  return { status: 'command-started' } as const
 }
 
 export function listEmbeddedBrowserExternalToolSettings(): EmbeddedBrowserExternalToolSettings {
@@ -401,14 +426,12 @@ export function updateEmbeddedBrowserExternalToolSettings(
   nextSettings: EmbeddedBrowserExternalToolSettings,
 ): EmbeddedBrowserExternalToolSettings {
   const normalizedSettings = normalizeSettings(nextSettings)
-  cachedSettings = normalizedSettings
   persistSettings(normalizedSettings)
   return cloneEmbeddedBrowserExternalToolSettings(normalizedSettings)
 }
 
 export function resetEmbeddedBrowserExternalToolSettings(): EmbeddedBrowserExternalToolSettings {
   const defaults = createDefaultEmbeddedBrowserExternalToolSettings()
-  cachedSettings = defaults
   persistSettings(defaults)
   return cloneEmbeddedBrowserExternalToolSettings(defaults)
 }
@@ -416,31 +439,25 @@ export function resetEmbeddedBrowserExternalToolSettings(): EmbeddedBrowserExter
 export async function dispatchEmbeddedBrowserExternalTool(
   toolKey: EmbeddedBrowserExternalToolKey,
   payload: EmbeddedBrowserExternalToolDispatchPayload,
-) {
+): Promise<EmbeddedBrowserExternalToolReceipt> {
   const settings = getSettings()
   if (!/^https?:\/\//i.test(String(payload.url || '').trim())) {
-    throw new Error('只有 http(s) 资源可以发送到外部工具')
+    return { status: 'failed', reason: 'resource' }
   }
-  if (toolKey === 'aria2') {
-    if (!settings.aria2.enabled) {
-      throw new Error('aria2 RPC 尚未启用')
-    }
-    await dispatchToAria2(settings, payload)
-    return
-  }
+  if (!settings[toolKey]?.enabled) return { status: 'failed', reason: 'disabled' }
+
+  if (toolKey === 'aria2') return dispatchToAria2(settings, payload)
   if (toolKey === 'protocol') {
-    if (!settings.protocol.enabled) {
-      throw new Error('URL 协议工具尚未启用')
+    try {
+      await dispatchToProtocol(settings, payload)
+      return { status: 'protocol-opened' }
+    } catch {
+      return { status: 'failed', reason: 'protocol' }
     }
-    await dispatchToProtocol(settings, payload)
-    return
   }
-  if (toolKey === 'command') {
-    if (!settings.command.enabled) {
-      throw new Error('本地命令工具尚未启用')
-    }
-    await dispatchToCommand(settings, payload)
-    return
+  try {
+    return await dispatchToCommand(settings, payload)
+  } catch {
+    return { status: 'failed', reason: 'command' }
   }
-  throw new Error('不支持的外部工具类型')
 }

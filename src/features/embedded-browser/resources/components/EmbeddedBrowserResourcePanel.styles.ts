@@ -12,8 +12,97 @@ const PanelShell = styled.aside`
   flex-direction: column;
   min-height: 0;
 
+  .resource-panel-body[hidden] { display: none; }
+  .resource-panel-title { flex: 1; }
+  .resource-buffer-lifetime, .resource-reload-notice {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--app-text-secondary);
+  }
+  .resource-reload-notice {
+    display: grid;
+    gap: 6px;
+    padding: 10px;
+    border-bottom: 1px solid var(--app-border);
+  }
+  .resource-session-actions { display: flex; justify-content: flex-end; }
+  .resource-session-actions .resource-panel-btn { padding-inline: 10px; }
+  .resource-filter-toggle, .resource-section-disclosure {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: inherit;
+    color: var(--app-text-secondary);
+  }
+  .resource-filter-toggle { align-self: flex-start; font-size: 12px; cursor: pointer; }
+  .resource-section-disclosure {
+    min-height: 27px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .resource-panel-options-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    width: 28px;
+    border: none;
+    border-radius: 6px;
+    color: var(--app-text-secondary);
+    background: transparent;
+    cursor: pointer;
+  }
+  .resource-panel-options-button:hover, .resource-panel-options-button[aria-expanded='true'] {
+    background: var(--app-bg);
+    color: var(--app-accent);
+  }
+  .resource-panel-actions .resource-panel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    line-height: 1.25;
+    padding: 3px 5px;
+  }
+  .resource-options {
+    display: grid;
+    gap: 8px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--app-border);
+  }
+  .resource-list-toolbar, .resource-toolkit-metrics {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .resource-list-toolbar { justify-content: space-between; font-size: 12px; color: var(--app-text-secondary); }
+  .resource-list-select {
+    background: transparent;
+    color: var(--app-accent);
+    border: none;
+    font-size: 11px;
+    min-height: 26px;
+    cursor: pointer;
+  }
+  .resource-card-origin {
+    flex: 1;
+    min-width: 0;
+    color: var(--app-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  .resource-toolkit-metrics { color: var(--app-text-secondary); font-size: 11px; gap: 8px; }
+  .resource-toolkit-metrics strong { color: var(--app-text); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .resource-panel-body > * { flex-shrink: 0; }
   .resource-panel-header {
-    padding: 12px 14px 10px;
+    padding: 10px 10px 9px;
     border-bottom: 1px solid var(--app-border);
     display: flex;
     flex-direction: column;
@@ -39,30 +128,9 @@ const PanelShell = styled.aside`
     font-size: 11px;
     line-height: 1.45;
     color: var(--app-text-muted);
-    word-break: break-all;
-  }
-
-  .resource-panel-badges {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
-  .resource-panel-badge {
-    padding: 4px 7px;
-    border-radius: 999px;
-    font-size: 10px;
-    line-height: 1;
-    border: 1px solid var(--app-border);
-    color: var(--app-text-muted);
-    background: var(--app-bg);
-  }
-
-  .resource-panel-badge.is-active {
-    border-color: var(--semi-color-primary);
-    color: var(--semi-color-primary);
-    background: color-mix(in srgb, var(--semi-color-primary) 10%, white);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .resource-panel-actions {
@@ -92,7 +160,7 @@ const PanelShell = styled.aside`
   .resource-panel-filter-input {
     flex: 1;
     min-width: 0;
-    height: 30px;
+    min-height: 30px;
     border-radius: 6px;
     border: 1px solid var(--app-border);
     background: var(--app-bg);
@@ -104,7 +172,7 @@ const PanelShell = styled.aside`
 
   .resource-panel-filter-input:focus {
     outline: none;
-    border-color: var(--semi-color-primary);
+    border-color: var(--app-accent);
   }
 
   .resource-panel-filter-reset {
@@ -132,13 +200,6 @@ const PanelShell = styled.aside`
     gap: 5px;
   }
 
-  .resource-display-mode {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
   .resource-extension-chip {
     height: 24px;
     padding: 0 8px;
@@ -151,14 +212,15 @@ const PanelShell = styled.aside`
     font-weight: 600;
   }
 
+  .resource-extension-chip[aria-pressed='true'],
   .resource-extension-chip.is-active {
-    border-color: var(--semi-color-primary);
-    color: var(--semi-color-primary);
-    background: color-mix(in srgb, var(--semi-color-primary) 8%, var(--app-bg));
+    border-color: var(--app-accent);
+    color: var(--app-accent);
+    background: color-mix(in srgb, var(--app-accent) 8%, var(--app-bg));
   }
 
   .resource-panel-btn {
-    height: 30px;
+    min-height: 30px;
     border-radius: 6px;
     border: 1px solid var(--app-border);
     background: var(--app-bg);
@@ -169,8 +231,8 @@ const PanelShell = styled.aside`
   }
 
   .resource-panel-btn.primary {
-    border-color: var(--semi-color-primary);
-    background: var(--semi-color-primary);
+    border-color: var(--app-accent);
+    background: var(--app-accent);
     color: var(--app-accent-foreground);
   }
 
@@ -184,17 +246,10 @@ const PanelShell = styled.aside`
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 10px;
+    padding: 9px 10px 14px;
     display: flex;
     flex-direction: column;
     gap: 7px;
-  }
-
-  .resource-panel-bulk-shell {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
-    flex: 0 0 auto;
   }
 
   .resource-section {
@@ -208,6 +263,33 @@ const PanelShell = styled.aside`
     flex-direction: column;
     gap: 3px;
     padding: 1px 3px 0;
+  }
+
+  .resource-section-header.is-paged {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--app-bg);
+  }
+
+  .resource-section-paging {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-inline-start: auto;
+    color: var(--app-text-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .resource-section-paging button.resource-card-btn {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    width: 24px;
+    height: 24px;
   }
 
   .resource-section-title-row {
@@ -227,13 +309,7 @@ const PanelShell = styled.aside`
     line-height: 1;
     padding: 3px 6px;
     border-radius: 999px;
-    background: rgba(0, 0, 0, 0.05);
-    color: var(--app-text-muted);
-  }
-
-  .resource-section-description {
-    font-size: 11px;
-    line-height: 1.5;
+    background: var(--app-bg-elevated);
     color: var(--app-text-muted);
   }
 
@@ -261,17 +337,7 @@ const PanelShell = styled.aside`
     display: flex;
     flex-direction: column;
     gap: 9px;
-    padding: 9px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--semi-color-primary) 8%, var(--app-bg));
-    border: 1px solid color-mix(in srgb, var(--semi-color-primary) 35%, var(--app-border));
-  }
 
-  .resource-toolkit-recorder-main {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    min-width: 0;
   }
 
   .resource-toolkit-status {
@@ -288,37 +354,15 @@ const PanelShell = styled.aside`
     height: 7px;
     border-radius: 8px;
     flex: 0 0 auto;
-    background: var(--semi-color-warning);
+    background: var(--app-text-muted);
   }
 
   .resource-toolkit-status-dot.is-recording {
-    background: #d94f2b;
+    background: var(--app-accent);
   }
 
   .resource-toolkit-status-dot.is-complete {
-    background: #1f9d55;
-  }
-
-  .resource-toolkit-size {
-    color: var(--app-text);
-    font-size: 22px;
-    line-height: 1.1;
-    font-weight: 800;
-  }
-
-  .resource-toolkit-progress {
-    height: 6px;
-    border-radius: 8px;
-    overflow: hidden;
-    background: color-mix(in srgb, var(--app-border) 70%, var(--app-bg));
-  }
-
-  .resource-toolkit-progress-bar {
-    height: 100%;
-    min-width: 8px;
-    border-radius: 8px;
-    background: var(--semi-color-primary);
-    transition: width 180ms ease;
+    background: var(--semi-color-success);
   }
 
   .resource-toolkit-track-summary {
@@ -326,52 +370,20 @@ const PanelShell = styled.aside`
     flex-wrap: wrap;
     gap: 5px;
     color: var(--app-text-muted);
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
   }
 
+  .resource-toolkit-track-group { display: grid; gap: 6px; min-width: 0; }
+  .resource-toolkit-track { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .resource-toolkit-track label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .resource-toolkit-track small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--semi-color-text-2); }
+  .resource-toolkit-track button { flex: none; }
+  .resource-toolkit-confirm p { margin: 0 0 6px; }
   .resource-toolkit-primary-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
-  }
-
-  .resource-toolkit-header {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-
-  .resource-toolkit-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--app-text);
-  }
-
-  .resource-toolkit-description {
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--app-text-muted);
-  }
-
-  .resource-toolkit-badges {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
-  .resource-toolkit-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 8px;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--app-bg-elevated) 70%, white);
-  }
-
-  .resource-toolkit-meta-label {
-    font-size: 10px;
-    color: var(--app-text-muted);
   }
 
   .resource-toolkit-meta-value {
@@ -408,7 +420,7 @@ const PanelShell = styled.aside`
   }
 
   .resource-toolkit-input {
-    height: 30px;
+    min-height: 30px;
     border-radius: 6px;
     border: 1px solid var(--app-border);
     background: var(--app-bg);
@@ -419,11 +431,11 @@ const PanelShell = styled.aside`
 
   .resource-toolkit-input:focus {
     outline: none;
-    border-color: var(--semi-color-primary);
+    border-color: var(--app-accent);
   }
 
   .resource-toolkit-warning {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     color: #c93c37;
   }
@@ -451,36 +463,8 @@ const PanelShell = styled.aside`
     font-weight: 700;
   }
 
-  .resource-toolkit-advanced[open] {
-    gap: 8px;
-  }
-
-  .resource-debug-shell {
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    background: var(--app-bg);
-    padding: 8px;
-    color: var(--app-text-muted);
-    font-size: 11px;
-  }
-
-  .resource-debug-shell summary {
-    cursor: pointer;
-    user-select: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 5px;
-    color: var(--app-text);
-    font-size: 11px;
-    font-weight: 700;
-  }
-
-  .resource-debug-content {
-    margin-top: 7px;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
+  .resource-toolkit-advanced[open] > * + * {
+    margin-top: 8px;
   }
 
   .resource-card {
@@ -494,8 +478,8 @@ const PanelShell = styled.aside`
   }
 
   .resource-card.is-selected {
-    border-color: var(--semi-color-primary);
-    background: color-mix(in srgb, var(--semi-color-primary) 8%, var(--app-bg));
+    border-color: var(--app-accent);
+    background: color-mix(in srgb, var(--app-accent) 8%, var(--app-bg));
   }
 
   .resource-card-top {
@@ -538,13 +522,12 @@ const PanelShell = styled.aside`
     min-width: 0;
     flex: 1;
     color: var(--app-text);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.4;
     font-weight: 650;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   .resource-card-size {
@@ -566,13 +549,13 @@ const PanelShell = styled.aside`
     border-radius: 999px;
     font-size: 10px;
     line-height: 1;
-    background: rgba(0, 0, 0, 0.05);
+    background: var(--app-bg-elevated);
     color: var(--app-text-muted);
   }
 
   .resource-url {
     color: var(--app-text);
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     word-break: break-all;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -580,14 +563,14 @@ const PanelShell = styled.aside`
 
   .resource-page-url {
     color: var(--app-text-muted);
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     word-break: break-all;
   }
 
   .resource-request-meta {
     color: var(--app-text-muted);
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     word-break: break-all;
   }
@@ -600,9 +583,9 @@ const PanelShell = styled.aside`
     flex-direction: column;
     gap: 4px;
     color: var(--app-text-muted);
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
-    background: color-mix(in srgb, var(--app-bg-elevated) 70%, white);
+    background: var(--app-bg-elevated);
   }
 
   .resource-hls-analysis strong {
@@ -629,15 +612,15 @@ const PanelShell = styled.aside`
     border-radius: 6px;
     border: 1px solid var(--app-border);
     background: transparent;
-    color: var(--app-text-muted);
+    color: var(--app-text-secondary);
     cursor: pointer;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
   }
 
   .resource-card-btn.primary {
-    border-color: var(--semi-color-primary);
-    background: var(--semi-color-primary);
+    border-color: var(--app-accent);
+    background: var(--app-accent);
     color: var(--app-accent-foreground);
   }
 
@@ -647,7 +630,7 @@ const PanelShell = styled.aside`
   }
 
   .resource-card-details {
-    margin-left: 25px;
+    margin-left: 0;
     color: var(--app-text-muted);
     font-size: 10px;
   }
@@ -711,19 +694,19 @@ const PanelShell = styled.aside`
   }
 
   .resource-bulk-bar .resource-card-btn:not(.primary):not(:disabled):hover {
-    border-color: var(--semi-color-primary);
-    color: var(--semi-color-primary);
+    border-color: var(--app-accent);
+    color: var(--app-accent);
   }
 
   .resource-bulk-bar .resource-card-btn.is-active {
-    border-color: var(--semi-color-primary);
-    background: color-mix(in srgb, var(--semi-color-primary) 12%, var(--app-bg));
-    color: var(--semi-color-primary);
+    border-color: var(--app-accent);
+    background: color-mix(in srgb, var(--app-accent) 12%, var(--app-bg));
+    color: var(--app-accent);
   }
 
   .resource-bulk-bar .resource-card-btn.primary {
-    border-color: var(--semi-color-primary);
-    background: var(--semi-color-primary);
+    border-color: var(--app-accent);
+    background: var(--app-accent);
     color: var(--app-accent-foreground);
   }
 
@@ -731,52 +714,13 @@ const PanelShell = styled.aside`
     opacity: 0.38;
   }
 
-  .resource-more-shell {
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    background: var(--app-bg);
-    padding: 7px 8px;
-  }
-
-  .resource-more-shell > summary {
-    cursor: pointer;
-    user-select: none;
-    color: var(--app-text);
-    font-size: 11px;
-    font-weight: 700;
-  }
-
   .resource-more-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
-    padding-top: 7px;
+    padding-top: 2px;
   }
 
-  .resource-toolkit-shell {
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    background: var(--app-bg);
-    padding: 8px 9px;
-  }
-
-  .resource-toolkit-shell > summary {
-    cursor: pointer;
-    user-select: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    color: var(--app-text);
-    font-size: 11px;
-    font-weight: 700;
-  }
-
-  .resource-toolkit-shell > summary span:last-child {
-    color: var(--app-text-muted);
-    font-size: 10px;
-    font-weight: 500;
-  }
 `;
 
 export default PanelShell;

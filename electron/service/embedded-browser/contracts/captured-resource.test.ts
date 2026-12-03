@@ -4,6 +4,10 @@ import { ResourceStateStore } from '../capture/state/resource-state-store'
 import type { NetworkContextProjection } from '../capture/state/network-context-vault'
 import {
   CapturedResourceContract,
+  CAPTURE_FEATURES,
+  CAPTURE_MODES,
+  changeCaptureFeature,
+  isCaptureFeatureEnabled,
   type ResourceStateChange,
   type ResourceStateSnapshot,
 } from './captured-resource'
@@ -25,6 +29,22 @@ function createStore() {
 }
 
 describe('contract.resource-dto-single-source', () => {
+  it('changes one capture feature at a time across every serialized mode', () => {
+    for (const mode of CAPTURE_MODES) {
+      for (const feature of CAPTURE_FEATURES) {
+        for (const enabled of [true, false]) {
+          const changed = changeCaptureFeature(mode, feature, enabled)
+          for (const key of CAPTURE_FEATURES) {
+            expect(isCaptureFeatureEnabled(changed, key)).toBe(
+              key === feature ? enabled : isCaptureFeatureEnabled(mode, key),
+            )
+          }
+        }
+      }
+    }
+    expect(CAPTURE_FEATURES.every(feature => isCaptureFeatureEnabled('deep', feature))).toBe(true)
+  })
+
   it('reduces only sequential changes and uses reset/snapshot barriers for recovery', () => {
     const store = createStore()
     const registration = store.registerTab({

@@ -49,6 +49,8 @@ export type HlsLiveTaskOptions = {
 type TimerHandle = ReturnType<typeof setTimeout>
 
 export type HlsLiveTaskStopResult = {
+  continuousTimeline: boolean
+  programStartSeconds?: number
   durationSeconds: number
   playlistPath: string
   totalFragments: number
@@ -128,7 +130,7 @@ async function fetchEmbeddedBrowserHlsLiveManifestSnapshot(input: {
   if (plan.isMaster) {
     throw new Error('直播录制当前只支持具体 media playlist，不直接录制 master playlist')
   }
-  if (!plan.isLive) {
+  if (!plan.isLive && input.allowForceCacheFallback) {
     throw new Error('当前 playlist 不是直播流')
   }
   return {
@@ -171,6 +173,10 @@ export class HlsLiveTask {
   private parentVariableList?: Readonly<EmbeddedBrowserHlsVariableList>
 
   private parentAuthorityResolved = false
+
+  private finalSnapshotCaptured = false
+
+  private frozenResult?: HlsLiveTaskStopResult
 
   private playlistPath = ''
 
@@ -219,7 +225,12 @@ export class HlsLiveTask {
       this.workDirectoryPath = this.workDirectoryPath || await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-live-'))
       const initialPollPromise = this.pollOnce(true)
       this.activePollPromise = initialPollPromise
-      await initialPollPromise
+      try {
+        await initialPollPromise
+      } catch (error) {
+        // Once the manifest is known, retain any missing initial chunks for strict finalization.
+        if (!this.cumulativePlan || !this.isRecording) throw error
+      }
       if (this.isRecording) {
         this.scheduleNextPoll()
       }
@@ -232,35 +243,68 @@ export class HlsLiveTask {
     }
   }
 
-  async stop(): Promise<HlsLiveTaskStopResult> {
-    await this.settleActiveRecording()
-    if (!this.cumulativePlan || !this.playlistPath) {
+  async stop(signal?: AbortSignal, refreshAtStop = false): Promise<HlsLiveTaskStopResult> {
+    if (this.frozenResult) return this.frozenResult
+    await this.settleActiveRecording(false, signal)
+    if (refreshAtStop && signal && !this.finalSnapshotCaptured) {
+      await this.pollOnce(false, signal)
+      this.finalSnapshotCaptured = true
+    }
+    if (!this.cumulativePlan?.fragments.length) {
       throw new Error('直播录制还没有可用的本地 playlist')
     }
-    return {
+    // An interrupted poll may have appended the plan before its last segment reached disk.
+    await this.downloadFragments({ fragmentIndexes: [], requireAllFragments: true, signal, message: '' })
+    const fragments = this.cumulativePlan.fragments
+    let elapsed = 0
+    let programStartSeconds: number | undefined
+    let continuousTimeline = true
+    for (const [index, fragment] of fragments.entries()) {
+      const previous = fragments[index - 1]
+      if (previous && (previous.sequence + 1 !== fragment.sequence || previous.discontinuitySequence !== fragment.discontinuitySequence)) {
+        continuousTimeline = false
+      }
+      if (fragment.programDateTimeSeconds !== undefined) {
+        const clock = fragment.programDateTimeSeconds - elapsed
+        programStartSeconds ??= clock
+        if (Math.abs(programStartSeconds - clock) > 0.25) continuousTimeline = false
+      }
+      elapsed += fragment.duration
+    }
+    this.frozenResult = {
+      continuousTimeline,
+      programStartSeconds,
       durationSeconds: this.cumulativePlan.durationSeconds,
       playlistPath: this.playlistPath,
       totalFragments: this.cumulativePlan.fragmentCount,
       workDirectoryPath: this.workDirectoryPath,
     }
+    return this.frozenResult
   }
 
   async discard() {
-    await this.settleActiveRecording()
+    await this.settleActiveRecording(true)
   }
 
-  private async settleActiveRecording() {
+  private async settleActiveRecording(discard: boolean, signal?: AbortSignal) {
     this.isRecording = false
     if (this.pollTimer) {
       this.clearSchedule(this.pollTimer)
       this.pollTimer = null
     }
-    this.abortController?.abort()
-    if (this.activePollPromise) {
-      await this.activePollPromise.catch(() => undefined)
+    const abortPoll = () => this.abortController?.abort()
+    if (discard || signal?.aborted) abortPoll()
+    signal?.addEventListener('abort', abortPoll, { once: true })
+    // Finish an in-flight file write. If its upstream stalls, strict finalization can recover the missing chunk.
+    const timeout = this.activePollPromise && !discard ? setTimeout(abortPoll, 15_000) : undefined
+    try {
+      await this.activePollPromise?.catch(() => undefined)
+    } finally {
+      if (timeout) clearTimeout(timeout)
+      signal?.removeEventListener('abort', abortPoll)
       this.activePollPromise = null
+      this.abortController = null
     }
-    this.abortController = null
   }
 
   private scheduleNextPoll() {
@@ -278,11 +322,10 @@ export class HlsLiveTask {
             durationSeconds: this.cumulativePlan?.durationSeconds,
             error: error instanceof Error ? error.message : String(error),
             message: error instanceof Error ? error.message : String(error),
-            stage: 'error',
-            status: 'error',
+            stage: 'downloading-fragments',
+            status: 'running',
             totalFragments: this.cumulativePlan?.fragmentCount || 0,
           })
-          this.isRecording = false
         })
         .finally(() => {
           this.activePollPromise = null
@@ -293,10 +336,10 @@ export class HlsLiveTask {
     }, this.pollIntervalMs)
   }
 
-  private async pollOnce(isInitial: boolean) {
+  private async pollOnce(isInitial: boolean, freezeSignal?: AbortSignal) {
     if (!this.parentAuthorityResolved) {
       this.parentVariableList = await this.resolveParentVariableList?.(
-        this.abortController?.signal,
+        freezeSignal || this.abortController?.signal,
       )
       this.parentAuthorityResolved = true
     }
@@ -307,10 +350,11 @@ export class HlsLiveTask {
       manifestUrl: this.manifestUrl,
       parentVariableList: this.parentVariableList,
       pageUrl: this.pageUrl,
-      signal: this.abortController?.signal,
+      signal: freezeSignal || this.abortController?.signal,
       segmentQuery: this.segmentQuery,
       suggestedThreadCount: this.suggestedThreadCount,
     })
+    if (!snapshot.plan.isLive) this.isRecording = false
     this.parentVariableList = snapshot.parentVariableList
     this.pollIntervalMs = Math.max(1500, Math.min(10000, (snapshot.manifest.targetDuration || 4) * 1000))
 
@@ -322,6 +366,7 @@ export class HlsLiveTask {
           index,
         })),
       }
+      if (freezeSignal) return
       await this.downloadFragments({
         fragmentIndexes: undefined,
         message: '开始录制直播流',
@@ -382,6 +427,7 @@ export class HlsLiveTask {
       suggestedThreadCount: snapshot.plan.suggestedThreadCount,
     }
 
+    if (freezeSignal) return
     await this.downloadFragments({
       fragmentIndexes: normalizedNewFragments.map((fragment) => Number(fragment.index || 0)),
       message: `检测到 ${normalizedNewFragments.length} 个新分片`,
@@ -391,6 +437,8 @@ export class HlsLiveTask {
   private async downloadFragments(input: {
     fragmentIndexes?: number[]
     message: string
+    requireAllFragments?: boolean
+    signal?: AbortSignal
   }) {
     if (!this.cumulativePlan) {
       throw new Error('直播录制计划还没有初始化')
@@ -400,6 +448,7 @@ export class HlsLiveTask {
     const localDownloadResult = await defaultHlsTaskExecutor.downloadToLocalWorkDirectory({
       fetch: this.fetch,
       fragmentIndexes: input.fragmentIndexes,
+      requireAllFragments: input.requireAllFragments,
       manualKeyBase64: this.manualKeyBase64,
       preprocessFragments: true,
       onEvent: (event) => {
@@ -419,8 +468,8 @@ export class HlsLiveTask {
           failedFragments: event.failedFragments,
           message: event.message || input.message,
           speedBps: event.speedBps,
-          stage: event.stage,
-          status: event.status,
+          stage: 'downloading-fragments',
+          status: 'running',
           totalFragments: this.cumulativePlan?.fragmentCount,
         })
       },
@@ -430,7 +479,7 @@ export class HlsLiveTask {
         manifestUrl: this.cumulativePlan.manifestUrl,
         suggestedThreadCount: this.cumulativePlan.suggestedThreadCount,
       },
-      signal: this.abortController?.signal,
+      signal: input.signal || this.abortController?.signal,
       workDirectoryPath: this.workDirectoryPath,
     })
     this.playlistPath = localDownloadResult.playlistPath

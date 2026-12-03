@@ -1,7 +1,7 @@
 import { useI18n } from '@/shared/i18n/react';
 import { getBrowserTabTitle } from './browser-tabs';
 import React from 'react';
-import { IconClose, IconPlus } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { BrowserTabVisual } from './bookmark-visuals';
 import type { BrowserTab } from './workspace-state';
 
@@ -65,9 +65,9 @@ export default function BrowserTabRail({ tabs, activeId, cacheOwnerKey, onSelect
               event.preventDefault();
               onClose(tab.id);
             }
-          }}><IconClose /></span>
+          }}><OutlineIcon name="close" variant="rounded" inheritColor /></span>
       </button>;
     })}
-    <button type="button" className="browser-tabs-add" onClick={onAdd} title={t('browser.tab.add')} aria-label={t('browser.tab.add')}><IconPlus /></button>
+    <button type="button" className="browser-tabs-add" onClick={onAdd} title={t('browser.tab.add')} aria-label={t('browser.tab.add')}><OutlineIcon name="plus" variant="rounded" inheritColor /></button>
   </div>;
 }

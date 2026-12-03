@@ -28,7 +28,7 @@ vi.mock('electron', async () => {
   }
 })
 
-import { createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
+import { createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe, suspendEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
 
 function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve(false)) {
   const tabId = 'test-tab'
@@ -41,8 +41,7 @@ function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve
     getOwner: () => view.webContents,
     iconSourceUrls: new Map(),
     iconUrls: new Map(),
-    onAutoFillReady: vi.fn(),
-    onCredentialPayload: vi.fn(),
+    credentialPreloadPath: '/fixture/browser-credential-preload.cjs',
     onDocumentNavigated: vi.fn(),
     onLibraryFileDropPayload: vi.fn(),
     onPageDragPayload: vi.fn(),
@@ -184,10 +183,18 @@ describe('Embedded browser document-start probe installer', () => {
 
     await expect(installEmbeddedBrowserResourceProbe('tab-document', view, documents))
       .resolves.toBe(true)
+    expect(sendCommand).toHaveBeenCalledTimes(2)
+    const next = { consolePrefix: 'next-document-prefix', script: 'new-next-script' }
+    await expect(installEmbeddedBrowserResourceProbe('tab-document', view, { current: documents.next, next }))
+      .resolves.toBe(true)
     expect(sendCommand.mock.calls.slice(2)).toEqual([
       ['Page.removeScriptToEvaluateOnNewDocument', { identifier: 'document-script-1' }],
       ['Page.enable'],
-      ['Page.addScriptToEvaluateOnNewDocument', { source: 'next-script' }],
+      ['Page.addScriptToEvaluateOnNewDocument', { source: 'new-next-script' }],
     ])
+    await expect(suspendEmbeddedBrowserResourceProbe(view)).resolves.toBe(true)
+    expect(sendCommand).toHaveBeenLastCalledWith('Page.removeScriptToEvaluateOnNewDocument', { identifier: 'document-script-2' })
+    expect(mainFrameExecute).toHaveBeenLastCalledWith(expect.stringContaining('configureCapture?.(false, false)'), true)
+    expect(childFrameExecute).toHaveBeenLastCalledWith(expect.stringContaining('configureCapture?.(false, false)'), true)
   })
 })

@@ -245,7 +245,7 @@ describe('Cat Catch network classifier', () => {
 
     const tabAFingerprints = new Set<string>()
     const first = classifyResourceFingerprint({
-      capturedResourceCount: 0,
+
       fingerprints: tabAFingerprints,
       url: hls.url,
     })
@@ -256,12 +256,12 @@ describe('Cat Catch network classifier', () => {
     })
     if (first.effect === 'record') tabAFingerprints.add(first.fingerprint)
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 1,
+
       fingerprints: tabAFingerprints,
       url: 'https://cdn.example/playback',
     })).toMatchObject({ decision: 'duplicate' })
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 1,
+
       fingerprints: tabAFingerprints,
       url: 'https://cdn.example/playback?variant=audio',
     })).toMatchObject({
@@ -269,13 +269,13 @@ describe('Cat Catch network classifier', () => {
       fingerprint: 'https://cdn.example/playback?variant=audio',
     })
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 0,
+
       fingerprints: new Set(),
       url: 'https://cdn.example/playback',
     })).toMatchObject({ decision: 'accept' })
 
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 500,
+
       fingerprints: tabAFingerprints,
       url: 'https://cdn.example/playback',
     })).toMatchObject({
@@ -284,7 +284,7 @@ describe('Cat Catch network classifier', () => {
     })
 
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 1,
+
       checkDuplicates: false,
       fingerprints: tabAFingerprints,
       url: 'https://cdn.example/playback',
@@ -293,23 +293,23 @@ describe('Cat Catch network classifier', () => {
       effect: 'none',
     })
 
-    const fingerprintsAtResetBoundary = new Set(
+    const manyFingerprints = new Set(
       Array.from({ length: 499 }, (_, index) => `https://cdn.example/${index}`),
     )
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 499,
-      fingerprints: fingerprintsAtResetBoundary,
+
+      fingerprints: manyFingerprints,
       url: 'https://cdn.example/499',
     })).toMatchObject({
       decision: 'accept',
-      effect: 'record-then-reset',
+      effect: 'record',
     })
     expect(classifyResourceFingerprint({
-      capturedResourceCount: 501,
+
       fingerprints: tabAFingerprints,
       url: 'https://cdn.example/playback',
     })).toMatchObject({
-      decision: 'accept',
+      decision: 'duplicate',
       effect: 'none',
     })
   })

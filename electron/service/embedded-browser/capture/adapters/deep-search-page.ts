@@ -443,37 +443,22 @@ export function createDeepSearchPageAdapterInstallerSource() {
   return `(${installDeepSearchPageAdapter.toString()})`
 }
 
-/**
- * Generated body for the existing probe IIFE. The body is intentionally not
- * part of the production template until deep-search-runtime cuts over.
- */
-export function createDeepSearchPageAdapterBodySource(input?: {
-  usePageGeneratedResourceStore?: boolean
-}) {
-  const emitGeneratedResourceSource = input?.usePageGeneratedResourceStore
-    ? 'pageGeneratedResourceStore.emitGeneratedResource'
-    : 'emitGeneratedResource'
-  const materializeGeneratedResourceSource = input?.usePageGeneratedResourceStore
-    ? 'pageGeneratedResourceStore.materializeGeneratedResource'
-    : 'createProbeBlobResource'
-  const textToBase64Source = input?.usePageGeneratedResourceStore
-    ? 'pageGeneratedResourceStore.textToBase64'
-    : 'textToBase64'
+export function createDeepSearchPageAdapterBodySource() {
   return [
     `const installDeepSearchPageAdapter = ${createDeepSearchPageAdapterInstallerSource()};`,
     `const createDeepSearchDiscoverySession = ${createDeepSearchDiscoverySessionSource()};`,
     `const createDeepSearchPageDiscovery = ${createDeepSearchPageDiscoverySource()};`,
     `const installDeepSearchRuntime = ${createDeepSearchRuntimeInstallerSource()};`,
-    'installDeepSearchPageAdapter({',
+    'const deepSearchPageAdapter = installDeepSearchPageAdapter({',
     '  createDiscoverySession: createDeepSearchDiscoverySession,',
     '  createPageDiscovery: createDeepSearchPageDiscovery,',
     "  document: typeof document === 'undefined' ? undefined : document,",
     '  emitCapture: emit,',
-    `  emitGeneratedResource: ${emitGeneratedResourceSource},`,
+    '  emitGeneratedResource: pageGeneratedResourceStore.emitGeneratedResource,',
     '  installRuntime: installDeepSearchRuntime,',
-    `  materializeGeneratedResource: ${materializeGeneratedResourceSource},`,
+    '  materializeGeneratedResource: pageGeneratedResourceStore.materializeGeneratedResource,',
     '  scope: globalScope,',
-    `  textToBase64: ${textToBase64Source},`,
+    '  textToBase64: pageGeneratedResourceStore.textToBase64,',
     '  workerRelayKey,',
     '});',
   ].join('\n')

@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import type { EmbeddedBrowserCapturedResource } from '../types'
+import { createManualMergePair } from './embedded-browser-resource-display'
+import { createEmbeddedBrowserResourceSections, findMergeableResourcePair } from './embedded-browser-resource.presentation'
+
+function resource(id: string, extra: Partial<EmbeddedBrowserCapturedResource> = {}): EmbeddedBrowserCapturedResource {
+  return { id, tabId: 'tab', capturedAt: 1, kind: 'media', source: 'network', url: 'https://example.test/' + id, ...extra }
+}
+
+function track(id: string, streamType: 'audio' | 'video', mseGroupId?: string) {
+  return resource(id, { source: 'probe', resourceType: 'mse-stream', streamType, mseGroupId })
+}
+
+describe('captured resource list', () => {
+  it('keeps every resource visible once when a buffered track arrives', () => {
+    const list = [
+      resource('parts/init.m4s', { ext: 'm4s' }), resource('part.ts', { ext: 'ts' }),
+      resource('movie.mp4'), resource('lyrics.vtt', { kind: 'subtitle' }),
+      resource('manifest.m3u8', { kind: 'manifest' }), resource('key', { kind: 'key' }),
+      track('buffer', 'video', 'player'),
+    ]
+    const sections = createEmbeddedBrowserResourceSections(list)
+    expect(sections[0].items[0].kind).toBe('manifest')
+    expect(sections.flatMap(section => section.items.map(item => item.id)).sort()).toEqual(list.map(item => item.id).sort())
+  })
+
+  it('prioritizes explicitly named resolutions and keeps unlabelled playlists available', () => {
+    const names = ['opaque.m3u8?token=2160p', '720p/index.m3u8', 'parent.m3u8', 'stream-1920x1080.m3u8']
+    const items = names.map(name => resource(name, { kind: 'manifest' }))
+    expect(createEmbeddedBrowserResourceSections(items)[0].items).toEqual([items[3], items[1], items[0], items[2]])
+  })
+
+  it('allows explicit HTTP audio/video pairs without recommending them as buffered tracks', () => {
+    const audio = resource('audio', { mimeType: 'audio/mp4' })
+    const video = resource('video', { mimeType: 'video/mp4' })
+    expect(createManualMergePair([video, audio])).toEqual({ audio, video })
+    expect(findMergeableResourcePair([video, audio])).toBeNull()
+    expect(createManualMergePair([video, { ...audio, mimeType: 'video/mp4' }])).toBeNull()
+    expect(createManualMergePair([audio, track('buffer', 'video', 'film')])).toBeNull()
+  })
+
+  it('pairs exactly one audio and one video from the same known MediaSource', () => {
+    const video = track('movie', 'video', 'player')
+    const audio = track('sound', 'audio', 'player')
+    expect(createManualMergePair([audio, video])).toEqual({ audio, video })
+    const trailerAudio = track('trailer-sound', 'audio', 'other')
+    for (const selection of [
+      [video, trailerAudio], [video, audio, trailerAudio], [video, track('other-quality', 'video', 'player')],
+      [video, { ...audio, tabId: 'different' }], [track('old-v', 'video'), track('old-a', 'audio')],
+      [resource('music.m4a'), resource('video.mp4')],
+    ]) {
+      expect(findMergeableResourcePair(selection)).toBeNull()
+      expect(createManualMergePair(selection)).toBeNull()
+    }
+  })
+})

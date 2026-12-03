@@ -3,9 +3,9 @@
   "repository": "https://github.com/xifangczy/cat-catch",
   "branch": "master",
   "baselineCursor": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
-  "observedHead": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
+  "observedHead": "33b21ba98995d01602cd289f082754fa00ccf042",
   "migrationTarget": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
   "reviewedThrough": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
   "portedThrough": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
-  "lastCheckedAt": "2026-08-30"
+  "lastCheckedAt": "2026-12-02"
 }

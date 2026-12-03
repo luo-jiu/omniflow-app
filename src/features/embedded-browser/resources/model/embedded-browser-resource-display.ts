@@ -1,3 +1,5 @@
+import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import { findMergeableResourcePair } from './embedded-browser-resource.presentation';
 import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
@@ -24,6 +26,7 @@ export function formatCapturedAt(value: number, locale: AppLocale = DEFAULT_LOCA
 }
 
 export function formatResourceTitle(resource: EmbeddedBrowserCapturedResource) {
+  if (resource.name?.trim()) return resource.name.trim();
   try {
     const pathname = new URL(resource.url).pathname;
     const fileName = decodeURIComponent(pathname.split('/').filter(Boolean).pop() || '');
@@ -38,7 +41,9 @@ export function formatResourceTitle(resource: EmbeddedBrowserCapturedResource) {
 
 export function formatResourceOrigin(resource: EmbeddedBrowserCapturedResource) {
   try {
-    return new URL(resource.url).host;
+    const url = new URL(resource.url);
+    if (url.protocol === 'blob:') return new URL(url.pathname).host;
+    return url.protocol === 'mse:' ? '' : url.host;
   } catch {
     return resource.source;
   }
@@ -71,69 +76,17 @@ export function getResourceExtensionFilterKey(resource: EmbeddedBrowserCapturedR
   return resource.kind || 'other';
 }
 
-export function isManuallyMergeableResource(resource: EmbeddedBrowserCapturedResource) {
-  return resource.kind === 'media' && (resource.source === 'probe' || /^https?:\/\//i.test(resource.url));
-}
-
-export function formatMergeResourceLabel(resource: EmbeddedBrowserCapturedResource | null | undefined) {
-  if (!resource) {
-    return '未选择';
-  }
-  const parts = [
-    resource.streamType || resource.mimeType || resource.ext || resource.resourceType || 'media',
-    resource.contentLength ? formatBytes(resource.contentLength) : '',
-  ].filter(Boolean);
-  return `${parts.join(' · ')} · ${resource.url.slice(0, 80)}`;
-}
-
-function inferManualMergeRole(resource: EmbeddedBrowserCapturedResource) {
-  if (resource.streamType === 'audio' || resource.streamType === 'video') {
-    return resource.streamType;
-  }
-  const mimeType = String(resource.mimeType || '').toLowerCase();
-  if (mimeType.startsWith('audio/') || /(mp4a|aac|opus|vorbis|mp3|flac)/i.test(mimeType)) {
-    return 'audio' as const;
-  }
-  if (mimeType.startsWith('video/') || /(avc1|av01|hev1|hvc1|vp8|vp9|theora)/i.test(mimeType)) {
-    return 'video' as const;
-  }
-  const url = String(resource.url || '').toLowerCase();
-  if (/(^|[/_.-])audio([/_.-]|$)/.test(url)) {
-    return 'audio' as const;
-  }
-  if (/(^|[/_.-])video([/_.-]|$)/.test(url)) {
-    return 'video' as const;
-  }
-  return undefined;
-}
-
 export function createManualMergePair(resources: EmbeddedBrowserCapturedResource[]) {
-  if (resources.length !== 2) {
-    return null;
-  }
+  if (resources.length !== 2) return null;
   const [first, second] = resources;
-  if (
-    !first
-    || !second
-    || first.id === second.id
-    || !isManuallyMergeableResource(first)
-    || !isManuallyMergeableResource(second)
-  ) {
-    return null;
-  }
-  const firstRole = inferManualMergeRole(first);
-  const secondRole = inferManualMergeRole(second);
-  if (firstRole === 'video' && secondRole === 'audio') {
-    return { audio: second, video: first };
-  }
-  if (firstRole === 'audio' && secondRole === 'video') {
-    return { audio: first, video: second };
-  }
-  const firstSize = first.contentLength || 0;
-  const secondSize = second.contentLength || 0;
-  return firstSize >= secondSize
-    ? { audio: second, video: first }
-    : { audio: first, video: second };
+  if (first.tabId !== second.tabId || first.id === second.id) return null;
+  if (first.source === 'probe' || second.source === 'probe') return findMergeableResourcePair(resources);
+  if (!resources.every(resource => resource.kind === 'media' && /^https?:\/\//i.test(resource.url))) return null;
+  const firstRole = getCapturedTrackRole(first);
+  const secondRole = getCapturedTrackRole(second);
+  if (firstRole === 'audio' && secondRole === 'video') return { audio: first, video: second };
+  if (firstRole === 'video' && secondRole === 'audio') return { audio: second, video: first };
+  return null;
 }
 
 export function matchesResourceFilter(resource: EmbeddedBrowserCapturedResource, pattern: RegExp | null) {

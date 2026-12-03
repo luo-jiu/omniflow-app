@@ -362,7 +362,7 @@
         "OmniFlow stable probe resources upsert by navigation generation plus page-owned resource key. Updating an existing key keeps its opaque id even at capacity, while the same key in a later document creates a new resource instead of merging metadata across pages.",
         "Renderer-safe state exposes opaque resource ids, revision/incarnation stamps, and whitelisted metadata/header capabilities only; page resource keys, context refs and values, page origin, WebContents id, and captured navigation owner facts remain main-owned."
       ],
-      "notes": "The verified main-only ResourceStateStore preserves the desktop 10,000-entry overflow reset/drop behavior, exact-URL dedupe including the 500-fingerprint reset boundary, explicit navigation clear/retain, stable probe upsert, bounded TTL, newest-first snapshots, single-owner context release and revision/incarnation tombstones. Production PageProbeCaptureAdapter binds one document generation to deep-only stable-key writes and keeps resourceKey main-only. Opaque probe resource resolution rechecks tab, incarnation, navigation, origin and WebContents ownership. Vault invalidations feed the same revisioned change path. The legacy tabCaptureStates owner was removed during cutover."
+      "notes": "The verified main-only ResourceStateStore preserves the desktop 10,000-entry overflow reset/drop behavior, exact-URL dedupe across the document lifetime boundary, explicit navigation clear/retain, stable probe upsert, bounded TTL, newest-first snapshots, single-owner context release and revision/incarnation tombstones. Production PageProbeCaptureAdapter binds one document generation to deep-only stable-key writes and keeps resourceKey main-only. Opaque probe resource resolution rechecks tab, incarnation, navigation, origin and WebContents ownership. Vault invalidations feed the same revisioned change path. The legacy tabCaptureStates owner was removed during cutover."
     },
     {
       "id": "capture.cross-process-contract",
@@ -761,7 +761,9 @@
         "mse.auto-buffer-seek-uses-first-range",
         "mse.auto-restart-polls-playing-media",
         "mse.cross-flush-header-trim",
-        "mse.drain-header-trim"
+        "mse.snapshot-header-trim",
+        "mse.confirmed-save-cleans-only-the-exact-track-revision",
+        "mse.independent-fragments-and-multitrack-checkpoints"
       ],
       "testRefs": [
         "electron/service/embedded-browser/cat-catch-port/mse/runtime.test.ts#mse.audio-video-flush-reset",
@@ -776,14 +778,16 @@
         "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.auto-restart-polls-playing-media",
         "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.cross-flush-header-trim",
         "electron/service/embedded-browser/processing/mse-spool.test.ts#mse.header-trim-replaces-earlier-flush",
-        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.drain-header-trim"
+        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.snapshot-header-trim",
+        "electron/service/embedded-browser/capture/adapters/mse-page.test.ts#mse.confirmed-save-cleans-only-the-exact-track-revision",
+        "electron/service/embeddedBrowserMseRealOutput.test.ts#mse.independent-fragments-and-multitrack-checkpoints"
       ],
       "acceptedDifferences": [
-        "OmniFlow emits an authorized trimBeforeHeader marker so the main-owned spool can discard earlier flushed bytes before appending a later initialization header without reading the entire large file back into page memory; Cat Catch performs this decision over its in-memory catchMedia list.",
+        "OmniFlow reads a non-destructive track snapshot for saving and emits an authorized trimBeforeHeader marker so the main-owned spool can discard earlier flushed bytes before appending a later initialization header without reading the entire large file back into page memory; Cat Catch performs this decision over its in-memory catchMedia list.",
         "OmniFlow keeps Cat Catch's capture actions but renders them through the integrated toolkit instead of copying the extension overlay and delayed filename/tips updates.",
         "Cat Catch retries a native MediaSource method from its catch block; OmniFlow lets the native playback exception propagate once to avoid a duplicate side effect."
       ],
-      "notes": "The production page adapter installs the fixed target MSE runtime and keeps DOM actions, filename/Blob handling, and the page-origin toolkit projection at the platform boundary. Pure runtime and probe tests cover append/endOfStream, the optional capture gate, per-track flush/reset, retention limits, completion clearing with and without streams, first-range auto-buffer seeking, bounded auto-restart polling for already-playing media, cross-flush header replacement, drain header replacement, and drain semantics. Automatic, periodic, and toolkit-triggered MSE output run as a tab-scoped `mse-download` task with a shared AbortSignal; the main spool and staged output contracts preserve large-output behavior without page-side full-file materialization."
+      "notes": "The production page adapter installs the fixed target MSE runtime and keeps DOM actions, filename/Blob handling, and the page-origin toolkit projection at the platform boundary. Pure runtime and probe tests cover append/endOfStream, the optional capture gate, per-track flush/reset, retention limits, successful delivery acknowledgement and retention on failure, first-range auto-buffer seeking, bounded auto-restart polling for already-playing media, cross-flush header replacement, non-destructive snapshots, and periodic output decodability. Automatic, periodic, and toolkit-triggered MSE output run as a tab-scoped `mse-download` task with a shared AbortSignal; the main spool and staged output contracts preserve large-output behavior without page-side full-file materialization."
     },
     {
       "id": "mse.main-spool-lifecycle",
@@ -1475,7 +1479,7 @@
         "dash.negative-repeat",
         "dash.segment-base-sidx-task-fetch",
         "dash.download-merge-cancel",
-    "dash.dynamic-drm-rejection",
+        "dash.dynamic-drm-rejection",
         "dash.dynamic-snapshot-download",
         "dash.segment-base-nested-sidx-task-fetch",
         "dash.dynamic-refresh-dedupe",
@@ -1498,14 +1502,14 @@
         "electron/service/embedded-browser/processing/dash-task.test.ts#dash.segment-base-nested-sidx-task-fetch",
         "electron/service/embedded-browser/processing/dash-live-task.test.ts#dash.dynamic-refresh-dedupe",
         "electron/service/embedded-browser/processing/dash-live-task.test.ts#dash.live-bounded-continuity",
-    "electron/service/embedded-browser/processing/dash-live-task.test.ts#dash.dynamic-refresh-terminal-error",
-    "electron/service/embedded-browser/processing/dash-live-task.test.ts#dash.dynamic-refresh-cancel",
-    "electron/service/embedded-browser/processing/dash-task-live-append.test.ts#dash.dynamic-live-append",
-    "electron/service/embedded-browser/processing/dash-live-session-owner.test.ts#dash.dynamic-session-owner",
-    "electron/service/embeddedBrowserMainIpc.test.ts#dash.renderer-task-snapshot-ipc",
-    "electron/service/embedded-browser/integrations/dash-manifest-authority.test.ts#dash.live-manifest-authority",
-    "electron/service/embeddedBrowserDashRealOutput.test.ts#dash.real-ffmpeg-ffprobe-output",
-    "electron/service/embeddedBrowserDashRealOutput.test.ts#dash.real-dynamic-refresh-append-output",
+        "electron/service/embedded-browser/processing/dash-live-task.test.ts#dash.dynamic-refresh-terminal-error",
+        "electron/service/embedded-browser/processing/dash-live-task.test.ts#dash.dynamic-refresh-cancel",
+        "electron/service/embedded-browser/processing/dash-task-live-append.test.ts#dash.dynamic-live-append",
+        "electron/service/embedded-browser/processing/dash-live-session-owner.test.ts#dash.dynamic-session-owner",
+        "electron/service/embeddedBrowserMainIpc.test.ts#dash.renderer-task-snapshot-ipc",
+        "electron/service/embedded-browser/integrations/dash-manifest-authority.test.ts#dash.live-manifest-authority",
+        "electron/service/embeddedBrowserDashRealOutput.test.ts#dash.real-ffmpeg-ffprobe-output",
+        "electron/service/embeddedBrowserDashRealOutput.test.ts#dash.real-dynamic-refresh-append-output",
         "electron/service/embedded-browser/processing/dash-task.test.ts#dash.protocol-large-media-disk-backpressure",
         "electron/service/embedded-browser/processing/dash-live-adapter.test.ts#dash.main-xml-adapter",
         "electron/service/embedded-browser/processing/dash-output.test.ts#merges independent local video and audio tracks through the shared runner",
@@ -1900,22 +1904,22 @@
       "syncState": "verified",
       "syncedThrough": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
       "plannedTestIds": [
-        "retains completed outputs when the workspace listener unmounts",
-        "returns a cancelled or failed delivery to pending without deleting its file",
-        "rejects a second delivery while the first delivery is in flight"
+        "shows download progress at once and keeps the same row pending across workspace changes",
+        "allows another local save after cancelling the system dialog and keeps uncertain imports locked",
+        "applies an early destination once, publishes upload progress and the final node, and cleans on success"
       ],
       "testRefs": [
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#retains completed outputs when the workspace listener unmounts",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#deduplicates completion events and cleans failed outputs without a mounted view",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#keeps an upload delivery visible across remounts until the batch settles",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#returns a cancelled or failed delivery to pending without deleting its file",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#persists completed outputs and rehydrates them as pending after restart",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#rejects a second delivery while the first delivery is in flight",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#clears the journal at auth-session end and ignores late old-session completions",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#shows download progress at once and keeps the same row pending across workspace changes",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#applies an early destination once, publishes upload progress and the final node, and cleans on success",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#retries only a definitively failed import, using the same staged file",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#allows another local save after cancelling the system dialog and keeps uncertain imports locked",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#restores chosen targets on a host-backed transfer without logging sensitive URLs or paths",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#restores an in-flight upload as unknown and identifies a missing staged file",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#cancels active downloads on logout and ignores their late completions even after another login",
         "src/modules/upload-center/services/upload-delivery-adapter.test.ts#classifies complete, failed, cancelled, partial and unknown batches"
       ],
       "acceptedDifferences": [],
-      "notes": "`CapturedOutputWorkflowCoordinator` now owns the application-scoped browser-download queue and one native download subscription. A library-detail listener can unmount and remount without losing completed MSE/native outputs, duplicate completion events are ignored, and failed/cancelled files are cleaned even when no workspace is mounted. Completed queue metadata is persisted in a versioned renderer journal with a 24-hour age bound; app/renderer restart rehydrates only valid completed downloads and resets any in-flight status to `pending`. Auth-session clear removes the journal, cleans non-active queued staging files, and ignores late completion events from the old session until a new session listener mounts; an active delivery reaches its own terminal cleanup. Delivery status remains `pending/importing/saving` until the existing UploadManager batch or local-save operation reaches a terminal result; failed/cancelled delivery returns to pending without deleting the file, success performs the single cleanup and removes the item, and concurrent delivery attempts for one download are rejected. `cat-catch:smoke-host` proves the native download/main journal/replacement renderer/save IPC/cleanup composition in a real isolated Electron process, and `cat-catch:smoke-large-host` repeats that chain with a deterministic 64 MiB file verified by streaming SHA-256. Frozen library targets and main-side restart cleanup have contract evidence; full authenticated-app crash recovery, real library delivery, multi-GiB media and long-wall-clock runs remain host-verification gaps."
+      "notes": "The app-scoped coordinator keeps the same download visible across workspace changes and owns delivery to the selected destination. An uncertain upload after restart is kept distinct from a definitive failure. Host snapshots reconcile staged files before local save or retry. Logout cancels active downloads and isolates late notifications."
     },
     {
       "id": "output.library-delivery-handoff",
@@ -1934,24 +1938,25 @@
         "src/utils/uploadManager.ts#uploadManager"
       ],
       "targetRefs": [
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.ts#linkUploadTask"
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.ts#importToTarget",
+        "src/features/embedded-browser/downloads/services/browser-download-upload.ts#startBrowserDownloadUpload"
       ],
       "relationToUpstream": "not-applicable",
       "syncState": "verified",
       "syncedThrough": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
       "plannedTestIds": [
         "classifies complete, failed, cancelled, partial and unknown batches",
-        "keeps the output pending when a linked upload batch has no successful task"
+        "retries only a definitively failed import, using the same staged file"
       ],
       "testRefs": [
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#links upload completion to the queued output after the view unmounts",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#keeps the output pending when a linked upload batch has no successful task",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#persists completed outputs and rehydrates them as pending after restart",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#applies an early destination once, publishes upload progress and the final node, and cleans on success",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#retries only a definitively failed import, using the same staged file",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#restores an in-flight upload as unknown and identifies a missing staged file",
         "src/modules/upload-center/services/upload-delivery-adapter.test.ts#freezes the library target and derives the relative path once",
         "src/modules/upload-center/services/upload-delivery-adapter.test.ts#classifies complete, failed, cancelled, partial and unknown batches"
       ],
       "acceptedDifferences": [],
-      "notes": "`CapturedOutputWorkflowCoordinator.linkUploadTask` now owns the association between a queued browser output and an UploadManager batch promise. Upload completion remains visible after a renderer view unmounts; a successful batch performs the existing owned-file cleanup, while a failed or cancelled batch returns the output to `pending` for retry. Upload delivery consumes an explicit batch terminal classification (`completed`, `failed`, `cancelled`, or `unknown`) and freezes `libraryId`, `parentId`, file name and relative path at batch creation so a later workspace/library switch cannot retarget the upload. The queue journal survives renderer/app restart, but an in-flight UploadManager batch is intentionally reset to `pending` and must be retried explicitly. The remaining gap is real production-host confirmation against a non-first library, not another target-freezing implementation."
+      "notes": "The download coordinator tracks uploads to a frozen library target, including the receipt and retry state. Tool-generated media transfers ownership of its staging directory to the upload center until success, cancellation, or record removal. A definitive failure retains the original file for retry."
     },
     {
       "id": "output.filename-template-helpers",
@@ -2061,23 +2066,23 @@
         "src/features/embedded-browser/downloads/hooks/useEmbeddedBrowserDownloadImport.ts#useEmbeddedBrowserDownloadImport"
       ],
       "targetRefs": [
-        "src/features/embedded-browser/downloads/services/download-handoff.ts#DownloadHandoff"
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.ts#CapturedOutputWorkflowCoordinator"
       ],
       "relationToUpstream": "not-applicable",
       "syncState": "verified",
       "syncedThrough": "2cb981d7c2f4614732edccc167c4b5793d1cb138",
       "plannedTestIds": [
-        "exposes the application queue and delivers a completed download once"
+        "restores chosen targets on a host-backed transfer without logging sensitive URLs or paths"
       ],
       "testRefs": [
-        "src/features/embedded-browser/downloads/services/download-handoff.test.ts#exposes the application queue and delivers a completed download once",
-        "src/features/embedded-browser/downloads/services/download-handoff.test.ts#keeps a failed handoff pending for retry",
-        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#persists completed outputs and rehydrates them as pending after restart",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#shows download progress at once and keeps the same row pending across workspace changes",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#retries only a definitively failed import, using the same staged file",
+        "src/features/embedded-browser/workflows/captured-output-workflow-coordinator.test.ts#restores chosen targets on a host-backed transfer without logging sensitive URLs or paths",
         "electron/service/embedded-browser/processing/download-handoff-store.test.ts#download-handoff.prunes expired records during startup before renderer replay",
         "src/modules/upload-center/services/upload-delivery-adapter.test.ts#freezes the library target and derives the relative path once"
       ],
       "acceptedDifferences": [],
-      "notes": "Normal BrowserWindow download completion and optional library import now use `DownloadHandoff` as a thin renderer adapter over the application-scoped `CapturedOutputWorkflowCoordinator`; the coordinator owns the queue, one native download subscription, delivery status and owned-file cleanup across listener unmount/remount. Completed metadata survives a renderer/app restart within the staging TTL; main initialization prunes expired, missing, or unsafe handoff records before any renderer replay, while auth-session clear removes queued non-active staging files and isolates old-session events. Library import uses the shared UploadManager terminal adapter with a frozen delivery target. The fixed-target owner and automated startup-recovery contract are closed. `cat-catch:smoke-host` uses the real Electron `DownloadItem`, forced renderer termination, replacement renderer, production save IPC and terminal cleanup; `cat-catch:smoke-large-host` verifies the same path for 64 MiB without materializing the fixture or verifier input as one full buffer. The remaining gaps are the full authenticated application, OS save dialog, real library import, cross-platform host, multi-GiB media and long-wall-clock runs."
+      "notes": "Native download events and host handoff snapshots feed the application-scoped download coordinator. The renderer preserves the selected destination, reports download and import status, and retains recoverable files after a failed delivery. Startup and session cleanup are covered by the host store and coordinator tests."
     },
     {
       "id": "output.ffmpeg-process-owner",
@@ -2095,7 +2100,7 @@
       "currentImplementationRefs": [
         "electron/service/embeddedBrowserResourceManifestDownloadService.ts#downloadEmbeddedBrowserManifestResource",
         "electron/service/embeddedBrowserResourceManifestDownloadService.ts#downloadEmbeddedBrowserManifestTracks",
-        "electron/service/embeddedBrowserResourceMergeService.ts#canExecuteCommand",
+        "electron/service/ffmpegRuntime.ts#probeMediaExecutable",
         "electron/service/embeddedBrowserResourceMergeService.ts#mergeEmbeddedBrowserResourceTracks",
         "electron/service/embeddedBrowserResourceMergeService.ts#transcodeEmbeddedBrowserResource",
         "electron/service/mediaToolFfmpegService.ts#processMediaToolFile"

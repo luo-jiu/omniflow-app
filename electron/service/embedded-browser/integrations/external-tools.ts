@@ -1,3 +1,4 @@
+import type { EmbeddedBrowserExternalToolReceipt } from '../../../../src/features/embedded-browser/external-tools/model/embedded-browser-external-tools'
 import type { CapturedResourceAccessService } from './captured-resource-access'
 
 export const EXTERNAL_TOOL_KEYS = ['aria2', 'command', 'protocol'] as const
@@ -24,7 +25,7 @@ export type MainOwnedExternalToolPayload = {
 export type ExternalToolExecutionPort = (
   toolKey: ExternalToolKey,
   payload: MainOwnedExternalToolPayload,
-) => Promise<void>
+) => Promise<EmbeddedBrowserExternalToolReceipt>
 
 export type ExternalToolDispatcherOptions = {
   access: Pick<CapturedResourceAccessService, 'redeem'>
@@ -61,7 +62,7 @@ export class ExternalToolDispatcher {
     this.options = options
   }
 
-  async dispatch(input: ExternalToolDispatchRequest): Promise<void> {
+  async dispatch(input: ExternalToolDispatchRequest): Promise<EmbeddedBrowserExternalToolReceipt> {
     const resourceId = normalizeIdentifier(input?.resourceId)
     const tabId = normalizeIdentifier(input?.tabId)
     const toolKey = normalizeIdentifier(input?.toolKey)
@@ -81,7 +82,7 @@ export class ExternalToolDispatcher {
     const headers = Object.fromEntries(grant.headers)
     const referer = readHeader(headers, 'referer')
     const pageUrl = referer || readHeader(headers, 'origin')
-    await this.options.execute(toolKey, {
+    return this.options.execute(toolKey, {
       fileName: grant.resource.name,
       headers,
       kind: grant.resource.kind,

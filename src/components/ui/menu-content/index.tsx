@@ -121,64 +121,9 @@ export const MenuContent = styled.div`
     margin-top: 2px;
   }
 
-  .menu-item-icon .bookmark-favicon {
-    width: 18px;
-    height: 18px;
-    border-radius: 4px;
-    object-fit: contain;
-    display: block;
-  }
-
   .menu-item-icon .semi-icon {
     display: block;
     line-height: 1;
-  }
-
-  .menu-item-icon .bookmark-favicon.favicon-fallback {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: inherit;
-    background: var(--app-fill-subtle);
-  }
-
-  .menu-item-icon .bookmark-favicon.favicon-fallback .semi-icon {
-    font-size: 13px;
-  }
-
-  .menu-item-icon .bookmark-folder-glyph {
-    width: 18px;
-    height: 18px;
-    display: block;
-    position: relative;
-    color: inherit;
-  }
-
-  .menu-item-icon .bookmark-folder-glyph::before {
-    content: "";
-    position: absolute;
-    left: 1px;
-    top: 5px;
-    width: 15px;
-    height: 10px;
-    border-radius: 3px;
-    border: 1.5px solid currentColor;
-    background: transparent;
-    box-sizing: border-box;
-  }
-
-  .menu-item-icon .bookmark-folder-glyph::after {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 1px;
-    width: 9px;
-    height: 5px;
-    border: 1.5px solid currentColor;
-    border-bottom: none;
-    border-radius: 3px 3px 0 0;
-    background: transparent;
-    box-sizing: border-box;
   }
 
   &.directory-context-menu {

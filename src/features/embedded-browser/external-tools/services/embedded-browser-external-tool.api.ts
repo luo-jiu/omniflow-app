@@ -1,5 +1,6 @@
 import type {
   EmbeddedBrowserExternalToolDispatchRequest,
+  EmbeddedBrowserExternalToolReceipt,
   EmbeddedBrowserExternalToolKey,
   EmbeddedBrowserExternalToolOption,
   EmbeddedBrowserExternalToolSettings,
@@ -46,7 +47,7 @@ export async function listEmbeddedBrowserEnabledExternalTools(): Promise<Embedde
 export async function dispatchEmbeddedBrowserExternalTool(
   toolKey: EmbeddedBrowserExternalToolKey,
   payload: EmbeddedBrowserExternalToolDispatchRequest,
-): Promise<void> {
+): Promise<EmbeddedBrowserExternalToolReceipt> {
   assertDesktopSupport()
   return window.electronEmbeddedBrowser.dispatchExternalTool(toolKey, payload)
 }

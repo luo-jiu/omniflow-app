@@ -72,6 +72,7 @@
     "echarts": "^6.0.0",
     "electron-updater": "^6.8.9",
     "exceljs": "4.4.0",
+    "hls.js": "1.6.16",
     "intl-messageformat": "^12.2.1",
     "lucide-react": "0.468.0",
     "mammoth": "1.12.2",

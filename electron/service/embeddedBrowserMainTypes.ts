@@ -1,9 +1,13 @@
+import type { AppLocale } from '../../src/shared/i18n'
 import type { BrowserWindow } from 'electron'
 import type { EmbeddedBrowserHlsDownloadPlan } from './embedded-browser/contracts/hls'
 import type { EmbeddedBrowserMpdDownloadPlan } from '@/features/embedded-browser/resources/model/embedded-browser-mpd-manifest'
 export type { EmbeddedBrowserStatePayload } from './embedded-browser/contracts/tab-state'
 
 export type EmbeddedBrowserMainControllerOptions = {
+  getLocale?: (sender: Electron.WebContents) => AppLocale | undefined
+  getPasswordRevealReason: (sender: Electron.WebContents) => string
+  credentialPreloadPath: string
   debugEnabled: boolean
   getMainWindow: () => BrowserWindow | null
   resolveOwner?: (sender: Electron.WebContents) => BrowserWindow | null
@@ -78,17 +82,25 @@ export type EmbeddedBrowserCapturedResourceSaveResponse = {
   outputPath?: string
 }
 
-export type EmbeddedBrowserHlsDownloadPayload = {
+export type EmbeddedBrowserHlsSelectionPayload = {
+  resourceId: string
+  variantUrl?: string
+  audioRenditionUrl?: string
+}
+
+export type EmbeddedBrowserHlsDownloadPayload = EmbeddedBrowserHlsSelectionPayload & {
+  manualKeyBase64?: string
+  segmentQuery?: string
   durationSeconds?: number
   ffmpegPath?: string
   outputDirectoryPath?: string
-  resourceId: string
   requestId?: string
   suggestedFileName?: string
   useSystemSaveDialog?: boolean
 }
 
 export type EmbeddedBrowserHlsDownloadResponse = {
+  failedFragments?: number[]
   cancelled?: boolean
   error?: string
   ffmpegPath?: string
@@ -120,6 +132,7 @@ export type EmbeddedBrowserHlsRetrySessionCleanupPayload = {
 }
 
 export type EmbeddedBrowserHlsRecordingStartPayload = {
+  audioRenditionUrl?: string
   ffmpegPath?: string
   manifestUrl: string
   manualKeyBase64?: string

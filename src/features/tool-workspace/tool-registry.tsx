@@ -39,6 +39,7 @@ const views: Record<BuiltInToolId, React.ComponentType<ToolContributionContext>>
   ),
   'media-file-processing': ({ libraryId, libraryMediaRequest, onRefreshDirectory }) => (
     <LibraryMediaTool
+      key={libraryId}
       libraryId={libraryId}
       onRefreshDirectory={onRefreshDirectory}
       request={libraryMediaRequest}

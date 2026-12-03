@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -19,6 +19,28 @@ afterEach(() => {
 })
 
 describe('EmbeddedBrowserCaptureSettingsStore', () => {
+  it('keeps the last saved settings after a failed update or reset and allows a retry', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'omniflow-capture-settings-'))
+    temporaryDirectories.push(directory)
+    const storePath = path.join(directory, 'capture-rules.json')
+    const store = new EmbeddedBrowserCaptureSettingsStore({ storePath })
+    const saved = store.update({ ...store.list(), domainWhitelist: ['one.test'] })
+    const next = { ...saved, domainWhitelist: ['two.test'] }
+    const preservedPath = path.join(directory, 'preserved.json')
+    renameSync(storePath, preservedPath)
+    mkdirSync(storePath)
+
+    expect(() => store.update(next)).toThrow()
+    expect(() => store.reset()).toThrow()
+    expect(store.list()).toEqual(saved)
+    expect(readdirSync(directory).sort()).toEqual(['capture-rules.json', 'preserved.json'])
+    rmSync(storePath, { recursive: true })
+    renameSync(preservedPath, storePath)
+    expect(new EmbeddedBrowserCaptureSettingsStore({ storePath }).list()).toEqual(saved)
+    expect(store.update(next)).toEqual(next)
+    expect(new EmbeddedBrowserCaptureSettingsStore({ storePath }).list()).toEqual(next)
+  })
+
   it('network.capture-settings-persistence preserves defaults, normalization, and schema upgrades', () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'omniflow-capture-settings-'))
     temporaryDirectories.push(directory)

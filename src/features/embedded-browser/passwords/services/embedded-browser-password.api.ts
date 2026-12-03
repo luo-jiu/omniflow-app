@@ -45,9 +45,24 @@ export async function deleteSavedPassword(id: string): Promise<boolean> {
   return window.electronEmbeddedBrowser.deletePassword(id)
 }
 
+export async function deleteSitePasswords(domain: string, ids: string[]) {
+  assertDesktopSupport()
+  return window.electronEmbeddedBrowser.deleteSitePasswords(domain, ids)
+}
+
 export async function deleteAllSavedPasswords(): Promise<void> {
   assertDesktopSupport()
   return window.electronEmbeddedBrowser.deleteAllPasswords()
+}
+
+export async function fetchIgnoredPasswordDomains(): Promise<string[]> {
+  assertDesktopSupport()
+  return window.electronEmbeddedBrowser.listBlacklistedDomains()
+}
+
+export async function allowPasswordSaving(domain: string): Promise<void> {
+  assertDesktopSupport()
+  await window.electronEmbeddedBrowser.removeBlacklistedDomain(domain)
 }
 
 export async function blacklistPasswordDomain(domain: string): Promise<void> {
@@ -76,9 +91,10 @@ export function subscribeCredentialAutoFilled(
 export async function requestAutoFillPassword(
   tabId: string,
   passwordId: string,
+  documentId: string,
 ): Promise<{ username: string } | null> {
   assertDesktopSupport()
-  return window.electronEmbeddedBrowser.autoFillPassword(tabId, passwordId)
+  return window.electronEmbeddedBrowser.autoFillPassword(tabId, passwordId, documentId)
 }
 
 export function groupPasswordsByDomain(

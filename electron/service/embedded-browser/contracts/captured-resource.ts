@@ -1,4 +1,36 @@
-export const CAPTURE_MODES = ['off', 'network', 'deep'] as const
+export const CAPTURE_MODES = [
+  'off', 'network', 'buffered', 'search', 'network+buffered', 'network+search', 'buffered+search', 'deep',
+] as const
+export const CAPTURE_FEATURES = ['network', 'buffered', 'search'] as const
+export type CaptureFeature = typeof CAPTURE_FEATURES[number]
+
+// 'deep' is the original all-features mode, including in older IPC snapshots.
+const captureFeatures: Record<CaptureMode, readonly CaptureFeature[]> = {
+  off: [],
+  network: ['network'],
+  buffered: ['buffered'],
+  search: ['search'],
+  'network+buffered': ['network', 'buffered'],
+  'network+search': ['network', 'search'],
+  'buffered+search': ['buffered', 'search'],
+  deep: CAPTURE_FEATURES,
+}
+
+export function isCaptureFeatureEnabled(mode: CaptureMode, feature: CaptureFeature) {
+  return captureFeatures[mode].includes(feature)
+}
+
+export function hasPageCapture(mode: CaptureMode) {
+  return mode !== 'network' && mode !== 'off'
+}
+
+export function changeCaptureFeature(mode: CaptureMode, feature: CaptureFeature, enabled: boolean): CaptureMode {
+  const next = CAPTURE_MODES.find(candidate => CAPTURE_FEATURES.every(key =>
+    isCaptureFeatureEnabled(candidate, key) === (key === feature ? enabled : isCaptureFeatureEnabled(mode, key))
+  ))
+  return next ?? mode
+}
+
 export const CAPTURED_RESOURCE_KINDS = [
   'manifest',
   'media',
@@ -30,12 +62,27 @@ export type CapturedResourceProjection = {
   method?: string
   mimeType?: string
   name?: string
+  pageTitle?: string
   resourceType?: string
   source: CapturedResourceSource
   statusCode?: number
+  mseGroupId?: string
+  mseComplete?: boolean
   streamType?: CapturedResourceStreamType
   tabId: string
   url: string
+}
+
+export function isServiceWorkerTimingResource(resource: Pick<CapturedResourceProjection, 'source' | 'resourceType'>) {
+  return resource.source === 'probe' && resource.resourceType === 'service-worker'
+}
+
+export function getCapturedTrackRole(resource: Pick<CapturedResourceProjection, 'streamType' | 'mimeType'>): CapturedResourceStreamType | undefined {
+  if (resource.streamType) return resource.streamType
+  const mime = resource.mimeType?.toLowerCase()
+  if (mime?.startsWith('audio/')) return 'audio'
+  if (mime?.startsWith('video/')) return 'video'
+  return undefined
 }
 
 export type ResourceStateStamp = {
@@ -64,7 +111,7 @@ export type ResourceStateUpsertChange = ResourceStateStamp & {
 }
 
 export type ResourceStateRemoveChange = ResourceStateStamp & {
-  reason: 'ttl'
+  reason: 'ttl' | 'clear' | 'capacity'
   resourceIds: string[]
   type: 'remove'
 }
@@ -206,7 +253,7 @@ function parseResource(value: unknown): CapturedResourceProjection | null {
     return null
   }
 
-  const optionalStrings = ['ext', 'method', 'mimeType', 'name', 'resourceType'] as const
+  const optionalStrings = ['ext', 'method', 'mimeType', 'name', 'pageTitle', 'resourceType'] as const
   const strings: Partial<Record<typeof optionalStrings[number], string>> = {}
   for (const key of optionalStrings) {
     const parsed = readOptionalString(value, key)
@@ -218,6 +265,11 @@ function parseResource(value: unknown): CapturedResourceProjection | null {
   if (contentLength === null || statusCode === null) return null
   const context = parseContext(value.context)
   if (context === null) return null
+  const mseGroupId = readOptionalString(value, 'mseGroupId')
+  const mseComplete = value.mseComplete
+  if (mseGroupId === null || (mseGroupId && !/^[a-z0-9_-]{1,128}$/i.test(mseGroupId))) return null
+  if (mseComplete !== undefined && typeof mseComplete !== 'boolean') return null
+  if ((mseGroupId || mseComplete !== undefined) && (source !== 'probe' || strings.resourceType !== 'mse-stream')) return null
   const rawStreamType = readOptionalString(value, 'streamType')
   if (rawStreamType === null || (rawStreamType && !streamTypeSet.has(rawStreamType))) return null
 
@@ -231,9 +283,12 @@ function parseResource(value: unknown): CapturedResourceProjection | null {
     method: strings.method,
     mimeType: strings.mimeType,
     name: strings.name,
+    pageTitle: strings.pageTitle,
     resourceType: strings.resourceType,
     source: source as CapturedResourceSource,
     statusCode,
+    mseGroupId,
+    mseComplete,
     streamType: rawStreamType as CapturedResourceStreamType | undefined,
     tabId,
     url,
@@ -294,8 +349,8 @@ function parseChange(value: unknown): ResourceStateChange | null {
   }
   if (type === 'remove') {
     const resourceIds = parseStringArray(value.resourceIds)
-    return value.reason === 'ttl' && resourceIds
-      ? { ...stamp, reason: 'ttl', resourceIds, type }
+    return (value.reason === 'ttl' || value.reason === 'clear' || value.reason === 'capacity') && resourceIds
+      ? { ...stamp, reason: value.reason, resourceIds, type }
       : null
   }
   if (type === 'mode') {

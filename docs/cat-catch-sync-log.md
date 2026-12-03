@@ -2,6 +2,10 @@
 
 本文件只记录每轮同步的 from/to、分类、能力影响和验证结果。长期架构规则放在执行计划，同步步骤放在维护指南，逐项事实放在 capability map。
 
+## 2026-12-02 缓存与播放清单的桌面修复
+
+对照 `project/cat-catch` 的 `33b21ba`，择取实际复现的缓存漏录、长列表重复和 HLS 选轨问题。历史迁移基线仍为 `2cb981d`。桌面侧将缓存轨道按 MediaSource 归组，快捷和批量点播保存统一使用严格分片流程，FFmpeg 状态由本机运行结果决定。交付流程的索引已指向现行实现和测试。复现方法、导出时的帧数与边界见[缓存捕捉与 m3u8 对照](cat-catch-migration-audit.md#修复与复测)。
+
 ## 2026-08-23: initial observation
 
 - observedHead: `2cb981d7c2f4614732edccc167c4b5793d1cb138`
@@ -639,7 +643,7 @@
 - reviewedThrough / portedThrough: 均保持 `null`；本步闭合 HLS renderer listener 重挂恢复，仍未完成 hls-engine cutover。
 - change groups: `platform-adaptation`（main-owned 有界任务投影与只读 snapshot IPC）和 `lifecycle/state-ownership`（单调 revision、subscribe-before-snapshot、直播卸载时保持既有 discard 并补输出目录清理）。
 - affected capability IDs: `hls.segment-pipeline` 与 `hls.live-recording` 保持 `porting`。
-- fixtures/tests: `hls.renderer-task-listener-recovery` 覆盖旧 snapshot 不覆盖更新实时事件以及普通任务重挂恢复终态；`hls.live-unmount-output-cleanup` 锁定直播卸载时 discard、等待 main 收口后清理冻结输出目录，并拒绝重挂组件接管清理期间短暂残留的 live snapshot；`hls.renderer-task-snapshot-ipc` 锁定只读 IPC 委托；owner 测试覆盖事件合并、同 request ID 跨 tab 隔离、navigation/tab close/view destroyed/render-process-gone 清理和最多 32 条投影上限。
+- fixtures/tests: `hls.renderer-task-listener-recovery` 覆盖旧 snapshot 不覆盖更新实时事件以及普通任务重挂恢复终态；`hls.live-unmount-output-cleanup` 记录当时的工具卸载清理语义；当前产品合约已改为来源标签页持有，切换工具时继续录制，回到原任务恢复冻结交付目标，取消或来源标签页销毁时清理；`hls.renderer-task-snapshot-ipc` 锁定只读 IPC 委托；owner 测试覆盖事件合并、同 request ID 跨 tab 隔离、navigation/tab close/view destroyed/render-process-gone 清理和最多 32 条投影上限。
 - accepted difference: Cat Catch 的 extension downloader page 自身承载任务 UI；OmniFlow 的 renderer 工具组件可以卸载，因此 main 保留当前宿主生命周期内的最新安全投影，并通过 revision 恢复普通任务 UI。它不持久化任务、凭据或完整日志，也不产生 renderer task owner；直播的资料库交付目标仍是 feature-scoped closure，所以在 application workflow coordinator 落地前继续随工具卸载 discard。
 - excluded changes and reasons: 不建设通用 task registry，不扩张到 MPD、其他 ffmpeg 或 application output coordinator；后者仍属于 output-integration unit，不能用仅恢复 UI 投影替代。不改变 HLS parser/downloader 行为，不进行 cutover 或删除旧链。
 - unresolved gaps: HLS 其余 parser 标签差分、live 未捕获 URL 过渡 DTO、视频+AES 真实组合、真实网站手工验证和最终 hls-engine cutover。
@@ -2875,3 +2879,7 @@
 - host evidence: `npm run cat-catch:smoke-save-dialog` 在 macOS Electron 30.5.1 中先取消 `cancelled-system-save-dialog.txt`，再确认隔离临时目录下的 `confirmed-system-save-dialog.txt`。随后 production save IPC 写出与 39-byte fixture 一致的文件，并清理 download staging 与 handoff journal；最终 JSON 为 `saveDialogCancel=true`、`saveDialogConfirm=true`、`saveIpc=true`、`status=ok`，原有 Deep/MSE page probe、Cookie/Authorization authority、七类取消、renderer crash/replacement 和 handoff replay 证据同时保持通过。
 - validation: host harness scoped ESLint、`npx tsc --noEmit` 和交互式 `cat-catch:smoke-save-dialog` 已通过；metadata validator 报告 `7 units / 32 capabilities / 0 open / 235 planned tests`，sync runner 为 `12/12`，排除生成 bundle 的源码 `git diff --check` 通过。
 - unresolved environment validation: 完整 OmniFlow 登录态窗口、macOS 本机非第一个资料库的真实交付、Windows 宿主、外部网站真实登录/播放器页面和更长宿主墙钟。隔离 loopback fixture 和系统保存框 smoke 不冒充这些环境验收。当前进度估计为 G0 `100%`、固定 Cat Catch 初始迁移 `100%`、第二阶段 `99.8%`、总体 `99.9%`。
+
+## 2026-12-02 上游观察与缓存捕捉、HLS 对照
+
+官方 master 已由历史迁移目标 `2cb981d` 快进到 `33b21ba`，相差 61 个提交。本轮更新 observedHead 和观察日期。固定迁移目标、已分类及已迁移游标继续指向 `2cb981d`。本机复现了缓存捕捉漏录、停止后继续记录、HLS 缺片仍报成功，以及多清晰度点播的保存入口误判。各项测试条件、输出及修复验收见[对照记录](cat-catch-migration-audit.md#2026-12-02-缓存捕捉与-m3u8-对照)。

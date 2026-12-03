@@ -660,6 +660,7 @@ export function parseHlsManifest(input: {
       : 'no EXTM3U delimiter')
   }
 
+  let programDateTimeSeconds: number | undefined
   let mediaSequence = 0
   let targetDuration: number | undefined
   let playlistVersion: number | undefined
@@ -726,6 +727,7 @@ export function parseHlsManifest(input: {
     const sequence = mediaSequence + index
     const resolvedByteRange = resolveByteRange(byteRange, previousSegmentByteRangeEnd)
     segments.push({
+      ...(programDateTimeSeconds === undefined ? {} : { programDateTimeSeconds }),
       byteRange: resolvedByteRange,
       discontinuitySequence,
       duration: pendingSegment?.duration || 0,
@@ -738,6 +740,7 @@ export function parseHlsManifest(input: {
       uri: normalizedUri,
       url,
     })
+    programDateTimeSeconds = undefined
     segmentKeyStates.push(currentKeys)
     previousSegmentByteRangeEnd = resolvedByteRange
       ? resolvedByteRange.offset + resolvedByteRange.length
@@ -790,6 +793,11 @@ export function parseHlsManifest(input: {
       continue
     }
     if (!hasMediaPlaylistSyntax) continue
+    if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) {
+      const time = Date.parse(getRawTagValue(line))
+      if (Number.isFinite(time)) programDateTimeSeconds = time / 1000
+      continue
+    }
     const parsedMediaSequence = parseHlsUnsignedIntegerTag(line, 'MEDIA-SEQUENCE')
     if (parsedMediaSequence !== undefined) {
       if (mediaSequence !== 0) {
@@ -1023,7 +1031,7 @@ export function parseHlsManifest(input: {
     discontinuityCount: discontinuitySequence,
     durationSeconds,
     hasEndList,
-    isLive: !hasEndList,
+    isLive: variants.length === 0 && !hasEndList,
     isMaster: variants.length > 0,
     keys: Array.from(keys.values()),
     maps: Array.from(maps.values()),

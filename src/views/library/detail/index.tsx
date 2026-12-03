@@ -1,3 +1,4 @@
+import type { HlsMediaSelection } from '../../../../electron/service/embedded-browser/processing/hls-media-selection';
 import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
 import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
 import RecentFilesPage from '@/features/library-workspace/RecentFilesPage';
@@ -53,9 +54,7 @@ import { beginDocumentDragSession } from '@/components/ui/document-drag-session'
 import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from "@/features/embedded-browser/components/EmbeddedBrowserPanel";
 import { subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
 import { normalizeWebUrl } from '@/shared/web-url';
-import EmbeddedBrowserAutoFillBar from "@/features/embedded-browser/passwords/components/EmbeddedBrowserAutoFillBar";
-import EmbeddedBrowserPasswordSaveBar from "@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSaveBar";
-import { subscribeCredentialAutoFilled, subscribeCredentialCaptured } from "@/features/embedded-browser/passwords/services/embedded-browser-password.api";
+import BrowserCredentialBars from "@/features/embedded-browser/passwords/components/BrowserCredentialBars";
 import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
 import BrowserToolbarActions from './BrowserToolbarActions';
 import BrowserCaptureAside from './BrowserCaptureAside';
@@ -364,46 +363,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const [browserSettingsSections, setBrowserSettingsSections] = React.useState<Record<string, BrowserSettingsSection | null>>({});
   const renderBrowserSettings = (id: string) => <BrowserSettingsWorkspace section={browserSettingsSections[id] ?? null}
     onSectionChange={section => setBrowserSettingsSections(previous => ({ ...previous, [id]: section }))} />;
-  const [pendingCredential, setPendingCredential] = React.useState<{
-    credentialRequestId: string
-    domain: string
-    username: string
-    tabId: string
-  } | null>(null);
-  React.useEffect(() => {
-    return subscribeCredentialCaptured((payload) => {
-      if (payload.tabId && payload.tabId === activeBrowserTabId) {
-        setPendingCredential({
-          credentialRequestId: payload.credentialRequestId,
-          domain: payload.domain,
-          username: payload.username,
-          tabId: payload.tabId,
-        })
-      }
-    })
-  }, [activeBrowserTabId])
-  const [autoFilledCredential, setAutoFilledCredential] = React.useState<{
-    tabId: string
-    domain: string
-    filledUsername: string
-    alternatives: Array<{ id: string; username: string }>
-  } | null>(null);
-  React.useEffect(() => {
-    return subscribeCredentialAutoFilled((payload) => {
-      if (payload.tabId && payload.tabId === activeBrowserTabId) {
-        setAutoFilledCredential({
-          tabId: payload.tabId,
-          domain: payload.domain,
-          filledUsername: payload.filledUsername,
-          alternatives: payload.alternatives,
-        })
-      }
-    })
-  }, [activeBrowserTabId])
-  React.useEffect(() => {
-    setPendingCredential(null)
-    setAutoFilledCredential(null)
-  }, [activeBrowserTabId])
   const getPreferredBrowserPageTabId = React.useCallback(() => {
     const activePageTabId = (
       activeBrowserTabId
@@ -1278,10 +1237,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     resource: EmbeddedBrowserCapturedResource,
     manifest: EmbeddedBrowserHlsManifest,
     plan: EmbeddedBrowserHlsDownloadPlan,
+    selection?: HlsMediaSelection,
   ) => {
     setMediaProcessingRequest({
       id: Date.now(),
       kind: 'hls-download',
+      selection,
       manifest,
       plan,
       resource,
@@ -1995,24 +1956,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             ) : null}
           </>
         ) : null}
-        {pendingCredential && workspaceDisplayMode === 'browser' && !activeBrowserTabIsSettings ? (
-          <EmbeddedBrowserPasswordSaveBar
-            credentialRequestId={pendingCredential.credentialRequestId}
-            domain={pendingCredential.domain}
-            username={pendingCredential.username}
-            onDismiss={() => setPendingCredential(null)}
-          />
-        ) : !pendingCredential && autoFilledCredential && workspaceDisplayMode === 'browser' && !activeBrowserTabIsSettings ? (
-          <EmbeddedBrowserAutoFillBar
-            tabId={autoFilledCredential.tabId}
-            filledUsername={autoFilledCredential.filledUsername}
-            alternatives={autoFilledCredential.alternatives}
-            onDismiss={() => setAutoFilledCredential(null)}
-            onUsernameFilled={(username) => setAutoFilledCredential((prev) =>
-              prev ? { ...prev, filledUsername: username } : null
-            )}
-          />
-        ) : null}
+        {workspaceDisplayMode === 'browser' && !activeBrowserTabIsSettings &&
+          <BrowserCredentialBars key={activeBrowserTabId} tabId={activeBrowserTabId} />}
         <ContentBody>
           <div className={`workspace-pane ${isFileWorkspaceActive ? 'active' : 'inactive'}`} aria-hidden={!isFileWorkspaceActive}>
             <WorkspaceWindowBody {...primaryWindowProps} empty={isFileWorkspaceActive && renderRecentFiles('main', true)} />

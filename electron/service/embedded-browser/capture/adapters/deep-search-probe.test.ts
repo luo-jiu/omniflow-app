@@ -200,6 +200,7 @@ describe('Deep search target probe template', () => {
     const adapter = new ElectronPageProbeEventAdapter({
       createDocumentToken: () => documentTokens.shift() || '',
       lifecycle,
+      getCaptureMode: () => store.getCaptureMode('tab-target-probe'),
       tabId: 'tab-target-probe',
       webContents,
     })
@@ -292,6 +293,7 @@ describe('Deep search target probe template', () => {
     const adapter = new ElectronPageProbeEventAdapter({
       createDocumentToken: () => documentTokens.shift() || '',
       lifecycle,
+      getCaptureMode: () => store.getCaptureMode('tab-target-toolkit'),
       tabId: 'tab-target-toolkit',
       webContents,
     })

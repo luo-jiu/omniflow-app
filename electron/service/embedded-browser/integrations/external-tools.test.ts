@@ -69,7 +69,7 @@ function createHarness() {
     store,
     vault,
   })
-  const execute = vi.fn(async () => undefined)
+  const execute = vi.fn(async () => ({ status: 'queued' as const, gid: 'abcd123400000001' }))
   return {
     access,
     binding: registration.binding,
@@ -95,7 +95,7 @@ describe('output.external-tool-auth-boundary', () => {
       url: 'https://renderer-injected.example/payload',
     } as ExternalToolDispatchRequest
 
-    await harness.dispatcher.dispatch(untrustedRequest)
+    await expect(harness.dispatcher.dispatch(untrustedRequest)).resolves.toEqual({ status: 'queued', gid: 'abcd123400000001' })
 
     expect(harness.execute).toHaveBeenCalledOnce()
     expect(harness.execute).toHaveBeenCalledWith('aria2', {

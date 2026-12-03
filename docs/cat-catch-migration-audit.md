@@ -1,6 +1,6 @@
 # Cat Catch 当前迁移摘要
 
-更新时间：2026-08-30
+更新时间：2026-12-03
 
 状态：固定目标下的初始迁移已完成。本文只总结已确认事实，逐项状态以 `docs/cat-catch/capability-map.json` 为准；真实宿主和极端场景属于后续地毯式补测。
 
@@ -8,12 +8,55 @@
 
 | 字段 | 值 |
 | --- | --- |
-| baseline / observed / target | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
-| upstream description | `2.7.2-22-g2cb981d` |
+| baseline / target | `2cb981d7c2f4614732edccc167c4b5793d1cb138`（`2.7.2-22-g2cb981d`） |
+| observedHead | `33b21ba98995d01602cd289f082754fa00ccf042`（`2.7.4-24-g33b21ba`） |
 | reviewedThrough | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
 | portedThrough | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
 
 当前映射包含 7 个 cutover unit、32 项能力、212 个上游 anchor 和 235 个唯一计划测试 ID；32 项能力均为 `verified`，当前没有 `pending` 或 `ported-unverified` capability。260 个唯一 active test ref 已落成 active pure behavior/contract、fake/real Electron integration 或 loopback redirect test，已落地 target owner 覆盖为 `32/32 = 100%`，固定目标下的初次迁移完成度为 `32/32 = 100%`。7 个 unit 均已完成原子 cutover，初始 legacy cleanup 已校验并删除；HLS/DASH 分片传输由 `TransferEngine` 唯一持有，HLS/DASH session owner 已接入统一 `ProcessingTaskRegistry`，旧 `embeddedBrowserFragmentDownloader` 兼容出口和 DASH renderer parser/planner 已删除。DASH parser/task/live/output adapter、staged output、应用级完成队列和 native download session 均已有 target owner 与定向证据；完成队列具备带年龄上限的版本化 journal，可在 renderer/app 重启后恢复待交付文件并将进行中状态复位为 `pending`，main 启动初始化会在任何 renderer replay 前清理过期、缺失或越界的 handoff 记录，renderer hydration 再以 main handoff 列表对账陈旧项；auth-session clear 会删除 journal、清理非活动排队暂存并隔离旧会话事件；UploadManager 交付具备显式终态分类和冻结 library target 的共享适配。Staged output lease 有意保持 main-only，当前没有需要 renderer 领取 lease 的生产入口，因此不新增 lease IPC；真实 Electron 页面 Cookie/Authorization 捕捉/opaque authority 和 64 MiB 下载/崩溃/replay/保存/清理链已通过，HLS/DASH 多分片写盘背压也已有 bounded 自动化证据，显式协议 smoke 已覆盖总 512 MiB 与总 2 GiB，2 GiB 档的整进程峰值 RSS 为 `225,099,776` bytes、无 swap；production merge/transcode 还通过超过 128 MiB H.264/AAC 与超过 192 MiB PCM 输入验证真实 FFmpeg 大媒体预算；HLS/DASH production live/filesystem append 的 5 分钟真实 timer 档也已通过；公开真实 HLS/DASH 还分别贯穿 production parser、真实媒体分片、production FFmpeg 和 FFprobe。完整资料库交付、完整应用 crash/restart、跨平台宿主、外部网站真实登录流程和更长宿主墙钟仍是第二阶段补测项，不代表初次 port 尚未完成。
+
+### 2026-12-02 缓存捕捉与 m3u8 对照
+
+对照对象是 OmniFlow 当前工作区和猫抓官方 `master`。参考仓库在 workspace 的 `project/cat-catch`，比固定迁移目标多 61 个提交。下表记录本次复现，后文的迁移完成度统计对应 8 月的固定目标。测试使用本机合成媒体和独立浏览器配置。[上游变更范围](https://github.com/xifangczy/cat-catch/compare/2cb981d7c2f4614732edccc167c4b5793d1cb138...33b21ba98995d01602cd289f082754fa00ccf042)
+
+| 操作 | 修复前复现 | 验收条件 |
+| --- | --- | --- |
+| 保存四个分片的点播视频，第二片持续返回 404 | 本地合成 H.264/AAC 短片原有 48 帧。快捷「保存 HLS」报告成功，输出时长约 4 秒且有音视频轨，逐帧检查只有 36 帧。生产分片下载器能报告第 2 片失败，服务器恢复后仅补这一片，输出恢复到 48 帧。[快捷保存](../electron/service/embeddedBrowserResourceManifestDownloadService.ts) · [分片执行器](../electron/service/embedded-browser/processing/hls-task.ts) | 缺片时显示失败及可重试分片，补齐后再报告已保存。用帧数和声音核对完整性。 |
+| 在启用缓存捕捉后播放同一段 4 秒视频 | 真实 Electron 中，两条通过实例方法写入的轨道各捕到 19,068 字节。通过 `SourceBuffer` 原型方法写入的轨道也成功缓冲 4 秒，捕获量却为 0。OmniFlow 在每个实例上安装监听，上游已把监听移到原型。[本地捕获实现](../electron/service/embedded-browser/cat-catch-port/mse/runtime.ts) · [上游修订](https://github.com/xifangczy/cat-catch/commit/d046c19831fdcd42bbe0db561765424ea634291e) | 两种写入方式各计一次，导出内容相同，播放器继续正常播放。 |
+| 点击停止捕捉，然后让页面继续播放 | 同一段有效 MP4 在真实 Electron 中继续播放，OmniFlow 主进程的记录停在 773 字节，页面内的捕获量仍从 773 涨到 5,157 字节。猫抓在相同操作下维持 773 字节。两者在启动时都会刷新，实验中均无法补录安装前已创建的缓冲区。[模式切换](../electron/service/embedded-browser/shell/embedded-browser-lifecycle.ts) · [页面探针](../electron/service/embedded-browser/capture/adapters/mse-page.ts) | 停止后页面继续播放，前后台捕获计数和临时数据同时停止增长。 |
+| 正文和预告在同一页缓冲 | 在真实 Electron 中，仅结束其中一个媒体源，另两个仍为 open，页面捕获状态已经变为完成。轨道选择另有复现，正文视频较大、预告音频较大时，推荐配对会跨播放器。进度条收到首批非零字节即填满。[捕获状态](../electron/service/embedded-browser/capture/adapters/mse-page.ts) · [配对逻辑](../src/features/embedded-browser/resources/model/embedded-browser-resource.presentation.ts) · [录制卡](../src/features/embedded-browser/resources/components/EmbeddedBrowserCatchToolkitCard.tsx) | 每组轨道各自完成，能识别同一媒体源才推荐合并。无总时长时显示已捕字节。 |
+| 同页捕获 HLS 清单、字幕、直链，再出现 MSE 轨道 | 合成快照在真实面板中显示「4 / 4」，实际只剩一张 MSE 卡。全选复制会带上另外三条。分组函数遇到 MSE 提前返回，计数和全选仍读取分组前的数组。[列表分组](../src/features/embedded-browser/resources/model/embedded-browser-resource.presentation.ts) · [资源面板](../src/features/embedded-browser/resources/components/EmbeddedBrowserResourcePanel.tsx) | MSE 出现后仍可单独找到清单。计数、勾选及批量操作与可见行一致。 |
+| 打开包含两档清晰度和独立音轨的点播主清单 | 真实面板显示「直播」、0 个分片、0 秒。主清单本身不提供媒体分片及结束标签，工具页却由此禁用普通保存。切换清晰度只更新 URL，仍沿用原清单的直播标记。在独立的快捷保存入口，同一测试素材直存主清单得到 160×90 有声视频，仅直存高画质视频子清单得到 320×180 无声视频，显式双轨合并得到 320×180 有声视频。[清单解析](../electron/service/embedded-browser/cat-catch-port/hls/parser.ts) · [工具页判定](../src/features/tool-workspace/hooks/useHlsDownloadTask.ts) · [上游选轨](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/m3u8.js#L346) | 主清单先展示清晰度与音轨。读取选中的子清单后决定点播或直播，输出核对所选分辨率、音轨及帧数。 |
+| 对同一条点播 m3u8 分别单项保存、勾选批量下载 | 用同一份单片清单核对生产操作入口，单项「保存 HLS」交给媒体下载，批量「下载已选」走普通资源下载，得到的是清单文本。上游默认批量遇到 m3u8 也进入 HLS 解析器。[单项保存](../src/features/embedded-browser/resources/services/embedded-browser-resource-manifest-actions.ts) · [批量操作](../src/features/embedded-browser/resources/services/embedded-browser-resource-download-actions.ts) · [猫抓批量下载](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/popup.js#L604) | 单项与批量对同一清单产出同类媒体，明确提供另存清单的操作。验收时核对文件中的音视频轨道。 |
+
+另外两项影响长视频的发现。普通网络捕获中，网页经 Service Worker 转发或主动请求的两个本地 MP4 均到达服务器，OmniFlow 只列出同页的普通对照请求。上游用原标签列出了两项。在长列表中，将同一 URL 再请求 20 次，OmniFlow 在已有 505 个资源时新增了 20 行，猫抓仍只显示这条 URL 一次。[Electron 请求归属](../electron/service/embedded-browser/capture/adapters/electron-network.ts) · [资源去重](../electron/service/embedded-browser/cat-catch-port/network/classifier.ts) · [上游网络处理](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/background.js#L208)
+
+快捷保存还依赖宿主能找到 FFmpeg。本次终端环境按默认配置调用时，在请求清单前即报告缺少 FFmpeg。使用独立测试程序后才得到上述媒体输出。用户从其他启动器打开应用时的环境需要单独核对。[可执行文件查找](../electron/service/embeddedBrowserResourceMergeService.ts)
+
+修复后的入口与实测结果见下节。
+
+上游两组本地浏览器用例验证了同页多视频和 Service Worker 归属。流式保存用例按清单顺序写入 48 片，校验值正确。重启续传用例自行跳过，当前版本的跨重启恢复仍待验证。OmniFlow 的隔离 Electron 宿主冒烟通过。缺片对照在 FFmpeg 4.4 和 7.1 上的帧数一致。此次对照发现的 15 条交付流程旧引用已重新关联到现行下载协调器、上传适配器与恢复用例。
+
+### 修复与复测
+
+| 入口 | 结果 |
+| --- | --- |
+| 缓存捕捉 | 同一个 SourceBuffer 通过实例和原型写入只各记录一次。隔离 Electron 中两次写入分别为 752 和 747 字节，共 1,499 字节。两个播放器分别显示已结束和仍在缓冲。停止后页面继续播放，录制字节数保持 2,998。 |
+| 捕捉时的播放开销 | 同一段 720p H.264 样片、153 次 append、16,680,777 字节，原先大块同步编码最长耗时 154.8 ms。使用 Chromium 原生 Base64 编码并将中继分包限制为 512 KiB 后，p95 为 2.1 ms，最长 5.7 ms。三次独立采集重组后均与输入逐字节一致。首次开启前已播放的数据需刷新重播才能取得。 |
+| 网页经 Service Worker 取得的资源 | 真实 Electron 中，顶层网页收到的转发响应和纯缓存响应均显示在请求它们的标签页。同源第二个标签页没有这两条。未取得原请求上下文的条目只提供链接，停止期间的请求不会在恢复时补入列表。 |
+| 侧栏操作 | 260 px 中文暗色和 440 px 英文亮色均可切换缓存与网络捕获、查找 m3u8 及打开工具页。展开清单不会写剪贴板。按筛选后的可见列表全选；同页出现 MSE 仍保留清单、字幕和直链。缓存总长度未知时显示实收字节。 |
+| 点播 m3u8 | 实际资源卡和批量入口均从主清单选择视频和关联音轨，按子清单判定点播或直播。双清晰度夹具的两个入口均导出 320 × 180、48 帧 H.264 视频及 174 帧 AAC 音频。第二片持续 404 时目标目录没有成品。恢复后只重新请求缺失片，再发布完整 MP4。 |
+| 直播 m3u8 | 普通直播及独立视频＋音轨直播均可一次录制为有声 MP4，保留仅视频、仅音频入口。真实 Electron 本地双轨样片导出 48 帧 H.264 和 174 帧 AAC，相对起点保留 0.166 秒；人为错开节目时钟 10 秒时拒绝发布，单独丢失音频分片时只补一片。 |
+| 手动选择网络分轨 | 同一页面内一条已确定的视频轨和一条音频轨可流式合并。验证样片的视频自身带有一条音轨，输出音频包哈希与用户另外选择的 AAC 相符。取消第二轨、来源窗口不匹配或页面已导航时均未留下暂存文件。 |
+| 停止后的侧栏保存 | Electron 中停止捕捉后，从界面保存的单条轨道共 1,908 字节，SHA-256 与输入一致。手选网络双轨与同播放器缓存双轨均导出 H.264 / AAC。 |
+| 数百条直播分片 | 用 505 条分片、一份主清单和两条缓存轨测试，分片每页显示 16 项，其余分组仍可直接看到。260 px 中文侧栏六次打开的中位耗时由 43 ms 降到 7 ms。全选明确覆盖筛选的 508 项；在 M3U8 筛选下仅选中一项。 |
+| B 站页面与原始清单 | 在独立的未登录 Electron 配置中打开反馈所附 B 站视频，页面出现播放器，网络捕捉识别出两条 `.m4s`。另用本地无扩展名的 HLS 地址，在详情点「另存原始清单」，文件名补为 `playlist.m3u8`，124 字节含注释、换行与相对地址均与原文相同；保存阶段只请求清单一次。 |
+| 长清单去重 | 当前文档对完整 URL 使用 Set 去重，达到列表容量时重复请求也不会重置列表。505 条后对同一 URL 再请求 20 次，行数仍是 505。失效资源随 TTL 移除，保留旧导航记录也允许新文档重新捕捉同一 URL。 |
+| FFmpeg 与资料库导入 | 媒体工具和捕获工具共享实际可执行文件检测。此 Mac 默认未找到 FFmpeg，能识别 Homebrew。在隔离 Electron 中检测到测试程序 7.1；切换资料库保存位置、窄屏英文界面已验证。通过真实文件选择器选取夹具视频后，提取输出为 AAC，压缩输出为 320 × 180 H.264 / AAC。上传失败保留生成文件，重试成功、取消或移除记录后回收。 |
+
+补片回归覆盖任务失败、切换工具、改变当前保存目标和重新打开工具。补齐后仍交付给开始任务时选择的目标。直播封装成功后若上传失败，由上传中心重试交付。
+
+安装渠道见[浏览器架构](embedded-browser-architecture.md#ffmpeg-检测与安装)。网络识别使用未登录的 B 站页面复测。导出校验使用本机合成媒体和隔离的 FFmpeg 7.1。第三方登录态、Windows 和长时间直播留待单独实测。
 
 ## 2. 能力族
 

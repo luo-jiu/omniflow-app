@@ -19,17 +19,35 @@ import { embeddedBrowserPageProbeRuntimeCoreBody } from './page-probe-runtime-co
  */
 export function createEmbeddedBrowserPageProbeDocumentScript(input?: {
   consolePrefix?: string
+  buffered?: boolean
+  search?: boolean
 }) {
   const consolePrefix = String(input?.consolePrefix || '').trim()
     || EMBEDDED_BROWSER_RESOURCE_CONSOLE_PREFIX
   return createProbeScriptTemplate({
     bodySources: [
+      `const captureBuffered = ${input?.buffered ?? true}; const captureSearch = ${input?.search ?? true};`,
       createProbeBodySource(embeddedBrowserPageProbeRuntimeCoreBody),
+      'let msePageAdapter, searchAdapter;',
       createProbeBodySource(embeddedBrowserPageProbeHostApiBody),
+      'function startBufferedCapture() {',
       createMsePageAdapterBodySource(),
-      createPageGeneratedResourceStoreBodySource(),
-      createDeepSearchPageAdapterBodySource({ usePageGeneratedResourceStore: true }),
       createDeepSearchToolkitAdapterBodySource(),
+      'return msePageAdapter;',
+      '}',
+      'function startDeepSearch() {',
+      createPageGeneratedResourceStoreBodySource(),
+      createDeepSearchPageAdapterBodySource(),
+      'return deepSearchPageAdapter;',
+      '}',
+      'function configureCapture(buffered, search) {',
+      '  if (buffered && !msePageAdapter) msePageAdapter = startBufferedCapture();',
+      '  msePageAdapter?.setCaptureEnabled(buffered);',
+      '  if (search && !searchAdapter) searchAdapter = startDeepSearch();',
+      '  if (!search && searchAdapter) { searchAdapter.dispose(); searchAdapter = undefined; }',
+      '}',
+      'globalScope.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.configureCapture = configureCapture;',
+      'configureCapture(captureBuffered, captureSearch);',
     ],
     consolePrefix,
   })

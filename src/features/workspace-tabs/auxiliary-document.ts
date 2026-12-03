@@ -63,20 +63,13 @@ export function prepareAuxiliaryDocument(child: Window) {
   theme.observe(document.body, { attributes: true });
   const sheets = new MutationObserver(syncSources);
   sheets.observe(document.head, { subtree: true, childList: true, characterData: true, attributes: true });
-  // Production styled-components inserts through CSSOM. Only those sheets need
-  // checking when a viewer starts displaying a different styled class.
-  let scheduled = 0;
-  const classes = new MutationObserver(() => {
-    if (dynamicSheets.size && !scheduled && !child.closed) scheduled = child.requestAnimationFrame(() => {
-      scheduled = 0;
-      syncRules();
-    });
-  });
+  // React has inserted its CSSOM rules by the time the portal's DOM mutation batch arrives.
+  // Copy new rules before the first layout can expose a button at its unstyled position.
+  const classes = new MutationObserver(syncRules);
   classes.observe(target.body, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
   return () => {
     theme.disconnect();
     sheets.disconnect();
     classes.disconnect();
-    if (!child.closed && scheduled) child.cancelAnimationFrame(scheduled);
   };
 }

@@ -2,39 +2,82 @@ import { useI18n } from '@/shared/i18n/react';
 import { formatBytes } from '../model/embedded-browser-resource-display';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
-import type { EmbeddedBrowserCatchToolkitState } from '../types';
+import { useEmbeddedBrowserCatchToolkit } from '../hooks/useEmbeddedBrowserCatchToolkit';
 
-type EmbeddedBrowserCatchToolkitCardProps = {
+import { previewResource } from '../services/embedded-browser-resource-download-actions';
+import type { EmbeddedBrowserCapturedResource } from '../types';
+import { createEmbeddedBrowserResourceSections, findMergeableResourcePair, type EmbeddedBrowserResourceSection } from '../model/embedded-browser-resource.presentation';
+import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+
+type TrackGroupProps = {
+  section: EmbeddedBrowserResourceSection;
   disabled: boolean;
-  loading: boolean;
-  state: EmbeddedBrowserCatchToolkitState;
-  onClearCache: () => Promise<boolean>;
-  onMergeCapturedMedia: () => Promise<{
-    cancelled?: boolean;
-    error?: string;
-    ok: boolean;
-    outputPath?: string;
-  } | null>;
-  onSaveCapturedMedia: () => Promise<{
-    cancelled?: boolean;
-    error?: string;
-    ok: boolean;
-    outputPath?: string;
-  } | null>;
-  onRestartCapture: () => Promise<boolean>;
-  onUpdateState: (payload: Partial<EmbeddedBrowserCatchToolkitState>) => Promise<EmbeddedBrowserCatchToolkitState>;
+  onSave: (id: string) => void;
+  onMerge: (video: string, audio: string) => void;
 };
 
-const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardProps> = ({
-  disabled,
-  loading,
-  state,
-  onClearCache,
-  onMergeCapturedMedia,
-  onSaveCapturedMedia,
-  onRestartCapture,
-  onUpdateState,
-}) => {
+function TrackGroup({ section, disabled, onSave, onMerge }: TrackGroupProps) {
+  const { t, locale } = useI18n();
+  const feedback = useBrowserWindowFeedback();
+  const [previewing, setPreviewing] = React.useState(false);
+  const [choice, setChoice] = React.useState<{ video?: string; audio?: string }>({});
+  const fieldId = React.useId();
+  const available = section.items.filter(item => Number(item.contentLength) > 0);
+  const audio = available.filter(item => getCapturedTrackRole(item) === 'audio');
+  const video = available.filter(item => getCapturedTrackRole(item) === 'video');
+  const preview = async (track: EmbeddedBrowserCapturedResource) => {
+    setPreviewing(true);
+    try {
+      await previewResource(track, feedback);
+    } catch {
+      feedback.toast.error(t('capture.card.previewFailed'));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+  const selected = (items: EmbeddedBrowserCapturedResource[], id?: string) => items.length === 1 ? items[0] : items.find(item => item.id === id);
+  const selectedVideo = selected(video, choice.video);
+  const selectedAudio = selected(audio, choice.audio);
+  const pair = selectedVideo && selectedAudio && findMergeableResourcePair([selectedVideo, selectedAudio]);
+  return (
+    <div className="resource-toolkit-track-group">
+      <strong>{section.player ? t('capture.section.playerTracks', { player: section.player }) : t(section.title)}</strong>
+      {section.items.map(track => {
+        const role = getCapturedTrackRole(track);
+        const title = role === 'audio' ? t('capture.card.audioTrack') : role === 'video' ? t('capture.card.videoTrack') : t('capture.card.bufferedTrack');
+        const selectable = track.mseGroupId && audio.length && video.length && (role === 'video' ? video.length > 1 : role === 'audio' && audio.length > 1);
+        return <div className="resource-toolkit-track" key={track.id}>
+          <label>
+            {Boolean(selectable) && role && <input type="radio" name={fieldId + role} checked={choice[role] === track.id}
+              aria-label={t('capture.toolkit.trackChoice', { role: title })} disabled={disabled || !track.contentLength}
+              onChange={() => setChoice(current => ({ ...current, [role]: track.id }))} />}
+            <span>{title} · {formatBytes(track.contentLength || 0, locale)}</span>
+            {track.mimeType && <small title={track.mimeType}>{track.mimeType}</small>}
+          </label>
+          <button type="button" className="resource-card-btn" disabled={disabled || previewing || !track.contentLength}
+            onClick={() => void preview(track)}>{t('capture.card.preview')}</button>
+          <button type="button" className="resource-card-btn" disabled={disabled || !track.contentLength}
+            onClick={() => onSave(track.id)}>{t('capture.toolkit.saveTrack')}</button>
+        </div>;
+      })}
+      {Boolean(audio.length && video.length && section.items[0]?.mseGroupId) && <button type="button" className="resource-card-btn primary"
+        disabled={disabled || !pair} onClick={() => pair && onMerge(pair.video.id, pair.audio.id)}>{t('capture.toolkit.merge')}</button>}
+    </div>
+  );
+}
+
+type EmbeddedBrowserCatchToolkitCardProps = {
+  active: boolean;
+  resources: EmbeddedBrowserCapturedResource[];
+  disabled: boolean;
+  tabId: string;
+};
+
+const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardProps> = ({ active, disabled, resources, tabId }) => {
+  const {
+    state, loading, clearCache: onClearCache, mergeCapturedMedia: onMergeCapturedMedia,
+    saveCapturedMedia: onSaveCapturedMedia, restartCapture: onRestartCapture, updateState: onUpdateState,
+  } = useEmbeddedBrowserCatchToolkit(tabId, true);
   const { t, locale } = useI18n();
   const { toast: Toast } = useBrowserWindowFeedback();
   const [manualNameDraft, setManualNameDraft] = React.useState(state.manualFileName);
@@ -54,128 +97,72 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
   }, [state.regexRule]);
 
   const formatCaptureBytes = (value: number) => value > 0 ? formatBytes(value, locale) : '0 KB';
-  const canMergeCapturedMedia = Boolean(state.videoResourceKey && state.audioResourceKey);
-  const canDownloadCapturedMedia = state.capturedMediaSizeBytes > 0;
-  const primaryActionText = canMergeCapturedMedia
-    ? t('capture.toolkit.merge')
-    : t('capture.toolkit.download');
-  const captureProgressText = state.capturedMediaSizeBytes > 0
-    ? t('capture.toolkit.bufferedBytes', { size: formatCaptureBytes(state.capturedMediaSizeBytes) })
-    : t('capture.toolkit.empty');
+  const [confirmation, setConfirmation] = React.useState<'restart' | 'clear' | null>(null);
+  React.useEffect(() => { setConfirmation(null); }, [tabId, active]);
+  const sections = React.useMemo(() => createEmbeddedBrowserResourceSections(resources), [resources]);
+  const capturedBytes = Math.max(state.capturedMediaSizeBytes, resources.reduce((sum, track) => sum + (track.contentLength || 0), 0));
+  const hasBytes = capturedBytes > 0;
+  const runAction = async (action: 'restart' | 'clear') => {
+    setConfirmation(null);
+    const restart = action === 'restart';
+    const ok = await (restart ? onRestartCapture() : onClearCache()).catch(() => false);
+    if (ok) Toast.success(t(restart ? 'capture.toolkit.restarted' : 'capture.toolkit.cacheCleared'));
+    else Toast.error(t(restart ? 'capture.toolkit.restartFailed' : 'capture.toolkit.cacheFailed'));
+  };
+  const requestAction = (action: 'restart' | 'clear') => hasBytes ? setConfirmation(action) : void runAction(action);
+  const save = async (video: string, audio?: string) => {
+    try {
+      const result = await (audio ? onMergeCapturedMedia(video, audio) : onSaveCapturedMedia(video));
+      if (result?.cancelled) return;
+      if (result?.ok) Toast.success(t(audio ? 'capture.toolkit.merged' : 'capture.toolkit.saved'));
+      else Toast.error((locale === 'zh-CN' && result?.error) || t(audio ? 'capture.toolkit.mergeFailed' : 'capture.toolkit.saveFailed'));
+    } catch {
+      Toast.error(t(audio ? 'capture.toolkit.mergeFailed' : 'capture.toolkit.saveFailed'));
+    }
+  };
+  const status = state.isCaptureComplete ? 'capture.toolkit.complete'
+    : !active ? 'capture.toolkit.stopped'
+    : hasBytes ? 'capture.toolkit.capturing' : 'capture.toolkit.empty';
 
   return (
   <section className="resource-toolkit-card">
     <div className="resource-toolkit-recorder">
-      <div className="resource-toolkit-recorder-main">
-        <div className="resource-toolkit-status">
-          <span className={`resource-toolkit-status-dot ${state.isCaptureComplete ? 'is-complete' : 'is-recording'}`} />
-          <span>{state.isCaptureComplete ? t('capture.toolkit.complete') : t('capture.toolkit.capturing')}</span>
-        </div>
-        <div className="resource-toolkit-size">{formatCaptureBytes(state.capturedMediaSizeBytes)}</div>
-        <div className="resource-toolkit-progress" aria-label={captureProgressText}>
-          <div
-            className="resource-toolkit-progress-bar"
-            style={{
-              width: state.capturedMediaSizeBytes > 0 ? '100%' : '0%',
-            }}
-          />
-        </div>
-        <div className="resource-toolkit-track-summary">
-          <span>{t('capture.toolkit.video', { amount: state.videoSizeBytes ? formatCaptureBytes(state.videoSizeBytes) : t('capture.toolkit.waiting') })}</span>
-          <span>{t('capture.toolkit.audio', { amount: state.audioSizeBytes ? formatCaptureBytes(state.audioSizeBytes) : t('capture.toolkit.waiting') })}</span>
-          <span>{t('capture.toolkit.streamCount', { count: state.streamCount })}</span>
-          <span>{t('capture.toolkit.frameCount', { count: state.diagnostics.frameCount || 0 })}</span>
-          <span>SourceBuffer {state.diagnostics.sourceBufferCount}</span>
-          <span>append {state.diagnostics.appendBufferCount}</span>
-        </div>
-        <div className="resource-toolkit-track-summary">
-          <span>{t(state.diagnostics.mediaSourceAvailable ? 'capture.toolkit.mediaSeen' : 'capture.toolkit.mediaMissing')}</span>
-          <span>{t(state.diagnostics.mediaSourceHooked ? 'capture.toolkit.hookTriggered' : 'capture.toolkit.hookIdle')}</span>
-          {state.diagnostics.hookErrors ? <span>{t('capture.toolkit.hookErrors', { count: state.diagnostics.hookErrors })}</span> : null}
-        </div>
-        {state.diagnostics.lastError ? (
-          <div className="resource-toolkit-warning">{state.diagnostics.lastError}</div>
-        ) : null}
+      <div className="resource-toolkit-status">
+        <span aria-hidden="true" className={`resource-toolkit-status-dot ${state.isCaptureComplete ? 'is-complete' : active && hasBytes ? 'is-recording' : ''}`} />
+        <span>{t(status)}</span>
       </div>
+      {hasBytes && <div className="resource-toolkit-metrics">
+        <strong>{formatCaptureBytes(capturedBytes)}</strong>
+        <span>{t('capture.toolkit.streamCount', { count: resources.length || state.streamCount })}</span>
+      </div>}
+      {sections.map(section => <TrackGroup key={section.items[0]?.mseGroupId || section.key} section={section} disabled={disabled || loading}
+        onSave={id => void save(id)} onMerge={(video, audio) => void save(video, audio)} />)}
       <div className="resource-toolkit-primary-actions">
-        <button
-          type="button"
-          className="resource-card-btn primary"
-          disabled={disabled || loading || !canDownloadCapturedMedia}
-          onClick={() => {
-            if (canMergeCapturedMedia) {
-              void onMergeCapturedMedia().then((result) => {
-                if (!result || result.cancelled) {
-                  return;
-                }
-                if (!result.ok) {
-                  Toast.error((locale === 'zh-CN' && result.error) || t('capture.toolkit.mergeFailed'));
-                  return;
-                }
-                Toast.success(t('capture.toolkit.merged'));
-              }).catch((error: any) => {
-                Toast.error((locale === 'zh-CN' && error?.message) || t('capture.toolkit.mergeFailed'));
-              });
-              return;
-            }
-            void onSaveCapturedMedia().then((result) => {
-              if (!result || result.cancelled) {
-                return;
-              }
-              if (!result.ok) {
-                Toast.error((locale === 'zh-CN' && result.error) || t('capture.toolkit.saveFailed'));
-                return;
-              }
-              Toast.success(t('capture.toolkit.saved'));
-            }).catch((error: any) => {
-              Toast.error((locale === 'zh-CN' && error?.message) || t('capture.toolkit.saveFailed'));
-            });
-          }}
-        >
-          {primaryActionText}
-        </button>
-        <button
-          type="button"
-          className="resource-card-btn"
-          disabled={disabled || loading}
-          onClick={() => {
-            void onRestartCapture().then((success) => {
-              if (success) {
-                Toast.success(t('capture.toolkit.restarted'));
-              }
-            }).catch((error: any) => {
-              Toast.error((locale === 'zh-CN' && error?.message) || t('capture.toolkit.restartFailed'));
-            });
-          }}
-        >
-          {t('capture.toolkit.restart')}
-        </button>
+        <button type="button" className="resource-card-btn" disabled={disabled || loading || !active}
+          onClick={() => requestAction('restart')}>{t('capture.toolkit.restart')}</button>
+        <button type="button" className="resource-card-btn" disabled={disabled || loading || !hasBytes}
+          onClick={() => requestAction('clear')}>{t('capture.toolkit.clearCache')}</button>
       </div>
-    </div>
-
-    <div className="resource-toolkit-header">
-      <div>
-        <div className="resource-toolkit-title">{t('capture.toolkit.title')}</div>
-        <div className="resource-toolkit-description">
-          {t('capture.toolkit.help')}
-        </div>
-      </div>
-      <div className="resource-toolkit-badges">
-        <span className="resource-chip">{t('capture.toolkit.streamCount', { count: state.streamCount })}</span>
-        <span className="resource-chip">{formatCaptureBytes(state.capturedMediaSizeBytes)}</span>
-        <span className="resource-chip">{state.isCaptureComplete ? t('capture.toolkit.recorded') : t('capture.toolkit.recording')}</span>
-      </div>
-    </div>
-
-    <div className="resource-toolkit-meta">
-      <div className="resource-toolkit-meta-label">{t('capture.toolkit.fileName')}</div>
-      <div className="resource-toolkit-meta-value">
-        {state.currentFileName || t('capture.toolkit.titleFallback')}
-      </div>
+      {confirmation && <div role="group" className="resource-toolkit-confirm">
+        <p>{t('capture.toolkit.discardBuffered')}</p>
+        <button type="button" className="resource-card-btn" onClick={() => setConfirmation(null)}>{t('common.cancel')}</button>
+        <button type="button" className="resource-card-btn" disabled={disabled || loading || (confirmation === 'restart' && !active)}
+          onClick={() => void runAction(confirmation)}>{t(confirmation === 'restart' ? 'capture.toolkit.restart' : 'capture.toolkit.clearCache')}</button>
+      </div>}
     </div>
 
     <details className="resource-toolkit-advanced">
       <summary>{t('capture.toolkit.settings')}</summary>
+      {state.currentFileName && <div className="resource-toolkit-meta-value">{state.currentFileName}</div>}
+      <div className="resource-toolkit-track-summary">
+        <span>{t('capture.toolkit.frameCount', { count: state.diagnostics.frameCount || 0 })}</span>
+        <span>SourceBuffer {state.diagnostics.sourceBufferCount}</span>
+        <span>append {state.diagnostics.appendBufferCount}</span>
+        <span>{t(state.diagnostics.mediaSourceAvailable ? 'capture.toolkit.mediaSeen' : 'capture.toolkit.mediaMissing')}</span>
+        <span>{t(state.diagnostics.mediaSourceHooked ? 'capture.toolkit.hookTriggered' : 'capture.toolkit.hookIdle')}</span>
+        {state.diagnostics.hookErrors ? <span>{t('capture.toolkit.hookErrors', { count: state.diagnostics.hookErrors })}</span> : null}
+      </div>
+      {state.diagnostics.lastError && <div className="resource-toolkit-warning">{state.diagnostics.lastError}</div>}
     <div className="resource-toolkit-settings">
       <label className="resource-toolkit-toggle">
         <input
@@ -355,25 +342,6 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
       </div>
     </div>
     </details>
-
-    <div className="resource-toolkit-actions">
-      <button
-        type="button"
-        className="resource-card-btn"
-        disabled={disabled || loading}
-        onClick={() => {
-          void onClearCache().then((success) => {
-            if (success) {
-              Toast.success(t('capture.toolkit.cacheCleared'));
-            }
-          }).catch((error: any) => {
-            Toast.error((locale === 'zh-CN' && error?.message) || t('capture.toolkit.cacheFailed'));
-          });
-        }}
-      >
-        {t('capture.toolkit.clearCache')}
-      </button>
-    </div>
   </section>
   );
 };

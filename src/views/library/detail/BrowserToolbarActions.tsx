@@ -44,7 +44,7 @@ export default function BrowserToolbarActions({ tab, bookmark, onBookmark, onDow
       <OutlineIcon name="activity" selected={captureVisible} />
     </button>
     <button type="button" className="toolbar-action-btn" onClick={onSettings} title={t('browser.toolbar.settings')} aria-label={t('browser.toolbar.settings')}>
-      <OutlineIcon name="settings" />
+      <OutlineIcon name="settings" variant="rounded" />
     </button>
   </>;
 }

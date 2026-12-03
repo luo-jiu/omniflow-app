@@ -1,11 +1,14 @@
+import OutlineIcon from '@/components/ui/outline-icon'
+import BrowserSettingsBackButton from '../../BrowserSettingsBackButton'
 import type { MessageKey } from '@/shared/i18n'
 import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
 import { Button, Input, Spin, Switch, TextArea } from '@douyinfe/semi-ui'
-import { IconArrowLeft } from '@douyinfe/semi-icons'
 import styled from 'styled-components'
+import { BrowserSettingsForm } from '../../components/browser-settings-form.styles'
 
+import { parseExternalToolCommand } from '../model/command-template'
 import type { EmbeddedBrowserExternalToolSettings } from '../model/embedded-browser-external-tools'
 import {
   fetchEmbeddedBrowserExternalToolSettings,
@@ -59,8 +62,19 @@ function validateSettings(settings: EmbeddedBrowserExternalToolSettings): Messag
   if (settings.aria2.enabled && !settings.aria2.rpcUrl) {
     return 'browser-settings.external.missingRpcUrl'
   }
+  if (settings.aria2.enabled) {
+    try {
+      const url = new URL(settings.aria2.rpcUrl)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'browser-settings.external.invalidRpcUrl'
+    } catch {
+      return 'browser-settings.external.invalidRpcUrl'
+    }
+  }
   if (settings.command.enabled && !settings.command.template) {
     return 'browser-settings.external.missingCommand'
+  }
+  if (settings.command.enabled && !parseExternalToolCommand(settings.command.template)) {
+    return 'browser-settings.external.invalidCommand'
   }
   if (settings.protocol.enabled && !settings.protocol.urlTemplate) {
     return 'browser-settings.external.missingProtocol'
@@ -76,6 +90,7 @@ export default function EmbeddedBrowserExternalToolSettings({
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
   const [resetting, setResetting] = React.useState(false)
+  const [confirmReset, setConfirmReset] = React.useState(false)
   const [initialSettings, setInitialSettings] = React.useState<EmbeddedBrowserExternalToolSettings | null>(null)
   const [draftSettings, setDraftSettings] = React.useState<EmbeddedBrowserExternalToolSettings | null>(null)
 
@@ -99,6 +114,7 @@ export default function EmbeddedBrowserExternalToolSettings({
 
   const updateDraft = React.useCallback(
     (updater: (current: EmbeddedBrowserExternalToolSettings) => EmbeddedBrowserExternalToolSettings) => {
+      setConfirmReset(false)
       setDraftSettings((current) => {
         if (!current) {
           return current
@@ -116,23 +132,25 @@ export default function EmbeddedBrowserExternalToolSettings({
 
   const handleSave = React.useCallback(async () => {
     if (!draftSettings) {
-      return
+      return false
     }
     const normalizedDraft = normalizeDraft(draftSettings)
     const validationError = validateSettings(normalizedDraft)
     if (validationError) {
       Toast.error(feedbackText(validationError))
-      return
+      return false
     }
     setSaving(true)
     try {
       const nextSettings = await updateEmbeddedBrowserExternalToolSettings(normalizedDraft)
       const cloned = cloneSettings(nextSettings)
       setInitialSettings(cloned)
-      setDraftSettings(cloneSettings(cloned))
+      setDraftSettings((current) => current === draftSettings ? cloneSettings(cloned) : current)
       Toast.success(feedbackText('browser-settings.external.saved'))
+      return true
     } catch {
       Toast.error(feedbackText('browser-settings.external.saveFailed'))
+      return false
     } finally {
       setSaving(false)
     }
@@ -144,74 +162,68 @@ export default function EmbeddedBrowserExternalToolSettings({
       const nextSettings = await resetEmbeddedBrowserExternalToolSettings()
       const cloned = cloneSettings(nextSettings)
       setInitialSettings(cloned)
-      setDraftSettings(cloneSettings(cloned))
+      setDraftSettings((current) => current === draftSettings ? cloneSettings(cloned) : current)
+      setConfirmReset(false)
       Toast.success(feedbackText('browser-settings.external.resetSuccess'))
     } catch {
       Toast.error(feedbackText('browser-settings.shared.resetFailed'))
     } finally {
       setResetting(false)
     }
-  }, [feedbackText, Toast])
+  }, [feedbackText, Toast, draftSettings])
 
   return (
     <ExternalToolSettingsContainer>
-      <div className="external-tool-header">
-        <div className="external-tool-header-left">
-          <button
-            type="button"
-            className="external-tool-back-btn"
-            onClick={onBack}
-            aria-label={t('browser-settings.shared.back')}
-          >
-            <IconArrowLeft size="large" />
-          </button>
-          <div className="external-tool-header-title">{t('browser-settings.external.title')}</div>
-          {!loading && draftSettings ? (
-            <span className="external-tool-header-count">
-              {t('browser-settings.external.count', { count: [draftSettings.aria2, draftSettings.command, draftSettings.protocol].filter((item) => item.enabled).length })}
-            </span>
-          ) : null}
+      <div className="settings-toolbar">
+        <div className="settings-title-group">
+          <BrowserSettingsBackButton className="external-tool-back-btn" dirty={dirty} busy={saving || resetting} onSave={handleSave} onBack={onBack} />
+          <h1>{t('browser-settings.external.title')}</h1>
         </div>
-        <div className="external-tool-header-actions">
+        <div className="settings-actions">
+          {confirmReset && (
+            <Button size="default" onClick={() => setConfirmReset(false)} disabled={resetting}>{t('common.cancel')}</Button>
+          )}
           <Button
-            size="large"
-            type="tertiary"
-            onClick={() => void handleReset()}
-            disabled={loading || resetting}
+            size="default"
+            type={confirmReset ? 'danger' : 'tertiary'}
+            onClick={() => confirmReset ? void handleReset() : setConfirmReset(true)}
+            disabled={loading || saving || resetting}
             loading={resetting}
           >
-            {t('browser-settings.shared.reset')}
+            {confirmReset ? t('browser-settings.external.confirmReset') : t('browser-settings.shared.reset')}
           </Button>
           <Button
-            size="large"
+            size="default"
             theme="solid"
             onClick={() => void handleSave()}
             loading={saving}
-            disabled={loading || !dirty}
+            disabled={loading || saving || resetting || confirmReset || !dirty}
           >
             {t('browser-settings.external.save')}
           </Button>
         </div>
+        {confirmReset && <div className="settings-reset-warning" role="status">{t('browser-settings.external.resetWarning')}</div>}
       </div>
-      <div className="external-tool-description">
+      <div className="settings-intro">
+        {!loading && initialSettings && <span className="settings-count">{t('browser-settings.external.count', { count: Object.values(initialSettings).filter((item) => item.enabled).length })}</span>}
         {t('browser-settings.external.summary')}
       </div>
       {loading ? (
-        <div className="external-tool-loading" role="status" aria-label={t('browser-settings.shared.loading')}>
-          <Spin />
+        <div className="settings-load-state" role="status" aria-label={t('browser-settings.shared.loading')}>
+          <Spin size="small" indicator={<OutlineIcon name="loading" inheritColor />} />
         </div>
       ) : !draftSettings ? (
-        <div className="external-tool-loading">
+        <div className="settings-load-state">
           <span role="status">{t('browser-settings.external.loadFailed')}</span>
           <Button onClick={() => void loadSettings()}>{t('common.retry')}</Button>
         </div>
       ) : (
-        <div className="external-tool-sections">
-          <section className="external-tool-section">
-            <div className="external-tool-section-head">
+        <div className="settings-sections" {...(saving || resetting ? { inert: '' } : {})}>
+          <section className="settings-section">
+            <div className="settings-section-heading">
               <div>
-                <div className="external-tool-section-title">aria2 RPC</div>
-                <div className="external-tool-section-subtitle">
+                <h2>aria2 RPC</h2>
+                <div className="settings-help">
                   {t('browser-settings.external.ariaDescription')}
                 </div>
               </div>
@@ -229,11 +241,11 @@ export default function EmbeddedBrowserExternalToolSettings({
                 }}
               />
             </div>
-            <div className="external-tool-grid">
+            <div className="external-tool-fields settings-body">
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.displayName')}</div>
+                <div className="settings-label">{t('browser-settings.external.displayName')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.displayName')}
                   value={draftSettings.aria2.label}
                   onChange={(value) => {
@@ -245,9 +257,9 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.rpcUrl')}</div>
+                <div className="settings-label">{t('browser-settings.external.rpcUrl')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.rpcUrl')}
                   value={draftSettings.aria2.rpcUrl}
                   onChange={(value) => {
@@ -260,9 +272,9 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.rpcSecret')}</div>
+                <div className="settings-label">{t('browser-settings.external.rpcSecret')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.rpcSecret')}
                   value={draftSettings.aria2.secret}
                   onChange={(value) => {
@@ -275,9 +287,9 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.downloadDir')}</div>
+                <div className="settings-label">{t('browser-settings.external.downloadDir')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.downloadDir')}
                   value={draftSettings.aria2.downloadDir}
                   onChange={(value) => {
@@ -292,12 +304,12 @@ export default function EmbeddedBrowserExternalToolSettings({
             </div>
           </section>
 
-          <section className="external-tool-section">
-            <div className="external-tool-section-head">
+          <section className="settings-section">
+            <div className="settings-section-heading">
               <div>
-                <div className="external-tool-section-title">{t('browser-settings.external.commandTitle')}</div>
-                <div className="external-tool-section-subtitle">
-                  {t('browser-settings.external.commandDescription')}
+                <h2>{t('browser-settings.external.commandTitle')}</h2>
+                <div className="settings-help">
+                  {t('browser-settings.external.commandDescription', { headers: '{headerArgs}' })}
                 </div>
               </div>
               <Switch
@@ -314,11 +326,11 @@ export default function EmbeddedBrowserExternalToolSettings({
                 }}
               />
             </div>
-            <div className="external-tool-grid">
+            <div className="external-tool-fields settings-body">
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.displayName')}</div>
+                <div className="settings-label">{t('browser-settings.external.displayName')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.displayName')}
                   value={draftSettings.command.label}
                   onChange={(value) => {
@@ -330,9 +342,9 @@ export default function EmbeddedBrowserExternalToolSettings({
                 />
               </div>
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.workingDir')}</div>
+                <div className="settings-label">{t('browser-settings.external.workingDir')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.workingDir')}
                   value={draftSettings.command.workingDirectory}
                   onChange={(value) => {
@@ -346,9 +358,9 @@ export default function EmbeddedBrowserExternalToolSettings({
               </div>
             </div>
             <div className="external-tool-field">
-              <div className="external-tool-label">{t('browser-settings.external.commandTemplate')}</div>
+              <div className="settings-label">{t('browser-settings.external.commandTemplate')}</div>
               <TextArea
-                autosize={{ minRows: 4 }}
+                autosize={{ minRows: 2, maxRows: 6 }}
                 aria-label={t('browser-settings.external.commandTemplate')}
                 value={draftSettings.command.template}
                 onChange={(value) => {
@@ -358,17 +370,17 @@ export default function EmbeddedBrowserExternalToolSettings({
                   }))
                 }}
               />
-              <div className="external-tool-hint">
+              <div className="settings-help">
                 {t('browser-settings.external.commandVariables', { variables: '{url}, {encodedUrl}, {fileName}, {downloadDir}, {referer}, {cookie}, {userAgent}, {headerArgs}, {headersJson}' })}
               </div>
             </div>
           </section>
 
-          <section className="external-tool-section">
-            <div className="external-tool-section-head">
+          <section className="settings-section">
+            <div className="settings-section-heading">
               <div>
-                <div className="external-tool-section-title">{t('browser-settings.external.protocolTitle')}</div>
-                <div className="external-tool-section-subtitle">
+                <h2>{t('browser-settings.external.protocolTitle')}</h2>
+                <div className="settings-help">
                   {t('browser-settings.external.protocolDescription')}
                 </div>
               </div>
@@ -386,11 +398,11 @@ export default function EmbeddedBrowserExternalToolSettings({
                 }}
               />
             </div>
-            <div className="external-tool-grid">
+            <div className="external-tool-fields settings-body">
               <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.displayName')}</div>
+                <div className="settings-label">{t('browser-settings.external.displayName')}</div>
                 <Input
-                  size="large"
+                  size="default"
                   aria-label={t('browser-settings.external.displayName')}
                   value={draftSettings.protocol.label}
                   onChange={(value) => {
@@ -401,8 +413,8 @@ export default function EmbeddedBrowserExternalToolSettings({
                   }}
                 />
               </div>
-              <div className="external-tool-field">
-                <div className="external-tool-label">{t('browser-settings.external.encode')}</div>
+              <div className="external-tool-field external-tool-encoding">
+                <div className="settings-label">{t('browser-settings.external.encode')}</div>
                 <Switch
                   aria-label={t('browser-settings.external.encode')}
                   checked={draftSettings.protocol.encodePayload}
@@ -416,15 +428,15 @@ export default function EmbeddedBrowserExternalToolSettings({
                     }))
                   }}
                 />
-                <div className="external-tool-hint">
+                <div className="settings-help">
                   {t('browser-settings.external.encodeDescription')}
                 </div>
               </div>
             </div>
             <div className="external-tool-field">
-              <div className="external-tool-label">{t('browser-settings.external.protocolTemplate')}</div>
+              <div className="settings-label">{t('browser-settings.external.protocolTemplate')}</div>
               <TextArea
-                autosize={{ minRows: 3 }}
+                autosize={{ minRows: 2, maxRows: 6 }}
                 aria-label={t('browser-settings.external.protocolTemplate')}
                 value={draftSettings.protocol.urlTemplate}
                 onChange={(value) => {
@@ -434,7 +446,7 @@ export default function EmbeddedBrowserExternalToolSettings({
                   }))
                 }}
               />
-              <div className="external-tool-hint">
+              <div className="settings-help">
                 {t('browser-settings.external.protocolVariables', { example: 'm3u8dl:{url}' })}
               </div>
             </div>
@@ -445,128 +457,26 @@ export default function EmbeddedBrowserExternalToolSettings({
   )
 }
 
-const ExternalToolSettingsContainer = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 32px 36px 40px;
-
-  .external-tool-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-
-  .external-tool-header-left {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    flex-wrap: wrap;
-  }
-
-  .external-tool-back-btn {
-    width: 40px;
-    height: 40px;
-    border-radius: 8px;
-    border: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-2);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    color: var(--semi-color-text-0);
-  }
-
-  .external-tool-header-title {
-    font-size: 24px;
-    font-weight: 700;
-    color: var(--semi-color-text-0);
-  }
-
-  .external-tool-header-count {
-    font-size: 16px;
-    line-height: 1.6;
-    color: var(--semi-color-text-2);
-  }
-
-  .external-tool-header-actions {
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .external-tool-description {
-    font-size: 16px;
-    line-height: 1.6;
-    color: var(--semi-color-text-1);
-  }
-
-  .external-tool-loading {
-    min-height: 240px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .external-tool-sections {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .external-tool-section {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 20px;
-    border-radius: 8px;
-    border: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-1);
-  }
-
-  .external-tool-section-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-  }
-
-  .external-tool-section-title {
-    font-size: 20px;
-    font-weight: 700;
-    color: var(--semi-color-text-0);
-  }
-
-  .external-tool-section-subtitle {
-    margin-top: 6px;
-    font-size: 16px;
-    line-height: 1.6;
-    color: var(--semi-color-text-2);
-  }
-
-  .external-tool-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 16px;
-  }
-
+const ExternalToolSettingsContainer = styled(BrowserSettingsForm)`
+  .external-tool-fields { display: grid; gap: 9px; }
   .external-tool-field {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: minmax(115px, 22%) minmax(0, 1fr);
+    gap: 3px 14px;
+    align-items: start;
+    min-width: 0;
   }
-
-  .external-tool-label {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--semi-color-text-1);
-  }
-
-  .external-tool-hint {
-    font-size: 16px;
-    line-height: 1.6;
-    color: var(--semi-color-text-2);
+  .external-tool-field > .settings-label { padding-top: 6px; }
+  .external-tool-field .settings-help { grid-column: 2; }
+  .external-tool-field .semi-switch { align-self: center; }
+  .settings-section > .external-tool-field { margin-top: 9px; }
+  .external-tool-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  @container browser-settings-form (max-width: 500px) {
+    .external-tool-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .external-tool-field > .settings-label { padding-top: 0; }
+    .external-tool-field .settings-help { grid-column: 1; }
+    .external-tool-fields { gap: 10px; }
+    .external-tool-encoding { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .external-tool-encoding .settings-help { grid-column: 1 / -1; }
   }
 `

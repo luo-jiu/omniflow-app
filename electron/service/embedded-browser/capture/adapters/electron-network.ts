@@ -1,3 +1,4 @@
+import { isCaptureFeatureEnabled } from '../../contracts/captured-resource'
 import { isFaviconPageRequest } from '../../favicon-page-requests'
 import {
   evaluateCatCatchPageUrlPolicy,
@@ -226,6 +227,18 @@ export class ElectronNetworkCaptureAdapter {
     return true
   }
 
+  discardPendingForTab(tabId: string) {
+    for (const [key, pending] of this.pendingEvents) {
+      if (pending.binding.tabId !== tabId) continue
+      this.pendingEvents.delete(key)
+      this.options.vault.finishRequest(pending)
+    }
+  }
+
+  getCaptureSettings() {
+    return this.captureSettings
+  }
+
   sweepExpired() {
     this.options.vault.sweepExpired()
     for (const change of this.options.store.sweepExpired()) this.options.emitChange(change)
@@ -244,7 +257,7 @@ export class ElectronNetworkCaptureAdapter {
     if (details.method.toUpperCase() === 'OPTIONS' || isCatCatchSpecialPageUrl(details.url)) return
     const binding = this.options.resolveBindingByWebContentsId(webContentsId)
     const pageUrl = this.options.resolvePageUrlByWebContentsId(webContentsId)
-    if (!binding || binding.webContentsId !== webContentsId || !pageUrl) return
+    if (!binding || binding.webContentsId !== webContentsId || !pageUrl || !isCaptureFeatureEnabled(this.options.store.getCaptureMode(binding.tabId), 'network')) return
     if (this.captureSettings && !this.captureSettings.allowsResourceUrl({
       pageUrl,
       url: details.url,

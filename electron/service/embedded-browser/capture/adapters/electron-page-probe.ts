@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { hasPageCapture, isCaptureFeatureEnabled, type CaptureMode } from '../../contracts/captured-resource'
 
 import { EMBEDDED_BROWSER_RESOURCE_CONSOLE_PREFIX } from '../../../embeddedBrowserResourceProbeScriptTemplate'
 import type { ResourceWriteResult, TabCaptureBinding } from '../state/resource-state-store'
@@ -28,6 +29,7 @@ export type ElectronPageProbeLifecycle = {
 
 export type ElectronPageProbeEventAdapterOptions = {
   createDocumentToken?: () => string
+  getCaptureMode: () => CaptureMode
   lifecycle: ElectronPageProbeLifecycle
   onControlPayload?: (payload: Record<string, unknown>) => void
   onError?: (error: unknown) => void
@@ -41,6 +43,7 @@ export type BoundPageProbeDocument = {
 }
 
 type ActiveDocumentRoute = BoundPageProbeDocument & {
+  mode: CaptureMode
   capture: NonNullable<ReturnType<ElectronPageProbeLifecycle['bindProbeCapture']>> | null
   incarnation: number
   navigationGeneration: number
@@ -107,10 +110,7 @@ export class ElectronPageProbeEventAdapter {
     }
     if (this.routeMatchesBinding(this.activeRoute, binding)) {
       this.activeRoute!.capture = capture
-      return {
-        consolePrefix: this.activeRoute!.consolePrefix,
-        script: this.activeRoute!.script,
-      }
+      return this.documentForRoute(this.activeRoute!)
     }
 
     const route = this.createRoute({
@@ -139,10 +139,7 @@ export class ElectronPageProbeEventAdapter {
       && this.nextRoute.incarnation === binding.incarnation
       && this.nextRoute.navigationGeneration === nextNavigationGeneration
     ) {
-      return {
-        consolePrefix: this.nextRoute.consolePrefix,
-        script: this.nextRoute.script,
-      }
+      return this.documentForRoute(this.nextRoute)
     }
     const route = this.createRoute({
       capture: null,
@@ -179,18 +176,22 @@ export class ElectronPageProbeEventAdapter {
     const payload = parsePayload(message.slice(route.consolePrefix.length))
     if (!payload) return
     try {
-      const capture = this.options.lifecycle.bindProbeCapture({
+      if (typeof payload.event === 'string') {
+        // A stopped session still owns its current document's retained tracks.
+        // Main validates the track key before accepting a reset.
+        if (supportedControlEvents.has(payload.event)
+          && (payload.event === 'mse-reset' || isCaptureFeatureEnabled(this.options.getCaptureMode(), 'buffered'))) {
+          this.options.onControlPayload?.(payload)
+        }
+        return
+      }
+      if (!hasPageCapture(this.options.getCaptureMode())) return
+      const capture = route.capture ?? this.options.lifecycle.bindProbeCapture({
         tabId: this.tabId,
         webContentsId: this.options.webContents.id,
       })
       if (!capture) return
       route.capture = capture
-      if (typeof payload.event === 'string') {
-        if (supportedControlEvents.has(payload.event)) {
-          this.options.onControlPayload?.(payload)
-        }
-        return
-      }
       capture.capture(payload)
     } catch (error) {
       try {
@@ -222,11 +223,25 @@ export class ElectronPageProbeEventAdapter {
     const token = normalizeDocumentToken(this.createDocumentToken())
     if (!token) return null
     const consolePrefix = `${EMBEDDED_BROWSER_RESOURCE_CONSOLE_PREFIX}${token}:`
-    return {
-      ...input,
+    const mode = this.options.getCaptureMode()
+    return { ...input, consolePrefix, mode, script: this.createScript(consolePrefix, mode) }
+  }
+
+  private createScript(consolePrefix: string, mode: CaptureMode) {
+    return createEmbeddedBrowserPageProbeDocumentScript({
       consolePrefix,
-      script: createEmbeddedBrowserPageProbeDocumentScript({ consolePrefix }),
+      buffered: isCaptureFeatureEnabled(mode, 'buffered'),
+      search: isCaptureFeatureEnabled(mode, 'search'),
+    })
+  }
+
+  private documentForRoute(route: ActiveDocumentRoute): BoundPageProbeDocument {
+    const mode = this.options.getCaptureMode()
+    if (route.mode !== mode) {
+      route.mode = mode
+      route.script = this.createScript(route.consolePrefix, mode)
     }
+    return { consolePrefix: route.consolePrefix, script: route.script }
   }
 
   private resolveMessageRoute(message: unknown) {

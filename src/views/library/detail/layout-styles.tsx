@@ -1,6 +1,7 @@
 import React from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { stripedListStyles } from '@/components/ui/striped-list-styles';
 import { BOOKMARK_BAR_GAP, BOOKMARK_MORE_WIDTH } from '@/features/embedded-browser/bookmarks/tree';
 import {
   WORKSPACE_TOOLBAR_BUTTON_GAP as TOOLBAR_ACTION_GAP,
@@ -575,10 +576,6 @@ export const ContentToolbar = styled.div`
     backdrop-filter: blur(8px);
   }
 
-  .browser-tabs-add .semi-icon {
-    font-size: 13px;
-  }
-
   .browser-tabs-add:hover {
     background: var(--app-bg-elevated);
     color: var(--app-text);
@@ -653,8 +650,9 @@ export const ContentToolbar = styled.div`
   }
 
   .browser-tab-close {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
+    border-radius: var(--app-radius-small);
     margin-left: auto;
     border: none;
     background: transparent;
@@ -668,12 +666,10 @@ export const ContentToolbar = styled.div`
     -webkit-app-region: no-drag;
   }
 
-  .browser-tab-close:hover {
+  .browser-tab-close:hover,
+  .browser-tab-close:focus-visible {
     color: var(--app-text);
-  }
-
-  .browser-tab-close .semi-icon {
-    font-size: 11px;
+    background: var(--semi-color-fill-1);
   }
 
   .toolbar-browser-form {
@@ -729,6 +725,24 @@ export const ContentToolbar = styled.div`
   ${toolbarBackButtonStyles}
   .agent-toolbar-actions { gap: 2px; margin-right: 0; }
   ${toolbarActionButtonStyles}
+`;
+
+const bookmarkFaviconStyles = css`
+  .bookmark-favicon {
+    width: ${BOOKMARK_ICON_SIZE}px;
+    height: ${BOOKMARK_ICON_SIZE}px;
+    flex: none;
+    display: block;
+    border-radius: 3px;
+    object-fit: contain;
+  }
+
+  .bookmark-favicon.favicon-fallback {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--app-text-secondary);
+  }
 `;
 
 export const BookmarkToolbar = styled.div`
@@ -794,62 +808,7 @@ export const BookmarkToolbar = styled.div`
     background: var(--app-control-selected-bg);
   }
 
-  .bookmark-favicon {
-    width: ${BOOKMARK_ICON_SIZE}px;
-    height: ${BOOKMARK_ICON_SIZE}px;
-    border-radius: 3px;
-    flex-shrink: 0;
-    object-fit: contain;
-    display: block;
-    align-self: center;
-  }
-
-  .bookmark-favicon.favicon-fallback {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #8c9099;
-    background: rgba(140, 144, 153, 0.08);
-  }
-
-  .bookmark-favicon.favicon-fallback .semi-icon {
-    font-size: 11px;
-  }
-
-  .bookmark-folder-glyph {
-    width: ${BOOKMARK_ICON_SIZE}px;
-    height: ${BOOKMARK_ICON_SIZE}px;
-    flex-shrink: 0;
-    position: relative;
-    display: inline-block;
-  }
-
-  .bookmark-folder-glyph::before {
-    content: "";
-    position: absolute;
-    left: 1px;
-    top: 5px;
-    width: 12px;
-    height: 8px;
-    border-radius: 2px;
-    border: 1px solid currentColor;
-    background: transparent;
-    box-sizing: border-box;
-  }
-
-  .bookmark-folder-glyph::after {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 2px;
-    width: 7px;
-    height: 4px;
-    border: 1px solid currentColor;
-    border-bottom: none;
-    border-radius: 3px 3px 0 0;
-    background: transparent;
-    box-sizing: border-box;
-  }
+  ${bookmarkFaviconStyles}
 
   .bookmark-title {
     min-width: 0;
@@ -876,70 +835,13 @@ export const BookmarkToolbar = styled.div`
     flex-shrink: 0;
   }
 
-  .bookmark-more-btn .semi-icon {
-    font-size: 13px;
-  }
 `;
 
 export const BookmarkContextMenuLayer = styled.div`
   position: fixed;
   z-index: 3000;
 
-  .bookmark-favicon,
-  .bookmark-folder-glyph {
-    width: ${BOOKMARK_ICON_SIZE}px;
-    height: ${BOOKMARK_ICON_SIZE}px;
-    flex-shrink: 0;
-    position: relative;
-    display: inline-block;
-    color: var(--app-text-muted);
-  }
-
-  .bookmark-favicon {
-    border-radius: 4px;
-    object-fit: contain;
-    display: block;
-    align-self: center;
-  }
-
-  .bookmark-favicon.favicon-fallback {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #8c9099;
-    background: rgba(140, 144, 153, 0.08);
-  }
-
-  .bookmark-favicon.favicon-fallback .semi-icon {
-    font-size: 15px;
-  }
-
-  .bookmark-folder-glyph::before {
-    content: "";
-    position: absolute;
-    left: 1px;
-    top: 7px;
-    width: 17px;
-    height: 11px;
-    border-radius: 3px;
-    border: 1.5px solid currentColor;
-    background: transparent;
-    box-sizing: border-box;
-  }
-
-  .bookmark-folder-glyph::after {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 2px;
-    width: 10px;
-    height: 6px;
-    border: 1.5px solid currentColor;
-    border-bottom: none;
-    border-radius: 3px 3px 0 0;
-    background: transparent;
-    box-sizing: border-box;
-  }
+  ${bookmarkFaviconStyles}
 `;
 
 export const SidebarCollapseIcon: React.FC = () => (
@@ -1046,62 +948,7 @@ export const BookmarkManagerContent = styled.div`
     transform: rotate(90deg);
   }
 
-  .bookmark-favicon,
-  .bookmark-folder-glyph {
-    width: 16px;
-    height: 16px;
-    flex-shrink: 0;
-  }
-
-  .bookmark-favicon {
-    border-radius: 4px;
-    object-fit: contain;
-  }
-
-  .bookmark-favicon.favicon-fallback {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #8c9099;
-    background: rgba(140, 144, 153, 0.08);
-  }
-
-  .bookmark-favicon.favicon-fallback .semi-icon {
-    font-size: 12px;
-  }
-
-  .bookmark-folder-glyph {
-    position: relative;
-    display: inline-block;
-    color: var(--app-text-muted);
-  }
-
-  .bookmark-folder-glyph::before {
-    content: "";
-    position: absolute;
-    left: 1px;
-    top: 5px;
-    width: 13px;
-    height: 9px;
-    border-radius: 3px;
-    border: 1.5px solid currentColor;
-    background: transparent;
-    box-sizing: border-box;
-  }
-
-  .bookmark-folder-glyph::after {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 2px;
-    width: 8px;
-    height: 4px;
-    border: 1.5px solid currentColor;
-    border-bottom: none;
-    border-radius: 3px 3px 0 0;
-    background: transparent;
-    box-sizing: border-box;
-  }
+  ${bookmarkFaviconStyles}
 
   .bookmark-manager-title {
     font-size: 13px;
@@ -1165,128 +1012,117 @@ export const BrowserSettingsContent = styled.div`
   min-height: 0;
   overflow: auto;
   ${workspaceScrollbarStyles}
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px 21px 24px;
+  container: browser-settings / inline-size;
+  color: var(--app-text);
   background: var(--app-bg);
 
-  .browser-settings-hero {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-bottom: 3px;
+  .browser-settings-home,
+  .browser-settings-panel {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 920px;
+    margin-inline: auto;
+    padding: 30px 28px 40px;
   }
 
-  .browser-settings-intro {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-
-  .browser-settings-eyebrow {
-    font-size: 11px;
-    line-height: 1.45;
-    font-weight: 700;
-    color: var(--semi-color-primary);
+  .browser-settings-home {
+    max-width: 800px;
   }
 
   .browser-settings-title {
-    font-size: 20px;
-    font-weight: 700;
+    margin: 0 0 24px;
     color: var(--app-text);
-    line-height: 1.2;
+    font-size: 23px;
+    font-weight: 650;
+    line-height: 1.3;
   }
 
-  .browser-settings-description {
-    max-width: 480px;
-    font-size: 12px;
-    line-height: 1.6;
-    color: var(--app-text-muted);
+  .browser-settings-group + .browser-settings-group {
+    margin-top: 24px;
   }
 
-  .browser-settings-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+  .browser-settings-group h2 {
+    margin: 0 0 8px 2px;
+    color: var(--app-text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  .browser-settings-list {
+    ${stripedListStyles}
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-medium);
+    overflow: hidden;
   }
 
   .browser-settings-card {
-    min-height: 115px;
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    background: var(--app-bg-elevated);
-    padding: 12px 12px 13px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) 16px;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 60px;
+    padding: 11px 15px;
+    border: 0;
+    border-radius: 0;
+    background: var(--app-bg);
+    color: var(--app-text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
 
-    &.browser-settings-card-clickable {
-      cursor: pointer;
-      transition: border-color 0.15s, box-shadow 0.15s;
+  .browser-settings-card:nth-child(even) {
+    background: var(--striped-list-stripe);
+  }
 
-      &:hover {
-        border-color: var(--semi-color-primary);
-        box-shadow: 0 0 0 1px var(--semi-color-primary);
-      }
-    }
+  .browser-settings-card:hover {
+    background: var(--app-hover-bg);
+  }
+
+  .browser-settings-card:focus-visible {
+    outline: 2px solid var(--app-focus-border);
+    outline-offset: -2px;
+  }
+
+  .browser-settings-glyph {
+    display: grid;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    border-radius: var(--app-radius-medium);
+    color: var(--app-accent);
+    background: color-mix(in srgb, var(--app-accent) 10%, var(--app-bg));
+  }
+
+  .browser-settings-copy {
+    display: grid;
+    gap: 3px;
+    overflow-wrap: anywhere;
   }
 
   .browser-settings-card-title {
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1.3;
-    color: var(--app-text);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
   }
 
   .browser-settings-card-body {
-    font-size: 11px;
-    line-height: 1.6;
-    color: var(--app-text-muted);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--app-text-secondary);
   }
 
-  .browser-settings-chip {
-    width: fit-content;
-    max-width: 100%;
-    min-height: 20px;
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--app-border);
-    background: color-mix(in srgb, var(--app-bg-elevated) 82%, var(--semi-color-fill-0) 18%);
-    color: var(--app-text-muted);
-    display: inline-flex;
-    align-items: center;
-    font-size: 11px;
-    line-height: 1.4;
-    font-weight: 600;
-  }
-
-  .browser-settings-footer {
-    padding-top: 2px;
-    font-size: 11px;
-    line-height: 1.6;
-    color: var(--app-text-muted);
-  }
-
-  @media (max-width: 1040px) {
-    padding: 16px 16px 20px;
-
-    .browser-settings-grid {
-      grid-template-columns: 1fr;
+  @container browser-settings (max-width: 560px) {
+    .browser-settings-home,
+    .browser-settings-panel {
+      padding: 18px 14px 28px;
     }
 
-    .browser-settings-title {
-      font-size: 19px;
-    }
-
-    .browser-settings-description,
-    .browser-settings-card-body,
-    .browser-settings-footer {
-      font-size: 11px;
-    }
-
-    .browser-settings-card-title {
-      font-size: 12px;
+    .browser-settings-card {
+      gap: 10px;
+      padding-inline: 10px;
     }
   }
 `;

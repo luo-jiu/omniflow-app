@@ -3,7 +3,7 @@ import styled, { createGlobalStyle } from 'styled-components';
 import OpaquePageContainer from '@/components/OpaquePageContainer';
 import { useNavigate } from 'react-router-dom';
 import { Button, Empty, Input, Modal, Table, Toast, Typography } from '@douyinfe/semi-ui';
-import { IconChevronLeft, IconDelete, IconEdit } from '@douyinfe/semi-icons';
+import OutlineIcon from '@/components/ui/outline-icon';
 import {
   createBrowserFileMapping,
   deleteBrowserFileMapping,
@@ -173,10 +173,6 @@ const Wrapper = styled.div<{ $embedded?: boolean }>`
     border-radius: 6px;
     font-size: 10px;
     font-weight: 600;
-  }
-
-  .semi-button .semi-icon {
-    font-size: 12px;
   }
 
   .semi-empty-description {
@@ -443,7 +439,7 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
       <Wrapper $embedded={embedded}>
         <div className="header">
           <Button
-            icon={<IconChevronLeft style={{ fontSize: 14 }} />}
+            icon={<OutlineIcon name="back" inheritColor />}
             theme="borderless"
             onClick={() => {
               if (onBack) {
@@ -471,6 +467,7 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
           placeholder={t('browser.mapping.search')}
           aria-label={t('browser.mapping.search')}
           showClear
+          clearIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
           className="toolbar-search"
         />
         <Button theme="borderless" className="toolbar-btn" onClick={openCreate}>
@@ -521,14 +518,14 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
                 <div className="row-actions">
                   <Button
                     theme="borderless"
-                    icon={<IconEdit />}
+                    icon={<OutlineIcon name="pencil" variant="rounded" inheritColor />}
                     aria-label={t('browser.mapping.editExtension', { extension: record.fileExt })}
                     onClick={() => openEdit(record)}
                   />
                   <Button
                     theme="borderless"
                     type="danger"
-                    icon={<IconDelete />}
+                    icon={<OutlineIcon name="trash" variant="rounded" inheritColor />}
                     aria-label={t('browser.mapping.deleteExtension', { extension: record.fileExt })}
                     onClick={() => setDeleteTarget(record)}
                   />
@@ -540,6 +537,7 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
       </section>
 
       <Modal
+        closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
         title={t(form.id ? 'browser.mapping.edit' : 'browser.mapping.create')}
         visible={editorVisible}
         onCancel={() => {
@@ -599,6 +597,7 @@ const BrowserFileMappingsPage: React.FC<BrowserFileMappingsPageProps> = ({
         </div>
       </Modal>
       <CompactModal
+        closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
         visible={Boolean(deleteTarget)}
         className="app-compact-confirm"
         title={t('browser.mapping.confirmDelete')}

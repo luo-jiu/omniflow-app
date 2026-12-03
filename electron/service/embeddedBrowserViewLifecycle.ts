@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { WebContentsView, type WebContents } from 'electron'
+import { WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import { runtimeLogger } from '../runtimeLogger'
 import {
   EMBEDDED_BROWSER_PARTITION,
@@ -7,16 +7,12 @@ import {
 import {
   collectEmbeddedBrowserDebugMeta,
 } from './embeddedBrowserMainSupport'
+import { bindEmbeddedBrowserPopups } from './embeddedBrowserPopups'
 import { bindEmbeddedBrowserTabFavicon } from './embeddedBrowserTabFavicon'
 import { type EmbeddedBrowserStatePayload } from './embeddedBrowserMainTypes'
 import {
   type BoundPageProbeDocument,
 } from './embedded-browser/capture/adapters/electron-page-probe'
-import {
-  EMBEDDED_BROWSER_AUTOFILL_CONSOLE_PREFIX,
-  EMBEDDED_BROWSER_CREDENTIAL_CONSOLE_PREFIX,
-  createCredentialDetectionScript,
-} from './embeddedBrowserCredentialDetectionScript'
 import {
   EMBEDDED_BROWSER_PAGE_DRAG_CONSOLE_PREFIX,
   createEmbeddedBrowserPageDragSourceScript,
@@ -32,10 +28,10 @@ import {
   showEmbeddedBrowserContextMenu,
 } from './embeddedBrowserInputShortcuts'
 
-const embeddedBrowserProbeNewDocumentScriptIds = new WeakMap<WebContents, string>()
-const EMBEDDED_BROWSER_POPUP_PLACEHOLDER_URLS = new Set(['', 'about:blank'])
+const embeddedBrowserProbeScripts = new WeakMap<WebContents, { id: string; script: string }>()
 
 type CreateEmbeddedBrowserViewOptions = {
+  bindCurrentProbeFrame?: (tabId: string, view: WebContentsView, frame: Electron.WebFrameMain) => void
   createIfMissingProbe: (tabId: string, view: WebContentsView) => Promise<boolean>
   currentUrls: Map<string, string>
   debugEnabled: boolean
@@ -50,10 +46,11 @@ type CreateEmbeddedBrowserViewOptions = {
     },
   ) => void
   getOwner: () => WebContents | null
+  getPopupParent?: () => BrowserWindow | null
+  onPopupCreated?: (popup: BrowserWindow, source: WebContents) => void
   iconSourceUrls: Map<string, string>
   iconUrls: Map<string, string>
-  onAutoFillReady: (tabId: string, domain: string) => void
-  onCredentialPayload: (tabId: string, payload: Record<string, unknown>) => void
+  credentialPreloadPath: string
   onDocumentNavigated: (tabId: string, url: string) => void
   onLibraryFileDropPayload: (tabId: string, payload: Record<string, unknown>) => void
   onPageDragPayload: (tabId: string, payload: Record<string, unknown>) => void
@@ -62,18 +59,6 @@ type CreateEmbeddedBrowserViewOptions = {
   tabId: string
   tryDispatchPendingOpenFile: (tabId: string, view: WebContentsView) => Promise<boolean>
   views: Map<string, WebContentsView>
-}
-
-function isEmbeddedBrowserPopupPlaceholderUrl(url: string) {
-  return EMBEDDED_BROWSER_POPUP_PLACEHOLDER_URLS.has(String(url || '').trim().toLowerCase())
-}
-
-function isEmbeddedBrowserPopupNavigableUrl(url: string) {
-  const normalizedUrl = String(url || '').trim()
-  if (!normalizedUrl || isEmbeddedBrowserPopupPlaceholderUrl(normalizedUrl)) {
-    return false
-  }
-  return !normalizedUrl.toLowerCase().startsWith('javascript:')
 }
 
 export function createEmbeddedBrowserView(
@@ -87,6 +72,10 @@ export function createEmbeddedBrowserView(
   const view = new WebContentsView({
     webPreferences: {
       devTools: true,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      preload: options.credentialPreloadPath,
       navigateOnDragDrop: false,
       partition: EMBEDDED_BROWSER_PARTITION,
     },
@@ -169,7 +158,6 @@ export function createEmbeddedBrowserView(
   contents.on('dom-ready', () => {
     if (!isCurrentView()) return
     void options.createIfMissingProbe(options.tabId, view)
-    contents.executeJavaScript(createCredentialDetectionScript(), true).catch(() => {})
     contents.executeJavaScript(
       createEmbeddedBrowserPageDragSourceScript(options.tabId),
       true,
@@ -178,13 +166,14 @@ export function createEmbeddedBrowserView(
   })
   contents.on(
     'did-frame-finish-load',
-    (_event, _isMainFrame, frameProcessId, frameRoutingId) => {
+    (_event, isMainFrame, frameProcessId, frameRoutingId) => {
       if (!isCurrentView()) return
       const frame = [contents.mainFrame, ...contents.mainFrame.framesInSubtree]
         .find((candidate) => (
           candidate.processId === frameProcessId
           && candidate.routingId === frameRoutingId
         ))
+      if (frame && !isMainFrame) options.bindCurrentProbeFrame?.(options.tabId, view, frame)
       frame?.executeJavaScript(
         createEmbeddedBrowserPageDragSourceScript(options.tabId),
         true,
@@ -267,7 +256,7 @@ export function createEmbeddedBrowserView(
     })
   })
   contents.debugger.on('detach', () => {
-    embeddedBrowserProbeNewDocumentScriptIds.delete(contents)
+    embeddedBrowserProbeScripts.delete(contents)
   })
   contents.on('devtools-closed', () => {
     cleanupDevToolsInputListener()
@@ -282,26 +271,6 @@ export function createEmbeddedBrowserView(
   })
   contents.on('console-message', (_event, level, message, line, sourceId) => {
     if (!isCurrentView()) return
-    if (typeof message === 'string' && message.startsWith(EMBEDDED_BROWSER_CREDENTIAL_CONSOLE_PREFIX)) {
-      try {
-        options.onCredentialPayload(options.tabId, JSON.parse(message.slice(EMBEDDED_BROWSER_CREDENTIAL_CONSOLE_PREFIX.length)))
-      } catch {
-        // Malformed credential payload — ignore silently.
-      }
-      return
-    }
-    if (typeof message === 'string' && message.startsWith(EMBEDDED_BROWSER_AUTOFILL_CONSOLE_PREFIX)) {
-      try {
-        const payload = JSON.parse(message.slice(EMBEDDED_BROWSER_AUTOFILL_CONSOLE_PREFIX.length)) as Record<string, unknown>
-        const domain = typeof payload.domain === 'string' ? payload.domain.trim() : ''
-        if (domain) {
-          options.onAutoFillReady(options.tabId, domain)
-        }
-      } catch {
-        // Malformed autofill-ready payload.
-      }
-      return
-    }
     if (typeof message === 'string' && message.startsWith(EMBEDDED_BROWSER_PAGE_DRAG_CONSOLE_PREFIX)) {
       try {
         options.onPageDragPayload(
@@ -338,125 +307,82 @@ export function createEmbeddedBrowserView(
       })
     }
   })
-  const loadPopupUrlInCurrentTab = (url: string, details: string) => {
-    const normalizedUrl = String(url || '').trim()
-    if (!isEmbeddedBrowserPopupNavigableUrl(normalizedUrl) || !isCurrentView()) {
-      return false
-    }
-    options.currentUrls.set(options.tabId, normalizedUrl)
-    options.emitTabState(options.tabId, view, {
-      details,
-      state: 'loading',
-      url: normalizedUrl,
-    })
-    void contents.loadURL(normalizedUrl).catch((error) => {
-      runtimeLogger.warn('embedded browser popup navigation failed', {
-        error: error instanceof Error ? error.message : String(error),
-        tabId: options.tabId,
-        url: normalizedUrl,
-      })
-    })
-    return true
-  }
-
-  contents.setWindowOpenHandler(({ url }) => {
-    if (isEmbeddedBrowserPopupPlaceholderUrl(url)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          frame: false,
-          show: false,
-          skipTaskbar: true,
-        },
-      }
-    }
-    loadPopupUrlInCurrentTab(url, 'window-open')
-    return { action: 'deny' }
-  })
-  contents.on('did-create-window', (popupWindow, details) => {
-    const popupContents = popupWindow.webContents
-    let closeTimer: ReturnType<typeof setTimeout> | null = null
-    const cleanupPopup = () => {
-      if (closeTimer) {
-        clearTimeout(closeTimer)
-        closeTimer = null
-      }
-      if (!popupContents.isDestroyed()) {
-        popupContents.removeListener('will-navigate', handlePopupNavigation)
-        popupContents.removeListener('did-start-navigation', handlePopupNavigation)
-      }
-      popupWindow.removeListener('closed', cleanupPopup)
-    }
-    const closePopup = () => {
-      cleanupPopup()
-      if (!popupWindow.isDestroyed()) {
-        popupWindow.close()
-      }
-    }
-    const handlePopupNavigation = (
-      event: Electron.Event & { isMainFrame?: boolean; url?: string },
-      url?: string,
-      _isInPlace?: boolean,
-      isMainFrame?: boolean,
-    ) => {
-      const targetIsMainFrame = typeof event.isMainFrame === 'boolean' ? event.isMainFrame : isMainFrame
-      if (targetIsMainFrame === false) {
-        return
-      }
-      const targetUrl = String(event.url || url || '').trim()
-      if (!loadPopupUrlInCurrentTab(targetUrl, 'window-open-placeholder')) {
-        return
-      }
-      event.preventDefault()
-      closePopup()
-    }
-
-    popupWindow.on('closed', cleanupPopup)
-    popupWindow.webContents.on('will-navigate', handlePopupNavigation)
-    popupWindow.webContents.on('did-start-navigation', handlePopupNavigation)
-    closeTimer = setTimeout(closePopup, 15000)
-
-    if (loadPopupUrlInCurrentTab(details.url, 'window-open-created')) {
-      closePopup()
-    }
-  })
+  bindEmbeddedBrowserPopups(contents, isCurrentView, options.getPopupParent ?? (() => null), options.onPopupCreated)
 
   return view
 }
 
-export async function installEmbeddedBrowserResourceProbe(
+type ProbeDocuments = { current: BoundPageProbeDocument; next: BoundPageProbeDocument }
+const probeUpdates = new WeakMap<WebContents, Promise<boolean>>()
+
+function queueProbeUpdate(contents: WebContents, update: () => Promise<boolean>) {
+  const result = (probeUpdates.get(contents) || Promise.resolve(false)).then(update, update)
+  probeUpdates.set(contents, result)
+  return result
+}
+
+async function applyToProbeFrames(contents: WebContents, script: string) {
+  const mainFrame = contents.mainFrame
+  if (!mainFrame) {
+    await contents.executeJavaScript(script, true)
+    return
+  }
+  const frames = [mainFrame, ...mainFrame.framesInSubtree.filter(frame => frame !== mainFrame)]
+  await Promise.allSettled(frames.map(frame => frame.executeJavaScript(script, true)))
+}
+
+async function removeNewDocumentProbe(contents: WebContents) {
+  const existing = embeddedBrowserProbeScripts.get(contents)
+  if (!existing) return
+  if (contents.debugger.isAttached()) {
+    await contents.debugger.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: existing.id })
+  }
+  embeddedBrowserProbeScripts.delete(contents)
+}
+
+export function suspendEmbeddedBrowserResourceProbe(view: WebContentsView, preserveSearch = false) {
+  const contents = view.webContents
+  return queueProbeUpdate(contents, async () => {
+    if (contents.isDestroyed()) return false
+    // Remove document-start first so frames created during the pause cannot inherit capture.
+    try {
+      await removeNewDocumentProbe(contents)
+    } finally {
+      if (!contents.isDestroyed()) {
+        await applyToProbeFrames(contents, 'globalThis.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__?.configureCapture?.(false, ' + preserveSearch + ')')
+      }
+    }
+    return true
+  })
+}
+
+export function installEmbeddedBrowserResourceProbe(
   tabId: string,
   view: WebContentsView,
-  documents: {
-    current: BoundPageProbeDocument
-    next: BoundPageProbeDocument
-  } | null,
+  documents: ProbeDocuments | null | (() => ProbeDocuments | null),
 ) {
   const contents = view.webContents
-  if (!documents || !contents || contents.isDestroyed()) {
-    return false
-  }
+  if (!documents || !contents || contents.isDestroyed()) return Promise.resolve(false)
+  const getDocuments = typeof documents === 'function' ? documents : () => documents
+  return queueProbeUpdate(contents, () => installProbeDocuments(tabId, contents, getDocuments))
+}
+
+async function installProbeDocuments(tabId: string, contents: WebContents, getDocuments: () => ProbeDocuments | null) {
+  if (contents.isDestroyed()) return false
+  const documents = getDocuments()
+  if (!documents) return false
   try {
-    if (!contents.debugger.isAttached()) {
-      contents.debugger.attach('1.3')
-    }
-    const existingScriptId = embeddedBrowserProbeNewDocumentScriptIds.get(contents)
-    if (existingScriptId) {
-      try {
-        await contents.debugger.sendCommand('Page.removeScriptToEvaluateOnNewDocument', {
-          identifier: existingScriptId,
-        })
-      } catch {
-        // The previous script may belong to a detached or already reset debugger session.
+    if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
+    const registered = embeddedBrowserProbeScripts.get(contents)
+    if (!registered || registered.script !== documents.next.script) {
+      await removeNewDocumentProbe(contents)
+      await contents.debugger.sendCommand('Page.enable')
+      const result = await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+        source: documents.next.script,
+      }) as { identifier?: string }
+      if (result.identifier) {
+        embeddedBrowserProbeScripts.set(contents, { id: result.identifier, script: documents.next.script })
       }
-      embeddedBrowserProbeNewDocumentScriptIds.delete(contents)
-    }
-    await contents.debugger.sendCommand('Page.enable')
-    const result = await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-      source: documents.next.script,
-    }) as { identifier?: string }
-    if (result.identifier) {
-      embeddedBrowserProbeNewDocumentScriptIds.set(contents, result.identifier)
     }
   } catch (error) {
     if (contents.isDestroyed()) return false
@@ -468,21 +394,10 @@ export async function installEmbeddedBrowserResourceProbe(
   }
   try {
     if (contents.isDestroyed()) return false
-    const mainFrame = contents.mainFrame
-    const frames = mainFrame
-      ? [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
-      : []
-    if (frames.length) {
-      await Promise.all(frames.map(async (frame) => {
-        try {
-          await frame.executeJavaScript(documents.current.script, true)
-        } catch {
-          // Cross-origin or transient frames can disappear during injection.
-        }
-      }))
-    } else {
-      await contents.executeJavaScript(documents.current.script, true)
-    }
+    // A navigation can commit while CDP registers the next-document hook.
+    const current = getDocuments()?.current
+    if (!current) return false
+    await applyToProbeFrames(contents, current.script)
     return true
   } catch (error) {
     if (contents.isDestroyed()) return false

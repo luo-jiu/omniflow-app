@@ -1,3 +1,4 @@
+import { useI18n } from '@/shared/i18n/react';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import styled from 'styled-components';
@@ -126,6 +127,7 @@ const ToolWorkspaceMpd: React.FC<ToolWorkspaceMpdProps> = ({
   onSetSelectedAudioRepresentationId,
   onSetSelectedVideoRepresentationId,
 }) => {
+  const { t } = useI18n();
   const { toast: Toast } = useBrowserWindowFeedback();
   const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
     externalToolOptions.map((tool) => ({
@@ -135,12 +137,12 @@ const ToolWorkspaceMpd: React.FC<ToolWorkspaceMpdProps> = ({
         if (!onDispatchExternalTool) {
           return;
         }
-        void onDispatchExternalTool(tool.key).catch((error: any) => {
-          Toast.error(error?.message || '发送到外部工具失败');
+        void onDispatchExternalTool(tool.key).catch(() => {
+          Toast.error(t('capture.card.externalFailed'));
         });
       },
     }))
-  ), [Toast, externalToolOptions, onDispatchExternalTool]);
+  ), [Toast, externalToolOptions, onDispatchExternalTool, t]);
   const canSendToExternalTools = Boolean(
     mpdRequest
     && isHttpResource(mpdRequest.resource)
@@ -257,7 +259,7 @@ const ToolWorkspaceMpd: React.FC<ToolWorkspaceMpdProps> = ({
                 />
               )}
             >
-              <Button>发送到外部工具</Button>
+              <Button>{t('capture.card.sendTo')}</Button>
             </Popover>
           ) : null}
           <Button onClick={onCopyPlan}>复制计划</Button>

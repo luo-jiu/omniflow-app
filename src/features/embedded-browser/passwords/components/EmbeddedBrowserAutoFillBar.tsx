@@ -1,12 +1,14 @@
 import { useBrowserSettingsI18n } from '../../useBrowserSettingsI18n'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
-import { IconClose } from '@douyinfe/semi-icons'
+import OutlineIcon from '@/components/ui/outline-icon'
+import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles'
 import styled from 'styled-components'
 import { requestAutoFillPassword } from '../services/embedded-browser-password.api'
 
 type EmbeddedBrowserAutoFillBarProps = {
   tabId: string
+  documentId: string
   filledUsername: string
   alternatives: Array<{ id: string; username: string }>
   onDismiss: () => void
@@ -17,6 +19,7 @@ const AUTO_DISMISS_MS = 5000
 
 export default function EmbeddedBrowserAutoFillBar({
   tabId,
+  documentId,
   filledUsername,
   alternatives,
   onDismiss,
@@ -52,16 +55,18 @@ export default function EmbeddedBrowserAutoFillBar({
     cancelAutoDismiss()
     setSwitching(true)
     try {
-      const result = await requestAutoFillPassword(tabId, passwordId)
+      const result = await requestAutoFillPassword(tabId, passwordId, documentId)
       if (result) {
         onUsernameFilled(result.username)
+      } else {
+        Toast.error(feedbackText('browser-settings.passwords.switchFailed'))
       }
     } catch {
       Toast.error(feedbackText('browser-settings.passwords.switchFailed'))
     } finally {
       setSwitching(false)
     }
-  }, [feedbackText, Toast, tabId, cancelAutoDismiss, onUsernameFilled])
+  }, [feedbackText, Toast, tabId, documentId, cancelAutoDismiss, onUsernameFilled])
 
   const otherAccounts = alternatives.filter((a) => a.username !== filledUsername)
 
@@ -100,8 +105,9 @@ export default function EmbeddedBrowserAutoFillBar({
           className="autofill-bar-btn-close"
           onClick={onDismiss}
           aria-label={t('browser-settings.shared.close')}
+          title={t('browser-settings.shared.close')}
         >
-          <IconClose size="small" />
+          <OutlineIcon name="close" variant="rounded" inheritColor />
         </button>
       </div>
     </AutoFillBarContainer>
@@ -159,21 +165,6 @@ const AutoFillBarContainer = styled.div`
   }
 
   .autofill-bar-btn-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--app-text-muted);
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-
-    &:hover {
-      background: color-mix(in srgb, transparent 88%, var(--semi-color-fill-0) 12%);
-      color: var(--app-text);
-    }
+    ${workspaceToolbarIconButtonStyles}
   }
 `

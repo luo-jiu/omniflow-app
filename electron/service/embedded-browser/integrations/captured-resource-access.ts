@@ -1,4 +1,4 @@
-import type { CapturedResourceProjection } from '../contracts/captured-resource'
+import { isServiceWorkerTimingResource, type CapturedResourceProjection } from '../contracts/captured-resource'
 import {
   NETWORK_CONTEXT_PURPOSES,
   type NetworkContextPurpose,
@@ -132,7 +132,7 @@ export class CapturedResourceAccessService {
     const resourceId = normalizeIdentifier(input.resourceId)
     if (!tabId || !resourceId || !supportedPurposeSet.has(input.purpose)) return null
     const owned = this.options.store.getOwnedResource(tabId, resourceId)
-    if (!owned || owned.tabId !== tabId) return null
+    if (!owned || owned.tabId !== tabId || isServiceWorkerTimingResource(owned)) return null
     const resourceUrl = normalizeHttpUrl(owned.url)
     if (!resourceUrl) return null
 

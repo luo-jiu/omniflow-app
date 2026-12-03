@@ -3,7 +3,7 @@
  * The persisted shape and OmniFlow additions remain product-owned integration.
  */
 import crypto from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { app } from 'electron'
@@ -168,7 +168,11 @@ export class EmbeddedBrowserCaptureSettingsStore {
       const parsed = JSON.parse(raw) as EmbeddedBrowserCaptureRuleSet
       this.cachedRuleSet = this.normalizeRuleSet(parsed)
       if (this.cachedRuleSet.version !== parsed.version) {
-        this.saveStoredRuleSet(this.cachedRuleSet)
+        try {
+          this.saveStoredRuleSet(this.cachedRuleSet)
+        } catch {
+          // Use the successfully read settings even when the migration cannot be written yet.
+        }
       }
       return this.cachedRuleSet
     } catch {
@@ -230,11 +234,17 @@ export class EmbeddedBrowserCaptureSettingsStore {
   }
 
   private saveStoredRuleSet(ruleSet: EmbeddedBrowserCaptureRuleSet) {
-    this.cachedRuleSet = ruleSet
     const storePath = this.getStorePath()
     const storeDir = path.dirname(storePath)
-    if (!existsSync(storeDir)) mkdirSync(storeDir, { recursive: true })
-    writeFileSync(storePath, JSON.stringify(ruleSet, null, 2), 'utf-8')
+    mkdirSync(storeDir, { recursive: true })
+    const temporaryPath = `${storePath}.${crypto.randomUUID()}.tmp`
+    try {
+      writeFileSync(temporaryPath, JSON.stringify(ruleSet, null, 2), { encoding: 'utf8', mode: 0o600 })
+      renameSync(temporaryPath, storePath)
+    } finally {
+      rmSync(temporaryPath, { force: true })
+    }
+    this.cachedRuleSet = ruleSet
   }
 }
 

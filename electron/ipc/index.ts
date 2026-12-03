@@ -19,7 +19,7 @@ export default function registerIpcHandlers(options: { getMainWindow: (sender?: 
   registerSystemIpc(ipcMain)
   const libraryAccess = registerLibraryAccessLockIpc(options.getMainWindow, __OMNIFLOW_API_BASE_URL__, options.onLibraryRelock, options.getWindows)
   registerHttpIpc(ipcMain, libraryAccess)
-  registerMediaToolIpc(ipcMain)
+  registerMediaToolIpc(ipcMain, options.getMainWindow)
   registerImagePreviewIpc(ipcMain)
   registerFileTransferIpc()
   registerAIServiceIpc(ipcMain, options)

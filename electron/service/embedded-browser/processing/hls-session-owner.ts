@@ -10,12 +10,14 @@ import {
 } from './task-registry'
 
 export type EmbeddedBrowserHlsRetrySessionBase = {
+  onDiscard?: () => Promise<void>
   requestId: string
   tabId: string
   workDirectoryPath: string
 }
 
 export type EmbeddedBrowserHlsLiveSessionBase = {
+  onDiscard?: () => Promise<void>
   recorder: {
     discard: () => Promise<void>
     getCurrentWorkDirectoryPath: () => string
@@ -337,11 +339,15 @@ export class EmbeddedBrowserHlsSessionOwner<
   }
 
   private async cleanupRetrySession(session: RetrySession) {
-    await this.removeWorkDirectory(session.workDirectoryPath).catch(() => undefined)
+    await Promise.all([
+      this.removeWorkDirectory(session.workDirectoryPath).catch(() => undefined),
+      session.onDiscard?.().catch(() => undefined),
+    ])
   }
 
   private async cleanupLiveSession(session: LiveSession) {
     await session.recorder.discard().catch(() => undefined)
+    await session.onDiscard?.().catch(() => undefined)
     const workDirectoryPath = session.workDirectoryPath
       || session.recorder.getCurrentWorkDirectoryPath()
     if (workDirectoryPath) {

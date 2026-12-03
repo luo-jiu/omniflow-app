@@ -1,5 +1,4 @@
 import React from 'react';
-import { IconGlobeStroke } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import {
@@ -36,10 +35,8 @@ function canRenderImageUnderAppCsp(rawSrc: string) {
 const FaviconImage: React.FC<{
   alt?: string;
   className: string;
-  fallbackIcon?: React.ReactNode;
   src?: string | null;
-  style?: React.CSSProperties;
-}> = ({ alt = '', className, fallbackIcon = <IconGlobeStroke size="small" />, src, style }) => {
+}> = ({ alt = '', className, src }) => {
   const normalizedSrc = String(src || '').trim();
   const renderableSrc = canRenderImageUnderAppCsp(normalizedSrc) ? normalizedSrc : '';
   // Each source gets its own keyed component so a late image event belongs to that source.
@@ -51,9 +48,8 @@ const FaviconImage: React.FC<{
         <span
           aria-hidden="true"
           className={`${className} favicon-fallback`}
-          style={style}
         >
-          {fallbackIcon}
+          <OutlineIcon name="browser" inheritColor />
         </span>
       ) : null}
       {renderableSrc ? (
@@ -62,10 +58,7 @@ const FaviconImage: React.FC<{
           className={className}
           draggable={false}
           src={renderableSrc}
-          style={{
-            ...style,
-            display: loaded ? undefined : 'none',
-          }}
+          style={{ display: loaded ? undefined : 'none' }}
           onLoad={() => setLoaded(true)}
           onError={() => setLoaded(false)}
         />
@@ -78,9 +71,10 @@ export const BookmarkVisual: React.FC<{
   cacheOwnerKey?: string;
   displayIcon?: BookmarkIconDisplayEntry;
   item: BrowserBookmarkItem;
-}> = ({ cacheOwnerKey, displayIcon, item }) => {
+  expanded?: boolean;
+}> = ({ cacheOwnerKey, displayIcon, item, expanded = false }) => {
   if (item.kind === 'folder') {
-    return <span className="bookmark-folder-glyph" aria-hidden="true" />;
+    return <OutlineIcon name={expanded ? 'folder-open' : 'folder'} inheritColor />;
   }
   const displayIconUrl = displayIcon?.dataUrl || '';
   const iconUrl = displayIconUrl
@@ -95,7 +89,6 @@ export const BookmarkVisual: React.FC<{
       key={iconUrl}
       className="bookmark-favicon"
       src={iconUrl}
-      style={{ height: 16, width: 16 }}
     />
   );
 };
@@ -104,7 +97,7 @@ export const BrowserTabVisual: React.FC<{ cacheOwnerKey?: string; tab: BrowserTa
   if (isBrowserSettingsTab(tab)) {
     return (
       <span className="browser-tab-favicon favicon-fallback" aria-hidden="true">
-        <OutlineIcon name="settings" inheritColor />
+        <OutlineIcon name="settings" variant="rounded" inheritColor />
       </span>
     );
   }
@@ -124,7 +117,6 @@ export const BrowserTabVisual: React.FC<{ cacheOwnerKey?: string; tab: BrowserTa
     <FaviconImage
       key={iconUrl}
       className="browser-tab-favicon"
-      fallbackIcon={<OutlineIcon name="browser" inheritColor />}
       src={iconUrl}
     />
   );

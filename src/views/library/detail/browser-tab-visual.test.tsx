@@ -10,7 +10,6 @@ import { getDefaultBookmarkTitle } from '@/features/embedded-browser/bookmarks/t
 vi.mock('@/features/embedded-browser/services/favicon-cache', () => ({
   getCachedFaviconDataUrl: vi.fn(() => ''),
 }));
-vi.mock('@douyinfe/semi-icons', () => ({ IconGlobeStroke: () => null }));
 
 const iconUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="green"/></svg>');
 const tab: BrowserTab = { id: 'page', title: 'Example', url: 'https://example.test/', iconSourceUrl: '/favicon.svg', iconUrl };

@@ -1,3 +1,4 @@
+import type { HlsPreviewRead } from './service/embedded-browser/contracts/hls-preview'
 // 渲染进程中的Bridge API
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
@@ -17,6 +18,7 @@ import type { EmbeddedBrowserStatePayload } from './service/embedded-browser/con
 import type { NativeDownloadSessionPayload } from './service/embedded-browser/processing/native-download-session'
 import type {
   EmbeddedBrowserExternalToolDispatchRequest,
+  EmbeddedBrowserExternalToolReceipt,
   EmbeddedBrowserExternalToolKey,
   EmbeddedBrowserExternalToolOption,
   EmbeddedBrowserExternalToolSettings,
@@ -214,8 +216,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     error: string;
     fileName?: string;
   }) => ipcRenderer.invoke('file-transfer:reject-download-url-claim', input),
+  getFfmpegStatus: () => ipcRenderer.invoke('media-tool:ffmpeg-status'),
+  installFfmpeg: () => ipcRenderer.invoke('media-tool:install-ffmpeg'),
+  openFfmpegDownloadPage: () => ipcRenderer.invoke('media-tool:ffmpeg-download-page'),
+  revealStagedMediaOutput: (filePath: string) => ipcRenderer.invoke('media-tool:reveal-staged-output', filePath),
   processMediaFile: (payload: {
-    ffmpegPath?: string;
     inputFileName?: string;
     inputUrl: string;
     operation: 'extract-audio' | 'compress-video';
@@ -743,6 +748,11 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.on('embedded-browser:download', wrapped);
     return () => ipcRenderer.removeListener('embedded-browser:download', wrapped);
   },
+  onHlsRetryReleased: (listener: (payload: { tabId: string; requestId: string }) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: { tabId: string; requestId: string }) => listener(payload);
+    ipcRenderer.on('embedded-browser:hls-retry-released', wrapped);
+    return () => ipcRenderer.removeListener('embedded-browser:hls-retry-released', wrapped);
+  },
   onHlsTask: (listener: (payload: EmbeddedBrowserHlsTaskEventPayload) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: EmbeddedBrowserHlsTaskEventPayload) => {
       listener(payload);
@@ -807,7 +817,6 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   clearCatchMediaCache: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:clear-cache', tabId),
   clearCacheAndReload: (tabId: string) => ipcRenderer.invoke('embedded-browser:clear-cache-reload', tabId),
   resetPageStorageAndReload: (tabId: string) => ipcRenderer.invoke('embedded-browser:reset-page-storage', tabId),
-  downloadCatchMedia: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:download', tabId),
   restartCatchMediaCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:restart', tabId),
   mergeCapturedMseResources: (tabId: string, payload: {
     audioResourceId?: string;
@@ -825,7 +834,16 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     suggestedFileName?: string;
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:transcode', tabId, payload),
+  openHlsPreview: (tabId: string, resourceId: string) => ipcRenderer.invoke('embedded-browser:hls-preview:open', tabId, resourceId),
+  readHlsPreview: (tabId: string, request: HlsPreviewRead) => ipcRenderer.invoke('embedded-browser:hls-preview:read', tabId, request),
+  closeHlsPreview: (tabId: string, sessionId: string, requestId?: string) => ipcRenderer.invoke('embedded-browser:hls-preview:close', tabId, sessionId, requestId),
+  inspectHlsSelection: (tabId: string, payload: { resourceId: string; variantUrl?: string; audioRenditionUrl?: string }) =>
+    ipcRenderer.invoke('embedded-browser:resource:inspect-hls-selection', tabId, payload),
   downloadHlsManifest: (tabId: string, payload: {
+    variantUrl?: string;
+    audioRenditionUrl?: string;
+    manualKeyBase64?: string;
+    segmentQuery?: string;
     durationSeconds?: number;
     ffmpegPath?: string;
     outputDirectoryPath?: string;
@@ -835,6 +853,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:download-hls', tabId, payload),
   startHlsRecording: (tabId: string, payload: {
+      audioRenditionUrl?: string;
     ffmpegPath?: string;
     manifestUrl: string;
     manualKeyBase64?: string;
@@ -928,6 +947,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:download-captured', tabId, payload),
   reload: (tabId: string) => ipcRenderer.invoke('embedded-browser:reload', tabId),
+  setCaptureFeature: (tabId: string, feature: import('./service/embedded-browser/contracts/captured-resource').CaptureFeature, enabled: boolean) => ipcRenderer.invoke('embedded-browser:resource:set-feature', tabId, feature, enabled),
   startDeepResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:start-deep-capture', tabId),
   startResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:start', tabId),
   stopResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:stop', tabId),
@@ -939,10 +959,10 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.invoke('embedded-browser:set-bounds', bounds, host),
   getCookies: (filter?: { domain?: string; name?: string; url?: string; path?: string }) =>
     ipcRenderer.invoke('embedded-browser:cookie:get', filter),
-  removeCookie: (url: string, name: string) =>
-    ipcRenderer.invoke('embedded-browser:cookie:remove', url, name),
-  removeCookiesByDomain: (domain: string) =>
-    ipcRenderer.invoke('embedded-browser:cookie:remove-domain', domain),
+  removeCookie: (id: string) =>
+    ipcRenderer.invoke('embedded-browser:cookie:remove', id),
+  removeCookiesByDomain: (domain: string, ids: string[]) =>
+    ipcRenderer.invoke('embedded-browser:cookie:remove-domain', domain, ids),
   removeAllCookies: () =>
     ipcRenderer.invoke('embedded-browser:cookie:remove-all'),
   getResourceCaptureRules: () =>
@@ -960,7 +980,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   listEnabledExternalTools: () =>
     ipcRenderer.invoke('embedded-browser:external-tools:list-enabled') as Promise<EmbeddedBrowserExternalToolOption[]>,
   dispatchExternalTool: (toolKey: EmbeddedBrowserExternalToolKey, payload: EmbeddedBrowserExternalToolDispatchRequest) =>
-    ipcRenderer.invoke('embedded-browser:external-tools:dispatch', toolKey, payload) as Promise<void>,
+    ipcRenderer.invoke('embedded-browser:external-tools:dispatch', toolKey, payload) as Promise<EmbeddedBrowserExternalToolReceipt>,
   listPasswords: () =>
     ipcRenderer.invoke('embedded-browser:password:list'),
   getDecryptedPassword: (id: string) =>
@@ -969,47 +989,24 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.invoke('embedded-browser:password:save-captured', credentialRequestId),
   deletePassword: (id: string) =>
     ipcRenderer.invoke('embedded-browser:password:delete', id),
+  deleteSitePasswords: (domain: string, ids: string[]) => ipcRenderer.invoke('embedded-browser:password:delete-site', domain, ids),
   deleteAllPasswords: () =>
     ipcRenderer.invoke('embedded-browser:password:delete-all'),
   blacklistDomain: (domain: string) =>
     ipcRenderer.invoke('embedded-browser:password:blacklist-domain', domain),
+  listBlacklistedDomains: () => ipcRenderer.invoke('embedded-browser:password:list-blacklisted'),
+  removeBlacklistedDomain: (domain: string) => ipcRenderer.invoke('embedded-browser:password:remove-blacklisted', domain),
   isBlacklistedDomain: (domain: string) =>
     ipcRenderer.invoke('embedded-browser:password:is-blacklisted', domain),
-  autoFillPassword: (tabId: string, passwordId: string) =>
-    ipcRenderer.invoke('embedded-browser:password:auto-fill', tabId, passwordId),
-  onCredentialCaptured: (listener: (payload: {
-    credentialRequestId: string;
-    domain: string;
-    username: string;
-    pageUrl: string;
-    tabId: string;
-  }) => void) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, payload: {
-      credentialRequestId: string;
-      domain: string;
-      username: string;
-      pageUrl: string;
-      tabId: string;
-    }) => {
-      listener(payload);
-    };
+  autoFillPassword: (tabId: string, passwordId: string, documentId: string) =>
+    ipcRenderer.invoke('embedded-browser:password:auto-fill', tabId, passwordId, documentId),
+  onCredentialCaptured: (listener: (payload: EmbeddedBrowserCapturedCredentialEvent) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: EmbeddedBrowserCapturedCredentialEvent) => listener(payload);
     ipcRenderer.on('embedded-browser:credential-captured', wrapped);
     return () => ipcRenderer.removeListener('embedded-browser:credential-captured', wrapped);
   },
-  onCredentialAutoFilled: (listener: (payload: {
-    tabId: string;
-    domain: string;
-    filledUsername: string;
-    alternatives: Array<{ id: string; username: string }>;
-  }) => void) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, payload: {
-      tabId: string;
-      domain: string;
-      filledUsername: string;
-      alternatives: Array<{ id: string; username: string }>;
-    }) => {
-      listener(payload);
-    };
+  onCredentialAutoFilled: (listener: (payload: EmbeddedBrowserAutoFilledEvent) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: EmbeddedBrowserAutoFilledEvent) => listener(payload);
     ipcRenderer.on('embedded-browser:credential-autofilled', wrapped);
     return () => ipcRenderer.removeListener('embedded-browser:credential-autofilled', wrapped);
   },
