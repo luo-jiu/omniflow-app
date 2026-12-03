@@ -2,7 +2,7 @@ import PluginManagement from '@/features/plugin-management/PluginManagement';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import styled, { createGlobalStyle, css } from 'styled-components';
+import styled, { css } from 'styled-components';
 import { Button, Input, Switch, Toast } from '@douyinfe/semi-ui';
 import { useAuth } from '@/hooks/useAuth';
 import { getFileTreeShowSuffix, setFileTreeShowSuffix } from '@/utils/fileTreeSettings';
@@ -129,58 +129,6 @@ const SettingsWrapper = styled.div`
     ${actionButtonTypography}
   }
 
-  .language-select {
-    font-size: 12px;
-  }
-
-  .language-select.semi-select {
-    height: 30px;
-    max-height: 30px !important;
-    overflow: hidden !important;
-  }
-
-  .language-select.semi-select::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
-  .language-select.semi-select,
-  .language-select .semi-select-selection {
-    height: 30px;
-    min-height: 30px;
-    max-height: 30px;
-    font-size: 12px;
-  }
-
-  .language-select .semi-select-selection {
-    align-items: center;
-    overflow: hidden !important;
-    padding-top: 0;
-    padding-bottom: 0;
-  }
-
-  .language-select .semi-select-selection-placeholder,
-  .language-select .semi-select-selection-rendered,
-  .language-select .semi-select-selection-text,
-  .language-select .semi-select-selection span {
-    overflow: hidden !important;
-  }
-
-  .language-select .semi-select-selection-text {
-    max-height: none !important;
-    line-height: 30px;
-    white-space: nowrap;
-  }
-
-  .language-select .semi-select-selection-text::-webkit-scrollbar {
-    display: none;
-  }
-
-  .language-select .semi-select-arrow {
-    align-self: center;
-  }
-
   .chrome-bookmark-actions {
     width: auto;
   }
@@ -234,20 +182,6 @@ const SettingsWrapper = styled.div`
     border-radius: inherit;
     background: var(--semi-color-primary);
     transition: width 0.16s ease;
-  }
-`;
-
-const SettingsDropdownStyle = createGlobalStyle`
-  .settings-language-dropdown .semi-select-option {
-    min-height: 26px;
-    padding-top: 4px;
-    padding-bottom: 4px;
-    font-size: 12px;
-    line-height: 18px;
-  }
-
-  .settings-language-dropdown .semi-select-option-selected {
-    font-weight: 600;
   }
 `;
 
@@ -346,7 +280,6 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
 
   return (
     <SettingsWrapper>
-      <SettingsDropdownStyle />
       <SettingsSections initialCategory={lastCategory.current} onCategoryChange={rememberCategory}>
       <section data-settings-section="appearance" aria-labelledby="settings-appearance-title">
         <h2 className="settings-section-title" id="settings-appearance-title">{t('shell.settings.appearance')}</h2>

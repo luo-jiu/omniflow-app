@@ -75,10 +75,10 @@ describe('workspace splits', () => {
     state = openWorkspaceContent(state, 'main', 'note');
     expect(state.windows.main.tabs.map(tab => tab.id)).toEqual(['comic', 'gallery']);
     expect(state.windows.main.tabs[0]).toMatchObject({ right: 'note', focus: 'right' });
-    state = resizeWorkspaceSplit(state, 'main', 'comic', 66);
+    state = resizeWorkspaceSplit(state, 'main', 'comic', 66.125);
     state = moveWorkspaceTab(state, 'comic', 'aux', null);
     state = swapWorkspaceSplit(state, 'aux', 'comic');
-    expect(state.windows.aux.tabs[0]).toMatchObject({ left: 'note', right: 'comic', focus: 'left', ratio: 66 });
+    expect(state.windows.aux.tabs[0]).toMatchObject({ left: 'note', right: 'comic', focus: 'left', ratio: 66.125 });
     expect(state.windows.main.activeId).toBe('gallery');
     state = removeWorkspaceSplit(state, 'aux', 'comic');
     expect(state.windows.aux.tabs.map(tab => tab.left)).toEqual(['note', 'comic']);

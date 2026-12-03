@@ -1,6 +1,7 @@
 import { useI18n } from '@/shared/i18n/react';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { inputStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 import { AppearanceControlContext, AppearanceViewContext } from './appearance.context';
@@ -40,37 +41,14 @@ const Panel = styled.section`
     overflow-wrap: anywhere;
   }
 
-  .appearance-select,
   .appearance-color-control {
     position: relative;
     min-width: 0;
-  }
-
-  .appearance-select select,
-  .appearance-color-control {
     ${inputStyles}
     width: 100%;
     min-height: 30px;
     border-radius: var(--app-radius-medium);
     cursor: pointer;
-  }
-
-  .appearance-select select {
-    appearance: none;
-    padding: 4px 28px 4px 10px;
-    text-overflow: ellipsis;
-  }
-
-  .appearance-select svg {
-    position: absolute;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    pointer-events: none;
-    ${textToneStyles('muted')}
-  }
-
-  .appearance-color-control {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -130,7 +108,15 @@ function AppearanceRow({ id, title, detail, children }: { id: string; title: str
   return (
     <div className="appearance-row">
       <div>
-        <label htmlFor={id}>{title}</label>
+        <label id={id + '-label'} htmlFor={id} onClick={event => {
+          if (event.currentTarget.control) return;
+          // The custom combobox needs the same label activation as the native color input.
+          const field = event.currentTarget.ownerDocument.getElementById(id);
+          if (field?.getAttribute('role') === 'combobox') {
+            field.focus();
+            field.click();
+          }
+        }}>{title}</label>
         <p className="appearance-description" id={id + '-description'}>{detail}</p>
       </div>
       {children}
@@ -138,26 +124,21 @@ function AppearanceRow({ id, title, detail, children }: { id: string; title: str
   );
 }
 
-function AppearanceSelect({ id, value, onChange, children }: {
+function AppearanceSelect({ id, value, onChange, options }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
-  children: ReactNode;
+  options: { value: string; label: string }[];
 }) {
   return (
-    <div className="appearance-select">
-      <select
-        id={id}
-        aria-describedby={id + '-description'}
-        value={value}
-        onChange={event => onChange(event.currentTarget.value)}
-      >
-        {children}
-      </select>
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">
-        <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </div>
+    <CompactSelect
+      id={id}
+      aria-labelledby={id + '-label'}
+      aria-describedby={id + '-description'}
+      value={value}
+      optionList={options}
+      onChange={next => { if (typeof next === 'string') onChange(next); }}
+    />
   );
 }
 
@@ -232,23 +213,26 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
     <Panel aria-label={t('shell.appearance.panel')}>
       {showHeading && <h3>{t('shell.appearance.heading')}</h3>}
       <AppearanceRow id={modeId} title={t('shell.appearance.mode')} detail={t('shell.appearance.modeDescription')}>
-        <AppearanceSelect id={modeId} value={selected.mode} onChange={mode => preview({ ...selected, mode: mode as ThemeSelection['mode'] })}>
-          <option value="system">{t('shell.appearance.system')}</option>
-          <option value="light">{t('shell.appearance.light')}</option>
-          <option value="dark">{t('shell.appearance.dark')}</option>
-        </AppearanceSelect>
+        <AppearanceSelect id={modeId} value={selected.mode} onChange={mode => preview({ ...selected, mode: mode as ThemeSelection['mode'] })}
+          options={[
+            { value: 'system', label: t('shell.appearance.system') },
+            { value: 'light', label: t('shell.appearance.light') },
+            { value: 'dark', label: t('shell.appearance.dark') },
+          ]} />
       </AppearanceRow>
       <AppearanceRow id={paletteId} title={t('shell.appearance.colors')} detail={t('shell.appearance.colorsDescription')}>
-        <AppearanceSelect id={paletteId} value={selected.colorThemeId} onChange={colorThemeId => preview({ ...selected, colorThemeId })}>
-          {missingColor && <option value={selected.colorThemeId}>{t('shell.appearance.unavailableTheme')}</option>}
-          {BUILT_IN_COLOR_THEMES.map(item => <option value={item.id} key={item.id}>{t(item.nameKey)}</option>)}
-        </AppearanceSelect>
+        <AppearanceSelect id={paletteId} value={selected.colorThemeId} onChange={colorThemeId => preview({ ...selected, colorThemeId })}
+          options={[
+            ...(missingColor ? [{ value: selected.colorThemeId, label: t('shell.appearance.unavailableTheme') }] : []),
+            ...BUILT_IN_COLOR_THEMES.map(item => ({ value: item.id, label: t(item.nameKey) })),
+          ]} />
       </AppearanceRow>
       <AppearanceRow id={iconsId} title={t('shell.appearance.icons')} detail={t('shell.appearance.iconsDescription')}>
-        <AppearanceSelect id={iconsId} value={selected.iconThemeId} onChange={iconThemeId => preview({ ...selected, iconThemeId })}>
-          {missingIcons && <option value={selected.iconThemeId}>{t('shell.appearance.unavailableIcons')}</option>}
-          {BUILT_IN_ICON_THEMES.map(item => <option value={item.id} key={item.id}>{t(item.nameKey)}</option>)}
-        </AppearanceSelect>
+        <AppearanceSelect id={iconsId} value={selected.iconThemeId} onChange={iconThemeId => preview({ ...selected, iconThemeId })}
+          options={[
+            ...(missingIcons ? [{ value: selected.iconThemeId, label: t('shell.appearance.unavailableIcons') }] : []),
+            ...BUILT_IN_ICON_THEMES.map(item => ({ value: item.id, label: t(item.nameKey) })),
+          ]} />
       </AppearanceRow>
       <AppearanceRow id={accentId} title={t('shell.appearance.accent')} detail={t('shell.appearance.accentDescription')}>
         <div className="appearance-color-control">

@@ -1,6 +1,9 @@
 import { Select } from '@douyinfe/semi-ui';
 import type { SelectProps } from '@douyinfe/semi-ui/lib/es/select';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
+import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
+import { getDocumentPopupContainer } from '@/utils/popup-container';
 import OutlineIcon from './outline-icon';
 import { focusVisibleStyles, interactiveItemStyles, selectedItemStyles } from './theme-foundation-styles';
 import { workspaceScrollbarStyles } from './workspace-scrollbar';
@@ -52,10 +55,41 @@ const CompactSelectPopupStyle = createGlobalStyle`
   }
 `;
 
-function SelectTrigger(props: CompactSelectProps) {
+function SelectTrigger({ detachedDocument, getPopupContainer, onDropdownVisibleChange, ...props }:
+  CompactSelectProps & { detachedDocument: Document | null }) {
+  const select = useRef<Select>(null);
+  const [open, setOpen] = useState(false);
+  const getDetachedContainer = useCallback(() => {
+    const owner = select.current?.triggerRef.current?.ownerDocument ?? detachedDocument ?? document;
+    const container = getPopupContainer?.();
+    return container?.ownerDocument === owner ? container : getDocumentPopupContainer(owner);
+  }, [detachedDocument, getPopupContainer]);
+
+  useEffect(() => {
+    const instance = select.current;
+    const owner = instance?.triggerRef.current?.ownerDocument;
+    if (!open || !instance || !owner || owner === document) return;
+    // Semi listens for outside presses in the renderer document. A detached tab has its own.
+    const onMouseDown = (event: MouseEvent) => {
+      const path = event.composedPath();
+      const trigger = instance.triggerRef.current;
+      const panel = instance.optionContainerEl.current;
+      if ((trigger && path.includes(trigger)) || (panel && path.includes(panel))) return;
+      instance.close();
+    };
+    owner.addEventListener('mousedown', onMouseDown);
+    return () => owner.removeEventListener('mousedown', onMouseDown);
+  }, [open, detachedDocument]);
+
   return (
     <Select
+      ref={detachedDocument ? select : undefined}
       {...props}
+      getPopupContainer={detachedDocument ? getDetachedContainer : getPopupContainer}
+      onDropdownVisibleChange={visible => {
+        if (detachedDocument) setOpen(visible);
+        onDropdownVisibleChange?.(visible);
+      }}
       arrowIcon={<OutlineIcon name="chevron-down" inheritColor />}
       dropdownClassName={dropdownClassName}
       spacing={5}
@@ -106,10 +140,11 @@ const CompactSelectTrigger = styled(SelectTrigger)`
 `;
 
 export function CompactSelect(props: CompactSelectProps) {
+  const { window: host, windowId } = useWorkspaceViewerInput();
   return (
     <>
       <CompactSelectPopupStyle />
-      <CompactSelectTrigger {...props} />
+      <CompactSelectTrigger key={windowId} detachedDocument={host && host !== globalThis.window ? host.document : null} {...props} />
     </>
   );
 }

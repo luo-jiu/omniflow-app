@@ -2,11 +2,13 @@ import { useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { workspaceToolbarSurfaceStyles } from '@/components/ui/workspace-toolbar-styles';
 import { useI18n } from '@/shared/i18n/react';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
 import { ContentToolbar } from './layout-styles';
 
 export const AuxiliaryWindowShell = styled.div`
+  ${workspaceToolbarSurfaceStyles}
   position: fixed; inset: 0; display: flex; flex-direction: column;
   color: var(--app-text); background: var(--app-bg); overflow: hidden;
   .primary-content-toolbar { padding-left: 84px; -webkit-app-region: drag; }

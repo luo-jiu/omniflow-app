@@ -1,6 +1,6 @@
 # MediaHub 契约
 
-更新时间：2026-08-19（含音频音量偏好、共享控件与频谱分析生命周期）
+更新时间：2026-12-02
 适用范围：`MediaRegistry`、`globalAudioPlayer`、`floatingVideoService`、`MediaHubPopover`、`FloatingMiniVideoPlayer`，以及 audio / video / asmr / audio-archive viewer 与 `FileViewerContext` 的 tab close 路径。
 
 > 本文是 MediaHub 行为的**单一真源**。修改任何与"出声"或 MediaHub 入口相关的代码前必须先读这里。变更行为时必须同步更新本文，并在 PR 描述中点名。
@@ -85,6 +85,7 @@ B2 在同一 tab 显式切换查看器时，也由 FileViewerContext 捕获旧�
 - 普通 audio、ASMR 和音频归档播放器的音量唯一 owner 是 `mediaVolumePreference`，本机持久化 key 为 `omniflow:media-volume-preference:v1`。
 - `globalAudioPlayer.setVolume` / `setMuted` 只更新该 preference，再由 preference 投影到单例 `<audio>`；viewer 不得维护独立音量 state 或持久化 key。
 - 三种音频界面统一复用 `MediaVolumeControl`。布局可以不同，但静音、拖到零、恢复最后非零音量和百分比显示语义必须一致。
+- 音乐播放条使用折叠音量控件。展开和收起只影响面板可见性，调节滑杆或按面板内的静音键才写入音量偏好。ASMR 使用行内控件。
 - 音量偏好不属于 MediaRegistry entry、Viewer Session 或账号远端偏好；`clear()`、关闭 tab 和换播放源均不得重置音量。
 - 当前该 preference 只投影音频；视频音量接入属于后续独立改动，接入前不得让 audio viewer 直接操作 video DOM。
 

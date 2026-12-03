@@ -1,8 +1,9 @@
 import { useI18n } from '@/shared/i18n/react';
 import type { MessageKey, MessageValues } from '@/shared/i18n';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
-import { Button, Checkbox, Select, Switch } from '@douyinfe/semi-ui';
+import { Button, Checkbox, Switch } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { ResourceLabel } from '@/components/business/resource-label';
 import ContextMenu from '@/components/ui/context-menu';
 import {
@@ -256,7 +257,7 @@ export default function ThemeFoundationPreview({ embedded = false, onBack }: The
             </Row>
             <Field>
               <ThemeText id={`${id}-select-label`}>{t('shell.themePreview.dropdown')}</ThemeText>
-              <Select value={density} onChange={value => setDensity(String(value))} aria-labelledby={`${id}-select-label`} size="small" style={{ width: '100%' }}
+              <CompactSelect value={density} onChange={value => setDensity(String(value))} aria-labelledby={`${id}-select-label`}
                 optionList={[{ value: 'compact', label: t('shell.themePreview.compact') }, { value: 'comfortable', label: t('shell.themePreview.comfortable') }, { value: 'unavailable', label: t('shell.themePreview.optionUnavailable'), disabled: true }]} />
             </Field>
             <StatusLine $tone="success">{t('shell.themePreview.success')}</StatusLine>

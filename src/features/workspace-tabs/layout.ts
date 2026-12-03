@@ -250,9 +250,13 @@ export function removeWorkspaceSplit(layout: WorkspaceTabLayout, windowId: strin
   return withWindow(layout, windowId, { tabs, activeId });
 }
 
+export function clampWorkspaceSplitRatio(ratio: number) {
+  return Math.max(20, Math.min(80, ratio));
+}
+
 export function resizeWorkspaceSplit(layout: WorkspaceTabLayout, windowId: string, groupId: string, ratio: number): WorkspaceTabLayout {
   if (!Number.isFinite(ratio)) return layout;
-  const bounded = Math.max(20, Math.min(80, Math.round(ratio)));
+  const bounded = clampWorkspaceSplitRatio(ratio);
   return updateGroup(layout, windowId, groupId, tab => !tab.split || bounded === tab.ratio ? tab : { ...tab, ratio: bounded });
 }
 

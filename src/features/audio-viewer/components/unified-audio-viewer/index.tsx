@@ -1440,6 +1440,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
             />
           )}
           <MediaVolumeControl
+            compact
             muted={playerState.isMuted}
             volume={playerState.volume}
             onMutedChange={setMuted}

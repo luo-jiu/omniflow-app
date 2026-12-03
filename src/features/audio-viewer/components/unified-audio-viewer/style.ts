@@ -956,32 +956,38 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
     .player-extra {
       display: flex;
-      flex-wrap: wrap;
-      row-gap: 6px;
     }
 
     @container audio-viewer (max-width: 760px) {
       .archive-main {
-        --striped-list-end-padding: 148px;
+        --striped-list-end-padding: 104px;
       }
 
       .audio-player-bar {
         --player-dock-bottom: 24px;
         --audio-dock-width: calc(100% - 24px);
-        width: var(--audio-dock-width);
-        column-gap: 10px;
+        display: flex;
+        flex-wrap: wrap;
+        min-height: 64px;
+        gap: 2px clamp(4px, 1cqw, 8px);
+        padding: 7px clamp(8px, 2cqw, 14px);
       }
 
-      .expanded-player {
-        padding-bottom: 128px;
+      .player-brief {
+        flex: 1 1 0;
+        min-width: min(100%, 96px);
+        gap: 6px;
+      }
+
+      .player-controls {
+        flex: none;
+        gap: 4px;
       }
 
       .player-extra {
-        grid-column: 1 / -1;
-        justify-content: center;
-        flex-wrap: wrap;
-        margin-top: 6px;
-        row-gap: 6px;
+        flex: 1 1 0;
+        min-width: max-content;
+        gap: 4px;
       }
 
       .expanded-player {
@@ -989,7 +995,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
         grid-template-rows: auto auto 64px;
         align-items: start;
         gap: 18px;
-        padding: 28px 20px 128px;
+        padding: 28px 20px 104px;
       }
 
       .expanded-lyrics {
@@ -1020,27 +1026,30 @@ export const UnifiedAudioViewerWrapper = styled.div`
     }
 
     @container audio-viewer (max-width: 440px) {
-      .archive-main {
-        --striped-list-end-padding: 220px;
-      }
-
       .audio-player-bar {
         --player-dock-bottom: 20px;
-        grid-template-columns: minmax(0, 1fr);
-        padding-inline: 12px;
-      }
-
-      .expanded-player {
-        padding-bottom: 176px;
+        --audio-dock-width: calc(100% - 16px);
       }
 
       .player-brief {
-        justify-content: center;
+        height: 36px;
+        min-width: min(100%, 84px);
       }
 
-      .player-controls {
-        grid-column: 1;
-        margin-top: 6px;
+      .player-cover-trigger,
+      .audio-cover.mini {
+        width: 32px;
+        height: 32px;
+      }
+    }
+
+    @container audio-viewer (max-width: 400px) {
+      .archive-main {
+        --striped-list-end-padding: 120px;
+      }
+
+      .expanded-player {
+        padding-bottom: 120px;
       }
     }
 

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Select } from '@douyinfe/semi-ui';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/shared/i18n/react';
@@ -16,14 +16,15 @@ vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: vi.fn() 
 vi.mock('@douyinfe/semi-icons', () => Object.fromEntries(
   ['IconChevronLeft', 'IconDelete', 'IconEdit', 'IconPlus', 'IconTick'].map(key => [key, () => null]),
 ));
-vi.mock('@douyinfe/semi-ui', () => {
+vi.mock('@douyinfe/semi-ui', async () => {
+  const { forwardRef } = await import('react');
   const Text = ({ children }: { children?: ReactNode }) => <span>{children}</span>;
   return {
     Button: ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => <button onClick={onClick}>{children}</button>,
     Empty: ({ description }: { description: string }) => <span>{description}</span>,
     Input: () => null, InputNumber: () => null,
     Modal: ({ visible, children }: { visible?: boolean; children?: ReactNode }) => visible ? <div>{children}</div> : null,
-    Select: Object.assign(() => null, { Option: () => null }),
+    Select: forwardRef(function Select() { return null; }),
     Switch: () => null, Tag: Text, Toast: { error: vi.fn() }, Typography: { Title: Text },
     Table: ({ columns, dataSource }: {
       columns: { title: string; dataIndex?: string; render: (value: unknown, item: object) => ReactNode }[];
@@ -74,14 +75,31 @@ it('refreshes the provider type option labels without replacing the edited type'
   let view!: ReactTestRenderer;
   await act(async () => { view = create(render('zh-CN')); });
   act(() => view.root.findAllByType('button').find(button => button.children.includes('添加 Provider'))!.props.onClick());
-  const select = view.root.findByType(Select);
+  const select = view.root.findByType(CompactSelect);
   act(() => select.props.onChange('oss'));
   expect(select.props.optionList).toContainEqual({ key: 'oss', value: 'oss', label: '阿里云 OSS' });
 
   act(() => view.update(render('en-US')));
-  expect(view.root.findByType(Select)).toBe(select);
+  expect(view.root.findByType(CompactSelect)).toBe(select);
   expect(select.props.value).toBe('oss');
   expect(select.props.optionList).toContainEqual({ key: 'oss', value: 'oss', label: 'Alibaba Cloud OSS' });
   expect(select.props.children).toBeUndefined();
+  act(() => view.unmount());
+});
+
+it('keeps routing targets as provider aliases after the interface language changes', async () => {
+  const archive = { ...provider, alias: 'cold-archive', label: '归档对象存储' };
+  api.fetchProviders.mockResolvedValue({ providers: [provider, archive], defaultProvider: provider.alias });
+  api.fetchRoutingRules.mockResolvedValue([]);
+  const render = (locale: 'zh-CN' | 'en-US') => <I18nProvider locale={locale}><StorageSettings embedded /></I18nProvider>;
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(render('en-US')); });
+  act(() => view.root.findAllByType('button').find(button => button.children.includes('Add rule'))!.props.onClick());
+  const select = view.root.findByType(CompactSelect);
+  expect(select.props.optionList.map((item: { value: string }) => item.value)).toEqual([provider.alias, archive.alias]);
+  act(() => select.props.onChange(archive.alias));
+  act(() => view.update(render('zh-CN')));
+  expect(select.props.value).toBe(archive.alias);
+  expect(select.props.optionList[1].label).toBe(archive.alias);
   act(() => view.unmount());
 });

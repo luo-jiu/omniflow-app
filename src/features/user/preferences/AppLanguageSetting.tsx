@@ -1,4 +1,4 @@
-import { Select } from '@douyinfe/semi-ui';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { useId } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { APP_LOCALES, APP_LOCALE_NAMES, isAppLocale } from '@/shared/i18n';
@@ -18,23 +18,17 @@ export function AppLanguageSetting({ getPopupContainer }: { getPopupContainer?: 
         <div className="setting-title" id={labelId}>{t('preferences.language.title')}</div>
         <div className="setting-desc">{t('preferences.language.description')}</div>
       </div>
-      <Select
+      <CompactSelect
         aria-labelledby={labelId}
         value={locale}
-        style={{ width: 125 }}
-        size="small"
-        className="language-select"
-        dropdownClassName="settings-language-dropdown"
+        style={{ width: 'min(125px, 45%)', flexShrink: 0 }}
         getPopupContainer={getPopupContainer}
+        optionList={APP_LOCALES.map(value => ({ value, label: APP_LOCALE_NAMES[value] }))}
         onChange={value => {
           if (!isAppLocale(value)) return;
           void chooseAppLanguage(user, value, selectionId => save({ language: value }, selectionId));
         }}
-      >
-        {APP_LOCALES.map(language => <Select.Option key={language} value={language}>
-          {APP_LOCALE_NAMES[language]}
-        </Select.Option>)}
-      </Select>
+      />
     </div>
   );
 }

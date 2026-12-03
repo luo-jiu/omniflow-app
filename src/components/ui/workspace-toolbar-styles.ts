@@ -4,6 +4,13 @@ import { focusVisibleStyles } from './theme-foundation-styles';
 export const WORKSPACE_TOOLBAR_BUTTON_SIZE = 28;
 export const WORKSPACE_TOOLBAR_BUTTON_GAP = 3;
 
+export const workspaceToolbarSurfaceStyles = css`
+  --app-workspace-toolbar-bg: color-mix(in srgb, var(--app-bg) 92%, var(--app-text));
+  body[theme-mode="dark"] & {
+    --app-workspace-toolbar-bg: color-mix(in srgb, var(--app-bg) 84%, var(--app-text));
+  }
+`;
+
 export const workspaceToolbarIconButtonStyles = css`
   box-sizing: border-box;
   width: ${WORKSPACE_TOOLBAR_BUTTON_SIZE}px;

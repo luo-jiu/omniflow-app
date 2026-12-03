@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ThemeContext, type ThemeContextType } from '@/contexts/theme.context';
 import { getMinimalNodeIconSvg, MINIMAL_FOLDER_THEME_IDS, MINIMAL_ICON_THEME_ID, type MinimalFolderStyle } from '@/shared/minimal-node-icons';
@@ -9,6 +10,8 @@ import { AppearanceControlContext, AppearanceViewContext, type AppearanceControl
 import { APPEARANCE_STORAGE_PREFIX } from './appearance-storage';
 import { resolveDirectoryMenuIconTheme } from './node-icon-assets';
 import AppearanceSettings from './AppearanceSettings';
+
+vi.mock('@/components/ui/compact-select', () => ({ CompactSelect: () => null }));
 
 const scope = 'user:900001';
 const storageKey = APPEARANCE_STORAGE_PREFIX + scope;
@@ -51,7 +54,7 @@ function setup(children?: ReactNode) {
 function select(labelText: string) {
   const label = renderer!.root.findAllByType('label').find(node => node.children.includes(labelText));
   expect(label, `missing label ${labelText}`).toBeTruthy();
-  const control = renderer!.root.findAllByType('select').find(node => node.props.id === label!.props.htmlFor);
+  const control = renderer!.root.findAllByType(CompactSelect).find(node => node.props['aria-labelledby'] === label!.props.id);
   expect(control, `missing select ${labelText}`).toBeTruthy();
   expect(renderer!.root.findAllByType('p').some(node => node.props.id === control!.props['aria-describedby'])).toBe(true);
   return control!;
@@ -59,8 +62,8 @@ function select(labelText: string) {
 
 function choose(labelText: string, value: string) {
   const control = select(labelText);
-  expect(control.findAllByType('option').some(option => option.props.value === value)).toBe(true);
-  act(() => control.props.onChange({ currentTarget: { value } }));
+  expect(control.props.optionList).toContainEqual(expect.objectContaining({ value }));
+  act(() => control.props.onChange(value));
 }
 
 function button(text: string) {
@@ -74,10 +77,10 @@ afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstu
 describe('appearance settings', () => {
   it('labels the system mode and icon dropdowns and cancels both choices together', () => {
     const { values, onOpenPreview, onModeSaved } = setup();
-    expect(select('显示模式').findAllByType('option').map(option => option.props.value)).toEqual(['system', 'light', 'dark']);
-    expect(select('文件和文件夹图标').findAllByType('option').some(option => (
-      option.props.value === MINIMAL_ICON_THEME_ID && option.children.includes('简约线条')
-    ))).toBe(true);
+    expect(select('显示模式').props.optionList).toEqual([
+      { value: 'system', label: '跟随系统' }, { value: 'light', label: '亮色' }, { value: 'dark', label: '暗色' },
+    ]);
+    expect(select('文件和文件夹图标').props.optionList).toContainEqual({ value: MINIMAL_ICON_THEME_ID, label: '简约线条' });
     act(() => button('主题预览').props.onClick());
     expect(onOpenPreview).toHaveBeenCalledOnce();
 
@@ -112,6 +115,20 @@ describe('appearance settings', () => {
     act(() => expect(theme.toggleTheme()).toBe('light'));
   });
 
+  it('keeps unavailable saved theme and icon IDs visible until the user selects replacements', () => {
+    setup();
+    act(() => {
+      const token = controls.preview({ ...controls.selection, colorThemeId: 'missing.theme', iconThemeId: 'missing.icons' });
+      controls.confirm(token);
+    });
+    expect(select('界面配色').props).toMatchObject({
+      value: 'missing.theme', optionList: expect.arrayContaining([{ value: 'missing.theme', label: '不可用的主题' }]),
+    });
+    expect(select('文件和文件夹图标').props).toMatchObject({
+      value: 'missing.icons', optionList: expect.arrayContaining([{ value: 'missing.icons', label: '不可用的图标包' }]),
+    });
+  });
+
   it('applies folder styles live, preserves file art, and restores the saved selection', () => {
     const { values, onModeSaved } = setup(
       <div id="icon-fixture">
@@ -130,8 +147,7 @@ describe('appearance settings', () => {
     const expectedFolderUrls = (mode: 'light' | 'dark', style: MinimalFolderStyle) =>
       ['folder-audio', 'folder-audio-open', 'folder-base'].map(asset => iconUrl(asset, mode, style));
     const iconSelectLabel = '文件和文件夹图标';
-    const options = select(iconSelectLabel).findAllByType('option')
-      .map(option => [option.props.value, option.children.join('')]);
+    const options = select(iconSelectLabel).props.optionList;
     const variants = [
       ['colored-outline', '简约线条 · 彩色描边'],
       ['soft-fill', '简约线条 · 描边加淡底'],
@@ -139,7 +155,7 @@ describe('appearance settings', () => {
       ['inner-tint', '简约线条 · 内沿淡底'],
     ] as const;
     for (const [style, name] of variants) {
-      expect(options).toContainEqual([MINIMAL_FOLDER_THEME_IDS[style], name]);
+      expect(options).toContainEqual({ value: MINIMAL_FOLDER_THEME_IDS[style], label: name });
     }
 
     choose(iconSelectLabel, MINIMAL_ICON_THEME_ID);

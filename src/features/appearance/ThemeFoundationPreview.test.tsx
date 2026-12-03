@@ -6,10 +6,10 @@ import { AppearanceControlContext, type AppearanceControls } from './appearance.
 import ThemeFoundationPreview from './ThemeFoundationPreview';
 
 // These controls are not involved in the appearance transaction under test.
+vi.mock('@/components/ui/compact-select', () => ({ CompactSelect: () => null }));
 vi.mock('@douyinfe/semi-ui', () => ({
   Button: ({ children }: { children: ReactNode }) => <button>{children}</button>,
   Checkbox: () => null,
-  Select: () => null,
   Switch: () => null,
   Divider: () => <hr />,
 }));

@@ -4,7 +4,7 @@ import FileLabelOpenSetting from '@/features/system-workspace/views/settings/Fil
 import BuiltInMenuSetting from '@/features/system-workspace/views/settings/BuiltInMenuSetting';
 import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
-import styled, { createGlobalStyle } from 'styled-components';
+import styled from 'styled-components';
 import { Typography, Divider, Switch, Button, Input, Toast } from '@douyinfe/semi-ui';
 import { IconChevronLeft } from '@douyinfe/semi-icons';
 import { useAuth } from '@/hooks/useAuth';
@@ -192,58 +192,6 @@ const SettingsWrapper = styled.div`
     background: var(--semi-color-fill-2);
   }
 
-  .language-select {
-    font-size: 11px;
-  }
-
-  .language-select.semi-select {
-    height: 30px;
-    max-height: 30px !important;
-    overflow: hidden !important;
-  }
-
-  .language-select.semi-select::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
-  .language-select.semi-select,
-  .language-select .semi-select-selection {
-    height: 30px;
-    min-height: 30px;
-    max-height: 30px;
-    font-size: 11px;
-  }
-
-  .language-select .semi-select-selection {
-    align-items: center;
-    overflow: hidden !important;
-    padding-top: 0;
-    padding-bottom: 0;
-  }
-
-  .language-select .semi-select-selection-placeholder,
-  .language-select .semi-select-selection-rendered,
-  .language-select .semi-select-selection-text,
-  .language-select .semi-select-selection span {
-    overflow: hidden !important;
-  }
-
-  .language-select .semi-select-selection-text {
-    max-height: none !important;
-    line-height: 30px;
-    white-space: nowrap;
-  }
-
-  .language-select .semi-select-selection-text::-webkit-scrollbar {
-    display: none;
-  }
-
-  .language-select .semi-select-arrow {
-    align-self: center;
-  }
-
   .chrome-bookmark-actions {
     width: auto;
   }
@@ -252,20 +200,6 @@ const SettingsWrapper = styled.div`
     width: 92px;
     flex: 0 0 92px;
     padding: 0 10px;
-  }
-`;
-
-const SettingsDropdownStyle = createGlobalStyle`
-  .settings-language-dropdown .semi-select-option {
-    min-height: 26px;
-    padding-top: 4px;
-    padding-bottom: 4px;
-    font-size: 11px;
-    line-height: 18px;
-  }
-
-  .settings-language-dropdown .semi-select-option-selected {
-    font-weight: 600;
   }
 `;
 
@@ -348,7 +282,6 @@ const Settings: React.FC = () => {
 
   return (
     <SettingsPageWrapper>
-      <SettingsDropdownStyle />
       <div className="top-drag-region" />
       <SettingsWrapper>
         <div className="settings-header">

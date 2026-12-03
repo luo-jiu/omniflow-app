@@ -1,10 +1,12 @@
 import React from 'react';
 import styled from 'styled-components';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Button, ColorPicker, Input, InputNumber, Select, Switch, TextArea, Toast } from '@douyinfe/semi-ui';
+import { Button, ColorPicker, Input, InputNumber, Switch, TextArea, Toast } from '@douyinfe/semi-ui';
 import { IconChevronLeft, IconDelete, IconEdit } from '@douyinfe/semi-icons';
 import OpaquePageContainer from '@/components/OpaquePageContainer';
 import { CompactModal } from '@/components/ui/compact-modal';
+import { CompactSelect } from '@/components/ui/compact-select';
+import { useWorkspaceModalHost } from '@/components/ui/use-workspace-modal-host';
 import { ThemeButton, ThemeSurface, ThemeText } from '@/components/ui/theme-foundation';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { fetchRepositories, type Library } from '@/features/file-explorer/services/file.api';
@@ -31,7 +33,7 @@ const Wrapper = styled.div<{ $embedded: boolean }>`
   .heading { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   h1 { margin: 0; font-size: 22px; line-height: 1.3; }
   .library-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-  .library-select { width: 240px; }
+  .library-select { max-width: 240px; }
   .back { width: 28px; height: 28px; padding: 0; }
   .empty { display: grid; place-content: center; flex: 1; color: var(--app-text-secondary); }
   [role=alert] { color: var(--app-danger-text); }
@@ -41,7 +43,7 @@ const Catalog = styled(ThemeSurface)`
   border: 1px solid var(--app-border); border-radius: 8px; overflow: hidden;
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--app-border); }
   .search { flex: 1; min-width: 160px; max-width: 360px; }
-  .category { width: 150px; }
+  .category { max-width: 150px; }
   .table-scroll { flex: 1; min-height: 180px; overflow: auto; }
   table { width: 100%; min-width: 610px; border-collapse: collapse; table-layout: fixed; }
   th { text-align: left; color: var(--app-text-secondary); font-weight: 500; background: var(--app-bg-raised); }
@@ -105,6 +107,7 @@ function LibraryTagCatalog({ libraryId }: { libraryId: number }) {
   const page = useLibraryTagPage({ libraryId, keyword, dimension });
   const [editor, setEditor] = React.useState<{ id?: number; form: LibraryTagPayload; baseline?: LibraryTagPayload } | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const editorHost = useWorkspaceModalHost(Boolean(editor), () => { if (!saving) setEditor(null); }, !saving);
   const [deleteTarget, setDeleteTarget] = React.useState<TagItem | null>(null);
   const [deleting, setDeleting] = React.useState(false);
   const [pending, setPending] = React.useState<Set<number>>(new Set());
@@ -180,7 +183,7 @@ function LibraryTagCatalog({ libraryId }: { libraryId: number }) {
       <div className="toolbar">
         <Input className="search" aria-label={t('tags.catalog.search')} placeholder={t('tags.catalog.search')} value={search} onChange={setSearch} showClear />
         <AccessibleLabel id={categoryFilterLabel}>{t('tags.catalog.filter')}</AccessibleLabel>
-        <Select className="category" aria-labelledby={categoryFilterLabel} inputProps={{ 'aria-labelledby': categoryFilterLabel }}
+        <CompactSelect className="category" aria-labelledby={categoryFilterLabel} inputProps={{ 'aria-labelledby': categoryFilterLabel }}
           value={dimension || undefined} placeholder={t('tags.catalog.allCategories')} showClear filter allowCreate
           optionList={dimensionOptions} onChange={value => setDimension(value ? String(value) : '')} />
         <ThemeButton $variant="outline" onClick={() => setEditor({ form: { ...DEFAULT_FORM, dimension: dimension || 'custom' } })}>{t('tags.catalog.create')}</ThemeButton>
@@ -215,14 +218,14 @@ function LibraryTagCatalog({ libraryId }: { libraryId: number }) {
         </div>
       </div>
     </Catalog>
-    <CompactModal width={560} title={t(editor?.id ? 'tags.editor.title' : 'tags.catalog.create')} visible={Boolean(editor)}
-      onCancel={() => { if (!saving) setEditor(null); }} onOk={() => void save()} confirmLoading={saving}
-      okText={t(editor?.id ? 'tags.editor.save' : 'tags.editor.create')} cancelText={t('common.cancel')} closeOnEsc={!saving} maskClosable={!saving}>
+    <CompactModal {...editorHost} width={560} title={t(editor?.id ? 'tags.editor.title' : 'tags.catalog.create')} visible={Boolean(editor)}
+      onOk={() => void save()} confirmLoading={saving}
+      okText={t(editor?.id ? 'tags.editor.save' : 'tags.editor.create')} cancelText={t('common.cancel')} maskClosable={!saving}>
       <Editor as="fieldset" disabled={saving}>
         <div className="grid">
           <label className="field"><span className="field-label">{t('tags.editor.name')}</span><Input aria-label={t('tags.editor.name')} value={form.name} maxLength={64} onChange={name => edit({ name })} placeholder={t('tags.editor.nameExample')} /></label>
           <div className="field"><span className="field-label" id={categoryEditorLabel}>{t('tags.editor.category')}</span>
-            <Select aria-labelledby={categoryEditorLabel} inputProps={{ 'aria-labelledby': categoryEditorLabel }} value={formDimension} filter allowCreate showClear
+            <CompactSelect aria-labelledby={categoryEditorLabel} inputProps={{ 'aria-labelledby': categoryEditorLabel }} value={formDimension} filter allowCreate showClear disabled={saving}
             optionList={formDimensionOptions}
             onChange={value => edit({ dimension: value ? String(value) : 'custom' })} placeholder={t('tags.editor.categoryPlaceholder')} /></div>
         </div>
@@ -236,7 +239,7 @@ function LibraryTagCatalog({ libraryId }: { libraryId: number }) {
               <span>{t(primary ? 'tags.editor.primaryColor' : 'tags.editor.textColor')}</span>
               <div className="color-row">
                 <Input aria-label={t(primary ? 'tags.editor.primaryColorInput' : 'tags.editor.textColorInput')} value={value} maxLength={9} placeholder={primary ? fallback : t('tags.editor.defaultTextColor')} onChange={color => edit({ [field]: color })} />
-                <ColorPicker usePopover popoverProps={{ trigger: 'click' }} alpha value={ColorPicker.colorStringToValue(safeColor(value, fallback))}
+                <ColorPicker usePopover popoverProps={{ trigger: 'click', getPopupContainer: editorHost.getPopupContainer }} alpha value={ColorPicker.colorStringToValue(safeColor(value, fallback))}
                   onChange={color => edit({ [field]: color.hex.toUpperCase() })} width={320} height={200}>
                   <button type="button" className="color-picker" style={{ backgroundColor: safeColor(value, fallback) }}
                     aria-label={t(primary ? 'tags.editor.pickPrimaryColor' : 'tags.editor.pickTextColor')} />
@@ -310,7 +313,7 @@ export default function TagManagement({ embedded = false, onBack }: TagManagemen
     <div className="heading"><ThemeButton className="back" $variant="quiet" aria-label={t('tags.library.back')} onClick={() => onBack ? onBack() : navigate('/settings')}><IconChevronLeft /></ThemeButton><h1>{t('shell.settings.tagManagement')}</h1></div>
     <div className="library-row">
       <AccessibleLabel id={libraryLabel}>{t('tags.library.choose')}</AccessibleLabel>
-      <Select className="library-select" aria-labelledby={libraryLabel} inputProps={{ 'aria-labelledby': libraryLabel }} value={libraryId}
+      <CompactSelect className="library-select" aria-labelledby={libraryLabel} inputProps={{ 'aria-labelledby': libraryLabel }} value={libraryId}
         loading={loading} placeholder={t('tags.library.choose')} filter
         optionList={libraryOptions} onChange={value => setLibraryId(Number(value) || undefined)} />
       {(moreLibraries || failure) && <ThemeButton $variant="quiet" disabled={loading} onClick={() => void loadMoreLibraries()}>{t(failure ? 'common.retry' : 'tags.library.more')}</ThemeButton>}

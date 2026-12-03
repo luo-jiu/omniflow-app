@@ -5,6 +5,7 @@ import { BOOKMARK_BAR_GAP, BOOKMARK_MORE_WIDTH } from '@/features/embedded-brows
 import {
   WORKSPACE_TOOLBAR_BUTTON_GAP as TOOLBAR_ACTION_GAP,
   workspaceToolbarIconButtonStyles,
+  workspaceToolbarSurfaceStyles,
 } from '@/components/ui/workspace-toolbar-styles';
 import {
   BOOKMARK_FONT_SIZE,
@@ -339,6 +340,7 @@ export const SidePanelFooter = styled.div`
 `;
 
 export const ContentArea = styled.div`
+  ${workspaceToolbarSurfaceStyles}
   /* Both surface adapters need to agree inside the right-hand workspace. */
   --app-bg: color-mix(
     in srgb,
@@ -480,11 +482,7 @@ export const ContentToolbar = styled.div`
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
 
   &.primary-content-toolbar {
-    background: color-mix(in srgb, var(--app-bg) 92%, var(--app-text));
-  }
-
-  body[theme-mode="dark"] &.primary-content-toolbar {
-    background: color-mix(in srgb, var(--app-bg) 84%, var(--app-text));
+    background: var(--app-workspace-toolbar-bg);
   }
 
   html[data-platform="windows"] &.primary-content-toolbar {

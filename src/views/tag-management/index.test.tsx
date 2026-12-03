@@ -1,5 +1,6 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { ApiResponseError } from '@/service/request/api-error';
 import { I18nProvider } from '@/shared/i18n/react';
 const mocks = vi.hoisted(() => ({ params: {} as { id?: string }, libraries: vi.fn(), query: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }));
@@ -8,10 +9,11 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({ fetchRepositories
 vi.mock('@/features/tag-management/services/tag.api', () => ({ queryLibraryTags: mocks.query, createLibraryTag: mocks.create, updateLibraryTag: mocks.update, deleteLibraryTag: mocks.remove }));
 vi.mock('@/components/ui/compact-modal', () => ({ CompactModal: ({ visible, children, ...props }: any) => visible ? <section data-editor {...props}>{children}</section> : null }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronLeft: () => null, IconDelete: () => null, IconEdit: () => null }));
-vi.mock('@douyinfe/semi-ui', () => {
+vi.mock('@douyinfe/semi-ui', async () => {
+  const { forwardRef } = await import('react');
   const Input = (props: any) => <input {...props} />;
   const ColorPicker = Object.assign((props: any) => <div data-color-picker {...props} />, { colorStringToValue: (value: string) => value });
-  return { Button: (props: any) => <button {...props} />, Input, InputNumber: Input, TextArea: Input, Select: (props: any) => <select {...props} />,
+  return { Button: (props: any) => <button {...props} />, Input, InputNumber: Input, TextArea: Input, Select: forwardRef(function Select() { return null; }),
     Switch: (props: any) => <input type="checkbox" {...props} />, ColorPicker, Toast: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } };
 });
 import TagManagement from './index';
@@ -29,7 +31,7 @@ describe('library tag management scope', () => {
   it('requires a deliberate library selection outside a library route', async () => {
     await act(async () => { renderer = TestRenderer.create(<TagManagement embedded />); });
     expect(mocks.query).not.toHaveBeenCalled();
-    await act(async () => renderer.root.findByType('select').props.onChange(4));
+    await act(async () => renderer.root.findByType(CompactSelect).props.onChange(4));
     expect(mocks.query.mock.calls[0][0]).toMatchObject({ libraryId: 4 });
   });
 
@@ -42,10 +44,29 @@ describe('library tag management scope', () => {
     const nameInput = renderer.root.findAllByType('input').find(input => input.props['aria-label'] === '标签名称')!;
     act(() => nameInput.props.onChange('旧库草稿'));
     expect(renderer.root.findAllByType('section')).toHaveLength(3);
-    await act(async () => renderer.root.findAllByType('select').find(select => select.props.placeholder === '选择资料库')!.props.onChange(4));
+    await act(async () => renderer.root.findAllByType(CompactSelect).find(select => select.props.placeholder === '选择资料库')!.props.onChange(4));
     expect(renderer.root.findAllByProps({ 'data-editor': true })).toHaveLength(0);
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.query.mock.calls[mocks.query.mock.calls.length - 1]?.[0]).toMatchObject({ libraryId: 4, cursor: undefined });
+  });
+  it('filters by a custom category, reuses it for new tags and clears each field independently', async () => {
+    mocks.params = { id: '3' };
+    await act(async () => { renderer = TestRenderer.create(<TagManagement embedded />); });
+    const filter = renderer.root.findAllByType(CompactSelect).find(select => select.props.className === 'category')!;
+    expect(filter.props).toMatchObject({ filter: true, allowCreate: true, showClear: true });
+    await act(async () => filter.props.onChange('field-notes'));
+    expect(mocks.query).toHaveBeenLastCalledWith(expect.objectContaining({ libraryId: 3, dimension: 'field-notes' }));
+    act(() => renderer.root.findAllByType('button').find(button => button.children.includes('新建标签'))!.props.onClick());
+    const category = renderer.root.findAllByType(CompactSelect).find(select => select.props.value === 'field-notes' && select !== filter)!;
+    expect(category.props).toMatchObject({ filter: true, allowCreate: true, showClear: true,
+      optionList: expect.arrayContaining([{ label: 'field-notes', value: 'field-notes' }]) });
+    act(() => category.props.onChange(undefined));
+    expect(category.props.value).toBe('custom');
+    expect(filter.props.value).toBe('field-notes');
+    act(() => renderer.root.findByProps({ 'data-editor': true }).props.onCancel());
+    await act(async () => filter.props.onChange(undefined));
+    expect(filter.props.value).toBeUndefined();
+    expect(mocks.query).toHaveBeenLastCalledWith(expect.objectContaining({ libraryId: 3, dimension: '' }));
   });
   it('submits only edited fields and uses an empty string to clear a description', async () => {
     mocks.params = { id: '3' };
@@ -55,7 +76,12 @@ describe('library tag management scope', () => {
     act(() => renderer.root.findAllByType('button').find(button => button.props['aria-label'] === '编辑 日语')!.props.onClick());
     act(() => renderer.root.findAllByType('input').find(input => input.props['aria-label'] === '标签主色')!.props.onChange('#445566'));
     act(() => renderer.root.findAllByType('input').find(input => input.props['aria-label'] === '标签说明')!.props.onChange(''));
-    await act(async () => renderer.root.findByProps({ 'data-editor': true }).props.onOk());
+    let finishSave!: () => void;
+    mocks.update.mockImplementationOnce(() => new Promise<void>(resolve => { finishSave = resolve; }));
+    act(() => renderer.root.findByProps({ 'data-editor': true }).props.onOk());
+    const category = renderer.root.findAllByType(CompactSelect).find(select => select.props.value === 'language')!;
+    expect(category.props.disabled).toBe(true);
+    await act(async () => finishSave());
     expect(mocks.update).toHaveBeenCalledWith(3, 8, { color: '#445566', description: '' });
     expect(mocks.create).not.toHaveBeenCalled();
   });
@@ -96,7 +122,7 @@ describe('library tag management scope', () => {
     await act(async () => renderer.update(app('en-US')));
     const field = (label: string) => renderer.root.findAllByType('input').find(input => input.props['aria-label'] === label)!;
     expect(field('Tag name').props.value).toBe('日语・原声');
-    expect(renderer.root.findAllByType('select').find(select => select.props.placeholder === 'Choose or enter a category')?.props)
+    expect(renderer.root.findAllByType(CompactSelect).find(select => select.props.placeholder === 'Choose or enter a category')?.props)
       .toMatchObject({ value: 'language', optionList: expect.arrayContaining([{ value: 'language', label: 'Language' }]) });
     expect(mocks.query).toHaveBeenCalledTimes(1);
     await act(async () => renderer.root.findByProps({ 'data-editor': true }).props.onOk());

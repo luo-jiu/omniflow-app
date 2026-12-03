@@ -1,5 +1,5 @@
 import { useI18n } from '@/shared/i18n/react';
-import { Select } from '@douyinfe/semi-ui';
+import { CompactSelect } from '@/components/ui/compact-select';
 import { useId } from 'react';
 import { setFileLabelOpenMode, useFileLabelOpenMode } from '@/features/file-labels/hooks/useFileLabelOpenMode';
 import { getAppPopupContainer } from '@/utils/popup-container';
@@ -22,14 +22,11 @@ export default function FileLabelOpenSetting() {
         <div id={title} className="setting-title">{t('shell.settings.tagOpen.title')}</div>
         <div id={description} className="setting-desc">{t(descriptions[mode])}</div>
       </div>
-      <Select
+      <CompactSelect
         aria-labelledby={title}
         aria-describedby={description}
         value={mode}
-        size="small"
-        style={{ width: 140, flexShrink: 0 }}
-        className="language-select"
-        dropdownClassName="settings-language-dropdown"
+        style={{ width: 'min(140px, 45%)', flexShrink: 0 }}
         getPopupContainer={getAppPopupContainer}
         optionList={[
           { value: 'view-default', label: t('shell.settings.tagOpen.view') },

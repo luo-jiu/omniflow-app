@@ -12,7 +12,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Select,
   Switch,
   Table,
   Tag,
@@ -34,6 +33,8 @@ import {
   type RoutingRule,
 } from '@/features/storage-config/services/storage-config.api';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { CompactSelect } from '@/components/ui/compact-select';
+import { useWorkspaceModalHost } from '@/components/ui/use-workspace-modal-host';
 
 const PROVIDER_TYPES = [
   { value: 'minio', name: 'storage.provider.minio' },
@@ -309,60 +310,15 @@ const StorageSettingsCompactModalStyle = createGlobalStyle`
 
   .storage-settings-compact-modal .semi-input-wrapper,
   .storage-settings-compact-modal .semi-input,
-  .storage-settings-compact-modal .semi-select,
-  .storage-settings-compact-modal .semi-select-selection,
   .storage-settings-compact-modal .semi-input-number,
   .storage-settings-compact-modal textarea {
     font-size: 12px;
   }
 
   .storage-settings-compact-modal .semi-input-wrapper,
-  .storage-settings-compact-modal .semi-select,
   .storage-settings-compact-modal .semi-input-number {
     height: 28px;
     min-height: 28px;
-  }
-
-  .storage-settings-compact-modal .semi-select {
-    max-height: 28px !important;
-    overflow: hidden !important;
-  }
-
-  .storage-settings-compact-modal .semi-select::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
-  .storage-settings-compact-modal .semi-select-selection {
-    height: 28px;
-    min-height: 28px;
-    max-height: 28px;
-    align-items: center;
-    overflow: hidden !important;
-    padding-top: 0;
-    padding-bottom: 0;
-  }
-
-  .storage-settings-compact-modal .semi-select-selection-placeholder,
-  .storage-settings-compact-modal .semi-select-selection-rendered,
-  .storage-settings-compact-modal .semi-select-selection-text,
-  .storage-settings-compact-modal .semi-select-selection span {
-    overflow: hidden !important;
-  }
-
-  .storage-settings-compact-modal .semi-select-selection-text {
-    max-height: none !important;
-    line-height: 28px;
-    white-space: nowrap;
-  }
-
-  .storage-settings-compact-modal .semi-select-selection-text::-webkit-scrollbar {
-    display: none;
-  }
-
-  .storage-settings-compact-modal .semi-select-arrow {
-    align-self: center;
   }
 `;
 
@@ -390,6 +346,8 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
 }) => {
   const { locale, t } = useI18n();
   const navigate = useNavigate();
+  const providerTypeLabel = React.useId();
+  const ruleTargetLabel = React.useId();
   const providerTypeOptions = PROVIDER_TYPES.map(({ value, name }) => ({ key: value, value, label: t(name) }));
   const quantity = getNumberFormatter(locale);
   function formatFileSize(bytes: number) {
@@ -423,6 +381,8 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
   const [ruleEditorSubmitting, setRuleEditorSubmitting] = React.useState(false);
   const [editingRuleIndex, setEditingRuleIndex] = React.useState<number | null>(null);
   const [ruleForm, setRuleForm] = React.useState<RuleFormState>(DEFAULT_RULE_FORM);
+  const providerEditorHost = useWorkspaceModalHost(providerEditorVisible, () => setProviderEditorVisible(false));
+  const ruleEditorHost = useWorkspaceModalHost(ruleEditorVisible, () => setRuleEditorVisible(false));
 
   const loadData = React.useCallback(async () => {
     setLoading(true);
@@ -644,8 +604,8 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
     }
   };
 
-  const providerAliases = React.useMemo(
-    () => providers.map(p => p.alias),
+  const providerOptions = React.useMemo(
+    () => providers.map(({ alias }) => ({ key: alias, value: alias, label: alias })),
     [providers],
   );
 
@@ -875,11 +835,11 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
 
         {/* Provider 编辑弹窗 */}
         <Modal
+          {...providerEditorHost}
           title={editingProviderAlias ? t('storage.provider.edit') : t('storage.provider.add')}
           visible={providerEditorVisible}
           okText={editingProviderAlias ? t('storage.action.save') : t('storage.action.add')}
           cancelText={t('common.cancel')}
-          onCancel={() => setProviderEditorVisible(false)}
           onOk={handleProviderSubmit}
           confirmLoading={providerEditorSubmitting}
           width={420}
@@ -902,9 +862,9 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
             )}
             <div className="form-row">
               <div className="form-field">
-                <span className="form-label">{t('storage.column.type')}</span>
-                <Select
-                  aria-label={t('storage.column.type')}
+                <span className="form-label" id={providerTypeLabel}>{t('storage.column.type')}</span>
+                <CompactSelect
+                  aria-labelledby={providerTypeLabel}
                   value={providerForm.type}
                   optionList={providerTypeOptions}
                   onChange={(v) => setProviderForm(prev => ({ ...prev, type: String(v) }))}
@@ -992,11 +952,11 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
 
         {/* 路由规则编辑弹窗 */}
         <Modal
+          {...ruleEditorHost}
           title={editingRuleIndex !== null ? t('storage.rule.edit') : t('storage.rule.add')}
           visible={ruleEditorVisible}
           okText={editingRuleIndex !== null ? t('storage.action.save') : t('storage.action.add')}
           cancelText={t('common.cancel')}
-          onCancel={() => setRuleEditorVisible(false)}
           onOk={handleRuleSubmit}
           confirmLoading={ruleEditorSubmitting}
           width={420}
@@ -1016,17 +976,14 @@ const StorageSettings: React.FC<StorageSettingsProps> = ({
               />
             </div>
             <div className="form-field">
-              <span className="form-label">{t('storage.column.target')}</span>
-              <Select
-                aria-label={t('storage.column.target')}
+              <span className="form-label" id={ruleTargetLabel}>{t('storage.column.target')}</span>
+              <CompactSelect
+                aria-labelledby={ruleTargetLabel}
                 value={ruleForm.targetProvider}
                 onChange={(v) => setRuleForm(prev => ({ ...prev, targetProvider: String(v) }))}
+                optionList={providerOptions}
                 placeholder={t('storage.placeholder.target')}
-              >
-                {providerAliases.map(alias => (
-                  <Select.Option key={alias} value={alias}>{alias}</Select.Option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="form-row">
               <div className="form-field">
