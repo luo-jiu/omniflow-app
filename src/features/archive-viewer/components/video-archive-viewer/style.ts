@@ -55,7 +55,7 @@ export const VideoArchiveViewerWrapper = styled.div`
     position: relative;
     display: flex;
     flex-direction: column;
-    border-radius: 8px;
+    border-radius: var(--app-radius-small);
     border: 1px solid;
     ${archiveCardSurfaceStyles}
     overflow: hidden;
@@ -69,6 +69,7 @@ export const VideoArchiveViewerWrapper = styled.div`
     position: relative;
     aspect-ratio: 16 / 9;
     overflow: hidden;
+    border-radius: var(--app-radius-small);
     background: var(--app-bg-elevated);
   }
 
@@ -256,7 +257,15 @@ export const VideoArchiveViewerWrapper = styled.div`
     aspect-ratio: 16 / 9;
     background: transparent;
 
-    > img, > video { object-fit: contain; }
+    > img {
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: 100%;
+      margin: auto;
+      border-radius: var(--app-radius-small);
+    }
+    > video { object-fit: contain; }
     .card-cover-fallback :is(img, .app-outline-icon) {
       width: 48%;
       height: 80%;

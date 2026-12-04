@@ -4,7 +4,7 @@ import { useI18n } from '@/shared/i18n/react';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import { ImagePreview } from '@douyinfe/semi-ui';
 import { Minus, Plus } from 'lucide-react';
-import styled from 'styled-components';
+import styled, { createGlobalStyle } from 'styled-components';
 import { getAppPopupContainer } from '@/utils/popup-container';
 import type { AgentAttachment, AgentAttachmentScope } from '@/shared/agent/agent-attachments';
 import { previewAgentAttachment } from '../services/agent.api';
@@ -12,6 +12,12 @@ import type { AgentComputerPointerPlan } from '../agent-computer-pointer-plan';
 import { createAgentComputerPointerPreview } from '../agent-computer-pointer-preview';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveComputerPointerAccent } from '@/shared/computer-use/pointer-appearance';
+
+const PreviewImageStyles = createGlobalStyle`
+  .agent-attachment-preview .semi-image-preview-image-img {
+    border-radius: var(--app-radius-small);
+  }
+`;
 
 const ZoomControls = styled.div`
   display: flex; align-items: center; gap: 12px; padding: 8px;
@@ -70,7 +76,8 @@ export default function AgentAttachmentPreview({ attachment, scope, sessionId, o
       onClose();
     }
   }, [onClose, workspaceActive]);
-  return <ImagePreview visible={workspaceActive} src={src ? [src] : []} disableDownload closeOnEsc maskClosable
+  return <><PreviewImageStyles /><ImagePreview visible={workspaceActive} src={src ? [src] : []} disableDownload closeOnEsc maskClosable
+    previewCls="agent-attachment-preview"
     previewStyle={{ backgroundColor: 'rgba(0, 0, 0, 0.7)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
       WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     getPopupContainer={getAppPopupContainer} onClose={onClose}
@@ -80,5 +87,5 @@ export default function AgentAttachmentPreview({ attachment, scope, sessionId, o
       <button type="button" aria-label={t('agent.attachment.zoomOutLabel')} title={t('agent.attachment.zoomOut')} disabled={zoom === min} onClick={onZoomOut}><Minus size={16} strokeWidth={1.25} /></button>
       <span>{getNumberFormatter(locale, { style: 'percent' }).format(zoom / 100)}</span>
       <button type="button" aria-label={t('agent.attachment.zoomInLabel')} title={t('agent.attachment.zoomIn')} disabled={zoom === max} onClick={onZoomIn}><Plus size={16} strokeWidth={1.25} /></button>
-    </ZoomControls>} />;
+    </ZoomControls>} /></>;
 }

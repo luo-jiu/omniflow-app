@@ -534,10 +534,12 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [active, inputFocused, inputWindow, cancelCropMode, cropMode, fallback]);
 
   useViewerZoomShortcuts(active && !cropMode, applyViewerZoomShortcut, true);
+  const imageScale = baseScale * zoom;
 
   return (
     <ImageViewerWrapper
       onContextMenu={handleContextMenu}
+      data-cropping={cropMode || undefined}
       className={`${imageUrl && !cropMode ? 'can-pan' : ''} ${isPanMode ? 'space-pan' : ''} ${isDragging ? 'is-panning' : ''}`}
     >
       <div
@@ -560,9 +562,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
             style={{
               width: naturalSize.width > 0 ? `${naturalSize.width}px` : undefined,
               height: naturalSize.height > 0 ? `${naturalSize.height}px` : undefined,
-              transform: `translate(${offset.x}px, ${offset.y}px) scale(${baseScale * zoom}) rotate(${-90 * rotateSteps}deg)`,
+              '--preview-image-scale': imageScale,
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${imageScale}) rotate(${-90 * rotateSteps}deg)`,
               transition: 'none'
-            }}
+            } as React.CSSProperties}
           />
         ) : previewPending ? null : (
           <div className="image-preview-placeholder" role="alert">{t(previewError ?? 'viewer.image.unavailable')}</div>

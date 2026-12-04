@@ -16,7 +16,7 @@ export const workspaceToolbarIconButtonStyles = css`
   width: ${WORKSPACE_TOOLBAR_BUTTON_SIZE}px;
   height: ${WORKSPACE_TOOLBAR_BUTTON_SIZE}px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--app-radius-medium);
   border: 1px solid transparent;
   background: transparent;
   color: var(--app-text-muted);

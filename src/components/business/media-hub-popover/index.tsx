@@ -73,6 +73,10 @@ const EntryRow = styled.div`
     overflow: hidden;
   }
 
+  .kind-icon:has(> .thumbnail) {
+    border-radius: var(--app-radius-small);
+  }
+
   .thumbnail {
     width: 100%;
     height: 100%;

@@ -55,7 +55,7 @@ export const ComicArchiveViewerWrapper = styled.div`
     position: relative;
     display: flex;
     flex-direction: column;
-    border-radius: 8px;
+    border-radius: var(--app-radius-small);
     border: 1px solid;
     ${archiveCardSurfaceStyles}
     box-shadow:
@@ -80,6 +80,7 @@ export const ComicArchiveViewerWrapper = styled.div`
   }
 
   .card-bg-image {
+    /* The full-card image and caption fade share the card's outer clip. */
     display: block;
     object-fit: cover;
     object-position: top center;

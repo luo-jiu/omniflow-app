@@ -1,4 +1,6 @@
 {
+  "common.view.list": "List view",
+  "common.view.compactGrid": "Compact grid",
   "common.cancel": "Cancel",
   "common.contextMenu": "Context menu",
   "common.closeTab": "Close tab",

@@ -1,4 +1,9 @@
 {
+  "media.qqMusic.scope": "Song scope",
+  "media.qqMusic.cached": "Local",
+  "media.qqMusic.cachedLabel": "Locally cached lyrics",
+  "media.qqMusic.all": "All",
+  "media.qqMusic.allLabel": "Entire music library",
   "media.tool.outputSaved": "{operation, select, merge {Merged audio and video saved locally.} transcode {Converted file saved locally.} hls {HLS download saved locally.} mpd {MPD download saved locally.} other {File saved locally.}}",
   "media.tool.mergeSave": "Merge and save",
   "media.tool.mergeImport": "Merge and import",

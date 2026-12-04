@@ -50,6 +50,5 @@ export const ThemeSelectableButton = styled.button.attrs(props => ({
   ${buttonLayoutStyles}
   color: var(--app-text);
   justify-content: flex-start;
-  border-radius: var(--app-radius-small);
   ${selectableItemStyles}
 `;

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import styled from 'styled-components';
 import OutlineIcon, { type OutlineIconName } from './outline-icon';
 import { focusVisibleStyles } from './theme-foundation-styles';
-import { floatingViewerDockSurfaceStyles } from './floating-viewer-dock-styles';
+import { floatingViewerDockBackdropStyles, floatingViewerDockSurfaceStyles } from './floating-viewer-dock-styles';
 
 const Dock = styled.div`
   ${floatingViewerDockSurfaceStyles}
@@ -81,6 +81,23 @@ const Dock = styled.div`
       min-height: 0;
     }
     .viewer-dock-actions { flex-direction: column; }
+  }
+
+  /* 在短浮栏中单独合成毛玻璃，保持前景 1px 分隔线清晰。 */
+  &:has([data-segmented-control][data-orientation='vertical']) {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      border-radius: inherit;
+      ${floatingViewerDockBackdropStyles}
+    }
   }
 `;
 

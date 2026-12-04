@@ -1883,8 +1883,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             });
           }}
           style={{
+            '--preview-image-scale': imageZoom,
             transform: `translate(${imageOffset.x}px, ${imageOffset.y}px) scale(${imageZoom}) rotate(${imageRotateSteps * 90}deg)`,
-          }}
+          } as React.CSSProperties}
         />
       ) : activeImageAttempt?.status === 'failed' ? (
         <button

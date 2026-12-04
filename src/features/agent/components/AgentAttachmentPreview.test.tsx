@@ -118,6 +118,7 @@ describe('Attachment image preview', () => {
     expect(createAgentComputerPointerPreview).not.toHaveBeenCalled();
     expect(preview.props.closeOnEsc).toBe(true);
     expect(preview.props.maskClosable).toBe(true);
+    expect(preview.props.previewCls).toBe('agent-attachment-preview');
     expect(preview.props.previewStyle.backdropFilter).toBe('blur(10px)');
     expect(preview.props.previewStyle.backgroundColor).toBe('rgba(0, 0, 0, 0.7)');
     expect(preview.props.previewStyle.filter).toBeUndefined();

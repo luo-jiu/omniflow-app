@@ -1,4 +1,6 @@
 {
+  "common.view.list": "列表",
+  "common.view.compactGrid": "紧凑网格",
   "common.cancel": "取消",
   "common.contextMenu": "上下文菜单",
   "common.closeTab": "关闭标签",

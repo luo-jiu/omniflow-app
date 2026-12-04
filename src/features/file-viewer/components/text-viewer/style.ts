@@ -163,7 +163,7 @@ export const TextViewerWrapper = styled.div`
     }
     pre code { padding: 0; background: transparent; }
     table { width: 100%; border-collapse: collapse; } th, td { padding: 7px 10px; border: 1px solid var(--app-border); text-align: left; }
-    img { max-width: 100%; height: auto; }
+    img { max-width: 100%; height: auto; border-radius: var(--app-radius-small); }
     a { color: var(--app-accent); }
     hr { border: 0; border-top: 1px solid var(--app-border); }
   }

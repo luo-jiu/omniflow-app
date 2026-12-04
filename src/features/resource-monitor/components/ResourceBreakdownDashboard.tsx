@@ -5,6 +5,7 @@ import { resourceDimensionLabel } from './resource-monitor-dimension-label';
 import React from 'react';
 import { Button, Empty } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import {
   IconAlertTriangle,
   IconArchive,
@@ -371,20 +372,18 @@ const ResourceBreakdownDashboard: React.FC<ResourceBreakdownDashboardProps> = ({
         <div className="composition-panel">
           <div className="panel-header composition-header">
             <span>{t('monitor.dashboard.composition')}</span>
-            <div className="mode-switch" role="tablist" aria-label={t('monitor.dashboard.dimensions')}>
+            <SegmentedControl className="mode-switch" role="tablist" aria-label={t('monitor.dashboard.dimensions')}>
               {COMPOSITION_MODES.map((item) => (
-                <button
+                <TextSegmentButton
                   aria-selected={compositionMode === item.key}
-                  className={compositionMode === item.key ? 'active' : ''}
                   key={item.key}
                   onClick={() => setCompositionMode(item.key)}
                   role="tab"
-                  type="button"
                 >
                   {t(item.label)}
-                </button>
+                </TextSegmentButton>
               ))}
-            </div>
+            </SegmentedControl>
           </div>
           <div className="composition-visual">
             <div className="chart-field" aria-busy={storageWaiting}>
@@ -741,40 +740,10 @@ const DashboardRoot = styled.div`
     padding-bottom: 5px;
   }
 
-  .mode-switch {
-    min-width: 0;
-    border: 1px solid color-mix(in srgb, var(--app-border) 82%, transparent);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--app-bg) 78%, transparent);
-    padding: 2px;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
-
   .mode-switch button {
-    min-width: 48px;
-    height: 22px;
-    border: 0;
-    border-radius: 6px;
-    padding: 0 7px;
-    color: var(--app-text-muted);
-    background: transparent;
-    cursor: pointer;
-    font: inherit;
+    min-height: 22px;
     font-size: 10px;
     line-height: 1;
-  }
-
-  .mode-switch button:hover {
-    color: var(--app-text);
-    background: color-mix(in srgb, var(--app-text-muted) 12%, transparent);
-  }
-
-  .mode-switch button.active {
-    color: var(--semi-color-primary);
-    background: color-mix(in srgb, var(--semi-color-primary) 16%, var(--app-bg-elevated));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--semi-color-primary) 20%, transparent);
   }
 
   .composition-visual {

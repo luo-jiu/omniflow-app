@@ -1,4 +1,9 @@
 {
+  "media.qqMusic.scope": "歌曲范围",
+  "media.qqMusic.cached": "本地",
+  "media.qqMusic.cachedLabel": "本地已有",
+  "media.qqMusic.all": "全部",
+  "media.qqMusic.allLabel": "全部曲库",
   "media.tool.outputSaved": "{operation, select, merge {音视频已合并并保存到本地。} transcode {文件已转换并保存到本地。} hls {HLS 下载已保存到本地。} mpd {MPD 下载已保存到本地。} other {文件已保存到本地。}}",
   "media.tool.mergeSave": "合并并保存",
   "media.tool.mergeImport": "合并并导入",

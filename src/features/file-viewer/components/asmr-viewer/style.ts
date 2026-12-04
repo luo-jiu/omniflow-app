@@ -43,7 +43,7 @@ export const AsmrViewerWrapper = styled.div`
     height: auto;
     max-height: none;
     align-self: flex-start;
-    border-radius: 8px;
+    border-radius: var(--app-radius-small);
     border: 1px solid var(--semi-color-border);
     background: var(--semi-color-fill-0);
     overflow: hidden;
@@ -592,7 +592,7 @@ export const AsmrViewerWrapper = styled.div`
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    border-radius: 5px;
+    border-radius: var(--app-radius-small);
     color: color-mix(in srgb, var(--semi-color-primary) 74%, var(--semi-color-text-1));
     background:
       linear-gradient(135deg, color-mix(in srgb, var(--semi-color-primary-light-default) 66%, var(--semi-color-bg-1)), var(--semi-color-fill-0));

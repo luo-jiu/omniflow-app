@@ -144,7 +144,7 @@ export const GalleryViewerWrapper = styled.div`
     width: 100%;
     aspect-ratio: 1 / 1;
     overflow: hidden;
-    border-radius: 8px;
+    border-radius: var(--app-radius-small);
     background:
       linear-gradient(135deg, rgba(65, 169, 255, 0.16), rgba(67, 207, 124, 0.14)),
       var(--semi-color-fill-0);
@@ -370,11 +370,17 @@ export const GalleryViewerWrapper = styled.div`
     max-width: min(100%, 1600px);
     max-height: 100%;
     object-fit: contain;
+    border-radius: calc(var(--app-radius-small) / var(--preview-image-scale, 1));
     transform-origin: center center;
     will-change: transform;
     user-select: none;
     pointer-events: none;
     transition: none;
+  }
+
+  .gallery-detail[data-cropping] .gallery-detail-image {
+    /* Crop mode exposes the full selectable image, including its corners. */
+    border-radius: 0;
   }
 
   .gallery-nav {

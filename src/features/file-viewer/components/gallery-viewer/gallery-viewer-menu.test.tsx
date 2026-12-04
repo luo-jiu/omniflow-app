@@ -219,10 +219,12 @@ it('renders preview actions below the media and returns to the grid from that fo
     currentTarget: { naturalWidth: 480, naturalHeight: 360 },
   }));
   act(() => footer.findByProps({ 'aria-label': '裁剪为副本' }).props.onClick());
+  expect(detail.props['data-cropping']).toBe(true);
   expect(media.findAllByProps({ className: 'image-crop-toolbar' })).toHaveLength(0);
   expect(media.findAllByProps({ className: 'image-crop-box' })).toHaveLength(1);
   expect(footer.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   act(() => footer.findByProps({ 'aria-label': '取消裁剪' }).props.onClick());
+  expect(detail.props['data-cropping']).toBeUndefined();
   expect(media.findAllByProps({ className: 'image-crop-box' })).toHaveLength(0);
   expect(footer.findByProps({ title: '缩放 100%' })).toBeDefined();
   act(() => footer.findByProps({ className: 'gallery-tool-button gallery-back-button' }).props.onClick());
@@ -335,6 +337,7 @@ it('pans a zoomed image without changing scale and releases the wheel listener w
   act(() => image.props.onLoad({ currentTarget: { naturalWidth: 480, naturalHeight: 360 } }));
 
   expect(scrollImage({ metaKey: true, deltaY: -20 }).defaultPrevented).toBe(true);
+  expect(image.props.style['--preview-image-scale']).toBeCloseTo(Math.exp(0.2));
   const footer = viewer.root.findByType('footer');
   expect(footer.findByProps({ title: '缩放 122%' })).toBeDefined();
   scrollImage({ deltaX: 12, deltaY: 18 });

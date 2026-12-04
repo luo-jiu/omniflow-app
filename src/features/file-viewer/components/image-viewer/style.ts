@@ -47,9 +47,14 @@ export const ImageViewerWrapper = styled.div`
     user-select: none;
     pointer-events: none;
     box-shadow: none;
-    border-radius: 0;
+    border-radius: calc(var(--app-radius-small) / var(--preview-image-scale, 1));
     transform-origin: center center;
     will-change: transform;
+  }
+
+  &[data-cropping] .viewer-image {
+    /* Crop mode exposes the full selectable image, including its corners. */
+    border-radius: 0;
   }
 
   .image-preview-placeholder {

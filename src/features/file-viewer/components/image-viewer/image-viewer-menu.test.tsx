@@ -73,6 +73,8 @@ it('assigns a rounded icon to each native action and uses the counterclockwise r
   expect(rotatedMenu.items).toContainEqual(expect.objectContaining({ key: 'crop', disabled: true }));
   await rotatedMenu.select('reset-view');
   expect(viewer.root.findByType('img').props.style.transform).toContain('rotate(0deg)');
+  await openMenu().select('crop');
+  expect(viewer.root.findByProps({ 'data-cropping': true })).toBeDefined();
 });
 
 it('cancels an open menu when the image link changes and copies only the current link', async () => {
@@ -109,6 +111,7 @@ it('pans on plain wheel input, pinches around the pointer, and preserves held dr
   expect(scrollImage({ ctrlKey: true, deltaY: -20 }).defaultPrevented).toBe(true);
   const pinched = readTransform();
   expect(pinched.scale).toBeCloseTo(Math.exp(0.2));
+  expect(viewer.root.findByType('img').props.style['--preview-image-scale']).toBe(pinched.scale);
   expect(pinched.x).toBeCloseTo(60 * (1 - pinched.scale));
   expect(pinched.y).toBeCloseTo(30 * (1 - pinched.scale));
 

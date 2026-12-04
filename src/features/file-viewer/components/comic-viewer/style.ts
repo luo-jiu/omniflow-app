@@ -46,6 +46,7 @@ export const ComicViewerWrapper = styled.div`
   .page-shell {
     position: relative;
     margin: 0 auto;
+    /* Continuous-scroll pages share an edge, so rounding would cut visible seams. */
     border-radius: 0;
     overflow: hidden;
     border: 0;

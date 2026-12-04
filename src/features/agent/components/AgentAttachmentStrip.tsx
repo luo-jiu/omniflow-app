@@ -18,10 +18,15 @@ const Strip = styled.div<{ $composer: boolean }>`
     border-radius: 8px; display: flex; align-items: center; gap: 8px;
     padding: 10px; overflow: hidden; background: var(--app-bg-elevated); color: var(--app-text-secondary); }
   .attachment[data-removable='true'][data-kind='file'] .attachment-visual { padding-right: 30px; }
-  .attachment[data-kind='image'] .attachment-visual { padding: 0; justify-content: center; }
+  .attachment[data-kind='image'] .attachment-visual {
+    padding: 0; justify-content: center; border-radius: var(--app-radius-small);
+  }
   .attachment-visual > svg { flex: none; color: var(--app-text-secondary); }
   .attachment-visual > svg * { color: inherit; }
-  img { width: 100%; height: 100%; object-fit: contain; }
+  .attachment-visual > img {
+    display: block; width: auto; height: auto; max-width: 100%; max-height: 100%;
+    border-radius: var(--app-radius-small);
+  }
   .attachment-name { display: block; min-width: 0; flex: 1; font-size: 12px; line-height: 18px;
     color: var(--app-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .attachment-remove { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border-radius: 50%;

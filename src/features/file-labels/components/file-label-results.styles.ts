@@ -228,13 +228,12 @@ export const ResultCard = styled.button`
 
 export const PreviewSlot = styled.span`
   ${fileIconPreviewStyles}
+  grid-template-rows: minmax(0, 1fr);
 
   .file-label-thumbnail {
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    min-height: 0;
-    object-fit: contain;
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: var(--app-radius-small);
   }
 
   .file-label-preview-icon {
@@ -265,7 +264,13 @@ export const ResultIconSlot = styled.span`
   width: 20px;
   height: 20px;
   flex: none;
-  .file-label-thumbnail, canvas { max-width: 20px; max-height: 20px; object-fit: contain; border-radius: 3px; }
+  .file-label-thumbnail, canvas {
+    max-width: 20px;
+    max-height: 20px;
+    object-fit: contain;
+    /* 3px preserves corner detail in this 20px slot. */
+    border-radius: 3px;
+  }
   .file-label-video-poster { display: grid; place-items: center; }
   .tree-file-type-icon { width: 16px; height: 16px; object-fit: contain; }
 `;

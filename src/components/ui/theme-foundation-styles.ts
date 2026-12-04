@@ -224,7 +224,7 @@ export const inputStyles = css`
   min-height: 28px;
   padding: 4px 8px;
   border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-small);
+  border-radius: var(--app-radius-medium);
   font: inherit;
   line-height: 1.4;
   ${inputAppearanceStyles}

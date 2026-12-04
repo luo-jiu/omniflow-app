@@ -1,12 +1,15 @@
-import type { ComponentProps } from 'react';
+import React, { type ComponentProps } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QQMusicLyricsSong } from '@/shared/qqmusic-lyrics/qqmusic-lyrics.types';
+import type { AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import ToolWorkspaceQQMusicLyrics from './ToolWorkspaceQQMusicLyrics';
 
-const mocks = vi.hoisted(() => ({ search: vi.fn() }));
+const mocks = vi.hoisted(() => ({ search: vi.fn(), status: vi.fn() }));
+const readable = { supported: true, cacheDatabaseFound: true, libraryDatabaseFound: true };
 vi.mock('./qqmusic-lyrics.service', () => ({
-  fetchQQMusicLyricsStatus: async () => ({ supported: true, cacheDatabaseFound: true, libraryDatabaseFound: true }),
+  fetchQQMusicLyricsStatus: mocks.status,
   fetchQQMusicStorageProviders: async () => ({ defaultProvider: '', providers: [] }),
   QQMusicLyricsClientError: class extends Error {},
   searchLocalQQMusicLyrics: mocks.search,
@@ -69,9 +72,15 @@ function pendingPage() {
   return { promise, resolve };
 }
 
-async function mount() {
+function tool(locale: AppLocale = 'zh-CN') {
+  return <I18nProvider locale={locale}>
+    <ToolWorkspaceQQMusicLyrics libraryId={3} rootNodeId={null} selectedTreeNode={null} />
+  </I18nProvider>;
+}
+
+async function mount(locale: AppLocale = 'zh-CN') {
   await act(async () => {
-    renderer = create(<ToolWorkspaceQQMusicLyrics libraryId={3} rootNodeId={null} selectedTreeNode={null} />, {
+    renderer = create(tool(locale), {
       createNodeMock: ({ props }) => {
         if (props.className === 'qq-results') return viewport;
         if (props.className === 'qq-page-end') return sentinel;
@@ -96,6 +105,7 @@ function renderedSongs() {
 beforeEach(() => {
   observers.length = 0;
   viewport.scrollTop = 0;
+  mocks.status.mockReset().mockResolvedValue(readable);
   mocks.search.mockReset().mockResolvedValueOnce(page(1));
   vi.stubGlobal('IntersectionObserver', PaginationObserver);
   vi.stubGlobal('window', { IntersectionObserver: PaginationObserver });
@@ -104,10 +114,61 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => renderer?.unmount());
   renderer = undefined;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
+it('uses a single pending status probe to load the first page after mount effects restart', async () => {
+  let resolveStatus!: (value: typeof readable) => void;
+  mocks.status.mockReturnValueOnce(new Promise<typeof readable>(resolve => { resolveStatus = resolve; }));
+  // The test renderer omits StrictMode's initial passive-effect replay. Restart
+  // every effect together, preserving component state and the in-flight IPC.
+  let generation = 0;
+  const originalEffect = React.useEffect;
+  vi.spyOn(React, 'useEffect').mockImplementation((setup, deps) => originalEffect(setup, deps && [...deps, generation]));
+  await mount();
+  generation++;
+  await act(async () => { renderer!.update(tool()); });
+  const beforeStatus = renderer!.root.findAllByProps({ className: 'qq-status-path' }).flatMap(label => label.children);
+  await act(async () => resolveStatus(readable));
+  expect(renderedSongs()).toHaveLength(50);
+  expect(beforeStatus).not.toContain('本地缓存不可用');
+  expect(mocks.status).toHaveBeenCalledTimes(1);
+  expect(mocks.search).toHaveBeenCalledTimes(1);
+  expect(renderer!.root.findAllByProps({ className: 'qq-loading' })).toHaveLength(0);
+});
+
+it.each(['read failure', 'missing cache'])('can refresh the first page after %s', async reason => {
+  if (reason === 'missing cache') mocks.status.mockResolvedValueOnce({ ...readable, cacheDatabaseFound: false });
+  else mocks.status.mockRejectedValueOnce(new Error('Fixture status failure'));
+  await mount();
+  expect(renderer!.root.findByProps({ className: 'qq-status-path' }).children).toEqual(['本地缓存不可用']);
+  expect(renderer!.root.findAllByProps({ className: 'qq-loading' })).toHaveLength(0);
+  expect(mocks.search).not.toHaveBeenCalled();
+  await act(async () => renderer!.root.findByProps({ 'aria-label': '刷新本地状态' }).props.onClick());
+  expect(renderedSongs()).toHaveLength(50);
+  expect(mocks.status).toHaveBeenCalledTimes(2);
+});
+
 describe('QQ Music lyrics scroll pagination', () => {
+  it('switches the real search scope using the English segment labels', async () => {
+    mocks.search.mockResolvedValueOnce(page(501, 1));
+    await mount('en-US');
+    const control = renderer!.root.find(node => node.type === 'div' && node.props['aria-label'] === 'Song scope');
+    expect(control.props).toMatchObject({ role: 'tablist', 'data-segmented-control': 'text' });
+    const [local, all] = control.findAllByType('button');
+    expect(local.children).toEqual(['Local']);
+    expect(all.children).toEqual(['All']);
+    expect(local.props).toMatchObject({ 'aria-label': 'Locally cached lyrics', 'aria-selected': true, type: 'button' });
+    expect(all.props['aria-label']).toBe('Entire music library');
+
+    await act(async () => all.props.onClick());
+    expect(all.props['aria-selected']).toBe(true);
+    expect(local.props['aria-selected']).toBe(false);
+    expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({ cachedOnly: false, offset: 0 }));
+    expect(renderedSongs()).toEqual(['歌曲 501']);
+  });
+
   it('loads once per pending page and advances by the raw result count when rows overlap', async () => {
     const pending = pendingPage();
     mocks.search.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(page(100, 1));

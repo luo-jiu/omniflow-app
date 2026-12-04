@@ -1,14 +1,18 @@
 import { css } from 'styled-components';
 import { interactiveItemStyles } from './theme-foundation-styles';
 
-/** 只共享气泡材质，播放器等复杂控件可保留自己的尺寸和布局。 */
-export const floatingViewerDockSurfaceStyles = css`
-  color: var(--app-text);
+export const floatingViewerDockBackdropStyles = css`
   background: color-mix(in srgb, var(--app-bg-popover) 70%, transparent);
-  border: 1px solid var(--app-border);
-  box-shadow: var(--app-shadow);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+`;
+
+/** 只共享气泡材质，播放器等复杂控件可保留自己的尺寸和布局。 */
+export const floatingViewerDockSurfaceStyles = css`
+  ${floatingViewerDockBackdropStyles}
+  color: var(--app-text);
+  border: 1px solid var(--app-border);
+  box-shadow: var(--app-shadow);
 `;
 
 export const floatingAudioDockButtonStyles = css`

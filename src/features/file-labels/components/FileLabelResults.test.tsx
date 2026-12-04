@@ -487,6 +487,7 @@ it('mounts the compact toolbar only for the active label view and restores a non
   await act(async () => { renderer!.update(render(true)); });
   expect(tree.findAllByType('header')).toHaveLength(0);
   expect(modeButtons()).toHaveLength(2);
+  expect(tree.find(node => node.type === 'span' && node.props['data-segmented-control'] === 'icon').props.role).toBe('group');
   expect(searchFields(tree)).toHaveLength(0);
   const mountedSearch = tree.findByType('input');
   expect(mountedSearch.props.tabIndex).toBe(-1);

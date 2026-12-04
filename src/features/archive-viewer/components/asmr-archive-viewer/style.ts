@@ -55,7 +55,7 @@ export const AsmrArchiveViewerWrapper = styled.div`
     position: relative;
     display: flex;
     flex-direction: column;
-    border-radius: 8px;
+    border-radius: var(--app-radius-small);
     border: 1px solid;
     ${archiveCardSurfaceStyles}
     box-shadow:
@@ -75,6 +75,7 @@ export const AsmrArchiveViewerWrapper = styled.div`
     min-height: 0;
     display: flex;
     overflow: hidden;
+    border-radius: var(--app-radius-small);
     border-bottom: 1px solid rgba(0, 0, 0, 0.08);
     background: transparent;
   }

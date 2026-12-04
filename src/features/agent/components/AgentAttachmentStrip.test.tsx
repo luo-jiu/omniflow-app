@@ -56,6 +56,10 @@ describe('Agent attachment presentation', () => {
       expect(css).toContain('overflow-x:auto');
       expect(css).toContain('text-overflow:ellipsis');
       expect(css).toContain('--app-scrollbar-thumb');
+      const imageRule = css.match(/\.attachment-visual\s*>\s*img\{([^}]+)/u)?.[1];
+      expect(imageRule).toContain('width:auto');
+      expect(imageRule).toContain('height:auto');
+      expect(imageRule).toContain('border-radius:var(--app-radius-small)');
     } finally { sheet.seal(); }
   });
 });

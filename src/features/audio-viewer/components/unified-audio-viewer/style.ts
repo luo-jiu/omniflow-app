@@ -273,7 +273,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     height: 32px;
     padding: 0;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--app-radius-small);
     background: transparent;
     cursor: pointer;
     overflow: hidden;
@@ -282,7 +282,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   .audio-cover {
     width: 100%;
     height: 100%;
-    border-radius: 5px;
+    border-radius: var(--app-radius-small);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -549,7 +549,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 5px;
+    border-radius: var(--app-radius-small);
     color: #fff;
     background: rgba(0, 0, 0, 0.42);
     font-size: 16px;
@@ -647,7 +647,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
     min-width: 0;
     min-height: 0;
     aspect-ratio: 1;
-    border-radius: 10px;
     font-size: 68px;
     box-shadow: 0 24px 58px rgba(0, 0, 0, 0.22);
   }

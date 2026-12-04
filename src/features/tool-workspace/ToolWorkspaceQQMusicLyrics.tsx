@@ -16,6 +16,7 @@ import CodeMirror from '@uiw/react-codemirror';
 import styled, { createGlobalStyle } from 'styled-components';
 
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import {
@@ -30,6 +31,7 @@ import {
   type TimedTextCue,
 } from '@/features/file-viewer/timed-text/subtitle';
 import { useTheme } from '@/hooks/useTheme';
+import { useI18n } from '@/shared/i18n/react';
 import type {
   QQMusicLyricsPreview,
   QQMusicLyricsSong,
@@ -204,46 +206,8 @@ const QQMusicLyricsWorkspace = styled.div`
     outline: none;
   }
 
-  .qq-search-scope-tabs {
-    min-width: 0;
-    padding: 2px;
-    border: 1px solid color-mix(in srgb, var(--app-border) 82%, transparent);
-    border-radius: 7px;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    background: color-mix(in srgb, var(--app-bg-elevated) 78%, transparent);
-  }
-
   .qq-search-scope-tabs button {
-    min-width: 36px;
-    height: 24px;
-    padding: 0 5px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--app-text-muted);
-    cursor: pointer;
-    font: inherit;
-    font-size: 12px;
     white-space: nowrap;
-  }
-
-  .qq-search-scope-tabs button:hover,
-  .qq-search-scope-tabs button:focus-visible {
-    color: var(--app-text);
-    background: color-mix(in srgb, var(--app-text-muted) 11%, transparent);
-  }
-
-  .qq-search-scope-tabs button:focus-visible {
-    outline: 1px solid var(--semi-color-primary);
-    outline-offset: -1px;
-  }
-
-  .qq-search-scope-tabs button.is-active {
-    color: var(--semi-color-primary);
-    background: color-mix(in srgb, var(--semi-color-primary) 15%, var(--app-bg-elevated));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--semi-color-primary) 18%, transparent);
   }
 
   .qq-search-scope-count {
@@ -846,8 +810,7 @@ const QQMusicLyricsWorkspace = styled.div`
     }
 
     .qq-search-scope-tabs button {
-      min-width: 30px;
-      padding-inline: 3px;
+      padding-inline: 8px;
     }
   }
 `;
@@ -1325,6 +1288,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   rootNodeId,
   selectedTreeNode,
 }) => {
+  const { t } = useI18n();
   const searchFormId = React.useId();
   const [status, setStatus] = React.useState<QQMusicLyricsStatus | null>(null);
   const [statusError, setStatusError] = React.useState('');
@@ -1381,7 +1345,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   const timelineListRef = React.useRef<HTMLDivElement | null>(null);
   const stageScrollRef = React.useRef<HTMLDivElement | null>(null);
   const lastFollowedCueRef = React.useRef<{ cueIndex: number; songId: number } | null>(null);
-  const statusRequestPendingRef = React.useRef(false);
+  const pendingStatusRef = React.useRef<Promise<QQMusicLyricsStatus | null> | null>(null);
   const initialListRequestedRef = React.useRef(false);
   const lastSearchRef = React.useRef({ query: '', scope: 'cached' as QQMusicLyricsSearchScope, singer: '' });
   const previewRequestRef = React.useRef(0);
@@ -1727,14 +1691,17 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
   }, [finishLyricsStageResize, previewMode]);
 
   const loadStatus = React.useCallback(async (requestAccess = false) => {
-    if (statusRequestPendingRef.current) return null;
+    if (requestAccess && pendingStatusRef.current) return null;
     const searchRequestId = searchRequestRef.current;
-    statusRequestPendingRef.current = true;
+    // An effect restarted while SQLite is opening must subscribe to the same
+    // probe. The departed effect's search generation no longer owns its result.
+    const pending = pendingStatusRef.current ?? Promise.resolve().then(
+      requestAccess ? requestQQMusicLyricsCacheAccess : fetchQQMusicLyricsStatus,
+    );
+    pendingStatusRef.current = pending;
     setCheckingStatus(true);
     try {
-      const nextStatus = requestAccess
-        ? await requestQQMusicLyricsCacheAccess()
-        : await fetchQQMusicLyricsStatus();
+      const nextStatus = await pending;
       if (searchRequestId !== searchRequestRef.current) return null;
       if (nextStatus) {
         setStatus(nextStatus);
@@ -1747,8 +1714,10 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
       else setStatusError(errorMessage(error));
       return null;
     } finally {
-      statusRequestPendingRef.current = false;
-      setCheckingStatus(false);
+      if (pendingStatusRef.current === pending) {
+        pendingStatusRef.current = null;
+        setCheckingStatus(false);
+      }
     }
   }, []);
 
@@ -1864,6 +1833,7 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
     previewRequestRef.current += 1;
     searchRequestRef.current += 1;
     searchPendingRef.current = false;
+    initialListRequestedRef.current = false;
     if (lyricsListPreviewFrameRef.current !== null) {
       cancelAnimationFrame(lyricsListPreviewFrameRef.current);
       lyricsListPreviewFrameRef.current = null;
@@ -2215,10 +2185,14 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
           <div className="header-desc">本机曲库与 QRC 逐字时间轴</div>
         </div>
         <div className="qq-status">
-          {statusReady ? <IconTickCircle aria-hidden="true" /> : <IconAlertCircle aria-hidden="true" />}
-          <span className="qq-status-path" title={status?.cacheDatabasePath || statusError}>
-            {statusReady ? 'QQMusicMac 本地缓存可用' : accessDenied ? '需要授权读取缓存' : '本地缓存不可用'}
-          </span>
+          {(status || statusError) && (
+            <>
+              {statusReady ? <IconTickCircle aria-hidden="true" /> : <IconAlertCircle aria-hidden="true" />}
+              <span className="qq-status-path" title={status?.cacheDatabasePath || statusError}>
+                {statusReady ? 'QQMusicMac 本地缓存可用' : accessDenied ? '需要授权读取缓存' : '本地缓存不可用'}
+              </span>
+            </>
+          )}
           <Button
             aria-label={statusReady ? '刷新曲库' : '刷新本地状态'}
             className="qq-icon-button"
@@ -2263,29 +2237,25 @@ const ToolWorkspaceQQMusicLyrics: React.FC<ToolWorkspaceQQMusicLyricsProps> = ({
               id={searchFormId}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!statusRequestPendingRef.current) void handleSearch({ recheckStatus: true });
+                if (!pendingStatusRef.current) void handleSearch({ recheckStatus: true });
               }}
             >
-              <div className="qq-search-scope-tabs" role="tablist" aria-label="歌曲范围">
-                <button
-                  aria-label="本地已有"
+              <SegmentedControl className="qq-search-scope-tabs" role="tablist" aria-label={t('media.qqMusic.scope')}>
+                <TextSegmentButton
+                  aria-label={t('media.qqMusic.cachedLabel')}
                   aria-selected={searchScope === 'cached'}
-                  className={searchScope === 'cached' ? 'is-active' : ''}
                   onClick={() => handleScopeChange('cached')}
                   role="tab"
-                  title="本地已有"
-                  type="button"
-                >本地</button>
-                <button
-                  aria-label="全部曲库"
+                  title={t('media.qqMusic.cachedLabel')}
+                >{t('media.qqMusic.cached')}</TextSegmentButton>
+                <TextSegmentButton
+                  aria-label={t('media.qqMusic.allLabel')}
                   aria-selected={searchScope === 'library'}
-                  className={searchScope === 'library' ? 'is-active' : ''}
                   onClick={() => handleScopeChange('library')}
                   role="tab"
-                  title="全部曲库"
-                  type="button"
-                >全部</button>
-              </div>
+                  title={t('media.qqMusic.allLabel')}
+                >{t('media.qqMusic.all')}</TextSegmentButton>
+              </SegmentedControl>
               <Input
                 aria-label="歌曲名"
                 placeholder="歌名"

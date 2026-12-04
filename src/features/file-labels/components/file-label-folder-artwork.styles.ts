@@ -21,6 +21,7 @@ export const MediaArtwork = styled.span`
     position: absolute;
     box-sizing: border-box;
   }
+  /* Cover pixels follow the enclosing book, sleeve, disc case, or cassette label. */
   img, .video-case video {
     display: block;
     inset: 0;
