@@ -134,14 +134,12 @@ function parseContentLength(responseHeaders: ResponseDetails['responseHeaders'])
   return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
-function inferStreamType(input: { mimeType?: string; resourceType: string; url: string }) {
+function inferStreamType(input: { mimeType?: string; url: string }) {
   if (input.mimeType?.startsWith('audio/')) return 'audio' as const
   if (input.mimeType?.startsWith('video/')) return 'video' as const
-  const url = input.url.toLowerCase()
-  if (/(^|[/_.-])audio([/_.-]|$)/.test(url)) return 'audio' as const
-  if (/(^|[/_.-])video([/_.-]|$)/.test(url) || input.resourceType === 'media') {
-    return 'video' as const
-  }
+  const pathname = URL.parse(input.url)?.pathname.toLowerCase() || ''
+  if (/(^|[/_.-])audio([/_.-]|$)/.test(pathname)) return 'audio' as const
+  if (/(^|[/_.-])video([/_.-]|$)/.test(pathname)) return 'video' as const
   return undefined
 }
 
@@ -160,11 +158,7 @@ function toMetadata(
     name: classification.name,
     resourceType: details.resourceType,
     statusCode: details.statusCode,
-    streamType: inferStreamType({
-      mimeType: classification.mimeType,
-      resourceType: details.resourceType,
-      url: classification.url,
-    }),
+    streamType: inferStreamType(classification),
     url: classification.url,
   }
 }

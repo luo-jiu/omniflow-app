@@ -48,6 +48,23 @@ describe('captured resource list', () => {
     expect(createManualMergePair([audio, track('buffer', 'video', 'film')])).toBeNull()
   })
 
+  it('defers roles for two distinct M4S files in the same tab until their content is inspected', () => {
+    const first = resource('one.M4S?token=signed', { mimeType: 'video/mp4' })
+    const second = resource('two', { ext: 'm4s', mimeType: 'video/mp4' })
+    expect(createManualMergePair([first, second])).toEqual({ networkTracks: [first, second] })
+    expect(createManualMergePair([second, first])).toEqual({ networkTracks: [second, first] })
+    const mimeOnly = resource('opaque', { mimeType: 'application/m4s' })
+    expect(createManualMergePair([first, mimeOnly])).toEqual({ networkTracks: [first, mimeOnly] })
+    for (const invalid of [
+      first, { ...second, tabId: 'other' }, { ...second, source: 'probe' as const },
+      { ...second, kind: 'manifest' as const }, { ...second, url: 'blob:movie' },
+      resource('play?file=two.m4s'),
+    ]) {
+      expect(createManualMergePair([first, invalid])).toBeNull()
+    }
+    expect(findMergeableResourcePair([first, second])).toBeNull()
+  })
+
   it('pairs exactly one audio and one video from the same known MediaSource', () => {
     const video = track('movie', 'video', 'player')
     const audio = track('sound', 'audio', 'player')

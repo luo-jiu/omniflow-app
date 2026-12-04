@@ -659,14 +659,7 @@ interface Window {
       ok: boolean;
       outputPath?: string;
     }>;
-    mergeCapturedMseResources: (tabId: string, payload: {
-      audioResourceId?: string;
-      ffmpegPath?: string;
-      outputDirectoryPath?: string;
-      suggestedFileName?: string;
-      useSystemSaveDialog?: boolean;
-      videoResourceId?: string;
-    }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
+    mergeCapturedMseResources: (tabId: string, payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserCapturedResourceMergePayload) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     transcodeCapturedResource: (tabId: string, payload: {
       ffmpegPath?: string;
       outputDirectoryPath?: string;

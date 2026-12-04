@@ -5,7 +5,7 @@ import {
   isMseCapturedResource,
   isPageContextManagedResource,
 } from '../model/embedded-browser-resource.presentation';
-import { formatResourceTitle } from '../model/embedded-browser-resource-display';
+import { formatResourceTitle, type CapturedMediaPair } from '../model/embedded-browser-resource-display';
 import {
   exportEmbeddedBrowserCapturedResource,
   downloadEmbeddedBrowserCapturedResource,
@@ -18,7 +18,7 @@ import {
   isHttpResource,
 } from './embedded-browser-resource-request';
 import { isHlsResource, saveHlsResourceWithFfmpeg } from './embedded-browser-resource-manifest-actions';
-import type { EmbeddedBrowserCapturedResource } from '../types';
+import type { EmbeddedBrowserCapturedResource, EmbeddedBrowserCapturedResourceMergePayload } from '../types';
 
 const t: Translate = (key, values) => getTranslator(getCurrentAppLanguage())(key, values);
 
@@ -176,14 +176,14 @@ type EmbeddedBrowserResourceOutputOptions = {
   useSystemSaveDialog?: boolean;
 };
 
-export async function mergeCapturedResources(resources: {
-  audio: EmbeddedBrowserCapturedResource;
-  video: EmbeddedBrowserCapturedResource;
-}, options?: EmbeddedBrowserResourceOutputOptions) {
-  const mergeResult = await mergeEmbeddedBrowserCapturedMseResources(resources.video.tabId, {
-    audioResourceId: resources.audio.id,
+export async function mergeCapturedResources(resources: CapturedMediaPair, options?: EmbeddedBrowserResourceOutputOptions) {
+  const tabId = 'networkTracks' in resources ? resources.networkTracks[0].tabId : resources.video.tabId;
+  const selection: EmbeddedBrowserCapturedResourceMergePayload = 'networkTracks' in resources
+    ? { networkTrackIds: [resources.networkTracks[0].id, resources.networkTracks[1].id] }
+    : { audioResourceId: resources.audio.id, videoResourceId: resources.video.id };
+  const mergeResult = await mergeEmbeddedBrowserCapturedMseResources(tabId, {
+    ...selection,
     outputDirectoryPath: options?.outputDirectoryPath,
-    videoResourceId: resources.video.id,
     useSystemSaveDialog: options?.useSystemSaveDialog,
   });
   if (mergeResult.cancelled) {

@@ -31,14 +31,7 @@ export type EmbeddedBrowserBounds = {
   height: number
 }
 
-export type EmbeddedBrowserCapturedResourceMergePayload = {
-  audioResourceId?: string
-  ffmpegPath?: string
-  outputDirectoryPath?: string
-  suggestedFileName?: string
-  useSystemSaveDialog?: boolean
-  videoResourceId?: string
-}
+export type { EmbeddedBrowserCapturedResourceMergePayload } from './embedded-browser/contracts/captured-resource'
 
 export type EmbeddedBrowserCapturedResourceMergeTrackPayload = {
   fileName?: string

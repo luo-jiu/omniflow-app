@@ -168,7 +168,7 @@ import type {
   ResourceStateChange,
   ResourceStateSnapshot,
 } from './embedded-browser/contracts/captured-resource'
-import { isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
+import { isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, isNetworkM4sPair, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
 import { BufferedLibraryExports, type BufferedLibraryTarget, type SavedBufferedTrack } from './embedded-browser/processing/buffered-library-export'
 import { mergeCapturedNetworkTracks } from './embedded-browser/processing/captured-network-track-merge'
 import type { ExternalToolKey } from './embedded-browser/integrations/external-tools'
@@ -1924,29 +1924,39 @@ export function createEmbeddedBrowserMainController(
     libraryTarget?: BufferedLibraryTarget,
   ): Promise<EmbeddedBrowserCapturedResourceMergeResponse> {
     const normalizedTabId = String(tabId || '').trim()
-    const audioResourceId = String(payload.audioResourceId || '').trim()
-    const videoResourceId = String(payload.videoResourceId || '').trim()
     const runtime = captureRuntime
     const snapshot = runtime?.getSnapshot(normalizedTabId)
     const tracks = snapshot?.status === 'active' ? snapshot.resources : []
-    const audioId = runtime?.resolvePageResourceId(normalizedTabId, audioResourceId) || audioResourceId
-    const videoId = runtime?.resolvePageResourceId(normalizedTabId, videoResourceId) || videoResourceId
-    const audio = tracks.find(track => track.id === audioId && track.kind === 'media' && getCapturedTrackRole(track) === 'audio')
-    const video = tracks.find(track => track.id === videoId && track.kind === 'media' && getCapturedTrackRole(track) === 'video')
-    const networkPair = audio?.source === 'network' && video?.source === 'network'
-      && /^https?:\/\//i.test(audio.url) && /^https?:\/\//i.test(video.url)
-    const bufferedPair = audio?.resourceType === 'mse-stream' && video?.resourceType === 'mse-stream'
-      && Boolean(audio.mseGroupId) && audio.mseGroupId === video.mseGroupId
-    if (!runtime || !audio || !video || (!networkPair && !bufferedPair)) {
-      return { error: '缺少要合并的音频或视频资源', ok: false }
+    const unordered = payload.networkTrackIds
+    if (unordered !== undefined && (!Array.isArray(unordered) || unordered.length !== 2
+      || payload.videoResourceId !== undefined || payload.audioResourceId !== undefined)) {
+      return { error: 'M4S_TRACKS_UNMATCHED', ok: false }
+    }
+    const [firstId, secondId] = unordered ?? [payload.videoResourceId, payload.audioResourceId].map(value => {
+      const id = String(value || '').trim()
+      return runtime?.resolvePageResourceId(normalizedTabId, id) || id
+    })
+    const first = tracks.find(track => track.id === firstId && track.kind === 'media')
+    const second = tracks.find(track => track.id === secondId && track.kind === 'media')
+    if (!runtime || !first || !second || first.id === second.id) {
+      return { error: unordered ? 'M4S_TRACKS_UNMATCHED' : '缺少要合并的音频或视频资源', ok: false }
+    }
+    const m4sPair = isNetworkM4sPair([first, second])
+    const orderedRoles = getCapturedTrackRole(first) === 'video' && getCapturedTrackRole(second) === 'audio'
+    const networkPair = m4sPair || (orderedRoles && first.source === 'network' && second.source === 'network'
+      && /^https?:\/\//i.test(first.url) && /^https?:\/\//i.test(second.url))
+    const bufferedPair = orderedRoles && first.resourceType === 'mse-stream' && second.resourceType === 'mse-stream'
+      && Boolean(first.mseGroupId) && first.mseGroupId === second.mseGroupId
+    if (unordered ? !m4sPair : !networkPair && !bufferedPair) {
+      return { error: unordered ? 'M4S_TRACKS_UNMATCHED' : '缺少要合并的音频或视频资源', ok: false }
     }
     const savedTracks: EmbeddedBrowserExtractedResourceFile[] = []
     try {
       const suggestedName = String(payload.suggestedFileName || '').trim()
       const captureName = bufferedPair && !suggestedName ? (await handleGetCatchToolkitState(normalizedTabId))?.currentFileName : ''
       const defaultFileName = suggestedName || deriveEmbeddedBrowserMergedFileName(
-          captureName || video.name || deriveEmbeddedBrowserDirectFileName(video.url, 'video'),
-          audio.name || deriveEmbeddedBrowserDirectFileName(audio.url, 'audio'),
+          captureName || first.name || deriveEmbeddedBrowserDirectFileName(first.url, 'video'),
+          second.name || deriveEmbeddedBrowserDirectFileName(second.url, 'audio'),
         )
       const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
@@ -1976,15 +1986,16 @@ export function createEmbeddedBrowserMainController(
           write: async (stagedPath) => {
             if (networkPair) {
               const merged = await mergeCapturedNetworkTracks({
-                access: runtime.access, audioId: audio.id, ffmpegPath: payload.ffmpegPath, outputPath: stagedPath,
+                ...(m4sPair ? { networkTrackIds: [first.id, second.id] as const } : { videoId: first.id, audioId: second.id }),
+                access: runtime.access, ffmpegPath: payload.ffmpegPath, outputPath: stagedPath,
                 signal, store: getEmbeddedBrowserStagedOutputLeaseStore(), tabId: normalizedTabId, taskId,
-                transfer: embeddedBrowserStreamingTransfer, videoId: video.id,
+                transfer: embeddedBrowserStreamingTransfer,
               })
               ffmpegPath = merged.ffmpegPath
               return
             }
-            const audioKey = runtime.resolvePageResourceKey(normalizedTabId, audio.id)
-            const videoKey = runtime.resolvePageResourceKey(normalizedTabId, video.id)
+            const audioKey = runtime.resolvePageResourceKey(normalizedTabId, second.id)
+            const videoKey = runtime.resolvePageResourceKey(normalizedTabId, first.id)
             if (!audioKey || !videoKey) throw new Error('MSE_CAPTURE_EXPIRED')
             const files = await withEmbeddedBrowserView(normalizedTabId, async view => {
               for (const key of [audioKey, videoKey]) {
@@ -2014,10 +2025,9 @@ export function createEmbeddedBrowserMainController(
         return { cancelled: true, ok: false }
       }
       runtimeLogger.warn('embedded browser resource merge failed', {
-        audioResourceId,
+        resourceIds: [firstId, secondId],
         error: error instanceof Error ? error.message : String(error),
         tabId: normalizedTabId,
-        videoResourceId,
       })
       return {
         error: error instanceof Error ? error.message : String(error),

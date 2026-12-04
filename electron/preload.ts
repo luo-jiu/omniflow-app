@@ -861,14 +861,8 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   resetPageStorageAndReload: (tabId: string) => ipcRenderer.invoke('embedded-browser:reset-page-storage', tabId),
   pickCatchMediaPlayer: (tabId: string, picking = true) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:pick-player', tabId, picking),
   restartCatchMediaCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:restart', tabId),
-  mergeCapturedMseResources: (tabId: string, payload: {
-    audioResourceId?: string;
-    ffmpegPath?: string;
-    outputDirectoryPath?: string;
-    suggestedFileName?: string;
-    useSystemSaveDialog?: boolean;
-    videoResourceId?: string;
-  }) => ipcRenderer.invoke('embedded-browser:resource:merge-mse', tabId, payload),
+  mergeCapturedMseResources: (tabId: string, payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserCapturedResourceMergePayload) =>
+    ipcRenderer.invoke('embedded-browser:resource:merge-mse', tabId, payload),
   transcodeCapturedResource: (tabId: string, payload: {
     ffmpegPath?: string;
     outputDirectoryPath?: string;

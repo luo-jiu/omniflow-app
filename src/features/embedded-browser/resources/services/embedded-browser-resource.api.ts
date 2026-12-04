@@ -3,6 +3,7 @@ import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import type {
   CaptureFeature,
+  EmbeddedBrowserCapturedResourceMergePayload,
   EmbeddedBrowserResourceStateChange,
   EmbeddedBrowserResourceStateSnapshot,
 } from '../types';
@@ -169,14 +170,7 @@ export async function previewEmbeddedBrowserCapturedResource(
 
 export async function mergeEmbeddedBrowserCapturedMseResources(
   tabId: string,
-  payload: {
-    audioResourceId?: string;
-    ffmpegPath?: string;
-    outputDirectoryPath?: string;
-    suggestedFileName?: string;
-    useSystemSaveDialog?: boolean;
-    videoResourceId?: string;
-  },
+  payload: EmbeddedBrowserCapturedResourceMergePayload,
 ) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.mergeCapturedMseResources(tabId, payload) as Promise<{

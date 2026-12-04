@@ -681,7 +681,9 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                       </Popover>
                     ) : null}
                     <span className={`merge-status ${mergePair ? 'ok' : ''}`}>
-                      {mergePair ? '已识别可合并音视频' : '未识别到可合并组合'}
+                      {mergePair && 'networkTracks' in mergePair
+                        ? t('capture.merge.inspectTracks')
+                        : t(mergePair ? 'capture.merge.pairReady' : 'capture.merge.noPair')}
                     </span>
                   </div>
                   <div className="action-cluster transcode-cluster">

@@ -111,6 +111,35 @@ function createHarness() {
 }
 
 describe('network.first-byte-long-response', () => {
+  it.each([
+    ['audio/mp4', 'audio'],
+    ['video/mp4', 'video'],
+    ['application/octet-stream', undefined],
+    ['application/m4s', undefined],
+  ] as const)('preserves ranged M4S metadata without inferring a track from the request destination (%s)', (mimeType, role) => {
+    const { store, webRequest } = createHarness()
+    const url = 'https://video.example/asset/123-1-30232.m4s?redirect=/audio/'
+    webRequest.sendHeaders!({
+      ...sendDetails(1, url),
+      resourceType: 'media',
+      requestHeaders: { Referer: 'https://page.example/', Range: 'bytes=0-1023' },
+    })
+    webRequest.responseStarted!({
+      ...responseDetails(1, url),
+      resourceType: 'media',
+      statusCode: 206,
+      responseHeaders: {
+        'Content-Type': [mimeType],
+        'Content-Length': ['1024'],
+        'Content-Range': ['bytes 0-1023/3200000'],
+      },
+    })
+    expect(store.getOwnedResource('tab-1', 'resource-1')).toMatchObject({
+      contentLength: 3200000, ext: 'm4s', kind: 'media', mimeType, statusCode: 206, streamType: role,
+      context: { headerNames: ['referer'] },
+    })
+  })
+
   it('excludes only the active tab-icon retry, while capturing a page request for the same asset', async () => {
     const { webRequest, changes } = createHarness()
     const url = new URL('https://page.example/cover.png')

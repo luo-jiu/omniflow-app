@@ -17,6 +17,7 @@ function resource(file: string, kind: EmbeddedBrowserCapturedResource['kind'] = 
 
 async function mount(resources: EmbeddedBrowserCapturedResource[], captureMode: EmbeddedBrowserResourceCaptureSnapshot['captureMode']) {
   const setCaptureFeature = vi.fn();
+  const onOpenMediaProcessing = vi.fn();
   let revision = 1;
   let notify: (change: EmbeddedBrowserResourceStateChange) => void;
   vi.stubGlobal('window', {
@@ -31,10 +32,13 @@ async function mount(resources: EmbeddedBrowserCapturedResource[], captureMode: 
     },
   });
   await act(async () => {
-    view = TestRenderer.create(<I18nProvider locale="en-US"><EmbeddedBrowserResourcePanel activeTabId={tabId} /></I18nProvider>);
+    view = TestRenderer.create(<I18nProvider locale="en-US">
+      <EmbeddedBrowserResourcePanel activeTabId={tabId} onOpenMediaProcessing={onOpenMediaProcessing} />
+    </I18nProvider>);
   });
   return {
     setCaptureFeature,
+    onOpenMediaProcessing,
     receive(row: EmbeddedBrowserCapturedResource) {
       act(() => notify({ type: 'upsert', tabId, revision: ++revision, incarnation: 1, resources: [row] }));
     },
@@ -73,6 +77,22 @@ it.each([true, false])('keeps list state and opens an existing buffer session wi
     expect(details().props.open).toBe(true);
   }
   expect(setCaptureFeature).not.toHaveBeenCalled();
+});
+
+it('opens the processing workspace for two selected M4S tracks with the same generic content type', async () => {
+  const tracks = ['43678044001-1-30232.m4s', '43678044001-1-100028.m4s'].map(file => ({
+    ...resource(file), mimeType: 'application/octet-stream', resourceType: 'media', statusCode: 206,
+  }));
+  const { onOpenMediaProcessing } = await mount(tracks, 'network');
+  act(() => view.root.findByProps({ 'aria-label': 'Select ' + tracks[1].id }).props.onChange());
+  expect(button('Process selected').props.disabled).toBe(true);
+  act(() => view.root.findByProps({ 'aria-label': 'Select ' + tracks[0].id }).props.onChange());
+  expect(button('Process selected').props.disabled).toBe(false);
+  expect(button('Merge selected').props.disabled).toBe(false);
+  act(() => button('Process selected').props.onClick());
+  expect(onOpenMediaProcessing).toHaveBeenCalledOnce();
+  expect(onOpenMediaProcessing.mock.calls[0][0].map((item: EmbeddedBrowserCapturedResource) => item.id).sort())
+    .toEqual(tracks.map(item => item.id).sort());
 });
 
 it('collapses existing segments when a playlist arrives, then respects a manual expansion as more results arrive', async () => {

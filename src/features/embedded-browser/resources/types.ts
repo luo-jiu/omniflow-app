@@ -4,6 +4,7 @@ export {
 } from '../../../../electron/service/embedded-browser/contracts/captured-resource';
 export type {
   CaptureFeature,
+  EmbeddedBrowserCapturedResourceMergePayload,
   ActiveResourceStateSnapshot as EmbeddedBrowserResourceCaptureSnapshot,
   CapturedResourceKind as EmbeddedBrowserCapturedResourceKind,
   CapturedResourceProjection as EmbeddedBrowserCapturedResource,

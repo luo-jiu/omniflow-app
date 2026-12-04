@@ -1,11 +1,14 @@
-import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
-import { findMergeableResourcePair } from './embedded-browser-resource.presentation';
+import { getCapturedTrackRole, isNetworkM4sPair } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import { findMergeableResourcePair, type EmbeddedBrowserMergeableResourcePair } from './embedded-browser-resource.presentation';
 import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
 export function formatCaptureProcessingError(message: string | undefined, locale: AppLocale, fallback: string) {
   if (message === 'MSE_CAPTURE_EXPIRED') return getTranslator(locale)('capture.toolkit.sourceExpired');
   if (message === 'MSE_MULTIPLE_INITIALIZATIONS') return getTranslator(locale)('capture.toolkit.multipleSegments');
+  if (message === 'M4S_FFPROBE_REQUIRED') return getTranslator(locale)('capture.merge.probeRequired');
+  if (message === 'M4S_TRACKS_UNMATCHED') return getTranslator(locale)('capture.merge.tracksUnmatched');
+  if (message === 'NETWORK_TRACK_INCOMPLETE') return getTranslator(locale)('capture.merge.incomplete');
   return (locale === 'zh-CN' && message) || fallback;
 }
 
@@ -82,11 +85,16 @@ export function getResourceExtensionFilterKey(resource: EmbeddedBrowserCapturedR
   return resource.kind || 'other';
 }
 
-export function createManualMergePair(resources: EmbeddedBrowserCapturedResource[]) {
+export type CapturedMediaPair = EmbeddedBrowserMergeableResourcePair | {
+  networkTracks: readonly [EmbeddedBrowserCapturedResource, EmbeddedBrowserCapturedResource];
+};
+
+export function createManualMergePair(resources: EmbeddedBrowserCapturedResource[]): CapturedMediaPair | null {
   if (resources.length !== 2) return null;
   const [first, second] = resources;
   if (first.tabId !== second.tabId || first.id === second.id) return null;
   if (first.source === 'probe' || second.source === 'probe') return findMergeableResourcePair(resources);
+  if (isNetworkM4sPair(resources)) return { networkTracks: [first, second] };
   if (!resources.every(resource => resource.kind === 'media' && /^https?:\/\//i.test(resource.url))) return null;
   const firstRole = getCapturedTrackRole(first);
   const secondRole = getCapturedTrackRole(second);
