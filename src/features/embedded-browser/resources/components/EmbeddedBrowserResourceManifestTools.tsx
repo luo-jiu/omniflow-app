@@ -49,7 +49,14 @@ type MpdAnalysisState = {
   saveLoading?: boolean
 }
 
+export type HlsSidebarControls = {
+  selection?: HlsMediaSelection
+  onSelect: (selection: HlsMediaSelection) => void
+  onSaveStart: () => () => void
+}
+
 type EmbeddedBrowserResourceManifestToolsProps = {
+  hlsControls?: HlsSidebarControls
   expanded: boolean
   previewActive: boolean
   onOpenHlsDownloadWorkspace?: (
@@ -68,7 +75,7 @@ type EmbeddedBrowserResourceManifestToolsProps = {
 }
 
 const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceManifestToolsProps> = ({
-  expanded, previewActive,
+  expanded, previewActive, hlsControls,
   onOpenHlsDownloadWorkspace,
   onOpenMpdDownloadWorkspace,
   resource,
@@ -81,7 +88,9 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
   const canAnalyzeHls = isHlsResource(resource);
   const canAnalyzeMpd = isMpdResource(resource);
 
-  const [selection, setSelection] = React.useState<HlsMediaSelection>({});
+  const [localSelection, setLocalSelection] = React.useState<HlsMediaSelection>({});
+  const selection = hlsControls?.selection ?? localSelection;
+  const setSelection = hlsControls?.onSelect ?? setLocalSelection;
   const pending = React.useRef<ReturnType<typeof analyzeHlsResource>>();
   const mounted = React.useRef(true);
   React.useEffect(() => {
@@ -191,6 +200,7 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
       ...previous,
       saveLoading: true,
     }));
+    const finish = hlsControls?.onSaveStart();
     void saveHlsResourceWithFfmpeg(resource, selection)
       .then((result) => {
         if (result.cancelled) {
@@ -199,15 +209,16 @@ const EmbeddedBrowserResourceManifestTools: React.FC<EmbeddedBrowserResourceMani
         Toast.success(getTranslator(getCurrentAppLanguage())('capture.manifest.savedHls'));
       })
       .catch((error: any) => {
-        Toast.error((getCurrentAppLanguage() === 'zh-CN' && error?.message) || getTranslator(getCurrentAppLanguage())('capture.manifest.saveHlsFailed'));
+        Toast.error(error?.message || getTranslator(getCurrentAppLanguage())('capture.manifest.saveHlsFailed'));
       })
       .finally(() => {
+        finish?.();
         setHlsAnalysis((previous) => ({
           ...previous,
           saveLoading: false,
         }));
       });
-  }, [Toast, resource, selection]);
+  }, [Toast, hlsControls, resource, selection]);
 
   const handleSaveMpd = React.useCallback(() => {
     setMpdAnalysis((previous) => ({

@@ -279,7 +279,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - 默认捕捉规则会识别常见媒体、manifest、key、图片和字幕 / 歌词资源；字幕 / 歌词包含 `vtt/srt/ass/ssa/ttml/lrc/qrc/krc/yrc/trc/ksc/sbv/dfxp/smi/sami/scc/stl/sub/idx/sup/lyric/lyrics/webvtt` 等扩展名，并覆盖常见 VTT、SRT、ASS、SSA、SubRip、TTML MIME
 - renderer 里的 `useEmbeddedBrowserResources` 再按 `tabId` 聚合成 snapshot
 - 当前页面资源面板只读“活动 tab 的快照”
-- 普通资源列表展示当前标签的网络与深搜发现，HLS 清单位于前面。用户在更多操作中启用列表筛选。展开清单读取描述，点击预览才加载媒体分片。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
+- 普通资源列表展示当前标签的网络与深搜发现，HLS 清单位于前面。网页图片和 TS 分片在展示层默认隐藏，更多操作可分别切换显示。图片开关按捕获类型判断，同一图片后缀的播放清单及音视频仍遵循各自的展示规则。分片仍按原始 URL 在主进程匹配捕获请求，供 HLS 预览和下载使用。用户在更多操作中启用列表筛选。展开清单读取描述，点击预览才加载媒体分片。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
 - 资源面板的筛选正则和“筛除同名同大小”开关是 renderer 本地偏好，分别持久化在 `embedded-browser:resource-filter-regex` 和 `embedded-browser:resource-dedupe-same-name`，不改变 main 侧捕捉快照
 
 #### 页面运行时歌词提取经验

@@ -7,7 +7,7 @@ import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-wi
 import { Popover } from '@douyinfe/semi-ui';
 import React from 'react';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
-import EmbeddedBrowserResourceManifestTools from './EmbeddedBrowserResourceManifestTools';
+import EmbeddedBrowserResourceManifestTools, { type HlsSidebarControls } from './EmbeddedBrowserResourceManifestTools';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
@@ -54,6 +54,7 @@ const resourceLabels = {
 } as const;
 
 type EmbeddedBrowserResourceCardProps = {
+  hlsControls?: HlsSidebarControls
   externalToolOptions?: EmbeddedBrowserExternalToolOption[]
   expanded: boolean
   previewActive?: boolean
@@ -82,6 +83,7 @@ type EmbeddedBrowserResourceCardProps = {
 
 const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = ({
   externalToolOptions = [],
+  hlsControls,
   expanded,
   previewActive,
   onPreviewActiveChange,
@@ -201,6 +203,7 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
         }}>
         <summary>{t('capture.card.details')}</summary>
         {!linkOnly && <EmbeddedBrowserResourceManifestTools
+          hlsControls={hlsControls}
           expanded={expanded}
           previewActive={playing && expanded}
           onOpenHlsDownloadWorkspace={onOpenHlsDownloadWorkspace}

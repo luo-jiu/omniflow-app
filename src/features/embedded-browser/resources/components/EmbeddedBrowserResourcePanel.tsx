@@ -10,6 +10,8 @@ import PanelShell from './EmbeddedBrowserResourcePanel.styles';
 import EmbeddedBrowserCatchToolkitCard from './EmbeddedBrowserCatchToolkitCard';
 import EmbeddedBrowserResourceBulkBar from './EmbeddedBrowserResourceBulkBar';
 import EmbeddedBrowserResourceCard from './EmbeddedBrowserResourceCard';
+import EmbeddedBrowserHlsDownloads from './EmbeddedBrowserHlsDownloads';
+import { isHlsResource } from '../services/embedded-browser-resource-manifest-actions';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
 import type {
   EmbeddedBrowserHlsDownloadPlan,
@@ -31,6 +33,7 @@ import {
 import {
   createEmbeddedBrowserResourceSections,
   isMseCapturedResource,
+  isTransportStreamResource,
   type EmbeddedBrowserResourceSection,
 } from '../model/embedded-browser-resource.presentation';
 import {
@@ -68,12 +71,18 @@ type CaptureAction = 'network' | 'buffered' | 'search' | 'clear' | 'cache' | 're
 
 const RESOURCE_FILTER_STORAGE_KEY = 'embedded-browser:resource-filter-regex';
 const RESOURCE_DEDUPE_SAME_NAME_STORAGE_KEY = 'embedded-browser:resource-dedupe-same-name';
-const LEGACY_DEFAULT_MEDIA_RESOURCE_REGEX = String.raw`(blob:|key|base64key|\.((m3u8|m3u|mpd|m4s|mp4|m4v|m4a|mp3|aac|flac|wav|ogg|oga|ogv|webm|mkv|mov|avi|ts|flv|hlv|f4v|wma|mpeg|wmv|asf|movie|divx|mpeg4|vid|weba|opus|acc|3gp|vtt|srt))(?:$|[?#]))`;
-const DEFAULT_MEDIA_RESOURCE_REGEX = String.raw`(blob:|key|base64key|\.((m3u8|m3u|mpd|m4s|mp4|m4v|m4a|mp3|aac|flac|wav|ogg|oga|ogv|webm|mkv|mov|avi|ts|flv|hlv|f4v|wma|mpeg|wmv|asf|movie|divx|mpeg4|vid|weba|opus|acc|3gp|vtt|srt|ass|ssa|ttml|lrc|qrc|krc|yrc|trc|ksc|sbv|dfxp|smi|sami|scc|stl|sub|idx|sup|lyric|lyrics|webvtt))(?:$|[?#]))`;
+const RESOURCE_SHOW_IMAGES_STORAGE_KEY = 'embedded-browser:resource-show-images';
+const RESOURCE_SHOW_TS_STORAGE_KEY = 'embedded-browser:resource-show-ts';
+const legacyMediaExtensions = 'm3u8|m3u|mpd|m4s|mp4|m4v|m4a|mp3|aac|flac|wav|ogg|oga|ogv|webm|mkv|mov|avi|ts|flv|hlv|f4v|wma|mpeg|wmv|asf|movie|divx|mpeg4|vid|weba|opus|acc|3gp|vtt|srt';
+const mediaExtensions = legacyMediaExtensions + '|ass|ssa|ttml|lrc|qrc|krc|yrc|trc|ksc|sbv|dfxp|smi|sami|scc|stl|sub|idx|sup|lyric|lyrics|webvtt';
+const LEGACY_DEFAULT_MEDIA_RESOURCE_REGEX = String.raw`(blob:|key|base64key|\.((${legacyMediaExtensions}))(?:$|[?#]))`;
+const PREVIOUS_MEDIA_RESOURCE_REGEX = String.raw`(blob:|key|base64key|\.((${mediaExtensions}))(?:$|[?#]))`;
+// The searchable fields are newline-delimited. A playlist may also be identifiable only by its MIME type.
+const DEFAULT_MEDIA_RESOURCE_REGEX = String.raw`(blob:|key|base64key|\.(${mediaExtensions})(?=$|[?#\n])|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|mpegurl|octet-stream-m3u8)(?=[;\s]|$))`;
 
 function loadResourceFilterDraft() {
   const value = window.localStorage.getItem(RESOURCE_FILTER_STORAGE_KEY);
-  if (value === LEGACY_DEFAULT_MEDIA_RESOURCE_REGEX) {
+  if (value === LEGACY_DEFAULT_MEDIA_RESOURCE_REGEX || value === PREVIOUS_MEDIA_RESOURCE_REGEX) {
     window.localStorage.setItem(RESOURCE_FILTER_STORAGE_KEY, DEFAULT_MEDIA_RESOURCE_REGEX);
     return DEFAULT_MEDIA_RESOURCE_REGEX;
   }
@@ -86,7 +95,8 @@ function loadDedupeSameName() {
 
 function getSameNameDedupeKey(resource: EmbeddedBrowserCapturedResource) {
   const size = resource.contentLength || 0;
-  if (size <= 0) {
+  // Playlists for distinct renditions can have the same filename and response length.
+  if (resource.kind === 'manifest' || size <= 0) {
     return `${resource.source}::${resource.id}`;
   }
   return [
@@ -181,9 +191,47 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     startDeepCapture,
     stopCapture,
   } = useEmbeddedBrowserResources(activeTabId);
-  const resources = React.useMemo(() => capturedResources.filter(item => !isMseCapturedResource(item)), [capturedResources]);
+  const [showTs, setShowTs] = React.useState(() => window.localStorage.getItem(RESOURCE_SHOW_TS_STORAGE_KEY) === 'true');
+  const [showImages, setShowImages] = React.useState(() => window.localStorage.getItem(RESOURCE_SHOW_IMAGES_STORAGE_KEY) === 'true');
+  const regularResources = React.useMemo(() => capturedResources.filter(item => !isMseCapturedResource(item)), [capturedResources]);
+  const { resources, hiddenImages, hiddenTs } = React.useMemo(() => {
+    const visible: EmbeddedBrowserCapturedResource[] = [];
+    let hiddenImages = 0;
+    let hiddenTs = 0;
+    for (const resource of regularResources) {
+      if (!showImages && resource.kind === 'image') hiddenImages++;
+      else if (!showTs && isTransportStreamResource(resource)) hiddenTs++;
+      else visible.push(resource);
+    }
+    return { resources: visible, hiddenImages, hiddenTs };
+  }, [regularResources, showImages, showTs]);
   const bufferedTracks = React.useMemo(() => capturedResources.filter(isMseCapturedResource), [capturedResources]);
-  const [view, setView] = React.useState<'resources' | 'buffered'>('resources');
+  const [view, setView] = React.useState<'resources' | 'buffered' | 'downloads'>('resources');
+  const [downloadCount, setDownloadCount] = React.useState(0);
+  const [batchBusy, setBatchBusy] = React.useState(false);
+  const [hlsSelections, setHlsSelections] = React.useState(() => new Map<string, HlsMediaSelection>());
+  const pendingDownload = React.useRef<{ tabId: string | null }>();
+  React.useEffect(() => {
+    setView(previous => previous === 'downloads' ? 'resources' : previous);
+    pendingDownload.current = undefined;
+  }, [activeTabId]);
+  const beginHlsSave = React.useCallback(() => {
+    const operation = { tabId: activeTabId };
+    pendingDownload.current = operation;
+    return () => { if (pendingDownload.current === operation) pendingDownload.current = undefined; };
+  }, [activeTabId]);
+  const showStartedDownload = React.useCallback((tabId: string) => {
+    if (pendingDownload.current?.tabId === tabId) {
+      pendingDownload.current = undefined;
+      setView('downloads');
+      setPreviewId(null);
+    }
+  }, []);
+  React.useEffect(() => {
+    const ids = new Set(resources.map(resource => resource.id));
+    setHlsSelections(previous => Array.from(previous.keys()).some(id => !ids.has(id))
+      ? new Map(Array.from(previous).filter(([id]) => ids.has(id))) : previous);
+  }, [resources]);
   const [previewId, setPreviewId] = React.useState<string | null>(null);
   const [showOptions, setShowOptions] = React.useState(false);
   const optionsId = React.useId();
@@ -196,6 +244,14 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const [expandedResourceIds, setExpandedResourceIds] = React.useState<string[]>([]);
   const [manualMergeSelectedIds, setManualMergeSelectedIds] = React.useState<string[]>([]);
   const [externalToolOptions, setExternalToolOptions] = React.useState<EmbeddedBrowserExternalToolOption[]>([])
+
+  React.useEffect(() => {
+    window.localStorage.setItem(RESOURCE_SHOW_TS_STORAGE_KEY, String(showTs));
+  }, [showTs]);
+
+  React.useEffect(() => {
+    window.localStorage.setItem(RESOURCE_SHOW_IMAGES_STORAGE_KEY, String(showImages));
+  }, [showImages]);
 
   React.useEffect(() => {
     window.localStorage.setItem(RESOURCE_FILTER_STORAGE_KEY, filterDraft);
@@ -276,15 +332,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       const key = getResourceExtensionFilterKey(resource);
       optionCounts.set(key, (optionCounts.get(key) || 0) + 1);
     });
-    return Array.from(optionCounts.entries())
-      .sort(([leftKey, leftCount], [rightKey, rightCount]) => {
-        const countDelta = rightCount - leftCount;
-        if (countDelta !== 0) {
-          return countDelta;
-        }
-        return leftKey.localeCompare(rightKey);
-      })
-      .map(([key, count]) => ({ count, key }));
+    return Array.from(optionCounts, ([key, count]) => ({ count, key }));
   }, [dedupedResources]);
 
   React.useEffect(() => {
@@ -451,7 +499,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const bulkBar = (
     <EmbeddedBrowserResourceBulkBar
       canMerge={Boolean(manualMergePair)}
-      canDownload={!manualMergeSelectedResources.some(isServiceWorkerTimingResource)}
+      canDownload={!batchBusy && !manualMergeSelectedResources.some(isServiceWorkerTimingResource)}
       canProcess={Boolean(onOpenMediaProcessing && (manualMergePair || (
         manualMergeSelectedResources.length === 1 && manualMergeSelectedResources[0].kind === 'media'
         && manualMergeSelectedResources[0].source === 'probe' && !isServiceWorkerTimingResource(manualMergeSelectedResources[0])
@@ -464,9 +512,12 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
         void copySelectedResourceLinks();
       }}
       onDownloadSelected={() => {
-        void downloadSelectedResources(manualMergeSelectedResources, feedback).catch((error: any) => {
-          Toast.error((locale === 'zh-CN' && error?.message) || t('capture.panel.downloadFailed'));
-        });
+        if (batchBusy) return;
+        setBatchBusy(true);
+        const finish = manualMergeSelectedResources.some(isHlsResource) ? beginHlsSave() : undefined;
+        void downloadSelectedResources(manualMergeSelectedResources, feedback, hlsSelections).catch((error: any) => {
+          Toast.error(error?.message || t('capture.panel.downloadFailed'));
+        }).finally(() => { finish?.(); setBatchBusy(false); });
       }}
       onInvertSelection={invertFilteredResourceSelection}
       onMergeSelected={() => {
@@ -503,6 +554,14 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
         <div className="resource-panel-empty">
           {filterEnabled && filterError ? t('capture.panel.invalidFilter')
             : filterEnabled && resources.length ? t('capture.panel.noMatch')
+            : hiddenImages + hiddenTs > 0 ? <div className="resource-card-actions">
+              {hiddenImages > 0 && <button type="button" className="resource-card-btn" onClick={() => setShowImages(true)}>
+                {t('capture.panel.showHiddenImages', { count: hiddenImages })}
+              </button>}
+              {hiddenTs > 0 && <button type="button" className="resource-card-btn" onClick={() => setShowTs(true)}>
+                {t('capture.panel.showHiddenTs', { count: hiddenTs })}
+              </button>}
+            </div>
             : captureEnabled || deepCaptureEnabled ? t('capture.panel.empty') : t('capture.panel.enableHint')}
         </div>
       ) : (
@@ -512,6 +571,11 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
             initiallyCollapsed={hasManifest && ['keys', 'init-segments', 'media-segments'].includes(section.key)}>
             {resource => (
               <EmbeddedBrowserResourceCard
+                hlsControls={isHlsResource(resource) ? {
+                  selection: hlsSelections.get(resource.id),
+                  onSelect: selection => setHlsSelections(previous => new Map(previous).set(resource.id, selection)),
+                  onSaveStart: beginHlsSave,
+                } : undefined}
                 externalToolOptions={externalToolOptions}
                 expanded={expandedIds.has(resource.id)}
                 previewActive={previewId === resource.id && view === 'resources'}
@@ -523,7 +587,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 onToggleDetails={toggleResourceDetails}
                 onToggleSelection={toggleResourceSelection}
                 resource={resource}
-                resources={resources}
+                resources={regularResources}
                 selected={selectedIds.has(resource.id)}
               />
             )}
@@ -537,11 +601,11 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     <PanelShell className={className}>
       <div className="resource-panel-header">
         <div className="resource-panel-title-row">
-          {view === 'buffered' && <button type="button" className="resource-panel-options-button"
+          {view !== 'resources' && <button type="button" className="resource-panel-options-button"
             aria-label={t('capture.panel.backToList')} title={t('capture.panel.backToList')} onClick={() => { setPendingReload(null); setView('resources'); }}>
             <OutlineIcon name="chevron-left" inheritColor />
           </button>}
-          <h3 className="resource-panel-title">{t(view === 'buffered' ? 'capture.panel.buffered' : 'capture.panel.title')}</h3>
+          <h3 className="resource-panel-title">{t(view === 'downloads' ? 'capture.downloads.title' : view === 'buffered' ? 'capture.panel.buffered' : 'capture.panel.title')}</h3>
           {view === 'buffered' && activeTabId && <button type="button" className="resource-session-toggle" disabled={busy}
             aria-label={t(bufferedCaptureEnabled ? 'capture.panel.stopBuffer' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.startBuffer')}
             title={t(bufferedCaptureEnabled ? 'capture.panel.stopBufferHint' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.bufferedHint')}
@@ -549,6 +613,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
             <OutlineIcon name={bufferedCaptureEnabled ? 'pause' : 'play'} inheritColor />
             {t(bufferedCaptureEnabled ? 'capture.buffer.stop' : bufferedTracks.length ? 'capture.buffer.resume' : 'capture.buffer.start')}
           </button>}
+          {view === 'resources' && activeTabId && downloadCount > 0 && <button type="button" className="resource-list-select"
+            onClick={() => { setPreviewId(null); setView('downloads'); }}>{t('capture.downloads.open', { count: downloadCount })}</button>}
           {view === 'resources' && <button className="resource-panel-options-button" type="button" aria-label={t('capture.panel.options')}
             title={t('capture.panel.options')} aria-expanded={showOptions} aria-controls={optionsId}
             onClick={() => setShowOptions(open => !open)}>
@@ -579,6 +645,10 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
           <button type="button" className="resource-card-btn" onClick={() => setPendingReload(null)}>{t('capture.panel.keepPage')}</button>
           <button type="button" className="resource-card-btn" disabled={busy} onClick={() => reloadFor(pendingReload, true)}>{t('capture.panel.reloadAnyway')}</button>
         </div>
+      </div>}
+      {activeTabId && <div className="resource-panel-body" hidden={view !== 'downloads'}>
+        <EmbeddedBrowserHlsDownloads key={activeTabId} tabId={activeTabId} visible={view === 'downloads'}
+          onActivity={showStartedDownload} onCountChange={setDownloadCount} />
       </div>}
       {view === 'buffered' && activeTabId && <div className="resource-panel-body">
         <EmbeddedBrowserCatchToolkitCard key={activeTabId} tabId={activeTabId} active={bufferedCaptureEnabled} disabled={busy} resources={bufferedTracks}
@@ -621,6 +691,14 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
               <label className="resource-filter-toggle">
                 <input type="checkbox" checked={filterEnabled} onChange={event => setFilterEnabled(event.target.checked)} />
                 {t('capture.panel.useFilter')}
+              </label>
+              <label className="resource-filter-toggle">
+                <input type="checkbox" checked={showTs} onChange={event => setShowTs(event.target.checked)} />
+                {t('capture.panel.showTs')}
+              </label>
+              <label className="resource-filter-toggle">
+                <input type="checkbox" checked={showImages} onChange={event => setShowImages(event.target.checked)} />
+                {t('capture.panel.showImages')}
               </label>
               {filterEnabled && extensionOptions.length > 0 ? (
                 <div className="resource-extension-filter">

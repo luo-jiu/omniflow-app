@@ -1,3 +1,4 @@
+import type { HlsMediaSelection } from '../../../../../electron/service/embedded-browser/processing/hls-media-selection';
 import { getTranslator, type Translate } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { defaultBrowserFeedback, type BrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
@@ -116,57 +117,61 @@ export async function exportCapturedResource(resource: EmbeddedBrowserCapturedRe
   feedback.toast.success(t('capture.feedback.exportStarted'));
 }
 
-export async function downloadSelectedResources(resources: EmbeddedBrowserCapturedResource[], feedback = defaultBrowserFeedback) {
+export async function downloadSelectedResources(
+  resources: EmbeddedBrowserCapturedResource[],
+  feedback = defaultBrowserFeedback,
+  hlsSelections: ReadonlyMap<string, HlsMediaSelection> = new Map(),
+) {
   if (!resources.length) {
     feedback.toast.warning(t('capture.feedback.selectDownload'));
     return;
   }
-  const pageManagedResources = resources.filter((resource) => (
-    isPageContextManagedResource(resource) && !isHttpResource(resource)
-  ));
   const httpResources = resources.filter(isHttpResource);
-  const unsupportedResources = resources.filter((resource) => (
-    !isHttpResource(resource) && !isPageContextManagedResource(resource)
-  ));
-
-  for (const resource of pageManagedResources) {
-    await exportCapturedResource(resource, feedback);
-  }
-
-  let processed = pageManagedResources.length;
+  let directory: string | undefined;
   if (httpResources.length > 0) {
     if (!window.electronAPI?.pickDownloadDirectory) {
       throw new Error(t('capture.feedback.downloadUnavailable'));
     }
-    const pickResult = await window.electronAPI.pickDownloadDirectory();
-    if (!pickResult || pickResult.canceled || !pickResult.directoryPath) {
-      return;
-    }
-    for (const [index, resource] of httpResources.entries()) {
-      const result = isHlsResource(resource)
-        ? await saveHlsResourceWithFfmpeg(resource, {
-            outputDirectoryPath: pickResult.directoryPath,
-            suggestedFileName: getResourceDownloadFileName(resource, httpResources.length > 1 ? index : 0).replace(/\.(?:m3u8?|mp4)$/i, '') + '.mp4',
-            useSystemSaveDialog: false,
+    const pick = await window.electronAPI.pickDownloadDirectory();
+    if (pick?.canceled || !pick?.directoryPath) return;
+    directory = pick.directoryPath;
+  }
+
+  let completed = 0;
+  let failed = 0;
+  let skipped = 0;
+  let httpIndex = 0;
+  for (const resource of resources) {
+    try {
+      if (isHttpResource(resource)) {
+        const name = getResourceDownloadFileName(resource, httpIndex++);
+        const options = { outputDirectoryPath: directory, suggestedFileName: name, useSystemSaveDialog: false };
+        const result = isHlsResource(resource)
+          ? await saveHlsResourceWithFfmpeg(resource, {
+            ...options, ...hlsSelections.get(resource.id),
+            suggestedFileName: name.replace(/\.(?:m3u8?|mp4)$/i, '') + '.mp4',
           })
-        : await downloadEmbeddedBrowserCapturedResource(resource.tabId, {
-        outputDirectoryPath: pickResult.directoryPath,
-        resourceId: resource.id,
-        suggestedFileName: getResourceDownloadFileName(resource, httpResources.length > 1 ? index : 0),
-        useSystemSaveDialog: false,
-      });
-      if (result.cancelled) continue;
-      if (!result.ok) {
-        throw new Error((getCurrentAppLanguage() === 'zh-CN' && result.error) || t('capture.panel.downloadFailed'));
+          : await downloadEmbeddedBrowserCapturedResource(resource.tabId, { ...options, resourceId: resource.id });
+        if (result.cancelled) continue;
+        if (!result.ok) {
+          failed += 1;
+          continue;
+        }
+      } else if (isPageContextManagedResource(resource)) {
+        await exportCapturedResource(resource, feedback);
+      } else {
+        skipped += 1;
+        continue;
       }
-      processed += 1;
+      completed += 1;
+    } catch {
+      failed += 1;
     }
   }
 
-  if (unsupportedResources.length > 0) {
-    feedback.toast.warning(t('capture.feedback.downloadSkipped', { count: unsupportedResources.length }));
-  }
-  if (processed) feedback.toast.success(t('capture.feedback.downloadProcessed', { count: processed }));
+  if (skipped) feedback.toast.warning(t('capture.feedback.downloadSkipped', { count: skipped }));
+  if (failed) feedback.toast.error(t('capture.downloads.partial', { completed, failed }));
+  else if (completed) feedback.toast.success(t('capture.feedback.downloadProcessed', { count: completed }));
 }
 
 type EmbeddedBrowserResourceOutputOptions = {

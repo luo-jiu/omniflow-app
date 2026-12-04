@@ -322,6 +322,43 @@ describe('EmbeddedBrowserCaptureRuntime', () => {
     runtime.dispose()
   })
 
+  it('retains the original TS request for HLS segment replay when hidden from the list', async () => {
+    const tabId = 'hls-fixture'
+    const referer = 'https://player.test/watch'
+    const webRequest = new FakeWebRequest()
+    const runtime = new EmbeddedBrowserCaptureRuntime({
+      captureSettings: compileOmniFlowCaptureSettings({ extensions: ['m3u8', 'ts'] }),
+      emitChange: () => {},
+      fetch: async (_url, init) => {
+        const headers = new Headers(init.headers)
+        return headers.get('authorization') === 'Bearer segment-only' && headers.get('referer') === referer
+          ? new Response('segment bytes')
+          : new Response(null, { status: 403 })
+      },
+      webRequest,
+    })
+    try {
+      runtime.registerView({ tabId, webContents: new FakeWebContents(53, referer) })
+      runtime.setCaptureMode(tabId, 'network')
+      const segmentUrl = 'https://cdn.test/0001.ts'
+      webRequest.sendHeaders?.({
+        ...sendDetails(1, 53, segmentUrl),
+        requestHeaders: { Authorization: 'Bearer segment-only', Referer: referer },
+      })
+      webRequest.responseStarted?.({
+        ...responseDetails(1, 53, segmentUrl),
+        responseHeaders: { 'Content-Type': ['video/mp2t'] },
+      })
+      const id = runtime.resolveResourceIdByUrl(tabId, segmentUrl)
+      if (!id) throw new Error('Expected a captured TS segment')
+      const response = await runtime.access.fetch({ purpose: 'resource-download', resourceId: id, tabId })
+      expect(response.response.ok).toBe(true)
+      expect(await response.response.text()).toBe('segment bytes')
+    } finally {
+      runtime.dispose()
+    }
+  })
+
   it('applies saved filters to the network and the already-bound deep document, including page-generated media', () => {
     const webRequest = new FakeWebRequest()
     const runtime = new EmbeddedBrowserCaptureRuntime({

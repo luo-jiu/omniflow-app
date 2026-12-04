@@ -1,4 +1,5 @@
 import { rm } from 'node:fs/promises'
+import { HLS_TASK_SNAPSHOT_LIMIT } from '../contracts/hls'
 
 import type {
   EmbeddedBrowserHlsTaskEventInput,
@@ -89,6 +90,8 @@ function projectTaskEvent(
     : event.failedFragments
   return {
     ...event,
+    displayName: event.displayName ?? previous?.displayName,
+    fragmentStates: event.fragmentStates ?? previous?.fragmentStates,
     bytesReceived: event.bytesReceived ?? (running ? previous?.bytesReceived : undefined),
     bytesTotal: event.bytesTotal ?? (running ? previous?.bytesTotal : undefined),
     completedFragments: event.completedFragments ?? previous?.completedFragments,
@@ -146,7 +149,7 @@ export class EmbeddedBrowserHlsSessionOwner<
   private readonly taskSnapshots = new Map<string, EmbeddedBrowserHlsTaskEventPayload>()
 
   constructor(options: EmbeddedBrowserHlsSessionOwnerOptions = {}) {
-    this.maxTaskSnapshots = Math.max(1, Math.floor(options.maxTaskSnapshots || 32))
+    this.maxTaskSnapshots = Math.max(1, Math.floor(options.maxTaskSnapshots || HLS_TASK_SNAPSHOT_LIMIT))
     this.removeWorkDirectory = options.removeWorkDirectory || (async (workDirectoryPath) => {
       await rm(workDirectoryPath, { force: true, recursive: true })
     })
@@ -229,7 +232,11 @@ export class EmbeddedBrowserHlsSessionOwner<
   listTaskSnapshots(filter: EmbeddedBrowserHlsSessionFilter) {
     return Array.from(this.taskSnapshots.values())
       .filter((snapshot) => matchesSession(snapshot, filter))
-      .map(cloneTaskSnapshot)
+      .map(snapshot => {
+        const copy = cloneTaskSnapshot(snapshot)
+        if (copy.canRetry && copy.requestId) copy.canRetry = !!this.getRetry(copy.requestId, copy.tabId)
+        return copy
+      })
   }
 
   clearTaskSnapshots(filter: EmbeddedBrowserHlsSessionFilter) {

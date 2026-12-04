@@ -22,6 +22,13 @@ export function isMseCapturedResource(resource: EmbeddedBrowserCapturedResource)
   return resource.resourceType === 'mse-stream' && resource.source === 'probe'
 }
 
+export function isTransportStreamResource(resource: EmbeddedBrowserCapturedResource) {
+  if (resource.kind !== 'media') return false
+  return resource.ext?.toLowerCase() === 'ts'
+    || /^video\/mp2t(?:\s*;|$)/i.test(resource.mimeType || '')
+    || /\.ts$/i.test(resource.url.split(/[?#]/, 1)[0])
+}
+
 export function isPreviewableResource(resource: EmbeddedBrowserCapturedResource) {
   if (isMseCapturedResource(resource)) {
     return true
@@ -70,7 +77,7 @@ function isMediaSegmentCandidate(resource: EmbeddedBrowserCapturedResource) {
   const url = resource.url.toLowerCase()
   return (
     resource.ext === 'm4s'
-    || resource.ext === 'ts'
+    || isTransportStreamResource(resource)
     || /(^|[/_.-])(seg|segment|chunk|frag|fragment|part)($|[/_.?-])/.test(url)
   )
 }

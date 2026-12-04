@@ -1,4 +1,5 @@
 import type { BufferedLibrarySelection } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import type { EmbeddedBrowserHlsTaskEventPayload } from '../../../../../electron/service/embedded-browser/contracts/hls';
 import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import type {
@@ -8,29 +9,7 @@ import type {
   EmbeddedBrowserResourceStateSnapshot,
 } from '../types';
 
-export type EmbeddedBrowserHlsTaskProjection = {
-  bytesReceived?: number;
-  bytesTotal?: number;
-  completedFragments?: number;
-  durationSeconds?: number;
-  error?: string;
-  etaSeconds?: number;
-  ffmpegSpeedText?: string;
-  failedFragments?: number[];
-  manifestUrl: string;
-  message?: string;
-  mode: 'direct-manifest' | 'local-plan';
-  outputPath?: string;
-  processedSeconds?: number;
-  requestId?: string;
-  revision: number;
-  speedBps?: number;
-  stage: 'preparing' | 'downloading-fragments' | 'rewriting-playlist' | 'ffmpeg' | 'completed' | 'error';
-  status: 'running' | 'success' | 'error';
-  tabId: string;
-  totalFragments?: number;
-  usingManualKey?: boolean;
-};
+export type EmbeddedBrowserHlsTaskProjection = EmbeddedBrowserHlsTaskEventPayload;
 
 function assertDesktopSupport() {
   if (!window.electronEmbeddedBrowser) {

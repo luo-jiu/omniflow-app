@@ -2,7 +2,7 @@ import type {
   EmbeddedBrowserHlsDownloadPlan,
   EmbeddedBrowserHlsManifest,
 } from '../../../../../electron/service/embedded-browser/contracts/hls';
-import { isServiceWorkerTimingResource } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import { isHlsResource, isServiceWorkerTimingResource } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import {
   parseHlsManifest as parseEmbeddedBrowserHlsManifest,
 } from '../../../../../electron/service/embedded-browser/cat-catch-port/hls/parser';
@@ -68,18 +68,7 @@ function deriveMpdDownloadFileName(resource: EmbeddedBrowserCapturedResource) {
   return 'dash-media.mp4';
 }
 
-export function isHlsResource(resource: EmbeddedBrowserCapturedResource) {
-  const extension = String(resource.ext || '').toLowerCase();
-  const mimeType = String(resource.mimeType || '').toLowerCase();
-  const url = String(resource.url || '').toLowerCase();
-  return resource.kind === 'manifest' && (
-    extension === 'm3u8'
-    || extension === 'm3u'
-    || mimeType.includes('mpegurl')
-    || /\.m3u8(?:$|[?#])/.test(url)
-    || /\.m3u(?:$|[?#])/.test(url)
-  );
-}
+export { isHlsResource };
 
 export function canSaveOriginalHlsManifest(resource: EmbeddedBrowserCapturedResource) {
   return isHlsResource(resource) && isHttpResource(resource) && !isServiceWorkerTimingResource(resource)

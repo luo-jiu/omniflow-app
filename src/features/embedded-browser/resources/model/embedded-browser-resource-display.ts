@@ -1,4 +1,4 @@
-import { getCapturedTrackRole, isNetworkM4sPair } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import { getCapturedTrackRole, isHlsResource, isNetworkM4sPair } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import { findMergeableResourcePair, type EmbeddedBrowserMergeableResourcePair } from './embedded-browser-resource.presentation';
 import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
 import type { EmbeddedBrowserCapturedResource } from '../types';
@@ -70,6 +70,7 @@ function isMediaLikeResource(resource: EmbeddedBrowserCapturedResource) {
 }
 
 export function getResourceExtensionFilterKey(resource: EmbeddedBrowserCapturedResource) {
+  if (isHlsResource(resource)) return resource.ext?.toLowerCase() === 'm3u' ? 'm3u' : 'm3u8';
   if (resource.ext) {
     return resource.ext.toLowerCase();
   }

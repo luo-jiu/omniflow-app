@@ -201,6 +201,7 @@ import {
   defaultHlsTaskExecutor,
   type HlsTaskExecutionEvent,
 } from './embedded-browser/processing/hls-task'
+import { createHlsFragmentProgress } from './embedded-browser/processing/hls-fragment-progress'
 import type { EmbeddedBrowserFragmentFetch } from './embedded-browser/cat-catch-port/processing/transfer-engine'
 import {
   DashTaskExecutor,
@@ -549,13 +550,15 @@ export function createEmbeddedBrowserMainController(
   }
 
   function createEmbeddedBrowserHlsPlanTaskEventForwarder(input: {
+    displayName: string
+    totalFragments: number
     onFailedFragments: (failedFragments: number[] | undefined) => void
     plan: EmbeddedBrowserHlsPlanDownloadPayload['plan']
     requestId?: string
     tabId: string
     usingManualKey: boolean
   }) {
-    return (event: HlsTaskExecutionEvent) => {
+    function publish(event: HlsTaskExecutionEvent, fragmentStates?: string) {
       if (event.stage === 'ffmpeg' || event.stage === 'completed') {
         input.onFailedFragments(undefined)
       } else if (event.failedFragments?.length) {
@@ -563,16 +566,32 @@ export function createEmbeddedBrowserMainController(
       }
       if (event.stage === 'completed') return
       emitEmbeddedBrowserHlsTask({
-        ...event,
+        bytesReceived: event.bytesReceived,
+        bytesTotal: event.bytesTotal,
+        completedFragments: event.completedFragments,
+        displayName: input.displayName,
+        error: event.error,
+        etaSeconds: event.etaSeconds,
+        failedFragments: event.failedFragments,
+        ffmpegSpeedText: event.ffmpegSpeedText,
+        fragmentStates,
+        message: event.message,
+        processedSeconds: event.processedSeconds,
+        speedBps: event.speedBps,
+        stage: event.stage,
+        status: event.status,
         durationSeconds: input.plan.durationSeconds,
         manifestUrl: input.plan.manifestUrl,
         mode: 'local-plan',
         requestId: input.requestId,
         tabId: input.tabId,
-        totalFragments: event.totalFragments || input.plan.fragmentCount,
+        totalFragments: input.totalFragments,
         usingManualKey: input.usingManualKey,
       })
     }
+    return input.requestId?.startsWith('hls-save-')
+      ? createHlsFragmentProgress(input.totalFragments, publish)
+      : { accept: publish, flush: () => {} }
   }
 
   function emitEmbeddedBrowserLibraryFileDropResult(payload: LibraryFileBrowserDropResult) {
@@ -2284,21 +2303,41 @@ export function createEmbeddedBrowserMainController(
   }
 
   const quickHlsSaves = new Map<string, Promise<EmbeddedBrowserHlsDownloadResponse>>()
+  function runQuickHlsSave(tabId: string, requestId: string, run: () => Promise<EmbeddedBrowserHlsDownloadResponse>) {
+    const key = JSON.stringify([tabId, requestId])
+    const active = quickHlsSaves.get(key)
+    if (active) return active
+    const task = run().finally(() => quickHlsSaves.delete(key))
+    quickHlsSaves.set(key, task)
+    return task
+  }
+
   function downloadEmbeddedBrowserHlsResource(tabId: string, payload: EmbeddedBrowserHlsDownloadPayload) {
     if (payload.requestId) return saveCapturedHlsResource(tabId, payload)
-    if (!resolveHlsManifestAuthority(captureRuntime?.access || null, { resourceId: payload.resourceId, tabId })) {
+    const authority = resolveHlsManifestAuthority(captureRuntime?.access || null, { resourceId: payload.resourceId, tabId })
+    if (!authority) {
       return Promise.resolve({ ok: false, error: 'HLS_CAPTURE_EXPIRED' } satisfies EmbeddedBrowserHlsDownloadResponse)
     }
     const destination = [tabId, payload.resourceId, payload.outputDirectoryPath, payload.suggestedFileName,
       payload.variantUrl, payload.audioRenditionUrl, payload.segmentQuery, payload.useSystemSaveDialog]
     const requestId = 'hls-save-' + createHash('sha256').update(JSON.stringify(destination)).digest('hex')
-    const active = quickHlsSaves.get(requestId)
-    if (active) return active
-    const download = embeddedBrowserHlsSessionOwner.getRetry(requestId, tabId)
-      ? retryEmbeddedBrowserHlsPlanFailedFragments(tabId, { requestId })
-      : saveCapturedHlsResource(tabId, { ...payload, requestId })
-    quickHlsSaves.set(requestId, download)
-    return download.finally(() => quickHlsSaves.delete(requestId))
+    return runQuickHlsSave(tabId, requestId, async () => {
+      if (embeddedBrowserHlsSessionOwner.getRetry(requestId, tabId)) {
+        return retryEmbeddedBrowserHlsPlanFailedFragments(tabId, { requestId })
+      }
+      const previousRevision = embeddedBrowserHlsSessionOwner.listTaskSnapshots({ tabId, requestId })[0]?.revision
+      const result = await saveCapturedHlsResource(tabId, { ...payload, requestId })
+      // Manifest resolution and tool discovery can fail before any fragment task exists.
+      if (!result.ok && !result.cancelled && tabOwners.get(tabId)
+          && embeddedBrowserHlsSessionOwner.listTaskSnapshots({ tabId, requestId })[0]?.revision === previousRevision) {
+        embeddedBrowserHlsSessionOwner.clearTaskSnapshots({ tabId, requestId })
+        emitEmbeddedBrowserHlsTask({
+          canRetry: false, displayName: payload.suggestedFileName, error: result.error,
+          manifestUrl: authority.manifestUrl, mode: 'local-plan', requestId, stage: 'error', status: 'error', tabId,
+        })
+      }
+      return result
+    })
   }
 
   async function saveCapturedHlsResource(
@@ -2347,10 +2386,18 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
-  async function executeHlsOutput(input: Parameters<typeof defaultHlsTaskExecutor.executePlanToOutput>[0] & {
+  type HlsOutputInput = Parameters<typeof defaultHlsTaskExecutor.executePlanToOutput>[0] & {
     audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan']
     fetch: EmbeddedBrowserFragmentFetch
-  }) {
+  }
+  async function executeHlsOutput(input: HlsOutputInput & { progress: ReturnType<typeof createEmbeddedBrowserHlsPlanTaskEventForwarder> }) {
+    try {
+      return await writeHlsOutput({ ...input, onEvent: input.progress.accept })
+    } finally {
+      input.progress.flush()
+    }
+  }
+  async function writeHlsOutput(input: HlsOutputInput) {
     if (!input.audioPlan) return defaultHlsTaskExecutor.executePlanToOutput(input)
     const totalFragments = input.plan.fragmentCount + input.audioPlan.fragmentCount
     const result = await downloadEmbeddedBrowserHlsLocalTracks({
@@ -2457,7 +2504,9 @@ export function createEmbeddedBrowserMainController(
             fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, resourceId),
             ffmpegPath: executablePath,
             manualKeyBase64: payload.manualKeyBase64,
-            onEvent: createEmbeddedBrowserHlsPlanTaskEventForwarder({
+            progress: createEmbeddedBrowserHlsPlanTaskEventForwarder({
+              displayName: defaultFileName,
+              totalFragments: payload.plan.fragments.length + (audioPlan?.fragments.length || 0),
               onFailedFragments: failedFragments => {
                 latestFailedFragments = failedFragments
               },
@@ -2515,6 +2564,7 @@ export function createEmbeddedBrowserMainController(
       }
       emitEmbeddedBrowserHlsTask({
         durationSeconds: payload.plan.durationSeconds,
+        canRetry: retainRetrySession,
         failedFragments: latestFailedFragments,
         error: error instanceof Error ? error.message : String(error),
         manifestUrl: payload.plan.manifestUrl,
@@ -2966,7 +3016,9 @@ export function createEmbeddedBrowserMainController(
             ffmpegPath: executablePath,
             fragmentIndexes: session.failedFragments.map((value) => value - 1).filter((value) => value >= 0),
             manualKeyBase64: session.manualKeyBase64,
-            onEvent: createEmbeddedBrowserHlsPlanTaskEventForwarder({
+            progress: createEmbeddedBrowserHlsPlanTaskEventForwarder({
+              displayName: path.basename(session.outputPath),
+              totalFragments: session.plan.fragments.length + (session.audioPlan?.fragments.length || 0),
               onFailedFragments: failedFragments => {
                 latestFailedFragments = failedFragments
               },
@@ -3015,6 +3067,7 @@ export function createEmbeddedBrowserMainController(
         embeddedBrowserHlsSessionOwner.takeRetry(requestId, normalizedTabId)
       }
       emitEmbeddedBrowserHlsTask({
+        canRetry: retainRetrySession,
         durationSeconds: session.plan.durationSeconds,
         error: error instanceof Error ? error.message : String(error),
         failedFragments: latestFailedFragments,
@@ -3025,7 +3078,7 @@ export function createEmbeddedBrowserMainController(
         stage: 'error',
         status: 'error',
         tabId: normalizedTabId,
-        totalFragments: session.plan.fragmentCount,
+        totalFragments: session.plan.fragmentCount + (session.audioPlan?.fragmentCount || 0),
         usingManualKey: Boolean(session.manualKeyBase64),
       })
       if (!retainRetrySession) {
@@ -4452,7 +4505,9 @@ export function createEmbeddedBrowserMainController(
       discardDashRecording: discardEmbeddedBrowserDashRecordingResource,
       downloadHlsTracks: downloadEmbeddedBrowserHlsTracksResource,
       downloadHlsPlan: handleEmbeddedBrowserHlsPlanDownload,
-      retryHlsPlanFailed: retryEmbeddedBrowserHlsPlanFailedFragments,
+      retryHlsPlanFailed: (tabId, payload) => payload.requestId?.startsWith('hls-save-')
+        ? runQuickHlsSave(tabId, payload.requestId, () => retryEmbeddedBrowserHlsPlanFailedFragments(tabId, payload))
+        : retryEmbeddedBrowserHlsPlanFailedFragments(tabId, payload),
       downloadMpdManifest: downloadEmbeddedBrowserMpdResource,
       downloadMpdPlan: downloadEmbeddedBrowserMpdPlanResource,
       downloadDirectFile: downloadEmbeddedBrowserDirectFile,
