@@ -217,7 +217,7 @@ Renderer 平台适配按差异强度逐级处理，不能一开始就复制页�
 
 ## 6. 构建与验证
 
-开发服务把主进程与 preload 写到各自的 `dist-electron-dev-<pid>`。本地桌面启动器根据该服务传入的进程号选择构建，两端始终使用同一套产物。`npm run build` 与安装包使用 `dist-electron`，可在开发窗口运行期间构建并启动独立测试实例。[Vite 配置](../vite.config.ts) · [本地启动器](../desktop-main.mjs)
+每次运行 `npm run dev`，Vite 将 Electron 主进程、preload 和 worker 写入项目内的 `.cache/electron-dev/<Vite 进程号>/`。桌面启动器按进程号加载同一套产物，各开发服务使用独立目录，正常退出时清理自己的目录。开发窗口从项目根目录读取图标和内置插件。生产构建、安装包及直接加载构建产物的冒烟测试继续使用 `dist-electron/`，可与开发窗口并行运行。[Vite 配置](../vite.config.ts) · [本地启动器](../desktop-main.mjs)
 
 
 日常编译验证入口：

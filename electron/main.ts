@@ -68,9 +68,12 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 
-process.env.APP_ROOT = path.join(__dirname, '..')
-
 export const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
+// Dev sessions launch Electron at the project root, while smoke tools may
+// import the production bundle from their own Electron entry point.
+process.env.APP_ROOT = process.env.OMNIFLOW_DEV_BUILD_PID && VITE_DEV_SERVER_URL
+  ? app.getAppPath()
+  : path.join(__dirname, '..')
 export const MAIN_DIST = __dirname
 export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
 

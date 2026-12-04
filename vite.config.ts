@@ -83,7 +83,7 @@ const startDevDesktop: NonNullable<ElectronOptions['onstart']> = ({ startup }) =
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
-  const devOutput = command === 'serve' && !process.env.VITEST ? 'dist-electron-dev-' + process.pid : undefined
+  const devOutput = command === 'serve' && !process.env.VITEST ? `.cache/electron-dev/${process.pid}` : undefined
   if (devOutput) process.once('exit', () => {
     try { rmSync(path.resolve(__dirname, devOutput), { recursive: true, force: true }) } catch { /* may still be in use on Windows */ }
   })
@@ -187,6 +187,7 @@ export default defineConfig(({ mode, command }) => {
     ],
   },
   server: {
+    watch: { ignored: ['**/.cache/electron-dev/**'] },
     port: 8849,
     host: '127.0.0.1',
     strictPort: true,

@@ -11,6 +11,7 @@ node_modules
 dist
 dist-electron
 dist-electron-dev-*
+/.cache/electron-dev/
 dist-ssr
 /release/
 /build/native/
