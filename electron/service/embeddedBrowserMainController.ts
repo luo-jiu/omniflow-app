@@ -359,6 +359,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   const embeddedBrowserViews = new Map<string, WebContentsView>()
+  const viewsAwaitingFirstNavigation = new WeakSet<WebContentsView>()
   const serviceWorkerTimingModes = new WeakMap<WebContentsView, (enabled: boolean) => void>()
   const embeddedBrowserLastCommittedUrls = new Map<string, string>()
   const embeddedBrowserIconUrls = new Map<string, string>()
@@ -1157,18 +1158,29 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function applyCaptureMode(tabId: string, selectMode: (current: CaptureMode) => CaptureMode) {
-    const before = getEmbeddedBrowserCaptureSnapshot(tabId)
+    let before = getEmbeddedBrowserCaptureSnapshot(tabId)
+    if (!before && selectMode('off') === 'network') {
+      // Register the request listener before the first URL, while the DOM start page is visible.
+      const view = createEmbeddedBrowserView(tabId)
+      if (view) {
+        viewsAwaitingFirstNavigation.add(view)
+        before = getEmbeddedBrowserCaptureSnapshot(tabId)
+      }
+    }
     if (before?.status !== 'active') return before
     const mode = selectMode(before.captureMode)
     if (mode === before.captureMode) return before
     const view = getEmbeddedBrowserView(tabId)
+    if (!view) return setEmbeddedBrowserCaptureMode(tabId, mode)
     const buffered = isCaptureFeatureEnabled(mode, 'buffered')
-    const bufferingChanged = buffered !== isCaptureFeatureEnabled(before.captureMode, 'buffered')
+    const wasBuffered = isCaptureFeatureEnabled(before.captureMode, 'buffered')
+    const bufferingChanged = buffered !== wasBuffered
     const search = isCaptureFeatureEnabled(mode, 'search')
     const searchChanged = search !== isCaptureFeatureEnabled(before.captureMode, 'search')
-    if (!view || (!bufferingChanged && !searchChanged)) return setEmbeddedBrowserCaptureMode(tabId, mode)
+    const probeChanged = bufferingChanged || searchChanged
+    const startingNetwork = isCaptureFeatureEnabled(mode, 'network') && !isCaptureFeatureEnabled(before.captureMode, 'network')
 
-    if (!hasPageCapture(mode) || (bufferingChanged && !buffered)) {
+    if (probeChanged && (!hasPageCapture(mode) || (bufferingChanged && !buffered))) {
       suspendingProbeViews.add(view)
       try {
         await suspendEmbeddedBrowserResourceProbe(view, search)
@@ -1183,15 +1195,25 @@ export function createEmbeddedBrowserMainController(
       }
     }
     if (getEmbeddedBrowserView(tabId) !== view) return getEmbeddedBrowserCaptureSnapshot(tabId)
-    setEmbeddedBrowserCaptureMode(tabId, mode)
-    if (hasPageCapture(mode) && !view.webContents.isDestroyed()) {
+    let current = setEmbeddedBrowserCaptureMode(tabId, mode)
+    if (current?.status !== 'active' || current.captureMode !== mode) return current
+    if (probeChanged && hasPageCapture(mode)) {
       await tryInstallEmbeddedBrowserResourceProbe(tabId, view)
-      const resume = before.resources.some(resource => resource.source === 'probe' && resource.resourceType === 'mse-stream')
-      if (bufferingChanged && buffered && !resume && !view.webContents.isDestroyed() && view.webContents.getURL()) {
-        view.webContents.reloadIgnoringCache()
-      }
+      current = getEmbeddedBrowserCaptureSnapshot(tabId)
+      if (current?.status !== 'active' || getEmbeddedBrowserView(tabId) !== view) return current
     }
-    return getEmbeddedBrowserCaptureSnapshot(tabId)
+    const contents = view.webContents
+    const url = contents.getURL()
+    const startBufferOnPage = bufferingChanged && buffered && !!url
+    const replayNetworkRequests = startingNetwork && !wasBuffered && /^https?:\/\//i.test(url)
+    // Navigation discards document-owned tracks, retry files and in-flight jobs.
+    if ((startBufferOnPage || replayNetworkRequests) && !contents.isWaitingForResponse()
+      && !current.resources.some(resource => resource.source === 'probe' && resource.resourceType === 'mse-stream')
+      && !embeddedBrowserHlsSessionOwner.hasDocumentWork(tabId)
+      && !embeddedBrowserDashSessionOwner.hasDocumentWork(tabId)) {
+      await handleReload(tabId)
+    }
+    return current
   }
 
   function setCaptureFeature(tabId: string, feature: CaptureFeature, enabled: boolean) {
@@ -3572,6 +3594,13 @@ export function createEmbeddedBrowserMainController(
     }
     const nextView = getEmbeddedBrowserView(tabId)
       ?? (activateOptions.createIfMissing ? createEmbeddedBrowserView(tabId) : null)
+    if (nextView && viewsAwaitingFirstNavigation.has(nextView)) {
+      if (!activateOptions.createIfMissing) {
+        viewHosts.show(targetWindow, tabId, null)
+        return null
+      }
+      viewsAwaitingFirstNavigation.delete(nextView)
+    }
     viewHosts.show(targetWindow, tabId, nextView)
     return nextView
   }

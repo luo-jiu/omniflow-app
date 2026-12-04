@@ -3,7 +3,7 @@ import type { DocumentTimingResource } from './service-worker-timing'
 
 import {
   classifyConfiguredProbeResource,
-  classifyOmniFlowProbeResourceKind,
+  classifyCapturedKind,
   type CompiledOmniFlowCaptureSettings,
 } from '../policy/omniflow-capture-policy'
 import {
@@ -123,7 +123,7 @@ export class PageProbeCaptureAdapter {
         capturedAt: this.now(),
         contentLength: readNonNegativeNumber(payload.contentLength),
         ext: accepted.extension,
-        kind: classifyOmniFlowProbeResourceKind(accepted),
+        kind: classifyCapturedKind(accepted),
         mimeType,
         resourceKey,
         resourceType,

@@ -141,6 +141,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
     if (
       manifestExtensions.has(extension)
       || normalizedMimeType.includes('mpegurl')
+      || normalizedMimeType === 'application/octet-stream-m3u8'
       || normalizedMimeType.includes('dash+xml')
       || manifestPattern.test(url)
     ) return 'manifest'

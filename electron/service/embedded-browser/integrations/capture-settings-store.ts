@@ -14,7 +14,7 @@ import type {
 } from '../contracts/capture-settings'
 
 const STORE_FILE_NAME = 'embedded-browser-resource-capture-rules.json'
-const CAPTURE_RULE_SCHEMA_VERSION = 2
+const CAPTURE_RULE_SCHEMA_VERSION = 3
 
 const defaultCaptureExtensions = [
   'm3u8', 'm3u', 'mpd',
@@ -44,7 +44,7 @@ const subtitleMimeTypes = [
   'application/x-subtitle',
 ]
 
-const defaultCaptureMimeTypes = [
+const version2DefaultMimeTypes = [
   'video/*',
   'audio/*',
   'application/ogg',
@@ -54,6 +54,9 @@ const defaultCaptureMimeTypes = [
   'application/vnd.apple.mpegurl',
   'application/dash+xml',
 ]
+
+const additionalHlsMimeTypes = ['application/mpegurl', 'application/octet-stream-m3u8']
+const defaultCaptureMimeTypes = [...version2DefaultMimeTypes, ...additionalHlsMimeTypes]
 
 const defaultCaptureRegexRules: EmbeddedBrowserCaptureRegexRule[] = [
   {
@@ -208,7 +211,15 @@ export class EmbeddedBrowserCaptureSettingsStore {
     input?: Partial<EmbeddedBrowserCaptureRuleSet> | null,
   ): EmbeddedBrowserCaptureRuleSet {
     const defaults = this.createDefaultRuleSet()
-    const shouldAppendNewDefaults = Number(input?.version || 0) < CAPTURE_RULE_SCHEMA_VERSION
+    const previousVersion = Number(input?.version || 0)
+    const mimeTypes = new Set((input?.mimeTypes || defaults.mimeTypes).map(normalizeMimeTypePattern).filter(Boolean))
+    if (previousVersion < 2) {
+      for (const type of subtitleMimeTypes) mimeTypes.add(type)
+    }
+    if (previousVersion < 3 && mimeTypes.size === version2DefaultMimeTypes.length
+      && version2DefaultMimeTypes.every(type => mimeTypes.has(type))) {
+      for (const type of additionalHlsMimeTypes) mimeTypes.add(type)
+    }
     return {
       domainBlacklist: Array.from(new Set(
         (input?.domainBlacklist || []).map(normalizeDomain).filter(Boolean),
@@ -218,12 +229,9 @@ export class EmbeddedBrowserCaptureSettingsStore {
       )),
       extensions: Array.from(new Set([
         ...(input?.extensions || defaults.extensions).map(normalizeExtension).filter(Boolean),
-        ...(shouldAppendNewDefaults ? expandedSubtitleExtensions.map(normalizeExtension) : []),
+        ...(previousVersion < 2 ? expandedSubtitleExtensions.map(normalizeExtension) : []),
       ])),
-      mimeTypes: Array.from(new Set([
-        ...(input?.mimeTypes || defaults.mimeTypes).map(normalizeMimeTypePattern).filter(Boolean),
-        ...(shouldAppendNewDefaults ? subtitleMimeTypes.map(normalizeMimeTypePattern) : []),
-      ])),
+      mimeTypes: Array.from(mimeTypes),
       regexRules: Array.isArray(input?.regexRules)
         ? input.regexRules
           .map(rule => this.normalizeRegexRule(rule))

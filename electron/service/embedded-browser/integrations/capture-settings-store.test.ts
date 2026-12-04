@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -8,6 +8,7 @@ vi.mock('electron', () => ({
   app: { getPath: () => '/unused-user-data' },
 }))
 
+import { compileOmniFlowCaptureSettings, classifyOmniFlowNetworkResource } from '../capture/policy/omniflow-capture-policy'
 import { EmbeddedBrowserCaptureSettingsStore } from './capture-settings-store'
 
 const temporaryDirectories: string[] = []
@@ -89,7 +90,7 @@ describe('EmbeddedBrowserCaptureSettingsStore', () => {
         label: '未命名规则',
         pattern: String.raw`https://allowed\.example/(.*)`,
       }],
-      version: 2,
+      version: 3,
     })
 
     const reloaded = new EmbeddedBrowserCaptureSettingsStore({ storePath }).list()
@@ -103,4 +104,31 @@ describe('EmbeddedBrowserCaptureSettingsStore', () => {
       id: 'bilibili-live-m4s',
     }))
   })
+})
+
+it('discovers opaque HLS requests by MIME after upgrading factory rules and retains segment context candidates', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'omniflow-capture-settings-'))
+  temporaryDirectories.push(directory)
+  const storePath = path.join(directory, 'capture-rules.json')
+  const mimeTypes = ['application/mpegurl', 'application/octet-stream-m3u8']
+  const store = new EmbeddedBrowserCaptureSettingsStore({ storePath })
+  const defaults = store.list()
+  const previous = { ...defaults, version: 2, mimeTypes: defaults.mimeTypes.filter(type => !mimeTypes.includes(type)) }
+  writeFileSync(storePath, JSON.stringify(previous))
+  const migrated = new EmbeddedBrowserCaptureSettingsStore({ storePath }).list()
+  expect(migrated.mimeTypes).toEqual(defaults.mimeTypes)
+  const policy = compileOmniFlowCaptureSettings(migrated)
+  for (const mimeType of mimeTypes) {
+    expect(classifyOmniFlowNetworkResource({
+      stage: 'response', url: 'https://fixture.test/playlist', mimeType: mimeType + '; charset=utf-8',
+    }, policy.rules, policy)).toMatchObject({ decision: 'capture', kind: 'manifest' })
+  }
+  expect(classifyOmniFlowNetworkResource({
+    stage: 'response', url: 'https://fixture.test/video-43.ts', mimeType: 'video/mp2t',
+  }, policy.rules, policy)).toMatchObject({ decision: 'capture', kind: 'media' })
+
+  const custom = { ...previous, mimeTypes: ['video/mp2t'], extensions: ['ts'] }
+  writeFileSync(storePath, JSON.stringify(custom))
+  expect(new EmbeddedBrowserCaptureSettingsStore({ storePath }).list()).toMatchObject({ mimeTypes: custom.mimeTypes, extensions: custom.extensions, version: 3 })
+  expect(store.update({ ...defaults, mimeTypes: previous.mimeTypes }).mimeTypes).toEqual(previous.mimeTypes)
 })

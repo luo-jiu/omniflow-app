@@ -24,6 +24,15 @@ describe('EmbeddedBrowser DASH live session owner', () => {
       removeWorkDirectory: async directory => { removedDirectories.push(directory) },
     })
     const lifecycle = createEmbeddedBrowserDashHostLifecycle(owner)
+    owner.recordTaskEvent({
+      manifestUrl: 'https://origin.example/live.mpd',
+      message: 'running',
+      requestId: 'dash-1',
+      stage: 'downloading',
+      status: 'running',
+      tabId: 'tab-1',
+    })
+    expect(owner.hasDocumentWork('tab-1')).toBe(false)
     owner.upsertLive({
       recorder: {
         discard,
@@ -33,20 +42,15 @@ describe('EmbeddedBrowser DASH live session owner', () => {
       tabId: 'tab-1',
       workDirectoryPath: '/tmp/dash-live-1',
     })
-    owner.recordTaskEvent({
-      manifestUrl: 'https://origin.example/live.mpd',
-      message: 'running',
-      requestId: 'dash-1',
-      stage: 'downloading',
-      status: 'running',
-      tabId: 'tab-1',
-    })
+    expect(owner.hasDocumentWork('tab-1')).toBe(true)
+    expect(owner.hasDocumentWork('tab-2')).toBe(false)
 
     await lifecycle.onTabClosed('tab-1')
 
     expect(discard).toHaveBeenCalledOnce()
     expect(removedDirectories).toEqual(['/tmp/dash-live-1'])
     expect(owner.getLive('dash-1', 'tab-1')).toBeUndefined()
+    expect(owner.hasDocumentWork('tab-1')).toBe(false)
     expect(owner.listTaskSnapshots({ tabId: 'tab-1' })).toEqual([])
   })
 
@@ -55,6 +59,8 @@ describe('EmbeddedBrowser DASH live session owner', () => {
     const owner = new EmbeddedBrowserDashLiveSessionOwner<LiveSession>({ taskRegistry })
     let observedSignal: AbortSignal | undefined
     const task = owner.beginActiveTask({ requestId: 'active', tabId: 'tab-1' })
+    expect(owner.hasDocumentWork('tab-1')).toBe(true)
+    expect(owner.hasDocumentWork('tab-2')).toBe(false)
     const settled = new Promise<void>(resolve => {
       observedSignal = task.signal
       task.signal.addEventListener('abort', () => {
@@ -73,6 +79,7 @@ describe('EmbeddedBrowser DASH live session owner', () => {
     await clearPromise
     expect(observedSignal?.aborted).toBe(true)
     expect(taskRegistry.size).toBe(0)
+    expect(owner.hasDocumentWork('tab-1')).toBe(false)
     await owner.dispose()
   })
 })

@@ -3,10 +3,33 @@ import { describe, expect, it } from 'vitest'
 import { compileCatCatchRules } from '../../cat-catch-port/network/rules'
 import {
   classifyOmniFlowNetworkResource,
+  classifyCapturedKind,
   compileOmniFlowCaptureSettings,
 } from './omniflow-capture-policy'
 
 describe('network.omniflow-policy-boundary', () => {
+  it('keeps ordinary images distinct from streams served under image filenames', () => {
+    const settings = compileOmniFlowCaptureSettings({
+      extensions: ['webp', 'png', 'jpg', 'm3u8', 'key'],
+      mimeTypes: ['video/*', 'audio/*', 'application/vnd.apple.mpegurl', 'application/m4s'],
+    })
+    for (const [file, mimeType, resourceType, kind] of [
+      ['thumbnail.webp', 'image/webp', 'image', 'image'],
+      ['playlist.webp', 'application/vnd.apple.mpegurl; charset=utf-8', 'xhr', 'manifest'],
+      ['playlist.png', 'audio/x-mpegurl', 'xhr', 'manifest'],
+      ['fragment.jpg', 'video/mp2t', 'xhr', 'media'],
+      ['track.webp', 'application/m4s', 'xhr', 'media'],
+      ['movie.png', 'application/octet-stream', 'media', 'media'],
+      ['encryption.key', 'image/png', 'xhr', 'key'],
+      ['manifest.m3u8', 'image/jpeg', 'xhr', 'manifest'],
+    ]) {
+      const signal = { url: 'https://cdn.example/' + file, mimeType, resourceType }
+      expect(classifyOmniFlowNetworkResource({ ...signal, stage: 'response' }, settings.rules, settings), file)
+        .toMatchObject({ decision: 'capture', kind })
+      expect(classifyCapturedKind(signal), file).toBe(kind)
+    }
+  })
+
   it('adds product resource kinds without overriding Cat Catch capture or hard rejection', () => {
     const defaultRules = compileCatCatchRules()
 

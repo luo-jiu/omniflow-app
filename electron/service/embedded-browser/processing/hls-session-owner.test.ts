@@ -29,7 +29,10 @@ describe('EmbeddedBrowser HLS session owner', () => {
     const released = vi.fn().mockResolvedValue(undefined)
     const session = { tabId: 'tab', requestId: 'job', workDirectoryPath: '/tmp/job', onDiscard: released }
     owner.upsertRetry(session)
+    expect(owner.hasDocumentWork('tab')).toBe(true)
+    expect(owner.hasDocumentWork('other')).toBe(false)
     owner.takeRetry('job', 'tab')
+    expect(owner.hasDocumentWork('tab')).toBe(false)
     await owner.clear({ tabId: 'tab' })
     expect(released).not.toHaveBeenCalled()
     owner.upsertRetry(session)
@@ -188,10 +191,13 @@ describe('EmbeddedBrowser HLS session owner', () => {
     })
 
     expect(taskRegistry.getSnapshot()).toHaveLength(2)
+    expect(owner.hasDocumentWork('tab-1')).toBe(true)
 
     await taskRegistry.cancel({ tabId: 'tab-1' })
 
     await expect(firstTask).resolves.toBe('first-finished')
+    expect(owner.hasDocumentWork('tab-1')).toBe(false)
+    expect(owner.hasDocumentWork('tab-2')).toBe(true)
     expect(firstSignal?.aborted).toBe(true)
     expect(secondSignal?.aborted).toBe(false)
     finishSecondTask()
@@ -306,7 +312,10 @@ describe('EmbeddedBrowser HLS session owner', () => {
     owner.upsertLive(live)
 
     expect(owner.takeRetry(retry.requestId, retry.tabId)).toBe(retry)
+    expect(owner.hasDocumentWork(live.tabId)).toBe(true)
+    expect(owner.hasDocumentWork('other')).toBe(false)
     expect(owner.takeLive(live.requestId, live.tabId)).toBe(live)
+    expect(owner.hasDocumentWork(live.tabId)).toBe(false)
     await owner.dispose()
 
     expect(discard).not.toHaveBeenCalled()
@@ -366,6 +375,7 @@ describe('EmbeddedBrowser HLS session owner', () => {
     })
 
     expect(preparing?.revision).toBe(1)
+    expect(owner.hasDocumentWork('tab-1')).toBe(false)
     expect(downloading?.revision).toBe(2)
     expect(owner.listTaskSnapshots({ tabId: 'tab-1' })).toEqual([expect.objectContaining({
       completedFragments: 3,

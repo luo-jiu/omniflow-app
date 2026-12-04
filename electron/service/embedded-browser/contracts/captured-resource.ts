@@ -77,6 +77,15 @@ export function isServiceWorkerTimingResource(resource: Pick<CapturedResourcePro
   return resource.source === 'probe' && resource.resourceType === 'service-worker'
 }
 
+export function isHlsResource(resource: Pick<CapturedResourceProjection, 'kind' | 'ext' | 'mimeType' | 'url'>) {
+  if (resource.kind !== 'manifest') return false
+  const extension = resource.ext?.trim().toLowerCase()
+  const mime = resource.mimeType?.split(';', 1)[0].trim().toLowerCase()
+  return extension === 'm3u8' || extension === 'm3u'
+    || mime?.includes('mpegurl') === true || mime === 'application/octet-stream-m3u8'
+    || /\.m3u8?(?:$|[?#])/i.test(resource.url)
+}
+
 export function getCapturedTrackRole(resource: Pick<CapturedResourceProjection, 'streamType' | 'mimeType'>): CapturedResourceStreamType | undefined {
   if (resource.streamType) return resource.streamType
   const mime = resource.mimeType?.toLowerCase()

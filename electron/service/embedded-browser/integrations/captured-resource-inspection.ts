@@ -1,3 +1,4 @@
+import { isHlsResource } from '../contracts/captured-resource'
 import type {
   CapturedResourceAccessService,
   CapturedResourceFetchResult,
@@ -51,19 +52,6 @@ function normalizeMaximumBytes(value: unknown) {
   return Number.isFinite(normalized) && normalized > 0
     ? normalized
     : DEFAULT_MAX_INSPECTION_BYTES
-}
-
-function isHlsManifestResource(
-  resource: CapturedResourceFetchResult['resource'],
-) {
-  if (resource.kind !== 'manifest') return false
-  const extension = String(resource.ext || '').trim().toLowerCase()
-  const mimeType = String(resource.mimeType || '').trim().toLowerCase()
-  const url = String(resource.url || '').trim().toLowerCase()
-  return extension === 'm3u8'
-    || extension === 'm3u'
-    || mimeType.includes('mpegurl')
-    || /\.m3u8?(?:$|[?#])/.test(url)
 }
 
 export async function readBoundedBody(response: Response, maxBytes: number) {
@@ -131,7 +119,7 @@ export class CapturedResourceInspectionService {
       resourceId,
       tabId,
     })
-    if (!result.response.ok && isHlsManifestResource(result.resource)) {
+    if (!result.response.ok && isHlsResource(result.resource)) {
       result = {
         ...result,
         response: await fetchHlsManifestWithForceCacheFallback({

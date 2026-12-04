@@ -88,6 +88,8 @@ const manifestMimeTypes = new Set([
   'application/octet-stream-m3u8',
   'application/vnd.apple.mpegurl',
   'application/x-mpegurl',
+  'audio/mpegurl',
+  'audio/x-mpegurl',
 ])
 const subtitleMimeTypes = new Set([
   'application/ttml+xml',
@@ -253,15 +255,14 @@ export function compileOmniFlowCaptureSettings(
 export function classifyOmniFlowOnlyResource(
   input: OmniFlowResourceSignalInput,
 ): OmniFlowProductResourceKind | null {
-  const parsedFile = parseUrlFile(input.url)
-  const extension = normalizeExtension(input.extension) || parsedFile.extension
+  const extension = normalizeExtension(input.extension) || parseUrlFile(input.url).extension
   const mimeType = normalizeMimeType(input.mimeType)
   const resourceType = String(input.resourceType || '').trim().toLowerCase()
 
-  if (imageExtensions.has(extension) || mimeType.startsWith('image/')) return 'image'
+  if (keyExtensions.has(extension) || resourceType === 'key') return 'key'
   if (subtitleExtensions.has(extension) || hasSubtitleMimeType(mimeType)) return 'subtitle'
   if (extension === 'pdf' || mimeType === 'application/pdf') return 'document'
-  if (keyExtensions.has(extension) || resourceType === 'key') return 'key'
+  if (imageExtensions.has(extension) || mimeType.startsWith('image/')) return 'image'
   return null
 }
 
@@ -284,24 +285,16 @@ export function classifyOmniFlowNetworkResource(
     if (upstream.reason === 'resource-type' && productPolicy && !productPolicy.allowsProductResource(input)) {
       return { decision: 'ignore', reason: 'capture-filter', url: input.url }
     }
-    const productKind = upstream.kind === 'other'
-      ? classifyOmniFlowOnlyResource({
+    if (upstream.kind === 'other' || upstream.reason === 'mime-type') {
+      // Acceptance follows Cat Catch's extension-first rules. Determine the display kind
+      // from the accepted response, including streams served under image filenames.
+      const kind = classifyCapturedKind({
         extension: upstream.extension,
         mimeType: upstream.mimeType || input.mimeType,
         resourceType: input.resourceType,
         url: upstream.url,
       })
-      : null
-    if (productKind) return { ...upstream, kind: productKind }
-    if (
-      upstream.kind === 'other'
-      && (
-        normalizeMimeType(input.mimeType).startsWith('audio/')
-        || normalizeMimeType(input.mimeType).startsWith('video/')
-        || input.resourceType === 'media'
-      )
-    ) {
-      return { ...upstream, kind: 'media' }
+      if (kind !== 'other') return { ...upstream, kind }
     }
     return upstream
   }
@@ -357,11 +350,10 @@ export function classifyConfiguredProbeResource(
   return null
 }
 
-export function classifyOmniFlowProbeResourceKind(
+export function classifyCapturedKind(
   input: OmniFlowResourceSignalInput,
 ): CapturedResourceKind {
-  const parsedFile = parseUrlFile(input.url)
-  const extension = normalizeExtension(input.extension) || parsedFile.extension
+  const extension = normalizeExtension(input.extension) || parseUrlFile(input.url).extension
   const mimeType = normalizeMimeType(input.mimeType)
   const resourceType = String(input.resourceType || '').trim().toLowerCase()
 

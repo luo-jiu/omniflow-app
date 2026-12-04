@@ -139,6 +139,11 @@ export class EmbeddedBrowserDashLiveSessionOwner<
     return Array.from(this.liveSessions.values()).find(session => session.tabId === tabId)
   }
 
+  hasDocumentWork(tabId: string): boolean {
+    return Boolean(this.findLiveByTab(tabId))
+      || Array.from(this.activeTasks.values()).some(task => task.tabId === tabId)
+  }
+
   takeLive(requestId: string, tabId: string) {
     const key = createSessionKey(tabId, requestId)
     const session = this.liveSessions.get(key)
