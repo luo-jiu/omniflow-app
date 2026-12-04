@@ -163,10 +163,13 @@ import {
   compileOmniFlowCaptureSettings,
 } from './embedded-browser/capture/policy/omniflow-capture-policy'
 import type {
+  BufferedLibraryExportResult,
+  BufferedLibrarySelection,
   ResourceStateChange,
   ResourceStateSnapshot,
 } from './embedded-browser/contracts/captured-resource'
 import { isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
+import { BufferedLibraryExports, type BufferedLibraryTarget, type SavedBufferedTrack } from './embedded-browser/processing/buffered-library-export'
 import { mergeCapturedNetworkTracks } from './embedded-browser/processing/captured-network-track-merge'
 import type { ExternalToolKey } from './embedded-browser/integrations/external-tools'
 import {
@@ -386,6 +389,7 @@ export function createEmbeddedBrowserMainController(
   )
   const embeddedBrowserMseSpoolStore = new MseSpoolStore()
   const embeddedBrowserStreamingTransfer = new StreamingTransfer()
+  const bufferedLibraryExports = new BufferedLibraryExports<WebContentsView>()
   const bufferedPlayerTargets = new WeakMap<WebContentsView, BufferedPlayerTarget>()
   const pendingPlayerRefresh = new WeakSet<WebContentsView>()
   const playerRefreshTimers = new Map<WebContentsView, ReturnType<typeof setTimeout>>()
@@ -1462,7 +1466,7 @@ export function createEmbeddedBrowserMainController(
     if (leaseIds.length) await Promise.allSettled(leaseIds.map(id => getEmbeddedBrowserStagedOutputLeaseStore().release(id)))
   }
 
-  async function acknowledgeSavedMseTracks(view: WebContentsView, files: EmbeddedBrowserExtractedResourceFile[], force = false) {
+  async function acknowledgeSavedMseTracks(view: WebContentsView, files: SavedBufferedTrack[], force = false) {
     // Keep the original pair recoverable if either exported track was shortened.
     if (files.some(file => file.mseExportOffset)) return
     const tracks = files.filter(file => file.resourceKey?.startsWith('mse-stream:') && Number.isSafeInteger(file.mseRevision))
@@ -1917,6 +1921,7 @@ export function createEmbeddedBrowserMainController(
   async function mergeEmbeddedBrowserCapturedMseResources(
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceMergePayload,
+    libraryTarget?: BufferedLibraryTarget,
   ): Promise<EmbeddedBrowserCapturedResourceMergeResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const audioResourceId = String(payload.audioResourceId || '').trim()
@@ -1948,7 +1953,7 @@ export function createEmbeddedBrowserMainController(
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
         ],
-        outputDirectoryPath: payload.outputDirectoryPath,
+        outputDirectoryPath: libraryTarget?.directory ?? payload.outputDirectoryPath,
         useSystemSaveDialog: payload.useSystemSaveDialog,
       })
       if (!outputPath) {
@@ -1997,7 +2002,8 @@ export function createEmbeddedBrowserMainController(
           },
         }),
       )
-      if (savedTracks.length) await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, savedTracks)).catch(() => undefined)
+      if (libraryTarget) libraryTarget.recordTracks(savedTracks)
+      else if (savedTracks.length) await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, savedTracks)).catch(() => undefined)
       return {
         ffmpegPath,
         ok: true,
@@ -2025,6 +2031,7 @@ export function createEmbeddedBrowserMainController(
   async function saveEmbeddedBrowserCapturedResourceForRenderer(
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceSavePayload,
+    libraryTarget?: BufferedLibraryTarget,
   ): Promise<EmbeddedBrowserCapturedResourceSaveResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const resourceId = String(payload.resourceId || '').trim()
@@ -2054,27 +2061,20 @@ export function createEmbeddedBrowserMainController(
         resource.fileName,
         payload.suggestedFileName,
       )
-      const targetWindow = browserWindowForTab(normalizedTabId)
-      if (!targetWindow || targetWindow.isDestroyed()) return { cancelled: true, ok: false }
-      const saveDialogOptions = {
-        defaultPath: path.join(app.getPath('downloads'), defaultFileName),
-        showsTagField: false,
-      }
-      const saveResult = await dialog.showSaveDialog(targetWindow, saveDialogOptions)
-      if (saveResult.canceled || !saveResult.filePath) {
-        return {
-          cancelled: true,
-          ok: false,
-        }
-      }
+      const targetPath = await resolveEmbeddedBrowserOutputPath(normalizedTabId, {
+        defaultFileName,
+        outputDirectoryPath: libraryTarget?.directory,
+      })
+      if (!targetPath) return { cancelled: true, ok: false }
 
       const outputPath = await publishEmbeddedBrowserExtractedResource(
         normalizedTabId,
         resource,
-        saveResult.filePath,
+        targetPath,
         'captured-resource-local-save',
       )
-      await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, [resource])).catch(() => undefined)
+      if (libraryTarget) libraryTarget.recordTracks([resource])
+      else await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, [resource])).catch(() => undefined)
       return {
         ok: true,
         outputPath,
@@ -2095,6 +2095,33 @@ export function createEmbeddedBrowserMainController(
     } finally {
       await releaseMseSnapshots(snapshots)
     }
+  }
+
+  async function stageBufferedLibraryExport(tabId: string, selection: BufferedLibrarySelection): Promise<BufferedLibraryExportResult> {
+    const runtime = captureRuntime
+    const view = getEmbeddedBrowserView(tabId)
+    const snapshot = runtime?.getSnapshot(tabId)
+    if (!view || !runtime || snapshot?.status !== 'active' || !selection) return { ok: false, error: 'MSE_CAPTURE_EXPIRED' }
+    const ids = selection.audioTrackId === undefined ? [selection.trackId] : [selection.trackId, selection.audioTrackId]
+    const idsByKey = new Map<string, string>()
+    for (const id of ids) {
+      const key = typeof id === 'string' && runtime.resolvePageResourceKey(tabId, id)
+      if (!key || !key.startsWith('mse-stream:') || idsByKey.has(key)
+        || !snapshot.resources.some(track => track.id === id && track.resourceType === 'mse-stream')) {
+        return { ok: false, error: 'MSE_CAPTURE_EXPIRED' }
+      }
+      idsByKey.set(key, id)
+    }
+    return bufferedLibraryExports.stage(view, app.getPath('temp'), idsByKey, target => selection.audioTrackId
+      ? mergeEmbeddedBrowserCapturedMseResources(tabId, { videoResourceId: selection.trackId, audioResourceId: selection.audioTrackId }, target)
+      : saveEmbeddedBrowserCapturedResourceForRenderer(tabId, { resourceId: selection.trackId }, target))
+  }
+
+  async function finishBufferedLibraryExport(tabId: string, receiptId: string, imported: boolean) {
+    const view = getEmbeddedBrowserView(tabId)
+    if (!view) return
+    const tracks = bufferedLibraryExports.settle(view, receiptId, imported, id => captureRuntime?.resolvePageResourceKey(tabId, id) ?? null)
+    if (tracks.length) await acknowledgeSavedMseTracks(view, tracks)
   }
 
   function deriveTranscodedFileName(fileName: string, outputFormat: string) {
@@ -4441,6 +4468,8 @@ export function createEmbeddedBrowserMainController(
       pickCatchMediaPlayer: async (tabId, picking = true) => (await inspectBufferedPlayers(tabId, picking ? 'pick' : 'cancel'))?.performed ?? false,
       restartCatchMediaCapture: async tabId => (await inspectBufferedPlayers(tabId, 'restart'))?.performed ?? false,
       saveResource: saveEmbeddedBrowserCapturedResourceForRenderer,
+      stageBufferedLibraryExport,
+      finishBufferedLibraryExport,
       setBounds: handleSetBounds,
       stagePageDrag: handleStagePageDrag,
       setCaptureFeature,

@@ -164,6 +164,33 @@ describe('contract.resource-dto-single-source', () => {
       },
     })
   })
+
+  it('preserves discovery order in both snapshots and deltas as alternating tracks grow', () => {
+    const store = createStore()
+    const { binding } = store.registerTab({ pageUrl: 'https://page.example/', tabId: 'tab', webContentsId: 1 })!
+    store.setCaptureMode('tab', 'buffered')
+    let state = store.getSnapshot('tab')
+    let time = 100
+    function append(resourceKey: string, size: number) {
+      const change = store.upsertProbeResource({ binding, metadata: {
+        kind: 'media', url: 'mse://' + resourceKey, resourceKey, resourceType: 'mse-stream',
+        capturedAt: time, contentLength: size,
+      } }).change
+      const reduced = CapturedResourceContract.reduce(state, change)
+      expect(reduced.decision).toBe('applied')
+      state = reduced.state
+      expect(state).toEqual(store.getSnapshot('tab'))
+      if (state?.status !== 'active') throw new Error('Expected an active capture')
+      return state.resources.map(row => [row.url, row.contentLength])
+    }
+    expect(append('video', 2)).toEqual([['mse://video', 2]])
+    expect(append('audio', 1)).toEqual([['mse://video', 2], ['mse://audio', 1]])
+    time++
+    expect(append('audio', 3)).toEqual([['mse://video', 2], ['mse://audio', 3]])
+    time++
+    expect(append('video', 4)).toEqual([['mse://video', 4], ['mse://audio', 3]])
+    expect(append('preview', 9)).toEqual([['mse://video', 4], ['mse://audio', 3], ['mse://preview', 9]])
+  })
 })
 
 describe('contract.renderer-safe-projection', () => {

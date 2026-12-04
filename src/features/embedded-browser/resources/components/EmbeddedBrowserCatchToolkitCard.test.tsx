@@ -2,7 +2,8 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/shared/i18n/react';
 import { createCatchToolkitState } from '../../../../../electron/service/embedded-browser/cat-catch-port/deep-search/toolkit-state';
-import type { EmbeddedBrowserCatchToolkitState } from '../types';
+import type { EmbeddedBrowserCapturedResource, EmbeddedBrowserCatchToolkitState } from '../types';
+import CapturedBufferTrackGroup from './CapturedBufferTrackGroup';
 import EmbeddedBrowserCatchToolkitCard from './EmbeddedBrowserCatchToolkitCard';
 
 vi.mock('@douyinfe/semi-ui', () => ({ Toast: { success: vi.fn(), error: vi.fn() } }));
@@ -11,6 +12,39 @@ let view: TestRenderer.ReactTestRenderer;
 afterEach(() => {
   act(() => view?.unmount());
   vi.unstubAllGlobals();
+});
+
+it('keeps local and library outputs separate and requires a choice between alternate audio tracks', () => {
+  const video: EmbeddedBrowserCapturedResource = {
+    id: 'video', tabId: 'tab', kind: 'media', source: 'probe', resourceType: 'mse-stream',
+    url: 'mse:video', capturedAt: 0, contentLength: 4096, mseGroupId: 'player', streamType: 'video',
+  };
+  const audio: EmbeddedBrowserCapturedResource = { ...video, id: 'audio', streamType: 'audio' };
+  const alternative = { ...audio, id: 'alt' };
+  const local = vi.fn();
+  const library = vi.fn();
+  function render(items: EmbeddedBrowserCapturedResource[]) {
+    return <I18nProvider locale="en-US"><CapturedBufferTrackGroup
+      section={{ key: 'player', title: 'capture.section.playable.title', items }}
+      disabled={false} lastSegmentOnly={false} onSave={local} onSaveToLibrary={library}
+    /></I18nProvider>;
+  }
+  act(() => { view = TestRenderer.create(render([audio])); });
+  const outputs = () => view.root.findByProps({ className: 'resource-track-destinations' }).findAllByType('button');
+  act(() => outputs()[0].props.onClick());
+  expect(library).toHaveBeenLastCalledWith('audio', undefined);
+  expect(local).not.toHaveBeenCalled();
+  act(() => view.update(render([video, audio, alternative])));
+  expect(outputs().map(button => button.props.disabled)).toEqual([true, true]);
+  const choices = view.root.findAllByProps({ type: 'radio' });
+  expect(choices[0].props['aria-label']).not.toEqual(choices[1].props['aria-label']);
+  act(() => view.root.findAllByProps({ type: 'radio' })[1].props.onChange());
+  expect(outputs().map(button => button.props.disabled)).toEqual([false, false]);
+  act(() => outputs()[0].props.onClick());
+  expect(library).toHaveBeenLastCalledWith('video', 'alt');
+  act(() => outputs()[1].props.onClick());
+  expect(local).toHaveBeenCalledOnce();
+  expect(local).toHaveBeenCalledWith('video', 'alt');
 });
 
 it('guides player selection, respects a mute opt-out, and only confirms clearing the buffer', async () => {
@@ -74,4 +108,16 @@ it('guides player selection, respects a mute opt-out, and only confirms clearing
   await click('Clear page buffer');
   expect(view.root.findByProps({ className: 'resource-toolkit-confirm' })).toBeDefined();
   expect(bridge.clearCatchMediaCache).not.toHaveBeenCalled();
+  const rules = view.root.findAllByProps({ className: 'resource-toolkit-input' });
+  act(() => {
+    rules[0].props.onChange({ target: { value: 'episode' } });
+    rules[1].props.onChange({ target: { value: 'h1' } });
+    rules[2].props.onChange({ target: { value: 'ep(.*)' } });
+  });
+  await click('Apply rules');
+  expect(bridge.updateCatchToolkitState).toHaveBeenLastCalledWith('tab-a', {
+    manualFileName: 'episode', selectorRule: 'h1', regexRule: 'ep(.*)',
+  });
+  await click('Clear rules');
+  expect(rules.map(rule => rule.props.value)).toEqual(['', '', '']);
 });

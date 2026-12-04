@@ -94,6 +94,17 @@ export function getCapturedTrackRole(resource: Pick<CapturedResourceProjection, 
   return undefined
 }
 
+export type BufferedLibrarySelection = { trackId: string; audioTrackId?: string }
+
+export type BufferedLibraryExportResult =
+  | { ok: true; outputPath: string; stagingDirectory: string; receiptId?: string }
+  | { ok: false; error?: string; cancelled?: boolean }
+
+export interface BufferedLibraryBridge {
+  stageBufferedLibraryExport(tabId: string, selection: BufferedLibrarySelection): Promise<BufferedLibraryExportResult>
+  finishBufferedLibraryExport(tabId: string, receiptId: string, imported: boolean): Promise<void>
+}
+
 export type ResourceStateStamp = {
   incarnation: number
   revision: number
@@ -427,9 +438,7 @@ function applySequentialChange(
 
   const nextById = new Map(current.resources.map(resource => [resource.id, resource]))
   for (const resource of change.resources) nextById.set(resource.id, resource)
-  const resources = Array.from(nextById.values()).sort((left, right) => (
-    right.capturedAt - left.capturedAt
-  ))
+  const resources = Array.from(nextById.values())
   return { ...current, resources, revision: change.revision }
 }
 

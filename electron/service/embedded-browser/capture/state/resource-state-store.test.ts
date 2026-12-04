@@ -494,8 +494,8 @@ describe('state.capacity-ttl-dedupe', () => {
 
     const beforeExpiry = getActiveSnapshot(store, firstBinding.tabId)
     expect(beforeExpiry.resources.map(resource => resource.url)).toEqual([
-      'https://media.example/newer.mp4',
       'https://media.example/older.mp4',
+      'https://media.example/newer.mp4',
     ])
     beforeExpiry.resources.pop()
     expect(getActiveSnapshot(store, firstBinding.tabId).resources).toHaveLength(2)

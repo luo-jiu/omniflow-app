@@ -15,4 +15,5 @@ it.each(['retry', 'remove', 'clear'] as const)('keeps staged media after failure
   if (action === 'remove') manager.removeTaskRecord(id);
   if (action === 'clear') manager.clearTaskRecords();
   expect(release).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledWith(action === 'retry');
 });

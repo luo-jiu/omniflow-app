@@ -220,6 +220,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     await directorySidebarRef.current?.refreshNodeSubtree(targetFolder.id);
   }, []);
   const [downloadButtonHost, setDownloadButtonHost] = React.useState<HTMLSpanElement | null>(null);
+  const [capturePickerOpen, setCapturePickerOpen] = React.useState(false);
   const [downloadPickerId, setDownloadPickerId] = React.useState<string | null>(null);
   const workspaceCacheKey = React.useMemo(() => `library:${libraryId}`, [libraryId]);
   const initialWorkspaceState = React.useMemo(
@@ -928,7 +929,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const { destinationPicker, pickFileDestination } = useFileDestinationPicker(
     libraryId, fileLabels.accountScope ? fileLabels.scopeKey : null, libraryTitle,
   );
-  const nativeViewsObscured = downloadPickerId !== null || destinationPicker !== null;
+  const nativeViewsObscured = capturePickerOpen || downloadPickerId !== null || destinationPicker !== null;
   const labelsByKey = React.useMemo(() => new Map(fileLabels.labels.map(tag => [getFileLabelOrderKey(tag), tag])), [fileLabels.labels]);
   const fileLabelBadges = useWorkspaceFileLabelBadges(libraryId, fileLabels.accountScope, API_CONFIG.BASE_URL);
   const activeFileLabel = fileLabels.labels.find(label => panelTabId(getFileLabelOrderKey(label)) === mainContentId);
@@ -2028,7 +2029,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   )}
                 </BrowserWorkspaceMain>
                 {browserResourcePanelVisible && !activeBrowserTabIsInternal ? (
-                  <BrowserCaptureAside width={browserResourcePanelWidth}
+                  <BrowserCaptureAside key={libraryId + ':' + activeBrowserTabId} width={browserResourcePanelWidth} libraryId={libraryId}
+                    onPickerChange={setCapturePickerOpen} onRefreshDirectory={refreshAgentDirectory}
                     onResize={width => { setBrowserResourcePanelWidth(width); saveBrowserResourcePanelWidth(libraryId, width); }}
                     activeTabId={activeBrowserTabId} currentPageUrl={activeBrowserTab?.url ?? ''}
                     onOpenHlsDownloadWorkspace={openHlsDownloadWorkspace} onOpenMpdDownloadWorkspace={openMpdDownloadWorkspace}
@@ -2114,7 +2116,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         const target = browserWindows.auxiliary.current.get(windowId)?.window;
         if (!target || target.closed) return null;
         const rail = browserRailProps(windowId);
-        return <AuxiliaryBrowserWindow key={windowId} target={target} windowId={windowId} libraryId={libraryId}
+        return <AuxiliaryBrowserWindow key={windowId} onRefreshDirectory={refreshAgentDirectory} target={target} windowId={windowId} libraryId={libraryId}
           rail={rail} openedTabs={openedBrowserViews.current} normalizeUrl={normalizeBrowserUrl}
           onNavigate={(id, url, title) => applyBrowserTabUpdate(id, tab => ({
             ...tab, url, title: title || url, titleSource: title ? 'bookmark' : 'url',

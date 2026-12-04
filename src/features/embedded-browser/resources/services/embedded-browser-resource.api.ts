@@ -1,3 +1,4 @@
+import type { BufferedLibrarySelection } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import type {
@@ -109,6 +110,16 @@ export async function resetEmbeddedBrowserPageStorageAndReload(tabId: string) {
 export async function openEmbeddedBrowserCapturedResource(tabId: string, resourceId: string) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.openCapturedResource(tabId, resourceId) as Promise<boolean>;
+}
+
+export async function stageBufferedLibraryExport(tabId: string, selection: BufferedLibrarySelection) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.stageBufferedLibraryExport(tabId, selection);
+}
+
+export async function finishBufferedLibraryExport(tabId: string, receiptId: string, imported: boolean) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.finishBufferedLibraryExport(tabId, receiptId, imported);
 }
 
 export async function exportEmbeddedBrowserCapturedResource(tabId: string, resourceId: string) {

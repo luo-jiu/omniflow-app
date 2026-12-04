@@ -38,3 +38,32 @@ it.each(['stat', 'queue'])('keeps the completed file when %s fails before an upl
   expect(hook.importingOutputPath).toBeNull();
   act(() => renderer.unmount());
 });
+
+it('releases an unqueued export when the account changes while checking its file', async () => {
+  let current = true;
+  const filePath = '/stage/job-one/complete.mp4';
+  const cleanupTempImportPath = vi.fn().mockResolvedValue(true);
+  const revealStagedMediaOutput = vi.fn();
+  const onSettled = vi.fn();
+  vi.stubGlobal('window', { electronAPI: {
+    getTempImportFileInfo: async () => { current = false; return { name: 'complete.mp4', filePath, size: 12 }; },
+    cleanupTempImportPath, revealStagedMediaOutput,
+  } });
+  let hook!: ReturnType<typeof useResourceImportToLibrary>;
+  function Harness() {
+    hook = useResourceImportToLibrary({ libraryId: 3 });
+    return null;
+  }
+  let renderer!: TestRenderer.ReactTestRenderer;
+  act(() => { renderer = TestRenderer.create(<I18nProvider locale="en-US"><Harness /></I18nProvider>); });
+  await act(async () => {
+    await expect(hook.importOutputToLibrary(filePath, { id: 5, pathLabel: '/Test' }, '/stage/job-one', {
+      isCurrent: () => current, onSettled,
+    })).rejects.toThrow('Import canceled');
+  });
+  expect(createBatch).not.toHaveBeenCalled();
+  expect(onSettled).toHaveBeenCalledWith(false);
+  expect(cleanupTempImportPath).toHaveBeenCalledWith('/stage/job-one');
+  expect(revealStagedMediaOutput).not.toHaveBeenCalled();
+  act(() => renderer.unmount());
+});

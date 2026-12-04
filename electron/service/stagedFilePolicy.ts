@@ -1,11 +1,17 @@
 import path from 'node:path';
-import { realpath, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, stat } from 'node:fs/promises';
 
 export const STAGED_FILE_NAME_MAX_BYTES = 240;
 export const TEMP_IMPORT_STAGING_DIR_NAME = 'omniflow-import-staging';
 
 export function resolveTempImportStagingRoot(tempDirectoryPath: string): string {
   return path.join(path.resolve(tempDirectoryPath), TEMP_IMPORT_STAGING_DIR_NAME);
+}
+
+export async function createTempImportJobDirectory(tempDirectoryPath: string): Promise<string> {
+  const root = resolveTempImportStagingRoot(tempDirectoryPath);
+  await mkdir(root, { recursive: true });
+  return mkdtemp(path.join(root, 'job-'));
 }
 
 /** Only an actual export directly inside an app-created import job may be revealed. */

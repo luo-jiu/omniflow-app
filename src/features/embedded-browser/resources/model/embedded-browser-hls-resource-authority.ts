@@ -21,10 +21,12 @@ export function resolveCapturedHlsManifestResourceId(
   ) {
     return null;
   }
-  return snapshot.resources.find((resource) => (
-    resource.tabId === normalizedTabId
-    && resource.url === normalizedManifestUrl
-  ))?.id || null;
+  let latest: (typeof snapshot.resources)[number] | undefined;
+  for (const resource of snapshot.resources) {
+    if (resource.tabId === normalizedTabId && resource.url === normalizedManifestUrl
+      && (!latest || resource.capturedAt >= latest.capturedAt)) latest = resource;
+  }
+  return latest?.id || null;
 }
 
 export function resolveCapturedHlsTrackResourceIds(

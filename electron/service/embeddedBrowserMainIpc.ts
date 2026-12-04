@@ -1,7 +1,7 @@
 import type { HlsPreviewBridge } from './embedded-browser/contracts/hls-preview'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { ipcMain } from 'electron'
-import { CAPTURE_FEATURES, type CaptureFeature } from './embedded-browser/contracts/captured-resource'
+import { CAPTURE_FEATURES, type BufferedLibraryBridge, type CaptureFeature } from './embedded-browser/contracts/captured-resource'
 import type {
   EmbeddedBrowserBounds,
   EmbeddedBrowserCapturedResourceMergePayload,
@@ -143,6 +143,8 @@ type EmbeddedBrowserMainIpcHandlers = {
   listDownloadHandoff: (sender: Electron.WebContents) => Promise<unknown>
   listHlsTaskSnapshots: (tabId: string) => EmbeddedBrowserHlsTaskEventPayload[]
   listDashTaskSnapshots: (tabId: string) => EmbeddedBrowserDashTaskEventPayload[]
+  stageBufferedLibraryExport: BufferedLibraryBridge['stageBufferedLibraryExport']
+  finishBufferedLibraryExport: BufferedLibraryBridge['finishBufferedLibraryExport']
   mergeMseResources: (
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceMergePayload,
@@ -320,6 +322,10 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:resource:catch-toolkit:restart', async (_event, tabId: string) => (
     handlers.restartCatchMediaCapture(tabId)
   ))
+  tabRequest('embedded-browser:resource:stage-buffered-import', (_event, tabId, selection) =>
+    handlers.stageBufferedLibraryExport(tabId, selection))
+  tabRequest('embedded-browser:resource:finish-buffered-import', (_event, tabId, receiptId, imported) =>
+    handlers.finishBufferedLibraryExport(tabId, receiptId, imported === true))
   tabRequest(
     'embedded-browser:resource:merge-mse',
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceMergePayload) => (

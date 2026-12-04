@@ -72,4 +72,14 @@ describe('HLS renderer resource authority resolution', () => {
       videoManifestUrl: 'https://media.example/video.m3u8?token=video',
     })).toBeNull();
   });
+
+  it('uses the freshest matching URL grant independently of displayed row order', () => {
+    const original = activeSnapshot.resources[0];
+    const snapshot = { ...activeSnapshot, resources: [
+      original, { ...original, id: 'fresh', capturedAt: 9 }, { ...original, id: 'older', capturedAt: 4 },
+    ] };
+    expect(resolveCapturedHlsManifestResourceId(snapshot, 'tab-1', original.url)).toBe('fresh');
+    snapshot.resources.push({ ...original, id: 'freshest', capturedAt: 9 });
+    expect(resolveCapturedHlsManifestResourceId(snapshot, 'tab-1', original.url)).toBe('freshest');
+  });
 });

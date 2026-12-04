@@ -66,7 +66,7 @@ it('opens a new-tab bookmark on the active detached page and hides the bar on we
       bookmarkBar={{ bookmarks: [link], getDisplayIcon: () => undefined, faviconCacheOwnerKey: 'test',
         reloadBookmarks: vi.fn(), invalidateDisplayIcon: vi.fn() }}
       onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={<p>设置内容</p>}
-      downloadPreferenceKey={null} onRevealDownload={vi.fn()} />;
+      downloadPreferenceKey={null} onRefreshDirectory={vi.fn()} onRevealDownload={vi.fn()} />;
   }
   await act(async () => { renderer = TestRenderer.create(<DetachedWindow />); });
   const root = renderer!.root;

@@ -840,6 +840,10 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.invoke('embedded-browser:resource:open', tabId, resourceId),
   readCapturedResource: (tabId: string, resourceId: string) =>
     ipcRenderer.invoke('embedded-browser:resource:read', tabId, resourceId),
+  stageBufferedLibraryExport: (tabId: string, selection: import('./service/embedded-browser/contracts/captured-resource').BufferedLibrarySelection) =>
+    ipcRenderer.invoke('embedded-browser:resource:stage-buffered-import', tabId, selection),
+  finishBufferedLibraryExport: (tabId: string, receiptId: string, imported: boolean) =>
+    ipcRenderer.invoke('embedded-browser:resource:finish-buffered-import', tabId, receiptId, imported),
   saveCapturedResource: (tabId: string, payload: {
     resourceId?: string;
     suggestedFileName?: string;

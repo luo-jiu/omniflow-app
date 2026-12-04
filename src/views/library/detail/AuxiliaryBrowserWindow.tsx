@@ -42,12 +42,13 @@ type Props = {
   historyTabs: React.ReactNode;
   settings: React.ReactNode;
   downloadPreferenceKey: string | null;
+  onRefreshDirectory: (id: number) => Promise<void> | void;
   onRevealDownload: (target: TreeLocateNodeDetail) => void;
 };
 
 export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, rootNodeId, rail, openedTabs,
   pendingFileOpen, onFileHandled, normalizeUrl, onNavigate, bookmarkBar, onBookmark, onHistory, onSettings, settings, historyTabs,
-  downloadPreferenceKey, onRevealDownload }: Props) {
+  downloadPreferenceKey, onRevealDownload, onRefreshDirectory }: Props) {
   const { t } = useI18n();
   const host = React.useMemo(() => ({ windowId, libraryId }), [windowId, libraryId]);
   const tab = rail.tabs.find(item => item.id === rail.activeId) ?? null;
@@ -58,6 +59,7 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
   const [capture, setCapture] = React.useState(false);
   const [width, setWidth] = React.useState(() => loadBrowserResourcePanelWidth(libraryId));
   const [downloadButton, setDownloadButton] = React.useState<HTMLSpanElement | null>(null);
+  const [capturePickerOpen, setCapturePickerOpen] = React.useState(false);
   const [picker, setPicker] = React.useState<string | null>(null);
   const [processing, setProcessing] = React.useState<ToolWorkspaceMediaRequest | null>(null);
   const bookmark = useBrowserToolbarBookmark(tab?.url ?? '', bookmarkBar.bookmarks);
@@ -104,10 +106,11 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
           <BrowserWorkspace>
             <BrowserWorkspaceMain>
               <EmbeddedBrowserPanel ref={ref} windowHost={host} openedTabs={openedTabs}
-                activeTabId={tab?.id ?? null} currentUrl={tab?.url} onSubmitDraft={submit} suspendForLibraryPicker={!!picker}
+                activeTabId={tab?.id ?? null} currentUrl={tab?.url} onSubmitDraft={submit} suspendForLibraryPicker={!!picker || capturePickerOpen}
                 pendingFileOpen={pendingFileOpen} onPendingFileOpenHandled={onFileHandled} />
             </BrowserWorkspaceMain>
-            {capture && <BrowserCaptureAside width={width} activeTabId={rail.activeId} currentPageUrl={tab?.url}
+            {capture && <BrowserCaptureAside key={libraryId + ':' + rail.activeId} width={width} libraryId={libraryId}
+              onPickerChange={setCapturePickerOpen} onRefreshDirectory={onRefreshDirectory} getPopupContainer={() => target.document.body} activeTabId={rail.activeId} currentPageUrl={tab?.url}
               onResize={next => { setWidth(next); saveBrowserResourcePanelWidth(libraryId, next); }}
               onOpenHlsDownloadWorkspace={(resource, manifest, plan, selection) => setProcessing({ kind: 'hls-download', id: Date.now(), resource, manifest, plan, selection })}
               onOpenMpdDownloadWorkspace={(resource, manifest, plan) => setProcessing({ kind: 'mpd-download', id: Date.now(), resource, manifest, plan })}

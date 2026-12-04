@@ -92,6 +92,22 @@ describe('EmbeddedBrowser main IPC', () => {
     expect(read).toHaveBeenCalledWith(sender, 'own')
   })
 
+  it.each([
+    ['stage-buffered-import', 'stageBufferedLibraryExport', [{ trackId: 'raw' }]],
+    ['finish-buffered-import', 'finishBufferedLibraryExport', ['receipt', true]],
+  ] as const)('restricts %s to the owning workspace and tab', (channel, method, args) => {
+    const operation = vi.fn()
+    registerEmbeddedBrowserMainIpcHandlers({
+      ...access, ownsTab: (_sender: unknown, tabId: string) => tabId === 'own', [method]: operation,
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const invoke = electronMock.handlers.get('embedded-browser:resource:' + channel)!
+    expect(() => invoke({ sender, senderFrame: {} }, 'own', ...args)).toThrow()
+    expect(() => invoke(ownerEvent, 'other', ...args)).toThrow()
+    expect(operation).not.toHaveBeenCalled()
+    invoke(ownerEvent, 'own', ...args)
+    expect(operation).toHaveBeenCalledWith('own', ...args)
+  })
+
   it('hls.renderer-task-snapshot-ipc', () => {
     const snapshots: EmbeddedBrowserHlsTaskEventPayload[] = [{
       manifestUrl: 'https://example.com/live.m3u8',

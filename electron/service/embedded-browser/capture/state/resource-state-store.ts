@@ -844,11 +844,8 @@ export class ResourceStateStore {
   }
 
   private snapshotState(state: TabOwnerState): ActiveResourceStateSnapshot {
-    const resources = Array.from(state.resources.values())
-      .sort((left, right) => (
-        right.capturedAt - left.capturedAt || right.sequence - left.sequence
-      ))
-      .map(projectResource)
+    // The map retains discovery order when a growing track is updated in place.
+    const resources = Array.from(state.resources.values(), projectResource)
     return {
       ...this.toStamp(state),
       captureMode: state.captureMode,

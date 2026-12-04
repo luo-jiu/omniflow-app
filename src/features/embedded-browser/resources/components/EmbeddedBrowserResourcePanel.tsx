@@ -59,6 +59,8 @@ type EmbeddedBrowserResourcePanelProps = {
     manifest: EmbeddedBrowserMpdManifest,
     plan: EmbeddedBrowserMpdDownloadPlan,
   ) => void;
+  onSaveToLibrary?: (trackId: string, audioTrackId?: string) => void;
+  librarySaveBusy?: boolean;
   onOpenMediaProcessing?: (resources: EmbeddedBrowserCapturedResource[]) => void;
 };
 
@@ -159,6 +161,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   onOpenHlsDownloadWorkspace,
   onOpenMpdDownloadWorkspace,
   onOpenMediaProcessing,
+  onSaveToLibrary,
+  librarySaveBusy,
 }) => {
   const { locale, t } = useI18n();
   const feedback = useBrowserWindowFeedback();
@@ -538,6 +542,13 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
             <OutlineIcon name="chevron-left" inheritColor />
           </button>}
           <h3 className="resource-panel-title">{t(view === 'buffered' ? 'capture.panel.buffered' : 'capture.panel.title')}</h3>
+          {view === 'buffered' && activeTabId && <button type="button" className="resource-session-toggle" disabled={busy}
+            aria-label={t(bufferedCaptureEnabled ? 'capture.panel.stopBuffer' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.startBuffer')}
+            title={t(bufferedCaptureEnabled ? 'capture.panel.stopBufferHint' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.bufferedHint')}
+            onClick={() => bufferedCaptureEnabled ? void runAction('buffered', stopBufferedCapture) : void runAction('buffered', startBufferedCapture, 'capture.panel.done.mse')}>
+            <OutlineIcon name={bufferedCaptureEnabled ? 'pause' : 'play'} inheritColor />
+            {t(bufferedCaptureEnabled ? 'capture.buffer.stop' : bufferedTracks.length ? 'capture.buffer.resume' : 'capture.buffer.start')}
+          </button>}
           {view === 'resources' && <button className="resource-panel-options-button" type="button" aria-label={t('capture.panel.options')}
             title={t('capture.panel.options')} aria-expanded={showOptions} aria-controls={optionsId}
             onClick={() => setShowOptions(open => !open)}>
@@ -570,15 +581,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
         </div>
       </div>}
       {view === 'buffered' && activeTabId && <div className="resource-panel-body">
-        <div className="resource-session-actions">
-          <button type="button" className="resource-panel-btn" disabled={busy}
-            title={t(bufferedCaptureEnabled ? 'capture.panel.stopBufferHint' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.bufferedHint')}
-            onClick={() => bufferedCaptureEnabled ? void runAction('buffered', stopBufferedCapture) : void runAction('buffered', startBufferedCapture, 'capture.panel.done.mse')}>
-            {t(bufferedCaptureEnabled ? 'capture.panel.stopBuffer' : bufferedTracks.length ? 'capture.panel.resumeBuffer' : 'capture.panel.startBuffer')}
-          </button>
-        </div>
-        {bufferedTracks.length > 0 && <span className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</span>}
-        <EmbeddedBrowserCatchToolkitCard key={activeTabId} tabId={activeTabId} active={bufferedCaptureEnabled} disabled={busy} resources={bufferedTracks} />
+        <EmbeddedBrowserCatchToolkitCard key={activeTabId} tabId={activeTabId} active={bufferedCaptureEnabled} disabled={busy} resources={bufferedTracks}
+          onSaveToLibrary={onSaveToLibrary} librarySaveBusy={librarySaveBusy} />
       </div>}
       <div className="resource-panel-body" hidden={view !== 'resources'}>
         {showOptions && (

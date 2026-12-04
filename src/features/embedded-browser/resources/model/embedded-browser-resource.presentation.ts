@@ -119,11 +119,11 @@ export function createEmbeddedBrowserResourceSections(
     if (group) group.push(track)
     else groups.set(key, [track])
   }
-  if (groups.size > 1) {
+  if (groups.size) {
     let player = 0
-    const orderedGroups = [...groups].sort(([a], [b]) => a.localeCompare(b))
-    const groupedSections = orderedGroups.map(([id, items]) => ({
-      ...buffered, key: 'playable-media-' + id, items, player: id ? ++player : undefined,
+    const groupedSections = Array.from(groups, ([id, items]) => ({
+      ...buffered, key: id ? 'playable-media-' + id : buffered.key, items,
+      player: id && groups.size > 1 ? ++player : undefined,
     }))
     sections.splice(sections.indexOf(buffered), 1, ...groupedSections)
   }

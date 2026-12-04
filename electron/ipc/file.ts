@@ -7,6 +7,7 @@ import { readLocalFilePreview } from '../service/local-file-preview';
 
 import { downloadUrlToFile } from '../service/fileTransfer';
 import {
+  createTempImportJobDirectory,
   isPathInsideAllowedRoots,
   normalizeStagedFileName,
   resolveTempImportStagingRoot,
@@ -655,11 +656,7 @@ export function registerFileIpc(ipcMain: Electron.IpcMain) {
     };
   });
 
-  ipcMain.handle('fs:create-temp-import-directory', async (): Promise<string> => {
-    const stagingRoot = getTempImportStagingRoot();
-    await fs.mkdir(stagingRoot, { recursive: true });
-    return await fs.mkdtemp(path.join(stagingRoot, 'job-'));
-  });
+  ipcMain.handle('fs:create-temp-import-directory', () => createTempImportJobDirectory(app.getPath('temp')));
 
   ipcMain.handle('fs:get-temp-import-file-info', async (
     _event,

@@ -30,6 +30,15 @@ describe('captured resource list', () => {
     expect(createEmbeddedBrowserResourceSections(items)[0].items).toEqual([items[3], items[1], items[0], items[2]])
   })
 
+  it('keeps player groups in discovery order even when a later player has a lower opaque id', () => {
+    const video = track('v', 'video', 'z')
+    const audio = track('a', 'audio', 'z')
+    const trailer = track('trailer', 'video', 'a')
+    const sections = createEmbeddedBrowserResourceSections([video, trailer, audio])
+    expect(sections.map(section => [section.player, section.items])).toEqual([[1, [video, audio]], [2, [trailer]]])
+    expect(sections[0].key).toBe(createEmbeddedBrowserResourceSections([video, audio])[0].key)
+  })
+
   it('allows explicit HTTP audio/video pairs without recommending them as buffered tracks', () => {
     const audio = resource('audio', { mimeType: 'audio/mp4' })
     const video = resource('video', { mimeType: 'video/mp4' })

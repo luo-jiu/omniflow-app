@@ -4,7 +4,8 @@ import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 const PanelShell = styled.aside`
   width: 100%;
   min-width: 0;
-  max-width: none;
+  max-width: 100%;
+  box-sizing: border-box;
   height: 100%;
   border-left: 1px solid var(--app-border);
   background: var(--app-bg-elevated);
@@ -25,8 +26,20 @@ const PanelShell = styled.aside`
     padding: 10px;
     border-bottom: 1px solid var(--app-border);
   }
-  .resource-session-actions { display: flex; justify-content: flex-end; }
-  .resource-session-actions .resource-panel-btn { padding-inline: 10px; }
+  .resource-session-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-medium);
+    background: var(--app-bg);
+    font: inherit;
+    font-size: 12px;
+    color: var(--app-text);
+    cursor: pointer;
+  }
   .resource-filter-toggle, .resource-section-disclosure {
     display: inline-flex;
     align-items: center;
@@ -74,7 +87,7 @@ const PanelShell = styled.aside`
     padding-bottom: 9px;
     border-bottom: 1px solid var(--app-border);
   }
-  .resource-list-toolbar, .resource-toolkit-metrics {
+  .resource-list-toolbar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -98,8 +111,6 @@ const PanelShell = styled.aside`
     white-space: nowrap;
     font-size: 11px;
   }
-  .resource-toolkit-metrics { color: var(--app-text-secondary); font-size: 11px; gap: 8px; }
-  .resource-toolkit-metrics strong { color: var(--app-text); font-size: 15px; font-variant-numeric: tabular-nums; }
   .resource-panel-body > * { flex-shrink: 0; }
   .resource-panel-header {
     padding: 10px 10px 9px;
@@ -324,156 +335,223 @@ const PanelShell = styled.aside`
   }
 
   .resource-toolkit-card {
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    background: var(--app-bg);
-    padding: 9px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    color: var(--app-text);
+    font-size: 12px;
+    line-height: 1.45;
   }
-
-  .resource-toolkit-recorder {
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-
+  .resource-toolkit-card h4 {
+    margin: 0;
+    color: var(--app-text);
+    font-size: 13px;
+    line-height: 1.4;
+    font-weight: 650;
   }
-
+  .resource-toolkit-summary {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid var(--app-border);
+  }
+  .resource-toolkit-summary.is-complete {
+    background: var(--app-success-bg);
+    border-radius: var(--app-radius-small);
+    border-bottom-color: transparent;
+    box-shadow: inset 0 0 0 1px var(--app-success-border);
+  }
   .resource-toolkit-status {
     display: flex;
     align-items: center;
-    gap: 5px;
-    color: var(--app-text);
-    font-size: 11px;
-    font-weight: 700;
+    gap: 7px;
+    color: var(--app-text-secondary);
+    overflow-wrap: anywhere;
   }
-
   .resource-toolkit-status-dot {
     width: 7px;
     height: 7px;
-    border-radius: 8px;
-    flex: 0 0 auto;
+    flex: none;
+    border-radius: 50%;
     background: var(--app-text-muted);
   }
-
-  .resource-toolkit-status-dot.is-recording {
-    background: var(--app-accent);
-  }
-
-  .resource-toolkit-status-dot.is-complete {
-    background: var(--semi-color-success);
-  }
-
-  .resource-toolkit-track-summary {
+  .resource-toolkit-status-dot.is-recording { background: var(--app-accent); }
+  .resource-toolkit-summary.is-complete .resource-toolkit-status { color: var(--app-success-text); }
+  .resource-toolkit-summary.is-complete .resource-toolkit-status-dot { background: currentColor; }
+  .resource-toolkit-metrics {
     display: flex;
+    align-items: baseline;
+    gap: 8px;
     flex-wrap: wrap;
-    gap: 5px;
-    color: var(--app-text-muted);
-    font-size: 11px;
-    line-height: 1.5;
-  }
-
-  .resource-toolkit-player-status, .resource-toolkit-export-hint {
+    font-variant-numeric: tabular-nums;
     color: var(--app-text-secondary);
-    font-size: 12px;
-    line-height: 1.45;
+  }
+  .resource-toolkit-metrics strong {
+    font-size: 19px;
+    font-weight: 650;
+    color: var(--app-text);
+  }
+  .resource-toolkit-meta-value, .resource-track-format {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--app-text-secondary);
+  }
+  .resource-toolkit-track-group, .resource-toolkit-player {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 10px 2px;
+  }
+  .resource-toolkit-track-group + .resource-toolkit-track-group { border-top: 1px solid var(--app-border); }
+  .resource-track-list {
     margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .resource-toolkit-track {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 5px;
+    padding: 6px;
+    border-radius: var(--app-radius-small);
+  }
+  .resource-toolkit-track:nth-child(odd) { background: var(--app-bg); }
+  .resource-track-info { min-width: 0; }
+  .resource-track-name, .resource-track-description, .resource-track-actions {
+    display: flex;
+    align-items: center;
+  }
+  .resource-track-name {
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .resource-track-name input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--app-accent);
+  }
+  .resource-track-description {
+    gap: 7px;
+    min-width: 0;
+    padding-inline-start: 22px;
+    font-size: 12px;
+    color: var(--app-text-secondary);
+  }
+  .resource-track-size { flex: none; font-variant-numeric: tabular-nums; }
+  .resource-track-action {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-small);
+    background: transparent;
+    color: var(--app-text-secondary);
+    cursor: pointer;
+  }
+  .resource-track-action:hover:not(:disabled), .resource-session-toggle:hover:not(:disabled) {
+    color: var(--app-accent);
+    background: color-mix(in srgb, var(--app-accent) 9%, var(--app-bg));
+  }
+  .resource-track-action:disabled, .resource-session-toggle:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .resource-track-destinations {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr));
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .resource-track-scope { grid-column: 1 / -1; font: inherit; color: var(--app-text-secondary); }
+  .resource-toolkit-card button.resource-card-btn {
+    height: auto;
+    min-height: 28px;
+    min-width: 0;
+    padding: 4px 8px;
+    border-radius: var(--app-radius-medium);
+    font-size: 12px;
+    line-height: 1.3;
     overflow-wrap: anywhere;
   }
-  .resource-toolkit-player-status:empty { display: none; }
-  .resource-toolkit-track-group { display: grid; gap: 6px; min-width: 0; }
-  .resource-toolkit-track { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .resource-toolkit-track label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .resource-toolkit-track small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--semi-color-text-2); }
-  .resource-toolkit-track button { flex: none; }
-  .resource-toolkit-confirm p { margin: 0 0 6px; }
-  .resource-toolkit-primary-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
-  .resource-toolkit-meta-value {
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--app-text);
-    word-break: break-all;
-  }
-
-  .resource-toolkit-settings {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .resource-toolkit-toggle {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    color: var(--app-text);
-  }
-
-  .resource-toolkit-toggle input {
-    margin: 0;
-  }
-
-  .resource-toolkit-input-group {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 11px;
-    color: var(--app-text);
-  }
-
-  .resource-toolkit-input {
-    min-height: 30px;
-    border-radius: 6px;
-    border: 1px solid var(--app-border);
-    background: var(--app-bg);
-    color: var(--app-text);
-    padding: 0 8px;
-    font-size: 11px;
-  }
-
-  .resource-toolkit-input:focus {
-    outline: none;
+  .resource-toolkit-card button.resource-card-btn:not(.primary):hover:not(:disabled) {
+    color: var(--app-accent);
     border-color: var(--app-accent);
   }
-
-  .resource-toolkit-warning {
-    font-size: 11px;
-    line-height: 1.5;
-    color: #c93c37;
+  .resource-toolkit-card :is(button, summary, input):focus-visible, .resource-session-toggle:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: -2px;
   }
-
-  .resource-toolkit-actions {
+  .resource-buffer-lifetime { margin: 0 2px 10px; }
+  .resource-toolkit-player { border-top: 1px solid var(--app-border); }
+  .resource-toolkit-toggle {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
-  .resource-toolkit-advanced {
-    display: flex;
-    flex-direction: column;
+    align-items: flex-start;
     gap: 7px;
-    color: var(--app-text-muted);
-    font-size: 11px;
-  }
-
-  .resource-toolkit-advanced summary {
+    min-height: 21px;
+    overflow-wrap: anywhere;
     cursor: pointer;
-    user-select: none;
-    width: fit-content;
+  }
+  .resource-toolkit-toggle input { flex: none; margin: 2px 0 0; accent-color: var(--app-accent); }
+  .resource-toolkit-player-status, .resource-toolkit-export-hint {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--app-text-secondary);
+  }
+  .resource-toolkit-player-status:empty { display: none; }
+  .resource-toolkit-primary-actions, .resource-toolkit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .resource-toolkit-advanced, .resource-toolkit-cleanup { border-top: 1px solid var(--app-border); }
+  .resource-toolkit-advanced summary {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-height: 33px;
+    padding-inline: 2px;
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .resource-toolkit-advanced summary::-webkit-details-marker { display: none; }
+  .resource-toolkit-advanced[open] > summary .app-outline-icon { transform: rotate(90deg); }
+  .resource-toolkit-settings, .resource-toolkit-track-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+    padding: 2px 2px 10px;
+  }
+  .resource-toolkit-track-summary { color: var(--app-text-secondary); }
+  .resource-toolkit-input-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .resource-toolkit-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-medium);
+    background: var(--app-bg);
     color: var(--app-text);
-    font-weight: 700;
+    font: inherit;
   }
-
-  .resource-toolkit-advanced[open] > * + * {
-    margin-top: 8px;
+  .resource-toolkit-warning { overflow-wrap: anywhere; color: var(--semi-color-danger); }
+  .resource-toolkit-cleanup { padding-top: 4px; }
+  .resource-toolkit-cleanup .resource-list-select {
+    padding: 3px 2px;
+    color: var(--app-text-secondary);
+    font-size: 12px;
   }
+  .resource-toolkit-cleanup .resource-list-select:hover:not(:disabled) { color: var(--semi-color-danger); }
+  .resource-toolkit-confirm p { margin: 0 0 5px; }
+  .resource-toolkit-confirm button + button { margin-inline-start: 5px; }
 
   .resource-card {
     border: 1px solid var(--app-border);

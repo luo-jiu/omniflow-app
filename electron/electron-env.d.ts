@@ -583,7 +583,7 @@ interface Window {
   electronPluginCommands: import('../src/shared/plugins/manual-command.types').PluginCommandsBridge;
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
-  electronEmbeddedBrowser: {
+  electronEmbeddedBrowser: import('./service/embedded-browser/contracts/captured-resource').BufferedLibraryBridge & {
     toolbarMenu: import('../src/shared/directory-menu').BrowserToolbarMenuBridge;
     siteSecurity: import('../src/shared/browser-site-security').BrowserSiteSecurityBridge;
     addressPopup: import('../src/shared/browser-address-popup').BrowserAddressPopupBridge;

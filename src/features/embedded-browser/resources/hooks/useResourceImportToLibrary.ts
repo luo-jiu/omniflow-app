@@ -59,9 +59,13 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
     outputPath: string,
     targetFolder: { id: number; pathLabel: string },
     stagingDirectory: string,
+    delivery?: { isCurrent: () => boolean; onSettled: (imported: boolean) => void },
   ) => {
     const normalizedOutputPath = String(outputPath || '').trim()
-    const release = () => { void cleanupTaskTempImportDirectory(stagingDirectory) }
+    const release = (imported: boolean) => {
+      delivery?.onSettled(imported)
+      void cleanupTaskTempImportDirectory(stagingDirectory)
+    }
     let queued = false
     setImportingOutputPath(normalizedOutputPath)
     try {
@@ -78,6 +82,7 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
         parentId: targetFolder.id,
         relativePath: fileInfo.name,
       })
+      if (delivery && !delivery.isCurrent()) throw new Error(t('media.tool.importCancelled'))
       const batch = uploadManager.createBatch([createUploadTaskInput(file, target)])
       queued = true
       releaseAfterStagedUpload(uploadManager, batch.taskIds[0], release)
@@ -94,12 +99,17 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
       Toast.success(t('media.tool.imported'))
     } catch (error) {
       if (!queued && normalizedOutputPath) {
+        if (delivery && !delivery.isCurrent()) {
+          release(false)
+          throw error
+        }
+        delivery?.onSettled(false)
         const revealed = await revealStagedMediaOutput(normalizedOutputPath).catch(() => false)
         if (revealed) throw new Error(t('media.tool.importRetained', { path: normalizedOutputPath }))
       }
       throw error
     } finally {
-      if (!normalizedOutputPath) release()
+      if (!normalizedOutputPath) release(false)
       setImportingOutputPath((current) => (
         current === normalizedOutputPath ? null : current
       ))

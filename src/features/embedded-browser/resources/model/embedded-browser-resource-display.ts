@@ -4,6 +4,7 @@ import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
 export function formatCaptureProcessingError(message: string | undefined, locale: AppLocale, fallback: string) {
+  if (message === 'MSE_CAPTURE_EXPIRED') return getTranslator(locale)('capture.toolkit.sourceExpired');
   if (message === 'MSE_MULTIPLE_INITIALIZATIONS') return getTranslator(locale)('capture.toolkit.multipleSegments');
   return (locale === 'zh-CN' && message) || fallback;
 }
