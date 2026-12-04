@@ -12,6 +12,8 @@
  * transfer.range-terminal-race
  */
 
+import { FragmentHttpError, FragmentHttpRetryScope, type FragmentOriginRequests } from './fragment-http-retry'
+
 export type EmbeddedBrowserDownloadByteRange = {
   length: number
   offset?: number
@@ -45,11 +47,13 @@ export type EmbeddedBrowserFragmentDownloaderEventMap = {
     fragment: EmbeddedBrowserDownloadFragment,
     error: Error,
     attempt: number,
+    willRetry: boolean,
   ) => void
   error: (message: string) => void
   failed: (
     fragments: EmbeddedBrowserDownloadFragment[],
     errors: Set<EmbeddedBrowserDownloadFragment>,
+    blockedBy?: Error,
   ) => void
   itemProgress: (
     fragment: EmbeddedBrowserDownloadFragment,
@@ -94,6 +98,7 @@ export type EmbeddedBrowserFragmentFetch = (
 export type EmbeddedBrowserFragmentBufferProcessor = (
   buffer: ArrayBuffer,
   fragment: EmbeddedBrowserDownloadFragment,
+  response: Response,
 ) => ArrayBuffer | Promise<ArrayBuffer>
 
 export type EmbeddedBrowserFragmentBufferSink = (
@@ -110,6 +115,7 @@ export type EmbeddedBrowserFragmentDownloaderOptions = {
   fragments?: EmbeddedBrowserDownloadFragment[]
   headers?: Record<string, string>
   maxRetries?: number
+  httpRetryScope?: FragmentHttpRetryScope
   signal?: AbortSignal
   thread?: number
 }
@@ -119,6 +125,8 @@ type NormalizedEmbeddedBrowserDownloadFragment = EmbeddedBrowserDownloadFragment
 }
 
 type EmbeddedBrowserFragmentDownloadTask = {
+  readyAt: number
+  origin?: FragmentOriginRequests
   attempt: number
   fragment: NormalizedEmbeddedBrowserDownloadFragment
 }
@@ -219,6 +227,10 @@ export class TransferEngine {
   private readonly bufferProcessors: EmbeddedBrowserFragmentBufferProcessor[]
   private readonly signal?: AbortSignal
   private externalAbortListener?: () => void
+  private retryScope?: FragmentHttpRetryScope
+  private unsubscribeRetryScope?: () => void
+  private blockedBy?: Error
+  private wakeTimer?: ReturnType<typeof setTimeout>
   private readonly maxRetries: number
   private pendingQueue: EmbeddedBrowserFragmentDownloadTask[]
 
@@ -226,6 +238,7 @@ export class TransferEngine {
     this.events = {}
     this.thread = Math.max(1, Number(options?.thread || 6))
     this.maxRetries = Math.max(0, Number(options?.maxRetries ?? 2))
+    this.retryScope = options?.httpRetryScope
     this.fetchImpl = options?.fetch || ((input, init) => fetch(input, init))
     this.bufferSink = options?.bufferSink
     this.bufferProcessors = (options?.bufferProcessors
@@ -301,6 +314,8 @@ export class TransferEngine {
       return
     }
     const shouldEmitAborted = this.state === 'running' || this.running > 0 || this.pendingQueue.length > 0
+    clearTimeout(this.wakeTimer)
+    this.unsubscribeRetryScope?.()
     this.controller.forEach(controller => controller?.abort())
     this.detachExternalAbortListener()
     this.pendingQueue = []
@@ -350,7 +365,8 @@ export class TransferEngine {
     }
     if (!this.range(start, end)) return
     this.state = 'running'
-    this.pendingQueue = this.fragmentsInternal.map(fragment => ({ attempt: 1, fragment }))
+    this.unsubscribeRetryScope = this.retryScope?.subscribe(() => this.scheduleNext())
+    this.pendingQueue = this.fragmentsInternal.map(fragment => this.createTask(fragment))
     if (this.signal) {
       this.externalAbortListener = () => this.stop()
       if (this.signal.aborted) {
@@ -359,8 +375,7 @@ export class TransferEngine {
       }
       this.signal.addEventListener('abort', this.externalAbortListener, { once: true })
     }
-    const workerCount = Math.min(this.thread, this.pendingQueue.length)
-    for (let index = 0; index < workerCount; index += 1) void this.scheduleNext()
+    this.scheduleNext()
   }
 
   retryErrors() {
@@ -368,19 +383,31 @@ export class TransferEngine {
       this.emit('error', 'state running')
       return
     }
+    if (this.signal?.aborted) return
     const retryFragments = Array.from(this.errorList)
     if (!retryFragments.length) return
     this.errorList.clear()
+    this.blockedBy = undefined
+    if (this.retryScope) {
+      this.retryScope = new FragmentHttpRetryScope()
+      this.unsubscribeRetryScope = this.retryScope.subscribe(() => this.scheduleNext())
+    }
     retryFragments.forEach((fragment) => {
       this.buffer[fragment.index] = null
-      this.pendingQueue.push({ attempt: 1, fragment })
+      this.pendingQueue.push(this.createTask(fragment))
     })
     this.state = 'running'
-    const workerCount = Math.min(this.thread, this.pendingQueue.length)
-    for (let index = 0; index < workerCount; index += 1) void this.scheduleNext()
+    this.scheduleNext()
+  }
+
+  private createTask(fragment: NormalizedEmbeddedBrowserDownloadFragment): EmbeddedBrowserFragmentDownloadTask {
+    return { attempt: 1, fragment, origin: this.retryScope?.forUrl(fragment.url), readyAt: 0 }
   }
 
   private resetRuntimeState() {
+    clearTimeout(this.wakeTimer)
+    this.unsubscribeRetryScope?.()
+    this.blockedBy = undefined
     this.index = 0
     this.pendingQueue = []
     this.buffer = Array.from({ length: this.fragmentsInternal.length }, () => null)
@@ -400,17 +427,38 @@ export class TransferEngine {
     this.externalAbortListener = undefined
   }
 
-  private async scheduleNext() {
+  private scheduleNext() {
     if (this.state !== 'running') return
-    const task = this.pendingQueue.shift()
-    if (!task) {
-      if (this.running === 0) this.finishIfComplete()
-      return
+    clearTimeout(this.wakeTimer)
+    const now = Date.now()
+    let nextWake = Infinity
+    let index = 0
+    while (this.running < this.thread && index < this.pendingQueue.length) {
+      const task = this.pendingQueue[index]
+      if (task.origin?.blockedBy) {
+        this.blockedBy ||= task.origin.blockedBy
+        this.errorList.add(task.fragment)
+        this.pendingQueue.splice(index, 1)
+        continue
+      }
+      const readyAt = Math.max(task.readyAt, task.origin?.resumeAt || 0)
+      if (readyAt > now) {
+        nextWake = Math.min(nextWake, readyAt)
+        index += 1
+        continue
+      }
+      if (task.origin && task.origin.active >= task.origin.concurrency) {
+        index += 1
+        continue
+      }
+      this.pendingQueue.splice(index, 1)
+      void this.downloadTask(task).finally(() => {
+        if (this.retryScope) this.retryScope.wake()
+        else this.scheduleNext()
+      })
     }
-    await this.downloadTask(task)
-    if (this.pendingQueue.length > 0 && this.state === 'running') {
-      await this.scheduleNext()
-      return
+    if (Number.isFinite(nextWake) && this.running < this.thread) {
+      this.wakeTimer = setTimeout(() => this.scheduleNext(), Math.max(1, nextWake - Date.now()))
     }
     this.finishIfComplete()
   }
@@ -418,6 +466,8 @@ export class TransferEngine {
   private async downloadTask(task: EmbeddedBrowserFragmentDownloadTask) {
     const { fragment, attempt } = task
     this.running += 1
+    const startedAt = Date.now()
+    if (task.origin) task.origin.active += 1
     const controller = new AbortController()
     this.controller[fragment.index] = controller
     try {
@@ -429,27 +479,44 @@ export class TransferEngine {
         signal: controller.signal,
       }
       this.emit('start', fragment, requestInit, attempt)
+      if (controller.signal.aborted || this.state !== 'running') {
+        this.finishStoppedFragment(fragment, createAbortError())
+        return
+      }
 
       let buffer: ArrayBuffer
       try {
         const response = await this.fetchImpl(fragment.url, requestInit)
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined)
+          throw new FragmentHttpError(response)
+        }
         const rawBuffer = await readResponseBuffer(response, fragment, this.emit.bind(this))
         this.emit('rawBuffer', rawBuffer, fragment)
         buffer = rawBuffer
         for (const [processorIndex, processor] of this.bufferProcessors.entries()) {
-          buffer = await processor(buffer, fragment)
+          buffer = await processor(buffer, fragment, response)
           this.emit('processedBuffer', buffer, fragment, processorIndex)
         }
       } catch (error) {
         const normalizedError = error instanceof Error ? error : new Error(String(error))
-        if (normalizedError.name === 'AbortError') {
-          this.emit('stop', fragment, normalizedError)
+        if (controller.signal.aborted || this.state !== 'running') {
+          this.finishStoppedFragment(fragment, normalizedError)
           return
         }
-        this.emit('downloadError', fragment, normalizedError, attempt)
-        if (attempt <= this.maxRetries && this.state === 'running') {
-          this.pendingQueue.push({ attempt: attempt + 1, fragment })
+        // Chromium can abort a single response independently of the user's task signal.
+        const requestError = normalizedError.name === 'AbortError'
+          ? new Error(normalizedError.message)
+          : normalizedError
+        const delay = task.origin
+          ? task.origin.retryDelay(requestError, attempt, this.maxRetries)
+          : attempt <= this.maxRetries ? 0 : -1
+        this.emit('downloadError', fragment, requestError, attempt, delay >= 0)
+        if (controller.signal.aborted || this.state !== 'running') return
+        if (delay >= 0) {
+          const retry = { ...task, attempt: attempt + 1, readyAt: Date.now() + delay }
+          if (task.origin?.concurrency === 1) this.pendingQueue.unshift(retry)
+          else this.pendingQueue.push(retry)
         } else {
           this.errorList.add(fragment)
         }
@@ -457,17 +524,18 @@ export class TransferEngine {
       }
 
       if (controller.signal.aborted || this.state !== 'running') {
-        this.emit('stop', fragment, createAbortError())
+        this.finishStoppedFragment(fragment, createAbortError())
         return
       }
 
+      task.origin?.onSuccess(startedAt)
       if (this.bufferSink) {
         try {
           await this.bufferSink(buffer, fragment, controller.signal)
         } catch (error) {
           const normalizedError = error instanceof Error ? error : new Error(String(error))
-          if (normalizedError.name === 'AbortError' || controller.signal.aborted || this.state !== 'running') {
-            this.emit('stop', fragment, normalizedError)
+          if (controller.signal.aborted || this.state !== 'running') {
+            this.finishStoppedFragment(fragment, normalizedError)
             return
           }
           this.emit('bufferSinkError', fragment, normalizedError)
@@ -480,7 +548,7 @@ export class TransferEngine {
 
       if (controller.signal.aborted || this.state !== 'running') {
         this.buffer[fragment.index] = null
-        this.emit('stop', fragment, createAbortError())
+        this.finishStoppedFragment(fragment, createAbortError())
         return
       }
 
@@ -491,9 +559,16 @@ export class TransferEngine {
       if (!this.bufferSink) this.sequentialPush()
       this.emit('completed', buffer, fragment)
     } finally {
+      if (task.origin) task.origin.active -= 1
       this.running = Math.max(0, this.running - 1)
       this.controller[fragment.index] = null
     }
+  }
+
+  private finishStoppedFragment(fragment: NormalizedEmbeddedBrowserDownloadFragment, error: Error) {
+    // Cancelling a single item must still settle the containing batch.
+    if (this.state === 'running') this.errorList.add(fragment)
+    this.emit('stop', fragment, error)
   }
 
   private sequentialPush() {
@@ -510,6 +585,7 @@ export class TransferEngine {
 
   private finishIfComplete() {
     if (this.state !== 'running' || this.running > 0 || this.pendingQueue.length > 0) return
+    this.unsubscribeRetryScope?.()
     if (this.success === this.fragmentsInternal.length) {
       this.state = 'done'
       this.detachExternalAbortListener()
@@ -518,7 +594,7 @@ export class TransferEngine {
     }
     if (this.errorList.size > 0) {
       this.state = 'waiting'
-      this.emit('failed', this.fragmentsInternal, this.errorList)
+      this.emit('failed', this.fragmentsInternal, this.errorList, this.blockedBy)
     }
   }
 }

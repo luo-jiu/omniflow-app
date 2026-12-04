@@ -1,12 +1,13 @@
 import { createCipheriv } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
   parseHlsManifest,
 } from './embedded-browser/cat-catch-port/hls/parser'
+import { FragmentHttpRetryScope } from './embedded-browser/cat-catch-port/processing/fragment-http-retry'
 import { createHlsDownloadPlan } from './embedded-browser/cat-catch-port/hls/plan'
 import {
   defaultHlsTaskExecutor,
@@ -68,6 +69,50 @@ describe('EmbeddedBrowser HLS local downloader', () => {
         rm(preprocessedDirectory, { force: true, recursive: true }),
         rm(rawDirectory, { force: true, recursive: true }),
       ])
+    }
+  })
+
+  it('keeps valid VOD media and retries only the missing fragment after a CDN serves a 200 error page', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-invalid-body-'))
+    const work = { ...createPlan(), suggestedThreadCount: 3 }
+    const plan = {
+      ...work,
+      fragments: [0, 1, 2, 3].map(index => ({
+        ...work.fragments[0], index, url: `https://media.example/${index}.ts`,
+      })),
+    }
+    // fMP4, image-prefixed TS and packed AAC can all arrive with generic MIME headers.
+    const bytes = [
+      [0, 0, 0, 16, 0x73, 0x74, 0x79, 0x70],
+      [0x47, 0, 0, 0],
+      [0xff, 0xd8, 0xff, 0, 0xff, 0xd9, 0x47, 0, 0, 0],
+      [0xff, 0xf1, 0, 0],
+    ]
+    let fixed = false
+    const fetchImpl = vi.fn(async (url: string) => {
+      const id = Number(path.basename(url, '.ts'))
+      if (id === 1 && !fixed) return new Response('<!doctype html><title>Sign in</title>', {
+        headers: { 'content-type': 'application/octet-stream' },
+      })
+      return new Response(Uint8Array.from(bytes[id]))
+    })
+    const event = vi.fn()
+    const request = {
+      fetch: fetchImpl, httpRetryScope: new FragmentHttpRetryScope(), maxRetries: 0, onEvent: event, plan,
+      preprocessFragments: true, requireAllFragments: true, workDirectoryPath: directory,
+    }
+    try {
+      await expect(downloadEmbeddedBrowserHlsToLocalWorkDirectory(request)).rejects.toThrow('HLS_FRAGMENT_INVALID_BODY')
+      expect(event).toHaveBeenCalledWith(expect.objectContaining({ completedFragments: 3, failedFragments: [2], status: 'error' }))
+      expect((await readdir(path.join(directory, 'segments'))).sort()).toEqual(['00001.ts', '00003.ts', '00004.ts'])
+      fetchImpl.mockClear()
+      fixed = true
+      await downloadEmbeddedBrowserHlsToLocalWorkDirectory({ ...request, fragmentIndexes: [] })
+      expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(['https://media.example/1.ts'])
+      expect(event).toHaveBeenCalledWith(expect.objectContaining({ cachedFragmentNumbers: [1, 3, 4] }))
+      expect(await readFile(path.join(directory, 'segments', '00003.ts'))).toEqual(Buffer.from([0x47, 0, 0, 0]))
+    } finally {
+      await rm(directory, { force: true, recursive: true })
     }
   })
 

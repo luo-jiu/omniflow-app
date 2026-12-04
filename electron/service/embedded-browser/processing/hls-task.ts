@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
 import {
   EmbeddedBrowserFragmentDownloader,
   type EmbeddedBrowserDownloadByteRange,
@@ -13,6 +14,7 @@ import {
   decryptHlsFullSegment,
   type HlsFullSegmentEncryptionMethod,
 } from '../cat-catch-port/hls/decrypt'
+import { FragmentHttpRetryScope } from '../cat-catch-port/processing/fragment-http-retry'
 import { preprocessFragment } from '../cat-catch-port/hls/pipeline'
 import type { EmbeddedBrowserHlsDownloadPlan } from '../contracts/hls'
 
@@ -56,6 +58,7 @@ export type EmbeddedBrowserHlsLocalDownloadRequest = {
   fragmentIndexes?: number[]
   manualKeyBase64?: string
   maxRetries?: number
+  httpRetryScope?: FragmentHttpRetryScope
   signal?: AbortSignal
   onEvent?: (event: {
     bytesReceived?: number
@@ -64,6 +67,9 @@ export type EmbeddedBrowserHlsLocalDownloadRequest = {
     etaSeconds?: number
     error?: string
     failedFragments?: number[]
+    cachedFragmentNumbers?: number[]
+    fragmentNumber?: number
+    fragmentState?: 'downloading' | 'retrying' | 'failed' | 'completed'
     message: string
     speedBps?: number
     stage: 'preparing' | 'downloading-fragments' | 'rewriting-playlist' | 'completed' | 'error'
@@ -702,6 +708,23 @@ function buildLocalPlaylist(input: {
   return `${lines.filter(Boolean).join('\n')}\n`
 }
 
+// A successful CDN response can be an HTML login/error page. Check the payload
+// conservatively so encrypted bytes, packed audio, WebVTT and image-prefixed TS still work.
+function checkedHlsPayload(buffer: ArrayBuffer, contentType = '') {
+  if (!buffer.byteLength) throw new Error('HLS_FRAGMENT_INVALID_BODY')
+  const sample = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024))
+  if (sample.some(byte => byte < 0x09 || (byte > 0x0d && byte < 0x20))) return buffer
+  const prefix = new TextDecoder().decode(sample).trimStart()
+  if (/^(?:<!doctype\s+html|<html\b|<head\b|<body\b|<title\b|<script\b)/i.test(prefix)
+    || /^(?:<\?xml[^>]*>\s*)?<Error(?:Response)?[\s>]/i.test(prefix)
+    || /^\{\s*"(?:error|message|code|status|detail|success)"\s*:/i.test(prefix)
+    || /^(?:access denied|forbidden|unauthorized|bad gateway|too many requests|service unavailable)(?:$|[\s.:])/i.test(prefix)
+    || (/^(text\/html|application\/(?:problem\+)?json)\b/i.test(contentType) && !/^WEBVTT\b/.test(prefix) && !prefix.includes('\ufffd'))) {
+    throw new Error('HLS_FRAGMENT_INVALID_BODY')
+  }
+  return buffer
+}
+
 async function hasCachedFragment(filePath: string) {
   const file = await stat(filePath).catch(() => undefined)
   return Boolean(file?.isFile() && file.size > 0)
@@ -787,7 +810,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
 
   const mapRefs = await prepareStaticRefs({
     bufferProcessor: (buffer, ref) => decryptHlsMapResource({
-      buffer,
+      buffer: request.httpRetryScope ? checkedHlsPayload(buffer) : buffer,
       keyRefs,
       manualKeyBase64: normalizedManualKeyBase64 || undefined,
       ref: {
@@ -832,48 +855,30 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     const fileName = `${String(fragmentIndex + 1).padStart(5, '0')}.${extension}`
     return path.posix.join('segments', fileName)
   })
-  // VOD retries must also recover a missing cached file before publishing.
-  if (requestedFragmentIndexes && request.requireAllFragments) {
-    await Promise.all(fragmentPaths.map(async (relativePath, index) => {
-      if (!await hasCachedFragment(path.join(outputDirectoryPath, relativePath))) {
-        requestedFragmentIndexes.add(plan.fragments[index].index ?? index)
-      }
-    }))
-  }
-  const fragmentsToDownload = requestedFragmentIndexes
-    ? plan.fragments
-      .filter((fragment, index) => requestedFragmentIndexes.has(typeof fragment.index === 'number' ? fragment.index : index))
-      .map((fragment) => {
-        const sourceIndex = typeof fragment.index === 'number' ? fragment.index : plan.fragments.indexOf(fragment)
-        return {
-          ...fragment,
-          outputRelativePath: fragmentPaths[sourceIndex],
-          sourceIndex,
-        }
-      })
-    : plan.fragments.map((fragment, index) => {
-      const sourceIndex = typeof fragment.index === 'number' ? fragment.index : index
-      return {
-        ...fragment,
-        outputRelativePath: fragmentPaths[sourceIndex],
-        sourceIndex,
-      }
+  const cachedFragmentNumbers: number[] = []
+  if (requestedFragmentIndexes) {
+    const existing = await Promise.all(fragmentPaths.map(relativePath =>
+      hasCachedFragment(path.join(outputDirectoryPath, relativePath))))
+    plan.fragments.forEach((fragment, index) => {
+      const sourceIndex = fragment.index ?? index
+      if (requestedFragmentIndexes.has(sourceIndex)) return
+      if (existing[index]) cachedFragmentNumbers.push(sourceIndex + 1)
+      else if (request.requireAllFragments) requestedFragmentIndexes.add(sourceIndex)
     })
-  const initialCompletedFragments = requestedFragmentIndexes
-    ? (await Promise.all(fragmentPaths.map(async (relativePath, index): Promise<number> => {
-      const sourceIndex = typeof plan.fragments[index]?.index === 'number'
-        ? Number(plan.fragments[index]?.index)
-        : index
-      if (requestedFragmentIndexes.has(sourceIndex)) {
-        return 0
-      }
-      return await hasCachedFragment(path.join(outputDirectoryPath, relativePath)) ? 1 : 0
-    }))).reduce<number>((sum, value) => sum + value, 0)
-    : 0
+  }
+  const fragmentsToDownload = plan.fragments.flatMap((fragment, index) => {
+    const sourceIndex = fragment.index ?? index
+    if (requestedFragmentIndexes && !requestedFragmentIndexes.has(sourceIndex)) return []
+    return [{ ...fragment, outputRelativePath: fragmentPaths[index], sourceIndex }]
+  })
+  const initialCompletedFragments = cachedFragmentNumbers.length
 
   const bufferProcessors: EmbeddedBrowserFragmentBufferProcessor[] = []
   if (request.preprocessFragments) {
     bufferProcessors.push(preprocessFragment as EmbeddedBrowserFragmentBufferProcessor)
+  }
+  if (request.httpRetryScope) {
+    bufferProcessors.push((buffer, _fragment, response) => checkedHlsPayload(buffer, response.headers.get('content-type') || ''))
   }
   if (plan.fragments.some(fragment => isLocallyDecryptedHlsMethod(fragment.key?.method))) {
     bufferProcessors.push((buffer, fragment) => {
@@ -887,8 +892,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     })
   }
 
-  let downloadError: Error | null = null
-  let downloadErrorMessage = ''
+  let downloadError: Error | undefined
   const downloader = new EmbeddedBrowserFragmentDownloader({
     bufferProcessors,
     bufferSink: async (buffer, fragment, signal) => {
@@ -900,25 +904,22 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
         throw new Error(`HLS 分片 #${sourceIndex + 1} 缺少输出路径`)
       }
       const outputPath = path.join(outputDirectoryPath, relativePath)
+      const tempPath = `${outputPath}.${randomUUID()}.part`
       try {
         if (!buffer.byteLength) throw new Error('HLS_INCOMPLETE')
-        await writeFile(outputPath, new Uint8Array(buffer), { signal })
+        await writeFile(tempPath, new Uint8Array(buffer), { signal })
+        throwIfHlsDownloadAborted(signal)
+        await rename(tempPath, outputPath)
       } catch (error) {
-        await rm(outputPath, { force: true }).catch(() => undefined)
+        await rm(tempPath, { force: true }).catch(() => undefined)
         throw error
       }
-      request.onEvent?.({
-        completedFragments: Math.min(plan.fragments.length, initialCompletedFragments + downloader.success + 1),
-        message: `已写入分片 #${sourceIndex + 1}`,
-        stage: 'downloading-fragments',
-        status: 'running',
-        totalFragments: plan.fragments.length,
-      })
     },
     fetch: request.fetch,
     fragments: fragmentsToDownload,
     headers: plan.headers,
     maxRetries: request.maxRetries,
+    httpRetryScope: request.httpRetryScope,
     signal: request.signal,
     thread: plan.suggestedThreadCount || 6,
   })
@@ -955,6 +956,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
   }
 
   request.onEvent?.({
+    cachedFragmentNumbers: cachedFragmentNumbers.length ? cachedFragmentNumbers : undefined,
     completedFragments: initialCompletedFragments,
     message: requestedFragmentIndexes?.size
       ? `开始重试 ${fragmentsToDownload.length} 个失败分片`
@@ -963,21 +965,41 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     status: 'running',
     totalFragments: plan.fragments.length,
   })
-  downloader.on('downloadError', (fragment, error, attempt) => {
+  downloader.on('start', (fragment) => {
+    if (!request.httpRetryScope) return
+    request.onEvent?.({
+      fragmentNumber: getFragmentSourceIndex(fragment) + 1,
+      fragmentState: 'downloading',
+      message: '',
+      stage: 'downloading-fragments',
+      status: 'running',
+    })
+  })
+  downloader.on('completed', (_buffer, fragment) => {
+    const fragmentNumber = getFragmentSourceIndex(fragment) + 1
+    request.onEvent?.({
+      completedFragments: initialCompletedFragments + downloader.success,
+      fragmentNumber,
+      fragmentState: 'completed',
+      message: `已写入分片 #${fragmentNumber}`,
+      stage: 'downloading-fragments',
+      status: 'running',
+      totalFragments: plan.fragments.length,
+    })
+  })
+  downloader.on('downloadError', (fragment, error, attempt, willRetry) => {
     const sourceIndex = Math.max(0, getFragmentSourceIndex(fragment))
     request.onEvent?.({
       completedFragments: initialCompletedFragments + downloader.success,
       error: error.message,
+      fragmentNumber: sourceIndex + 1,
+      fragmentState: willRetry ? 'retrying' : 'failed',
       message: `分片 #${sourceIndex + 1} 第 ${attempt} 次下载失败：${error.message}`,
       stage: 'downloading-fragments',
       status: 'running',
       totalFragments: plan.fragments.length,
     })
-    if (downloadError || attempt <= (request.maxRetries || 2)) {
-      return
-    }
-    downloadErrorMessage = `下载分片失败：#${sourceIndex + 1} ${error.message}`
-    downloadError = new Error(downloadErrorMessage)
+    if (!willRetry) downloadError ||= error
   })
   downloader.on('itemProgress', (fragment, done, receivedLength, contentLength) => {
     const sourceIndex = Math.max(0, getFragmentSourceIndex(fragment))
@@ -990,8 +1012,15 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
   })
   downloader.on('bufferSinkError', (fragment, error) => {
     const sourceIndex = getFragmentSourceIndex(fragment)
-    downloadErrorMessage = `写入分片失败：#${sourceIndex + 1} ${error.message}`
-    downloadError ||= new Error(downloadErrorMessage)
+    downloadError ||= error
+    request.onEvent?.({
+      error: error.message,
+      fragmentNumber: sourceIndex + 1,
+      fragmentState: 'failed',
+      message: `写入分片失败：#${sourceIndex + 1} ${error.message}`,
+      stage: 'downloading-fragments',
+      status: 'running',
+    })
   })
 
   if (request.signal?.aborted) {
@@ -1010,18 +1039,19 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
       downloader.on('error', (message) => {
         reject(new Error(message))
       })
-      downloader.on('failed', (_, errors) => {
+      downloader.on('failed', (_, errors, blockedBy) => {
         const firstErrorFragment = Array.from(errors)[0]
         const fragmentIndex = firstErrorFragment
           ? Math.max(0, getFragmentSourceIndex(firstErrorFragment))
           : 0
-        const failure = downloadError || new Error(`下载分片失败：#${fragmentIndex + 1}`)
+        const failure = blockedBy || downloadError || new Error(`下载分片失败：#${fragmentIndex + 1}`)
         request.onEvent?.({
           completedFragments: initialCompletedFragments + downloader.success,
           error: failure.message,
           failedFragments: Array.from(errors)
             .map(fragment => getFragmentSourceIndex(fragment) + 1)
-            .filter(value => value > 0),
+            .filter(value => value > 0)
+            .sort((left, right) => left - right),
           message: failure.message,
           stage: 'error',
           status: 'error',
@@ -1034,23 +1064,6 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     })
   } finally {
     downloader.destroy()
-  }
-
-  emitDownloadProgress(true)
-  if (downloadError || downloader.errorItem.size > 0) {
-    const failureMessage = downloadErrorMessage || `仍有 ${downloader.errorItem.size} 个分片下载失败`
-    request.onEvent?.({
-      completedFragments: initialCompletedFragments + downloader.success,
-      error: failureMessage,
-      failedFragments: Array.from(downloader.errorItem)
-        .map((fragment) => getFragmentSourceIndex(fragment) + 1)
-        .filter((value) => value > 0),
-      message: failureMessage,
-      stage: 'error',
-      status: 'error',
-      totalFragments: plan.fragments.length,
-    })
-    throw downloadError || new Error(failureMessage)
   }
 
   request.onEvent?.({
@@ -1184,6 +1197,7 @@ export class HlsTaskExecutor {
       },
       preprocessFragments: true,
       requireAllFragments: true,
+      httpRetryScope: new FragmentHttpRetryScope(),
       signal: request.signal,
       workDirectoryPath: request.workDirectoryPath,
     })

@@ -1,4 +1,6 @@
 {
+  "capture.downloads.httpError": "The resource request failed (HTTP {status}).",
+  "capture.hls.invalidFragmentBody": "The server returned a webpage or error response instead of a media segment.",
   "capture.section.range": "{start, number}–{end, number} / {total, number}",
   "capture.section.previous": "Previous page of {section}",
   "capture.section.next": "Next page of {section}",

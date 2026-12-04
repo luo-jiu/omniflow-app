@@ -1,6 +1,7 @@
 import path from 'node:path'
 
 import type { EmbeddedBrowserHlsDownloadPlan } from '../contracts/hls'
+import { FragmentHttpRetryScope } from '../cat-catch-port/processing/fragment-http-retry'
 import type { EmbeddedBrowserFragmentFetch } from '../cat-catch-port/processing/transfer-engine'
 import {
   defaultHlsTaskExecutor,
@@ -54,6 +55,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
     if (event.failedFragments) {
       failures[track] = event.failedFragments.map(index => track === 'audio' ? index + input.video.plan.fragmentCount : index)
     }
+    const offset = track === 'audio' ? input.video.plan.fragmentCount : 0
     const progress = progressByTrack[track]
     if (typeof event.bytesReceived === 'number') progress.bytesReceived = event.bytesReceived
     if (typeof event.bytesTotal === 'number') progress.bytesTotal = event.bytesTotal
@@ -68,6 +70,8 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
     )
     input.onEvent?.({
       ...event,
+      fragmentNumber: event.fragmentNumber === undefined ? undefined : event.fragmentNumber + offset,
+      cachedFragmentNumbers: event.cachedFragmentNumbers?.map(number => number + offset),
       failedFragments: failures.video.length || failures.audio.length ? [...failures.video, ...failures.audio] : undefined,
       bytesReceived: audioProgress.bytesReceived + videoProgress.bytesReceived,
       bytesTotal: hasCompleteByteTotals
@@ -81,7 +85,9 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
       speedBps: [audioProgress.speedBps, videoProgress.speedBps]
         .filter((value): value is number => typeof value === 'number')
         .reduce((sum, value) => sum + value, 0) || undefined,
-      stage: event.stage === 'completed' ? 'downloading-fragments' : event.stage,
+      // A local playlist describes only its own track. Finalization starts after both tracks finish.
+      stage: event.stage === 'completed' || event.stage === 'rewriting-playlist'
+        ? 'downloading-fragments' : event.stage,
       status: event.status === 'success' ? 'running' : event.status,
       totalFragments,
       track,
@@ -92,11 +98,13 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
   const abortDownloads = () => downloadAbortController.abort()
   input.signal?.addEventListener('abort', abortDownloads, { once: true })
   if (input.signal?.aborted) abortDownloads()
+  const httpRetryScope = new FragmentHttpRetryScope()
   const downloads = [
     defaultHlsTaskExecutor.downloadToLocalWorkDirectory({
       fetch: input.video.fetch,
       fragmentIndexes: input.fragmentIndexes?.filter(index => index < input.video.plan.fragmentCount),
       requireAllFragments: true,
+      httpRetryScope,
       onEvent: forwardTrackEvent('video'),
       plan: input.video.plan,
       preprocessFragments: true,
@@ -107,6 +115,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
       fetch: input.audio.fetch,
       fragmentIndexes: input.fragmentIndexes?.filter(index => index >= input.video.plan.fragmentCount).map(index => index - input.video.plan.fragmentCount),
       requireAllFragments: true,
+      httpRetryScope,
       onEvent: forwardTrackEvent('audio'),
       plan: input.audio.plan,
       preprocessFragments: true,

@@ -138,6 +138,7 @@ describe('local HLS track merge', () => {
   it('aggregates track progress without completing before ffmpeg', async () => {
     downloadLocalMock.mockImplementation(async ({ onEvent, workDirectoryPath }) => {
       const isVideo = workDirectoryPath.endsWith('/video')
+      onEvent?.({ stage: 'rewriting-playlist', status: 'running', totalFragments: 1, completedFragments: 1 })
       onEvent?.({
         bytesReceived: isVideo ? 80 : 20,
         bytesTotal: isVideo ? 100 : 25,
@@ -165,6 +166,7 @@ describe('local HLS track merge', () => {
       workDirectoryPath: '/tmp/hls-track-work',
     })
 
+    expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ stage: 'rewriting-playlist', completedFragments: 1 }))
     expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
       bytesReceived: 100,
       bytesTotal: 125,

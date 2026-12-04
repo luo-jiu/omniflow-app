@@ -205,11 +205,21 @@ const hlsErrors = {
   HLS_FFPROBE_UNAVAILABLE: 'capture.hls.needsRecordingFfprobe',
   HLS_LIVE_BUSY: 'capture.hls.recordingBusy',
   HLS_LIVE_ALIGNMENT: 'capture.hls.recordingAlignment',
+  HLS_FRAGMENT_INVALID_BODY: 'capture.hls.invalidFragmentBody',
   HLS_INVALID_SELECTION: 'capture.hls.invalidSelection',
   HLS_INVALID_PLAYLIST: 'capture.hls.invalidMedia',
   HLS_INCOMPLETE: 'capture.hls.incomplete',
   HLS_LIVE_RECORDING_REQUIRED: 'capture.hls.needsRecording',
 } as const;
+
+export function formatHlsDownloadError(message: string | undefined, t: ReturnType<typeof getTranslator>) {
+  if (!message) return t('capture.manifest.saveHlsFailed');
+  const key = hlsErrors[message as keyof typeof hlsErrors];
+  if (key) return t(key);
+  const http = /\bHTTP\s+(\d{3})\b/i.exec(message);
+  if (http) return t('capture.downloads.httpError', { status: http[1] });
+  return message;
+}
 
 function localizeHlsError<T extends { error?: string }>(result: T) {
   const key = hlsErrors[result.error as keyof typeof hlsErrors];

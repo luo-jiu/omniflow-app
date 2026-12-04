@@ -1,4 +1,6 @@
 {
+  "capture.downloads.httpError": "资源请求失败（HTTP {status}）。",
+  "capture.hls.invalidFragmentBody": "服务器返回了网页或错误信息，无法保存为媒体分片。",
   "capture.section.range": "{start, number}–{end, number} / {total, number}",
   "capture.section.previous": "{section}上一页",
   "capture.section.next": "{section}下一页",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { FragmentHttpRetryScope } from './fragment-http-retry'
 import { TransferEngine } from './transfer-engine'
 
 describe('TransferEngine', () => {
@@ -165,4 +166,140 @@ describe('TransferEngine', () => {
     expect(noRetryFetch).toHaveBeenCalledTimes(1)
     noRetryEngine.destroy()
   })
+  it.each([401, 403])('stops issuing denied requests to the same origin (%s), keeping missing numbers for resume', async status => {
+    const origins = Array.from({ length: 12 }, (_, index) => index === 9 ? 'backup' : 'cdn')
+    const fetchImpl = vi.fn(async (url: string) => {
+      const ok = url.includes('backup') || url.endsWith('/0')
+      return new Response(ok ? 'media' : null, { status: ok ? 200 : status })
+    })
+    const engine = new TransferEngine({
+      fetch: fetchImpl,
+      fragments: origins.map((host, index) => ({ url: `https://${host}.example/${index}` })),
+      httpRetryScope: new FragmentHttpRetryScope(),
+      thread: 2,
+    })
+    const failed = new Promise<number[]>(resolve =>
+      engine.on('failed', (_, errors) => resolve(Array.from(errors, item => Number(item.index)))))
+    engine.start()
+    expect((await failed).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10, 11])
+    expect(engine.success).toBe(2)
+    expect(fetchImpl.mock.calls.length).toBeLessThan(8)
+    expect(new Set(fetchImpl.mock.calls.map(([url]) => url)).size).toBe(fetchImpl.mock.calls.length)
+    engine.destroy()
+  })
+
+  it.each(['seconds', 'date'])('shares 429 backoff (%s) between tracks and sends one probe after the delay', async format => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+    const started = Date.now()
+    const scope = new FragmentHttpRetryScope()
+    const requests: number[] = []
+    const fetchImpl = async () => {
+      requests.push(Date.now() - started)
+      const retryAfter = format === 'seconds' ? '2' : new Date(started + 2000).toUTCString()
+      const status = requests.length <= 2 ? 429 : 200
+      await new Promise(resolve => setTimeout(resolve, 10))
+      return new Response(null, { headers: { 'Retry-After': retryAfter }, status })
+    }
+    const engines = ['video', 'audio'].map(track => new TransferEngine({
+      fetch: fetchImpl,
+      fragments: [1, 2].map(index => ({ url: `https://cdn.example/${track}/${index}` })),
+      httpRetryScope: scope,
+      thread: 1,
+    }))
+    try {
+      engines.forEach(engine => engine.start())
+      const retryAt = format === 'seconds' ? 2010 : 2000
+      await vi.advanceTimersByTimeAsync(retryAt - 1)
+      expect(requests).toEqual([0, 0])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(requests).toEqual([0, 0, retryAt])
+      await vi.runAllTimersAsync()
+      expect(requests).toHaveLength(6)
+      expect(Math.min(...requests.slice(3).map((time, i) => time - requests[i + 2]))).toBeGreaterThanOrEqual(10)
+      expect(engines.map(engine => engine.success)).toEqual([2, 2])
+    } finally {
+      engines.forEach(engine => engine.destroy())
+      vi.useRealTimers()
+    }
+  })
+
+  it('recovers concurrency gradually after a transient rate limit', async () => {
+    vi.useFakeTimers()
+    const starts: number[] = []
+    const fetchImpl = async () => {
+      starts.push(Date.now())
+      const first = starts.length === 1
+      await new Promise(resolve => setTimeout(resolve, 10))
+      return new Response(null, { status: first ? 429 : 200 })
+    }
+    const engine = new TransferEngine({
+      fetch: fetchImpl,
+      fragments: Array.from({ length: 20 }, (_, index) => ({ url: `https://cdn.example/${index}` })),
+      httpRetryScope: new FragmentHttpRetryScope(),
+      thread: 4,
+    })
+    try {
+      engine.start()
+      await vi.runAllTimersAsync()
+      expect(engine.success).toBe(20)
+      const probes = starts.slice(4)
+      expect(probes[1] - probes[0]).toBeGreaterThanOrEqual(10)
+      expect(probes[2] - probes[1]).toBeGreaterThanOrEqual(10)
+      expect(new Set(probes.slice(3)).size).toBeLessThan(probes.length - 3)
+    } finally {
+      engine.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('settles an independently aborted response as a recoverable request failure', async () => {
+    vi.useFakeTimers()
+    const fetchImpl = vi.fn(async () => { throw new DOMException('stream closed', 'AbortError') })
+    const engine = new TransferEngine({
+      fetch: fetchImpl,
+      fragments: [{ url: 'https://cdn.example/media.ts' }],
+      httpRetryScope: new FragmentHttpRetryScope(),
+      maxRetries: 1,
+    })
+    const errors = vi.fn()
+    const failed = vi.fn()
+    engine.on('downloadError', errors)
+    engine.on('failed', failed)
+    try {
+      engine.start()
+      await vi.runAllTimersAsync()
+      expect(failed).toHaveBeenCalledTimes(1)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(errors.mock.calls[1].slice(1)).toEqual([expect.objectContaining({ name: 'Error' }), 2, false])
+      expect(engine.state).toBe('waiting')
+    } finally {
+      engine.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels scheduled retries without waking the server again', async () => {
+    vi.useFakeTimers()
+    const signal = new AbortController()
+    const fetchImpl = vi.fn(async () => new Response(null, { headers: { 'Retry-After': '30' }, status: 429 }))
+    const engine = new TransferEngine({
+      fetch: fetchImpl,
+      fragments: [{ url: 'https://cdn.example/media.ts' }],
+      httpRetryScope: new FragmentHttpRetryScope(),
+      signal: signal.signal,
+    })
+    try {
+      engine.start()
+      await vi.advanceTimersByTimeAsync(100)
+      signal.abort()
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(engine.state).toBe('aborted')
+    } finally {
+      engine.destroy()
+      vi.useRealTimers()
+    }
+  })
+
 })
