@@ -43,6 +43,8 @@ import { useViewerAccountScope } from '@/features/file-viewer/session'
 import { openCompactConfirm } from '@/components/ui/compact-confirm'
 import { API_CONFIG } from '@/config/api'
 import { libraryAccessApi } from '@/service/library-access.api'
+import { beginLibraryCardEntry } from '@/router/library-card-entry'
+import type { LibraryAccessState } from '@/shared/library-access-lock'
 
 type LibrarySystemView = Extract<SystemWorkspaceView, 'settings' | 'profile' | 'resource-monitor'>
 
@@ -260,11 +262,12 @@ const LibraryPage: React.FC = () => {
     })
   }
 
-  const withLibraryAccess = async (library: Library, action: () => void | Promise<unknown>, opening = false) => {
+  const withLibraryAccess = async (library: Library, action: (access?: LibraryAccessState) => void | Promise<unknown>, opening = false) => {
     const intent = ++accessIntent.current
+    let access: LibraryAccessState | undefined
     if (opening || library.accessLocked) {
       try {
-        const access = await libraryAccessApi.status(library.id)
+        access = await libraryAccessApi.status(library.id)
         if (intent !== accessIntent.current) return
         if (!access.unlocked) {
           if (access.supported && libraryAccessApi.canVerify()) {
@@ -281,11 +284,13 @@ const LibraryPage: React.FC = () => {
         return
       }
     }
-    if (intent === accessIntent.current) await action()
+    if (intent === accessIntent.current) await action(access)
   }
 
   const openLibrary = (library: Library) => {
-    void withLibraryAccess(library, () => navigate(`/libraries/${library.id}`), true)
+    const entry = beginLibraryCardEntry(library.id, user?.id)
+    void withLibraryAccess(library, access => entry.navigate(access, () => navigate(`/libraries/${library.id}`)), true)
+      .finally(entry.finish)
   }
 
   const changeLibraryLock = async (library: Library, enabled: boolean) => {

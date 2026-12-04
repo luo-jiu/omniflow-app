@@ -98,7 +98,7 @@ import { resolveBrowserFileMapping } from '@/features/browser-file-mappings/serv
 import { getAppPopupContainer } from '@/utils/popup-container';
 import { getDesktopPlatform } from '@/platform';
 import { useAuth } from '@/hooks/useAuth';
-import AgentWorkspace from '@/features/agent/AgentWorkspace';
+import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
 import RetainedWorkspacePane from '@/features/library-workspace/RetainedWorkspacePane';
 import { AGENT_WORKSPACE_MIN_WIDTH } from '@/features/agent/agent-session-directory-layout';
 import type { AgentFileLink } from '@/shared/agent/agent-file-link';
@@ -175,6 +175,8 @@ import {
   getBookmarkIconDisplaySignature,
   type BookmarkIconDisplayEntry,
 } from './bookmark-visual-helpers';
+
+const AgentWorkspace = lazyWorkspaceView(() => import('@/features/agent/AgentWorkspace'));
 
 type LibraryPanelTab = SystemWorkspaceView | FileLabelOrderKey | 'recent';
 

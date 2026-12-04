@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ThemeButton } from '@/components/ui/theme-foundation';
@@ -9,6 +9,7 @@ import { suspendLibraryWorkspaceAccess } from '@/features/workspace-resource-rel
 import { LIBRARY_ACCESS_RECHECK_EVENT, type LibraryAccessState } from '@/shared/library-access-lock';
 import { useI18n } from '@/shared/i18n/react';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { takeLibraryCardAccess } from './library-card-entry';
 
 type GateError = 'invalid' | 'access-check-failed' | 'unlock-failed';
 type GateState = { access?: LibraryAccessState; error?: GateError };
@@ -41,12 +42,16 @@ const Gate = styled.main`
 
 export function LibraryAccessGate({ children }: { children: ReactNode }) {
   const { id } = useParams();
+  const { pathname } = useLocation();
   const { user } = useAuth();
-  return <LibraryGate key={`${user?.id}:${id}`} libraryId={Number(id)}>{children}</LibraryGate>;
+  return <LibraryGate key={`${user?.id}:${pathname}`} userId={user?.id} libraryId={Number(id)}>{children}</LibraryGate>;
 }
 
-function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: number }) {
+function LibraryGate({ children, libraryId, userId }: { children: ReactNode; libraryId: number; userId?: number }) {
   const navigate = useNavigate();
+  const { key } = useLocation();
+  const navigationType = useNavigationType();
+  const entryRoute = useRef({ key, isPush: navigationType === 'PUSH' });
   const { t } = useI18n();
   const [view, setView] = useState<GateState>({});
   const [busy, setBusy] = useState(false);
@@ -72,7 +77,6 @@ function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: 
         if (request === generation.current) setView(current => current.access ? current : { error: 'access-check-failed' });
       });
     };
-    refresh();
     const unsubscribe = libraryAccessApi.onRelock(ids => {
       if (!ids.includes(libraryId)) return;
       generation.current += 1;
@@ -83,13 +87,18 @@ function LibraryGate({ children, libraryId }: { children: ReactNode; libraryId: 
     });
     window.addEventListener('focus', refresh);
     window.addEventListener(LIBRARY_ACCESS_RECHECK_EVENT, refresh);
+    const checked = takeLibraryCardAccess(libraryId, userId, entryRoute.current.key, entryRoute.current.isPush);
+    if (checked) {
+      authorized.current = true;
+      setView({ access: checked });
+    } else refresh();
     return () => {
       generation.current += 1;
       unsubscribe?.();
       window.removeEventListener('focus', refresh);
       window.removeEventListener(LIBRARY_ACCESS_RECHECK_EVENT, refresh);
     };
-  }, [attempt, libraryId]);
+  }, [attempt, libraryId, userId]);
 
   async function unlock() {
     if (verifying.current) return;

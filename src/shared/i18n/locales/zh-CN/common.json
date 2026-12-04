@@ -4,8 +4,11 @@
   "common.cancel": "取消",
   "common.contextMenu": "上下文菜单",
   "common.closeTab": "关闭标签",
+  "common.loadingView": "正在打开视图…",
   "common.moreTabs": "更多标签",
+  "common.reloadWorkspace": "重新加载工作区",
   "common.retry": "重试",
   "common.tags": "标签：{names}",
-  "common.unavailable": "此信息暂不可用"
+  "common.unavailable": "此信息暂不可用",
+  "common.viewLoadFailed": "无法打开此视图。请先保存其他标签页的修改，再重新加载工作区。"
 }

@@ -12,8 +12,7 @@ import ImageViewer from "../image-viewer";
 import VideoViewer from "../video-viewer";
 import ComicViewer from "../comic-viewer";
 import GalleryViewer from "../gallery-viewer";
-import PdfViewer from "../pdf-viewer";
-import TextViewer from "../text-viewer";
+import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
 import AsmrViewer from "../asmr-viewer";
 import AsmrArchiveViewer from "../../../archive-viewer/components/asmr-archive-viewer";
 import ComicArchiveViewer from "../../../archive-viewer/components/comic-archive-viewer";
@@ -26,6 +25,9 @@ import ViewerOptionsButton from '../ViewerOptionsButton';
 import ViewerOptionsDialog from '../ViewerOptionsDialog';
 import { ViewerOptionsContext } from '../viewer-options.context';
 import type { FileDispatcherProps } from '../../contributions/viewer.types';
+const PdfViewer = lazyWorkspaceView(() => import('../pdf-viewer'));
+const TextViewer = lazyWorkspaceView(() => import('../text-viewer'));
+
 const DispatcherWrapper = styled.div`
   position: relative;
   width: 100%;

@@ -1,6 +1,7 @@
 import React, { useContext, useMemo, useRef, useState } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+const loadPdfModule = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock('@douyinfe/semi-icons', () => ({ IconCrossStroked: () => null }));
 vi.mock('@douyinfe/semi-ui', () => ({
   Spin: () => <div>Loading</div>,
@@ -18,7 +19,10 @@ vi.mock('@/features/file-viewer/components/image-viewer', () => ({ default: () =
 vi.mock('@/features/file-viewer/components/video-viewer', () => ({ default: () => null }));
 vi.mock('@/features/file-viewer/components/comic-viewer', () => ({ default: (props: { active: boolean }) => <div data-testid="comic-view" data-active={props.active}><ViewerOptionsButton /></div> }));
 vi.mock('@/features/file-viewer/components/gallery-viewer', () => ({ default: () => null }));
-vi.mock('@/features/file-viewer/components/pdf-viewer', () => ({ default: () => null }));
+vi.mock('@/features/file-viewer/components/pdf-viewer', async () => {
+  await loadPdfModule();
+  return { default: () => <article>Fixture PDF</article> };
+});
 vi.mock('@/features/file-viewer/components/asmr-viewer', () => ({ default: () => null }));
 vi.mock('@/features/archive-viewer/components/asmr-archive-viewer', () => ({ default: () => null }));
 vi.mock('@/features/archive-viewer/components/comic-archive-viewer', () => ({ default: () => null }));
@@ -52,6 +56,33 @@ function ReadingViewer(props: FileDispatcherProps) {
 }
 function select(id: string) { renderer!.root.findByProps({ 'aria-label': '查看器打开方式' }).props.onChange({ target: { value: id } }); }
 afterEach(() => { act(() => renderer?.unmount()); disposers.splice(0).forEach(dispose => dispose()); viewerSessionRuntime.dispose(); renderer = undefined; });
+
+it('loads the PDF reader on selection and keeps the workspace visible while its module arrives', async () => {
+  let finishDownload!: () => void;
+  loadPdfModule.mockReturnValueOnce(new Promise<void>(resolve => { finishDownload = resolve; }));
+  await act(async () => {
+    renderer = TestRenderer.create(
+      <React.Suspense fallback={<div>Loading workspace</div>}>
+        <nav>Fixture directory</nav>
+        <FileViewerProvider libraryId={900007}><Probe /></FileViewerProvider>
+      </React.Suspense>,
+    );
+  });
+  const directory = renderer!.root.findByType('nav');
+  expect(loadPdfModule).not.toHaveBeenCalled();
+  try {
+    await act(async () => owner.setFileUrl('https://fixture.invalid/reader.pdf', 'reader.pdf', 'pdf', 900102));
+    await vi.waitFor(() => expect(loadPdfModule).toHaveBeenCalledTimes(1));
+    const pending = JSON.stringify(renderer!.toJSON());
+    expect(pending).toContain('Fixture directory');
+    expect(pending).not.toContain('Loading workspace');
+    expect(renderer!.root.findAllByProps({ 'aria-busy': 'true' })).toHaveLength(1);
+  } finally {
+    await act(async () => { finishDownload(); await vi.dynamicImportSettled(); });
+  }
+  expect(renderer!.root.findByType('article').children).toEqual(['Fixture PDF']);
+  expect(renderer!.root.findByType('nav')).toBe(directory);
+});
 
 it('closes a missing contribution through the actual built-in fallback policy', async () => {
   vi.mocked(disposeViewerSessionOnClose).mockClear();

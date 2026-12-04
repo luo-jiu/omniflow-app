@@ -4,8 +4,11 @@
   "common.cancel": "Cancel",
   "common.contextMenu": "Context menu",
   "common.closeTab": "Close tab",
+  "common.loadingView": "Opening view…",
   "common.moreTabs": "More tabs",
+  "common.reloadWorkspace": "Reload workspace",
   "common.retry": "Retry",
   "common.tags": "Tags: {names}",
-  "common.unavailable": "This information is unavailable"
+  "common.unavailable": "This information is unavailable",
+  "common.viewLoadFailed": "Couldn’t open this view. Save your changes in other tabs before reloading the workspace."
 }

@@ -5,11 +5,13 @@ import { BUILT_IN_TOOL_DEFINITIONS, TOOL_WORKSPACE_TOOL_IDS, type BuiltInToolId 
 import type { ToolContribution, ToolContributionContext } from './tool-contribution.types';
 import ToolWorkspaceSubtitle from './ToolWorkspaceSubtitle';
 import ToolWorkspaceMedia from './ToolWorkspaceMedia';
-import ToolWorkspaceQQMusicLyrics from './ToolWorkspaceQQMusicLyrics';
+import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
 import LibraryMediaTool from '@/features/media-tools/LibraryMediaTool';
 import AIServiceWorkspace from '@/features/ai-services/AIServiceWorkspace';
 import PluginCommandWorkspace from '@/features/plugin-commands/PluginCommandWorkspace';
 import { PLUGIN_COMMAND_WORKSPACE_ID } from '@/features/plugin-commands/command-open-request';
+
+const ToolWorkspaceQQMusicLyrics = lazyWorkspaceView(() => import('./ToolWorkspaceQQMusicLyrics'));
 
 const views: Record<BuiltInToolId, React.ComponentType<ToolContributionContext>> = {
   'ai-services': () => <AIServiceWorkspace />,

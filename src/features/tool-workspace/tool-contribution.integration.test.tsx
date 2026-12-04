@@ -7,7 +7,9 @@ vi.mock('./hooks/useSubtitleTranslation', () => ({ useSubtitleTranslation: () =>
 vi.mock('@/features/workspace-resource-release', () => ({ isDisposingLibraryWorkspace: () => false }));
 vi.mock('./ToolWorkspaceSubtitle', () => ({ default: () => <div>Built-in subtitle view</div> }));
 vi.mock('./ToolWorkspaceMedia', () => ({ default: () => null }));
-vi.mock('./ToolWorkspaceQQMusicLyrics', () => ({ default: () => null }));
+vi.mock('./ToolWorkspaceQQMusicLyrics', () => ({
+  default: ({ rootNodeId }: { rootNodeId: number }) => <div data-testid="lyrics-root">{rootNodeId}</div>,
+}));
 vi.mock('@/features/media-tools/LibraryMediaTool', () => ({ default: () => null }));
 vi.mock('@/features/ai-services/AIServiceWorkspace', () => ({ default: () => null }));
 vi.mock('@/features/plugin-workspaces/PluginWorkspace', () => ({ default: () => null }));
@@ -16,7 +18,7 @@ vi.mock('@/features/plugin-commands/PluginCommandWorkspace', () => ({ default: (
 ) }));
 import ToolWorkspace from './index';
 import { toolRegistry } from './tool-registry';
-import { clearAllToolWorkspaceStates, createDefaultToolWorkspaceState, loadToolWorkspaceState } from './tool-workspace.state';
+import { clearAllToolWorkspaceStates, createDefaultToolWorkspaceState, loadToolWorkspaceState, saveToolWorkspaceState } from './tool-workspace.state';
 import { ROUNDED_OUTLINE_PATHS } from '@/shared/rounded-outline-icons';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -57,6 +59,18 @@ it('opens the plugin launcher from a captured request while preserving the tree 
     'data-command': 'example.rename.manual', 'data-selection': '10,11',
   });
   expect(loadToolWorkspaceState(900009).activeToolId).toBe('omniflow.plugin-commands');
+});
+
+it('restores the built-in lyrics tool by id while loading its view on demand', async () => {
+  const libraryId = 900009;
+  saveToolWorkspaceState(libraryId, { ...createDefaultToolWorkspaceState(), activeToolId: 'qqmusic-lyrics' });
+  expect(toolRegistry.get('qqmusic-lyrics')).toBeDefined();
+  await act(async () => {
+    renderer = TestRenderer.create(<ToolWorkspace libraryId={libraryId} rootNodeId={921} selectedTreeNode={null} />);
+    await vi.dynamicImportSettled();
+  });
+  expect(renderer!.root.findByProps({ 'data-testid': 'lyrics-root' }).children).toEqual(['921']);
+  expect(loadToolWorkspaceState(libraryId).activeToolId).toBe('qqmusic-lyrics');
 });
 
 it('decodes an unavailable tool id from persisted state without discarding the subtitle draft', () => {
