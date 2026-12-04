@@ -1,3 +1,4 @@
+import type { Translate } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
@@ -27,6 +28,7 @@ import {
 } from '@/features/embedded-browser/resources/services/embedded-browser-resource.api';
 import { withResourceRefererHeader } from '@/features/embedded-browser/resources/services/embedded-browser-resource-request';
 import {
+  describeEmbeddedBrowserHlsKeyVerificationResult,
   normalizeHlsKeyCandidateValue,
   type EmbeddedBrowserHlsKeyVerificationResult,
 } from '@/features/embedded-browser/resources/model/embedded-browser-hls-key-verifier';
@@ -116,7 +118,7 @@ function formatHlsVariantLabel(variant: {
   frameRate?: number;
   resolution?: string;
   url: string;
-}, index: number) {
+}, index: number, t: Translate) {
   const parts: string[] = [];
   if (variant.resolution) {
     parts.push(variant.resolution);
@@ -132,8 +134,7 @@ function formatHlsVariantLabel(variant: {
   if (variant.frameRate && Number.isFinite(variant.frameRate)) {
     parts.push(`${variant.frameRate.toFixed(2)} fps`);
   }
-  const title = parts.length ? parts.join(' · ') : `变体 ${index + 1}`;
-  return `${title} · ${deriveHlsOutputFileName(variant.url)}`;
+  return parts.join(' · ') || t('media.hls.variant', { index: index + 1 });
 }
 
 function formatHlsRenditionOptionLabel(rendition: {
@@ -144,7 +145,7 @@ function formatHlsRenditionOptionLabel(rendition: {
   language?: string;
   name?: string;
   url?: string;
-}, index: number) {
+}, index: number, t: Translate) {
   const parts: string[] = [];
   if (rendition.name) {
     parts.push(rendition.name);
@@ -152,19 +153,7 @@ function formatHlsRenditionOptionLabel(rendition: {
   if (rendition.language) {
     parts.push(rendition.language);
   }
-  if (rendition.groupId) {
-    parts.push(`group:${rendition.groupId}`);
-  }
-  if (rendition.default) {
-    parts.push('default');
-  }
-  if (rendition.autoselect) {
-    parts.push('autoselect');
-  }
-  if (rendition.forced) {
-    parts.push('forced');
-  }
-  return parts.join(' · ') || `轨道 ${index + 1}`;
+  return parts.join(' · ') || rendition.groupId || t('media.hls.track', { index: index + 1 });
 }
 
 function createHlsTaskLogEntry(input: {
@@ -187,63 +176,6 @@ function appendHlsTaskLogs(logs: HlsTaskLogEntry[], ...entries: HlsTaskLogEntry[
   return [...logs, ...entries].slice(-14);
 }
 
-function getHlsTaskProgressPercent(status: HlsTaskStatus) {
-  if (status.state === 'success' || status.stage === 'completed') {
-    return 100;
-  }
-  if (status.stage === 'preparing') {
-    return 6;
-  }
-  if (status.stage === 'downloading-fragments') {
-    if (status.totalFragments > 0) {
-      return Math.max(8, Math.min(82, Math.round((status.completedFragments / status.totalFragments) * 82)));
-    }
-    return 24;
-  }
-  if (status.stage === 'rewriting-playlist') {
-    return 88;
-  }
-  if (status.stage === 'ffmpeg') {
-    if (status.durationSeconds && status.processedSeconds && status.durationSeconds > 0) {
-      const ratio = Math.max(0, Math.min(1, status.processedSeconds / status.durationSeconds));
-      return Math.max(90, Math.min(99, Math.round(90 + ratio * 9)));
-    }
-    return 95;
-  }
-  if (status.state === 'error') {
-    if (status.totalFragments > 0) {
-      return Math.max(6, Math.min(95, Math.round((status.completedFragments / status.totalFragments) * 82)));
-    }
-    return 0;
-  }
-  return 0;
-}
-
-function describeHlsTaskProgress(status: HlsTaskStatus) {
-  if (status.state === 'idle') {
-    return '等待你发起 HLS 处理任务。';
-  }
-  if (status.stage === 'downloading-fragments' && status.totalFragments > 0) {
-    return `正在拉取分片，已完成 ${Math.min(status.completedFragments, status.totalFragments)} / ${status.totalFragments}。`;
-  }
-  if (status.stage === 'rewriting-playlist') {
-    return '本地分片已经齐了，正在整理成本地播放列表。';
-  }
-  if (status.stage === 'ffmpeg') {
-    if (status.durationSeconds && status.processedSeconds) {
-      return `分片准备完成，ffmpeg 正在合成，已处理 ${Math.min(status.processedSeconds, status.durationSeconds).toFixed(1)} / ${status.durationSeconds.toFixed(1)} 秒。`;
-    }
-    return '分片准备完成，正在交给 ffmpeg 合成最终文件。';
-  }
-  if (status.state === 'success') {
-    return '本次 HLS 任务已经完成，可以直接看产物路径或继续导入。';
-  }
-  if (status.state === 'error') {
-    return '任务中途失败了，可以先看最近日志和错误说明，再决定是否重试。';
-  }
-  return '任务正在准备阶段。';
-}
-
 function clampHlsFragmentRangeValue(value: number, total: number) {
   if (!Number.isFinite(value) || total <= 0) {
     return 1;
@@ -264,7 +196,7 @@ function createHlsPlanSlice(
   const endFragment = clampHlsFragmentRangeValue(input.endFragment, totalFragments);
   if (endFragment < startFragment) {
     return {
-      error: '结束分片不能早于起始分片',
+      error: 'media.hls.invalidRange' as const,
       ok: false as const,
     };
   }
@@ -277,7 +209,7 @@ function createHlsPlanSlice(
   });
   if (!selectedFragments.length) {
     return {
-      error: '当前分片范围内没有可下载的片段',
+      error: 'media.hls.emptyRange' as const,
       ok: false as const,
     };
   }
@@ -307,7 +239,7 @@ function createHlsPlanSlice(
 }
 
 export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { toast: Toast } = useBrowserWindowFeedback();
   const {
     createOutputTargetSnapshot,
@@ -366,18 +298,15 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
   const hlsAes128KeyCount = React.useMemo(() => (
     hlsRequest?.plan.keys.filter((key) => String(key.method || '').toUpperCase() === 'AES-128').length || 0
   ), [hlsRequest]);
-  const hlsNonAesKeyCount = React.useMemo(() => (
-    hlsRequest?.plan.keys.filter((key) => String(key.method || '').toUpperCase() !== 'AES-128').length || 0
-  ), [hlsRequest]);
   const hlsVariantOptions = React.useMemo<HlsVariantOption[]>(() => {
     if (!hlsRequest?.plan.variants.length) {
       return [];
     }
     return hlsRequest.plan.variants.map((variant, index) => ({
-      label: formatHlsVariantLabel(variant, index),
+      label: formatHlsVariantLabel(variant, index, t),
       value: variant.url,
     }));
-  }, [hlsRequest]);
+  }, [hlsRequest, t]);
   const hlsSelectedVariantLabel = React.useMemo(() => {
     if (!selectedHlsVariantUrl) {
       return '';
@@ -401,7 +330,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
   }, [hlsRequest, selectedHlsVariantUrl]);
   const hlsEffectiveVariant = hlsSelectedVariant || hlsDefaultVariant;
   const [checkedSelection, setCheckedSelection] = React.useState<{
-    request: ToolWorkspaceMediaHlsRequest; variantUrl?: string; audioUrl: string; isLive: boolean | null;
+    request: ToolWorkspaceMediaHlsRequest; variantUrl?: string; audioUrl: string; isLive: boolean | null; durationSeconds?: number;
   } | null>(null);
   const variantUrl = hlsEffectiveVariant?.url;
   const isMaster = Boolean(hlsRequest?.plan.isMaster);
@@ -414,7 +343,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     void inspectEmbeddedBrowserHlsSelection(hlsRequest.resource.tabId, {
       resourceId: hlsRequest.resource.id, variantUrl, audioRenditionUrl: selectedHlsAudioRenditionUrl || undefined,
     }).then(result => {
-      if (!disposed) setCheckedSelection({ request: hlsRequest, variantUrl, audioUrl: selectedHlsAudioRenditionUrl, isLive: result.isLive ?? null });
+      if (!disposed) setCheckedSelection({ request: hlsRequest, variantUrl, audioUrl: selectedHlsAudioRenditionUrl, durationSeconds: result.durationSeconds, isLive: result.isLive ?? null });
     }).catch(() => {
       if (!disposed) setCheckedSelection({ request: hlsRequest, variantUrl, audioUrl: selectedHlsAudioRenditionUrl, isLive: null });
     });
@@ -425,19 +354,19 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       .filter((rendition) => Boolean(rendition.url))
       .map((rendition, index) => ({
         groupId: rendition.groupId,
-        label: formatHlsRenditionOptionLabel(rendition, index),
+        label: formatHlsRenditionOptionLabel(rendition, index, t),
         value: String(rendition.url || ''),
       }))
-  ), [hlsAudioRenditions, hlsEffectiveVariant]);
+  ), [hlsAudioRenditions, hlsEffectiveVariant, t]);
   const hlsSubtitleRenditionOptions = React.useMemo<HlsRenditionOption[]>(() => (
     filterHlsRenditionsForVariant(hlsSubtitleRenditions, hlsEffectiveVariant, 'SUBTITLES')
       .filter((rendition) => Boolean(rendition.url))
       .map((rendition, index) => ({
         groupId: rendition.groupId,
-        label: formatHlsRenditionOptionLabel(rendition, index),
+        label: formatHlsRenditionOptionLabel(rendition, index, t),
         value: String(rendition.url || ''),
       }))
-  ), [hlsEffectiveVariant, hlsSubtitleRenditions]);
+  ), [hlsEffectiveVariant, hlsSubtitleRenditions, t]);
   const hlsSelectedAudioRendition = React.useMemo(() => hlsEffectiveVariant
     ? selectHlsAudioRendition(hlsEffectiveVariant, hlsAudioRenditions, selectedHlsAudioRenditionUrl) || null
     : null, [hlsAudioRenditions, hlsEffectiveVariant, selectedHlsAudioRenditionUrl]);
@@ -473,13 +402,6 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       || normalizedHlsRangeEnd !== Math.max(1, hlsRequest?.plan.fragmentCount || 1)
     ),
   );
-  const hlsTaskProgressPercent = React.useMemo(() => (
-    getHlsTaskProgressPercent(hlsTaskStatus)
-  ), [hlsTaskStatus]);
-  const hlsTaskProgressSummary = React.useMemo(() => (
-    describeHlsTaskProgress(hlsTaskStatus)
-  ), [hlsTaskStatus]);
-
   React.useEffect(() => {
     setHlsManualKeyDraft('');
     setHlsSegmentQueryDraft(extractEmbeddedBrowserHlsSegmentQueryDefault(hlsRequest?.plan.manifestUrl || '') || '');
@@ -622,15 +544,15 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
 
   const handleSaveHls = React.useCallback(async () => {
     if (!hlsRequest) {
-      Toast.warning('先从资源面板解析 HLS，再送到工具页');
+      Toast.warning(t('media.hls.openHint'));
       return;
     }
     if (isLive) {
-      Toast.warning('直播流先用“开始录制 / 停止录制”，再导出最终文件');
+      Toast.warning(t('capture.hls.needsRecording'));
       return;
     }
     if (hlsManualKeyInvalid) {
-      Toast.warning('自定义 key 需要是 16 字节 AES-128，支持 hex 或 base64');
+      Toast.warning(t('capture.hls.invalidRecordingKey'));
       return;
     }
     if (selectedHlsAudioRenditionUrl && (normalizedHlsManualKey || hlsUsingCustomThreadCount || hlsUsingFragmentRange)) {
@@ -645,7 +567,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         threadCount: normalizedHlsThreadCount,
       });
       if (!slicedPlanResult.ok) {
-        Toast.warning(slicedPlanResult.error);
+        Toast.warning(t(slicedPlanResult.error));
         return;
       }
       effectivePlan = slicedPlanResult.plan;
@@ -680,24 +602,24 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
           createHlsTaskLogEntry({
             mode: taskMode,
             stage: 'preparing',
-            text: '已创建 HLS 处理任务',
+            text: t('media.hls.created'),
           }),
           createHlsTaskLogEntry({
             mode: taskMode,
             stage: 'preparing',
-            text: selectedHlsVariantUrl ? `已选择变体：${hlsSelectedVariantLabel || selectedHlsVariantUrl}` : '当前使用自动变体策略',
+            text: selectedHlsVariantUrl ? t('media.hls.selectedVideo', { label: hlsSelectedVariantLabel || selectedHlsVariantUrl }) : t('capture.hls.autoQuality'),
           }),
           ...(selectedHlsAudioRenditionUrl ? [createHlsTaskLogEntry({
             mode: taskMode,
             stage: 'preparing',
-            text: `已选择独立音轨：${hlsSelectedAudioRendition?.name || hlsSelectedAudioRendition?.language || selectedHlsAudioRenditionUrl}`,
+            text: t('media.hls.selectedAudio', { label: hlsSelectedAudioRendition?.name || hlsSelectedAudioRendition?.language || selectedHlsAudioRenditionUrl }),
           })] : []),
           ...(hlsSegmentQueryEnabled || hlsUsingCustomThreadCount || hlsUsingFragmentRange ? [createHlsTaskLogEntry({
             mode: 'local-plan',
             stage: 'preparing',
             text: hlsSegmentQueryEnabled
-              ? '已启用分片参数替换'
-              : `使用下载控制：线程 ${normalizedHlsThreadCount}，分片 #${normalizedHlsRangeStart}-#${normalizedHlsRangeEnd}`,
+              ? t('media.hls.replaceQuery')
+              : t('media.hls.controls', { threads: normalizedHlsThreadCount, first: normalizedHlsRangeStart, last: normalizedHlsRangeEnd }),
           })] : []),
         ],
         mode: taskMode,
@@ -751,14 +673,14 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
             level: 'info',
             mode: previous.mode,
             stage: previous.stage,
-            text: '任务已取消',
+            text: t('media.hls.canceled'),
           })),
           state: 'idle',
         }));
         return;
       }
       if (!result?.outputPath) {
-        throw new Error(result?.error || 'HLS 下载已完成，但未返回输出路径');
+        throw new Error(result?.error || t('media.tool.noOutput'));
       }
       outputProduced = true;
       takeHlsOutput(hlsRequest.resource.tabId, requestId);
@@ -772,7 +694,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         ...previous,
         bytesReceived: undefined,
         bytesTotal: undefined,
-        error: error?.message || 'HLS 下载失败',
+        error: error?.message || t('capture.manifest.saveHlsFailed'),
         failedFragments,
         etaSeconds: undefined,
         ffmpegSpeedText: undefined,
@@ -780,14 +702,14 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
           level: 'error',
           mode: previous.mode,
           stage: 'error',
-          text: error?.message || 'HLS 下载失败',
+          text: error?.message || t('capture.manifest.saveHlsFailed'),
         })),
         processedSeconds: undefined,
         stage: 'error',
         state: 'error',
         speedBps: undefined,
       }));
-      Toast.error(error?.message || 'HLS 下载失败');
+      Toast.error(error?.message || t('capture.manifest.saveHlsFailed'));
     } finally {
       setSavingHls(false);
     }
@@ -820,7 +742,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
 
   const handleDownloadSelectedSubtitle = React.useCallback(async () => {
     if (!hlsRequest || !selectedHlsSubtitleRenditionUrl) {
-      Toast.warning('先选择一条字幕轨');
+      Toast.warning(t('media.hls.selectSubtitle'));
       return;
     }
     try {
@@ -835,17 +757,17 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         return;
       }
       if (!result?.outputPath) {
-        throw new Error('字幕下载已完成，但未返回输出路径');
+        throw new Error(t('media.tool.noOutput'));
       }
-      Toast.success('字幕轨已保存到本地');
+      Toast.success(t('media.hls.subtitleSaved'));
     } catch (error: any) {
-      Toast.error(error?.message || '字幕轨下载失败');
+      Toast.error(error?.message || t('media.hls.subtitleFailed'));
     }
-  }, [Toast, hlsRequest, outputDirectoryPath, selectedHlsSubtitleRenditionUrl]);
+  }, [Toast, hlsRequest, outputDirectoryPath, selectedHlsSubtitleRenditionUrl, t]);
 
   const handleRetryFailedHls = React.useCallback(async () => {
     if (!hlsRequest) {
-      Toast.warning('先从资源面板解析 HLS，再送到工具页');
+      Toast.warning(t('media.hls.openHint'));
       return;
     }
     if (hlsTaskStatus.mode !== 'local-plan' || hlsTaskStatus.state !== 'error' || !hlsTaskStatus.requestId) {
@@ -878,7 +800,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
           level: 'info',
           mode: 'local-plan',
           stage: 'downloading-fragments',
-          text: `开始重试 ${previous.failedFragments?.length || 0} 个失败分片`,
+          text: t('media.hls.retrying', { count: previous.failedFragments?.length || 0 }),
         })),
         processedSeconds: undefined,
         stage: 'downloading-fragments',
@@ -896,7 +818,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         return;
       }
       if (!result?.outputPath) {
-        throw new Error(result?.error || 'HLS 重试已完成，但未返回输出路径');
+        throw new Error(result?.error || t('media.tool.noOutput'));
       }
       takeHlsOutput(tabId, requestId);
       await outputTarget.persistOutput(result.outputPath);
@@ -905,21 +827,21 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         ...previous,
         bytesReceived: undefined,
         bytesTotal: undefined,
-        error: error?.message || 'HLS 重试失败',
+        error: error?.message || t('media.hls.retryFailed'),
         etaSeconds: undefined,
         ffmpegSpeedText: undefined,
         logs: appendHlsTaskLogs(previous.logs, createHlsTaskLogEntry({
           level: 'error',
           mode: previous.mode,
           stage: 'error',
-          text: error?.message || 'HLS 重试失败',
+          text: error?.message || t('media.hls.retryFailed'),
         })),
         processedSeconds: undefined,
         stage: 'error',
         state: 'error',
         speedBps: undefined,
       }));
-      Toast.error(error?.message || 'HLS 重试失败');
+      Toast.error(error?.message || t('media.hls.retryFailed'));
     } finally {
       outputTarget.retrying = false;
       setSavingHls(false);
@@ -1050,7 +972,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
 
   const handleVerifyHlsKey = React.useCallback(async () => {
     if (!hlsRequest) {
-      Toast.warning('先从资源面板解析 HLS，再送到工具页');
+      Toast.warning(t('media.hls.openHint'));
       return;
     }
     const verificationToken = `${hlsRequest.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1069,18 +991,12 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         return;
       }
       setHlsKeyVerificationResult(result);
-      if (result.mediaAlreadyReadable) {
-        Toast.success('片段本身可读，不需要 key');
-        return;
-      }
-      if (result.ok && result.candidate) {
-        Toast.success(`已验证到可用 key：${result.candidate.label}`);
-        return;
-      }
-      Toast.warning(result.error || 'key 验证未命中');
+      const message = describeEmbeddedBrowserHlsKeyVerificationResult(result, locale);
+      if (result.mediaAlreadyReadable || result.ok) Toast.success(message);
+      else Toast.warning(message);
     } catch (error: any) {
       const fallbackResult = {
-        error: error?.message || 'key 验证失败',
+        error: error?.message || t('capture.manifest.keyFailed'),
         mediaAlreadyReadable: false,
         ok: false,
         reason: 'verify-failed',
@@ -1096,21 +1012,21 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         setVerifyingHlsKey(false);
       }
     }
-  }, [Toast, hlsRequest, normalizedHlsManualKey]);
+  }, [Toast, hlsRequest, locale, normalizedHlsManualKey, t]);
 
   return {
     isLive,
+    durationSeconds: isMaster ? (hasCheckedSelection ? checkedSelection?.durationSeconds ?? 0 : 0) : hlsRequest?.plan.durationSeconds ?? 0,
+    checkingSelection: Boolean(isMaster && hlsRequest && /^https?:\/\//i.test(hlsRequest.resource.url) && variantUrl && isLive === undefined),
     canSelectVariant: hlsCanSelectVariant,
     canTuneLocalDownloader: hlsCanTuneLocalDownloader,
     hlsAes128KeyCount,
-    hlsAudioRenditions,
     hlsAudioRenditionOptions,
     hlsKeyVerificationResult,
     hlsLiveRecordingState,
     hlsManualKeyDraft,
     hlsManualKeyInputMode,
     hlsManualKeyInvalid,
-    hlsNonAesKeyCount,
     hlsRangeEnd: normalizedHlsRangeEnd,
     hlsRangeStart: normalizedHlsRangeStart,
     hlsRequest,
@@ -1120,17 +1036,13 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     hlsSelectedVariantLabel,
     hlsSelectedAudioRendition,
     hlsSelectedSubtitleRendition,
-    hlsSubtitleRenditions,
     hlsSubtitleRenditionOptions,
-    hlsTaskProgressPercent,
-    hlsTaskProgressSummary,
     hlsTaskStatus: live ? {
       ...hlsTaskStatus, requestId: live.requestId, canRetryLiveExport: live.phase === 'export-error',
       state: live.phase === 'export-error' ? 'error' as const : 'running' as const,
       error: live.error,
     } : hlsTaskStatus,
     hlsThreadCount: normalizedHlsThreadCount,
-    hlsUsingCustomThreadCount,
     hlsUsingFragmentRange,
     hlsVariantOptions,
     normalizedHlsManualKey,

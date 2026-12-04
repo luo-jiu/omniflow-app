@@ -9,9 +9,9 @@ import {
   Empty,
   Input,
   Popover,
-  Tag,
 } from '@douyinfe/semi-ui';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 
 import {
   LibraryNodePickerModal,
@@ -58,6 +58,13 @@ import {
 } from './styles';
 import { buttonStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
 
+const CaptureHeader = styled(WorkspaceHeader)`
+  flex-wrap: wrap;
+  align-items: center;
+  h2 { margin: 0; font-size: 20px; line-height: 1.3; }
+  > * { min-width: 0; max-width: 100%; }
+`;
+
 const MediaResourceList = styled.div`
   border: 1px solid var(--app-border);
   border-radius: 8px;
@@ -95,28 +102,14 @@ const MediaResourceList = styled.div`
   }
 `;
 
-const ToolModeSwitch = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+const ToolModeSwitch = styled(SegmentedControl)`
+  width: fit-content;
 
-  .mode-btn {
-    ${buttonStyles('secondary')}
+  ${TextSegmentButton} {
     min-height: 30px;
-    padding: 0 11px;
-    border-radius: 6px;
-    border: 1px solid var(--app-border);
     font-size: 11px;
     font-weight: 600;
     line-height: 1.15;
-    cursor: pointer;
-    transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
-  }
-
-  .mode-btn.is-active {
-    ${selectedItemStyles}
-    border-color: var(--app-accent);
   }
 `;
 
@@ -581,76 +574,32 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     ? localOutputPathHint
     : (internalDirectory?.pathLabel || '');
 
+  const destination = <ToolWorkspaceSaveTarget
+    internalPathRequired={internalPathRequired}
+    internalTargetMissing={internalTargetMissing}
+    isLocalSaveTarget={isLocalSaveTarget}
+    onPickSavePath={handlePickSavePath}
+    onToggleSaveTargetType={toggleSaveTargetType}
+    savePathDisplay={savePathDisplay}
+  />;
+  const modes = ([
+    ['resources', t('media.capture.direct'), resources.length > 0],
+    ['hls-download', 'M3U8', Boolean(hlsRequest)],
+    ['mpd-download', 'MPD', Boolean(mpdRequest)],
+  ] as const).filter(([mode, , available]) => mode === activeMode || available);
+
   return (
     <>
-      <WorkspaceHeader>
-        <div className="header-copy">
-          <div className="header-title">资源捕获处理</div>
-          <div className="header-desc">
-            侧边资源面板只负责发现和发起，真正的下载、合并、转格式这类重处理都收在这里。
-            内部资源库文件请使用“媒体文件处理”。
-          </div>
-        </div>
-        <div className="header-tags">
-          <Tag color="blue">工作区模式</Tag>
-          <FfmpegStatus />
-          {activeMode === 'resources' ? (
-            <Tag color="cyan">{resources.length} 条资源</Tag>
-          ) : activeMode === 'hls-download' ? (
-            <Tag color="cyan">{hlsRequest?.plan.fragmentCount || 0} 个分片</Tag>
-          ) : (
-            <Tag color="cyan">{mpdRequest?.plan.representations.length || 0} 条 Representation</Tag>
-          )}
-        </div>
-      </WorkspaceHeader>
-
+      <CaptureHeader>
+        <h2>{t(activeMode === 'hls-download' ? 'media.hls.page' : 'media.capture.title')}</h2>
+        <FfmpegStatus />
+      </CaptureHeader>
       <WorkspaceBody>
-        <Panel>
-          <div className="panel-title">处理模式</div>
-          <div className="panel-desc">
-            同一个资源捕获处理壳里现在分三条路：直接资源保留合并与转格式；HLS 和 MPD 计划各自承接 manifest
-            解析后的下载任务，但都还是收敛到这个工具页里做重处理。
-          </div>
-          <ToolModeSwitch>
-            <button
-              type="button"
-              className={`mode-btn ${activeMode === 'resources' ? 'is-active' : ''}`}
-              aria-pressed={activeMode === 'resources'}
-              disabled={resources.length === 0}
-              onClick={() => onModeChange('resources')}
-            >
-              直接资源
-            </button>
-            <button
-              type="button"
-              className={`mode-btn ${activeMode === 'hls-download' ? 'is-active' : ''}`}
-              aria-pressed={activeMode === 'hls-download'}
-              disabled={!hlsRequest}
-              onClick={() => onModeChange('hls-download')}
-            >
-              HLS 计划
-            </button>
-            <button
-              type="button"
-              className={`mode-btn ${activeMode === 'mpd-download' ? 'is-active' : ''}`}
-              aria-pressed={activeMode === 'mpd-download'}
-              disabled={!mpdRequest}
-              onClick={() => onModeChange('mpd-download')}
-            >
-              MPD 计划
-            </button>
-          </ToolModeSwitch>
-        </Panel>
-
-        <ToolWorkspaceSaveTarget
-          internalPathRequired={internalPathRequired}
-          internalTargetMissing={internalTargetMissing}
-          isLocalSaveTarget={isLocalSaveTarget}
-          onPickSavePath={handlePickSavePath}
-          onToggleSaveTargetType={toggleSaveTargetType}
-          savePathDisplay={savePathDisplay}
-        />
-
+        {modes.length > 1 && <ToolModeSwitch role="group" aria-label={t('media.capture.mode')}>
+          {modes.map(([mode, label, available]) => <TextSegmentButton key={mode}
+            aria-pressed={activeMode === mode} disabled={!available} onClick={() => onModeChange(mode)}>{label}</TextSegmentButton>)}
+        </ToolModeSwitch>}
+        {activeMode !== 'hls-download' && destination}
         {activeMode === 'resources' ? (
           <>
             <Panel>
@@ -713,7 +662,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                         ))}
                       </div>
                     </div>
-                    <Button loading={transcoding} disabled={resources.length === 0} onClick={() => void handleTranscode()}>
+                    <Button loading={transcoding} disabled={resources.length !== 1} onClick={() => void handleTranscode()}>
                       {t(isLocalSaveTarget ? 'media.tool.convertSave' : 'media.tool.convertImport')}
                     </Button>
                   </div>
@@ -747,46 +696,11 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
           </>
         ) : activeMode === 'hls-download' ? (
           <ToolWorkspaceHls
-            canSelectVariant={hlsTask.canSelectVariant}
-            canTuneLocalDownloader={hlsTask.canTuneLocalDownloader}
-            disableSubtitleDownload={saveTargetType !== 'local'}
-            hlsAes128KeyCount={hlsTask.hlsAes128KeyCount}
-            hlsAudioRenditions={hlsTask.hlsAudioRenditions}
-            hlsAudioRenditionOptions={hlsTask.hlsAudioRenditionOptions}
-            hlsKeyVerificationResult={hlsTask.hlsKeyVerificationResult}
-            hlsLiveRecordingState={hlsTask.hlsLiveRecordingState}
-            hlsManualKeyDraft={hlsTask.hlsManualKeyDraft}
-            hlsManualKeyInputMode={hlsTask.hlsManualKeyInputMode}
-            hlsManualKeyInvalid={hlsTask.hlsManualKeyInvalid}
-            hlsNonAesKeyCount={hlsTask.hlsNonAesKeyCount}
-            hlsRangeEnd={hlsTask.hlsRangeEnd}
-            hlsRangeStart={hlsTask.hlsRangeStart}
-            hlsRequest={hlsTask.hlsRequest}
-            hlsSelectionState={hlsTask.isLive}
-            hlsSegmentQueryDraft={hlsTask.hlsSegmentQueryDraft}
-            hlsSegmentQueryEnabled={hlsTask.hlsSegmentQueryEnabled}
-            hlsSelectedAudioRendition={hlsTask.hlsSelectedAudioRendition}
-            hlsSelectedSubtitleRendition={hlsTask.hlsSelectedSubtitleRendition}
-            hlsSelectedVariant={hlsTask.hlsSelectedVariant}
-            hlsSelectedVariantLabel={hlsTask.hlsSelectedVariantLabel}
-            hlsSubtitleRenditions={hlsTask.hlsSubtitleRenditions}
-            hlsSubtitleRenditionOptions={hlsTask.hlsSubtitleRenditionOptions}
-            hlsTaskProgressPercent={hlsTask.hlsTaskProgressPercent}
-            hlsTaskProgressSummary={hlsTask.hlsTaskProgressSummary}
-            hlsTaskStatus={hlsTask.hlsTaskStatus}
-            hlsThreadCount={hlsTask.hlsThreadCount}
-            hlsUsingCustomThreadCount={hlsTask.hlsUsingCustomThreadCount}
-            hlsUsingFragmentRange={hlsTask.hlsUsingFragmentRange}
-            hlsVariantOptions={hlsTask.hlsVariantOptions}
-            normalizedHlsManualKey={hlsTask.normalizedHlsManualKey}
-            disableSaveAction={false}
-            externalToolOptions={externalToolOptions}
-            savingHls={hlsTask.savingHls}
-            selectedHlsAudioRenditionUrl={hlsTask.selectedHlsAudioRenditionUrl}
-            selectedHlsSubtitleRenditionUrl={hlsTask.selectedHlsSubtitleRenditionUrl}
-            selectedHlsVariantUrl={hlsTask.selectedHlsVariantUrl}
-            verifyingHlsKey={hlsTask.verifyingHlsKey}
-            onCopyFailedFragments={() => {
+            task={hlsTask}
+            destination={destination}
+            isLocal={isLocalSaveTarget}
+            externalTools={externalToolOptions}
+            onCopyFailed={() => {
               void writeText((hlsTask.hlsTaskStatus.failedFragments || []).map((value) => `#${value}`).join(', ')).then(() => {
                 Toast.success(t('capture.feedback.failedSegmentsCopied'));
               }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
@@ -799,30 +713,13 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
                 Toast.success(t('capture.manifest.copiedPlan'));
               }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
             }}
-            onDownloadSelectedSubtitle={hlsTask.handlers.onDownloadSelectedSubtitle}
-            onDispatchExternalTool={async (toolKey) => {
+            onExternalTool={async (toolKey) => {
               if (!hlsTask.hlsRequest) {
                 Toast.error(t('capture.external.resource'));
                 return;
               }
               await dispatchResourceToExternalTool(toolKey, hlsTask.hlsRequest.resource);
             }}
-            onRetryFailed={hlsTask.handlers.onRetryFailed}
-            onSaveHls={hlsTask.handlers.onSaveHls}
-            saveActionLabel={t(isLocalSaveTarget ? 'media.tool.downloadSave' : 'media.tool.downloadImport')}
-            onStartLiveRecording={hlsTask.handlers.onStartLiveRecording}
-            onStopLiveRecording={hlsTask.handlers.onStopLiveRecording}
-            onDiscardLiveRecording={hlsTask.handlers.onDiscardLiveRecording}
-            onSetSelectedHlsAudioRenditionUrl={hlsTask.handlers.onSetSelectedHlsAudioRenditionUrl}
-            onSetSelectedHlsSubtitleRenditionUrl={hlsTask.handlers.onSetSelectedHlsSubtitleRenditionUrl}
-            onSetHlsManualKeyDraft={hlsTask.handlers.onSetHlsManualKeyDraft}
-            onSetHlsSegmentQueryDraft={hlsTask.handlers.onSetHlsSegmentQueryDraft}
-            onSetHlsSegmentQueryEnabled={hlsTask.handlers.onSetHlsSegmentQueryEnabled}
-            onSetHlsRangeEnd={hlsTask.handlers.onSetHlsRangeEnd}
-            onSetHlsRangeStart={hlsTask.handlers.onSetHlsRangeStart}
-            onSetHlsThreadCount={hlsTask.handlers.onSetHlsThreadCount}
-            onSetSelectedHlsVariantUrl={hlsTask.handlers.onSetSelectedHlsVariantUrl}
-            onVerifyHlsKey={hlsTask.handlers.onVerifyHlsKey}
           />
         ) : (
           <ToolWorkspaceMpd

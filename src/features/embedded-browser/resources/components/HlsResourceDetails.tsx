@@ -1,3 +1,4 @@
+import { formatHlsDuration } from '../model/hls-duration'
 import React from 'react'
 import styled from 'styled-components'
 import { CompactSelect } from '@/components/ui/compact-select'
@@ -22,14 +23,6 @@ const Details = styled.div`
   video { display: block; width: 100%; aspect-ratio: 16/9; background-color: black; border-radius: var(--app-radius-medium); }
   video[hidden] { display: none; }
 `
-
-function durationText(seconds: number) {
-  const total = Math.round(seconds)
-  const hour = Math.floor(total / 3600)
-  const min = Math.floor(total / 60) % 60
-  const sec = String(total % 60).padStart(2, '0')
-  return hour ? hour + ':' + String(min).padStart(2, '0') + ':' + sec : min + ':' + sec
-}
 
 export function HlsResourceDetails({ manifest, resource, active, selection, setSelection }: {
   manifest?: EmbeddedBrowserHlsManifest; resource: EmbeddedBrowserCapturedResource
@@ -102,7 +95,7 @@ export function HlsResourceDetails({ manifest, resource, active, selection, setS
     <dl>
       {resource.pageTitle && <><dt>{t('capture.preview.title')}</dt><dd>{resource.pageTitle}</dd></>}
       {resource.mimeType && <><dt>{t('capture.preview.mime')}</dt><dd>{resource.mimeType}</dd></>}
-      {(live || Boolean(duration)) && <><dt>{t('capture.preview.duration')}</dt><dd>{live ? t('capture.preview.live') : durationText(duration!)}</dd></>}
+      {(live || Boolean(duration)) && <><dt>{t('capture.preview.duration')}</dt><dd>{live ? t('capture.preview.live') : formatHlsDuration(duration!)}</dd></>}
       {resolution && <><dt>{t('capture.preview.resolution')}</dt><dd>{resolution}</dd></>}
       {Boolean(bitrate) && <><dt>{t(declared ? 'capture.preview.bitrateDeclared' : 'capture.preview.bitrateEstimated')}</dt><dd>{rateText(bitrate!)}</dd></>}
       {Boolean(size) && <><dt>{t(!declared && audio ? 'capture.preview.sizeMain' : 'capture.preview.sizeEstimated')}</dt><dd>{formatBytes(size, locale)}</dd></>}
