@@ -103,16 +103,24 @@ export type NativeDirectoryMenuItem =
     archiveIconType?: ArchiveFolderIconType;
   };
 
-export interface NativeDirectoryMenuRequest {
+export interface NativeMenuAnchor {
   workspaceWindowId?: string;
   requestId: string;
   x: number;
   y: number;
+}
+
+export interface NativeDirectoryMenuRequest extends NativeMenuAnchor {
   iconTheme: DirectoryMenuIconTheme;
   items: NativeDirectoryMenuItem[];
 }
 
 export type NativeDirectoryMenuResult = { type: 'action'; key: string } | { type: 'cancel' };
+
+export interface BrowserToolbarMenuBridge {
+  open(anchor: NativeMenuAnchor): Promise<NativeDirectoryMenuResult>;
+  cancel(requestId: string): Promise<boolean>;
+}
 
 export interface NativeDirectoryMenuBridge {
   open(request: NativeDirectoryMenuRequest): Promise<NativeDirectoryMenuResult>;

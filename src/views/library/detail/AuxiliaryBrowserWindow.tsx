@@ -93,7 +93,7 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
             siteInfo={tab?.url && <BrowserSiteInfoButton tabId={tab.id} url={tab.url} title={getBrowserContentTitle(tab)}
               host={host} onSettings={(section, cookieUrl) => onSettings(section ?? null, cookieUrl)} />}
             onSubmit={submit} onReload={() => ref.current?.reload()}>
-            <BrowserToolbarActions key={tab?.id} tab={tab} bookmark={bookmark} onBookmark={onBookmark}
+            <BrowserToolbarActions key={tab?.id} workspaceWindowId={windowId} tab={tab} bookmark={bookmark} onBookmark={onBookmark}
               onDownloadButton={setDownloadButton} captureVisible={capture}
               onToggleCapture={() => setCapture(value => !value)} onHistory={onHistory} onSettings={() => onSettings()} />
           </BrowserNavigationBar>

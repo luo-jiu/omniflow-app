@@ -584,6 +584,7 @@ interface Window {
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
   electronEmbeddedBrowser: {
+    toolbarMenu: import('../src/shared/directory-menu').BrowserToolbarMenuBridge;
     siteSecurity: import('../src/shared/browser-site-security').BrowserSiteSecurityBridge;
     addressPopup: import('../src/shared/browser-address-popup').BrowserAddressPopupBridge;
     history: import('../src/shared/browser-history').BrowserHistoryBridge;

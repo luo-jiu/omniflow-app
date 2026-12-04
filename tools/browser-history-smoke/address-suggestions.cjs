@@ -7,13 +7,17 @@ const toolbar = '[data-browser-address-field="toolbar"]';
 const home = '[data-browser-address-field="new-tab"]';
 
 async function run({ main, origin, phase, directory, js, key, until, nativeClick, sendNativeClick,
-  navigate, detach, guestAt, historyList, mark, metrics }) {
+  navigate, detach, guestAt, historyList, selectToolbarAction, mark, metrics }) {
   let win = main;
   let wc = main.webContents;
   let field = toolbar;
   const inspect = expr => js(wc, expr);
   const input = () => 'document.querySelector(' + JSON.stringify(field) + ')';
   const focused = () => inspect(input() + '===document.activeElement');
+  const focusState = async () => JSON.stringify({
+    owner:win.isFocused(), renderer:wc.isFocused(),
+    element:await inspect('document.activeElement?.outerHTML.slice(0, 180)'),
+  });
   const value = () => inspect(input() + '.value');
   const entireDraftSelected = () => inspect(`(() => {
     const field = ${input()};
@@ -35,7 +39,7 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     await until('input is native keyboard target', async () => wc.isFocused() && await focused());
   }
   async function type(text) {
-    assert.equal(await focused(), true);
+    if (!await focused()) assert.fail('Address field lost focus before text entry: ' + await focusState());
     wc.selectAll();
     await until('whole draft selected', entireDraftSelected);
     await wc.insertText(text);
@@ -306,9 +310,13 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     return titles.every(title => labels.includes(title));
   });
   const previousSelector = '[data-workspace-tab-id=' + JSON.stringify(originalTab) + ']';
+  win.focus();
   wc.focus();
+  await until('workspace owns keyboard focus for tab rail', () => win.isFocused() && wc.isFocused());
   async function keyboardFocusOn(selector) {
-    assert.equal(await inspect('document.activeElement.matches('+JSON.stringify(selector+':focus-visible')+')'),true);
+    if (!await inspect('document.activeElement.matches('+JSON.stringify(selector+':focus-visible')+')')) {
+      assert.fail('Expected keyboard focus at '+selector+': '+await focusState());
+    }
     const ring=await inspect('(()=>{const css=getComputedStyle(document.activeElement);return [css.outlineWidth,css.outlineStyle,css.outlineOffset]})()');
     assert.deepEqual(ring,['2px','solid','-2px']);
   }
@@ -349,5 +357,9 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   mark('tab strip shape, active and inactive styles, native add click and keyboard add/reselection');
   mark('four equal panel corners, capsule field, transparent native backdrop and no displacement of bookmarks, host, live viewport or page scroll');
   mark('native candidate click, native guest outside click, tab change clears prior draft and results');
+  await require('./toolbar.cjs').checkBookmarkChrome({ owner:win, wc, js, key, nativeClick, until,
+    screenshot:overlay.screenshot, phase, selectToolbarAction, metrics });
+  mark('window-scoped browser menu, adjoining toolbars and bookmark folders with expanded and collapsed artwork');
+
 }
 module.exports = { run };

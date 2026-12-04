@@ -20,6 +20,7 @@ export interface MenuItem extends BaseMenuItem {
   type?: 'item'; // 默认 item
   label: React.ReactNode;
   icon?: React.ReactNode;
+  expandedIcon?: React.ReactNode;
   onClick?: (data?: any) => void;
   danger?: boolean;
   disabled?: boolean;
@@ -226,7 +227,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 onItemClick?.(); // 点击后触发通知
               }}
             >
-              {item.icon && <span className="menu-item-icon" aria-hidden="true">{item.icon}</span>}
+              {item.icon && <span className="menu-item-icon" aria-hidden="true">{submenu?.expanded ? item.expandedIcon ?? item.icon : item.icon}</span>}
               <span className="menu-item-label">{item.key === 'file-labels' && colorPreview ? colorPreview : item.label}</span>
               {item.children?.length ? (
                 <svg className="menu-item-submenu-arrow" width="10" height="12" viewBox="0 0 10 12" fill="none" aria-hidden="true">

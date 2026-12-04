@@ -11,6 +11,7 @@ import {
   type DirectoryMenuIconTheme,
   type NativeDirectoryMenuItem,
   type NativeDirectoryMenuRequest,
+  type NativeMenuAnchor,
   type NativeDirectoryMenuResult,
 } from '../../src/shared/directory-menu';
 import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window';
@@ -94,11 +95,20 @@ function isBuiltInTypeEntry(value: unknown): value is BuiltInTypePaletteEntry {
     && (value.disabled === undefined || typeof value.disabled === 'boolean');
 }
 
+function validAnchor(value: Record<string, unknown>) {
+  return (value.workspaceWindowId === undefined || isWorkspaceChildId(value.workspaceWindowId))
+    && isRequestId(value.requestId) && typeof value.x === 'number' && Number.isFinite(value.x)
+    && typeof value.y === 'number' && Number.isFinite(value.y);
+}
+
+function isToolbarMenu(value: unknown): value is NativeMenuAnchor & { kind: 'browser-more' } {
+  return record(value) && value.kind === 'browser-more'
+    && hasOnlyKeys(value, ['kind', 'requestId', 'x', 'y', 'workspaceWindowId']) && validAnchor(value);
+}
+
 function isRequest(value: unknown): value is NativeDirectoryMenuRequest {
   if (!record(value) || !hasOnlyKeys(value, ['requestId', 'x', 'y', 'iconTheme', 'items', 'workspaceWindowId'])
-    || (value.workspaceWindowId !== undefined && !isWorkspaceChildId(value.workspaceWindowId))
-    || !isRequestId(value.requestId) || typeof value.x !== 'number' || !Number.isFinite(value.x)
-    || typeof value.y !== 'number' || !Number.isFinite(value.y)
+    || !validAnchor(value)
     || !DIRECTORY_MENU_ICON_THEMES.some(theme => theme === value.iconTheme)) return false;
 
   let total = 0;
@@ -222,9 +232,7 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
   getWorkspaceWindow?: (id: string, owner: BrowserWindow) => BrowserWindow | null;
   getLocale?: (owner: BrowserWindow) => AppLocale;
 }) {
-  if (process.platform !== 'darwin') return;
-  // Load the native palette while setting up IPC, before the first right-click.
-  preloadFileLabelMenu();
+  if (process.platform === 'darwin') preloadFileLabelMenu();
 
   let active: {
     requestId: string;
@@ -253,7 +261,8 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
   ipcMain.handle(DIRECTORY_MENU_OPEN_CHANNEL, (event, request: unknown) => {
     const owner = getOwner(event);
     if (!owner) throw new Error('invalid directory menu sender');
-    if (!isRequest(request)) throw new Error('invalid directory menu request');
+    const toolbar = isToolbarMenu(request);
+    if (!toolbar && (process.platform !== 'darwin' || !isRequest(request))) throw new Error('invalid directory menu request');
     if (active?.requestId === request.requestId) throw new Error('directory menu request already exists');
     const workspaceWindowId = request.workspaceWindowId;
     const targetWindow = workspaceWindowId ? getWorkspaceWindow?.(workspaceWindowId, owner.window) : owner.window;
@@ -267,8 +276,8 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
     const y = Math.min(Math.max(0, height - 1), Math.max(0, Math.round(request.y * zoom)));
 
     return new Promise<NativeDirectoryMenuResult>((resolve) => {
-      const palette = request.items.find(item => 'type' in item && item.type === 'file-label-palette');
-      const folders = request.items.find(item => 'type' in item && item.type === 'built-in-type-palette');
+      const palette = toolbar ? undefined : request.items.find(item => 'type' in item && item.type === 'file-label-palette');
+      const folders = toolbar ? undefined : request.items.find(item => 'type' in item && item.type === 'built-in-type-palette');
       active?.finish(CANCELLED, true);
       const nativePalette = (palette || folders) && prepareDirectoryMenuPalettes(
         palette?.type === 'file-label-palette' ? palette : undefined,
@@ -284,7 +293,16 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
       };
       try {
         const locale = getLocale?.(owner.window) ?? DEFAULT_LOCALE;
-        menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, onClick, locale, nativePalette?.marker));
+        if (toolbar) {
+          const t = getTranslator(locale);
+          menu = Menu.buildFromTemplate([
+            { label: t('browser.history.title'), accelerator: process.platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H',
+              registerAccelerator: false, click: () => onClick('history') },
+            { label: t('browser.toolbar.settings'), click: () => onClick('settings') },
+          ]);
+        } else {
+          menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, onClick, locale, nativePalette?.marker));
+        }
       } catch (error) {
         nativePalette?.release();
         throw error;

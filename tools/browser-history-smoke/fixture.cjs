@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { existsSync, readFileSync, readdirSync, rmdirSync, writeFileSync } = require('node:fs');
+const { readFileSync, readdirSync, rmdirSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -61,7 +61,7 @@ async function key(wc, code, modifiers = []) {
 async function setAccount(wc, account, libraryId = 602) {
   const id = account === 'fixture-a' ? 701 : 702;
   await js(wc, `(() => {
-    localStorage.setItem('omniflow:appearance:v1:user:${id}',JSON.stringify(${JSON.stringify({ mode: dark ? 'dark' : 'light', colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.material' })}));
+    localStorage.setItem('omniflow:appearance:v1:user:${id}',JSON.stringify(${JSON.stringify({ mode: dark ? 'dark' : 'light', colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.' + (process.env.OMNIFLOW_HISTORY_SMOKE_ICON_THEME || 'material') })}));
     localStorage.setItem('AUTH_TOKEN',JSON.stringify(${JSON.stringify('token-' + account)}));
     localStorage.setItem('AUTH_USERNAME',JSON.stringify(${JSON.stringify(account)}));
     localStorage.setItem('USER_INFO',JSON.stringify(${JSON.stringify({ id, username: account })}));
@@ -79,7 +79,9 @@ async function navigate(wc, url) {
   await js(wc, "document.querySelector('.toolbar-browser-form').requestSubmit()");
 }
 const guestAt = suffix => webContents.getAllWebContents().find(wc => wc.getURL().includes(suffix) && !wc.isDestroyed());
-const historyButton = '.toolbar-action-btn[aria-label="History"],.toolbar-action-btn[aria-label="历史记录"]';
+const { moreButton, toolbarActions } = require('./toolbar.cjs');
+const selectToolbarAction = toolbarActions({ js, key, click, nativeClick, until, directory });
+const openHistory = wc => selectToolbarAction(wc, 'history', true);
 const historyTab = '[data-workspace-tab-id^="browser-internal:history:"]';
 const historyList = (wc, query = '') => js(wc, 'window.electronEmbeddedBrowser.history.list(' + JSON.stringify({ query }) + ')');
 
@@ -149,26 +151,21 @@ async function clickPageTab(wc) {
   await click(wc, '.browser-tab-btn:not([data-workspace-tab-id^="browser-internal:"])');
 }
 async function beforeNavigation(wc) {
-  assert.ok(await js(wc, `(() => {const b=${q(historyButton)}; return b.tabIndex===0 && b.getAttribute('aria-label') && b.title.includes(b.getAttribute('aria-label')) && b.getAttribute('aria-keyshortcuts')})()`));
+  assert.ok(await js(wc, `(() => {const b=${q(moreButton)}; return b.tabIndex===0 && b.title===b.getAttribute('aria-label') && b.getAttribute('aria-expanded')==='false'})()`));
   wc.debugger.attach();
   try {
     const { root } = await wc.debugger.sendCommand('DOM.getDocument');
-    const { nodeId } = await wc.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: historyButton });
+    const { nodeId } = await wc.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: moreButton });
     const { nodes } = await wc.debugger.sendCommand('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
     assert.equal(nodes[0].role.value, 'button');
-    assert.equal(nodes[0].name.value, '历史记录');
+    assert.equal(nodes[0].name.value, '更多');
   } finally { wc.debugger.detach(); }
-  if (existsSync(path.join(directory, 'window-click.node'))) {
-    const window = BrowserWindow.fromWebContents(wc);
-    window.focus();
-    await until('workspace accepts window input', () => window.isFocused());
-    await nativeClick(window, historyButton);
-  } else await click(wc, historyButton);
+  await selectToolbarAction(wc, 'history', true);
   await until('empty list action', () => visible(wc, '.history-list .site-empty button'));
   assert.equal((await historyList(wc)).rows.length, 0);
   assert.equal(await js(wc, 'document.activeElement?.type'), 'search');
   await clickPageTab(wc);
-  await click(wc, 'button[aria-label="浏览器设置"]');
+  await selectToolbarAction(wc, 'settings');
   await until('settings internal page', () => visible(wc, '.browser-settings-home'));
   await js(wc, "document.querySelector('.browser-settings-card').focus()");
   await shortcut(wc);
@@ -202,7 +199,7 @@ async function checkNavigation(main, guest) {
   await rows(wc, 4);
   await click(wc, 'button[title="折叠资源捕获面板"]');
   mark('commit/SPA, iframe, fragment, back/forward and capture reload');
-  await click(wc, historyButton);
+  await openHistory(wc);
   await js(guest, "document.title='Background lighthouse'");
   await until('background title delivered to history', () => js(wc, 'document.querySelector(".history-list")?.innerText.includes("Background lighthouse")'));
   await clickPageTab(wc);
@@ -278,7 +275,7 @@ async function checkNavigation(main, guest) {
   metrics.lightBackground = await js(wc, "getComputedStyle(document.querySelector('[data-history-tab]')).backgroundColor");
   const row = await js(wc, "document.querySelector('.history-open').title");
   await switchAccount(wc, 'fixture-b');
-  await click(wc, historyButton);
+  await openHistory(wc);
   await rows(wc, 0);
   assert.deepEqual(await js(wc, "window.electronEmbeddedBrowser.history.suggest('')"), []);
   assert.equal(await js(wc, 'window.electronEmbeddedBrowser.history.clear('+JSON.stringify(snapshot.token)+').then(()=>true,()=>false)'), false);
@@ -302,7 +299,7 @@ async function switchAccount(wc, username) {
   await until('signed in through login form', () => js(wc, "location.hash==='#/libraries'"));
   await js(wc, "location.hash='/libraries/602'");
   if (!await visible(wc,'.browser-tabs-list')) await click(wc, 'button[title="Open browser"],button[title="打开内置浏览器"]');
-  if (!await visible(wc,historyButton)) await click(wc, '.browser-tabs-add');
+  if (!await visible(wc,moreButton)) await click(wc, '.browser-tabs-add');
 }
 
 async function listAll(wc, query) {
@@ -340,7 +337,7 @@ async function afterRestart(main) {
   // No new native guest exists in this profile during the history-only work.
   const countSiteRequests = async () => (await (await fetch(origin + '/counts')).json()).data;
   const beforeRequests = await countSiteRequests();
-  await click(wc, historyButton);
+  await openHistory(wc);
   await until('english history', () => js(wc, `document.querySelector('[data-history-tab] h1')?.innerText === 'History'`));
   assert.ok((await historyList(wc, 'detached-article')).rows.length);
   assert.equal((await historyList(wc, 'Expired marker')).rows.length, 0);
@@ -426,7 +423,7 @@ async function afterRestart(main) {
   const peer = await until('second full workspace', () => BrowserWindow.getAllWindows().find(win => win!==main && win.webContents.getURL().includes('/libraries/603')));
   const peerWc = peer.webContents;
   await click(peerWc,'button[title="Open browser"]');
-  await click(peerWc, historyButton);
+  await openHistory(peerWc);
   await until('shared account across libraries', () => js(peerWc, "document.querySelector('.history-title')?.textContent==='Day marker'"));
   const allPrompt = await clearRange(wc, 'all');
   assert.match(allPrompt,/10,001 visits/);
@@ -444,7 +441,7 @@ async function afterRestart(main) {
   await click(wc, '.bookmark-bar-list .bookmark-item');
   await rows(wc, 1, 'after-snapshot');
   await switchAccount(wc, 'fixture-b');
-  await click(wc,historyButton);
+  await openHistory(wc);
   await rows(wc, 1, 'account-b');
   await rows(wc, 1, 'quit-boundary');
   await rows(wc, 0, 'Volume entry');
@@ -457,7 +454,7 @@ async function run() {
   const main = await openApp();
   const wc = main.webContents;
   if (phase === 'recovery') {
-    await click(wc,historyButton);
+    await openHistory(wc);
     await until('read failure action', () => visible(wc,'.history-list [role=alert] button'));
     rmdirSync(path.join(directory, 'omniflow-app-history-smoke', 'browser-history.sqlite3'));
     await click(wc,'.history-list [role=alert] button');
@@ -465,10 +462,25 @@ async function run() {
     mark('read failure and retry');
     return;
   }
+  if (phase.startsWith('toolbar-')) {
+    let owner = main;
+    if (dark) {
+      const id = await js(wc, 'document.querySelector(".browser-tab-btn.active").dataset.workspaceTabId');
+      owner = await detach(wc, id);
+      owner.setSize(450, 610);
+      owner.focus();
+      await until('narrow detached toolbar', () => js(owner.webContents, 'innerWidth < 500'));
+    }
+    const { screenshot } = require('./address-overlay.cjs').addressOverlay({ owner, directory, js, until, sendNativeClick });
+    await require('./toolbar.cjs').checkBookmarkChrome({ owner, wc:owner.webContents, js, key, nativeClick,
+      until, screenshot, phase, selectToolbarAction, metrics });
+    mark('window-scoped More menu, bookmark folder shapes and adjoining toolbars');
+    return;
+  }
   if (phase.startsWith('address-')) {
     return require('./address-suggestions.cjs').run({
       main, origin, phase, directory, js, key, until, nativeClick, sendNativeClick, navigate,
-      detach, guestAt, historyList, mark, metrics,
+      detach, guestAt, historyList, selectToolbarAction, mark, metrics,
     });
   }
   if (phase.startsWith('site-')) return require('./site-info.cjs').run({

@@ -68,9 +68,19 @@ const server = createServer(async (request, response) => {
       bookmarks.set(account, bookmark);
       return json(bookmark);
     }
-    if (addressPhase && url.pathname.endsWith('/browser-bookmarks/tree')) return json(Array.from({ length: 8 }, (_, n) => ({
-      id: 920 + n, ownerUserId: account, kind: 'url', iconUrl:origin + '/favicon.svg', sortOrder: n, title: 'Bookmark fixture ' + (n+1), url: origin + '/bookmarked-' + n,
-    })));
+    if (addressPhase && url.pathname.endsWith('/browser-bookmarks/tree')) {
+      const titles = english ? ['Reading list', 'Reference', 'Design', 'Projects'] : ['阅读清单', '参考资料', '设计', '项目'];
+      const link = (id, title) => ({ id, title, kind: 'url', ownerUserId: account, iconUrl: origin + '/favicon.svg',
+        sortOrder: id, url: origin + '/bookmarked-' + id });
+      const folders = titles.slice(0, 2).map((title, i) => ({ id: 910 + i, title, ownerUserId: account,
+        kind: 'folder', sortOrder: i, children: [
+          { id: 950 + i, parentId: 910 + i, kind: 'folder', ownerUserId: account, sortOrder: 0,
+            title: english ? 'Articles' : '文章', children: [link(970 + i, english ? 'Saved page' : '已保存网页')] },
+          link(960 + i, english ? 'Saved article' : '已收藏文章'),
+        ] }));
+      const links = Array.from({ length: 20 }, (_, i) => link(920 + i, titles[2 + (i % 2)] + ' ' + (i + 1)));
+      return json([...folders, ...links]);
+    }
     if (url.pathname.endsWith('/browser-bookmarks/tree')) return json(bookmarks.has(account) ? [bookmarks.get(account)] : []);
     if (url.pathname.endsWith('/browser-bookmarks/match')) {
       const bookmark = bookmarks.get(account);
@@ -110,12 +120,12 @@ server.on('connect', (_request, socket) => socket.destroy());
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 origin = 'http://127.0.0.1:' + server.address().port;
 
-async function phase(name, userDataSuffix = 'history-smoke') {
-  addressPhase = name.startsWith('address-');
+async function phase(name, userDataSuffix = 'history-smoke', iconTheme = 'material') {
+  addressPhase = name.startsWith('address-') || name.startsWith('toolbar-');
   const result = await runFixture({ fixture, durationMs: 60_000, maxProcesses: 16, env: {
     OMNIFLOW_HISTORY_SMOKE_DIR: directory, OMNIFLOW_HISTORY_SMOKE_PHASE: name,
     OMNIFLOW_SITE_TLS_ORIGIN:tlsOrigin, OMNIFLOW_SITE_PUBLIC_HTTPS: publicHttps ? '1' : '',
-    OMNIFLOW_HISTORY_SMOKE_ORIGIN: origin, OMNIFLOW_USER_DATA_SUFFIX: userDataSuffix,
+    OMNIFLOW_HISTORY_SMOKE_ORIGIN: origin, OMNIFLOW_USER_DATA_SUFFIX: userDataSuffix, OMNIFLOW_HISTORY_SMOKE_ICON_THEME: iconTheme,
     OMNIFLOW_ENABLE_RUNTIME_LOGS: 'true', OMNIFLOW_DISABLE_THIRD_PARTY: '1', VITE_DEV_SERVER_URL: '', ELECTRON_RENDERER_URL: '',
   } });
   const report = await readFile(path.join(directory, name + '.json'), 'utf8').catch(() => '(no report)');
@@ -174,7 +184,14 @@ async function seedOlderVisits() {
 
 try {
   console.log('Temporary synthetic profile and results:', directory);
-  if (siteInfo) {
+  if (process.argv.includes('--toolbar')) {
+    assert.ok(supportsAppKit, 'The native toolbar fixture requires macOS 14.4 or later');
+    for (const [theme, locale] of [['material', 'zh'], ['outline', 'zh'], ['minimal', 'zh'], ['minimal', 'en']]) {
+      english = locale === 'en';
+      const name = 'toolbar-' + theme + '-' + locale;
+      await phase(name, name, theme);
+    }
+  } else if (siteInfo) {
     assert.ok(supportsAppKit,'The site-information UI fixture requires macOS 14.4 or later');
     const certificate = path.join(directory,'synthetic-local-cert.pem'), key = path.join(directory,'synthetic-local-key.pem');
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-sha256','-days','2',

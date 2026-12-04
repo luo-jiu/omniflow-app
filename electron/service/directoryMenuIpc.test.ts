@@ -511,10 +511,30 @@ describe('native directory context menu', () => {
     expect(owner.webContents.eventNames()).toEqual([]);
   });
 
-  it('registers neither IPC operation outside macOS', () => {
-    Object.defineProperty(process, 'platform', { value: 'win32' });
-    electron.handlers.clear();
-    registerDirectoryMenuIpcHandlers({ getMainWindow: () => null });
-    expect(electron.handlers.size).toBe(0);
+  it.each(['darwin', 'win32', 'linux'])('opens the browser menu above the initiating window on %s', async platform => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    const child = new FixtureWindow();
+    registerDirectoryMenuIpcHandlers({
+      getMainWindow: () => owner as unknown as BrowserWindow,
+      getWorkspaceWindow: id => id === 'child-a' ? child as unknown as BrowserWindow : null,
+      getLocale: () => 'en-US',
+    });
+    const anchor = { kind: 'browser-more', requestId: 'test-more', x: 20, y: 42, workspaceWindowId: 'child-a' };
+    const first = open(anchor);
+    expect(popup().window).toBe(child);
+    const [history, settings] = menus[0].template;
+    expect(history).toMatchObject({ label: 'History', accelerator: platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H', registerAccelerator: false });
+    expect(settings.label).toBe('Browser settings');
+    itemClick(history);
+    await expect(first).resolves.toEqual({ type: 'action', key: 'history' });
+
+    const second = open({ ...anchor, workspaceWindowId: undefined });
+    expect(popup(1).window).toBe(owner);
+    itemClick(menus[1].template[1]);
+    await expect(second).resolves.toEqual({ type: 'action', key: 'settings' });
+    expect(() => open({ ...anchor, items: [] })).toThrow();
+    expect(() => open(anchor, from(new FixtureWindow().webContents))).toThrow();
+    expect(open({ ...anchor, workspaceWindowId: 'child-unknown' })).toEqual({ type: 'cancel' });
+    if (platform !== 'darwin') expect(() => open(request())).toThrow();
   });
 });

@@ -6,7 +6,7 @@ import type { HlsPreviewRead } from './service/embedded-browser/contracts/hls-pr
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
 import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
-import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
+import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
 import {
   DISPATCH_UPLOAD_PROVIDER_CHECK,
   REPLY_UPLOAD_PROVIDER_CHECK,
@@ -744,7 +744,13 @@ const siteSecurity: import('../src/shared/browser-site-security').BrowserSiteSec
     return () => ipcRenderer.removeListener('embedded-browser:site-security:changed', wrapped);
   },
 };
+const toolbarMenu: BrowserToolbarMenuBridge = {
+  open: ({ requestId, x, y, workspaceWindowId }) =>
+    ipcRenderer.invoke(DIRECTORY_MENU_OPEN_CHANNEL, { kind: 'browser-more', requestId, x, y, workspaceWindowId }),
+  cancel: requestId => ipcRenderer.invoke(DIRECTORY_MENU_CANCEL_CHANNEL, requestId),
+};
 contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
+  toolbarMenu,
   siteSecurity,
   addressPopup,
   history,

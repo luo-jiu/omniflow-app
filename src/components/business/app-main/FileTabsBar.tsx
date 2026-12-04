@@ -2,6 +2,7 @@ import { getDisplayName } from './file-tab-name';
 import React from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
+import MoreIcon from '@/components/ui/more-icon';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { FileQuestion } from 'lucide-react';
@@ -1381,11 +1382,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 setOverflowMenuOpen(nextOpen);
               }}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
-                <circle cx="8" cy="3.5" r="1.25" />
-                <circle cx="8" cy="8" r="1.25" />
-                <circle cx="8" cy="12.5" r="1.25" />
-              </svg>
+              <MoreIcon />
             </OverflowTrigger>
             {overflowMenuOpen ? (
               <OverflowMenu ref={overflowMenuRef}>

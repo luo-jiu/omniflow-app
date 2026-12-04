@@ -91,11 +91,12 @@ describe('ContextMenu accessibility and existing activation', () => {
     const parentClick = vi.fn();
     const childClick = vi.fn();
     const onItemClick = vi.fn();
-    render([{ key: 'more', label: '更多', onClick: parentClick,
+    render([{ key: 'more', label: '更多', onClick: parentClick, icon: <img src="closed" alt="" />, expandedIcon: <img src="open" alt="" />,
       children: [{ key: 'properties', label: '属性', onClick: childClick }] }], { onItemClick });
     let trigger = role('menuitem')[0];
     expect(trigger.props['aria-haspopup']).toBe('menu');
     expect(trigger.props['aria-expanded']).toBe(false);
+    expect(trigger.findByType('img').props.src).toBe('closed');
     expect(trigger.props['aria-controls']).toBeUndefined();
     // Hover remains owned by Popover; no new shortcut or keyboard activation is advertised.
     expect(trigger.props.onKeyDown).toBeUndefined();
@@ -108,6 +109,7 @@ describe('ContextMenu accessibility and existing activation', () => {
     act(() => popover.props.onMouseEnter());
     trigger = role('menuitem')[0];
     expect(trigger.props['aria-expanded']).toBe(true);
+    expect(trigger.findByType('img').props.src).toBe('open');
     const submenu = role('menu')[1];
     expect(trigger.props['aria-controls']).toBe(submenu.props.id);
     expect(submenu.props['aria-labelledby']).toBe(trigger.props.id);
@@ -119,6 +121,7 @@ describe('ContextMenu accessibility and existing activation', () => {
     act(() => popover.props.onMouseLeave());
     expect(role('menu')).toHaveLength(1);
     expect(role('menuitem')[0].props['aria-expanded']).toBe(false);
+    expect(role('menuitem')[0].findByType('img').props.src).toBe('closed');
     expect(role('menuitem')[0].props['aria-controls']).toBeUndefined();
   });
 

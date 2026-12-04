@@ -1,13 +1,12 @@
 import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
-import OutlineIcon from '@/components/ui/outline-icon';
 import type { ContextMenuItem } from '@/components/ui/context-menu';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import { moveBrowserBookmark, type BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import { resolveVisibleBookmarkCount } from '@/features/embedded-browser/bookmarks/tree';
 import { BOOKMARK_ITEM_MIN_WIDTH, BOOKMARK_TOOLBAR_INLINE_PADDING } from './layout-constants';
 import { BookmarkToolbar } from './layout-styles';
-import { BookmarkVisual } from './bookmark-visuals';
+import { BookmarkFolderIcon, BookmarkVisual } from './bookmark-visuals';
 import type { BookmarkIconDisplayEntry } from './bookmark-visual-helpers';
 import BrowserBookmarkManagement from './BrowserBookmarkManagement';
 import { BookmarkMenuPopup, type BookmarkMenuAnchor } from './BookmarkMenuPopup';
@@ -390,6 +389,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
           key: `folder:${item.id}`,
           label: <span title={item.title || t('browser.bookmark.unnamedFolder')}>{item.title || t('browser.bookmark.unnamedFolder')}</span>,
           icon: <BookmarkVisual item={item} />,
+          expandedIcon: <BookmarkVisual item={item} expanded />,
           children: buildBookmarkFolderMenuItems(item.children || [], item.id),
           render: renderDraggableItem,
         };
@@ -545,9 +545,10 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
       </div>
       {overflowBookmarks.length > 0 && (
         <button type="button" className="bookmark-more-btn" title={t('browser.bookmark.more')}
+          aria-label={t('browser.bookmark.more')}
           aria-haspopup="menu" aria-expanded={folderMenu?.id === 'overflow'}
           onClick={event => toggleFolder('overflow', event.currentTarget)}>
-          <OutlineIcon name="more-horizontal" variant="rounded" inheritColor />
+          <BookmarkFolderIcon overflow expanded={folderMenu?.id === 'overflow'} />
         </button>
       )}
     </BookmarkToolbar>

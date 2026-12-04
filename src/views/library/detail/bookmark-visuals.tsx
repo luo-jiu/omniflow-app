@@ -1,5 +1,10 @@
 import React from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
+import ThemedDirectoryIcon from '@/features/appearance/ThemedDirectoryIcon';
+import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { getMinimalNodeIconUrl } from '@/features/appearance/node-icon-assets';
+import folderClosed from '@/assets/icons/material/folder-base.svg';
+import folderOpen from '@/assets/icons/material/folder-base-open.svg';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import {
   getCachedFaviconDataUrl,
@@ -10,6 +15,7 @@ import {
 import type { BrowserTab } from './workspace-state';
 import { isBrowserInternalTab } from './workspace-state';
 import type { BookmarkIconDisplayEntry } from './bookmark-visual-helpers';
+import { BOOKMARK_ICON_SIZE } from './layout-constants';
 
 function canRenderImageUnderAppCsp(rawSrc: string) {
   if (!rawSrc) {
@@ -67,6 +73,19 @@ const FaviconImage: React.FC<{
   );
 };
 
+export function BookmarkFolderIcon({ expanded, overflow = false }: { expanded: boolean; overflow?: boolean }) {
+  const theme = React.useContext(AppearanceViewContext);
+  const asset = expanded ? 'folder-base-open' : 'folder-base';
+  const mask = overflow && getMinimalNodeIconUrl(theme, asset);
+  if (mask) return <span aria-hidden="true" className="bookmark-folder-icon" style={{
+    display: 'block', width: BOOKMARK_ICON_SIZE, height: BOOKMARK_ICON_SIZE, flex: 'none',
+    backgroundColor: theme?.mode === 'dark' ? '#f9a825' : '#b58932',
+    mask: `url("${mask}") center / contain no-repeat`,
+  }} />;
+  return <ThemedDirectoryIcon alt="" className="bookmark-folder-icon" assetName={asset}
+    src={expanded ? folderOpen : folderClosed} width={BOOKMARK_ICON_SIZE} height={BOOKMARK_ICON_SIZE} />;
+}
+
 export const BookmarkVisual: React.FC<{
   cacheOwnerKey?: string;
   displayIcon?: BookmarkIconDisplayEntry;
@@ -74,7 +93,7 @@ export const BookmarkVisual: React.FC<{
   expanded?: boolean;
 }> = ({ cacheOwnerKey, displayIcon, item, expanded = false }) => {
   if (item.kind === 'folder') {
-    return <OutlineIcon name={expanded ? 'folder-open' : 'folder'} inheritColor />;
+    return <BookmarkFolderIcon expanded={expanded} />;
   }
   const displayIconUrl = displayIcon?.dataUrl || '';
   const iconUrl = displayIconUrl

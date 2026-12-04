@@ -504,10 +504,14 @@ export const ContentToolbar = styled.div`
 
   &.browser-url-toolbar {
     background: var(--app-bg);
-    border-bottom: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
     padding-left: 7px;
 
     > .toolbar-left { transform: none; }
+    [data-browser-toolbar-more] {
+      color: var(--app-text-secondary);
+      &:hover, &:focus-visible { color: var(--app-text); }
+      svg { width: 16px; height: 16px; }
+    }
   }
 
   .toolbar-left {

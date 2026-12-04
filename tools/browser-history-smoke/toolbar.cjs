@@ -1,0 +1,150 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { existsSync } = require('node:fs');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { app, BrowserWindow, Menu } = require('electron');
+
+const moreButton = 'button[data-browser-toolbar-more][aria-haspopup=menu]';
+
+// Inspect the real menu built by the IPC service and use the OS menu on macOS.
+// Linux retains the existing history suite by invoking the item's callback
+// from the actual popup; AppKit-specific input and screenshots run on macOS.
+function toolbarActions({ js, key, click, nativeClick, until, directory }) {
+  return async function selectToolbarAction(wc, action, keyboard = false) {
+    const owner = BrowserWindow.fromWebContents(wc);
+    // A capture panel or guest may still be returning keyboard focus.
+    if (process.platform === 'darwin') app.focus({ steal:true });
+    await until('originating workspace focused', () => {
+      owner.focus();
+      wc.focus();
+      return owner.isFocused();
+    });
+    const trigger = await until('More button', () => js(wc,
+      'document.querySelector(' + JSON.stringify(moreButton) + ')?.getAttribute("aria-label")'));
+    const english = trigger === 'More';
+    assert.ok(english || trigger === '更多');
+    const labels = english ? ['History', 'Browser settings'] : ['历史记录', '浏览器设置'];
+    const native = existsSync(path.join(directory, 'window-click.node')) ? require(path.join(directory, 'window-click.node')) : null;
+    const originalPopup = Menu.prototype.popup;
+    let closed = false;
+    let opened = false;
+    Menu.prototype.popup = function (options) {
+      assert.equal(options.window, owner, 'menu belongs to initiating window');
+      assert.deepEqual(this.items.map(item => item.label), labels);
+      assert.equal(this.items[0].accelerator, process.platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H');
+      const item = this.items[action === 'history' ? 0 : 1];
+      assert.ok(item.enabled);
+      opened = true;
+      this.once('menu-will-close', () => { closed = true; });
+      if (native) native.chooseMenu(item.label);
+      else this.once('menu-will-show', () => setImmediate(() => {
+        item.click(item, owner);
+        this.closePopup(owner);
+      }));
+      return originalPopup.call(this, options);
+    };
+    try {
+      if (keyboard) {
+        await js(wc, `(() => { const trigger = document.querySelector(${JSON.stringify(moreButton)});
+          const buttons = [...trigger.closest('.browser-url-toolbar').querySelectorAll('button:not(:disabled)')];
+          buttons[buttons.indexOf(trigger) - 1].focus(); })()`);
+        await key(wc, 'Tab');
+        assert.ok(await js(wc, 'document.activeElement.matches(' + JSON.stringify(moreButton + ':focus-visible') + ')'));
+        await key(wc, 'Down');
+      } else if (native) await nativeClick(owner, moreButton);
+      else await click(wc, moreButton);
+      await until('native browser menu selected ' + action, () => opened && closed);
+      await until('selected ' + action + ' in initiating window', () => js(wc,
+        'document.querySelector(".browser-tab-btn.active")?.dataset.workspaceTabId?.startsWith(' + JSON.stringify('browser-internal:' + action + ':') + ')'));
+      // AppKit finishes tracking after it dispatches the selected command.
+      await delay(120);
+    } finally { Menu.prototype.popup = originalPopup; }
+  };
+}
+async function checkBookmarkChrome({ owner, wc, js, key, nativeClick, until, screenshot, phase, selectToolbarAction, metrics }) {
+  const english = phase.endsWith('-en');
+  const theme = process.env.OMNIFLOW_HISTORY_SMOKE_ICON_THEME || 'material';
+  const folder = '.bookmark-bar-list button[aria-haspopup=menu]';
+  const overflow = 'button.bookmark-more-btn';
+  const menu = '.bookmark-folder-context-menu[role=menu]';
+  const inspect = expression => js(wc, expression);
+  const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const active = selector => inspect(query(selector) + ' === document.activeElement');
+  const box = selector => inspect(`(() => {
+    const r=${query(selector)}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};
+  })()`);
+  const imageSource = selector => inspect(query(selector + ' img') + '?.currentSrc');
+  const checkEndIcon = async src => {
+    const observed = await inspect(`(() => {
+      const el = ${query(overflow + ' .bookmark-folder-icon')}; if (!el) return null;
+      const css = getComputedStyle(el);
+      return { image:el.currentSrc, mask:css.maskImage, tint:css.backgroundColor, mode:document.body.getAttribute('theme-mode') };
+    })()`);
+    assert.ok(observed);
+    if (theme === 'minimal') {
+      assert.equal(observed.mask, 'url("' + src + '")', 'same folder shape as the selected minimal directory theme');
+      assert.equal(observed.tint, observed.mode === 'dark' ? 'rgb(249, 168, 37)' : 'rgb(181, 137, 50)');
+    } else {
+      assert.equal(observed.image, src, 'same natural folder artwork in root and overflow');
+      const svg = src.includes(';base64,')
+        ? Buffer.from(src.split(',')[1], 'base64').toString() : decodeURIComponent(src);
+      assert.match(svg, theme === 'outline' ? /#b58932/i : /#f9a825/i);
+    }
+  };
+  async function menuVisible(visible) {
+    return until('bookmark menu visible=' + visible,
+      () => inspect('Boolean(' + query(menu) + '?.getClientRects().length)===' + visible));
+  }
+
+  const closedFolder = await until('root bookmark folder', () => imageSource(folder));
+  await checkEndIcon(closedFolder);
+  const layout = await inspect(`(() => {
+    const url = document.querySelector('.browser-url-toolbar'), bar = document.querySelector('.bookmark-bar-list').parentElement;
+    const before = getComputedStyle(url), after = getComputedStyle(bar);
+    return {width:innerWidth,theme:document.body.getAttribute('theme-mode'),join:bar.getBoundingClientRect().top-url.getBoundingClientRect().bottom,
+      toolbarBottom:before.borderBottomWidth, bookmarksTop:after.borderTopWidth,
+      more:url.querySelector('[data-browser-toolbar-more]').getAttribute('aria-label')};
+  })()`);
+  assert.deepEqual([layout.toolbarBottom, layout.bookmarksTop], ['0px', '0px']);
+  assert.ok(Math.abs(layout.join) < 1, 'adjoining URL and bookmarks toolbars');
+  assert.equal(layout.more, english ? 'More' : '更多');
+  const bar = await box('.browser-url-toolbar');
+  const end = await box(overflow);
+  await screenshot(phase + '-toolbar.png', { x:bar.x, y:bar.y, width:bar.width, height:end.y+end.height-bar.y });
+
+  await nativeClick(owner, folder);
+  await menuVisible(true);
+  const opened = await imageSource(folder);
+  assert.ok(opened && opened !== closedFolder);
+  assert.equal(await imageSource(menu + ' [role=menuitem][aria-haspopup=menu]'), closedFolder);
+  await key(wc, 'Escape');
+  await menuVisible(false);
+  assert.equal(await active(folder), true);
+  assert.equal(await imageSource(folder), closedFolder);
+
+  await inspect(query(overflow) + '.focus()');
+  await key(wc, 'Return');
+  await menuVisible(true);
+  await checkEndIcon(opened);
+  assert.ok(await inspect(query(menu) + '.innerText.trim().length > 0'));
+  const list = await box(menu);
+  await screenshot(phase + '-overflow.png', { x:Math.max(bar.x,list.x-10), y:bar.y,
+    width:bar.x+bar.width-Math.max(bar.x,list.x-10), height:Math.min(220,list.y+list.height-bar.y) });
+  await key(wc, 'Escape');
+  await menuVisible(false);
+  assert.ok(await active(overflow));
+  await checkEndIcon(closedFolder);
+
+  // Both commands are exercised in this document, including the detached portal.
+  const pageId = await inspect(query('.browser-tab-btn.active') + '.dataset.workspaceTabId');
+  await selectToolbarAction(wc, 'history', true);
+  // The oldest tab can be clipped in a narrow rail. Refocus the original
+  // page by keyboard, which also scrolls it back into view.
+  await inspect(`document.querySelector('[data-workspace-tab-id="' + CSS.escape(${JSON.stringify(pageId)}) + '"]').focus()`);
+  await key(wc, 'Return');
+  await until('original web tab active', () => inspect(query('.browser-tab-btn.active') + '.dataset.workspaceTabId === ' + JSON.stringify(pageId)));
+  await selectToolbarAction(wc, 'settings');
+  metrics.toolbar = { ...layout, iconTheme: theme };
+}
+module.exports = { moreButton, toolbarActions, checkBookmarkChrome };
