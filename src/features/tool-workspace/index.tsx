@@ -5,9 +5,8 @@ import { PLUGIN_COMMAND_WORKSPACE_ID, type PluginCommandOpenRequest } from '@/fe
 import PluginWorkspace from '@/features/plugin-workspaces/PluginWorkspace';
 import { installManagedWorkspaceContributions } from '@/features/plugin-workspaces/installed-workspaces';
 import React from 'react';
-import { IconDoubleChevronLeft } from '@douyinfe/semi-icons';
-
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
+import OutlineIcon from '@/components/ui/outline-icon';
 import {
   type SelectedTreeNode,
 } from '@/features/file-explorer';
@@ -345,7 +344,7 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
         type="button"
         onClick={toggleToolNav}
       >
-        <IconDoubleChevronLeft aria-hidden="true" />
+        <OutlineIcon name="chevrons-left" variant="rounded" inheritColor />
       </ToolNavCollapseButton>
       <ToolNavResizeHandle
         aria-label="调整工具区宽度"

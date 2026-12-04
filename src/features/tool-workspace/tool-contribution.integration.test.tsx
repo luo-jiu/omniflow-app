@@ -1,7 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
-vi.mock('@douyinfe/semi-icons', () => ({ IconMusic: () => null, IconDoubleChevronLeft: () => null }));
 vi.mock('@douyinfe/semi-ui', () => ({ Tooltip: ({ children }: React.PropsWithChildren) => <>{children}</>, Toast: { warning: vi.fn() } }));
 vi.mock('./hooks/useToolWorkspaceLayout', () => ({ useToolWorkspaceLayout: () => ({ layout: { navWidth: 208, toolOrder: ['subtitle-translation'] }, saveNavWidth: vi.fn(), saveToolOrder: vi.fn() }) }));
 vi.mock('./hooks/useSubtitleTranslation', () => ({ useSubtitleTranslation: () => ({ handlers: {}, resetState: vi.fn() }) }));
@@ -18,10 +17,38 @@ vi.mock('@/features/plugin-commands/PluginCommandWorkspace', () => ({ default: (
 import ToolWorkspace from './index';
 import { toolRegistry } from './tool-registry';
 import { clearAllToolWorkspaceStates, createDefaultToolWorkspaceState, loadToolWorkspaceState } from './tool-workspace.state';
+import { ROUNDED_OUTLINE_PATHS } from '@/shared/rounded-outline-icons';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 let dispose: (() => void) | undefined;
 afterEach(() => { act(() => { renderer?.unmount(); dispose?.(); }); renderer = undefined; dispose = undefined; clearAllToolWorkspaceStates(); vi.unstubAllGlobals(); });
+
+it('renders each built-in tool and collapse action with its shared outline', () => {
+  act(() => { renderer = TestRenderer.create(<ToolWorkspace libraryId={900007} rootNodeId={null} selectedTreeNode={null} />); });
+
+  const outlines = [
+    ['AI 服务配置', 'settings'],
+    ['QQ 音乐歌词', 'media-hub'],
+    ['AI 字幕翻译', 'captions'],
+    ['媒体文件处理', 'film'],
+    ['资源捕获处理', 'focus'],
+    ['插件工具', 'puzzle'],
+    ['收起工具区导航', 'chevrons-left'],
+  ] as const;
+
+  for (const [label, outline] of outlines) {
+    const button = renderer!.root.find(node => node.type === 'button' && node.props['aria-label'] === label);
+    const slot = button.find(node => node.type === 'span' && node.props.className?.split(' ').includes('app-outline-icon'));
+    expect(slot.props['aria-hidden']).toBe('true');
+    expect(slot.props['data-inherit-color']).toBe(label === 'QQ 音乐歌词' || label === '收起工具区导航' ? true : undefined);
+    const svg = slot.findByType('svg');
+    expect(svg.props).toMatchObject({
+      width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round',
+    });
+    expect(svg.findAllByType('path').map(path => path.props.d)).toEqual(ROUNDED_OUTLINE_PATHS[outline]);
+  }
+});
 
 it('opens the plugin launcher from a captured request while preserving the tree selection', () => {
   act(() => { renderer = TestRenderer.create(<ToolWorkspace libraryId={900009} rootNodeId={null} selectedTreeNode={null}

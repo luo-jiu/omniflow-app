@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { ManagedPlugin, PluginCatalog } from '@/shared/plugin-management';
+import { ROUNDED_OUTLINE_PATHS } from '@/shared/rounded-outline-icons';
 const mocks = vi.hoisted(() => ({ catalog: null as PluginCatalog | null, listeners: new Set<() => void>() }));
 vi.mock('@/service/plugins/plugin-management.api', () => ({ pluginManagementApi: {
   getSnapshot: () => mocks.catalog, start: () => undefined,
@@ -33,8 +35,13 @@ afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); });
 describe('installed workspace navigation', () => {
   it('registers without Agent approval, keeps component identity during running updates, and replaces it on package update', () => {
     sync([plugin()]); disposers.push(installManagedWorkspaceContributions(() => null));
-    const first = toolRegistry.get(id)?.View;
+    const contribution = toolRegistry.get(id);
+    const first = contribution?.View;
     expect(first).toBeTypeOf('function');
+    const icon = renderToStaticMarkup(contribution?.icon);
+    expect(icon).toContain('width="16" height="16"');
+    expect(icon).toContain('stroke-width="1.25"');
+    expect(icon).toContain(ROUNDED_OUTLINE_PATHS.puzzle[0]);
     sync([plugin({ running: 1 })]); expect(toolRegistry.get(id)?.View).toBe(first);
     sync([plugin({ fingerprint: 'b'.repeat(64) })]); expect(toolRegistry.get(id)?.View).not.toBe(first);
   });

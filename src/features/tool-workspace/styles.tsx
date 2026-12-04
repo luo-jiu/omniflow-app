@@ -184,33 +184,12 @@ export const ToolNav = styled.aside`
     height: 16px;
   }
 
-  .tool-card-icon .semi-icon-music,
-  .tool-card-icon .semi-icon-music svg {
+  .tool-card.is-active .tool-card-icon .app-outline-icon:not([data-inherit-color]) {
+    ${textToneStyles('accent')}
+  }
+
+  .tool-card[data-tool-id='qqmusic-lyrics'] .tool-card-icon {
     color: #ec4141;
-  }
-
-  .tool-card-icon .semi-icon-music svg path {
-    fill: #ec4141;
-  }
-
-  .tool-card-icon .tool-static-icon {
-    display: block;
-    width: 16px;
-    height: 16px;
-    object-fit: contain;
-  }
-
-  .tool-card-icon .tool-material-icon {
-    display: block;
-    width: 16px;
-    height: 16px;
-    background: currentColor;
-    -webkit-mask-position: center;
-    mask-position: center;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-    -webkit-mask-size: 16px 16px;
-    mask-size: 16px 16px;
   }
 
   .tool-card-label {
@@ -287,24 +266,24 @@ export const ToolNavCollapseButton = styled.button`
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition:
-    left var(--tool-nav-motion-duration) cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 140ms ease,
-    transform 140ms ease;
+  && {
+    transition:
+      left var(--tool-nav-motion-duration) cubic-bezier(0.4, 0, 0.2, 1),
+      background-color 140ms ease,
+      transform 140ms ease;
+  }
   z-index: 5;
 
   &:not(:disabled):not([aria-disabled='true']):active {
     transform: scale(0.94);
   }
 
-  svg {
-    width: 14px;
-    height: 14px;
+  .app-outline-icon {
     transform: rotate(0deg);
     transition: transform var(--tool-nav-motion-duration) cubic-bezier(0.4, 0, 0.2, 1);
   }
 
-  &[data-collapsed='true'] svg {
+  &[data-collapsed='true'] .app-outline-icon {
     transform: rotate(180deg);
   }
 `;

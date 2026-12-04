@@ -66,6 +66,7 @@ const SortableToolItem: React.FC<SortableToolItemProps> = ({
     <div
       ref={setNodeRef}
       className={`tool-card ${active ? 'is-active' : ''} ${isDragging ? 'is-dragging' : ''}`}
+      data-tool-id={item.id}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,

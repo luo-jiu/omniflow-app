@@ -1,8 +1,3 @@
-import {
-  IconApps,
-  IconPulse,
-  IconUser,
-} from '@douyinfe/semi-icons';
 import type { ComponentType } from 'react';
 import type {
   SystemWorkspaceView,
@@ -21,7 +16,7 @@ export const systemWorkspaceMeta: Record<SystemWorkspaceView, SystemWorkspaceVie
   overview: {
     titleKey: 'shell.system.overview.title',
     descriptionKey: 'shell.system.overview.description',
-    icon: <IconApps />,
+    icon: <OutlineIcon name="layout-grid" />,
   },
   settings: {
     titleKey: 'shell.system.settings.title',
@@ -41,12 +36,12 @@ export const systemWorkspaceMeta: Record<SystemWorkspaceView, SystemWorkspaceVie
   profile: {
     titleKey: 'shell.system.profile.title',
     descriptionKey: 'shell.system.profile.description',
-    icon: <IconUser />,
+    icon: <OutlineIcon name="profile" variant="rounded" />,
   },
   'resource-monitor': {
     titleKey: 'shell.system.resource-monitor.title',
     descriptionKey: 'shell.system.resource-monitor.description',
-    icon: <IconPulse />,
+    icon: <OutlineIcon name="activity" />,
   },
 };
 

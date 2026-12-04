@@ -335,8 +335,8 @@ export const SidePanelFooter = styled.div`
   }
 
   .footer-avatar-btn .semi-avatar {
-    width: 25px;
-    height: 25px;
+    width: 26px;
+    height: 26px;
     flex-shrink: 0;
   }
 `;

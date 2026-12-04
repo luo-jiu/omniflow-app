@@ -73,7 +73,7 @@
 - 涉及字号、排版、控件密度、目录树宽度、工具栏高度、弹框观感、亮暗主题可见性时，必须先阅读 `docs/ui-display-readability-baseline.md`。
 - 新做界面直接复用通用组件和[容器圆角规范](docs/ui-display-readability-baseline.md#容器圆角与胶囊)。常规控件和消息提示默认中圆角，展示图片用小圆角；分段切换按文字或紧凑纯图标区分，项间保留短分隔线。规范外使用小圆角或直角时，在样式旁注明原因。维护旧界面时将本次涉及的控件逐步对齐。
 - 新增或修改用户可见文案时，必须在同一功能改动中更新所有已支持语言的资源，并按[国际化交付要求](docs/internationalization.md#日常开发的交付要求)验证受影响入口。右键菜单、悬停提示、读屏名称和失败反馈也在范围内。
-- OmniFlow 的「图标基础风格」指目录树一级右键菜单的圆角线条样式。新增或重绘通用线条图标时，按[小尺寸图标清晰度规范](docs/small-icon-rendering-guidelines.md)制作，优先复用相同图形语义的共享路径。
+- 系统页签、导航、菜单和工具栏的通用图标统一使用目录树一级右键菜单的圆角线条风格（16px、1.25px 描边）。优先复用同一操作的共享轮廓。入口与选图顺序见[小尺寸图标清晰度规范](docs/small-icon-rendering-guidelines.md)。
 - 涉及内置 Agent 的页面、组件、时间线、Composer、会话 / 记忆管理或 Tool 展示时，必须同时阅读 `docs/built-in-agent-architecture.md` 和 `docs/built-in-agent-ui-contract.md`；UI 改动不得新增 Session / Run / ToolRun / Workflow 状态源，也不得绕过受控展示协议直连执行能力。
 - 涉及 Agent Shell、命令权限、本地进程、Run 工作区、日志或资料库暂存 / 回传时，必须继续阅读 `docs/built-in-agent-shell-architecture.md`；在其实现与双平台验收完成前，不得把目标设计写成当前能力，也不得直接向模型或 renderer 暴露 `AgentLocalProcessRunner`。
 - 当前显示基线处于恢复 `100%` 页面缩放的迁移阶段；新页面和新模块必须先参考 `docs/ui-display-readability-baseline.md` 的最新结论，不能继续套用旧的 `16px` 最小字号硬规则。高频工作区控件允许使用更紧凑字号，但必须同时保证行高、截断、点击热区、主题对比度和 `Cmd/Ctrl+0` 下的可读性。

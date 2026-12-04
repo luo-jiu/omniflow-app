@@ -1,5 +1,5 @@
 import { createElement, type ComponentType } from 'react';
-import { Puzzle } from 'lucide-react';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { pluginManagementApi } from '@/service/plugins/plugin-management.api';
 import { isPluginWorkspaceAllowed } from '@/shared/plugin-management';
 import { toolRegistry } from '@/features/tool-workspace/tool-registry';
@@ -28,7 +28,7 @@ export function installManagedWorkspaceContributions(View: ComponentType<PluginW
       const release = toolRegistry.registerBatch(plugin.id, workspaces.map(workspace => ({
         id: workspace.id as ToolWorkspaceToolId,
         title: workspace.title,
-        icon: <Puzzle size={18} aria-hidden="true" />,
+        icon: <OutlineIcon name="puzzle" variant="rounded" />,
         View: (context: ToolContributionContext) => createElement(View, { ...context, workspaceId: workspace.id }),
       })));
       installed.set(plugin.id, { signature, release });

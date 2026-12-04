@@ -149,10 +149,6 @@ export const SystemWorkspaceHeader = styled.div`
     flex-shrink: 0;
   }
 
-  .system-workspace-icon .semi-icon {
-    font-size: 15px;
-  }
-
   .system-workspace-title {
     font-size: 15px;
     line-height: 1.25;
@@ -238,10 +234,6 @@ export const SystemWorkspaceCard = styled.button`
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-  }
-
-  .system-card-icon .semi-icon {
-    font-size: 15px;
   }
 
   .system-card-main {
