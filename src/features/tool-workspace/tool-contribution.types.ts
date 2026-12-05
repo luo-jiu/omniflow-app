@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { SelectedTreeNode } from '@/features/file-explorer';
-import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
+import type { MediaProcessingQueue } from './media-processing-queue';
 import type { useSubtitleTranslation } from './hooks/useSubtitleTranslation';
 import type { ToolWorkspaceToolId, ToolWorkspaceLibraryMediaRequest, ToolWorkspaceMediaHlsRequest, ToolWorkspaceMediaMpdRequest, ToolWorkspaceMediaMode } from './types';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
@@ -16,7 +16,7 @@ export interface ToolContributionContext {
   mediaProcessingMode: ToolWorkspaceMediaMode;
   mediaProcessingHlsRequest: ToolWorkspaceMediaHlsRequest | null;
   mediaProcessingMpdRequest: ToolWorkspaceMediaMpdRequest | null;
-  mediaProcessingResources: EmbeddedBrowserCapturedResource[];
+  mediaQueue: MediaProcessingQueue;
   setMediaProcessingMode: (mode: ToolWorkspaceMediaMode) => void;
   libraryMediaRequest: ToolWorkspaceLibraryMediaRequest | null;
 }

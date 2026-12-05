@@ -1,57 +1,151 @@
 import styled from 'styled-components'
-import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles'
+import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
 
 export const HlsWorkspace = styled.div`
-  display: grid;
-  gap: 12px;
+  --hls-option-height: 28px;
+  --hls-option-gap: 4px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
+  min-height: 0;
   color: var(--app-text);
   font-size: 13px;
   line-height: 1.45;
-  .hls-section {
-    min-width: 0;
-    padding: 14px 16px;
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-medium);
-    background: var(--app-bg-elevated);
+  .hls-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    container-type: inline-size;
   }
-  h3, p, dl, dd { margin: 0; }
-  h3 { font-size: 14px; font-weight: 650; }
-  .hls-source-title { font-size: 16px; overflow-wrap: anywhere; }
-  .hls-meta, .hls-fields, .hls-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
-  .hls-meta { margin-top: 4px; color: var(--app-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .hls-overview {
+    ${workspaceScrollbarStyles}
+    display: grid;
+    gap: 8px;
+    min-height: 0;
+    max-height: 65%;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .hls-divider {
+    align-self: stretch;
+    flex: none;
+    margin: 0;
+    border: 0;
+    border-block-start: 1px solid var(--app-border);
+  }
+  .hls-basic, .hls-task {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+  .hls-settings, .hls-task-body {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 12px;
+    background: var(--app-hover-bg);
+    border-radius: var(--app-radius-medium);
+  }
+  h3, h4, p, dl, dd { margin: 0; }
+  .hls-source {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+  }
+  .hls-source-info { min-width: 0; }
+  .hls-source-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .hls-meta, .hls-actions, .hls-track-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+  .hls-meta { margin-top: 2px; color: var(--app-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
   .hls-meta span { max-width: 100%; overflow-wrap: anywhere; }
   .hls-meta span + span::before { content: '·'; margin-inline-end: 9px; color: var(--app-text-muted); }
-  .hls-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(182px, 100%), 1fr)); align-items: start; margin-top: 14px; }
-  .hls-field { display: grid; gap: 5px; min-width: 0; }
+  .hls-track-fields { max-width: 100%; gap: 6px 12px; }
+  .hls-track-field {
+    min-width: 0;
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+  }
+  .hls-track-field > span { color: var(--app-text-secondary); font-size: 12px; }
+  .hls-track-field .semi-select { width: clamp(13rem, 25cqi, 17rem); max-width: 100%; height: 28px; }
+  .hls-track-field .semi-select-selection { font-size: 13px; }
+  @container (max-width: 32rem) {
+    .hls-track-fields, .hls-track-field { width: 100%; }
+    .hls-track-field { grid-template-columns: minmax(4em, max-content) minmax(0, 1fr); }
+    .hls-track-field .semi-select { width: 100%; }
+  }
+  .hls-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(182px, 100%), 1fr)); gap: var(--hls-option-gap) 12px; }
+  .hls-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
   .hls-field > span:first-child { color: var(--app-text-secondary); font-size: 12px; }
   .hls-field .semi-input-number { width: 100%; }
+  .hls-field :is(.semi-input-number, .semi-input-wrapper) { border-radius: var(--app-radius-medium); }
+  .hls-field :is(.semi-input-number, .semi-input-wrapper, .semi-input-number-suffix-btns) { height: var(--hls-option-height); }
+  .hls-field .semi-input { height: 100%; }
   .hls-actions { gap: 6px; }
   .hls-actions button { max-width: 100%; height: auto; min-height: 30px; white-space: normal; }
   .hls-actions .semi-button-content { white-space: normal; overflow-wrap: anywhere; }
-  .hls-destination { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-  .hls-target { flex: 1 1 min(400px, 100%); min-width: 0; margin: 0; padding: 0; border: 0; }
-  .hls-target > section { background: transparent; border: 0; padding: 0; }
+  .hls-download-actions { flex: none; }
   .hls-title-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px 12px; }
-  .hls-progress { display: block; accent-color: var(--app-accent); width: 100%; appearance: none; height: 5px; margin-top: 9px; }
+  .hls-fragment-progress, .hls-stage-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--app-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .hls-progress { display: block; accent-color: var(--app-accent); width: 100%; min-width: 0; appearance: none; height: 5px; }
+  .hls-fragment-progress .hls-progress, .hls-stage-progress .hls-progress { flex: 1; }
+  .hls-task-body .hls-meta { margin: 0; }
+  .hls-task-body :is(.hls-meta, .hls-properties, .hls-actions, .hls-log):empty { display: none; }
   .hls-progress::-webkit-progress-bar { background: var(--app-border); border-radius: 3px; }
   .hls-progress::-webkit-progress-value { background: var(--app-accent); border-radius: 3px; }
   .hls-status { font-size: 12px; color: var(--app-text-secondary); }
   .hls-error { color: var(--app-danger-text); }
   .hls-note { color: var(--app-text-secondary); font-size: 12px; }
   .hls-error, .hls-note, .hls-log li { overflow-wrap: anywhere; }
-  .hls-task > :is(p, div.hls-actions), .hls-task > details { margin-top: 9px; }
-  summary { cursor: pointer; font-weight: 600; ${focusVisibleStyles} }
-  .hls-advanced[open] > summary { padding-bottom: 10px; }
-  .hls-advanced-body { display: grid; gap: 14px; }
-  .hls-advanced-body .hls-fields { margin-top: 0; }
-  .hls-stacked { display: grid; min-width: 0; gap: 6px; }
-  .hls-check { display: flex; align-items: center; gap: 7px; }
-  .hls-check input { accent-color: var(--app-accent); }
+  .hls-overview summary .disclosure-glyph {
+    order: 1;
+    margin-inline: 6px 0;
+  }
+  .hls-advanced-body {
+    display: grid;
+    grid-template-columns: fit-content(36%) minmax(0, 1fr);
+    gap: var(--hls-option-gap) 12px;
+    padding-block: 6px 2px;
+  }
+  .hls-advanced-body > .hls-fields { grid-column: 1 / -1; }
+  .hls-advanced-body > label {
+    align-self: start;
+    display: flex;
+    align-items: center;
+    min-height: var(--hls-option-height);
+    font-size: 12px;
+    color: var(--app-text-secondary);
+  }
+  .hls-key-field { display: grid; align-content: start; min-width: 0; gap: var(--hls-option-gap); }
+  .hls-advanced-body > input, .hls-key-field > input { height: var(--hls-option-height); align-self: start; }
+  .hls-key-field .hls-actions button { min-height: var(--hls-option-height); }
   .hls-log, .hls-properties { font-size: 12px; color: var(--app-text-secondary); }
-  .hls-log { margin: 6px 0 0; padding: 0; list-style: none; }
-  .hls-log li { margin-top: 4px; }
+  .hls-log { margin: var(--hls-option-gap) 0 0; padding: 0; list-style: none; }
+  .hls-log li { min-height: var(--hls-option-height); align-content: center; }
   .hls-log time { font-variant-numeric: tabular-nums; margin-inline-end: 8px; color: var(--app-text-muted); }
-  .hls-properties { margin-top: 8px; display: grid; grid-template-columns: fit-content(40%) minmax(0,1fr); gap: 4px 12px; }
+  .hls-properties { margin-top: 6px; display: grid; grid-template-columns: fit-content(40%) minmax(0,1fr); gap: var(--hls-option-gap) 12px; }
+  .hls-advanced-body > .hls-properties {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    margin: 0;
+  }
+  .hls-properties > :is(dt, dd) {
+    min-height: var(--hls-option-height);
+    align-content: center;
+  }
   .hls-properties dd { overflow-wrap: anywhere; color: var(--app-text); }
 `

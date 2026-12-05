@@ -190,6 +190,7 @@ const hlsErrors = {
   HLS_LIVE_BUSY: 'capture.hls.recordingBusy',
   HLS_LIVE_ALIGNMENT: 'capture.hls.recordingAlignment',
   HLS_FRAGMENT_INVALID_BODY: 'capture.hls.invalidFragmentBody',
+  HLS_INVALID_DESTINATION: 'capture.hls.retryOriginalTarget',
   HLS_INVALID_SELECTION: 'capture.hls.invalidSelection',
   HLS_INVALID_PLAYLIST: 'capture.hls.invalidMedia',
   HLS_INCOMPLETE: 'capture.hls.incomplete',
@@ -402,11 +403,14 @@ export async function retryEmbeddedBrowserHlsPlanFailed(
   tabId: string,
   payload: {
     requestId?: string;
+    onlyFailedFragments?: boolean;
+    fragmentNumber?: number;
   },
 ) {
   assertDesktopSupport();
   const result = await window.electronEmbeddedBrowser.retryHlsPlanFailed(tabId, payload) as {
     failedFragments?: number[];
+    remainingOnly?: boolean;
     cancelled?: boolean;
     error?: string;
     ffmpegPath?: string;

@@ -11,6 +11,15 @@ import {
 } from '@/components/ui/theme-foundation-styles';
 import { getToolNavCollapseButtonLeft } from './tool-workspace.layout';
 
+export const WorkspaceLabel = styled.span`
+  && { font-size: 13px; font-weight: 600; }
+`;
+
+export const MediaFieldLabel = styled(WorkspaceLabel)`
+  min-inline-size: 4em;
+  &:lang(en) { min-inline-size: 7em; }
+`;
+
 export const Wrapper = styled.div<{ $toolNavCollapsed: boolean; $toolNavWidth: number }>`
   --tool-nav-motion-duration: 220ms;
   --tool-nav-width: ${({ $toolNavWidth }) => `${$toolNavWidth}px`};
@@ -378,6 +387,27 @@ export const WorkspaceBody = styled.div`
   display: flex;
   flex-direction: column;
   gap: 12px;
+`;
+
+export const MediaActionBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+
+  && :is(.semi-button, .semi-select) {
+    box-sizing: border-box;
+    height: 28px;
+    border-radius: var(--app-radius-medium);
+  }
+  && :is(.semi-button, .semi-select-selection) {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  && .semi-button { padding: 0 10px; }
+  && .semi-select-selection { margin-inline-start: 9px; }
+  && .semi-select-arrow { width: 26px; }
 `;
 
 export const Panel = styled.section`

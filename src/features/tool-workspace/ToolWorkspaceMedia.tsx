@@ -4,19 +4,12 @@ import { dispatchWithFeedback } from '@/features/embedded-browser/external-tools
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import styled from 'styled-components';
-import {
-  Button,
-  Empty,
-  Input,
-  Popover,
-} from '@douyinfe/semi-ui';
-import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
-import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
+import { Button } from '@douyinfe/semi-ui';
+import { CompactActionSelect } from '@/components/ui/compact-select';
+import { PageTabs } from '@/components/ui/page-tabs';
 
-import {
-  LibraryNodePickerModal,
-  type LibraryNodePickerSelection,
-} from '@/features/file-explorer';
+import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
+import { useMediaSaveDestination } from '@/features/media-tools/use-media-save-destination';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
 import {
@@ -24,12 +17,8 @@ import {
   subscribeEmbeddedBrowserExternalToolsUpdated,
 } from '@/features/embedded-browser/external-tools/services/embedded-browser-external-tool.api';
 import {
-  createManualMergePair,
-  formatBytes,
   formatResourceTitle,
-  mergeCapturedResources,
   formatCaptureProcessingError,
-  transcodeCapturedResource,
 } from '@/features/embedded-browser/resources/services/embedded-browser-resource-panel-actions';
 import {
   isHttpResource,
@@ -38,12 +27,15 @@ import {
   getDesktopDefaultDownloadDirectory,
   pickDownloadDirectoryFromDesktop,
 } from '@/features/file-explorer/services/desktop-download.api';
-import { findMergeableResourcePair } from '@/features/embedded-browser/resources/model/embedded-browser-resource.presentation';
+import { isLibraryTreeDrag, takeLibraryTreeDrag } from '@/features/file-transfer/model/library-tree-drag';
 import { useResourceImportToLibrary } from '@/features/embedded-browser/resources/hooks/useResourceImportToLibrary';
 
+import { canMergeProcessingInputs, extractProcessingInput, mergeProcessingInputs, transcodeProcessingInput } from './media-processing-input';
+import { libraryInputs, type MediaProcessingQueue } from './media-processing-queue';
+import { CapturedMediaSelectionList, type MediaProcessingTableRow } from './CapturedMediaSelectionList';
 import ToolWorkspaceHls from './ToolWorkspaceHls';
 import ToolWorkspaceMpd from './ToolWorkspaceMpd';
-import ToolWorkspaceSaveTarget from './ToolWorkspaceSaveTarget';
+import ToolWorkspaceSaveTarget, { MediaDestinationPicker } from './ToolWorkspaceSaveTarget';
 import { useHlsDownloadTask } from './hooks/useHlsDownloadTask';
 import { useMpdDownloadTask } from './hooks/useMpdDownloadTask';
 import type {
@@ -52,177 +44,69 @@ import type {
   ToolWorkspaceMediaMode,
 } from './types';
 import {
-  Panel,
+  MediaFieldLabel,
   WorkspaceBody,
   WorkspaceHeader,
 } from './styles';
-import { buttonStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
+import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 
 const CaptureHeader = styled(WorkspaceHeader)`
   flex-wrap: wrap;
   align-items: center;
   h2 { margin: 0; font-size: 20px; line-height: 1.3; }
   > * { min-width: 0; max-width: 100%; }
-`;
-
-const MediaResourceList = styled.div`
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  overflow: hidden;
-
-  .media-row {
-    display: grid;
-    grid-template-columns: minmax(154px, 1fr) 78px 84px 100px;
-    gap: 8px;
-    align-items: center;
-    padding: 8px 9px;
-    border-bottom: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
-  }
-
-  .media-row:last-child {
-    border-bottom: none;
-  }
-
-  .media-title {
-    min-width: 0;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--app-text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .media-meta {
-    font-size: 10px;
-    color: var(--app-text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-`;
-
-const ToolModeSwitch = styled(SegmentedControl)`
-  width: fit-content;
-
-  ${TextSegmentButton} {
-    min-height: 30px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.15;
-  }
-`;
-
-const MediaActionComposer = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-
-  .operations-lane {
-    display: grid;
-    gap: 8px;
-  }
-
-  .operations-lane {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  }
-
-  .action-cluster {
+  .header-actions {
     display: flex;
-    align-items: center;
-    gap: 8px;
     flex-wrap: wrap;
-    min-height: 44px;
-    padding: 8px 9px;
-    border-radius: 8px;
-    border: 1px solid color-mix(in srgb, var(--app-border) 86%, transparent);
-    background: color-mix(in srgb, var(--app-bg) 84%, var(--app-bg-elevated));
-  }
-
-  .merge-cluster {
-    background: color-mix(in srgb, #f2a93a 8%, var(--app-bg));
-  }
-
-  .transcode-cluster {
-    background: color-mix(in srgb, #2f6fed 8%, var(--app-bg));
     align-items: center;
-  }
-
-  .transcode-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-
-  .cluster-label {
-    display: inline-flex;
-    align-items: center;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--app-text);
-    white-space: nowrap;
-  }
-
-  .semi-button {
-    min-height: 30px;
-    padding: 0 10px;
-    border-radius: 6px;
-    font-size: 11px;
-  }
-
-  .semi-tag {
-    font-size: 10px;
-  }
-
-  .transcode-type-block {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .transcode-format-label {
-    font-size: 10px;
-    color: var(--app-text-muted);
-    white-space: nowrap;
-  }
-
-  .transcode-format-input {
-    width: 98px;
-  }
-
-  .transcode-presets {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-
-  .transcode-pill {
-    ${buttonStyles('secondary')}
-    height: 24px;
-    border: 1px solid color-mix(in srgb, var(--app-border) 82%, transparent);
-    border-radius: 999px;
-    padding: 0 8px;
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
-  }
-
-  .transcode-pill.active {
-    ${selectedItemStyles}
-    border-color: var(--app-accent);
-  }
-
-  @media (max-width: 1400px) {
-    .operations-lane {
-      grid-template-columns: 1fr;
-    }
+    gap: 8px 12px;
+    margin-inline-start: auto;
   }
 `;
+
+const CaptureSetup = styled.div`
+  flex: none;
+  padding: 8px 14px 0;
+  container: capture-setup / inline-size;
+`;
+
+const CaptureBody = styled(WorkspaceBody)`
+  padding-block: 6px 10px;
+  gap: 8px;
+`;
+
+const FormatSettings = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+
+  .format-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .format-input {
+    box-sizing: border-box;
+    width: 8em;
+    max-width: 100%;
+    padding: 5px 8px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-medium);
+    background: var(--app-bg);
+    color: var(--app-text);
+    font: inherit;
+    font-size: 13px;
+    ${focusVisibleStyles}
+  }
+`;
+
+const transcodePresets = ['m4a', 'mp3', 'mp4'] as const;
+type TranscodeFormatChoice = typeof transcodePresets[number] | 'custom';
 
 type MediaProcessingToolProps = {
   activeMode: ToolWorkspaceMediaMode;
@@ -230,14 +114,15 @@ type MediaProcessingToolProps = {
   libraryId: number;
   mpdRequest: ToolWorkspaceMediaMpdRequest | null;
   onModeChange: (mode: ToolWorkspaceMediaMode) => void;
-  resources: EmbeddedBrowserCapturedResource[];
+  queue: MediaProcessingQueue;
   onRefreshDirectory?: (directoryId: number) => Promise<void> | void;
 };
 
-type MediaSaveTargetType = 'local' | 'internal';
+type FileAction = 'merge' | 'transcode' | 'audio' | 'video';
 
 type MediaOutputTargetSnapshot = {
   cleanupOutputDirectory: () => Promise<void>;
+  stagedForImport?: boolean;
   outputDirectoryPath?: string;
   persistOutput: (outputPath: string) => Promise<void>;
 };
@@ -245,7 +130,7 @@ type MediaOutputTargetSnapshot = {
 function normalizeMediaTranscodeFormat(input: string) {
   const normalized = String(input || '').trim().replace(/^\.+/, '').toLowerCase();
   if (!/^[a-z0-9]{1,12}$/.test(normalized)) {
-    return null;
+    return '';
   }
   return normalized;
 }
@@ -257,17 +142,22 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   mpdRequest,
   onModeChange,
   onRefreshDirectory,
-  resources,
+  queue,
 }) => {
   const { locale, t } = useI18n();
+  const formatLabelId = React.useId();
+  const panelId = React.useId();
   const { toast: Toast, writeText } = useBrowserWindowFeedback();
-  const [merging, setMerging] = React.useState(false);
-  const [transcoding, setTranscoding] = React.useState(false);
-  const [transcodeFormatDraft, setTranscodeFormatDraft] = React.useState('m4a');
-  const [saveTargetType, setSaveTargetType] = React.useState<MediaSaveTargetType>('local');
+  const [runningAction, setRunningAction] = React.useState<FileAction | null>(null);
+  const [formatChoice, setFormatChoice] = React.useState<TranscodeFormatChoice>('m4a');
+  const [customFormat, setCustomFormat] = React.useState('');
+  const transcodeFormat = formatChoice === 'custom' ? customFormat : formatChoice;
+  const {
+    saveTargetType, setSaveTargetType, internalDirectory, confirmDirectory, rememberedNodeId, restoringDirectory,
+    storage, verifyStorageProvider, isCurrentScope,
+  } = useMediaSaveDestination(libraryId);
   const [localOutputDirectory, setLocalOutputDirectory] = React.useState('');
   const [defaultLocalOutputDirectory, setDefaultLocalOutputDirectory] = React.useState('');
-  const [internalDirectory, setInternalDirectory] = React.useState<LibraryNodePickerSelection | null>(null);
   const [internalPickerVisible, setInternalPickerVisible] = React.useState(false);
   const [internalPathRequired, setInternalPathRequired] = React.useState(false);
   const [externalToolOptions, setExternalToolOptions] = React.useState<EmbeddedBrowserExternalToolOption[]>([]);
@@ -282,12 +172,37 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     },
   });
 
-  const mergePair = React.useMemo(() => (
-    createManualMergePair(resources) || findMergeableResourcePair(resources)
-  ), [resources]);
+  const { entries, dispatch } = queue;
+  const checked = React.useMemo(() => entries.filter(entry => entry.checked), [entries]);
+  const selectedIds = React.useMemo(() => new Set(checked.map(entry => entry.id)), [checked]);
+  const inputs = React.useMemo(() => checked.map(entry => entry.input), [checked]);
+  const canMerge = canMergeProcessingInputs(inputs);
+  const rows = React.useMemo(() => entries.map<MediaProcessingTableRow>(({ id, input }) => {
+    if (input.source === 'library') {
+      return { id, name: input.name, type: t(`capture.card.label.${input.role}`), format: input.ext.toUpperCase(),
+        source: t('media.tool.library'), size: input.fileSize, mimeType: input.mimeType, parentBuiltInType: input.parentBuiltInType };
+    }
+    const { resource } = input;
+    return { id, name: formatResourceTitle(resource), title: resource.url, type: t(`capture.card.label.${resource.streamType || resource.kind}`),
+      format: resource.ext?.toUpperCase() || resource.mimeType?.split(';')[0].trim(),
+      source: t(`capture.card.label.${resource.source}`), size: resource.contentLength, mimeType: resource.mimeType,
+      mediaRole: resource.streamType };
+  }), [entries, t]);
+
+  const handleTreeDrop = (event: React.DragEvent) => {
+    const nodes = takeLibraryTreeDrag(event.dataTransfer, libraryId);
+    if (!nodes) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const added = libraryInputs(nodes);
+    if (added.length) dispatch({ type: 'add', inputs: added });
+    if (added.length < nodes.length) Toast.warning(t('media.capture.dropMediaOnly'));
+  };
 
   const isLocalSaveTarget = saveTargetType === 'local';
-  const internalTargetMissing = saveTargetType === 'internal' && !internalDirectory;
+  const loadingDestination = !isLocalSaveTarget && (restoringDirectory || Boolean(internalDirectory && !storage.value));
+  const processing = runningAction !== null || loadingDestination;
+  const internalTargetMissing = !isLocalSaveTarget && !loadingDestination && !internalDirectory;
   const localOutputPathHint = localOutputDirectory || defaultLocalOutputDirectory || t('media.tool.defaultDirectory');
 
   React.useEffect(() => {
@@ -305,7 +220,6 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   }, []);
 
   React.useEffect(() => {
-    setInternalDirectory(null);
     setInternalPickerVisible(false);
     setInternalPathRequired(false);
   }, [libraryId]);
@@ -350,31 +264,22 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
 
   const activeExternalToolResources = React.useMemo<EmbeddedBrowserCapturedResource[]>(() => {
     if (activeMode === 'resources') {
-      return resources;
+      if (inputs.some(input => input.source === 'library')) return [];
+      return inputs.flatMap(input => input.source === 'capture' ? input.resource : []);
     }
     if (activeMode === 'hls-download') {
       return hlsRequest ? [hlsRequest.resource] : [];
     }
     return mpdRequest ? [mpdRequest.resource] : [];
-  }, [activeMode, hlsRequest, mpdRequest, resources]);
+  }, [activeMode, hlsRequest, mpdRequest, inputs]);
   const sendableExternalToolResources = React.useMemo(
     () => activeExternalToolResources.filter((resource) => isHttpResource(resource)),
     [activeExternalToolResources],
   );
   const canSendToExternalTools = externalToolOptions.length > 0 && sendableExternalToolResources.length > 0;
 
-  const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
-    externalToolOptions.map((tool) => ({
-      key: tool.key,
-      label: tool.label,
-      onClick: () => {
-        void dispatchWithFeedback(tool, sendableExternalToolResources, Toast);
-      },
-    }))
-  ), [Toast, externalToolOptions, sendableExternalToolResources]);
-
   const createMediaOutputTargetSnapshot = React.useCallback(async (
-    operation: 'merge' | 'transcode' | 'hls' | 'mpd',
+    operation: FileAction | 'hls' | 'mpd',
   ): Promise<MediaOutputTargetSnapshot> => {
     const currentSaveTargetType = saveTargetType;
     const currentInternalDirectory = internalDirectory;
@@ -391,21 +296,29 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     }
 
     if (!currentInternalDirectory) {
+      setInternalPathRequired(true);
       throw new Error(t('media.tool.needDestination'));
     }
 
+    const storageProvider = await verifyStorageProvider();
     const taskOutputDirectoryPath = await createTaskTempImportDirectory();
+    if (!isCurrentScope()) {
+      await cleanupTaskTempImportDirectory(taskOutputDirectoryPath);
+      throw new Error(t('upload.confirm.targetChanged'));
+    }
     let handedToImporter = false;
     return {
       cleanupOutputDirectory: async () => {
         if (!handedToImporter) await cleanupTaskTempImportDirectory(taskOutputDirectoryPath);
       },
       outputDirectoryPath: taskOutputDirectoryPath,
+      stagedForImport: true,
       persistOutput: async (outputPath: string) => {
         handedToImporter = true;
         await importOutputToLibrary(outputPath, {
           id: currentInternalDirectory.node.id,
           pathLabel: currentInternalDirectory.pathLabel,
+          storageProvider,
         }, taskOutputDirectoryPath);
       },
     };
@@ -418,6 +331,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     internalDirectory,
     localOutputDirectory,
     saveTargetType,
+    verifyStorageProvider, isCurrentScope,
   ]);
 
   const hlsTask = useHlsDownloadTask({
@@ -446,121 +360,56 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     }
   }, [Toast, locale, t]);
 
-  const handleMerge = React.useCallback(async () => {
-    if (!mergePair) {
-      Toast.warning(t('capture.panel.mergeNeedsPair'));
-      return;
-    }
-    if (saveTargetType === 'internal' && !internalDirectory) {
+  async function handleFileAction(action: FileAction) {
+    if (processing || (action === 'merge' ? !canMerge : inputs.length !== 1)) return;
+    if (internalTargetMissing) {
       setInternalPathRequired(true);
       Toast.warning(t('media.tool.needDestination'));
       return;
     }
-    setMerging(true);
-    let outputProduced = false;
-    let outputTarget: MediaOutputTargetSnapshot | null = null;
-    try {
-      outputTarget = await createMediaOutputTargetSnapshot('merge');
-      const result = await mergeCapturedResources(mergePair, {
-        outputDirectoryPath: outputTarget.outputDirectoryPath,
-        suppressSuccessToast: true,
-        useSystemSaveDialog: false,
-      });
-      if (result?.cancelled) {
-        await outputTarget.cleanupOutputDirectory();
-        return;
-      }
-      if (!result?.outputPath) {
-        await outputTarget.cleanupOutputDirectory();
-        Toast.error(t('media.tool.noOutput'));
-        return;
-      }
-      outputProduced = true;
-      await outputTarget.persistOutput(result.outputPath);
-    } catch (error: any) {
-      if (outputTarget && !outputProduced) {
-        await outputTarget.cleanupOutputDirectory();
-      }
-      Toast.error((outputProduced && error?.message) || formatCaptureProcessingError(error?.message, locale, t('capture.panel.mergeFailed')));
-    } finally {
-      setMerging(false);
-    }
-  }, [Toast, createMediaOutputTargetSnapshot, internalDirectory, locale, mergePair, saveTargetType, t]);
 
-  const handleTranscode = React.useCallback(async () => {
-    if (resources.length === 0) {
-      Toast.warning(t('capture.panel.selectProcess'));
-      return;
-    }
-    if (resources.length > 1) {
-      Toast.warning(t('capture.feedback.convertOne'));
-      return;
-    }
-    const [resource] = resources;
-    if (!resource) {
-      return;
-    }
-    if (saveTargetType === 'internal' && !internalDirectory) {
-      setInternalPathRequired(true);
-      Toast.warning(t('media.tool.needDestination'));
-      return;
-    }
-    const outputFormat = normalizeMediaTranscodeFormat(transcodeFormatDraft);
-    if (!outputFormat) {
+    const outputFormat = normalizeMediaTranscodeFormat(transcodeFormat);
+    if (action === 'transcode' && !outputFormat) {
       Toast.warning(t('capture.feedback.invalidFormat'));
       return;
     }
-    setTranscoding(true);
+
+    setRunningAction(action);
     let outputProduced = false;
     let outputTarget: MediaOutputTargetSnapshot | null = null;
     try {
-      outputTarget = await createMediaOutputTargetSnapshot('transcode');
-      const result = await transcodeCapturedResource(resource, outputFormat, {
-        outputDirectoryPath: outputTarget.outputDirectoryPath,
-        suppressSuccessToast: true,
-        useSystemSaveDialog: false,
-      });
-      if (result?.cancelled) {
-        await outputTarget.cleanupOutputDirectory();
-        return;
+      outputTarget = await createMediaOutputTargetSnapshot(action);
+      const directory = outputTarget.outputDirectoryPath;
+      let result;
+      if (action === 'merge') {
+        result = await mergeProcessingInputs(inputs, directory);
+      } else if (action === 'transcode') {
+        result = await transcodeProcessingInput(inputs[0], outputFormat, directory);
+      } else {
+        result = await extractProcessingInput(inputs[0], action, directory);
       }
+      if (result?.cancelled) return;
       if (!result?.outputPath) {
-        await outputTarget.cleanupOutputDirectory();
         Toast.error(t('media.tool.noOutput'));
         return;
       }
       outputProduced = true;
       await outputTarget.persistOutput(result.outputPath);
-    } catch (error: any) {
-      if (outputTarget && !outputProduced) {
-        await outputTarget.cleanupOutputDirectory();
-      }
-      Toast.error((outputProduced && error?.message) || formatCaptureProcessingError(error?.message, locale, t('capture.feedback.convertFailed')));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : undefined;
+      const fallback = action === 'merge' ? 'capture.panel.mergeFailed'
+        : action === 'transcode' ? 'capture.feedback.convertFailed' : 'media.capture.extractFailed';
+      Toast.error(((!outputTarget || outputProduced) && message) || formatCaptureProcessingError(message, locale, t(fallback)));
     } finally {
-      setTranscoding(false);
+      try {
+        if (outputTarget && !outputProduced) await outputTarget.cleanupOutputDirectory();
+      } finally {
+        setRunningAction(null);
+      }
     }
-  }, [
-    Toast,
-    createMediaOutputTargetSnapshot,
-    internalDirectory,
-    resources,
-    saveTargetType,
-    locale,
-    t,
-    transcodeFormatDraft,
-  ]);
+  }
 
-  const handleTranscodeFormatChange = React.useCallback((value: string) => {
-    setTranscodeFormatDraft(String(value || '').trimStart().replace(/^\.+/, '').slice(0, 12));
-  }, []);
-
-  const normalizedTranscodeFormat = React.useMemo(() => (
-    normalizeMediaTranscodeFormat(transcodeFormatDraft) || ''
-  ), [transcodeFormatDraft]);
-
-  const toggleSaveTargetType = React.useCallback(() => {
-    setSaveTargetType((current) => (current === 'local' ? 'internal' : 'local'));
-  }, []);
+  const toggleSaveTargetType = () => setSaveTargetType(isLocalSaveTarget ? 'internal' : 'local');
 
   const handlePickSavePath = React.useCallback(() => {
     if (saveTargetType === 'local') {
@@ -572,145 +421,105 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
 
   const savePathDisplay = saveTargetType === 'local'
     ? localOutputPathHint
-    : (internalDirectory?.pathLabel || '');
+    : (internalDirectory?.pathLabel || (loadingDestination ? t('files.picker.loading') : ''));
 
-  const destination = <ToolWorkspaceSaveTarget
-    internalPathRequired={internalPathRequired}
-    internalTargetMissing={internalTargetMissing}
-    isLocalSaveTarget={isLocalSaveTarget}
-    onPickSavePath={handlePickSavePath}
-    onToggleSaveTargetType={toggleSaveTargetType}
-    savePathDisplay={savePathDisplay}
-  />;
-  const modes = ([
-    ['resources', t('media.capture.direct'), resources.length > 0],
-    ['hls-download', 'M3U8', Boolean(hlsRequest)],
-    ['mpd-download', 'MPD', Boolean(mpdRequest)],
-  ] as const).filter(([mode, , available]) => mode === activeMode || available);
+  const canExtract = inputs.length === 1 && !processing;
+  const modes = [
+    ['resources', t('media.capture.direct')],
+    ['hls-download', t('media.capture.hlsMode')],
+    ['mpd-download', t('media.capture.mpdMode')],
+  ] as const;
 
   return (
     <>
       <CaptureHeader>
-        <h2>{t(activeMode === 'hls-download' ? 'media.hls.page' : 'media.capture.title')}</h2>
-        <FfmpegStatus />
+        <h2>{t('media.capture.title')}</h2>
+        <div className="header-actions">
+          <PageTabs label={t('media.capture.mode')} panelId={panelId} items={modes}
+            value={activeMode} onChange={onModeChange} />
+          <FfmpegStatus />
+        </div>
       </CaptureHeader>
-      <WorkspaceBody>
-        {modes.length > 1 && <ToolModeSwitch role="group" aria-label={t('media.capture.mode')}>
-          {modes.map(([mode, label, available]) => <TextSegmentButton key={mode}
-            aria-pressed={activeMode === mode} disabled={!available} onClick={() => onModeChange(mode)}>{label}</TextSegmentButton>)}
-        </ToolModeSwitch>}
-        {activeMode !== 'hls-download' && destination}
+      <CaptureSetup>
+        <ToolWorkspaceSaveTarget
+          embedded
+          label={t('media.capture.saveLocation')}
+          disabled={runningAction !== null || mpdTask.savingMpd || (activeMode === 'hls-download' && hlsTask.configurationLocked)}
+          internalPathRequired={internalPathRequired}
+          internalTargetMissing={internalTargetMissing}
+          isLocalSaveTarget={isLocalSaveTarget}
+          onPickSavePath={handlePickSavePath}
+          onToggleSaveTargetType={toggleSaveTargetType}
+          savePathDisplay={savePathDisplay}
+          storage={storage}
+        />
+      </CaptureSetup>
+      <CaptureBody key={activeMode}
+        onDragOver={activeMode === 'resources' ? event => {
+          if (!isLibraryTreeDrag(event.dataTransfer, libraryId)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        } : undefined}
+        onDrop={activeMode === 'resources' ? handleTreeDrop : undefined}
+        role="tabpanel" tabIndex={0} id={panelId} aria-labelledby={`${panelId}-tab-${activeMode}`}>
         {activeMode === 'resources' ? (
           <>
-            <Panel>
-              <div className="panel-title">处理动作</div>
-              <div className="panel-desc">
-                这里先承接已经抓到的单个或成对媒体资源。类型输入仅支持 1-12 位字母或数字
-                （例如 mp3、m4a、mp4）；ffmpeg 不支持时会直接报错。
-              </div>
-              <MediaActionComposer>
-                <div className="operations-lane">
-                  <div className="action-cluster merge-cluster">
-                    <Button loading={merging} disabled={!mergePair} type="primary" onClick={() => void handleMerge()}>
-                      {t(isLocalSaveTarget ? 'media.tool.mergeSave' : 'media.tool.mergeImport')}
-                    </Button>
-                    {canSendToExternalTools ? (
-                      <Popover
-                        trigger="click"
-                        showArrow={false}
-                        position="bottomLeft"
-                        content={(
-                          <ContextMenu
-                            items={externalToolMenuItems}
-                            className="directory-context-menu"
-                          />
-                        )}
-                      >
-                        <Button>{t('capture.card.sendTo')}</Button>
-                      </Popover>
-                    ) : null}
-                    <span className={`merge-status ${mergePair ? 'ok' : ''}`}>
-                      {mergePair && 'networkTracks' in mergePair
-                        ? t('capture.merge.inspectTracks')
-                        : t(mergePair ? 'capture.merge.pairReady' : 'capture.merge.noPair')}
-                    </span>
-                  </div>
-                  <div className="action-cluster transcode-cluster">
-                    <span className="cluster-label">转格式</span>
-                    <div className="transcode-controls">
-                      <div className="transcode-type-block">
-                        <span className="transcode-format-label">类型</span>
-                        <Input
-                          className="transcode-format-input"
-                          value={transcodeFormatDraft}
-                          placeholder="mp3 / m4a / mp4"
-                          onChange={handleTranscodeFormatChange}
-                        />
-                      </div>
-                      <div className="transcode-presets">
-                        {['m4a', 'mp3', 'mp4'].map((format) => (
-                          <button
-                            key={format}
-                            type="button"
-                            className={`transcode-pill ${normalizedTranscodeFormat === format ? 'active' : ''}`}
-                            aria-pressed={normalizedTranscodeFormat === format}
-                            disabled={transcoding}
-                            onClick={() => setTranscodeFormatDraft(format)}
-                          >
-                            {format}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <Button loading={transcoding} disabled={resources.length !== 1} onClick={() => void handleTranscode()}>
-                      {t(isLocalSaveTarget ? 'media.tool.convertSave' : 'media.tool.convertImport')}
-                    </Button>
-                  </div>
-                </div>
-              </MediaActionComposer>
-            </Panel>
-
-            <Panel>
-              <div className="panel-title">已送入资源</div>
-              <div className="panel-desc">
-                这里不重新筛选、不改后缀、不替换资源，只展示从抓包面板送来的原始条目。
-              </div>
-              {resources.length === 0 ? (
-                <Empty
-                  title="还没有媒体资源"
-                  description="回到浏览器资源面板，勾选资源后点击“处理已选”。"
-                />
-              ) : (
-                <MediaResourceList>
-                  {resources.map((resource) => (
-                    <div className="media-row" key={resource.id}>
-                      <div className="media-title" title={resource.url}>{formatResourceTitle(resource)}</div>
-                      <div className="media-meta">{resource.streamType || resource.kind}</div>
-                      <div className="media-meta">{resource.contentLength ? formatBytes(resource.contentLength) : '未知大小'}</div>
-                      <div className="media-meta">{resource.source}{resource.ext ? ` · .${resource.ext}` : ''}</div>
-                    </div>
+            <FormatSettings>
+              <MediaFieldLabel id={formatLabelId}>{t('media.capture.convertTo')}</MediaFieldLabel>
+              <div className="format-fields">
+                <SegmentedControl role="group" aria-labelledby={formatLabelId}>
+                  {transcodePresets.map(format => (
+                    <TextSegmentButton key={format} aria-pressed={formatChoice === format} disabled={runningAction === 'transcode'}
+                      onClick={() => setFormatChoice(format)}>{format.toUpperCase()}</TextSegmentButton>
                   ))}
-                </MediaResourceList>
+                  <TextSegmentButton aria-pressed={formatChoice === 'custom'} disabled={runningAction === 'transcode'}
+                    onClick={() => setFormatChoice('custom')}>{t('media.capture.customFormat')}</TextSegmentButton>
+                </SegmentedControl>
+                {formatChoice === 'custom' &&
+                  <input className="format-input" aria-label={t('media.capture.customExtension')}
+                    placeholder={t('media.capture.extensionExample')} autoCapitalize="none" spellCheck={false} disabled={runningAction === 'transcode'}
+                    value={customFormat} onChange={event => setCustomFormat(
+                      event.target.value.trimStart().replace(/^\.+/, '').slice(0, 12),
+                    )} />}
+              </div>
+            </FormatSettings>
+            <CapturedMediaSelectionList rows={rows} selectedIds={selectedIds}
+              onToggle={id => dispatch({ type: 'toggle', id })}
+              onToggleAll={() => dispatch({ type: 'toggle-all' })}
+              onRemove={id => dispatch({ type: 'remove', id })} actions={<>
+              {canSendToExternalTools && (
+                <CompactActionSelect label={t('capture.card.sendTo')} position="topRight"
+                  options={externalToolOptions.map(tool => ({ value: tool.key, label: tool.label }))}
+                  onChoose={key => {
+                    const tool = externalToolOptions.find(item => item.key === key);
+                    if (tool) void dispatchWithFeedback(tool, sendableExternalToolResources, Toast);
+                  }} />
               )}
-            </Panel>
+              <CompactActionSelect label={t(runningAction === 'audio' || runningAction === 'video'
+                ? 'media.capture.extracting' : 'media.capture.extract')}
+                disabled={!canExtract} position="topRight" options={[
+                  { value: 'audio', label: t('media.capture.extractAudio'), icon: getFileNodeIcon('m4a') },
+                  { value: 'video', label: t('media.capture.extractVideo'), icon: getFileNodeIcon('mp4') },
+                ]} onChoose={(track: 'audio' | 'video') => void handleFileAction(track)} />
+              <Button loading={runningAction === 'merge'} disabled={!canMerge || processing}
+                type="primary" theme="solid" onClick={() => void handleFileAction('merge')}>
+                {t('media.capture.merge')}
+              </Button>
+              <Button loading={runningAction === 'transcode'} disabled={inputs.length !== 1 || processing}
+                type="primary" theme="solid" onClick={() => void handleFileAction('transcode')}>
+                {t('media.capture.convert')}
+              </Button>
+            </>} />
           </>
         ) : activeMode === 'hls-download' ? (
           <ToolWorkspaceHls
             task={hlsTask}
-            destination={destination}
+            loadingDestination={loadingDestination}
             isLocal={isLocalSaveTarget}
             externalTools={externalToolOptions}
             onCopyFailed={() => {
               void writeText((hlsTask.hlsTaskStatus.failedFragments || []).map((value) => `#${value}`).join(', ')).then(() => {
                 Toast.success(t('capture.feedback.failedSegmentsCopied'));
-              }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
-            }}
-            onCopyPlan={() => {
-              if (!hlsTask.hlsRequest) {
-                return;
-              }
-              void writeText(JSON.stringify(hlsTask.hlsRequest.plan, null, 2)).then(() => {
-                Toast.success(t('capture.manifest.copiedPlan'));
               }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
             }}
             onExternalTool={async (toolKey) => {
@@ -724,7 +533,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         ) : (
           <ToolWorkspaceMpd
             audioRepresentationOptions={mpdTask.audioRepresentationOptions}
-            disableSaveAction={false}
+            disableSaveAction={loadingDestination}
             externalToolOptions={externalToolOptions}
             mpdRequest={mpdTask.mpdRequest}
             mpdTaskStatus={mpdTask.mpdTaskStatus}
@@ -733,14 +542,6 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             selectedAudioRepresentationId={mpdTask.selectedAudioRepresentationId}
             selectedVideoRepresentationId={mpdTask.selectedVideoRepresentationId}
             videoRepresentationOptions={mpdTask.videoRepresentationOptions}
-            onCopyPlan={() => {
-              if (!mpdTask.mpdRequest) {
-                return;
-              }
-              void writeText(JSON.stringify(mpdTask.mpdRequest.plan, null, 2)).then(() => {
-                Toast.success(t('capture.manifest.copiedPlan'));
-              }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
-            }}
             onDispatchExternalTool={async (toolKey) => {
               if (!mpdTask.mpdRequest) {
                 Toast.error(t('capture.external.resource'));
@@ -753,21 +554,22 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             onSetSelectedVideoRepresentationId={mpdTask.handlers.onSetSelectedVideoRepresentationId}
           />
         )}
-      </WorkspaceBody>
+      </CaptureBody>
 
-      <LibraryNodePickerModal
-        visible={internalPickerVisible}
+      {internalPickerVisible && !isLocalSaveTarget && <MediaDestinationPicker
+        key={libraryId}
+        initialNodeId={rememberedNodeId}
         libraryId={libraryId}
-        displayMode="folders"
-        title="选择资源库目录"
-        confirmText="导入到此目录"
+        storage={storage}
+        title={t('media.capture.chooseLibraryFolder')}
+        confirmText={t('media.capture.importHere')}
         onCancel={() => setInternalPickerVisible(false)}
-        onConfirm={(selection) => {
-          setInternalDirectory(selection);
+        onConfirm={(selection, provider) => {
+          confirmDirectory(selection, provider);
           setInternalPathRequired(false);
           setInternalPickerVisible(false);
         }}
-      />
+      />}
     </>
   );
 };

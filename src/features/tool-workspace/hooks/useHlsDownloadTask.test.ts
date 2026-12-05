@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { EmbeddedBrowserHlsTaskProjection } from '@/features/embedded-browser/resources/services/embedded-browser-resource.api'
 import type { ToolWorkspaceMediaHlsRequest } from '../types'
+import type { HlsSelectionInspection } from '../../../../electron/service/embedded-browser/contracts/hls'
 import { takeHlsOutput } from './hls-retry-output'
 import { useHlsDownloadTask } from './useHlsDownloadTask'
 
@@ -11,7 +12,7 @@ const apiMocks = vi.hoisted(() => ({
   discardEmbeddedBrowserHlsRecording: vi.fn(),
   downloadEmbeddedBrowserDirectFile: vi.fn(),
   downloadEmbeddedBrowserHlsManifest: vi.fn(),
-  inspectEmbeddedBrowserHlsSelection: vi.fn(async () => ({ isLive: false })),
+  inspectEmbeddedBrowserHlsSelection: vi.fn(async (): Promise<HlsSelectionInspection> => ({ isLive: false })),
   downloadEmbeddedBrowserHlsPlan: vi.fn(),
   listEmbeddedBrowserCapturedResources: vi.fn(),
   listEmbeddedBrowserHlsTaskSnapshots: vi.fn(),
@@ -204,6 +205,95 @@ describe('useHlsDownloadTask task projection recovery', () => {
     }
   })
 
+  it('lists a direct media playlist from its existing plan without fetching any media', () => {
+    const request = createStaticHlsRequest()
+    request.plan.fragments = [{
+      discontinuitySequence: 0, duration: 3.5, index: 0, part: false, sequence: 18,
+      url: 'https://example.com/v/18.ts?signature=private',
+    }]
+    request.plan.fragmentCount = 1
+    const mount = renderHlsHook(request)
+    expect(mount.current.fragmentList).toEqual({ state: 'ready', tracks: [{
+      kind: 'primary', sourceId: expect.any(String), fragments: [{ duration: 3.5, index: 0, sequence: 18, name: 'v/18.ts' }],
+    }] })
+    expect(apiMocks.inspectEmbeddedBrowserHlsSelection).not.toHaveBeenCalled()
+    mount.unmount()
+  })
+
+  it('restores actual per-fragment states for the downloaded range without guessing from totals', async () => {
+    const request = createStaticHlsRequest()
+    request.plan.fragments = Array.from({ length: 5 }, (_, index) => ({
+      discontinuitySequence: 0, duration: 6, index, part: false, sequence: 21 + index,
+      url: 'https://example.com/' + index + '.ts',
+    }))
+    request.plan.fragmentCount = request.plan.fragments.length
+    const mount = renderHlsHook(request)
+    const { sourceId } = mount.current.fragmentList.tracks[0]
+    const snapshot = {
+      completedFragments: 1, manifestUrl: 'https://cdn.example.org/redirected.m3u8', mode: 'local-plan',
+      requestId: 'range-job', revision: 3, stage: 'error', status: 'error', tabId: request.resource.tabId,
+      failedFragments: [3], totalFragments: 2, fragmentStates: '32',
+      fragmentLayout: [{ kind: 'primary', sourceId, firstIndex: 2, firstSequence: 23, count: 2 }],
+    } satisfies EmbeddedBrowserHlsTaskProjection
+    mount.unmount()
+    apiMocks.listEmbeddedBrowserHlsTaskSnapshots.mockResolvedValueOnce([snapshot])
+    const restored = renderHlsHook(request)
+    await act(async () => { await Promise.resolve() })
+    expect(restored.current.fragmentProgress).toEqual({ firstIndex: 2, states: '32' })
+    const listener = apiMocks.subscribeEmbeddedBrowserHlsTask.mock.lastCall![0]
+    act(() => listener({ ...snapshot, revision: 4, fragmentLayout: [{ ...snapshot.fragmentLayout[0], firstSequence: 51 }] }))
+    expect(restored.current.fragmentProgress).toBeUndefined()
+    restored.unmount()
+  })
+
+  it('replaces both track lists when quality changes, ignores a late inspection and can retry', async () => {
+    const request = createMasterTrackHlsRequest()
+    const secondVariant = 'https://example.com/low.m3u8'
+    request.plan.variants.push({ ...request.plan.variants[0], bandwidth: 100_000, url: secondVariant })
+    const first = deferred<HlsSelectionInspection>()
+    const second = deferred<HlsSelectionInspection>()
+    const tracks: NonNullable<HlsSelectionInspection['tracks']> = [
+      { kind: 'primary', sourceId: 'low', fragments: [{ index: 0, sequence: 82, duration: 6, name: 'low/video.ts' }] },
+      { kind: 'audio', sourceId: 'en', fragments: [{ index: 0, sequence: 5, duration: 6, name: 'en/audio.aac' }] },
+    ]
+    apiMocks.inspectEmbeddedBrowserHlsSelection.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const mount = renderHlsHook(request)
+    expect(mount.current.fragmentList).toEqual({ state: 'loading', tracks: [] })
+    act(() => mount.current.handlers.onSetSelectedHlsVariantUrl(secondVariant))
+    expect(apiMocks.inspectEmbeddedBrowserHlsSelection).toHaveBeenLastCalledWith('tab-1', expect.objectContaining({ variantUrl: secondVariant }))
+    await act(async () => { second.resolve({ error: 'HTTP 503' }); await second.promise })
+    expect(mount.current.fragmentList).toEqual({ state: 'error', tracks: [] })
+    apiMocks.inspectEmbeddedBrowserHlsSelection.mockResolvedValueOnce({ tracks, durationSeconds: 6, isLive: false })
+    await act(async () => mount.current.handlers.onRefreshFragmentList())
+    expect(mount.current.fragmentList).toEqual({ state: 'ready', tracks })
+    await act(async () => { first.resolve({ tracks: [], durationSeconds: 99, isLive: false }); await first.promise })
+    expect(mount.current.fragmentList).toEqual({ state: 'ready', tracks })
+    expect(mount.current.durationSeconds).toBe(6)
+    mount.unmount()
+  })
+
+  it('inspects the chosen alternate audio track and clears old rows until it is ready', async () => {
+    const request = createMasterTrackHlsRequest()
+    const audioRenditionUrl = 'https://example.com/commentary.m3u8'
+    request.plan.renditions.push({ ...request.plan.renditions[0], name: 'Commentary', url: audioRenditionUrl })
+    const alternate = deferred<HlsSelectionInspection>()
+    apiMocks.inspectEmbeddedBrowserHlsSelection
+      .mockResolvedValueOnce({ isLive: false, tracks: [{ kind: 'primary', sourceId: 'primary', fragments: [] }] })
+      .mockReturnValueOnce(alternate.promise)
+    const mount = renderHlsHook(request)
+    await vi.waitFor(() => expect(mount.current.fragmentList.state).toBe('ready'))
+    act(() => mount.current.handlers.onSetSelectedHlsAudioRenditionUrl(audioRenditionUrl))
+    expect(mount.current.fragmentList).toEqual({ state: 'loading', tracks: [] })
+    expect(apiMocks.inspectEmbeddedBrowserHlsSelection).toHaveBeenLastCalledWith('tab-1', expect.objectContaining({ audioRenditionUrl }))
+    const tracks: NonNullable<HlsSelectionInspection['tracks']> = [
+      { kind: 'primary', sourceId: 'primary', fragments: [] },
+      { kind: 'audio', sourceId: 'commentary', fragments: [{ index: 0, sequence: 0, duration: 4, name: 'commentary/1.aac' }] },
+    ]
+    await act(async () => { alternate.resolve({ isLive: false, tracks }); await alternate.promise })
+    expect(mount.current.fragmentList).toEqual({ state: 'ready', tracks })
+    mount.unmount()
+  })
+
   it.each(['retry', 'discard'] as const)('preserves the frozen upload destination across unmount until %s', async action => {
     const request = createStaticHlsRequest()
     const cleanupOutputDirectory = vi.fn().mockResolvedValue(undefined)
@@ -240,6 +330,58 @@ describe('useHlsDownloadTask task projection recovery', () => {
     expect(wrongTarget).not.toHaveBeenCalled()
     expect(cleanupOutputDirectory).not.toHaveBeenCalled()
     secondMount.unmount()
+  })
+
+  it('retries the clicked audio segment under the original destination and imports only after the remaining batch completes', async () => {
+    const request = createMasterTrackHlsRequest()
+    const fragments = [0, 1].map(index => ({ index, sequence: 100 + index, duration: 3, name: `fragment-${index}.ts` }))
+    const tracks = [
+      { kind: 'primary', sourceId: 'video', fragments },
+      { kind: 'audio', sourceId: 'audio', fragments },
+    ] as const
+    apiMocks.inspectEmbeddedBrowserHlsSelection.mockResolvedValue({ isLive: false, tracks: [...tracks] })
+    apiMocks.downloadEmbeddedBrowserHlsManifest.mockResolvedValue({ ok: false, failedFragments: [1, 4], error: 'HTTP 404' })
+    const persistOutput = vi.fn().mockResolvedValue(undefined)
+    const cleanupOutputDirectory = vi.fn().mockResolvedValue(undefined)
+    const tool = renderHlsHook(request, { createOutputTargetSnapshot: async () => ({ persistOutput, cleanupOutputDirectory }) })
+    act(() => tool.current.handlers.onSaveHls())
+    await vi.waitFor(() => expect(tool.current.hlsTaskStatus.state).toBe('error'))
+    const requestId = tool.current.hlsTaskStatus.requestId!
+    const update = apiMocks.subscribeEmbeddedBrowserHlsTask.mock.lastCall![0]
+    const snapshot = {
+      tabId: request.resource.tabId, requestId, manifestUrl: request.plan.variants[0].url, revision: 5,
+      status: 'error', mode: 'local-plan', stage: 'error', failedFragments: [1, 4], fragmentStates: '3223',
+      fragmentLayout: tracks.map(({ kind, sourceId }) => ({ kind, sourceId, count: 2, firstIndex: 0, firstSequence: 100 })),
+      canRetry: true,
+    }
+    act(() => update(snapshot))
+    expect(tool.current.canRetryFailedFragments).toBe(true)
+    act(() => {
+      tool.current.handlers.onRetryFragment('audio', 0)
+      tool.current.handlers.onRetryFragment('primary', -1)
+      tool.current.handlers.onRetryFragment('primary', 9)
+    })
+    expect(apiMocks.retryEmbeddedBrowserHlsPlanFailed).not.toHaveBeenCalled()
+    const response = deferred<{ ok: boolean; remainingOnly: boolean; failedFragments: number[] }>()
+    apiMocks.retryEmbeddedBrowserHlsPlanFailed.mockReturnValueOnce(response.promise)
+    act(() => {
+      tool.current.handlers.onRetryFragment('audio', 1)
+      tool.current.handlers.onRetryFragment('audio', 1)
+    })
+    expect(apiMocks.retryEmbeddedBrowserHlsPlanFailed.mock.calls).toEqual([[request.resource.tabId, { requestId, onlyFailedFragments: true, fragmentNumber: 4 }]])
+    await act(async () => {
+      update({ ...snapshot, revision: 6, failedFragments: [1], fragmentStates: '3222' })
+      response.resolve({ ok: false, remainingOnly: true, failedFragments: [1] })
+    })
+    expect(tool.current.hlsTaskStatus.failedFragments).toEqual([1])
+    expect(persistOutput).not.toHaveBeenCalled()
+    expect(cleanupOutputDirectory).not.toHaveBeenCalled()
+    apiMocks.retryEmbeddedBrowserHlsPlanFailed.mockResolvedValue({ ok: true, outputPath: '/tmp/complete.mp4' })
+    await act(async () => tool.current.handlers.onRetryAllFailed())
+    expect(apiMocks.retryEmbeddedBrowserHlsPlanFailed).toHaveBeenLastCalledWith(request.resource.tabId, { requestId, onlyFailedFragments: true })
+    expect(persistOutput.mock.calls).toEqual([['/tmp/complete.mp4']])
+    expect(tool.current.canRetryFailedFragments).toBe(false)
+    tool.unmount()
   })
 
   it('offers a fresh recording after FFmpeg becomes available', async () => {
@@ -311,6 +453,7 @@ describe('useHlsDownloadTask task projection recovery', () => {
     })
     expect(firstMount.current.hlsTaskStatus.stage).toBe('downloading-fragments')
     expect(firstMount.current.hlsLiveRecordingState).toBe('idle')
+    expect(firstMount.current.configurationLocked).toBe(true)
 
     await act(async () => {
       firstSnapshot.resolve([{
@@ -342,6 +485,7 @@ describe('useHlsDownloadTask task projection recovery', () => {
       state: 'success',
     }))
     expect(secondMount.current.hlsLiveRecordingState).toBe('idle')
+    expect(secondMount.current.configurationLocked).toBe(false)
     secondMount.unmount()
   })
 
@@ -360,6 +504,7 @@ describe('useHlsDownloadTask task projection recovery', () => {
     expect(apiMocks.discardEmbeddedBrowserHlsRecording).not.toHaveBeenCalled()
     const remount = renderHlsHook(createLiveHlsRequest(), { onPersistOutput: wrongTarget, createOutputTargetSnapshot: wrongTarget })
     expect(remount.current.hlsLiveRecordingState).toBe('recording')
+    expect(remount.current.configurationLocked).toBe(true)
     expect(remount.current.hlsTaskStatus.requestId).toBe(requestId)
     const release = apiMocks.subscribeEmbeddedBrowserHlsRetryReleased.mock.calls[0][0]
     act(() => release({ tabId: 'another-tab', requestId }))
@@ -374,6 +519,7 @@ describe('useHlsDownloadTask task projection recovery', () => {
         apiMocks.stopEmbeddedBrowserHlsRecording.mockResolvedValueOnce({ ok: false, error: 'alignment error', outputPath: '/tmp/incomplete' })
         act(() => remount.current.handlers.onStopLiveRecording())
         await vi.waitFor(() => expect(remount.current.hlsTaskStatus.canRetryLiveExport).toBe(true))
+        expect(remount.current.configurationLocked).toBe(true)
         expect(persistOutput).not.toHaveBeenCalled()
       }
       if (action === 'discard') {
@@ -425,6 +571,7 @@ describe('useHlsDownloadTask task projection recovery', () => {
     expect(restored.current.hlsTaskStatus.state).toBe('running')
     await act(async () => { delivered.resolve(); await delivered.promise })
     expect(restored.current.hlsTaskStatus.state).toBe('success')
+    expect(restored.current.configurationLocked).toBe(false)
     expect(restored.current.hlsTaskStatus.lastOutputPath).toBe('/tmp/confirmed.mp4')
     restored.unmount()
   })
@@ -445,10 +592,17 @@ describe('useHlsDownloadTask task projection recovery', () => {
     mount.unmount()
   })
 
-  it('hls.segment-query-static-plan-integration', async () => {
+  it.each([
+    ['untouched', undefined, 'old=1'],
+    ['edited', ' token=new&expires=9 ', 'token=new&expires=9'],
+    ['cleared', '', 'old=1'],
+    ['whitespace', '  ', 'old=1'],
+  ])('hls.segment-query-static-plan-integration: %s', async (_case, draft, expectedQuery) => {
     const request = createStaticHlsRequest()
+    request.resource.url = 'https://example.com/media.m3u8?manifest=keep'
     request.plan = {
       ...request.plan,
+      manifestUrl: request.resource.url,
       fragmentCount: 1,
       fragments: [{
         discontinuitySequence: 0,
@@ -496,10 +650,11 @@ describe('useHlsDownloadTask task projection recovery', () => {
       }),
     })
 
-    act(() => {
-      mount.current.handlers.onSetHlsSegmentQueryEnabled(true)
-      mount.current.handlers.onSetHlsSegmentQueryDraft('token=new&expires=9')
-    })
+    expect(mount.current.hlsSegmentQueryDraft).toBe('')
+    if (draft !== undefined) {
+      act(() => mount.current.handlers.onSetHlsSegmentQueryDraft('previous=override'))
+      act(() => mount.current.handlers.onSetHlsSegmentQueryDraft(draft))
+    }
     act(() => {
       mount.current.handlers.onSaveHls()
     })
@@ -511,12 +666,12 @@ describe('useHlsDownloadTask task projection recovery', () => {
     expect(payload.plan.fragments[0]).toMatchObject({
       initSegment: { url: 'https://example.com/init.mp4?map-auth=keep' },
       key: { url: 'https://example.com/key.bin?key-auth=keep' },
-      url: 'https://example.com/segment.ts?token=new&expires=9',
+      url: 'https://example.com/segment.ts?' + expectedQuery,
     })
     expect(payload.plan.segments[0]).toMatchObject({
       keyUrl: 'https://example.com/key.bin?key-auth=keep',
       mapUrl: 'https://example.com/init.mp4?map-auth=keep',
-      url: 'https://example.com/segment.ts?token=new&expires=9',
+      url: 'https://example.com/segment.ts?' + expectedQuery,
     })
     expect(apiMocks.downloadEmbeddedBrowserHlsManifest).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(persistOutput).toHaveBeenCalledWith('/tmp/hls-query.mp4'))
@@ -532,11 +687,12 @@ describe('useHlsDownloadTask task projection recovery', () => {
     apiMocks.startEmbeddedBrowserHlsRecording.mockResolvedValue({ ok: true })
     const mount = renderHlsHook(createMasterTrackHlsRequest())
     await vi.waitFor(() => expect(mount.current.isLive).toBe(true))
+    act(() => mount.current.handlers.onSetHlsSegmentQueryDraft('token=live'))
     act(() => { mount.current.handlers.onStartLiveRecording(track); mount.current.handlers.onStartLiveRecording(track) })
     await vi.waitFor(() => expect(mount.current.hlsLiveRecordingState).toBe('recording'))
     expect(apiMocks.startEmbeddedBrowserHlsRecording).toHaveBeenCalledTimes(1)
     expect(apiMocks.startEmbeddedBrowserHlsRecording).toHaveBeenCalledWith('tab-1', expect.objectContaining({
-      resourceId: 'master-resource', manifestUrl: 'https://example.com/' + video,
+      resourceId: 'master-resource', segmentQuery: 'token=live', manifestUrl: 'https://example.com/' + video,
       audioRenditionUrl: audio && 'https://example.com/' + audio, suggestedFileName: fileName,
     }))
     mount.unmount()
@@ -560,7 +716,6 @@ describe('useHlsDownloadTask task projection recovery', () => {
     act(() => {
       mount.current.handlers.onSetSelectedHlsVariantUrl('https://example.com/video.m3u8')
       mount.current.handlers.onSetSelectedHlsAudioRenditionUrl('https://example.com/audio.m3u8')
-      mount.current.handlers.onSetHlsSegmentQueryEnabled(true)
       mount.current.handlers.onSetHlsSegmentQueryDraft('token=new&expires=9')
     })
     act(() => {
@@ -592,10 +747,8 @@ describe('useHlsDownloadTask task projection recovery', () => {
       }),
     })
 
-    act(() => {
-      mount.current.handlers.onSetHlsSegmentQueryEnabled(true)
-      mount.current.handlers.onSetHlsSegmentQueryDraft('')
-    })
+    act(() => mount.current.handlers.onSetHlsSegmentQueryDraft('token=previous'))
+    act(() => mount.current.handlers.onSetHlsSegmentQueryDraft('  '))
     act(() => {
       mount.current.handlers.onStartLiveRecording()
     })
@@ -603,8 +756,7 @@ describe('useHlsDownloadTask task projection recovery', () => {
     await vi.waitFor(() => {
       expect(apiMocks.startEmbeddedBrowserHlsRecording).toHaveBeenCalledTimes(1)
     })
-    expect(apiMocks.startEmbeddedBrowserHlsRecording.mock.calls[0]?.[1])
-      .toEqual(expect.objectContaining({ segmentQuery: '' }))
+    expect(apiMocks.startEmbeddedBrowserHlsRecording.mock.calls[0][1].segmentQuery).toBeUndefined()
     mount.unmount()
   })
 })

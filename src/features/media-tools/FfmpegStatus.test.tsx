@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { I18nProvider } from '@/shared/i18n/react';
 import FfmpegStatus from './FfmpegStatus';
 
@@ -26,6 +27,7 @@ it('checks without installing, then reflects installation or recovery from failu
   const findButton = (name: string) => renderer.root.findAllByType('button').find(button =>
     button.findAll(node => node.children.includes(name)).length || button.children.includes(name));
   expect(onAvailabilityChange).toHaveBeenLastCalledWith(false);
+  expect(renderer.root.findByProps({ role: 'status' }).findByType(OutlineIcon).props.name).toBe('circle-x');
   expect(installFfmpeg).not.toHaveBeenCalled();
   await act(async () => findButton('Install with Homebrew')!.props.onClick());
   expect(renderer.root.findByProps({ role: 'alert' })).toBeTruthy();
@@ -33,7 +35,27 @@ it('checks without installing, then reflects installation or recovery from failu
   expect(openFfmpegDownloadPage).toHaveBeenCalledTimes(1);
   await act(async () => findButton('Install with Homebrew')!.props.onClick());
   expect(onAvailabilityChange).toHaveBeenLastCalledWith(true);
+  expect(renderer.root.findByProps({ role: 'status' }).findByType(OutlineIcon).props.name).toBe('check');
   expect(renderer.root.findByProps({ role: 'status' }).props.title).toContain('/example/bin/ffprobe');
   expect(findButton('Install with Homebrew')).toBeUndefined();
   act(() => renderer.unmount());
+});
+
+it('shows a pending indicator until the check returns and reports a failed check separately from missing FFmpeg', async () => {
+  let rejectCheck!: (reason: Error) => void;
+  const checking = new Promise<never>((_, reject) => { rejectCheck = reject; });
+  vi.stubGlobal('window', { electronAPI: { getFfmpegStatus: () => checking } });
+  let renderer!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<I18nProvider locale="en-US"><FfmpegStatus /></I18nProvider>);
+  });
+  try {
+    const statusIcon = () => renderer.root.findByProps({ role: 'status' }).findByType(OutlineIcon).props.name;
+    expect(statusIcon()).toBe('loading');
+    await act(async () => rejectCheck(new Error('unavailable')));
+    expect(statusIcon()).toBe('alert');
+    expect(renderer.root.findByProps({ role: 'alert' }).children).toContain('Could not check for FFmpeg. Try again in the desktop app.');
+  } finally {
+    act(() => renderer.unmount());
+  }
 });

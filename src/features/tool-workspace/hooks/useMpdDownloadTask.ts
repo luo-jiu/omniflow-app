@@ -1,8 +1,11 @@
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
+import { useLiveI18n } from '@/shared/i18n/react';
+import type { Translate } from '@/shared/i18n';
 
 import {
   downloadEmbeddedBrowserMpdPlan,
+  subscribeEmbeddedBrowserDashTask,
 } from '@/features/embedded-browser/resources/services/embedded-browser-resource.api';
 
 import type {
@@ -10,9 +13,11 @@ import type {
 } from '../types';
 
 export type MpdTaskStatus = {
+  completedSegments?: number;
   error?: string;
   lastOutputPath?: string;
-  message: string;
+  stage?: 'preparing' | 'downloading' | 'merging' | 'saving';
+  totalSegments?: number;
   state: 'idle' | 'running' | 'success' | 'error';
 };
 
@@ -20,6 +25,7 @@ type UseMpdDownloadTaskInput = {
   createOutputTargetSnapshot?: () => Promise<{
     cleanupOutputDirectory: () => Promise<void>;
     outputDirectoryPath?: string;
+    stagedForImport?: boolean;
     persistOutput: (outputPath: string) => Promise<void>;
   }>;
   mpdRequest: ToolWorkspaceMediaMpdRequest | null;
@@ -33,16 +39,6 @@ export type MpdRepresentationOption = {
   value: string;
 };
 
-function createMpdTaskStatus(
-  input?: Partial<MpdTaskStatus>,
-): MpdTaskStatus {
-  return {
-    message: '先在这里选定视频轨和音轨，再发起 MPD 下载。',
-    state: 'idle',
-    ...input,
-  };
-}
-
 function formatMpdBandwidth(value?: number) {
   if (!value || !Number.isFinite(value)) {
     return ''
@@ -54,13 +50,14 @@ function formatMpdBandwidth(value?: number) {
 function formatMpdRepresentationLabel(
   representation: ToolWorkspaceMediaMpdRequest['plan']['representations'][number],
   index: number,
+  t: Translate,
 ) {
   const parts: string[] = []
   if (representation.contentType === 'video') {
     if (representation.width && representation.height) {
       parts.push(`${representation.width}x${representation.height}`)
     } else {
-      parts.push(`视频轨 ${index + 1}`)
+      parts.push(t('media.mpd.videoNumber', { index: index + 1 }))
     }
     const bandwidthLabel = formatMpdBandwidth(representation.bandwidth)
     if (bandwidthLabel) {
@@ -76,7 +73,7 @@ function formatMpdRepresentationLabel(
     if (representation.language) {
       parts.push(representation.language)
     } else {
-      parts.push(`音轨 ${index + 1}`)
+      parts.push(t('media.mpd.audioNumber', { index: index + 1 }))
     }
     const bandwidthLabel = formatMpdBandwidth(representation.bandwidth)
     if (bandwidthLabel) {
@@ -88,7 +85,7 @@ function formatMpdRepresentationLabel(
     return parts.join(' · ')
   }
 
-  return `轨道 ${index + 1}`
+  return t('media.hls.track', { index: index + 1 })
 }
 
 function pickDefaultMpdRepresentation(
@@ -135,6 +132,7 @@ function deriveMpdOutputFileName(input: {
 
 export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
   const { toast: Toast } = useBrowserWindowFeedback();
+  const { t, translate } = useLiveI18n();
   const {
     createOutputTargetSnapshot,
     mpdRequest,
@@ -145,7 +143,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
   const [savingMpd, setSavingMpd] = React.useState(false)
   const [selectedAudioRepresentationId, setSelectedAudioRepresentationId] = React.useState('')
   const [selectedVideoRepresentationId, setSelectedVideoRepresentationId] = React.useState('')
-  const [mpdTaskStatus, setMpdTaskStatus] = React.useState<MpdTaskStatus>(() => createMpdTaskStatus())
+  const [mpdTaskStatus, setMpdTaskStatus] = React.useState<MpdTaskStatus>({ state: 'idle' })
   const activeRequestIdRef = React.useRef<string>('')
   const activeRunTokenRef = React.useRef<string | null>(null)
 
@@ -164,7 +162,8 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     setSelectedVideoRepresentationId(defaultVideo?.id || '')
     setSelectedAudioRepresentationId(defaultAudio?.id || '')
     setSavingMpd(false)
-    setMpdTaskStatus(createMpdTaskStatus())
+    setMpdTaskStatus({ state: 'idle' })
+    return () => { activeRunTokenRef.current = null }
   }, [mpdRequest])
 
   const selectedVideoRepresentation = React.useMemo(() => (
@@ -176,29 +175,38 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
 
   const videoRepresentationOptions = React.useMemo<MpdRepresentationOption[]>(() => (
     videoRepresentations.map((representation, index) => ({
-      label: formatMpdRepresentationLabel(representation, index),
+      label: formatMpdRepresentationLabel(representation, index, t),
       value: representation.id,
     }))
-  ), [videoRepresentations])
+  ), [t, videoRepresentations])
 
   const audioRepresentationOptions = React.useMemo<MpdRepresentationOption[]>(() => (
     audioRepresentations.map((representation, index) => ({
-      label: formatMpdRepresentationLabel(representation, index),
+      label: formatMpdRepresentationLabel(representation, index, t),
       value: representation.id,
     }))
-  ), [audioRepresentations])
+  ), [audioRepresentations, t])
+
+  function selectTrack(kind: 'audio' | 'video', value: string) {
+    const current = kind === 'audio' ? selectedAudioRepresentationId : selectedVideoRepresentationId
+    if (activeRunTokenRef.current || value === current) return
+    if (kind === 'audio') setSelectedAudioRepresentationId(value)
+    else setSelectedVideoRepresentationId(value)
+    setMpdTaskStatus({ state: 'idle' })
+  }
 
   const handleSaveMpd = React.useCallback(async () => {
+    if (activeRunTokenRef.current) return
     if (!mpdRequest) {
-      Toast.warning('先从资源面板送入一条 MPD 计划')
+      Toast.warning(translate('media.mpd.empty'))
       return
     }
     if (mpdRequest.plan.hasDrm) {
-      Toast.warning('这条 MPD 检测到 DRM，第一版下载器先不处理')
+      Toast.warning(translate('media.mpd.drmDownloadUnavailable'))
       return
     }
     if (!selectedVideoRepresentation && !selectedAudioRepresentation) {
-      Toast.warning('至少要选择一条可下载轨道')
+      Toast.warning(translate('media.mpd.selectTrack'))
       return
     }
 
@@ -210,15 +218,14 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     )
     activeRunTokenRef.current = runToken
     setSavingMpd(true)
-    setMpdTaskStatus(createMpdTaskStatus({
-      message: 'MPD 分片下载已经开始，先在主进程里落本地轨道，再交给 ffmpeg 合并。',
-      state: 'running',
-    }))
+    setMpdTaskStatus({ stage: 'preparing', state: 'running' })
 
     let outputProduced = false
+    let unsubscribe: (() => void) | undefined
     let outputTarget: {
       cleanupOutputDirectory: () => Promise<void>;
       outputDirectoryPath?: string;
+      stagedForImport?: boolean;
       persistOutput: (outputPath: string) => Promise<void>;
     } | null = null
     try {
@@ -233,6 +240,16 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
           outputDirectoryPath: await resolveOutputDirectoryPath?.(),
           persistOutput: onPersistOutput,
         }
+      unsubscribe = subscribeEmbeddedBrowserDashTask(event => {
+        if (!isStillActive() || event.requestId !== runToken || event.tabId !== mpdRequest.resource.tabId) return
+        const stage = event.stage
+        setMpdTaskStatus(current => ({
+          ...current,
+          completedSegments: event.completedSegments ?? current.completedSegments,
+          totalSegments: event.totalSegments ?? current.totalSegments,
+          stage: stage === 'downloading' || stage === 'merging' ? stage : current.stage,
+        }))
+      })
       const result = await downloadEmbeddedBrowserMpdPlan(mpdRequest.resource.tabId, {
         outputDirectoryPath: outputTarget.outputDirectoryPath,
         plan: mpdRequest.plan,
@@ -250,21 +267,23 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
       if (result.cancelled) {
         await outputTarget.cleanupOutputDirectory()
         if (isStillActive()) {
-          setMpdTaskStatus(createMpdTaskStatus({
-            message: '这次 MPD 下载已取消，没有生成文件。',
-          }))
+          setMpdTaskStatus({ state: 'idle' })
         }
         return
       }
       if (!result.ok || !result.outputPath) {
-        throw new Error(result.error || 'MPD 下载失败')
+        throw new Error(result.error || translate('capture.manifest.saveMpdFailed'))
       }
       outputProduced = true
+      unsubscribe()
+      unsubscribe = undefined
+      if (isStillActive()) setMpdTaskStatus(current => ({ ...current, stage: 'saving' }))
       await outputTarget.persistOutput(result.outputPath)
       if (isStillActive()) {
-        setMpdTaskStatus(createMpdTaskStatus({
-          lastOutputPath: result.outputPath,
-          message: 'MPD 轨道下载和 ffmpeg 合并都已经完成。',
+        const lastOutputPath = outputTarget.stagedForImport ? undefined : result.outputPath
+        setMpdTaskStatus(current => ({
+          ...current,
+          lastOutputPath,
           state: 'success',
         }))
       }
@@ -273,14 +292,15 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
         await outputTarget.cleanupOutputDirectory()
       }
       if (isStillActive()) {
-        setMpdTaskStatus(createMpdTaskStatus({
+        setMpdTaskStatus(current => ({
+          ...current,
           error: error instanceof Error ? error.message : String(error),
-          message: 'MPD 任务中途失败了，先看错误再决定是否换轨道重试。',
           state: 'error',
         }))
-        Toast.error(error instanceof Error ? error.message : 'MPD 下载失败')
+        Toast.error(error instanceof Error ? error.message : translate('capture.manifest.saveMpdFailed'))
       }
     } finally {
+      unsubscribe?.()
       if (isStillActive()) {
         activeRunTokenRef.current = null
         setSavingMpd(false)
@@ -295,6 +315,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     resolveOutputDirectoryPath,
     selectedAudioRepresentation,
     selectedVideoRepresentation,
+    translate,
   ])
 
   return {
@@ -311,8 +332,8 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     videoRepresentations,
     handlers: {
       onSaveMpd: handleSaveMpd,
-      onSetSelectedAudioRepresentationId: setSelectedAudioRepresentationId,
-      onSetSelectedVideoRepresentationId: setSelectedVideoRepresentationId,
+      onSetSelectedAudioRepresentationId: (value: string) => selectTrack('audio', value),
+      onSetSelectedVideoRepresentationId: (value: string) => selectTrack('video', value),
     },
   }
 }

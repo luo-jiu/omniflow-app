@@ -102,6 +102,7 @@ import {
   LIBRARY_FILE_BROWSER_DRAG_DATA_TYPE,
   type LibraryFileBrowserDragPayload,
 } from '@/features/file-transfer/model/file-transfer';
+import { readDraggedTreeNodes, startLibraryTreeDrag } from '@/features/file-transfer/model/library-tree-drag';
 import { containTreeExpandDoubleClick } from '@/features/file-explorer/utils/tree-expand-behavior';
 import { useCreateFileOverlay } from '@/features/file-explorer/hooks/useCreateFileOverlay';
 import { useDirectoryFileLabelBadges } from '@/features/file-explorer/hooks/useDirectoryFileLabelBadges';
@@ -355,6 +356,8 @@ export default function DirectoryTree({
   const [rawOpenVersion, setRawOpenVersion] = useState(0);
 
   const treeDataRef = useRef<any[]>(treeData);
+  const releaseTreeDrag = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => releaseTreeDrag.current?.(), [libraryId]);
   const locateRequestRef = useRef(0);
   const pendingRawDirectoryOpensRef = useRef(new Map<string, symbol>());
   const [pendingLocate, setPendingLocate] = useState<{ requestId: number; nodeId: number; key: string } | null>(null);
@@ -2553,19 +2556,22 @@ export default function DirectoryTree({
                 resetDragCollapseTracking();
                 return;
               }
+              const dragIds = selectedNodeIds.includes(draggedNodeId) ? [...selectedNodeIds] : [draggedNodeId];
               if (!selectedNodeIds.includes(draggedNodeId)) {
-                commitSelection([draggedNodeId], String(draggedNode?.key || ''));
-                dragSelectionNodeIdsRef.current = [draggedNodeId];
-                attachDownloadUrlToTreeDrag(info, draggedNode, [draggedNodeId]);
-                prepareDragCollapsedNodes([draggedNodeId]);
-                return;
+                commitSelection(dragIds, String(draggedNode?.key || ''));
               }
-              dragSelectionNodeIdsRef.current = [...selectedNodeIds];
-              attachDownloadUrlToTreeDrag(info, draggedNode, selectedNodeIds);
-              prepareDragCollapsedNodes(selectedNodeIds);
+              dragSelectionNodeIdsRef.current = dragIds;
+              releaseTreeDrag.current?.();
+              const transfer = (info.event as React.DragEvent | undefined)?.dataTransfer;
+              if (transfer) {
+                releaseTreeDrag.current = startLibraryTreeDrag(transfer, libraryId, () => readDraggedTreeNodes(treeDataRef.current, dragIds));
+              }
+              attachDownloadUrlToTreeDrag(info, draggedNode, dragIds);
+              prepareDragCollapsedNodes(dragIds);
             }}
             onDragEnd={(info) => {
               runtimeLogger.debug('拖拽结束', info);
+              releaseTreeDrag.current?.();
               if (!dragDropPendingRef.current && !dragDropHandledRef.current) {
                 restoreDragCollapsedKeys();
               }

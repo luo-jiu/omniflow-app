@@ -5,17 +5,15 @@ import { useI18n } from '@/shared/i18n/react';
 import FfmpegStatus from './FfmpegStatus';
 import styled from 'styled-components';
 import type { SelectedTreeNode } from '@/features/file-explorer';
-import {
-  LibraryNodePickerModal,
-  type LibraryNodePickerSelection,
-} from '@/features/file-explorer';
+import { LibraryNodePickerModal } from '@/features/file-explorer';
+import { useMediaSaveDestination } from '@/features/media-tools/use-media-save-destination';
 import {
   getDesktopDefaultDownloadDirectory,
   pickDownloadDirectoryFromDesktop,
 } from '@/features/file-explorer/services/desktop-download.api';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { useResourceImportToLibrary } from '@/features/embedded-browser/resources/hooks/useResourceImportToLibrary';
-import ToolWorkspaceSaveTarget from '@/features/tool-workspace/ToolWorkspaceSaveTarget';
+import ToolWorkspaceSaveTarget, { MediaDestinationPicker } from '@/features/tool-workspace/ToolWorkspaceSaveTarget';
 import {
   Panel,
   WorkspaceBody,
@@ -25,8 +23,6 @@ import {
   processLibraryMediaFile,
   type LibraryMediaToolOperation,
 } from './services/media-tool.api';
-
-type MediaSaveTargetType = 'local' | 'internal';
 
 interface LibraryMediaToolProps {
   libraryId: number;
@@ -131,10 +127,12 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
   const [ffmpegReady, setFfmpegReady] = React.useState(false);
   const sourceNode = picked && picked.library === libraryId && picked.requestId === request?.id ? picked.node : request?.node ?? null;
   const [runningOperation, setRunningOperation] = React.useState<LibraryMediaToolOperation | null>(null);
-  const [saveTargetType, setSaveTargetType] = React.useState<MediaSaveTargetType>('local');
+  const {
+    saveTargetType, setSaveTargetType, internalDirectory, confirmDirectory, rememberedNodeId, restoringDirectory,
+    storage, verifyStorageProvider, isCurrentScope,
+  } = useMediaSaveDestination(libraryId);
   const [localOutputDirectory, setLocalOutputDirectory] = React.useState('');
   const [defaultLocalOutputDirectory, setDefaultLocalOutputDirectory] = React.useState('');
-  const [internalDirectory, setInternalDirectory] = React.useState<LibraryNodePickerSelection | null>(null);
   const [internalPickerVisible, setInternalPickerVisible] = React.useState(false);
   const [internalPathRequired, setInternalPathRequired] = React.useState(false);
   const {
@@ -152,11 +150,12 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
   const sourceIsVideo = isVideoNode(sourceNode);
   const sourceIsAudio = isAudioNode(sourceNode);
   const isLocalSaveTarget = saveTargetType === 'local';
-  const internalTargetMissing = saveTargetType === 'internal' && !internalDirectory;
+  const loadingDestination = !isLocalSaveTarget && (restoringDirectory || Boolean(internalDirectory && !storage.value));
+  const internalTargetMissing = !isLocalSaveTarget && !loadingDestination && !internalDirectory;
   const localOutputPathHint = localOutputDirectory || defaultLocalOutputDirectory || t('media.tool.defaultDirectory');
   const savePathDisplay = saveTargetType === 'local'
     ? localOutputPathHint
-    : (internalDirectory?.pathLabel || '');
+    : (internalDirectory?.pathLabel || (loadingDestination ? t('files.picker.loading') : ''));
 
   React.useEffect(() => {
     let cancelled = false;
@@ -192,9 +191,7 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
     setInternalPickerVisible(true);
   }, [saveTargetType, t]);
 
-  const toggleSaveTargetType = React.useCallback(() => {
-    setSaveTargetType((current) => (current === 'local' ? 'internal' : 'local'));
-  }, []);
+  const toggleSaveTargetType = () => setSaveTargetType(isLocalSaveTarget ? 'internal' : 'local');
 
   const runOperation = React.useCallback(async (operation: LibraryMediaToolOperation) => {
     if (!sourceNode) {
@@ -218,10 +215,12 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
     setRunningOperation(operation);
     let tempOutputDirectory = '';
     try {
+      const storageProvider = saveTargetType === 'internal' ? await verifyStorageProvider() : undefined;
       const outputDirectoryPath = saveTargetType === 'internal'
         ? await createTaskTempImportDirectory()
         : (localOutputDirectory || defaultLocalOutputDirectory || undefined);
       tempOutputDirectory = saveTargetType === 'internal' ? outputDirectoryPath || '' : '';
+      if (!isCurrentScope()) throw new Error(t('upload.confirm.targetChanged'));
 
       const inputUrl = await getFileLink(sourceNode.id, sourceNode.libraryId || libraryId, 120);
       const result = await processLibraryMediaFile({
@@ -243,6 +242,7 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
         await importOutputToLibrary(result.outputPath, {
           id: internalDirectory.node.id,
           pathLabel: internalDirectory.pathLabel,
+          storageProvider,
         }, stagingDirectory);
         return;
       }
@@ -265,6 +265,8 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
     libraryId,
     localOutputDirectory,
     saveTargetType,
+    verifyStorageProvider,
+    isCurrentScope,
     sourceIsAudio,
     sourceIsVideo,
     sourceName,
@@ -296,15 +298,15 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
           {sourceNode && <>
             <ToolWorkspaceSaveTarget className="destination" internalPathRequired={internalPathRequired} internalTargetMissing={internalTargetMissing}
               isLocalSaveTarget={isLocalSaveTarget} onPickSavePath={pickSavePath} onToggleSaveTargetType={toggleSaveTargetType}
-              savePathDisplay={savePathDisplay} />
+              savePathDisplay={savePathDisplay} storage={storage} disabled={Boolean(runningOperation)} />
             <div className="action-row">
               {(sourceIsVideo || sourceIsAudio) && <div className="action">
-                <Button icon={<OutlineIcon name="music" />} disabled={!ffmpegReady || Boolean(runningOperation)}
+                <Button icon={<OutlineIcon name="music" />} disabled={!ffmpegReady || loadingDestination || Boolean(runningOperation)}
                   loading={runningOperation === 'extract-audio'} onClick={() => void runOperation('extract-audio')}>{t('media.tool.extract')}</Button>
                 <span className="format">{t('media.tool.audioFormat')}</span>
               </div>}
               {sourceIsVideo && <div className="action">
-                <Button icon={<OutlineIcon name="file-video" />} disabled={!ffmpegReady || Boolean(runningOperation)}
+                <Button icon={<OutlineIcon name="file-video" />} disabled={!ffmpegReady || loadingDestination || Boolean(runningOperation)}
                   loading={runningOperation === 'compress-video'} onClick={() => void runOperation('compress-video')}>{t('media.tool.compress')}</Button>
                 <span className="format">{t('media.tool.videoFormat')}</span>
               </div>}
@@ -318,17 +320,18 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
           setPicked({ library: libraryId, requestId: request?.id, node: { ...node, key: String(node.id) } });
           setSourcePicker(false);
         }} />
-      <LibraryNodePickerModal
-        displayMode="folders"
+      {internalPickerVisible && !isLocalSaveTarget && <MediaDestinationPicker
+        key={libraryId}
         libraryId={libraryId}
+        storage={storage}
         title={t('media.tool.pickDestination')}
-        visible={internalPickerVisible}
+        initialNodeId={rememberedNodeId}
         onCancel={() => setInternalPickerVisible(false)}
-        onConfirm={(selection) => {
-          setInternalDirectory(selection);
+        onConfirm={(selection, provider) => {
+          confirmDirectory(selection, provider);
           setInternalPickerVisible(false);
         }}
-      />
+      />}
     </>
   );
 };

@@ -108,7 +108,7 @@ HLS key 的显式 IV 现按固定 hls.js `AttrList.hexadecimalInteger` 转为字
 
 固定 hls.js 对缺失或空 KEY URI 仍保留 fragment 的 encrypted 状态但不给 decryptdata，空白 URI 则解析为 playlist URL；Cat Catch 随后可能把 ciphertext 当明文或把 manifest 当 key。OmniFlow 保留 encrypted/keyless 投影供任务层判断：无手动 key 时在 fetch 前拒绝，有合法手动 AES-128 key 时恢复媒体 key；MAP-only key 不会把明确明文的媒体误标为加密。
 
-Cat Catch 的 `tsAddArg` 已按原分支顺序迁入 post-parse plan：`null` 保留 fragment URL，空字符串清除原 query，非空字符串替换原 query；key/MAP URL 始终保持。工具区从当前 manifest URL 按固定大小写敏感 `.m3u8?` 正则提供默认草稿，但只有用户显式启用才生效。普通静态计划因此强制走本地 downloader，master 必须先选具体 variant；选择独立音轨时 renderer 只提交 master/video/audio 三个 opaque resource ID 和三态 query，main 重建双 plan 后合并；直播通过显式 IPC 在每轮 snapshot 使用同一设置。任何任务日志和安全投影都不记录参数值。
+工作区的「替换分片请求参数」每次打开新清单时留空，即使清单 URL 带有查询串。默认、纯空白或编辑后清空均保留各媒体分片原有的查询串，填写非空值则去除首尾空白后替换。点播主轨、独立音轨和每轮直播快照均应用相同规则，密钥与初始化段保留各自的 URL。底层下载计划沿用 Cat Catch `tsAddArg` 的三态约定，`null` 保留原 URL，显式空串移除查询串，非空字符串替换查询串。静态下载走本地分片计划，主进程按捕获的主清单校验所选子轨并合并独立音视频输出。任务日志与安全投影均省略参数值。
 
 HLS 带值标签只在固定标签名后紧接冒号且冒号后至少有一个字符时进入 media parser 分支；`KEY-CACHE`、`MAP-FOO`、`MEDIA-SEQUENCE-FOO`、`STREAM-INF-FOO` 等未知扩展保持固定 hls.js 的 fallback，不得清空 key、替换 MAP/range、改写 sequence 或吞掉 media URI。裸 `MAP:` / `BYTERANGE:` / `PLAYLIST-TYPE:` 同样只进入 fallback，既有 init/range/type 状态不变；裸 `DEFINE:` 不会凭空创建名为 `undefined` 的变量，后续引用仍按固定错误拒绝。整数媒体标签继续要求冒号后的首 token 以数字开头：带正负号的 TARGET/MEDIA/VERSION 不进入数值分支，数字后的文本前缀仍被接受；`DISCONTINUITY-SEQUENCE` 未命中整数分支时会落入固定无值前缀行为，因此 parser 分开保留 initial sequence 与 current cc。`BYTERANGE` 的 length/offset 现按固定 hls.js `BaseSegment.setByteRange` 使用无 radix `parseInt`，因此合法整数前缀会进入 manifest 和 plan，省略 offset 继续沿用既有 fragment/MAP 关系。固定 hls.js 对零/负 length、NaN 和负 offset 会保留空或非法 range，Cat Catch 随后生成不可执行 `Range`；OmniFlow 接受稳定拒绝差异，在计划创建前抛错且不退化为整资源下载。
 

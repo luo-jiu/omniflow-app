@@ -10,7 +10,7 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import {
   type SelectedTreeNode,
 } from '@/features/file-explorer';
-import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
+import type { MediaProcessingQueue } from './media-processing-queue';
 
 import { useSubtitleTranslation } from './hooks/useSubtitleTranslation';
 import { useToolWorkspaceLayout } from './hooks/useToolWorkspaceLayout';
@@ -45,6 +45,7 @@ import {
 const TOOL_NAV_KEYBOARD_STEP = 8;
 
 type ToolWorkspaceProps = {
+  mediaQueue: MediaProcessingQueue;
   libraryId: number;
   libraryMediaProcessingRequest?: ToolWorkspaceLibraryMediaRequest | null;
   rootNodeId: number | null;
@@ -59,6 +60,7 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   libraryId,
   libraryMediaProcessingRequest = null,
   mediaProcessingRequest = null,
+  mediaQueue,
   onRefreshDirectory,
   rootNodeId,
   selectedTreeNode,
@@ -70,7 +72,6 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const [workspaceState, setWorkspaceState] = React.useState<ToolWorkspaceState>(() => (
     loadToolWorkspaceState(libraryId)
   ));
-  const [mediaProcessingResources, setMediaProcessingResources] = React.useState<EmbeddedBrowserCapturedResource[]>([]);
   const [mediaProcessingHlsRequest, setMediaProcessingHlsRequest] = React.useState<ToolWorkspaceMediaHlsRequest | null>(null);
   const [mediaProcessingMpdRequest, setMediaProcessingMpdRequest] = React.useState<ToolWorkspaceMediaMpdRequest | null>(null);
   const [mediaProcessingMode, setMediaProcessingMode] = React.useState<ToolWorkspaceMediaMode>('resources');
@@ -141,7 +142,6 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
       return;
     }
     if (mediaProcessingRequest.kind === 'resources') {
-      setMediaProcessingResources(mediaProcessingRequest.resources);
       setMediaProcessingMode('resources');
     } else if (mediaProcessingRequest.kind === 'hls-download') {
       setMediaProcessingHlsRequest(mediaProcessingRequest);
@@ -375,7 +375,7 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           mediaProcessingMode={mediaProcessingMode}
           mediaProcessingHlsRequest={mediaProcessingHlsRequest}
           mediaProcessingMpdRequest={mediaProcessingMpdRequest}
-          mediaProcessingResources={mediaProcessingResources}
+          mediaQueue={mediaQueue}
           setMediaProcessingMode={setMediaProcessingMode}
           libraryMediaRequest={libraryMediaRequest}
         /> : <div role="status">此工具当前不可用，请从左侧选择其他工具。</div>}

@@ -57,7 +57,7 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
 
   const importOutputToLibrary = React.useCallback(async (
     outputPath: string,
-    targetFolder: { id: number; pathLabel: string },
+    targetFolder: { id: number; pathLabel: string; storageProvider?: string },
     stagingDirectory: string,
     delivery?: { isCurrent: () => boolean; onSettled: (imported: boolean) => void },
   ) => {
@@ -83,7 +83,10 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
         relativePath: fileInfo.name,
       })
       if (delivery && !delivery.isCurrent()) throw new Error(t('media.tool.importCancelled'))
-      const batch = uploadManager.createBatch([createUploadTaskInput(file, target)])
+      const batch = uploadManager.createBatch([{
+        ...createUploadTaskInput(file, target),
+        ...(targetFolder.storageProvider && { storageProvider: targetFolder.storageProvider, conflictPolicy: 'auto_rename' }),
+      }])
       queued = true
       releaseAfterStagedUpload(uploadManager, batch.taskIds[0], release)
       const terminal = await resolveUploadBatchTerminal(batch)

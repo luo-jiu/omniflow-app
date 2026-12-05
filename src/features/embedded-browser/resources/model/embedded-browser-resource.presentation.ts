@@ -100,18 +100,22 @@ export function createEmbeddedBrowserResourceSections(
   const sections: EmbeddedBrowserResourceSection[] = [
     { items: [], key: 'manifests', title: 'capture.section.manifests.title' },
     { items: [], key: 'playable-media', title: 'capture.section.playable.title' },
-    { items: [], key: 'other-media', title: 'capture.section.other.title' },
+    { items: [], key: 'media-files', title: 'capture.section.files.title' },
+    { items: [], key: 'media-segments', title: 'capture.section.segments.title' },
     { items: [], key: 'keys', title: 'capture.section.keys.title' },
     { items: [], key: 'init-segments', title: 'capture.section.init.title' },
-    { items: [], key: 'media-segments', title: 'capture.section.segments.title' },
+    { items: [], key: 'other-media', title: 'capture.section.other.title' },
+    { items: [], key: 'images', title: 'capture.section.images.title' },
   ]
-  const [manifests, buffered, other, keys, init, segments] = sections
+  const [manifests, buffered, files, segments, keys, init, other, images] = sections
   for (const resource of resources) {
     if (isManifestResource(resource)) manifests.items.push(resource)
     else if (isMseCapturedResource(resource)) buffered.items.push(resource)
     else if (isKeyResource(resource)) keys.items.push(resource)
     else if (isInitSegmentCandidate(resource)) init.items.push(resource)
     else if (isMediaSegmentCandidate(resource)) segments.items.push(resource)
+    else if (resource.kind === 'media') files.items.push(resource)
+    else if (resource.kind === 'image') images.items.push(resource)
     else other.items.push(resource)
   }
   if (manifests.items.length > 1) {

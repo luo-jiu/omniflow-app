@@ -3,11 +3,9 @@ import { useI18n } from '@/shared/i18n/react';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 
-import { pickDefaultHlsVariant, selectHlsAudioRendition } from '../../../../electron/service/embedded-browser/processing/hls-media-selection';
-import {
-  applyCatCatchHlsSegmentQueryToPlan as applyEmbeddedBrowserHlsSegmentQuery,
-  extractCatCatchHlsSegmentQueryDefault as extractEmbeddedBrowserHlsSegmentQueryDefault,
-} from '../../../../electron/service/embedded-browser/cat-catch-port/hls/segment-query';
+import { hlsFragmentSourceId, pickDefaultHlsVariant, projectHlsFragmentListTrack, selectHlsAudioRendition } from '../../../../electron/service/embedded-browser/processing/hls-media-selection';
+import type { HlsFragmentListTrack, HlsSelectionInspection } from '../../../../electron/service/embedded-browser/contracts/hls';
+import { applyCatCatchHlsSegmentQueryToPlan as applyEmbeddedBrowserHlsSegmentQuery } from '../../../../electron/service/embedded-browser/cat-catch-port/hls/segment-query';
 
 import {
   verifyHlsResourceKey,
@@ -33,7 +31,7 @@ import {
   type EmbeddedBrowserHlsKeyVerificationResult,
 } from '@/features/embedded-browser/resources/model/embedded-browser-hls-key-verifier';
 import { findHlsLiveOutput, getHlsOutput, rememberHlsOutput, setHlsLiveOutputPhase, subscribeHlsLiveOutputs, subscribeHlsLiveResults, takeHlsOutput } from './hls-retry-output';
-import { selectNewestMatchingHlsTaskProjection } from './hls-task-projection';
+import { projectHlsFragmentStates, selectNewestMatchingHlsTaskProjection } from './hls-task-projection';
 
 import { filterHlsRenditionsForVariant } from '../hls-rendition-groups';
 import type { ToolWorkspaceMediaHlsRequest } from '../types';
@@ -50,6 +48,7 @@ export type HlsTaskLogEntry = {
 };
 
 export type HlsTaskStatus = {
+  canRetry?: boolean;
   canRetryLiveExport?: boolean;
   bytesReceived?: number;
   bytesTotal?: number;
@@ -59,6 +58,8 @@ export type HlsTaskStatus = {
   etaSeconds?: number;
   ffmpegSpeedText?: string;
   failedFragments?: number[];
+  fragmentStates?: string;
+  fragmentLayout?: EmbeddedBrowserHlsTaskProjection['fragmentLayout'];
   lastOutputPath?: string;
   logs: HlsTaskLogEntry[];
   mode?: 'direct-manifest' | 'local-plan';
@@ -71,6 +72,11 @@ export type HlsTaskStatus = {
 };
 
 export type HlsLiveRecordingState = 'idle' | 'starting' | 'recording' | 'stopping';
+
+export type HlsFragmentList = {
+  state: 'idle' | 'ready' | 'loading' | 'error' | 'unavailable';
+  tracks: HlsFragmentListTrack[];
+};
 
 export type HlsVariantOption = {
   label: string;
@@ -253,7 +259,6 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
   const [verifyingHlsKey, setVerifyingHlsKey] = React.useState(false);
   const [hlsManualKeyDraft, setHlsManualKeyDraft] = React.useState('');
   const [hlsSegmentQueryDraft, setHlsSegmentQueryDraft] = React.useState('');
-  const [hlsSegmentQueryEnabled, setHlsSegmentQueryEnabled] = React.useState(false);
   const [selectedHlsVariantUrl, setSelectedHlsVariantUrl] = React.useState('');
   const [selectedHlsAudioRenditionUrl, setSelectedHlsAudioRenditionUrl] = React.useState('');
   const [selectedHlsSubtitleRenditionUrl, setSelectedHlsSubtitleRenditionUrl] = React.useState('');
@@ -294,7 +299,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     return /^(?:0x)?[0-9a-f]{32}$/i.test(normalizedDraft) ? 'hex' : 'base64';
   }, [hlsManualKeyDraft]);
   const hlsManualKeyInvalid = Boolean(String(hlsManualKeyDraft || '').trim()) && !normalizedHlsManualKey;
-  const hlsSegmentQuery = hlsSegmentQueryEnabled ? hlsSegmentQueryDraft : null;
+  const hlsSegmentQuery = hlsSegmentQueryDraft.trim() || undefined;
   const hlsAes128KeyCount = React.useMemo(() => (
     hlsRequest?.plan.keys.filter((key) => String(key.method || '').toUpperCase() === 'AES-128').length || 0
   ), [hlsRequest]);
@@ -329,26 +334,38 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     return hlsRequest?.plan.variants.find((variant) => variant.url === selectedHlsVariantUrl) || null;
   }, [hlsRequest, selectedHlsVariantUrl]);
   const hlsEffectiveVariant = hlsSelectedVariant || hlsDefaultVariant;
+  const [inspectionAttempt, setInspectionAttempt] = React.useState(0);
   const [checkedSelection, setCheckedSelection] = React.useState<{
-    request: ToolWorkspaceMediaHlsRequest; variantUrl?: string; audioUrl: string; isLive: boolean | null; durationSeconds?: number;
+    request: ToolWorkspaceMediaHlsRequest; variantUrl: string; audioUrl: string; attempt: number; result: HlsSelectionInspection;
   } | null>(null);
   const variantUrl = hlsEffectiveVariant?.url;
   const isMaster = Boolean(hlsRequest?.plan.isMaster);
-  const hasCheckedSelection = checkedSelection?.request === hlsRequest && checkedSelection?.variantUrl === variantUrl
-    && checkedSelection?.audioUrl === selectedHlsAudioRenditionUrl;
-  const isLive = live ? true : isMaster ? (hasCheckedSelection ? checkedSelection?.isLive : undefined) : hlsRequest?.plan.isLive;
+  const canInspectSelection = Boolean(isMaster && hlsRequest && /^https?:\/\//i.test(hlsRequest.resource.url) && variantUrl);
+  const inspection = checkedSelection?.request === hlsRequest && checkedSelection?.variantUrl === variantUrl
+    && checkedSelection?.audioUrl === selectedHlsAudioRenditionUrl && checkedSelection.attempt === inspectionAttempt
+    ? checkedSelection.result : undefined;
+  const isLive = live ? true : isMaster ? (inspection ? inspection.isLive ?? null : undefined) : hlsRequest?.plan.isLive;
+  const fragmentList = React.useMemo<HlsFragmentList>(() => {
+    if (!hlsRequest) return { state: 'idle', tracks: [] };
+    if (!isMaster) return { state: 'ready', tracks: [projectHlsFragmentListTrack('primary', hlsRequest.plan)] };
+    if (!canInspectSelection) return { state: 'unavailable', tracks: [] };
+    if (!inspection) return { state: 'loading', tracks: [] };
+    if (!inspection.tracks || inspection.error) return { state: 'error', tracks: [] };
+    return { state: 'ready', tracks: inspection.tracks };
+  }, [hlsRequest, isMaster, canInspectSelection, inspection]);
   React.useEffect(() => {
-    if (!hlsRequest || !isMaster || !variantUrl || !/^https?:\/\//i.test(hlsRequest.resource.url)) return;
+    if (!hlsRequest || !canInspectSelection || !variantUrl) return;
     let disposed = false;
+    const selection = { request: hlsRequest, variantUrl, audioUrl: selectedHlsAudioRenditionUrl, attempt: inspectionAttempt };
     void inspectEmbeddedBrowserHlsSelection(hlsRequest.resource.tabId, {
       resourceId: hlsRequest.resource.id, variantUrl, audioRenditionUrl: selectedHlsAudioRenditionUrl || undefined,
     }).then(result => {
-      if (!disposed) setCheckedSelection({ request: hlsRequest, variantUrl, audioUrl: selectedHlsAudioRenditionUrl, durationSeconds: result.durationSeconds, isLive: result.isLive ?? null });
+      if (!disposed) setCheckedSelection({ ...selection, result });
     }).catch(() => {
-      if (!disposed) setCheckedSelection({ request: hlsRequest, variantUrl, audioUrl: selectedHlsAudioRenditionUrl, isLive: null });
+      if (!disposed) setCheckedSelection({ ...selection, result: {} });
     });
     return () => { disposed = true; };
-  }, [hlsRequest, isMaster, selectedHlsAudioRenditionUrl, variantUrl]);
+  }, [hlsRequest, canInspectSelection, selectedHlsAudioRenditionUrl, variantUrl, inspectionAttempt]);
   const hlsAudioRenditionOptions = React.useMemo<HlsRenditionOption[]>(() => (
     filterHlsRenditionsForVariant(hlsAudioRenditions, hlsEffectiveVariant, 'AUDIO')
       .filter((rendition) => Boolean(rendition.url))
@@ -378,6 +395,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     ...(hlsRequest?.plan.variants || []).map(variant => variant.url),
     ...(hlsRequest?.plan.renditions || []).map(rendition => rendition.url),
   ].map(value => String(value || '').trim()).filter(Boolean))), [hlsRequest]);
+  const hlsManifestSourceIds = React.useMemo(() => new Set(hlsTaskManifestUrls.map(hlsFragmentSourceId)), [hlsTaskManifestUrls]);
   const hlsCanSelectVariant = Boolean(
     hlsRequest?.plan.isMaster
     && /^https?:\/\//i.test(hlsRequest?.plan.manifestUrl || '')
@@ -404,8 +422,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
   );
   React.useEffect(() => {
     setHlsManualKeyDraft('');
-    setHlsSegmentQueryDraft(extractEmbeddedBrowserHlsSegmentQueryDefault(hlsRequest?.plan.manifestUrl || '') || '');
-    setHlsSegmentQueryEnabled(false);
+    setHlsSegmentQueryDraft('');
     const recording = findHlsLiveOutput(tabId, resourceId);
     setSelectedHlsVariantUrl(recording?.selectedVariantUrl || hlsRequest?.selection?.variantUrl || '');
     setSelectedHlsAudioRenditionUrl(recording?.selectedAudioUrl || hlsRequest?.selection?.audioRenditionUrl || '');
@@ -480,6 +497,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         !item.requestId?.startsWith('hls-live-') || item.requestId === recording?.requestId), {
         afterRevision: activeHlsTaskRevisionRef.current,
         manifestUrls: hlsTaskManifestUrls,
+        manifestSourceIds: hlsManifestSourceIds,
         requestId: requestId || undefined,
         tabId: hlsRequest.resource.tabId,
       });
@@ -506,12 +524,15 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
           )
           : previous.logs;
         return {
+          canRetry: payload.canRetry,
           bytesReceived: payload.bytesReceived ?? (payload.status === 'running' ? previous.bytesReceived : undefined),
           bytesTotal: payload.bytesTotal ?? (payload.status === 'running' ? previous.bytesTotal : undefined),
           completedFragments: payload.completedFragments ?? previous.completedFragments,
           durationSeconds: payload.durationSeconds ?? previous.durationSeconds,
           error: payload.status === 'error' ? payload.error : undefined,
           etaSeconds: payload.etaSeconds ?? (payload.status === 'running' ? previous.etaSeconds : undefined),
+          fragmentStates: payload.fragmentStates,
+          fragmentLayout: payload.fragmentLayout,
           ffmpegSpeedText: payload.ffmpegSpeedText ?? (payload.stage === 'ffmpeg' && payload.status === 'running' ? previous.ffmpegSpeedText : undefined),
           failedFragments: payload.status === 'error'
             ? (payload.failedFragments ?? previous.failedFragments)
@@ -540,11 +561,11 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       disposed = true;
       unsubscribe();
     };
-  }, [hlsRequest, hlsTaskManifestUrls, isLive]);
+  }, [hlsRequest, hlsTaskManifestUrls, hlsManifestSourceIds, isLive]);
 
   const handleSaveHls = React.useCallback(async () => {
     if (!hlsRequest) {
-      Toast.warning(t('media.hls.openHint'));
+      Toast.warning(t('media.hls.empty'));
       return;
     }
     if (isLive) {
@@ -559,7 +580,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       Toast.warning(t('capture.hls.dualAdvanced'));
       return;
     }
-    let effectivePlan = applyEmbeddedBrowserHlsSegmentQuery(hlsRequest.plan, hlsSegmentQuery);
+    let effectivePlan = applyEmbeddedBrowserHlsSegmentQuery(hlsRequest.plan, hlsSegmentQuery ?? null);
     if (hlsCanTuneLocalDownloader && (hlsUsingCustomThreadCount || hlsUsingFragmentRange)) {
       const slicedPlanResult = createHlsPlanSlice(effectivePlan, {
         endFragment: normalizedHlsRangeEnd,
@@ -614,10 +635,10 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
             stage: 'preparing',
             text: t('media.hls.selectedAudio', { label: hlsSelectedAudioRendition?.name || hlsSelectedAudioRendition?.language || selectedHlsAudioRenditionUrl }),
           })] : []),
-          ...(hlsSegmentQueryEnabled || hlsUsingCustomThreadCount || hlsUsingFragmentRange ? [createHlsTaskLogEntry({
+          ...(hlsSegmentQuery || hlsUsingCustomThreadCount || hlsUsingFragmentRange ? [createHlsTaskLogEntry({
             mode: 'local-plan',
             stage: 'preparing',
-            text: hlsSegmentQueryEnabled
+            text: hlsSegmentQuery
               ? t('media.hls.replaceQuery')
               : t('media.hls.controls', { threads: normalizedHlsThreadCount, first: normalizedHlsRangeStart, last: normalizedHlsRangeEnd }),
           })] : []),
@@ -655,7 +676,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
             ...outputOptions,
             audioRenditionUrl: selectedHlsAudioRenditionUrl || undefined,
             manualKeyBase64: normalizedHlsManualKey || undefined,
-            segmentQuery: hlsSegmentQuery ?? undefined,
+            segmentQuery: hlsSegmentQuery,
             variantUrl: selectedHlsVariantUrl || undefined,
           })
         : await downloadEmbeddedBrowserHlsPlan(hlsRequest.resource.tabId, {
@@ -722,7 +743,6 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     hlsManualKeyInvalid,
     hlsRequest,
     hlsSegmentQuery,
-    hlsSegmentQueryEnabled,
     hlsSelectedAudioRendition,
     hlsSelectedVariantLabel,
     hlsUsingCustomThreadCount,
@@ -765,20 +785,21 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     }
   }, [Toast, hlsRequest, outputDirectoryPath, selectedHlsSubtitleRenditionUrl, t]);
 
-  const handleRetryFailedHls = React.useCallback(async () => {
+  const handleRetryFailedHls = React.useCallback(async (fragmentNumber?: number) => {
     if (!hlsRequest) {
-      Toast.warning(t('media.hls.openHint'));
+      Toast.warning(t('media.hls.empty'));
       return;
     }
     if (hlsTaskStatus.mode !== 'local-plan' || hlsTaskStatus.state !== 'error' || !hlsTaskStatus.requestId) {
-      void handleSaveHls();
+      if (fragmentNumber === undefined) void handleSaveHls();
       return;
     }
     if (!hlsTaskStatus.failedFragments?.length) {
-      void handleSaveHls();
+      if (fragmentNumber === undefined) void handleSaveHls();
       return;
     }
 
+    if (fragmentNumber !== undefined && !hlsTaskStatus.failedFragments.includes(fragmentNumber)) return;
     const { tabId } = hlsRequest.resource;
     const { requestId } = hlsTaskStatus;
     const outputTarget = getHlsOutput(tabId, requestId);
@@ -791,7 +812,6 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     setSavingHls(true);
     try {
       activeHlsTaskRequestIdRef.current = hlsTaskStatus.requestId;
-      activeHlsTaskManifestUrlRef.current = hlsRequest.plan.manifestUrl;
       setHlsTaskStatus((previous) => ({
         ...previous,
         error: undefined,
@@ -800,7 +820,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
           level: 'info',
           mode: 'local-plan',
           stage: 'downloading-fragments',
-          text: t('media.hls.retrying', { count: previous.failedFragments?.length || 0 }),
+          text: t('media.hls.retrying', { count: fragmentNumber !== undefined ? 1 : previous.failedFragments?.length || 0 }),
         })),
         processedSeconds: undefined,
         stage: 'downloading-fragments',
@@ -808,14 +828,23 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       }));
 
       const result = await retryEmbeddedBrowserHlsPlanFailed(hlsRequest.resource.tabId, {
-        requestId: hlsTaskStatus.requestId,
+        requestId,
+        onlyFailedFragments: true,
+        ...(fragmentNumber !== undefined ? { fragmentNumber } : {}),
       });
       if (result?.cancelled || (!result?.outputPath && !result?.failedFragments?.length)) {
         await takeHlsOutput(tabId, requestId)?.cleanupOutputDirectory();
       }
       if (result?.cancelled) {
-        setHlsTaskStatus(previous => ({ ...previous, state: 'idle', failedFragments: undefined }));
+        setHlsTaskStatus(previous => previous.requestId !== requestId ? previous : { ...previous, state: 'idle', failedFragments: undefined });
         return;
+      }
+      if (result?.failedFragments?.length) {
+        setHlsTaskStatus(previous => previous.requestId !== requestId ? previous : ({
+          ...previous, canRetry: true, failedFragments: result.failedFragments,
+          error: result.error ?? previous.error, state: 'error', stage: 'error',
+        }));
+        if (result.remainingOnly) return;
       }
       if (!result?.outputPath) {
         throw new Error(result?.error || t('media.tool.noOutput'));
@@ -823,7 +852,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       takeHlsOutput(tabId, requestId);
       await outputTarget.persistOutput(result.outputPath);
     } catch (error: any) {
-      setHlsTaskStatus((previous) => ({
+      setHlsTaskStatus((previous) => previous.requestId !== requestId ? previous : ({
         ...previous,
         bytesReceived: undefined,
         bytesTotal: undefined,
@@ -892,7 +921,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         audioRenditionUrl: !track && audioUrl !== manifestUrl ? audioUrl : undefined,
         manualKeyBase64: normalizedHlsManualKey || undefined,
         outputDirectoryPath: output.outputDirectoryPath,
-        segmentQuery: hlsSegmentQueryEnabled ? hlsSegmentQueryDraft : undefined,
+        segmentQuery: hlsSegmentQuery,
         suggestedFileName: track ? fileName.replace(/\.mp4$/, `-${track}.mp4`) : fileName,
         suggestedThreadCount: hlsCanTuneLocalDownloader ? normalizedHlsThreadCount : hlsRequest.plan.suggestedThreadCount,
         useSystemSaveDialog: false,
@@ -912,8 +941,8 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
         Toast.error(message);
       }
     }
-  }, [Toast, t, createOutputTargetSnapshot, hlsCanTuneLocalDownloader, hlsManualKeyInvalid, hlsRequest, hlsSegmentQueryDraft,
-    hlsSegmentQueryEnabled, hlsSelectedAudioRendition, isLive, normalizedHlsManualKey, normalizedHlsThreadCount,
+  }, [Toast, t, createOutputTargetSnapshot, hlsCanTuneLocalDownloader, hlsManualKeyInvalid, hlsRequest, hlsSegmentQuery,
+    hlsSelectedAudioRendition, isLive, normalizedHlsManualKey, normalizedHlsThreadCount,
     onCleanupOutputDirectory, onPersistOutput, outputDirectoryPath, resolveOutputDirectoryPath, selectedHlsAudioRenditionUrl,
     selectedHlsVariantUrl, variantUrl]);
 
@@ -972,7 +1001,7 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
 
   const handleVerifyHlsKey = React.useCallback(async () => {
     if (!hlsRequest) {
-      Toast.warning(t('media.hls.openHint'));
+      Toast.warning(t('media.hls.empty'));
       return;
     }
     const verificationToken = `${hlsRequest.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1014,10 +1043,41 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     }
   }, [Toast, hlsRequest, locale, normalizedHlsManualKey, t]);
 
+  const displayedStatus: HlsTaskStatus = live ? {
+    ...hlsTaskStatus, requestId: live.requestId, canRetryLiveExport: live.phase === 'export-error',
+    state: live.phase === 'export-error' ? 'error' : 'running',
+    error: live.error,
+  } : hlsTaskStatus;
+
+  const fragmentProgress = !isLive && hlsTaskStatus.mode === 'local-plan' && hlsTaskStatus.state !== 'idle'
+    ? projectHlsFragmentStates(fragmentList.tracks, hlsTaskStatus.fragmentLayout, hlsTaskStatus.fragmentStates)
+    : undefined;
+  const hasRetryTarget = React.useSyncExternalStore(subscribeHlsLiveOutputs, () =>
+    Boolean(tabId && hlsTaskStatus.requestId && getHlsOutput(tabId, hlsTaskStatus.requestId)));
+  const sameTracks = !hlsTaskStatus.fragmentLayout?.length || (
+    hlsTaskStatus.fragmentLayout.length === fragmentList.tracks.length
+    && hlsTaskStatus.fragmentLayout.every(entry => fragmentList.tracks.some(track => track.kind === entry.kind && track.sourceId === entry.sourceId))
+  );
+  const canRetryFailedFragments = !isLive && !savingHls && sameTracks && hasRetryTarget
+    && hlsTaskStatus.state === 'error' && hlsTaskStatus.mode === 'local-plan'
+    && hlsTaskStatus.canRetry !== false && Boolean(hlsTaskStatus.failedFragments?.length);
+  function retryFragment(kind: HlsFragmentListTrack['kind'], index: number) {
+    if (!canRetryFailedFragments || !Number.isSafeInteger(index) || index < 0) return;
+    const track = kind === 'audio' ? fragmentProgress?.audio : fragmentProgress;
+    if (track?.states[index - track.firstIndex] !== '3') return;
+    const audioOffset = kind === 'audio' ? hlsTaskStatus.fragmentLayout?.find(entry => entry.kind === 'primary')?.count : 0;
+    if (audioOffset !== undefined) void handleRetryFailedHls(index + 1 + audioOffset);
+  }
+
   return {
     isLive,
-    durationSeconds: isMaster ? (hasCheckedSelection ? checkedSelection?.durationSeconds ?? 0 : 0) : hlsRequest?.plan.durationSeconds ?? 0,
-    checkingSelection: Boolean(isMaster && hlsRequest && /^https?:\/\//i.test(hlsRequest.resource.url) && variantUrl && isLive === undefined),
+    configurationLocked: hlsLiveRecordingState !== 'idle' || savingHls
+      || displayedStatus.state === 'running' || Boolean(displayedStatus.canRetryLiveExport),
+    durationSeconds: isMaster ? inspection?.durationSeconds ?? 0 : hlsRequest?.plan.durationSeconds ?? 0,
+    checkingSelection: canInspectSelection && isLive === undefined,
+    fragmentList,
+    fragmentProgress,
+    canRetryFailedFragments,
     canSelectVariant: hlsCanSelectVariant,
     canTuneLocalDownloader: hlsCanTuneLocalDownloader,
     hlsAes128KeyCount,
@@ -1031,17 +1091,12 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     hlsRangeStart: normalizedHlsRangeStart,
     hlsRequest,
     hlsSegmentQueryDraft,
-    hlsSegmentQueryEnabled,
     hlsSelectedVariant: hlsEffectiveVariant,
     hlsSelectedVariantLabel,
     hlsSelectedAudioRendition,
     hlsSelectedSubtitleRendition,
     hlsSubtitleRenditionOptions,
-    hlsTaskStatus: live ? {
-      ...hlsTaskStatus, requestId: live.requestId, canRetryLiveExport: live.phase === 'export-error',
-      state: live.phase === 'export-error' ? 'error' as const : 'running' as const,
-      error: live.error,
-    } : hlsTaskStatus,
+    hlsTaskStatus: displayedStatus,
     hlsThreadCount: normalizedHlsThreadCount,
     hlsUsingFragmentRange,
     hlsVariantOptions,
@@ -1052,10 +1107,13 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
     selectedHlsVariantUrl,
     verifyingHlsKey,
     handlers: {
+      onRefreshFragmentList: () => setInspectionAttempt(attempt => attempt + 1),
       onStartLiveRecording: (track?: 'video' | 'audio') => void handleStartLiveRecording(track),
       onStopLiveRecording: () => void handleStopLiveRecording(),
       onDiscardLiveRecording: () => void handleDiscardLiveRecording(),
       onDownloadSelectedSubtitle: () => void handleDownloadSelectedSubtitle(),
+      onRetryFragment: retryFragment,
+      onRetryAllFailed: () => { if (canRetryFailedFragments) void handleRetryFailedHls(); },
       onRetryFailed: () => void (
         hlsTaskStatus.state === 'error'
           ? handleRetryFailedHls()
@@ -1066,7 +1124,6 @@ export function useHlsDownloadTask(input: UseHlsDownloadTaskInput) {
       onSetSelectedHlsSubtitleRenditionUrl: setSelectedHlsSubtitleRenditionUrl,
       onSetHlsManualKeyDraft: setHlsManualKeyDraft,
       onSetHlsSegmentQueryDraft: setHlsSegmentQueryDraft,
-      onSetHlsSegmentQueryEnabled: setHlsSegmentQueryEnabled,
       onSetHlsRangeEnd: (value: number) => setHlsRangeEndDraft(Number(value || 1)),
       onSetHlsRangeStart: (value: number) => setHlsRangeStartDraft(Number(value || 1)),
       onSetHlsThreadCount: (value: number) => setHlsThreadCountDraft(Number(value || 1)),

@@ -1,7 +1,7 @@
 import React from 'react';
 import styled from 'styled-components';
 import { Button } from '@douyinfe/semi-ui';
-import OutlineIcon from '@/components/ui/outline-icon';
+import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
 import { useI18n } from '@/shared/i18n/react';
 import type { FfmpegRuntimeStatus } from '@/shared/media-ffmpeg';
 
@@ -14,7 +14,10 @@ const Controls = styled.div`
   color: var(--app-text-muted);
   font-size: 12px;
   .runtime-label { display: inline-flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
-  .runtime-ready { color: var(--app-text); }
+  .runtime-label[data-icon="check"] { color: var(--app-text); }
+  .runtime-label[data-icon="check"] > .app-outline-icon { color: var(--app-success-text); }
+  .runtime-label[data-icon="circle-x"] > .app-outline-icon { color: var(--app-danger-text); }
+  .runtime-action.semi-button { border-radius: var(--app-radius-medium); }
   [role="alert"] { flex-basis: 100%; color: var(--app-danger-text); }
 `;
 
@@ -58,15 +61,21 @@ export default function FfmpegStatus({ onAvailabilityChange }: { onAvailabilityC
 
   const installing = busy === 'install' || status?.installing;
   const probeMissing = Boolean(status?.executable && !status.ffprobe);
-  const label = installing ? t('media.ffmpeg.installing')
-    : status?.executable ? `FFmpeg ${status.executable.version}`
-    : busy ? t('media.ffmpeg.checking') : status ? t('media.ffmpeg.missing') : 'FFmpeg';
+  let icon: OutlineIconName = 'alert';
+  let label = 'FFmpeg';
+  if (installing || busy) {
+    icon = 'loading';
+    label = t(installing ? 'media.ffmpeg.installing' : 'media.ffmpeg.checking');
+  } else if (status) {
+    icon = status.executable ? 'check' : 'circle-x';
+    label = status.executable ? `FFmpeg ${status.executable.version}` : t('media.ffmpeg.missing');
+  }
   const openDownloads = () => void window.electronAPI.openFfmpegDownloadPage().catch(() => setError('download'));
 
   return <Controls>
-    <span role="status" className={`runtime-label ${status?.executable ? 'runtime-ready' : ''}`}
+    <span role="status" className="runtime-label" data-icon={icon}
       title={[status?.executable?.path, status?.ffprobe && `FFprobe ${status.ffprobe.version} · ${status.ffprobe.path}`].filter(Boolean).join('\n') || undefined}>
-      <OutlineIcon name={status?.executable ? 'check' : 'terminal'} />{label}
+      <OutlineIcon name={icon} />{label}
     </span>
     <Button theme="borderless" size="small" disabled={Boolean(busy || installing)}
       icon={<OutlineIcon name="refresh" />} title={t('media.ffmpeg.check')} aria-label={t('media.ffmpeg.check')}
@@ -74,11 +83,11 @@ export default function FfmpegStatus({ onAvailabilityChange }: { onAvailabilityC
     {probeMissing && !installing && <span>{t('media.ffmpeg.probeMissing')}</span>}
     {status && (!status.executable || probeMissing) && !installing && (
       status.installer === 'homebrew'
-        ? <Button size="small" disabled={Boolean(busy)} onClick={() => void run('install')}>{t('media.ffmpeg.install')}</Button>
-        : <Button size="small" onClick={openDownloads}>{t('media.ffmpeg.download')}</Button>
+        ? <Button className="runtime-action" size="small" disabled={Boolean(busy)} onClick={() => void run('install')}>{t('media.ffmpeg.install')}</Button>
+        : <Button className="runtime-action" size="small" onClick={openDownloads}>{t('media.ffmpeg.download')}</Button>
     )}
     {error && <span role="alert">{t(error === 'install' ? 'media.ffmpeg.installError' : error === 'download' ? 'media.ffmpeg.downloadError' : 'media.ffmpeg.checkError')}
-      {error === 'install' && <Button size="small" theme="borderless" onClick={openDownloads}>{t('media.ffmpeg.download')}</Button>}
+      {error === 'install' && <Button className="runtime-action" size="small" theme="borderless" onClick={openDownloads}>{t('media.ffmpeg.download')}</Button>}
     </span>}
   </Controls>;
 }

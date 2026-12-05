@@ -1,3 +1,4 @@
+import { capturedInputs, useMediaProcessingQueue } from '@/features/tool-workspace/media-processing-queue';
 import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -61,6 +62,7 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
   const [downloadButton, setDownloadButton] = React.useState<HTMLSpanElement | null>(null);
   const [capturePickerOpen, setCapturePickerOpen] = React.useState(false);
   const [picker, setPicker] = React.useState<string | null>(null);
+  const mediaQueue = useMediaProcessingQueue();
   const [processing, setProcessing] = React.useState<ToolWorkspaceMediaRequest | null>(null);
   const bookmark = useBrowserToolbarBookmark(tab?.url ?? '', bookmarkBar.bookmarks);
   React.useLayoutEffect(() => {
@@ -89,7 +91,8 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
               <OutlineIcon name="back" />
             </button>
           </ContentToolbar>
-          <ToolWorkspace libraryId={libraryId} rootNodeId={rootNodeId} selectedTreeNode={null} mediaProcessingRequest={processing} />
+          <ToolWorkspace mediaQueue={mediaQueue} libraryId={libraryId} rootNodeId={rootNodeId} selectedTreeNode={null}
+            mediaProcessingRequest={processing} onRefreshDirectory={onRefreshDirectory} />
         </> : <>
           <BrowserNavigationBar tab={tab} input={input} onInput={setInput} onEditingChange={onEditingChange}
             siteInfo={tab?.url && <BrowserSiteInfoButton tabId={tab.id} url={tab.url} title={getBrowserContentTitle(tab)}
@@ -114,7 +117,10 @@ export default function AuxiliaryBrowserWindow({ target, windowId, libraryId, ro
               onResize={next => { setWidth(next); saveBrowserResourcePanelWidth(libraryId, next); }}
               onOpenHlsDownloadWorkspace={(resource, manifest, plan, selection) => setProcessing({ kind: 'hls-download', id: Date.now(), resource, manifest, plan, selection })}
               onOpenMpdDownloadWorkspace={(resource, manifest, plan) => setProcessing({ kind: 'mpd-download', id: Date.now(), resource, manifest, plan })}
-              onOpenMediaProcessing={resources => setProcessing({ kind: 'resources', id: Date.now(), resources })} />}
+              onOpenMediaProcessing={resources => {
+                mediaQueue.dispatch({ type: 'add', inputs: capturedInputs(resources) });
+                setProcessing({ kind: 'resources', id: Date.now() });
+              }} />}
           </BrowserWorkspace>
           <BrowserWorkspaceDownloads key={tab?.id} libraryId={libraryId} preferenceKey={downloadPreferenceKey}
             buttonHost={downloadButton} host={host} pickerId={picker} onPickerChange={setPicker} onReveal={onRevealDownload} />

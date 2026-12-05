@@ -108,13 +108,14 @@ function getSameNameDedupeKey(resource: EmbeddedBrowserCapturedResource) {
 
 const SECTION_PAGE_SIZE = 16;
 
-function ResourceSection({ section, children, compact, initiallyCollapsed }: {
-  compact: boolean;
+function ResourceSection({ section, children, initiallyCollapsed }: {
   initiallyCollapsed: boolean;
   section: EmbeddedBrowserResourceSection;
   children: (resource: EmbeddedBrowserCapturedResource) => React.ReactNode;
 }) {
   const { locale, t } = useI18n();
+  const headingId = React.useId();
+  const countId = headingId + '-count';
   const [userCollapsed, setUserCollapsed] = React.useState<boolean | null>(null);
   const collapsed = userCollapsed ?? initiallyCollapsed;
   const [requestedPage, setRequestedPage] = React.useState(0);
@@ -136,19 +137,17 @@ function ResourceSection({ section, children, compact, initiallyCollapsed }: {
   }
 
   return (
-    <div className="resource-section" ref={sectionElement}>
-      {(!compact || lastPage > 0) && <div className={lastPage > 0 ? 'resource-section-header is-paged' : 'resource-section-header'}>
+    <div className="resource-section" ref={sectionElement} role="group" aria-labelledby={headingId}>
+      <div className={lastPage > 0 ? 'resource-section-header is-paged' : 'resource-section-header'}>
         <div className="resource-section-title-row">
-          {compact ? <span className="resource-section-title">{title}</span> : (
-            <button type="button" className="resource-section-disclosure" aria-expanded={!collapsed}
-              onClick={() => setUserCollapsed(!collapsed)}>
-              <OutlineIcon name={collapsed ? 'chevron-right' : 'chevron-down'} inheritColor />
-              {title}
-            </button>
-          )}
+          <button type="button" id={headingId} className="resource-section-disclosure" aria-expanded={!collapsed}
+            aria-describedby={countId} onClick={() => setUserCollapsed(!collapsed)}>
+            <OutlineIcon name={collapsed ? 'chevron-right' : 'chevron-down'} inheritColor />
+            {title}
+          </button>
           {!collapsed && lastPage > 0 ? (
             <div className="resource-section-paging">
-              <span aria-live="polite">{t('capture.section.range', { start: start + 1, end, total })}</span>
+              <span id={countId} aria-live="polite">{t('capture.section.range', { start: start + 1, end, total })}</span>
               <button type="button" className="resource-card-btn" disabled={page === 0}
                 title={t('capture.section.previous', { section: title })} aria-label={t('capture.section.previous', { section: title })}
                 onClick={() => changePage(page - 1)}><OutlineIcon name="chevron-left" inheritColor /></button>
@@ -156,9 +155,9 @@ function ResourceSection({ section, children, compact, initiallyCollapsed }: {
                 title={t('capture.section.next', { section: title })} aria-label={t('capture.section.next', { section: title })}
                 onClick={() => changePage(page + 1)}><OutlineIcon name="chevron-right" inheritColor /></button>
             </div>
-          ) : <div className="resource-section-count">{getNumberFormatter(locale).format(total)}</div>}
+          ) : <div id={countId} className="resource-section-count">{getNumberFormatter(locale).format(total)}</div>}
         </div>
-      </div>}
+      </div>
       {!collapsed && section.items.slice(start, end).map(children)}
     </div>
   );
@@ -567,7 +566,6 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       ) : (
         resourceSections.map((section) => (
           <ResourceSection key={JSON.stringify([activeTabId, pageScope, section.key])} section={section}
-            compact={section.key === 'manifests' || section.key === 'other-media'}
             initiallyCollapsed={hasManifest && ['keys', 'init-segments', 'media-segments'].includes(section.key)}>
             {resource => (
               <EmbeddedBrowserResourceCard

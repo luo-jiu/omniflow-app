@@ -9,6 +9,9 @@ export function formatCaptureProcessingError(message: string | undefined, locale
   if (message === 'M4S_FFPROBE_REQUIRED') return getTranslator(locale)('capture.merge.probeRequired');
   if (message === 'M4S_TRACKS_UNMATCHED') return getTranslator(locale)('capture.merge.tracksUnmatched');
   if (message === 'NETWORK_TRACK_INCOMPLETE') return getTranslator(locale)('capture.merge.incomplete');
+  if (message === 'NETWORK_TRACK_REQUEST_BLOCKED') return getTranslator(locale)('capture.merge.requestBlocked');
+  if (message === 'MEDIA_AUDIO_TRACK_MISSING') return getTranslator(locale)('media.capture.missingAudio');
+  if (message === 'MEDIA_VIDEO_TRACK_MISSING') return getTranslator(locale)('media.capture.missingVideo');
   return (locale === 'zh-CN' && message) || fallback;
 }
 

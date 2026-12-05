@@ -30,6 +30,19 @@ describe('captured resource list', () => {
     expect(createEmbeddedBrowserResourceSections(items)[0].items).toEqual([items[3], items[1], items[0], items[2]])
   })
 
+  it('keeps network tracks ahead of page assets regardless of when images arrive', () => {
+    const poster = resource('poster.webp', { kind: 'image' })
+    const audio = resource('43678044001-30232.m4s', { ext: 'm4s' })
+    const video = resource('43678044001-100028.m4s', { ext: 'm4s' })
+    const avatar = resource('man.png', { kind: 'image' })
+    expect(createEmbeddedBrowserResourceSections([poster, audio, video, avatar]).map(section => section.items))
+      .toEqual([[audio, video], [poster, avatar]])
+    const movie = resource('movie.mp4')
+    const manifest = resource('index.m3u8', { kind: 'manifest' })
+    expect(createEmbeddedBrowserResourceSections([avatar, audio, movie, poster, manifest, video]).map(section => section.items))
+      .toEqual([[manifest], [movie], [audio, video], [avatar, poster]])
+  })
+
   it('keeps player groups in discovery order even when a later player has a lower opaque id', () => {
     const video = track('v', 'video', 'z')
     const audio = track('a', 'audio', 'z')

@@ -309,12 +309,6 @@ const PanelShell = styled.aside`
     gap: 5px;
   }
 
-  .resource-section-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--app-text);
-  }
-
   .resource-section-count {
     font-size: 10px;
     line-height: 1;

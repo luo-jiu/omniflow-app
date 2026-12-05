@@ -1,3 +1,4 @@
+import { capturedInputs, useMediaProcessingQueue } from '@/features/tool-workspace/media-processing-queue';
 import type { HlsMediaSelection } from '../../../../electron/service/embedded-browser/processing/hls-media-selection';
 import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
 import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
@@ -331,6 +332,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const mainGroup = workspace.layout.windows.main.tabs.find(group => group.id === workspace.layout.windows.main.activeId);
   const mainContentId = mainGroup ? focusedContent(mainGroup) : null;
 
+  const mediaQueue = useMediaProcessingQueue();
+  const { dispatch: dispatchMediaQueue } = mediaQueue;
   const [mediaProcessingRequest, setMediaProcessingRequest] = React.useState<ToolWorkspaceMediaRequest | null>(null);
   const [libraryMediaProcessingRequest, setLibraryMediaProcessingRequest] = React.useState<ToolWorkspaceLibraryMediaRequest | null>(null);
   const [videoWideModeActive, setVideoWideModeActive] = React.useState(false);
@@ -1210,15 +1213,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (!resources.length) {
       return;
     }
-    setMediaProcessingRequest({
-      id: Date.now(),
-      kind: 'resources',
-      resources,
-    });
+    dispatchMediaQueue({ type: 'add', inputs: capturedInputs(resources) });
+    setMediaProcessingRequest({ id: Date.now(), kind: 'resources' });
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
     void window.electronEmbeddedBrowser.deactivate();
-  }, []);
+  }, [dispatchMediaQueue]);
 
   const openLibraryMediaProcessingWorkspace = React.useCallback((node: SelectedTreeNode) => {
     setLibraryMediaProcessingRequest({
@@ -2069,6 +2069,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 selectedNodeIds={selectedTreeNodeIds}
                 libraryMediaProcessingRequest={libraryMediaProcessingRequest}
                 libraryId={libraryId}
+                mediaQueue={mediaQueue}
                 mediaProcessingRequest={mediaProcessingRequest}
                 onRefreshDirectory={refreshAgentDirectory}
                 rootNodeId={treeRootNodeId}

@@ -23,7 +23,7 @@ const views: Record<BuiltInToolId, React.ComponentType<ToolContributionContext>>
       selectedTreeNode={selectedTreeNode}
     />
   ),
-  'media-processing': ({ libraryId, mediaProcessingHlsRequest, mediaProcessingMode, mediaProcessingMpdRequest, mediaProcessingResources, onRefreshDirectory, setMediaProcessingMode }) => (
+  'media-processing': ({ libraryId, mediaProcessingHlsRequest, mediaProcessingMode, mediaProcessingMpdRequest, mediaQueue, onRefreshDirectory, setMediaProcessingMode }) => (
     <ToolWorkspaceMedia
       activeMode={mediaProcessingMode}
       hlsRequest={mediaProcessingHlsRequest}
@@ -31,7 +31,7 @@ const views: Record<BuiltInToolId, React.ComponentType<ToolContributionContext>>
       mpdRequest={mediaProcessingMpdRequest}
       onModeChange={setMediaProcessingMode}
       onRefreshDirectory={onRefreshDirectory}
-      resources={mediaProcessingResources}
+      queue={mediaQueue}
     />
   ),
   'media-file-processing': ({ libraryId, libraryMediaRequest, onRefreshDirectory }) => (

@@ -56,7 +56,7 @@ export function rememberHlsOutput(tabId: string, requestId: string, output: Outp
   });
   const live = selection ? { ...selection, requestId, phase: 'starting' as const } : undefined;
   targets.set(targetKey(tabId, requestId), { ...output, tabId, retrying: false, live });
-  if (live) listeners.forEach(notify => notify());
+  listeners.forEach(notify => notify());
 }
 
 export function getHlsOutput(tabId: string, requestId: string) {
@@ -74,8 +74,8 @@ export function takeHlsOutput(tabId: string, requestId: string, result?: Pick<Li
     if (target.live) {
       const resourceId = target.live.resourceId;
       if (result) resultListeners.forEach(notify => notify({ ...result, tabId, requestId, resourceId }));
-      listeners.forEach(notify => notify());
     }
+    listeners.forEach(notify => notify());
   }
   return target;
 }

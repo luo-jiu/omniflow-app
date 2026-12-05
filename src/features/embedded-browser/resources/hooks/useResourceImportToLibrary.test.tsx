@@ -30,9 +30,12 @@ it.each(['stat', 'queue'])('keeps the completed file when %s fails before an upl
     renderer = TestRenderer.create(<I18nProvider locale="en-US"><Harness /></I18nProvider>);
   });
   await act(async () => {
-    await expect(hook.importOutputToLibrary(filePath, { id: 5, pathLabel: 'Test' }, directory))
+    await expect(hook.importOutputToLibrary(filePath, { id: 5, pathLabel: 'Test', storageProvider: 'local-minio' }, directory))
       .rejects.toThrow(filePath);
   });
+  if (failure === 'queue') expect(createBatch).toHaveBeenCalledWith([
+    expect.objectContaining({ libraryId: 3, parentId: 5, storageProvider: 'local-minio', conflictPolicy: 'auto_rename' }),
+  ]);
   expect(revealStagedMediaOutput).toHaveBeenCalledWith(filePath);
   expect(cleanupTempImportPath).not.toHaveBeenCalled();
   expect(hook.importingOutputPath).toBeNull();

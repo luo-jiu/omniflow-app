@@ -109,6 +109,32 @@ it('collapses existing segments when a playlist arrives, then respects a manual 
   expect(view.root.findByProps({ 'aria-label': 'Select second.m4s' })).toBeDefined();
 });
 
+it('shows distinct headings for short lists and preserves selection when one group is collapsed', async () => {
+  const { receive } = await mount([resource('video.m4s'), resource('audio.m4s'), resource('512.png', 'image')], 'network');
+  act(() => button('Filters and actions').props.onClick());
+  const showImages = view.root.findAllByType('label').find(label => label.children.includes('Show webpage images'))!;
+  act(() => showImages.findByType('input').props.onChange({ target: { checked: true } }));
+
+  const groups = () => view.root.findAllByProps({ className: 'resource-section' });
+  const heading = (group: TestRenderer.ReactTestInstance) => group.findByProps({ className: 'resource-section-disclosure' });
+  const count = (group: TestRenderer.ReactTestInstance) => group.findByProps({ className: 'resource-section-count' }).children.join('');
+  const [segments, images] = groups();
+  expect(groups().map(group => heading(group).children.at(-1))).toEqual(['Media segments', 'Webpage images']);
+  expect(groups().map(count)).toEqual(['2', '1']);
+  const selectAudio = () => segments.findByProps({ 'aria-label': 'Select audio.m4s' });
+  act(() => selectAudio().props.onChange());
+  act(() => heading(segments).props.onClick());
+  expect(segments.findAllByProps({ 'aria-label': 'Select audio.m4s' })).toHaveLength(0);
+  expect(images.findByProps({ 'aria-label': 'Select 512.png' })).toBeDefined();
+  act(() => heading(images).props.onClick());
+  receive(resource('playing.gif', 'image'));
+  expect(count(images)).toBe('2');
+  expect(heading(images).props['aria-expanded']).toBe(false);
+  act(() => heading(segments).props.onClick());
+  expect(selectAudio().props.checked).toBe(true);
+  expect(images.findAllByProps({ 'aria-label': 'Select playing.gif' })).toHaveLength(0);
+});
+
 it('keeps extension filter buttons in place when the number of matching resources changes', async () => {
   const { receive } = await mount([resource('clip.mp4'), resource('first.m4s')], 'network');
   act(() => button('Filters and actions').props.onClick());

@@ -129,7 +129,7 @@ library detail page
 
 当前资源面板与工具区的协作补充：
 
-- 资源面板可以把“已选资源”送到工具区的资源捕获处理模式；内部资源库文件处理走单独的“媒体文件处理”工具，不复用 embedded browser 资源快照。
+- 资源面板将勾选的文件追加到本窗音视频处理清单。目录树可向同一清单拖入资料库文件。执行时，网页输入按 window、tab 和 resource ID 解析，资料库输入按库与节点获取临时链接并独立读取。清单只将本次勾选交给处理器。目录树右键打开的「媒体文件处理」仍提供单文件提取和压缩。
 - 浏览器设置页里的“捕获规则”也归资源域负责；renderer 只管理规则草稿和保存动作，真正的过滤判定仍在 main。
 - 浏览器设置页里的“外部工具”也归资源域负责；renderer 只管理 aria2 / 命令模板 / URL 协议的配置草稿，真正的执行仍在 main。URL 协议可选择对模板冒号后的完整载荷做 UTF-8 Base64 编码，以兼容 Cat Catch 的 `m3u8dl` 协议模式，默认保持明文。
 - 外部工具当前有两处入口：资源卡可直接转发原始资源；工具区执行面板也可把当前 HLS / MPD / 直接资源上下文发送给已启用工具，但暂不扩展成新的“结果出口”模式。
@@ -139,6 +139,7 @@ library detail page
 - MPD manifest 解析后，也可以把“下载计划”送到工具区；工具区当前提供第一版 representation 选择，并在 main 侧执行 `init segment + media segments` 本地下载，再交给 `ffmpeg` 合并。
 - DASH 计划下载已由 main 侧 `DashTaskExecutor` 统一执行：分片和 SegmentBase SIDX index range 只能通过当前 tab 捕获的 opaque resource authority 取回；带有限当前窗口的 dynamic snapshot、单文件 SegmentBase、有限 timeline、SegmentList range 和合成 SIDX expansion 可进入同一输出 adapter。`processing/dash-live-task.ts` 提供 main-owned 的注入式 dynamic snapshot refresh/dedupe 生命周期，`processing/dash-live-adapter.ts` 在 main 侧以 8 MiB 上限读取 MPD、拒绝 DTD/ENTITY 并转换为纯 AST/计划；`processing/dash-task.ts#appendDashRepresentationSegments` 只追加新 Representation 分片，`dash-live-session-owner.ts` 持有 session、task snapshot 和 tab/view/退出清理。DASH live start/stop/discard 已通过独立 IPC/preload bridge 暴露，但当前没有 renderer UI，且持续输出仍需真实 MPD/ffprobe 证据。DASH live 的 MPD URL 必须与被兑换的 captured resource URL 完全一致，否则在首次请求前拒绝，不允许退回无 authority 的 browser-session fetch。DRM、parser unsupported reason、空 dynamic window、非法 byte range 和未支持的多 Period 计划会在网络请求或保存对话框前拒绝。
 - DASH 静态计划的 `DashTaskExecutor` 输出由 `publishStagedOutput` 写入 main-only owner-scoped lease，轨道下载和 ffmpeg 合并成功后才 claim 并发布到用户目标；失败或取消会释放 lease，不覆盖已有目标文件。该路径保留 renderer 原有最终 `outputPath` 响应，DASH live recorder 的工作目录和 stop/export 仍由 live session owner 单独管理。
+- 工具区通过现有 `embedded-browser:dash-task` 接收计划下载的计数和阶段。主进程按标签与任务 ID 发布进度，两条轨道都解析完后才给出总数，每个初始化段或媒体段写盘成功后计入完成数。界面收到输出响应并完成本地保存或资料库交付后显示成功。
 - DASH live 停止后的冻结轨道合并也经过同一 `publishStagedOutput` lease，只有 ffmpeg 成功并完成 claim 后才结束 live session、删除 recorder workdir；轮询期间的 active recorder workdir 由 live session owner 单独管理并按 tab/view/退出生命周期清理。固定 Cat Catch 不持久化 active recorder，因此跨页面/跨进程续录不是当前 owner 的 parity 职责。
 - 已捕获资源转码也通过 `publishStagedOutput` 先写 lease，再发布到用户目标；输出格式、保存对话框和 renderer 最终 `outputPath` 契约保持不变。转码执行现在由 `runRegisteredEmbeddedBrowserTransfer` 按 tab 登记，关闭 tab、view 销毁或 renderer 崩溃会通过共享 `AbortSignal` 终止 ffmpeg 并清理 partial output；它仍不自动进入 UploadManager handoff。
 - MSE 手动音视频合并也通过 `publishStagedOutput` 保护最终用户目标，并与转码一样登记到 tab-scoped processing task；MSE 自动完成/周期保存仍写入 embedded-browser download staging root 并发布 download/import 事件，两者交付语义保持分离。
@@ -175,7 +176,7 @@ library detail page
 - master AUDIO/SUBTITLES rendition 的 `DEFAULT/AUTOSELECT/FORCED` 直接复刻固定 `AttrList.bool`：仅精确大写 `YES` 为 true，`yes/YeS` 等非规范值保持 false，不能用不区分大小写的通用布尔 helper 改变音轨选择语义。
 - 固定 `AttrList.parseAttrList` 只 trim attribute 名称，不 trim 未加引号的 value；pure parser 必须把原始 tag payload 交给同一正则边界。`METHOD=AES-128 ` / `METHOD=NONE ` 因此保持不受支持且不能错误替换或清除当前 key，`DEFAULT=YES ` / `AUTOSELECT= YES` 保持 false，带尾空格的 rendition `TYPE` 也不能被悄悄提升为有效 AUDIO/SUBTITLES。quoted value 的内部空格继续属于值本身。
 - master variant 的 typed quality 字段直接复刻固定 `AttrList.decimalInteger/optionalFloat`：BANDWIDTH 与 AVERAGE-BANDWIDTH 用 radix 10 `parseInt` 并对超大正整数归一为 Infinity，FRAME-RATE 用 `parseFloat`；原始 RESOLUTION 与全部 `rawAttributes` 不做这层 typed 改写，工具区排序/标签和上游原始属性因此各有明确来源。
-- Cat Catch `tsAddArg` 作为 post-parse 纯计划变换：关闭时保留 fragment query，开启且输入为空时清除 query，非空时替换 query；key 和 MAP URL 不参与改写。工具区 HLS 草稿是唯一 renderer owner，并从当前 manifest URL 的小写 `.m3u8?` 后提供默认输入。启用后静态下载必须走本地 plan；普通 master 先选择具体 variant，独立音轨组合由 main 生成 video/audio 双 plan 和隔离 workdir，两轨共享任务取消且任一失败会先取消并等待另一轨；直播把同一设置经受控 IPC 交给 recorder 的每轮 snapshot。参数值不写任务日志或安全投影。
+- HLS 工作区每次接收新清单时，「替换分片请求参数」输入框初始为空。留空、只输入空白或清空输入都会保留各媒体分片的原 URL 和已有签名。输入非空值后，工作区去除首尾空白并用该值替换分片的查询串。点播主轨、独立音轨和直播每轮清单快照共用此规则，密钥与初始化段（MAP）始终使用清单提供的 URL。静态主清单由主进程按所选清晰度和音轨建立本地计划。音视频双轨分别使用隔离的工作目录，共享任务取消，任一轨失败时先取消并等待另一轨。
 - HLS 跨 main/preload/renderer 的 DTO 由 `embedded-browser/contracts/hls.ts` 唯一定义，纯 parser 与 plan projection 分别由 `cat-catch-port/hls/parser.ts` 和 `plan.ts` 持有。main、preload、renderer 与测试都直接 import target contract/port；旧 renderer model 已随 `hls-engine` 原子 cutover 删除。
 - HLS 本地 key/map/segment 下载、playlist 重写和 local -> ffmpeg 阶段序列由 `embedded-browser/processing/hls-task.ts#HlsTaskExecutor` 持有，首次计划与失败分片 retry 共用同一 executor；直播 poll/cumulative plan 由同目录 `HlsLiveTask` 持有。controller 继续负责 authority、保存路径、session、IPC 响应和产品日志；它通过注入的 ffmpeg adapter 执行输出，不在 target core 中泄漏 Electron UI。旧顶层 downloader/recorder compatibility export 已随 `hls-engine` cutover 删除。
 - HLS 分片下载器会在每个失败 attempt 上从同一 fragment 重新生成请求，因此 `BYTERANGE` 的 `Range` 在重试中保持不变。Cat Catch 使用递增延迟重试，OmniFlow 当前使用有界立即重排队；取消会原子切换 aborted 终态、清空待重试队列并中止正在执行的 retry，取消后不得进入 processor、completed 或有序写出。
@@ -189,6 +190,8 @@ library detail page
 
 - 直播任务由来源标签页持有。切换工具后，回到原清单仍能停止并交付至录制开始时选定的目录。停止时若缺片，仅补尚未写入的分片；补片或封装失败保留冻结数据，重试成功后才发布最终文件。用户取消、来源页面导航/关闭、视图销毁或应用退出会取消并清理源录制会话。
 - 工具区也可直接发起 HLS key 验证；候选会合并 manifest key URL、当前 tab 已捕获 key 资源和工具区手动输入 key。
+- 工作区检查主清单时，主进程用当前资源的读取权限解析选中的媒体清单及关联音轨，一次返回时长、直播状态和分片显示数据。分片行只含序号、媒体序列号、时长和展示名，轨道用不透明标识关联下载事件。直接媒体清单从已有计划生成同样的列表。
+- 点播任务的分片状态按主轨、独立音轨的执行顺序压缩，快照同时保存各轨的起始索引、媒体序列号和片数。工作区按当前清单和下载范围匹配，切换清晰度、音轨或重开工具后，只有匹配的行会显示逐片结果。用户可从表内重试单片或全部失败片。单行操作按当前轨道和源分片索引映射到原任务，批量操作覆盖原任务中仍然失败的分片。两者都复用同一工作目录和输出目标，成功的分片保留到整份清单补齐后再封装。
 - staged output 发布到已有目标时先尝试同文件系统原子 `rename`；Windows 或其他不允许覆盖的场景使用同目录临时备份，替换失败会恢复旧目标，跨设备复制路径复用同一回滚逻辑，避免交付失败造成用户已有文件丢失。
 - 当前 `master playlist + 手动 key` 已要求先明确选择具体 variant，再回到现有本地主链。
 - main 侧会给每次 HLS 执行阶段事件分配单调 `revision`，先写入有界安全投影再回推 renderer；工具区先订阅实时事件，再通过只读 IPC 获取当前 tab 的 snapshot，只接受当前 manifest、variant 或 rendition 且 revision 更新的投影。snapshot 是 main 任务真相的恢复视图，不是 renderer 的第二份任务 owner。
@@ -241,7 +244,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - MSE 读取、导出、保存、合并、manifest 下载
 - HLS 本地计划下载：`plan -> main-owned/embedded-session fetch -> local workdir -> local playlist -> ffmpeg -> staged output lease -> final output`
 - HLS live 录制：`轮询 media playlist -> main-owned/embedded-session fetch 增量补分片 -> 手动停止 -> ffmpeg 导出`；放弃或宿主终态通过 recorder-owned abort 中止 manifest/segment 请求。
-- HLS 分片参数：renderer 只提交可选 `segmentQuery`；字段缺失表示保持原 URL，空字符串表示清 query。main 不把该值投影到任务事件，只在解析每轮 media snapshot 后改写 fragment plan。
+- HLS 分片查询参数在解析清单后应用。底层计划变换接收 `null` 时保留原 URL，接收 `''` 时移除查询串，接收非空字符串时替换查询串。工作区把留空的输入映射为保留原 URL，主清单下载与直播录制通过 IPC 提交的可选 `segmentQuery` 值为 `undefined`。兼容调用方仍可显式传入空字符串以移除查询串。主进程的任务日志和事件投影均省略参数值。
 - HLS 任务投影：main 记录有界最新状态并提供只读 snapshot；renderer 不提交 revision、凭据或任务状态。
 
 ## 4. 核心概念
@@ -279,7 +282,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - 默认捕捉规则会识别常见媒体、manifest、key、图片和字幕 / 歌词资源；字幕 / 歌词包含 `vtt/srt/ass/ssa/ttml/lrc/qrc/krc/yrc/trc/ksc/sbv/dfxp/smi/sami/scc/stl/sub/idx/sup/lyric/lyrics/webvtt` 等扩展名，并覆盖常见 VTT、SRT、ASS、SSA、SubRip、TTML MIME
 - renderer 里的 `useEmbeddedBrowserResources` 再按 `tabId` 聚合成 snapshot
 - 当前页面资源面板只读“活动 tab 的快照”
-- 普通资源列表展示当前标签的网络与深搜发现，HLS 清单位于前面。网页图片和 TS 分片在展示层默认隐藏，更多操作可分别切换显示。图片开关按捕获类型判断，同一图片后缀的播放清单及音视频仍遵循各自的展示规则。分片仍按原始 URL 在主进程匹配捕获请求，供 HLS 预览和下载使用。用户在更多操作中启用列表筛选。展开清单读取描述，点击预览才加载媒体分片。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
+- 普通资源列表展示当前标签的网络与深搜发现。播放清单优先，其次是缓存轨道、普通音视频文件和媒体分片。密钥、初始化段及其他网页资源排在这些分组之后。每个非空分组都显示标题与条数，可以单独折叠。折叠保留勾选状态。打开图片显示后，图片统一列在末尾的「网页图片」组。网页图片和 TS 分片在展示层默认隐藏，更多操作可分别切换显示。图片开关按捕获类型判断，同一图片后缀的播放清单及音视频仍遵循各自的展示规则。分片仍按原始 URL 在主进程匹配捕获请求，供 HLS 预览和下载使用。用户在更多操作中启用列表筛选。展开清单读取描述，点击预览才加载媒体分片。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
 - 资源面板的筛选正则和“筛除同名同大小”开关是 renderer 本地偏好，分别持久化在 `embedded-browser:resource-filter-regex` 和 `embedded-browser:resource-dedupe-same-name`，不改变 main 侧捕捉快照
 
 #### 页面运行时歌词提取经验
@@ -457,6 +460,7 @@ EmbeddedBrowserPanel host DOM
 - 由 main 侧的浏览器网络能力记录
 - 以 `embedded-browser:resource-state-change` 事件推回 renderer
 - 对同一标签页手选的两个 HTTP(S) M4S，侧栏传两个捕获资源 ID。主进程按各自原请求上下文重新取完整文件，省略播放器使用的 Range。若服务器返回 206，则校验起止位置、总长和收到的字节数。FFprobe 从两个本地文件各核对媒体流与实际样本，确认一音一视频后才交给 FFmpeg 封装。工作区可将封装结果保存到本机或导入所选资料库目录。
+- 使用原标签页会话重新请求捕获资源时，按 Chromium 的默认引用来源策略处理已捕获的 Referer。同源可保留页面路径和查询参数，跨源只发送来源，HTTPS 降级至 HTTP 时省略。浏览器若仍然拦截读取轨道，合并操作提示源请求受阻，并清理本次暂存输入。
 
 全面迁移中的 network chain 已由 production controller 实例化 `EmbeddedBrowserCaptureRuntime`，它组合唯一 `ElectronNetworkCaptureAdapter`、每个 view 唯一 `ElectronPageProbeEventAdapter`、`PageProbeCaptureAdapter`、Cat Catch/OmniFlow 分层 policy、main-only context vault、revisioned `ResourceStateStore`、安全跨进程合同、`EmbeddedBrowserLifecycle`、main-only resource access consumer 和 bounded inspection。lifecycle 在开启缓存或深度搜索时签发相应的页面探针入口；console transport 分别持有当前文档和预签的下一 navigation generation 随机 token，document-start token 只有在预期 binding 变为当前 owner 后才被提升，上一文档 token 随即失效，每条消息仍会复核 binding。普通无 key discovery 由 main 派生 stable key，MSE flush/reset 保持独立控制路径；需要操作 probe/MSE 私有 page key 时，main 只能用 opaque `tabId/resourceId` 解析，并再次校验当前 incarnation、navigation、page origin 与 WebContents owner，renderer 永远不接触该 key。产品 policy 显式补充 image/key/document/expanded-subtitle，不能覆盖 Cat Catch regex blacklist；现有持久化 extension/MIME/regex/domain 设置由 `capture-settings-store` 保持原 JSON/schema 行为，编译后可在不替换 `webRequest` listener 的情况下原地更新。access consumer 的 transport 必须由 production adapter 注入并绑定到捕捉 tab 的 Electron session，不能回退到主进程全局 `fetch`。资源状态事件、opaque inspection、普通资源下载、probe open/export/read 和 external-tool dispatch 已接入 production IPC/preload/renderer；已捕获 URL 的页面拖拽暂存也通过当前 tab 的 opaque `resourceId` 进入 main authority，data/blob、未捕获资源和多资源 fallback 仍使用受限平台 adapter；HLS direct/track 只接受当前 tab 的精确 opaque resource authority，HLS/DASH 计划下载的已捕获 URL 也会由 main 按当前 tab/URL 解析 authority 并注入本地 downloader，未捕获计划 URL 回退到 embedded session；HLS live 的 selected child 会先经 captured source authority 校验，随后只有 main 解析出的未捕获 key/map/media URL 才回退到 embedded session。DASH 直拉、计划 shape、派生字幕 URL 和旧 catch toolkit 分属后续 unit。network-capture 原子切换已删除旧 bridge/state/classifier/main header DTO，禁止再注册第二套 `webRequest` listener；逐项状态以 Cat Catch capability map 为准。
 

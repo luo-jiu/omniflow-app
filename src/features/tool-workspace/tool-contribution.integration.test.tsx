@@ -26,7 +26,7 @@ let dispose: (() => void) | undefined;
 afterEach(() => { act(() => { renderer?.unmount(); dispose?.(); }); renderer = undefined; dispose = undefined; clearAllToolWorkspaceStates(); vi.unstubAllGlobals(); });
 
 it('renders each built-in tool and collapse action with its shared outline', () => {
-  act(() => { renderer = TestRenderer.create(<ToolWorkspace libraryId={900007} rootNodeId={null} selectedTreeNode={null} />); });
+  act(() => { renderer = TestRenderer.create(<ToolWorkspace mediaQueue={{ entries: [], dispatch: vi.fn() }} libraryId={900007} rootNodeId={null} selectedTreeNode={null} />); });
 
   const outlines = [
     ['AI 服务配置', 'settings'],
@@ -53,7 +53,7 @@ it('renders each built-in tool and collapse action with its shared outline', () 
 });
 
 it('opens the plugin launcher from a captured request while preserving the tree selection', () => {
-  act(() => { renderer = TestRenderer.create(<ToolWorkspace libraryId={900009} rootNodeId={null} selectedTreeNode={null}
+  act(() => { renderer = TestRenderer.create(<ToolWorkspace mediaQueue={{ entries: [], dispatch: vi.fn() }} libraryId={900009} rootNodeId={null} selectedTreeNode={null}
     selectedNodeIds={[10, 11]} pluginCommandRequest={{ id: 'request-a', commandId: 'example.rename.manual', nodeIds: [10, 11] }} />); });
   expect(renderer!.root.findByProps({ 'data-testid': 'manual-command-view' }).props).toMatchObject({
     'data-command': 'example.rename.manual', 'data-selection': '10,11',
@@ -66,7 +66,7 @@ it('restores the built-in lyrics tool by id while loading its view on demand', a
   saveToolWorkspaceState(libraryId, { ...createDefaultToolWorkspaceState(), activeToolId: 'qqmusic-lyrics' });
   expect(toolRegistry.get('qqmusic-lyrics')).toBeDefined();
   await act(async () => {
-    renderer = TestRenderer.create(<ToolWorkspace libraryId={libraryId} rootNodeId={921} selectedTreeNode={null} />);
+    renderer = TestRenderer.create(<ToolWorkspace mediaQueue={{ entries: [], dispatch: vi.fn() }} libraryId={libraryId} rootNodeId={921} selectedTreeNode={null} />);
     await vi.dynamicImportSettled();
   });
   expect(renderer!.root.findByProps({ 'data-testid': 'lyrics-root' }).children).toEqual(['921']);
@@ -91,7 +91,7 @@ it('decodes an unavailable tool id from persisted state without discarding the s
 
 it('adds, opens, removes and restores a namespaced tool using the unchanged workspace shell', () => {
   const contribution = { id: 'example.inspector' as const, title: 'Example inspector', icon: <span>i</span>, View: ({ libraryId }: { libraryId: number }) => <div data-testid="example-view">{libraryId}</div> };
-  act(() => { renderer = TestRenderer.create(<ToolWorkspace libraryId={900007} rootNodeId={null} selectedTreeNode={null} />); });
+  act(() => { renderer = TestRenderer.create(<ToolWorkspace mediaQueue={{ entries: [], dispatch: vi.fn() }} libraryId={900007} rootNodeId={null} selectedTreeNode={null} />); });
   act(() => { dispose = toolRegistry.registerBatch('example', [contribution]); });
   act(() => { renderer!.root.findByProps({ 'aria-label': 'Example inspector' }).props.onClick(); });
   expect(renderer!.root.findByProps({ 'data-testid': 'example-view' }).children).toEqual(['900007']);

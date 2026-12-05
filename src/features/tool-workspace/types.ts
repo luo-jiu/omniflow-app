@@ -19,7 +19,6 @@ export type ToolWorkspaceMediaMode = 'resources' | 'hls-download' | 'mpd-downloa
 export interface ToolWorkspaceMediaResourceRequest {
   id: number;
   kind: 'resources';
-  resources: EmbeddedBrowserCapturedResource[];
 }
 
 export interface ToolWorkspaceMediaHlsRequest {

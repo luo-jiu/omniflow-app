@@ -2,9 +2,10 @@ import React from 'react';
 import styled from 'styled-components';
 import { HLS_TASK_SNAPSHOT_LIMIT } from '../../../../../electron/service/embedded-browser/contracts/hls';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import { useI18n } from '@/shared/i18n/react';
-import type { MessageKey } from '@/shared/i18n';
+import { hlsFragmentStateLabel } from '../model/hls-fragment-state';
 import {
   formatHlsDownloadError,
   listEmbeddedBrowserHlsTaskSnapshots,
@@ -15,10 +16,6 @@ import {
 } from '../services/embedded-browser-resource.api';
 
 const PAGE_SIZE = 24;
-const states: Record<string, MessageKey> = {
-  0: 'capture.downloads.waiting', 1: 'capture.downloads.downloading', 2: 'capture.downloads.done',
-  3: 'capture.downloads.failed', 4: 'capture.downloads.retrying',
-};
 const stages = {
   preparing: 'capture.downloads.preparing', 'downloading-fragments': 'capture.downloads.downloading',
   'rewriting-playlist': 'capture.downloads.finalizing', ffmpeg: 'capture.downloads.finalizing',
@@ -54,7 +51,6 @@ const List = styled.div`
   .hls-task-details p { margin: 5px 0; overflow-wrap: anywhere; font-size: 12px; }
   .hls-task-details p[role='alert'] { color: var(--app-danger-text); }
   .hls-task-controls, .hls-task-paging { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 5px 0; }
-  .hls-task-controls [aria-pressed='true'] { color: var(--app-accent); border-color: var(--app-accent); }
   .hls-fragment { display: flex; gap: 6px; justify-content: space-between; padding: 4px 5px; font-variant-numeric: tabular-nums; }
   .hls-fragment:nth-child(even) { background: var(--app-bg-elevated); }
   .hls-task-paging { justify-content: flex-end; color: var(--app-text-muted); font-size: 12px; }
@@ -111,12 +107,12 @@ function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
         {failed && <p role="alert">{formatHlsDownloadError(task.error, t)}</p>}
         {task.status === 'success' && task.outputPath && <p>{task.outputPath}</p>}
         {(segmentStates || task.canRetry) && <div className="hls-task-controls">
-          {!!segmentStates && <>
-            <button className="resource-card-btn" type="button" aria-pressed={!failedOnly}
-              onClick={() => { setFailedOnly(false); setPage(0); }}>{t('capture.downloads.all')}</button>
-            <button className="resource-card-btn" type="button" aria-pressed={failedOnly}
-              onClick={() => { setFailedOnly(true); setPage(0); }}>{t('capture.downloads.failedOnly', { count: failedIndexes.length })}</button>
-          </>}
+          {!!segmentStates && <SegmentedControl role="group" aria-label={t('capture.downloads.segmentTitle')}>
+            <TextSegmentButton aria-pressed={!failedOnly}
+              onClick={() => { setFailedOnly(false); setPage(0); }}>{t('capture.downloads.all')}</TextSegmentButton>
+            <TextSegmentButton aria-pressed={failedOnly}
+              onClick={() => { setFailedOnly(true); setPage(0); }}>{t('capture.downloads.failedOnly', { count: failedIndexes.length })}</TextSegmentButton>
+          </SegmentedControl>}
           {failed && task.canRetry && <button className="resource-card-btn" type="button" disabled={retryPending}
             onClick={() => void retry()}>{t('capture.downloads.retry')}</button>}
         </div>}
@@ -124,9 +120,9 @@ function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
         <div>{Array.from({ length: end - start }, (_, offset) => {
           const index = failedOnly ? failedIndexes[start + offset] : start + offset;
           const state = segmentStates[index];
+          const label = hlsFragmentStateLabel(state, failed);
           return <div className="hls-fragment" key={index}><span>{t('capture.downloads.segment', { number: index + 1 })}</span>
-            <span data-failed={state === '3'}>{t(failed && (state === '0' || state === '1' || state === '4')
-              ? 'capture.downloads.skipped' : states[state])}</span></div>;
+            <span data-failed={state === '3'}>{label && t(label)}</span></div>;
         })}</div>
         {total > PAGE_SIZE && <div className="hls-task-paging">
           <span>{t('capture.section.range', { start: start + 1, end, total })}</span>

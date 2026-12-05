@@ -1013,6 +1013,7 @@
         "electron/service/embedded-browser/contracts/hls.test.ts#hls.contract-plan-single-owner"
       ],
       "acceptedDifferences": [
+        "Cat Catch can prefill its segment parameter prompt from the playlist URL and accept an empty value to strip fragment queries. The OmniFlow workspace opens each playlist with an empty field. Blank input preserves each original fragment URL, including its signature. A nonempty value is trimmed and replaces the query for all selected media tracks. The underlying plan transform retains all three Cat Catch states for existing callers.",
         "Pinned hls.js records the first variable parsing error on the playlist and its evented loader rejects that parse; the synchronous OmniFlow facade throws the same first error because it has no loader event boundary.",
         "Pinned hls.js emits levelEmptyError after manifest loading when a media playlist has no complete fragment; the synchronous OmniFlow facade throws the same No Segments found in Playlist error before creating a download plan.",
         "Pinned hls.js reports malformed media playlists through levelParsingError before LEVEL_LOADED; the synchronous OmniFlow facade throws the same parsing reason before creating a download plan.",

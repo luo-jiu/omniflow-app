@@ -1,289 +1,153 @@
-import { useI18n } from '@/shared/i18n/react';
-import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
-import React from 'react';
-import styled from 'styled-components';
-import {
-  Button,
-  Empty,
-  Popover,
-  Select,
-  Tag,
-} from '@douyinfe/semi-ui';
-import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
-import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
-
-import { formatResourceTitle } from '@/features/embedded-browser/resources/model/embedded-browser-resource-display';
-import { isHttpResource } from '@/features/embedded-browser/resources/services/embedded-browser-resource-request';
-
-import type { ToolWorkspaceMediaMpdRequest } from './types';
-import {
-  ActionRow,
-  Panel,
-} from './styles';
-import type { MpdRepresentationOption, MpdTaskStatus } from './hooks/useMpdDownloadTask';
-
-const MpdMetaGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-
-  .meta-item {
-    border: 1px solid color-mix(in srgb, var(--app-border) 82%, transparent);
-    border-radius: 6px;
-    padding: 9px;
-    background: color-mix(in srgb, var(--app-bg) 84%, var(--app-bg-elevated));
-  }
-
-  .meta-label {
-    font-size: 10px;
-    color: var(--app-text-muted);
-    margin-bottom: 4px;
-  }
-
-  .meta-value {
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--app-text);
-    word-break: break-word;
-  }
-`;
-
-const TrackGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
-
-  .track-card {
-    border: 1px solid color-mix(in srgb, var(--app-border) 82%, transparent);
-    border-radius: 6px;
-    padding: 9px;
-    background: color-mix(in srgb, var(--app-bg) 84%, var(--app-bg-elevated));
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-
-  .track-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--app-text);
-  }
-
-  .track-desc {
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--app-text-muted);
-  }
-
-  .semi-select {
-    width: 100%;
-  }
-`;
+import { useId } from 'react'
+import { Button } from '@douyinfe/semi-ui'
+import { CompactActionSelect, CompactSelect } from '@/components/ui/compact-select'
+import { DisclosureSummary } from '@/components/ui/disclosure-summary'
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback'
+import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools'
+import { formatResourceTitle, formatResourceOrigin } from '@/features/embedded-browser/resources/model/embedded-browser-resource-display'
+import { formatHlsDuration } from '@/features/embedded-browser/resources/model/hls-duration'
+import { isHttpResource } from '@/features/embedded-browser/resources/services/embedded-browser-resource-request'
+import { useI18n } from '@/shared/i18n/react'
+import type { MessageKey } from '@/shared/i18n'
+import type { ToolWorkspaceMediaMpdRequest } from './types'
+import type { MpdRepresentationOption, MpdTaskStatus } from './hooks/useMpdDownloadTask'
+import { ManifestTaskProgress } from './ManifestTaskProgress'
+import { MpdFragmentList } from './MpdFragmentList'
+import { HlsWorkspace as ManifestWorkspace } from './ToolWorkspaceHls.styles'
+import { MediaActionBar, WorkspaceLabel } from './styles'
 
 type ToolWorkspaceMpdProps = {
-  audioRepresentationOptions: MpdRepresentationOption[];
-  disableSaveAction?: boolean;
-  mpdRequest: ToolWorkspaceMediaMpdRequest | null;
-  mpdTaskStatus: MpdTaskStatus;
-  saveActionLabel?: string;
-  savingMpd: boolean;
-  selectedAudioRepresentationId: string;
-  selectedVideoRepresentationId: string;
-  videoRepresentationOptions: MpdRepresentationOption[];
-  externalToolOptions?: EmbeddedBrowserExternalToolOption[];
-  onCopyPlan: () => void;
-  onDispatchExternalTool?: (toolKey: EmbeddedBrowserExternalToolOption['key']) => Promise<void>;
-  onSaveMpd: () => void;
-  onSetSelectedAudioRepresentationId: (value: string) => void;
-  onSetSelectedVideoRepresentationId: (value: string) => void;
-};
-
-function formatMpdDuration(durationSeconds?: number) {
-  if (!durationSeconds || !Number.isFinite(durationSeconds)) {
-    return '未知'
-  }
-  if (durationSeconds < 60) {
-    return `${Math.round(durationSeconds)} 秒`
-  }
-  const minutes = Math.floor(durationSeconds / 60)
-  const seconds = Math.round(durationSeconds % 60)
-  return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`
+  audioRepresentationOptions: MpdRepresentationOption[]
+  disableSaveAction?: boolean
+  mpdRequest: ToolWorkspaceMediaMpdRequest | null
+  mpdTaskStatus: MpdTaskStatus
+  saveActionLabel?: string
+  savingMpd: boolean
+  selectedAudioRepresentationId: string
+  selectedVideoRepresentationId: string
+  videoRepresentationOptions: MpdRepresentationOption[]
+  externalToolOptions?: EmbeddedBrowserExternalToolOption[]
+  onDispatchExternalTool?: (toolKey: EmbeddedBrowserExternalToolOption['key']) => Promise<void>
+  onSaveMpd: () => void
+  onSetSelectedAudioRepresentationId: (value: string) => void
+  onSetSelectedVideoRepresentationId: (value: string) => void
 }
 
-const ToolWorkspaceMpd: React.FC<ToolWorkspaceMpdProps> = ({
-  audioRepresentationOptions,
-  disableSaveAction = false,
-  mpdRequest,
-  mpdTaskStatus,
-  saveActionLabel = '下载&保存',
-  savingMpd,
-  selectedAudioRepresentationId,
-  selectedVideoRepresentationId,
-  videoRepresentationOptions,
-  externalToolOptions = [],
-  onCopyPlan,
-  onDispatchExternalTool,
-  onSaveMpd,
-  onSetSelectedAudioRepresentationId,
-  onSetSelectedVideoRepresentationId,
-}) => {
-  const { t } = useI18n();
-  const { toast: Toast } = useBrowserWindowFeedback();
-  const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
-    externalToolOptions.map((tool) => ({
-      key: tool.key,
-      label: tool.label,
-      onClick: () => {
-        if (!onDispatchExternalTool) {
-          return;
-        }
-        void onDispatchExternalTool(tool.key).catch(() => {
-          Toast.error(t('capture.card.externalFailed'));
-        });
-      },
-    }))
-  ), [Toast, externalToolOptions, onDispatchExternalTool, t]);
-  const canSendToExternalTools = Boolean(
-    mpdRequest
-    && isHttpResource(mpdRequest.resource)
-    && externalToolOptions.length > 0
-    && onDispatchExternalTool,
-  );
-
-  if (!mpdRequest) {
-    return (
-      <Panel>
-        <Empty
-          title="还没有 MPD 计划"
-          description="回到资源面板，先对一条 MPD 执行“解析 MPD”，再送到工具页。"
-        />
-      </Panel>
-    )
-  }
-
-  const audioCount = mpdRequest.plan.representations.filter((item) => item.contentType === 'audio').length
-  const videoCount = mpdRequest.plan.representations.filter((item) => item.contentType === 'video').length
-  const canSave = !disableSaveAction && !savingMpd && !mpdRequest.plan.hasDrm && (videoRepresentationOptions.length > 0 || audioRepresentationOptions.length > 0)
-
-  return (
-    <>
-      <Panel>
-        <div className="panel-title">MPD 概览</div>
-        <div className="panel-desc">
-          这条 MPD 已经展开成可选 Representation。第一版先走最直接的闭环：
-          选轨道，落本地分片文件，再交给 ffmpeg 合并成最终产物。
-        </div>
-        <ActionRow>
-          <Tag color="blue">{videoCount} 条视频轨</Tag>
-          <Tag color="cyan">{audioCount} 条音轨</Tag>
-          <Tag color={mpdRequest.plan.hasDrm ? 'red' : 'green'}>
-            {mpdRequest.plan.hasDrm ? '检测到 DRM' : '未检测到 DRM'}
-          </Tag>
-          <Tag color="grey">{formatMpdDuration(mpdRequest.plan.durationSeconds)}</Tag>
-        </ActionRow>
-        <MpdMetaGrid>
-          <div className="meta-item">
-            <div className="meta-label">资源标题</div>
-            <div className="meta-value">{formatResourceTitle(mpdRequest.resource)}</div>
-          </div>
-          <div className="meta-item">
-            <div className="meta-label">Manifest 地址</div>
-            <div className="meta-value">{mpdRequest.plan.manifestUrl}</div>
-          </div>
-        </MpdMetaGrid>
-      </Panel>
-
-      <Panel>
-        <div className="panel-title">轨道选择</div>
-        <div className="panel-desc">
-          视频轨决定清晰度，独立音轨可按需切换。没有独立音轨时，直接只下视频主轨就够了。
-        </div>
-        <TrackGrid>
-          <div className="track-card">
-            <div className="track-title">视频轨</div>
-            <div className="track-desc">
-              默认会帮你选带宽最高的一条。这里只显示对人有用的分辨率、码率和 codec，不把内部 id 端出来。
-            </div>
-            {videoRepresentationOptions.length ? (
-              <Select
-                value={selectedVideoRepresentationId}
-                optionList={videoRepresentationOptions}
-                placeholder="选择视频轨"
-                onChange={(value) => onSetSelectedVideoRepresentationId(String(value || ''))}
-              />
-            ) : (
-              <Tag color="orange">这条 MPD 没有独立视频轨</Tag>
-            )}
-          </div>
-
-          <div className="track-card">
-            <div className="track-title">音轨</div>
-            <div className="track-desc">
-              有独立音轨时会和视频一起合并；没有的话，就沿用主轨里已有的音频，或者只输出单轨文件。
-            </div>
-            {audioRepresentationOptions.length ? (
-              <Select
-                value={selectedAudioRepresentationId}
-                optionList={[
-                  { label: '不额外合并独立音轨', value: '' },
-                  ...audioRepresentationOptions,
-                ]}
-                placeholder="选择音轨"
-                onChange={(value) => onSetSelectedAudioRepresentationId(String(value || ''))}
-              />
-            ) : (
-              <Tag color="grey">没有独立音轨</Tag>
-            )}
-          </div>
-        </TrackGrid>
-      </Panel>
-
-      <Panel>
-        <div className="panel-title">执行</div>
-        <div className="panel-desc">
-          这里先不做花哨状态机，就守住最关键的结果：轨道选对，下载完整，ffmpeg 合并成功。
-        </div>
-        <ActionRow>
-          <Button type="primary" loading={savingMpd} disabled={!canSave} onClick={onSaveMpd}>
-            {saveActionLabel}
-          </Button>
-          {canSendToExternalTools ? (
-            <Popover
-              trigger="click"
-              showArrow={false}
-              position="bottomLeft"
-              content={(
-                <ContextMenu
-                  items={externalToolMenuItems}
-                  className="directory-context-menu"
-                />
-              )}
-            >
-              <Button>{t('capture.card.sendTo')}</Button>
-            </Popover>
-          ) : null}
-          <Button onClick={onCopyPlan}>复制计划</Button>
-          {mpdRequest.plan.hasDrm ? (
-            <Tag color="red">DRM 先不处理</Tag>
-          ) : null}
-        </ActionRow>
-        <MpdMetaGrid>
-          <div className="meta-item">
-            <div className="meta-label">当前状态</div>
-            <div className="meta-value">{mpdTaskStatus.message}</div>
-          </div>
-          <div className="meta-item">
-            <div className="meta-label">最近结果</div>
-            <div className="meta-value">
-              {mpdTaskStatus.error
-                ? `失败：${mpdTaskStatus.error}`
-                : (mpdTaskStatus.lastOutputPath || '还没有产物路径')}
-            </div>
-          </div>
-        </MpdMetaGrid>
-      </Panel>
-    </>
-  )
+const stages: Record<NonNullable<MpdTaskStatus['stage']>, MessageKey> = {
+  preparing: 'capture.downloads.preparing',
+  downloading: 'capture.downloads.downloading',
+  merging: 'capture.downloads.finalizing',
+  saving: 'media.hls.saving',
 }
 
-export default ToolWorkspaceMpd
+function MpdTaskProgress({ status }: { status: MpdTaskStatus }) {
+  const { t } = useI18n()
+  if (status.state === 'idle') return null
+  const failed = status.state === 'error'
+  const label = failed ? 'capture.downloads.failed' : status.state === 'success'
+    ? 'capture.downloads.completed' : stages[status.stage ?? 'preparing']
+  return <ManifestTaskProgress statusLabel={t(label)} failed={failed}
+    completed={status.completedSegments} total={status.totalSegments}>
+    {status.error && <p role="alert" className="hls-error">{status.error}</p>}
+    <details>
+      <DisclosureSummary>{t('media.hls.log')}</DisclosureSummary>
+      <dl className="hls-properties">
+        <dt>{t('media.hls.engine')}</dt><dd>{t('media.hls.segmentDownloader')}</dd>
+        {status.lastOutputPath && <><dt>{t('media.hls.outputFile')}</dt><dd>{status.lastOutputPath}</dd></>}
+      </dl>
+    </details>
+  </ManifestTaskProgress>
+}
+
+function TrackSelect({ label, options, value, disabled, onChange }: {
+  label: string
+  options: MpdRepresentationOption[]
+  value: string
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  const id = useId()
+  return <label className="hls-track-field">
+    <span id={id}>{label}</span>
+    <CompactSelect aria-labelledby={id} position="bottomRight" value={value} optionList={options}
+      disabled={disabled} placeholder={label} onChange={next => onChange(String(next || ''))} />
+  </label>
+}
+
+export default function ToolWorkspaceMpd({
+  audioRepresentationOptions, disableSaveAction = false, mpdRequest, mpdTaskStatus, saveActionLabel, savingMpd,
+  selectedAudioRepresentationId, selectedVideoRepresentationId, videoRepresentationOptions, externalToolOptions = [],
+  onDispatchExternalTool, onSaveMpd, onSetSelectedAudioRepresentationId, onSetSelectedVideoRepresentationId,
+}: ToolWorkspaceMpdProps) {
+  const { t } = useI18n()
+  const { toast } = useBrowserWindowFeedback()
+  const headingId = useId()
+  const plan = mpdRequest?.plan
+  const source = mpdRequest?.resource
+  const sourceName = source && formatResourceTitle(source)
+  const origin = source && formatResourceOrigin(source)
+  const duration = plan?.durationSeconds
+  const unsupported = Boolean(plan?.unsupportedReasons?.length)
+  const selected = Boolean(selectedAudioRepresentationId || selectedVideoRepresentationId)
+  const canSave = selected && plan && !plan.hasDrm && !unsupported && !disableSaveAction && !savingMpd
+  return <ManifestWorkspace>
+    <div className="hls-content">
+      {mpdRequest && plan && source && <>
+        <hr className="hls-divider" />
+        <div className="hls-overview">
+          <section className="hls-basic" aria-labelledby={headingId}>
+            <WorkspaceLabel as="h3" id={headingId}>{t('media.hls.basicInfo')}</WorkspaceLabel>
+            <div className="hls-settings">
+              <div className="hls-source">
+                <div className="hls-source-info">
+                  <h4 className="hls-source-title">{source.pageTitle?.trim() || sourceName}</h4>
+                  <div className="hls-meta">
+                    {origin && <span>{origin}</span>}
+                    <span>{t(plan.isDynamic ? 'capture.hls.live' : 'capture.hls.vod')}</span>
+                    {duration != null && duration > 0 && <span>{formatHlsDuration(duration)}</span>}
+                    {videoRepresentationOptions.length > 0 && <span>{t('capture.manifest.videoTrackCount', { count: videoRepresentationOptions.length })}</span>}
+                    {audioRepresentationOptions.length > 0 && <span>{t('capture.manifest.audioTrackCount', { count: audioRepresentationOptions.length })}</span>}
+                  </div>
+                </div>
+                <div className="hls-track-fields">
+                  {videoRepresentationOptions.length > 0 && <TrackSelect label={t('capture.card.videoTrack')}
+                    options={videoRepresentationOptions} value={selectedVideoRepresentationId} disabled={savingMpd}
+                    onChange={onSetSelectedVideoRepresentationId} />}
+                  {audioRepresentationOptions.length > 0 && <TrackSelect label={t('capture.preview.audio')}
+                    options={videoRepresentationOptions.length
+                      ? [{ label: t('media.mpd.noSeparateAudio'), value: '' }, ...audioRepresentationOptions]
+                      : audioRepresentationOptions}
+                    value={selectedAudioRepresentationId} disabled={savingMpd} onChange={onSetSelectedAudioRepresentationId} />}
+                </div>
+              </div>
+              {plan.hasDrm && <p className="hls-error">{t('media.mpd.drmDownloadUnavailable')}</p>}
+              {!plan.hasDrm && unsupported && <p className="hls-error">{t('capture.manifest.unsupportedDownload')}</p>}
+              {!plan.hasDrm && !unsupported && !selected && <p className="hls-note">
+                {t(videoRepresentationOptions.length || audioRepresentationOptions.length ? 'media.mpd.selectTrack' : 'capture.manifest.noTracks')}
+              </p>}
+              <details key={mpdRequest.id}>
+                <DisclosureSummary>{t('capture.manifest.details')}</DisclosureSummary>
+                <dl className="hls-properties">
+                  <dt>{t('media.hls.sourceFile')}</dt><dd>{sourceName}</dd>
+                  <dt>{t('capture.manifest.address')}</dt><dd>{plan.manifestUrl}</dd>
+                  <dt>{t('capture.manifest.contentProtection')}</dt><dd>{t(plan.hasDrm ? 'capture.manifest.drmOn' : 'capture.manifest.drmOff')}</dd>
+                </dl>
+              </details>
+            </div>
+          </section>
+          <MpdTaskProgress status={mpdTaskStatus} />
+        </div>
+      </>}
+      <MpdFragmentList key={mpdRequest?.id} plan={plan} videoId={selectedVideoRepresentationId} audioId={selectedAudioRepresentationId} />
+    </div>
+    <MediaActionBar className="hls-download-actions">
+      {source && externalToolOptions.length > 0 && isHttpResource(source) && onDispatchExternalTool &&
+        <CompactActionSelect label={t('capture.card.sendTo')} position="topRight"
+          options={externalToolOptions.map(tool => ({ value: tool.key, label: tool.label }))}
+          onChoose={key => { void onDispatchExternalTool(key).catch(() => toast.error(t('capture.card.externalFailed'))) }} />}
+      <Button type="primary" theme="solid" loading={savingMpd} disabled={!canSave} onClick={onSaveMpd}>
+        {saveActionLabel ?? t('media.tool.downloadSave')}
+      </Button>
+    </MediaActionBar>
+  </ManifestWorkspace>
+}
