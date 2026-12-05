@@ -3,6 +3,7 @@ import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import type { EmbeddedBrowserDownloadEvent } from '../downloads/types';
 import type { BrowserDownloadUploadResult } from '../downloads/services/browser-download-upload';
+import type { EmbeddedBrowserHlsTaskProjection } from '../resources/services/embedded-browser-resource.api';
 import { CapturedOutputWorkflowCoordinator, type CapturedOutputWorkflowCoordinatorOptions, type CapturedOutputWorkflowStorage } from './captured-output-workflow-coordinator';
 
 const target = { libraryId: 7, id: 4, name: '视频', pathLabel: '/视频' };
@@ -39,6 +40,92 @@ function setup(options: CapturedOutputWorkflowCoordinatorOptions = {}) {
 }
 
 describe('browser download lifecycle', () => {
+  it('clears only delivered rows from the owning library and ignores a late local completion', async () => {
+    const { owner, emit, clean, journal } = setup();
+    for (const [id, libraryId] of [['capture-save-a', 7], ['capture-save-b', 8]] as const) {
+      emit({ ...file(id), libraryId, tempPath: undefined });
+    }
+    emit({ ...file('pending'), libraryId: 7 });
+    emit({ ...file('failed', 'failed'), libraryId: 7 });
+    owner.clearCompleted(7, new Set());
+    expect(owner.getSnapshot().map(row => row.download.downloadId).sort()).toEqual(['capture-save-b', 'failed', 'pending']);
+    expect(clean).not.toHaveBeenCalled();
+    expect(journal.getItem('journal')).not.toContain('capture-save-a');
+    emit({ ...file('capture-save-a'), libraryId: 7, tempPath: undefined });
+    expect(owner.getSnapshot().some(row => row.download.downloadId === 'capture-save-a')).toBe(false);
+  });
+
+  it('keeps the original library and destination when a staged download completes in another workspace', async () => {
+    const startUpload = vi.fn(() => ({ cancel: vi.fn(), result: Promise.resolve({ status: 'imported' as const, nodeId: 42 }) }));
+    const { owner, emit } = setup({ startUpload });
+    emit({ ...file('fixed', 'started'), libraryId: target.libraryId });
+    expect(owner.chooseTarget('fixed', target)).toBe(true);
+    expect(owner.chooseTarget('fixed', { ...target, libraryId: 8 })).toBe(false);
+    emit({ ...file('fixed'), libraryId: target.libraryId });
+    await vi.waitFor(() => expect(startUpload).toHaveBeenCalledWith(expect.objectContaining({ libraryId: target.libraryId }), target, expect.any(Function)));
+  });
+
+  it('keeps one captured HLS row through a fragment retry, mux, handoff, and actual library receipt', async () => {
+    const id = 'hls-save-test';
+    const download = { ...file(id), tabId: 'tab-4' };
+    let task!: (event: EmbeddedBrowserHlsTaskProjection) => void;
+    const result = deferred<BrowserDownloadUploadResult>();
+    const retryHls = vi.fn(async () => ({ ok: true }));
+    const startUpload = vi.fn(() => ({ result: result.promise, cancel: vi.fn() }));
+    const { owner, row, emit } = setup({ startUpload, retryHls, subscribeHls: fn => { task = fn; return vi.fn(); } });
+    const event = { requestId: id, tabId: 'tab-4', mode: 'local-plan', manifestUrl: download.url, totalFragments: 64,
+      revision: 1, stage: 'downloading-fragments', status: 'running' } satisfies EmbeddedBrowserHlsTaskProjection;
+    expect(owner.beginCapture(download, target)).toBe(true);
+    expect(owner.beginCapture(download, target)).toBe(false);
+    task({ ...event, completedFragments: 32 });
+    expect(row().capture).toMatchObject({ completedFragments: 32, totalFragments: 64 });
+    expect(owner.clearTarget(id)).toBe(false);
+    task({ ...event, revision: 2, stage: 'error', status: 'error', canRetry: true });
+    expect(row().status).toBe('failed');
+    await owner.retryCapture(id);
+    expect(retryHls).toHaveBeenCalledWith('tab-4', { requestId: id });
+    task({ ...event, revision: 4, stage: 'completed', status: 'success' });
+    expect(row().status).toBe('downloading');
+    expect(startUpload).not.toHaveBeenCalled();
+    emit(download);
+    expect(row().status).toBe('importing');
+    emit(download);
+    result.resolve({ status: 'imported', nodeId: 712 });
+    await vi.waitFor(() => expect(row()).toMatchObject({ status: 'imported', nodeId: 712, target }));
+    expect(owner.getSnapshot()).toHaveLength(1);
+    expect(startUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps capture byte updates with their local destination, and rejects late batch entries after sign-out', async () => {
+    const download = { ...file('capture-save-local'), tabId: 'tab-4' };
+    const { owner, emit, row } = setup();
+    const session = owner.captureSession();
+    owner.beginCapture(download);
+    emit({ ...download, state: 'progress', receivedBytes: 50 });
+    expect(row()).toMatchObject({ capture: { kind: 'file' }, download: { receivedBytes: 50 } });
+    owner.finishLocalCapture(download.downloadId);
+    expect(row().status).toBe('saved');
+    emit({ ...download, tempPath: undefined, receivedBytes: 83, totalBytes: 83, fileName: 'clip (1).mp4' });
+    expect(row()).toMatchObject({ status: 'saved', download: { receivedBytes: 83, totalBytes: 83, fileName: 'clip (1).mp4' } });
+    await owner.clearForAuthSession();
+    expect(owner.beginCapture({ ...download, downloadId: 'capture-save-next' }, target, session)).toBe(false);
+  });
+  it('recognizes a local capture completion without a staged file even after missing its start', () => {
+    const { emit, row } = setup();
+    emit({ ...file('hls-save-local'), tempPath: undefined });
+    expect(row()).toMatchObject({ status: 'saved', capture: { kind: 'hls' } });
+  });
+
+  it('releases the retained failed fragments on sign-out', async () => {
+    let task!: (event: EmbeddedBrowserHlsTaskProjection) => void;
+    const { owner, cancel } = setup({ subscribeHls: fn => { task = fn; return vi.fn(); } });
+    const id = 'hls-save-retained';
+    owner.beginCapture({ ...file(id), tabId: 'tab-2' }, target);
+    task({ requestId: id, tabId: 'tab-2', revision: 2, stage: 'error', status: 'error', canRetry: true,
+      mode: 'local-plan', manifestUrl: 'https://example.test/playlist.m3u8' });
+    await owner.clearForAuthSession();
+    expect(cancel).toHaveBeenCalledWith(id);
+  });
   it('shows download progress at once and keeps the same row pending across workspace changes', async () => {
     const { owner, emit, row, stop, clean } = setup();
     emit(file('one', 'started'));

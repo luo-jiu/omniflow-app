@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { workspaceLibraryId } from '@/shared/workspace-library-route';
 import { Input } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import type { BrowserHistoryBridge, BrowserHistoryCursor, BrowserHistoryRow } from '@/shared/browser-history';
@@ -20,7 +21,7 @@ interface HistoryProps {
 
 type Page = Awaited<ReturnType<BrowserHistoryBridge['list']>>;
 
-export default function BrowserHistoryPage(props: HistoryProps) {
+export default function BrowserHistoryPage({ libraryId, ...props }: HistoryProps & { libraryId: number }) {
   const [session, setSession] = useState(0);
   useLayoutEffect(() => {
     const reset = () => setSession(value => value + 1);
@@ -29,7 +30,8 @@ export default function BrowserHistoryPage(props: HistoryProps) {
     const unregister = registerAuthSessionRuntime({ dispose: reset });
     return () => { off?.(); unregister(); };
   }, []);
-  // A session change also discards the old query, cursors, selection and pending confirmation.
+  // The opener hash can change before React commits the new workspace, including its detached portals.
+  if (workspaceLibraryId(window.location.href) !== libraryId) return null;
   return <HistoryContents key={session} {...props} />;
 }
 

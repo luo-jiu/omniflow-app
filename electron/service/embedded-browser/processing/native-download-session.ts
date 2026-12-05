@@ -11,6 +11,7 @@ export type NativeDownloadItem = {
 }
 
 export type NativeDownloadSessionPayload = {
+  libraryId?: number
   downloadId: string
   expiresAt?: number
   error?: string

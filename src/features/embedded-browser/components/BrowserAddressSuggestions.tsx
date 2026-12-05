@@ -33,6 +33,7 @@ const SuggestionList = styled.div`
     clip-path: inset(50%);
     pointer-events: none;
   }
+  .address-suggestion-row { position: relative; }
   [role='option'] {
     display: flex;
     align-items: center;
@@ -42,6 +43,7 @@ const SuggestionList = styled.div`
     height: 32px;
     box-sizing: border-box;
     padding: 4px 8px;
+    padding-inline-end: 36px;
     border: 0;
     border-radius: var(--app-radius-small);
     background: transparent;
@@ -51,8 +53,30 @@ const SuggestionList = styled.div`
     text-align: start;
     cursor: pointer;
   }
-  [role='option']:hover { background: var(--app-hover-bg); }
+  .address-suggestion-row:hover [aria-selected='false'] { background: var(--app-hover-bg); }
   [role='option'][aria-selected='true'] { background: var(--app-control-selected-bg); }
+  .address-suggestion-remove {
+    position: absolute;
+    inset-inline-end: 4px;
+    top: 4px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-medium);
+    background: transparent;
+    color: var(--app-text-secondary);
+    visibility: hidden;
+    cursor: pointer;
+  }
+  .address-suggestion-row:hover .address-suggestion-remove,
+  [aria-selected='true'] + .address-suggestion-remove { visibility: visible; }
+  .address-suggestion-remove:hover {
+    background: color-mix(in srgb, var(--app-text) 12%, transparent);
+    color: var(--app-text);
+  }
   img { flex: none; object-fit: contain; }
   .address-suggestion-title, .address-suggestion-url {
     display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -79,10 +103,15 @@ interface SuggestionsProps {
   reservedCount: number;
   nativeTab?: string | null;
   onChoose: (url: string) => void;
+  onRemove: (row: BrowserAddressSuggestion) => void;
   onDismiss: () => void;
 }
 
-export function BrowserAddressSuggestions({ input, id, rows, reservedCount, selected, onChoose, onDismiss, nativeTab }: SuggestionsProps) {
+function keepInputFocused(event: React.MouseEvent) {
+  if (event.button === 0) event.preventDefault();
+}
+
+export function BrowserAddressSuggestions({ input, id, rows, reservedCount, selected, onChoose, onRemove, onDismiss, nativeTab }: SuggestionsProps) {
   const { t } = useI18n();
   const list = useRef<HTMLDivElement>(null);
   const dismiss = useRef(onDismiss);
@@ -146,17 +175,26 @@ export function BrowserAddressSuggestions({ input, id, rows, reservedCount, sele
     aria-label={t('browser.address.historySuggestions')} ref={surface === 'accessibility' ? undefined : list}>
     {rows.map((row, index) => {
       const scheme = row.url.match(/^https?:\/\//i)?.[0] ?? '';
-      return <button type="button" role="option" tabIndex={-1}
-        id={id + '-' + index} key={row.url} aria-selected={selected === index}
-        title={row.title && row.title !== row.url ? [row.title, row.url].join('\n') : row.url}
-        onPointerDown={event => { if (event.button === 0) event.preventDefault(); }}
-        onMouseDown={event => { if (event.button === 0) event.preventDefault(); }}
-        onClick={() => onChoose(row.url)}>
-        {row.iconUrl.startsWith('data:image/png;base64,') ? <img src={row.iconUrl} alt="" width={16} height={16} />
-          : <OutlineIcon name="history" inheritColor />}
-        {row.title && row.title !== row.url && <span className="address-suggestion-title">{row.title}</span>}
-        <span className="address-suggestion-url"><span className="address-suggestion-scheme">{scheme}</span>{row.url.slice(scheme.length)}</span>
-      </button>;
+      const removeLabel = t('browser.address.removeFromHistory', { url: row.url });
+      return <div className="address-suggestion-row" role="presentation" key={row.url}
+        onPointerDown={keepInputFocused} onMouseDown={keepInputFocused}>
+        <button type="button" role="option" tabIndex={-1}
+          id={id + '-' + index} aria-selected={selected === index} aria-keyshortcuts="Shift+Delete"
+          title={row.title && row.title !== row.url ? [row.title, row.url].join('\n') : row.url}
+          onClick={() => onChoose(row.url)}>
+          {row.iconUrl.startsWith('data:image/png;base64,') ? <img src={row.iconUrl} alt="" width={16} height={16} />
+            : <OutlineIcon name="history" inheritColor />}
+          {row.title && row.title !== row.url && <span className="address-suggestion-title">{row.title}</span>}
+          <span className="address-suggestion-url"><span className="address-suggestion-scheme">{scheme}</span>{row.url.slice(scheme.length)}</span>
+        </button>
+        {surface !== 'accessibility' && <button key={row.removeToken} className="address-suggestion-remove" type="button" tabIndex={-1}
+          title={removeLabel} aria-label={removeLabel} onClick={event => {
+            event.stopPropagation();
+            onRemove(row);
+          }}>
+          <OutlineIcon name="close" variant="rounded" inheritColor />
+        </button>}
+      </div>;
     })}
   </SuggestionList>;
 

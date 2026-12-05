@@ -566,7 +566,10 @@ app.whenReady().then(async () => {
   await agentMediaArtifactStore.sweepExpired().catch((error) => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
-  mainIpc = registerIpcHandlers({ getMainWindow: resolveOwner, getWindows: () => [...workspaces.keys()], onLibraryRelock: ids => { for (const { tabs } of workspaces.values()) tabs.relockLibraries(ids) } })
+  mainIpc = registerIpcHandlers({ getMainWindow: resolveOwner, getWindows: () => [...workspaces.keys()], onLibraryRelock: ids => {
+    for (const id of ids) void embeddedBrowserMainController.closeLibrary(id)
+    for (const { tabs } of workspaces.values()) tabs.relockLibraries(ids)
+  } })
   registerDirectoryMenuIpcHandlers({
     getMainWindow: resolveOwner,
     getWorkspaceWindow: (id, owner) => workspaces.get(owner)?.tabs.getWindow(id) ?? null,

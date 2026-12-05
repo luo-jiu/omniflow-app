@@ -10,4 +10,14 @@ export type WorkspaceMediaSelectionRequest = (
   | { operation: 'extract'; file: WorkspaceMediaFile; track: WorkspaceMediaTrack }
   | { operation: 'transcode'; file: WorkspaceMediaFile; outputFormat: string }
   | { operation: 'merge'; video: WorkspaceMediaFile; audio: WorkspaceMediaFile }
-) & { outputDirectoryPath?: string }
+) & { outputDirectoryPath?: string; startId?: string }
+
+export type WorkspaceMediaStart = {
+  libraryId: number
+  operation: string
+  inputs: string[]
+}
+
+export function mediaStartInput(source: { source: 'library'; name: string } | { source: 'capture'; tabId: string; resourceId: string }) {
+  return JSON.stringify(source.source === 'library' ? ['library', source.name] : ['capture', source.tabId, source.resourceId])
+}

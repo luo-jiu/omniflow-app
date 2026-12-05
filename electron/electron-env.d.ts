@@ -152,7 +152,11 @@ interface Window {
     getFfmpegStatus: () => Promise<import('../src/shared/media-ffmpeg').FfmpegRuntimeStatus>;
     installFfmpeg: () => Promise<import('../src/shared/media-ffmpeg').FfmpegRuntimeStatus>;
     openFfmpegDownloadPage: () => Promise<void>;
+    reserveMediaStart: (intent: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaStart) => Promise<string>;
+    releaseMediaStart: (id: string) => Promise<void>;
     processMediaFile: (payload: {
+      startId?: string;
+      libraryId?: number;
       inputFileName?: string;
       inputUrl: string;
       operation: 'extract-audio' | 'compress-video';
@@ -467,6 +471,11 @@ interface Window {
     openWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserSiteInfoOverlayProps) => Promise<import('../src/service/overlay/types').BrowserSiteInfoOverlayResult>;
     updateWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserSiteInfoOverlayProps) => Promise<boolean>;
     cancelWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
+    openWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: import('../src/shared/browser-library-picker').BrowserLibraryPickerProps) => Promise<import('../src/shared/browser-library-picker').BrowserLibraryPickerResult>;
+    updateWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: import('../src/shared/browser-library-picker').BrowserLibraryPickerProps) => Promise<boolean>;
+    cancelWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
+    onLibraryPickerAction: (listener: (attempt: import('../src/shared/browser-library-picker').PickerActionAttempt) => void) => () => void;
+    replyLibraryPickerAction: (host: BrowserWorkspaceHost | undefined, reply: import('../src/shared/browser-library-picker').PickerActionResponse) => Promise<boolean>;
     onUploadProviderCheck: (listener: (attempt: import('../src/shared/upload-confirm-overlay').UploadProviderCheckAttempt) => void) => () => void;
     replyUploadProviderCheck: (reply: import('../src/shared/upload-confirm-overlay').UploadProviderCheckReply) => Promise<boolean>;
   };
@@ -477,6 +486,7 @@ interface Window {
     onUpdate: (listener: (payload: { requestId: string; props: unknown }) => void) => () => void;
     resolve: (requestId: string, result: unknown) => void;
     dismiss: (requestId: string, reason?: string) => void;
+    requestLibraryPickerAction: (request: import('../src/shared/browser-library-picker').PickerActionRequest) => Promise<import('../src/shared/browser-library-picker').BrowserLibraryPickerReply>;
     checkUploadProvider: (request: import('../src/shared/upload-confirm-overlay').UploadProviderCheckRequest) => Promise<import('../src/shared/upload-confirm-overlay').UploadProviderCheckResult>;
     reportReady: () => void;
   };
@@ -596,7 +606,11 @@ interface Window {
     listActiveDownloads: () => Promise<import('./service/embedded-browser/processing/native-download-session').NativeDownloadSessionPayload[]>;
     cleanupDownloadFile: (tempPath: string) => Promise<boolean>;
     clearCapturedResources: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
-    inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => Promise<{
+    openCapturedMediaPreview: import('./service/embedded-browser/processing/captured-media-preview').CapturedMediaPreviewBridge['openCapturedMediaPreview'];
+    closeCapturedMediaPreview: import('./service/embedded-browser/processing/captured-media-preview').CapturedMediaPreviewBridge['closeCapturedMediaPreview'];
+    probeCapturedVideoSize: (tabId: string, resourceId: string, requestId: string) => Promise<{ width: number; height: number } | null>;
+    cancelCapturedResourcePreview: (tabId: string, requestId: string) => Promise<number>;
+    inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8', previewRequestId?: string) => Promise<{
       body: string;
       contentType?: string;
       finalUrl?: string;
@@ -606,6 +620,9 @@ interface Window {
       status: number;
       truncated: boolean;
     }>;
+    reserveTaskStart: (tabId: string, requestId: string) => Promise<void>;
+    releaseTaskStart: (tabId: string, requestId: string) => Promise<void>;
+    closeLibrary: (libraryId: number) => Promise<number>;
     closeAll: () => Promise<void>;
     closeTab: (tabId: string) => Promise<void>;
     deactivate: (host?: BrowserWorkspaceHost) => Promise<void>;
@@ -637,12 +654,6 @@ interface Window {
       input: import('@/features/file-transfer/model/browser-drag-transfer').EmbeddedBrowserStagePageDragRequest,
     ) => Promise<import('@/features/file-transfer/model/browser-drag-transfer').EmbeddedBrowserStagedPageDragFile[]>;
     openCapturedResource: (tabId: string, resourceId: string) => Promise<boolean>;
-    previewCapturedResource: (tabId: string, payload: {
-      mimeType?: string;
-      streamType?: 'audio' | 'video';
-      title?: string;
-      url: string;
-    }) => Promise<boolean>;
     readCapturedResource: (tabId: string, resourceId: string) => Promise<{
       base64: string;
       fileName: string;
@@ -662,6 +673,7 @@ interface Window {
     }>;
     mergeCapturedMseResources: (tabId: string, payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserCapturedResourceMergePayload) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     transcodeCapturedResource: (tabId: string, payload: {
+      startId?: string;
       ffmpegPath?: string;
       outputDirectoryPath?: string;
       outputFormat?: string;
@@ -796,6 +808,7 @@ interface Window {
       useSystemSaveDialog?: boolean;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     downloadCapturedResource: (tabId: string, payload: {
+      captureSave?: import('./service/embeddedBrowserMainTypes').CapturedResourceSaveRequest;
       outputDirectoryPath?: string;
       resourceId: string;
       suggestedFileName?: string;

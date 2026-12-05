@@ -31,9 +31,17 @@ export function projectHlsFragmentListTrack(
   }
 }
 
-export function pickDefaultHlsVariant<T extends { averageBandwidth?: number; bandwidth?: number }>(variants: T[]) {
+export function pickDefaultHlsVariant<T extends { resolution?: string; averageBandwidth?: number; bandwidth?: number }>(variants: T[]) {
   const bitrate = (variant: T) => variant.averageBandwidth || variant.bandwidth || 0
-  return variants.reduce<T | null>((best, next) => !best || bitrate(next) > bitrate(best) ? next : best, null)
+  const pixels = (variant: T) => {
+    const dimensions = /^(\d+)x(\d+)$/i.exec(variant.resolution || '')
+    return dimensions ? Number(dimensions[1]) * Number(dimensions[2]) : 0
+  }
+  return variants.reduce<T | null>((best, next) => {
+    if (!best) return next
+    const difference = pixels(next) - pixels(best)
+    return difference > 0 || (difference === 0 && bitrate(next) > bitrate(best)) ? next : best
+  }, null)
 }
 
 export function selectHlsAudioRendition(

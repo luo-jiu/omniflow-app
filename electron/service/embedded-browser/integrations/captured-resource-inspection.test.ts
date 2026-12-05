@@ -8,6 +8,8 @@ import { ResourceStateStore } from '../capture/state/resource-state-store'
 import { CapturedResourceAccessService } from './captured-resource-access'
 import {
   CapturedResourceInspectionService,
+  DEFAULT_MAX_INSPECTION_BYTES,
+  projectPageBlobPreview,
   type CapturedResourceInspectionRequest,
 } from './captured-resource-inspection'
 
@@ -323,3 +325,27 @@ describe('network.owned-resource-inspection', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 })
+
+
+it('bounds and verifies a page blob before returning an inline sample', () => {
+  const resource = {
+    id: 'blob', tabId: 'tab-1', capturedAt: 1, kind: 'image' as const, source: 'probe' as const,
+    url: 'blob:https://fixture.test/blob', context: { hasAuthorization: false, hasCookie: true, headerNames: ['cookie'] },
+  };
+  const preview = projectPageBlobPreview({ base64: 'cG5n', mimeType: 'image/png' }, resource, 'base64');
+  expect(preview).toMatchObject({ body: 'cG5n', contentType: 'image/png', receivedBytes: 3, truncated: false });
+  expect(preview.resource).not.toHaveProperty('context');
+  for (const base64 of [null, '....', '0', 'a'.repeat(Math.ceil(DEFAULT_MAX_INSPECTION_BYTES / 3) * 4 + 4)]) {
+    expect(() => projectPageBlobPreview({ base64 }, resource, 'base64')).toThrow('CAPTURE_PREVIEW_UNAVAILABLE');
+  }
+});
+
+it('forwards cancellation of an outstanding preview to the originating request', async () => {
+  const controller = new AbortController()
+  const harness = createHarness((_url, init) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('preview-cancelled')), { once: true })
+  }))
+  const result = harness.inspection.inspect({ tabId: 'tab-1', resourceId: 'resource-opaque', encoding: 'base64', signal: controller.signal })
+  controller.abort()
+  await expect(result).rejects.toThrow('preview-cancelled')
+});

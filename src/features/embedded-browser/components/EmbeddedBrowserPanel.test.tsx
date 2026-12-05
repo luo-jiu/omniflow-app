@@ -91,8 +91,12 @@ it.each([
   );
 
   // React 18's test renderer omits StrictMode's mount replay. Invalidate every
-  // passive effect together so React cleans them all up before setting them up again.
+  // effect together so layout cleanups run before replaying the passive attach.
   let generation = 0;
+  const originalLayoutEffect = React.useLayoutEffect;
+  vi.spyOn(React, 'useLayoutEffect').mockImplementation((setup, deps) => {
+    originalLayoutEffect(setup, deps && [...deps, generation]);
+  });
   const originalEffect = React.useEffect;
   vi.spyOn(React, 'useEffect').mockImplementation((setup, deps) => {
     originalEffect(setup, deps && [...deps, generation]);
@@ -114,6 +118,26 @@ it.each([
     expect(bridge.openTab.mock.calls).toEqual([[tabId, url, undefined]]);
     expect(bridge.openMappedFile).not.toHaveBeenCalled();
   }
+});
+
+it('detaches the old native host during the workspace commit and restores the same tab on return', async () => {
+  const bridge = setupBrowserBridge();
+  const openedTabs = new Set<string>();
+  const renderedTools = vi.fn();
+  function Tools() {
+    React.useLayoutEffect(() => { renderedTools(); }, []);
+    return <section />;
+  }
+  const browser = <EmbeddedBrowserPanel activeTabId="source" currentUrl="https://example.test/page"
+    openedTabs={openedTabs} onSubmitDraft={() => undefined} />;
+  await act(async () => { renderer = TestRenderer.create(browser); });
+  expect(bridge.deactivate).not.toHaveBeenCalled();
+  await act(async () => { renderer!.update(<Tools />); });
+  expect(bridge.deactivate.mock.calls).toEqual([[undefined]]);
+  expect(bridge.deactivate.mock.invocationCallOrder[0]).toBeLessThan(renderedTools.mock.invocationCallOrder[0]);
+  await act(async () => { renderer!.update(browser); });
+  expect(bridge.activateTab.mock.calls).toEqual([['source', undefined]]);
+  expect(bridge.openTab).toHaveBeenCalledOnce();
 });
 
 it('keeps the page surface clear during open, navigation and reload, and shows actual errors', async () => {

@@ -4,7 +4,7 @@ import { useLiveI18n } from '@/shared/i18n/react';
 import type { Translate } from '@/shared/i18n';
 
 import {
-  downloadEmbeddedBrowserMpdPlan,
+  downloadEmbeddedBrowserMpdPlan, reserveEmbeddedBrowserTaskStart, releaseEmbeddedBrowserTaskStart,
   subscribeEmbeddedBrowserDashTask,
 } from '@/features/embedded-browser/resources/services/embedded-browser-resource.api';
 
@@ -229,6 +229,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
       persistOutput: (outputPath: string) => Promise<void>;
     } | null = null
     try {
+      await reserveEmbeddedBrowserTaskStart(mpdRequest.resource.tabId, runToken)
       outputTarget = createOutputTargetSnapshot
         ? await createOutputTargetSnapshot()
         : {
@@ -300,6 +301,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
         Toast.error(error instanceof Error ? error.message : translate('capture.manifest.saveMpdFailed'))
       }
     } finally {
+      void releaseEmbeddedBrowserTaskStart(mpdRequest.resource.tabId, runToken).catch(() => undefined)
       unsubscribe?.()
       if (isStillActive()) {
         activeRunTokenRef.current = null

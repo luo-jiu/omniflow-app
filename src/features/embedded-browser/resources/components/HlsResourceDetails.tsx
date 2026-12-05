@@ -1,5 +1,6 @@
 import { formatHlsDuration } from '../model/hls-duration'
 import React from 'react'
+import { createPortal } from 'react-dom'
 import styled from 'styled-components'
 import { CompactSelect } from '@/components/ui/compact-select'
 import { useI18n } from '@/shared/i18n/react'
@@ -11,22 +12,24 @@ import { formatBytes } from '../model/embedded-browser-resource-display'
 import type { PreviewMetadata } from '../services/hls-preview-player'
 import type { EmbeddedBrowserCapturedResource } from '../types'
 
-const Details = styled.div`
+const Details = styled.dl`
   display: grid;
-  gap: 8px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 12px;
+  margin: 0;
   min-width: 0;
-  margin-block: 8px;
-  dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 3px 12px; margin: 0; }
+  font-size: 12px;
   dt { color: var(--app-text-secondary); }
-  dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  label { display: grid; grid-template-columns: minmax(52px, auto) minmax(0,1fr); align-items: center; gap: 10px; }
-  video { display: block; width: 100%; aspect-ratio: 16/9; background-color: black; border-radius: var(--app-radius-medium); }
-  video[hidden] { display: none; }
+  dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  dd .semi-select { width: auto; min-width: 0; max-width: 100%; height: 26px; font-size: inherit; }
+  dd .semi-select-arrow { width: 24px; }
 `
 
-export function HlsResourceDetails({ manifest, resource, active, selection, setSelection }: {
+export function HlsResourceDetails({ manifest, inspect, resource, previewTarget, selection, setSelection }: {
+  inspect: boolean
   manifest?: EmbeddedBrowserHlsManifest; resource: EmbeddedBrowserCapturedResource
-  active: boolean; selection: HlsMediaSelection; setSelection: (selection: HlsMediaSelection) => void
+  previewTarget: HTMLDivElement | null; selection: HlsMediaSelection; setSelection: (selection: HlsMediaSelection) => void
 }) {
   const { t, locale } = useI18n()
   const variant = manifest?.variants.find(item => item.url === selection.variantUrl) || pickDefaultHlsVariant(manifest?.variants || [])
@@ -41,23 +44,23 @@ export function HlsResourceDetails({ manifest, resource, active, selection, setS
   const [ready, setReady] = React.useState(false)
   const [mediaInfo, setMediaInfo] = React.useState<{ durationSeconds?: number; isLive?: boolean }>()
   const { tabId, id: resourceId } = resource
-  // Opening a master reads the selected child playlist for duration. No segment is loaded until Preview.
+  // The master declares the available levels; duration comes from the selected media playlist.
   React.useEffect(() => {
     let current = true
     setMediaInfo(undefined)
-    if (variantUrl && /^https?:\/\//i.test(resource.url)) {
+    if (inspect && variantUrl && /^https?:\/\//i.test(resource.url)) {
       void inspectEmbeddedBrowserHlsSelection(tabId, { resourceId, variantUrl, audioRenditionUrl })
         .then(info => { if (current && !info.error) setMediaInfo(info) }).catch(() => {})
     }
     return () => { current = false }
-  }, [resource.url, tabId, resourceId, variantUrl, audioRenditionUrl])
+  }, [inspect, resource.url, tabId, resourceId, variantUrl, audioRenditionUrl])
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     setMetadata({})
     setFailed(false)
     setReady(false)
     // Wait for the root playlist first, so the default preview level matches the download selection.
-    if (!active || !manifest || !video.current) return
+    if (!previewTarget || !manifest || !video.current) return
     const element = video.current
     let disposed = false
     let close: (() => void) | undefined
@@ -70,7 +73,7 @@ export function HlsResourceDetails({ manifest, resource, active, selection, setS
       })
     }).catch(() => { if (!disposed) setFailed(true) })
     return () => { disposed = true; close?.() }
-  }, [active, manifest, tabId, resourceId, variantUrl, audioRenditionUrl])
+  }, [previewTarget, manifest, tabId, resourceId, variantUrl, audioRenditionUrl])
 
   const live = metadata.live ?? mediaInfo?.isLive ?? (manifest && !manifest.isMaster ? manifest.isLive : undefined)
   const duration = metadata.duration ?? mediaInfo?.durationSeconds ?? (manifest && !manifest.isMaster ? manifest.durationSeconds : undefined)
@@ -79,33 +82,36 @@ export function HlsResourceDetails({ manifest, resource, active, selection, setS
   const resolution = metadata.resolution || variant?.resolution?.replace(/x/i, ' × ')
   const rateText = (bps: number) => getNumberFormatter(locale, { maximumFractionDigits: 2 }).format(bps / 1000) + ' kbps'
   const size = !live && duration && bitrate ? duration * bitrate / 8 : undefined
-  return <Details>
-    {manifest?.isMaster && variant && <label>
-      {t('capture.preview.quality')}
-      <CompactSelect aria-label={t('capture.preview.quality')} value={variantUrl} optionList={manifest.variants.map(item => ({
-        value: item.url, label: [item.resolution, item.bandwidth ? rateText(item.bandwidth) : undefined].filter(Boolean).join(' · ') || item.uri,
-      }))} onChange={url => setSelection({ variantUrl: String(url) })} />
-    </label>}
-    {tracks.length > 1 && <label>
-      {t('capture.preview.audio')}
-      <CompactSelect aria-label={t('capture.preview.audio')} value={audioRenditionUrl} optionList={tracks.map(track => ({
-        value: track.url!, label: [track.name, track.language].filter(Boolean).join(' · ') || track.uri!,
-      }))} onChange={url => setSelection({ variantUrl, audioRenditionUrl: String(url) })} />
-    </label>}
-    <dl>
+  return <>
+    <Details>
+      {manifest?.isMaster && variant && <>
+        <dt>{t('capture.preview.quality')}</dt>
+        <dd><CompactSelect size="small" dropdownMatchSelectWidth={false} aria-label={t('capture.preview.quality')} value={variantUrl}
+          optionList={manifest.variants.map(item => ({
+            value: item.url, label: [item.resolution, item.bandwidth ? rateText(item.bandwidth) : undefined].filter(Boolean).join(' · ') || item.uri,
+          }))} onChange={url => setSelection({ variantUrl: String(url) })} /></dd>
+      </>}
+      {tracks.length > 1 && <>
+        <dt>{t('capture.preview.audio')}</dt>
+        <dd><CompactSelect size="small" dropdownMatchSelectWidth={false} aria-label={t('capture.preview.audio')} value={audioRenditionUrl}
+          optionList={tracks.map(track => ({ value: track.url!, label: [track.name, track.language].filter(Boolean).join(' · ') || track.uri! }))}
+          onChange={url => setSelection({ variantUrl, audioRenditionUrl: String(url) })} /></dd>
+      </>}
       {resource.pageTitle && <><dt>{t('capture.preview.title')}</dt><dd>{resource.pageTitle}</dd></>}
       {resource.mimeType && <><dt>{t('capture.preview.mime')}</dt><dd>{resource.mimeType}</dd></>}
       {(live || Boolean(duration)) && <><dt>{t('capture.preview.duration')}</dt><dd>{live ? t('capture.preview.live') : formatHlsDuration(duration!)}</dd></>}
       {resolution && <><dt>{t('capture.preview.resolution')}</dt><dd>{resolution}</dd></>}
       {Boolean(bitrate) && <><dt>{t(declared ? 'capture.preview.bitrateDeclared' : 'capture.preview.bitrateEstimated')}</dt><dd>{rateText(bitrate!)}</dd></>}
       {Boolean(size) && <><dt>{t(!declared && audio ? 'capture.preview.sizeMain' : 'capture.preview.sizeEstimated')}</dt><dd>{formatBytes(size, locale)}</dd></>}
-    </dl>
-    {!active && manifest && (!resolution || !bitrate) && <small>{t('capture.preview.probeHint')}</small>}
-    {active && manifest && !failed && !ready && <small role="status">{t('capture.preview.loading')}</small>}
-    {active && manifest && <video ref={video} controls playsInline preload="none" hidden={failed} onLoadedData={() => setReady(true)} onLoadedMetadata={event => {
-      const media = event.currentTarget
-      if (media.videoWidth && media.videoHeight) setMetadata(previous => ({ ...previous, resolution: media.videoWidth + ' × ' + media.videoHeight }))
-    }} />}
-    {active && failed && <span role="status">{t('capture.preview.unavailable')}</span>}
-  </Details>
+    </Details>
+    {previewTarget && manifest && createPortal(<>
+      {!failed && !ready && <small role="status">{t('capture.preview.loading')}</small>}
+      <video ref={video} aria-label={resource.pageTitle || resource.name || t('capture.card.preview')} controls muted playsInline preload="auto" hidden={failed || !ready}
+        onLoadedData={() => setReady(true)} onLoadedMetadata={event => {
+          const media = event.currentTarget
+          if (media.videoWidth && media.videoHeight) setMetadata(previous => ({ ...previous, resolution: media.videoWidth + ' × ' + media.videoHeight }))
+        }} />
+      {failed && <span role="status">{t('capture.preview.unavailable')}</span>}
+    </>, previewTarget)}
+  </>
 }

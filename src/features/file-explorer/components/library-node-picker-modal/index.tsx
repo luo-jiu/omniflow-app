@@ -34,13 +34,19 @@ export type {
   LibraryNodePickerSelection,
 } from './model';
 
+const workspacePickerReads = { readPickerBranch, readPickerRoot, resolvePickerStartPath };
+export type LibraryNodePickerReads = typeof workspacePickerReads;
+
 export interface LibraryNodePickerModalProps {
+  reads?: LibraryNodePickerReads;
   getPopupContainer?: () => HTMLElement;
   selectionDisabledReason?: (selection: LibraryNodePickerSelection) => MessageKey | undefined;
   unavailableSubtreeId?: number;
   cancelText?: string;
   confirmText?: string;
   confirmDisabled?: boolean;
+  confirmLoading?: boolean;
+  destinationOptions?: React.ReactNode;
   footerStart?: React.ReactNode;
   displayMode: LibraryNodePickerDisplayMode;
   initialNodeId?: number | null;
@@ -73,12 +79,15 @@ const DEFAULT_TITLES: Record<LibraryNodePickerDisplayMode, MessageKey> = {
 };
 
 function LibraryNodePickerDialog({
+  reads = workspacePickerReads,
   getPopupContainer,
   selectionDisabledReason,
   unavailableSubtreeId,
   cancelText,
   confirmText,
   confirmDisabled,
+  confirmLoading,
+  destinationOptions,
   footerStart,
   displayMode,
   initialNodeId = null,
@@ -118,7 +127,7 @@ function LibraryNodePickerDialog({
   const previousRowsRef = React.useRef<PickerRow[]>([]);
   const rootInBreadcrumb = Boolean(pathNavigation);
   const deferTree = pathNavigation?.deferTree === true;
-  const confirming = pathNavigation?.confirming === true;
+  const confirming = Boolean(confirmLoading || pathNavigation?.confirming);
   const checkingAccess = pathNavigation?.checkingAccess === true;
 
   React.useEffect(() => {
@@ -155,10 +164,10 @@ function LibraryNodePickerDialog({
 
     void (async () => {
       try {
-        const rootNode = await readPickerRoot(libraryId);
+        const rootNode = await reads.readPickerRoot(libraryId);
         if (!isCurrent()) return;
         const rootId = rootNode.id;
-        const path = await resolvePickerStartPath(rootNode, requestedPath ? null : initialNodeId, displayMode, isCurrent);
+        const path = await reads.resolvePickerStartPath(rootNode, requestedPath ? null : initialNodeId, displayMode, isCurrent);
         if (!isCurrent()) return;
 
         const nextBranches = new Map<number, PickerBranch>();
@@ -166,7 +175,7 @@ function LibraryNodePickerDialog({
         let target = rootNode;
         for (const [index, node] of path.entries()) {
           if (node.type !== 'dir') break;
-          const branch = await readPickerBranch(node.id, libraryId, displayMode, rootInBreadcrumb);
+          const branch = await reads.readPickerBranch(node.id, libraryId, displayMode, rootInBreadcrumb);
           if (!isCurrent()) return;
           nextBranches.set(node.id, branch);
           nextExpanded.add(node.id);
@@ -181,7 +190,7 @@ function LibraryNodePickerDialog({
           const isRequestCurrent = () => isCurrent() && pathRequestRef.current === requestedPath.request;
           try {
             const resolved = await resolvePickerDirectory(rootNode, requestedPath.segments, async id => (
-              nextBranches.get(id) ?? await readPickerBranch(id, libraryId, displayMode, rootInBreadcrumb)
+              nextBranches.get(id) ?? await reads.readPickerBranch(id, libraryId, displayMode, rootInBreadcrumb)
             ), isRequestCurrent);
             if (resolved && isRequestCurrent()) {
               target = resolved.target;
@@ -214,12 +223,12 @@ function LibraryNodePickerDialog({
     return () => {
       sessionRef.current = null;
     };
-  }, [deferTree, displayMode, initialNodeId, libraryId, retry, rootInBreadcrumb, setSelectedId, visible]);
+  }, [deferTree, displayMode, initialNodeId, libraryId, reads, retry, rootInBreadcrumb, setSelectedId, visible]);
 
   function readBranch(session: PickerSession, nodeId: number) {
     const pending = session.pendingBranches.get(nodeId);
     if (pending) return pending;
-    const request = readPickerBranch(nodeId, libraryId, displayMode, rootInBreadcrumb)
+    const request = reads.readPickerBranch(nodeId, libraryId, displayMode, rootInBreadcrumb)
       .finally(() => session.pendingBranches.delete(nodeId));
     session.pendingBranches.set(nodeId, request);
     return request;
@@ -728,6 +737,7 @@ function LibraryNodePickerDialog({
         {pathNavigation?.confirmationError && <div className="picker-path-error" role="alert">{pathNavigation.confirmationError}</div>}
         {renderContents()}
       </PickerBody>
+      {destinationOptions}
     </PickerModal>
   );
 }

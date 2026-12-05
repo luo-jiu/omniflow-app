@@ -1,5 +1,5 @@
 import sqlite3 from 'sqlite3';
-import type { BrowserAddressSuggestion, BrowserHistoryPage, BrowserHistoryQuery, BrowserHistoryRange, BrowserHistoryRow } from '../../src/shared/browser-history';
+import type { BrowserHistoryPage, BrowserHistoryQuery, BrowserHistoryRange, BrowserHistoryRow } from '../../src/shared/browser-history';
 
 const DAY = 86_400_000;
 const PAGE = 100;
@@ -105,7 +105,7 @@ export class BrowserHistoryStore {
     return { rows, nextCursor: more && last ? { visitedAt: last.visitedAt, id: last.id } : null };
   }
 
-  async suggest(scope: string, query: string): Promise<BrowserAddressSuggestion[]> {
+  async suggest(scope: string, query: string): Promise<Pick<BrowserHistoryRow, 'id' | 'url' | 'title' | 'iconUrl'>[]> {
     const since = this.now() - 90 * DAY;
     const term = query.trim();
     if (!term) {
@@ -117,7 +117,7 @@ export class BrowserHistoryStore {
             SELECT newest.id FROM visits newest WHERE newest.scope=v.scope AND newest.url=v.url
             ORDER BY newest.visitedAt DESC,newest.id DESC LIMIT 1
           ) ORDER BY v.visitedAt DESC,v.id DESC LIMIT ${ADDRESS_SUGGESTIONS}
-        ) SELECT v.url,v.title,v.iconUrl FROM choices JOIN visits v ON v.id=choices.id
+        ) SELECT v.id,v.url,v.title,v.iconUrl FROM choices JOIN visits v ON v.id=choices.id
         ORDER BY choices.visitedAt DESC,choices.id DESC`, [scope, since]);
     }
 
@@ -136,7 +136,7 @@ export class BrowserHistoryStore {
         SELECT id, visitedAt, priority FROM matches WHERE occurrence=1
         ORDER BY priority,visitedAt DESC,id DESC LIMIT ${ADDRESS_SUGGESTIONS}
       )
-      SELECT v.url,v.title,v.iconUrl FROM choices JOIN visits v ON v.id=choices.id
+      SELECT v.id,v.url,v.title,v.iconUrl FROM choices JOIN visits v ON v.id=choices.id
       ORDER BY choices.priority,choices.visitedAt DESC,choices.id DESC`,
     [...prefixTerms, scope, since, ...search.parameters]);
   }
@@ -155,6 +155,12 @@ export class BrowserHistoryStore {
 
   async remove(scope: string, id: number) {
     return (await this.run('DELETE FROM visits WHERE scope=? AND id=?', [scope, id])).changes;
+  }
+
+  async removeSuggestion(scope: string, selectedId: number) {
+    // A deleted AUTOINCREMENT id never names a revisit, even if two clicks race.
+    return (await this.run('DELETE FROM visits WHERE scope=? AND url=(SELECT url FROM visits WHERE scope=? AND id=?)',
+      [scope, scope, selectedId])).changes;
   }
 
   async close() {

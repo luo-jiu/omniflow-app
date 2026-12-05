@@ -4,12 +4,17 @@ import { addressCaretAtX, presentBrowserAddress } from './browser-address-presen
 import type { BrowserAddressSuggestion } from '@/shared/browser-history';
 import { useI18n } from '@/shared/i18n/react';
 import { browserHistory, onBrowserHistoryChanged } from '../history/browser-history.api';
+import { useBrowserWindowFeedback } from '../browser-window-feedback';
+import { useBrowserSettingsI18n } from '../useBrowserSettingsI18n';
 import { registerAuthSessionRuntime } from '@/service/auth-session-release';
 import { BrowserAddressSuggestions } from './BrowserAddressSuggestions';
 
 interface Lookup { query: string; immediate: boolean }
 
 function useBrowserAddressSuggestions(fill: (url: string) => void) {
+  const feedback = useBrowserWindowFeedback();
+  const { feedbackText } = useBrowserSettingsI18n();
+  const removeFromHistory = useRef<((row: BrowserAddressSuggestion, nextUrl: string) => Promise<void>) | null>(null);
   const fillRef = useRef(fill);
   fillRef.current = fill;
   const pendingTab = useRef<Lookup | null>(null);
@@ -22,6 +27,8 @@ function useBrowserAddressSuggestions(fill: (url: string) => void) {
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
+    let refreshAfterRemoval = false;
+    const removing = new Set<string>();
     const read = (delay: number) => {
       clearTimeout(timer);
       const request = ++revision;
@@ -49,6 +56,31 @@ function useBrowserAddressSuggestions(fill: (url: string) => void) {
       if (delay) timer = setTimeout(() => { void fetch(); }, delay);
       else void fetch();
     };
+    removeFromHistory.current = async (row, nextUrl) => {
+      if (closed || removing.has(row.removeToken)) return;
+      removing.add(row.removeToken);
+      pendingTab.current = null;
+      const before = revision;
+      try {
+        const count = await browserHistory().removeSuggestion(row.removeToken);
+        if (closed) return;
+        setSelectedUrl(url => url === row.url ? nextUrl : url);
+        if (before !== revision) return;
+        if (count) {
+          // The visits notification will fill the vacant slot from the same query.
+          refreshAfterRemoval = true;
+          setResult(previous => {
+            if (previous?.lookup !== lookup) return previous;
+            const rows = previous.rows.filter(candidate => candidate.removeToken !== row.removeToken);
+            return { lookup, rows, count: rows.length };
+          });
+        } else read(0); // An already removed visit does not emit another notification.
+      } catch {
+        if (!closed) feedback.toast.error(feedbackText('browser.address.removeFailed'));
+      } finally {
+        removing.delete(row.removeToken);
+      }
+    };
     const endSession = () => {
       pendingTab.current = null;
       closed = true;
@@ -61,14 +93,16 @@ function useBrowserAddressSuggestions(fill: (url: string) => void) {
       if (reason === 'session') endSession();
       else if (!closed) {
         pendingTab.current = null;
-        setResult(previous => previous && { lookup: null, rows: [], count: previous.count });
-        read(60);
+        const immediate = refreshAfterRemoval || removing.size > 0;
+        refreshAfterRemoval = false;
+        if (!immediate) setResult(previous => previous && { lookup: null, rows: [], count: previous.count });
+        read(immediate ? 0 : 60);
       }
     });
     const unregister = registerAuthSessionRuntime({ dispose: endSession });
     read(lookup.immediate ? 0 : 12);
-    return () => { closed = true; clearTimeout(timer); off?.(); unregister(); };
-  }, [lookup]);
+    return () => { closed = true; removeFromHistory.current = null; clearTimeout(timer); off?.(); unregister(); };
+  }, [lookup, feedback, feedbackText]);
 
   const close = useCallback(() => {
     pendingTab.current = null;
@@ -80,6 +114,11 @@ function useBrowserAddressSuggestions(fill: (url: string) => void) {
   const selected = rows.findIndex(row => row.url === selectedUrl);
   return {
     id, rows, selected, setSelectedUrl, searching: !!lookup,
+    remove(row: BrowserAddressSuggestion) {
+      const index = rows.indexOf(row);
+      if (index < 0) return;
+      void removeFromHistory.current?.(row, rows[index + 1]?.url ?? rows[index - 1]?.url ?? '');
+    },
     reservedCount: lookup && result && result.lookup !== lookup ? result.count : 0,
     // A visible match proves that Tab has something to complete, but an older URL
     // prefix may outrank it. Only SQLite chooses which address to insert.
@@ -197,7 +236,13 @@ export default function BrowserAddressCombobox({ currentUrl, tabId, input, onInp
       suggestions.close();
       return;
     }
-    if (event.shiftKey) return;
+    if (event.shiftKey) {
+      if (event.key === 'Delete' && selected >= 0) {
+        event.preventDefault();
+        if (!event.repeat) suggestions.remove(rows[selected]);
+      }
+      return;
+    }
     if (!rows.length) {
       if (event.key === 'Tab' && suggestions.waitForFirstMatch()) event.preventDefault();
       return;
@@ -307,7 +352,7 @@ export default function BrowserAddressCombobox({ currentUrl, tabId, input, onInp
     {submitButton}
   </form>;
   const list = visible ? <BrowserAddressSuggestions key={nativeTab ?? 'document'} input={field} id={id} rows={rows} reservedCount={suggestions.reservedCount}
-    selected={selected} onChoose={navigate} onDismiss={suggestions.close}
+    selected={selected} onChoose={navigate} onRemove={suggestions.remove} onDismiss={suggestions.close}
     nativeTab={nativeTab} /> : null;
   return layout ? layout(form, list) : <>{form}{list}</>;
 }

@@ -14,6 +14,7 @@ const DEFAULT_MAX_REDIRECTS = 3
 const supportedPurposeSet = new Set<NetworkContextPurpose>(NETWORK_CONTEXT_PURPOSES)
 
 export type CapturedResourceAccessInput = {
+  requireContext?: boolean
   purpose: NetworkContextPurpose
   resourceId: string
   tabId: string
@@ -30,6 +31,7 @@ export type CapturedResourceAccessGrant = {
 export type CapturedResourceFetchInput = CapturedResourceAccessInput & {
   cache?: RequestCache
   maxRedirects?: number
+  mediaPreview?: boolean
   range?: string
   signal?: AbortSignal
 }
@@ -88,8 +90,8 @@ function inferReplayResourceType(
   return 'xhr'
 }
 
-function projectOwnedResource(
-  resource: OwnedCapturedResource,
+export function projectResourceForAccess(
+  resource: CapturedResourceProjection,
 ): Omit<CapturedResourceProjection, 'context'> {
   return {
     capturedAt: resource.capturedAt,
@@ -153,7 +155,7 @@ export class CapturedResourceAccessService {
     const resourceId = normalizeIdentifier(input.resourceId)
     if (!tabId || !resourceId || !supportedPurposeSet.has(input.purpose)) return null
     const owned = this.options.store.getOwnedResource(tabId, resourceId)
-    if (!owned || owned.tabId !== tabId || isServiceWorkerTimingResource(owned)) return null
+    if (!owned || owned.tabId !== tabId || isServiceWorkerTimingResource(owned) || (input.requireContext && !owned.contextRef)) return null
     const resourceUrl = normalizeHttpUrl(owned.url)
     if (!resourceUrl) return null
 
@@ -191,7 +193,7 @@ export class CapturedResourceAccessService {
       purpose: input.purpose,
       redirectMode: 'manual',
       replayResourceType,
-      resource: projectOwnedResource(owned),
+      resource: projectResourceForAccess(owned),
     }
   }
 
@@ -207,11 +209,13 @@ export class CapturedResourceAccessService {
 
     for (;;) {
       const requestHeaders = fetchHeaders(headers, currentUrl)
-      if (range && redirectCount === 0) {
+      if (input.mediaPreview) requestHeaders['accept-encoding'] = 'identity'
+      if (range && (redirectCount === 0 || input.mediaPreview)) {
         requestHeaders.range = range
       }
       const response = await this.fetchImpl(currentUrl, {
         ...(input.purpose === 'page-drag-stage' ? { credentials: 'include' as const } : {}),
+        ...(input.mediaPreview && redirectCount > 0 ? { credentials: 'omit' as const } : {}),
         ...(input.cache ? { cache: input.cache } : {}),
         headers: requestHeaders,
         redirect: grant.redirectMode,
@@ -233,6 +237,10 @@ export class CapturedResourceAccessService {
       const nextUrl = normalizeHttpUrl(location, currentUrl)
       await discardRedirectBody(response)
       if (!nextUrl) throw new Error('Captured resource redirect target is invalid')
+      if (input.mediaPreview) {
+        const target = new URL(nextUrl)
+        if (target.username || target.password) throw new Error('Captured resource redirect credentials are invalid')
+      }
 
       currentUrl = nextUrl
       redirectCount += 1

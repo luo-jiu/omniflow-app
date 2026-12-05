@@ -63,6 +63,7 @@ export const OverlayHost: React.FC = () => {
   return (
     <Component
       key={current.requestId}
+      requestId={current.requestId}
       props={current.props}
       onResolve={handleResolve}
       onCancel={handleCancel}

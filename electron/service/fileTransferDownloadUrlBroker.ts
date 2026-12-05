@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { streamMediaPreview, type MediaPreviewSource } from './mediaPreviewStream'
 
 import type { FileTransferDownloadUrlEnvironment } from '@/features/file-transfer/model/file-transfer'
 import { normalizeDownloadFileName } from '../../src/features/file-transfer/model/download-file-name'
@@ -104,6 +105,7 @@ export class FileTransferDownloadUrlBroker {
   private readonly runtimeToken: string
   private readonly fetcher: typeof fetch
   private readonly claims = new Map<string, DownloadUrlClaim>()
+  private readonly mediaPreviews = new Map<string, MediaPreviewSource>()
   private server: http.Server | null = null
   private origin = ''
 
@@ -186,6 +188,17 @@ export class FileTransferDownloadUrlBroker {
     }
   }
 
+  createMediaPreviewSource(read: MediaPreviewSource['read'], mimeType?: string) {
+    const { origin } = this.getEnvironment()
+    const sessionId = crypto.randomUUID()
+    const abort = new AbortController()
+    this.mediaPreviews.set(sessionId, { read, mimeType, abort })
+    return {
+      sessionId, url: origin + '/capture-preview/' + sessionId,
+      release: () => { this.mediaPreviews.delete(sessionId); abort.abort() },
+    }
+  }
+
   releaseClaim(claimId: string): boolean {
     const normalizedClaimId = normalizeClaimId(claimId)
     const claim = this.claims.get(normalizedClaimId)
@@ -258,6 +271,8 @@ export class FileTransferDownloadUrlBroker {
   }
 
   async close(): Promise<void> {
+    for (const source of this.mediaPreviews.values()) source.abort.abort()
+    this.mediaPreviews.clear()
     this.claims.forEach((claim) => {
       claim.error = '文件导出服务已关闭'
       this.notifyWaiters(claim)
@@ -353,6 +368,12 @@ export class FileTransferDownloadUrlBroker {
   private async handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       writeError(response, 405, 'method not allowed')
+      return
+    }
+    if (request.url?.startsWith('/capture-preview/')) {
+      const source = this.mediaPreviews.get(request.url.slice('/capture-preview/'.length))
+      if (!source) { writeError(response, 404, 'not found'); return }
+      await streamMediaPreview(request, response, source)
       return
     }
     const parsed = this.parseRequest(request)

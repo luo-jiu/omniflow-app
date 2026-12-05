@@ -4,6 +4,11 @@
  * Licensed under GPL-3.0-only
  */
 import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '@/shared/i18n'
+import type { EmbeddedBrowserHlsSegment } from '../../../../../electron/service/embedded-browser/contracts/hls'
+
+export function isAes128Segment(segment: EmbeddedBrowserHlsSegment) {
+  return segment.key?.method.toUpperCase() === 'AES-128'
+}
 
 export type EmbeddedBrowserHlsKeyCandidate = {
   base64: string

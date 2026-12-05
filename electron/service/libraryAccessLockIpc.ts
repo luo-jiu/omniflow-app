@@ -18,6 +18,9 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
   const api = new URL(backendUrl);
   const base = api.href.replace(/\/+$/, '');
   const grants = new Map<number, Grant>();
+  const observed = new Map<number, { revision: number; state: LibraryAccessState }>();
+  let revision = 0;
+  let sessionGeneration = 0;
   const activeLibraries = new WeakMap<Electron.WebContents, number>();
   let identity: LibraryAccessRequest | undefined;
   let operation: AbortController | undefined;
@@ -69,15 +72,24 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
     if (!grant) return;
     grants.delete(libraryId);
     clearTimeout(grant.timer);
-    if (signal) notify([libraryId]);
+    if (signal) {
+      observed.set(libraryId, { revision: ++revision, state: state(true, false) });
+      notify([libraryId]);
+    }
     return revoke(grant);
   }
 
-  function clear() {
+  function clear(keepPolicyObservations = false) {
+    sessionGeneration++;
     operation?.abort();
     operation = undefined;
-    identity = undefined;
     const libraryIds = [...grants.keys()];
+    if (keepPolicyObservations) {
+      for (const id of libraryIds) observed.set(id, { revision: ++revision, state: state(true, false) });
+    } else {
+      identity = undefined;
+      observed.clear();
+    }
     const pending = libraryIds.map(libraryId => forget(libraryId, false));
     notify(libraryIds);
     return Promise.allSettled(pending);
@@ -141,35 +153,46 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
   // The idle reading can still reflect the old screen state during wake events.
   powerMonitor.on('lock-screen', () => {
     screenLocked = true;
-    void clear();
+    void clear(true);
   });
   powerMonitor.on('unlock-screen', () => { screenLocked = false; });
   powerMonitor.on('user-did-resign-active', () => {
     sessionInactive = true;
-    void clear();
+    void clear(true);
   });
   powerMonitor.on('user-did-become-active', () => { sessionInactive = false; });
-  powerMonitor.on('suspend', () => { void clear(); });
+  powerMonitor.on('suspend', () => { void clear(true); });
 
   ipcMain.handle('library-access:status', async (event, input: LibraryAccessRequest): Promise<LibraryAccessState> => {
     const owner = verifyOwner(event, input);
     const grant = liveGrant(owner);
+    const generation = sessionGeneration;
+    const readRevision = ++revision;
+    function acceptStatus(next: LibraryAccessState) {
+      if (generation !== sessionGeneration || !isOwner(event) || !sameSession(identity, owner)) throw new Error('无法确认仓库访问状态');
+      const previous = observed.get(owner.libraryId);
+      // Focus checks from multiple windows can finish after a newer check or a successful unlock.
+      if (previous && previous.revision > readRevision) {
+        return previous.state.accessLocked && previous.state.unlocked && !liveGrant(owner) ? state(true, false) : previous.state;
+      }
+      if (grant && grants.get(owner.libraryId) === grant && (!next.accessLocked || !next.unlocked)) {
+        void forget(owner.libraryId, false);
+      }
+      observed.set(owner.libraryId, { revision: readRevision, state: next });
+      if (!next.unlocked && (grant || previous?.state.unlocked)) notify([owner.libraryId]);
+      return next;
+    }
     const result = await request(owner, '/access-lock', 'GET', { token: grant?.token });
     if (result.status === 404) {
       // A previous backend can still open its ordinary library after the ownership check.
       const legacy = await request(owner, '', 'GET');
       if (legacy.status === 200 && legacy.data?.id === owner.libraryId
-        && (legacy.data.accessLocked === undefined || legacy.data.accessLocked === false)
-        && isOwner(event) && sameSession(identity, owner)) {
-        return { supported: false, accessLocked: false, unlocked: true };
+        && (legacy.data.accessLocked === undefined || legacy.data.accessLocked === false)) {
+        return acceptStatus({ supported: false, accessLocked: false, unlocked: true });
       }
     }
-    if (result.status !== 200 || typeof result.data?.accessLocked !== 'boolean' || typeof result.data.unlocked !== 'boolean'
-      || !isOwner(event) || !sameSession(identity, owner)) throw new Error('无法确认仓库访问状态');
-    if (grant && grants.get(owner.libraryId) === grant && (!result.data.accessLocked || !result.data.unlocked)) {
-      void forget(owner.libraryId, result.data.accessLocked);
-    }
-    return state(result.data.accessLocked, !result.data.accessLocked || (result.data.unlocked && liveGrant(owner) === grant && Boolean(grant)));
+    if (result.status !== 200 || typeof result.data?.accessLocked !== 'boolean' || typeof result.data.unlocked !== 'boolean') throw new Error('无法确认仓库访问状态');
+    return acceptStatus(state(result.data.accessLocked, !result.data.accessLocked || (result.data.unlocked && liveGrant(owner) === grant && Boolean(grant))));
   });
 
   ipcMain.handle('library-access:verify', async (event, input: LibraryAccessRequest, action: LibraryAccessAction): Promise<LibraryAccessState | null> => {
@@ -212,7 +235,9 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
       } else {
         void forget(owner.libraryId, false);
       }
-      return state(action !== 'disable', action !== 'enable');
+      const next = state(action !== 'disable', action !== 'enable');
+      observed.set(owner.libraryId, { revision: ++revision, state: next });
+      return next;
     } catch (error) {
       if (current() && error instanceof MacLibraryKeyError && error.code === 'authentication-cancelled') return null;
       throw error;

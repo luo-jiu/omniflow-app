@@ -1,4 +1,8 @@
+import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
+import { useToolActivity } from './retained-workspace-store';
 import FfmpegStatus from '@/features/media-tools/FfmpegStatus';
+import { releaseMediaStart, reserveMediaStart } from '@/features/media-tools/services/media-tool.api';
+import { mediaStartInput } from '../../../electron/service/embedded-browser/contracts/media-selection';
 import { useI18n } from '@/shared/i18n/react';
 import { dispatchWithFeedback } from '@/features/embedded-browser/external-tools/services/dispatch-with-feedback';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
@@ -33,10 +37,9 @@ import { useResourceImportToLibrary } from '@/features/embedded-browser/resource
 import { canMergeProcessingInputs, extractProcessingInput, mergeProcessingInputs, transcodeProcessingInput } from './media-processing-input';
 import { libraryInputs, type MediaProcessingQueue } from './media-processing-queue';
 import { CapturedMediaSelectionList, type MediaProcessingTableRow } from './CapturedMediaSelectionList';
-import ToolWorkspaceHls from './ToolWorkspaceHls';
+import HlsPlaylistWorkspace from './HlsPlaylistWorkspace';
 import ToolWorkspaceMpd from './ToolWorkspaceMpd';
 import ToolWorkspaceSaveTarget, { MediaDestinationPicker } from './ToolWorkspaceSaveTarget';
-import { useHlsDownloadTask } from './hooks/useHlsDownloadTask';
 import { useMpdDownloadTask } from './hooks/useMpdDownloadTask';
 import type {
   ToolWorkspaceMediaHlsRequest,
@@ -49,9 +52,21 @@ import {
   WorkspaceHeader,
 } from './styles';
 import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
+import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 
+const CapturePage = styled.div`
+  ${workspaceScrollbarStyles}
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+`;
+
 const CaptureHeader = styled(WorkspaceHeader)`
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   h2 { margin: 0; font-size: 20px; line-height: 1.3; }
@@ -72,6 +87,8 @@ const CaptureSetup = styled.div`
 `;
 
 const CaptureBody = styled(WorkspaceBody)`
+  flex: 1 0 auto;
+  overflow: visible;
   padding-block: 6px 10px;
   gap: 8px;
 `;
@@ -110,10 +127,14 @@ type TranscodeFormatChoice = typeof transcodePresets[number] | 'custom';
 
 type MediaProcessingToolProps = {
   activeMode: ToolWorkspaceMediaMode;
-  hlsRequest: ToolWorkspaceMediaHlsRequest | null;
+  hlsRequests: readonly ToolWorkspaceMediaHlsRequest[];
+  activeHlsKey: string | null;
+  onSelectHls: (key: string | null) => void;
+  onRemoveHls: (key: string) => void;
   libraryId: number;
   mpdRequest: ToolWorkspaceMediaMpdRequest | null;
   onModeChange: (mode: ToolWorkspaceMediaMode) => void;
+  onClearMpd?: () => void;
   queue: MediaProcessingQueue;
   onRefreshDirectory?: (directoryId: number) => Promise<void> | void;
 };
@@ -137,17 +158,19 @@ function normalizeMediaTranscodeFormat(input: string) {
 
 const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   activeMode,
-  hlsRequest,
+  hlsRequests, activeHlsKey, onSelectHls, onRemoveHls,
   libraryId,
   mpdRequest,
+  onClearMpd,
   onModeChange,
   onRefreshDirectory,
   queue,
 }) => {
   const { locale, t } = useI18n();
+  const visible = React.useContext(WorkspaceVisibilityContext);
   const formatLabelId = React.useId();
   const panelId = React.useId();
-  const { toast: Toast, writeText } = useBrowserWindowFeedback();
+  const { toast: Toast } = useBrowserWindowFeedback();
   const [runningAction, setRunningAction] = React.useState<FileAction | null>(null);
   const [formatChoice, setFormatChoice] = React.useState<TranscodeFormatChoice>('m4a');
   const [customFormat, setCustomFormat] = React.useState('');
@@ -167,6 +190,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     importOutputToLibrary,
   } = useResourceImportToLibrary({
     libraryId,
+    isCurrentScope,
     onImportSuccess: async ({ parentId }) => {
       await onRefreshDirectory?.(parentId);
     },
@@ -267,11 +291,8 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       if (inputs.some(input => input.source === 'library')) return [];
       return inputs.flatMap(input => input.source === 'capture' ? input.resource : []);
     }
-    if (activeMode === 'hls-download') {
-      return hlsRequest ? [hlsRequest.resource] : [];
-    }
-    return mpdRequest ? [mpdRequest.resource] : [];
-  }, [activeMode, hlsRequest, mpdRequest, inputs]);
+    return [];
+  }, [activeMode, inputs]);
   const sendableExternalToolResources = React.useMemo(
     () => activeExternalToolResources.filter((resource) => isHttpResource(resource)),
     [activeExternalToolResources],
@@ -283,7 +304,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   ): Promise<MediaOutputTargetSnapshot> => {
     const currentSaveTargetType = saveTargetType;
     const currentInternalDirectory = internalDirectory;
-    const currentLocalOutputDirectory = localOutputDirectory || undefined;
+    const currentLocalOutputDirectory = localOutputDirectory || defaultLocalOutputDirectory || undefined;
 
     if (currentSaveTargetType === 'local') {
       return {
@@ -330,16 +351,12 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     t,
     internalDirectory,
     localOutputDirectory,
+    defaultLocalOutputDirectory,
     saveTargetType,
     verifyStorageProvider, isCurrentScope,
   ]);
 
-  const hlsTask = useHlsDownloadTask({
-    hlsRequest,
-    createOutputTargetSnapshot: async () => await createMediaOutputTargetSnapshot('hls'),
-    outputDirectoryPath: localOutputDirectory || undefined,
-    onPersistOutput: async () => undefined,
-  });
+  const snapshotHlsTarget = React.useCallback(() => createMediaOutputTargetSnapshot('hls'), [createMediaOutputTargetSnapshot]);
 
   const mpdTask = useMpdDownloadTask({
     mpdRequest,
@@ -347,6 +364,10 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     onPersistOutput: async () => undefined,
   });
 
+  useToolActivity(Boolean(mpdRequest), mpdTask.mpdTaskStatus.state === 'success' && !mpdTask.savingMpd ? onClearMpd : undefined);
+  useToolActivity(entries.length > 0 || Boolean(runningAction) || Boolean(customFormat.trim()),
+    entries.some(entry => entry.completed) ? () => dispatch({ type: 'clear-completed' }) : undefined,
+    entries.filter(entry => entry.completed).length);
   const handlePickLocalOutputDirectory = React.useCallback(async () => {
     try {
       const result = await pickDownloadDirectoryFromDesktop();
@@ -375,18 +396,24 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     }
 
     setRunningAction(action);
+    dispatch({ type: 'mark-completed', inputs, completed: false });
     let outputProduced = false;
     let outputTarget: MediaOutputTargetSnapshot | null = null;
+    let startId: string | undefined;
     try {
+      startId = await reserveMediaStart({
+        libraryId, operation: action, inputs: inputs.map(item => mediaStartInput(item.source === 'library' ? item
+          : { source: 'capture', tabId: item.resource.tabId, resourceId: item.resource.id })),
+      });
       outputTarget = await createMediaOutputTargetSnapshot(action);
       const directory = outputTarget.outputDirectoryPath;
       let result;
       if (action === 'merge') {
-        result = await mergeProcessingInputs(inputs, directory);
+        result = await mergeProcessingInputs(inputs, directory, startId);
       } else if (action === 'transcode') {
-        result = await transcodeProcessingInput(inputs[0], outputFormat, directory);
+        result = await transcodeProcessingInput(inputs[0], outputFormat, directory, startId);
       } else {
-        result = await extractProcessingInput(inputs[0], action, directory);
+        result = await extractProcessingInput(inputs[0], action, directory, startId);
       }
       if (result?.cancelled) return;
       if (!result?.outputPath) {
@@ -395,12 +422,14 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       }
       outputProduced = true;
       await outputTarget.persistOutput(result.outputPath);
+      dispatch({ type: 'mark-completed', inputs, completed: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : undefined;
       const fallback = action === 'merge' ? 'capture.panel.mergeFailed'
         : action === 'transcode' ? 'capture.feedback.convertFailed' : 'media.capture.extractFailed';
       Toast.error(((!outputTarget || outputProduced) && message) || formatCaptureProcessingError(message, locale, t(fallback)));
     } finally {
+      void releaseMediaStart(startId);
       try {
         if (outputTarget && !outputProduced) await outputTarget.cleanupOutputDirectory();
       } finally {
@@ -431,7 +460,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
   ] as const;
 
   return (
-    <>
+    <CapturePage>
       <CaptureHeader>
         <h2>{t('media.capture.title')}</h2>
         <div className="header-actions">
@@ -444,7 +473,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
         <ToolWorkspaceSaveTarget
           embedded
           label={t('media.capture.saveLocation')}
-          disabled={runningAction !== null || mpdTask.savingMpd || (activeMode === 'hls-download' && hlsTask.configurationLocked)}
+          disabled={runningAction !== null || mpdTask.savingMpd}
           internalPathRequired={internalPathRequired}
           internalTargetMissing={internalTargetMissing}
           isLocalSaveTarget={isLocalSaveTarget}
@@ -454,7 +483,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
           storage={storage}
         />
       </CaptureSetup>
-      <CaptureBody key={activeMode}
+      <CaptureBody
         onDragOver={activeMode === 'resources' ? event => {
           if (!isLibraryTreeDrag(event.dataTransfer, libraryId)) return;
           event.preventDefault();
@@ -511,26 +540,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
               </Button>
             </>} />
           </>
-        ) : activeMode === 'hls-download' ? (
-          <ToolWorkspaceHls
-            task={hlsTask}
-            loadingDestination={loadingDestination}
-            isLocal={isLocalSaveTarget}
-            externalTools={externalToolOptions}
-            onCopyFailed={() => {
-              void writeText((hlsTask.hlsTaskStatus.failedFragments || []).map((value) => `#${value}`).join(', ')).then(() => {
-                Toast.success(t('capture.feedback.failedSegmentsCopied'));
-              }).catch(() => Toast.error(t('capture.feedback.copyFailed')));
-            }}
-            onExternalTool={async (toolKey) => {
-              if (!hlsTask.hlsRequest) {
-                Toast.error(t('capture.external.resource'));
-                return;
-              }
-              await dispatchResourceToExternalTool(toolKey, hlsTask.hlsRequest.resource);
-            }}
-          />
-        ) : (
+        ) : activeMode === 'mpd-download' ? (
           <ToolWorkspaceMpd
             audioRepresentationOptions={mpdTask.audioRepresentationOptions}
             disableSaveAction={loadingDestination}
@@ -553,10 +563,16 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             onSetSelectedAudioRepresentationId={mpdTask.handlers.onSetSelectedAudioRepresentationId}
             onSetSelectedVideoRepresentationId={mpdTask.handlers.onSetSelectedVideoRepresentationId}
           />
-        )}
+        ) : null}
+        <HlsPlaylistWorkspace key={libraryId} requests={hlsRequests} activeKey={activeHlsKey} onSelect={onSelectHls} onRemove={onRemoveHls}
+          destination={isLocalSaveTarget ? { kind: 'local', path: localOutputDirectory || defaultLocalOutputDirectory }
+            : { kind: 'library', path: internalDirectory?.pathLabel || '', storageProvider: storage.value || undefined }}
+          visible={activeMode === 'hls-download'} loadingDestination={loadingDestination} isLocal={isLocalSaveTarget}
+          outputDirectoryPath={localOutputDirectory || undefined} createOutputTargetSnapshot={snapshotHlsTarget}
+          externalTools={externalToolOptions} onExternalTool={dispatchResourceToExternalTool} />
       </CaptureBody>
 
-      {internalPickerVisible && !isLocalSaveTarget && <MediaDestinationPicker
+      {visible && internalPickerVisible && !isLocalSaveTarget && <MediaDestinationPicker
         key={libraryId}
         initialNodeId={rememberedNodeId}
         libraryId={libraryId}
@@ -570,7 +586,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
           setInternalPickerVisible(false);
         }}
       />}
-    </>
+    </CapturePage>
   );
 };
 

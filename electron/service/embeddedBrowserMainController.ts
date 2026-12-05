@@ -1,11 +1,16 @@
+import { CaptureSaveOutputs, type CaptureSaveOutput } from './embedded-browser/processing/capture-save-output'
 import { DEFAULT_LOCALE, getTranslator } from '../../src/shared/i18n'
+import { probeCapturedVideoSize } from './embedded-browser/processing/captured-video-size'
+import { CapturedMediaPreviewSessions } from './embedded-browser/processing/captured-media-preview'
 import { fetchUncapturedHlsPreviewUrl, HlsPreviewSessions } from './embedded-browser/processing/hls-preview'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window'
 import { bindGoogleSignInRefusal } from './embeddedBrowserGoogleSignIn'
 import { openEmbeddedBrowserSiteInChrome } from '../platform/openInChrome'
 import { EmbeddedBrowserTabOwners } from './embeddedBrowserTabOwners'
-import { onWorkspaceDocumentRelease, ownsWorkspaceLibrary } from './workspaceLibraryRoute'
+import { ownsWorkspaceLibrary } from './workspaceLibraryRoute'
+import { cancelWorkspaceMediaTasks, consumeWorkspaceMediaStart, runWorkspaceMediaTask } from './embedded-browser/processing/workspace-media-tasks'
+import { mediaStartInput } from './embedded-browser/contracts/media-selection'
 import { EmbeddedBrowserViewHosts } from './embeddedBrowserViewHosts'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +24,7 @@ import { access, mkdir, mkdtemp, readFile, rm, rmdir, stat } from 'node:fs/promi
 import { app, BrowserWindow, dialog, shell, webContents, WebContentsView, type WebFrameMain } from 'electron'
 import { discoverFfprobe } from './ffmpegRuntime'
 import { resolveTempImportStagingRoot } from './stagedFilePolicy'
+import { bufferedImportJobs } from './embedded-browser/processing/buffered-import-jobs'
 import { runtimeLogger } from '../runtimeLogger'
 import type { EmbeddedBrowserStagePageDragRequest } from '@/features/file-transfer/model/browser-drag-transfer'
 import type {
@@ -110,12 +116,9 @@ import {
 } from './embeddedBrowserOpenFileFlow'
 import {
   extractEmbeddedBrowserResourceFromPage,
-  runEmbeddedBrowserResourcePreview,
   runEmbeddedBrowserResourceProbeAction,
 } from './embeddedBrowserResourceActionService'
-import {
-  type EmbeddedBrowserResourcePreviewPayload,
-} from './embeddedBrowserResourcePageBridge'
+import { createBufferedTrackPreviewScript } from './embeddedBrowserResourcePageBridge'
 import {
   cancelEmbeddedBrowserDownload,
   cleanupEmbeddedBrowserDownloadFile,
@@ -153,6 +156,7 @@ import {
   resolveHlsTrackAuthorities,
 } from './embedded-browser/integrations/hls-manifest-authority'
 import {
+  afterBufferedCaptureNavigation,
   createEmbeddedBrowserView as createEmbeddedBrowserManagedView,
   installEmbeddedBrowserResourceProbe,
   suspendEmbeddedBrowserResourceProbe,
@@ -168,7 +172,7 @@ import type {
   ResourceStateChange,
   ResourceStateSnapshot,
 } from './embedded-browser/contracts/captured-resource'
-import { isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, isNetworkM4sPair, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
+import { isHlsResource, isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, isNetworkM4sPair, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
 import { BufferedLibraryExports, type BufferedLibraryTarget, type SavedBufferedTrack } from './embedded-browser/processing/buffered-library-export'
 import type { WorkspaceMediaSelectionRequest } from './embedded-browser/contracts/media-selection'
 import { processWorkspaceMediaSelection, validateWorkspaceMediaSelection } from './embedded-browser/processing/workspace-media-selection'
@@ -186,6 +190,7 @@ import {
   deriveEmbeddedBrowserMergedFileName,
   resolveEmbeddedBrowserFfmpegPath,
   mergeEmbeddedBrowserResourceTracks,
+  sweepOrphanedResourceMergeDirectories,
   normalizeEmbeddedBrowserResourceTranscodeFormat,
   transcodeEmbeddedBrowserResource,
   type EmbeddedBrowserExtractedResourceFile,
@@ -231,9 +236,10 @@ import {
 } from './embedded-browser/processing/hls-session-owner'
 import { projectHlsFragmentListTrack, resolveHlsMediaSelection } from './embedded-browser/processing/hls-media-selection'
 import { MseSpoolStore, writeMseSpoolSnapshot } from './embedded-browser/processing/mse-spool'
+import { DEFAULT_MAX_INSPECTION_BYTES, projectPageBlobPreview } from './embedded-browser/integrations/captured-resource-inspection'
 import { defaultProcessingTaskRegistry } from './embedded-browser/processing/task-registry'
 import { StreamingTransfer } from './embedded-browser/processing/streaming-transfer'
-import { StagedOutputLeaseStore } from './embedded-browser/processing/staged-output-lease'
+import { getDesktopMediaOutputStore, type StagedOutputLeaseStore } from './embedded-browser/processing/staged-output-lease'
 import { publishStagedOutput } from './embedded-browser/processing/staged-output-publisher'
 import { DownloadHandoffStore } from './embedded-browser/processing/download-handoff-store'
 import {
@@ -302,8 +308,9 @@ function runRegisteredEmbeddedBrowserTransfer<Result>(
   tabId: string,
   operation: (signal: AbortSignal, taskId: string) => Promise<Result>,
   kind = 'streaming-transfer',
+  requestId?: string,
 ) {
-  return defaultProcessingTaskRegistry.run({ kind, tabId }, operation)
+  return defaultProcessingTaskRegistry.run({ kind, tabId, requestId }, operation)
 }
 
 export function createEmbeddedBrowserMainController(
@@ -314,15 +321,24 @@ export function createEmbeddedBrowserMainController(
   const addressPopups = new WeakMap<Electron.WebContents, ReturnType<typeof installBrowserAddressPopup>>()
   const backend = new URL(__OMNIFLOW_API_BASE_URL__)
   const history = new EmbeddedBrowserHistory(new BrowserHistoryStore(() => path.join(app.getPath('userData'), 'browser-history.sqlite3')),
-    backend.origin + backend.pathname.replace(/\/+$/, ''), owner => {
-      certificates.clear(owner)
+    backend.origin + backend.pathname.replace(/\/+$/, ''), (owner, sessionEnded) => {
       addressPopups.get(owner)?.dismiss()
-      for (const [id, view] of embeddedBrowserViews) {
-        if (tabOwners.get(id) === owner && view.webContents) siteSecurity.get(view.webContents)?.release()
+      if (sessionEnded) {
+        for (const [id, view] of embeddedBrowserViews) {
+          const origin = tabOwners.origin(id)
+          if (origin?.sender === owner && view.webContents) {
+            certificates.clear(origin)
+            siteSecurity.get(view.webContents)?.release()
+          }
+        }
+        void tabOwners.closeAll(owner)
+        void cancelWorkspaceMediaTasks({ owner })
       }
     })
   const historyRecorders = new Map<string, ReturnType<EmbeddedBrowserHistory['createRecorder']>>()
   type EmbeddedBrowserHlsRetrySession = {
+    captureOutput?: CaptureSaveOutput
+    uniqueName: boolean
     onDiscard?: () => Promise<void>
     audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan']
     failedFragments: number[]
@@ -337,6 +353,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   type EmbeddedBrowserHlsLiveRecordingSession = {
+    uniqueName: boolean
     ffmpegPath?: string
     manifestUrl: string
     outputPath: string
@@ -395,6 +412,7 @@ export function createEmbeddedBrowserMainController(
   const embeddedBrowserStreamingTransfer = new StreamingTransfer()
   const bufferedLibraryExports = new BufferedLibraryExports<WebContentsView>()
   const bufferedPlayerTargets = new WeakMap<WebContentsView, BufferedPlayerTarget>()
+  const cancelBufferedPlayerStarts = new WeakMap<WebContentsView, () => void>()
   const pendingPlayerRefresh = new WeakSet<WebContentsView>()
   const playerRefreshTimers = new Map<WebContentsView, ReturnType<typeof setTimeout>>()
   const msePreviewExpiryTimers = new Set<ReturnType<typeof setTimeout>>()
@@ -402,9 +420,22 @@ export function createEmbeddedBrowserMainController(
   let embeddedBrowserDownloadHandoffStore: DownloadHandoffStore | null = null
   const embeddedBrowserMseControlQueues = new Map<string, Promise<void>>()
   const embeddedBrowserMseSaveQueues = new Map<string, Promise<void>>()
-  const tabOwners = new EmbeddedBrowserTabOwners(closeEmbeddedBrowserTab)
-  const downloadOwners = new Map<string, number>()
-  const downloadFiles = new Map<string, number>()
+  const tabPopups = new Map<string, Set<BrowserWindow>>()
+  const parkedPopups = new WeakSet<BrowserWindow>()
+  const tabOwners = new EmbeddedBrowserTabOwners(closeEmbeddedBrowserTab, tabId => {
+    const host = viewHosts.host(tabId)
+    if (host) viewHosts.deactivate(host)
+    for (const popup of tabPopups.get(tabId) ?? []) {
+      if (!popup.isDestroyed() && popup.isVisible()) {
+        parkedPopups.add(popup)
+        popup.hide()
+      }
+    }
+  })
+  const captureSaveOutputs = new CaptureSaveOutputs(getEmbeddedBrowserDownloadStagingRoot, emitEmbeddedBrowserDownload)
+  type DownloadOwner = { senderId: number; libraryId?: number; accountScope?: string }
+  const downloadOwners = new Map<string, DownloadOwner>()
+  const downloadFiles = new Map<string, { senderId: number; accountScope?: string }>()
   const viewHosts = new EmbeddedBrowserViewHosts(tabId => {
     cancelEmbeddedBrowserLibraryFileDropRequests(tabId)
     const owner = tabOwners.get(tabId)
@@ -443,13 +474,12 @@ export function createEmbeddedBrowserMainController(
   }
   let embeddedBrowserSessionConfigured = false
   const hlsPreviews = new HlsPreviewSessions()
+  const mediaPreviews = new CapturedMediaPreviewSessions(getFileTransferDownloadUrlBroker)
   let captureRuntime: EmbeddedBrowserCaptureRuntime | null = null
 
   function getEmbeddedBrowserStagedOutputLeaseStore() {
     if (!embeddedBrowserStagedOutputLeaseStore) {
-      embeddedBrowserStagedOutputLeaseStore = new StagedOutputLeaseStore({
-        rootPath: path.join(app.getPath('userData'), 'embedded-browser-output-leases'),
-      })
+      embeddedBrowserStagedOutputLeaseStore = getDesktopMediaOutputStore(app.getPath('userData'))
       void embeddedBrowserStagedOutputLeaseStore.ensureReady().catch((error) => {
         runtimeLogger.warn('embedded browser staged output lease reap failed', {
           error: error instanceof Error ? error.message : String(error),
@@ -519,37 +549,50 @@ export function createEmbeddedBrowserMainController(
 
   function rememberDownloadFile(owner: Electron.WebContents, file?: string) {
     if (!file) return
-    downloadFiles.set(file, owner.id)
+    downloadFiles.set(file, { senderId: owner.id, accountScope: history.accountScope(owner) })
   }
 
   function emitEmbeddedBrowserDownload(payload: EmbeddedBrowserDownloadPayload, downloadUrls?: string[]) {
-    const ownerId = downloadOwners.get(payload.downloadId)
-    const owner = tabOwners.get(payload.tabId) ?? (ownerId !== undefined ? webContents.fromId(ownerId) : null)
-    if (owner) downloadOwners.set(payload.downloadId, owner.id)
+    const origin = tabOwners.origin(payload.tabId)
+    const binding = downloadOwners.get(payload.downloadId) ?? (origin && {
+      senderId: origin.sender.id, libraryId: origin.libraryId, accountScope: history.accountScope(origin.sender),
+    })
+    const owner = binding && webContents.fromId(binding.senderId)
+    if (!binding || !owner || owner.isDestroyed() || (binding.accountScope && history.accountScope(owner) !== binding.accountScope)) {
+      if (payload.state === 'completed' && payload.tempPath) void cleanupEmbeddedBrowserDownloadFile(payload.tempPath).catch(() => undefined)
+      return false
+    }
+    downloadOwners.set(payload.downloadId, binding)
+    payload = { ...payload, libraryId: binding.libraryId }
     if (payload.state === 'completed') {
-      const expiresAt = getEmbeddedBrowserDownloadHandoffStore().record(payload, downloadUrls)
+      const expiresAt = getEmbeddedBrowserDownloadHandoffStore().record(payload, downloadUrls, binding.accountScope)
       if (expiresAt) payload = { ...payload, expiresAt }
       if (owner && !owner.isDestroyed()) rememberDownloadFile(owner, payload.tempPath)
     } else if (payload.state === 'cancelled' || payload.state === 'failed') {
       downloadOwners.delete(payload.downloadId)
     }
-    if (!owner || owner.isDestroyed()) return false
     owner.send('embedded-browser:download', payload)
     return true
   }
 
   function emitEmbeddedBrowserResourceChange(payload: ResourceStateChange) {
+    mediaPreviews.resourceChanged(payload)
     sendTabEvent(payload.tabId, 'embedded-browser:resource-state-change', payload)
+  }
+
+  function sendTaskEvent(tabId: string, channel: string, payload: { requestId?: string; tabId: string }) {
+    const origin = tabOwners.origin(tabId)
+    if (origin && !origin.sender.isDestroyed()) origin.sender.send(channel, { ...payload, libraryId: origin.libraryId })
   }
 
   function emitEmbeddedBrowserHlsTask(payload: EmbeddedBrowserHlsTaskEventInput) {
     const snapshot = embeddedBrowserHlsSessionOwner.recordTaskEvent(payload)
-    if (snapshot) sendTabEvent(snapshot.tabId, 'embedded-browser:hls-task', snapshot)
+    if (snapshot) sendTaskEvent(snapshot.tabId, 'embedded-browser:hls-task', snapshot)
   }
 
   function emitEmbeddedBrowserDashTask(payload: EmbeddedBrowserDashTaskEventInput) {
     const snapshot = embeddedBrowserDashSessionOwner.recordTaskEvent(payload)
-    if (snapshot) sendTabEvent(snapshot.tabId, 'embedded-browser:dash-task', snapshot)
+    if (snapshot) sendTaskEvent(snapshot.tabId, 'embedded-browser:dash-task', snapshot)
   }
 
   function createEmbeddedBrowserHlsPlanTaskEventForwarder(input: {
@@ -904,7 +947,9 @@ export function createEmbeddedBrowserMainController(
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    void embeddedBrowserMseSpoolStore.sweepStale().catch(() => undefined)
+    void Promise.all([embeddedBrowserMseSpoolStore.sweepStale(), sweepOrphanedResourceMergeDirectories()]).catch((error) => {
+      runtimeLogger.warn('embedded browser capture temp cleanup failed', { error: String(error) })
+    })
     configureEmbeddedBrowserSession({
       decisionCache: embeddedBrowserFileSystemOriginDecisions,
       windowForContents(contents) {
@@ -1030,8 +1075,13 @@ export function createEmbeddedBrowserMainController(
       }
       if (resourceId && captureRuntime) {
         const range = new Headers(init?.headers).get('range') || undefined
+        if (preview) {
+          const capturedMethod = captureRuntime.access.redeem({ purpose: 'resource-download', resourceId, tabId })?.resource.method
+          if (capturedMethod && capturedMethod.toUpperCase() !== 'GET') return new Response(null, { status: 405 })
+        }
         const accessResult = await captureRuntime.access.fetch({
           cache: init?.cache,
+          mediaPreview: preview,
           purpose: 'resource-download',
           range,
           resourceId,
@@ -1173,12 +1223,7 @@ export function createEmbeddedBrowserMainController(
     const view = getEmbeddedBrowserView(normalizedTabId)
     if (view) {
       serviceWorkerTimingModes.get(view)?.(isCaptureFeatureEnabled(mode, 'network'))
-      if (isCaptureFeatureEnabled(mode, 'buffered')) {
-        if (!bufferedPlayerTargets.has(view)) bufferedPlayerTargets.set(view, new BufferedPlayerTarget())
-        scheduleBufferedPlayerRefresh(normalizedTabId, view)
-      } else {
-        forgetBufferedPlayer(view)
-      }
+      if (!isCaptureFeatureEnabled(mode, 'buffered')) forgetBufferedPlayer(view)
     }
     return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
   }
@@ -1233,12 +1278,16 @@ export function createEmbeddedBrowserMainController(
     const startBufferOnPage = bufferingChanged && buffered && !!url
     const replayNetworkRequests = startingNetwork && !wasBuffered && /^https?:\/\//i.test(url)
     // Navigation discards document-owned tracks, retry files and in-flight jobs.
-    if ((startBufferOnPage || replayNetworkRequests) && !contents.isWaitingForResponse()
+    const waitingForResponse = contents.isWaitingForResponse()
+    const shouldReload = (startBufferOnPage || replayNetworkRequests) && !waitingForResponse
       && !current.resources.some(resource => resource.source === 'probe' && resource.resourceType === 'mse-stream')
       && !embeddedBrowserHlsSessionOwner.hasDocumentWork(tabId)
-      && !embeddedBrowserDashSessionOwner.hasDocumentWork(tabId)) {
-      await handleReload(tabId)
+      && !embeddedBrowserDashSessionOwner.hasDocumentWork(tabId)
+    if (bufferingChanged && buffered) {
+      if (shouldReload || waitingForResponse) startBufferedPlayerAfterNavigation(tabId, view, shouldReload ? url : undefined)
+      else startBufferedPlayer(tabId, view)
     }
+    if (shouldReload) await handleReload(tabId)
     return current
   }
 
@@ -1252,35 +1301,64 @@ export function createEmbeddedBrowserMainController(
     return getEmbeddedBrowserCaptureSnapshot(normalizedTabId)
   }
 
+  async function probeEmbeddedBrowserVideoSize(tabId: string, resourceId: string, requestId: string) {
+    const runtime = captureRuntime
+    if (!runtime || typeof requestId !== 'string' || !requestId || requestId.length > 128) return null
+    const access = { tabId, resourceId, purpose: 'resource-inspection' as const }
+    const resource = runtime.access.redeem(access)?.resource
+    if (!resource || resource.source !== 'network' || (resource.method && resource.method.toUpperCase() !== 'GET')) return null
+    const playlist = isHlsResource(resource)
+    const role = getCapturedTrackRole(resource)
+    if (!playlist && (role === 'audio' || (role !== 'video' && resource.kind !== 'media'))) return null
+
+    const fetchChild = createEmbeddedBrowserCapturedResourceFetch(tabId, resourceId, true)
+    return runRegisteredEmbeddedBrowserTransfer(tabId, async signal => {
+      const stillOwned = () => runtime.access.redeem(access)?.resource.url === resource.url
+      const size = await probeCapturedVideoSize({
+        url: resource.url, playlist, signal,
+        fetch: async (url, init) => {
+          if (!stillOwned()) throw new Error('CAPTURE_PREVIEW_EXPIRED')
+          if (url !== resource.url) return fetchChild(url, init)
+          const response = await runtime.access.fetch({
+            ...access, mediaPreview: true, cache: init.cache, signal: init.signal || undefined,
+            range: new Headers(init.headers).get('range') || undefined,
+          })
+          if (!response.response.url) Object.defineProperty(response.response, 'url', { value: response.finalUrl })
+          return response.response
+        },
+      })
+      return !signal.aborted && stillOwned() ? size : null
+    }, 'capture-inline-preview', requestId)
+  }
+
   async function inspectEmbeddedBrowserCapturedResource(
     tabId: string,
     resourceId: string,
     encoding: 'base64' | 'utf8',
+    previewRequestId?: string,
   ) {
-    if (!captureRuntime) {
-      throw new Error('资源捕捉尚未初始化')
-    }
-    return captureRuntime.inspection.inspect({
-      encoding,
-      resourceId,
-      tabId,
-    })
-  }
-
-  async function withEmbeddedBrowserResourceScriptExecutor<Result>(
-    tabId: string,
-    runner: (executeScript: (script: string) => Promise<unknown>, view: WebContentsView) => Promise<Result>,
-  ) {
-    const normalizedTabId = String(tabId || '').trim()
-    if (!normalizedTabId) {
-      return null
-    }
-    const view = getEmbeddedBrowserView(normalizedTabId)
-    if (!view || view.webContents.isDestroyed()) {
-      return null
-    }
-    const executeScript = (script: string) => view.webContents.executeJavaScript(script, true)
-    return runner(executeScript, view)
+    const runtime = captureRuntime
+    if (!runtime) throw new Error('资源捕捉尚未初始化')
+    if (!previewRequestId) return runtime.inspection.inspect({ encoding, resourceId, tabId })
+    return runRegisteredEmbeddedBrowserTransfer(tabId, async signal => {
+      const snapshot = runtime.getSnapshot(tabId)
+      const resource = snapshot?.status === 'active' && snapshot.resources.find(item => item.id === resourceId)
+      if (!resource || isServiceWorkerTimingResource(resource) || (resource.method && resource.method.toUpperCase() !== 'GET')) {
+        throw new Error('CAPTURE_PREVIEW_UNAVAILABLE')
+      }
+      if (resource.source === 'probe' && resource.url.startsWith('blob:')) {
+        const view = getEmbeddedBrowserView(tabId)
+        const pageKey = runtime.resolvePageResourceKey(tabId, resourceId)
+        if (!pageKey || !view || resource.resourceType === 'mse-stream' || (resource.contentLength ?? 0) > DEFAULT_MAX_INSPECTION_BYTES) {
+          throw new Error('CAPTURE_PREVIEW_UNAVAILABLE')
+        }
+        const sample = await readEmbeddedBrowserPageBlob(view, resource.url, DEFAULT_MAX_INSPECTION_BYTES)
+        if (signal.aborted || runtime.resolvePageResourceKey(tabId, resourceId) !== pageKey) throw new Error('CAPTURE_PREVIEW_EXPIRED')
+        return projectPageBlobPreview(sample, resource, encoding)
+      }
+      if (resource.kind !== 'subtitle' || encoding !== 'utf8') throw new Error('CAPTURE_PREVIEW_UNAVAILABLE')
+      return runtime.inspection.inspect({ encoding, resourceId, tabId, signal })
+    }, 'capture-inline-preview', previewRequestId)
   }
 
   async function withEmbeddedBrowserView<Result>(
@@ -1760,6 +1838,10 @@ export function createEmbeddedBrowserMainController(
     return viewHosts.host(tabId) ?? (owner && !owner.isDestroyed() ? resolveBrowserHost(owner) : null)
   }
 
+  function savingToDirectory(payload: { outputDirectoryPath?: string; useSystemSaveDialog?: boolean }) {
+    return payload.useSystemSaveDialog === false || Boolean(payload.outputDirectoryPath?.trim())
+  }
+
   async function resolveEmbeddedBrowserOutputPath(tabId: string, payload: {
     defaultFileName: string
     filters?: Array<{ extensions: string[]; name: string }>
@@ -1768,9 +1850,7 @@ export function createEmbeddedBrowserMainController(
   }): Promise<string | null> {
     const defaultFileName = sanitizeEmbeddedBrowserOutputFileName(payload.defaultFileName)
     const preferredDirectory = String(payload.outputDirectoryPath || '').trim()
-    const shouldUseSystemSaveDialog = payload.useSystemSaveDialog !== false && !preferredDirectory
-
-    if (!shouldUseSystemSaveDialog) {
+    if (savingToDirectory(payload)) {
       const targetDirectory = preferredDirectory || app.getPath('downloads')
       return deriveEmbeddedBrowserPreferredOutputPath(targetDirectory, defaultFileName)
     }
@@ -1794,6 +1874,7 @@ export function createEmbeddedBrowserMainController(
     resource: EmbeddedBrowserExtractedResourceFile,
     targetPath: string,
     purpose: string,
+    requestId?: string,
   ) {
     return runRegisteredEmbeddedBrowserTransfer(tabId, async (signal, taskId) => {
       const published = await publishStagedOutput({
@@ -1814,7 +1895,7 @@ export function createEmbeddedBrowserMainController(
         },
       })
       return published.outputPath
-    })
+    }, undefined, requestId)
   }
 
   function deriveEmbeddedBrowserDirectFileName(url: string, fallbackName: string) {
@@ -1884,9 +1965,69 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
+  async function saveCapturedResourceToDestination(tabId: string, payload: EmbeddedBrowserCapturedResourceDownloadPayload) {
+    const save = payload.captureSave
+    if (!save) return downloadEmbeddedBrowserCapturedResource(tabId, payload)
+    const snapshot = captureRuntime?.getSnapshot(tabId)
+    const resource = snapshot?.status === 'active' && snapshot.resources.find(item => item.id === payload.resourceId)
+    const validId = /^([a-z]+)-save-[a-f0-9-]{36}$/.exec(save.downloadId)
+    if (!resource || !validId || validId[1] !== (save.kind === 'hls' ? 'hls' : 'capture')
+        || !['file', 'page', 'hls'].includes(save.kind) || !['local', 'library'].includes(save.destination)) {
+      return { ok: false, error: 'HLS_CAPTURE_EXPIRED' }
+    }
+    const fileName = sanitizeEmbeddedBrowserOutputFileName(payload.suggestedFileName || resource.name || 'download')
+    const local = save.destination === 'local'
+    let output: CaptureSaveOutput
+    try {
+      output = await captureSaveOutputs.reserve({
+        downloadId: save.downloadId, tabId, url: resource.url, fileName,
+        mimeType: save.kind === 'hls' ? 'video/mp4' : resource.mimeType,
+      }, local ? payload.outputDirectoryPath || '' : undefined)
+    } catch (error) {
+      return isEmbeddedBrowserAbortError(error) ? { ok: false, cancelled: true } : {
+        ok: false, error: error instanceof Error ? error.message : String(error),
+      }
+    }
+    let retainForRetry = false
+    try {
+      if (save.kind === 'hls') {
+        const result = await runQuickHlsSave(tabId, save.downloadId, () => saveCapturedHlsResource(tabId, {
+          resourceId: payload.resourceId, requestId: save.downloadId, suggestedFileName: fileName,
+          audioRenditionUrl: save.audioRenditionUrl, variantUrl: save.variantUrl,
+        }, output))
+        retainForRetry = Boolean(result.failedFragments?.length && !output.signal.aborted)
+        if (!result.ok && !retainForRetry) {
+          await output.cleanupUnpublished()
+          output.failed(result.error, result.cancelled)
+        }
+        return result
+      }
+      const result = save.kind === 'page'
+        ? await saveEmbeddedBrowserCapturedResourceForRenderer(tabId, payload, undefined, output)
+        : await downloadEmbeddedBrowserCapturedResource(tabId, payload, output)
+      if (result.ok && save.kind !== 'page') return { ...result, outputPath: await output.deliver() }
+      if (!result.ok) {
+        await output.cleanupUnpublished()
+        output.failed(result.error, result.cancelled)
+      }
+      return result
+    } catch (error) {
+      await output.cleanupUnpublished()
+      const cancelled = isEmbeddedBrowserAbortError(error)
+      const message = error instanceof Error ? error.message : String(error)
+      output.failed(message, cancelled)
+      return { ok: false, error: message, cancelled }
+    } finally {
+      if (retainForRetry) output.suspend()
+      else output.release()
+      if (!retainForRetry && !output.handoffPublished) downloadOwners.delete(save.downloadId)
+    }
+  }
+
   async function downloadEmbeddedBrowserCapturedResource(
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceDownloadPayload,
+    output?: CaptureSaveOutput,
   ): Promise<EmbeddedBrowserDirectFileDownloadResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const resourceId = String(payload.resourceId || '').trim()
@@ -1896,13 +2037,14 @@ export function createEmbeddedBrowserMainController(
     }
     try {
       return await runRegisteredEmbeddedBrowserTransfer(normalizedTabId, async (signal, taskId) => {
+        output?.signal.throwIfAborted()
         const accessResult = await runtime.access.fetch({
           purpose: 'resource-download',
           resourceId,
           signal,
           tabId: normalizedTabId,
         })
-        const outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
+        const outputPath = output?.path ?? await resolveEmbeddedBrowserOutputPath(tabId, {
           defaultFileName: String(payload.suggestedFileName || '').trim()
             || deriveEmbeddedBrowserDirectFileName(accessResult.resource.url, 'resource'),
           outputDirectoryPath: payload.outputDirectoryPath,
@@ -1923,12 +2065,13 @@ export function createEmbeddedBrowserMainController(
             await embeddedBrowserStreamingTransfer.writeResponse(
               accessResult.response,
               stagedPath,
-              { signal },
+              { signal, onProgress: output?.progress },
             )
+            signal.throwIfAborted()
           },
         })
         return { ok: true, outputPath: result.outputPath }
-      })
+      }, undefined, output?.requestId)
     } catch (error) {
       if (isEmbeddedBrowserAbortError(error)) {
         return { cancelled: true, ok: false }
@@ -2064,6 +2207,7 @@ export function createEmbeddedBrowserMainController(
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceSavePayload,
     libraryTarget?: BufferedLibraryTarget,
+    captureOutput?: CaptureSaveOutput,
   ): Promise<EmbeddedBrowserCapturedResourceSaveResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const resourceId = String(payload.resourceId || '').trim()
@@ -2089,11 +2233,12 @@ export function createEmbeddedBrowserMainController(
       }
 
       snapshots.push(resource)
+      captureOutput?.signal.throwIfAborted()
       const defaultFileName = deriveEmbeddedBrowserExtractedResourceOutputFileName(
         resource.fileName,
         payload.suggestedFileName,
       )
-      const targetPath = await resolveEmbeddedBrowserOutputPath(normalizedTabId, {
+      const targetPath = captureOutput?.path ?? await resolveEmbeddedBrowserOutputPath(normalizedTabId, {
         defaultFileName,
         outputDirectoryPath: libraryTarget?.directory,
       })
@@ -2104,12 +2249,14 @@ export function createEmbeddedBrowserMainController(
         resource,
         targetPath,
         'captured-resource-local-save',
+        captureOutput?.requestId,
       )
+      const destination = captureOutput ? await captureOutput.deliver() : outputPath
       if (libraryTarget) libraryTarget.recordTracks([resource])
-      else await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, [resource])).catch(() => undefined)
+      else if (!captureOutput?.internal) await withEmbeddedBrowserView(normalizedTabId, view => acknowledgeSavedMseTracks(view, [resource])).catch(() => undefined)
       return {
         ok: true,
-        outputPath,
+        outputPath: destination,
       }
     } catch (error) {
       if (isEmbeddedBrowserAbortError(error)) {
@@ -2144,9 +2291,11 @@ export function createEmbeddedBrowserMainController(
       }
       idsByKey.set(key, id)
     }
-    return bufferedLibraryExports.stage(view, app.getPath('temp'), idsByKey, target => selection.audioTrackId
+    const owner = tabOwners.get(tabId)
+    if (!owner) return { ok: false, cancelled: true }
+    return bufferedImportJobs.stage(owner, directory => bufferedLibraryExports.stage(view, directory, idsByKey, target => selection.audioTrackId
       ? mergeEmbeddedBrowserCapturedMseResources(tabId, { videoResourceId: selection.trackId, audioResourceId: selection.audioTrackId }, target)
-      : saveEmbeddedBrowserCapturedResourceForRenderer(tabId, { resourceId: selection.trackId }, target))
+      : saveEmbeddedBrowserCapturedResourceForRenderer(tabId, { resourceId: selection.trackId }, target)))
   }
 
   async function finishBufferedLibraryExport(tabId: string, receiptId: string, imported: boolean) {
@@ -2162,16 +2311,22 @@ export function createEmbeddedBrowserMainController(
     return `${baseName}.${outputFormat}`
   }
 
-  async function processMediaSelection(owner: Electron.WebContents, request: WorkspaceMediaSelectionRequest) {
+  async function processMediaSelection(owner: Electron.WebContents, request: WorkspaceMediaSelectionRequest, acceptedLibrary?: number) {
     const inputs = validateWorkspaceMediaSelection(request)
-    if (inputs.some(file => file.source === 'library' ? !ownsWorkspaceLibrary(owner, file.libraryId)
-      : tabOwners.get(file.tabId) !== owner)) throw new Error('INVALID_MEDIA_OWNER')
+    const reserved = acceptedLibrary ?? consumeWorkspaceMediaStart(owner, request.startId,
+      request.operation === 'extract' ? request.track : request.operation, inputs.map(mediaStartInput))
+    for (const file of inputs) {
+      if (file.source === 'library') {
+        if (!(reserved ? reserved === file.libraryId : ownsWorkspaceLibrary(owner, file.libraryId))) throw new Error('INVALID_MEDIA_OWNER')
+      } else {
+        const origin = tabOwners.origin(file.tabId)
+        if (origin?.sender !== owner || (reserved ? origin.libraryId !== reserved : tabOwners.get(file.tabId) !== owner)) throw new Error('INVALID_MEDIA_OWNER')
+      }
+    }
     const capture = inputs.find(file => file.source === 'capture')
-    const requestId = randomUUID()
-    const cancel = () => { void defaultProcessingTaskRegistry.cancel({ requestId }) }
-    const unsubscribe = onWorkspaceDocumentRelease(owner, cancel)
+    const captureOwner = capture && tabOwners.origin(capture.tabId)
     try {
-      return await defaultProcessingTaskRegistry.run({ kind: 'streaming-transfer', tabId: capture?.tabId, requestId }, (signal, taskId) => (
+      return await runWorkspaceMediaTask(owner, (signal, taskId) => (
         processWorkspaceMediaSelection(request, {
           signal, taskId, store: getEmbeddedBrowserStagedOutputLeaseStore(), transfer: embeddedBrowserStreamingTransfer,
           resolveOutput: name => path.join(request.outputDirectoryPath || app.getPath('downloads'), sanitizeEmbeddedBrowserOutputFileName(name)),
@@ -2179,7 +2334,7 @@ export function createEmbeddedBrowserMainController(
             const runtime = captureRuntime
             const snapshot = runtime?.getSnapshot(tabId)
             const resource = snapshot?.status === 'active' && snapshot.resources.find(item => item.id === resourceId && item.kind === 'media')
-            if (!runtime || !resource || tabOwners.get(tabId) !== owner) throw new Error('MSE_CAPTURE_EXPIRED')
+            if (!runtime || !resource || !captureOwner || tabOwners.origin(tabId) !== captureOwner) throw new Error('MSE_CAPTURE_EXPIRED')
             if (resource.source === 'network') {
               const track = await runtime.access.fetch({ purpose: 'resource-download', tabId, resourceId, signal })
               return { response: track.response, name: resource.name || deriveEmbeddedBrowserDirectFileName(resource.url, 'media') }
@@ -2194,31 +2349,30 @@ export function createEmbeddedBrowserMainController(
             return { name: file.fileName, snapshot: file }
           },
         })
-      ))
+      ), capture?.tabId, reserved)
     } catch (error) {
       if (isEmbeddedBrowserAbortError(error)) return { cancelled: true, ok: false }
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
-    } finally {
-      unsubscribe()
     }
   }
 
   async function transcodeEmbeddedBrowserCapturedResourceForRenderer(
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceTranscodePayload,
+    acceptedLibrary?: number,
   ): Promise<EmbeddedBrowserCapturedResourceTranscodeResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const resourceId = String(payload.resourceId || '').trim()
     const resourceKey = captureRuntime?.resolvePageResourceKey(normalizedTabId, resourceId) || ''
     const outputFormat = normalizeEmbeddedBrowserResourceTranscodeFormat(payload.outputFormat || 'mp4')
-    const owner = tabOwners.get(normalizedTabId)
+    const owner = acceptedLibrary ? tabOwners.origin(normalizedTabId)?.sender : tabOwners.get(normalizedTabId)
     const snapshot = captureRuntime?.getSnapshot(normalizedTabId)
     const track = snapshot?.status === 'active' ? snapshot.resources.find(item => item.id === resourceId) : undefined
     if (!resourceKey && owner && track?.source === 'network' && track.kind === 'media' && outputFormat && payload.useSystemSaveDialog === false) {
       return processMediaSelection(owner, {
         operation: 'transcode', file: { source: 'capture', tabId: normalizedTabId, resourceId },
         outputFormat, outputDirectoryPath: payload.outputDirectoryPath,
-      })
+      }, acceptedLibrary)
     }
     if (!normalizedTabId || !resourceKey) {
       return {
@@ -2398,12 +2552,16 @@ export function createEmbeddedBrowserMainController(
   async function saveCapturedHlsResource(
     tabId: string,
     payload: EmbeddedBrowserHlsDownloadPayload,
+    captureOutput?: CaptureSaveOutput,
   ): Promise<EmbeddedBrowserHlsDownloadResponse> {
     try {
-      const { video, audio } = await runRegisteredEmbeddedBrowserTransfer(tabId, signal => readCapturedHlsSelection(tabId, payload, signal))
+      captureOutput?.signal.throwIfAborted()
+      const { video, audio } = await runRegisteredEmbeddedBrowserTransfer(tabId,
+        signal => readCapturedHlsSelection(tabId, payload, signal), undefined, captureOutput?.requestId)
+      captureOutput?.signal.throwIfAborted()
       if (video.isLive || audio?.isLive) return { ok: false, error: 'HLS_LIVE_RECORDING_REQUIRED' }
       if (audio && payload.manualKeyBase64) return { ok: false, error: 'HLS_DUAL_ADVANCED' }
-      return handleEmbeddedBrowserHlsPlanDownload(tabId, { ...payload, plan: video }, audio)
+      return handleEmbeddedBrowserHlsPlanDownload(tabId, { ...payload, plan: video }, audio, captureOutput)
     } catch (error) {
       if (isEmbeddedBrowserAbortError(error)) return { cancelled: true, ok: false }
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -2478,17 +2636,18 @@ export function createEmbeddedBrowserMainController(
     if (path.dirname(directory) === resolveTempImportStagingRoot(app.getPath('temp')) && /^job-/.test(path.basename(directory))) {
       await rmdir(directory).catch(() => undefined)
     }
-    if (owner && !owner.isDestroyed()) owner.send('embedded-browser:hls-retry-released', { requestId, tabId })
+    if (owner && tabOwners.origin(tabId)?.sender === owner) sendTaskEvent(tabId, 'embedded-browser:hls-retry-released', { requestId, tabId })
   }
 
   async function handleEmbeddedBrowserHlsPlanDownload(
     tabId: string,
     payload: EmbeddedBrowserHlsPlanDownloadPayload,
     audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan'],
+    captureOutput?: CaptureSaveOutput,
   ): Promise<EmbeddedBrowserHlsPlanDownloadResponse> {
     const normalizedTabId = String(tabId || '').trim()
     const resourceId = String(payload.resourceId || '').trim() || undefined
-    const owner = tabOwners.get(normalizedTabId)
+    const owner = tabOwners.origin(normalizedTabId)?.sender
     if (payload.requestId) await clearEmbeddedBrowserHlsRetrySessions({ tabId: normalizedTabId, requestId: payload.requestId })
     if (!normalizedTabId || !payload.plan || !Array.isArray(payload.plan.fragments) || payload.plan.fragments.length === 0) {
       return {
@@ -2526,7 +2685,7 @@ export function createEmbeddedBrowserMainController(
     try {
       const defaultFileName = String(payload.suggestedFileName || '').trim()
         || deriveEmbeddedBrowserManifestOutputFileName(payload.plan.manifestUrl, 'hls')
-      outputPath = await resolveEmbeddedBrowserOutputPath(tabId, {
+      outputPath = captureOutput?.path ?? await resolveEmbeddedBrowserOutputPath(tabId, {
         defaultFileName,
         filters: [
           { extensions: ['mp4'], name: 'MP4 Video' },
@@ -2540,6 +2699,7 @@ export function createEmbeddedBrowserMainController(
           ok: false,
         }
       }
+      captureOutput?.signal.throwIfAborted()
       activeTask = embeddedBrowserHlsSessionOwner.beginActiveTask({
         requestId,
         tabId: normalizedTabId,
@@ -2552,6 +2712,7 @@ export function createEmbeddedBrowserMainController(
         mimeType: 'video/mp4',
         ownerTaskId: `hls-plan-output-${randomUUID()}`,
         purpose: 'hls-plan-download',
+        uniqueName: !captureOutput && savingToDirectory(payload),
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: outputPath,
         write: async (stagedPath) => {
@@ -2584,10 +2745,11 @@ export function createEmbeddedBrowserMainController(
           ffmpegPath = result.ffmpegPath
         },
       })
+      const destination = captureOutput ? await captureOutput.deliver() : published.outputPath
       emitEmbeddedBrowserHlsTask({
         completedFragments: payload.plan.fragmentCount + (audioPlan?.fragmentCount || 0),
         durationSeconds: payload.plan.durationSeconds, manifestUrl: payload.plan.manifestUrl,
-        message: 'HLS 下载完成', mode: 'local-plan', outputPath: published.outputPath,
+        message: 'HLS 下载完成', mode: 'local-plan', outputPath: destination,
         requestId, stage: 'completed', status: 'success', tabId: normalizedTabId,
         totalFragments: payload.plan.fragmentCount + (audioPlan?.fragmentCount || 0),
       })
@@ -2595,15 +2757,23 @@ export function createEmbeddedBrowserMainController(
       return {
         ffmpegPath,
         ok: true,
-        outputPath: published.outputPath,
+        outputPath: destination,
       }
     } catch (error) {
-      const wasAborted = activeTask?.signal.aborted
+      const wasAborted = captureOutput?.signal.aborted || activeTask?.signal.aborted
         || (error instanceof Error && error.name === 'AbortError')
       if (!wasAborted && requestId && workDirectoryPath && outputPath && latestFailedFragments?.length) {
         const directory = path.dirname(outputPath)
         embeddedBrowserHlsSessionOwner.upsertRetry({
-          onDiscard: () => releaseHlsOutputDestination(owner, normalizedTabId, requestId, directory),
+          captureOutput,
+          uniqueName: !captureOutput && savingToDirectory(payload),
+          onDiscard: async () => {
+            if (captureOutput) {
+              captureOutput.release()
+              downloadOwners.delete(requestId)
+            }
+            await releaseHlsOutputDestination(owner, normalizedTabId, requestId, directory)
+          },
           audioPlan,
           failedFragments: latestFailedFragments,
           ffmpegPath: executablePath,
@@ -2783,8 +2953,9 @@ export function createEmbeddedBrowserMainController(
       task.signal.throwIfAborted()
       if (embeddedBrowserHlsSessionOwner.findLiveByTab(normalizedTabId)) throw new Error('HLS_LIVE_BUSY')
       const recorder = new HlsLiveCapture(rootDirectory, trackOptions(manifestUrl, 'video'), audioUrl ? trackOptions(audioUrl, 'audio') : undefined)
-      const owner = tabOwners.get(normalizedTabId)
+      const owner = tabOwners.origin(normalizedTabId)?.sender
       ownedSession = {
+        uniqueName: savingToDirectory(payload),
         ffmpegPath: executablePath, ffprobePath: ffprobePath || undefined,
         manifestUrl, outputPath, recorder, requestId, tabId: normalizedTabId, workDirectoryPath: rootDirectory,
         onDiscard: () => releaseHlsOutputDestination(owner, normalizedTabId, requestId, path.dirname(outputPath)),
@@ -2902,6 +3073,7 @@ export function createEmbeddedBrowserMainController(
         mimeType: 'video/mp4',
         ownerTaskId: `hls-live-output-${randomUUID()}`,
         purpose: 'hls-live-recording',
+        uniqueName: session.uniqueName,
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: session.outputPath,
         write: async (stagedPath) => {
@@ -3065,6 +3237,10 @@ export function createEmbeddedBrowserMainController(
     const { tabId: normalizedTabId, requestId } = session
     const executablePath = await resolveEmbeddedBrowserFfmpegPath(session.ffmpegPath)
     if (embeddedBrowserHlsSessionOwner.getRetry(requestId, normalizedTabId) !== session) return { ok: false, cancelled: true }
+    if (session.captureOutput?.signal.aborted) {
+      session.captureOutput.failed(undefined, true)
+      return { ok: false, cancelled: true }
+    }
     if (!executablePath) {
       const error = 'HLS_FFMPEG_UNAVAILABLE'
       emitEmbeddedBrowserHlsTask({
@@ -3081,6 +3257,8 @@ export function createEmbeddedBrowserMainController(
       signal: AbortSignal
     } | undefined
     try {
+      session.captureOutput?.signal.throwIfAborted()
+      session.captureOutput?.resume()
       activeTask = embeddedBrowserHlsSessionOwner.beginActiveTask({
         requestId,
         tabId: normalizedTabId,
@@ -3092,6 +3270,7 @@ export function createEmbeddedBrowserMainController(
         mimeType: 'video/mp4',
         ownerTaskId: `hls-plan-retry-output-${randomUUID()}`,
         purpose: 'hls-plan-retry',
+        uniqueName: session.uniqueName,
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: session.outputPath,
         write: async (stagedPath) => {
@@ -3104,7 +3283,7 @@ export function createEmbeddedBrowserMainController(
             manualKeyBase64: session.manualKeyBase64,
             progress: createEmbeddedBrowserHlsPlanTaskEventForwarder({
               audioPlan: session.audioPlan,
-              displayName: path.basename(session.outputPath),
+              displayName: session.captureOutput?.fileName ?? path.basename(session.outputPath),
               onFailedFragments: failedFragments => {
                 latestFailedFragments = failedFragments
               },
@@ -3127,10 +3306,11 @@ export function createEmbeddedBrowserMainController(
           ffmpegPath = result.ffmpegPath
         },
       })
+      const destination = session.captureOutput ? await session.captureOutput.deliver() : published.outputPath
       emitEmbeddedBrowserHlsTask({
         completedFragments: session.plan.fragmentCount + (session.audioPlan?.fragmentCount || 0),
         durationSeconds: session.plan.durationSeconds, manifestUrl: session.plan.manifestUrl,
-        message: 'HLS 下载完成', mode: 'local-plan', outputPath: published.outputPath,
+        message: 'HLS 下载完成', mode: 'local-plan', outputPath: destination,
         requestId, stage: 'completed', status: 'success', tabId: normalizedTabId,
         totalFragments: session.plan.fragmentCount + (session.audioPlan?.fragmentCount || 0),
       })
@@ -3140,10 +3320,10 @@ export function createEmbeddedBrowserMainController(
       return {
         ffmpegPath,
         ok: true,
-        outputPath: published.outputPath,
+        outputPath: destination,
       }
     } catch (error) {
-      const wasAborted = activeTask?.signal.aborted
+      const wasAborted = session.captureOutput?.signal.aborted || activeTask?.signal.aborted
         || (error instanceof Error && error.name === 'AbortError')
       if (!wasAborted && latestFailedFragments?.length) {
         embeddedBrowserHlsSessionOwner.upsertRetry({
@@ -3170,6 +3350,7 @@ export function createEmbeddedBrowserMainController(
         usingManualKey: Boolean(session.manualKeyBase64),
       })
       if (!retainRetrySession) {
+        session.captureOutput?.failed(error instanceof Error ? error.message : String(error), wasAborted)
         await rm(session.workDirectoryPath, { force: true, recursive: true }).catch(() => undefined)
       }
       if (wasAborted) {
@@ -3185,6 +3366,14 @@ export function createEmbeddedBrowserMainController(
         ok: false,
       }
     } finally {
+      if (retainRetrySession) session.captureOutput?.suspend()
+      else if (session.captureOutput) {
+        if (!session.captureOutput.handoffPublished) {
+          await session.captureOutput.cleanupUnpublished()
+          downloadOwners.delete(requestId)
+        }
+        session.captureOutput.release()
+      }
       activeTask?.complete()
     }
   }
@@ -3674,13 +3863,25 @@ export function createEmbeddedBrowserMainController(
     const googleSignIn = { getLocale: () => options.getLocale?.(owner), openInChrome: openEmbeddedBrowserSiteInChrome }
     const view = createEmbeddedBrowserManagedView({
       getPopupParent,
-      history: recorder,
+      history: {
+        start: () => historyRecorders.get(tabId)?.start(),
+        commit: (...args) => historyRecorders.get(tabId)?.commit(...args),
+        title: (...args) => historyRecorders.get(tabId)?.title(...args),
+        favicon: (...args) => historyRecorders.get(tabId)?.favicon(...args),
+      },
       historyMappedUrl: () => embeddedBrowserPendingOpenFiles.get(tabId)?.pageUrl,
       onOpenHistory: () => {
         const host = viewHosts.host(tabId)
         return Boolean(host && viewHosts.activeTab(host) === tabId && sendTabEvent(tabId, 'embedded-browser:history:open', tabId))
       },
       onPopupCreated: (popup, source) => {
+        const popups = tabPopups.get(tabId) ?? new Set<BrowserWindow>()
+        tabPopups.set(tabId, popups)
+        popups.add(popup)
+        popup.once('closed', () => {
+          popups.delete(popup)
+          if (!popups.size && tabPopups.get(tabId) === popups) tabPopups.delete(tabId)
+        })
         const getSite = bindGoogleSignInRefusal(popup.webContents, {
           ...googleSignIn, siteUrl: initiatingSites.get(source)?.() ?? source.getURL(), getParent: () => popup,
         })
@@ -3701,6 +3902,7 @@ export function createEmbeddedBrowserMainController(
       credentialPreloadPath: options.credentialPreloadPath,
       onDocumentNavigated: (navigatedTabId) => {
         hlsPreviews.release(navigatedTabId)
+        mediaPreviews.close(navigatedTabId)
         const navigatedView = getEmbeddedBrowserView(navigatedTabId)
         if (navigatedView) setLastEmbeddedBrowserDownload(navigatedView.webContents)
         cancelEmbeddedBrowserLibraryFileDropRequests(navigatedTabId)
@@ -3725,6 +3927,7 @@ export function createEmbeddedBrowserMainController(
       onViewDestroyed: (destroyedTabId) => {
         forgetBufferedPlayer(view)
         hlsPreviews.release(destroyedTabId)
+        mediaPreviews.close(destroyedTabId)
         cancelEmbeddedBrowserLibraryFileDropRequests(destroyedTabId)
         cleanupEmbeddedBrowserDroppedFilesForTab(destroyedTabId)
         void defaultProcessingTaskRegistry.cancel({ tabId: destroyedTabId })
@@ -3736,6 +3939,7 @@ export function createEmbeddedBrowserMainController(
       },
       onViewRenderProcessGone: (crashedTabId) => {
         hlsPreviews.release(crashedTabId)
+        mediaPreviews.close(crashedTabId)
         void defaultProcessingTaskRegistry.cancel({ tabId: crashedTabId })
         void enqueueEmbeddedBrowserMseControl(crashedTabId, async () => {
           await clearEmbeddedBrowserMseSpoolFiles({ tabId: crashedTabId })
@@ -3761,7 +3965,7 @@ export function createEmbeddedBrowserMainController(
       },
     }))
     bindEmbeddedBrowserCredentialPage(view.webContents, tabId,
-      () => Boolean(view.webContents && !view.webContents.isDestroyed() && embeddedBrowserViews.get(tabId) === view),
+      () => Boolean(tabOwners.get(tabId) && view.webContents && !view.webContents.isDestroyed() && embeddedBrowserViews.get(tabId) === view),
       emitCredentialCaptured, emitCredentialAutoFilled)
     const binding = captureRuntime?.registerView({
       pageUrl: embeddedBrowserLastCommittedUrls.get(tabId) || view.webContents.getURL(),
@@ -3776,10 +3980,11 @@ export function createEmbeddedBrowserMainController(
       runtimeLogger.error('embedded browser capture owner registration failed', { tabId })
       return null
     }
-    if (!siteSecurity.has(view.webContents)) {
+    const origin = tabOwners.origin(tabId)
+    if (origin && !siteSecurity.has(view.webContents)) {
       siteSecurity.set(view.webContents, bindBrowserSiteSecurity(view.webContents, () => {
-        if (recorder.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
-      }, certificates, owner, recorder.hasSession))
+        if (historyRecorders.get(tabId)?.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
+      }, certificates, origin, () => tabOwners.origin(tabId) === origin && !!history.accountScope(owner)))
     }
     serviceWorkerTimingModes.set(view, bindServiceWorkerTiming(
       view.webContents,
@@ -3800,6 +4005,11 @@ export function createEmbeddedBrowserMainController(
       viewHosts.deactivate(targetWindow)
       return null
     }
+    const owner = tabOwners.get(tabId)
+    if (!owner) return null
+    if (historyRecorders.has(tabId) && !historyRecorders.get(tabId)?.hasSession()) {
+      historyRecorders.set(tabId, history.createRecorder(owner))
+    }
     const nextView = getEmbeddedBrowserView(tabId)
       ?? (activateOptions.createIfMissing ? createEmbeddedBrowserView(tabId) : null)
     if (nextView && viewsAwaitingFirstNavigation.has(nextView)) {
@@ -3810,6 +4020,9 @@ export function createEmbeddedBrowserMainController(
       viewsAwaitingFirstNavigation.delete(nextView)
     }
     viewHosts.show(targetWindow, tabId, nextView)
+    for (const popup of tabPopups.get(tabId) ?? []) {
+      if (parkedPopups.delete(popup) && !popup.isDestroyed()) popup.showInactive()
+    }
     return nextView
   }
 
@@ -3897,6 +4110,7 @@ export function createEmbeddedBrowserMainController(
     if (!normalizedTabId) {
       return
     }
+    captureSaveOutputs.cancelTab(normalizedTabId)
     const transferCleanupPromise = defaultProcessingTaskRegistry.cancel({ tabId: normalizedTabId })
     const hlsCleanupPromise = embeddedBrowserHlsHostLifecycle.onTabClosed(normalizedTabId)
     cancelEmbeddedBrowserLibraryFileDropRequests(normalizedTabId)
@@ -3910,6 +4124,7 @@ export function createEmbeddedBrowserMainController(
     embeddedBrowserIconUrls.delete(normalizedTabId)
     embeddedBrowserIconSourceUrls.delete(normalizedTabId)
     clearEmbeddedBrowserPageDragSources(normalizedTabId)
+    mediaPreviews.close(normalizedTabId)
     captureRuntime?.closeTab(normalizedTabId)
     if (forgetOwner) {
       historyRecorders.delete(normalizedTabId)
@@ -3937,6 +4152,14 @@ export function createEmbeddedBrowserMainController(
     const targetWindow = resolveBrowserHost(sender, host)
     if (!targetWindow || !tabOwners.claim(sender, tabId)) return
     const normalizedTabId = String(tabId || '').trim()
+    const retained = activateEmbeddedBrowserTab(targetWindow, normalizedTabId)
+    if (retained) {
+      const handoff = url && matchesLastEmbeddedBrowserDownload(retained.webContents, url)
+      emitEmbeddedBrowserTabSnapshot(normalizedTabId, retained, {
+        state: 'ready', isLoading: retained.webContents.isLoading(), ...(handoff ? { url, details: 'download-handoff' } : {}),
+      })
+      return
+    }
     bumpEmbeddedBrowserOpenFileRequestVersion({
       requestVersions: embeddedBrowserOpenFileRequestVersions,
       tabId: normalizedTabId,
@@ -3965,7 +4188,8 @@ export function createEmbeddedBrowserMainController(
   function handleActivateTab(sender: Electron.WebContents, tabId: string | null, host?: BrowserWorkspaceHost) {
     const targetWindow = resolveBrowserHost(sender, host)
     if (!targetWindow || (tabId !== null && !tabOwners.claim(sender, tabId))) return
-    activateEmbeddedBrowserTab(targetWindow, tabId, { createIfMissing: false })
+    const retained = activateEmbeddedBrowserTab(targetWindow, tabId, { createIfMissing: false })
+    if (retained && tabId) emitEmbeddedBrowserTabSnapshot(tabId, retained, { state: 'ready', isLoading: retained.webContents.isLoading() })
   }
 
   async function handleNavigate(sender: Electron.WebContents, tabId: string, url: string, host?: BrowserWorkspaceHost) {
@@ -4016,6 +4240,10 @@ export function createEmbeddedBrowserMainController(
       pendingOpenFiles: embeddedBrowserPendingOpenFiles,
       tabId: normalizedTabId,
     })
+    // Bind the view while this action is authorized. Finishing the staging copy in
+    // another workspace must neither attach A over B nor drop the file-open request.
+    const view = getEmbeddedBrowserView(normalizedTabId) ?? createEmbeddedBrowserView(normalizedTabId)
+    if (!view) return
     const stagedPath = await stageEmbeddedBrowserOpenFile(normalizedSourceUrl, normalizedFileName)
     if (!isEmbeddedBrowserOpenFileRequestCurrent({
       requestVersions: embeddedBrowserOpenFileRequestVersions,
@@ -4031,7 +4259,13 @@ export function createEmbeddedBrowserMainController(
       stagedPath,
     })
 
-    await loadEmbeddedBrowserUrl(targetWindow, normalizedTabId, normalizedPageUrl, 'navigate-exception')
+    if (tabOwners.get(normalizedTabId) === sender && !targetWindow.isDestroyed()) {
+      await loadEmbeddedBrowserUrl(targetWindow, normalizedTabId, normalizedPageUrl, 'navigate-exception')
+    } else if (getEmbeddedBrowserView(normalizedTabId) === view) {
+      viewsAwaitingFirstNavigation.delete(view)
+      // The page is parked. Its normal load listeners deliver the staged file.
+      await view.webContents.loadURL(normalizedPageUrl).catch(() => { throw new Error('ERR_FAILED') })
+    }
     if (!isEmbeddedBrowserOpenFileRequestCurrent({
       requestVersions: embeddedBrowserOpenFileRequestVersions,
       tabId: normalizedTabId,
@@ -4040,8 +4274,7 @@ export function createEmbeddedBrowserMainController(
       return
     }
 
-    const view = getEmbeddedBrowserView(normalizedTabId)
-    if (view) {
+    if (getEmbeddedBrowserView(normalizedTabId) === view) {
       void tryDispatchPendingEmbeddedBrowserOpenFile({
         attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
         currentUrls: embeddedBrowserLastCommittedUrls,
@@ -4152,6 +4385,7 @@ export function createEmbeddedBrowserMainController(
       return false
     }
     setEmbeddedBrowserCaptureMode(normalizedTabId, previousCaptureMode)
+    if (isCaptureFeatureEnabled(previousCaptureMode, 'buffered')) startBufferedPlayer(normalizedTabId, nextView)
     if (hasPageCapture(previousCaptureMode)) {
       await tryInstallEmbeddedBrowserResourceProbe(normalizedTabId, nextView)
     }
@@ -4209,11 +4443,8 @@ export function createEmbeddedBrowserMainController(
         if (normalizedResourceKey.startsWith('mse-stream:')) {
           const resource = await extractEmbeddedBrowserMseResourceFromFrames(normalizedTabId, view, normalizedResourceKey, 'original')
           if (resource?.base64) {
-            return runEmbeddedBrowserResourcePreview(
-              script => view.webContents.executeJavaScript(script, true),
-              { url: '', title: resource.fileName, mimeType: resource.mimeType, streamType: resource.streamType },
-              { bufferedBase64: resource.base64, ...previewLabels(tabId) },
-            )
+            const script = createBufferedTrackPreviewScript({ ...resource, base64: resource.base64 }, previewLabels(tabId))
+            return Boolean(await view.webContents.executeJavaScript(script, true))
           }
           if (resource && 'filePath' in resource && resource.filePath) {
             let opened = false
@@ -4354,22 +4585,26 @@ export function createEmbeddedBrowserMainController(
     })
   }
 
-  async function handlePreviewResource(tabId: string, payload: EmbeddedBrowserResourcePreviewPayload) {
-    return withEmbeddedBrowserResourceScriptExecutor(tabId, async (executeScript) => {
-      try {
-        return await runEmbeddedBrowserResourcePreview(executeScript, payload, previewLabels(tabId))
-      } catch (error) {
-        runtimeLogger.warn('embedded browser network resource preview failed', {
-          error: error instanceof Error ? error.message : String(error),
-          tabId: String(tabId || '').trim(),
-          url: String(payload.url || '').trim(),
-        })
-        return false
-      }
-    }).then((result) => Boolean(result))
+  function startBufferedPlayer(tabId: string, view: WebContentsView, status: 'idle' | 'released' = 'idle') {
+    bufferedPlayerTargets.set(view, new BufferedPlayerTarget(status))
+    scheduleBufferedPlayerRefresh(tabId, view)
+  }
+
+  function startBufferedPlayerAfterNavigation(tabId: string, view: WebContentsView, expectedUrl?: string) {
+    // Capture installs its probe before reloading. Polls in the outgoing document
+    // can read preferences, but only the document that survives the reload gets a player target.
+    const cancel = afterBufferedCaptureNavigation(view.webContents, url => {
+      cancelBufferedPlayerStarts.delete(view)
+      if (getEmbeddedBrowserView(tabId) !== view) return
+      const changedPage = expectedUrl !== undefined && url !== expectedUrl
+      startBufferedPlayer(tabId, view, changedPage ? 'released' : 'idle')
+    })
+    cancelBufferedPlayerStarts.set(view, cancel)
   }
 
   function forgetBufferedPlayer(view: WebContentsView) {
+    cancelBufferedPlayerStarts.get(view)?.()
+    cancelBufferedPlayerStarts.delete(view)
     bufferedPlayerTargets.get(view)?.dispose()
     bufferedPlayerTargets.delete(view)
     pendingPlayerRefresh.delete(view)
@@ -4517,29 +4752,36 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function handleCleanupDownloadFile(sender: Electron.WebContents, tempPath: string) {
-    const ownerId = downloadFiles.get(tempPath)
-    if (ownerId !== undefined && sender.id !== ownerId && webContents.fromId(ownerId)) return false
+    const owner = downloadFiles.get(tempPath)
+    if (owner && ((sender.id !== owner.senderId && webContents.fromId(owner.senderId))
+      || (owner.accountScope && history.accountScope(sender) !== owner.accountScope))) return false
     const removed = await cleanupEmbeddedBrowserDownloadFile(tempPath).catch(() => false)
     if (removed) downloadFiles.delete(tempPath)
     return removed
   }
 
   async function handleListDownloadHandoff(sender: Electron.WebContents) {
-    const pending = await getEmbeddedBrowserDownloadHandoffStore().list()
-    if (sender.isDestroyed()) return []
+    const accountScope = history.accountScope(sender)
+    const pending = await getEmbeddedBrowserDownloadHandoffStore().list(accountScope)
+    if (sender.isDestroyed() || history.accountScope(sender) !== accountScope) return []
     return pending.filter(download => {
-      const ownerId = downloadOwners.get(download.downloadId)
-      const owner = ownerId !== undefined ? webContents.fromId(ownerId) : tabOwners.get(download.tabId)
-      // Persisted downloads from a previous app session are recovered once by the primary workspace.
-      if ((owner ?? options.getMainWindow()?.webContents) !== sender) return false
-      downloadOwners.set(download.downloadId, sender.id)
+      const binding = downloadOwners.get(download.downloadId)
+      const owner = binding ? webContents.fromId(binding.senderId) : tabOwners.origin(download.tabId)?.sender
+      // Recovery across app restarts belongs to the same account's primary workspace.
+      if ((owner ?? options.getMainWindow()?.webContents) !== sender || (binding?.accountScope && binding.accountScope !== accountScope)) return false
+      downloadOwners.set(download.downloadId, { senderId: sender.id, accountScope, libraryId: download.libraryId })
       rememberDownloadFile(sender, download.tempPath)
       return true
     })
   }
 
+  function ownsDownload(sender: Electron.WebContents, id: string) {
+    const owner = downloadOwners.get(id)
+    return owner?.senderId === sender.id && (!owner.accountScope || history.accountScope(sender) === owner.accountScope)
+  }
+
   async function handleAcknowledgeDownloadHandoff(sender: Electron.WebContents, downloadId: string) {
-    if (downloadOwners.get(downloadId) !== sender.id) return false
+    if (!ownsDownload(sender, downloadId)) return false
     if (!await getEmbeddedBrowserDownloadHandoffStore().acknowledge(downloadId)) return false
     downloadOwners.delete(downloadId)
     return true
@@ -4584,13 +4826,22 @@ export function createEmbeddedBrowserMainController(
     if (targetWindow) viewHosts.deactivate(targetWindow)
   }
 
+  async function closeLibrary(libraryId: number, sender?: Electron.WebContents) {
+    for (const [id, owner] of downloadOwners) {
+      if (owner.libraryId === libraryId && (!sender || owner.senderId === sender.id)) cancelEmbeddedBrowserDownload(id)
+    }
+    const [count] = await Promise.all([tabOwners.closeAll(sender, libraryId), cancelWorkspaceMediaTasks({ owner: sender, libraryId })])
+    return count
+  }
+
   async function handleCloseAll(sender: Electron.WebContents) {
     if (!resolveBrowserHost(sender)) return
-    await tabOwners.closeAll(sender)
+    await Promise.all([tabOwners.closeAll(sender), cancelWorkspaceMediaTasks({ owner: sender })])
     if (!sender.isDestroyed()) sender.send('embedded-browser:state', { state: 'idle' })
   }
 
   function registerIpcHandlers() {
+    void bufferedImportJobs.initialize()
     history.start()
     registerEmbeddedBrowserMainIpcHandlers({
       readSiteSecurity: (sender, tabId) => activeSiteSecurity(sender, tabId)?.security.read(embeddedBrowserFileSystemOriginDecisions) ?? null,
@@ -4599,16 +4850,43 @@ export function createEmbeddedBrowserMainController(
       history,
       getOwner: sender => resolveBrowserHost(sender)?.webContents ?? null,
       ownsTab: (sender, tabId) => tabOwners.get(tabId) === sender,
-      listActiveDownloads: sender => listActiveEmbeddedBrowserDownloads().filter(download => downloadOwners.get(download.downloadId) === sender.id),
-      cancelDownload: async (sender, id) => downloadOwners.get(id) === sender.id && cancelEmbeddedBrowserDownload(id),
+      ownsLibraryTab: (sender, tabId, libraryId) => {
+        const origin = tabOwners.origin(tabId)
+        return origin?.sender === sender && origin.libraryId === libraryId
+      },
+      listActiveDownloads: sender => [...listActiveEmbeddedBrowserDownloads(), ...captureSaveOutputs.active.values()].flatMap(download => {
+        const owner = downloadOwners.get(download.downloadId)
+        return ownsDownload(sender, download.downloadId)
+          ? [{ ...download, libraryId: owner?.libraryId }] : []
+      }),
+      cancelDownload: async (sender, id) => {
+        if (!ownsDownload(sender, id)) return false
+        const tabId = captureSaveOutputs.cancel(id)
+        if (!tabId) return cancelEmbeddedBrowserDownload(id)
+        await defaultProcessingTaskRegistry.cancel({ requestId: id, tabId })
+        await clearEmbeddedBrowserHlsRetrySessions({ requestId: id, tabId })
+        return true
+      },
       activateTab: handleActivateTab,
       cleanupDownloadFile: handleCleanupDownloadFile,
       acknowledgeDownloadHandoff: handleAcknowledgeDownloadHandoff,
       clearBrowserCache: handleClearCacheAndReload,
       clearCapturedResources: clearEmbeddedBrowserCaptureResources,
       inspectResource: inspectEmbeddedBrowserCapturedResource,
+      probeCapturedVideoSize: probeEmbeddedBrowserVideoSize,
+      openCapturedMediaPreview: async (tabId, resourceId) => {
+        if (!captureRuntime) throw new Error('CAPTURE_PREVIEW_UNAVAILABLE')
+        return mediaPreviews.open(tabId, resourceId, captureRuntime.access)
+      },
+      closeCapturedMediaPreview: async (tabId, id) => { if (typeof id === 'string') mediaPreviews.close(tabId, id) },
+      cancelResourcePreview: (tabId, requestId) => requestId
+        ? defaultProcessingTaskRegistry.cancel({ kind: 'capture-inline-preview', tabId, requestId })
+        : Promise.resolve(0),
       clearCatchMediaCache: handleClearCatchMediaCache,
       closeAll: handleCloseAll,
+      reserveTaskStart: (sender, tabId, requestId) => tabOwners.reserveTaskStart(sender, tabId, requestId),
+      takeTaskStart: (sender, tabId, requestId) => tabOwners.takeTaskStart(sender, tabId, requestId),
+      closeLibrary: (sender, libraryId) => closeLibrary(libraryId, sender),
       closeTab: handleCloseTab,
       deactivate: handleDeactivate,
       openHlsPreview,
@@ -4630,7 +4908,7 @@ export function createEmbeddedBrowserMainController(
       downloadMpdManifest: downloadEmbeddedBrowserMpdResource,
       downloadMpdPlan: downloadEmbeddedBrowserMpdPlanResource,
       downloadDirectFile: downloadEmbeddedBrowserDirectFile,
-      downloadCapturedResource: downloadEmbeddedBrowserCapturedResource,
+      downloadCapturedResource: saveCapturedResourceToDestination,
       exportResource: handleExportResource,
       getCatchToolkitState: handleGetCatchToolkitState,
       goBack: handleGoBack,
@@ -4644,7 +4922,6 @@ export function createEmbeddedBrowserMainController(
       openMappedFile: handleOpenMappedFile,
       openResource: handleOpenResource,
       openTab: handleOpenTab,
-      previewResource: handlePreviewResource,
       readResource: handleReadResource,
       reload: handleReload,
       resetPageStorage: handleResetPageStorageAndReload,
@@ -4652,6 +4929,19 @@ export function createEmbeddedBrowserMainController(
       pickCatchMediaPlayer: async (tabId, picking = true) => (await inspectBufferedPlayers(tabId, picking ? 'pick' : 'cancel'))?.performed ?? false,
       restartCatchMediaCapture: async tabId => (await inspectBufferedPlayers(tabId, 'restart'))?.performed ?? false,
       saveResource: saveEmbeddedBrowserCapturedResourceForRenderer,
+      inspectCaptureTempFiles: () => bufferedImportJobs.inspect(),
+      clearCaptureTempFiles: () => bufferedImportJobs.clear(),
+      openLegacyCaptureTempFolder: async () => {
+        const [directory] = await bufferedImportJobs.legacyImportDirectories()
+        return Boolean(directory && !await shell.openPath(path.dirname(directory)))
+      },
+      openLegacyCaptureWorkFolder: async () => {
+        const directory = await bufferedImportJobs.nextLegacyWorkDirectory()
+        if (!directory) return false
+        shell.showItemInFolder(directory)
+        return true
+      },
+      releaseBufferedImportForCleanup: (sender, directory) => bufferedImportJobs.releaseForCleanup(sender, directory),
       stageBufferedLibraryExport,
       finishBufferedLibraryExport,
       setBounds: handleSetBounds,
@@ -4702,11 +4992,12 @@ export function createEmbeddedBrowserMainController(
 
   async function dispose() {
     const historyCleanup = history.close().catch(() => runtimeLogger.warn('Browser history shutdown failed'))
-    await tabOwners.closeAll()
+    await Promise.all([tabOwners.closeAll(), cancelWorkspaceMediaTasks({})])
     // Stop every tab-scoped output before tearing down capture and MSE owners.
     await defaultProcessingTaskRegistry.cancel({ all: true })
     const hlsCleanupPromise = embeddedBrowserHlsHostLifecycle.dispose()
     const dashCleanupPromise = embeddedBrowserDashHostLifecycle.dispose()
+    mediaPreviews.dispose()
     captureRuntime?.dispose()
     captureRuntime = null
     await Promise.allSettled([...embeddedBrowserMseControlQueues.values(), ...embeddedBrowserMseSaveQueues.values()])
@@ -4741,10 +5032,12 @@ export function createEmbeddedBrowserMainController(
     })
     await hlsCleanupPromise
     await dashCleanupPromise
+    await bufferedImportJobs.dispose()
     await historyCleanup
   }
 
   return {
+    closeLibrary,
     history,
     installAddressPopup,
     configureSession,

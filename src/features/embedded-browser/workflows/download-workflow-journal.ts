@@ -38,6 +38,7 @@ function publicMetadata(download: EmbeddedBrowserDownloadEvent): EmbeddedBrowser
     url: originOnly(download.url),
     pageUrl: originOnly(download.pageUrl),
     tabId: download.tabId,
+    libraryId: download.libraryId,
   };
 }
 
@@ -78,6 +79,7 @@ export function readDownloadJournal(
       return [{
         row: {
           download: publicMetadata(row.download), status, target,
+          capture: row.capture?.kind === 'file' || row.capture?.kind === 'hls' ? { kind: row.capture.kind } : undefined,
           nodeId: row.nodeId, unavailableFrom: row.unavailableFrom,
           error: missingDownloadMessage(row.unavailableFrom ?? (status === 'unknown' ? 'unknown' : undefined)),
         },
@@ -107,6 +109,7 @@ export function writeDownloadJournal(
       row: {
         download: publicMetadata(row.download), status: row.status === 'saving' ? row.statusBeforeSave : row.status,
         target: row.target, nodeId: row.nodeId, unavailableFrom: row.unavailableFrom,
+        capture: row.capture ? { kind: row.capture.kind } : undefined,
       },
     }));
     storage.setItem(DOWNLOAD_JOURNAL_KEY, JSON.stringify({ version: 2, owner, items }));

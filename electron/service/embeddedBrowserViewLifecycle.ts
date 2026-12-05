@@ -33,6 +33,27 @@ import { matchesBrowserHistoryShortcut } from '../../src/shared/browser-history-
 
 const embeddedBrowserProbeScripts = new WeakMap<WebContents, { id: string; script: string }>()
 
+/** Capture may need to reload a playing page before choosing its player. */
+export function afterBufferedCaptureNavigation(contents: WebContents, ready: (url: string) => void) {
+  const cancel = () => {
+    contents.removeListener('did-navigate', committed)
+    contents.removeListener('did-stop-loading', stopped)
+  }
+  const committed = (_event: Electron.Event, url: string) => {
+    cancel()
+    ready(url)
+  }
+  const stopped = () => {
+    // If the reload was canceled the original document can continue playing.
+    if (contents.isLoadingMainFrame()) return
+    cancel()
+    ready(contents.getURL())
+  }
+  contents.once('did-navigate', committed)
+  contents.on('did-stop-loading', stopped)
+  return cancel
+}
+
 type CreateEmbeddedBrowserViewOptions = {
   bindCurrentProbeFrame?: (tabId: string, view: WebContentsView, frame: Electron.WebFrameMain) => void
   createIfMissingProbe: (tabId: string, view: WebContentsView) => Promise<boolean>
@@ -369,7 +390,7 @@ export function createEmbeddedBrowserView(
       })
     }
   })
-  bindEmbeddedBrowserPopups(contents, isCurrentView, options.getPopupParent ?? (() => null), options.onPopupCreated)
+  bindEmbeddedBrowserPopups(contents, () => isCurrentView() && Boolean(options.getOwner()), options.getPopupParent ?? (() => null), options.onPopupCreated)
 
   return view
 }

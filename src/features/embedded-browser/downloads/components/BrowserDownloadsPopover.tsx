@@ -47,7 +47,7 @@ export function BrowserDownloadsPopover({ props: { items, anchor }, onResolve, o
           items={items} onClose={onCancel}
           onChooseDirectory={action('choose-directory')} onClearTarget={action('clear-target')}
           onSaveLocal={action('save-local')} onDiscard={action('discard')}
-          onCancel={action('cancel-download')} onRetryImport={action('retry-import')} onReveal={action('reveal')}
+          onCancel={action('cancel-download')} onRetryImport={action('retry-import')} onRetryCapture={action('retry-capture')} onReveal={action('reveal')}
         />
       </div>
     </div>

@@ -28,7 +28,7 @@ export function installManagedWorkspaceContributions(View: ComponentType<PluginW
       const release = toolRegistry.registerBatch(plugin.id, workspaces.map(workspace => ({
         id: workspace.id as ToolWorkspaceToolId,
         title: workspace.title,
-        icon: <OutlineIcon name="puzzle" variant="rounded" />,
+        icon: <OutlineIcon name="puzzle" variant="rounded" inheritColor />,
         View: (context: ToolContributionContext) => createElement(View, { ...context, workspaceId: workspace.id }),
       })));
       installed.set(plugin.id, { signature, release });

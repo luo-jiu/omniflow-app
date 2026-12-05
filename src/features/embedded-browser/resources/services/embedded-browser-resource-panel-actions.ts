@@ -11,12 +11,11 @@ export {
 export {
   copyResourceCurl,
   copyResourceUrl,
-  downloadSelectedResources,
+  saveSelectedResources,
+  type CapturedSaveTarget,
   exportCapturedResource,
   mergeCapturedResources,
   openCapturedResource,
-  openResourceUrl,
-  previewResource,
   transcodeCapturedResource,
 } from './embedded-browser-resource-download-actions';
 export {
@@ -24,7 +23,5 @@ export {
   analyzeMpdResource,
   isHlsResource,
   isMpdResource,
-  saveHlsResourceWithFfmpeg,
-  saveMpdResourceWithFfmpeg,
   verifyHlsResourceKey,
 } from './embedded-browser-resource-manifest-actions';

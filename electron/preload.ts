@@ -4,6 +4,8 @@ import {
 import type { HlsPreviewRead } from './service/embedded-browser/contracts/hls-preview'
 // 渲染进程中的Bridge API
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps,
+  type PickerActionAttempt, type PickerActionRequest, type PickerActionResponse } from '../src/shared/browser-library-picker'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
 import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
@@ -223,7 +225,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   installFfmpeg: () => ipcRenderer.invoke('media-tool:install-ffmpeg'),
   openFfmpegDownloadPage: () => ipcRenderer.invoke('media-tool:ffmpeg-download-page'),
   revealStagedMediaOutput: (filePath: string) => ipcRenderer.invoke('media-tool:reveal-staged-output', filePath),
+  reserveMediaStart: (intent: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaStart) => ipcRenderer.invoke('media-tool:reserve-start', intent),
+  releaseMediaStart: (id: string) => ipcRenderer.invoke('media-tool:release-start', id),
   processMediaFile: (payload: {
+    startId?: string;
+    libraryId?: number;
     inputFileName?: string;
     inputUrl: string;
     operation: 'extract-audio' | 'compress-video';
@@ -583,6 +589,20 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.invoke('workspace-site-info:update', host, id, props),
   cancelWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string) =>
     ipcRenderer.invoke('workspace-site-info:cancel', host, id),
+  openWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: BrowserLibraryPickerProps) =>
+    ipcRenderer.invoke('workspace-library-picker:open', host, id, props),
+  updateWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: BrowserLibraryPickerProps) =>
+    ipcRenderer.invoke('workspace-library-picker:update', host, id, props),
+  cancelWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string) =>
+    ipcRenderer.invoke('workspace-library-picker:cancel', host, id),
+  onLibraryPickerAction: (listener: (attempt: PickerActionAttempt) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, attempt: PickerActionAttempt) => listener(attempt);
+    ipcRenderer.on(DISPATCH_PICKER_ACTION, wrapped);
+    return () => ipcRenderer.removeListener(DISPATCH_PICKER_ACTION, wrapped);
+  },
+  replyLibraryPickerAction: (host: BrowserWorkspaceHost | undefined, reply: PickerActionResponse) => host
+    ? ipcRenderer.invoke('workspace-library-picker:reply', host, reply)
+    : ipcRenderer.invoke(REPLY_PICKER_ACTION, reply),
   onUploadProviderCheck: (listener: (attempt: UploadProviderCheckAttempt) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, attempt: UploadProviderCheckAttempt) => listener(attempt);
     ipcRenderer.on(DISPATCH_UPLOAD_PROVIDER_CHECK, wrapped);
@@ -618,6 +638,7 @@ contextBridge.exposeInMainWorld('electronOverlayHost', {
     ipcRenderer.send('overlay:host:resolve', { requestId, result }),
   dismiss: (requestId: string, reason?: string) =>
     ipcRenderer.send('overlay:host:dismiss', { requestId, reason }),
+  requestLibraryPickerAction: (request: PickerActionRequest) => ipcRenderer.invoke(REQUEST_PICKER_ACTION, request),
   checkUploadProvider: (request: UploadProviderCheckRequest) =>
     ipcRenderer.invoke(REQUEST_UPLOAD_PROVIDER_CHECK, request),
   reportReady: () => ipcRenderer.send('overlay:host:ready'),
@@ -710,6 +731,7 @@ contextBridge.exposeInMainWorld('electronSystemVideoHost', {
 
 const history: import('../src/shared/browser-history').BrowserHistoryBridge = {
   suggest: query => ipcRenderer.invoke('embedded-browser:history:suggest', query),
+  removeSuggestion: token => ipcRenderer.invoke('embedded-browser:history:remove-suggestion', token),
   list: input => ipcRenderer.invoke('embedded-browser:history:list', input),
   remove: id => ipcRenderer.invoke('embedded-browser:history:remove', id),
   previewClear: range => ipcRenderer.invoke('embedded-browser:history:preview-clear', range),
@@ -763,6 +785,9 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   acknowledgeDownloadHandoff: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download-handoff:acknowledge', downloadId),
   cancelDownload: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download:cancel', downloadId),
   cleanupDownloadFile: (tempPath: string) => ipcRenderer.invoke('embedded-browser:cleanup-download-file', tempPath),
+  reserveTaskStart: (tabId: string, requestId: string) => ipcRenderer.invoke('embedded-browser:task:reserve-start', tabId, requestId),
+  releaseTaskStart: (tabId: string, requestId: string) => ipcRenderer.invoke('embedded-browser:task:release-start', tabId, requestId),
+  closeLibrary: (libraryId: number) => ipcRenderer.invoke('embedded-browser:close-library', libraryId),
   closeAll: () => ipcRenderer.invoke('embedded-browser:close-all'),
   closeTab: (tabId: string) => ipcRenderer.invoke('embedded-browser:close-tab', tabId),
   deactivate: (host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:deactivate', host),
@@ -842,6 +867,11 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.invoke('embedded-browser:resource:read', tabId, resourceId),
   processMediaSelection: (request: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) =>
     ipcRenderer.invoke('embedded-browser:workspace:process-media', request),
+  inspectCaptureTempFiles: () => ipcRenderer.invoke('embedded-browser:capture-temp:inspect'),
+  clearCaptureTempFiles: () => ipcRenderer.invoke('embedded-browser:capture-temp:clear'),
+  openLegacyCaptureTempFolder: () => ipcRenderer.invoke('embedded-browser:capture-temp:open-legacy-import'),
+  openLegacyCaptureWorkFolder: () => ipcRenderer.invoke('embedded-browser:capture-temp:open-legacy-work'),
+  releaseBufferedImportForCleanup: (directory: string) => ipcRenderer.invoke('embedded-browser:capture-temp:release', directory),
   stageBufferedLibraryExport: (tabId: string, selection: import('./service/embedded-browser/contracts/captured-resource').BufferedLibrarySelection) =>
     ipcRenderer.invoke('embedded-browser:resource:stage-buffered-import', tabId, selection),
   finishBufferedLibraryExport: (tabId: string, receiptId: string, imported: boolean) =>
@@ -850,12 +880,6 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     resourceId?: string;
     suggestedFileName?: string;
   }) => ipcRenderer.invoke('embedded-browser:resource:save', tabId, payload),
-  previewCapturedResource: (tabId: string, payload: {
-    mimeType?: string;
-    streamType?: 'audio' | 'video';
-    title?: string;
-    url: string;
-  }) => ipcRenderer.invoke('embedded-browser:resource:preview', tabId, payload),
   getCatchToolkitState: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:get-state', tabId),
   updateCatchToolkitState: (tabId: string, payload: Partial<import('./service/embedded-browser/cat-catch-port/deep-search/toolkit-state').CatchToolkitPreferences>) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:update-state', tabId, payload),
   clearCatchMediaCache: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:catch-toolkit:clear-cache', tabId),
@@ -866,6 +890,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   mergeCapturedMseResources: (tabId: string, payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserCapturedResourceMergePayload) =>
     ipcRenderer.invoke('embedded-browser:resource:merge-mse', tabId, payload),
   transcodeCapturedResource: (tabId: string, payload: {
+    startId?: string;
     ffmpegPath?: string;
     outputDirectoryPath?: string;
     outputFormat?: string;
@@ -982,6 +1007,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:download-direct-file', tabId, payload),
   downloadCapturedResource: (tabId: string, payload: {
+    captureSave?: import('./service/embeddedBrowserMainTypes').CapturedResourceSaveRequest;
     outputDirectoryPath?: string;
     resourceId: string;
     suggestedFileName?: string;
@@ -993,8 +1019,12 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   startResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:start', tabId),
   stopResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:stop', tabId),
   clearCapturedResources: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:clear', tabId),
-  inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => (
-    ipcRenderer.invoke('embedded-browser:resource:inspect', tabId, resourceId, encoding)
+  openCapturedMediaPreview: (tabId: string, resourceId: string) => ipcRenderer.invoke('embedded-browser:resource:open-media-preview', tabId, resourceId),
+  closeCapturedMediaPreview: (tabId: string, sessionId: string) => ipcRenderer.invoke('embedded-browser:resource:close-media-preview', tabId, sessionId),
+  probeCapturedVideoSize: (tabId: string, resourceId: string, requestId: string) => ipcRenderer.invoke('embedded-browser:resource:probe-video-size', tabId, resourceId, requestId),
+  cancelCapturedResourcePreview: (tabId: string, requestId: string) => ipcRenderer.invoke('embedded-browser:resource:cancel-preview', tabId, requestId),
+  inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8', previewRequestId?: string) => (
+    ipcRenderer.invoke('embedded-browser:resource:inspect', tabId, resourceId, encoding, previewRequestId)
   ),
   setBounds: (bounds: { x: number; y: number; width: number; height: number }, host?: BrowserWorkspaceHost) =>
     ipcRenderer.invoke('embedded-browser:set-bounds', bounds, host),

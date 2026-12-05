@@ -42,12 +42,12 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
   const overlay = createOverlayWindowController({ ...common, onCreate(host) { overlays.bind(host); bindOverlayView(host) } })
   const video = createSystemVideoWindowController({ ...common, getLocale: language.getLocale,
     onCreate(host) { videos.bind(host); language.bindHost(host, 'system-video.html') } })
-  const access = registerOverlayWindowIpcHandlers(overlay, overlays.register)
+  const access = registerOverlayWindowIpcHandlers(overlay, overlays.register, getMainWindow)
   function createChildOverlay(child: BrowserWindow) {
     const bindings = windowBindings()
     const popup = createOverlayWindowController({ ...common, getMainWindow: () => child.isDestroyed() ? null : child,
       onCreate(host) { bindings.bind(host); bindOverlayView(host) } })
-    const handlers = registerOverlayWindowIpcHandlers(popup, bindings.register)
+    const handlers = registerOverlayWindowIpcHandlers(popup, bindings.register, getMainWindow)
     child.on('move', popup.syncBoundsFromMain)
     child.on('resize', popup.syncBoundsFromMain)
     child.on('show', popup.restoreActive)
@@ -71,8 +71,9 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
     if (create && !childOverlays.has(child)) childOverlays.set(child, createChildOverlay(child))
     return childOverlays.get(child)?.handlers
   }
-  function bindChildPopover(channel: string, type: 'browser-downloads' | 'browser-site-info') {
+  function bindChildOverlay(channel: string, type: 'browser-downloads' | 'browser-site-info' | 'browser-library-picker') {
     win.webContents.ipc.handle(channel + ':open', (event, host, requestId, props) => {
+      if (type === 'browser-library-picker' && props?.libraryId !== host?.libraryId) return { type: 'cancel' }
       const session = overlayFor(event, host, true)
       if (!session) return { type: 'cancel' }
       return session.open(event, { requestId, props, type })
@@ -82,8 +83,11 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
     win.webContents.ipc.handle(channel + ':cancel', (event, host, requestId) =>
       overlayFor(event, host)?.cancel(event, { requestId }) ?? false)
   }
-  bindChildPopover('workspace-downloads', 'browser-downloads')
-  bindChildPopover('workspace-site-info', 'browser-site-info')
+  bindChildOverlay('workspace-downloads', 'browser-downloads')
+  bindChildOverlay('workspace-site-info', 'browser-site-info')
+  bindChildOverlay('workspace-library-picker', 'browser-library-picker')
+  win.webContents.ipc.handle('workspace-library-picker:reply', (event, host, response) =>
+    overlayFor(event, host)?.replyPicker(event, response) ?? false)
   const theme = registerAppearanceIpc({ getMainWindow, getOverlayWindow: overlay.getWindow,
     extraOverlays: () => [...childOverlays.values()].flatMap(({ popup }) => popup.getWindow() ?? []) }, appearance.register)
   registerSystemVideoWindowIpcHandlers(video, videos.register)

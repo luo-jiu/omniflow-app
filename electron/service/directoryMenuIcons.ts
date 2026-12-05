@@ -3,7 +3,7 @@ import bitmaps from 'virtual:omniflow-directory-menu-bitmaps';
 import {
   getDirectoryArchiveIconColor, type ArchiveFolderIconType, type DirectoryMenuIcon, type DirectoryMenuIconTheme, type FileLabelPaletteEntry,
 } from '../../src/shared/directory-menu';
-import { DIRECTORY_MENU_ACTION_PAINT, type DirectoryMenuActionIcon } from '../../src/shared/directory-menu-action-icons';
+import { type BROWSER_TOOLBAR_MENU_ICON_PATHS, DIRECTORY_MENU_ACTION_PAINT, type DirectoryMenuActionIcon } from '../../src/shared/directory-menu-action-icons';
 import { FILE_LABEL_SWATCH_SIZE, getFileLabelSwatchColors } from '../../src/shared/file-label-swatch';
 
 const cache = new Map<string, NativeImage>();
@@ -40,6 +40,12 @@ export function getDirectoryMenuPaletteIcon(icon: DirectoryMenuIcon, theme: Dire
 
 export function getDirectoryMenuActionIcon(icon: DirectoryMenuActionIcon): NativeImage | undefined {
   return getMenuImage(`action:${icon}`, !DIRECTORY_MENU_ACTION_PAINT[icon]);
+}
+
+export function getBrowserToolbarMenuIcon(icon: keyof typeof BROWSER_TOOLBAR_MENU_ICON_PATHS): NativeImage | undefined {
+  const template = process.platform === 'darwin';
+  const mode = !template && nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  return getMenuImage(`browser:${icon}:${mode}`, template);
 }
 
 export function getDirectoryMenuArchiveIcon(type: ArchiveFolderIconType, theme: DirectoryMenuIconTheme): NativeImage | undefined {

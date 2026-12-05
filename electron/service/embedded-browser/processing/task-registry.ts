@@ -3,6 +3,8 @@ export type ProcessingTaskFilter = {
   kind?: string
   requestId?: string
   tabId?: string
+  workspaceId?: number
+  libraryId?: number
 }
 
 export type ProcessingTaskRegistration = {
@@ -17,9 +19,12 @@ export type RegisteredProcessingTaskInput = {
   kind: string
   requestId?: string
   tabId?: string
+  workspaceId?: number
+  libraryId?: number
 }
 
-type ProcessingTaskRecord = Omit<ProcessingTaskRegistration, 'release'> & {
+type ProcessingTaskRecord = RegisteredProcessingTaskInput & {
+  id: string
   cancel: () => void
   settled: Promise<void>
 }
@@ -29,7 +34,9 @@ function matchesTask(task: ProcessingTaskRecord, filter: ProcessingTaskFilter) {
   if (filter.kind && task.kind !== filter.kind) return false
   if (filter.requestId && task.requestId !== filter.requestId) return false
   if (filter.tabId && task.tabId !== filter.tabId) return false
-  return Boolean(filter.kind || filter.requestId || filter.tabId)
+  if (filter.workspaceId !== undefined && task.workspaceId !== filter.workspaceId) return false
+  if (filter.libraryId !== undefined && task.libraryId !== filter.libraryId) return false
+  return Boolean(filter.kind || filter.requestId || filter.tabId || filter.workspaceId !== undefined || filter.libraryId !== undefined)
 }
 
 export class ProcessingTaskRegistry {
@@ -39,12 +46,9 @@ export class ProcessingTaskRegistry {
 
   private readonly tasks = new Map<string, ProcessingTaskRecord>()
 
-  register(input: {
+  register(input: RegisteredProcessingTaskInput & {
     cancel: () => void
-    kind: string
-    requestId?: string
     settled: Promise<void>
-    tabId?: string
   }): ProcessingTaskRegistration {
     if (this.disposed) {
       throw new Error('processing task registry 已释放')
@@ -61,6 +65,8 @@ export class ProcessingTaskRegistry {
       requestId: input.requestId,
       settled: input.settled,
       tabId: input.tabId,
+      workspaceId: input.workspaceId,
+      libraryId: input.libraryId,
     }
     this.tasks.set(id, record)
     return {
@@ -99,11 +105,9 @@ export class ProcessingTaskRegistry {
       settleTask = resolve
     })
     const registration = this.register({
+      ...input,
       cancel: () => controller.abort(),
-      kind: input.kind,
-      requestId: input.requestId,
       settled,
-      tabId: input.tabId,
     })
     try {
       return await operation(controller.signal, registration.id)

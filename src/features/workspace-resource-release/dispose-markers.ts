@@ -1,5 +1,17 @@
 const disposingLibraries = new Map<number, number>();
 let sessionDisposeCount = 0;
+const workspaceLifetimes = new Map<number, AbortController>();
+
+/** A job can continue in another view until its originating workspace or account is released. */
+export function workspaceReleaseSignal(libraryId: number) {
+  if (isDisposingLibraryWorkspace(libraryId)) return AbortSignal.abort();
+  let lifetime = workspaceLifetimes.get(libraryId);
+  if (!lifetime) {
+    lifetime = new AbortController();
+    workspaceLifetimes.set(libraryId, lifetime);
+  }
+  return lifetime.signal;
+}
 
 export function normalizeLibraryId(libraryId: number): number | null {
   const normalized = Number(libraryId);
@@ -23,6 +35,8 @@ function deferAfterCurrentCleanup(callback: () => void) {
 
 export function beginLibraryDisposing(libraryId: number) {
   disposingLibraries.set(libraryId, (disposingLibraries.get(libraryId) ?? 0) + 1);
+  workspaceLifetimes.get(libraryId)?.abort();
+  workspaceLifetimes.delete(libraryId);
   return () => {
     deferAfterCurrentCleanup(() => {
       const nextCount = (disposingLibraries.get(libraryId) ?? 0) - 1;
@@ -37,6 +51,8 @@ export function beginLibraryDisposing(libraryId: number) {
 
 export function beginSessionDisposing() {
   sessionDisposeCount += 1;
+  for (const lifetime of workspaceLifetimes.values()) lifetime.abort();
+  workspaceLifetimes.clear();
   return () => {
     deferAfterCurrentCleanup(() => {
       sessionDisposeCount = Math.max(0, sessionDisposeCount - 1);

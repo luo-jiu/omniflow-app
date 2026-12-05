@@ -48,6 +48,54 @@ function createWindow() {
   return { contents, window: { webContents: contents, isDestroyed: () => false } as unknown as BrowserWindow };
 }
 
+it('releases retained work once when a previously open library is remotely locked, including after sleep', async () => {
+  const { contents, window } = createWindow();
+  const event = { sender: contents, senderFrame: contents.mainFrame } as unknown as IpcMainInvokeEvent;
+  const release = vi.fn();
+  const broker = registerLibraryAccessLockIpc(() => window, base, release);
+  const read = () => mocks.ipc.get('library-access:status')!(event, owner);
+  const status = (locked: boolean) => Response.json({ data: { accessLocked: locked, unlocked: !locked } });
+  mocks.fetch.mockResolvedValueOnce(status(false));
+  await read();
+  mocks.power.get('suspend')!();
+  let answerOld!: (response: Response) => void;
+  mocks.fetch.mockImplementationOnce(() => new Promise(resolve => { answerOld = resolve; }));
+  const oldRead = read();
+  mocks.fetch.mockResolvedValueOnce(status(true));
+  await expect(read()).resolves.toMatchObject({ accessLocked: true, unlocked: false });
+  answerOld(status(false));
+  await expect(oldRead).resolves.toMatchObject({ accessLocked: true, unlocked: false });
+  mocks.fetch.mockResolvedValueOnce(status(true));
+  await read();
+  expect(release.mock.calls).toEqual([[[owner.libraryId]]]);
+  expect(contents.send).toHaveBeenCalledTimes(1);
+  await broker.clear();
+});
+
+it('does not relock a fresh grant when an earlier status request reports a locked library', async () => {
+  Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'darwin' });
+  const { contents, window } = createWindow();
+  const event = { sender: contents, senderFrame: contents.mainFrame } as unknown as IpcMainInvokeEvent;
+  const release = vi.fn();
+  const broker = registerLibraryAccessLockIpc(() => window, base, release);
+  const read = () => mocks.ipc.get('library-access:status')!(event, owner);
+  mocks.fetch.mockResolvedValueOnce(Response.json({ data: { accessLocked: false, unlocked: true } }));
+  await read();
+  let answerOld!: (response: Response) => void;
+  mocks.fetch.mockImplementationOnce(() => new Promise(resolve => { answerOld = resolve; }));
+  const oldRead = read();
+  mocks.sign.mockResolvedValue('signature');
+  mocks.fetch.mockResolvedValueOnce(Response.json({ data: { challengeId: 'c', challenge: challenge.toString('base64') } }))
+    .mockResolvedValueOnce(Response.json({ data: { accessLocked: true, unlockToken: grant, expiresAt: new Date(Date.now() + 300_000).toISOString() } }));
+  await mocks.ipc.get('library-access:verify')!(event, owner, 'unlock');
+  answerOld(Response.json({ data: { accessLocked: true, unlocked: false } }));
+  await expect(oldRead).resolves.toMatchObject({ accessLocked: true, unlocked: true });
+  expect(broker.proofFor(owner)).toBe(grant);
+  expect(release).not.toHaveBeenCalled();
+  mocks.fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await broker.clear();
+});
+
 it('scopes the successful device proof, revokes the grant on screen lock and discards late signer success', async () => {
   Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'darwin' });
   const { contents, window } = createWindow();

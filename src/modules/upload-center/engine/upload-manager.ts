@@ -20,8 +20,10 @@ export interface UploadTaskInput {
   /** Browser downloads own retry while their staged file awaits delivery. */
   retryInUploadCenter?: boolean;
   beforeCommit?: DirectUploadInput['beforeCommit'];
+  beforeStart?: () => void;
   relativePath?: string;
   storageProvider?: string;
+  strictParent?: boolean;
   conflictPolicy?: DirectUploadInput['conflictPolicy'];
   folderGroupId?: string;
 }

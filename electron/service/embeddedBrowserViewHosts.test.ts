@@ -83,23 +83,57 @@ describe('native browser surfaces', () => {
 })
 
 describe('browser tab owner', () => {
-  it('rejects another workspace claiming a tab and limits navigation or crash cleanup to the sender', async () => {
-    const root = (library: number) => Object.assign(new EventEmitter(), {
-      getURL: () => 'file:///app/index.html#/libraries/' + library,
-    }) as unknown as WebContents
-    const one = root(3)
-    const two = root(4)
-    const close = vi.fn(async (tabId: string) => owners.forget(tabId))
-    const owners: EmbeddedBrowserTabOwners = new EmbeddedBrowserTabOwners(close)
-    expect(owners.claim(one, 'a')).toBe(true)
-    expect(owners.claim(two, 'a')).toBe(false)
-    expect(owners.claim(two, 'b')).toBe(true)
-    one.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: one.getURL() + '?tab=files' })
+  function workspace(id: number) {
+    let url = 'file:///app/index.html#/libraries/' + id
+    const sender = Object.assign(new EventEmitter(), { getURL: () => url, isDestroyed: () => false }) as unknown as WebContents
+    return {
+      sender,
+      go(next: number, sameDocument = true) {
+        const target = 'file:///app/index.html#/libraries/' + next
+        sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: sameDocument, url: target })
+        url = target
+        sender.emit(sameDocument ? 'did-navigate-in-page' : 'did-navigate', {}, target, true)
+      },
+    }
+  }
+
+  it('parks the original tab on a library switch, protects it from other libraries and reuses it on return', async () => {
+    const a = workspace(3), b = workspace(4)
+    const close = vi.fn(async (id: string) => owners.forget(id)), park = vi.fn()
+    const owners: EmbeddedBrowserTabOwners = new EmbeddedBrowserTabOwners(close, park)
+    expect(owners.claim(a.sender, 'a')).toBe(true)
+    expect(owners.claim(b.sender, 'a')).toBe(false)
+    owners.reserveTaskStart(a.sender, 'a', 'download-A')
+    a.go(4)
+    expect(park).toHaveBeenCalledWith('a')
     expect(close).not.toHaveBeenCalled()
-    one.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: two.getURL() })
-    expect(close.mock.calls).toEqual([['a']])
-    expect(owners.get('b')).toBe(two)
-    two.emit('render-process-gone')
-    expect(close.mock.calls).toEqual([['a'], ['b']])
+    expect(owners.origin('a')).toEqual({ sender: a.sender, libraryId: 3 })
+    expect(owners.get('a')).toBeUndefined()
+    expect(owners.claim(a.sender, 'a')).toBe(false)
+    expect(owners.takeTaskStart(b.sender, 'a', 'download-A')).toBe(false)
+    expect(owners.takeTaskStart(a.sender, 'a', 'download-A')).toBe(true)
+    expect(owners.takeTaskStart(a.sender, 'a', 'download-A')).toBe(false)
+    expect(owners.claim(a.sender, 'b')).toBe(true)
+    a.go(3)
+    expect(owners.get('a')).toBe(a.sender)
+    expect(owners.get('b')).toBeUndefined()
+    await owners.closeAll(a.sender, 4)
+    expect(close.mock.calls).toEqual([['b']])
+    expect(owners.get('a')).toBe(a.sender)
+    a.sender.emit('render-process-gone')
+    expect(close.mock.calls).toEqual([['b'], ['a']])
+  })
+
+  it('closes both parked and foreground pages on workspace document replacement', () => {
+    const a = workspace(3), b = workspace(4)
+    const close = vi.fn(async (id: string) => owners.forget(id))
+    const owners: EmbeddedBrowserTabOwners = new EmbeddedBrowserTabOwners(close, vi.fn())
+    owners.claim(a.sender, 'a3')
+    owners.claim(b.sender, 'b4')
+    a.go(4)
+    owners.claim(a.sender, 'a4')
+    a.go(3, false)
+    expect(close.mock.calls).toEqual([['a3'], ['a4']])
+    expect(owners.get('b4')).toBe(b.sender)
   })
 })

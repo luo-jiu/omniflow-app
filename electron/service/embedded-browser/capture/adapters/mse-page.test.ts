@@ -22,6 +22,7 @@ class FakeMediaSource {
 }
 
 class FakeMediaElement extends EventTarget {
+  readonly HAVE_CURRENT_DATA = 2
   src = 'blob:fixture'
   srcObject = null
   get currentSrc() { return this.src }
@@ -29,6 +30,7 @@ class FakeMediaElement extends EventTarget {
   muted = false
   ended = false
   seeking = false
+  readyState = 4
   isConnected = true
   preview = false
   visible = true
@@ -288,6 +290,7 @@ describe('MSE page adapter', () => {
       expect(movie.muted).toBe(false)
       expect(adapter.setPlayerTargetMode('confirm')).toBe(true)
       expect(movie.muted).toBe(true)
+      expect(movie.currentTime).toBe(85)
       movie.trigger('progress')
       inlinePreview.trigger('progress')
       expect(movie.currentTime).toBe(85)
@@ -307,14 +310,69 @@ describe('MSE page adapter', () => {
     } finally { adapter.dispose() }
   })
 
+  it('accelerates a playing target on its first lock, without waiting for another progress event', () => {
+    const movie = new FakeMediaElement()
+    const { adapter } = pageWithPlayers(movie)
+    try {
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      expect(movie.currentTime).toBe(85)
+      expect(movie.muted).toBe(true)
+    } finally { adapter.dispose() }
+  })
+
+  it('counts an initializing player and notifies the host once its restored position is ready', () => {
+    const movie = new FakeMediaElement(), preview = new FakeMediaElement()
+    preview.visible = false
+    movie.readyState = 0
+    const { adapter, controls } = pageWithPlayers(movie, preview)
+    try {
+      expect(adapter.getState()).toMatchObject({ playerCandidateCount: 1, playerCandidatesPending: true })
+      preview.visible = true
+      expect(adapter.getState().playerCandidateCount).toBe(2)
+      preview.visible = false
+      movie.seeking = true
+      movie.readyState = 2
+      expect(adapter.getState().playerCandidatesPending).toBe(true)
+      expect(adapter.setPlayerTargetMode('auto')).toBe(false)
+      movie.trigger('loadeddata')
+      expect(controls).not.toHaveBeenCalled()
+      movie.seeking = false
+      movie.trigger('seeked')
+      movie.trigger('canplay')
+      expect(controls).toHaveBeenCalledTimes(1)
+      expect(adapter.getState()).toMatchObject({ playerCandidateCount: 1, playerCandidatesPending: false })
+      expect(adapter.setPlayerTargetMode('auto')).toBe(true)
+      expect(movie.currentTime).toBe(85)
+      movie.currentTime = 62
+      movie.trigger('seeking')
+      expect(adapter.getState().playerTargetStatus).toBe('released')
+      expect(preview.currentTime).toBe(62)
+    } finally { adapter.dispose() }
+  })
+
+  it('stops watching a loading candidate when capture is disabled', () => {
+    const movie = new FakeMediaElement()
+    movie.readyState = 0
+    const { adapter, controls } = pageWithPlayers(movie)
+    try {
+      expect(adapter.getState().playerCandidatesPending).toBe(true)
+      adapter.setCaptureEnabled(false)
+      movie.readyState = 4
+      movie.trigger('canplay')
+      expect(controls).not.toHaveBeenCalled()
+      expect(movie.currentTime).toBe(62)
+      expect(movie.muted).toBe(false)
+    } finally { adapter.dispose() }
+  })
+
   it('preserves mute preferences, pauses jumps and relinquishes manual seeking or replaced players', () => {
     const movie = new FakeMediaElement(), preview = new FakeMediaElement()
     preview.preview = true
+    movie.paused = true
     const { adapter, prefs } = pageWithPlayers(movie, preview)
     try {
       expect(adapter.getState().playerCandidateCount).toBe(1)
       expect(adapter.setPlayerTargetMode('auto')).toBe(true)
-      movie.paused = true
       movie.trigger('pause')
       movie.trigger('progress')
       expect(movie.muted).toBe(false)
@@ -378,9 +436,8 @@ describe('MSE page adapter', () => {
     report(true)
     report(true)
     expect(changed).toHaveBeenCalledTimes(2)
-    expect(ctl.setMode('auto')).toBe(true)
-    expect(movie.muted).toBe(true)
     movie.duration = 90
+    expect(ctl.setMode('auto')).toBe(true)
     movie.trigger('timeupdate')
     expect(movie.currentTime).toBe(62)
     expect(movie.muted).toBe(false)

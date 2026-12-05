@@ -142,7 +142,7 @@ function addressOverlay({ owner, directory, js, until, sendNativeClick }) {
   // for the frontmost target at this point before posting the AppKit event.
   async function clickRow(index, covered) {
     const target = surface();
-    const row = await rect(options + ':nth-of-type(' + (index+1) + ')');
+    const row = await rect(menu + ' .address-suggestion-row:nth-child(' + (index+1) + ') [role=option]');
     const underneath = covered.find(box => box && Math.min(box.x+box.width,row.x+row.width)-Math.max(box.x,row.x)>4 &&
       Math.min(box.y+box.height,row.y+row.height)-Math.max(box.y,row.y)>4);
     assert.ok(underneath, 'the specified row overlaps the underlying control/page');

@@ -5,11 +5,13 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import EmbeddedBrowserCookieSettings from '@/features/embedded-browser/cookies/components/EmbeddedBrowserCookieSettings';
 import EmbeddedBrowserPasswordSettings from '@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSettings';
 import EmbeddedBrowserCaptureRuleSettings from '@/features/embedded-browser/resources/components/EmbeddedBrowserCaptureRuleSettings';
+import CaptureTempFileSettings from '@/features/embedded-browser/resources/components/CaptureTempFileSettings';
 import EmbeddedBrowserExternalToolSettings from '@/features/embedded-browser/external-tools/components/EmbeddedBrowserExternalToolSettings';
 import { BrowserSettingsContent } from './layout-styles';
 
 const panels = {
   'capture-rules': EmbeddedBrowserCaptureRuleSettings,
+  'capture-temp-files': CaptureTempFileSettings,
   'external-tools': EmbeddedBrowserExternalToolSettings,
   cookies: EmbeddedBrowserCookieSettings,
   passwords: EmbeddedBrowserPasswordSettings,
@@ -31,6 +33,7 @@ const groups: {
     title: 'browser.settings.resourcesGroup',
     items: [
       { section: 'capture-rules', icon: <OutlineIcon name="activity" inheritColor />, title: 'browser-settings.capture.title', description: 'browser.settings.capture.body' },
+      { section: 'capture-temp-files', icon: <OutlineIcon name="database" inheritColor />, title: 'browser-settings.tempFiles.title', description: 'browser-settings.tempFiles.description' },
       { section: 'external-tools', icon: <OutlineIcon name="download" variant="rounded" inheritColor />, title: 'browser-settings.external.title', description: 'browser.settings.tools.body' },
     ],
   },

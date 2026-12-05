@@ -36,6 +36,21 @@ function fixture() {
   return { coordinator, writes, open, read };
 }
 
+function workspace(coordinator: ReturnType<typeof createAccountPreferenceCoordinator>, history?: Parameters<typeof bindAccountPreferences>[3]) {
+  const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
+  const frame = { url: 'app://workspace/#/libraries', detached: false, send: vi.fn() };
+  const contents = Object.assign(new EventEmitter(), {
+    ipc: { handle: (key: string, callback: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => handlers.set(key, callback) },
+    isDestroyed: () => false, mainFrame: frame,
+  });
+  const window = Object.assign(new EventEmitter(), { webContents: contents });
+  const event = { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent;
+  bindAccountPreferences(window as unknown as BrowserWindow, sender => sender === event, coordinator, history);
+  const bind = handlers.get('account-preferences:bind')!;
+  const save = handlers.get('account-preferences:save')!;
+  return { contents, window, frame, event, bind, save };
+}
+
 describe('desktop account preference owner', () => {
   it.each([
     ['ack', 'en-US', true],
@@ -85,21 +100,33 @@ describe('desktop account preference owner', () => {
     await expect(theme).resolves.toMatchObject({ saved: true });
   });
 
+  it('changes the history library only on navigation of the bound workspace frame', () => {
+    const history = { bind: vi.fn(), release: vi.fn(), setLibrary: vi.fn() };
+    const { contents, bind, event, frame } = workspace(fixture().coordinator, history);
+    const library = (id: number) => 'app://workspace/#/libraries/' + id;
+    bind(event, session);
+    frame.url = library(602);
+    contents.emit('did-navigate-in-page', {}, frame.url, true);
+    contents.emit('did-navigate-in-page', {}, library(603), false);
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: frame.url + '?tab=history' });
+    expect(history.setLibrary.mock.calls).toEqual([[contents, 602]]);
+
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: library(603) });
+    expect(history.setLibrary).toHaveBeenLastCalledWith(contents, null);
+    frame.url = library(603);
+    contents.emit('did-navigate-in-page', {}, frame.url, true);
+    expect(history.setLibrary).toHaveBeenLastCalledWith(contents, 603);
+    bind(event, null);
+    history.setLibrary.mockClear();
+    contents.emit('did-navigate-in-page', {}, library(602), true);
+    expect(history.setLibrary).not.toHaveBeenCalled();
+  });
+
   it('limits writes to a bound and trusted workspace session and removes the listener on close', async () => {
     const { coordinator, writes, open } = fixture();
     const peer = open();
-    const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
-    const frame = { detached: false, send: vi.fn() };
-    const contents = Object.assign(new EventEmitter(), {
-      ipc: { handle: (key: string, callback: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => handlers.set(key, callback) },
-      isDestroyed: () => false, mainFrame: frame,
-    });
-    const window = Object.assign(new EventEmitter(), { webContents: contents });
-    const event = { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent;
+    const { bind, save, event, frame, window } = workspace(coordinator);
     const foreign = { ...event, senderFrame: null };
-    bindAccountPreferences(window as unknown as BrowserWindow, sender => sender === event, coordinator);
-    const bind = handlers.get('account-preferences:bind')!;
-    const save = handlers.get('account-preferences:save')!;
     expect(bind(foreign, session)).toBeNull();
     expect(save(event, session, { language: 'en-US' }, selectionID)).toEqual({ saved: false });
     expect(bind(event, session)).toMatchObject({ pending: null });

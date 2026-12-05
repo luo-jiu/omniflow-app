@@ -1,8 +1,9 @@
 import { constants, createReadStream, createWriteStream } from 'node:fs'
-import { appendFile, copyFile, mkdtemp, readdir, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, stat, truncate, writeFile } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { createOwnedTempDirectory, releaseOwnedTempDirectory, sweepOrphanedTempDirectories } from '../../owned-temp-directory'
 
 export type MseSpoolFile = {
   bytesWritten: number
@@ -33,16 +34,14 @@ export type MseSpoolStoreOptions = {
   maxEntryBytes?: number
   maxTotalBytes?: number
   now?: () => number
-  staleAfterMs?: number
   temporaryRootPath?: string
   ttlMs?: number
 }
 
-const SPOOL_DIRECTORY_PREFIX = 'omniflow-mse-spool-'
+const SPOOL_DIRECTORY_PREFIX = 'omniflow-buffer-track-'
 const DEFAULT_MAX_CHUNK_BYTES = 64 * 1024 * 1024
 const DEFAULT_MAX_ENTRY_BYTES = 10 * 1024 * 1024 * 1024
 const DEFAULT_MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024
-const DEFAULT_STALE_AFTER_MS = 24 * 60 * 60 * 1000
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000
 
 function normalizePositiveInteger(value: unknown, fallback: number) {
@@ -104,7 +103,6 @@ export class MseSpoolStore {
   private readonly pendingOwners = new Map<string, Pick<MseSpoolFile, 'resourceKey' | 'tabId'>>()
   private readonly queues = new Map<string, Promise<MseSpoolFile | null>>()
   private readonly reservedBytesByKey = new Map<string, number>()
-  private readonly staleAfterMs: number
   private readonly temporaryRootPath: string
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private totalBytes = 0
@@ -116,7 +114,6 @@ export class MseSpoolStore {
     this.maxEntryBytes = normalizePositiveInteger(options.maxEntryBytes, DEFAULT_MAX_ENTRY_BYTES)
     this.maxTotalBytes = normalizePositiveInteger(options.maxTotalBytes, DEFAULT_MAX_TOTAL_BYTES)
     this.now = options.now || Date.now
-    this.staleAfterMs = normalizePositiveInteger(options.staleAfterMs, DEFAULT_STALE_AFTER_MS)
     this.temporaryRootPath = options.temporaryRootPath || os.tmpdir()
     this.ttlMs = normalizePositiveInteger(options.ttlMs, DEFAULT_TTL_MS)
   }
@@ -157,10 +154,7 @@ export class MseSpoolStore {
         }
         let created = false
         if (!entry) {
-          const directoryPath = await mkdtemp(path.join(
-            this.temporaryRootPath,
-            SPOOL_DIRECTORY_PREFIX,
-          ))
+          const directoryPath = await createOwnedTempDirectory(this.temporaryRootPath, SPOOL_DIRECTORY_PREFIX)
           const fileName = sanitizeFileName(input.fileName || `${resourceKey}.bin`)
           entry = {
             bytesWritten: 0,
@@ -181,7 +175,7 @@ export class MseSpoolStore {
         } catch (error) {
           if (created && entry.bytesWritten === 0) {
             this.entries.delete(key)
-            await rm(entry.directoryPath, { force: true, recursive: true }).catch(() => undefined)
+            await releaseOwnedTempDirectory(entry.directoryPath).catch(() => undefined)
           }
           throw error
         }
@@ -240,18 +234,7 @@ export class MseSpoolStore {
   }
 
   async sweepStale() {
-    const entries = await readdir(this.temporaryRootPath, { withFileTypes: true })
-      .catch(() => [])
-    const cutoff = this.now() - this.staleAfterMs
-    await Promise.all(entries
-      .filter(entry => entry.isDirectory() && entry.name.startsWith(SPOOL_DIRECTORY_PREFIX))
-      .map(async (entry) => {
-        const directoryPath = path.join(this.temporaryRootPath, entry.name)
-        const metadata = await stat(directoryPath).catch(() => null)
-        if (metadata && metadata.mtimeMs <= cutoff) {
-          await rm(directoryPath, { force: true, recursive: true }).catch(() => undefined)
-        }
-      }))
+    return sweepOrphanedTempDirectories(this.temporaryRootPath, [SPOOL_DIRECTORY_PREFIX])
   }
 
   async dispose() {
@@ -282,7 +265,7 @@ export class MseSpoolStore {
         this.entries.delete(key)
         this.clearTtl(key)
         this.totalBytes = Math.max(0, this.totalBytes - entry.bytesWritten)
-        await rm(entry.directoryPath, { force: true, recursive: true }).catch(() => undefined)
+        await releaseOwnedTempDirectory(entry.directoryPath).catch(() => undefined)
         return null
       })
       .finally(() => {

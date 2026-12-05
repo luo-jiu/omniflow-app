@@ -28,7 +28,7 @@ vi.mock('electron', async () => {
   }
 })
 
-import { createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe, suspendEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
+import { afterBufferedCaptureNavigation, createEmbeddedBrowserView, installEmbeddedBrowserResourceProbe, suspendEmbeddedBrowserResourceProbe } from './embeddedBrowserViewLifecycle'
 
 function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve(false),
   recording: Pick<Parameters<typeof createEmbeddedBrowserView>[0], 'history' | 'historyMappedUrl'> = {}) {
@@ -61,6 +61,27 @@ function createTabViewFixture(tryDispatchPendingOpenFile = () => Promise.resolve
 }
 
 describe('Embedded browser loading projection', () => {
+  it('arms buffered player selection once after the startup navigation settles and honors cancellation', () => {
+    const { view, webContents } = createTabViewFixture()
+    const loading = vi.fn().mockReturnValue(true)
+    view.webContents.isLoadingMainFrame = loading
+    const arm = vi.fn()
+    afterBufferedCaptureNavigation(view.webContents, arm)
+    webContents.emit('did-stop-loading')
+    expect(arm).not.toHaveBeenCalled()
+    webContents.emit('did-navigate', {}, 'https://page.example/', 200)
+    loading.mockReturnValue(false)
+    webContents.emit('did-stop-loading')
+    expect(arm.mock.calls).toEqual([['https://page.example/']])
+
+    afterBufferedCaptureNavigation(view.webContents, arm)()
+    webContents.emit('did-stop-loading')
+    expect(arm).toHaveBeenCalledTimes(1)
+    afterBufferedCaptureNavigation(view.webContents, arm)
+    webContents.emit('did-stop-loading')
+    expect(arm.mock.calls).toEqual([['https://page.example/'], ['https://page.example/']])
+  })
+
   it('updates loading on native events while title changes and deferred diagnostics keep their own state', async () => {
     const { emitTabState, tabId, view, webContents } = createTabViewFixture()
     webContents.emit('did-start-loading')

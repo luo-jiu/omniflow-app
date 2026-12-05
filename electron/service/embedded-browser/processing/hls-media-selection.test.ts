@@ -26,6 +26,18 @@ describe('captured HLS media selection', () => {
       expect(fetch.mock.calls.map(([url]) => url)).toEqual(['master.m3u8', 'hi.m3u8', 'first.m3u8'].map(name => root + name))
     }
   })
+  it('defaults to the largest declared resolution, breaks ties by bitrate and honors explicit choices', async () => {
+    const text = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=900000', 'unknown.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=320x180', 'small.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=640x360', 'large.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=250000,RESOLUTION=640x360', 'better.m3u8',
+    ].join('\n')
+    const source = { fetch: fixture(text), manifestUrl: root + 'master.m3u8' }
+    expect((await resolveHlsMediaSelection(source)).video.manifestUrl).toBe(root + 'better.m3u8')
+    expect((await resolveHlsMediaSelection({ ...source, variantUrl: root + 'small.m3u8' })).video.manifestUrl).toBe(root + 'small.m3u8')
+  })
   it.each([undefined, 'ticket=new%2Fvalue'])('applies the fragment query %s to both selected media tracks', async segmentQuery => {
     const manifestUrl = root + 'master.m3u8?master=original'
     const fetch = vi.fn(async (url: string) => {

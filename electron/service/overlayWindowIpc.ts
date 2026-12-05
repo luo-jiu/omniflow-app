@@ -1,5 +1,5 @@
 import type { WindowIpcBindings } from './workspaceWindowServices';
-import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent, type WebContents, type WebFrameMain } from 'electron';
+import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import {
   DISPATCH_UPLOAD_PROVIDER_CHECK,
@@ -12,6 +12,10 @@ import {
   type UploadProviderCheckRequest,
   type UploadProviderCheckResult,
 } from '../../src/shared/upload-confirm-overlay';
+import { DISPATCH_PICKER_ACTION, REQUEST_PICKER_ACTION, REPLY_PICKER_ACTION, type BrowserLibraryPickerProps,
+  type BrowserLibraryPickerResult, type PickerActionRequest, type PickerActionResponse } from '../../src/shared/browser-library-picker';
+import { BrowserLibraryPickerActions } from './browserLibraryPickerActions';
+import { workspaceLibraryId } from './workspaceLibraryRoute';
 import type { OverlayWindowController } from './overlayWindowController';
 import type {
   OverlayCancelPayload,
@@ -49,6 +53,7 @@ type Pending = {
   hostWindow?: BrowserWindow;
   timeoutTimer: ReturnType<typeof setTimeout>;
   uploadProviderCheck?: UploadProviderCheck;
+  picker?: BrowserLibraryPickerActions;
 };
 
 /** Main-only access to the existing request owner, never renderer IPC. */
@@ -85,7 +90,7 @@ function mainFrameNavigation(args: unknown[]): boolean {
   return details?.isMainFrame === true || args[3] === true;
 }
 
-export function registerOverlayWindowIpcHandlers(controller: OverlayWindowController, ipc: WindowIpcBindings = ipcMain) {
+export function registerOverlayWindowIpcHandlers(controller: OverlayWindowController, ipc: WindowIpcBindings = ipcMain, getWorkspace?: () => BrowserWindow | null) {
   let currentRequest: Pending | null = null;
   const queue: Pending[] = [];
   let epoch = 0;
@@ -102,6 +107,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
 
   function cleanupPending(pending: Pending) {
     clearTimeout(pending.timeoutTimer);
+    pending.picker?.dispose();
     finishUploadProviderCheck(pending, { available: false, message: UPLOAD_PROVIDER_CHECK_FAILED });
     pending.senderContents.removeListener('destroyed', pending.senderDestroyedListener);
     pending.senderContents.removeListener('did-start-navigation', pending.senderNavigationListener);
@@ -265,10 +271,18 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     return true;
   }
 
+  function ownsPickerLibrary(sender: WebContents, frame: WebFrameMain | null, props: unknown) {
+    const libraryId = (props as BrowserLibraryPickerProps | undefined)?.libraryId;
+    return !!frame && !frame.detached && sender === getWorkspace?.()?.webContents && typeof libraryId === 'number'
+      && workspaceLibraryId(frame.url) === libraryId;
+  }
+
   async function open(event: IpcMainInvokeEvent, payload: OverlayOpenPayload) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.sender.isDestroyed()) {
       throw new Error('invalid overlay sender frame');
     }
+    const picker = payload?.type === 'browser-library-picker';
+    if (picker && !ownsPickerLibrary(event.sender, event.senderFrame, payload.props)) return { type: 'cancel' };
     const requestedId = String(payload?.requestId || '').trim();
     if (requestedId && !OVERLAY_REQUEST_ID_PATTERN.test(requestedId)) {
       throw new Error('invalid overlay request id');
@@ -284,6 +298,14 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
         props: payload?.props,
         resolve,
         reject,
+        picker: picker ? new BrowserLibraryPickerActions(payload.props as BrowserLibraryPickerProps, async defaultPath => {
+          const parent = activePicker(requestId)?.hostWindow;
+          if (!parent) throw new Error('inactive directory picker');
+          const selection = await dialog.showOpenDialog(parent, {
+            defaultPath, properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'],
+          });
+          return selection.canceled ? null : selection.filePaths[0] ?? null;
+        }) : undefined,
         senderContents: event.sender,
         senderFrame: event.senderFrame!,
         frameProcessId: event.senderFrame!.processId,
@@ -314,6 +336,8 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     const pending = findPending(requestId);
     if (!pending || !isOwner(pending, event)) return false;
 
+    if (pending.picker && (!ownsPickerLibrary(event.sender, event.senderFrame, payload.props)
+      || !pending.picker.update(payload.props as BrowserLibraryPickerProps))) return false;
     epoch++;
     pending.props = payload.props;
     if (currentRequest === pending) {
@@ -331,6 +355,26 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     return cancelPending(pending);
   }
 
+  function activePicker(requestId: string) {
+    const pending = currentRequest;
+    if (!pending?.picker || pending.requestId !== requestId || !host || pending.hostWindow !== host.window
+      || !isHost({ sender: host.contents, senderFrame: host.frame })
+      || !isOwner(pending, { sender: pending.senderContents, senderFrame: pending.senderFrame })
+      || !ownsPickerLibrary(pending.senderContents, pending.senderFrame, pending.props)) return;
+    return pending;
+  }
+
+  ipc.handle(REQUEST_PICKER_ACTION, (event, payload: PickerActionRequest) => {
+    const pending = activePicker(payload?.requestId);
+    if (!pending?.picker || !isHost(event)) return { type: 'failed' };
+    return pending.picker.request(pending.requestId, payload.action, attempt => pending.senderFrame.send(DISPATCH_PICKER_ACTION, attempt));
+  });
+  function replyPicker(event: IpcMainInvokeEvent, payload: PickerActionResponse) {
+    const pending = activePicker(payload?.requestId);
+    if (!pending?.picker || !isOwner(pending, event)) return false;
+    return pending.picker.reply(payload);
+  }
+  ipc.handle(REPLY_PICKER_ACTION, replyPicker);
   ipc.handle('overlay:open', open);
   ipc.handle('overlay:update', update);
   ipc.handle('overlay:cancel', cancel);
@@ -399,6 +443,11 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
   ipc.on('overlay:host:resolve', (event, payload: OverlayResolvePayload) => {
     if (!currentRequest || currentRequest.requestId !== payload?.requestId || !isHost(event)
       || currentRequest.hostWindow !== host?.window) return;
+    if (currentRequest.picker && (!activePicker(payload.requestId)
+      || !currentRequest.picker.accepts(payload.result as BrowserLibraryPickerResult))) {
+      cancelPending(currentRequest);
+      return;
+    }
     if (currentRequest.type === 'upload-confirm' && (payload.result as { type?: string } | null)?.type !== 'cancel') return;
     epoch++;
     const pending = currentRequest;
@@ -429,7 +478,7 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     advanceQueueOrIdle();
   });
   return Object.freeze({
-    open, update, cancel,
+    open, update, cancel, replyPicker,
     dismissCurrent: (frozenToken: object) => {
       const pending = currentRequest;
       if (!pending || pending !== frozenToken || !host || pending.hostWindow !== host.window

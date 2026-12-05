@@ -99,6 +99,7 @@
   "shell.library.renameName": "Rename {name}",
   "shell.workspace.returnGallery": "Back to gallery",
   "shell.workspace.returnParent": "Back to parent folder",
+  "shell.workspace.clearCompletedMediaTasks": "Clear completed downloads and media tasks in this library",
   "shell.workspace.refreshTab": "Refresh current tab",
   "shell.workspace.toolbar": "Workspace tools",
   "shell.workspace.split.members": "{left} | {right}",

@@ -62,6 +62,48 @@ export const stripedListRowStyles = css`
   }
 `;
 
+export const listSelectionCheckboxStyles = css`
+  appearance: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--app-text-muted);
+  border-radius: 50%;
+  background: transparent;
+  cursor: inherit;
+  &:focus-visible {
+    outline: 2px solid var(--app-focus-border, var(--app-accent));
+    outline-offset: 3px;
+  }
+  &:checked, &:indeterminate {
+    border-color: var(--app-accent);
+    background: var(--app-accent);
+    color: var(--app-accent-foreground);
+  }
+  &:checked::before {
+    content: '';
+    box-sizing: border-box;
+    width: 7px;
+    height: 4px;
+    border-left: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  &:indeterminate::before {
+    content: '';
+    width: 6px;
+    border-bottom: 2px solid currentColor;
+  }
+  &:disabled {
+    border-color: var(--app-text-disabled);
+    opacity: 0.5;
+  }
+`;
+
 export const stripedListFillerStyles = css`
   --striped-list-mask-offset: 0px;
   position: relative;

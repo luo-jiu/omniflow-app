@@ -27,6 +27,8 @@ import {
   clearAllToolWorkspaceStates,
   clearToolWorkspaceState,
 } from '@/features/tool-workspace/tool-workspace.state';
+import { releaseCapturePanelSessions } from '@/features/embedded-browser/resources/model/capture-panel-session';
+import { releaseRetainedToolWorkspaces } from '@/features/tool-workspace/retained-workspace-store';
 import { releaseAgentOwnerRuns } from '@/features/agent/services/agent.api';
 import { pluginCommandApi } from '@/service/plugins/plugin-command.api';
 import { pluginWorkspaceApi } from '@/service/plugins/plugin-workspace.api';
@@ -60,38 +62,15 @@ function hasWindow() {
   return typeof window !== 'undefined';
 }
 
-async function closeEmbeddedBrowserTabs(tabIds: string[], deactivate = true): Promise<DisposeLibraryWorkspaceResult> {
-  if (!hasWindow() || !window.electronEmbeddedBrowser) {
-    return {
-      closedBrowserTabCount: 0,
-      failedBrowserTabIds: [],
-      viewerSessionCleanupFailed: false,
-    };
+async function closeLibraryBrowserTabs(libraryId: number, tabIds: string[]): Promise<DisposeLibraryWorkspaceResult> {
+  try {
+    const count = hasWindow() && window.electronEmbeddedBrowser
+      ? await window.electronEmbeddedBrowser.closeLibrary(libraryId) : 0;
+    return { closedBrowserTabCount: count, failedBrowserTabIds: [], viewerSessionCleanupFailed: false };
+  } catch (error) {
+    runtimeLogger.warn('close embedded browser library during workspace release failed', { error, libraryId });
+    return { closedBrowserTabCount: 0, failedBrowserTabIds: tabIds, viewerSessionCleanupFailed: false };
   }
-  const uniqueTabIds = Array.from(new Set(tabIds.map((tabId) => String(tabId || '').trim()).filter(Boolean)));
-  const settled = await Promise.allSettled(
-    uniqueTabIds.map((tabId) => window.electronEmbeddedBrowser.closeTab(tabId)),
-  );
-  const failedBrowserTabIds = settled
-    .map((result, index) => ({ result, tabId: uniqueTabIds[index] }))
-    .filter((item): item is { result: PromiseRejectedResult; tabId: string } => item.result.status === 'rejected')
-    .map((item) => {
-      runtimeLogger.warn('close embedded browser tab during workspace release failed', {
-        error: item.result.reason,
-        tabId: item.tabId,
-      });
-      return item.tabId;
-    });
-  if (deactivate) {
-    await window.electronEmbeddedBrowser.deactivate().catch((error: unknown) => {
-      runtimeLogger.warn('deactivate embedded browser after workspace release failed', error);
-    });
-  }
-  return {
-    closedBrowserTabCount: uniqueTabIds.length - failedBrowserTabIds.length,
-    failedBrowserTabIds,
-    viewerSessionCleanupFailed: false,
-  };
 }
 
 export async function disposeLibraryWorkspace(
@@ -109,6 +88,8 @@ export async function disposeLibraryWorkspace(
   const endLibraryDisposing = beginLibraryDisposing(normalizedLibraryId);
 
   try {
+    releaseRetainedToolWorkspaces(normalizedLibraryId);
+    releaseCapturePanelSessions(normalizedLibraryId);
     await pluginWorkspaceApi.releaseLibrary(normalizedLibraryId).catch(() => {
       runtimeLogger.warn('release plugin views during library release failed');
     });
@@ -118,7 +99,7 @@ export async function disposeLibraryWorkspace(
     const cacheKey = workspaceCacheKey(normalizedLibraryId);
     const workspaceState = loadLibraryDetailWorkspaceState(cacheKey);
     const browserTabIds = workspaceState.browserTabs.filter(tab => !isBrowserInternalTab(tab)).map(tab => tab.id);
-    const result = await closeEmbeddedBrowserTabs(browserTabIds);
+    const result = await closeLibraryBrowserTabs(normalizedLibraryId, browserTabIds);
 
     globalAudioPlayer.releaseForLibrary(normalizedLibraryId);
     floatingVideoService.releaseForLibrary(normalizedLibraryId);
@@ -152,6 +133,8 @@ export async function disposeLibraryWorkspace(
 export async function suspendLibraryWorkspaceAccess(libraryId: number) {
   const end = beginLibraryDisposing(libraryId);
   try {
+    releaseRetainedToolWorkspaces(libraryId);
+    releaseCapturePanelSessions(libraryId);
     const cacheKey = workspaceCacheKey(libraryId);
     const browserTabIds = loadLibraryDetailWorkspaceState(cacheKey).browserTabs.filter(tab => !isBrowserInternalTab(tab)).map(tab => tab.id);
     clearPendingActivationForLibrary(libraryId);
@@ -160,7 +143,7 @@ export async function suspendLibraryWorkspaceAccess(libraryId: number) {
     viewerSessionRuntime.disposeLibrary(libraryId);
     clearFileViewerStateCache(cacheKey);
     await Promise.allSettled([
-      closeEmbeddedBrowserTabs(browserTabIds, false),
+      closeLibraryBrowserTabs(libraryId, browserTabIds),
       pluginWorkspaceApi.releaseLibrary(libraryId),
       pluginCommandApi.releaseLibrary(libraryId),
     ]);
@@ -172,6 +155,8 @@ export async function suspendLibraryWorkspaceAccess(libraryId: number) {
 export async function disposeSessionWorkspaces() {
   const endSessionDisposing = beginSessionDisposing();
   try {
+    releaseRetainedToolWorkspaces();
+    releaseCapturePanelSessions();
     await pluginWorkspaceApi.release().catch(() => {
       runtimeLogger.warn('release plugin views during session release failed');
     });

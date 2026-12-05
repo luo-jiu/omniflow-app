@@ -2,7 +2,9 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { BrowserDownloadsToolbar } from '@/features/embedded-browser/downloads/components/BrowserDownloadsToolbar';
 import { useEmbeddedBrowserDownloadImport } from '@/features/embedded-browser/downloads/hooks/useEmbeddedBrowserDownloadImport';
-import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal';
+import type { LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal/model';
+import BrowserLibraryPicker from '@/features/embedded-browser/components/BrowserLibraryPicker';
+import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import type { TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
 import type { BrowserDownloadAction } from '@/service/overlay/types';
 import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
@@ -31,7 +33,7 @@ function readLastDirectory(key: string | null) {
 }
 
 function acceptsDirectory(item?: BrowserDownloadItem) {
-  return !!item && ['downloading', 'pending', 'import-failed'].includes(item.status);
+  return !!item && ((item.status === 'downloading' && !item.capture) || ['pending', 'import-failed'].includes(item.status));
 }
 
 // Keep frequent progress updates local to the browser controls.
@@ -39,7 +41,8 @@ export default function BrowserWorkspaceDownloads({
   libraryId, preferenceKey, buttonHost, pickerId, onPickerChange, onReveal, onImportSuccess, host,
 }: Props) {
   const { t } = useI18n();
-  const { items, chooseTarget, clearTarget, retryImport, saveToDesktop, discard, cancelDownload } =
+  const { toast } = useBrowserWindowFeedback();
+  const { items, chooseTarget, clearTarget, retryImport, retryCapture, saveToDesktop, discard, cancelDownload } =
     useEmbeddedBrowserDownloadImport(libraryId, { onImportSuccess });
   const selected = pickerId ? items.find(item => item.download.downloadId === pickerId) : undefined;
   const canChoose = acceptsDirectory(selected);
@@ -65,6 +68,7 @@ export default function BrowserWorkspaceDownloads({
       case 'discard': void discard(id); break;
       case 'cancel-download': void cancelDownload(id); break;
       case 'retry-import': void retryImport(id); break;
+      case 'retry-capture': void retryCapture(id); break;
       case 'reveal':
         if (item.status === 'imported' && item.target && item.nodeId) {
           onReveal({ libraryId: item.target.libraryId, nodeId: item.nodeId });
@@ -94,14 +98,16 @@ export default function BrowserWorkspaceDownloads({
         buttonHost,
       )}
       {pickerId && canChoose && buttonHost && (
-        <LibraryNodePickerModal
+        <BrowserLibraryPicker
           key={pickerId}
-          getPopupContainer={host ? () => buttonHost.ownerDocument.body : undefined}
-          displayMode="folders"
-          visible
+          host={host}
+          mode="download"
           libraryId={libraryId}
           initialNodeId={initialNodeId}
-          title={t('browser.download.destinationPicker')}
+          onError={() => {
+            onPickerChange(null);
+            toast.error(t('capture.toolkit.saveFailed'));
+          }}
           onCancel={() => onPickerChange(null)}
           onConfirm={confirm}
         />

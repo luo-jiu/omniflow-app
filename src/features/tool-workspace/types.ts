@@ -30,6 +30,25 @@ export interface ToolWorkspaceMediaHlsRequest {
   resource: EmbeddedBrowserCapturedResource;
 }
 
+export type HlsWorkspaceSource = Omit<ToolWorkspaceMediaHlsRequest, 'kind' | 'id'>;
+
+export function hlsWorkspaceKey(resource: Pick<EmbeddedBrowserCapturedResource, 'tabId' | 'id'>) {
+  return JSON.stringify([resource.tabId, resource.id]);
+}
+
+export interface HlsWorkspaceDestination {
+  kind: 'local' | 'library';
+  path: string;
+  storageProvider?: string;
+}
+
+export interface HlsWorkspaceSelection {
+  hlsRequests: readonly ToolWorkspaceMediaHlsRequest[];
+  activeHlsKey: string | null;
+  onSelectHls: (key: string | null) => void;
+  onRemoveHls: (key: string) => void;
+}
+
 export interface ToolWorkspaceMediaMpdRequest {
   id: number;
   kind: 'mpd-download';
@@ -40,7 +59,7 @@ export interface ToolWorkspaceMediaMpdRequest {
 
 export type ToolWorkspaceMediaRequest =
   | ToolWorkspaceMediaResourceRequest
-  | ToolWorkspaceMediaHlsRequest
+  | Pick<ToolWorkspaceMediaHlsRequest, 'kind' | 'id'>
   | ToolWorkspaceMediaMpdRequest;
 
 export interface ToolWorkspaceLibraryMediaRequest {

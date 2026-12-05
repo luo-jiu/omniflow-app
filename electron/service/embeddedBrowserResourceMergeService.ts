@@ -1,10 +1,11 @@
 import { discoverFfmpeg } from './ffmpegRuntime'
 import { constants as fsConstants } from 'node:fs'
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Buffer } from 'node:buffer'
 import { defaultFfmpegTaskExecutor } from './embedded-browser/processing/ffmpeg-executor'
+import { createOwnedTempDirectory, releaseOwnedTempDirectory, sweepOrphanedTempDirectories } from './owned-temp-directory'
 
 export type EmbeddedBrowserExtractedResourceFile = {
   mseSnapshotLeaseId?: string
@@ -156,18 +157,21 @@ export function deriveEmbeddedBrowserMergedFileName(
   return `${mergedBaseName}.mp4`
 }
 
+const MERGE_DIRECTORY_PREFIX = 'omniflow-resource-merge-'
+
+export function sweepOrphanedResourceMergeDirectories() {
+  return sweepOrphanedTempDirectories(os.tmpdir(), [MERGE_DIRECTORY_PREFIX])
+}
+
 export async function createEmbeddedBrowserResourceMergeTempDir() {
-  return mkdtemp(path.join(os.tmpdir(), 'omniflow-resource-merge-'))
+  return createOwnedTempDirectory(os.tmpdir(), MERGE_DIRECTORY_PREFIX)
 }
 
 export async function cleanupEmbeddedBrowserResourceMergeTempDir(tempDir: string) {
   if (!tempDir) {
     return
   }
-  await rm(tempDir, {
-    force: true,
-    recursive: true,
-  })
+  await releaseOwnedTempDirectory(tempDir)
 }
 
 async function writeExtractedResourceToTempFile(

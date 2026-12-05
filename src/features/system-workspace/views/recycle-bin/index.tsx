@@ -6,7 +6,7 @@ import { formatBytes, formatDeletedAt, formatStorageLocation, formatStorageLocat
 import { useTrashConfirmation } from '@/features/file-explorer/hooks/useTrashConfirmation';
 import { Empty, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import {
@@ -44,11 +44,7 @@ const RecycleBinWorkspaceWrapper = styled.div`
   }
 
   .header-row {
-    min-height: 36px;
-    border-bottom: 1px solid var(--app-border);
-    font-size: 12px;
-    color: var(--app-text-secondary);
-    font-weight: 600;
+    ${stripedListPageHeaderStyles}
   }
 
   .item-row {

@@ -27,6 +27,7 @@ export interface LibraryDetailWorkspaceState {
   activeBrowserTabId: string | null;
   browserInput: string;
   browserModeOpen: boolean;
+  browserResourcePanelVisible?: boolean;
   browserTabs: BrowserTab[];
   searchDraft: string;
   searchMode: SearchWorkspaceMode;
@@ -115,6 +116,7 @@ export function normalizeLibraryDetailWorkspaceState(
     activeBrowserTabId,
     browserInput,
     browserModeOpen,
+    browserResourcePanelVisible: Boolean(raw.browserResourcePanelVisible),
     browserTabs,
     searchDraft: String(raw.searchDraft || ''),
     searchMode,

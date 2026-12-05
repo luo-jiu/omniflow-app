@@ -64,6 +64,17 @@ describe('runDirectUpload completion reconciliation', () => {
     vi.stubGlobal('window', { electronAPI });
     configureSinglePartUpload();
   });
+  it('binds the chosen directory at initialization and lets the server rename same-name outputs on commit', async () => {
+    apiMocks.completeUploadSession.mockResolvedValue({ id: 42 });
+    await runDirectUpload({
+      filePath: '/stage/job-two/stream.mp4', fileName: 'stream.mp4', fileSize: 4,
+      libraryId: 3, parentId: 9, strictParent: true, conflictPolicy: 'auto_rename',
+    });
+    expect(apiMocks.initUploadSession).toHaveBeenCalledWith(expect.objectContaining({
+      libraryId: 3, parentId: 9, strictParent: true,
+    }));
+    expect(apiMocks.completeUploadSession).toHaveBeenCalledWith(expect.objectContaining({ conflictPolicy: 'auto_rename' }));
+  });
   it('acknowledges the commit boundary after upload and before creating the node', async () => {
     apiMocks.completeUploadSession.mockResolvedValue({ id: 42 });
     const beforeCommit = vi.fn(async () => {

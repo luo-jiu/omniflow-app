@@ -140,11 +140,30 @@ async function phase(name, userDataSuffix = 'history-smoke', iconTheme = 'materi
   const local = origin.replace('127.0.0.1', 'localhost');
   const addresses = [local + '/article', local + '/oauth/callback', local + '/download?',
     origin + '/detached', origin + '/mapped', origin + '/volume/', origin + '/after-snapshot',
-    origin + '/address-current', origin + '/updated-in-background', 'fixture-no-matching-entry-anywhere'];
+    origin + '/address-current', origin + '/updated-in-background', origin + '/library-scope/', 'fixture-no-matching-entry-anywhere'];
   if (tlsOrigin) addresses.push(tlsOrigin+'/site-failed');
   if (addresses.some(address => log.includes(address) || log.includes(encodeURIComponent(address).toLowerCase()))) {
     loggedNavigationPhases.push(name);
   }
+}
+
+async function withHistoryDb(suffix, action) {
+  const file = path.join(directory, 'omniflow-app-' + suffix, 'browser-history.sqlite3');
+  const db = await new Promise((resolve, reject) => {
+    const handle = new sqlite3.Database(file, sqlite3.OPEN_READWRITE, error => error ? reject(error) : resolve(handle));
+  });
+  const run = (sql, ...params) => new Promise((resolve, reject) =>
+    db.run(sql, params, error => error ? reject(error) : resolve()));
+  const get = (sql, ...params) => new Promise((resolve, reject) =>
+    db.get(sql, params, (error, row) => error ? reject(error) : resolve(row)));
+  try { return await action({ run, get }); }
+  finally { await new Promise((resolve, reject) => db.close(error => error ? reject(error) : resolve())); }
+}
+
+async function libraryScope(get, url) {
+  const row = await get("SELECT scope FROM visits WHERE url=? AND json_extract(scope,'$[1]')=? AND json_extract(scope,'$[2]')=? LIMIT 1", url, 701, 602);
+  assert.ok(row, 'fixture user 701 must have a recorded visit in library 602');
+  return row.scope;
 }
 
 async function seedOlderVisits() {
@@ -161,30 +180,41 @@ async function seedOlderVisits() {
       assert.ok(!bytes.includes(excluded), 'An excluded fixture navigation reached history storage');
     }
   }
-  const db = await new Promise((resolve, reject) => {
-    const handle = new sqlite3.Database(dbPath, sqlite3.OPEN_READWRITE, error => error ? reject(error) : resolve(handle));
-  });
-  const execute = (sql, ...params) => new Promise((resolve, reject) =>
-    db.run(sql, params, error => error ? reject(error) : resolve()));
-  try {
+  await withHistoryDb('history-smoke', async ({ run, get }) => {
+    const scope = await libraryScope(get, origin + '/detached-article');
     const baseTime = Date.now() - 3 * 86_400_000;
-    await execute(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
+    await run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
       INSERT INTO visits(scope,visitedAt,url,title,domain,iconUrl)
-      SELECT (SELECT scope FROM visits ORDER BY id LIMIT 1), ?+i, ? || '/volume/' || i, 'Volume entry ' || i,
-        '127.0.0.1', '' FROM n`, baseTime, origin);
+      SELECT ?, ?+i, ? || '/volume/' || i, 'Volume entry ' || i,
+        '127.0.0.1', '' FROM n`, scope, baseTime, origin);
     const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1); yesterday.setHours(11, 0, 0, 0);
     for (const [title, at] of [['Day marker', yesterday.getTime()], ['Midnight marker', new Date().setHours(0, 0, 0, 0)], ['Expired marker', Date.now() - 91 * 86_400_000]]) {
-      await execute("INSERT INTO visits(scope,visitedAt,url,title,domain) SELECT scope,?,?,?,'127.0.0.1' FROM visits ORDER BY id LIMIT 1",
-        at, origin + '/marker', title);
+      await run("INSERT INTO visits(scope,visitedAt,url,title,domain) VALUES(?,?,?,?,'127.0.0.1')",
+        scope, at, origin + '/marker', title);
     }
-  } finally {
-    await new Promise((resolve, reject) => db.close(error => error ? reject(error) : resolve()));
-  }
+  });
 }
 
 try {
   console.log('Temporary synthetic profile and results:', directory);
-  if (process.argv.includes('--toolbar')) {
+  if (process.argv.includes('--library-scope')) {
+    english = true;
+    const suffix = 'library-scope';
+    await phase('scope-setup', suffix);
+    // This row predates library attribution. Keep it through a library-specific
+    // clear, while allowing the normal retention sweep to remove it in time.
+    const legacy = origin + '/library-scope/legacy';
+    await withHistoryDb(suffix, async ({ run, get }) => {
+      const scope = await libraryScope(get, origin + '/library-scope/win');
+      const [backend, user] = JSON.parse(scope);
+      await run("INSERT INTO visits(scope,visitedAt,url,title,domain) VALUES(?,?,?,'Legacy visit','127.0.0.1')",
+        JSON.stringify([backend, user]), Date.now(), legacy);
+    });
+    await phase('scope-restart', suffix);
+    await withHistoryDb(suffix, async ({ get }) => {
+      assert.equal((await get('SELECT count(*) AS n FROM visits WHERE url=?', legacy)).n, 1);
+    });
+  } else if (process.argv.includes('--toolbar')) {
     assert.ok(supportsAppKit, 'The native toolbar fixture requires macOS 14.4 or later');
     for (const [theme, locale] of [['material', 'zh'], ['outline', 'zh'], ['minimal', 'zh'], ['minimal', 'en']]) {
       english = locale === 'en';

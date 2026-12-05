@@ -34,16 +34,60 @@ export function subscribeEmbeddedBrowserHlsRetryReleased(listener: (payload: { t
   return window.electronEmbeddedBrowser.onHlsRetryReleased(listener);
 }
 
-export function subscribeEmbeddedBrowserHlsTask(
-  listener: (payload: EmbeddedBrowserHlsTaskProjection) => void,
-) {
+type HlsTaskListener = (payload: EmbeddedBrowserHlsTaskProjection) => void;
+type HlsFeed = {
+  listeners: Set<HlsTaskListener>;
+  stop?: () => void;
+  snapshotReads: Map<string, Promise<EmbeddedBrowserHlsTaskProjection[]>>;
+};
+
+const hlsFeeds = new WeakMap<NonNullable<Window['electronEmbeddedBrowser']>, HlsFeed>();
+
+function getHlsFeed() {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.onHlsTask(listener);
+  const bridge = window.electronEmbeddedBrowser;
+  let feed = hlsFeeds.get(bridge);
+  if (!feed) {
+    feed = { listeners: new Set(), snapshotReads: new Map() };
+    hlsFeeds.set(bridge, feed);
+  }
+  return { bridge, feed };
+}
+
+// All playlist rows in a renderer share one host listener and the initial snapshot read per tab.
+export function subscribeEmbeddedBrowserHlsTask(listener: HlsTaskListener) {
+  const { bridge, feed } = getHlsFeed();
+  feed.stop ??= bridge.onHlsTask(event => {
+    for (const notify of feed.listeners) notify(event);
+  });
+  const notify: HlsTaskListener = event => listener(event);
+  feed.listeners.add(notify);
+  return () => {
+    if (feed.listeners.delete(notify) && !feed.listeners.size) {
+      feed.stop?.();
+      feed.stop = undefined;
+    }
+  };
 }
 
 export async function listEmbeddedBrowserHlsTaskSnapshots(tabId: string) {
+  const { bridge, feed } = getHlsFeed();
+  let read = feed.snapshotReads.get(tabId);
+  if (!read) {
+    read = bridge.listHlsTaskSnapshots(tabId).finally(() => feed.snapshotReads.delete(tabId));
+    feed.snapshotReads.set(tabId, read);
+  }
+  return read;
+}
+
+export async function reserveEmbeddedBrowserTaskStart(tabId: string, requestId: string) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.listHlsTaskSnapshots(tabId) as Promise<EmbeddedBrowserHlsTaskProjection[]>;
+  await window.electronEmbeddedBrowser.reserveTaskStart(tabId, requestId);
+}
+
+export async function releaseEmbeddedBrowserTaskStart(tabId: string, requestId: string) {
+  assertDesktopSupport();
+  await window.electronEmbeddedBrowser.releaseTaskStart(tabId, requestId);
 }
 
 export function subscribeEmbeddedBrowserDashTask(
@@ -72,9 +116,30 @@ export async function inspectEmbeddedBrowserCapturedResource(
   tabId: string,
   resourceId: string,
   encoding: 'base64' | 'utf8',
+  previewRequestId?: string,
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.inspectCapturedResource(tabId, resourceId, encoding);
+  return window.electronEmbeddedBrowser.inspectCapturedResource(tabId, resourceId, encoding, previewRequestId);
+}
+
+export async function cancelCapturedResourcePreview(tabId: string, requestId: string) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.cancelCapturedResourcePreview(tabId, requestId);
+}
+
+export async function probeCapturedVideoSize(tabId: string, resourceId: string, requestId: string) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.probeCapturedVideoSize(tabId, resourceId, requestId);
+}
+
+export async function openCapturedMediaPreview(tabId: string, resourceId: string) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.openCapturedMediaPreview(tabId, resourceId);
+}
+
+export async function closeCapturedMediaPreview(tabId: string, sessionId: string) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.closeCapturedMediaPreview(tabId, sessionId);
 }
 
 export async function clearEmbeddedBrowserCacheAndReload(tabId: string) {
@@ -100,6 +165,31 @@ export async function stageBufferedLibraryExport(tabId: string, selection: Buffe
 export async function finishBufferedLibraryExport(tabId: string, receiptId: string, imported: boolean) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.finishBufferedLibraryExport(tabId, receiptId, imported);
+}
+
+export async function releaseBufferedImportForCleanup(directory: string) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.releaseBufferedImportForCleanup(directory);
+}
+
+export async function inspectCaptureTempFiles() {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.inspectCaptureTempFiles();
+}
+
+export async function clearCaptureTempFiles() {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.clearCaptureTempFiles();
+}
+
+export async function openLegacyCaptureTempFolder() {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.openLegacyCaptureTempFolder();
+}
+
+export async function openLegacyCaptureWorkFolder() {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.openLegacyCaptureWorkFolder();
 }
 
 export async function exportEmbeddedBrowserCapturedResource(tabId: string, resourceId: string) {
@@ -134,19 +224,6 @@ export async function saveEmbeddedBrowserCapturedResource(
   }>;
 }
 
-export async function previewEmbeddedBrowserCapturedResource(
-  tabId: string,
-  payload: {
-    mimeType?: string;
-    streamType?: 'audio' | 'video';
-    title?: string;
-    url: string;
-  },
-) {
-  assertDesktopSupport();
-  return window.electronEmbeddedBrowser.previewCapturedResource(tabId, payload) as Promise<boolean>;
-}
-
 export async function mergeEmbeddedBrowserCapturedMseResources(
   tabId: string,
   payload: EmbeddedBrowserCapturedResourceMergePayload,
@@ -164,6 +241,7 @@ export async function mergeEmbeddedBrowserCapturedMseResources(
 export async function transcodeEmbeddedBrowserCapturedResource(
   tabId: string,
   payload: {
+    startId?: string;
     ffmpegPath?: string;
     outputDirectoryPath?: string;
     outputFormat?: string;
@@ -197,9 +275,13 @@ const hlsErrors = {
   HLS_LIVE_RECORDING_REQUIRED: 'capture.hls.needsRecording',
 } as const;
 
+export function hlsDownloadErrorKey(message?: string) {
+  if (message && Object.prototype.hasOwnProperty.call(hlsErrors, message)) return hlsErrors[message as keyof typeof hlsErrors];
+}
+
 export function formatHlsDownloadError(message: string | undefined, t: ReturnType<typeof getTranslator>) {
   if (!message) return t('capture.manifest.saveHlsFailed');
-  const key = hlsErrors[message as keyof typeof hlsErrors];
+  const key = hlsDownloadErrorKey(message);
   if (key) return t(key);
   const http = /\bHTTP\s+(\d{3})\b/i.exec(message);
   if (http) return t('capture.downloads.httpError', { status: http[1] });
@@ -207,7 +289,7 @@ export function formatHlsDownloadError(message: string | undefined, t: ReturnTyp
 }
 
 function localizeHlsError<T extends { error?: string }>(result: T) {
-  const key = hlsErrors[result.error as keyof typeof hlsErrors];
+  const key = hlsDownloadErrorKey(result.error);
   return key ? { ...result, error: getTranslator(getCurrentAppLanguage())(key) } : result;
 }
 
@@ -384,6 +466,7 @@ export async function downloadEmbeddedBrowserDirectFile(
 export async function downloadEmbeddedBrowserCapturedResource(
   tabId: string,
   payload: {
+    captureSave?: import('../../../../../electron/service/embeddedBrowserMainTypes').CapturedResourceSaveRequest;
     outputDirectoryPath?: string;
     resourceId: string;
     suggestedFileName?: string;
@@ -391,12 +474,13 @@ export async function downloadEmbeddedBrowserCapturedResource(
   },
 ) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.downloadCapturedResource(tabId, payload) as Promise<{
+  const result = await window.electronEmbeddedBrowser.downloadCapturedResource(tabId, payload) as {
     cancelled?: boolean;
     error?: string;
     ok: boolean;
     outputPath?: string;
-  }>;
+  };
+  return localizeHlsError(result);
 }
 
 export async function retryEmbeddedBrowserHlsPlanFailed(

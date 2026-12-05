@@ -39,6 +39,7 @@ describe('installed workspace navigation', () => {
     const first = contribution?.View;
     expect(first).toBeTypeOf('function');
     const icon = renderToStaticMarkup(contribution?.icon);
+    expect(icon).toContain('data-inherit-color="true"');
     expect(icon).toContain('width="16" height="16"');
     expect(icon).toContain('stroke-width="1.25"');
     expect(icon).toContain(ROUNDED_OUTLINE_PATHS.puzzle[0]);

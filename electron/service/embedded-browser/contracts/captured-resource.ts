@@ -100,7 +100,15 @@ export type BufferedLibraryExportResult =
   | { ok: true; outputPath: string; stagingDirectory: string; receiptId?: string }
   | { ok: false; error?: string; cancelled?: boolean }
 
-export interface BufferedLibraryBridge {
+export interface BufferedImportCleanupBridge {
+  inspectCaptureTempFiles(): Promise<{ count: number; bytes: number; legacyCount: number; legacyBytes: number; legacyWorkCount: number; legacyWorkBytes: number; sizesIncomplete?: boolean }>
+  clearCaptureTempFiles(): Promise<{ removedCount: number; removedBytes: number; failedCount: number }>
+  openLegacyCaptureTempFolder(): Promise<boolean>
+  openLegacyCaptureWorkFolder(): Promise<boolean>
+  releaseBufferedImportForCleanup(directory: string): Promise<boolean>
+}
+
+export interface BufferedLibraryBridge extends BufferedImportCleanupBridge {
   stageBufferedLibraryExport(tabId: string, selection: BufferedLibrarySelection): Promise<BufferedLibraryExportResult>
   finishBufferedLibraryExport(tabId: string, receiptId: string, imported: boolean): Promise<void>
 }
@@ -109,6 +117,7 @@ export type EmbeddedBrowserCapturedResourceMergePayload = (
   | { audioResourceId: string; videoResourceId: string; networkTrackIds?: never }
   | { networkTrackIds: [string, string]; audioResourceId?: never; videoResourceId?: never }
 ) & {
+  startId?: string
   ffmpegPath?: string
   outputDirectoryPath?: string
   suggestedFileName?: string

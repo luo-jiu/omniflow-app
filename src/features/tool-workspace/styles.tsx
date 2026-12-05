@@ -185,7 +185,13 @@ export const ToolNav = styled.aside`
     width: 16px;
     height: 16px;
     flex: none;
-    color: currentColor;
+    /* 已安装工具与插件入口共用绿色拼图。 */
+    color-scheme: light;
+    color: light-dark(#4d803c, #96c77a);
+  }
+
+  body[theme-mode='dark'] & .tool-card-icon {
+    color-scheme: dark;
   }
 
   .tool-card-icon svg {
@@ -193,8 +199,20 @@ export const ToolNav = styled.aside`
     height: 16px;
   }
 
-  .tool-card.is-active .tool-card-icon .app-outline-icon:not([data-inherit-color]) {
-    ${textToneStyles('accent')}
+  .tool-card[data-tool-id='ai-services'] .tool-card-icon {
+    color: light-dark(#3473bc, #86b4ef);
+  }
+
+  .tool-card[data-tool-id='subtitle-translation'] .tool-card-icon {
+    color: light-dark(#087c83, #64c7ca);
+  }
+
+  .tool-card[data-tool-id='media-processing'] .tool-card-icon {
+    color: light-dark(#a96719, #e5b062);
+  }
+
+  .tool-card[data-tool-id='media-file-processing'] .tool-card-icon {
+    color: light-dark(#8657b2, #c49be8);
   }
 
   .tool-card[data-tool-id='qqmusic-lyrics'] .tool-card-icon {

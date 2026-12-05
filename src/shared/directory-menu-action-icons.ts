@@ -15,6 +15,11 @@ const copySheets = [
 ] as const;
 const moveArrow = 'M9.35 11.6h4.8m-2.15-2.15 1.82 1.82q.33.33 0 .66L12 13.75';
 
+export const BROWSER_TOOLBAR_MENU_ICON_PATHS = {
+  history: ROUNDED_OUTLINE_PATHS['recent-files'],
+  settings: ROUNDED_OUTLINE_PATHS.settings,
+} as const;
+
 export const DIRECTORY_MENU_ACTION_PATHS = {
   'new-file': ROUNDED_OUTLINE_PATHS['file-plus'],
   'new-folder': ROUNDED_OUTLINE_PATHS['folder-plus'],

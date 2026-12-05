@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { CompactModal } from '@/components/ui/compact-modal';
+import { stripedListPanelTableStyles } from '@/components/ui/striped-list-styles';
 import { formatSize } from '@/utils/formatSize';
 import { libraryAccessApi } from '@/service/library-access.api';
 import { fetchLibraryOverview, type LibraryOverview } from '../services/resource-monitor.api';
@@ -15,11 +16,13 @@ const Content = styled.div`
   .metrics { display: flex; flex-wrap: wrap; gap: 14px 30px; margin: 0 0 20px; }
   dt, small, .note { color: var(--semi-color-text-2); font-size: 12px; line-height: 1.5; }
   dd { margin: 2px 0 0; font-size: 19px; font-weight: 600; }
-  .table-wrap { max-height: min(42vh, 320px); overflow: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--semi-color-border); white-space: nowrap; }
-  thead th { font-weight: 500; color: var(--semi-color-text-2); }
-  th:first-child { text-align: left; padding-left: 0; }
+  .table-wrap {
+    ${stripedListPanelTableStyles}
+    max-height: min(42vh, 320px);
+  }
+  table { font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px; text-align: right; white-space: nowrap; }
+  th:first-child { text-align: left; }
   tbody th { white-space: normal; overflow-wrap: anywhere; font-weight: 500; }
   tbody th small { display: block; }
   .status-error { color: var(--semi-color-danger); }

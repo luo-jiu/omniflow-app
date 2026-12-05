@@ -47,8 +47,8 @@ it('keeps local and library outputs separate and requires a choice between alter
   expect(local).toHaveBeenCalledWith('video', 'alt');
 });
 
-it('guides player selection, respects a mute opt-out, and only confirms clearing the buffer', async () => {
-  let state: EmbeddedBrowserCatchToolkitState = {
+function toolkitState(): EmbeddedBrowserCatchToolkitState {
+  return {
     ...createCatchToolkitState().getState(),
     audioResourceKey: '', audioSizeBytes: 0, capturedMediaSizeBytes: 500,
     currentFileName: 'episode', isCaptureComplete: false, primaryResourceKey: '',
@@ -57,6 +57,43 @@ it('guides player selection, respects a mute opt-out, and only confirms clearing
     diagnostics: { appendBufferCount: 1, frameUrl: '', hookErrors: 0, installedAt: 1, lastAppendAt: 1,
       lastError: '', mediaSourceAvailable: true, mediaSourceHooked: true, sourceBufferCount: 1 },
   };
+}
+
+it.each(['before', 'after'])('loads playback preferences when a missing-probe reply arrives %s the first track', async order => {
+  const ready = { ...toolkitState(), autoSeekToBufferedEnd: true };
+  const missing = toolkitState();
+  missing.diagnostics.installedAt = 0;
+  let finishActivation!: (value: EmbeddedBrowserCatchToolkitState) => void;
+  const getCatchToolkitState = vi.fn()
+    .mockResolvedValueOnce(toolkitState())
+    .mockImplementationOnce(() => new Promise(resolve => { finishActivation = resolve; }))
+    .mockResolvedValueOnce(ready);
+  vi.stubGlobal('window', { setInterval: vi.fn(), clearInterval: vi.fn(), electronEmbeddedBrowser: { getCatchToolkitState } });
+  const track: EmbeddedBrowserCapturedResource = { id: 'v', tabId: 'tab-a', kind: 'media', source: 'probe',
+    resourceType: 'mse-stream', url: 'mse:v', capturedAt: 1, mseGroupId: 'player', streamType: 'video' };
+  const render = (active: boolean, resources: EmbeddedBrowserCapturedResource[]) => <I18nProvider locale="en-US">
+    <EmbeddedBrowserCatchToolkitCard active={active} disabled={false} resources={resources} tabId="tab-a" />
+  </I18nProvider>;
+  const seek = () => view.root.findAll(node => node.type === 'label' &&
+    node.findAll(child => child.type === 'span' && child.children.includes('Skip ahead through buffered media')).length > 0);
+  await act(async () => { view = TestRenderer.create(render(false, [])); });
+  await act(async () => { view.update(render(true, [])); });
+  expect(seek()).toHaveLength(0);
+  expect(getCatchToolkitState).toHaveBeenCalledTimes(2);
+  if (order === 'before') {
+    await act(async () => { finishActivation(missing); });
+    expect(seek()).toHaveLength(0);
+  }
+  await act(async () => { view.update(render(true, [track])); });
+  expect(seek()[0].findByType('input').props.checked).toBe(true);
+  if (order === 'after') await act(async () => { finishActivation(missing); });
+  await act(async () => { view.update(render(true, [{ ...track, contentLength: 8000 }])); });
+  expect(seek()[0].findByType('input').props.checked).toBe(true);
+  expect(getCatchToolkitState).toHaveBeenCalledTimes(3);
+});
+
+it('guides player selection, respects a mute opt-out, and only confirms clearing the buffer', async () => {
+  let state = toolkitState();
   let poll!: () => Promise<void>;
   const bridge = {
     getCatchToolkitState: vi.fn(async () => state),

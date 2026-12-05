@@ -50,9 +50,12 @@
 - `UploadTaskInput.storageProvider` 是用户在上传确认 overlay 中选择的目标 provider 别名，只由上传执行器透传给后端，不进入状态机派生逻辑。
 - 目录树上传在确认弹框内重新探活。失败时保留同一批文件和目标，成功结算后才创建任务并使用已验证的 provider。
 - `UploadTaskInput.conflictPolicy` 由调用方按上传来源提供，执行器在提交时透传给后端，失败重试沿用原任务参数。浏览器下载入库使用 `auto_rename`。
+- 媒体处理成品入库时，上传会话用 `strictParent` 锁定选定目录，目录失效时返回错误。同一目录内的同名成品由服务端在创建节点的事务中自动追加序号。
 - 浏览器下载列表持有暂存文件以及重试入口，通过 `retryInUploadCenter: false` 告知上传中心该批次由调用方处理重试。两处界面显示同一笔上传的进度。下载列表只有拿到有效节点回执才显示「已存入资料库」。
 - 若未来支持断点续传，可新增 `sessionId/chunkIndex` 字段，但不破坏当前事件模型。
 - `UploadTaskEvent.PROGRESS` 的数据来源对 UI 透明：当前由 Electron 主进程 PUT 出口字节（按 partNumber 由 `runDirectUpload` 合并）push 上来，事件契约不变。
 ## 提交阶段回调
 
 `runDirectUpload` 和 `uploadLocalPathAndCreateNode` 支持可选 `beforeCommit`：所有分片上传完成后、调用 complete 前等待回调，回调失败或取消时不提交节点。Agent 用它确认 Run 仍有效并开启提交回执等待；不改变其他上传入口的默认行为。complete 不确定错误继续使用 `UploadCommitUnknownError`，已返回但无法解析的节点回执使用 `UploadReceiptError`，调用方不能将其判断为未提交。
+
+视频工具将产物入库时，任务携带启动时选定的资料库、目录和存储桶。上传执行器在每次开始或重试时调用任务的 `beforeStart`，工具在提交前再检查同一账号会话和仓库释放信号。普通切库期间上传继续，显式释放所属工作区时取消其未完成的暂存上传。

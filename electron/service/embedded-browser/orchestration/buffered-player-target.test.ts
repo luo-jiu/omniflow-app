@@ -61,13 +61,20 @@ describe('buffered player control across frames', () => {
     b.state.playerCandidatesPending = true
     expect((await target.reconcile([a, b], 'enable')).playerTargetStatus).toBe('waiting')
     expect(a.setMode).not.toHaveBeenCalled()
-    b.state.playerCandidatesPending = false
     b.state.playerCandidateCount = 1
     expect((await target.reconcile([a, b], 'observe')).playerTargetStatus).toBe('picking')
     expect((await target.reconcile([a, b], 'cancel')).playerTargetStatus).toBe('released')
     b.state.playerCandidateCount = 0
     expect((await target.reconcile([a, b], 'observe')).playerTargetStatus).toBe('released')
     expect(a.setMode).toHaveBeenLastCalledWith('off')
+  })
+
+  it('requires an explicit command to take control if the startup reload went to another page', async () => {
+    const target = new BufferedPlayerTarget('released')
+    const candidate = frame('destination', 1)
+    expect((await target.reconcile([candidate], 'observe')).playerTargetStatus).toBe('released')
+    expect(candidate.setMode).not.toHaveBeenCalled()
+    expect((await target.reconcile([candidate], 'enable')).playerTargetStatus).toBe('locked')
   })
 
   it('uses the one player on explicit replay even with automation off; never reuses a replaced document', async () => {

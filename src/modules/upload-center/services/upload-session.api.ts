@@ -13,6 +13,7 @@ export type UploadSessionMode = 'single' | 'multipart';
 export interface InitUploadSessionRequest {
   libraryId: number;
   parentId: number;
+  strictParent?: boolean;
   fileName: string;
   fileSize: number;
   contentType?: string;

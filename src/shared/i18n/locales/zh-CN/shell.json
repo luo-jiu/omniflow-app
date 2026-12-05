@@ -99,6 +99,7 @@
   "shell.library.renameName": "重命名{name}",
   "shell.workspace.returnGallery": "返回图集",
   "shell.workspace.returnParent": "返回上一级",
+  "shell.workspace.clearCompletedMediaTasks": "清除当前仓库已完成的下载和媒体任务记录",
   "shell.workspace.refreshTab": "刷新当前标签页",
   "shell.workspace.toolbar": "工作区工具",
   "shell.workspace.split.members": "{left} ｜ {right}",

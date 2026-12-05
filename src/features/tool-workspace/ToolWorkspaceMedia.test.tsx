@@ -4,26 +4,34 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CompactActionSelect, CompactSelect } from '@/components/ui/compact-select';
 import { I18nProvider } from '@/shared/i18n/react';
 import type { AppLocale } from '@/shared/i18n/locale';
-import { LibraryNodePickerModal, type LibraryNodePickerSelection } from '@/features/file-explorer';
+import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal';
 import { fetchNodeDetailById, getLibraryRootNodeId } from '@/features/file-explorer/services/file.api';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import { capturedInputs, useMediaProcessingQueue } from './media-processing-queue';
 import { StorageProviderSelect } from '@/features/file-explorer/components/directory-tree/modals/StorageProviderSelect';
+import { getRetainedToolWorkspaces, ToolSession, ToolSessionContext } from './retained-workspace-store';
 import ToolWorkspaceMedia from './ToolWorkspaceMedia';
-import type { ToolWorkspaceMediaMode } from './types';
+import type { ToolWorkspaceMediaHlsRequest, ToolWorkspaceMediaMode } from './types';
+import ToolWorkspaceHls from './ToolWorkspaceHls';
+import { parseHlsManifest } from '../../../electron/service/embedded-browser/cat-catch-port/hls/parser';
+import { createHlsDownloadPlan } from '../../../electron/service/embedded-browser/cat-catch-port/hls/plan';
 
+vi.mock('react-dom', async importOriginal => ({
+  ...await importOriginal<typeof import('react-dom')>(), createPortal: (children: React.ReactNode) => children,
+}));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronRightStroked: () => null }));
 vi.mock('@douyinfe/semi-ui', () => ({
   Button: ({ children, disabled, onClick }: ComponentProps<'button'>) =>
     <button disabled={disabled} onClick={onClick}>{children}</button>,
   Input: () => <input />,
+  InputNumber: () => <input type="number" />,
   Select: () => null,
   Popover: ({ children }: PropsWithChildren) => <>{children}</>,
   Empty: ({ title }: { title: string }) => <h3>{title}</h3>,
   Toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
-vi.mock('@/features/file-explorer', () => ({
-  LibraryNodePickerModal: ({ visible, footerStart }: ComponentProps<typeof LibraryNodePickerModal>) =>
+vi.mock('@/features/file-explorer/components/library-node-picker-modal', () => ({
+  default: ({ visible, footerStart }: ComponentProps<typeof LibraryNodePickerModal>) =>
     visible ? <div role="dialog">{footerStart}</div> : null,
 }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
@@ -58,12 +66,15 @@ const exportsFolder: LibraryNodePickerSelection = {
   pathLabel: '/Exports',
 };
 
-function CaptureWorkspace({ resources, libraryId = 7 }: { resources: EmbeddedBrowserCapturedResource[]; libraryId?: number }) {
-  const [mode, setMode] = useState<ToolWorkspaceMediaMode>('resources');
+function CaptureWorkspace({ resources, libraryId = 7, playlists = [] }: {
+  resources: EmbeddedBrowserCapturedResource[]; libraryId?: number; playlists?: readonly ToolWorkspaceMediaHlsRequest[];
+}) {
+  const [mode, setMode] = useState<ToolWorkspaceMediaMode>(playlists.length ? 'hls-download' : 'resources');
+  const [activeHlsKey, onSelectHls] = useState<string | null>(null);
   const queue = useMediaProcessingQueue();
   const { dispatch } = queue;
   useEffect(() => dispatch({ type: 'add', inputs: capturedInputs(resources) }), [resources, dispatch]);
-  return <ToolWorkspaceMedia activeMode={mode} hlsRequest={null} mpdRequest={null}
+  return <ToolWorkspaceMedia activeMode={mode} hlsRequests={playlists} activeHlsKey={activeHlsKey} onSelectHls={onSelectHls} onRemoveHls={vi.fn()} mpdRequest={null}
     queue={queue} libraryId={libraryId} onModeChange={setMode} />;
 }
 
@@ -155,13 +166,13 @@ it.each([
   { locale: 'zh-CN', resources: [video, audio], tabs: ['音视频文件', 'M3U8（HLS）', 'MPD（DASH）'],
     save: '保存位置', library: '资料库', pick: '选择目录',
     listTitle: '分片清单', columns: ['序号', '文件名（0）', '时长', '状态'],
-    retry: '重试全部失败分片', download: '下载并导入' },
+    playlist: '播放清单', download: '下载并导入' },
   { locale: 'en-US', resources: [], tabs: ['Audio & video files', 'M3U8 (HLS)', 'MPD (DASH)'],
     save: 'Save location', library: 'Library', pick: 'Choose a folder',
     listTitle: 'Segment list', columns: ['No.', 'File name (0)', 'Duration', 'Status'],
-    retry: 'Retry all failed segments', download: 'Download and import' },
+    playlist: 'Playlists', download: 'Download and import' },
 ] as const)('shares one destination above the three processing pages in $locale', async ({
-  locale, resources, tabs, save, library, pick, listTitle, columns, retry, download,
+  locale, resources, tabs, save, library, pick, listTitle, columns, playlist, download,
 }) => {
   const root = await mountFiles([...resources], {}, locale);
   const tabList = root.find(node => node.type === 'div' && node.props.role === 'tablist');
@@ -191,15 +202,9 @@ it.each([
     expect(panel.props['aria-labelledby']).toBe(tab.props.id);
     expect(panel.findAll(node => node.type === 'button' && node.children.includes('M4A'))).toHaveLength(index === 0 ? 1 : 0);
     if (index === 1) {
-      const heading = panel.findByType('h3');
-      const table = panel.findByType('table');
-      const header = table.findByType('thead');
-      expect(heading.children.join('')).toBe(listTitle);
-      expect(table.props['aria-labelledby']).toBe(heading.props.id);
-      expect(table.props['aria-rowcount']).toBe(1);
-      expect(header.findAllByType('th').slice(0, 4).map(column => column.children.join(''))).toEqual(columns);
-      expect(header.findByProps({ 'aria-label': retry }).props.disabled).toBe(true);
-      expect(button(panel, download).props.disabled).toBe(true);
+      const overview = panel.find(node => typeof node.type === 'string' && node.props['aria-label'] === playlist);
+      expect(overview.findAll(node => node.type === 'button' && node.props['aria-expanded'] !== undefined)).toHaveLength(0);
+      expect(panel.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
     } else if (index === 2) {
       const table = panel.findByType('table');
       expect(panel.findByType('h3').children).toEqual([listTitle]);
@@ -269,6 +274,129 @@ it('waits for the remembered folder and asks for a destination if it has been de
   expect(button(root, 'Convert').props.disabled).toBe(false);
   await act(async () => button(root, 'Convert').props.onClick());
   expect(root.findByProps({ title: 'Choose a folder' }).props['aria-invalid']).toBe(true);
+});
+
+it('starts two collapsed playlists, shows their separate progress and expands just one set of details', async () => {
+  const playlists = ['alpha', 'beta'].map((name, id): ToolWorkspaceMediaHlsRequest => {
+    const url = 'https://example.test/' + name + '/index.m3u8';
+    const manifest = parseHlsManifest({ baseUrl: url, text: '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n' + name + '.ts\n#EXT-X-ENDLIST' });
+    return { id, kind: 'hls-download', resource: { ...video, id: name, kind: 'manifest', pageTitle: 'Concert',
+      ext: 'm3u8', url }, manifest, plan: createHlsDownloadPlan({ manifest, manifestUrl: url }) };
+  });
+  type Host = Window['electronEmbeddedBrowser'];
+  const stop = vi.fn();
+  const subscribe = vi.fn<Host['onHlsTask']>(() => stop);
+  const snapshots = vi.fn<Host['listHlsTaskSnapshots']>(async () => []);
+  const finish: Array<() => void> = [];
+  const download = vi.fn<Host['downloadHlsPlan']>(() => new Promise(resolve => finish.push(() => resolve({ ok: false, cancelled: true }))));
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { electronAPI: { getDownloadDirectory: async () => '/downloads' }, electronEmbeddedBrowser: {
+    reserveTaskStart: async () => {}, releaseTaskStart: async () => {}, onHlsTask: subscribe, onHlsRetryReleased: () => () => undefined, listHlsTaskSnapshots: snapshots, downloadHlsPlan: download,
+  } }));
+  await act(async () => {
+    view = TestRenderer.create(<I18nProvider locale="en-US"><CaptureWorkspace resources={[]} playlists={playlists} /></I18nProvider>,
+      { createNodeMock: node => node.props.className?.includes('hls-playlist-detail-outlet') ? {} : null });
+  });
+  const root = view!.root;
+  const disclosure = (name: string) => root.find(node => node.type === 'button' && node.props['aria-expanded'] !== undefined
+    && node.props['aria-label']?.includes(name + '/index.m3u8'));
+  const playlistRow = (name: string) => {
+    let row: TestRenderer.ReactTestInstance | null = disclosure(name);
+    while (row && row.type !== 'tr' && row.props.role !== 'row') row = row.parent;
+    if (!row) throw new Error('Missing playlist row ' + name);
+    return row;
+  };
+  const task = () => root.findByType(ToolWorkspaceHls).props.task;
+  const toggle = (name: string) => act(() => disclosure(name).props.onClick());
+
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  expect(snapshots).toHaveBeenCalledTimes(1);
+  expect(root.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
+  const location = (name: string) => playlistRow(name).findByProps({ className: 'playlist-destination-cell' });
+  expect(location('alpha').children).toEqual(['This device']);
+  expect(disclosure('alpha').props['aria-expanded']).toBe(false);
+  await act(async () => { button(playlistRow('alpha'), 'Save').props.onClick(); });
+  await act(async () => button(root, 'Library').props.onClick());
+  act(() => root.findByProps({ title: 'Choose a folder' }).props.onClick());
+  act(() => root.findByType(LibraryNodePickerModal).props.onConfirm(exportsFolder));
+  expect(location('alpha').props.title).toContain('/downloads');
+  expect(location('beta').children).toEqual(['Library']);
+  target.createTemp.mockResolvedValueOnce('/staged/beta');
+  target.verify.mockResolvedValueOnce({ available: true, status: 'ok' });
+  await act(async () => { button(playlistRow('beta'), 'Save').props.onClick(); });
+  await act(async () => button(root, 'Local').props.onClick());
+  expect(location('alpha').children).toEqual(['This device']);
+  expect(location('beta').props.title).toContain('/Exports');
+  expect(location('beta').props.title).toContain('offline');
+  expect(download.mock.calls.map(([, request]) => request.outputDirectoryPath)).toEqual(['/downloads', '/staged/beta']);
+  expect(download.mock.calls.map(([, request]) => request.resourceId)).toEqual(['alpha', 'beta']);
+  expect(root.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
+  for (const [index, [, request]] of download.mock.calls.entries()) {
+    act(() => subscribe.mock.calls[0][0]({
+      requestId: request.requestId, manifestUrl: playlists[index].resource.url, mode: 'local-plan', revision: index + 1,
+      stage: 'downloading-fragments', status: 'running', tabId: video.tabId, completedFragments: index + 1, totalFragments: 4,
+    }));
+  }
+  const progress = (name: string) => playlistRow(name).findByType('progress').props;
+  expect(progress('alpha')).toMatchObject({ value: 1, max: 4 });
+  expect(progress('beta')).toMatchObject({ value: 2, max: 4 });
+  // End the two native requests before editing their settings.
+  await act(async () => { finish.forEach(resolve => resolve()); });
+
+  expect(location('beta').children).toEqual(['This device']);
+  toggle('alpha');
+  expect(root.findAllByType(ToolWorkspaceHls)).toHaveLength(1);
+  expect(task().fragmentList.tracks[0].fragments[0].name).toContain('alpha.ts');
+  act(() => task().handlers.onSetHlsSegmentQueryDraft('lang=fr'));
+  toggle('beta');
+  expect(disclosure('alpha').props['aria-expanded']).toBe(false);
+  expect(task().hlsSegmentQueryDraft).toBe('');
+  expect(task().fragmentList.tracks[0].fragments[0].name).toContain('beta.ts');
+  act(() => task().handlers.onSetHlsSegmentQueryDraft('lang=en'));
+  toggle('beta');
+  expect(root.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
+  toggle('alpha');
+  expect(task().hlsSegmentQueryDraft).toBe('lang=fr');
+  act(() => button(root, 'MPD (DASH)').props.onClick());
+  expect(root.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
+  act(() => button(root, 'M3U8 (HLS)').props.onClick());
+  toggle('beta');
+  expect(task().hlsSegmentQueryDraft).toBe('lang=en');
+  act(() => view!.unmount());
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it('places verification beside the AES-128 input when the playlist has an encrypted segment', async () => {
+  const playlists = [true, false].map((encrypted, id): ToolWorkspaceMediaHlsRequest => {
+    const name = encrypted ? 'encrypted.m3u8' : 'plain.m3u8';
+    const url = 'https://example.test/' + name;
+    const text = ['#EXTM3U', '#EXT-X-TARGETDURATION:4', '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"',
+      ...(encrypted ? [] : ['#EXT-X-KEY:METHOD=NONE']), '#EXTINF:4,', 'part.ts', '#EXT-X-ENDLIST'].join('\n');
+    const manifest = parseHlsManifest({ baseUrl: url, text });
+    return { id, kind: 'hls-download', resource: { ...video, id: name, name, url },
+      manifest, plan: createHlsDownloadPlan({ manifest, manifestUrl: url }) };
+  });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+    atob, btoa, electronEmbeddedBrowser: { onHlsTask: () => () => {}, listHlsTaskSnapshots: async () => [] },
+  }));
+  await act(async () => {
+    view = TestRenderer.create(<I18nProvider locale="en-US"><CaptureWorkspace resources={[]} playlists={playlists} /></I18nProvider>,
+      { createNodeMock: node => node.props.className?.includes('hls-playlist-detail-outlet') ? {} : null });
+  });
+  const root = view!.root;
+  const open = (name: string) => act(() => root.find(node => node.type === 'button' && node.props['aria-label'] === name).props.onClick());
+  open('encrypted.m3u8');
+  const controls = root.findByProps({ className: 'hls-key-controls' });
+  const input = controls.findByType('input');
+  const verify = () => button(controls, 'Verify key');
+  expect(verify().props.disabled).toBe(false);
+  act(() => input.props.onChange({ target: { value: 'abc' } }));
+  expect(verify().props.disabled).toBe(true);
+  expect(root.findByProps({ id: input.props['aria-describedby'] })).toBeTruthy();
+  act(() => controls.find(node => node.type === 'button' && node.props['aria-label'] === 'Clear key').props.onClick());
+  expect(input.props.value).toBe('');
+  expect(verify().props.disabled).toBe(false);
+  open('plain.m3u8');
+  expect(root.findAll(node => node.type === 'button' && node.children.includes('Verify key'))).toHaveLength(0);
 });
 
 it('keeps keyboard focus and the active processing panel in sync', async () => {
@@ -385,4 +513,23 @@ it('extracts only the requested track from the checked file independently of the
   await act(async () => extractControl().props.onChange('audio'));
   expect(root.findByProps({ 'aria-invalid': true }).props['aria-describedby']).toBeTruthy();
   expect(processMediaSelection).toHaveBeenCalledTimes(3);
+});
+
+
+it('keeps an unfinished format draft on an otherwise empty resource page until the field is cleared', async () => {
+  const session = new ToolSession('format-draft', 7, 'owner');
+  vi.stubGlobal('window', new EventTarget());
+  await act(async () => {
+    view = TestRenderer.create(<ToolSessionContext.Provider value={session}>
+      <I18nProvider locale="en-US"><CaptureWorkspace resources={[]} /></I18nProvider>
+    </ToolSessionContext.Provider>);
+  });
+  const root = view!.root;
+  act(() => button(root, 'Custom').props.onClick());
+  const input = root.findByProps({ 'aria-label': 'Custom file extension' });
+  expect(getRetainedToolWorkspaces()).not.toContain(session);
+  act(() => input.props.onChange({ target: { value: 'flac' } }));
+  expect(getRetainedToolWorkspaces()).toContain(session);
+  act(() => input.props.onChange({ target: { value: '' } }));
+  expect(getRetainedToolWorkspaces()).not.toContain(session);
 });

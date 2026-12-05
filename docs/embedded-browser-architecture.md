@@ -143,11 +143,14 @@ library detail page
 - DASH live 停止后的冻结轨道合并也经过同一 `publishStagedOutput` lease，只有 ffmpeg 成功并完成 claim 后才结束 live session、删除 recorder workdir；轮询期间的 active recorder workdir 由 live session owner 单独管理并按 tab/view/退出生命周期清理。固定 Cat Catch 不持久化 active recorder，因此跨页面/跨进程续录不是当前 owner 的 parity 职责。
 - 已捕获资源转码也通过 `publishStagedOutput` 先写 lease，再发布到用户目标；输出格式、保存对话框和 renderer 最终 `outputPath` 契约保持不变。转码执行现在由 `runRegisteredEmbeddedBrowserTransfer` 按 tab 登记，关闭 tab、view 销毁或 renderer 崩溃会通过共享 `AbortSignal` 终止 ffmpeg 并清理 partial output；它仍不自动进入 UploadManager handoff。
 - MSE 手动音视频合并也通过 `publishStagedOutput` 保护最终用户目标，并与转码一样登记到 tab-scoped processing task；MSE 自动完成/周期保存仍写入 embedded-browser download staging root 并发布 download/import 事件，两者交付语义保持分离。
-- HLS 资源卡的保存、下载已选和工作台点播保存均生成可播放的 MP4。主进程用根清单的捕获 ID 重新读取清单，默认选择码率最高的变体，并按该变体声明的音轨组选取 DEFAULT、AUTOSELECT 或第一条音轨。无 URI 的音轨随视频传输。显式选择的子清单必须属于实际返回的主清单，跨 URL 请求不会继承父清单的凭证。
-- 需要保留播放清单文本时，可在可重放的 HTTP HLS 资源详情中选择「另存原始清单」。只读取清单的原始响应字节，使用系统保存框，无需 FFmpeg。
+- 普通资源视图在捕获按钮下方常驻批量工具栏，列表单独滚动。全选、反选针对当前筛选结果的所有分页及折叠分组，依赖勾选项的操作随选择启用。「复制」按行复制所选资源的网址。详情中的「保存」只保存当前一条，即使它未勾选。工具栏「保存」使用打开弹窗时勾选的整批资源。两个入口都在发起操作的窗口弹出「保存资源」，并沿用打开时的清晰度和音轨。弹窗沿用视频处理页的保存位置控件，显示上次确认的目标。「保存位置」独占首行，下方排列「本地／资料库」和路径，窄窗下路径可另起一行。选择本地时可更换目录。选择资料库时，在路径下方通过独立的「存储桶」下拉框选桶，目录选择器只选择目录。目标按账号、后端和资料库分别记忆。确认后，这一批勾选的资源共用目标，各自保存。取消弹窗会丢弃本次更改。对于网络 MPD，两个「保存」入口都保存原始清单文件。要输出音视频文件，可点该行的「处理」进入 DASH 工具页选择轨道。
+- 行内「处理」直接将当前这一条送入对应工具，与工具栏的勾选范围独立。工具栏「处理已选」按整批勾选内容打开同一工具。勾选一份或多份 M3U8 后，侧栏按列表顺序解析清单，连同各自选定的清晰度和音轨一起送入 HLS 页。个别清单读取失败时显示失败数量和文件名，成功项照常进入工作区。HLS 工具按来源标签和资源 ID 保留独立任务，播放清单各行订阅自己的进度。展开行只影响下方详情，收起和切换不会打断其他下载或封装。单选 MPD 打开 DASH 页。一条或多条音视频进入音视频处理列表。不同类型混选或选中多份 MPD 时，工具栏给出原因，仍可批量保存。
+- 浏览器顶栏下载列表按任务 ID 显示保存进度。直接文件显示字节数，HLS 显示已完成分片数和封装阶段。可重试的 HLS 任务按原目标补下失败分片。资料库目标在收到主进程交付的成品后进入上传流程，取得文件节点回执后显示「已存入资料库」。入库失败时可以用暂存成品重试。
+- 对网络捕获的 HLS 点播清单，资源卡、批量「保存」和工作台均生成可播放的 MP4。本机批量保存遇到同名文件时自动在文件名后加序号。主进程用根清单的捕获 ID 重新读取清单，默认按分辨率的像素数选择变体，分辨率相同或各变体均未声明分辨率时取最高码率，并按该变体声明的音轨组选取 DEFAULT、AUTOSELECT 或第一条音轨。无 URI 的音轨随视频传输。显式选择的子清单必须属于实际返回的主清单，跨 URL 请求不会继承父清单的凭证。
+- 展开后的保存、复制及验证操作在详情底部直接显示，按侧栏宽度换行。HTTP HLS 的「另存原始清单」通过系统保存框保存原始响应字节。「复制 curl」及已启用的外部工具与「保存」同排。媒体清单含 AES-128 加密分片时，最后一个按钮为「验证 key」，结果显示在按钮下方。
 - HLS 点播开始时保存资料库、文件夹和暂存目录。切换工具再回来补片仍然使用原任务的目标。主进程清理失败任务时按标签页和请求 ID 通知原窗口释放暂存目录。文件进入上传队列后，由上传中心处理后续导入重试。
 - 标签页所属工作区通过只读 IPC `embedded-browser:resource:inspect-hls-selection` 查询当前所选媒体清单的直播状态。主清单可以同时列出点播或直播变体，只有所选媒体清单的结束标志决定保存或录制入口。复用音视频的直播可直接录制。独立音轨直播默认同时录制所选视频和同组音频，一次停止生成有声 MP4；也可显式选「仅录视频」或「仅录音频」。双轨会在传输前检测 FFmpeg、FFprobe，在停止时一起刷新并冻结两条清单。导出前核对分片连续性、媒体包的实际起止和可用的节目时钟，保留编码引入的轻微起始偏移。无法确认时间对齐时提示取消或分轨录制。
-- 点播保存和录制在传输分片前检测 FFmpeg。点播分片先在当前任务的工作目录里完整落盘，再将本地清单封装进暂存文件，成功发布到最终目标后才报告完成。单轨和双轨都能在当前标签页内保留网络失败的分片编号，重试时复用已有分片。资源卡或批量操作再次保存同一条失败任务时重试原目标。关闭标签页或退出应用会清理会话。
+- 点播保存和录制在传输分片前检测 FFmpeg。点播分片先在当前任务的工作目录里完整落盘，再将本地清单封装进暂存文件，成功发布到最终目标后才报告完成。单轨和双轨都能在当前标签页内保留网络失败的分片编号，重试时复用已有分片。批量保存的任务可从浏览器下载列表重试。关闭标签页或退出应用会清理会话。
 - blob / 页内内存 manifest：走 Electron main 本地 downloader，先生成 local workdir 和 rewritten local playlist，再交给 `ffmpeg`；wrapper 只有在进程零退出且目标文件存在、为普通文件并且非空时才报告成功。自动化在本机存在 ffmpeg/ffprobe 时生成极小 clear/AES-128 AAC HLS，以及 AES-128 加密 fMP4/H264 视频与独立 AES-128/AAC 音轨，验证单轨输出和双轨合并均得到带预期流、正时长的 MP4；二进制缺失的平台明确 skip 该 integration。
 - master variant 列表按固定 hls.js 1.6.16 的 `parseMasterPlaylist -> MANIFEST_PARSED data.levels` 生成：`EXT-X-I-FRAME-STREAM-INF` 不进入可选普通 level；只要存在至少一个全部 codec 可识别的普通 level，就剔除混入未知 codec 的 level；没有普通 level 的 master 直接拒绝。若所有普通 level 都只含未知 codec，pure parser 会保留它们交给 ffmpeg 边界尝试，而不把 renderer 的 MediaSource 支持结果当作 main 执行权限。
 - 同一 level identity（`PATHWAY-ID / BANDWIDTH / RESOLUTION / FRAME-RATE / CODECS / VIDEO-RANGE / HDCP-LEVEL`）和同一解析后 URI 被重复声明时，pure parser 只保留一个 variant；即使重复 URI 被其他 URI 隔开，也会按首次出现顺序去重合并全部 AUDIO/SUBTITLES group。兼容单值字段继续指向首组，plan 同时携带完整 group 数组；工具区的音轨/字幕过滤、当前组展示和候选高亮都消费完整集合。固定 hls.js 的 `MANIFEST_LOADED` 会保留跨 URI 声明并为无显式 pathway 的项生成 synthetic pathway，但 Cat Catch 实际生成选择项所消费的 `MANIFEST_PARSED` 只暴露首 URI；显式相同 `PATHWAY-ID` 时还会把后续 URI 的 group 挂到首 URI。OmniFlow 为避免数据损失，保留每个 identity/URI 为独立可选项，不赋予它们 fallback 顺序或 failover 语义。
@@ -195,7 +198,7 @@ library detail page
 - staged output 发布到已有目标时先尝试同文件系统原子 `rename`；Windows 或其他不允许覆盖的场景使用同目录临时备份，替换失败会恢复旧目标，跨设备复制路径复用同一回滚逻辑，避免交付失败造成用户已有文件丢失。
 - 当前 `master playlist + 手动 key` 已要求先明确选择具体 variant，再回到现有本地主链。
 - main 侧会给每次 HLS 执行阶段事件分配单调 `revision`，先写入有界安全投影再回推 renderer；工具区先订阅实时事件，再通过只读 IPC 获取当前 tab 的 snapshot，只接受当前 manifest、variant 或 rendition 且 revision 更新的投影。snapshot 是 main 任务真相的恢复视图，不是 renderer 的第二份任务 owner。
-- MSE 深度捕捉当前已补第一版增量写盘：`cat-catch-port/mse/runtime.ts` 在 `appendBuffer` 累积超过阈值后由 `capture/adapters/mse-page.ts` 通过 tokenized probe relay 把 chunk flush 给 main，`processing/mse-spool.ts#MseSpoolStore` 以 per-track queue、单轨/总量预算和 TTL 落到 temp spool file；后续 `save / merge / transcode` 以及 MSE 下载动作优先逐轨读取 file-backed 资源，而不是再次整段 base64 提取。自动下载会在 main 侧优先合并音视频，使用 tab-scoped `mse-download` task 和共享 AbortSignal，随后通过 `processing/mse-download-output.ts#stageMseDownloadResource` 写入现有 embedded-browser download staging root；写入、取消或完成事件交付失败时清理 owned file，成功后发布完成事件并登记到 `processing/download-handoff-store.ts#DownloadHandoffStore`。暂存文件随后进入第 5.3 节的下载列表，由用户决定存入资料库或另存到本机。页面导航、view/process 销毁、tab close 和 controller dispose 会清理 spool。浏览器初始化还会回收超过 24 小时的 download staging 遗留文件。条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe fixture 已验证 output merge，失败会清理 partial output，零退出也要求非空文件，flush 与最终 drain 也统一了初始化头裁剪；显式大媒体 smoke 已通过同一 production merge/transcode owner 验证大于 128 MiB 的合并与大于 192 MiB 的解码输入。固定上游 parity、外部网站真实播放器页面、library target 冻结的真实宿主验证、crash quarantine 和完整应用重启宿主 smoke 仍待验证。
+- MSE 深度捕捉当前已补第一版增量写盘：`cat-catch-port/mse/runtime.ts` 在 `appendBuffer` 累积超过阈值后由 `capture/adapters/mse-page.ts` 通过 tokenized probe relay 把 chunk flush 给 main，`processing/mse-spool.ts#MseSpoolStore` 以 per-track queue、单轨/总量预算和 TTL 落到 temp spool file；后续 `save / merge / transcode` 以及 MSE 下载动作优先逐轨读取 file-backed 资源，而不是再次整段 base64 提取。自动下载会在 main 侧优先合并音视频，使用 tab-scoped `mse-download` task 和共享 AbortSignal，随后通过 `processing/mse-download-output.ts#stageMseDownloadResource` 写入现有 embedded-browser download staging root；写入、取消或完成事件交付失败时清理 owned file，成功后发布完成事件并登记到 `processing/download-handoff-store.ts#DownloadHandoffStore`。暂存文件随后进入第 5.3 节的下载列表，由用户决定存入资料库或另存到本机。页面导航、view/process 销毁、tab close 和 controller dispose 会清理 spool。浏览器初始化还会回收超过 24 小时的 download staging 遗留文件。条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe fixture 已验证 output merge，失败会清理 partial output，零退出也要求非空文件，flush 与最终 drain 也统一了初始化头裁剪；显式大媒体 smoke 已通过同一 production merge/transcode owner 验证大于 128 MiB 的合并与大于 192 MiB 的解码输入。捕捉暂存的进程退出回收与入库验证见第 5.7 节。其他输出链的完整重启恢复、固定上游 parity 与外部网站播放器仍需分别验证。
 
 当前恢复边界补充：`DownloadHandoffStore.ensureReady()` 会在 renderer 第一次 replay 前剔除过期、缺失或越界 journal 记录并持久化结果；`StagedOutputLeaseStore.ensureReady()` 由 session 初始化主动触发，正常退出再由 controller `dispose()` 释放进程内 lease。两类软件启动/退出恢复已经接线，隔离 Electron 中的 renderer crash/replacement smoke 也已通过；完整登录态应用与跨平台宿主仍需验证。Lease path 和 claim token 只在 main 内用于原子发布；renderer 继续只消费最终路径或 download handoff，不新增 lease IPC。
 
@@ -264,7 +267,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 
 每个完整工作窗口独立管理网页页签、浏览器模式和本次会话的资料库现场。两个完整窗口进入同一资料库时各有一份 renderer 内存缓存和独立的新页签 ID。同一完整窗口离开再进入资料库，可以恢复网页列表、活动页与网址。关闭窗口或退出应用后，这份内存缓存随 renderer 释放。
 
-同一工作区里的轻量浏览器窗由原 renderer 渲染。网页页签可在栏内排序，纵向移动一个页签高度即可拖出。在另一道浏览器页签栏中线附近即可合回，同一次按住可以反复拆合。工具栏空白处可拖动整个窗口。副窗有独立的活动页、地址栏、导航和新建入口。完整窗口与副窗共用地址栏操作区。收藏、下载和资源捕获可直接点击，最右侧的竖三点「更多」菜单提供「历史记录」和「浏览器设置」。主进程校验工作区及分离窗口归属后，用系统菜单展示这两个固定命令，菜单可以覆盖原生网页。收藏使用当前页网址，提交前复核服务器上的匹配项。设置在点击的窗口中打开，重复点击会选中本窗已有的设置页签。设置分区随页签拆合。[网页页签栏](../src/views/library/detail/BrowserTabRail.tsx) · [轻量浏览器窗](../src/views/library/detail/AuxiliaryBrowserWindow.tsx)
+同一工作区里的轻量浏览器窗由原 renderer 渲染。网页页签可在栏内排序，纵向移动一个页签高度即可拖出。在另一道浏览器页签栏中线附近即可合回，同一次按住可以反复拆合。工具栏空白处可拖动整个窗口。副窗有独立的活动页、地址栏、导航和新建入口。完整窗口与副窗共用地址栏操作区。收藏、下载和资源捕获可直接点击，最右侧的竖三点「更多」菜单提供「历史记录」和「浏览器设置」。主进程校验工作区及分离窗口归属后，用系统菜单展示这两个固定命令。菜单覆盖原生网页，命令名称左侧分别显示历史记录的回转时钟和浏览器设置的齿轮。收藏使用当前页网址，提交前复核服务器上的匹配项。设置在点击的窗口中打开，重复点击会选中本窗已有的设置页签。设置分区随页签拆合。[网页页签栏](../src/views/library/detail/BrowserTabRail.tsx) · [轻量浏览器窗](../src/views/library/detail/AuxiliaryBrowserWindow.tsx)
 
 空白新标签页在地址栏下显示单行书签栏，两行之间没有分隔线。完整工作窗口与它拆出的窗口共用账号书签树和图标。各窗口按书签按钮的实际宽度从左到右排列，放不下的书签按原顺序收进右端黄色文件夹「更多书签」。普通书签文件夹沿用目录树的图标样式。窗口拉宽后，能放下的书签回到栏内。书签文件夹和右键菜单在本窗展开，点击书签会在本窗的活动页打开网址，进入网页后收起书签栏。[书签栏](../src/views/library/detail/BrowserBookmarkBar.tsx)
 
@@ -282,7 +285,12 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 - 默认捕捉规则会识别常见媒体、manifest、key、图片和字幕 / 歌词资源；字幕 / 歌词包含 `vtt/srt/ass/ssa/ttml/lrc/qrc/krc/yrc/trc/ksc/sbv/dfxp/smi/sami/scc/stl/sub/idx/sup/lyric/lyrics/webvtt` 等扩展名，并覆盖常见 VTT、SRT、ASS、SSA、SubRip、TTML MIME
 - renderer 里的 `useEmbeddedBrowserResources` 再按 `tabId` 聚合成 snapshot
 - 当前页面资源面板只读“活动 tab 的快照”
-- 普通资源列表展示当前标签的网络与深搜发现。播放清单优先，其次是缓存轨道、普通音视频文件和媒体分片。密钥、初始化段及其他网页资源排在这些分组之后。每个非空分组都显示标题与条数，可以单独折叠。折叠保留勾选状态。打开图片显示后，图片统一列在末尾的「网页图片」组。网页图片和 TS 分片在展示层默认隐藏，更多操作可分别切换显示。图片开关按捕获类型判断，同一图片后缀的播放清单及音视频仍遵循各自的展示规则。分片仍按原始 URL 在主进程匹配捕获请求，供 HLS 预览和下载使用。用户在更多操作中启用列表筛选。展开清单读取描述，点击预览才加载媒体分片。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
+- 普通资源列表展示当前标签的网络与深搜发现。播放清单优先，其次是缓存轨道、普通音视频文件和媒体分片。密钥、初始化段及其他网页资源排在这些分组之后。播放清单、音视频、媒体分片、密钥和初始化段默认展开。「网页图片」和「其他资源」默认显示折叠的组名及数量。新条目到达时沿用用户手动开合的状态，折叠保留勾选。
+- 相邻分组用上下留白分隔。组名和数量靠左，展开箭头在组头最右侧。点击组头可展开或收起，分页按钮独立响应。资源行紧凑排列，使用中圆角和交替底色。第一行在文件名后显示已知清晰度。可见的 M3U8 和 MPD 从根清单读取视频档位，多档显示为「1080p…」一类的摘要，单档只显示清晰度。同一清晰度的多条线路只计一档。名称或路径标明画质时，行内可直接显示。网络 HLS 或视频直链缺少尺寸时，资源行进入可视区便排队取少量媒体数据，优先从 MP4 视频轨头读取尺寸，其他可识别的样本交给本机 ffprobe。主进程按来源页签和捕获记录取样。列表离开可视区会取消尚未完成的取样；展开详情后，播放器读到的实际尺寸也会回填到该行。第二行的格式和来源靠左，可处理项的「处理」紧邻右侧「详情」。所有侧栏宽度都使用单列详情，依次显示资源信息、可换行的完整 URL、预览和底部操作。单独展开支持预览的条目时自动加载，批量展开仅显示捕获信息。
+- 普通 HTTP(S) 音视频使用捕获的原始 URL。没有记录来源请求上下文时，行内媒体元素直接加载该地址。有上下文的网络音视频由主进程按标签、文档和资源 ID 核对授权，在来源浏览器会话中读取同一资源。播放器通过临时本机地址取得所需字节，拖动时使用本次播放请求的 Range。来源凭据保留在主进程，重定向仅沿用播放范围。收起、切换条目或离开文档会释放预览会话。
+- 音视频加载期间显示状态。视频有首帧后显示画面和控件，普通媒体中的纯音轨读到可播放数据后显示音频控件，用户点击后开始播放。来源站拒绝访问或格式无法解码时在原位显示失败。已展开条目的来源授权失效时，提示回到原页面重新播放。资源详情中的 HTTP 状态来自原捕获请求。
+- HTTP(S) 图片同样直接加载原始 URL。HLS 使用已有预览会话与所选清晰度、音轨。字幕按纯文本读取，页面持有的 Blob 在来源文档授权范围内读取。后两者须在 4 MiB 内读取完整内容，超限时在原位提示无法预览。
+- TS 分片默认隐藏。更多操作中可分别切换图片和 TS 的可见性，沿用已保存的显示偏好。图片开关按捕获类型判断，同一图片后缀的播放清单及音视频仍遵循各自的展示规则。分片仍按原始 URL 在主进程匹配捕获请求，供 HLS 预览和下载使用。用户在更多操作中启用列表筛选。右侧栏的缓存视图独立展示当前文档的播放器缓冲轨道。
 - 资源面板的筛选正则和“筛除同名同大小”开关是 renderer 本地偏好，分别持久化在 `embedded-browser:resource-filter-regex` 和 `embedded-browser:resource-dedupe-same-name`，不改变 main 侧捕捉快照
 
 #### 页面运行时歌词提取经验
@@ -411,14 +419,14 @@ library detail submit / click
 
 在地址栏右侧的「更多」菜单选择「历史记录」，或在浏览器内按 macOS `⌘Y`、Windows / Linux `Ctrl+H`，会在当前窗口选中已有的历史标签，首次使用时创建。选择记录会在同一窗口另开网页标签。切回历史标签时保留搜索词、页码和滚动位置。页面按本地日期分组，标题、域名和网址都可搜索。搜索框按向下键可进入列表，方向键移动，Enter 打开，Delete 或 Backspace 删除当前访问。
 
-点击工具栏地址框或新标签页中央输入框，会展开当前账号最近访问的最多八个不同网址。输入域名、网址或部分标题会更新候选，可以省略协议和 `www.`，网址前缀优先，其余匹配按访问时间倒序。用方向键选择候选，Tab 将选中项填入输入框，尚未选择时补全第一项。单击候选或选中后按 Enter 在当前标签打开。直接输入搜索词并按 Enter 仍走当前搜索引擎。Esc 收起候选，输入法选词期间由输入法处理按键。
+点击工具栏地址框或新标签页中央输入框，会展开当前账号在本资料库最近访问的最多八个不同网址。输入域名、网址或部分标题会更新候选，可以省略协议和 `www.`，网址前缀优先，其余匹配按访问时间倒序。用方向键选择候选，Tab 将选中项填入输入框，尚未选择时补全第一项。单击候选或选中后按 Enter 在当前标签打开。悬停一行时，右端显示删除按钮。方向键选中后也可按 Shift+Delete。删除会移除当前账号在本资料库截至操作时已有的该完整网址的访问，保留其他参数的网址和之后的新访问。输入框保留焦点与草稿，剩余候选按原查询补齐。直接输入搜索词并按 Enter 仍走当前搜索引擎。Esc 收起候选，输入法选词期间由输入法处理按键。
 
-主窗和分离窗各自持有输入焦点与候选状态。胶囊形地址框下方展开独立面板，四角使用主题中圆角。面板覆盖书签栏或网页，展开、过滤和收起时均保持网页视口尺寸和滚动位置。窄窗中面板使用工具栏可用宽度，网址从域名开始显示，悬停和读屏可取得完整网址。补全查询与历史页共享主进程的账号边界、保留期与本地图标。SQLite 通过包含网址与标题的索引筛选历史，只为入选的最多八行读取图标。[地址栏交互](../src/features/embedded-browser/components/BrowserAddressCombobox.tsx) · [候选查询](../electron/service/embeddedBrowserHistoryStore.ts)
+主窗和分离窗各自持有输入焦点与候选状态。胶囊形地址框下方展开独立面板，四角使用主题中圆角。面板覆盖书签栏或网页，展开、过滤和收起时均保持网页视口尺寸和滚动位置。窄窗中面板使用工具栏可用宽度，网址从域名开始显示，悬停和读屏可取得完整网址。补全查询与历史页共用主进程按账号和资料库划分的记录、保留期与本地图标。SQLite 通过包含网址与标题的索引筛选历史，只为入选的最多八行读取图标。[地址栏交互](../src/features/embedded-browser/components/BrowserAddressCombobox.tsx) · [候选查询](../electron/service/embeddedBrowserHistoryStore.ts)
 
 - **访问来源。** 主进程只接收已归属标签的主框架提交。跨文档导航取 `did-navigate` 的最终地址和响应状态，页内导航检查 `did-navigate-in-page` 的 `isMainFrame`。同一标签连续提交同一个可重开地址时合并，之后返回该页会产生新的访问。普通页面锚点归到所在页面，路径、查询参数和 `#/`、`#!/` 路由参与地址区分。开启捕获的重载、切换标签、移窗都沿用已有访问。
 - **落盘边界。** 接收成功提交的 HTTP(S) 网页，排除资料库文件映射、子框架、纯下载、失败导航和工作区内页。写入前检查 URL 的用户信息、凭据参数、OAuth 回调和带签名的临时链接。标签图标缓存写入页面和图标地址前也复用这项检查。标题与图标迟到时按访问 ID 更新。图标沿用访问期间已解码的本地 PNG，列表以线框地球补位。敏感网页的工具栏星标先在已加载的书签树里匹配。普通网页继续向服务端查询匹配结果，书签诊断省略查询参数与响应正文。
-- **账号与窗口。** 历史复用完整工作区已绑定的可信账号会话，以服务端地址和稳定用户 ID 划分。分离窗口通过所属工作区访问同一份记录，已有网页继续使用原浏览器 partition。退出或更换账号使旧视图的记录资格、清理凭证与未完成查询失效。网页沙箱的 preload 没有历史接口。
-- **存储与清理。** 主进程独占用户目录中的 `browser-history.sqlite3`，按访问时间及递增 ID 倒序查询，每页最多 100 条。查询只返回最近 90 天的记录，启动及运行期间每小时清理过期行。搜索按字面匹配，也可用中文片段查找百分号编码的地址。显示历史的窗口会收到变更通知并重新查询。用户可删除一次访问，也可预览最近一小时、当地今天或全部访问的条数。确认凭证绑定本次会话、时间上下界和预览时的最大 ID，实际删除数量由数据库返回。删除仅作用于访问表。资料库的「最近打开」继续由文件工作区维护。
+- **账号、资料库与窗口。** 主进程以服务端地址、稳定账号 ID 和资料库 ID 确定访问记录的归属。账号来自工作区会话，资料库来自该工作区主框架已提交的路由。同一账号打开同一资料库的主窗、其他完整窗口和分离窗共享历史页、地址栏建议和变更通知。切库时，原库的导航记录资格、删除凭证和未完成的查询一并失效。离开资料库后暂停读写浏览历史。已有网页继续使用原浏览器 partition。网页沙箱的 preload 没有历史接口。
+- **存储与清理。** 主进程独占用户目录中的 `browser-history.sqlite3`，按访问时间及递增 ID 倒序查询，每页最多 100 条。查询只返回最近 90 天的记录，启动及运行期间每小时清理过期行。搜索按字面匹配，也可用中文片段查找百分号编码的地址。显示历史的窗口会收到变更通知并重新查询。用户可删除一次访问，也可预览最近一小时、当地今天或全部访问的条数。确认凭证绑定本次会话、时间上下界和预览时的最大 ID，实际删除数量由数据库返回。单条删除、候选删除和范围清理均限于当前账号的当前库。旧版本的访问没有资料库标记，继续按原有 90 天保留期自然过期，各库的历史页、建议与清理操作均跳过这些访问。资料库的「最近打开」继续由文件工作区维护。
 
 入口与数据契约见[标签装配](../src/views/library/detail/browser-tabs.ts)、[历史页](../src/features/embedded-browser/history/BrowserHistoryPage.tsx)、[历史 IPC 类型](../src/shared/browser-history.ts)和[主进程历史服务](../electron/service/embeddedBrowserHistory.ts)。回归步骤见[前端验证矩阵](frontend-validation-matrix.md)。
 
@@ -442,7 +450,7 @@ EmbeddedBrowserPanel host DOM
 
 普通网页附件由原浏览器会话接收，主进程通过 `NativeDownloadSession` 写入本机暂存，并发布开始、字节进度和终态。地址栏右侧的下载按钮显示活动状态。点击按钮后，下载列表沿按钮右缘向下弹出。桌面版在透明 Overlay 子窗口中展示气泡，网页继续显示在原位置，资源捕获面板可以同时保留。窗口缩小时，气泡收窄，超长列表在卡片内滚动。副窗使用自己文档内的按钮坐标。主进程按发件工作区和资料库校验已登记的副窗，给该副窗创建专属下载 Overlay。窗口之间共享下载任务，在各自窗口打开、关闭列表及选择保存目录。
 
-- 「存入资料库」打开 `LibraryNodePickerModal` 的目录模式。此时才暂时移开原生网页。确认或取消选择后回到下载气泡。在账号、服务端和资料库范围内记住上次确认的目录。
+- 「存入资料库」打开 `LibraryNodePickerModal` 的目录模式。选择器显示在当前窗口的透明浮层中，下面的网页继续渲染。确认或取消选择后回到下载气泡。在账号、服务端和资料库范围内记住上次确认的目录。
 - 选择器打开时随界面语言更新标题和操作名称，已选目录与路径保持原值。Win `/测试` 的双语桌面验收已确认英文提交将下载任务推进至 `importing` 并记录同一目录 ID。验收期间尚未收到上传回执，CLI 未找到导入节点。
 - 可以在下载期间选择目标。确认后记录资料库、目录和文件名，在下载结束前可以更改目录或取消自动存入。下载完成时，应用级协调器将已选目标的文件加入 UploadManager。还没选目录的文件进入「待保存」，用户可以稍后处理或通过系统保存框另存到本机。
 - 列表按 downloadId 操作。明确入库失败可以复用暂存文件重试。提交结果待核实需保留暂存，防止重复创建节点。上传成功后通过回执中的节点 ID 定位。
@@ -471,7 +479,7 @@ EmbeddedBrowserPanel host DOM
 - probe 通过 console payload / page action 输出资源和缓存工具状态
 - main 解析并汇总回 renderer
 
-当前事实：Deep 已通过唯一 production document factory 原子切换到固定 Cat Catch target。generated manifest/media 资源经随机 document token、`ElectronPageProbeEventAdapter` 和 `PageProbeCaptureAdapter` 写入 main `ResourceStateStore`，toolkit get/update 由 page-origin owner 持有并只向独立 MSE actions 同步运行投影。MSE page/runtime/spool 也已形成唯一 production chain；自动完成动作已收敛到 main staging + download completion/import contract，renderer 不再重复弹出保存流程。条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe output、production merge/transcode 大媒体预算、runtime/spool/relay 和 production probe characterization 已有证据，`mse-runtime` 初次迁移 unit 已关闭；固定上游 parity、外部网站真实登录/播放器页面、真实下载导入、crash quarantine 和宿主重启恢复仍是 output-integration 第二阶段补测。重构状态和验收以 `docs/cat-catch-full-migration-execution-plan.md` 为准。
+当前事实：Deep 已通过唯一 production document factory 原子切换到固定 Cat Catch target。generated manifest/media 资源经随机 document token、`ElectronPageProbeEventAdapter` 和 `PageProbeCaptureAdapter` 写入 main `ResourceStateStore`，toolkit get/update 由 page-origin owner 持有并只向独立 MSE actions 同步运行投影。MSE page/runtime/spool 也已形成唯一 production chain；自动完成动作已收敛到 main staging + download completion/import contract，renderer 不再重复弹出保存流程。条件式真实 fragmented-MP4 双轨 ffmpeg/ffprobe output、production merge/transcode 大媒体预算、runtime/spool/relay 和 production probe characterization 已有证据，`mse-runtime` 初次迁移 unit 已关闭；捕捉入库与暂存清理见第 5.7 节。固定上游 parity、外部网站真实登录与播放器、其余下载导入路径的重启恢复仍需补测。重构状态和验收以 `docs/cat-catch-full-migration-execution-plan.md` 为准。
 
 renderer 的资源列表不应该关心“这个资源是来自网络还是来自 probe 的哪一种 hook”，只关心统一的捕捉模型。
 
@@ -536,9 +544,17 @@ renderer 的资源列表不应该关心“这个资源是来自网络还是来�
 
 ### 5.7 缓存捕捉与合并链路
 
-主窗口和独立浏览器窗口的缓存轨道都可直接存入当前资料库。选择资料库目录后，main 用当前标签的资源标识导出单轨，或用 FFmpeg 合并同一媒体源的音视频，写入独立的导入暂存目录。渲染层按已选库和目录创建上传任务。失败后可在上传中心重试，删除或取消任务会释放其暂存文件。仅在上传成功后才按已导出轨道的版本执行「保存成功后清理」；捕捉期间新增的数据和仅导出最后一段时的原始缓存均保留。
+主窗口和独立浏览器窗口的「存入资料库」都在发起窗口的透明浮层中选择目录和存储桶。弹框接管鼠标和键盘，原网页持续显示，播放器和缓存捕捉保持在原标签中。优先显示探活成功的桶，用户可以改选。确认时重新探活，连接失败会保留弹窗和目录，用户可换桶或重试。
+
+探活通过后，main 用当前标签的资源标识导出单轨，或用 FFmpeg 合并同一媒体源的音视频，写入独立的导入暂存目录。上传任务携带确认过的存储桶别名、资料库和父目录，同名文件自动重命名。侧栏显示整理或合并、上传以及最终保存位置，失败原因也保留在侧栏。上传中心可使用同一暂存文件和存储桶重试，删除或取消任务会释放暂存。仅在上传成功后才按已导出轨道的版本执行「保存成功后清理」。捕捉期间新增的数据和仅导出最后一段时的原始缓存均保留。
+
+缓存捕捉会在本机临时保存轨道、FFmpeg 工作文件和等待入库的成品。原始轨道归网页标签管理。入库成品归持有上传队列的工作区窗口管理，关闭来源网页后仍可重试上传。若文件已生成但未能加入队列，可以在系统文件管理器中取回，也可在设置里清理。持有队列的窗口关闭或重载时会释放这些暂存。
+
+新建的暂存目录记录了所属应用进程。应用异常退出后，下次初始化会尝试清理已确认退出进程的目录。浏览器设置的「资源与下载 → 捕捉临时文件」显示闲置目录数和占用，可重新扫描和手动清理。仍在捕捉、合并、上传或等待上传重试的文件受保护。共享导入暂存和早期版本的工作目录缺少可靠的归属信息，设置提供大小和文件管理器入口，由用户核对后删除。
 
 缓存捕捉按同一页面内的 MediaSource 区分播放器。停止捕捉后页面继续播放，侧栏保留已收的轨道用于保存。捕捉从启用时开始，先前已经交给播放器的字节需要刷新重播。连续追加使用最大 512 KiB 的中继分包，主进程按顺序重组。保存读取指定版本的磁盘前缀和内存尾部；只有成功交付且版本仍匹配的轨道才能按用户选项清理。周期保存以可解码边界独立切分，无法确认时保留累计快照。
+
+首次开启缓存捕捉若触发重载，主进程等导航完成后才选择播放器，并读取该站点记住的自动跳转偏好。若重载取消且原页继续播放，则在原页选择。唯一可见播放器正在加载首帧或恢复播放位置时，会等它就绪。锁定正在播放的视频后立即检查当前连续缓冲段，后续随播放和缓冲更新向前跳转。
 
 页面适配器负责播放器、临时静音及原有播放状态，主进程按标签页串行处理各 frame 的可见候选、显式点选和重播。页面状态变化只提示重新读取候选；主进程核对目标文档后才下发控制。取消、停用与文档变化会释放相应控制。导出仍由 MediaSource 分组及轨道版本决定，只导出末段通过读取不可变快照的字节范围实现。[播放目标与导出范围](cat-catch-full-migration-execution-plan.md#132-从网页播放取得缓存)
 
@@ -597,13 +613,13 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 以下情况必须 `deactivate()`：
 
-- 用户为浏览器下载、文件复制或移动选择资料库目标目录时，`suspendForLibraryPicker` 为 true
+- 用户通过工作区文件复制或移动操作选择资料库目标目录时，`suspendForLibraryPicker` 为 true
 - `panelMode = idle`
 - 组件卸载
 
 各展示面板向主进程报告所属窗口文档内的 CSS 坐标。副窗的 `openTab`、`activateTab`、`openMappedFile`、`navigate`、`setBounds` 和 `deactivate` 由完整工作窗口的 preload 发送，并携带副窗 ID 和资料库 ID。主进程校验该副窗在发件工作窗口和资料库下的登记。省略宿主参数时，操作发件工作窗口。
 
-同一工作区记录哪些页签已发起本次网页或映射文件的打开。面板重新挂载、网页跨窗或目录选择器关闭时，面板通过 `activateTab(tabId, host)` 恢复原生视图。单次文件交付和下载导航只在初次打开时派发。
+同一工作区记录哪些页签已发起本次网页或映射文件的打开。面板重新挂载、网页跨窗或工作区文件复制、移动的目录选择器关闭时，面板通过 `activateTab(tabId, host)` 恢复原生视图。单次文件交付和下载导航只在初次打开时派发。
 
 这条规则非常重要，因为它保证：
 
@@ -628,7 +644,7 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 不要只删 renderer tab，而忘了 main 的 view。
 
-右键释放仓库工作区时，renderer 通过 `workspace-resource-release` 读取目标资料库的 workspace state，并逐个调用 `window.electronEmbeddedBrowser.closeTab(tabId)` 关闭该资料库登记过的真实 view。session release / 后续退出登录路径使用 `window.electronEmbeddedBrowser.closeAll()` 兜底关闭所有 embedded browser view。
+右键释放仓库时，`workspace-resource-release` 使用 `closeLibrary(libraryId)` 通知主进程按来源窗口与仓库关闭网页，包括已经摘下的视图。
 
 ### 6.4 工作区释放规则
 
@@ -636,12 +652,13 @@ embedded browser 的真实资源在 Electron main，不能依赖 React 组件卸
 
 当前释放约定：
 
-- 普通切离资料库详情页时，renderer workspace state 继续保存 browser tab 投影，回到资料库后可以恢复现场。
-- 单库释放时，`workspace-resource-release` 从目标资料库的 workspace state 读取 browser tab id，逐个关闭对应 `WebContentsView`，随后清掉该资料库的 workspace state。
+- 同一窗口切库或回仓库列表时，主进程摘下原生视图并保留网页文档。普通空白起始页由 renderer 展示。返回原库通过访问检查后，页签接回原视图，恢复表单、滚动位置以及导航栈。此现场的生命周期限于当前窗口和应用会话。
+- 捕获面板按库及页签保留勾选、展开项、清晰度选择、分组与列表滚动位置。关闭页签、释放仓库和登录会话结束会清理各自范围的数据。
+- 单库释放和重新上锁时，主进程根据页签归属关闭该库的视图及相关任务。显式释放同时清理该库的工作区状态。
 - session 释放时，`workspace-resource-release` 调用 `closeAll()` 全量关闭所有 `WebContentsView`，用于主动退出登录和 401 登录失效。
 - 释放过程中如果关闭某个 view 失败，前端 cache 仍应继续清理，并用 warning 记录未确认关闭的 view；登录或仓库释放流程不能因为单个 view close 失败而卡住。
 
-后续如果出现 browser tab 不在 `library detail` workspace state 中登记的场景，应补一个 renderer 侧 tab ownership registry，而不是让页面、hook 和 release service 各自猜归属。
+网页的原生归属由主进程 `EmbeddedBrowserTabOwners` 管理。后台网页的任务回执归原库，当前工作区的历史与捕获查询按当前仓库授权。
 
 ## 7. 高风险变更点
 

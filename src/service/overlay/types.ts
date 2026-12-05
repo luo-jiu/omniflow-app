@@ -181,7 +181,7 @@ export type BrowserDownloadsOverlayProps = {
 
 export type BrowserDownloadAction =
   | 'choose-directory' | 'clear-target' | 'save-local' | 'discard'
-  | 'cancel-download' | 'retry-import' | 'reveal';
+  | 'cancel-download' | 'retry-import' | 'retry-capture' | 'reveal';
 
 export type BrowserDownloadsOverlayResult =
   | { type: 'action'; action: BrowserDownloadAction; downloadId: string }
@@ -199,6 +199,7 @@ export interface BrowserSiteInfoOverlayProps {
 export type BrowserSiteInfoOverlayResult = { type: 'cancel' | 'open-cookies' | 'open-settings' };
 
 export type OverlayResultMap = {
+  'browser-library-picker': import('@/shared/browser-library-picker').BrowserLibraryPickerResult;
   'browser-site-info': BrowserSiteInfoOverlayResult;
   'browser-downloads': BrowserDownloadsOverlayResult;
   'create-file': CreateFileResult;
@@ -212,6 +213,7 @@ export type OverlayResultMap = {
 };
 
 export type OverlayPropsMap = {
+  'browser-library-picker': import('@/shared/browser-library-picker').BrowserLibraryPickerProps;
   'browser-site-info': BrowserSiteInfoOverlayProps;
   'browser-downloads': BrowserDownloadsOverlayProps;
   'create-file': CreateFileOverlayProps;

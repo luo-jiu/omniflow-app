@@ -332,6 +332,17 @@ async function clearRange(wc, range, afterPreview) {
   await until('confirmation closed', async () => !await visible(wc, 'input[type="radio"]'));
   return prompt;
 }
+async function enterBrowser(wc) {
+  if (!await visible(wc, '.browser-tabs-list')) await click(wc, 'button[title="Open browser"],button[title="打开内置浏览器"]');
+  await until('browser tabs in this library', () => visible(wc, '.browser-tabs-list'));
+}
+async function thirdLibraryWindow(main) {
+  await js(main.webContents, 'window.electronWindow.newWorkspace(603)');
+  const peer = await until('third library in another workspace', () => BrowserWindow.getAllWindows().find(win =>
+    win !== main && win.webContents.getURL().includes('/libraries/603')));
+  await enterBrowser(peer.webContents);
+  return peer.webContents;
+}
 async function afterRestart(main) {
   const wc = main.webContents;
   // No new native guest exists in this profile during the history-only work.
@@ -418,16 +429,18 @@ async function afterRestart(main) {
   await until('yesterday date group', () => js(wc, "document.querySelector('.history-list h2')?.innerText==='Yesterday'"));
   await fill(wc, search,'');
   mark('hour and local-day cutoffs, confirmed preview survives new visits, later title after clear, live page and cookie');
-  // Use a second full workspace/library via the real workspace IPC and read its history UI.
-  await js(wc, 'window.electronWindow.newWorkspace(603)');
-  const peer = await until('second full workspace', () => BrowserWindow.getAllWindows().find(win => win!==main && win.webContents.getURL().includes('/libraries/603')));
-  const peerWc = peer.webContents;
-  await click(peerWc,'button[title="Open browser"]');
+  const peerWc = await thirdLibraryWindow(main);
   await openHistory(peerWc);
-  await until('shared account across libraries', () => js(peerWc, "document.querySelector('.history-title')?.textContent==='Day marker'"));
+  await until('third library starts with empty history', () => visible(peerWc, '.history-list .site-empty button'));
+  assert.equal((await historyList(peerWc)).rows.length, 0);
+  await click(peerWc,'.browser-tabs-add');
+  await navigate(peerWc, origin + '/marker');
+  await rows(peerWc, 1, '/marker');
+  await openHistory(peerWc);
   const allPrompt = await clearRange(wc, 'all');
   assert.match(allPrompt,/10,001 visits/);
-  await until('peer cleared', () => visible(peerWc, '.history-list .site-empty button'));
+  await rows(peerWc, 1, '/marker');
+  assert.equal(await js(peerWc, 'document.querySelector(".history-open").title'), origin + '/marker');
   await rows(wc, 0);
   await js(guest, "document.title='Late after clear all'; document.querySelector('link[rel=icon]').href='/favicon.svg?after-clear'");
   await delay(250);
@@ -448,7 +461,7 @@ async function afterRestart(main) {
   const accountSuggestions = await js(wc, "window.electronEmbeddedBrowser.history.suggest('')");
   assert.deepEqual(accountSuggestions.map(item => new URL(item.url).pathname).sort(), ['/account-b', '/quit-boundary']);
   metrics.confirmations = [hourPrompt, todayPrompt, allPrompt];
-  mark('full-window synchronization, localized frozen all-time count, clear in another library');
+  mark('localized frozen all-time count, same URL retained by the other library after clear');
 }
 async function run() {
   const main = await openApp();
@@ -485,6 +498,10 @@ async function run() {
   }
   if (phase.startsWith('site-')) return require('./site-info.cjs').run({
     main, origin, phase, directory, js, key, until, nativeClick, sendNativeClick, navigate, detach, guestAt, mark, metrics,
+  });
+  if (phase.startsWith('scope-')) return require('./library-scope.cjs').run({
+    main, phase, origin, enterBrowser, thirdLibraryWindow, js, click, visible, fill, until, key, navigate,
+    historyList, openHistory, clearRange, mark,
   });
   if (phase === 'restart') return afterRestart(main);
   assert.equal(phase, 'navigation');

@@ -24,15 +24,16 @@ const other = { ...original, id: 2, title: '', url: 'https://fixture.test/%E9%B1
 const page = { rows: [original], nextCursor: { id: 5, visitedAt: original.visitedAt } };
 const onOpen = vi.fn(), onNew = vi.fn();
 let view: ReactTestRenderer;
-function render(active = true, locale: 'zh-CN' | 'en-US' = 'en-US') {
+function render(active = true, locale: 'zh-CN' | 'en-US' = 'en-US', libraryId = 602) {
   return <I18nProvider locale={locale}><BrowserFeedbackContext.Provider value={feedback}>
-    <BrowserHistoryPage tabId="history" active={active} onOpenUrl={onOpen} onNewTab={onNew} />
+    <BrowserHistoryPage key={libraryId} libraryId={libraryId} tabId="history" active={active} onOpenUrl={onOpen} onNewTab={onNew} />
   </BrowserFeedbackContext.Provider></I18nProvider>;
 }
 function fixture() {
   const listeners = new Set<(reason: BrowserHistoryChange) => void>();
   const bridge = {
     suggest: vi.fn().mockResolvedValue([]),
+    removeSuggestion: vi.fn(async () => 1),
     list: vi.fn<BrowserHistoryBridge['list']>().mockResolvedValue(page),
     onChanged: (fn: (reason: BrowserHistoryChange) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     onOpen: () => () => {},
@@ -40,7 +41,7 @@ function fixture() {
     clear: vi.fn(async () => 2),
     previewClear: vi.fn<BrowserHistoryBridge['previewClear']>().mockResolvedValue({ count: 3, token: 'hour-snapshot' }),
   } satisfies BrowserHistoryBridge;
-  vi.stubGlobal('window', { electronEmbeddedBrowser: { history: bridge } });
+  vi.stubGlobal('window', { location: new URL('file:///fixture/index.html#/libraries/602'), electronEmbeddedBrowser: { history: bridge } });
   return { ...bridge, emit: (reason: BrowserHistoryChange) => listeners.forEach(fn => fn(reason)) };
 }
 afterEach(() => {
@@ -115,11 +116,36 @@ it('confirms the displayed range snapshot, rejects late estimates, and closes th
   await act(async () => view.root.findByProps({ value: 'all', type: 'radio' }).props.onChange());
   await act(async () => { complete({ token: 'late-hour', count: 99 }); });
   const dialog = () => view.root.findByProps({ visible: true, title: 'Clear browsing history' });
-  expect(dialog().findByProps({ role: 'status' }).children).toEqual(['Clear 7 visits for “All time”?']);
+  expect(dialog().findByProps({ role: 'status' }).children).toEqual(['Clear 7 visits from this library’s history for “All time”?']);
   await act(async () => dialog().props.onOk());
   expect(bridge.clear).toHaveBeenCalledWith('all-snapshot');
   expect(feedback.toast.success).toHaveBeenCalledWith('Removed 2 visits');
   await act(async () => button('Clear browsing history').props.onClick());
   await act(async () => { bridge.emit('session'); });
   expect(view.root.findAllByProps({ visible: true })).toHaveLength(0);
+});
+
+it('releases the old history page when native scope changes before the new library route commits', async () => {
+  const bridge = fixture();
+  await act(async () => { view = create(render()); });
+  await act(async () => button('Clear browsing history').props.onClick());
+  bridge.list.mockResolvedValue({ rows: [other], nextCursor: null });
+  await act(async () => {
+    window.location.hash = '#/libraries/603';
+    bridge.emit('session');
+  });
+  expect(bridge.list).toHaveBeenCalledTimes(1);
+  expect(open()).toBeUndefined();
+  expect(view.root.findAllByProps({ visible: true })).toHaveLength(0);
+  await act(async () => view.update(render(true, 'en-US', 603)));
+  expect(open()!.props.title).toBe(other.url);
+  expect(search().props.value).toBe('');
+  await act(async () => {
+    window.location.hash = '#/libraries/602?restored=1';
+    bridge.list.mockResolvedValue(page);
+    bridge.emit('session');
+  });
+  expect(bridge.list).toHaveBeenCalledTimes(2);
+  await act(async () => view.update(render()));
+  expect(open()!.props.title).toBe(original.url);
 });

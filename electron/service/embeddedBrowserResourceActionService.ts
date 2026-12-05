@@ -1,9 +1,7 @@
 import {
   createEmbeddedBrowserResourceExtractScript,
-  createEmbeddedBrowserResourcePreviewScript,
   createEmbeddedBrowserResourceProbeActionScript,
   type EmbeddedBrowserExtractedResourcePayload,
-  type EmbeddedBrowserResourcePreviewPayload,
 } from './embeddedBrowserResourcePageBridge'
 
 type EmbeddedBrowserPageScriptExecutor = (
@@ -21,21 +19,6 @@ export async function runEmbeddedBrowserResourceProbeAction(
   }
   const result = await executeScript(
     createEmbeddedBrowserResourceProbeActionScript(action, normalizedResourceKey),
-  )
-  return Boolean(result)
-}
-
-export async function runEmbeddedBrowserResourcePreview(
-  executeScript: EmbeddedBrowserPageScriptExecutor,
-  payload: EmbeddedBrowserResourcePreviewPayload,
-  options?: { bufferedBase64?: string; closeLabel?: string; errorLabel?: string },
-) {
-  const normalizedUrl = String(payload.url || '').trim()
-  if (!normalizedUrl && !options?.bufferedBase64) {
-    return false
-  }
-  const result = await executeScript(
-    createEmbeddedBrowserResourcePreviewScript(payload, options),
   )
   return Boolean(result)
 }

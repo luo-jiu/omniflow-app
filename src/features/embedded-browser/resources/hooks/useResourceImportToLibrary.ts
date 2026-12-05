@@ -1,4 +1,7 @@
 import { useI18n } from '@/shared/i18n/react'
+import { API_CONFIG } from '@/config/api'
+import { auth } from '@/utils/auth'
+import { workspaceReleaseSignal } from '@/features/workspace-resource-release/dispose-markers'
 import { releaseAfterStagedUpload } from '../services/staged-upload-lifetime'
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react'
@@ -21,7 +24,15 @@ type FileWithPath = File & { path: string }
 
 type UseResourceImportToLibraryInput = {
   libraryId: number
+  isCurrentScope?: () => boolean
   onImportSuccess?: (payload: { parentId: number }) => Promise<void> | void
+}
+
+type StagedDelivery = {
+  isCurrent: () => boolean
+  onQueued?: () => void
+  onRetained?: () => Promise<boolean>
+  onSettled: (imported: boolean) => void
 }
 
 function toUploadFile(input: {
@@ -40,8 +51,11 @@ function toUploadFile(input: {
 export function useResourceImportToLibrary(input: UseResourceImportToLibraryInput) {
   const { t } = useI18n()
   const { toast: Toast } = useBrowserWindowFeedback();
-  const { libraryId, onImportSuccess } = input
+  const { libraryId, onImportSuccess, isCurrentScope } = input
   const [importingOutputPath, setImportingOutputPath] = React.useState<string | null>(null)
+  const toolOwner = React.useMemo(() => isCurrentScope ? {
+    token: auth.getToken(), backend: API_CONFIG.BASE_URL, lifetime: workspaceReleaseSignal(libraryId),
+  } : null, [isCurrentScope, libraryId])
 
   const createTaskTempImportDirectory = React.useCallback(async () => {
     return await createTempImportDirectory()
@@ -59,9 +73,17 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
     outputPath: string,
     targetFolder: { id: number; pathLabel: string; storageProvider?: string },
     stagingDirectory: string,
-    delivery?: { isCurrent: () => boolean; onSettled: (imported: boolean) => void },
+    delivery?: StagedDelivery,
   ) => {
     const normalizedOutputPath = String(outputPath || '').trim()
+    const lifetime = toolOwner?.lifetime ?? workspaceReleaseSignal(libraryId)
+    const sameOwner = () => !lifetime.aborted
+      && (!toolOwner || (Boolean(toolOwner.token) && toolOwner.backend === API_CONFIG.BASE_URL && auth.getToken() === toolOwner.token))
+      && (!delivery || delivery.isCurrent())
+    const assertOwner = () => {
+      if (!sameOwner()) throw new Error(t('media.tool.importCancelled'))
+    }
+    const canQueue = () => sameOwner() && (!isCurrentScope || isCurrentScope())
     const release = (imported: boolean) => {
       delivery?.onSettled(imported)
       void cleanupTaskTempImportDirectory(stagingDirectory)
@@ -70,6 +92,7 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
     setImportingOutputPath(normalizedOutputPath)
     try {
       if (!normalizedOutputPath) throw new Error(t('media.tool.outputMissing'))
+      if (!canQueue()) throw new Error(t('media.tool.importCancelled'))
       const fileInfo = await getTempImportFileInfo(normalizedOutputPath)
       const file = toUploadFile({
         name: fileInfo.name,
@@ -82,18 +105,28 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
         parentId: targetFolder.id,
         relativePath: fileInfo.name,
       })
-      if (delivery && !delivery.isCurrent()) throw new Error(t('media.tool.importCancelled'))
+      if (!canQueue()) throw new Error(t('media.tool.importCancelled'))
       const batch = uploadManager.createBatch([{
         ...createUploadTaskInput(file, target),
-        ...(targetFolder.storageProvider && { storageProvider: targetFolder.storageProvider, conflictPolicy: 'auto_rename' }),
+        storageProvider: targetFolder.storageProvider,
+        beforeStart: assertOwner,
+        beforeCommit: async () => assertOwner(),
+        strictParent: true,
+        conflictPolicy: 'auto_rename',
       }])
       queued = true
-      releaseAfterStagedUpload(uploadManager, batch.taskIds[0], release)
+      lifetime.addEventListener('abort', batch.cancelAll, { once: true })
+      releaseAfterStagedUpload(uploadManager, batch.taskIds[0], imported => {
+        lifetime.removeEventListener('abort', batch.cancelAll)
+        release(imported)
+      })
+      delivery?.onQueued?.()
       const terminal = await resolveUploadBatchTerminal(batch)
       if (terminal !== 'completed') {
         throw new Error(t(terminal === 'cancelled' ? 'media.tool.importCancelled' : 'media.tool.importRetry'))
       }
 
+      if (!canQueue()) return
       try {
         await onImportSuccess?.({ parentId: targetFolder.id })
       } catch (error: any) {
@@ -102,11 +135,12 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
       Toast.success(t('media.tool.imported'))
     } catch (error) {
       if (!queued && normalizedOutputPath) {
-        if (delivery && !delivery.isCurrent()) {
+        if (!canQueue()) {
           release(false)
           throw error
         }
         delivery?.onSettled(false)
+        await delivery?.onRetained?.().catch(() => false)
         const revealed = await revealStagedMediaOutput(normalizedOutputPath).catch(() => false)
         if (revealed) throw new Error(t('media.tool.importRetained', { path: normalizedOutputPath }))
       }
@@ -117,7 +151,7 @@ export function useResourceImportToLibrary(input: UseResourceImportToLibraryInpu
         current === normalizedOutputPath ? null : current
       ))
     }
-  }, [Toast, cleanupTaskTempImportDirectory, libraryId, onImportSuccess, t])
+  }, [Toast, cleanupTaskTempImportDirectory, isCurrentScope, libraryId, onImportSuccess, t, toolOwner])
 
   return {
     cleanupTaskTempImportDirectory,

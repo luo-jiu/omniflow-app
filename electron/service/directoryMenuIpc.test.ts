@@ -37,6 +37,7 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('./directoryMenuIcons', () => ({
+  getBrowserToolbarMenuIcon: (key: string) => ({ glyph: key }),
   getDirectoryMenuActionIcon: electron.getDirectoryMenuActionIcon,
   getDirectoryMenuArchiveIcon: electron.getDirectoryMenuArchiveIcon,
   getDirectoryMenuIcon: electron.getDirectoryMenuIcon,
@@ -523,8 +524,8 @@ describe('native directory context menu', () => {
     const first = open(anchor);
     expect(popup().window).toBe(child);
     const [history, settings] = menus[0].template;
-    expect(history).toMatchObject({ label: 'History', accelerator: platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H', registerAccelerator: false });
-    expect(settings.label).toBe('Browser settings');
+    expect(history).toMatchObject({ label: 'History', icon: { glyph: 'history' }, accelerator: platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H', registerAccelerator: false });
+    expect(settings).toMatchObject({ label: 'Browser settings', icon: { glyph: 'settings' } });
     itemClick(history);
     await expect(first).resolves.toEqual({ type: 'action', key: 'history' });
 

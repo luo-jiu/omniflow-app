@@ -3,6 +3,12 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
+import BrowserCaptureAside from './BrowserCaptureAside';
+import BrowserToolbarActions from './BrowserToolbarActions';
+import { RetainedToolWorkspaces } from '@/features/tool-workspace/retained-workspaces';
+import { releaseRetainedToolWorkspaces, useToolActivity } from '@/features/tool-workspace/retained-workspace-store';
+import ToolWorkspace from '@/features/tool-workspace';
+import { hlsWorkspaceKey } from '@/features/tool-workspace/types';
 import { createBrowserInternalTab, createBrowserTab } from './browser-tabs';
 
 // Only the native window/IPC and unrelated feature panels are replaced. The
@@ -20,7 +26,10 @@ vi.mock('@douyinfe/semi-icons', () => ({
   IconClose: () => null, IconPlus: () => null, IconGlobeStroke: () => null, IconMore: () => null,
 }));
 vi.mock('./BrowserBookmarkManagement', () => ({ default: () => null }));
-vi.mock('@/features/tool-workspace', () => ({ default: () => null }));
+vi.mock('@/features/tool-workspace', () => ({ default: function MockToolWorkspace(props: React.ComponentProps<typeof ToolWorkspace>) {
+  useToolActivity(Boolean(props.hlsWorkspace?.hlsRequests.length));
+  return null;
+} }));
 vi.mock('./BrowserCaptureAside', () => ({ default: () => null }));
 vi.mock('./BrowserWorkspaceDownloads', () => ({ default: () => null }));
 vi.mock('./AuxiliaryWorkspaceWindow', () => ({ AuxiliaryWindowShell: 'section' }));
@@ -32,6 +41,7 @@ let renderer: TestRenderer.ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  releaseRetainedToolWorkspaces();
   vi.unstubAllGlobals();
 });
 
@@ -83,4 +93,64 @@ it('opens a new-tab bookmark on the active detached page and hides the bar on we
   select(settings.id);
   expect(root.findByType('p').children).toEqual(['设置内容']);
   expect(bookmarkButtons()).toHaveLength(0);
+});
+
+it('keeps captured HLS sources when returning to the detached browser, and restores only their original warehouse on return', async () => {
+  const bridge = { onCredentialCaptured: () => () => {}, onCredentialAutoFilled: () => () => {},
+    deactivate: vi.fn(), activateTab: vi.fn(), openTab: vi.fn(), onStateChange: () => () => {}, onLibraryFileDropResult: () => () => {} };
+  vi.stubGlobal('window', { electronEmbeddedBrowser: bridge });
+  vi.stubGlobal('localStorage', { getItem: () => null, removeItem: vi.fn() });
+  const target = { document: { body: {} }, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as Window;
+  const tab = createBrowserTab();
+  const element = (libraryId: number) => <><RetainedToolWorkspaces /><AuxiliaryBrowserWindow target={target} windowId="aux" libraryId={libraryId} rootNodeId={null}
+    rail={{ tabs: [tab], activeId: tab.id, onSelect: vi.fn(), cacheOwnerKey: 'test', onClose: vi.fn(), onAdd: vi.fn(), onStart: vi.fn() }}
+    openedTabs={new Set()} normalizeUrl={value => value} onFileHandled={vi.fn()} onNavigate={vi.fn()}
+    bookmarkBar={{ bookmarks: [], getDisplayIcon: () => undefined, faviconCacheOwnerKey: 'test', reloadBookmarks: vi.fn(), invalidateDisplayIcon: vi.fn() }}
+    onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={null}
+    downloadPreferenceKey={null} onRefreshDirectory={vi.fn()} onRevealDownload={vi.fn()} /></>;
+  const doc = { createElement: () => ({ style: {}, remove: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), ownerDocument: { body: {} } }) };
+  vi.stubGlobal('document', doc);
+  await act(async () => { renderer = TestRenderer.create(element(3), { createNodeMock: node =>
+    node.props.className === 'workspace-pane active' ? { ownerDocument: doc, append: vi.fn() } : null }); });
+  const root = renderer!.root;
+  act(() => root.findByType(BrowserToolbarActions).props.onToggleCapture());
+  const source = (id: string, tabId = tab.id) => ({ resource: { id, tabId }, selection: { variantUrl: id + '/720' } });
+  const first = source('same'), second = source('second'), anotherTab = source('same', 'other-tab');
+  await act(async () => { root.findByType(BrowserCaptureAside).props.onOpenHlsDownloadWorkspace([first, second, first]); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const tool = root.findByType(ToolWorkspace);
+  const original = tool.props.hlsWorkspace.hlsRequests;
+  expect(original).toHaveLength(2);
+  expect(tool.props.hlsWorkspace.activeHlsKey).toBeNull();
+  act(() => tool.props.hlsWorkspace.onSelectHls(hlsWorkspaceKey(second.resource)));
+  expect(tool.props.hlsWorkspace.activeHlsKey).toBe(hlsWorkspaceKey(second.resource));
+
+  act(() => root.find(node => node.type === 'button' && node.findAllByProps({ name: 'back' }).length > 0).props.onClick());
+  expect(root.findByType(ToolWorkspace)).toBe(tool);
+  expect(tool.props.visible).toBe(false);
+  act(() => root.findByType(BrowserCaptureAside).props.onOpenHlsDownloadWorkspace([
+    { ...first, selection: { variantUrl: 'different' } }, anotherTab,
+  ]));
+  expect(root.findByType(ToolWorkspace)).toBe(tool);
+  expect(tool.props.visible).toBe(true);
+  expect(tool.props.hlsWorkspace.hlsRequests).toHaveLength(3);
+  expect(tool.props.hlsWorkspace.hlsRequests[0].resource).toBe(anotherTab.resource);
+  expect(tool.props.hlsWorkspace.hlsRequests[1]).toBe(original[0]);
+  expect(tool.props.hlsWorkspace.hlsRequests[2]).toBe(original[1]);
+  expect(tool.props.hlsWorkspace.activeHlsKey).toBe(hlsWorkspaceKey(second.resource));
+  act(() => tool.props.hlsWorkspace.onRemoveHls(hlsWorkspaceKey(second.resource)));
+  expect(tool.props.hlsWorkspace.activeHlsKey).toBeNull();
+  expect(tool.props.hlsWorkspace.hlsRequests.map((row: typeof first) => row.resource)).toEqual([anotherTab.resource, first.resource]);
+  act(() => root.find(node => node.type === 'button' && node.findAllByProps({ name: 'back' }).length > 0).props.onClick());
+  act(() => root.findByType(BrowserCaptureAside).props.onOpenHlsDownloadWorkspace([second]));
+  expect(tool.props.hlsWorkspace.hlsRequests[0].id).toBeGreaterThan(3);
+  expect(tool.props.hlsWorkspace.hlsRequests[0].resource).toBe(second.resource);
+  expect(tool.props.hlsWorkspace.activeHlsKey).toBeNull();
+  await act(async () => renderer!.update(element(4)));
+  expect(tool.props.visible).toBe(false);
+  expect(tool.props.libraryId).toBe(3);
+  await act(async () => renderer!.update(element(3)));
+  expect(tool.props.visible).toBe(true);
+  expect(root.findByType(ToolWorkspace)).toBe(tool);
+  expect(tool.props.hlsWorkspace.hlsRequests).toHaveLength(3);
 });

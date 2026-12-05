@@ -1,10 +1,9 @@
 import styled from 'styled-components'
-import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
 
 export const HlsWorkspace = styled.div`
   --hls-option-height: 28px;
   --hls-option-gap: 4px;
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -14,7 +13,7 @@ export const HlsWorkspace = styled.div`
   font-size: 13px;
   line-height: 1.45;
   .hls-content {
-    flex: 1;
+    flex: 1 0 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -22,13 +21,9 @@ export const HlsWorkspace = styled.div`
     container-type: inline-size;
   }
   .hls-overview {
-    ${workspaceScrollbarStyles}
     display: grid;
+    flex: none;
     gap: 8px;
-    min-height: 0;
-    max-height: 65%;
-    overflow: auto;
-    overscroll-behavior: contain;
   }
   .hls-divider {
     align-self: stretch;
@@ -93,7 +88,7 @@ export const HlsWorkspace = styled.div`
   .hls-actions .semi-button-content { white-space: normal; overflow-wrap: anywhere; }
   .hls-download-actions { flex: none; }
   .hls-title-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px 12px; }
-  .hls-fragment-progress, .hls-stage-progress {
+  .hls-fragment-progress {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -102,7 +97,7 @@ export const HlsWorkspace = styled.div`
     font-variant-numeric: tabular-nums;
   }
   .hls-progress { display: block; accent-color: var(--app-accent); width: 100%; min-width: 0; appearance: none; height: 5px; }
-  .hls-fragment-progress .hls-progress, .hls-stage-progress .hls-progress { flex: 1; }
+  .hls-fragment-progress .hls-progress { flex: 1; }
   .hls-task-body .hls-meta { margin: 0; }
   .hls-task-body :is(.hls-meta, .hls-properties, .hls-actions, .hls-log):empty { display: none; }
   .hls-progress::-webkit-progress-bar { background: var(--app-border); border-radius: 3px; }
@@ -115,6 +110,7 @@ export const HlsWorkspace = styled.div`
     order: 1;
     margin-inline: 6px 0;
   }
+  .hls-execution-details .hls-meta:empty { display: none; }
   .hls-advanced-body {
     display: grid;
     grid-template-columns: fit-content(36%) minmax(0, 1fr);
@@ -131,8 +127,20 @@ export const HlsWorkspace = styled.div`
     color: var(--app-text-secondary);
   }
   .hls-key-field { display: grid; align-content: start; min-width: 0; gap: var(--hls-option-gap); }
-  .hls-advanced-body > input, .hls-key-field > input { height: var(--hls-option-height); align-self: start; }
-  .hls-key-field .hls-actions button { min-height: var(--hls-option-height); }
+  .hls-key-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .hls-key-input { position: relative; flex: 1; min-width: 0; }
+  .hls-advanced-body > input, .hls-key-input input { height: var(--hls-option-height); }
+  .hls-key-input input { display: block; width: 100%; }
+  .hls-key-input:has(.hls-key-clear) input { padding-inline-end: var(--hls-option-height); }
+  .hls-key-clear {
+    position: absolute;
+    inset-block: 1px;
+    inset-inline-end: 1px;
+    width: calc(var(--hls-option-height) - 2px);
+    min-height: 0;
+    padding: 0;
+  }
+  .hls-key-verify { flex: none; height: var(--hls-option-height); padding: 0 10px; font-size: 12px; }
   .hls-log, .hls-properties { font-size: 12px; color: var(--app-text-secondary); }
   .hls-log { margin: var(--hls-option-gap) 0 0; padding: 0; list-style: none; }
   .hls-log li { min-height: var(--hls-option-height); align-content: center; }

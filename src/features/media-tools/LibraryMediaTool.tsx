@@ -1,3 +1,6 @@
+import { useToolActivity } from '@/features/tool-workspace/retained-workspace-store';
+import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
+import { mediaStartInput } from '../../../electron/service/embedded-browser/contracts/media-selection';
 import React from 'react';
 import { Button, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -21,6 +24,7 @@ import {
 } from '@/features/tool-workspace/styles';
 import {
   processLibraryMediaFile,
+  releaseMediaStart, reserveMediaStart,
   type LibraryMediaToolOperation,
 } from './services/media-tool.api';
 
@@ -125,7 +129,9 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
   const [picked, setPicked] = React.useState<{ library: number; requestId?: number; node: SelectedTreeNode } | null>(null);
   const [sourcePicker, setSourcePicker] = React.useState(false);
   const [ffmpegReady, setFfmpegReady] = React.useState(false);
-  const sourceNode = picked && picked.library === libraryId && picked.requestId === request?.id ? picked.node : request?.node ?? null;
+  const [dismissedId, setDismissedId] = React.useState<number>();
+  const visible = React.useContext(WorkspaceVisibilityContext);
+  const sourceNode = picked && picked.library === libraryId && picked.requestId === request?.id ? picked.node : request?.id !== dismissedId ? request?.node ?? null : null;
   const [runningOperation, setRunningOperation] = React.useState<LibraryMediaToolOperation | null>(null);
   const {
     saveTargetType, setSaveTargetType, internalDirectory, confirmDirectory, rememberedNodeId, restoringDirectory,
@@ -141,10 +147,19 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
     importOutputToLibrary,
   } = useResourceImportToLibrary({
     libraryId,
+    isCurrentScope,
     onImportSuccess: async ({ parentId }) => {
       await onRefreshDirectory?.(parentId);
     },
   });
+
+  const [completedSource, setCompletedSource] = React.useState<{ node: SelectedTreeNode; requestId?: number } | null>(null);
+  useToolActivity(Boolean(sourceNode || runningOperation),
+    sourceNode && completedSource?.node === sourceNode && completedSource.requestId === request?.id && !runningOperation ? () => {
+      setPicked(null);
+      setDismissedId(request?.id);
+      setCompletedSource(null);
+    } : undefined);
 
   const sourceName = sourceNode ? buildDisplayName(sourceNode) : '';
   const sourceIsVideo = isVideoNode(sourceNode);
@@ -212,9 +227,12 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
       return;
     }
 
+    setCompletedSource(null);
     setRunningOperation(operation);
     let tempOutputDirectory = '';
+    let startId: string | undefined;
     try {
+      startId = await reserveMediaStart({ libraryId, operation, inputs: [mediaStartInput({ source: 'library', name: sourceName })] });
       const storageProvider = saveTargetType === 'internal' ? await verifyStorageProvider() : undefined;
       const outputDirectoryPath = saveTargetType === 'internal'
         ? await createTaskTempImportDirectory()
@@ -224,6 +242,8 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
 
       const inputUrl = await getFileLink(sourceNode.id, sourceNode.libraryId || libraryId, 120);
       const result = await processLibraryMediaFile({
+        libraryId,
+        startId,
         inputFileName: sourceName,
         inputUrl,
         operation,
@@ -244,9 +264,11 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
           pathLabel: internalDirectory.pathLabel,
           storageProvider,
         }, stagingDirectory);
+        setCompletedSource({ node: sourceNode, requestId: request?.id });
         return;
       }
 
+      setCompletedSource({ node: sourceNode, requestId: request?.id });
       Toast.success(operation === 'extract-audio' ? t('media.tool.audioComplete') : t('media.tool.videoComplete'));
     } catch (error: any) {
       if (tempOutputDirectory) {
@@ -254,6 +276,7 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
       }
       Toast.error(error?.message || t('media.tool.failed'));
     } finally {
+      void releaseMediaStart(startId);
       setRunningOperation(null);
     }
   }, [
@@ -271,6 +294,7 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
     sourceIsVideo,
     sourceName,
     sourceNode,
+    request?.id,
     t,
   ]);
 
@@ -314,13 +338,13 @@ const LibraryMediaTool: React.FC<LibraryMediaToolProps> = ({
           </>}
         </ToolPanel>
       </WorkspaceBody>
-      <LibraryNodePickerModal displayMode="files" title={t('media.tool.pick')} libraryId={libraryId} visible={sourcePicker}
+      <LibraryNodePickerModal displayMode="files" title={t('media.tool.pick')} libraryId={libraryId} visible={visible && sourcePicker}
         selectionDisabledReason={({ node }) => isAudioNode(node) || isVideoNode(node) ? undefined : 'media.tool.needMedia'}
         onCancel={() => setSourcePicker(false)} onConfirm={({ node }) => {
           setPicked({ library: libraryId, requestId: request?.id, node: { ...node, key: String(node.id) } });
           setSourcePicker(false);
         }} />
-      {internalPickerVisible && !isLocalSaveTarget && <MediaDestinationPicker
+      {visible && internalPickerVisible && !isLocalSaveTarget && <MediaDestinationPicker
         key={libraryId}
         libraryId={libraryId}
         storage={storage}

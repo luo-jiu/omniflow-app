@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { StagedOutputLeaseStore } from './staged-output-lease'
 
@@ -12,6 +13,12 @@ async function createStore(now: () => number) {
     rootPath,
     store: new StagedOutputLeaseStore({ now, rootPath, ttlMs: 100 }),
   }
+}
+
+function exitedOwnerDirectory(root: string) {
+  const child = spawnSync(process.execPath, ['-e', ''], { timeout: 5_000 })
+  expect(child.status).toBe(0)
+  return path.join(root, `owned-output-${child.pid}-abc123`)
 }
 
 describe('StagedOutputLeaseStore', () => {
@@ -26,7 +33,8 @@ describe('StagedOutputLeaseStore', () => {
       })
       await writeFile(lease.path, 'payload')
 
-      expect(lease.path.startsWith(path.join(harness.rootPath, lease.leaseId))).toBe(true)
+      expect(path.dirname(path.dirname(lease.path))).toBe(harness.rootPath)
+      expect(path.basename(path.dirname(lease.path))).toMatch(new RegExp(`^owned-output-${process.pid}-[a-zA-Z0-9]{6}$`))
       expect(harness.store.resolvePath(lease.leaseId, 'other-task')).toBeNull()
       expect(harness.store.getSnapshot()[0]).toMatchObject({
         fileName: '.._video.mp4',
@@ -96,7 +104,7 @@ describe('StagedOutputLeaseStore', () => {
 
   it('quarantines orphaned lease directories without touching unknown entries', async () => {
     const harness = await createStore(() => 1_000)
-    const orphanPath = path.join(harness.rootPath, 'output-lease-crashed')
+    const orphanPath = exitedOwnerDirectory(harness.rootPath)
     const unknownPath = path.join(harness.rootPath, 'keep-me')
     try {
       await mkdir(orphanPath, { recursive: true })
@@ -114,7 +122,7 @@ describe('StagedOutputLeaseStore', () => {
 
   it('waits for startup quarantine before creating the first lease', async () => {
     const harness = await createStore(() => 1_000)
-    const orphanPath = path.join(harness.rootPath, 'output-lease-before-first-create')
+    const orphanPath = exitedOwnerDirectory(harness.rootPath)
     try {
       await mkdir(orphanPath, { recursive: true })
       await writeFile(path.join(orphanPath, 'payload'), 'crashed')
@@ -142,6 +150,36 @@ describe('StagedOutputLeaseStore', () => {
       await expect(harness.store.quarantineOrphaned()).rejects.toThrow('活动 lease')
     } finally {
       await rm(harness.rootPath, { force: true, recursive: true })
+    }
+  })
+
+  it('can create and release new output when startup cleanup hits a busy directory', async () => {
+    const harness = await createStore(() => 1_000)
+    try {
+      vi.spyOn(harness.store, 'quarantineOrphaned').mockRejectedValueOnce(new Error('busy'))
+      const lease = await harness.store.create({ ownerTaskId: 'new-task', purpose: 'library-delivery' })
+      await writeFile(lease.path, 'new')
+      await expect(harness.store.release(lease.leaseId)).resolves.toBe(true)
+      await expect(readdir(harness.rootPath)).resolves.toEqual([])
+    } finally {
+      await rm(harness.rootPath, { force: true, recursive: true })
+    }
+  })
+
+  it('retains a live controller’s lease during initialization of a second controller', async () => {
+    const harness = await createStore(() => 1_000)
+    const other = new StagedOutputLeaseStore({ rootPath: harness.rootPath })
+    try {
+      const input = { fileName: 'video.mp4', purpose: 'mse-snapshot', ownerTaskId: 'first-window' }
+      const live = await harness.store.create(input)
+      await writeFile(live.path, 'playing')
+      const second = await other.create({ ...input, fileName: '.', ownerTaskId: 'second-window' })
+      expect(second.metadata.fileName).toBe('output')
+      await other.dispose()
+      expect(await readFile(live.path, 'utf8')).toBe('playing')
+    } finally {
+      await harness.store.dispose()
+      await rm(harness.rootPath, { recursive: true, force: true })
     }
   })
 

@@ -1,8 +1,10 @@
 import path from 'node:path'
-import { access, mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
 import { resolveEmbeddedBrowserFfmpegPath } from './embeddedBrowserResourceMergeService'
 import { defaultFfmpegTaskExecutor } from './embedded-browser/processing/ffmpeg-executor'
+import { getDesktopMediaOutputStore } from './embedded-browser/processing/staged-output-lease'
+import { publishStagedOutput } from './embedded-browser/processing/staged-output-publisher'
 
 export type MediaToolOperation = 'extract-audio' | 'compress-video'
 
@@ -38,20 +40,6 @@ function deriveOutputFileName(inputFileName: string | undefined, operation: Medi
     return `${baseName}-audio.m4a`
   }
   return `${baseName}-compressed.mp4`
-}
-
-async function resolveUniqueOutputPath(outputDirectoryPath: string, fileName: string) {
-  const parsed = path.parse(fileName)
-  for (let index = 0; index < 1000; index += 1) {
-    const suffix = index === 0 ? '' : ` (${index})`
-    const candidate = path.join(outputDirectoryPath, `${parsed.name}${suffix}${parsed.ext}`)
-    try {
-      await access(candidate)
-    } catch {
-      return candidate
-    }
-  }
-  return path.join(outputDirectoryPath, `${parsed.name}-${Date.now()}${parsed.ext}`)
 }
 
 function buildMediaToolArgs(request: {
@@ -99,6 +87,8 @@ function buildMediaToolArgs(request: {
 
 export async function processMediaToolFile(
   request: MediaToolProcessFileRequest,
+  signal?: AbortSignal,
+  taskId: string = randomUUID(),
 ): Promise<MediaToolProcessFileResponse> {
   const inputUrl = String(request.inputUrl || '').trim()
   if (!inputUrl) {
@@ -116,29 +106,25 @@ export async function processMediaToolFile(
   const outputDirectoryPath = path.resolve(
     String(request.outputDirectoryPath || '').trim() || app.getPath('downloads'),
   )
-  await mkdir(outputDirectoryPath, { recursive: true })
-
-  const outputPath = await resolveUniqueOutputPath(
-    outputDirectoryPath,
-    deriveOutputFileName(request.inputFileName, request.operation),
-  )
-  const commandArgs = buildMediaToolArgs({
-    inputUrl,
-    operation: request.operation,
-    outputPath,
-  })
+  const fileName = deriveOutputFileName(request.inputFileName, request.operation)
+  const outputPath = path.join(outputDirectoryPath, fileName)
+  let commandArgs: string[] = []
 
   try {
-    await defaultFfmpegTaskExecutor.execute({
-      commandArgs,
-      ffmpegPath,
-      outputPath,
+    const published = await publishStagedOutput({
+      fileName, ownerTaskId: taskId, purpose: 'workspace-library-media', targetPath: outputPath, uniqueName: true,
+      store: getDesktopMediaOutputStore(app.getPath('userData')),
+      write: async stagedPath => {
+        commandArgs = buildMediaToolArgs({ inputUrl, operation: request.operation, outputPath: stagedPath })
+        await defaultFfmpegTaskExecutor.execute({ commandArgs, ffmpegPath, outputPath: stagedPath, signal })
+        signal?.throwIfAborted()
+      },
     })
     return {
       commandArgs,
       ffmpegPath,
       ok: true,
-      outputPath,
+      outputPath: published.outputPath,
     }
   } catch (error) {
     return {

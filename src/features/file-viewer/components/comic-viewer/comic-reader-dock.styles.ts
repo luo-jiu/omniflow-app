@@ -1,5 +1,5 @@
 import styled from 'styled-components';
-import { floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
+import { WorkspaceViewModeGroup } from '@/components/ui/workspace-view-mode-controls';
 
 export const ComicDockControls = styled.div`
   position: relative;
@@ -27,21 +27,14 @@ export const ComicScrollProgressRing = styled.svg`
   .comic-scroll-progress-fill { stroke: var(--app-accent); stroke-linecap: round; }
 `;
 
-export const ComicDockPanel = styled.div<{ $progress?: boolean }>`
-  ${floatingViewerDockSurfaceStyles}
+export const ComicDockPanel = styled(WorkspaceViewModeGroup)`
   position: absolute;
   right: calc(100% + 16px);
   top: 50%;
   transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  width: ${({ $progress }) => $progress ? 'min(220px, calc(100cqw - 84px))' : 'max-content'};
+  width: max-content;
   max-width: calc(100cqw - 84px);
-  padding: 8px;
-  border-radius: 16px;
-  background: var(--app-bg-popover);
+  box-shadow: inset 0 0 0 1px var(--app-border), var(--app-shadow);
   animation: comic-dock-reveal 140ms ease-out;
 
   &::after {
@@ -51,23 +44,11 @@ export const ComicDockPanel = styled.div<{ $progress?: boolean }>`
     top: calc(50% - 5px);
     width: 8px;
     height: 8px;
-    background: var(--app-bg-popover);
+    background: inherit;
     border-top: 1px solid var(--app-border);
     border-right: 1px solid var(--app-border);
     transform: rotate(45deg);
   }
-  .comic-progress-value { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .comic-progress-range { position: relative; flex: 1; min-width: 0; height: 20px; }
-  .comic-progress-track {
-    position: absolute; inset: 8.5px 0; border-radius: 999px;
-    background: var(--app-border-strong); overflow: hidden; pointer-events: none;
-  }
-  .comic-progress-track > span {
-    display: block; height: 100%; border-radius: inherit;
-    background: linear-gradient(90deg, var(--app-accent-active), var(--app-accent));
-  }
-  input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-  .comic-progress-range:has(input:focus-visible) { outline: 2px solid var(--app-focus-border); outline-offset: 2px; border-radius: 5px; }
   @keyframes comic-dock-reveal {
     from { opacity: 0; transform: translate(6px, -50%); }
     to { opacity: 1; transform: translate(0, -50%); }

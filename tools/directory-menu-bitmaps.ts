@@ -7,7 +7,7 @@ import {
   getDirectoryArchiveIconColor,
 } from '../src/shared/directory-menu';
 import {
-  DIRECTORY_MENU_ACTION_ICON_STROKE_WIDTH, DIRECTORY_MENU_ACTION_ICON_VIEW_BOX, DIRECTORY_MENU_ACTION_PAINT, DIRECTORY_MENU_ACTION_PATHS,
+  BROWSER_TOOLBAR_MENU_ICON_PATHS, DIRECTORY_MENU_ACTION_ICON_STROKE_WIDTH, DIRECTORY_MENU_ACTION_ICON_VIEW_BOX, DIRECTORY_MENU_ACTION_PAINT, DIRECTORY_MENU_ACTION_PATHS,
   type DirectoryMenuActionIcon,
 } from '../src/shared/directory-menu-action-icons';
 import { FILE_LABEL_PRESETS } from '../src/shared/file-label-presets';
@@ -56,6 +56,12 @@ export function directoryMenuBitmaps(): Plugin {
     load(id) {
       if (id !== '\0' + moduleId) return;
       const bitmaps: Record<string, string[]> = {};
+      for (const [key, paths] of Object.entries(BROWSER_TOOLBAR_MENU_ICON_PATHS)) {
+        for (const mode of ['light', 'dark'] as const) {
+          const stroke = mode === 'dark' ? 'white' : 'black';
+          bitmaps[`browser:${key}:${mode}`] = representations(actionIconSvg(paths, { fill: 'none', stroke }), DIRECTORY_MENU_ICON_SIZE);
+        }
+      }
       for (const [key, paths] of Object.entries(DIRECTORY_MENU_ACTION_PATHS)) {
         const paint = DIRECTORY_MENU_ACTION_PAINT[key as DirectoryMenuActionIcon];
         bitmaps[`action:${key}`] = representations(actionIconSvg(paths, paint), DIRECTORY_MENU_ICON_SIZE);

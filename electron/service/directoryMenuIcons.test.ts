@@ -24,10 +24,43 @@ import { DIRECTORY_MENU_FOLDER_ICONS, DIRECTORY_MENU_ICON_THEMES, getDirectoryAr
 import { FILE_LABEL_PRESETS } from '../../src/shared/file-label-presets';
 import { FILE_LABEL_SWATCH_SIZE, getFileLabelSwatchColors } from '../../src/shared/file-label-swatch';
 import {
-  getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
+  getBrowserToolbarMenuIcon, getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
 } from './directoryMenuIcons';
 
 describe('native directory menu icons', () => {
+  it('uses contrasting browser menu artwork when the platform cannot tint templates', async () => {
+    const platform = process.platform;
+    const wasDark = theme.shouldUseDarkColors;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      for (const icon of ['history', 'settings'] as const) {
+        for (const dark of [false, true]) {
+          theme.shouldUseDarkColors = dark;
+          const image = getBrowserToolbarMenuIcon(icon) as unknown as {
+            representations: AddRepresentationOptions[];
+            setTemplateImage: ReturnType<typeof vi.fn>;
+          };
+          expect(image.setTemplateImage).not.toHaveBeenCalled();
+          expect(image.representations.map(rep => rep.scaleFactor)).toEqual([1, 2]);
+          for (const { buffer, scaleFactor = 1 } of image.representations) {
+            const bitmap = await loadImage(buffer!);
+            expect([bitmap.width, bitmap.height]).toEqual([16 * scaleFactor, 16 * scaleFactor]);
+            const context = createCanvas(bitmap.width, bitmap.height).getContext('2d');
+            context.drawImage(bitmap, 0, 0);
+            const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+            const opaque = pixels.findIndex((value, index) => index % 4 === 3 && value === 255);
+            expect(opaque).toBeGreaterThan(3);
+            expect(pixels[opaque - 1]).toBe(dark ? 255 : 0);
+            expect(pixels[3]).toBe(0);
+          }
+        }
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      theme.shouldUseDarkColors = wasDark;
+    }
+  });
+
   it('rasterizes a custom label into its own color and outline without an opaque background', () => {
     const color = '#D0A0B0';
     const { buffer, options } = getFileLabelMenuIcon({ color }, false) as unknown as {

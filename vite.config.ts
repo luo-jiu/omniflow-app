@@ -193,7 +193,7 @@ export default defineConfig(({ mode, command }) => {
     strictPort: true,
     headers: {
       'Content-Security-Policy':
-        `default-src 'self'; connect-src 'self' ${connectSources}; img-src 'self' data: blob: omniflow-preview: http://*:*; media-src 'self' data: blob: http://*:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';`
+        `default-src 'self'; connect-src 'self' ${connectSources}; img-src 'self' data: blob: omniflow-preview: http: https:; media-src 'self' data: blob: http: https:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';`
     }
   },
 }

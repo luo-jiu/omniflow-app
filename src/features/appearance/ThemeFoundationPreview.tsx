@@ -4,6 +4,7 @@ import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { Button, Checkbox, Switch } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { CompactSelect } from '@/components/ui/compact-select';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { ResourceLabel } from '@/components/business/resource-label';
 import ContextMenu from '@/components/ui/context-menu';
 import {
@@ -169,17 +170,20 @@ export default function ThemeFoundationPreview({ embedded = false, onBack }: The
         <ThemeButton onClick={restore} disabled={!activePreview.current || controls.phase !== 'preview'}>{t('shell.themePreview.restore')}</ThemeButton>
       </Header>
       <Toolbar $surface="panel" aria-label={t('shell.themePreview.toolbar')}>
-        <ControlGroup role="group" aria-label={t('shell.themePreview.previewPalette')}>
+        <ControlGroup>
           <ThemeText $tone="secondary">{t('shell.themePreview.palette')}</ThemeText>
-          {BUILT_IN_COLOR_THEMES.map(theme => <ThemeSelectableButton key={theme.id}
-            data-selected={controls.selection.colorThemeId === theme.id} aria-pressed={controls.selection.colorThemeId === theme.id}
-            onClick={() => preview({ colorThemeId: theme.id })}>{t(theme.nameKey)}</ThemeSelectableButton>)}
+          <SegmentedControl role="group" aria-label={t('shell.themePreview.previewPalette')}>
+            {BUILT_IN_COLOR_THEMES.map(theme => <TextSegmentButton key={theme.id}
+              aria-pressed={controls.selection.colorThemeId === theme.id}
+              onClick={() => preview({ colorThemeId: theme.id })}>{t(theme.nameKey)}</TextSegmentButton>)}
+          </SegmentedControl>
         </ControlGroup>
-        <ControlGroup role="group" aria-label={t('shell.themePreview.previewMode')}>
+        <ControlGroup>
           <ThemeText $tone="secondary">{t('shell.themePreview.mode')}</ThemeText>
-          {modes.map(({ mode, label }) => <ThemeSelectableButton key={mode}
-            data-selected={controls.selection.mode === mode} aria-pressed={controls.selection.mode === mode}
-            onClick={() => preview({ mode })}>{t(label)}</ThemeSelectableButton>)}
+          <SegmentedControl role="group" aria-label={t('shell.themePreview.previewMode')}>
+            {modes.map(({ mode, label }) => <TextSegmentButton key={mode} aria-pressed={controls.selection.mode === mode}
+              onClick={() => preview({ mode })}>{t(label)}</TextSegmentButton>)}
+          </SegmentedControl>
         </ControlGroup>
       </Toolbar>
       {error && <ErrorText role="alert">{t('shell.themePreview.error')}</ErrorText>}

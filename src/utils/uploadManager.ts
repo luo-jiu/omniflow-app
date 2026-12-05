@@ -11,6 +11,7 @@ import {
 } from '@/modules/upload-center/engine/upload-manager';
 
 const defaultExecutor: UploadTaskExecutor = async (payload: UploadTaskExecutorPayload) => {
+  payload.input.beforeStart?.();
   const filePath = (payload.input.file as unknown as { path?: string }).path;
   if (!filePath) {
     throw new Error('未获取到上传文件的本地路径，无法直传 MinIO');
@@ -24,6 +25,7 @@ const defaultExecutor: UploadTaskExecutor = async (payload: UploadTaskExecutorPa
     contentType: file.type || undefined,
     libraryId: payload.input.libraryId,
     parentId: payload.input.parentId,
+    strictParent: payload.input.strictParent,
     storageProvider: payload.input.storageProvider,
     conflictPolicy: payload.input.conflictPolicy,
     beforeCommit: payload.input.beforeCommit,

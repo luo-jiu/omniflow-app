@@ -1,6 +1,7 @@
 import { net, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import type { PreferenceSession, PreferenceSnapshot, PreferenceSaveResult } from '../../src/shared/account-preference-bridge';
 import { isAppLocale } from '../../src/shared/i18n/locale';
+import { workspaceLibraryId } from './workspaceLibraryRoute';
 import { mergeUserPreferencesIntoExt, readRawUserLanguage, type UserPreferences } from '../../src/shared/user-preferences';
 
 type Listener = (snapshot: PreferenceSnapshot) => void;
@@ -162,6 +163,7 @@ export function bindAccountPreferences(
   preferences: ReturnType<typeof createAccountPreferenceCoordinator>,
   history?: {
     bind: (owner: Electron.WebContents, session: PreferenceSession | null) => void;
+    setLibrary: (owner: Electron.WebContents, libraryId: number | null) => void;
     release: (owner: Electron.WebContents) => void;
   },
 ) {
@@ -177,7 +179,14 @@ export function bindAccountPreferences(
   window.once('closed', releaseDocument);
   contents.on('render-process-gone', releaseDocument);
   contents.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) releaseDocument();
+    if (!event.isMainFrame) return;
+    if (!event.isSameDocument) releaseDocument();
+    else if (boundSession && workspaceLibraryId(event.url) !== workspaceLibraryId(contents.mainFrame.url)) {
+      history?.setLibrary(contents, null);
+    }
+  });
+  contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame && boundSession) history?.setLibrary(contents, workspaceLibraryId(url));
   });
   contents.ipc.handle('account-preferences:bind', (event, session: unknown) => {
     if (!trusted(event)) return null;

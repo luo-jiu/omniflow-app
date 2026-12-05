@@ -1,4 +1,7 @@
 import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import type { EmbeddedBrowserHlsManifest } from '../../../../../electron/service/embedded-browser/contracts/hls'
+import type { EmbeddedBrowserMpdManifest } from './embedded-browser-mpd-manifest'
+import { resolveNodeFileIdentity } from '@/features/file-identity';
 import type { MessageKey } from '@/shared/i18n'
 import type { EmbeddedBrowserCapturedResource } from '../types'
 
@@ -14,7 +17,7 @@ export type EmbeddedBrowserMergeableResourcePair = {
   video: EmbeddedBrowserCapturedResource
 }
 
-export function isPageContextManagedResource(resource: EmbeddedBrowserCapturedResource) {
+export function isPageContextManagedResource(resource: Pick<EmbeddedBrowserCapturedResource, 'source'>) {
   return resource.source === 'probe'
 }
 
@@ -29,15 +32,16 @@ export function isTransportStreamResource(resource: EmbeddedBrowserCapturedResou
     || /\.ts$/i.test(resource.url.split(/[?#]/, 1)[0])
 }
 
-export function isPreviewableResource(resource: EmbeddedBrowserCapturedResource) {
-  if (isMseCapturedResource(resource)) {
-    return true
-  }
-  if (resource.kind === 'media' || resource.kind === 'subtitle') {
-    return true
-  }
-  const mimeType = String(resource.mimeType || '').toLowerCase()
-  return mimeType.startsWith('video/') || mimeType.startsWith('audio/')
+export function getCapturedPreviewKind(resource: EmbeddedBrowserCapturedResource): 'audio' | 'video' | 'image' | 'subtitle' | undefined {
+  if (resource.kind === 'manifest' || resource.kind === 'key') return undefined
+  if (resource.kind === 'subtitle') return 'subtitle'
+  const role = getCapturedTrackRole(resource)
+  if (role) return role
+  if (resource.kind === 'image') return 'image'
+  const type = resolveNodeFileIdentity({ name: resource.name, ext: resource.ext, mimeType: resource.mimeType }).previewKind
+  if (resource.kind === 'media') return type === 'audio' ? 'audio' : 'video'
+  if (type === 'audio' || type === 'video' || type === 'image') return type
+  return undefined
 }
 
 function isManifestResource(resource: EmbeddedBrowserCapturedResource) {
@@ -49,8 +53,33 @@ function isManifestResource(resource: EmbeddedBrowserCapturedResource) {
 function namedVideoHeight(resource: EmbeddedBrowserCapturedResource) {
   const path = resource.url.split(/[?#]/, 1)[0].replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '')
   const label = (resource.name || '') + '/' + path
-  const match = label.match(/(?:^|[/._ -])(?:\d{2,5}x(\d{3,4})|(\d{3,4})p(?:\d{2})?)(?=$|[/._ -])/i)
-  return match ? Number(match[1] || match[2]) : 0
+  const match = label.match(/(?:^|[/._ -])(?:(\d{2,5})x(\d{2,5})|(\d{3,4})p(?:\d{2})?)(?=$|[/._ -])/i)
+  if (!match) return 0
+  return match[3] ? Number(match[3]) : Math.min(Number(match[1]), Number(match[2]))
+}
+
+export type CapturedManifestInspection =
+  | { type: 'hls'; manifest: EmbeddedBrowserHlsManifest }
+  | { type: 'mpd'; manifest: EmbeddedBrowserMpdManifest }
+  | { type: 'failed' }
+
+export function capturedVideoQuality(resource: EmbeddedBrowserCapturedResource, inspection?: CapturedManifestInspection, previewHeight?: number) {
+  const levels = new Set<number>()
+  if (inspection?.type === 'hls') {
+    for (const variant of inspection.manifest.variants) {
+      const size = /^(\d+)x(\d+)$/i.exec(variant.resolution || '')
+      if (size) {
+        const shortSide = Math.min(Number(size[1]), Number(size[2]))
+        if (shortSide > 0) levels.add(shortSide)
+      }
+    }
+  } else if (inspection?.type === 'mpd') {
+    for (const { contentType, width, height } of inspection.manifest.representations) {
+      if (contentType === 'video' && height && height > 0) levels.add(width && width > 0 ? Math.min(width, height) : height)
+    }
+  }
+  const highest = levels.size ? Math.max(...levels) : previewHeight || namedVideoHeight(resource)
+  return highest ? highest + 'p' + (levels.size > 1 ? '…' : '') : undefined
 }
 
 function isKeyResource(resource: EmbeddedBrowserCapturedResource) {

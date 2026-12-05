@@ -38,10 +38,10 @@ describe('media tool ffmpeg output handoff', () => {
   it('returns success only after a non-empty output exists', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-media-tool-success-test-'))
     const outputPath = path.join(directory, 'clip-audio.m4a')
-    spawnMock.mockImplementation(() => {
+    spawnMock.mockImplementation((_command: string, args: string[]) => {
       const child = createFakeFfmpegChild()
       queueMicrotask(() => {
-        void writeFile(outputPath, Buffer.from('encoded-output')).then(() => child.emit('exit', 0))
+        void writeFile(args[args.length - 1], Buffer.from('encoded-output')).then(() => child.emit('exit', 0))
       })
       return child
     })
@@ -68,10 +68,10 @@ describe('media tool ffmpeg output handoff', () => {
   it('returns failure and removes partial output on ffmpeg failure', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-media-tool-failure-test-'))
     const outputPath = path.join(directory, 'clip-compressed.mp4')
-    spawnMock.mockImplementation(() => {
+    spawnMock.mockImplementation((_command: string, args: string[]) => {
       const child = createFakeFfmpegChild()
       queueMicrotask(() => {
-        void writeFile(outputPath, Buffer.from('partial-output')).then(() => {
+        void writeFile(args[args.length - 1], Buffer.from('partial-output')).then(() => {
           child.stderr.emit('data', 'invalid media')
           child.emit('exit', 1)
         })
@@ -94,6 +94,25 @@ describe('media tool ffmpeg output handoff', () => {
         outputPath,
       })
       await expect(readFile(outputPath)).rejects.toThrow()
+    } finally {
+      await rm(directory, { force: true, recursive: true })
+    }
+  })
+
+  it('publishes concurrent exports with the same name independently', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-media-concurrent-'))
+    const urls = ['https://a.test/clip', 'https://b.test/clip']
+    spawnMock.mockImplementation((_command: string, args: string[]) => {
+      const child = createFakeFfmpegChild()
+      void writeFile(args[args.length - 1], args[args.indexOf('-i') + 1]).then(() => child.emit('exit', 0))
+      return child
+    })
+    try {
+      const results = await Promise.all(urls.map(inputUrl => processMediaToolFile({
+        ffmpegPath: process.execPath, inputFileName: 'clip.mp4', operation: 'extract-audio', outputDirectoryPath: directory, inputUrl,
+      })))
+      expect(results.map(result => path.basename(result.outputPath!)).sort()).toEqual(['clip-audio (1).m4a', 'clip-audio.m4a'])
+      expect(await Promise.all(results.map(result => readFile(result.outputPath!, 'utf8')))).toEqual(urls)
     } finally {
       await rm(directory, { force: true, recursive: true })
     }

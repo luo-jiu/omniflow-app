@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { stripedListFillerStyles, stripedListPanelTableStyles } from '@/components/ui/striped-list-styles';
+import { listSelectionCheckboxStyles, stripedListFillerStyles, stripedListPanelTableStyles } from '@/components/ui/striped-list-styles';
 import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
 import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { fileNodeIconStyles } from '@/features/file-explorer/utils/file-node-icon-styles';
@@ -25,7 +25,8 @@ const ResourceTable = styled.div`
   --striped-list-row-height: 28px;
   border-color: var(--app-border-strong);
   flex: 1;
-  min-height: 56px;
+  contain: size;
+  min-height: calc(30px + 10 * var(--striped-list-row-height));
   display: flex;
   flex-direction: column;
   table { flex: none; table-layout: fixed; }
@@ -56,46 +57,8 @@ const ResourceTable = styled.div`
   }
   .name-label:has(input:disabled) { cursor: default; }
   .name-label input {
-    appearance: none;
-    display: grid;
-    place-items: center;
-    flex: none;
-    box-sizing: border-box;
-    margin: 0;
+    ${listSelectionCheckboxStyles}
     margin-inline-end: 3px;
-    width: 13px;
-    height: 13px;
-    border: 1px solid var(--app-text-muted);
-    border-radius: 50%;
-    background: transparent;
-    cursor: inherit;
-  }
-  .name-label input:focus-visible {
-    outline: 2px solid var(--app-focus-border, var(--app-accent));
-    outline-offset: 3px;
-  }
-  .name-label input:checked, .name-label input:indeterminate {
-    border-color: var(--app-accent);
-    background: var(--app-accent);
-    color: var(--app-accent-foreground);
-  }
-  .name-label input:checked::before {
-    content: '';
-    box-sizing: border-box;
-    width: 7px;
-    height: 4px;
-    border-left: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
-    transform: translateY(-1px) rotate(-45deg);
-  }
-  .name-label input:indeterminate::before {
-    content: '';
-    width: 6px;
-    border-bottom: 2px solid currentColor;
-  }
-  .name-label input:disabled {
-    border-color: var(--app-text-disabled);
-    opacity: 0.5;
   }
   .name-text { min-width: 0; }
   .filename { display: block; overflow: hidden; text-overflow: ellipsis; }

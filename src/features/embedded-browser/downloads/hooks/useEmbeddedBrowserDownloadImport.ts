@@ -1,7 +1,8 @@
 import React from 'react';
+import { loadLibraryDetailWorkspaceState } from '@/features/library-workspace/workspace-state';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { capturedOutputWorkflowCoordinator as downloads } from '../../workflows/captured-output-workflow-coordinator';
-import type { BrowserDownloadTarget, EmbeddedBrowserDownloadEvent, LibraryFolderEntry } from '../types';
+import { downloadBelongsToLibrary, type BrowserDownloadTarget, type EmbeddedBrowserDownloadEvent, type LibraryFolderEntry } from '../types';
 
 interface Options {
   onImportSuccess?: (payload: {
@@ -11,7 +12,9 @@ interface Options {
 }
 
 export function useEmbeddedBrowserDownloadImport(libraryId: number, options?: Options) {
-  const items = React.useSyncExternalStore(downloads.subscribe, downloads.getSnapshot, downloads.getSnapshot);
+  const allItems = React.useSyncExternalStore(downloads.subscribe, downloads.getSnapshot, downloads.getSnapshot);
+  const tabIds = React.useMemo(() => new Set(loadLibraryDetailWorkspaceState(`library:${libraryId}`).browserTabs.map(tab => tab.id)), [libraryId]);
+  const items = React.useMemo(() => allItems.filter(row => downloadBelongsToLibrary(row, libraryId, tabIds)), [allItems, libraryId, tabIds]);
   const onImportSuccess = options?.onImportSuccess;
   React.useEffect(() => downloads.subscribeImports(row => {
     if (row.target?.libraryId !== libraryId || !onImportSuccess) return;
@@ -29,6 +32,7 @@ export function useEmbeddedBrowserDownloadImport(libraryId: number, options?: Op
     cancelDownload: downloads.cancelDownload,
     discard: downloads.discard,
     retryImport: downloads.retryImport,
+    retryCapture: downloads.retryCapture,
     saveToDesktop: downloads.saveToDesktop,
   };
 }

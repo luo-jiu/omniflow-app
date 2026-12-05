@@ -9,7 +9,7 @@ export const FragmentSection = styled.section`
   min-width: 0;
   min-height: 0;
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: 8px;
   container-type: inline-size;
@@ -30,12 +30,14 @@ export const FragmentTablePanel = styled.div`
   ${fileNodeIconStyles}
   ${focusVisibleStyles}
   --striped-list-row-height: 28px;
-  min-height: 0;
-  flex: 1;
+  --fragment-min-height: calc(30px + 12 * var(--striped-list-row-height));
+  box-sizing: border-box;
+  min-height: var(--fragment-min-height);
+  max-height: max(var(--fragment-min-height), 85dvh);
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   border-color: var(--app-border-strong);
-  overscroll-behavior: contain;
   scroll-padding-block-start: 28px;
   overflow-anchor: none;
 

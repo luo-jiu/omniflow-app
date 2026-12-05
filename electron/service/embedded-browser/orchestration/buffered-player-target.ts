@@ -13,9 +13,11 @@ export type BufferedPlayerRequest = 'observe' | 'pick' | 'cancel' | 'restart' | 
 // control across sibling frames, including cross-origin frames.
 export class BufferedPlayerTarget {
   private owner: { id: string; installedAt: number } | null = null
-  private status: PlayerTargetStatus = 'idle'
+  private status: PlayerTargetStatus
   private queue = Promise.resolve()
   private disposed = false
+
+  constructor(initialStatus: 'idle' | 'released' = 'idle') { this.status = initialStatus }
 
   serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.queue.then(operation)
@@ -60,7 +62,7 @@ export class BufferedPlayerTarget {
     if (this.status === 'released' && request !== 'enable' && request !== 'restart') return result()
     if (request === 'enable' && this.status === 'released') this.status = 'idle'
     if (!automatic && this.status !== 'picking' && request !== 'restart') return result()
-    if (this.status !== 'picking' && frames.some(frame => frame.state.playerCandidatesPending)) {
+    if (count < 2 && this.status !== 'picking' && frames.some(frame => frame.state.playerCandidatesPending)) {
       this.status = 'waiting'
       return result()
     }

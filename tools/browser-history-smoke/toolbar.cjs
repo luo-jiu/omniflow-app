@@ -29,10 +29,12 @@ function toolbarActions({ js, key, click, nativeClick, until, directory }) {
     const originalPopup = Menu.prototype.popup;
     let closed = false;
     let opened = false;
+    let iconBitmaps;
     Menu.prototype.popup = function (options) {
       assert.equal(options.window, owner, 'menu belongs to initiating window');
       assert.deepEqual(this.items.map(item => item.label), labels);
       assert.equal(this.items[0].accelerator, process.platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H');
+      iconBitmaps = this.items.map(({ icon }) => icon && !icon.isEmpty() ? icon.toBitmap() : undefined);
       const item = this.items[action === 'history' ? 0 : 1];
       assert.ok(item.enabled);
       opened = true;
@@ -55,6 +57,10 @@ function toolbarActions({ js, key, click, nativeClick, until, directory }) {
       } else if (native) await nativeClick(owner, moreButton);
       else await click(wc, moreButton);
       await until('native browser menu selected ' + action, () => opened && closed);
+      for (const [index, bitmap] of iconBitmaps.entries()) {
+        assert.ok(bitmap?.some((value, offset) => offset % 4 === 3 && value > 0), labels[index] + ' has a visible menu icon');
+      }
+      assert.ok(!iconBitmaps[0].equals(iconBitmaps[1]), 'History and Browser settings have distinct menu icons');
       await until('selected ' + action + ' in initiating window', () => js(wc,
         'document.querySelector(".browser-tab-btn.active")?.dataset.workspaceTabId?.startsWith(' + JSON.stringify('browser-internal:' + action + ':') + ')'));
       // AppKit finishes tracking after it dispatches the selected command.

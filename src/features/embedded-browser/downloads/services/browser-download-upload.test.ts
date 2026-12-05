@@ -9,7 +9,7 @@ const download = {
   downloadId: 'abc', fileName: 'test.mp4', receivedBytes: 1234, totalBytes: 0, state: 'completed' as const,
   tempPath: '/tmp/abc', url: 'https://test.invalid',
 };
-const target = { libraryId: 12, id: 27, name: '视频', pathLabel: '视频' };
+const target = { libraryId: 12, id: 27, name: '视频', pathLabel: '视频', storageProvider: 'selected-store' };
 
 function deliver(result: Partial<UploadResult>) {
   vi.mocked(uploadManager.createBatch).mockReturnValue({
@@ -24,7 +24,7 @@ describe('browser download upload', () => {
     await expect(deliver({ taskStatus: 'success', value: { id: 34 } })).resolves.toEqual({ status: 'imported', nodeId: 34 });
     expect(uploadManager.createBatch).toHaveBeenCalledWith([expect.objectContaining({
       file: expect.objectContaining({ path: '/tmp/abc', size: 1234 }),
-      parentId: 27, libraryId: 12, conflictPolicy: 'auto_rename', retryInUploadCenter: false,
+      parentId: 27, libraryId: 12, storageProvider: 'selected-store', conflictPolicy: 'auto_rename', retryInUploadCenter: false,
     })], expect.anything());
   });
   it.each([

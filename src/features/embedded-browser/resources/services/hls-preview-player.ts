@@ -93,7 +93,6 @@ export function mountPreview(input: {
         player.startLevel = index
       }
       player.startLoad(-1)
-      void video.play().catch(() => {})
     })
     player.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_, { audioTracks }) => {
       const index = audioTracks.findIndex(track => selection.audioRenditionUrl && track.url === selection.audioRenditionUrl)

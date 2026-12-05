@@ -1,10 +1,3 @@
-export type EmbeddedBrowserResourcePreviewPayload = {
-  mimeType?: string
-  streamType?: 'audio' | 'video'
-  title?: string
-  url: string
-}
-
 export type EmbeddedBrowserExtractedResourcePayload = {
   spoolRevision?: number
   spoolBytes?: number
@@ -33,13 +26,12 @@ export function createEmbeddedBrowserResourceProbeActionScript(
   `
 }
 
-export function createEmbeddedBrowserResourcePreviewScript(
-  payload: EmbeddedBrowserResourcePreviewPayload,
-  options?: { bufferedBase64?: string; closeLabel?: string; errorLabel?: string },
+export function createBufferedTrackPreviewScript(
+  { base64, fileName, mimeType, streamType }: EmbeddedBrowserExtractedResourcePayload,
+  labels: { closeLabel: string; errorLabel: string },
 ) {
   return `
     (() => {
-      const preview = ${JSON.stringify(payload)}
       const overlayId = '__omniflow_embedded_browser_resource_preview__'
       const previous = document.getElementById(overlayId)
       if (previous) {
@@ -52,10 +44,8 @@ export function createEmbeddedBrowserResourcePreviewScript(
         return false
       }
 
-      const mimeType = String(preview.mimeType || '').toLowerCase()
-      const streamType = preview.streamType === 'audio' || mimeType.startsWith('audio/')
-        ? 'audio'
-        : 'video'
+      const mimeType = ${JSON.stringify(mimeType || '')}
+      const streamType = ${JSON.stringify(streamType === 'audio' || mimeType?.toLowerCase().startsWith('audio/') ? 'audio' : 'video')}
 
       const overlay = document.createElement('div')
       overlay.id = overlayId
@@ -88,7 +78,7 @@ export function createEmbeddedBrowserResourcePreviewScript(
       header.style.gap = '12px'
 
       const title = document.createElement('div')
-      title.textContent = preview.title || ''
+      title.textContent = ${JSON.stringify(fileName)}
       title.style.color = '#e2e8f0'
       title.style.fontSize = '14px'
       title.style.fontWeight = '600'
@@ -97,7 +87,7 @@ export function createEmbeddedBrowserResourcePreviewScript(
 
       const close = document.createElement('button')
       close.type = 'button'
-      close.textContent = ${JSON.stringify(options?.closeLabel || '×')}
+      close.textContent = ${JSON.stringify(labels.closeLabel)}
       close.style.border = '1px solid rgba(148, 163, 184, 0.28)'
       close.style.background = 'transparent'
       close.style.color = '#cbd5e1'
@@ -110,16 +100,15 @@ export function createEmbeddedBrowserResourcePreviewScript(
       media.controls = true
       media.autoplay = true
       media.preload = 'auto'
-      const bufferedBase64 = ${JSON.stringify(options?.bufferedBase64 || '')}
-      const playbackUrl = bufferedBase64 ? URL.createObjectURL(new Blob([
-        Uint8Array.from(atob(bufferedBase64), character => character.charCodeAt(0))
-      ], { type: mimeType })) : preview.url
+      const playbackUrl = URL.createObjectURL(new Blob([
+        Uint8Array.from(atob(${JSON.stringify(base64)}), character => character.charCodeAt(0))
+      ], { type: mimeType }))
       media.src = playbackUrl
       const dismiss = () => {
         media.pause()
         media.removeAttribute('src')
         media.load()
-        if (bufferedBase64) URL.revokeObjectURL(playbackUrl)
+        URL.revokeObjectURL(playbackUrl)
         overlay.remove()
       }
       close.addEventListener('click', dismiss)
@@ -135,7 +124,6 @@ export function createEmbeddedBrowserResourcePreviewScript(
       }
 
       const meta = document.createElement('div')
-      meta.textContent = preview.url
       meta.style.color = 'rgba(191, 219, 254, 0.78)'
       meta.style.fontSize = '12px'
       meta.style.lineHeight = '1.6'
@@ -149,8 +137,7 @@ export function createEmbeddedBrowserResourcePreviewScript(
 
       panel.appendChild(header)
       panel.appendChild(media)
-      if (preview.url) panel.appendChild(meta)
-      const errorLabel = ${JSON.stringify(options?.errorLabel || '')}
+      const errorLabel = ${JSON.stringify(labels.errorLabel)}
       media.addEventListener('error', () => {
         if (!errorLabel || !overlay.isConnected) return
         meta.textContent = errorLabel

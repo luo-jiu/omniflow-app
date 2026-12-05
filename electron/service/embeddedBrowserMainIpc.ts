@@ -1,7 +1,10 @@
+import type { CapturedMediaPreviewBridge } from './embedded-browser/processing/captured-media-preview'
 import type { HlsPreviewBridge } from './embedded-browser/contracts/hls-preview'
 import type { HlsSelectionInspection } from './embedded-browser/contracts/hls'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { ipcMain } from 'electron'
+import { consumeWorkspaceMediaStart } from './embedded-browser/processing/workspace-media-tasks'
+import { mediaStartInput } from './embedded-browser/contracts/media-selection'
 import { CAPTURE_FEATURES, type BufferedLibraryBridge, type CaptureFeature } from './embedded-browser/contracts/captured-resource'
 import type {
   EmbeddedBrowserBounds,
@@ -44,10 +47,7 @@ import type {
 } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools'
 import type { EmbeddedBrowserSavedPasswordEntry } from './embeddedBrowserPasswordTypes'
 import type { EmbeddedBrowserCatchToolkitStatePayload } from './embeddedBrowserCatchToolkitPageBridge'
-import type {
-  EmbeddedBrowserExtractedResourcePayload,
-  EmbeddedBrowserResourcePreviewPayload,
-} from './embeddedBrowserResourcePageBridge'
+import type { EmbeddedBrowserExtractedResourcePayload } from './embeddedBrowserResourcePageBridge'
 import type {
   EmbeddedBrowserStagePageDragRequest,
   EmbeddedBrowserStagedPageDragFile,
@@ -59,22 +59,31 @@ type EmbeddedBrowserMainIpcHandlers = {
   processMediaSelection: (sender: Electron.WebContents, request: import('./embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>
   readSiteSecurity: (sender: Electron.WebContents, tabId: string) => import('../../src/shared/browser-site-security').BrowserSiteSecurity | null
   readSiteCookieCount: (sender: Electron.WebContents, tabId: string) => Promise<{ origin: string; count: number } | null>
-  history: Pick<EmbeddedBrowserHistory, 'suggest' | 'list' | 'remove' | 'previewClear' | 'clear'>
+  history: Pick<EmbeddedBrowserHistory, 'suggest' | 'removeSuggestion' | 'list' | 'remove' | 'previewClear' | 'clear'>
   getOwner: (sender: Electron.WebContents) => Electron.WebContents | null
   ownsTab: (sender: Electron.WebContents, tabId: string) => boolean
+  ownsLibraryTab: (sender: Electron.WebContents, tabId: string, libraryId: number) => boolean
   listActiveDownloads: (sender: Electron.WebContents) => unknown
   cancelDownload: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
   activateTab: (sender: Electron.WebContents, tabId: string | null, host?: BrowserWorkspaceHost) => void | Promise<void>
   cleanupDownloadFile: (sender: Electron.WebContents, tempPath: string) => Promise<boolean>
   acknowledgeDownloadHandoff: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
   clearCapturedResources: (tabId: string) => unknown
+  openCapturedMediaPreview: CapturedMediaPreviewBridge['openCapturedMediaPreview']
+  closeCapturedMediaPreview: CapturedMediaPreviewBridge['closeCapturedMediaPreview']
+  probeCapturedVideoSize: (tabId: string, resourceId: string, requestId: string) => Promise<{ width: number; height: number } | null>
+  cancelResourcePreview: (tabId: string, requestId: string) => Promise<number>
   inspectResource: (
     tabId: string,
     resourceId: string,
     encoding: 'base64' | 'utf8',
+    previewRequestId?: string,
   ) => Promise<unknown>
   clearBrowserCache: (tabId: string) => Promise<boolean>
   clearCatchMediaCache: (tabId: string) => Promise<boolean>
+  reserveTaskStart: (sender: Electron.WebContents, tabId: string, requestId: string) => void
+  takeTaskStart: (sender: Electron.WebContents, tabId: string, requestId: unknown) => boolean
+  closeLibrary: (sender: Electron.WebContents, libraryId: number) => Promise<number>
   closeAll: (sender: Electron.WebContents) => void | Promise<void>
   closeTab: (sender: Electron.WebContents, tabId: string) => void | Promise<void>
   deactivate: (sender: Electron.WebContents, host?: BrowserWorkspaceHost) => void | Promise<void>
@@ -146,6 +155,11 @@ type EmbeddedBrowserMainIpcHandlers = {
   listDownloadHandoff: (sender: Electron.WebContents) => Promise<unknown>
   listHlsTaskSnapshots: (tabId: string) => EmbeddedBrowserHlsTaskEventPayload[]
   listDashTaskSnapshots: (tabId: string) => EmbeddedBrowserDashTaskEventPayload[]
+  inspectCaptureTempFiles: BufferedLibraryBridge['inspectCaptureTempFiles']
+  clearCaptureTempFiles: BufferedLibraryBridge['clearCaptureTempFiles']
+  openLegacyCaptureTempFolder: BufferedLibraryBridge['openLegacyCaptureTempFolder']
+  openLegacyCaptureWorkFolder: BufferedLibraryBridge['openLegacyCaptureWorkFolder']
+  releaseBufferedImportForCleanup: (sender: Electron.WebContents, directory: string) => boolean
   stageBufferedLibraryExport: BufferedLibraryBridge['stageBufferedLibraryExport']
   finishBufferedLibraryExport: BufferedLibraryBridge['finishBufferedLibraryExport']
   mergeMseResources: (
@@ -163,7 +177,6 @@ type EmbeddedBrowserMainIpcHandlers = {
   ) => Promise<void>
   openResource: (tabId: string, resourceKey: string) => Promise<boolean>
   openTab: (sender: Electron.WebContents, tabId: string, url?: string, host?: BrowserWorkspaceHost) => Promise<void>
-  previewResource: (tabId: string, payload: EmbeddedBrowserResourcePreviewPayload) => Promise<boolean>
   readResource: (tabId: string, resourceKey: string) => Promise<EmbeddedBrowserExtractedResourcePayload | null>
   reload: (tabId: string) => Promise<void>
   resetPageStorage: (tabId: string) => Promise<boolean>
@@ -183,6 +196,7 @@ type EmbeddedBrowserMainIpcHandlers = {
   transcodeResource: (
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceTranscodePayload,
+    acceptedLibrary?: number,
   ) => Promise<unknown>
   updateCatchToolkitState: (
     tabId: string,
@@ -236,9 +250,22 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     })
   }
 
+  // Starting a task may need async destination staging after its click. A reservation
+  // is single-use and applies only to a start, never to other commands for a parked tab.
+  function taskStartRequest(channel: string, handler: IpcHandler) {
+    workspaceRequest(channel, (event, tabId, payload) => {
+      const reserved = handlers.takeTaskStart(event.sender, tabId, payload?.captureSave?.downloadId ?? payload?.requestId)
+      if (!reserved && !handlers.ownsTab(event.sender, tabId)) throw new Error('网页不属于当前工作区')
+      return handler(event, tabId, payload)
+    })
+  }
+  tabRequest('embedded-browser:task:reserve-start', (event, tabId, requestId) => handlers.reserveTaskStart(event.sender, tabId, requestId))
+  workspaceRequest('embedded-browser:task:release-start', (event, tabId, requestId) => { handlers.takeTaskStart(event.sender, tabId, requestId) })
+
   tabRequest('embedded-browser:site-security:read', (event, tabId) => handlers.readSiteSecurity(event.sender, tabId))
   tabRequest('embedded-browser:site-security:cookie-count', (event, tabId) => handlers.readSiteCookieCount(event.sender, tabId))
   workspaceRequest('embedded-browser:history:suggest', (event, query) => handlers.history.suggest(event.sender, query))
+  workspaceRequest('embedded-browser:history:remove-suggestion', (event, token) => handlers.history.removeSuggestion(event.sender, token))
   workspaceRequest('embedded-browser:history:list', (event, input) => handlers.history.list(event.sender, input))
   workspaceRequest('embedded-browser:history:remove', (event, id) => handlers.history.remove(event.sender, id))
   workspaceRequest('embedded-browser:history:preview-clear', (event, range) => handlers.history.previewClear(event.sender, range))
@@ -287,11 +314,15 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:resource:clear', (_event, tabId: string) => handlers.clearCapturedResources(tabId))
   tabRequest(
     'embedded-browser:resource:inspect',
-    async (_event, tabId: string, resourceId: string, encoding: 'base64' | 'utf8') => (
-      handlers.inspectResource(tabId, resourceId, encoding)
+    async (_event, tabId: string, resourceId: string, encoding: 'base64' | 'utf8', previewRequestId?: string) => (
+      handlers.inspectResource(tabId, resourceId, encoding, previewRequestId)
     ),
   )
 
+  tabRequest('embedded-browser:resource:probe-video-size', (_event, tabId, id, requestId) => handlers.probeCapturedVideoSize(tabId, id, requestId))
+  tabRequest('embedded-browser:resource:open-media-preview', (_event, tabId, id) => handlers.openCapturedMediaPreview(tabId, id))
+  tabRequest('embedded-browser:resource:close-media-preview', (_event, tabId, id) => handlers.closeCapturedMediaPreview(tabId, id))
+  tabRequest('embedded-browser:resource:cancel-preview', (_event, tabId, requestId) => handlers.cancelResourcePreview(tabId, requestId))
   tabRequest('embedded-browser:resource:open', async (_event, tabId: string, resourceId: string) => (
     handlers.openResource(tabId, resourceId)
   ))
@@ -301,12 +332,6 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:resource:read', async (_event, tabId: string, resourceId: string) => (
     handlers.readResource(tabId, resourceId)
   ))
-  tabRequest(
-    'embedded-browser:resource:preview',
-    async (_event, tabId: string, payload: EmbeddedBrowserResourcePreviewPayload) => (
-      handlers.previewResource(tabId, payload)
-    ),
-  )
   tabRequest('embedded-browser:resource:catch-toolkit:get-state', async (_event, tabId: string) => (
     handlers.getCatchToolkitState(tabId)
   ))
@@ -326,15 +351,26 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     handlers.restartCatchMediaCapture(tabId)
   ))
   workspaceRequest('embedded-browser:workspace:process-media', (event, request) => handlers.processMediaSelection(event.sender, request))
+  workspaceRequest('embedded-browser:capture-temp:inspect', () => handlers.inspectCaptureTempFiles())
+  workspaceRequest('embedded-browser:capture-temp:clear', () => handlers.clearCaptureTempFiles())
+  workspaceRequest('embedded-browser:capture-temp:open-legacy-import', () => handlers.openLegacyCaptureTempFolder())
+  workspaceRequest('embedded-browser:capture-temp:open-legacy-work', () => handlers.openLegacyCaptureWorkFolder())
+  workspaceRequest('embedded-browser:capture-temp:release', (event, directory) => handlers.releaseBufferedImportForCleanup(event.sender, directory))
   tabRequest('embedded-browser:resource:stage-buffered-import', (_event, tabId, selection) =>
     handlers.stageBufferedLibraryExport(tabId, selection))
   tabRequest('embedded-browser:resource:finish-buffered-import', (_event, tabId, receiptId, imported) =>
     handlers.finishBufferedLibraryExport(tabId, receiptId, imported === true))
-  tabRequest(
+  function authorizeMediaStart(event: Electron.IpcMainInvokeEvent, tabId: string, id: string | undefined, action: string, inputs: string[]) {
+    const libraryId = consumeWorkspaceMediaStart(event.sender, id, action, inputs.map(resourceId => mediaStartInput({ source: 'capture', tabId, resourceId })))
+    if (!(libraryId ? handlers.ownsLibraryTab(event.sender, tabId, libraryId) : handlers.ownsTab(event.sender, tabId))) throw new Error('INVALID_MEDIA_OWNER')
+    return libraryId
+  }
+  workspaceRequest(
     'embedded-browser:resource:merge-mse',
-    async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceMergePayload) => (
-      handlers.mergeMseResources(tabId, payload)
-    ),
+    async (event, tabId: string, payload: EmbeddedBrowserCapturedResourceMergePayload) => {
+      authorizeMediaStart(event, tabId, payload?.startId, 'merge', payload?.networkTrackIds ?? [payload?.audioResourceId, payload?.videoResourceId])
+      return handlers.mergeMseResources(tabId, payload)
+    },
   )
   tabRequest(
     'embedded-browser:resource:save',
@@ -342,11 +378,12 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
       handlers.saveResource(tabId, payload)
     ),
   )
-  tabRequest(
+  workspaceRequest(
     'embedded-browser:resource:transcode',
-    async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceTranscodePayload) => (
-      handlers.transcodeResource(tabId, payload)
-    ),
+    async (event, tabId: string, payload: EmbeddedBrowserCapturedResourceTranscodePayload) => {
+      const libraryId = authorizeMediaStart(event, tabId, payload?.startId, 'transcode', [payload?.resourceId ?? ''])
+      return handlers.transcodeResource(tabId, payload, libraryId)
+    },
   )
   tabRequest('embedded-browser:hls-preview:open', (_event, tabId, resourceId) => handlers.openHlsPreview(tabId, resourceId))
   tabRequest('embedded-browser:hls-preview:read', (_event, tabId, request) => handlers.readHlsPreview(tabId, request))
@@ -355,13 +392,13 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     'embedded-browser:resource:inspect-hls-selection',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsSelectionPayload) => handlers.inspectHlsSelection(tabId, payload),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:download-hls',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsDownloadPayload) => (
       handlers.downloadHlsManifest(tabId, payload)
     ),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:start-hls-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsRecordingStartPayload) => (
       handlers.startHlsRecording(tabId, payload)
@@ -379,7 +416,7 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
       handlers.discardHlsRecording(tabId, payload)
     ),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:start-dash-recording',
     async (_event, tabId: string, payload: EmbeddedBrowserDashRecordingStartPayload) => (
       handlers.startDashRecording(tabId, payload)
@@ -403,7 +440,7 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
       handlers.downloadHlsTracks(tabId, payload)
     ),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:download-hls-plan',
     async (_event, tabId: string, payload: EmbeddedBrowserHlsPlanDownloadPayload) => (
       handlers.downloadHlsPlan(tabId, payload)
@@ -415,13 +452,13 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
       handlers.retryHlsPlanFailed(tabId, payload)
     ),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:download-mpd',
     async (_event, tabId: string, payload: EmbeddedBrowserMpdDownloadPayload) => (
       handlers.downloadMpdManifest(tabId, payload)
     ),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:download-mpd-plan',
     async (_event, tabId: string, payload: EmbeddedBrowserMpdPlanDownloadPayload) => (
       handlers.downloadMpdPlan(tabId, payload)
@@ -437,7 +474,7 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
       handlers.downloadDirectFile(tabId, payload)
     ),
   )
-  tabRequest(
+  taskStartRequest(
     'embedded-browser:resource:download-captured',
     async (_event, tabId: string, payload: EmbeddedBrowserCapturedResourceDownloadPayload) => (
       handlers.downloadCapturedResource(tabId, payload)
@@ -473,6 +510,10 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     isWorkspaceOwner(event) && handlers.cleanupDownloadFile(event.sender, tempPath)
   ))
   ipcMain.handle('embedded-browser:deactivate', (event, host?: BrowserWorkspaceHost) => isWorkspaceOwner(event) && handlers.deactivate(event.sender, host))
+  workspaceRequest('embedded-browser:close-library', (event, libraryId: number) => {
+    if (!Number.isSafeInteger(libraryId) || libraryId <= 0) throw new Error('Invalid library')
+    return handlers.closeLibrary(event.sender, libraryId)
+  })
   ipcMain.handle('embedded-browser:close-all', (event) => isWorkspaceOwner(event) && handlers.closeAll(event.sender))
 
   workspaceRequest('embedded-browser:cookie:get', async (_event, filter?: EmbeddedBrowserCookieFilter) => (

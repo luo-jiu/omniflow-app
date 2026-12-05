@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { EmbeddedBrowserCapturedResource } from '../types'
 import { createManualMergePair } from './embedded-browser-resource-display'
-import { createEmbeddedBrowserResourceSections, findMergeableResourcePair } from './embedded-browser-resource.presentation'
+import { capturedVideoQuality, createEmbeddedBrowserResourceSections, findMergeableResourcePair } from './embedded-browser-resource.presentation'
+import { parseHlsManifest } from '../../../../../electron/service/embedded-browser/cat-catch-port/hls/parser'
 
 function resource(id: string, extra: Partial<EmbeddedBrowserCapturedResource> = {}): EmbeddedBrowserCapturedResource {
   return { id, tabId: 'tab', capturedAt: 1, kind: 'media', source: 'network', url: 'https://example.test/' + id, ...extra }
@@ -12,6 +13,24 @@ function track(id: string, streamType: 'audio' | 'video', mseGroupId?: string) {
 }
 
 describe('captured resource list', () => {
+  it('counts distinct video qualities and falls back only to an explicit named resolution', () => {
+    const file = resource('master.m3u8?token=1080p', { kind: 'manifest' })
+    const manifest = parseHlsManifest({ baseUrl: file.url, text: [
+      '#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=12000,CODECS="mp4a.40.2"', 'audio.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=850000,RESOLUTION=720x1280', 'a.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=720x1280', 'b.m3u8',
+    ].join('\n') })
+    expect(capturedVideoQuality(file, { type: 'hls', manifest })).toBe('720p')
+    expect(capturedVideoQuality(file)).toBeUndefined()
+    expect(capturedVideoQuality(resource('episode/480p/index.m3u8'))).toBe('480p')
+    const representation = { id: 'video', segments: [], segmentCount: 0 }
+    expect(capturedVideoQuality(file, { type: 'mpd', manifest: {
+      baseUrl: file.url, hasDrm: false, protections: [], unsupportedReasons: [], representations: [
+        { ...representation, contentType: 'audio', height: 2160 },
+        { ...representation, contentType: 'video', height: 360 }, { ...representation, contentType: 'video', height: 1080 },
+      ],
+    } })).toBe('1080p…')
+  })
   it('keeps every resource visible once when a buffered track arrives', () => {
     const list = [
       resource('parts/init.m4s', { ext: 'm4s' }), resource('part.ts', { ext: 'ts' }),

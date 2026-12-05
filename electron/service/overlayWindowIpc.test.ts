@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OverlayWindowController } from './overlayWindowController';
 import type { BrowserWindow } from 'electron';
+import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps } from '../../src/shared/browser-library-picker';
 import {
   DISPATCH_UPLOAD_PROVIDER_CHECK,
   REPLY_UPLOAD_PROVIDER_CHECK,
@@ -11,8 +12,10 @@ import {
 const ipc = vi.hoisted(() => ({
   handlers: new Map<string, (event: any, payload: any) => any>(),
   listeners: new Map<string, (event: any, payload: any) => void>(),
+  showOpenDialog: vi.fn(),
 }));
 vi.mock('electron', () => ({
+  dialog: { showOpenDialog: ipc.showOpenDialog },
   ipcMain: {
     handle: (channel: string, callback: any) => ipc.handlers.set(channel, callback),
     on: (channel: string, callback: any) => ipc.listeners.set(channel, callback),
@@ -30,7 +33,7 @@ function createSender() {
   const id = ++nextSenderId;
   return Object.assign(new EventEmitter(), {
     id,
-    mainFrame: { processId: id + 100, routingId: id + 200, send: vi.fn() },
+    mainFrame: { url: 'file:///app/index.html#/libraries/3', processId: id + 100, routingId: id + 200, send: vi.fn() },
     isDestroyed: () => false,
   });
 }
@@ -74,9 +77,10 @@ describe('overlay session cancellation IPC', () => {
     vi.useFakeTimers();
     ipc.handlers.clear();
     ipc.listeners.clear();
+    ipc.showOpenDialog.mockReset();
     controller = createController();
     sender = createSender();
-    access = registerOverlayWindowIpcHandlers(controller);
+    access = registerOverlayWindowIpcHandlers(controller, undefined, () => ({ webContents: sender }) as unknown as BrowserWindow);
     ipc.listeners.get('overlay:host:ready')!(hostEvent(), undefined);
   });
 
@@ -106,6 +110,142 @@ describe('overlay session cancellation IPC', () => {
       props: { providers: [{ alias: 'offline' }, { alias: 'online' }] },
     }) as Promise<unknown>;
   }
+
+  const pickerProps: BrowserLibraryPickerProps = { libraryId: 3, mode: 'capture', storage: { state: 'ready', preferred: '', options: [] } };
+  function openPicker(requestId = REQUEST_A, props = pickerProps) {
+    return ipc.handlers.get('overlay:open')!(eventFor(sender), { requestId, type: 'browser-library-picker', props });
+  }
+
+  it('uses the current overlay window and remembered directory, then confirms the local target verified by its owner', async () => {
+    const picker = openPicker(REQUEST_A, { ...pickerProps, mode: 'capture-save' });
+    const read = ipc.handlers.get(REQUEST_PICKER_ACTION)!;
+    const reply = ipc.handlers.get(REPLY_PICKER_ACTION)!;
+    const getDefault = read(hostEvent(), { requestId: REQUEST_A, action: { type: 'local-directory' } });
+    const [, initial] = sender.mainFrame.send.mock.lastCall!;
+    const stored = { type: 'local-directory', directoryPath: '/Users/Shared/Clips' };
+    expect(reply(eventFor(sender), { ...initial, result: stored })).toBe(true);
+    await expect(getDefault).resolves.toEqual(stored);
+
+    let choose!: (selection: { canceled: boolean; filePaths: string[] }) => void;
+    ipc.showOpenDialog.mockImplementationOnce(() => new Promise(resolve => { choose = resolve; }));
+    const request = { requestId: REQUEST_A, action: { type: 'pick-local-directory', directoryPath: '/untrusted' } };
+    expect(read(eventFor(sender), request)).toEqual({ type: 'failed' });
+    const picked = read(hostEvent(), request);
+    expect(read(hostEvent(), request)).toEqual({ type: 'failed' });
+    expect(ipc.showOpenDialog).toHaveBeenCalledTimes(1);
+    expect(ipc.showOpenDialog).toHaveBeenCalledWith(controller.getWindow(), expect.objectContaining({ defaultPath: stored.directoryPath }));
+    vi.advanceTimersByTime(45_000);
+    choose({ canceled: false, filePaths: ['/User/Selected'] });
+    await vi.advanceTimersByTimeAsync(0);
+    const [, attempt] = sender.mainFrame.send.mock.lastCall!;
+    expect(attempt.action).toEqual({ type: 'pick-local-directory', directoryPath: '/User/Selected' });
+    const confirmed = { type: 'local-directory', directoryPath: '/User/Selected' };
+    expect(reply(eventFor(sender), { ...attempt, result: confirmed })).toBe(true);
+    await expect(picked).resolves.toEqual(confirmed);
+    ipc.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    const cancelledPick = read(hostEvent(), request);
+    await vi.advanceTimersByTimeAsync(0);
+    const [, cancelledAttempt] = sender.mainFrame.send.mock.lastCall!;
+    expect(cancelledAttempt.action).toEqual({ type: 'pick-local-directory', directoryPath: null });
+    expect(reply(eventFor(sender), { ...cancelledAttempt, result: confirmed })).toBe(true);
+    await expect(cancelledPick).resolves.toEqual(confirmed);
+    ipc.listeners.get('overlay:host:resolve')!(hostEvent(), { requestId: REQUEST_A, result: { type: 'local' } });
+    await expect(picker).resolves.toEqual({ type: 'local' });
+
+    const next = openPicker(REQUEST_B, { ...pickerProps, mode: 'capture-save' });
+    ipc.listeners.get('overlay:host:resolve')!(hostEvent(), { requestId: REQUEST_B, result: { type: 'local', directoryPath: '/untrusted' } });
+    await expect(next).resolves.toEqual({ type: 'cancel' });
+  });
+
+  it('discards a native directory picker result after its workspace reloads', async () => {
+    const picker = openPicker(REQUEST_A, { ...pickerProps, mode: 'capture-save' });
+    let choose!: (selection: { canceled: boolean; filePaths: string[] }) => void;
+    ipc.showOpenDialog.mockImplementation(() => new Promise(resolve => { choose = resolve; }));
+    const read = ipc.handlers.get(REQUEST_PICKER_ACTION)!;
+    const pending = read(hostEvent(), { requestId: REQUEST_A, action: { type: 'pick-local-directory' } });
+    const closed = expect(picker).rejects.toThrow('navigated');
+    sender.emit('did-start-navigation', { isMainFrame: true });
+    await closed;
+    await expect(pending).resolves.toEqual({ type: 'failed' });
+    choose({ canceled: false, filePaths: ['/Late/Selection'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sender.mainFrame.send).not.toHaveBeenCalled();
+
+    const otherMode = openPicker(REQUEST_B);
+    expect(read(hostEvent(), { requestId: REQUEST_B, action: { type: 'pick-local-directory' } })).toEqual({ type: 'failed' });
+    expect(ipc.showOpenDialog).toHaveBeenCalledTimes(1);
+    cancel(REQUEST_B);
+    await otherMode;
+  });
+
+  it('lets the workspace validate a browsed capture-save directory and apply an offered bucket', async () => {
+    const picker = openPicker(REQUEST_A, {
+      ...pickerProps, mode: 'capture-save',
+      storage: { state: 'ready', preferred: 'bucket', options: [{ value: 'bucket', label: 'bucket' }] },
+    });
+    const read = ipc.handlers.get(REQUEST_PICKER_ACTION)!;
+    const reply = ipc.handlers.get(REPLY_PICKER_ACTION)!;
+    const start = read(hostEvent(), { requestId: REQUEST_A, action: { type: 'start-path', initialNodeId: 39 } });
+    const [, attempt] = sender.mainFrame.send.mock.lastCall!;
+    const node = { id: 39, libraryId: 3, type: 'dir' };
+    const path = { type: 'start-path', nodes: [node] };
+    expect(reply(eventFor(sender), { ...attempt, result: path })).toBe(true);
+    await expect(start).resolves.toEqual(path);
+    const check = read(hostEvent(), { requestId: REQUEST_A, action: { type: 'verify-provider', alias: 'bucket' } });
+    const [, verify] = sender.mainFrame.send.mock.lastCall!;
+    expect(reply(eventFor(sender), { ...verify, result: { type: 'verified', available: true } })).toBe(true);
+    await check;
+    const target = { type: 'confirm', storageProvider: 'bucket', selection: { node } };
+    ipc.listeners.get('overlay:host:resolve')!(hostEvent(), { requestId: REQUEST_A, result: target });
+    await expect(picker).resolves.toEqual(target);
+  });
+
+  it('binds concurrent picker reads to the active request, exact overlay, owner frame and attempt', async () => {
+    const picker = openPicker();
+    const second = openPicker(REQUEST_B);
+    const read = ipc.handlers.get(REQUEST_PICKER_ACTION)!;
+    const reply = ipc.handlers.get(REPLY_PICKER_ACTION)!;
+    const root = { requestId: REQUEST_A, action: { type: 'root' } };
+    expect(read(eventFor(sender), root)).toEqual({ type: 'failed' });
+    expect(read(hostEvent(), { ...root, requestId: REQUEST_B })).toEqual({ type: 'failed' });
+    const first = read(hostEvent(), root);
+    const [channel, attempt] = sender.mainFrame.send.mock.lastCall!;
+    expect(channel).toBe(DISPATCH_PICKER_ACTION);
+    const retry = read(hostEvent(), { requestId: REQUEST_A, action: { type: 'retry-providers' } });
+    const [, another] = sender.mainFrame.send.mock.lastCall!;
+    const response = { ...another, result: { type: 'ack' } };
+    expect(reply(eventFor(createSender()), response)).toBe(false);
+    expect(reply({ sender, senderFrame: { ...sender.mainFrame } }, response)).toBe(false);
+    expect(reply(eventFor(sender), { ...response, requestId: REQUEST_B })).toBe(false);
+    expect(reply(eventFor(sender), response)).toBe(true);
+    await expect(retry).resolves.toEqual({ type: 'ack' });
+    expect(cancel(REQUEST_A)).toBe(true);
+    await expect(first).resolves.toEqual({ type: 'failed' });
+    expect(reply(eventFor(sender), { ...attempt, result: { type: 'root' } })).toBe(false);
+    expect(cancel(REQUEST_B)).toBe(true);
+    await Promise.all([picker, second]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settles invalid picker confirmation as cancel and rejects other library, provider and expired reads', async () => {
+    const event = eventFor(sender);
+    const payload = { requestId: REQUEST_A, type: 'browser-library-picker', props: { ...pickerProps, libraryId: 9 } };
+    await expect(ipc.handlers.get('overlay:open')!(event, payload)).resolves.toEqual({ type: 'cancel' });
+    await expect(ipc.handlers.get('overlay:open')!(hostEvent(), { ...payload, props: pickerProps })).resolves.toEqual({ type: 'cancel' });
+    const picker = openPicker();
+    expect(ipc.handlers.get('overlay:update')!(event, payload)).toBe(false);
+    const read = ipc.handlers.get(REQUEST_PICKER_ACTION)!;
+    expect(read(hostEvent(), { requestId: REQUEST_A, action: { type: 'verify-provider', alias: 'absent' } })).toEqual({ type: 'failed' });
+    const unfinished = read(hostEvent(), { requestId: REQUEST_A, action: { type: 'root' } });
+    const [, attempt] = sender.mainFrame.send.mock.lastCall!;
+    vi.advanceTimersByTime(20_000);
+    await expect(unfinished).resolves.toEqual({ type: 'failed' });
+    expect(ipc.handlers.get(REPLY_PICKER_ACTION)!(event, { ...attempt, result: { type: 'failed' } })).toBe(false);
+    ipc.listeners.get('overlay:host:resolve')!(hostEvent(), { requestId: REQUEST_A, result: { type: 'confirm' } });
+    await expect(picker).resolves.toEqual({ type: 'cancel' });
+    expect(controller.setClickThrough).toHaveBeenLastCalledWith(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it('only settles upload confirmation after the original owner validates the frozen selected provider', async () => {
     const result = openUpload();

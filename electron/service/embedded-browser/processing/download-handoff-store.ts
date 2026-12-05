@@ -4,6 +4,7 @@ import path from 'node:path'
 
 export type DownloadHandoffPayload = {
   downloadId: string
+  libraryId?: number
   error?: string
   fileName: string
   mimeType?: string
@@ -17,6 +18,7 @@ export type DownloadHandoffPayload = {
 }
 
 type DownloadHandoffRecord = {
+  accountScope?: string
   download: DownloadHandoffPayload
   urlHashes: string[]
   queuedAt: number
@@ -69,6 +71,7 @@ function normalizePayload(value: unknown): DownloadHandoffPayload | null {
   }
   return {
     downloadId,
+    ...(Number.isSafeInteger(input.libraryId) && input.libraryId! > 0 ? { libraryId: input.libraryId } : {}),
     error: normalizeText(input.error) || undefined,
     fileName,
     mimeType: normalizeText(input.mimeType) || undefined,
@@ -114,7 +117,7 @@ function parseRecord(value: unknown, version: number): DownloadHandoffRecord | n
   if (!download) return null
   const urlHashes = version === 1 ? [urlHash(download.url)] : (Array.isArray(input.urlHashes)
     ? input.urlHashes.filter(hash => typeof hash === 'string' && /^[\da-f]{64}$/.test(hash)) : [])
-  return { download, queuedAt, urlHashes }
+  return { download, queuedAt, urlHashes, accountScope: typeof input.accountScope === 'string' ? input.accountScope : undefined }
 }
 
 /** Main-only durable handoff for completed browser outputs that outlive a renderer view. */
@@ -160,24 +163,24 @@ export class DownloadHandoffStore {
     await this.flushPendingRecords()
   }
 
-  record(payload: unknown, downloadUrls?: string[]) {
+  record(payload: unknown, downloadUrls?: string[], accountScope?: string) {
     const download = normalizePayload(payload)
     if (!download || !isPathInside(download.tempPath, this.stagingRootPath)) {
       return false
     }
     const hashes = new Set((downloadUrls?.length ? downloadUrls : [download.url]).map(urlHash))
-    const record = { download, queuedAt: this.now(), urlHashes: [...hashes] }
+    const record = { download, accountScope, queuedAt: this.now(), urlHashes: [...hashes] }
     this.pendingRecords.set(download.downloadId, record)
     void this.ensureReady().then(() => this.persist()).catch(() => undefined)
     return record.queuedAt + this.maxAgeMs
   }
 
-  async list() {
+  async list(accountScope?: string) {
     await this.ensureReady()
     if (await this.pruneUnavailableRecords()) {
       await this.persist()
     }
-    return [...this.records.values()].map(record => ({
+    return [...this.records.values()].filter(record => !record.accountScope || record.accountScope === accountScope).map(record => ({
       ...record.download, expiresAt: record.queuedAt + this.maxAgeMs,
     }))
   }

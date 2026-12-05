@@ -1,24 +1,23 @@
+import { workspaceLibraryId } from '@/shared/workspace-library-route';
+import { capturedOutputWorkflowCoordinator as downloads } from '../../workflows/captured-output-workflow-coordinator';
+import type { BrowserDownloadTarget } from '../../downloads/types';
 import type { HlsMediaSelection } from '../../../../../electron/service/embedded-browser/processing/hls-media-selection';
 import { getTranslator, type Translate } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { defaultBrowserFeedback, type BrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
-import {
-  isMseCapturedResource,
-  isPageContextManagedResource,
-} from '../model/embedded-browser-resource.presentation';
+import { isPageContextManagedResource } from '../model/embedded-browser-resource.presentation';
 import { formatResourceTitle, type CapturedMediaPair } from '../model/embedded-browser-resource-display';
 import {
   exportEmbeddedBrowserCapturedResource,
   downloadEmbeddedBrowserCapturedResource,
   mergeEmbeddedBrowserCapturedMseResources,
   openEmbeddedBrowserCapturedResource,
-  previewEmbeddedBrowserCapturedResource,
   transcodeEmbeddedBrowserCapturedResource,
 } from './embedded-browser-resource.api';
 import {
   isHttpResource,
 } from './embedded-browser-resource-request';
-import { isHlsResource, saveHlsResourceWithFfmpeg } from './embedded-browser-resource-manifest-actions';
+import { isHlsResource } from './embedded-browser-resource-manifest-actions';
 import type { EmbeddedBrowserCapturedResource, EmbeddedBrowserCapturedResourceMergePayload } from '../types';
 
 const t: Translate = (key, values) => getTranslator(getCurrentAppLanguage())(key, values);
@@ -73,24 +72,8 @@ export async function copyResourceCurl(resource: EmbeddedBrowserCapturedResource
   }
 }
 
-export function openResourceUrl(url: string) {
+function openResourceUrl(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer');
-}
-
-export async function previewResource(resource: EmbeddedBrowserCapturedResource, feedback = defaultBrowserFeedback) {
-  if (isMseCapturedResource(resource)) {
-    await openCapturedResource(resource, feedback);
-    return;
-  }
-  const previewed = await previewEmbeddedBrowserCapturedResource(resource.tabId, {
-    mimeType: resource.mimeType,
-    streamType: resource.streamType,
-    title: resource.name || resource.url,
-    url: resource.url,
-  });
-  if (!previewed) {
-    throw new Error(t('capture.card.previewFailed'));
-  }
 }
 
 export async function openCapturedResource(resource: EmbeddedBrowserCapturedResource, feedback = defaultBrowserFeedback) {
@@ -117,64 +100,81 @@ export async function exportCapturedResource(resource: EmbeddedBrowserCapturedRe
   feedback.toast.success(t('capture.feedback.exportStarted'));
 }
 
-export async function downloadSelectedResources(
+export type CapturedSaveTarget =
+  | { kind: 'local'; directoryPath: string }
+  | ({ kind: 'library'; storageProvider: string } & BrowserDownloadTarget);
+
+export async function saveSelectedResources(
   resources: EmbeddedBrowserCapturedResource[],
+  target: CapturedSaveTarget,
   feedback = defaultBrowserFeedback,
   hlsSelections: ReadonlyMap<string, HlsMediaSelection> = new Map(),
 ) {
-  if (!resources.length) {
-    feedback.toast.warning(t('capture.feedback.selectDownload'));
-    return;
-  }
-  const httpResources = resources.filter(isHttpResource);
-  let directory: string | undefined;
-  if (httpResources.length > 0) {
-    if (!window.electronAPI?.pickDownloadDirectory) {
-      throw new Error(t('capture.feedback.downloadUnavailable'));
+  if (!resources.length) return;
+  if (target.kind === 'library') {
+    if (!Number.isSafeInteger(target.libraryId) || target.libraryId <= 0 || !Number.isSafeInteger(target.id) || target.id <= 0) {
+      throw new Error(t('media.tool.needDestination'));
     }
-    const pick = await window.electronAPI.pickDownloadDirectory();
-    if (pick?.canceled || !pick?.directoryPath) return;
-    directory = pick.directoryPath;
+    if (!target.storageProvider?.trim()) throw new Error(t('upload.confirm.selectProvider'));
+  } else if (!target.directoryPath?.trim()) {
+    throw new Error(t('media.tool.pickDestination'));
   }
-
-  let completed = 0;
+  const session = downloads.captureSession();
   let failed = 0;
+  let completed = 0;
   let skipped = 0;
-  let httpIndex = 0;
-  for (const resource of resources) {
-    try {
-      if (isHttpResource(resource)) {
-        const name = getResourceDownloadFileName(resource, httpIndex++);
-        const options = { outputDirectoryPath: directory, suggestedFileName: name, useSystemSaveDialog: false };
-        const result = isHlsResource(resource)
-          ? await saveHlsResourceWithFfmpeg(resource, {
-            ...options, ...hlsSelections.get(resource.id),
-            suggestedFileName: name.replace(/\.(?:m3u8?|mp4)$/i, '') + '.mp4',
-          })
-          : await downloadEmbeddedBrowserCapturedResource(resource.tabId, { ...options, resourceId: resource.id });
-        if (result.cancelled) continue;
-        if (!result.ok) {
-          failed += 1;
+  let hlsError: string | undefined;
+  // Reserve the whole confirmed batch before its first async save. Each following
+  // item belongs to the library at that click, even when the user navigates away.
+  const libraryId = typeof window !== 'undefined' ? workspaceLibraryId(window.location.href) ?? undefined : undefined;
+  const bridge = typeof window !== 'undefined' ? window.electronEmbeddedBrowser : undefined;
+  const jobs = resources.flatMap((resource, index) => {
+    const kind = isHttpResource(resource) ? (isHlsResource(resource) ? 'hls' as const : 'file' as const)
+      : isPageContextManagedResource(resource) ? 'page' as const : undefined;
+    if (!kind) { skipped++; return []; }
+    const downloadId = (kind === 'hls' ? 'hls-save-' : 'capture-save-') + crypto.randomUUID();
+    return [{ index, resource, kind, downloadId }];
+  });
+  const starts = await Promise.allSettled(jobs.map(({ resource, downloadId }) => bridge?.reserveTaskStart(resource.tabId, downloadId)));
+  try {
+    for (const [position, { index, resource, kind, downloadId }] of jobs.entries()) {
+      if (starts[position].status === 'rejected') { failed++; continue; }
+      const name = getResourceDownloadFileName(resource, index);
+      const fileName = kind === 'hls' ? name.replace(/\.(?:m3u8?|mp4)$/i, '') + '.mp4' : name;
+      const mimeType = kind === 'hls' ? 'video/mp4' : resource.mimeType;
+      const started = downloads.beginCapture({ downloadId, libraryId, fileName, mimeType, tabId: resource.tabId, url: resource.url },
+        target.kind === 'library' ? target : undefined, session);
+      if (!started) break;
+      try {
+        const result = await downloadEmbeddedBrowserCapturedResource(resource.tabId, {
+          captureSave: { downloadId, kind, destination: target.kind, ...hlsSelections.get(resource.id) },
+          outputDirectoryPath: target.kind === 'local' ? target.directoryPath : undefined,
+          resourceId: resource.id, suggestedFileName: fileName, useSystemSaveDialog: false,
+        });
+        if (result.cancelled) {
+          downloads.cancelledCapture(downloadId);
           continue;
         }
-      } else if (isPageContextManagedResource(resource)) {
-        await exportCapturedResource(resource, feedback);
-      } else {
-        skipped += 1;
-        continue;
+        if (!result.ok) throw new Error(result.error || t('capture.panel.downloadFailed'));
+        if (target.kind === 'local') downloads.finishLocalCapture(downloadId);
+        completed++;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : t('capture.panel.downloadFailed');
+        downloads.failCapture(downloadId, message);
+        if (resources.length === 1 && kind === 'hls') hlsError = message;
+        failed++;
       }
-      completed += 1;
-    } catch {
-      failed += 1;
     }
+  } finally {
+    await Promise.allSettled(jobs.map(({ resource, downloadId }) => bridge?.releaseTaskStart(resource.tabId, downloadId)));
   }
-
+  if (downloads.captureSession() !== session || (libraryId && workspaceLibraryId(window.location.href) !== libraryId)) return;
   if (skipped) feedback.toast.warning(t('capture.feedback.downloadSkipped', { count: skipped }));
-  if (failed) feedback.toast.error(t('capture.downloads.partial', { completed, failed }));
-  else if (completed) feedback.toast.success(t('capture.feedback.downloadProcessed', { count: completed }));
+  if (failed) feedback.toast.error(hlsError || t('capture.downloads.partial', { completed, failed }));
 }
 
 type EmbeddedBrowserResourceOutputOptions = {
+  startId?: string;
   outputDirectoryPath?: string;
   suppressSuccessToast?: boolean;
   toast?: BrowserWindowFeedback['toast'];
@@ -188,6 +188,7 @@ export async function mergeCapturedResources(resources: CapturedMediaPair, optio
     : { audioResourceId: resources.audio.id, videoResourceId: resources.video.id };
   const mergeResult = await mergeEmbeddedBrowserCapturedMseResources(tabId, {
     ...selection,
+    startId: options?.startId,
     outputDirectoryPath: options?.outputDirectoryPath,
     useSystemSaveDialog: options?.useSystemSaveDialog,
   });
@@ -226,6 +227,7 @@ export async function transcodeCapturedResource(
 ) {
   const normalizedFormat = normalizeTranscodeOutputFormat(outputFormat);
   const result = await transcodeEmbeddedBrowserCapturedResource(resource.tabId, {
+    startId: options?.startId,
     outputDirectoryPath: options?.outputDirectoryPath,
     outputFormat: normalizedFormat,
     resourceId: resource.id,

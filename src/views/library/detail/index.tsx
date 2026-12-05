@@ -1,5 +1,3 @@
-import { capturedInputs, useMediaProcessingQueue } from '@/features/tool-workspace/media-processing-queue';
-import type { HlsMediaSelection } from '../../../../electron/service/embedded-browser/processing/hls-media-selection';
 import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
 import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
 import RecentFilesPage from '@/features/library-workspace/RecentFilesPage';
@@ -63,17 +61,15 @@ import BrowserCredentialBars from "@/features/embedded-browser/passwords/compone
 import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
 import BrowserToolbarActions from './BrowserToolbarActions';
 import BrowserCaptureAside from './BrowserCaptureAside';
+import { forgetCapturePanelTab } from '@/features/embedded-browser/resources/model/capture-panel-session';
+import { useCompletedBrowserDownloads } from '@/features/embedded-browser/downloads/hooks/useCompletedBrowserDownloads';
+import { useToolSession, useToolCompletedTasks } from '@/features/tool-workspace/retained-workspace-store';
 import { useBrowserToolbarBookmark } from './browser-toolbar-bookmark';
-import type {
-  EmbeddedBrowserHlsDownloadPlan,
-  EmbeddedBrowserHlsManifest,
-} from "../../../../electron/service/embedded-browser/contracts/hls";
 import type { EmbeddedBrowserMpdDownloadPlan } from "@/features/embedded-browser/resources/model/embedded-browser-mpd-manifest";
 import type { EmbeddedBrowserMpdManifest } from "@/features/embedded-browser/resources/model/embedded-browser-mpd-manifest";
 import type { EmbeddedBrowserCapturedResource } from "@/features/embedded-browser/resources/types";
 import type {
-  ToolWorkspaceLibraryMediaRequest,
-  ToolWorkspaceMediaRequest,
+  HlsWorkspaceSource,
 } from "@/features/tool-workspace/types";
 import {
   createBrowserBookmark,
@@ -112,7 +108,7 @@ import { subscribeLibraryFilesDeleted } from '@/features/file-viewer/services/fi
 import { matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { API_CONFIG } from '@/config/api';
 import BrowserSettingsWorkspace, { type BrowserSettingsSection } from './BrowserSettingsWorkspace';
-import ToolWorkspace from "@/features/tool-workspace";
+import { ToolWorkspaceOutlet } from "@/features/tool-workspace/retained-workspaces";
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
 import { pluginCommandApi } from '@/service/plugins/plugin-command.api';
 import type { WorkspaceTabMenuAction } from '@/service/overlay/types';
@@ -197,9 +193,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const libraryTitle = useLibraryTitle(libraryId);
   const isWindows = getDesktopPlatform() === 'windows';
   const displayName = user?.nickname || user?.username || t('shell.library.anonymous');
+  const backendScope = API_CONFIG.BASE_URL;
   const agentOwnerScope = React.useMemo(
-    () => createAgentOwnerScope(API_CONFIG.BASE_URL, user?.id),
-    [user?.id],
+    () => createAgentOwnerScope(backendScope, user?.id),
+    [backendScope, user?.id],
   );
   const fileOwner = useFileViewer();
   const {
@@ -221,7 +218,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     await directorySidebarRef.current?.refreshNodeSubtree(targetFolder.id);
   }, []);
   const [downloadButtonHost, setDownloadButtonHost] = React.useState<HTMLSpanElement | null>(null);
-  const [capturePickerOpen, setCapturePickerOpen] = React.useState(false);
   const [downloadPickerId, setDownloadPickerId] = React.useState<string | null>(null);
   const workspaceCacheKey = React.useMemo(() => `library:${libraryId}`, [libraryId]);
   const initialWorkspaceState = React.useMemo(
@@ -239,7 +235,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const [sidePanelVisualWidth, setSidePanelVisualWidthState] = React.useState<number>(() => (
     loadSidePanelWidth(libraryId)
   ));
-  const [browserResourcePanelVisible, setBrowserResourcePanelVisible] = React.useState(false);
+  const [browserResourcePanelVisible, setBrowserResourcePanelVisible] = React.useState(Boolean(initialWorkspaceState.browserResourcePanelVisible));
   const [browserResourcePanelWidth, setBrowserResourcePanelWidth] = React.useState<number>(() => (
     loadBrowserResourcePanelWidth(libraryId)
   ));
@@ -332,10 +328,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const mainGroup = workspace.layout.windows.main.tabs.find(group => group.id === workspace.layout.windows.main.activeId);
   const mainContentId = mainGroup ? focusedContent(mainGroup) : null;
 
-  const mediaQueue = useMediaProcessingQueue();
-  const { dispatch: dispatchMediaQueue } = mediaQueue;
-  const [mediaProcessingRequest, setMediaProcessingRequest] = React.useState<ToolWorkspaceMediaRequest | null>(null);
-  const [libraryMediaProcessingRequest, setLibraryMediaProcessingRequest] = React.useState<ToolWorkspaceLibraryMediaRequest | null>(null);
+  const hlsOwner = JSON.stringify([agentOwnerScope?.backendScope, agentOwnerScope?.accountScope, libraryId]);
+  const completedTools = useToolCompletedTasks(hlsOwner);
+  const completedDownloads = useCompletedBrowserDownloads(libraryId, browserTabIds);
+  const toolSession = useToolSession(hlsOwner, libraryId);
   const [videoWideModeActive, setVideoWideModeActive] = React.useState(false);
   const latestWorkspaceStateRef = React.useRef<LibraryDetailWorkspaceState>(initialWorkspaceState);
   const latestPanelWidthRef = React.useRef<number>(sidePanelWidth);
@@ -604,7 +600,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   React.useEffect(() => {
     const restoredWidth = loadBrowserResourcePanelWidth(libraryId);
     setBrowserResourcePanelWidth(restoredWidth);
-    setBrowserResourcePanelVisible(false);
   }, [libraryId]);
 
   React.useEffect(() => {
@@ -687,7 +682,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (windowId === 'main') {
       setBrowserModeOpen(false);
       setWorkspaceDisplayMode('file-viewer');
-      void window.electronEmbeddedBrowser.deactivate();
     }
     setFileUrl(fileUrl, fileName, fileType, nodeId, options);
   };
@@ -730,7 +724,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       setSearchMode(nextMode);
     }
     setWorkspaceDisplayMode('search-home');
-    void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
   const normalizeBrowserUrl = React.useCallback((input: string) => {
@@ -888,7 +881,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   const openFileWorkspace = React.useCallback(() => {
     setBrowserModeOpen(false);
-    void window.electronEmbeddedBrowser.deactivate();
     setWorkspaceDisplayMode('file-viewer');
   }, []);
 
@@ -896,7 +888,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const openToolsWorkspace = React.useCallback(() => {
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
-    void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
   const openPanelTab = React.useCallback((view: LibraryPanelTab, windowId = 'main') => {
@@ -911,14 +902,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     });
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('system');
-    void window.electronEmbeddedBrowser.deactivate();
   }, [routeOpen, workspaceDisplayMode]);
 
   const openLabelKeys = React.useMemo(() => panelTabs.filter(isLabelTab), [panelTabs]);
   const fileLabels = useLibraryFileLabels(libraryId, openLabelKeys);
   const previewTabs = React.useRef(tabs);
   previewTabs.current = tabs;
-  const backendScope = API_CONFIG.BASE_URL;
   const refreshOpenPreviews = React.useCallback(async (isCurrent: () => boolean) => {
     if (!fileLabels.accountScope || !isCurrent()) return false;
     invalidateRecentFileMetadata(fileLabels.scopeKey);
@@ -932,7 +921,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const { destinationPicker, pickFileDestination } = useFileDestinationPicker(
     libraryId, fileLabels.accountScope ? fileLabels.scopeKey : null, libraryTitle,
   );
-  const nativeViewsObscured = capturePickerOpen || downloadPickerId !== null || destinationPicker !== null;
+  const nativeViewsObscured = destinationPicker !== null;
   const labelsByKey = React.useMemo(() => new Map(fileLabels.labels.map(tag => [getFileLabelOrderKey(tag), tag])), [fileLabels.labels]);
   const fileLabelBadges = useWorkspaceFileLabelBadges(libraryId, fileLabels.accountScope, API_CONFIG.BASE_URL);
   const activeFileLabel = fileLabels.labels.find(label => panelTabId(getFileLabelOrderKey(label)) === mainContentId);
@@ -1022,7 +1011,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     activateTab(tabId);
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('file-viewer');
-    void window.electronEmbeddedBrowser.deactivate();
   }, [activateTab]);
 
   const restoreAfterSystemWorkspaceClose = React.useCallback(() => {
@@ -1033,7 +1021,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (systemWorkspaceReturnMode === 'tools') {
       setBrowserModeOpen(false);
       setWorkspaceDisplayMode('tools');
-      void window.electronEmbeddedBrowser.deactivate();
       return;
     }
     if (systemWorkspaceReturnMode === 'search-home') showSearchHome();
@@ -1163,7 +1150,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     } else if (windowId === 'main') {
       setBrowserModeOpen(false);
       setWorkspaceDisplayMode('system');
-      void window.electronEmbeddedBrowser.deactivate();
     }
   };
   const liveTabMenu = React.useRef({ open: true, onSelectContent });
@@ -1213,28 +1199,24 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     if (!resources.length) {
       return;
     }
-    dispatchMediaQueue({ type: 'add', inputs: capturedInputs(resources) });
-    setMediaProcessingRequest({ id: Date.now(), kind: 'resources' });
+    toolSession.send({ kind: 'resources', resources });
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
-    void window.electronEmbeddedBrowser.deactivate();
-  }, [dispatchMediaQueue]);
+  }, [toolSession]);
 
   const openLibraryMediaProcessingWorkspace = React.useCallback((node: SelectedTreeNode) => {
-    setLibraryMediaProcessingRequest({
+    toolSession.send({ kind: 'library-file',
       id: Date.now(),
       node,
     });
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
-    void window.electronEmbeddedBrowser.deactivate();
-  }, []);
+  }, [toolSession]);
 
   const openPluginCommandWorkspace = React.useCallback((request: PluginCommandOpenRequest) => {
     setPluginCommandRequest(request);
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
-    void window.electronEmbeddedBrowser.deactivate();
   }, []);
 
   React.useEffect(() => {
@@ -1243,31 +1225,19 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     return () => { void pluginCommandApi.releaseLibrary(libraryId).catch(() => undefined); };
   }, [libraryId]);
 
-  const openHlsDownloadWorkspace = React.useCallback((
-    resource: EmbeddedBrowserCapturedResource,
-    manifest: EmbeddedBrowserHlsManifest,
-    plan: EmbeddedBrowserHlsDownloadPlan,
-    selection?: HlsMediaSelection,
-  ) => {
-    setMediaProcessingRequest({
-      id: Date.now(),
-      kind: 'hls-download',
-      selection,
-      manifest,
-      plan,
-      resource,
-    });
+  const openHlsDownloadWorkspace = React.useCallback((sources: HlsWorkspaceSource[]) => {
+    if (!sources.length) return;
+    toolSession.send({ kind: 'hls-download', sources });
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
-    void window.electronEmbeddedBrowser.deactivate();
-  }, []);
+  }, [toolSession]);
 
   const openMpdDownloadWorkspace = React.useCallback((
     resource: EmbeddedBrowserCapturedResource,
     manifest: EmbeddedBrowserMpdManifest,
     plan: EmbeddedBrowserMpdDownloadPlan,
   ) => {
-    setMediaProcessingRequest({
+    toolSession.send({
       id: Date.now(),
       kind: 'mpd-download',
       manifest,
@@ -1276,8 +1246,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     });
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('tools');
-    void window.electronEmbeddedBrowser.deactivate();
-  }, []);
+  }, [toolSession]);
 
   const openBrowserInternalPage = React.useCallback((kind: BrowserInternalTabKind, windowId = 'main', section?: BrowserSettingsSection | null, cookieUrl?: string) => {
     const group = browserLayoutRef.current.windows[windowId];
@@ -1310,7 +1279,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       return <div key={JSON.stringify([tab.id, agentOwnerScope?.backendScope, user?.id])}
         className={active ? 'workspace-pane active' : undefined} hidden={!active}
         style={active ? { display: 'flex', flex: 1, minWidth: 0, minHeight: 0 } : { display: 'none' }}>
-        <BrowserHistoryPage tabId={tab.id} active={active} onOpenUrl={url => openWebUrl(url, windowId)}
+        <BrowserHistoryPage libraryId={libraryId} tabId={tab.id} active={active} onOpenUrl={url => openWebUrl(url, windowId)}
           onNewTab={() => createAndActivateBrowserTab(windowId)} />
       </div>;
     });
@@ -1319,6 +1288,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const closeBrowserContents = React.useCallback((ids: string[]) => {
     const closing = new Set(ids);
     for (const id of closing) {
+      forgetCapturePanelTab(id);
       openedBrowserViews.current.delete(id);
       if (!isBrowserInternalTab(browserDataById.get(id))) void window.electronEmbeddedBrowser.closeTab(id);
     }
@@ -1590,6 +1560,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       activeBrowserTabId,
       browserInput,
       browserModeOpen,
+      browserResourcePanelVisible,
       browserTabs,
       searchDraft,
       searchMode,
@@ -1601,6 +1572,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     activeBrowserTabId,
     browserInput,
     browserModeOpen,
+    browserResourcePanelVisible,
     browserTabs,
     searchDraft,
     searchMode,
@@ -1613,7 +1585,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       if (!isDisposingLibraryWorkspace(libraryId)) {
         saveLibraryDetailWorkspaceState(workspaceCacheKey, latestWorkspaceStateRef.current);
       }
-      void window.electronEmbeddedBrowser.deactivate();
     };
   }, [
     libraryId,
@@ -1677,7 +1648,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         }
         setBrowserModeOpen(false);
         setWorkspaceDisplayMode('file-viewer');
-        void window.electronEmbeddedBrowser.deactivate();
       } catch { Toast.error(getTranslator(getCurrentAppLanguage())('shell.workspace.missingFile')); }
     })();
   }, [libraryId, routeOpen, setFileUrl, setSidePanelVisualWidth]);
@@ -1971,6 +1941,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             ) : null}
             <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
             {!isWindows ? fileRefreshButton : null}
+            <button type="button" className="toolbar-action-btn" disabled={!completedTools.doneTaskCount && !completedDownloads.doneCount}
+              onClick={() => { completedTools.clearCompleted(); completedDownloads.clearCompleted(); }} title={t('shell.workspace.clearCompletedMediaTasks')}
+              aria-label={t('shell.workspace.clearCompletedMediaTasks')}>
+              <OutlineIcon name="trash-stack" variant="rounded" />
+            </button>
           </div>
         </ContentToolbar>
         {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&
@@ -2029,8 +2004,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   )}
                 </BrowserWorkspaceMain>
                 {browserResourcePanelVisible && !activeBrowserTabIsInternal ? (
-                  <BrowserCaptureAside key={libraryId + ':' + activeBrowserTabId} width={browserResourcePanelWidth} libraryId={libraryId}
-                    onPickerChange={setCapturePickerOpen} onRefreshDirectory={refreshAgentDirectory}
+                  <BrowserCaptureAside key={libraryId + ':' + activeBrowserTabId} width={browserResourcePanelWidth} libraryId={libraryId} savePreferenceKey={downloadPreferenceKey}
+                    onRefreshDirectory={refreshAgentDirectory}
                     onResize={width => { setBrowserResourcePanelWidth(width); saveBrowserResourcePanelWidth(libraryId, width); }}
                     activeTabId={activeBrowserTabId} currentPageUrl={activeBrowserTab?.url ?? ''}
                     onOpenHlsDownloadWorkspace={openHlsDownloadWorkspace} onOpenMpdDownloadWorkspace={openMpdDownloadWorkspace}
@@ -2062,21 +2037,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                 selectedTreeNode={selectedTreeNode}
               />
             </RetainedWorkspacePane>
-          {workspaceDisplayMode === 'tools' ? (
-            <div className="workspace-pane active">
-              <ToolWorkspace
-                pluginCommandRequest={pluginCommandRequest}
-                selectedNodeIds={selectedTreeNodeIds}
-                libraryMediaProcessingRequest={libraryMediaProcessingRequest}
-                libraryId={libraryId}
-                mediaQueue={mediaQueue}
-                mediaProcessingRequest={mediaProcessingRequest}
-                onRefreshDirectory={refreshAgentDirectory}
-                rootNodeId={treeRootNodeId}
-                selectedTreeNode={selectedTreeNode}
-              />
-            </div>
-          ) : null}
+          <ToolWorkspaceOutlet session={toolSession} visible={workspaceDisplayMode === 'tools'}
+            pluginCommandRequest={pluginCommandRequest} selectedNodeIds={selectedTreeNodeIds}
+            onRefreshDirectory={refreshAgentDirectory} rootNodeId={treeRootNodeId} selectedTreeNode={selectedTreeNode} />
           {panelTabs.includes('recent') && renderSurface(recentId, renderRecentFiles(
             locateWorkspaceTab(workspace.layout, recentId)?.windowId ?? 'main', visibleContents.has(recentId),
           ))}
@@ -2117,7 +2080,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         const target = browserWindows.auxiliary.current.get(windowId)?.window;
         if (!target || target.closed) return null;
         const rail = browserRailProps(windowId);
-        return <AuxiliaryBrowserWindow key={windowId} onRefreshDirectory={refreshAgentDirectory} target={target} windowId={windowId} libraryId={libraryId}
+        return <AuxiliaryBrowserWindow toolOwner={hlsOwner} key={windowId} onRefreshDirectory={refreshAgentDirectory} target={target} windowId={windowId} libraryId={libraryId}
           rail={rail} openedTabs={openedBrowserViews.current} normalizeUrl={normalizeBrowserUrl}
           onNavigate={(id, url, title) => applyBrowserTabUpdate(id, tab => ({
             ...tab, url, title: title || url, titleSource: title ? 'bookmark' : 'url',

@@ -5,14 +5,19 @@ import type { PreferenceSession } from '../../src/shared/account-preference-brid
 import { BrowserHistoryStore, type BrowserHistoryCutoff } from './embeddedBrowserHistoryStore';
 import { browserHistoryUrl } from '../../src/shared/browser-history-url';
 import { runtimeLogger } from '../runtimeLogger';
+import { workspaceLibraryId } from './workspaceLibraryRoute';
 
 interface Binding {
-  scope: string;
+  libraryId: number | null;
+  scope: string | null;
   generation: number;
   session: PreferenceSession;
   frame: Electron.WebFrameMain;
+  suggestionTokenPrefix: string;
   previews: Map<string, BrowserHistoryCutoff>;
 }
+
+type LibraryBinding = Binding & { scope: string };
 
 function sameSession(a: PreferenceSession, b: PreferenceSession) {
   return a.id === b.id && a.token === b.token && a.username === b.username;
@@ -28,7 +33,13 @@ export class EmbeddedBrowserHistory {
   private maintenance?: ReturnType<typeof setInterval>;
 
   constructor(private readonly store: BrowserHistoryStore, private readonly backend: string,
-    private readonly onRelease?: (owner: WebContents) => void) {}
+    private readonly onRelease?: (owner: WebContents, sessionEnded: boolean) => void) {}
+
+  accountScope(owner: WebContents) {
+    const binding = this.bindings.get(owner);
+    if (!binding || owner.isDestroyed() || binding.frame.detached || binding.frame !== owner.mainFrame) return undefined;
+    return JSON.stringify([this.backend, binding.session.id]);
+  }
 
   hasSession(owner: WebContents) {
     return this.current(owner, this.bindings.get(owner));
@@ -51,9 +62,9 @@ export class EmbeddedBrowserHistory {
     this.maintenance.unref();
   }
 
-  private current(owner: WebContents, binding: Binding | undefined): binding is Binding {
-    return Boolean(binding && this.bindings.get(owner) === binding && !owner.isDestroyed()
-      && !binding.frame.detached && owner.mainFrame === binding.frame);
+  private current(owner: WebContents, binding: Binding | undefined): binding is LibraryBinding {
+    return Boolean(binding?.scope && this.bindings.get(owner) === binding && !owner.isDestroyed()
+      && !binding.frame.detached && owner.mainFrame === binding.frame && workspaceLibraryId(binding.frame.url) === binding.libraryId);
   }
 
   private notify(owner: WebContents, reason: 'session' | 'visits') {
@@ -77,14 +88,39 @@ export class EmbeddedBrowserHistory {
   release(owner: WebContents) {
     this.generations.set(owner, (this.generations.get(owner) ?? 0) + 1);
     this.bindings.delete(owner);
-    this.onRelease?.(owner);
+    this.onRelease?.(owner, true);
+  }
+
+  private bindLibrary(owner: WebContents, session: PreferenceSession, libraryId: number | null) {
+    const generation = (this.generations.get(owner) ?? 0) + 1;
+    this.generations.set(owner, generation);
+    this.bindings.set(owner, {
+      frame: owner.mainFrame, generation, libraryId,
+      scope: libraryId === null ? null : JSON.stringify([this.backend, session.id, libraryId]),
+      session, suggestionTokenPrefix: randomUUID() + ':', previews: new Map(),
+    });
+  }
+
+  setLibrary(owner: WebContents, libraryId: number | null) {
+    const previous = this.bindings.get(owner);
+    if (this.closing || !previous || owner.isDestroyed() || previous.frame.detached || previous.frame !== owner.mainFrame) return;
+    const next = libraryId !== null && Number.isSafeInteger(libraryId) && libraryId > 0 ? libraryId : null;
+    if (previous.libraryId === next) return;
+    this.bindLibrary(owner, previous.session, next);
+    if (previous.libraryId !== null) this.onRelease?.(owner, false);
+    this.notify(owner, 'session');
   }
 
   bind(owner: WebContents, session: PreferenceSession | null) {
-    if (this.closing) return;
+    if (this.closing || owner.isDestroyed()) return;
     const previous = this.bindings.get(owner);
-    if (previous && session && sameSession(previous.session, session) && this.current(owner, previous)) return;
-    if (previous) {
+    const libraryId = workspaceLibraryId(owner.mainFrame.url);
+    if (previous && session && sameSession(previous.session, session)) {
+      // The route listener can already have invalidated the library before the
+      // new URL commits. A repeated account bind must not restore the old route.
+      if (owner.mainFrame === previous.frame && !previous.frame.detached) return;
+      this.release(owner);
+    } else if (previous) {
       for (const [peer, binding] of this.bindings) {
         if (sameSession(binding.session, previous.session)) {
           this.release(peer);
@@ -92,15 +128,11 @@ export class EmbeddedBrowserHistory {
         }
       }
     }
-    if (session) {
-      const generation = (this.generations.get(owner) ?? 0) + 1;
-      this.generations.set(owner, generation);
-      this.bindings.set(owner, { frame: owner.mainFrame, generation, scope: JSON.stringify([this.backend, session.id]), session, previews: new Map() });
-    }
+    if (session) this.bindLibrary(owner, session, libraryId);
     this.notify(owner, 'session');
   }
 
-  private request<T>(owner: WebContents, operation: (binding: Binding) => Promise<T>) {
+  private request<T>(owner: WebContents, operation: (binding: LibraryBinding) => Promise<T>) {
     const binding = this.bindings.get(owner);
     return this.enqueue(async () => {
       if (!this.current(owner, binding)) throw new Error('History session expired');
@@ -118,7 +150,25 @@ export class EmbeddedBrowserHistory {
 
   suggest(owner: WebContents, query: string) {
     if (typeof query !== 'string') throw new Error('Invalid history query');
-    return this.request(owner, binding => query.length > 2048 ? Promise.resolve([]) : this.store.suggest(binding.scope, query));
+    return this.request(owner, async binding => {
+      if (query.length > 2048) return [];
+      const visits = await this.store.suggest(binding.scope, query);
+      return visits.map(({ id, ...row }) => ({ ...row, removeToken: binding.suggestionTokenPrefix + id }));
+    });
+  }
+
+  removeSuggestion(owner: WebContents, token: string) {
+    return this.request(owner, async binding => {
+      if (typeof token !== 'string' || token.length > 64 || !token.startsWith(binding.suggestionTokenPrefix)) {
+        throw new Error('History selection expired');
+      }
+      const selected = token.slice(binding.suggestionTokenPrefix.length);
+      const id = Number(selected);
+      if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== selected) throw new Error('Invalid visit');
+      const count = await this.store.removeSuggestion(binding.scope, id);
+      if (count) this.changed(binding.scope);
+      return count;
+    });
   }
 
   remove(owner: WebContents, id: number) {
@@ -153,9 +203,11 @@ export class EmbeddedBrowserHistory {
   }
 
   createRecorder(owner: WebContents) {
-    // A native view never inherits a replacement account, even after an A-B-A switch.
-    let binding = this.bindings.get(owner);
+    // Keep the tab's original library across navigation, including an A-B-A switch.
     const frame = owner.mainFrame;
+    const libraryId = workspaceLibraryId(frame.url);
+    const initial = this.bindings.get(owner);
+    let binding = this.current(owner, initial) ? initial : undefined;
     const initialGeneration = this.generations.get(owner) ?? 0;
     let visit: { url: string; id: number; iconUrl: string } | null = null;
     const write = (operation: (scope: string) => Promise<number>) => {
@@ -173,7 +225,8 @@ export class EmbeddedBrowserHistory {
         // A restored tab can be created before the trusted workspace finishes its first
         // account bind. Only a navigation started after that bind can acquire it.
         const next = this.bindings.get(owner);
-        if (!binding && next?.generation === initialGeneration + 1 && next.frame === frame) {
+        if (!binding && this.current(owner, next) && next.generation === initialGeneration + 1
+          && next.frame === frame && next.libraryId === libraryId) {
           binding = next;
           visit = null;
         }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UploadProviderCheckAttempt } from '@/shared/upload-confirm-overlay';
-import { openOverlay, openOverlaySession, openUploadConfirmOverlaySession } from './overlay.api';
+import type { PickerActionAttempt } from '@/shared/browser-library-picker';
+import { openBrowserLibraryPicker, openOverlay, openOverlaySession, openUploadConfirmOverlaySession } from './overlay.api';
 
 describe('overlay api', () => {
   afterEach(() => {
@@ -81,6 +82,38 @@ describe('overlay api', () => {
     cancel.mockResolvedValue(false);
     await expect(session.cancel()).resolves.toBe(false);
     expect(cancel).toHaveBeenLastCalledWith(requestId);
+  });
+
+  it('routes concurrent main and auxiliary picker reads to the opening sessions and ignores late callbacks', async () => {
+    const listeners = new Set<(attempt: PickerActionAttempt) => void>();
+    const handles = [vi.fn().mockResolvedValue({ type: 'ack' }), vi.fn().mockResolvedValue({ type: 'ack' })];
+    const ends: Array<(result: { type: 'cancel' }) => void> = [];
+    const open = vi.fn(() => new Promise(resolve => ends.push(resolve)));
+    const openWorkspaceLibraryPicker = vi.fn(() => new Promise(resolve => ends.push(resolve)));
+    const reply = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('window', { electronOverlay: {
+      open, openWorkspaceLibraryPicker, replyLibraryPickerAction: reply,
+      onLibraryPickerAction: (cb: (attempt: PickerActionAttempt) => void) => { listeners.add(cb); return () => listeners.delete(cb); },
+    } });
+    const child = { windowId: 'child-demo', libraryId: 3 };
+    const props = { libraryId: 3, mode: 'capture' as const };
+    const main = openBrowserLibraryPicker(undefined, props, handles[0]);
+    const auxiliary = openBrowserLibraryPicker(child, props, handles[1]);
+    const mainId = (open.mock.calls[0] as unknown as [string, unknown, string])[2];
+    const childId = (openWorkspaceLibraryPicker.mock.calls[0] as unknown as [unknown, string])[1];
+    const dispatch = (requestId: string) => listeners.forEach(cb => cb({ requestId, attemptId: 'attempt', action: { type: 'retry-providers' } }));
+    dispatch(childId);
+    await Promise.resolve();
+    expect(handles[0]).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledWith(child, { requestId: childId, attemptId: 'attempt', result: { type: 'ack' } });
+    dispatch(mainId);
+    await Promise.resolve();
+    expect(reply).toHaveBeenCalledWith(undefined, { requestId: mainId, attemptId: 'attempt', result: { type: 'ack' } });
+    ends[1]({ type: 'cancel' }); await auxiliary.result;
+    dispatch(childId);
+    expect(handles[1]).toHaveBeenCalledOnce();
+    ends[0]({ type: 'cancel' }); await main.result;
+    expect(listeners.size).toBe(0);
   });
 
   it('checks providers only for the owning upload session and discards work after cancellation', async () => {

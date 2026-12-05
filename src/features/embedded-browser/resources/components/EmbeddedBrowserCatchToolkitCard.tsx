@@ -7,6 +7,7 @@ import { useEmbeddedBrowserCatchToolkit } from '../hooks/useEmbeddedBrowserCatch
 import type { EmbeddedBrowserCapturedResource } from '../types';
 import { createEmbeddedBrowserResourceSections } from '../model/embedded-browser-resource.presentation';
 import CapturedBufferTrackGroup from './CapturedBufferTrackGroup';
+import type { BufferedSaveNotice } from '../hooks/useBufferedLibraryImport';
 import OutlineIcon from '@/components/ui/outline-icon';
 
 const exportOptions = [
@@ -20,16 +21,17 @@ type EmbeddedBrowserCatchToolkitCardProps = {
   active: boolean;
   onSaveToLibrary?: (trackId: string, audioTrackId?: string) => void;
   librarySaveBusy?: boolean;
+  librarySaveNotice?: BufferedSaveNotice | null;
   resources: EmbeddedBrowserCapturedResource[];
   disabled: boolean;
   tabId: string;
 };
 
-const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardProps> = ({ active, disabled, resources, tabId, onSaveToLibrary, librarySaveBusy }) => {
+const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardProps> = ({ active, disabled, resources, tabId, onSaveToLibrary, librarySaveBusy, librarySaveNotice }) => {
   const {
     state, loading, clearCache: onClearCache, mergeCapturedMedia: onMergeCapturedMedia,
     saveCapturedMedia: onSaveCapturedMedia, restartCapture: onRestartCapture, pickPlayer, updateState: onUpdateState,
-  } = useEmbeddedBrowserCatchToolkit(tabId);
+  } = useEmbeddedBrowserCatchToolkit(tabId, active, resources.length > 0);
   const { t, locale } = useI18n();
   const { toast: Toast } = useBrowserWindowFeedback();
   const [manualNameDraft, setManualNameDraft] = React.useState(state.manualFileName);
@@ -61,6 +63,7 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
     else Toast.error(t(restart ? 'capture.toolkit.restartFailed' : 'capture.toolkit.cacheFailed'));
   };
   const targetStatus = state.playerTargetStatus;
+  const preferencesReady = state.diagnostics.installedAt > 0;
   const targetMessage = {
     idle: undefined, waiting: 'capture.toolkit.playerWaiting', picking: 'capture.toolkit.playerPickHint',
     picked: 'capture.toolkit.playerConfirming', locked: 'capture.toolkit.playerLocked', released: 'capture.toolkit.playerReleased',
@@ -117,16 +120,16 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
         {state.currentFileName && <div className="resource-toolkit-meta-value" title={state.currentFileName}>{state.currentFileName}</div>}
       </header>
 
+      {librarySaveNotice && <p className="resource-buffer-notice" role={librarySaveNotice.error ? 'alert' : 'status'}>{librarySaveNotice.message}</p>}
       {sections.map(section => <CapturedBufferTrackGroup key={section.items[0]?.mseGroupId || section.key} section={section}
         lastSegmentOnly={state.trimExtraMediaHeaders} disabled={disabled || loading || Boolean(librarySaveBusy)}
         onSave={(track, audio) => void save(track, audio)} onSaveToLibrary={onSaveToLibrary} />)}
-      {librarySaveBusy
-        ? <p className="resource-buffer-lifetime" role="status">{t('capture.toolkit.savingToLibrary')}</p>
-        : hasBytes && <p className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</p>}
+      {hasBytes && !librarySaveBusy && <p className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</p>}
 
       <section className="resource-toolkit-player">
         <h4>{t('capture.toolkit.playback')}</h4>
-        {active && <>
+        {active && !preferencesReady && <div className="resource-toolkit-player-status" role="status">{t('capture.panel.loading')}</div>}
+        {active && preferencesReady && <>
           <label className="resource-toolkit-toggle">
             <input type="checkbox" checked={state.autoSeekToBufferedEnd} disabled={disabled || loading}
               onChange={event => void onUpdateState({ autoSeekToBufferedEnd: event.target.checked })
@@ -141,12 +144,12 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
           </label>}
         </>}
         <label className="resource-toolkit-toggle">
-          <input type="checkbox" checked={state.restartAlwaysFromBeginning} disabled={disabled || loading}
+          <input type="checkbox" checked={state.restartAlwaysFromBeginning} disabled={disabled || loading || !preferencesReady}
             onChange={event => void onUpdateState({ restartAlwaysFromBeginning: event.target.checked })
               .catch(() => Toast.error(t('capture.toolkit.startUpdateFailed')))} />
           <span>{t('capture.toolkit.fromStart')}</span>
         </label>
-        {active && <>
+        {active && preferencesReady && <>
           <div className="resource-toolkit-player-status" role="status">
             {targetMessage[targetStatus] && t(targetMessage[targetStatus])}
           </div>

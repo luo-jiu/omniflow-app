@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { app } = require('electron');
 const { addressOverlay, menu: panel, options } = require('./address-overlay.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -35,6 +36,14 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   });
 
   async function focusInput() {
+    // Multiple supervised phases open and close windows in quick succession.
+    // Bring this fixture's window to the front before Window Server hit testing.
+    if (!win.isFocused()) {
+      app.focus({steal:true});
+      win.focus();
+    }
+    win.moveTop();
+    await until('address window owns focus', () => win.isFocused());
     await nativeClick(win, field);
     await until('input is native keyboard target', async () => wc.isFocused() && await focused());
   }
@@ -113,6 +122,8 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   mark('blank-page input, eight unique recent URLs, Tab fills without navigating');
 
   field = toolbar;
+  if (phase === 'address-zh') await require('./address-removal.cjs').checkBlankRemoval({ wc, shell, origin, phase, js, key,
+    historyList, overlay, focusInput, type, focused, value, activeTab, tabCount, waitFor, nativeClick, until });
   const currentUrl = origin + '/address-current';
   await navigate(wc, currentUrl);
   const guest = await until('current web page', () => guestAt('/address-current'));
@@ -244,6 +255,9 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     await waitFor('reopened above webpage for '+edge+' edge click',rows=>rows.length===8);
     await clickGuest(guest,edge);
   }
+  await require('./address-removal.cjs').checkAddressRemoval({ wc, guest, shell, origin, phase, js, key, historyList, overlay,
+    focusInput, type, focused, value, activeTab, tabCount, waitFor, nativeClick, until });
+  mark('hover and keyboard delete exact visits without navigating, keep focus and draft, and allow a fresh revisit');
   await focusInput();
   await firstChoice('Volume entry 9753', origin + '/volume/9753');
   const {rows: [deleting]} = await historyList(shell, 'Volume entry 9753');
@@ -289,6 +303,8 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     await key(wc,'Escape');
     await closed();
     field = toolbar;
+    await require('./address-removal.cjs').checkBlankRemoval({ wc, shell, origin, phase, js, key,
+      historyList, overlay, focusInput, type, focused, value, activeTab, tabCount, waitFor, nativeClick, until });
   }
   await focusInput();
   await waitFor('toolbar offers recent visits over the bookmark bar',rows=>rows.length===8);

@@ -38,6 +38,7 @@ export interface DirectUploadInput {
   contentType?: string;
   libraryId: number;
   parentId: number;
+  strictParent?: boolean;
   storageProvider?: string;
   conflictPolicy?: 'error' | 'auto_rename' | 'replace';
   onProgress?: (uploadedBytes: number) => void;
@@ -103,6 +104,7 @@ export async function runDirectUpload(input: DirectUploadInput): Promise<unknown
   const initResult = await initUploadSession({
     libraryId: input.libraryId,
     parentId: input.parentId,
+    strictParent: input.strictParent,
     fileName: input.fileName,
     fileSize: input.fileSize,
     contentType: input.contentType || undefined,

@@ -17,6 +17,10 @@ vi.mock('@/features/plugin-commands/PluginCommandWorkspace', () => ({ default: (
   <div data-testid="manual-command-view" data-command={request?.commandId} data-selection={selectedNodeIds?.join(',')} />
 ) }));
 import ToolWorkspace from './index';
+import ToolWorkspaceMedia from './ToolWorkspaceMedia';
+import { hlsWorkspaceKey, type ToolWorkspaceMediaHlsRequest } from './types';
+import { parseHlsManifest } from '../../../electron/service/embedded-browser/cat-catch-port/hls/parser';
+import { createHlsDownloadPlan } from '../../../electron/service/embedded-browser/cat-catch-port/hls/plan';
 import { toolRegistry } from './tool-registry';
 import { clearAllToolWorkspaceStates, createDefaultToolWorkspaceState, loadToolWorkspaceState, saveToolWorkspaceState } from './tool-workspace.state';
 import { ROUNDED_OUTLINE_PATHS } from '@/shared/rounded-outline-icons';
@@ -42,7 +46,7 @@ it('renders each built-in tool and collapse action with its shared outline', () 
     const button = renderer!.root.find(node => node.type === 'button' && node.props['aria-label'] === label);
     const slot = button.find(node => node.type === 'span' && node.props.className?.split(' ').includes('app-outline-icon'));
     expect(slot.props['aria-hidden']).toBe('true');
-    expect(slot.props['data-inherit-color']).toBe(label === 'QQ 音乐歌词' || label === '收起工具区导航' ? true : undefined);
+    expect(slot.props['data-inherit-color']).toBe(true);
     const svg = slot.findByType('svg');
     expect(svg.props).toMatchObject({
       width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
@@ -102,4 +106,32 @@ it('adds, opens, removes and restores a namespaced tool using the unchanged work
   expect(loadToolWorkspaceState(900007).activeToolId).toBe('example.inspector');
   act(() => { dispose = toolRegistry.registerBatch('example', [contribution]); });
   expect(renderer!.root.findByProps({ 'data-testid': 'example-view' }).children).toEqual(['900007']);
+});
+
+it('retains the HLS controller while navigating between tools or hiding the workspace', () => {
+  const url = 'https://example.test/video.m3u8';
+  const manifest = parseHlsManifest({ baseUrl: url, text: '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nvideo.ts\n#EXT-X-ENDLIST' });
+  const source: ToolWorkspaceMediaHlsRequest = {
+    id: 1, kind: 'hls-download', manifest, plan: createHlsDownloadPlan({ manifest, manifestUrl: url }),
+    resource: { id: 'first', tabId: 'captured-tab', source: 'network', kind: 'manifest', url, capturedAt: 1 },
+  };
+  const hlsWorkspace = { hlsRequests: [source], activeHlsKey: hlsWorkspaceKey(source.resource), onSelectHls: vi.fn(), onRemoveHls: vi.fn() };
+  const request = { id: 1, kind: 'hls-download' } as const;
+  const view = (visible: boolean) => (
+    <ToolWorkspace libraryId={900007} rootNodeId={null} selectedTreeNode={null} mediaQueue={{ entries: [], dispatch: vi.fn() }}
+      hlsWorkspace={hlsWorkspace} mediaProcessingRequest={request} visible={visible} />
+  );
+  act(() => { renderer = TestRenderer.create(view(true)); });
+  const root = renderer!.root;
+  const controller = root.findByType(ToolWorkspaceMedia);
+  expect(controller.props).toMatchObject(hlsWorkspace);
+  act(() => root.findByProps({ 'aria-label': 'AI 字幕翻译' }).props.onClick());
+  expect(JSON.stringify(renderer!.toJSON())).toContain('Built-in subtitle view');
+  expect(root.findByType(ToolWorkspaceMedia)).toBe(controller);
+  act(() => renderer!.update(view(false)));
+  expect(JSON.stringify(renderer!.toJSON())).not.toContain('Built-in subtitle view');
+  expect(root.findByType(ToolWorkspaceMedia)).toBe(controller);
+  act(() => renderer!.update(view(true)));
+  act(() => root.findByProps({ 'aria-label': '资源捕获处理' }).props.onClick());
+  expect(root.findByType(ToolWorkspaceMedia)).toBe(controller);
 });

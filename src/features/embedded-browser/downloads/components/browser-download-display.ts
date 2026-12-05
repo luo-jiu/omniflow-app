@@ -1,5 +1,6 @@
 import type { BrowserDownloadItem, BrowserDownloadStatus } from '../types';
 import type { MessageKey } from '@/shared/i18n';
+import { hlsDownloadErrorKey } from '../../resources/services/embedded-browser-resource.api';
 
 export interface BrowserDownloadDisplayItem {
   id: string;
@@ -13,7 +14,8 @@ export interface BrowserDownloadDisplayItem {
   uploadPercent?: number;
   destination?: string;
   canReveal: boolean;
-  errorKey?: Extract<MessageKey, `browser.download.error.${string}`>;
+  capture?: Omit<NonNullable<BrowserDownloadItem['capture']>, 'revision'>;
+  errorKey?: Extract<MessageKey, `browser.download.error.${string}`> | ReturnType<typeof hlsDownloadErrorKey>;
 }
 
 function sourceHost(value: string | undefined) {
@@ -34,12 +36,17 @@ function displayError(item: BrowserDownloadItem): BrowserDownloadDisplayItem['er
     return 'browser.download.error.importFailed';
   }
   if (item.status === 'downloading') return 'browser.download.error.cancelFailed';
-  if (item.status === 'failed') return 'browser.download.error.retry';
+  if (item.status === 'failed' && item.capture?.kind === 'hls') {
+    const hint = hlsDownloadErrorKey(item.error);
+    if (hint) return hint;
+  }
+  if (item.status === 'failed' && !item.capture?.canRetry) return 'browser.download.error.retry';
   if (item.status === 'pending') return 'browser.download.error.saveFailed';
 }
 
 export function toBrowserDownloadDisplayItem(item: BrowserDownloadItem): BrowserDownloadDisplayItem {
   const { download } = item;
+  const capture = item.capture;
   return {
     id: download.downloadId,
     fileName: download.fileName,
@@ -49,6 +56,8 @@ export function toBrowserDownloadDisplayItem(item: BrowserDownloadItem): Browser
     totalBytes: download.totalBytes,
     expiresAt: download.expiresAt,
     status: item.status,
+    capture: capture && { kind: capture.kind, stage: capture.stage, completedFragments: capture.completedFragments,
+      totalFragments: capture.totalFragments, canRetry: capture.canRetry },
     destination: item.target?.pathLabel,
     uploadPercent: item.uploadPercent,
     canReveal: item.status === 'imported' && !!item.nodeId && !!item.target,

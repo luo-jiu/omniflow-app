@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import FloatingViewerDock, { FloatingViewerDockButton } from '@/components/ui/floating-viewer-dock';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { WorkspaceViewModeButton } from '@/components/ui/workspace-view-mode-controls';
 import { useI18n } from '@/shared/i18n/react';
 import ViewerOptionsButton from '../ViewerOptionsButton';
 import type { ComicReaderLayoutMode, ComicScrollColumnMode } from './comic-viewer-session';
@@ -90,14 +91,14 @@ export default function ComicReaderDock({ active, title, page, total, progress, 
           <OutlineIcon name={layoutMode === 'flip' ? 'book' : 'scroll-pages'} />
         </FloatingViewerDockButton>
         {open === 'reading' && <ComicDockPanel ref={panelRef} id={`${id}-reading`} role="group" aria-label={readingModeLabel}>
-          <FloatingViewerDockButton title={scrollModeLabel} aria-label={scrollModeLabel} aria-pressed={layoutMode === 'scroll'}
+          <WorkspaceViewModeButton title={scrollModeLabel} aria-label={scrollModeLabel} aria-pressed={layoutMode === 'scroll'}
             onClick={() => { if (layoutMode !== 'scroll') onLayoutChange('scroll'); close(); }}>
             <OutlineIcon name="scroll-pages" selected={layoutMode === 'scroll'} />
-          </FloatingViewerDockButton>
-          <FloatingViewerDockButton title={flipModeLabel} aria-label={flipModeLabel} aria-pressed={layoutMode === 'flip'}
+          </WorkspaceViewModeButton>
+          <WorkspaceViewModeButton title={flipModeLabel} aria-label={flipModeLabel} aria-pressed={layoutMode === 'flip'}
             onClick={() => { if (layoutMode !== 'flip') onLayoutChange('flip'); close(); }}>
             <OutlineIcon name="book" selected={layoutMode === 'flip'} />
-          </FloatingViewerDockButton>
+          </WorkspaceViewModeButton>
         </ComicDockPanel>}
       </div>
       <div className="comic-dock-anchor">
@@ -105,14 +106,14 @@ export default function ComicReaderDock({ active, title, page, total, progress, 
           <OutlineIcon name={columns === 2 ? 'double-page' : 'single-page'} />
         </FloatingViewerDockButton>
         {open === 'pages' && <ComicDockPanel ref={panelRef} id={`${id}-pages`} role="group" aria-label={pageLayoutLabel}>
-          <FloatingViewerDockButton title={singlePage} aria-label={singlePage} aria-pressed={columns === 1}
+          <WorkspaceViewModeButton title={singlePage} aria-label={singlePage} aria-pressed={columns === 1}
             onClick={() => { if (columns !== 1) onColumnsChange(1); close(); }}>
             <OutlineIcon name="single-page" selected={columns === 1} />
-          </FloatingViewerDockButton>
-          <FloatingViewerDockButton title={doublePage} aria-label={doublePage} aria-pressed={columns === 2}
+          </WorkspaceViewModeButton>
+          <WorkspaceViewModeButton title={doublePage} aria-label={doublePage} aria-pressed={columns === 2}
             onClick={() => { if (columns !== 2) onColumnsChange(2); close(); }}>
             <OutlineIcon name="double-page" selected={columns === 2} />
-          </FloatingViewerDockButton>
+          </WorkspaceViewModeButton>
         </ComicDockPanel>}
       </div>
       <ViewerOptionsButton />

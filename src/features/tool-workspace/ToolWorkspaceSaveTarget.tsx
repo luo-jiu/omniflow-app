@@ -4,12 +4,20 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { useI18n } from '@/shared/i18n/react';
-import { LibraryNodePickerModal, type LibraryNodePickerSelection } from '@/features/file-explorer';
+import LibraryNodePickerModal, { type LibraryNodePickerReads, type LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal';
 import { StorageProviderSelect } from '@/features/file-explorer/components/directory-tree/modals/StorageProviderSelect';
-import type { useMediaSaveDestination } from '@/features/media-tools/use-media-save-destination';
+import type { OverlayStorageProvider } from '@/service/overlay/types';
 import { MediaFieldLabel, Panel } from './styles';
 
-type MediaStorage = ReturnType<typeof useMediaSaveDestination>['storage'];
+interface MediaStorage {
+  state: 'loading' | 'ready' | 'failed';
+  providers: OverlayStorageProvider[];
+  defaultProvider: string;
+  value: string;
+  error?: string;
+  onSelect: (alias: string) => void;
+  retry: () => void;
+}
 
 const Destination = styled(Panel)<{ $embedded?: boolean }>`
   ${({ $embedded }) => $embedded && css`
@@ -90,7 +98,7 @@ const BucketFeedback = styled.div`
   }
 `;
 
-function StorageFeedback({ storage, id, disabled }: { storage: MediaStorage; id: string; disabled?: boolean }) {
+export function StorageFeedback({ storage, id, disabled }: { storage: MediaStorage; id: string; disabled?: boolean }) {
   const { t } = useI18n();
   if (!storage.error) return null;
   return <BucketFeedback className="error">
@@ -110,12 +118,13 @@ const DialogBucket = styled.div`
   .error { flex-basis: 100%; }
 `;
 
-export function MediaDestinationPicker({ libraryId, initialNodeId, title, confirmText, storage, onCancel, onConfirm }: {
+export function MediaDestinationPicker({ libraryId, initialNodeId, title, confirmText, storage, reads, onCancel, onConfirm }: {
   libraryId: number;
   initialNodeId: number | null;
   title: string;
   confirmText?: string;
   storage: MediaStorage;
+  reads?: LibraryNodePickerReads;
   onCancel: () => void;
   onConfirm: (selection: LibraryNodePickerSelection, provider?: string) => void;
 }) {
@@ -126,7 +135,7 @@ export function MediaDestinationPicker({ libraryId, initialNodeId, title, confir
   const provider = draft ?? storage.value;
   const canConfirm = draft === undefined || storage.providers.some(option => option.alias === draft);
   const showError = !draft || provider === storage.value || !storage.providers.length;
-  return <LibraryNodePickerModal visible libraryId={libraryId} initialNodeId={initialNodeId} displayMode="folders"
+  return <LibraryNodePickerModal visible libraryId={libraryId} initialNodeId={initialNodeId} displayMode="folders" reads={reads}
     title={title} confirmText={confirmText} onCancel={onCancel} confirmDisabled={!canConfirm}
     onConfirm={selection => { if (canConfirm) onConfirm(selection, draft); }}
     footerStart={<DialogBucket>
@@ -149,7 +158,7 @@ type Props = {
   onPickSavePath: () => void;
   onToggleSaveTargetType: () => void;
   savePathDisplay: string;
-  storage: MediaStorage;
+  storage?: MediaStorage;
 };
 
 export default function ToolWorkspaceSaveTarget({ className, label, embedded, disabled, internalPathRequired, internalTargetMissing, isLocalSaveTarget,
@@ -170,9 +179,9 @@ export default function ToolWorkspaceSaveTarget({ className, label, embedded, di
       <button type="button" className="path" disabled={disabled} onClick={onPickSavePath} aria-invalid={error} aria-describedby={error ? errorId : undefined}
         title={savePathDisplay || t('media.tool.pickDestination')}>
         <span>{savePathDisplay || t('media.tool.pickDestination')}</span>
-        {isLocalSaveTarget && <OutlineIcon name="folder-open" />}
+        {(isLocalSaveTarget || !storage) && <OutlineIcon name="folder-open" />}
       </button>
-      {!isLocalSaveTarget && <>
+      {!isLocalSaveTarget && storage && <>
         <span id={bucketLabelId} hidden>{t('upload.confirm.bucket')}</span>
         <StorageProviderSelect position="bottomRight" labelId={bucketLabelId} errorId={storage.error ? bucketErrorId : undefined}
           value={storage.value} onChange={storage.onSelect} providers={storage.providers} defaultProvider={storage.defaultProvider}
@@ -180,6 +189,6 @@ export default function ToolWorkspaceSaveTarget({ className, label, embedded, di
       </>}
     </div>
     {error && <span id={errorId} className="error">{t('media.tool.needDestination')}</span>}
-    {!isLocalSaveTarget && <StorageFeedback storage={storage} id={bucketErrorId} disabled={disabled} />}
+    {!isLocalSaveTarget && storage && <StorageFeedback storage={storage} id={bucketErrorId} disabled={disabled} />}
   </Destination>;
 }

@@ -34,6 +34,7 @@ export function startBrowserDownloadUpload(
   let commitStarted = false;
   const batch = uploadManager.createBatch([{
     ...createUploadTaskInput(file, target),
+    storageProvider: directory.storageProvider,
     conflictPolicy: 'auto_rename',
     retryInUploadCenter: false,
     beforeCommit: async () => { commitStarted = true; },

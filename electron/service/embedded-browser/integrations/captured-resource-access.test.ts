@@ -8,6 +8,8 @@ import {
   type NetworkContextPurpose,
 } from '../capture/state/network-context-vault'
 import { ResourceStateStore } from '../capture/state/resource-state-store'
+import { FileTransferDownloadUrlBroker } from '../../fileTransferDownloadUrlBroker'
+import { CapturedMediaPreviewSessions } from '../processing/captured-media-preview'
 import { CapturedResourceAccessService } from './captured-resource-access'
 
 const servers: http.Server[] = []
@@ -56,6 +58,7 @@ function createHarness(resourceUrl: string, referer?: string) {
       Cookie: 'session=source-secret',
       'X-Media-Token': 'media-secret',
       'X-Trace': 'not-retained',
+      Range: 'bytes=0-7',
     },
     requestId: 1,
     sourceResourceType: 'xhr',
@@ -331,5 +334,116 @@ describe('network.redirect-hop-isolation', () => {
         server: 'target',
       },
     ])
+  })
+})
+
+describe('in-list capture playback', () => {
+  it('serves a seek after a redirect, with capture credentials on the observed URL only', async () => {
+    const size = 8 * 1024 * 1024
+    const start = size - 8
+    const asked = 'bytes=' + start + '-' + (size - 1)
+    const received: http.IncomingHttpHeaders[] = []
+    const cdn = await listen((request, response) => {
+      received.push(request.headers)
+      response.writeHead(206, {
+        'Content-Type': 'video/mp4', 'Content-Range': 'bytes ' + start + '-' + (size - 1) + '/' + size,
+        'Content-Length': '8', 'Set-Cookie': 'cdn-secret=1',
+      }).end('lastpart')
+    })
+    const origin = await listen((request, response) => {
+      received.push(request.headers)
+      response.writeHead(302, { Location: cdn + '/track' }).end()
+    })
+    const { access, store } = createHarness(origin + '/download?signature=hidden')
+    const broker = new FileTransferDownloadUrlBroker()
+    await broker.start()
+    const previews = new CapturedMediaPreviewSessions(() => broker)
+    try {
+      expect(() => previews.open('other-tab', 'resource-opaque', access)).toThrow()
+      const opened = previews.open('tab-1', 'resource-opaque', access)
+      expect(opened.url).not.toContain('signature')
+      const response = await fetch(opened.url, { headers: { Range: asked, 'X-Ignore-Me': 'not forwarded' } })
+      expect(response.status).toBe(206)
+      expect(response.headers.get('content-range')).toBe('bytes ' + start + '-' + (size - 1) + '/' + size)
+      expect(response.headers.get('set-cookie')).toBeNull()
+      expect(await response.text()).toBe('lastpart')
+      expect(received.map(request => request.range)).toEqual([asked, asked])
+      expect(received[0].authorization).toBe('Bearer source-secret')
+      expect(received[0].cookie).toBe('session=source-secret')
+      expect(received[0]['x-ignore-me']).toBeUndefined()
+      expect(received[1].authorization).toBeUndefined()
+      expect(received[1].cookie).toBeUndefined()
+      const next = previews.open('tab-1', 'resource-opaque', access)
+      previews.close('tab-1', opened.sessionId)
+      expect((await fetch(opened.url)).status).toBe(404)
+      for (const change of store.invalidateContext('context-main-only')) previews.resourceChanged(change)
+      expect((await fetch(next.url)).status).toBe(404)
+      expect(() => previews.open('tab-1', 'resource-opaque', access)).toThrow('CAPTURE_PREVIEW_UNAVAILABLE')
+      expect(received).toHaveLength(2)
+    } finally {
+      previews.dispose()
+      await broker.close()
+    }
+  })
+
+  it('supports ranges on a known-length 200 origin and suppresses server error bodies', async () => {
+    const { store, vault } = createHarness('https://media.example/video')
+    let forbidden = false
+    let wrongRange = false
+    const access = new CapturedResourceAccessService({ store, vault, fetch: async () => forbidden
+      ? new Response('private origin message', { status: 403 })
+      : wrongRange ? new Response('abcd', { status: 206, headers: { 'Content-Range': 'bytes 0-3/12' } })
+        : new Response('abcdefghijkl', { headers: { 'Content-Length': '12' } }) })
+    const broker = new FileTransferDownloadUrlBroker()
+    await broker.start()
+    const previews = new CapturedMediaPreviewSessions(() => broker)
+    try {
+      const { url } = previews.open('tab-1', 'resource-opaque', access)
+      for (const [range, text] of [['bytes=4-7', 'efgh'], ['bytes=9-', 'jkl'], ['bytes=-2', 'kl']]) {
+        const response = await fetch(url, { headers: { range } })
+        expect(response.status).toBe(206)
+        expect(await response.text()).toBe(text)
+      }
+      const unsatisfied = await fetch(url, { headers: { range: 'bytes=14-' } })
+      expect(unsatisfied.status).toBe(416)
+      expect(unsatisfied.headers.get('content-range')).toBe('bytes */12')
+      wrongRange = true
+      expect((await fetch(url, { headers: { range: 'bytes=8-11' } })).status).toBe(502)
+      forbidden = true
+      const denied = await fetch(url)
+      expect(denied.status).toBe(403)
+      expect(await denied.text()).toBe('')
+    } finally {
+      previews.dispose()
+      await broker.close()
+    }
+  })
+
+  it('aborts active transfers when the preview closes or the document is discarded', async () => {
+    const { store, vault } = createHarness('https://media.example/video')
+    let abort!: () => void
+    const interrupted = new Promise<void>(resolve => { abort = resolve })
+    const access = new CapturedResourceAccessService({ store, vault, fetch: async (_url, init) => new Response(
+      new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(new Uint8Array([1]))
+        init.signal?.addEventListener('abort', () => { abort(); controller.error(new Error('closed')) })
+      } }),
+    ) })
+    const broker = new FileTransferDownloadUrlBroker()
+    await broker.start()
+    const previews = new CapturedMediaPreviewSessions(() => broker)
+    try {
+      const {url} = previews.open('tab-1', 'resource-opaque', access)
+      const started = await fetch(url)
+      const body = started.body!.getReader()
+      expect((await body.read()).value).toEqual(new Uint8Array([1]))
+      previews.close('tab-1')
+      await interrupted
+      await expect(body.read()).rejects.toThrow()
+      expect((await fetch(url)).status).toBe(404)
+    } finally {
+      previews.dispose()
+      await broker.close()
+    }
   })
 })

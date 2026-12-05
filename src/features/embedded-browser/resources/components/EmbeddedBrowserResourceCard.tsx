@@ -1,43 +1,34 @@
-import type { HlsMediaSelection } from '../../../../../electron/service/embedded-browser/processing/hls-media-selection';
-import { isServiceWorkerTimingResource } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
+import { getCapturedTrackRole, isServiceWorkerTimingResource } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import { useI18n } from '@/shared/i18n/react';
-import { getTranslator } from '@/shared/i18n';
-import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
-import { Popover } from '@douyinfe/semi-ui';
 import React from 'react';
-import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu';
+import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
+import CapturedResourcePreview from './CapturedResourcePreview';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import EmbeddedBrowserResourceManifestTools, { type HlsSidebarControls } from './EmbeddedBrowserResourceManifestTools';
 import type { EmbeddedBrowserExternalToolOption } from '@/features/embedded-browser/external-tools/model/embedded-browser-external-tools';
-import type {
-  EmbeddedBrowserHlsDownloadPlan,
-  EmbeddedBrowserHlsManifest,
-} from '../../../../../electron/service/embedded-browser/contracts/hls';
-import type {
-  EmbeddedBrowserMpdDownloadPlan,
-  EmbeddedBrowserMpdManifest,
-} from '../model/embedded-browser-mpd-manifest';
 import {
+  capturedVideoQuality,
+  getCapturedPreviewKind,
   isMseCapturedResource,
   isPageContextManagedResource,
-  isPreviewableResource,
 } from '../model/embedded-browser-resource.presentation';
 import {
   copyResourceCurl,
-  copyResourceUrl,
   exportCapturedResource,
   formatBytes,
   formatCapturedAt,
   formatResourceOrigin,
   formatResourceTitle,
   openCapturedResource,
-  openResourceUrl,
-  previewResource,
   isHlsResource,
+  isMpdResource,
 } from '../services/embedded-browser-resource-panel-actions';
 import { isHttpResource } from '../services/embedded-browser-resource-request';
 import { canSaveOriginalHlsManifest, saveOriginalHlsManifest } from '../services/embedded-browser-resource-manifest-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
+import { useCapturedManifestInspection } from '../hooks/useCapturedManifestInspection';
+import { useVisibleCaptureRow, useVisibleCapturedVideoSize } from '../hooks/useVisibleCaptureRow';
 
 const resourceLabels = {
   manifest: 'capture.card.label.manifest',
@@ -57,23 +48,16 @@ type EmbeddedBrowserResourceCardProps = {
   hlsControls?: HlsSidebarControls
   externalToolOptions?: EmbeddedBrowserExternalToolOption[]
   expanded: boolean
+  listActive?: boolean
   previewActive?: boolean
-  onPreviewActiveChange?: (active: boolean) => void
   onDispatchExternalTool?: (
     toolKey: EmbeddedBrowserExternalToolOption['key'],
     resource: EmbeddedBrowserCapturedResource,
   ) => Promise<void>
-  onOpenHlsDownloadWorkspace?: (
-    resource: EmbeddedBrowserCapturedResource,
-    manifest: EmbeddedBrowserHlsManifest,
-    plan: EmbeddedBrowserHlsDownloadPlan,
-    selection?: HlsMediaSelection,
-  ) => void
-  onOpenMpdDownloadWorkspace?: (
-    resource: EmbeddedBrowserCapturedResource,
-    manifest: EmbeddedBrowserMpdManifest,
-    plan: EmbeddedBrowserMpdDownloadPlan,
-  ) => void
+  onSave?: () => void
+  onProcess?: () => void
+  processDisabled?: boolean
+  processPending?: boolean
   onToggleDetails: (resource: EmbeddedBrowserCapturedResource, expanded: boolean) => void
   onToggleSelection: (resource: EmbeddedBrowserCapturedResource) => void
   resource: EmbeddedBrowserCapturedResource
@@ -81,15 +65,17 @@ type EmbeddedBrowserResourceCardProps = {
   selected: boolean
 }
 
-const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = ({
+const ResourceCardContent: React.FC<EmbeddedBrowserResourceCardProps> = ({
   externalToolOptions = [],
   hlsControls,
   expanded,
+  listActive = true,
   previewActive,
-  onPreviewActiveChange,
   onDispatchExternalTool,
-  onOpenHlsDownloadWorkspace,
-  onOpenMpdDownloadWorkspace,
+  onSave,
+  onProcess,
+  processDisabled,
+  processPending,
   onToggleDetails,
   onToggleSelection,
   resource,
@@ -117,37 +103,95 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
   const title = !resource.name && isMseCapturedResource(resource)
     ? t(resource.streamType === 'audio' ? 'capture.card.audioTrack' : resource.streamType === 'video' ? 'capture.card.videoTrack' : 'capture.card.bufferedTrack')
     : formatResourceTitle(resource);
+  const origin = formatResourceOrigin(resource);
   const linkOnly = isServiceWorkerTimingResource(resource);
   const hls = isHlsResource(resource);
-  const previewableHls = hls && !linkOnly && (!resource.method || resource.method.toUpperCase() === 'GET');
-  const [ownPreview, setOwnPreview] = React.useState(false);
-  const playing = previewActive ?? ownPreview;
-  const setPreview = onPreviewActiveChange ?? setOwnPreview;
-  const previewOwner = React.useRef({ previewActive, onPreviewActiveChange });
-  previewOwner.current = { previewActive, onPreviewActiveChange };
-  React.useEffect(() => () => {
-    const owner = previewOwner.current;
-    if (owner.previewActive) owner.onPreviewActiveChange?.(false);
-  }, []);
-  const canSendToExternalTools = !linkOnly && isHttpResource(resource) && externalToolOptions.length > 0 && Boolean(onDispatchExternalTool)
+  const manifestKind = hls ? 'hls' : isMpdResource(resource) ? 'mpd' : undefined;
+  const readable = !linkOnly && (!resource.method || resource.method.toUpperCase() === 'GET');
+  const showPreview = expanded && (previewActive ?? true) && readable;
+  const previewKind = getCapturedPreviewKind(resource);
+  const directVideo = getCapturedTrackRole(resource) === 'video' || (resource.kind === 'media' && previewKind === 'video');
+  const networkVideo = readable && resource.source === 'network' && isHttpResource(resource) && (hls || directVideo);
+  const { row, visible } = useVisibleCaptureRow(listActive && readable && Boolean(manifestKind || networkVideo));
+  const analysis = useCapturedManifestInspection(resource, readable ? manifestKind : undefined, visible, listActive && showPreview);
+  const [previewShortSide, setPreviewShortSide] = React.useState<number>();
+  const knownQuality = React.useMemo(() => (manifestKind || directVideo || previewShortSide)
+    ? capturedVideoQuality(resource, analysis, previewShortSide) : undefined,
+  [manifestKind, directVideo, resource, analysis, previewShortSide]);
+  const sampleShortSide = useVisibleCapturedVideoSize(resource.tabId, resource.id,
+    visible && networkVideo && !knownQuality && (!hls || analysis?.type === 'hls'));
+  const quality = knownQuality ?? (sampleShortSide ? sampleShortSide + 'p' : undefined);
+  function rememberVideoSize(event: React.SyntheticEvent<HTMLDivElement>) {
+    const video = event.target as HTMLVideoElement;
+    if (video.tagName !== 'VIDEO' || !video.videoWidth || !video.videoHeight) return;
+    setPreviewShortSide(Math.min(video.videoWidth, video.videoHeight));
+  }
+  const [hlsPreviewTarget, setHlsPreviewTarget] = React.useState<HTMLDivElement | null>(null);
+  const detailActions: { value: string; label: string; run: () => void }[] = [];
+  if (expanded && !linkOnly) {
+    if (canSaveOriginalHlsManifest(resource)) {
+      detailActions.push({ value: 'original-playlist', label: t('capture.manifest.saveOriginal'), run: handleSaveOriginalPlaylist });
+    }
+    if (isPageContextManagedResource(resource)) {
+      if (!previewKind) detailActions.push({ value: 'open-in-page', label: t('capture.card.openInPage'), run: () => {
+        void openCapturedResource(resource, feedback).catch(() => Toast.error(t('capture.card.openFailed')));
+      } });
+      detailActions.push({ value: 'export', label: t('capture.card.export'), run: () => {
+        void exportCapturedResource(resource, feedback).catch(() => Toast.error(t('capture.card.exportFailed')));
+      } });
+    } else if (isHttpResource(resource)) {
+      detailActions.push({ value: 'curl', label: t('capture.card.copyCurl'), run: () => { void copyResourceCurl(resource, feedback); } });
+    }
+    if (isHttpResource(resource) && onDispatchExternalTool) {
+      for (const tool of externalToolOptions) {
+        detailActions.push({ value: tool.key, label: t('capture.card.sendToNamed', { name: tool.label }), run: () => {
+          void onDispatchExternalTool(tool.key, resource).catch(() => Toast.error(t('capture.card.externalFailed')));
+        } });
+      }
+    }
+  }
+  const resourceDetails = (
+    <>
+      <div className="resource-card-detail-info">
+        {!hls && resource.mimeType && <div className="resource-request-meta">{t('capture.preview.mime')} · {resource.mimeType}</div>}
+        <div className="resource-request-meta">
+          {formatCapturedAt(resource.capturedAt, locale)} · {t(resourceLabels[resource.source])}
+          {resource.statusCode ? ' · ' + t('capture.card.httpStatus', { code: String(resource.statusCode) }) : ''}
+        </div>
+        {resource.context?.headerNames.length ? (
+          <div className="resource-request-meta">{t('capture.card.context', { headers: resource.context.headerNames.join(', ') })}</div>
+        ) : null}
+        {linkOnly && <div className="resource-request-meta">{t('capture.card.workerLink')}</div>}
+      </div>
+      <div className="resource-url" dir="auto">{resource.url}</div>
+      {showPreview && hls && <div className="resource-card-preview" ref={setHlsPreviewTarget} />}
+      {showPreview && !hls && previewKind && <div className="resource-card-preview">
+        <CapturedResourcePreview key={resource.id} resource={resource} kind={previewKind} title={title} />
+      </div>}
+    </>
+  );
 
-  const externalToolMenuItems = React.useMemo<ContextMenuItem[]>(() => (
-    externalToolOptions.map((tool) => ({
-      key: tool.key,
-      label: tool.label,
-      onClick: () => {
-        if (!onDispatchExternalTool) {
-          return
-        }
-        void onDispatchExternalTool(tool.key, resource).catch(() => {
-          Toast.error(getTranslator(getCurrentAppLanguage())('capture.card.externalFailed'))
-        })
-      },
-    }))
-  ), [Toast, externalToolOptions, onDispatchExternalTool, resource])
+  function renderDetails(needsRecording = false, verificationControls?: React.ReactNode) {
+    return <>
+      {resourceDetails}
+      {!linkOnly && (onSave || detailActions.length > 0 || verificationControls) && <div className="resource-card-actions">
+        {onSave && <button type="button" className="resource-card-btn primary" onClick={onSave} disabled={needsRecording}
+          title={needsRecording ? t('capture.hls.needsRecording') : undefined}>
+          {t('capture.bulk.save')}
+        </button>}
+        {detailActions.map(action => (
+          <button key={action.value} type="button" className="resource-card-btn" disabled={savingPlaylist} onClick={action.run}>
+            {action.label}
+          </button>
+        ))}
+        {verificationControls}
+      </div>}
+    </>;
+  }
 
   return (
-    <div className={`resource-card ${selected ? 'is-selected' : ''}`}>
+    <div ref={row} role="listitem" className={`resource-card ${selected ? 'is-selected' : ''}`}
+      onLoadedMetadataCapture={rememberVideoSize} onLoadedDataCapture={rememberVideoSize}>
       <div className="resource-card-top">
         <label className="resource-card-check" title={t('capture.card.choose')}>
           <input
@@ -159,105 +203,48 @@ const EmbeddedBrowserResourceCard: React.FC<EmbeddedBrowserResourceCardProps> = 
             }}
           />
         </label>
-        <div className="resource-card-main">
-          <div className="resource-card-title-row">
-            <div className="resource-card-title" title={resource.url}>
-              {title}
-            </div>
-            {!hls && Boolean(resource.contentLength) && <span className="resource-card-size">{formatBytes(resource.contentLength, locale)}</span>}
-          </div>
-          <div className="resource-card-meta">
-            <span className="resource-chip">{resource.ext?.toUpperCase() || t(resourceLabels[resource.kind])}</span>
-            {isMseCapturedResource(resource) && resource.mseComplete && <span>{t('capture.toolkit.complete')}</span>}
-            <span className="resource-card-origin">{formatResourceOrigin(resource)}</span>
-          </div>
-        </div>
+        <span className="resource-card-file-icon" aria-hidden="true">
+          {getFileNodeIcon(resource.ext, title, { mimeType: resource.mimeType, previewKind: getCapturedTrackRole(resource) })}
+        </span>
+        <div className="resource-card-title" title={resource.url}>{title}</div>
+        {quality && <span className="resource-card-quality">{quality}</span>}
+        {!hls && Boolean(resource.contentLength) && <span className="resource-card-size">{formatBytes(resource.contentLength, locale)}</span>}
       </div>
-      {linkOnly && <div className="resource-request-meta">
-        {t('capture.card.workerLink')}
-        <button type="button" className="resource-card-btn" onClick={() => void copyResourceUrl(resource.url, feedback)}>{t('capture.card.copyUrl')}</button>
-      </div>}
-      {previewableHls && <div className="resource-card-actions">
-        <button type="button" className="resource-card-btn" aria-pressed={playing} onClick={() => {
-          if (!playing) onToggleDetails(resource, true);
-          setPreview(!playing);
-        }}>{t(playing ? 'capture.preview.close' : 'capture.card.preview')}</button>
-      </div>}
-      {!linkOnly && !hls && isPreviewableResource(resource) && (
-        <div className="resource-card-actions">
-          <button type="button" className="resource-card-btn" onClick={() => {
-            void previewResource(resource, feedback).catch(() => Toast.error(t('capture.card.previewFailed')));
-          }}>{t('capture.card.preview')}</button>
-          {isPageContextManagedResource(resource) && (
-            <button type="button" className="resource-card-btn" onClick={() => {
-              void exportCapturedResource(resource, feedback).catch(() => Toast.error(t('capture.card.exportFailed')));
-            }}>{t('capture.card.export')}</button>
-          )}
-        </div>
-      )}
       <details className="resource-card-details" open={expanded}
         onToggle={event => {
           const open = event.currentTarget.open;
-          if (!open && playing) setPreview(false);
-          onToggleDetails(resource, open);
+          if (open !== expanded) onToggleDetails(resource, open);
         }}>
-        <summary>{t('capture.card.details')}</summary>
-        {!linkOnly && <EmbeddedBrowserResourceManifestTools
-          hlsControls={hlsControls}
-          expanded={expanded}
-          previewActive={playing && expanded}
-          onOpenHlsDownloadWorkspace={onOpenHlsDownloadWorkspace}
-          onOpenMpdDownloadWorkspace={onOpenMpdDownloadWorkspace}
-          resource={resource}
-          resources={resources}
-        />}
-        {!hls && resource.mimeType && <div className="resource-request-meta">{t('capture.preview.mime')} · {resource.mimeType}</div>}
-        <div className="resource-url">{resource.url}</div>
-        <div className="resource-request-meta">
-          {formatCapturedAt(resource.capturedAt, locale)} · {t(resourceLabels[resource.source])}
-          {resource.statusCode ? ' · ' + t('capture.card.httpStatus', { code: String(resource.statusCode) }) : ''}
-        </div>
-        {resource.context?.headerNames.length ? (
-          <div className="resource-request-meta">{t('capture.card.context', { headers: resource.context.headerNames.join(', ') })}</div>
-        ) : null}
-        <div className="resource-card-actions">
-          {canSaveOriginalHlsManifest(resource) && (
-            <button type="button" className="resource-card-btn" disabled={savingPlaylist} onClick={handleSaveOriginalPlaylist}>
-              {t(savingPlaylist ? 'capture.manifest.saving' : 'capture.manifest.saveOriginal')}
-            </button>
-          )}
-          {!linkOnly && (isPageContextManagedResource(resource) ? !isPreviewableResource(resource) && (
-            <>
-              <button type="button" className="resource-card-btn" onClick={() => {
-                void openCapturedResource(resource, feedback).catch(() => Toast.error(t('capture.card.openFailed')));
-              }}>{t('capture.card.openInPage')}</button>
-              <button type="button" className="resource-card-btn" onClick={() => {
-                void exportCapturedResource(resource, feedback).catch(() => Toast.error(t('capture.card.exportFailed')));
-              }}>{t('capture.card.export')}</button>
-            </>
-          ) : (
-            <>
-              <button type="button" className="resource-card-btn" onClick={() => void copyResourceUrl(resource.url, feedback)}>
-                {t('capture.card.copyUrl')}
-              </button>
-              <button type="button" className="resource-card-btn" onClick={() => void copyResourceCurl(resource, feedback)}>
-                {t('capture.card.copyCurl')}
-              </button>
-              <button type="button" className="resource-card-btn" onClick={() => openResourceUrl(resource.url)}>
-                {t('capture.card.open')}
-              </button>
-            </>
-          ))}
-          {canSendToExternalTools && (
-            <Popover trigger="click" showArrow={false} position="bottomLeft"
-              content={<ContextMenu items={externalToolMenuItems} className="directory-context-menu" />}>
-              <button type="button" className="resource-card-btn">{t('capture.card.sendTo')}</button>
-            </Popover>
-          )}
-        </div>
+        <DisclosureSummary>
+          <span className="resource-chip">{resource.ext?.toUpperCase() || t(resourceLabels[resource.kind])}</span>
+          {isMseCapturedResource(resource) && resource.mseComplete && <span>{t('capture.toolkit.complete')}</span>}
+          <span className="resource-card-origin" title={origin}>{origin}</span>
+          {onProcess && <button type="button" className="resource-card-process" disabled={processDisabled}
+            aria-busy={processPending || undefined} aria-label={t('capture.card.processNamed', { name: title })}
+            onClick={event => {
+              event.preventDefault();
+              onProcess();
+            }}>{t(processPending ? 'capture.manifest.analyzing' : 'capture.card.process')}</button>}
+          <span className="resource-card-details-label">{t('capture.card.details')}</span>
+        </DisclosureSummary>
+        {expanded && <div className="resource-card-detail-body">
+          {!linkOnly && manifestKind ? (
+            <EmbeddedBrowserResourceManifestTools
+              analysis={analysis}
+              hlsControls={hlsControls}
+              inspect={showPreview}
+              previewTarget={hlsPreviewTarget}
+              resource={resource}
+              resources={resources}
+            >{renderDetails}</EmbeddedBrowserResourceManifestTools>
+          ) : renderDetails()}
+        </div>}
       </details>
     </div>
   );
 };
 
-export default EmbeddedBrowserResourceCard;
+export default function EmbeddedBrowserResourceCard(props: EmbeddedBrowserResourceCardProps) {
+  const { tabId, id, source, url } = props.resource;
+  return <ResourceCardContent key={JSON.stringify([tabId, id, source, url])} {...props} />;
+}

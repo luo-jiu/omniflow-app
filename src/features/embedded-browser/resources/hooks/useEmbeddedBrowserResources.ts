@@ -127,6 +127,7 @@ export function useEmbeddedBrowserResources(activeTabId: string | null) {
   const resources = activeSnapshot?.status === 'active' ? activeSnapshot.resources : EMPTY_RESOURCES;
 
   return {
+    hasSnapshot: Boolean(activeTabId && snapshotsByTabId[activeTabId]),
     captureEnabled: isCaptureFeatureEnabled(captureMode, 'network'),
     bufferedCaptureEnabled: isCaptureFeatureEnabled(captureMode, 'buffered'),
     clearResources: () => runForActiveTab(clearEmbeddedBrowserCapturedResources),

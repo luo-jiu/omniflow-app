@@ -31,3 +31,15 @@ it('checks new inputs, preserves other checks, and restores a removed record onl
   rows = mediaQueueReducer(rows, { type: 'add', inputs: [a] });
   expect(rows.map(row => row.input)).toEqual([v, a]);
 });
+
+it('clears only inputs from a successful operation and keeps new or re-added inputs', () => {
+  const [a, v] = libraryInputs([audio, video]);
+  let rows = mediaQueueReducer([], { type: 'add', inputs: [a, v] });
+  rows = mediaQueueReducer(rows, { type: 'mark-completed', completed: true, inputs: [a] });
+  rows = mediaQueueReducer(rows, { type: 'clear-completed' });
+  expect(rows.map(row => row.input)).toEqual([v]);
+  const [addedAgain] = libraryInputs([video]);
+  rows = mediaQueueReducer(rows, { type: 'add', inputs: [addedAgain] });
+  rows = mediaQueueReducer(rows, { type: 'mark-completed', completed: true, inputs: [v] });
+  expect(mediaQueueReducer(rows, { type: 'clear-completed' }).map(row => row.input)).toEqual([addedAgain]);
+});

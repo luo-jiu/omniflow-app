@@ -1,13 +1,14 @@
-import { isHlsResource } from '../contracts/captured-resource'
-import type {
-  CapturedResourceAccessService,
-  CapturedResourceFetchResult,
+import { isHlsResource, type CapturedResourceProjection } from '../contracts/captured-resource'
+import {
+  projectResourceForAccess,
+  type CapturedResourceAccessService,
+  type CapturedResourceFetchResult,
 } from './captured-resource-access'
 import {
   fetchHlsManifestWithForceCacheFallback,
 } from '../cat-catch-port/hls/cache-fallback'
 
-const DEFAULT_MAX_INSPECTION_BYTES = 4 * 1024 * 1024
+export const DEFAULT_MAX_INSPECTION_BYTES = 4 * 1024 * 1024
 
 export const CAPTURED_RESOURCE_INSPECTION_ENCODINGS = ['base64', 'utf8'] as const
 
@@ -16,6 +17,7 @@ export type CapturedResourceInspectionEncoding =
 
 export type CapturedResourceInspectionRequest = {
   encoding: CapturedResourceInspectionEncoding
+  signal?: AbortSignal
   resourceId: string
   tabId: string
 }
@@ -96,6 +98,22 @@ export async function readBoundedBody(response: Response, maxBytes: number) {
   }
 }
 
+export function projectPageBlobPreview(
+  sample: { base64: unknown; mimeType?: unknown }, resource: CapturedResourceProjection,
+  encoding: CapturedResourceInspectionEncoding,
+): CapturedResourceInspectionResult {
+  const value = sample.base64
+  if (typeof value !== 'string' || !value || value.length > Math.ceil(DEFAULT_MAX_INSPECTION_BYTES / 3) * 4
+    || value.length % 4 !== 0) throw new Error('CAPTURE_PREVIEW_UNAVAILABLE')
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.length > DEFAULT_MAX_INSPECTION_BYTES || bytes.toString('base64') !== value) throw new Error('CAPTURE_PREVIEW_UNAVAILABLE')
+  return {
+    body: encoding === 'utf8' ? bytes.toString('utf8') : value,
+    contentType: typeof sample.mimeType === 'string' ? sample.mimeType : resource.mimeType,
+    encoding, receivedBytes: bytes.length, status: 200, truncated: false, resource: projectResourceForAccess(resource),
+  }
+}
+
 /** Main-only bounded reader for manifest/key inspection by opaque resource id. */
 export class CapturedResourceInspectionService {
   private readonly maxBytes: number
@@ -116,6 +134,7 @@ export class CapturedResourceInspectionService {
 
     let result = await this.options.access.fetch({
       purpose: 'resource-inspection',
+      signal: input.signal,
       resourceId,
       tabId,
     })
@@ -126,6 +145,7 @@ export class CapturedResourceInspectionService {
           fetch: async (_url, init) => {
             const cached = await this.options.access.fetch({
               cache: init?.cache,
+              signal: input.signal,
               purpose: 'resource-inspection',
               resourceId,
               tabId,

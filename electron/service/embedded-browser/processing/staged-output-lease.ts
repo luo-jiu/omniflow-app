@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, rm } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
+import { runtimeLogger } from '../../../runtimeLogger'
+import { createOwnedTempDirectory, releaseOwnedTempDirectory, sweepOrphanedTempDirectories } from '../../owned-temp-directory'
 
 export type StagedOutputLeaseState = 'staged' | 'claimed'
+
+let desktopOutputStore: StagedOutputLeaseStore | undefined
+export function getDesktopMediaOutputStore(userDataDirectory: string) {
+  return desktopOutputStore ??= new StagedOutputLeaseStore({ rootPath: path.join(userDataDirectory, 'embedded-browser-output-leases') })
+}
 
 export type StagedOutputLeaseMetadata = {
   fileName: string
@@ -38,6 +45,7 @@ export type StagedOutputLeaseClaim = {
 
 type StagedOutputLeaseRecord = StagedOutputLeaseSnapshot & {
   claimId?: string
+  directory: string
   path: string
 }
 
@@ -48,6 +56,7 @@ export type StagedOutputLeaseStoreOptions = {
 }
 
 const DEFAULT_TTL_MS = 30 * 60 * 1000
+const DIRECTORY_PREFIX = 'owned-output-'
 
 function normalizeText(value: unknown, fallback: string) {
   return String(value ?? '').trim() || fallback
@@ -68,7 +77,7 @@ function sanitizeFileName(value: unknown) {
     const code = character.charCodeAt(0)
     return character === '/' || character === '\\' || code < 0x20 ? '_' : character
   }).join('').trim()
-  return normalized || 'output'
+  return normalized && normalized !== '.' && normalized !== '..' ? normalized : 'output'
 }
 
 /** Main-only owner for temporary output paths and one delivery claim. */
@@ -96,6 +105,7 @@ export class StagedOutputLeaseStore {
   async ensureReady() {
     if (!this.readyPromise) {
       this.readyPromise = this.quarantineOrphaned()
+        .catch(error => runtimeLogger.warn('embedded browser output orphan cleanup failed', { error: String(error) }))
         .then(() => this.reapExpired())
         .then(() => undefined)
     }
@@ -118,7 +128,9 @@ export class StagedOutputLeaseStore {
     }
     const leaseId = `output-lease-${randomUUID()}`
     const fileName = sanitizeFileName(input.fileName)
-    const leasePath = path.join(this.rootPath, leaseId, fileName)
+    await mkdir(this.rootPath, { recursive: true })
+    const directory = await createOwnedTempDirectory(this.rootPath, DIRECTORY_PREFIX)
+    const leasePath = path.join(directory, fileName)
     const createdAt = this.now()
     const metadata: StagedOutputLeaseMetadata = {
       fileName,
@@ -126,10 +138,10 @@ export class StagedOutputLeaseStore {
       purpose,
       sizeBytes: normalizeSize(input.sizeBytes),
     }
-    await mkdir(path.dirname(leasePath), { recursive: true })
     this.leases.set(leaseId, {
       ...metadata,
       createdAt,
+      directory,
       expiresAt: createdAt + normalizeTtl(input.ttlMs ?? this.ttlMs),
       lastActivityAt: createdAt,
       leaseId,
@@ -182,8 +194,7 @@ export class StagedOutputLeaseStore {
       return false
     }
     this.leases.delete(record.leaseId)
-    await rm(path.dirname(record.path), { force: true, recursive: true }).catch(() => undefined)
-    return true
+    return releaseOwnedTempDirectory(record.directory).then(() => true, () => false)
   }
 
   async reapExpired() {
@@ -205,17 +216,7 @@ export class StagedOutputLeaseStore {
     if (this.leases.size > 0) {
       throw new Error('不能在活动 lease 存在时执行 staged output crash quarantine')
     }
-    const entries = await readdir(this.rootPath, { withFileTypes: true }).catch((error: unknown) => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
-        return []
-      }
-      throw error
-    })
-    const orphaned = entries.filter(entry => entry.isDirectory() && entry.name.startsWith('output-lease-'))
-    await Promise.all(orphaned.map(entry => (
-      rm(path.join(this.rootPath, entry.name), { force: true, recursive: true })
-    )))
-    return orphaned.length
+    return sweepOrphanedTempDirectories(this.rootPath, [DIRECTORY_PREFIX])
   }
 
   getSnapshot() {

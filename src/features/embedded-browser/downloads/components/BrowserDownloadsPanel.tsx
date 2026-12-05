@@ -32,10 +32,15 @@ type DownloadActions = {
   onDiscard: ItemAction;
   onCancel: ItemAction;
   onRetryImport: ItemAction;
+  onRetryCapture: ItemAction;
   onReveal: ItemAction;
 };
 
-function downloadingPercent({ receivedBytes, totalBytes }: Pick<BrowserDownloadDisplayItem, 'receivedBytes' | 'totalBytes'>) {
+function downloadingPercent({ receivedBytes, totalBytes }: Pick<BrowserDownloadDisplayItem, 'receivedBytes' | 'totalBytes'>, capture?: BrowserDownloadItem['capture']) {
+  if (capture?.kind === 'hls') {
+    return capture.stage === 'downloading-fragments' && capture.totalFragments
+      ? Math.min(100, (capture.completedFragments ?? 0) * 100 / capture.totalFragments) : undefined;
+  }
   return totalBytes > 0 ? Math.min(100, 100 * receivedBytes / totalBytes) : undefined;
 }
 
@@ -53,7 +58,7 @@ export function BrowserDownloadsButton({ items, open, onToggle, buttonRef }: {
   const active = items.filter(item => ['downloading', 'importing', 'saving'].includes(item.status));
   const activeItem = active[0];
   const progress = active.length === 1
-    ? (activeItem.status === 'downloading' ? downloadingPercent(activeItem.download) : activeItem.uploadPercent)
+    ? (activeItem.status === 'downloading' ? downloadingPercent(activeItem.download, activeItem.capture) : activeItem.uploadPercent)
     : undefined;
   const waiting = items.filter(item => needsDestination(item) || item.status === 'failed').length;
   const label = active.length ? t('browser.download.activeCount', { count: active.length })
@@ -97,11 +102,19 @@ function DownloadRow({ item, expanded, onMore, actions }: {
   const importing = status === 'importing';
   const settled = ['imported', 'saved', 'failed', 'cancelled', 'expired', 'unavailable'].includes(status);
   const hasMore = retained || downloading || settled;
-  const progress = downloading ? downloadingPercent(item) : item.uploadPercent;
-  const statusLabel = t(labels[status]);
+  const progress = downloading ? downloadingPercent(item, item.capture) : item.uploadPercent;
+  const hls = item.capture?.kind === 'hls' ? item.capture : undefined;
+  let statusLabel = t(labels[status]);
+  if (downloading && hls) {
+    if (!hls.stage || hls.stage === 'preparing') statusLabel = t('capture.downloads.preparing');
+    else if (hls.stage === 'ffmpeg' || hls.stage === 'rewriting-playlist') statusLabel = t('capture.downloads.finalizing');
+    else if (hls.stage === 'completed') statusLabel = t('browser.download.status.saving');
+  }
   const expiryTime = getDateTimeFormatter(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   let statusDetail: string | undefined;
-  if (downloading) {
+  if (hls?.totalFragments && ((downloading && hls.stage === 'downloading-fragments') || status === 'failed')) {
+    statusDetail = t('capture.downloads.progress', { done: hls.completedFragments ?? 0, total: hls.totalFragments });
+  } else if (downloading && !hls && (totalBytes || receivedBytes)) {
     statusDetail = totalBytes > 0 ? t('browser.download.bytesProgress', {
       received: formatSize(receivedBytes, locale), total: formatSize(totalBytes, locale),
     }) : formatSize(receivedBytes, locale);
@@ -111,9 +124,11 @@ function DownloadRow({ item, expanded, onMore, actions }: {
     statusDetail = formatSize(totalBytes || receivedBytes, locale);
   }
   let primaryAction: { label: string; run: ItemAction } | undefined;
-  if (status === 'import-failed' && destination) {
+  if (status === 'failed' && hls?.canRetry) {
+    primaryAction = { label: t('capture.downloads.retry'), run: actions.onRetryCapture };
+  } else if (status === 'import-failed' && destination) {
     primaryAction = { label: t('browser.download.retry'), run: actions.onRetryImport };
-  } else if (downloading || status === 'pending' || status === 'import-failed') {
+  } else if ((downloading && !item.capture) || status === 'pending' || status === 'import-failed') {
     primaryAction = { label: destination ? t('browser.download.change') : t('browser.download.import'), run: actions.onChooseDirectory };
   } else if (status === 'imported' && item.canReveal) {
     primaryAction = { label: t('browser.download.reveal'), run: actions.onReveal };
@@ -161,9 +176,9 @@ function DownloadRow({ item, expanded, onMore, actions }: {
             onClick={() => runMore(actions.onChooseDirectory)}>{t('browser.download.change')}</button>}
           {retained && <button type="button" className="text-action"
             onClick={() => runMore(actions.onSaveLocal)}>{t('browser.download.save')}</button>}
-          {downloading && destination && <button type="button" className="text-action"
+          {downloading && !item.capture && destination && <button type="button" className="text-action"
             onClick={() => runMore(actions.onClearTarget)}>{t('browser.download.clear')}</button>}
-          {downloading && <button type="button" className="text-action"
+          {downloading && hls?.stage !== 'completed' && <button type="button" className="text-action"
             onClick={() => runMore(actions.onCancel)}>{t('browser.download.cancel')}</button>}
           {(retained || settled) && <button type="button" className={`text-action${retained ? ' destructive' : ''}`}
             onClick={() => runMore(actions.onDiscard)}>{retained ? t('browser.download.discard') : t('browser.download.remove')}</button>}

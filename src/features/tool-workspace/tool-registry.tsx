@@ -23,12 +23,12 @@ const views: Record<BuiltInToolId, React.ComponentType<ToolContributionContext>>
       selectedTreeNode={selectedTreeNode}
     />
   ),
-  'media-processing': ({ libraryId, mediaProcessingHlsRequest, mediaProcessingMode, mediaProcessingMpdRequest, mediaQueue, onRefreshDirectory, setMediaProcessingMode }) => (
+  'media-processing': ({ libraryId, hlsRequests, activeHlsKey, onSelectHls, onRemoveHls, mediaProcessingMode, mediaProcessingMpdRequest, onClearMpd, mediaQueue, onRefreshDirectory, setMediaProcessingMode }) => (
     <ToolWorkspaceMedia
       activeMode={mediaProcessingMode}
-      hlsRequest={mediaProcessingHlsRequest}
+      hlsRequests={hlsRequests} activeHlsKey={activeHlsKey} onSelectHls={onSelectHls} onRemoveHls={onRemoveHls}
       libraryId={libraryId}
-      mpdRequest={mediaProcessingMpdRequest}
+      mpdRequest={mediaProcessingMpdRequest} onClearMpd={onClearMpd}
       onModeChange={setMediaProcessingMode}
       onRefreshDirectory={onRefreshDirectory}
       queue={mediaQueue}
@@ -90,13 +90,13 @@ export const toolRegistry = new ContributionRegistry<ToolContribution>((tool, ow
 toolRegistry.registerBatch('omniflow', BUILT_IN_TOOL_DEFINITIONS.map(tool => ({
   id: tool.id,
   title: tool.title,
-  icon: <OutlineIcon name={tool.icon} variant="rounded" inheritColor={tool.id === 'qqmusic-lyrics'} />,
+  icon: <OutlineIcon name={tool.icon} variant="rounded" inheritColor />,
   View: views[tool.id],
 })));
 toolRegistry.registerBatch('omniflow', [{
   id: PLUGIN_COMMAND_WORKSPACE_ID,
   title: '插件工具',
-  icon: <OutlineIcon name="puzzle" variant="rounded" />,
+  icon: <OutlineIcon name="puzzle" variant="rounded" inheritColor />,
   View: ({ libraryId, rootNodeId, selectedTreeNode, selectedNodeIds, pluginCommandRequest, onRefreshDirectory }) => (
     <PluginCommandWorkspace libraryId={libraryId} rootNodeId={rootNodeId}
       selectedTreeNode={selectedTreeNode} selectedNodeIds={selectedNodeIds}

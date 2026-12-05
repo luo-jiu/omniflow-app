@@ -32,18 +32,20 @@ describe('DownloadHandoffStore', () => {
       await writeFile(filePath, 'media', 'utf8')
       const store = new DownloadHandoffStore({ journalPath, stagingRootPath, now: () => 10_000 })
       const download = {
-        ...completedDownload(filePath), tabId: 'tab-1',
+        ...completedDownload(filePath), tabId: 'tab-1', libraryId: 512,
         url: 'https://media.example/video.mp4?secret=opaque', pageUrl: 'https://page.example/private',
       }
       const expiresAt = 10_000 + 24 * 60 * 60 * 1_000
-      expect(store.record(download, [download.url, 'https://initial.example/file'])).toBe(expiresAt)
+      expect(store.record(download, [download.url, 'https://initial.example/file'], 'account-A')).toBe(expiresAt)
       await store.flush()
       const persisted = await readFile(journalPath, 'utf8')
       expect(persisted).not.toContain('secret')
       expect(persisted).not.toContain('/private')
 
       const restarted = new DownloadHandoffStore({ journalPath, stagingRootPath, now: () => 10_001 })
-      await expect(restarted.list()).resolves.toEqual([{
+      await expect(restarted.list('account-B')).resolves.toEqual([])
+      await expect(restarted.list()).resolves.toEqual([])
+      await expect(restarted.list('account-A')).resolves.toEqual([{
         ...download, expiresAt, url: 'https://media.example', pageUrl: 'https://page.example',
       }])
       await expect(restarted.matchesNavigation('tab-1', download.url)).resolves.toBe(true)

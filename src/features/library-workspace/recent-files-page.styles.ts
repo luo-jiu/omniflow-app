@@ -80,6 +80,22 @@ export const RecentRow = styled.li`
     --file-label-preview-size: 38px;
     --file-label-fallback-size: 28px;
   }
+  /* Fit the painted book, including its pages, to the document thumbnail height.
+     The shared 118 × 86 artwork also contains transparent space beside the cover. */
+  .recent-open [data-folder-tone='comic'] {
+    --book-width: 64;
+    --book-height: 83;
+    width: min(
+      calc(100% * 118 / var(--book-width)),
+      calc(var(--file-label-preview-size) * 14 / 15 * 118 / var(--book-height))
+    );
+  }
+  .recent-open [data-folder-tone='comic'][data-archive] {
+    /* The two angled books behind the cover need a wider footprint. */
+    --book-width: 82;
+    --book-height: 80;
+  }
+  .recent-open .file-label-folder-artwork[data-folder-tone='comic'] .artwork-stage { scale: none; }
   .recent-lines { display: grid; min-width: 0; }
   .recent-labels { display: flex; justify-content: flex-end; }
   .recent-labels:not(:empty) { padding-inline-end: var(--recent-column-gap); }

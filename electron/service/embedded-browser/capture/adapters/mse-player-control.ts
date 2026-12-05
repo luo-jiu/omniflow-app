@@ -29,6 +29,8 @@ export function createMsePlayerControl(
   let candidateObserver: MutationObserver | undefined
   let candidateTimer: ReturnType<typeof setTimeout> | undefined
   let visibleCount = 0
+  let loadingCandidate: HTMLMediaElement | undefined
+  const readinessEvents = ['loadeddata', 'canplay', 'seeked']
   let enabled = true
   let hostDisabled = false
   const guestWindow = doc?.defaultView
@@ -98,6 +100,23 @@ export function createMsePlayerControl(
       visibleCount = count
       onChange()
     }, 100)
+  }
+
+  function needsPlaybackData(media: HTMLMediaElement) {
+    return media.readyState < media.HAVE_CURRENT_DATA || media.seeking
+  }
+
+  function observeReadiness(media?: HTMLMediaElement) {
+    if (loadingCandidate === media) return
+    for (const event of readinessEvents) loadingCandidate?.removeEventListener(event, onPlaybackData)
+    loadingCandidate = media
+    for (const event of readinessEvents) loadingCandidate?.addEventListener(event, onPlaybackData)
+  }
+
+  function onPlaybackData() {
+    if (!loadingCandidate || needsPlaybackData(loadingCandidate)) return
+    observeReadiness()
+    onChange()
   }
 
   function stopWatchingCandidates() {
@@ -254,13 +273,13 @@ export function createMsePlayerControl(
     })
   }
 
-  function syncPreferences() {
+  function syncPreferences(advance = false) {
     if (status === 'idle' && !hostDisabled) {
       if (preferences.autoSeekToBufferedEnd || preferences.restartAlwaysFromBeginning) watchCandidates()
       else stopWatchingCandidates()
     }
     if (status !== 'locked' || !player || !sameSource()) return
-    syncBuffer(false)
+    syncBuffer(advance && !preferences.restartAlwaysFromBeginning)
     if (!preferences.restartAlwaysFromBeginning) restarted = false
     else if (!restarted && !player.paused) rewind()
   }
@@ -297,6 +316,7 @@ export function createMsePlayerControl(
 
   function release(next: PlayerTargetStatus) {
     finishRestart?.(false)
+    observeReadiness()
     stopWatchingCandidates()
     clickSurface?.removeEventListener?.('click', pick, true)
     clickSurface?.removeEventListener?.('pointerdown', interceptPress, true)
@@ -378,7 +398,7 @@ export function createMsePlayerControl(
     if (!player || !sameSource()) return false
     status = 'locked'
     for (const type of events) player.addEventListener(type, onMediaEvent)
-    syncPreferences()
+    syncPreferences(true)
     return true
   }
 
@@ -409,15 +429,24 @@ export function createMsePlayerControl(
       watchCandidates()
       return false
     }
+    if (needsPlaybackData(visible[0])) {
+      observeReadiness(visible[0])
+      watchCandidates()
+      return false
+    }
     remember(visible[0])
     return lock()
   }
 
   return {
     getState() {
-      const playerCandidateCount = candidates().length
-      const playerCandidatesPending = [...intersections.values()].some(visible => visible === undefined)
-      return { playerTargetStatus: status, playerCandidateCount, playerCandidatesPending }
+      const visible = candidates()
+      // Keep loading players in the count so a ready sibling cannot win an ambiguous selection.
+      const loading = visible.length === 1 && (status === 'idle' || status === 'waiting')
+        && needsPlaybackData(visible[0]) ? visible[0] : undefined
+      observeReadiness(loading)
+      const playerCandidatesPending = Boolean(loading) || [...intersections.values()].some(value => value === undefined)
+      return { playerTargetStatus: status, playerCandidateCount: visible.length, playerCandidatesPending }
     },
     setEnabled(next: boolean) {
       enabled = next

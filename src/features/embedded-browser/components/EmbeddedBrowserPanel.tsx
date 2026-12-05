@@ -413,9 +413,9 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       };
     }, [boundsSyncDurationMs, boundsSyncSignal, windowHost]);
 
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
       return () => {
-        // React can restart effects while keeping the tab's dispatch record.
+        // Detach on the same commit that removes this host and its capture sidebar.
         nativeViewSuspendedRef.current = true;
         void window.electronEmbeddedBrowser.deactivate(windowHost);
       };

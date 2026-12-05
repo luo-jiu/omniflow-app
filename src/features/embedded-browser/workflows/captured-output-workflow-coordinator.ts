@@ -7,7 +7,11 @@ import {
   listEmbeddedBrowserDownloadHandoff, saveEmbeddedBrowserDownloadToDesktop, subscribeEmbeddedBrowserDownloads,
 } from '../downloads/services/embedded-browser-download.api';
 import { startBrowserDownloadUpload } from '../downloads/services/browser-download-upload';
-import type { BrowserDownloadItem, BrowserDownloadTarget, EmbeddedBrowserDownloadEvent } from '../downloads/types';
+import {
+  listEmbeddedBrowserHlsTaskSnapshots, retryEmbeddedBrowserHlsPlanFailed, subscribeEmbeddedBrowserHlsRetryReleased,
+  subscribeEmbeddedBrowserHlsTask, type EmbeddedBrowserHlsTaskProjection,
+} from '../resources/services/embedded-browser-resource.api';
+import { downloadBelongsToLibrary, isDeliveredDownload, type BrowserDownloadItem, type BrowserDownloadTarget, type EmbeddedBrowserDownloadEvent } from '../downloads/types';
 import {
   DOWNLOAD_HISTORY_LIMIT, DOWNLOAD_RETENTION_MS, isHistory, missingDownloadMessage, readDownloadJournal, writeDownloadJournal,
   type CapturedOutputWorkflowStorage,
@@ -32,6 +36,10 @@ export interface CapturedOutputWorkflowCoordinatorOptions {
   persistedOutputMaxAgeMs?: number;
   storage?: CapturedOutputWorkflowStorage;
   subscribeDownloads?: typeof subscribeEmbeddedBrowserDownloads;
+  listHlsTasks?: typeof listEmbeddedBrowserHlsTaskSnapshots;
+  retryHls?: typeof retryEmbeddedBrowserHlsPlanFailed;
+  subscribeHls?: typeof subscribeEmbeddedBrowserHlsTask;
+  subscribeHlsRelease?: typeof subscribeEmbeddedBrowserHlsRetryReleased;
 }
 
 /** App-scoped owner of download presentation and delivery decisions across workspace and tab changes. */
@@ -70,6 +78,12 @@ export class CapturedOutputWorkflowCoordinator {
       now: options.now ?? Date.now,
       maxAge: options.persistedOutputMaxAgeMs ?? DOWNLOAD_RETENTION_MS,
       storage: options.storage ?? defaultStorage(),
+      listHls: options.listHlsTasks ?? listEmbeddedBrowserHlsTaskSnapshots,
+      retryHls: options.retryHls ?? retryEmbeddedBrowserHlsPlanFailed,
+      subscribeHls: options.subscribeHls ?? (listener => typeof window !== 'undefined' && typeof window.electronEmbeddedBrowser?.onHlsTask === 'function'
+        ? subscribeEmbeddedBrowserHlsTask(listener) : () => undefined),
+      subscribeHlsRelease: options.subscribeHlsRelease ?? (listener => typeof window !== 'undefined' && typeof window.electronEmbeddedBrowser?.onHlsRetryReleased === 'function'
+        ? subscribeEmbeddedBrowserHlsRetryReleased(listener) : () => undefined),
       subscribe: options.subscribeDownloads ?? ((listener: (event: EmbeddedBrowserDownloadEvent) => void) => (
         typeof window !== 'undefined' && window.electronEmbeddedBrowser
           ? subscribeEmbeddedBrowserDownloads(listener) : () => undefined
@@ -109,10 +123,18 @@ export class CapturedOutputWorkflowCoordinator {
     let hydrating = true;
     let waitingForSignOut = Boolean(this.clearing);
     this.unsubscribe?.();
-    this.unsubscribe = this.source.subscribe((payload) => {
+    const stopDownloads = this.source.subscribe((payload) => {
       if (hydrating) live.set(payload.downloadId, payload);
       if (!waitingForSignOut) this.accept(payload);
     });
+    const stopHls = this.source.subscribeHls(task => this.acceptHls(task));
+    const stopRelease = this.source.subscribeHlsRelease(({ requestId, tabId }) => {
+      const row = this.find(requestId);
+      if (row?.download.tabId === tabId && row.capture?.canRetry) {
+        this.put({ ...row, capture: { ...row.capture, canRetry: false } });
+      }
+    });
+    this.unsubscribe = () => { stopDownloads(); stopHls(); stopRelease(); };
     const hydrate = () => {
       if (this.session !== session) return;
       if (waitingForSignOut) {
@@ -122,10 +144,17 @@ export class CapturedOutputWorkflowCoordinator {
       // Subscribe before reading both snapshots. A live update always beats an older snapshot for that ID.
       const snapshot = this.readHostSnapshots();
       this.hydratingSnapshot = snapshot;
-      void snapshot.then(([active, pending]) => {
+      const hlsTabs = new Set(restored.flatMap(({ row }) =>
+        row.capture?.kind === 'hls' && (row.status === 'downloading' || row.status === 'failed') && row.download.tabId
+          ? [row.download.tabId] : []));
+      const hlsSnapshots = Promise.allSettled(Array.from(hlsTabs, tabId => this.source.listHls(tabId)));
+      void Promise.all([snapshot, hlsSnapshots]).then(([[active, pending], playlists]) => {
         hydrating = false;
         if (this.session !== session) return;
         this.hydratingSnapshot = undefined;
+        for (const result of playlists) {
+          if (result.status === 'fulfilled') result.value.forEach(task => this.acceptHls(task, true));
+        }
         for (const result of [active, pending]) {
           if (result.status === 'fulfilled') {
             for (const payload of result.value) {
@@ -142,6 +171,77 @@ export class CapturedOutputWorkflowCoordinator {
     else hydrate();
     this.publish(false);
   }
+
+  captureSession = () => this.session;
+
+  beginCapture(
+    metadata: Pick<EmbeddedBrowserDownloadEvent, 'downloadId' | 'url' | 'fileName' | 'mimeType' | 'libraryId'> & { tabId: string },
+    target?: BrowserDownloadTarget, expectedSession = this.session,
+  ) {
+    if (this.clearing || expectedSession !== this.session || this.retiredIds.has(metadata.downloadId) || this.find(metadata.downloadId)) return false;
+    if (!this.sessionActive) this.startSession();
+    this.queuedAt.set(metadata.downloadId, this.source.now());
+    this.put({
+      download: { ...metadata, libraryId: metadata.libraryId ?? target?.libraryId, state: 'started', receivedBytes: 0, totalBytes: 0 },
+      capture: { kind: metadata.downloadId.startsWith('hls-save-') ? 'hls' : 'file' },
+      status: 'downloading', target: target && { ...target },
+    });
+    return true;
+  }
+
+  finishLocalCapture = (id: string) => {
+    const row = this.find(id);
+    if (row?.capture && !row.target && row.status === 'downloading') {
+      this.put({ ...row, download: { ...row.download, state: 'completed' }, status: 'saved' });
+    }
+  };
+
+  failCapture = (id: string, error?: string) => {
+    const row = this.find(id);
+    if (row?.capture && row.status === 'downloading') this.put({ ...row, status: 'failed', error });
+  };
+
+  cancelledCapture = (id: string) => {
+    const row = this.find(id);
+    if (row?.capture && (row.status === 'downloading' || row.status === 'failed')) {
+      this.put({ ...row, capture: { ...row.capture, canRetry: false }, status: 'cancelled', error: undefined });
+    }
+  };
+
+  private acceptHls(task: EmbeddedBrowserHlsTaskProjection, recovering = false) {
+    const id = task.requestId;
+    if (!id) return;
+    const row = this.find(id) ?? this.pendingRecovery.get(id);
+    if (row?.capture?.kind !== 'hls' || row.download.tabId !== task.tabId
+      || (row.status !== 'downloading' && row.status !== 'failed') || (row.capture.revision ?? -1) >= task.revision) return;
+    // A finished remux for a library target still needs the host's staged file and an actual import receipt.
+    if (recovering && task.status === 'success' && row.target) return;
+    this.pendingRecovery.delete(id);
+    const status = task.status === 'error' ? 'failed' : recovering && task.status === 'success' ? 'saved' : 'downloading';
+    this.put({
+      ...row, status, unavailableFrom: undefined, error: task.error,
+      capture: { kind: 'hls', completedFragments: task.completedFragments, totalFragments: task.totalFragments,
+        stage: task.stage, revision: task.revision, canRetry: task.status === 'error' && task.canRetry === true },
+      download: { ...row.download, receivedBytes: task.bytesReceived ?? row.download.receivedBytes,
+        totalBytes: task.bytesTotal ?? row.download.totalBytes },
+    }, status !== 'downloading' || row.status !== status || row.capture.stage !== task.stage);
+  }
+
+  retryCapture = async (id: string) => {
+    const row = this.find(id);
+    if (row?.status !== 'failed' || !row.capture?.canRetry || !row.download.tabId) return false;
+    this.put({ ...row, capture: { ...row.capture, canRetry: false, stage: 'preparing' }, error: undefined, status: 'downloading' });
+    try {
+      const result = await this.source.retryHls(row.download.tabId, { requestId: id });
+      if (result.ok) this.finishLocalCapture(id);
+      else if (result.cancelled) this.cancelledCapture(id);
+      else this.failCapture(id, result.error);
+      return result.ok;
+    } catch (error) {
+      this.failCapture(id, error instanceof Error ? error.message : undefined);
+      return false;
+    }
+  };
 
   private finishMissingRecovery() {
     const now = this.source.now();
@@ -164,14 +264,17 @@ export class CapturedOutputWorkflowCoordinator {
 
   clearTarget = (id: string) => {
     const row = this.find(id);
-    if (row?.status !== 'downloading' || !row.target) return false;
+    if (row?.status !== 'downloading' || !row.target || row.capture) return false;
     this.put({ ...row, target: undefined });
     return true;
   };
 
   chooseTarget = (id: string, target: BrowserDownloadTarget) => {
     const row = this.find(id);
+    const sourceLibrary = row?.download.libraryId ?? row?.target?.libraryId;
+    if (sourceLibrary && sourceLibrary !== target.libraryId) return false;
     if (!row || this.expireIfNeeded(row) || !['downloading', 'pending', 'import-failed'].includes(row.status)
+      || (row.capture && row.status === 'downloading')
       || !Number.isSafeInteger(target.id) || target.id <= 0
       || !Number.isSafeInteger(target.libraryId) || target.libraryId <= 0) return false;
     const next = { ...row, target: { ...target }, error: undefined };
@@ -256,6 +359,21 @@ export class CapturedOutputWorkflowCoordinator {
     }
   };
 
+  clearCompleted(libraryId: number, tabIds: ReadonlySet<string>) {
+    const delivered = this.rows.filter(row => isDeliveredDownload(row) && downloadBelongsToLibrary(row, libraryId, tabIds));
+    if (!delivered.length) return;
+    const ids = new Set(delivered.map(row => row.download.downloadId));
+    for (const id of ids) {
+      this.retire(id);
+      this.queuedAt.delete(id);
+      this.pendingRecovery.delete(id);
+      // Acknowledge any delayed handoff. The user's delivered file belongs to the destination.
+      void this.source.acknowledge(id).catch(() => false);
+    }
+    this.rows = this.rows.filter(row => !ids.has(row.download.downloadId));
+    this.publish(true);
+  }
+
   discard = async (id: string) => {
     const row = this.find(id);
     if (!row || ['saving', 'importing', 'downloading'].includes(row.status)) return false;
@@ -263,6 +381,7 @@ export class CapturedOutputWorkflowCoordinator {
     this.rows = this.rows.filter(item => item.download.downloadId !== id);
     this.queuedAt.delete(id);
     this.publish(true);
+    if (row.capture?.canRetry) await this.source.cancel(id).catch(() => false);
     if (!isHistory(row)) await this.releaseFile(row.download);
     return true;
   };
@@ -288,8 +407,8 @@ export class CapturedOutputWorkflowCoordinator {
     this.queuedAt.clear();
     this.publish(true);
     for (const cancel of this.uploadCancellations.values()) cancel();
-    const cleanKnown = abandoned.map(({ status, download }) => {
-      if (status === 'downloading') return this.source.cancel(download.downloadId);
+    const cleanKnown = abandoned.map(({ status, download, capture }) => {
+      if (status === 'downloading' || capture?.canRetry) return this.source.cancel(download.downloadId);
       if (inDelivery.has(download.downloadId) || isHistory({ status, download })) return;
       return this.releaseFile(download);
     });
@@ -332,13 +451,28 @@ export class CapturedOutputWorkflowCoordinator {
       return;
     }
     const current = this.find(id);
+    const recovered = this.pendingRecovery.get(id);
+    const known = current ?? recovered;
+    // A quick local save has no staged handoff. The published file's name and size
+    // supersede transfer statistics, even if the renderer already received the IPC reply.
+    if (download.state === 'completed' && !download.tempPath && !known?.target
+      && (known?.capture || id.startsWith('capture-save-') || id.startsWith('hls-save-'))) {
+      this.pendingRecovery.delete(id);
+      this.queuedAt.set(id, this.queuedAt.get(id) ?? this.source.now());
+      this.put({ download, status: 'saved', capture: known?.capture ?? { kind: id.startsWith('hls-save-') ? 'hls' : 'file' } });
+      return;
+    }
     // A native completion can be published immediately after both host snapshots were taken.
     const missingStage = current?.status !== 'expired' ? current?.unavailableFrom : undefined;
-    if (current && current.status !== 'downloading' && !missingStage) {
+    const completedCaptureRetry = current?.status === 'failed' && current.capture && current.target && download.state === 'completed';
+    if (current?.status === 'failed' && current.capture && download.state === 'cancelled') {
+      this.cancelledCapture(id);
+      return;
+    }
+    if (current && current.status !== 'downloading' && !missingStage && !completedCaptureRetry) {
       if (download.state === 'completed' && isHistory(current)) void this.releaseFile(download);
       return;
     }
-    const recovered = this.pendingRecovery.get(id);
     this.pendingRecovery.delete(id);
     const previous = missingStage && current ? { ...current, status: missingStage, error: undefined } : current ?? recovered;
     this.queuedAt.set(id, this.queuedAt.get(id) ?? this.source.now());
@@ -346,11 +480,12 @@ export class CapturedOutputWorkflowCoordinator {
     if (download.state === 'progress' || download.state === 'started') {
       if (current?.status === 'downloading' && (current.download.receivedBytes > download.receivedBytes
         || (current.download.receivedBytes === download.receivedBytes && current.download.totalBytes === download.totalBytes))) return;
-      this.put({ download, status: 'downloading', target: previous?.target }, current?.status !== 'downloading');
+      this.put({ download, status: 'downloading', target: previous?.target, capture: previous?.capture }, current?.status !== 'downloading');
       return;
     }
     if (download.state !== 'completed') {
-      this.put({ download, status: download.state === 'cancelled' ? 'cancelled' : 'failed', target: previous?.target, error: download.error });
+      this.put({ download, status: download.state === 'cancelled' ? 'cancelled' : 'failed', target: previous?.target,
+        capture: previous?.capture, error: download.error });
       return;
     }
     const status = previous?.status === 'unknown' || previous?.status === 'import-failed'
@@ -358,11 +493,11 @@ export class CapturedOutputWorkflowCoordinator {
     const now = this.source.now();
     this.queuedAt.set(id, now);
     const completedDownload = { ...download, expiresAt: download.expiresAt ?? now + this.source.maxAge };
-    const row: BrowserDownloadItem = { download: completedDownload, status, target: previous?.target,
+    const row: BrowserDownloadItem = { download: completedDownload, status, target: previous?.target, capture: previous?.capture,
       error: previous?.error, errorReason: previous?.errorReason };
     if (this.expireIfNeeded(row)) return;
     this.put(row);
-    if (previous?.status === 'downloading' && row.target) void this.importToTarget(row);
+    if ((previous?.status === 'downloading' || completedCaptureRetry) && row.target) void this.importToTarget(row);
   }
 
   private expireIfNeeded(row: BrowserDownloadItem) {

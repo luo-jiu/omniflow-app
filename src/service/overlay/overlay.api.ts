@@ -1,3 +1,4 @@
+import type { BrowserLibraryPickerAction, BrowserLibraryPickerOwnerAction, BrowserLibraryPickerProps, BrowserLibraryPickerReply } from '@/shared/browser-library-picker';
 import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
 import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckResult } from '@/shared/upload-confirm-overlay';
 import type { OverlayPropsMap, OverlayResultMap, OverlayType, UploadConfirmOverlayProps } from './types';
@@ -103,4 +104,44 @@ export function openBrowserSiteInfoOverlay(host: BrowserWorkspaceHost | undefine
     updateProps: next => bridge.updateWorkspaceSiteInfo(host, id, next),
     cancel: () => bridge.cancelWorkspaceSiteInfo(host, id),
   };
+}
+
+
+export function openBrowserLibraryPicker(
+  host: BrowserWorkspaceHost | undefined,
+  props: BrowserLibraryPickerProps,
+  handle: (action: BrowserLibraryPickerOwnerAction) => Promise<BrowserLibraryPickerReply>,
+): OverlaySession<'browser-library-picker'> {
+  assertDesktopSupport();
+  const bridge = window.electronOverlay;
+  const requestId = crypto.randomUUID();
+  let active = true;
+  const unsubscribe = bridge.onLibraryPickerAction(({ requestId: ownerId, attemptId, action }) => {
+    if (!active || ownerId !== requestId) return;
+    void (async () => {
+      let result: BrowserLibraryPickerReply;
+      try { result = await handle(action); }
+      catch { result = { type: 'failed' }; }
+      if (active) await bridge.replyLibraryPickerAction(host, { requestId, attemptId, result });
+    })().catch(() => undefined);
+  });
+  function cleanup() {
+    active = false;
+    unsubscribe();
+  }
+  try {
+    const session: OverlaySession<'browser-library-picker'> = host ? {
+      result: bridge.openWorkspaceLibraryPicker(host, requestId, props),
+      updateProps: next => bridge.updateWorkspaceLibraryPicker(host, requestId, next),
+      cancel: () => bridge.cancelWorkspaceLibraryPicker(host, requestId),
+    } : createOverlaySession('browser-library-picker', props, requestId);
+    return { ...session, result: session.result.finally(cleanup) };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+export function requestBrowserLibraryPicker(requestId: string, action: BrowserLibraryPickerAction): Promise<BrowserLibraryPickerReply> {
+  return window.electronOverlayHost.requestLibraryPickerAction({ requestId, action });
 }

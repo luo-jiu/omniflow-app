@@ -55,21 +55,21 @@ async function processSelection(request: WorkspaceMediaSelectionRequest) {
   return result;
 }
 
-export async function mergeProcessingInputs(inputs: readonly MediaProcessingInput[], outputDirectoryPath?: string) {
+export async function mergeProcessingInputs(inputs: readonly MediaProcessingInput[], outputDirectoryPath?: string, startId?: string) {
   const pair = mergeSelection(inputs);
   if (!pair) throw new Error(getTranslator(getCurrentAppLanguage())('capture.panel.mergeNeedsPair'));
-  if (pair.capturedPair) return mergeCapturedResources(pair.capturedPair, { outputDirectoryPath, suppressSuccessToast: true, useSystemSaveDialog: false });
+  if (pair.capturedPair) return mergeCapturedResources(pair.capturedPair, { startId, outputDirectoryPath, suppressSuccessToast: true, useSystemSaveDialog: false });
   const [video, audio] = await Promise.all([resolveInput(pair.video), resolveInput(pair.audio)]);
-  return processSelection({ operation: 'merge', video, audio, outputDirectoryPath });
+  return processSelection({ operation: 'merge', video, audio, outputDirectoryPath, startId });
 }
 
-export async function transcodeProcessingInput(input: MediaProcessingInput, format: string, outputDirectoryPath?: string) {
+export async function transcodeProcessingInput(input: MediaProcessingInput, format: string, outputDirectoryPath?: string, startId?: string) {
   if (input.source === 'capture') {
-    return transcodeCapturedResource(input.resource, format, { outputDirectoryPath, suppressSuccessToast: true, useSystemSaveDialog: false });
+    return transcodeCapturedResource(input.resource, format, { startId, outputDirectoryPath, suppressSuccessToast: true, useSystemSaveDialog: false });
   }
-  return processSelection({ operation: 'transcode', file: await resolveInput(input), outputFormat: format, outputDirectoryPath });
+  return processSelection({ operation: 'transcode', file: await resolveInput(input), outputFormat: format, outputDirectoryPath, startId });
 }
 
-export async function extractProcessingInput(input: MediaProcessingInput, track: WorkspaceMediaTrack, outputDirectoryPath?: string) {
-  return processSelection({ operation: 'extract', file: await resolveInput(input), track, outputDirectoryPath });
+export async function extractProcessingInput(input: MediaProcessingInput, track: WorkspaceMediaTrack, outputDirectoryPath?: string, startId?: string) {
+  return processSelection({ operation: 'extract', file: await resolveInput(input), track, outputDirectoryPath, startId });
 }

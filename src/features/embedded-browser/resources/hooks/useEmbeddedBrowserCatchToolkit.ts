@@ -49,17 +49,18 @@ const EMPTY_TOOLKIT_STATE: EmbeddedBrowserCatchToolkitState = {
   videoSizeBytes: 0,
 };
 
-export function useEmbeddedBrowserCatchToolkit(tabId: string) {
+export function useEmbeddedBrowserCatchToolkit(tabId: string, active: boolean, hasTracks: boolean) {
   const [loading, setLoading] = React.useState(false);
-  const [state, setState] = React.useState<EmbeddedBrowserCatchToolkitState>(EMPTY_TOOLKIT_STATE);
+  const [snapshot, setSnapshot] = React.useState<{ active: boolean; state: EmbeddedBrowserCatchToolkitState } | null>(null);
+  const state = snapshot?.active === active ? snapshot.state : EMPTY_TOOLKIT_STATE;
   const mutations = React.useRef(0);
   const revision = React.useRef(0);
 
   const refresh = React.useCallback(async () => {
     const request = ++revision.current;
     const next = await getEmbeddedBrowserCatchToolkitState(tabId);
-    if (request === revision.current) setState(next ?? EMPTY_TOOLKIT_STATE);
-  }, [tabId]);
+    if (request === revision.current) setSnapshot({ active, state: next ?? EMPTY_TOOLKIT_STATE });
+  }, [tabId, active]);
 
   React.useEffect(() => {
     let reading = false;
@@ -77,7 +78,7 @@ export function useEmbeddedBrowserCatchToolkit(tabId: string) {
     void poll();
     const timer = window.setInterval(poll, 1500);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, hasTracks]);
 
   const perform = async <T,>(action: (tabId: string) => Promise<T>) => {
     mutations.current++;
@@ -94,7 +95,7 @@ export function useEmbeddedBrowserCatchToolkit(tabId: string) {
   const updateState = (payload: Partial<EmbeddedBrowserCatchToolkitState>) => perform(async tabId => {
     const next = await updateEmbeddedBrowserCatchToolkitState(tabId, payload);
     if (!next) throw new Error();
-    setState(next);
+    setSnapshot({ active, state: next });
     return next;
   });
 

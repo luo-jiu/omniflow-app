@@ -3,6 +3,7 @@ import { BrowserSiteInfoPanel } from '@/features/embedded-browser/site-info/Brow
 import { BrowserDownloadsPopover } from '@/features/embedded-browser/downloads/components/BrowserDownloadsPopover';
 import { FileLabelManagementDialog } from '@/features/file-labels/components/FileLabelManagementDialog';
 import { FileLabelPickerDialog } from '@/features/file-labels/components/FileLabelPickerDialog';
+import { BrowserLibraryPickerOverlayAdapter } from './components/BrowserLibraryPickerOverlayAdapter';
 import { CreateFileOverlayAdapter } from './components/CreateFileOverlayAdapter';
 import { DeleteConfirmOverlayAdapter } from './components/DeleteConfirmOverlayAdapter';
 import { DirectoryContextMenuOverlayAdapter } from './components/DirectoryContextMenuOverlayAdapter';
@@ -19,10 +20,11 @@ export type OverlayComponentProps<TProps = unknown, TResult = unknown> = {
 };
 
 export type OverlayRegistryEntry = {
-  component: React.FC<OverlayComponentProps<any, any>>;
+  component: React.FC<OverlayComponentProps<any, any> & { requestId: string }>;
 };
 
 export const overlayRegistry: Record<string, OverlayRegistryEntry> = {
+  'browser-library-picker': { component: BrowserLibraryPickerOverlayAdapter },
   'browser-site-info': { component: BrowserSiteInfoPanel },
   'browser-downloads': { component: BrowserDownloadsPopover },
   'create-file': { component: CreateFileOverlayAdapter },

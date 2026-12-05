@@ -1,6 +1,10 @@
 import { app, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { createFfmpegRuntime } from '../service/ffmpegRuntime'
 import { resolveStagedMediaOutput } from '../service/stagedFilePolicy'
+import { bufferedImportJobs } from '../service/embedded-browser/processing/buffered-import-jobs'
+import { consumeWorkspaceMediaStart, releaseWorkspaceMediaStart, reserveWorkspaceMediaStart, runWorkspaceMediaTask } from '../service/embedded-browser/processing/workspace-media-tasks'
+import { mediaStartInput, type WorkspaceMediaStart } from '../service/embedded-browser/contracts/media-selection'
+import { ownsWorkspaceLibrary } from '../service/workspaceLibraryRoute'
 import {
   processMediaToolFile,
   type MediaToolProcessFileRequest,
@@ -28,17 +32,27 @@ export function registerMediaToolIpc(ipcMain: IpcMain, getOwner: (sender: WebCon
   })
   ipcMain.handle('media-tool:reveal-staged-output', async (event, outputPath: string) => {
     requireWorkspace(event)
-    const filePath = await resolveStagedMediaOutput(app.getPath('temp'), outputPath)
+    const filePath = await bufferedImportJobs.resolveOutput(event.sender, outputPath) ?? await resolveStagedMediaOutput(app.getPath('temp'), outputPath)
     if (!filePath) return false
     shell.showItemInFolder(filePath)
     return true
   })
+  ipcMain.handle('media-tool:reserve-start', (event, intent: WorkspaceMediaStart) => {
+    requireWorkspace(event)
+    return reserveWorkspaceMediaStart(event.sender, intent)
+  })
+  ipcMain.handle('media-tool:release-start', (event, id: string) => {
+    requireWorkspace(event)
+    releaseWorkspaceMediaStart(event.sender, id)
+  })
   ipcMain.handle('media-tool:process-file', async (
     event,
-    payload: MediaToolProcessFileRequest,
+    payload: MediaToolProcessFileRequest & { libraryId?: number; startId?: string },
   ) => {
     requireWorkspace(event)
     const { inputFileName, inputUrl, operation, outputDirectoryPath } = payload
-    return processMediaToolFile({ inputFileName, inputUrl, operation, outputDirectoryPath })
+    const reserved = consumeWorkspaceMediaStart(event.sender, payload.startId, operation, [mediaStartInput({ source: 'library', name: inputFileName || '' })])
+    if (payload.libraryId !== undefined && !(reserved ? reserved === payload.libraryId : ownsWorkspaceLibrary(event.sender, payload.libraryId))) throw new Error('INVALID_MEDIA_OWNER')
+    return runWorkspaceMediaTask(event.sender, (signal, taskId) => processMediaToolFile({ inputFileName, inputUrl, operation, outputDirectoryPath }, signal, taskId), undefined, reserved)
   })
 }

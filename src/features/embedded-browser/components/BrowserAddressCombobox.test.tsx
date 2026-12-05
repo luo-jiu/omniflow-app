@@ -5,12 +5,16 @@ import type { BrowserAddressSuggestion, BrowserHistoryBridge, BrowserHistoryChan
 import { I18nProvider } from '@/shared/i18n/react';
 import BrowserAddressCombobox from './BrowserAddressCombobox';
 
+const removalError = vi.hoisted(() => vi.fn());
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: removalError } }));
+
 const current = 'https://current.test/article';
 const matches: BrowserAddressSuggestion[] = ['autumn', 'summer'].map(name => ({
-  url: 'https://fixture.test/' + name, title: name, iconUrl: 'https://fixture.test/private.png',
+  url: 'https://fixture.test/' + name, title: name, iconUrl: 'https://fixture.test/private.png', removeToken: name,
 }));
 let changed: ((reason: BrowserHistoryChange) => void) | undefined;
 const suggest = vi.fn<BrowserHistoryBridge['suggest']>();
+const removeSuggestion = vi.fn<BrowserHistoryBridge['removeSuggestion']>();
 const submit = vi.fn();
 const select = vi.fn();
 let view: ReactTestRenderer;
@@ -26,8 +30,9 @@ function Field({ kind = 'toolbar', tabId = 'A', url = kind === 'toolbar' ? curre
 beforeEach(() => {
   vi.useFakeTimers();
   suggest.mockReset().mockResolvedValue(matches);
+  removeSuggestion.mockReset().mockResolvedValue(1);
   vi.stubGlobal('window', { electronEmbeddedBrowser: { history: {
-    suggest, onChanged: (fn: NonNullable<typeof changed>) => { changed = fn; return () => { changed = undefined; }; },
+    suggest, removeSuggestion, onChanged: (fn: NonNullable<typeof changed>) => { changed = fn; return () => { changed = undefined; }; },
   } } });
 });
 afterEach(() => {
@@ -58,7 +63,7 @@ it.each(['toolbar', 'new-tab'] as const)('supports recent suggestions, selection
   expect(props()['aria-description']).toContain('Tab');
   expect(view.root.findAllByType('kbd')).toHaveLength(0);
   const surface = kind === 'toolbar' ? 'accessibility' : 'document';
-  expect(options()[0].parent?.props).toMatchObject({ id: props()['aria-controls'], 'data-address-surface': surface });
+  expect(view.root.findByProps({ 'data-address-surface': surface, role: 'listbox' }).props.id).toBe(props()['aria-controls']);
   expect(props()['aria-activedescendant']).toBeUndefined();
   expect(view.root.findAllByType('img')).toHaveLength(0);
   act(() => { key('ArrowDown'); });
@@ -91,6 +96,50 @@ it('waits for SQLite to choose an older domain prefix over a recent title match 
   await act(async () => focus());
   act(() => type('unrelated draft'));
   act(() => expect(key('Tab')).not.toHaveBeenCalled());
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('removes only the explicitly selected suggestion on Shift+Delete and keeps the draft and adjacent selection', async () => {
+  act(() => { view = create(<Field kind="new-tab" />); });
+  await act(async () => focus());
+  act(() => type('fixture'));
+  await act(debounce);
+  act(() => expect(key('Delete', { shiftKey: true })).not.toHaveBeenCalled());
+  act(() => { key('ArrowDown'); });
+  act(() => {
+    expect(key('Delete')).not.toHaveBeenCalled();
+    expect(key('Backspace', { shiftKey: true })).not.toHaveBeenCalled();
+    expect(key('Delete', { shiftKey: true, repeat: true })).toHaveBeenCalledOnce();
+  });
+  expect(removeSuggestion).not.toHaveBeenCalled();
+  suggest.mockResolvedValue([matches[1]]);
+  await act(async () => {
+    expect(key('Delete', { shiftKey: true })).toHaveBeenCalledOnce();
+    key('Delete', { shiftKey: true });
+  });
+  expect(removeSuggestion.mock.calls).toEqual([[matches[0].removeToken]]);
+  await act(async () => changed!('visits'));
+  expect(suggest).toHaveBeenLastCalledWith('fixture');
+  expect(options()).toHaveLength(1);
+  expect(props()['aria-activedescendant']).toBe(options()[0].props.id);
+  expect(props().value).toBe('fixture');
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('keeps a failed removal available to retry and ignores its late response after a session change', async () => {
+  act(() => { view = create(<Field kind="new-tab" />); });
+  await act(async () => focus());
+  act(() => { key('ArrowDown'); });
+  removeSuggestion.mockRejectedValueOnce(new Error('unavailable'));
+  await act(async () => { key('Delete', { shiftKey: true }); });
+  expect(removalError).toHaveBeenCalledOnce();
+  expect(options()).toHaveLength(2);
+  let reject!: (error: Error) => void;
+  removeSuggestion.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  act(() => { key('Delete', { shiftKey: true }); changed!('session'); });
+  await act(async () => reject(new Error('expired')));
+  expect(removalError).toHaveBeenCalledOnce();
+  expect(options()).toHaveLength(0);
   expect(submit).not.toHaveBeenCalled();
 });
 

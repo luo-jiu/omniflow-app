@@ -4,6 +4,7 @@ import { app, dialog } from 'electron';
 import fs from 'fs/promises';
 import path from 'node:path';
 import { readLocalFilePreview } from '../service/local-file-preview';
+import { bufferedImportJobs } from '../service/embedded-browser/processing/buffered-import-jobs';
 
 import { downloadUrlToFile } from '../service/fileTransfer';
 import {
@@ -664,7 +665,8 @@ export function registerFileIpc(ipcMain: Electron.IpcMain) {
   ): Promise<{ filePath: string; name: string; size: number }> => {
     const normalizedPath = path.resolve(String(filePath || '').trim());
     const stagingRoots = [getTempImportStagingRoot(), getTextFileStagingRoot()];
-    if (!normalizedPath || !isPathInsideAllowedRoots(normalizedPath, stagingRoots)) {
+    if (!isPathInsideAllowedRoots(normalizedPath, stagingRoots)
+      && (_event.senderFrame !== _event.sender.mainFrame || !await bufferedImportJobs.resolveOutput(_event.sender, normalizedPath))) {
       throw new Error('无效的临时导入文件');
     }
     const stat = await fs.stat(normalizedPath);
@@ -702,8 +704,9 @@ export function registerFileIpc(ipcMain: Electron.IpcMain) {
   ): Promise<boolean> => {
     const normalizedPath = path.resolve(String(targetPath || '').trim());
     const stagingRoot = getTempImportStagingRoot();
-    if (!normalizedPath || !isPathInsideDirectory(normalizedPath, stagingRoot)) {
-      return false;
+    if (normalizedPath === stagingRoot) return false;
+    if (!isPathInsideDirectory(normalizedPath, stagingRoot)) {
+      return _event.senderFrame === _event.sender.mainFrame && await bufferedImportJobs.cleanup(_event.sender, normalizedPath);
     }
     const stat = await fs.stat(normalizedPath).catch(() => null);
     if (stat?.isFile()) {

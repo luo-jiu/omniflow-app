@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EmbeddedBrowserHlsTaskProjection } from '@/features/embedded-browser/resources/services/embedded-browser-resource.api'
 import type { ToolWorkspaceMediaHlsRequest } from '../types'
 import type { HlsSelectionInspection } from '../../../../electron/service/embedded-browser/contracts/hls'
+import { hlsFragmentSourceId } from '../../../../electron/service/embedded-browser/processing/hls-media-selection'
 import { takeHlsOutput } from './hls-retry-output'
 import { useHlsDownloadTask } from './useHlsDownloadTask'
 
@@ -13,6 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   downloadEmbeddedBrowserDirectFile: vi.fn(),
   downloadEmbeddedBrowserHlsManifest: vi.fn(),
   inspectEmbeddedBrowserHlsSelection: vi.fn(async (): Promise<HlsSelectionInspection> => ({ isLive: false })),
+  reserveEmbeddedBrowserTaskStart: vi.fn(async () => {}), releaseEmbeddedBrowserTaskStart: vi.fn(async () => {}),
   downloadEmbeddedBrowserHlsPlan: vi.fn(),
   listEmbeddedBrowserCapturedResources: vi.fn(),
   listEmbeddedBrowserHlsTaskSnapshots: vi.fn(),
@@ -220,6 +222,59 @@ describe('useHlsDownloadTask task projection recovery', () => {
     mount.unmount()
   })
 
+  it('routes concurrent workspace downloads sharing one URL to their own captured playlist', async () => {
+    const a = createStaticHlsRequest()
+    const b = { ...a, id: a.id + 1, resource: { ...a.resource, id: 'resource-2' } }
+    const first = renderHlsHook(a)
+    const second = renderHlsHook(b)
+    const responseA = deferred<{ cancelled: boolean }>()
+    const responseB = deferred<{ cancelled: boolean }>()
+    apiMocks.downloadEmbeddedBrowserHlsPlan.mockReturnValueOnce(responseA.promise).mockReturnValueOnce(responseB.promise)
+    await act(async () => first.current.handlers.onSaveHls())
+    const [, { requestId: idA }] = apiMocks.downloadEmbeddedBrowserHlsPlan.mock.calls[0]
+    const event = {
+      tabId: a.resource.tabId, manifestUrl: a.plan.manifestUrl, mode: 'local-plan', stage: 'downloading-fragments',
+      status: 'running', revision: 10, completedFragments: 4, totalFragments: 9, requestId: idA,
+    } satisfies EmbeddedBrowserHlsTaskProjection
+    const publish = (projection: EmbeddedBrowserHlsTaskProjection) => act(() => {
+      for (const [listener] of apiMocks.subscribeEmbeddedBrowserHlsTask.mock.calls) listener(projection)
+    })
+    publish(event)
+    expect(first.current.hlsTaskStatus.completedFragments).toBe(4)
+    expect(second.current.hlsTaskStatus.state).toBe('idle')
+    await act(async () => second.current.handlers.onSaveHls())
+    const [, { requestId: idB }] = apiMocks.downloadEmbeddedBrowserHlsPlan.mock.calls[1]
+    publish({ ...event, requestId: idB, revision: 11, completedFragments: 1 })
+    expect(first.current.hlsTaskStatus.requestId).toBe(idA)
+    expect(first.current.hlsTaskStatus.completedFragments).toBe(4)
+    expect(second.current.hlsTaskStatus.completedFragments).toBe(1)
+    await act(async () => responseA.resolve({ cancelled: true }))
+    expect(first.current.hlsTaskStatus.state).toBe('idle')
+    expect(second.current.hlsTaskStatus.state).toBe('running')
+    await act(async () => responseB.resolve({ cancelled: true }))
+    first.unmount()
+    second.unmount()
+  })
+
+  it('leaves an ambiguous old task or a capture-panel download out of the selected tool', async () => {
+    const request = createStaticHlsRequest()
+    const projection = {
+      completedFragments: 1, manifestUrl: request.plan.manifestUrl, mode: 'local-plan', revision: 1,
+      requestId: 'hls-legacy', stage: 'downloading-fragments', status: 'running', tabId: request.resource.tabId,
+    } satisfies EmbeddedBrowserHlsTaskProjection
+    apiMocks.listEmbeddedBrowserHlsTaskSnapshots.mockResolvedValueOnce([projection])
+    const ambiguous = new Set([hlsFragmentSourceId(request.plan.manifestUrl)])
+    const mount = renderHlsHook(request, { ambiguousSources: ambiguous })
+    await act(async () => { await Promise.resolve() })
+    expect(mount.current.hlsTaskStatus.state).toBe('idle')
+    mount.unmount()
+    apiMocks.listEmbeddedBrowserHlsTaskSnapshots.mockResolvedValueOnce([{ ...projection, requestId: 'hls-save-quick' }])
+    const quickSave = renderHlsHook(request)
+    await act(async () => { await Promise.resolve() })
+    expect(quickSave.current.hlsTaskStatus.state).toBe('idle')
+    quickSave.unmount()
+  })
+
   it('restores actual per-fragment states for the downloaded range without guessing from totals', async () => {
     const request = createStaticHlsRequest()
     request.plan.fragments = Array.from({ length: 5 }, (_, index) => ({
@@ -244,6 +299,19 @@ describe('useHlsDownloadTask task projection recovery', () => {
     act(() => listener({ ...snapshot, revision: 4, fragmentLayout: [{ ...snapshot.fragmentLayout[0], firstSequence: 51 }] }))
     expect(restored.current.fragmentProgress).toBeUndefined()
     restored.unmount()
+  })
+
+  it('inspects only the chosen quality for a newly added, collapsed master playlist', async () => {
+    const request = createMasterTrackHlsRequest()
+    const variantUrl = 'https://example.com/mobile.m3u8'
+    request.plan.variants.push({ ...request.plan.variants[0], bandwidth: 90_000, url: variantUrl })
+    request.selection = { variantUrl }
+    const mount = renderHlsHook(request, { showFragmentDetails: false })
+    await vi.waitFor(() => expect(mount.current.checkingSelection).toBe(false))
+    expect(apiMocks.inspectEmbeddedBrowserHlsSelection).toHaveBeenCalledTimes(1)
+    expect(apiMocks.inspectEmbeddedBrowserHlsSelection).toHaveBeenCalledWith('tab-1', expect.objectContaining({ variantUrl }))
+    expect(mount.current.fragmentList.tracks).toHaveLength(0)
+    mount.unmount()
   })
 
   it('replaces both track lists when quality changes, ignores a late inspection and can retry', async () => {

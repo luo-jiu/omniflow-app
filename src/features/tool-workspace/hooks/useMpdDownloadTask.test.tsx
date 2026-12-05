@@ -8,6 +8,7 @@ import type { ToolWorkspaceMediaMpdRequest } from '../types'
 import { useMpdDownloadTask } from './useMpdDownloadTask'
 
 vi.mock('@/features/embedded-browser/resources/services/embedded-browser-resource.api', () => ({
+  reserveEmbeddedBrowserTaskStart: async () => {}, releaseEmbeddedBrowserTaskStart: async () => {},
   downloadEmbeddedBrowserMpdPlan: vi.fn(), subscribeEmbeddedBrowserDashTask: vi.fn(),
 }))
 vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: vi.fn(), warning: vi.fn() } }))

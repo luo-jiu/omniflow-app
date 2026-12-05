@@ -19,7 +19,7 @@ import { DIRECTORY_MENU_ACTION_PATHS } from '../../src/shared/directory-menu-act
 import { findFileLabelPreset, getFileLabelPresetAction } from '../../src/shared/file-label-presets';
 import { DEFAULT_LOCALE, getTranslator, type AppLocale } from '../../src/shared/i18n';
 import {
-  getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
+  getBrowserToolbarMenuIcon, getDirectoryMenuActionIcon, getDirectoryMenuArchiveIcon, getDirectoryMenuIcon, getDirectoryMenuPaletteIcon, getFileLabelMenuIcon,
 } from './directoryMenuIcons';
 import { preloadFileLabelMenu, prepareDirectoryMenuPalettes } from '../platform/macos/fileLabelMenu';
 
@@ -296,9 +296,9 @@ export function registerDirectoryMenuIpcHandlers({ getMainWindow, getWorkspaceWi
         if (toolbar) {
           const t = getTranslator(locale);
           menu = Menu.buildFromTemplate([
-            { label: t('browser.history.title'), accelerator: process.platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H',
+            { label: t('browser.history.title'), icon: getBrowserToolbarMenuIcon('history'), accelerator: process.platform === 'darwin' ? 'Cmd+Y' : 'Ctrl+H',
               registerAccelerator: false, click: () => onClick('history') },
-            { label: t('browser.toolbar.settings'), click: () => onClick('settings') },
+            { label: t('browser.toolbar.settings'), icon: getBrowserToolbarMenuIcon('settings'), click: () => onClick('settings') },
           ]);
         } else {
           menu = Menu.buildFromTemplate(menuTemplate(request.items, request.iconTheme, onClick, locale, nativePalette?.marker));

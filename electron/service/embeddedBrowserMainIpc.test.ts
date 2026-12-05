@@ -58,6 +58,7 @@ describe('EmbeddedBrowser main IPC', () => {
   it.each([
     ['list', 'list', { query: 'fixture' }],
     ['suggest', 'suggest', 'fixture'],
+    ['remove-suggestion', 'removeSuggestion', 'synthetic-selection'],
     ['remove', 'remove', 1],
     ['preview-clear', 'previewClear', 'today'],
     ['clear', 'clear', 'synthetic-preview'],
@@ -93,6 +94,9 @@ describe('EmbeddedBrowser main IPC', () => {
   })
 
   it.each([
+    ['open-media-preview', 'openCapturedMediaPreview', ['resource-id']],
+    ['probe-video-size', 'probeCapturedVideoSize', ['resource-id', 'request-id']],
+    ['close-media-preview', 'closeCapturedMediaPreview', ['session-id']],
     ['stage-buffered-import', 'stageBufferedLibraryExport', [{ trackId: 'raw' }]],
     ['finish-buffered-import', 'finishBufferedLibraryExport', ['receipt', true]],
   ] as const)('restricts %s to the owning workspace and tab', (channel, method, args) => {

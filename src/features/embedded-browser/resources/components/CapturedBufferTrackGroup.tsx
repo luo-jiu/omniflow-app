@@ -6,7 +6,7 @@ import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-wi
 import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import { findMergeableResourcePair, type EmbeddedBrowserResourceSection } from '../model/embedded-browser-resource.presentation';
 import { formatBytes } from '../model/embedded-browser-resource-display';
-import { previewResource } from '../services/embedded-browser-resource-download-actions';
+import { openCapturedResource } from '../services/embedded-browser-resource-download-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
 type Props = {
@@ -61,7 +61,7 @@ export default function CapturedBufferTrackGroup({ section, disabled, lastSegmen
   async function preview(track: EmbeddedBrowserCapturedResource) {
     setPreviewing(true);
     try {
-      await previewResource(track, feedback);
+      await openCapturedResource(track, feedback);
     } catch {
       feedback.toast.error(t('capture.card.previewFailed'));
     } finally {

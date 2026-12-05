@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises'
 
 export type StreamingTransferOptions = {
   maxBytes?: number
+  onProgress?: (receivedBytes: number, totalBytes: number) => void
   signal?: AbortSignal
 }
 
@@ -57,6 +58,7 @@ async function writeResponseToStagedFile(
         callback(new Error(`文件超过允许的 ${formatByteLimit(maxBytes)} 大小上限`))
         return
       }
+      options.onProgress?.(bytesReceived, Number.isFinite(declaredLength) && declaredLength >= 0 ? declaredLength : 0)
       callback(null, buffer)
     },
   })

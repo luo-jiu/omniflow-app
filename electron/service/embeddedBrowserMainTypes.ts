@@ -53,6 +53,7 @@ export type EmbeddedBrowserCapturedResourceMergeResponse = {
 export type EmbeddedBrowserCapturedResourceTranscodeFormat = string
 
 export type EmbeddedBrowserCapturedResourceTranscodePayload = {
+  startId?: string
   ffmpegPath?: string
   outputDirectoryPath?: string
   outputFormat?: EmbeddedBrowserCapturedResourceTranscodeFormat
@@ -187,7 +188,16 @@ export type EmbeddedBrowserDirectFileDownloadPayload = {
   useSystemSaveDialog?: boolean
 }
 
+export type CapturedResourceSaveRequest = {
+  downloadId: string
+  destination: 'library' | 'local'
+  kind: 'file' | 'hls' | 'page'
+  variantUrl?: string
+  audioRenditionUrl?: string
+}
+
 export type EmbeddedBrowserCapturedResourceDownloadPayload = {
+  captureSave?: CapturedResourceSaveRequest
   outputDirectoryPath?: string
   resourceId: string
   suggestedFileName?: string

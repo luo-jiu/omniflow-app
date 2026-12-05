@@ -18,7 +18,7 @@ let view: TestRenderer.ReactTestRenderer;
 const noop = () => undefined;
 const actions = {
   onChooseDirectory: vi.fn(), onClearTarget: vi.fn(), onSaveLocal: vi.fn(), onDiscard: vi.fn(), onCancel: vi.fn(),
-  onRetryImport: vi.fn(), onReveal: vi.fn(), onClose: vi.fn(),
+  onRetryImport: vi.fn(), onRetryCapture: vi.fn(), onReveal: vi.fn(), onClose: vi.fn(),
 };
 
 afterEach(() => {
@@ -35,6 +35,22 @@ function clickText(text: string) {
   if (!match) throw new Error('Missing button: ' + text);
   act(() => match.props.onClick());
 }
+
+it('shows measured fragment progress and retries the failed capture from the toolbar', () => {
+  const capture = { kind: 'hls', totalFragments: 4, completedFragments: 2 } as const;
+  renderPanel([
+    item('segments', 'downloading', { capture: { ...capture, stage: 'downloading-fragments' } }),
+    item('mux', 'downloading', { capture: { ...capture, stage: 'ffmpeg' } }),
+    item('failed', 'failed', { capture: { ...capture, stage: 'error', canRetry: true }, error: 'HLS_FFMPEG_UNAVAILABLE' }),
+  ]);
+  const [segments, mux, failed] = view.root.findAllByType('li');
+  expect(segments.findByType('progress').props.value).toBe(50);
+  expect(segments.findByProps({ className: 'item-status' }).children.join('')).toMatch(/2\s*\/\s*4/);
+  expect(mux.findByType('progress').props.value).toBeUndefined();
+  expect(failed.findByProps({ className: 'error' }).children).toEqual([getTranslator()('capture.hls.needsFfmpeg')]);
+  act(() => failed.findByProps({ className: 'text-action primary-action' }).props.onClick());
+  expect(actions.onRetryCapture).toHaveBeenCalledWith('failed');
+});
 
 it('targets a specific download and only discards a staged file on the explicit action', () => {
   renderPanel([item('first', 'downloading'), item('second', 'pending')]);
