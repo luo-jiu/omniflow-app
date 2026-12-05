@@ -71,7 +71,8 @@
   3. `.agent-docs/frontend-documentation-standard.md`
 - 涉及整体分层、状态 owner、API / IPC、Electron、工作区模式、文件树 / 文件预览、embedded browser、资源捕捉、上传或验证时，必须继续查阅对应专题文档。
 - 涉及字号、排版、控件密度、目录树宽度、工具栏高度、弹框观感、亮暗主题可见性时，必须先阅读 `docs/ui-display-readability-baseline.md`。
-- 新做界面直接复用通用组件和[容器圆角规范](docs/ui-display-readability-baseline.md#容器圆角与胶囊)。常规控件和消息提示默认中圆角，展示图片用小圆角；分段切换按文字或紧凑纯图标区分，项间保留短分隔线。规范外使用小圆角或直角时，在样式旁注明原因。维护旧界面时将本次涉及的控件逐步对齐。
+- 新做界面直接复用通用组件和[容器圆角规范](docs/ui-display-readability-baseline.md#容器圆角与胶囊)。普通按钮、弹框和消息提示默认中圆角，展示图片用小圆角。页内分段切换和表头页签共用大圆角和中性选中底色。纯文字项间留白，选中项无描边。含图标的分段组在选项之间加居中短分隔线，紧凑纯图标组用胶囊外形。规范外使用小圆角或直角时，在样式旁注明原因。维护旧界面时将本次涉及的控件逐步对齐。
+- 列表按[两种列表布局](docs/ui-display-readability-baseline.md#两种列表布局)选字段头，纯列表用底部分隔线，混排用灰底表头和中圆角容器。两者都用中圆角交替行。
 - 新增或修改用户可见文案时，必须在同一功能改动中更新所有已支持语言的资源，并按[国际化交付要求](docs/internationalization.md#日常开发的交付要求)验证受影响入口。右键菜单、悬停提示、读屏名称和失败反馈也在范围内。
 - 系统页签、导航、菜单和工具栏的通用图标统一使用目录树一级右键菜单的圆角线条风格（16px、1.25px 描边）。优先复用同一操作的共享轮廓。入口与选图顺序见[小尺寸图标清晰度规范](docs/small-icon-rendering-guidelines.md)。
 - 涉及内置 Agent 的页面、组件、时间线、Composer、会话 / 记忆管理或 Tool 展示时，必须同时阅读 `docs/built-in-agent-architecture.md` 和 `docs/built-in-agent-ui-contract.md`；UI 改动不得新增 Session / Run / ToolRun / Workflow 状态源，也不得绕过受控展示协议直连执行能力。

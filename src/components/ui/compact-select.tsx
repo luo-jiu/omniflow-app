@@ -1,6 +1,6 @@
 import { Select } from '@douyinfe/semi-ui';
 import type { SelectProps } from '@douyinfe/semi-ui/lib/es/select';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { getDocumentPopupContainer } from '@/utils/popup-container';
@@ -19,8 +19,33 @@ const CompactSelectPopupStyle = createGlobalStyle`
     box-shadow: none;
   }
 
+  /* Semi measures the renderer window. CSS anchors follow the trigger's detached document. */
+  .semi-select-open[data-detached-select-corner] { anchor-name: --compact-select-owner; }
+  .semi-portal-inner:has(.compact-select-owner-corner) {
+    position: fixed;
+    position-anchor: --compact-select-owner;
+    inset: auto !important;
+    transform: none !important;
+    position-area: bottom span-right;
+    justify-self: start;
+    align-self: start;
+    margin-block: 5px;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --compact-select-owner-viewport;
+  }
+  .semi-portal-inner:has(.compact-select-owner-bottomRight) { position-area: bottom span-left; justify-self: end; }
+  .semi-portal-inner:has(.compact-select-owner-topRight) { position-area: top span-left; justify-self: end; align-self: end; }
+  .semi-portal-inner:has(.compact-select-owner-topLeft) { position-area: top span-right; align-self: end; }
+  @position-try --compact-select-owner-viewport {
+    position-area: none;
+    inset: 8px 8px auto auto;
+  }
+
   .${dropdownClassName}.semi-select-option-list-wrapper {
     box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    max-inline-size: min(32rem, calc(100vw - 32px));
+    max-block-size: calc(100dvh - 32px);
     padding: 4px;
     border: 1px solid var(--app-border);
     border-radius: var(--app-radius-medium);
@@ -29,6 +54,7 @@ const CompactSelectPopupStyle = createGlobalStyle`
   }
 
   .${dropdownClassName} .semi-select-option-list {
+    min-block-size: 0;
     ${workspaceScrollbarStyles}
   }
 
@@ -46,6 +72,31 @@ const CompactSelectPopupStyle = createGlobalStyle`
     background-color: var(--app-hover-bg);
   }
 
+  .${dropdownClassName} .semi-select-option-text {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .${dropdownClassName} .semi-select-option-icon {
+    flex-shrink: 0;
+  }
+
+  .${dropdownClassName} .compact-action-icon-option {
+    box-sizing: border-box;
+    min-height: 24px;
+    padding: 2px 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .${dropdownClassName} .compact-action-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+  }
+
   .${dropdownClassName} .semi-select-option[aria-selected='true'] {
     ${selectedItemStyles}
   }
@@ -59,6 +110,8 @@ function SelectTrigger({ detachedDocument, getPopupContainer, onDropdownVisibleC
   CompactSelectProps & { detachedDocument: Document | null }) {
   const select = useRef<Select>(null);
   const [open, setOpen] = useState(false);
+  const position = props.position ?? 'bottomLeft';
+  const ownerCorner = detachedDocument && props.autoAdjustOverflow !== false && ['bottomLeft', 'bottomRight', 'topLeft', 'topRight'].includes(position);
   const getDetachedContainer = useCallback(() => {
     const owner = select.current?.triggerRef.current?.ownerDocument ?? detachedDocument ?? document;
     const container = getPopupContainer?.();
@@ -84,6 +137,7 @@ function SelectTrigger({ detachedDocument, getPopupContainer, onDropdownVisibleC
   return (
     <Select
       ref={detachedDocument ? select : undefined}
+      dropdownMargin={8}
       {...props}
       getPopupContainer={detachedDocument ? getDetachedContainer : getPopupContainer}
       onDropdownVisibleChange={visible => {
@@ -91,7 +145,8 @@ function SelectTrigger({ detachedDocument, getPopupContainer, onDropdownVisibleC
         onDropdownVisibleChange?.(visible);
       }}
       arrowIcon={<OutlineIcon name="chevron-down" inheritColor />}
-      dropdownClassName={dropdownClassName}
+      data-detached-select-corner={ownerCorner ? position : undefined}
+      dropdownClassName={ownerCorner ? `${dropdownClassName} compact-select-owner-corner compact-select-owner-${position}` : dropdownClassName}
       spacing={5}
     />
   );
@@ -147,4 +202,27 @@ export function CompactSelect(props: CompactSelectProps) {
       <CompactSelectTrigger key={windowId} detachedDocument={host && host !== globalThis.window ? host.document : null} {...props} />
     </>
   );
+}
+
+/** Choose and run one command, keeping the action label available for the next use. */
+export function CompactActionSelect<T extends string>({ label, options, onChoose, disabled, position }: {
+  label: string;
+  options: { label: string; value: T; icon?: ReactNode }[];
+  onChoose: (value: T) => void;
+  disabled?: boolean;
+  position?: 'topRight' | 'bottomRight' | 'bottomLeft';
+}) {
+  const labelId = useId();
+  return <CompactSelect value="" aria-labelledby={labelId} placeholder={<span id={labelId}>{label}</span>}
+    disabled={disabled} position={position} optionList={options.map(option => option.icon ? {
+      value: option.value,
+      className: 'compact-action-icon-option',
+      showTick: false,
+      label: <><span className="compact-action-icon" aria-hidden="true">{option.icon}</span><span>{option.label}</span></>,
+    } : option)}
+    style={{ width: 'auto' }} dropdownMatchSelectWidth={false}
+    onChange={value => {
+      const option = options.find(item => item.value === value);
+      if (option) onChoose(option.value);
+    }} />;
 }

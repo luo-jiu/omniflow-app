@@ -2,7 +2,7 @@ import type { MessageKey } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
-import { Spin } from '@douyinfe/semi-ui';
+import { Button, Spin } from '@douyinfe/semi-ui';
 import { useGridMarquee } from '@/components/ui/use-grid-marquee';
 import type { ListGridMode } from '@/components/ui/list-grid-switch';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -40,6 +40,8 @@ export interface LibraryNodePickerModalProps {
   unavailableSubtreeId?: number;
   cancelText?: string;
   confirmText?: string;
+  confirmDisabled?: boolean;
+  footerStart?: React.ReactNode;
   displayMode: LibraryNodePickerDisplayMode;
   initialNodeId?: number | null;
   libraryId: number;
@@ -76,6 +78,8 @@ function LibraryNodePickerDialog({
   unavailableSubtreeId,
   cancelText,
   confirmText,
+  confirmDisabled,
+  footerStart,
   displayMode,
   initialNodeId = null,
   libraryId,
@@ -291,7 +295,7 @@ function LibraryNodePickerDialog({
   const pathReady = !checkingAccess && (deferTree || root?.libraryId === libraryId && rootBranch?.state === 'ready');
   const deferredSegments = deferredAddress?.libraryId === libraryId ? deferredAddress.segments : [];
   const selectionPath = deferTree ? `/${deferredSegments.join('/')}` : breadcrumbTarget?.pathLabel ?? '/';
-  const confirmable = visible && !checkingAccess && !confirming && !pathEdit && (
+  const confirmable = visible && !confirmDisabled && !checkingAccess && !confirming && !pathEdit && (
     deferTree ? Boolean(pathNavigation?.onConfirmDeferred) : selection && rootBranch?.state === 'ready' && !selectionBlocker
   );
   const pathInput = pathEdit?.draft ?? selectionPath;
@@ -594,9 +598,18 @@ function LibraryNodePickerDialog({
     );
   }
 
+  const confirm = () => {
+    if (!confirmable) return;
+    if (deferTree) {
+      pathNavigation?.onConfirmDeferred?.({ libraryId, segments: deferredSegments, pathLabel: selectionPath });
+    } else if (selection) {
+      onConfirm(selection);
+    }
+  };
+
   return (
     <PickerModal
-      getPopupContainer={getPopupContainer}
+      {...(getPopupContainer && { getPopupContainer })}
       centered
       title={<PickerHeader title={title ?? t(DEFAULT_TITLES[displayMode])} mode={viewMode} onModeChange={changeView} disabled={confirming} />}
       visible={visible}
@@ -606,14 +619,18 @@ function LibraryNodePickerDialog({
       cancelText={cancelText ?? t('common.cancel')}
       okButtonProps={{ disabled: !confirmable, loading: confirming }}
       onCancel={onCancel}
-      onOk={() => {
-        if (!confirmable) return;
-        if (deferTree) {
-          pathNavigation?.onConfirmDeferred?.({ libraryId, segments: deferredSegments, pathLabel: selectionPath });
-        } else if (selection) {
-          onConfirm(selection);
-        }
-      }}
+      onOk={confirm}
+      {...(footerStart && { footer: (
+        <div className="picker-footer">
+          <div className="picker-footer-start">{footerStart}</div>
+          <div className="picker-footer-actions">
+            <Button type="tertiary" onClick={onCancel}>{cancelText ?? t('common.cancel')}</Button>
+            <Button type="primary" theme="solid" disabled={!confirmable} loading={confirming} onClick={confirm}>
+              {confirmText ?? t('files.picker.confirm')}
+            </Button>
+          </div>
+        </div>
+      ) })}
     >
       <PickerBody $hasPathNavigation={rootInBreadcrumb}>
         <div className="picker-location">

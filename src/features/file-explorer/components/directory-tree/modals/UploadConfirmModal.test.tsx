@@ -122,7 +122,7 @@ it('keeps the selection and expanded files while displaying a provider failure',
   expect(root.findAllByType('li').length).toBe(5);
   expect(select().props.value).toBe(defaultProvider);
 
-  await act(async () => select().props.onChange('mac-minio'));
+  await act(async () => select().props.onSelect('mac-minio'));
   expect(root.findAllByProps({ role: 'alert' })).toHaveLength(0);
   expect(select().props.value).toBe('mac-minio');
   modal().props.onOk();
@@ -133,7 +133,7 @@ it('keeps the selection and expanded files while displaying a provider failure',
 it('switches the open provider failure and action labels without resetting the chosen bucket or paths', async () => {
   const root = await renderModal();
   await act(async () => root.findByType('button').props.onClick());
-  await act(async () => root.findByType(CompactSelect).props.onChange('mac-minio'));
+  await act(async () => root.findByType(CompactSelect).props.onSelect('mac-minio'));
   const overrides = { error: { storageProvider: 'mac-minio', message: '网络故障', reason: 'unavailable' as const } };
   await renderModal(overrides);
   expect(root.findByProps({ role: 'alert' }).children).toEqual(['此存储桶不可用']);

@@ -1,27 +1,17 @@
 import styled from 'styled-components';
 import { SegmentedControl } from './segmented-control';
-import { selectedItemStyles } from './theme-foundation-styles';
-import { workspaceToolbarIconButtonStyles } from './workspace-toolbar-styles';
+import { WORKSPACE_TOOLBAR_BUTTON_SIZE } from './workspace-toolbar-styles';
 
 export const WorkspaceViewModeGroup = styled(SegmentedControl).attrs({ 'data-segmented-control': 'icon' })``;
 
 export const WorkspaceViewModeButton = styled.button.attrs({ type: 'button' })`
-  ${workspaceToolbarIconButtonStyles}
-  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  border: 0;
-  border-radius: var(--segment-radius);
-
-  &[aria-pressed='true']:not(:disabled) {
-    ${selectedItemStyles}
-
-    &, &:hover {
-      color: var(--app-accent);
-    }
-  }
-
-  &:disabled {
-    opacity: 1;
-    color: var(--app-text-disabled);
-  }
+  width: ${WORKSPACE_TOOLBAR_BUTTON_SIZE}px;
+  height: ${WORKSPACE_TOOLBAR_BUTTON_SIZE}px;
+  padding: 0;
+  user-select: none;
 `;

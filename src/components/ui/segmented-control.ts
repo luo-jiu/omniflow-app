@@ -1,87 +1,88 @@
 import styled from 'styled-components';
-import { interactiveItemStyles, selectedItemStyles } from './theme-foundation-styles';
+import { focusVisibleStyles } from './theme-foundation-styles';
 
-export const SegmentedControl = styled.div.attrs<{ 'data-segmented-control'?: 'icon' | 'text' }>({
-  'data-segmented-control': 'text',
-})`
-  --segment-divider-space: 4px;
-  --segment-divider-inset: 6px;
-  --segment-radius: var(--app-radius-medium);
+type SegmentGroupProps = { 'data-segmented-control'?: 'text' | 'icon' | 'icon-text' };
+
+export const SegmentedControl = styled.div.attrs<SegmentGroupProps>(props => ({
+  'data-segmented-control': props['data-segmented-control'] ?? 'text',
+}))`
+  --segment-radius: var(--app-radius-surface-large);
+  --segment-surface: var(--app-workspace-base, var(--app-panel));
   display: inline-flex;
   box-sizing: border-box;
-  align-items: center;
-  gap: calc(2 * var(--segment-divider-space) + 1px);
-  padding: 2px;
-  border: 1px solid var(--app-border-strong);
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px;
   border-radius: var(--segment-radius);
-  background: color-mix(in srgb, var(--app-text) 5%, transparent);
+  background: color-mix(in srgb, var(--app-text) 2%, var(--segment-surface));
+  box-shadow: inset 0 0 0 1px var(--app-border);
   -webkit-app-region: no-drag;
 
-  &[data-segmented-control='icon'] {
-    --segment-radius: var(--app-radius-large);
-    --segment-divider-inset: 7px;
-    flex: none;
-    padding-block: 0;
+  > button {
+    position: relative;
+    appearance: none;
     border: 0;
+    border-radius: var(--segment-radius);
+    color: var(--app-text);
+    background: transparent;
+    cursor: pointer;
+    ${focusVisibleStyles}
+  }
+  > button:where(:not(:disabled, [aria-disabled='true'])):hover { background-color: var(--app-hover-bg); }
+  > button:where(:not(:disabled, [aria-disabled='true'])):active { background-color: var(--app-active-bg); }
+  > button:is([aria-pressed='true'], [aria-selected='true'], [aria-checked='true']) {
+    background-color: color-mix(in srgb, var(--app-text) 20%, var(--segment-surface));
+  }
+  > button:is(:disabled, [aria-disabled='true']) { color: var(--app-text-disabled); cursor: not-allowed; }
+
+  @media (forced-colors: active) {
+    > button:is([aria-pressed='true'], [aria-selected='true'], [aria-checked='true']) {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
   }
 
-  &[data-segmented-control='text'] {
-    max-inline-size: 100%;
-  }
+  &[data-orientation='vertical'] { flex-direction: column; }
 
-  > button + button::before {
-    content: '';
-    position: absolute;
-    inset-block: var(--segment-divider-inset);
-    inset-inline-end: calc(100% + var(--segment-divider-space));
-    inline-size: 1px;
-    background: color-mix(in srgb, var(--app-text) 52%, transparent);
-    pointer-events: none;
+  &[data-segmented-control='icon'] {
+    flex: none;
+    padding: 4px;
   }
-
-  &[data-orientation='vertical'] {
-    flex-direction: column;
-    padding: 2px 0;
+  &:is([data-segmented-control='icon'], [data-segmented-control='icon-text']) {
+    --segment-divider-space: 4px;
+    --segment-divider-inset: 7px;
+    gap: calc(2 * var(--segment-divider-space) + 1px);
 
     > button + button::before {
-      inset-block: auto calc(100% + var(--segment-divider-space));
-      inset-inline: var(--segment-divider-inset);
-      inline-size: auto;
-      block-size: 1px;
-      background: color-mix(in srgb, var(--app-text) 64%, transparent);
+      content: '';
+      position: absolute;
+      inset-block: var(--segment-divider-inset);
+      inset-inline-end: calc(100% + var(--segment-divider-space));
+      inline-size: 1px;
+      background: color-mix(in srgb, var(--app-text) 52%, transparent);
+      pointer-events: none;
+    }
+
+    &[data-orientation='vertical'] {
+      > button + button::before {
+        inset-block: auto calc(100% + var(--segment-divider-space));
+        inset-inline: var(--segment-divider-inset);
+        inline-size: auto;
+        block-size: 1px;
+        background: color-mix(in srgb, var(--app-text) 64%, transparent);
+      }
     }
   }
 `;
 
 export const TextSegmentButton = styled.button.attrs({ type: 'button' })`
-  appearance: none;
-  position: relative;
-  align-self: stretch;
   min-inline-size: 0;
   min-block-size: 24px;
   padding: 0 12px;
-  border: 0;
-  border-radius: var(--segment-radius);
-  background: transparent;
-  color: var(--app-text-secondary);
-  cursor: pointer;
   font: inherit;
   font-size: 12px;
   overflow-wrap: anywhere;
-
-  ${interactiveItemStyles}
-
-  &:hover:not(:disabled):not([aria-disabled='true']) {
-    color: var(--app-text);
-  }
-
-  &[aria-pressed='true'], &[aria-selected='true'] {
-    color: var(--app-accent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-accent) 34%, transparent);
-    ${selectedItemStyles}
-
-    &:hover:not(:disabled):not([aria-disabled='true']) {
-      color: var(--app-accent);
-    }
-  }
 `;

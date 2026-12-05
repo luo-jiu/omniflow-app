@@ -19,6 +19,16 @@ export const PickerModal = styled(CompactModal)`
     flex: 1;
     min-width: 0;
   }
+  .picker-footer {
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .picker-footer-start {
+    flex: 1 1 210px;
+    min-width: 0;
+    text-align: start;
+  }
+  .picker-footer-actions { display: flex; gap: 10px; margin-inline-start: auto; }
 `;
 
 export const PickerHeaderRow = styled.span`
