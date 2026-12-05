@@ -32,7 +32,7 @@ afterEach(async () => {
   )))
 })
 
-function createHarness(resourceUrl: string) {
+function createHarness(resourceUrl: string, referer?: string) {
   const vault = new NetworkContextVault({
     createContextRef: () => 'context-main-only',
   })
@@ -51,6 +51,7 @@ function createHarness(resourceUrl: string) {
     observedRequestUrl: resourceUrl,
     pageOrigin: registration.binding.pageOrigin!,
     requestHeaders: {
+      ...(referer && { Referer: referer }),
       Authorization: 'Bearer source-secret',
       Cookie: 'session=source-secret',
       'X-Media-Token': 'media-secret',
@@ -100,6 +101,24 @@ function headerRecord(headers: Array<[string, string]>) {
 }
 
 describe('network.owned-resource-consumer', () => {
+  it.each([
+    ['https://media.example/video', 'https://page.example/watch?episode=1', 'https://page.example/'],
+    ['https://page.example/video', 'https://page.example/watch?episode=1', 'https://page.example/watch?episode=1'],
+    ['http://media.example/video', 'https://page.example/watch', null],
+  ] as const)('applies the browser referrer policy when fetching %s from %s', async (url, referer, expected) => {
+    const { store, vault } = createHarness(url, referer)
+    const access = new CapturedResourceAccessService({
+      store, vault,
+      fetch: async (_url, init) => {
+        const headers = new Headers(init.headers)
+        expect(headers.get('referer')).toBe(expected)
+        expect(headers.get('authorization')).toBe('Bearer source-secret')
+        return new Response('track')
+      },
+    })
+    await access.fetch({ purpose: 'resource-download', resourceId: 'resource-opaque', tabId: 'tab-1' })
+  })
+
   it('derives all four purpose grants from main-owned resource and context facts', async () => {
     const resourceUrl = 'https://media.example:443/video.mp4'
     const harness = createHarness(resourceUrl)

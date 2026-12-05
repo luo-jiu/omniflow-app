@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { DashTaskExecutor, type DashTaskPlan } from './dash-task'
+import { DashTaskExecutor, type DashTaskEvent, type DashTaskPlan } from './dash-task'
 import type { DashRepresentation } from '../cat-catch-port/dash/parser'
 
 function representation(overrides: Partial<DashRepresentation> = {}): DashRepresentation {
@@ -63,6 +63,7 @@ describe('DASH task executor', () => {
       segmentCount: 1,
     })
     const calls: Array<{ range?: string; url: string }> = []
+    const events: DashTaskEvent[] = []
     try {
       const executor = new DashTaskExecutor({
         fetch: async (url, init) => {
@@ -81,12 +82,17 @@ describe('DASH task executor', () => {
           return { outputPath: targetPath }
         },
         outputPath,
+        onEvent: event => events.push(event),
         plan: plan([video, audio]),
         selectedAudioRepresentation: audio,
         selectedVideoRepresentation: video,
       })
       const result = await executor.run()
       expect(result.outputPath).toBe(outputPath)
+      expect(events).toContainEqual(expect.objectContaining({
+        stage: 'downloading', status: 'running', totalFragments: 3, completedFragments: 0,
+      }))
+      expect(events.at(-1)).toMatchObject({ stage: 'completed', completedFragments: 3, totalFragments: 3 })
       expect(await readFile(outputPath)).toEqual(Buffer.from([1, 1, 3]))
       expect(calls).toEqual(expect.arrayContaining([
         { range: 'bytes=0-99', url: 'https://cdn.example/one.m4s' },

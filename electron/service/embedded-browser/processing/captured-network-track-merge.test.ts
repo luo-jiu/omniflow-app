@@ -118,6 +118,15 @@ describe('explicit network track merge', () => {
     expect(await readdir(root)).toEqual([])
   })
 
+  it('identifies a blocked source request before FFmpeg and releases its staging lease', async () => {
+    const { input, fetch } = fixture()
+    fetch.mockRejectedValueOnce(new Error('net::ERR_BLOCKED_BY_CLIENT'))
+    const merge = vi.spyOn(mergeService, 'mergeEmbeddedBrowserResourceTracks')
+    await expect(mergeCapturedNetworkTracks(input)).rejects.toThrow('NETWORK_TRACK_REQUEST_BLOCKED')
+    expect(merge).not.toHaveBeenCalled()
+    expect(await readdir(root)).toEqual([])
+  })
+
   it('releases both temporary files when the second track fails or is cancelled', async () => {
     const { input, controller, fetch } = fixture()
     fetch.mockResolvedValueOnce(new Response('video')).mockResolvedValueOnce(new Response('', { status: 404 }))

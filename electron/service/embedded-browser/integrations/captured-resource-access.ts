@@ -109,6 +109,27 @@ function projectOwnedResource(
   }
 }
 
+/** Chromium validates an explicit Referer against strict-origin-when-cross-origin before sending the request. */
+function fetchHeaders(headers: Array<[string, string]>, target: string) {
+  const result = Object.fromEntries(headers)
+  if (result.referer) {
+    const source = URL.canParse(result.referer) ? new URL(result.referer) : null
+    const destination = new URL(target)
+    if (!source || !['http:', 'https:'].includes(source.protocol)
+      || (source.protocol === 'https:' && destination.protocol === 'http:')) {
+      delete result.referer
+    } else if (source.origin !== destination.origin) {
+      result.referer = source.origin + '/'
+    } else {
+      source.username = ''
+      source.password = ''
+      source.hash = ''
+      result.referer = source.href
+    }
+  }
+  return result
+}
+
 async function discardRedirectBody(response: Response) {
   if (!response.body) return
   await response.body.cancel().catch(() => undefined)
@@ -185,7 +206,7 @@ export class CapturedResourceAccessService {
     const range = String(input.range || '').trim()
 
     for (;;) {
-      const requestHeaders = Object.fromEntries(headers)
+      const requestHeaders = fetchHeaders(headers, currentUrl)
       if (range && redirectCount === 0) {
         requestHeaders.range = range
       }

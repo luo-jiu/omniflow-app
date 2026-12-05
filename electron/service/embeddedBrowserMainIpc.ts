@@ -1,10 +1,12 @@
 import type { HlsPreviewBridge } from './embedded-browser/contracts/hls-preview'
+import type { HlsSelectionInspection } from './embedded-browser/contracts/hls'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { ipcMain } from 'electron'
 import { CAPTURE_FEATURES, type BufferedLibraryBridge, type CaptureFeature } from './embedded-browser/contracts/captured-resource'
 import type {
   EmbeddedBrowserBounds,
   EmbeddedBrowserCapturedResourceMergePayload,
+  EmbeddedBrowserCapturedResourceMergeResponse,
   EmbeddedBrowserCapturedResourceSavePayload,
   EmbeddedBrowserCapturedResourceTranscodePayload,
   EmbeddedBrowserFaviconResolvePayload,
@@ -54,6 +56,7 @@ import type {
 import type { EmbeddedBrowserHistory } from './embeddedBrowserHistory'
 
 type EmbeddedBrowserMainIpcHandlers = {
+  processMediaSelection: (sender: Electron.WebContents, request: import('./embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>
   readSiteSecurity: (sender: Electron.WebContents, tabId: string) => import('../../src/shared/browser-site-security').BrowserSiteSecurity | null
   readSiteCookieCount: (sender: Electron.WebContents, tabId: string) => Promise<{ origin: string; count: number } | null>
   history: Pick<EmbeddedBrowserHistory, 'suggest' | 'list' | 'remove' | 'previewClear' | 'clear'>
@@ -78,7 +81,7 @@ type EmbeddedBrowserMainIpcHandlers = {
   openHlsPreview: HlsPreviewBridge['openHlsPreview']
   readHlsPreview: HlsPreviewBridge['readHlsPreview']
   closeHlsPreview: HlsPreviewBridge['closeHlsPreview']
-  inspectHlsSelection: (tabId: string, payload: EmbeddedBrowserHlsSelectionPayload) => Promise<unknown>
+  inspectHlsSelection: (tabId: string, payload: EmbeddedBrowserHlsSelectionPayload) => Promise<HlsSelectionInspection>
   downloadHlsManifest: (
     tabId: string,
     payload: EmbeddedBrowserHlsDownloadPayload,
@@ -322,6 +325,7 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:resource:catch-toolkit:restart', async (_event, tabId: string) => (
     handlers.restartCatchMediaCapture(tabId)
   ))
+  workspaceRequest('embedded-browser:workspace:process-media', (event, request) => handlers.processMediaSelection(event.sender, request))
   tabRequest('embedded-browser:resource:stage-buffered-import', (_event, tabId, selection) =>
     handlers.stageBufferedLibraryExport(tabId, selection))
   tabRequest('embedded-browser:resource:finish-buffered-import', (_event, tabId, receiptId, imported) =>

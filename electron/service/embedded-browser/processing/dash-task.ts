@@ -266,6 +266,7 @@ async function downloadFragmentsToPartFiles(
     fetch?: EmbeddedBrowserFragmentFetch
     headers?: Record<string, string>
     maxRetries: number
+    onFragmentWritten?: () => void
     signal: AbortSignal
     threadCount: number
   },
@@ -286,6 +287,7 @@ async function downloadFragmentsToPartFiles(
         throw error
       }
       bytesReceived += buffer.byteLength
+      options.onFragmentWritten?.()
     },
     fetch: options.fetch,
     fragments,
@@ -393,6 +395,8 @@ async function downloadRepresentation(
     fetch?: EmbeddedBrowserFragmentFetch
     headers?: Record<string, string>
     maxRetries: number
+    onFragmentsReady: (count: number) => void
+    onFragmentWritten: () => void
     signal: AbortSignal
     threadCount: number
   },
@@ -400,6 +404,7 @@ async function downloadRepresentation(
   const resolvedRepresentation = await expandSegmentBaseRepresentation(representation, options)
   const fragments = createFragments(resolvedRepresentation)
   throwIfAborted(options.signal)
+  options.onFragmentsReady(fragments.length)
   const partDirectoryPath = await mkdtemp(path.join(
     path.dirname(outputPath),
     `${path.basename(outputPath)}.parts-`,
@@ -463,11 +468,11 @@ function validateSelectedRepresentation(
   expectedType: 'audio' | 'video',
 ) {
   if (!representation) return
-  const planRepresentation = plan.representations.find(item => item.id === representation.id)
-  if (!planRepresentation) throw new Error(`选择的 DASH ${expectedType} 轨道不属于当前计划`)
-  if (planRepresentation.contentType !== expectedType) {
+  const planRepresentation = plan.representations.find(item => item.id === representation.id && item.contentType === expectedType)
+  if (representation.contentType !== expectedType) {
     throw new Error(`选择的 DASH 轨道类型不是 ${expectedType}`)
   }
+  if (!planRepresentation) throw new Error(`选择的 DASH ${expectedType} 轨道不属于当前计划`)
   if (planRepresentation.unsupportedReasons.length) {
     throw new Error(`DASH ${expectedType} 轨道暂不可下载：${planRepresentation.unsupportedReasons[0]}`)
   }
@@ -519,6 +524,19 @@ export class DashTaskExecutor {
     let workDirectoryPath = this.options.workDirectoryPath || ''
     const ownsWorkDirectory = !workDirectoryPath
     const outputExisted = await access(outputPath).then(() => true).catch(() => false)
+    const trackCount = Number(Boolean(selectedVideoRepresentation)) + Number(Boolean(selectedAudioRepresentation))
+    let readyTracks = 0
+    let totalFragments = 0
+    let completedFragments = 0
+    let lastProgressTime = 0
+    const counts = () => ({
+      completedFragments,
+      totalFragments: readyTracks === trackCount ? totalFragments : undefined,
+    })
+    const emitProgress = () => {
+      lastProgressTime = Date.now()
+      onEvent?.({ ...counts(), message: 'DASH 分片下载中', stage: 'downloading', status: 'running' })
+    }
     try {
       onEvent?.({ message: 'DASH 任务正在准备轨道', stage: 'preparing', status: 'running' })
       workDirectoryPath = workDirectoryPath || await mkdtemp(path.join(os.tmpdir(), 'omniflow-dash-task-'))
@@ -526,6 +544,15 @@ export class DashTaskExecutor {
         fetch: this.options.fetch,
         headers: this.options.headers || plan.headers,
         maxRetries: Math.max(0, Number(this.options.maxRetries ?? 2)),
+        onFragmentsReady: (count: number) => {
+          readyTracks += 1
+          totalFragments += count
+          if (readyTracks === trackCount) emitProgress()
+        },
+        onFragmentWritten: () => {
+          completedFragments += 1
+          if (Date.now() - lastProgressTime >= 150) emitProgress()
+        },
         signal: runController.signal,
         threadCount: Math.max(1, Number(this.options.threadCount || 8)),
       }
@@ -535,24 +562,24 @@ export class DashTaskExecutor {
       const audioTrackPath = selectedAudioRepresentation
         ? path.join(workDirectoryPath, 'audio-track.bin')
         : undefined
-      const trackPromise = Promise.all([
+      const trackDownloads = [
         selectedVideoRepresentation && videoTrackPath
           ? downloadRepresentation(selectedVideoRepresentation, videoTrackPath, trackOptions)
           : Promise.resolve(),
         selectedAudioRepresentation && audioTrackPath
           ? downloadRepresentation(selectedAudioRepresentation, audioTrackPath, trackOptions)
           : Promise.resolve(),
-      ])
+      ]
       try {
-        await trackPromise
+        await Promise.all(trackDownloads)
       } catch (error) {
         runController.abort()
-        await trackPromise.catch(() => undefined)
+        await Promise.allSettled(trackDownloads)
         throw error
       }
 
       throwIfAborted(runController.signal)
-      onEvent?.({ message: 'DASH 轨道已下载，开始合并输出', stage: 'merging', status: 'running' })
+      onEvent?.({ ...counts(), message: 'DASH 轨道已下载，开始合并输出', stage: 'merging', status: 'running' })
       const result = await mergeTracks({
         audio: audioTrackPath && selectedAudioRepresentation
           ? { path: audioTrackPath, representation: selectedAudioRepresentation }
@@ -564,7 +591,7 @@ export class DashTaskExecutor {
           : undefined,
       })
       throwIfAborted(runController.signal)
-      onEvent?.({ message: 'DASH 输出已完成', stage: 'completed', status: 'success' })
+      onEvent?.({ ...counts(), message: 'DASH 输出已完成', stage: 'completed', status: 'success' })
       return {
         ffmpegPath: result.ffmpegPath,
         outputPath: result.outputPath,
@@ -572,6 +599,7 @@ export class DashTaskExecutor {
       }
     } catch (error) {
       onEvent?.({
+        ...counts(),
         message: error instanceof Error ? error.message : String(error),
         stage: 'error',
         status: 'error',

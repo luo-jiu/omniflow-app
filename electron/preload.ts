@@ -840,6 +840,8 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.invoke('embedded-browser:resource:open', tabId, resourceId),
   readCapturedResource: (tabId: string, resourceId: string) =>
     ipcRenderer.invoke('embedded-browser:resource:read', tabId, resourceId),
+  processMediaSelection: (request: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) =>
+    ipcRenderer.invoke('embedded-browser:workspace:process-media', request),
   stageBufferedLibraryExport: (tabId: string, selection: import('./service/embedded-browser/contracts/captured-resource').BufferedLibrarySelection) =>
     ipcRenderer.invoke('embedded-browser:resource:stage-buffered-import', tabId, selection),
   finishBufferedLibraryExport: (tabId: string, receiptId: string, imported: boolean) =>
@@ -948,6 +950,8 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:download-hls-plan', tabId, payload),
   retryHlsPlanFailed: (tabId: string, payload: {
+    onlyFailedFragments?: boolean;
+    fragmentNumber?: number;
     requestId?: string;
   }) => ipcRenderer.invoke('embedded-browser:resource:retry-hls-plan-failed', tabId, payload),
   downloadMpdManifest: (tabId: string, payload: {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { resolveHlsMediaSelection } from './hls-media-selection'
+import { hlsFragmentSourceId, projectHlsFragmentListTrack, resolveHlsMediaSelection } from './hls-media-selection'
 
 const root = 'https://media.example/'
 const master = [
@@ -26,6 +26,18 @@ describe('captured HLS media selection', () => {
       expect(fetch.mock.calls.map(([url]) => url)).toEqual(['master.m3u8', 'hi.m3u8', 'first.m3u8'].map(name => root + name))
     }
   })
+  it.each([undefined, 'ticket=new%2Fvalue'])('applies the fragment query %s to both selected media tracks', async segmentQuery => {
+    const manifestUrl = root + 'master.m3u8?master=original'
+    const fetch = vi.fn(async (url: string) => {
+      if (url === manifestUrl) return new Response(master)
+      const track = url === root + 'hi.m3u8' ? 'video' : 'audio'
+      return new Response(media.replace('1.ts', track + '.ts?signed=' + track) + '#EXT-X-ENDLIST')
+    })
+    const { video, audio } = await resolveHlsMediaSelection({ fetch, manifestUrl, segmentQuery })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([manifestUrl, root + 'hi.m3u8', root + 'first.m3u8'])
+    expect(video.fragments[0].url).toBe(root + 'video.ts?' + (segmentQuery ?? 'signed=video'))
+    expect(audio?.fragments[0].url).toBe(root + 'audio.ts?' + (segmentQuery ?? 'signed=audio'))
+  })
   it('accepts an explicitly listed rendition in the selected group and rejects other URLs before fetching them', async () => {
     const fetch = fixture()
     const source = { fetch, manifestUrl: root + 'master.m3u8', variantUrl: root + 'hi.m3u8' }
@@ -40,5 +52,43 @@ describe('captured HLS media selection', () => {
     const plans = await resolveHlsMediaSelection({ fetch, manifestUrl: root + 'master.m3u8' })
     expect(plans.audio).toBeUndefined()
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+  it('lists both selected playlists in order and projects display paths without request credentials', async () => {
+    const video = [
+      '#EXTM3U', '#EXT-X-TARGETDURATION:5', '#EXT-X-MEDIA-SEQUENCE:72',
+      '#EXTINF:4.5,', 'https://user:password@example.com/private/seq-72/%E7%89%87.ts?sig=secret#token',
+      '#EXTINF:2,', 'seq-73/%E7%89%87.ts;auth=secret?sig=secret', '#EXT-X-ENDLIST',
+    ].join('\n')
+    const fetch = vi.fn(async (url: string) => new Response(
+      url.endsWith('master.m3u8') ? master : url.endsWith('hi.m3u8') ? video : media + '#EXT-X-ENDLIST',
+    ))
+    const plans = await resolveHlsMediaSelection({ fetch, manifestUrl: root + 'master.m3u8' })
+    expect(projectHlsFragmentListTrack('primary', plans.video)).toEqual({
+      kind: 'primary', sourceId: hlsFragmentSourceId(root + 'hi.m3u8'), fragments: [
+        { index: 0, duration: 4.5, sequence: 72, name: 'seq-72/片.ts' },
+        { index: 1, duration: 2, sequence: 73, name: 'seq-73/片.ts' },
+      ],
+    })
+    expect(projectHlsFragmentListTrack('audio', plans.audio!)).toEqual({
+      kind: 'audio', sourceId: hlsFragmentSourceId(root + 'first.m3u8'), fragments: [{ index: 0, duration: 4, sequence: 0, name: '1.ts' }],
+    })
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+  it('distinguishes query-selected media using its requested playlist identity across CDN redirects', async () => {
+    const variants = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20\nv?quality=hi\n#EXT-X-STREAM-INF:BANDWIDTH=10\nv?quality=lo'
+    let signature = 0
+    const fetch = vi.fn(async (url: string) => {
+      const response = new Response(url.endsWith('master.m3u8') ? variants : media + '#EXT-X-ENDLIST')
+      Object.defineProperty(response, 'url', { value: url.endsWith('master.m3u8') ? url : root + 'signed?token=' + ++signature })
+      return response
+    })
+    const projection = async (quality: string) => {
+      const result = await resolveHlsMediaSelection({ fetch, manifestUrl: root + 'master.m3u8', variantUrl: root + 'v?quality=' + quality })
+      return projectHlsFragmentListTrack('primary', result.video).sourceId
+    }
+    const high = await projection('hi')
+    expect(high).toMatch(/^[0-9a-f]{16}$/)
+    expect(await projection('hi')).toBe(high)
+    expect(await projection('lo')).not.toBe(high)
   })
 })

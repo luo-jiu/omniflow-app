@@ -29,6 +29,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
   audio: HlsLocalTrack
   ffmpegPath?: string
   fragmentIndexes?: number[]
+  onlyRequestedFragments?: boolean
   onEvent?: (event: EmbeddedBrowserHlsLocalTrackMergeEvent) => void
   onProgress?: (payload: {
     processedSeconds?: number
@@ -72,6 +73,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
       ...event,
       fragmentNumber: event.fragmentNumber === undefined ? undefined : event.fragmentNumber + offset,
       cachedFragmentNumbers: event.cachedFragmentNumbers?.map(number => number + offset),
+      missingFragmentNumbers: event.missingFragmentNumbers?.map(number => number + offset),
       failedFragments: failures.video.length || failures.audio.length ? [...failures.video, ...failures.audio] : undefined,
       bytesReceived: audioProgress.bytesReceived + videoProgress.bytesReceived,
       bytesTotal: hasCompleteByteTotals
@@ -86,9 +88,9 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
         .filter((value): value is number => typeof value === 'number')
         .reduce((sum, value) => sum + value, 0) || undefined,
       // A local playlist describes only its own track. Finalization starts after both tracks finish.
-      stage: event.stage === 'completed' || event.stage === 'rewriting-playlist'
+      stage: event.stage === 'completed' || event.stage === 'error' || event.stage === 'rewriting-playlist'
         ? 'downloading-fragments' : event.stage,
-      status: event.status === 'success' ? 'running' : event.status,
+      status: 'running',
       totalFragments,
       track,
     })
@@ -104,6 +106,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
       fetch: input.video.fetch,
       fragmentIndexes: input.fragmentIndexes?.filter(index => index < input.video.plan.fragmentCount),
       requireAllFragments: true,
+      onlyRequestedFragments: input.onlyRequestedFragments,
       httpRetryScope,
       onEvent: forwardTrackEvent('video'),
       plan: input.video.plan,
@@ -115,6 +118,7 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
       fetch: input.audio.fetch,
       fragmentIndexes: input.fragmentIndexes?.filter(index => index >= input.video.plan.fragmentCount).map(index => index - input.video.plan.fragmentCount),
       requireAllFragments: true,
+      onlyRequestedFragments: input.onlyRequestedFragments,
       httpRetryScope,
       onEvent: forwardTrackEvent('audio'),
       plan: input.audio.plan,
@@ -123,17 +127,29 @@ export async function downloadEmbeddedBrowserHlsLocalTracks(input: {
       workDirectoryPath: path.join(input.workDirectoryPath, 'audio'),
     }),
   ] as const
-  let videoResult: Awaited<(typeof downloads)[0]>
-  let audioResult: Awaited<(typeof downloads)[1]>
-  try {
-    [videoResult, audioResult] = await Promise.all(downloads)
-  } catch (error) {
-    abortDownloads()
-    await Promise.allSettled(downloads)
+  // A recoverable track failure leaves the other track's work usable for row-level retries.
+  // Fatal setup errors and user cancellation still stop both transfers promptly.
+  const settleTrack = (download: (typeof downloads)[number], track: 'video' | 'audio') => download.catch(error => {
+    if (!failures[track].length) abortDownloads()
     throw error
-  } finally {
-    input.signal?.removeEventListener('abort', abortDownloads)
+  })
+  const [video, audio] = await Promise.allSettled([
+    settleTrack(downloads[0], 'video'), settleTrack(downloads[1], 'audio'),
+  ]).finally(() => input.signal?.removeEventListener('abort', abortDownloads))
+  if (video.status === 'rejected' || audio.status === 'rejected') {
+    const errors = [video, audio].flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    const error = errors.find(item => item?.name !== 'AbortError' && item?.name !== 'HlsPendingFragmentsError')
+      ?? errors.find(item => item?.name !== 'AbortError') ?? errors[0]
+    const failedFragments = [...failures.video, ...failures.audio]
+    if (!input.signal?.aborted && failedFragments.length) {
+      input.onEvent?.({
+        error: error.message, failedFragments, message: error.message, stage: 'error', status: 'error', totalFragments,
+      })
+    }
+    throw error
   }
+  const videoResult = video.value
+  const audioResult = audio.value
 
   input.onEvent?.({
     completedFragments: totalFragments,

@@ -584,6 +584,7 @@ interface Window {
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
   electronEmbeddedBrowser: import('./service/embedded-browser/contracts/captured-resource').BufferedLibraryBridge & {
+    processMediaSelection: (request: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     toolbarMenu: import('../src/shared/directory-menu').BrowserToolbarMenuBridge;
     siteSecurity: import('../src/shared/browser-site-security').BrowserSiteSecurityBridge;
     addressPopup: import('../src/shared/browser-address-popup').BrowserAddressPopupBridge;
@@ -672,7 +673,7 @@ interface Window {
     readHlsPreview: import('./service/embedded-browser/contracts/hls-preview').HlsPreviewBridge['readHlsPreview']
     closeHlsPreview: import('./service/embedded-browser/contracts/hls-preview').HlsPreviewBridge['closeHlsPreview']
     inspectHlsSelection: (tabId: string, payload: { resourceId: string; variantUrl?: string; audioRenditionUrl?: string }) =>
-      Promise<{ isLive?: boolean; durationSeconds?: number; error?: string }>;
+      Promise<import('./service/embedded-browser/contracts/hls').HlsSelectionInspection>;
     downloadHlsManifest: (tabId: string, payload: {
       variantUrl?: string;
       audioRenditionUrl?: string;
@@ -763,6 +764,8 @@ interface Window {
       useSystemSaveDialog?: boolean;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     retryHlsPlanFailed: (tabId: string, payload: {
+      onlyFailedFragments?: boolean;
+      fragmentNumber?: number;
       requestId?: string;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     downloadMpdManifest: (tabId: string, payload: {

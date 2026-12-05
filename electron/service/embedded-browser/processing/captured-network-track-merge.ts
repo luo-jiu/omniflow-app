@@ -39,6 +39,12 @@ async function completeTrackLength(response: Response) {
   throw new Error('NETWORK_TRACK_INCOMPLETE')
 }
 
+export async function writeCompleteTrack(response: Response, filePath: string, transfer: StreamingTransfer, signal: AbortSignal) {
+  const total = await completeTrackLength(response)
+  const { bytesReceived } = await transfer.writeResponse(response, filePath, { signal })
+  if (total !== undefined && bytesReceived !== total) throw new Error('NETWORK_TRACK_INCOMPLETE')
+}
+
 export async function mergeCapturedNetworkTracks(input: {
   access: Pick<CapturedResourceAccessService, 'fetch'>
   ffmpegPath?: string
@@ -55,9 +61,14 @@ export async function mergeCapturedNetworkTracks(input: {
     const lease = await input.store.create({ ownerTaskId: input.taskId, purpose: 'capture-merge-input', fileName })
     leases.push(lease.leaseId)
     const track = await input.access.fetch({ purpose: 'resource-download', resourceId, signal: input.signal, tabId: input.tabId })
-    const total = await completeTrackLength(track.response)
-    const { bytesReceived } = await input.transfer.writeResponse(track.response, lease.path, { signal: input.signal })
-    if (total !== undefined && bytesReceived !== total) throw new Error('NETWORK_TRACK_INCOMPLETE')
+      .catch((error: unknown) => {
+        input.signal.throwIfAborted()
+        if (error instanceof Error && error.message === 'net::ERR_BLOCKED_BY_CLIENT') {
+          throw new Error('NETWORK_TRACK_REQUEST_BLOCKED')
+        }
+        throw error
+      })
+    await writeCompleteTrack(track.response, lease.path, input.transfer, input.signal)
     return { fileName, filePath: lease.path, mimeType: track.resource.mimeType }
   }
   try {

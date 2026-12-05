@@ -50,7 +50,15 @@ export type EmbeddedBrowserHlsLocalDownloadPlan = {
   suggestedThreadCount?: number
 }
 
+export class HlsPendingFragmentsError extends Error {
+  constructor() {
+    super('HLS_INCOMPLETE')
+    this.name = 'HlsPendingFragmentsError'
+  }
+}
+
 export type EmbeddedBrowserHlsLocalDownloadRequest = {
+  onlyRequestedFragments?: boolean
   requireAllFragments?: boolean
   /** Cat Catch cache-fallback compatibility for image-prefixed media bytes. */
   preprocessFragments?: boolean
@@ -68,6 +76,7 @@ export type EmbeddedBrowserHlsLocalDownloadRequest = {
     error?: string
     failedFragments?: number[]
     cachedFragmentNumbers?: number[]
+    missingFragmentNumbers?: number[]
     fragmentNumber?: number
     fragmentState?: 'downloading' | 'retrying' | 'failed' | 'completed'
     message: string
@@ -856,14 +865,19 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     return path.posix.join('segments', fileName)
   })
   const cachedFragmentNumbers: number[] = []
+  const deferredFragments: number[] = []
   if (requestedFragmentIndexes) {
     const existing = await Promise.all(fragmentPaths.map(relativePath =>
       hasCachedFragment(path.join(outputDirectoryPath, relativePath))))
     plan.fragments.forEach((fragment, index) => {
       const sourceIndex = fragment.index ?? index
-      if (requestedFragmentIndexes.has(sourceIndex)) return
-      if (existing[index]) cachedFragmentNumbers.push(sourceIndex + 1)
-      else if (request.requireAllFragments) requestedFragmentIndexes.add(sourceIndex)
+      if (existing[index] && (request.requireAllFragments || !requestedFragmentIndexes.has(sourceIndex))) {
+        requestedFragmentIndexes.delete(sourceIndex)
+        cachedFragmentNumbers.push(sourceIndex + 1)
+      } else if (!requestedFragmentIndexes.has(sourceIndex) && request.requireAllFragments) {
+        if (request.onlyRequestedFragments) deferredFragments.push(sourceIndex + 1)
+        else requestedFragmentIndexes.add(sourceIndex)
+      }
     })
   }
   const fragmentsToDownload = plan.fragments.flatMap((fragment, index) => {
@@ -957,6 +971,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
 
   request.onEvent?.({
     cachedFragmentNumbers: cachedFragmentNumbers.length ? cachedFragmentNumbers : undefined,
+    missingFragmentNumbers: deferredFragments.length ? deferredFragments : undefined,
     completedFragments: initialCompletedFragments,
     message: requestedFragmentIndexes?.size
       ? `开始重试 ${fragmentsToDownload.length} 个失败分片`
@@ -1051,6 +1066,7 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
           failedFragments: Array.from(errors)
             .map(fragment => getFragmentSourceIndex(fragment) + 1)
             .filter(value => value > 0)
+            .concat(deferredFragments)
             .sort((left, right) => left - right),
           message: failure.message,
           stage: 'error',
@@ -1064,6 +1080,16 @@ async function downloadEmbeddedBrowserHlsToLocalWorkDirectory(
     })
   } finally {
     downloader.destroy()
+  }
+
+  if (deferredFragments.length) {
+    const error = new HlsPendingFragmentsError()
+    request.onEvent?.({
+      completedFragments: initialCompletedFragments + fragmentsToDownload.length,
+      failedFragments: deferredFragments, message: error.message, stage: 'error', status: 'error',
+      totalFragments: plan.fragments.length,
+    })
+    throw error
   }
 
   request.onEvent?.({
@@ -1118,6 +1144,7 @@ type HlsLocalDownloadEvent = Parameters<
 >[0]
 
 export type HlsTaskExecutionEvent = Omit<HlsLocalDownloadEvent, 'message' | 'stage'> & {
+  track?: 'audio' | 'video'
   ffmpegSpeedText?: string
   message?: string
   outputPath?: string
@@ -1151,6 +1178,7 @@ export class HlsTaskExecutor {
     fetch?: EmbeddedBrowserFragmentFetch
     ffmpegPath?: string
     fragmentIndexes?: number[]
+    onlyRequestedFragments?: boolean
     manualKeyBase64?: string
     onEvent?: (event: HlsTaskExecutionEvent) => void
     outputPath: string
@@ -1187,6 +1215,7 @@ export class HlsTaskExecutor {
     const localDownloadResult = await this.downloadLocal({
       fetch: request.fetch,
       fragmentIndexes: request.fragmentIndexes,
+      onlyRequestedFragments: request.onlyRequestedFragments,
       manualKeyBase64: request.manualKeyBase64,
       onEvent: event => request.onEvent?.(event),
       plan: {

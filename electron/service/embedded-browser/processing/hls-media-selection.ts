@@ -1,11 +1,34 @@
+import { fragmentDisplayName } from '../../../../src/shared/stream-fragment-name'
 import { fetchHlsManifestWithForceCacheFallback, type HlsManifestFetch } from '../cat-catch-port/hls/cache-fallback'
 import { parseHlsManifest } from '../cat-catch-port/hls/parser'
 import { createHlsDownloadPlan } from '../cat-catch-port/hls/plan'
-import type { EmbeddedBrowserHlsDownloadPlan } from '../contracts/hls'
+import type { EmbeddedBrowserHlsDownloadPlan, HlsFragmentListTrack } from '../contracts/hls'
 
 export type HlsMediaSelection = {
   audioRenditionUrl?: string
   variantUrl?: string
+}
+
+/** FNV-1a identifies the selected URL in display metadata without forwarding its query. */
+export function hlsFragmentSourceId(manifestUrl: string) {
+  let hash = 0xcbf29ce484222325n
+  for (const byte of new TextEncoder().encode(manifestUrl)) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
+  }
+  return hash.toString(16).padStart(16, '0')
+}
+
+export function projectHlsFragmentListTrack(
+  kind: HlsFragmentListTrack['kind'],
+  plan: EmbeddedBrowserHlsDownloadPlan,
+): HlsFragmentListTrack {
+  return {
+    kind,
+    sourceId: plan.fragmentSourceId ?? hlsFragmentSourceId(plan.manifestUrl),
+    fragments: plan.fragments.map(({ index, sequence, duration, url }) => ({
+      index, sequence, duration, name: fragmentDisplayName(url),
+    })),
+  }
 }
 
 export function pickDefaultHlsVariant<T extends { averageBandwidth?: number; bandwidth?: number }>(variants: T[]) {
@@ -40,14 +63,16 @@ export async function resolveHlsMediaSelection(input: HlsMediaSelection & {
     const manifestUrl = response.url || url
     return parseHlsManifest({ baseUrl: manifestUrl, parentVariableList, text })
   }
-  function mediaPlan(manifest: ReturnType<typeof parseHlsManifest>) {
+  function mediaPlan(manifest: ReturnType<typeof parseHlsManifest>, selectedUrl: string) {
     if (manifest.isMaster || (!manifest.isLive && !manifest.segmentCount)) throw new Error('HLS_INVALID_PLAYLIST')
-    return createHlsDownloadPlan({ manifest, manifestUrl: manifest.baseUrl, segmentQuery: input.segmentQuery })
+    const plan = createHlsDownloadPlan({ manifest, manifestUrl: manifest.baseUrl, segmentQuery: input.segmentQuery })
+    plan.fragmentSourceId = hlsFragmentSourceId(selectedUrl)
+    return plan
   }
   const master = await load(input.manifestUrl)
   if (!master.isMaster) {
     if (input.variantUrl || input.audioRenditionUrl) throw new Error('HLS_INVALID_SELECTION')
-    return { video: mediaPlan(master) }
+    return { video: mediaPlan(master, input.manifestUrl) }
   }
   const variant = input.variantUrl
     ? master.variants.find(item => item.url === input.variantUrl)
@@ -59,5 +84,5 @@ export async function resolveHlsMediaSelection(input: HlsMediaSelection & {
     load(variant.url, master.variableList),
     rendition?.url && rendition.url !== variant.url ? load(rendition.url, master.variableList) : undefined,
   ])
-  return { video: mediaPlan(video), audio: audio ? mediaPlan(audio) : undefined }
+  return { video: mediaPlan(video, variant.url), audio: audio && rendition?.url ? mediaPlan(audio, rendition.url) : undefined }
 }

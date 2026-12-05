@@ -115,18 +115,19 @@ export type EmbeddedBrowserCapturedResourceMergePayload = (
   useSystemSaveDialog?: boolean
 }
 
+export function isNetworkM4sResource(resource: CapturedResourceProjection) {
+  if (resource.source !== 'network' || resource.kind !== 'media') return false
+  const url = URL.parse(resource.url)
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return false
+  const mime = resource.mimeType?.split(';', 1)[0].trim().toLowerCase()
+  return resource.ext?.toLowerCase() === 'm4s' || /\.m4s$/i.test(url.pathname)
+    || mime === 'application/m4s' || mime === 'audio/iso.segment' || mime === 'video/iso.segment'
+}
+
 export function isNetworkM4sPair(resources: readonly CapturedResourceProjection[]) {
   if (resources.length !== 2) return false
   const [first, second] = resources
-  if (first.id === second.id || first.tabId !== second.tabId) return false
-  return resources.every(resource => {
-    if (resource.source !== 'network' || resource.kind !== 'media') return false
-    const url = URL.parse(resource.url)
-    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return false
-    const mime = resource.mimeType?.split(';', 1)[0].trim().toLowerCase()
-    return resource.ext?.toLowerCase() === 'm4s' || /\.m4s$/i.test(url.pathname)
-      || mime === 'application/m4s' || mime === 'audio/iso.segment' || mime === 'video/iso.segment'
-  })
+  return first.id !== second.id && first.tabId === second.tabId && resources.every(isNetworkM4sResource)
 }
 
 export type ResourceStateStamp = {

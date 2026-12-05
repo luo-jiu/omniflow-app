@@ -105,6 +105,8 @@ export function buildEmbeddedBrowserResourceMergeArgs(request: {
   ]
 }
 
+export const AAC_192K_ENCODING_ARGS = ['-c:a', 'aac', '-b:a', '192k'] as const
+
 export function buildEmbeddedBrowserResourceTranscodeArgs(request: {
   input: EmbeddedBrowserPreparedMergeInput
   outputFormat: EmbeddedBrowserResourceTranscodeFormat
@@ -115,11 +117,11 @@ export function buildEmbeddedBrowserResourceTranscodeArgs(request: {
     throw new Error('请输入 1-12 位字母或数字格式，例如 mp3、m4a、mp4')
   }
   const outputArgsByFormat: Record<string, string[]> = {
-    aac: ['-vn', '-c:a', 'aac', '-b:a', '192k'],
+    aac: ['-vn', ...AAC_192K_ENCODING_ARGS],
     aiff: ['-vn'],
     alac: ['-vn', '-c:a', 'alac'],
     flac: ['-vn', '-c:a', 'flac'],
-    m4a: ['-vn', '-c:a', 'aac', '-b:a', '192k'],
+    m4a: ['-vn', ...AAC_192K_ENCODING_ARGS],
     mp3: ['-vn', '-c:a', 'libmp3lame', '-b:a', '192k'],
     ogg: ['-vn', '-c:a', 'libvorbis', '-q:a', '5'],
     opus: ['-vn', '-c:a', 'libopus', '-b:a', '128k'],

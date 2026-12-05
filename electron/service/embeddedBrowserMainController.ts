@@ -5,7 +5,7 @@ import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window'
 import { bindGoogleSignInRefusal } from './embeddedBrowserGoogleSignIn'
 import { openEmbeddedBrowserSiteInChrome } from '../platform/openInChrome'
 import { EmbeddedBrowserTabOwners } from './embeddedBrowserTabOwners'
-import { ownsWorkspaceLibrary } from './workspaceLibraryRoute'
+import { onWorkspaceDocumentRelease, ownsWorkspaceLibrary } from './workspaceLibraryRoute'
 import { EmbeddedBrowserViewHosts } from './embeddedBrowserViewHosts'
 import os from 'node:os'
 import path from 'node:path'
@@ -170,6 +170,8 @@ import type {
 } from './embedded-browser/contracts/captured-resource'
 import { isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, isNetworkM4sPair, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
 import { BufferedLibraryExports, type BufferedLibraryTarget, type SavedBufferedTrack } from './embedded-browser/processing/buffered-library-export'
+import type { WorkspaceMediaSelectionRequest } from './embedded-browser/contracts/media-selection'
+import { processWorkspaceMediaSelection, validateWorkspaceMediaSelection } from './embedded-browser/processing/workspace-media-selection'
 import { mergeCapturedNetworkTracks } from './embedded-browser/processing/captured-network-track-merge'
 import type { ExternalToolKey } from './embedded-browser/integrations/external-tools'
 import {
@@ -199,6 +201,7 @@ import {
 } from './embeddedBrowserResourceManifestDownloadService'
 import {
   defaultHlsTaskExecutor,
+  HlsPendingFragmentsError,
   type HlsTaskExecutionEvent,
 } from './embedded-browser/processing/hls-task'
 import { createHlsFragmentProgress } from './embedded-browser/processing/hls-fragment-progress'
@@ -226,7 +229,7 @@ import {
   createEmbeddedBrowserHlsHostLifecycle,
   EmbeddedBrowserHlsSessionOwner,
 } from './embedded-browser/processing/hls-session-owner'
-import { resolveHlsMediaSelection } from './embedded-browser/processing/hls-media-selection'
+import { projectHlsFragmentListTrack, resolveHlsMediaSelection } from './embedded-browser/processing/hls-media-selection'
 import { MseSpoolStore, writeMseSpoolSnapshot } from './embedded-browser/processing/mse-spool'
 import { defaultProcessingTaskRegistry } from './embedded-browser/processing/task-registry'
 import { StreamingTransfer } from './embedded-browser/processing/streaming-transfer'
@@ -550,18 +553,19 @@ export function createEmbeddedBrowserMainController(
   }
 
   function createEmbeddedBrowserHlsPlanTaskEventForwarder(input: {
+    audioPlan?: EmbeddedBrowserHlsPlanDownloadPayload['plan']
     displayName: string
-    totalFragments: number
     onFailedFragments: (failedFragments: number[] | undefined) => void
+    previousStates?: string
     plan: EmbeddedBrowserHlsPlanDownloadPayload['plan']
     requestId?: string
     tabId: string
     usingManualKey: boolean
   }) {
-    function publish(event: HlsTaskExecutionEvent, fragmentStates?: string) {
-      if (event.stage === 'ffmpeg' || event.stage === 'completed') {
+    function publish(event: HlsTaskExecutionEvent, fragmentStates: string, fragmentLayout?: EmbeddedBrowserHlsTaskEventInput['fragmentLayout']) {
+      if (event.stage === 'ffmpeg' || event.stage === 'completed' || (input.audioPlan && event.stage === 'rewriting-playlist')) {
         input.onFailedFragments(undefined)
-      } else if (event.failedFragments?.length) {
+      } else if (event.status === 'error' && event.failedFragments?.length) {
         input.onFailedFragments(event.failedFragments)
       }
       if (event.stage === 'completed') return
@@ -574,6 +578,7 @@ export function createEmbeddedBrowserMainController(
         etaSeconds: event.etaSeconds,
         failedFragments: event.failedFragments,
         ffmpegSpeedText: event.ffmpegSpeedText,
+        fragmentLayout,
         fragmentStates,
         message: event.message,
         processedSeconds: event.processedSeconds,
@@ -585,13 +590,11 @@ export function createEmbeddedBrowserMainController(
         mode: 'local-plan',
         requestId: input.requestId,
         tabId: input.tabId,
-        totalFragments: input.totalFragments,
+        totalFragments: fragmentStates.length,
         usingManualKey: input.usingManualKey,
       })
     }
-    return input.requestId?.startsWith('hls-save-')
-      ? createHlsFragmentProgress(input.totalFragments, publish)
-      : { accept: publish, flush: () => {} }
+    return createHlsFragmentProgress(input.plan, input.audioPlan, publish, input.previousStates)
   }
 
   function emitEmbeddedBrowserLibraryFileDropResult(payload: LibraryFileBrowserDropResult) {
@@ -2159,6 +2162,47 @@ export function createEmbeddedBrowserMainController(
     return `${baseName}.${outputFormat}`
   }
 
+  async function processMediaSelection(owner: Electron.WebContents, request: WorkspaceMediaSelectionRequest) {
+    const inputs = validateWorkspaceMediaSelection(request)
+    if (inputs.some(file => file.source === 'library' ? !ownsWorkspaceLibrary(owner, file.libraryId)
+      : tabOwners.get(file.tabId) !== owner)) throw new Error('INVALID_MEDIA_OWNER')
+    const capture = inputs.find(file => file.source === 'capture')
+    const requestId = randomUUID()
+    const cancel = () => { void defaultProcessingTaskRegistry.cancel({ requestId }) }
+    const unsubscribe = onWorkspaceDocumentRelease(owner, cancel)
+    try {
+      return await defaultProcessingTaskRegistry.run({ kind: 'streaming-transfer', tabId: capture?.tabId, requestId }, (signal, taskId) => (
+        processWorkspaceMediaSelection(request, {
+          signal, taskId, store: getEmbeddedBrowserStagedOutputLeaseStore(), transfer: embeddedBrowserStreamingTransfer,
+          resolveOutput: name => path.join(request.outputDirectoryPath || app.getPath('downloads'), sanitizeEmbeddedBrowserOutputFileName(name)),
+          getCapture: async ({ tabId, resourceId }) => {
+            const runtime = captureRuntime
+            const snapshot = runtime?.getSnapshot(tabId)
+            const resource = snapshot?.status === 'active' && snapshot.resources.find(item => item.id === resourceId && item.kind === 'media')
+            if (!runtime || !resource || tabOwners.get(tabId) !== owner) throw new Error('MSE_CAPTURE_EXPIRED')
+            if (resource.source === 'network') {
+              const track = await runtime.access.fetch({ purpose: 'resource-download', tabId, resourceId, signal })
+              return { response: track.response, name: resource.name || deriveEmbeddedBrowserDirectFileName(resource.url, 'media') }
+            }
+            const key = runtime.resolvePageResourceKey(tabId, resourceId)
+            if (!key) throw new Error('MSE_CAPTURE_EXPIRED')
+            const file = await withEmbeddedBrowserView(tabId, view => extractEmbeddedBrowserResourceFromFrames(tabId, view, key))
+            if (!file || file.resourceKey !== key) {
+              if (file) await releaseMseSnapshots([file])
+              throw new Error('MSE_CAPTURE_EXPIRED')
+            }
+            return { name: file.fileName, snapshot: file }
+          },
+        })
+      ))
+    } catch (error) {
+      if (isEmbeddedBrowserAbortError(error)) return { cancelled: true, ok: false }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      unsubscribe()
+    }
+  }
+
   async function transcodeEmbeddedBrowserCapturedResourceForRenderer(
     tabId: string,
     payload: EmbeddedBrowserCapturedResourceTranscodePayload,
@@ -2167,6 +2211,15 @@ export function createEmbeddedBrowserMainController(
     const resourceId = String(payload.resourceId || '').trim()
     const resourceKey = captureRuntime?.resolvePageResourceKey(normalizedTabId, resourceId) || ''
     const outputFormat = normalizeEmbeddedBrowserResourceTranscodeFormat(payload.outputFormat || 'mp4')
+    const owner = tabOwners.get(normalizedTabId)
+    const snapshot = captureRuntime?.getSnapshot(normalizedTabId)
+    const track = snapshot?.status === 'active' ? snapshot.resources.find(item => item.id === resourceId) : undefined
+    if (!resourceKey && owner && track?.source === 'network' && track.kind === 'media' && outputFormat && payload.useSystemSaveDialog === false) {
+      return processMediaSelection(owner, {
+        operation: 'transcode', file: { source: 'capture', tabId: normalizedTabId, resourceId },
+        outputFormat, outputDirectoryPath: payload.outputDirectoryPath,
+      })
+    }
     if (!normalizedTabId || !resourceKey) {
       return {
         error: '缺少要转格式的媒体资源',
@@ -2296,7 +2349,9 @@ export function createEmbeddedBrowserMainController(
   async function inspectEmbeddedBrowserHlsSelection(tabId: string, payload: EmbeddedBrowserHlsDownloadPayload) {
     try {
       const { video, audio } = await runRegisteredEmbeddedBrowserTransfer(tabId, signal => readCapturedHlsSelection(tabId, payload, signal))
-      return { isLive: video.isLive || Boolean(audio?.isLive), durationSeconds: video.durationSeconds }
+      const tracks = [projectHlsFragmentListTrack('primary', video)]
+      if (audio) tracks.push(projectHlsFragmentListTrack('audio', audio))
+      return { isLive: video.isLive || Boolean(audio?.isLive), durationSeconds: video.durationSeconds, tracks }
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
     }
@@ -2404,6 +2459,7 @@ export function createEmbeddedBrowserMainController(
       audio: { fetch: input.fetch, plan: input.audioPlan },
       ffmpegPath: input.ffmpegPath,
       fragmentIndexes: input.fragmentIndexes,
+      onlyRequestedFragments: input.onlyRequestedFragments,
       onEvent: input.onEvent,
       onProgress: progress => input.onEvent?.({
         completedFragments: totalFragments, ffmpegSpeedText: progress.speedText, processedSeconds: progress.processedSeconds,
@@ -2505,8 +2561,8 @@ export function createEmbeddedBrowserMainController(
             ffmpegPath: executablePath,
             manualKeyBase64: payload.manualKeyBase64,
             progress: createEmbeddedBrowserHlsPlanTaskEventForwarder({
+              audioPlan,
               displayName: defaultFileName,
-              totalFragments: payload.plan.fragments.length + (audioPlan?.fragments.length || 0),
               onFailedFragments: failedFragments => {
                 latestFailedFragments = failedFragments
               },
@@ -2524,6 +2580,7 @@ export function createEmbeddedBrowserMainController(
             signal: activeSignal,
             workDirectoryPath,
           })
+          activeSignal.throwIfAborted()
           ffmpegPath = result.ffmpegPath
         },
       })
@@ -2965,6 +3022,7 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
+  const activeHlsRetries = new Set<string>()
   async function retryEmbeddedBrowserHlsPlanFailedFragments(
     tabId: string,
     payload: EmbeddedBrowserHlsPlanRetryPayload,
@@ -2986,8 +3044,35 @@ export function createEmbeddedBrowserMainController(
       }
     }
 
+    const number = payload.fragmentNumber
+    const key = JSON.stringify([normalizedTabId, requestId])
+    if (activeHlsRetries.has(key) || (number !== undefined && (!Number.isSafeInteger(number) || !session.failedFragments.includes(number)))) {
+      return { ok: false, remainingOnly: true, failedFragments: session.failedFragments }
+    }
+    activeHlsRetries.add(key)
+    try {
+      return await runHlsFragmentRetry(session, number, number !== undefined || payload.onlyFailedFragments === true)
+    } finally {
+      activeHlsRetries.delete(key)
+    }
+  }
+
+  async function runHlsFragmentRetry(
+    session: EmbeddedBrowserHlsRetrySession,
+    fragmentNumber: number | undefined,
+    onlyRequestedFragments: boolean,
+  ): Promise<EmbeddedBrowserHlsPlanRetryResponse> {
+    const { tabId: normalizedTabId, requestId } = session
     const executablePath = await resolveEmbeddedBrowserFfmpegPath(session.ffmpegPath)
-    if (!executablePath) return { ok: false, error: 'HLS_FFMPEG_UNAVAILABLE', failedFragments: session.failedFragments }
+    if (embeddedBrowserHlsSessionOwner.getRetry(requestId, normalizedTabId) !== session) return { ok: false, cancelled: true }
+    if (!executablePath) {
+      const error = 'HLS_FFMPEG_UNAVAILABLE'
+      emitEmbeddedBrowserHlsTask({
+        canRetry: true, error, failedFragments: session.failedFragments,
+        manifestUrl: session.plan.manifestUrl, mode: 'local-plan', requestId, stage: 'error', status: 'error', tabId: normalizedTabId,
+      })
+      return { ok: false, error, failedFragments: session.failedFragments }
+    }
 
     let latestFailedFragments: number[] | undefined = session.failedFragments
     let retainRetrySession = false
@@ -3014,14 +3099,16 @@ export function createEmbeddedBrowserMainController(
             audioPlan: session.audioPlan,
             fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, session.resourceId),
             ffmpegPath: executablePath,
-            fragmentIndexes: session.failedFragments.map((value) => value - 1).filter((value) => value >= 0),
+            fragmentIndexes: fragmentNumber === undefined ? session.failedFragments.map(value => value - 1) : [fragmentNumber - 1],
+            onlyRequestedFragments,
             manualKeyBase64: session.manualKeyBase64,
             progress: createEmbeddedBrowserHlsPlanTaskEventForwarder({
+              audioPlan: session.audioPlan,
               displayName: path.basename(session.outputPath),
-              totalFragments: session.plan.fragments.length + (session.audioPlan?.fragments.length || 0),
               onFailedFragments: failedFragments => {
                 latestFailedFragments = failedFragments
               },
+              previousStates: embeddedBrowserHlsSessionOwner.listTaskSnapshots({ tabId: normalizedTabId, requestId })[0]?.fragmentStates,
               plan: session.plan,
               requestId,
               tabId: normalizedTabId,
@@ -3036,6 +3123,7 @@ export function createEmbeddedBrowserMainController(
             signal: activeSignal,
             workDirectoryPath: session.workDirectoryPath,
           })
+          activeSignal.throwIfAborted()
           ffmpegPath = result.ffmpegPath
         },
       })
@@ -3092,6 +3180,7 @@ export function createEmbeddedBrowserMainController(
       }
       return {
         failedFragments: retainRetrySession ? latestFailedFragments : undefined,
+        remainingOnly: error instanceof HlsPendingFragmentsError || undefined,
         error: error instanceof Error ? error.message : String(error),
         ok: false,
       }
@@ -3454,10 +3543,10 @@ export function createEmbeddedBrowserMainController(
       }
     }
     const selectedVideoRepresentation = String(payload.selectedVideoRepresentationId || '').trim()
-      ? taskPlan.representations.find((item) => item.id === String(payload.selectedVideoRepresentationId || '').trim())
+      ? taskPlan.representations.find((item) => item.contentType === 'video' && item.id === String(payload.selectedVideoRepresentationId || '').trim())
       : undefined
     const selectedAudioRepresentation = String(payload.selectedAudioRepresentationId || '').trim()
-      ? taskPlan.representations.find((item) => item.id === String(payload.selectedAudioRepresentationId || '').trim())
+      ? taskPlan.representations.find((item) => item.contentType === 'audio' && item.id === String(payload.selectedAudioRepresentationId || '').trim())
       : undefined
 
     if (!selectedVideoRepresentation && !selectedAudioRepresentation) {
@@ -3467,6 +3556,8 @@ export function createEmbeddedBrowserMainController(
       }
     }
 
+    let completedSegments: number | undefined
+    let totalSegments: number | undefined
     let activeTask: {
       complete: () => void
       signal: AbortSignal
@@ -3505,6 +3596,20 @@ export function createEmbeddedBrowserMainController(
         write: async (stagedPath) => {
           const result = await new DashTaskExecutor({
             fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, resourceId),
+            onEvent: event => {
+              completedSegments = event.completedFragments ?? completedSegments
+              totalSegments = event.totalFragments ?? totalSegments
+              if (requestId && event.status === 'running') emitEmbeddedBrowserDashTask({
+                completedSegments: event.completedFragments,
+                totalSegments: event.totalFragments,
+                manifestUrl: plan.manifestUrl,
+                message: event.message,
+                requestId,
+                stage: event.stage,
+                status: event.status,
+                tabId: normalizedTabId,
+              })
+            },
             mergeTracks: input => mergeDashTaskTracksToOutput({
               ...input,
               durationSeconds: taskPlan.durationSeconds,
@@ -3519,6 +3624,10 @@ export function createEmbeddedBrowserMainController(
           ffmpegPath = result.ffmpegPath
         },
       })
+      if (requestId) emitEmbeddedBrowserDashTask({
+        completedSegments, totalSegments, manifestUrl: plan.manifestUrl, message: 'DASH 输出已完成', requestId,
+        stage: 'completed', status: 'success', tabId: normalizedTabId,
+      })
       return {
         ffmpegPath,
         ok: true,
@@ -3531,14 +3640,23 @@ export function createEmbeddedBrowserMainController(
         requestId,
         tabId: normalizedTabId,
       })
+      const message = error instanceof Error ? error.message : String(error)
       if (activeTask?.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        if (requestId) emitEmbeddedBrowserDashTask({
+          completedSegments, totalSegments, manifestUrl: plan.manifestUrl, message: 'DASH 下载已取消', requestId,
+          stage: 'stopped', status: 'success', tabId: normalizedTabId,
+        })
         return {
           cancelled: true,
           ok: false,
         }
       }
+      if (requestId) emitEmbeddedBrowserDashTask({
+        completedSegments, totalSegments, error: message, manifestUrl: plan.manifestUrl, message, requestId,
+        stage: 'error', status: 'error', tabId: normalizedTabId,
+      })
       return {
-        error: error instanceof Error ? error.message : String(error),
+        error: message,
         ok: false,
       }
     } finally {
@@ -4477,6 +4595,7 @@ export function createEmbeddedBrowserMainController(
     registerEmbeddedBrowserMainIpcHandlers({
       readSiteSecurity: (sender, tabId) => activeSiteSecurity(sender, tabId)?.security.read(embeddedBrowserFileSystemOriginDecisions) ?? null,
       readSiteCookieCount,
+      processMediaSelection,
       history,
       getOwner: sender => resolveBrowserHost(sender)?.webContents ?? null,
       ownsTab: (sender, tabId) => tabOwners.get(tabId) === sender,

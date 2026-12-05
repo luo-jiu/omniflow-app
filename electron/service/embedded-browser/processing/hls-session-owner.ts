@@ -74,6 +74,7 @@ function createTaskSnapshotKey(event: EmbeddedBrowserHlsTaskEventInput) {
 function cloneTaskSnapshot(snapshot: EmbeddedBrowserHlsTaskEventPayload) {
   return {
     ...snapshot,
+    fragmentLayout: snapshot.fragmentLayout?.map(track => ({ ...track })),
     failedFragments: snapshot.failedFragments ? [...snapshot.failedFragments] : undefined,
   }
 }
@@ -92,6 +93,7 @@ function projectTaskEvent(
     ...event,
     displayName: event.displayName ?? previous?.displayName,
     fragmentStates: event.fragmentStates ?? previous?.fragmentStates,
+    fragmentLayout: event.fragmentStates === undefined ? previous?.fragmentLayout : event.fragmentLayout,
     bytesReceived: event.bytesReceived ?? (running ? previous?.bytesReceived : undefined),
     bytesTotal: event.bytesTotal ?? (running ? previous?.bytesTotal : undefined),
     completedFragments: event.completedFragments ?? previous?.completedFragments,

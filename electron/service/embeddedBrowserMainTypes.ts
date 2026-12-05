@@ -115,10 +115,14 @@ export type EmbeddedBrowserHlsPlanDownloadPayload = {
 export type EmbeddedBrowserHlsPlanDownloadResponse = EmbeddedBrowserHlsDownloadResponse
 
 export type EmbeddedBrowserHlsPlanRetryPayload = {
+  /** Restrict transfers to known failures even if other local segment files have disappeared. */
+  onlyFailedFragments?: boolean
+  /** One-based source fragment number from this task; omit to retry all failures. */
+  fragmentNumber?: number
   requestId?: string
 }
 
-export type EmbeddedBrowserHlsPlanRetryResponse = EmbeddedBrowserHlsDownloadResponse
+export type EmbeddedBrowserHlsPlanRetryResponse = EmbeddedBrowserHlsDownloadResponse & { remainingOnly?: boolean }
 
 export type EmbeddedBrowserHlsRetrySessionCleanupPayload = {
   requestId?: string

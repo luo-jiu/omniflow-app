@@ -123,7 +123,28 @@ export type EmbeddedBrowserHlsDownloadFragment = {
   url: string
 }
 
+export type HlsFragmentListTrack = {
+  kind: 'primary' | 'audio'
+  sourceId: string
+  fragments: Array<Pick<EmbeddedBrowserHlsDownloadFragment, 'duration' | 'index' | 'sequence'> & { name: string }>
+}
+
+export type HlsFragmentTrackLayout = Pick<HlsFragmentListTrack, 'kind' | 'sourceId'> & {
+  firstIndex: number
+  firstSequence: number
+  count: number
+}
+
+export type HlsSelectionInspection = {
+  durationSeconds?: number
+  error?: string
+  isLive?: boolean
+  tracks?: HlsFragmentListTrack[]
+}
+
 export type EmbeddedBrowserHlsDownloadPlan = {
+  /** Identity of the selected playlist before a CDN redirect. */
+  fragmentSourceId?: string
   durationSeconds: number
   encryptedSegmentCount: number
   fragmentCount: number
@@ -178,6 +199,7 @@ export type EmbeddedBrowserHlsTaskEventInput = {
   displayName?: string
   /** Task order, one digit each: queued, downloading, complete, failed, retrying. */
   fragmentStates?: string
+  fragmentLayout?: HlsFragmentTrackLayout[]
   bytesReceived?: number
   bytesTotal?: number
   completedFragments?: number

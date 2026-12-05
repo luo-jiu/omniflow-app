@@ -325,13 +325,14 @@ describe('EmbeddedBrowserCaptureRuntime', () => {
   it('retains the original TS request for HLS segment replay when hidden from the list', async () => {
     const tabId = 'hls-fixture'
     const referer = 'https://player.test/watch'
+    const segmentUrl = 'https://cdn.test/0001.ts'
     const webRequest = new FakeWebRequest()
     const runtime = new EmbeddedBrowserCaptureRuntime({
       captureSettings: compileOmniFlowCaptureSettings({ extensions: ['m3u8', 'ts'] }),
       emitChange: () => {},
-      fetch: async (_url, init) => {
+      fetch: async (url, init) => {
         const headers = new Headers(init.headers)
-        return headers.get('authorization') === 'Bearer segment-only' && headers.get('referer') === referer
+        return url === segmentUrl && headers.get('authorization') === 'Bearer segment-only' && headers.get('referer') === 'https://player.test/'
           ? new Response('segment bytes')
           : new Response(null, { status: 403 })
       },
@@ -340,7 +341,6 @@ describe('EmbeddedBrowserCaptureRuntime', () => {
     try {
       runtime.registerView({ tabId, webContents: new FakeWebContents(53, referer) })
       runtime.setCaptureMode(tabId, 'network')
-      const segmentUrl = 'https://cdn.test/0001.ts'
       webRequest.sendHeaders?.({
         ...sendDetails(1, 53, segmentUrl),
         requestHeaders: { Authorization: 'Bearer segment-only', Referer: referer },
@@ -351,7 +351,9 @@ describe('EmbeddedBrowserCaptureRuntime', () => {
       })
       const id = runtime.resolveResourceIdByUrl(tabId, segmentUrl)
       if (!id) throw new Error('Expected a captured TS segment')
-      const response = await runtime.access.fetch({ purpose: 'resource-download', resourceId: id, tabId })
+      const request = { purpose: 'resource-download' as const, resourceId: id, tabId }
+      expect(runtime.access.redeem(request)?.headers).toContainEqual(['referer', referer])
+      const response = await runtime.access.fetch(request)
       expect(response.response.ok).toBe(true)
       expect(await response.response.text()).toBe('segment bytes')
     } finally {

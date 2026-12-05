@@ -1,4 +1,5 @@
-import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, link, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -25,6 +26,7 @@ export type StagedOutputPublishInput = {
   sizeBytes?: number
   store: StagedOutputLeaseStore
   targetPath: string
+  uniqueName?: boolean
   write: (stagedPath: string) => Promise<void>
 }
 
@@ -114,6 +116,33 @@ async function publishClaimedOutput(
   }
 }
 
+/** A folder selection permits a new file only. EEXIST wins even when another
+ * task or application publishes between candidate selection and the write. */
+async function publishNewOutput(sourcePath: string, targetPath: string) {
+  const { dir, name, ext } = path.parse(targetPath)
+  await mkdir(dir, { recursive: true })
+  let useCopy = false
+  for (let index = 0; ; index++) {
+    const candidate = index ? path.join(dir, name + ' (' + index + ')' + ext) : targetPath
+    try {
+      if (!useCopy) {
+        try {
+          await link(sourcePath, candidate)
+          return candidate
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (!code || !['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EMLINK', 'ENOSYS'].includes(code)) throw error
+          useCopy = true
+        }
+      }
+      await copyFile(sourcePath, candidate, constants.COPYFILE_EXCL)
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+}
+
 /** Owns one processing output until it is claimed and published to its final destination. */
 export async function publishStagedOutput(
   input: StagedOutputPublishInput,
@@ -149,7 +178,9 @@ export async function publishStagedOutput(
     if (!claimedPath) {
       throw new Error('输出暂存不存在或不属于当前任务')
     }
-    await publishClaimedOutput(claimedPath, targetPath, dependencies)
+    let outputPath = targetPath
+    if (input.uniqueName) outputPath = await publishNewOutput(claimedPath, targetPath)
+    else await publishClaimedOutput(claimedPath, targetPath, dependencies)
     await input.store.release(lease.leaseId, claimId)
     claimId = undefined
     return {
@@ -158,7 +189,7 @@ export async function publishStagedOutput(
         status: 'success',
       }),
       leaseId: lease.leaseId,
-      outputPath: targetPath,
+      outputPath,
       processingTerminal,
     }
   } catch (error) {

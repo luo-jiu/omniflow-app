@@ -410,7 +410,10 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real HLS output', 
     }
   })
 
-  it('hls.real-encrypted-fmp4-track-merge-output', async () => {
+  it.each([
+    { name: 'hls.real-encrypted-fmp4-track-merge-output', selective: false },
+    { name: 'repairs an individual audio segment before completing a dual-track output', selective: true },
+  ])('$name', async ({ selective }) => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-real-encrypted-tracks-test-'))
     const videoClearDirectory = path.join(directory, 'video-clear')
     const videoSourceDirectory = path.join(directory, 'video-source')
@@ -547,20 +550,30 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real HLS output', 
       const videoPlan = createHlsDownloadPlan({
         manifest: videoManifest,
         manifestUrl: videoManifestUrl,
+        segmentQuery: selective ? 'ticket=retry%2F1' : undefined,
       })
       const audioPlan = createHlsDownloadPlan({
         manifest: audioManifest,
         manifestUrl: audioManifestUrl,
+        segmentQuery: selective ? 'ticket=retry%2F1' : undefined,
       })
+      const blocked = new Set(selective ? [videoPlan.fragments[0].url, audioPlan.fragments[0].url] : [])
+      const fragmentRequests: string[] = []
       const fetchFromDirectory = (sourceDirectory: string) => async (url: string) => {
+        const parsed = new URL(url)
+        if (parsed.pathname.endsWith('.m4s') || parsed.pathname.endsWith('.ts')) {
+          fragmentRequests.push(url)
+          if (selective && parsed.search !== '?ticket=retry%2F1') return new Response(null, { status: 403 })
+        }
+        if (blocked.has(url)) return new Response(null, { status: 404 })
         const bytes = await readFile(path.join(
           sourceDirectory,
-          path.basename(new URL(url).pathname),
+          path.basename(parsed.pathname),
         ))
         return new Response(new Uint8Array(bytes).buffer)
       }
 
-      const result = await downloadEmbeddedBrowserHlsLocalTracks({
+      const request = {
         audio: {
           fetch: fetchFromDirectory(audioSourceDirectory),
           plan: audioPlan,
@@ -573,7 +586,24 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real HLS output', 
           plan: videoPlan,
         },
         workDirectoryPath: workDirectory,
+      }
+      if (selective) {
+        await expect(downloadEmbeddedBrowserHlsLocalTracks(request)).rejects.toThrow('HTTP 404')
+        await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        blocked.clear()
+        fragmentRequests.length = 0
+        await expect(downloadEmbeddedBrowserHlsLocalTracks({
+          ...request, fragmentIndexes: [videoPlan.fragmentCount], onlyRequestedFragments: true,
+        })).rejects.toThrow('HLS_INCOMPLETE')
+        expect(fragmentRequests).toEqual([audioPlan.fragments[0].url])
+        await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        fragmentRequests.length = 0
+      }
+      const result = await downloadEmbeddedBrowserHlsLocalTracks({
+        ...request,
+        ...(selective && { fragmentIndexes: [0], onlyRequestedFragments: true }),
       })
+      if (selective) expect(fragmentRequests).toEqual([videoPlan.fragments[0].url])
       await expectMp4Output(result.outputPath, [
         { codecName: 'h264', codecType: 'video' },
         { codecName: 'aac', codecType: 'audio' },

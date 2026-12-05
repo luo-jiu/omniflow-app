@@ -116,6 +116,54 @@ describe('EmbeddedBrowser HLS local downloader', () => {
     }
   })
 
+  it('limits row and batch retries to requested source numbers even when another cached file disappears', async () => {
+    const workDirectoryPath = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-row-retry-'))
+    const indexes = [41, 42, 43, 44]
+    const failed = new Set([42, 44])
+    const requests: number[] = []
+    const plan = { ...createPlan(), fragments: indexes.map(index => ({
+      ...createPlan().fragments[0], index, sequence: index + 100, url: `https://media.example/${index}.ts`,
+    })) }
+    const fetch = async (url: string) => {
+      const index = Number(path.basename(url, '.ts'))
+      requests.push(index)
+      return failed.has(index) ? new Response(null, { status: 404 }) : new Response(Uint8Array.of(0x47, index))
+    }
+    const onEvent = vi.fn()
+    const run = (fragmentIndexes?: number[]) => downloadEmbeddedBrowserHlsToLocalWorkDirectory({
+      fetch, plan, fragmentIndexes, onEvent, requireAllFragments: true, onlyRequestedFragments: true,
+      workDirectoryPath, maxRetries: 0, httpRetryScope: new FragmentHttpRetryScope(),
+    })
+    try {
+      await expect(run()).rejects.toThrow('HTTP 404')
+      expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ failedFragments: [43, 45] }))
+      requests.length = 0
+      await expect(run([42])).rejects.toThrow('HTTP 404')
+      expect(requests).toEqual([42])
+      expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ failedFragments: [43, 45] }))
+
+      requests.length = 0
+      failed.clear()
+      await expect(run([42])).rejects.toThrow('HLS_INCOMPLETE')
+      expect(requests).toEqual([42])
+      expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ completedFragments: 3, failedFragments: [45] }))
+      await expect(readFile(path.join(workDirectoryPath, 'local-playlist.m3u8'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+      await rm(path.join(workDirectoryPath, 'segments/00044.ts'))
+      requests.length = 0
+      await expect(run([44])).rejects.toThrow('HLS_INCOMPLETE')
+      expect(requests).toEqual([44])
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ missingFragmentNumbers: [44] }))
+      expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ completedFragments: 3, failedFragments: [44] }))
+      requests.length = 0
+      const result = await run([43])
+      expect(requests).toEqual([43])
+      expect((await readFile(result.playlistPath, 'utf8')).match(/#EXTINF:/g)).toHaveLength(4)
+    } finally {
+      await rm(workDirectoryPath, { force: true, recursive: true })
+    }
+  })
+
   it('hls.protocol-large-media-disk-backpressure', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-large-media-test-'))
     const stressMode = process.env.CAT_CATCH_PROTOCOL_STRESS
