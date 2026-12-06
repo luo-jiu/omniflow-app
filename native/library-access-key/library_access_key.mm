@@ -28,6 +28,7 @@ struct Authentication {
 struct KeyJob {
   NSData* tag = nil;
   NSData* challenge = nil;
+  NSString* reason = @"验证资料库访问权限";
   NSData* output = nil;
   const char* error = nullptr;
   napi_async_work work = nullptr;
@@ -113,7 +114,7 @@ void ReadOrCreatePublicKey(KeyJob& job) {
   }
 }
 
-const char* VerifySystemUser(const std::shared_ptr<Authentication>& authentication) {
+const char* VerifySystemUser(const std::shared_ptr<Authentication>& authentication, NSString* reason) {
   if (authentication->cancelled.load()) return "authentication-cancelled";
   LAContext* context = authentication->context;
   context.touchIDAuthenticationAllowableReuseDuration = 0;
@@ -124,7 +125,7 @@ const char* VerifySystemUser(const std::shared_ptr<Authentication>& authenticati
   __block BOOL authenticated = NO;
   __block NSError* error = nil;
   [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
-          localizedReason:@"验证资料库访问权限"
+          localizedReason:reason
                     reply:^(BOOL success, NSError* failure) {
     authenticated = success;
     error = failure;
@@ -150,7 +151,7 @@ void SignChallenge(KeyJob& job) {
     job.error = status == errSecItemNotFound ? "device-key-missing" : "keychain-unavailable";
     return;
   }
-  job.error = VerifySystemUser(job.authentication);
+  job.error = VerifySystemUser(job.authentication, job.reason);
   if (!job.error && !job.authentication->cancelled.load()) {
     job.output = CFBridgingRelease(SecKeyCreateSignature(privateKey, kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
                                                         (__bridge CFDataRef)job.challenge, nullptr));
@@ -252,10 +253,18 @@ void ReleaseHandle(napi_env, void* data, void*) {
 
 napi_value Sign(napi_env env, napi_callback_info info) {
   @autoreleasepool {
-    size_t count = 2;
-    napi_value args[2];
-    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 2) return InvalidInput(env);
+    size_t count = 3;
+    napi_value args[3];
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || (count != 2 && count != 3)) return InvalidInput(env);
     auto job = std::make_unique<KeyJob>();
+    if (count == 3) {
+      char reason[513];
+      size_t length = 0;
+      if (napi_get_value_string_utf8(env, args[2], nullptr, 0, &length) != napi_ok || length == 0 || length >= sizeof(reason) ||
+          napi_get_value_string_utf8(env, args[2], reason, sizeof(reason), &length) != napi_ok) return InvalidInput(env);
+      job->reason = [[NSString alloc] initWithBytes:reason length:length encoding:NSUTF8StringEncoding];
+      if (!job->reason.length) return InvalidInput(env);
+    }
     job->tag = TagFromScope(env, args[0]);
     void* bytes = nullptr;
     size_t length = 0;

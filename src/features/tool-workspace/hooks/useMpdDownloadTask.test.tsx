@@ -151,3 +151,68 @@ it('keeps the last observed fragment counts when the transfer fails and cleans t
   expect(hook.selectedAudioRepresentationId).toBe('')
   expect(hook.mpdTaskStatus).toEqual({ state: 'idle' })
 })
+
+it('keeps simultaneous rows on the same tab independent when visibility and the selected destination change', async () => {
+  const first = request(1)
+  const second = request(2)
+  second.resource = { ...second.resource, id: 'second-mpd' }
+  const english = { ...second.plan.representations[2], id: 'en', language: 'en' }
+  second.plan = { ...second.plan, representations: [...second.plan.representations, english] }
+  const local = { kind: 'local' as const, path: '/downloads' }
+  const library = { kind: 'library' as const, path: '/video', storageProvider: 'bucket' }
+  const runs = [deferred<DownloadResult>(), deferred<DownloadResult>()]
+  download.mockReturnValueOnce(runs[0].promise).mockReturnValueOnce(runs[1].promise)
+  const localPersist = vi.fn(async () => {})
+  const libraryPersist = vi.fn(async () => {})
+  const rows: ReturnType<typeof useMpdDownloadTask>[] = []
+  function Row({ index, visible, ...props }: HookInput & { index: number; visible: boolean }) {
+    rows[index] = useMpdDownloadTask(props)
+    return visible ? <span>{rows[index].mpdTaskStatus.state}</span> : null
+  }
+  function List({ useLibrary, visible }: { useLibrary: boolean; visible: boolean }) {
+    const props = {
+      destination: useLibrary ? library : local,
+      createOutputTargetSnapshot: async () => ({
+        outputDirectoryPath: useLibrary ? '/tmp/import' : '/downloads',
+        cleanupOutputDirectory: async () => {},
+        persistOutput: useLibrary ? libraryPersist : localPersist,
+        stagedForImport: useLibrary,
+      }),
+      onPersistOutput: vi.fn(),
+    }
+    return <><Row {...props} mpdRequest={{ ...first }} index={0} visible={visible} />
+      <Row {...props} mpdRequest={{ ...second }} index={1} visible={visible} /></>
+  }
+  act(() => { view = create(<List useLibrary={false} visible />) })
+  let firstDone!: Promise<void>
+  await act(async () => { firstDone = rows[0].handlers.onSaveMpd() })
+  act(() => view.update(<List useLibrary visible />))
+  act(() => {
+    rows[1].handlers.onSetSelectedVideoRepresentationId('sd')
+    rows[1].handlers.onSetSelectedAudioRepresentationId('en')
+  })
+  let secondDone!: Promise<void>
+  await act(async () => { secondDone = rows[1].handlers.onSaveMpd() })
+  act(() => view.update(<List useLibrary={false} visible={false} />))
+  expect(rows.map(row => row.mpdTaskDestination)).toEqual([local, library])
+  const [firstCall, secondCall] = download.mock.calls
+  expect(firstCall[1]).toMatchObject({ outputDirectoryPath: '/downloads', selectedVideoRepresentationId: 'hd', selectedAudioRepresentationId: 'a' })
+  expect(secondCall[1]).toMatchObject({ outputDirectoryPath: '/tmp/import', selectedVideoRepresentationId: 'sd', selectedAudioRepresentationId: 'en' })
+  function broadcast(requestId: string, completedSegments: number) {
+    for (const [listener] of subscribe.mock.calls) listener({
+      tabId: 'tab', requestId, manifestUrl: first.plan.manifestUrl, stage: 'downloading', status: 'running',
+      completedSegments, totalSegments: 5, message: '', revision: 1,
+    })
+  }
+  act(() => {
+    broadcast(secondCall[1].requestId!, 3)
+    broadcast(firstCall[1].requestId!, 1)
+  })
+  expect(rows.map(row => row.mpdTaskStatus.completedSegments)).toEqual([1, 3])
+  await act(async () => { runs[1].resolve({ ok: true, outputPath: '/tmp/import/second.mp4' }); await secondDone })
+  expect(rows.map(row => row.mpdTaskStatus.state)).toEqual(['running', 'success'])
+  await act(async () => { runs[0].resolve({ ok: true, outputPath: '/downloads/first.mp4' }); await firstDone })
+  expect(libraryPersist.mock.calls).toEqual([['/tmp/import/second.mp4']])
+  expect(localPersist.mock.calls).toEqual([['/downloads/first.mp4']])
+  expect(rows.map(row => row.mpdTaskDestination)).toEqual([local, library])
+})

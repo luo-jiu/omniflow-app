@@ -15,6 +15,7 @@ import type {
   EmbeddedBrowserCaptureRegexRule,
   EmbeddedBrowserCaptureRuleSet,
 } from '../model/embedded-browser-capture-rules'
+import { parseCaptureTypeRule } from '../model/embedded-browser-capture-rules'
 import {
   createDefaultCaptureRegexRule,
   fetchEmbeddedBrowserResourceCaptureRules,
@@ -55,6 +56,15 @@ type CaptureRuleError = {
 }
 
 function validateRuleSet(ruleSet: EmbeddedBrowserCaptureRuleSet): CaptureRuleError | null {
+  for (const values of [ruleSet.extensions, ruleSet.mimeTypes]) {
+    const seen = new Set<string>()
+    for (const line of values) {
+      const rule = parseCaptureTypeRule(line)
+      if (!rule) return { key: 'browser-settings.capture.invalidSizeRule', name: line }
+      if (seen.has(rule.name)) return { key: 'browser-settings.capture.duplicateType', name: rule.name }
+      seen.add(rule.name)
+    }
+  }
   for (const rule of ruleSet.regexRules) {
     if (!String(rule.label || '').trim()) {
       return { key: 'browser-settings.capture.missingName' }

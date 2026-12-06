@@ -212,6 +212,18 @@ describe('native visit selection', () => {
 })
 
 describe('Embedded browser document-start probe installer', () => {
+  it('allows an in-place search when document-start registration fails but blocks a requested deep reload', async () => {
+    const executeJavaScript = vi.fn().mockResolvedValue(undefined)
+    const view = { webContents: {
+      isDestroyed: () => false,
+      debugger: { isAttached: () => true, sendCommand: vi.fn().mockRejectedValue(new Error('offline debugger')) },
+      executeJavaScript,
+    } } as unknown as Electron.WebContentsView
+    const documents = { current: { consolePrefix: 'current:', script: 'current' }, next: { consolePrefix: 'next:', script: 'next' } }
+    await expect(installEmbeddedBrowserResourceProbe('tab', view, documents)).resolves.toBe(true)
+    await expect(installEmbeddedBrowserResourceProbe('tab', view, documents, true)).resolves.toBe(false)
+    expect(executeJavaScript).toHaveBeenCalledTimes(2)
+  })
   it('deep.frame-document-start', async () => {
     let documentScriptIndex = 0
     const sendCommand = vi.fn(async (command: string) => {

@@ -91,6 +91,21 @@ it('updates an open capture rule editor and submits its untranslated draft', asy
   expect(feedback.toast.success).toHaveBeenCalledWith('Capture rules saved')
 })
 
+it('edits size conditions in the existing capture lists and rejects invalid ranges', async () => {
+  const rules = { extensions: ['mp4'], mimeTypes: ['video/*'], regexRules: [], domainBlacklist: [], domainWhitelist: [] }
+  const updateResourceCaptureRules = vi.fn(async input => input)
+  vi.stubGlobal('window', { electronEmbeddedBrowser: { getResourceCaptureRules: async () => rules, updateResourceCaptureRules } })
+  await act(async () => { view = TestRenderer.create(renderSettings('en-US', <CaptureRuleSettings onBack={onBack} />)) })
+  const extensions = () => view.root.findAllByType('textarea')[0]
+  act(() => extensions().props.onChange('mp4 ~ 100-1 KB'))
+  await act(async () => button('Save rules').props.onClick())
+  expect(feedback.toast.error).toHaveBeenCalledWith('The size condition in “mp4 ~ 100-1 kb” is invalid.')
+  expect(updateResourceCaptureRules).not.toHaveBeenCalled()
+  act(() => extensions().props.onChange('mp4 >= 1 MB'))
+  await act(async () => button('Save rules').props.onClick())
+  expect(updateResourceCaptureRules).toHaveBeenCalledWith(expect.objectContaining({ extensions: ['mp4 >= 1 mb'], mimeTypes: ['video/*'] }))
+})
+
 it('keeps the external tool draft on reset cancellation and on a failed reset', async () => {
   const original = createDefaultEmbeddedBrowserExternalToolSettings()
   const resetExternalToolSettings = vi.fn().mockRejectedValueOnce(new Error('fixture')).mockResolvedValue(original)

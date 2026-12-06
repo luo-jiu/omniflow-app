@@ -1,7 +1,7 @@
 import { FC } from 'react';
 import { HeaderWrapper } from './style';
 import { Button, Avatar, Popover } from '@douyinfe/semi-ui';
-import { IconSetting, IconExit, IconUpload } from '@douyinfe/semi-icons';
+import { IconSetting, IconExit } from '@douyinfe/semi-icons';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import ContextMenu from '@/components/ui/context-menu';
@@ -47,13 +47,6 @@ const AppHeader: FC = () => {
           </div>
         </div>
         <div className="right-controls">
-          <Button
-            onClick={() => navigate('/transfer-center?tab=upload')}
-            theme="borderless"
-            className="header-action"
-            icon={<IconUpload />}
-            title="传输中心"
-          />
           <Button
             onClick={() => navigate('/settings')}
             theme="borderless"

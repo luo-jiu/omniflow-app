@@ -3,6 +3,8 @@
  * catch-script/search.js#vimeo/DOMContentLoaded inline script scan.
  */
 
+import { createDeepSearchDiscoverySession } from './discovery'
+
 type VimeoStream = {
   base_url?: unknown
   bitrate?: unknown
@@ -30,16 +32,15 @@ export type DeepSearchPageDiscovery = {
   ) => string | undefined
   extractInlineScriptMediaCandidates: (
     scriptTexts: Iterable<string>,
-    protocol: string,
-  ) => string[]
+    pageUrl: string,
+    getExtension: (url: string) => string | undefined,
+    limit?: number,
+  ) => Array<{ url: string; ext: string }>
 }
 
 export function createDeepSearchPageDiscovery(): DeepSearchPageDiscovery {
   const vimeoPlaylistPattern = /^https:\/\/[^.]*\.vimeocdn\.com\/exp=.*\/playlist\.json\?/i
-  const inlineMediaPattern = /["']((?:(?:https?:)?\/\/)?[^"'\s]*?\.(?:m3u8|mp4|flv)(?:\?[^"'\s]*)?)["']/gi
-  const isCatCatchUrl = (value: string) => value.startsWith('http://')
-    || value.startsWith('https://')
-    || value.startsWith('//')
+  const inlineMediaPattern = /["']((?:https?:\/\/|\/|\.\.?\/)[^"'\s\\]*?\.[a-z\d]{2,5}(?:[?#][^"'\s\\]*)?)["']/gi
   const parsePlaylist = (input: unknown): VimeoPlaylist | undefined => {
     if (typeof input === 'string') {
       try {
@@ -53,20 +54,24 @@ export function createDeepSearchPageDiscovery(): DeepSearchPageDiscovery {
   }
   const extractInlineScriptMediaCandidates = (
     scriptTexts: Iterable<string>,
-    protocol: string,
+    pageUrl: string,
+    getExtension: (url: string) => string | undefined,
+    limit = Infinity,
   ) => {
-    const candidates: string[] = []
+    const candidates: Array<{ url: string; ext: string }> = []
     for (const scriptText of scriptTexts) {
       if (!scriptText) continue
-      const pattern = new RegExp(inlineMediaPattern.source, inlineMediaPattern.flags)
-      let match = pattern.exec(scriptText)
-      while (match) {
-        let url = String(match[1] || match[0] || '').replace(/["']/g, '').trim()
-        if (url && !url.startsWith('http')) {
-          url = `${protocol}//${url.replace(/^\/\//, '')}`
+      for (const match of scriptText.matchAll(inlineMediaPattern)) {
+        try {
+          const url = new URL(match[1], pageUrl)
+          const ext = getExtension(url.href)
+          if (ext && ext !== 'key' && (url.protocol === 'http:' || url.protocol === 'https:')) {
+            candidates.push({ url: url.href, ext })
+            if (candidates.length >= limit) return candidates
+          }
+        } catch {
+          // Ignore malformed URLs in arbitrary script text.
         }
-        if (url && isCatCatchUrl(url)) candidates.push(url)
-        match = pattern.exec(scriptText)
       }
     }
     return candidates
@@ -148,9 +153,11 @@ export function createDeepSearchPageDiscoverySource() {
 
 export function extractInlineScriptMediaCandidates(
   scriptTexts: Iterable<string>,
-  protocol: string,
+  pageUrl: string,
 ) {
-  return createDeepSearchPageDiscovery().extractInlineScriptMediaCandidates(scriptTexts, protocol)
+  return createDeepSearchPageDiscovery().extractInlineScriptMediaCandidates(
+    scriptTexts, pageUrl, createDeepSearchDiscoverySession({ pageUrl }).getExtension,
+  ).map(candidate => candidate.url)
 }
 
 export function buildVimeoHlsManifest(

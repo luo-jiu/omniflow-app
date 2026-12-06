@@ -1,3 +1,5 @@
+import type { AppLocale } from '../../src/shared/i18n';
+import { registerCliLibraryApproval, validLibraryIdentity, type LibraryAccessResponse } from './cliLibraryApproval';
 import { ipcMain, net, powerMonitor, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import type { LibraryAccessAction, LibraryAccessRequest, LibraryAccessState } from '../../src/shared/library-access-lock';
 import { loadMacLibraryKey, MacLibraryKeyError, signMacLibraryChallenge } from '../platform/macos/library-access-key';
@@ -8,13 +10,12 @@ const MAX_GRANTS_PER_REQUEST = 16;
 const HTTP_TIMEOUT = 10_000;
 
 type Grant = { identity: LibraryAccessRequest; token: string; expiresAt: number; timer?: ReturnType<typeof setTimeout> };
-type LibraryAccessResponse = { id?: unknown; accessLocked?: unknown; unlocked?: unknown; unlockToken?: unknown; expiresAt?: unknown; challengeId?: unknown; challenge?: unknown };
 
 function sameSession(left: LibraryAccessRequest | undefined, right: LibraryAccessRequest | undefined) {
   return Boolean(left && right && left.token === right.token && left.username === right.username);
 }
 
-export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null, backendUrl: string, onRelock?: (ids: readonly number[]) => void, getWindows?: () => BrowserWindow[]) {
+export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.WebContents) => BrowserWindow | null, backendUrl: string, onRelock?: (ids: readonly number[]) => void, getWindows?: () => BrowserWindow[], options?: { getLocale?: (window: BrowserWindow) => AppLocale; appDocumentUrl?: string }) {
   const api = new URL(backendUrl);
   const base = api.href.replace(/\/+$/, '');
   const grants = new Map<number, Grant>();
@@ -67,6 +68,31 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
     return request(grant.identity, '/access-lock/unlock', 'DELETE', { token: grant.token }).catch(() => undefined);
   }
 
+  async function verifyDevice(owner: LibraryAccessRequest, action: LibraryAccessAction | 'cli-session', signal: AbortSignal, current: () => boolean, reason?: string) {
+    const scope = JSON.stringify([base, owner.libraryId]);
+    const key = action === 'enable' ? await loadMacLibraryKey(scope) : null;
+    if (!current()) throw new Error('系统验证已取消');
+    const challenge = await request(owner, '/access-lock/challenge', 'POST', { body: { action, ...key }, signal });
+    const data = challenge.data;
+    if (challenge.status !== 200 || !data || typeof data.challengeId !== 'string' || data.challengeId.length > 128
+      || typeof data.challenge !== 'string' || data.challenge.length > 2_048) throw new Error('无法发起仓库系统验证');
+    const signature = await signMacLibraryChallenge(scope, Buffer.from(data.challenge, 'base64'), signal, reason);
+    if (!current()) throw new Error('系统验证已取消');
+    // Receive the commit response even after cancellation to revoke a newly issued grant.
+    return request(owner, '/access-lock/verify', 'POST', { body: { challengeId: data.challengeId, signature } });
+  }
+
+  const cli = registerCliLibraryApproval({
+    ...options, base, isOwner, getOwnerWindow: getMainWindow,
+    getWindows: () => getWindows?.() ?? [getMainWindow()],
+    canVerify: () => process.platform === 'darwin' && !screenLocked && !sessionInactive && powerMonitor.getSystemIdleState(1) !== 'locked',
+    beginVerification: () => operation ? undefined : (operation = new AbortController()),
+    finishVerification: completed => { if (operation === completed) operation = undefined; },
+    summary: (owner, signal) => request(owner, '', 'GET', { signal }),
+    verify: (owner, signal, reason) => verifyDevice(owner, 'cli-session', signal, () => !signal.aborted, reason),
+    revoke: (owner, token) => request(owner, '/access-lock/unlock', 'DELETE', { token }).catch(() => undefined),
+  });
+
   function forget(libraryId: number, signal = true) {
     const grant = grants.get(libraryId);
     if (!grant) return;
@@ -79,7 +105,7 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
     return revoke(grant);
   }
 
-  function clear(keepPolicyObservations = false) {
+  function clear(keepPolicyObservations = false, keepCliIdentity = keepPolicyObservations) {
     sessionGeneration++;
     operation?.abort();
     operation = undefined;
@@ -92,18 +118,15 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
     }
     const pending = libraryIds.map(libraryId => forget(libraryId, false));
     notify(libraryIds);
-    return Promise.allSettled(pending);
+    return Promise.allSettled([...pending, cli.clear(keepCliIdentity)]);
   }
 
   function verifyOwner(event: IpcMainInvokeEvent, input: LibraryAccessRequest) {
     if (!isOwner(event) || !input || !Number.isSafeInteger(input.libraryId) || input.libraryId < 1
-      || typeof input.username !== 'string' || !input.username || input.username.length > 256
-      || typeof input.token !== 'string' || !input.token || input.token.length > 512
-      || Array.from(input.token).some(char => char.charCodeAt(0) <= 32 || char.charCodeAt(0) >= 127)
-      || Array.from(input.username).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
+      || !validLibraryIdentity(input)) {
       throw new Error('无效的仓库访问请求');
     }
-    if (!sameSession(identity, input)) void clear();
+    if (!sameSession(identity, input) && (identity || !cli.matchesOrUnbound(input))) void clear(false, cli.matchesOrUnbound(input));
     identity = input;
     if (input.context !== 'picker-target') activeLibraries.set(event.sender, input.libraryId);
     return input;
@@ -203,19 +226,9 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
     const verification = new AbortController();
     operation = verification;
     const { signal } = verification;
-    const scope = JSON.stringify([base, owner.libraryId]);
     const current = () => !signal.aborted && operation === verification && isOwner(event) && sameSession(identity, owner) && !screenLocked && !sessionInactive;
     try {
-      const key = action === 'enable' ? await loadMacLibraryKey(scope) : null;
-      if (!current()) throw new Error('系统验证已取消');
-      const challenge = await request(owner, '/access-lock/challenge', 'POST', { body: { action, ...key }, signal });
-      const data = challenge.data;
-      if (challenge.status !== 200 || !data || typeof data.challengeId !== 'string' || data.challengeId.length > 128
-        || typeof data.challenge !== 'string' || data.challenge.length > 2_048) throw new Error('无法发起仓库系统验证');
-      const signature = await signMacLibraryChallenge(scope, Buffer.from(data.challenge, 'base64'), signal);
-      if (!current()) throw new Error('系统验证已取消');
-      // If the screen relocks during commit, revoke a returned grant before exposing its result.
-      const result = await request(owner, '/access-lock/verify', 'POST', { body: { challengeId: data.challengeId, signature } });
+      const result = await verifyDevice(owner, action, signal, current);
       const token = result.data?.unlockToken;
       const expiry = typeof token === 'string' && GRANT.test(token) ? readGrantExpiry(result.data, token) : null;
       if (!current()) {
@@ -234,6 +247,7 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
         notify([owner.libraryId]);
       } else {
         void forget(owner.libraryId, false);
+        void cli.disconnect(owner.libraryId);
       }
       const next = state(action !== 'disable', action !== 'enable');
       observed.set(owner.libraryId, { revision: ++revision, state: next });
@@ -249,14 +263,14 @@ export function registerLibraryAccessLockIpc(getMainWindow: (sender?: Electron.W
   ipcMain.handle('library-access:lock', async (event, input: LibraryAccessRequest) => {
     const owner = verifyOwner(event, input);
     operation?.abort();
-    await forget(owner.libraryId);
+    await Promise.all([forget(owner.libraryId), cli.disconnect(owner.libraryId)]);
   });
   ipcMain.handle('library-access:clear', async event => {
     if (isOwner(event)) await clear();
   });
 
   return {
-    clear,
+    clear, startCliBroker: cli.start, stopCliBroker: cli.stop,
     proofFor(owner: LibraryAccessRequest) {
       return liveGrant(owner)?.token;
     },

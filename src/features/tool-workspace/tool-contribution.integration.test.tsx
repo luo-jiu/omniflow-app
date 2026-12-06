@@ -10,7 +10,6 @@ vi.mock('./ToolWorkspaceMedia', () => ({ default: () => null }));
 vi.mock('./ToolWorkspaceQQMusicLyrics', () => ({
   default: ({ rootNodeId }: { rootNodeId: number }) => <div data-testid="lyrics-root">{rootNodeId}</div>,
 }));
-vi.mock('@/features/media-tools/LibraryMediaTool', () => ({ default: () => null }));
 vi.mock('@/features/ai-services/AIServiceWorkspace', () => ({ default: () => null }));
 vi.mock('@/features/plugin-workspaces/PluginWorkspace', () => ({ default: () => null }));
 vi.mock('@/features/plugin-commands/PluginCommandWorkspace', () => ({ default: ({ request, selectedNodeIds }: { request?: { commandId: string }; selectedNodeIds?: number[] }) => (
@@ -22,6 +21,8 @@ import { hlsWorkspaceKey, type ToolWorkspaceMediaHlsRequest } from './types';
 import { parseHlsManifest } from '../../../electron/service/embedded-browser/cat-catch-port/hls/parser';
 import { createHlsDownloadPlan } from '../../../electron/service/embedded-browser/cat-catch-port/hls/plan';
 import { toolRegistry } from './tool-registry';
+import { toolCommands } from './tool-commands';
+import { I18nProvider } from '@/shared/i18n/react';
 import { clearAllToolWorkspaceStates, createDefaultToolWorkspaceState, loadToolWorkspaceState, saveToolWorkspaceState } from './tool-workspace.state';
 import { ROUNDED_OUTLINE_PATHS } from '@/shared/rounded-outline-icons';
 
@@ -36,8 +37,7 @@ it('renders each built-in tool and collapse action with its shared outline', () 
     ['AI 服务配置', 'settings'],
     ['QQ 音乐歌词', 'media-hub'],
     ['AI 字幕翻译', 'captions'],
-    ['媒体文件处理', 'film'],
-    ['资源捕获处理', 'focus'],
+    ['媒体处理', 'film'],
     ['插件工具', 'puzzle'],
     ['收起工具区导航', 'chevrons-left'],
   ] as const;
@@ -93,6 +93,36 @@ it('decodes an unavailable tool id from persisted state without discarding the s
   expect(restored.subtitleTranslationDraft.fileName).toBe('retained-fixture.srt');
 });
 
+it('restores the former file tool and resolves its open command to the shared media tool', () => {
+  const stored = { ...createDefaultToolWorkspaceState(), activeToolId: 'media-file-processing' };
+  const values = new Map([['tool-workspace-state:v1:900010', JSON.stringify(stored)]]);
+  vi.stubGlobal('window', { localStorage: {
+    getItem: (key: string) => values.get(key) ?? null,
+    removeItem: (key: string) => { values.delete(key); },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    get length() { return values.size; },
+  } });
+  expect(loadToolWorkspaceState(900010).activeToolId).toBe('media-processing');
+  expect(toolRegistry.get('media-file-processing')).toBeUndefined();
+  const open = vi.fn();
+  toolCommands.executeHost('omniflow.tools.open', 'media-file-processing', { open });
+  expect(open).toHaveBeenCalledWith('media-processing');
+});
+
+it('uses the current language for the merged media tool without remounting its work', () => {
+  const view = (locale: 'zh-CN' | 'en-US') => <I18nProvider locale={locale}>
+    <ToolWorkspace mediaQueue={{ entries: [], dispatch: vi.fn() }} libraryId={900008} rootNodeId={null} selectedTreeNode={null} />
+  </I18nProvider>;
+  act(() => { renderer = TestRenderer.create(view('zh-CN')); });
+  const root = renderer!.root;
+  act(() => root.findByProps({ 'aria-label': '媒体处理' }).props.onClick());
+  const controller = root.findByType(ToolWorkspaceMedia);
+  act(() => renderer!.update(view('en-US')));
+  expect(root.findByProps({ 'aria-label': 'Media processing' }).props['aria-current']).toBe('page');
+  expect(root.findByProps({ title: 'Drag to reorder Media processing' })).toBeTruthy();
+  expect(root.findByType(ToolWorkspaceMedia)).toBe(controller);
+});
+
 it('adds, opens, removes and restores a namespaced tool using the unchanged workspace shell', () => {
   const contribution = { id: 'example.inspector' as const, title: 'Example inspector', icon: <span>i</span>, View: ({ libraryId }: { libraryId: number }) => <div data-testid="example-view">{libraryId}</div> };
   act(() => { renderer = TestRenderer.create(<ToolWorkspace mediaQueue={{ entries: [], dispatch: vi.fn() }} libraryId={900007} rootNodeId={null} selectedTreeNode={null} />); });
@@ -132,6 +162,6 @@ it('retains the HLS controller while navigating between tools or hiding the work
   expect(JSON.stringify(renderer!.toJSON())).not.toContain('Built-in subtitle view');
   expect(root.findByType(ToolWorkspaceMedia)).toBe(controller);
   act(() => renderer!.update(view(true)));
-  act(() => root.findByProps({ 'aria-label': '资源捕获处理' }).props.onClick());
+  act(() => root.findByProps({ 'aria-label': '媒体处理' }).props.onClick());
   expect(root.findByType(ToolWorkspaceMedia)).toBe(controller);
 });

@@ -46,6 +46,7 @@ class FakeXhr {
   static synchronousResponseText = ''
 
   readonly listeners = new Map<string, Array<() => void>>()
+  readyState = 4
   method = ''
   response: unknown = ''
   responseType = ''
@@ -299,6 +300,30 @@ describe('Cat Catch deep-search runtime hooks', () => {
     expect(scope.fetch).toBe(nativeFetch)
   })
 
+  it('recognizes a file header before EOF and leaves the page stream readable', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const source = new ReadableStream<Uint8Array>({ start(stream) { controller = stream } })
+    const { scope } = createScope({ fetch: async () => new Response(source) })
+    const inspect = vi.fn()
+    const runtime = installDeepSearchRuntime({ inspect, scope, workerBootstrapSource: '' })
+    try {
+      const response = await scope.fetch('/stream')
+      const prefix = new Uint8Array(128)
+      prefix.set(new TextEncoder().encode('ftypisom'), 4)
+      controller.enqueue(prefix)
+      await vi.waitFor(() => expect(inspect).toHaveBeenCalledWith('https://page.example/stream', {
+        source: 'fetch', method: 'GET', mediaExtension: 'mp4', pageUrl: 'https://page.example/stream',
+      }))
+      controller.enqueue(Uint8Array.of(99))
+      controller.close()
+      const content = new Uint8Array(await response.arrayBuffer())
+      expect(content).toHaveLength(129)
+      expect(content[128]).toBe(99)
+    } finally {
+      runtime.dispose()
+    }
+  })
+
   it('deep.xhr-response-branches', () => {
     const { scope } = createScope()
     const inspect = vi.fn()
@@ -320,6 +345,54 @@ describe('Cat Catch deep-search runtime hooks', () => {
       source: 'xhr',
     })
     runtime.dispose()
+  })
+
+  it('drops oversized text without reporting a partial playlist or consuming the page response', async () => {
+    const text = new TextEncoder().encode('#EXTM3U\n' + 'a'.repeat(16 * 1024 * 1024))
+    const cancelProbe = vi.fn()
+    const branch = new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(text) },
+      cancel: cancelProbe,
+    }))
+    const original = new Response(text)
+    vi.spyOn(original, 'clone').mockReturnValue(branch)
+    const { scope } = createScope({ fetch: async () => original })
+    const inspect = vi.fn()
+    const runtime = installDeepSearchRuntime({ inspect, scope, workerBootstrapSource: '' })
+    try {
+      expect(await scope.fetch('/long-text')).toBe(original)
+      await vi.waitFor(() => expect(cancelProbe).toHaveBeenCalledOnce())
+      expect(original.bodyUsed).toBe(false)
+      expect(inspect).not.toHaveBeenCalled()
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it('only inspects playlist text when the byte range covers the complete response', async () => {
+    const text = '#EXTM3U\nsegment.ts\n'
+    const size = text.length
+    const response = (end: number, total: number) => new Response(text, {
+      status: 206,
+      headers: { 'content-range': `bytes 0-${end}/${total}` },
+    })
+    const fetch = vi.fn().mockResolvedValueOnce(response(size - 1, 512)).mockResolvedValueOnce(response(size - 1, size))
+    const { scope } = createScope({ fetch })
+    const inspect = vi.fn()
+    const runtime = installDeepSearchRuntime({ inspect, scope, workerBootstrapSource: '' })
+    try {
+      for (const path of ['/partial', '/complete']) {
+        expect(new Uint8Array(await (await scope.fetch(path)).arrayBuffer())).toEqual(new TextEncoder().encode(text))
+      }
+      await vi.waitFor(() => expect(inspect).toHaveBeenCalledWith(text, expect.objectContaining({
+        pageUrl: 'https://page.example/complete',
+      })))
+      expect(inspect).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        pageUrl: 'https://page.example/partial',
+      }))
+    } finally {
+      runtime.dispose()
+    }
   })
 
   it('deep.key-array-surfaces', () => {

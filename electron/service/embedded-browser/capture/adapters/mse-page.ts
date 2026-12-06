@@ -5,6 +5,8 @@ import {
   type MseRuntime,
   type MseStreamSnapshot,
 } from '../../cat-catch-port/mse/runtime'
+import { createUmpDecoder } from '../../cat-catch-port/ump/decoder'
+import { createUmpPageCaptureSource, installUmpPageCapture } from './ump-page'
 import { createMsePlayerControl } from './mse-player-control'
 import type { PlayerTargetMode } from '../../../embeddedBrowserCatchToolkitPageBridge'
 
@@ -54,6 +56,7 @@ export type MsePageAdapter = {
 
 export type InstallMsePageAdapterInput = {
   arrayBufferToBase64: (buffer: ArrayBuffer) => string
+  captureYouTube?: boolean
   combineArrayBuffers: (buffers: ArrayBuffer[]) => ArrayBuffer
   document?: Document
   emitCapture: (payload: Record<string, unknown>) => void
@@ -71,6 +74,8 @@ export type InstallMsePageAdapterInput = {
 export function installMsePageAdapter(
   input: InstallMsePageAdapterInput,
   createPlayerControl = createMsePlayerControl,
+  createUmpCapture = installUmpPageCapture,
+  createDecoder = createUmpDecoder,
 ): MsePageAdapter {
   const adapterSentinel = '__OMNIFLOW_CAT_CATCH_MSE_PAGE_ADAPTER_V1__'
   // Keep each console relay small enough to serialize within a frame during playback.
@@ -248,12 +253,13 @@ export function installMsePageAdapter(
     },
   })
 
+  const ump = createUmpCapture({ ...input, observeResponses: input.captureYouTube === true, createDecoder })
   const getStream = (streamId: string) => (
     runtime.getSnapshot().streams.find(stream => stream.streamId === streamId) || null
   )
   const buildState = () => {
     const snapshot = runtime.getSnapshot()
-    const sortedStreams = [...snapshot.streams].sort((left, right) => (
+    const sortedStreams = [...snapshot.streams, ...ump.summaries()].sort((left, right) => (
       right.totalBytes - left.totalBytes || left.streamId.localeCompare(right.streamId)
     ))
     const primaryStream = sortedStreams[0]
@@ -271,7 +277,7 @@ export function installMsePageAdapter(
       autoSeekToBufferedEnd: input.preferences.autoSeekToBufferedEnd,
       muteWhileAutoSeeking: input.preferences.muteWhileAutoSeeking !== false,
       ...playerControl.getState(),
-      capturedMediaSizeBytes: snapshot.totalBytes,
+      capturedMediaSizeBytes: sortedStreams.reduce((sum, stream) => sum + stream.totalBytes, 0),
       clearCacheOnComplete: input.preferences.clearCacheOnComplete,
       currentFileName: input.resolveFileName(),
       diagnostics: {
@@ -285,7 +291,7 @@ export function installMsePageAdapter(
         mediaSourceHooked: Boolean(runtime.nativeAddSourceBuffer),
         sourceBufferCount: snapshot.sourceBufferCount,
       },
-      isCaptureComplete: snapshot.isComplete,
+      isCaptureComplete: sortedStreams.length > 0 && sortedStreams.every(stream => stream.mseComplete),
       manualFileName: input.preferences.manualFileName,
       primaryResourceKey: primaryStream ? createResourceKey(primaryStream.streamId) : '',
       regexWarning: input.preferences.regexWarning,
@@ -294,7 +300,7 @@ export function installMsePageAdapter(
       saveEveryGigabyte: input.preferences.saveEveryGigabyte,
       selectorWarning: input.preferences.selectorWarning,
       selectorRule: input.preferences.selectorRule,
-      streamCount: snapshot.streamCount,
+      streamCount: sortedStreams.length,
       trimExtraMediaHeaders: input.preferences.trimExtraMediaHeaders,
       videoResourceKey: videoStream ? createResourceKey(videoStream.streamId) : '',
       videoSizeBytes: videoStream?.totalBytes || 0,
@@ -314,6 +320,7 @@ export function installMsePageAdapter(
     return blobUrl
   }
   const readResource = async (resourceKey: string) => {
+    if (resourceKey.startsWith('mse-stream:ump-')) return ump.read(resourceKey)
     const streamId = resolveStreamId(resourceKey)
     const stream = getStream(streamId)
     const buffers = runtime.readStream(streamId)
@@ -353,13 +360,14 @@ export function installMsePageAdapter(
       checkpointByGroup.delete(track.mseGroupId)
       runtime.clearSaved(track.streamId, track.revision)
     }
-    return tracks.length > 0
+    return ump.clear(groupId) || tracks.length > 0
   }
   const adapter: MsePageAdapter = {
     clear,
     clearSavedTracks(tracks, force) {
       if (!force && !input.preferences.clearCacheOnComplete) return
       for (const track of tracks) {
+        ump.clearSaved(track.resourceKey, track.revision)
         const stream = getStream(resolveStreamId(track.resourceKey))
         if (!stream || !runtime.clearSaved(stream.streamId, track.revision)) continue
         if (!runtime.getSnapshot().streams.some(item => item.mseGroupId === stream.mseGroupId)) {
@@ -374,6 +382,7 @@ export function installMsePageAdapter(
       captureEnabled = false
       playerControl.setEnabled(false)
       for (const streamId of blobUrls.keys()) revokeBlobUrl(streamId)
+      ump.dispose()
       runtime.dispose()
       if (scopeRecord[adapterSentinel] === adapter) delete scopeRecord[adapterSentinel]
     },
@@ -381,6 +390,7 @@ export function installMsePageAdapter(
     exportResource,
     getState: buildState,
     publishTracks() {
+      ump.publish()
       for (const stream of runtime.getSnapshot().streams) reportStream(stream, true)
     },
     isDisposed: () => disposed,
@@ -392,6 +402,7 @@ export function installMsePageAdapter(
         return
       }
       captureEnabled = enabled
+      ump.setEnabled(enabled)
       playerControl.setEnabled(enabled)
       if (!enabled) {
         // Publish the last few appends even when they fell below the regular update threshold.
@@ -411,10 +422,12 @@ export function installMsePageAdapter(
 
 export function createMsePageAdapterBodySource() {
   return [
+    createUmpPageCaptureSource(),
     `const createMsePlayerControl = (${createMsePlayerControl.toString()});`,
     `const installMseRuntime = ${createMseRuntimeInstallerSource()};`,
     `const installMsePageAdapter = (${installMsePageAdapter.toString()});`,
     'const msePageAdapter = installMsePageAdapter({',
+    '  captureYouTube: youtubePlayerDocument,',
     '  arrayBufferToBase64,',
     '  combineArrayBuffers,',
     "  document: typeof document === 'undefined' ? undefined : document,",
@@ -426,6 +439,6 @@ export function createMsePageAdapterBodySource() {
     '  preferences: catchToolkitProjection,',
     '  resolveFileName: resolveMseCaptureFileName,',
     '  scope: globalScope,',
-    '}, createMsePlayerControl);',
+    '}, createMsePlayerControl, installUmpPageCapture, createUmpDecoder);',
   ].join('\n')
 }

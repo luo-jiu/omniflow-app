@@ -5,6 +5,9 @@ import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { CompactSelect } from '@/components/ui/compact-select';
+import { playerMediaUrl } from '../../../../../electron/service/embedded-browser/contracts/resource-players';
+import { resolveResourcePlayerGroups } from '../model/resource-player-groups';
 import PanelShell from './EmbeddedBrowserResourcePanel.styles';
 import EmbeddedBrowserCatchToolkitCard from './EmbeddedBrowserCatchToolkitCard';
 import EmbeddedBrowserResourceBulkBar from './EmbeddedBrowserResourceBulkBar';
@@ -23,6 +26,7 @@ import {
 } from '@/features/embedded-browser/external-tools/services/embedded-browser-external-tool.api';
 import {
   clearEmbeddedBrowserCacheAndReload,
+  reloadEmbeddedBrowserWithDeepSearch,
   resetEmbeddedBrowserPageStorageAndReload,
 } from '../services/embedded-browser-resource.api';
 import {
@@ -117,7 +121,7 @@ function ResourceSection({ section, children, initiallyCollapsed, session, pageS
   const page = Math.min(requestedPage, lastPage);
   const start = page * SECTION_PAGE_SIZE;
   const end = Math.min(total, start + SECTION_PAGE_SIZE);
-  const title = section.player ? t('capture.section.playerTracks', { player: section.player }) : t(section.title);
+  const title = section.groupLabel ?? (section.player ? t('capture.section.playerTracks', { player: section.player }) : t(section.title));
 
   function changePage(nextPage: number) {
     const element = sectionElement.current;
@@ -178,6 +182,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const listViewport = React.useRef<HTMLDivElement>(null);
   const {
     captureEnabled,
+    playerInventory,
     hasSnapshot,
     bufferedCaptureEnabled,
     clearResources,
@@ -205,6 +210,24 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     }
     return { resources: visible, hiddenImages, hiddenTs };
   }, [regularResources, showImages, showTs]);
+  const [manifestLinks, setManifestLinks] = React.useState<Map<string, string[]>>(() => new Map());
+  const rememberLinks = React.useCallback((id: string, urls: string[]) => setManifestLinks(previous => {
+    const known = previous.get(id);
+    if (known?.length === urls.length && known.every((url, index) => url === urls[index])) return previous;
+    return new Map(previous).set(id, urls);
+  }), []);
+  React.useEffect(() => {
+    const ids = new Set(regularResources.map(resource => resource.id));
+    setManifestLinks(previous => Array.from(previous.keys()).every(id => ids.has(id))
+      ? previous : new Map(Array.from(previous).filter(([id]) => ids.has(id))));
+  }, [regularResources]);
+  const playerOwners = React.useMemo(() => resolveResourcePlayerGroups(regularResources, playerInventory, manifestLinks),
+    [regularResources, playerInventory, manifestLinks]);
+  const playerScope = JSON.stringify([activeTabId, playerInventory?.document, playerInventory?.pickRevision, playerInventory?.picked]);
+  const [playerChoice, setPlayerChoice] = React.useState(session.playerChoice);
+  const requestedPlayer = playerChoice?.scope === playerScope ? playerChoice.id : playerInventory?.picked || -1;
+  const selectedPlayer = playerInventory?.players.length && (requestedPlayer <= 0 || playerInventory.players.some(p => p.id === requestedPlayer))
+    ? requestedPlayer : -1;
   const bufferedTracks = React.useMemo(() => capturedResources.filter(isMseCapturedResource), [capturedResources]);
   const [view, setView] = React.useState(session.view);
   const [downloadCount, setDownloadCount] = React.useState(0);
@@ -242,8 +265,8 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const [selectedResourceIds, setSelectedResourceIds] = React.useState(session.selected);
   React.useLayoutEffect(() => {
     Object.assign(session, { view, selected: selectedResourceIds, expanded: expandedResourceIds,
-      previewId, hlsSelections, showOptions, filterEnabled, extensionFilterIds });
-  }, [session, view, selectedResourceIds, expandedResourceIds, previewId, hlsSelections, showOptions, filterEnabled, extensionFilterIds]);
+      previewId, hlsSelections, playerChoice, showOptions, filterEnabled, extensionFilterIds });
+  }, [session, view, selectedResourceIds, expandedResourceIds, previewId, hlsSelections, playerChoice, showOptions, filterEnabled, extensionFilterIds]);
   React.useLayoutEffect(() => {
     if (hasSnapshot && view === 'resources' && listViewport.current) listViewport.current.scrollTop = session.scrollTop;
   }, [hasSnapshot, session, view]);
@@ -356,13 +379,33 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
     ));
   }, [extensionFilterIds, dedupedResources]);
 
-  const displayResources = filterEnabled ? ruleFilteredResources : resources;
-  const resourceSections = React.useMemo(
-    () => createEmbeddedBrowserResourceSections(displayResources),
-    [displayResources],
-  );
+  const filteredResources = filterEnabled ? ruleFilteredResources : resources;
+  const displayResources = React.useMemo(() => selectedPlayer === -1 ? filteredResources : filteredResources.filter(item =>
+    (item.playerDocument === playerInventory?.document ? playerOwners.get(playerMediaUrl(item.url)) || 0 : 0) === selectedPlayer),
+  [filteredResources, selectedPlayer, playerInventory?.document, playerOwners]);
+  const resourceSections = React.useMemo(() => {
+    if (selectedPlayer !== -1 || !playerInventory?.players.length) return createEmbeddedBrowserResourceSections(displayResources);
+    const byPlayer = new Map<number, EmbeddedBrowserCapturedResource[]>();
+    for (const item of displayResources) {
+      const id = (item.playerDocument === playerInventory.document && playerOwners.get(playerMediaUrl(item.url))) || 0;
+      const bucket = byPlayer.get(id);
+      if (bucket) bucket.push(item);
+      else byPlayer.set(id, [item]);
+    }
+    // Keep the ordinary type sections when the page offers no attributable resources.
+    if (![...byPlayer.keys()].some(Boolean)) return createEmbeddedBrowserResourceSections(displayResources);
+    const sections: EmbeddedBrowserResourceSection[] = [];
+    for (const player of playerInventory.players) {
+      const items = byPlayer.get(player.id);
+      if (items) sections.push({ key: `ordinary-${playerInventory.document}-${player.id}`, items,
+        title: 'capture.players.label', groupLabel: player.label || t('capture.players.numbered', { number: player.id }) });
+    }
+    const shared = byPlayer.get(0);
+    if (shared) sections.push({ key: 'ordinary-public', items: shared, title: 'capture.players.public' });
+    return sections;
+  }, [displayResources, playerInventory, playerOwners, selectedPlayer, t]);
   const hasPagedSection = resourceSections.some(section => section.items.length > SECTION_PAGE_SIZE);
-  const pageScope = filterEnabled ? JSON.stringify([filterDraft, dedupeSameName, extensionFilterIds]) : '';
+  const pageScope = JSON.stringify([filterEnabled && [filterDraft, dedupeSameName, extensionFilterIds], selectedPlayer]);
   const expandedIds = React.useMemo(() => new Set(expandedResourceIds), [expandedResourceIds]);
   const selectedIds = React.useMemo(() => new Set(selectedResourceIds), [selectedResourceIds]);
   const selectedResources = React.useMemo(
@@ -371,7 +414,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   );
   const captureScope = JSON.stringify([activeTabId, currentPageUrl, libraryId, savePreferenceKey]);
   const processing = useProcessCaptureSelection(
-    selectedResources, hlsSelections, captureScope + view,
+    selectedResources, hlsSelections, captureScope + view + selectedPlayer,
     { onOpenHlsDownloadWorkspace, onOpenMpdDownloadWorkspace, onOpenMediaProcessing },
   );
   React.useEffect(() => {
@@ -513,7 +556,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   const bulkBar = (
     <EmbeddedBrowserResourceBulkBar
       matchingCount={displayResources.length}
-      resourceCountLabel={filterEnabled
+      resourceCountLabel={filterEnabled || selectedPlayer !== -1
         ? t('capture.panel.shown', { shown: displayResources.length, total: resources.length })
         : t('capture.panel.count', { count: resources.length })}
       hasPagedSection={hasPagedSection}
@@ -542,7 +585,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       ) : displayResources.length === 0 ? (
         <div className="resource-panel-empty">
           {filterEnabled && filterError ? t('capture.panel.invalidFilter')
-            : filterEnabled && resources.length ? t('capture.panel.noMatch')
+            : (filterEnabled && resources.length) || selectedPlayer !== -1 ? t('capture.panel.noMatch')
             : hiddenImages + hiddenTs > 0 ? <div className="resource-card-actions">
               {hiddenImages > 0 && <button type="button" className="resource-card-btn" onClick={() => setShowImages(true)}>
                 {t('capture.panel.showHiddenImages', { count: hiddenImages })}
@@ -556,9 +599,10 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
       ) : (
         resourceSections.map((section) => (
           <ResourceSection key={JSON.stringify([activeTabId, pageScope, section.key])} section={section} session={session} pageScope={pageScope}
-            initiallyCollapsed={section.key === 'images' || section.key === 'other-media'}>
+            initiallyCollapsed={section.key === 'images' || section.key === 'other-media' || section.key === 'ordinary-public'}>
             {resource => (
               <EmbeddedBrowserResourceCard
+                onManifestLinks={playerInventory?.players.length ? rememberLinks : undefined}
                 hlsControls={isHlsResource(resource) ? {
                   selection: hlsSelections.get(resource.id),
                   onSelect: selection => setHlsSelections(previous => new Map(previous).set(resource.id, selection)),
@@ -605,6 +649,10 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
             <OutlineIcon name={bufferedCaptureEnabled ? 'pause' : 'play'} inheritColor />
             {t(bufferedCaptureEnabled ? 'capture.buffer.stop' : bufferedTracks.length ? 'capture.buffer.resume' : 'capture.buffer.start')}
           </button>}
+          {view === 'resources' && activeTabId && <button type="button" className="resource-list-select"
+            onClick={() => { setPreviewId(null); setView('buffered'); }}>
+            {t('capture.panel.viewCache', { count: bufferedTracks.length })}
+          </button>}
           {view === 'resources' && activeTabId && downloadCount > 0 && <button type="button" className="resource-list-select"
             onClick={() => { setPreviewId(null); setView('downloads'); }}>{t('capture.downloads.open', { count: downloadCount })}</button>}
           {view === 'resources' && <button className="resource-panel-options-button" type="button" aria-label={t('capture.panel.options')}
@@ -629,6 +677,17 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
             <OutlineIcon name="database" inheritColor />
             {t(bufferedCaptureEnabled ? 'capture.panel.bufferedOn' : 'capture.panel.buffered')}
           </button>
+        </div>}
+        {view === 'resources' && !!playerInventory?.players.length && <div className="resource-player-select">
+          <span>{t('capture.players.label')}</span>
+          <CompactSelect size="small" aria-label={t('capture.players.label')} value={selectedPlayer}
+            onChange={value => setPlayerChoice({ scope: playerScope, id: Number(value) })}
+            optionList={[
+              { value: -1, label: t('capture.players.all') },
+              ...playerInventory.players.map(player => ({ value: player.id,
+                label: player.label || t('capture.players.numbered', { number: player.id }) })),
+              { value: 0, label: t('capture.players.public') },
+            ]} />
         </div>}
         <div hidden={view !== 'resources'}>{bulkBar}</div>
       </div>
@@ -728,6 +787,15 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
                 aria-pressed={deepCaptureEnabled}
                 onClick={() => deepCaptureEnabled ? void runAction('search', stopDeepCapture) : void runAction('search', startDeepCapture)}>
                 {t(deepCaptureEnabled ? 'capture.panel.stopDeepSearch' : 'capture.panel.deepSearch')}
+              </button>
+              <button type="button" className="resource-card-btn" disabled={busy || !/^https?:\/\//i.test(currentPageUrl)}
+                onClick={() => activeTabId && void runAction('search', async () => {
+                  const result = await reloadEmbeddedBrowserWithDeepSearch(activeTabId, currentPageUrl);
+                  if (result === 'protected') Toast.info(t('capture.panel.deepReloadProtected'));
+                  if (result === 'unavailable') Toast.info(t('capture.panel.deepReloadUnavailable'));
+                  return result;
+                })}>
+                {t('capture.panel.reloadDeepSearch')}
               </button>
               <button type="button" className="resource-card-btn" onClick={() => {
                 setDedupeSameName(value => !value);

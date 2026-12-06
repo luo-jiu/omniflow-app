@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { WorkspaceMediaFile, WorkspaceMediaSelectionRequest, WorkspaceMediaTrack } from '../contracts/media-selection'
 import {
-  AAC_192K_ENCODING_ARGS, buildEmbeddedBrowserResourceMergeArgs, buildEmbeddedBrowserResourceTranscodeArgs,
+  AAC_192K_ENCODING_ARGS, MP4_COMPRESSION_ARGS, buildEmbeddedBrowserResourceMergeArgs, buildEmbeddedBrowserResourceTranscodeArgs,
   deriveEmbeddedBrowserMergedFileName, normalizeEmbeddedBrowserResourceTranscodeFormat,
   resolveEmbeddedBrowserFfmpegPath, type EmbeddedBrowserExtractedResourceFile,
 } from '../../embeddedBrowserResourceMergeService'
@@ -25,7 +25,7 @@ function validateInput(input: WorkspaceMediaFile) {
 }
 
 export function validateWorkspaceMediaSelection(request: WorkspaceMediaSelectionRequest) {
-  if (!request || !['transcode', 'merge', 'extract'].includes(request.operation)
+  if (!request || !['transcode', 'merge', 'extract', 'compress'].includes(request.operation)
     || (request.outputDirectoryPath !== undefined && (typeof request.outputDirectoryPath !== 'string' || !path.isAbsolute(request.outputDirectoryPath)))) {
     throw new Error('INVALID_MEDIA_SELECTION')
   }
@@ -116,7 +116,7 @@ export async function processWorkspaceMediaSelection(request: WorkspaceMediaSele
     const audio = request.operation === 'merge' ? await prepare(request.audio, 'audio') : null
     const outputFormat = request.operation === 'transcode' ? normalizeEmbeddedBrowserResourceTranscodeFormat(request.outputFormat)!
       : request.operation === 'extract' && request.track === 'audio' ? 'm4a' : 'mp4'
-    const suffix = request.operation === 'extract' ? '-' + request.track : ''
+    const suffix = request.operation === 'extract' ? '-' + request.track : request.operation === 'compress' ? '-compressed' : ''
     const name = audio ? deriveEmbeddedBrowserMergedFileName(file.name, audio.name)
       : (path.parse(file.name).name || 'media') + suffix + '.' + outputFormat
     const targetPath = context.resolveOutput(name)
@@ -126,6 +126,9 @@ export async function processWorkspaceMediaSelection(request: WorkspaceMediaSele
       write: async outputPath => {
         if (request.operation === 'extract') {
           await extractMediaTrack(file, request.track, { ffmpegPath, outputPath, signal })
+        } else if (request.operation === 'compress') {
+          const commandArgs = ['-y', ...file.inputArgs, '-i', file.path, ...MP4_COMPRESSION_ARGS, outputPath]
+          await defaultFfmpegTaskExecutor.execute({ commandArgs, ffmpegPath, outputPath, signal })
         } else {
           const commandArgs = audio ? buildEmbeddedBrowserResourceMergeArgs({ audio, video: file, outputPath })
             : buildEmbeddedBrowserResourceTranscodeArgs({ input: file, outputFormat, outputPath })

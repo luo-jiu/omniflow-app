@@ -71,7 +71,7 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
     if (create && !childOverlays.has(child)) childOverlays.set(child, createChildOverlay(child))
     return childOverlays.get(child)?.handlers
   }
-  function bindChildOverlay(channel: string, type: 'browser-downloads' | 'browser-site-info' | 'browser-library-picker') {
+  function bindChildOverlay(channel: string, type: 'browser-bookmark-saved' | 'browser-downloads' | 'browser-site-info' | 'browser-library-picker') {
     win.webContents.ipc.handle(channel + ':open', (event, host, requestId, props) => {
       if (type === 'browser-library-picker' && props?.libraryId !== host?.libraryId) return { type: 'cancel' }
       const session = overlayFor(event, host, true)
@@ -83,6 +83,7 @@ export function createWorkspaceWindowServices(win: BrowserWindow, paths: { prelo
     win.webContents.ipc.handle(channel + ':cancel', (event, host, requestId) =>
       overlayFor(event, host)?.cancel(event, { requestId }) ?? false)
   }
+  bindChildOverlay('workspace-bookmark-saved', 'browser-bookmark-saved')
   bindChildOverlay('workspace-downloads', 'browser-downloads')
   bindChildOverlay('workspace-site-info', 'browser-site-info')
   bindChildOverlay('workspace-library-picker', 'browser-library-picker')

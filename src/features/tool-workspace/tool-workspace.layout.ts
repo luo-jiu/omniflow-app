@@ -1,4 +1,4 @@
-import { isStoredToolId } from './tool-definitions';
+import { normalizeToolId } from './tool-definitions';
 import {
   TOOL_WORKSPACE_TOOL_IDS,
   type ToolWorkspaceToolId,
@@ -42,9 +42,10 @@ export function normalizeToolOrder(value: unknown): ToolWorkspaceToolId[] {
   const order: ToolWorkspaceToolId[] = [];
   if (Array.isArray(value)) {
     value.forEach((item) => {
-      if (isStoredToolId(item) && !seen.has(item)) {
-        seen.add(item);
-        order.push(item);
+      const id = normalizeToolId(item);
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        order.push(id);
       }
     });
   }

@@ -15,6 +15,7 @@ import {
 import type { BrowserTab } from './workspace-state';
 import { isBrowserInternalTab } from './workspace-state';
 import type { BookmarkIconDisplayEntry } from './bookmark-visual-helpers';
+import type { ObserveBookmarkIcon } from './use-bookmark-favicon-loader';
 import { BOOKMARK_ICON_SIZE } from './layout-constants';
 
 function canRenderImageUnderAppCsp(rawSrc: string) {
@@ -42,7 +43,8 @@ const FaviconImage: React.FC<{
   alt?: string;
   className: string;
   src?: string | null;
-}> = ({ alt = '', className, src }) => {
+  onDecodeError?: () => void;
+}> = ({ alt = '', className, src, onDecodeError }) => {
   const normalizedSrc = String(src || '').trim();
   const renderableSrc = canRenderImageUnderAppCsp(normalizedSrc) ? normalizedSrc : '';
   // Each source gets its own keyed component so a late image event belongs to that source.
@@ -66,7 +68,7 @@ const FaviconImage: React.FC<{
           src={renderableSrc}
           style={{ display: loaded ? undefined : 'none' }}
           onLoad={() => setLoaded(true)}
-          onError={() => setLoaded(false)}
+          onError={() => { setLoaded(false); onDecodeError?.(); }}
         />
       ) : null}
     </>
@@ -89,26 +91,26 @@ export function BookmarkFolderIcon({ expanded, overflow = false }: { expanded: b
 export const BookmarkVisual: React.FC<{
   cacheOwnerKey?: string;
   displayIcon?: BookmarkIconDisplayEntry;
+  observeIcon?: ObserveBookmarkIcon;
   item: BrowserBookmarkItem;
   expanded?: boolean;
-}> = ({ cacheOwnerKey, displayIcon, item, expanded = false }) => {
-  if (item.kind === 'folder') {
-    return <BookmarkFolderIcon expanded={expanded} />;
-  }
-  const displayIconUrl = displayIcon?.dataUrl || '';
-  const iconUrl = displayIconUrl
-    || getCachedFaviconDataUrl({
-      ownerKey: cacheOwnerKey,
-      iconUrl: item.iconUrl,
-      pageUrl: item.url,
-    })
-    || getPersistableBookmarkIconUrl(item.iconUrl);
+}> = ({ cacheOwnerKey, displayIcon, observeIcon, item, expanded = false }) => {
+  const slot = React.useRef<HTMLSpanElement>(null);
+  const [failedSrc, setFailedSrc] = React.useState('');
+  const source = getPersistableBookmarkIconUrl(item.iconUrl);
+  const lookup = { ownerKey: cacheOwnerKey, iconUrl: source, pageUrl: item.url };
+  const resolved = item.kind === 'url' && (displayIcon?.dataUrl
+    || getCachedFaviconDataUrl({ ...lookup, pageUrl: source ? undefined : item.url }, false));
+  const needsIcon = !resolved || resolved === failedSrc;
+  React.useEffect(() => {
+    if (slot.current && needsIcon && observeIcon) return observeIcon(slot.current, item);
+  }, [observeIcon, item, needsIcon]);
+  if (item.kind === 'folder') return <BookmarkFolderIcon expanded={expanded} />;
+  const iconUrl = resolved || getCachedFaviconDataUrl(lookup) || source;
   return (
-    <FaviconImage
-      key={iconUrl}
-      className="bookmark-favicon"
-      src={iconUrl}
-    />
+    <span ref={slot} style={{ display: 'inline-flex', flex: 'none', width: BOOKMARK_ICON_SIZE, height: BOOKMARK_ICON_SIZE }}>
+      <FaviconImage key={iconUrl} className="bookmark-favicon" src={iconUrl} onDecodeError={() => setFailedSrc(iconUrl)} />
+    </span>
   );
 };
 

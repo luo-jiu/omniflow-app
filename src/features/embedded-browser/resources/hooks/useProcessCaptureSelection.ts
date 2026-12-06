@@ -4,18 +4,14 @@ import { isServiceWorkerTimingResource } from '../../../../../electron/service/e
 import { useBrowserWindowFeedback } from '../../browser-window-feedback';
 import { useI18n } from '@/shared/i18n/react';
 import type { MessageKey } from '@/shared/i18n';
-import type { HlsWorkspaceSource } from '@/features/tool-workspace/types';
+import type { HlsWorkspaceSource, MpdWorkspaceSource } from '@/features/tool-workspace/types';
 import { formatResourceTitle } from '../model/embedded-browser-resource-display';
 import { analyzeHlsResource, analyzeMpdResource, isHlsResource, isMpdResource } from '../services/embedded-browser-resource-manifest-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
-type MpdAnalysis = Awaited<ReturnType<typeof analyzeMpdResource>>;
-
 export type CaptureProcessingActions = {
   onOpenHlsDownloadWorkspace?: (sources: HlsWorkspaceSource[]) => void;
-  onOpenMpdDownloadWorkspace?: (
-    resource: EmbeddedBrowserCapturedResource, manifest: MpdAnalysis['manifest'], plan: MpdAnalysis['plan'],
-  ) => void;
+  onOpenMpdDownloadWorkspace?: (sources: MpdWorkspaceSource[]) => void;
   onOpenMediaProcessing?: (resources: EmbeddedBrowserCapturedResource[]) => void;
 };
 
@@ -27,9 +23,9 @@ function processingTarget(resources: EmbeddedBrowserCapturedResource[], actions:
   }
   if (!resources.length) return {};
   if (resources.every(isHlsResource)) return { route: actions.onOpenHlsDownloadWorkspace && 'hls' };
-  if (resources.length === 1 && isMpdResource(resources[0])) return { route: actions.onOpenMpdDownloadWorkspace && 'mpd' };
+  if (resources.every(isMpdResource)) return { route: actions.onOpenMpdDownloadWorkspace && 'mpd' };
   if (resources.length > 1 && resources.some(item => item.kind === 'manifest')) {
-    return { hint: resources.every(isMpdResource) ? 'capture.bulk.processSingleMpd' : 'capture.bulk.processManifestSelection' };
+    return { hint: 'capture.bulk.processManifestSelection' };
   }
   if (resources.every(item => item.kind === 'media')) return { route: actions.onOpenMediaProcessing && 'media' };
   return { hint: 'capture.bulk.processMediaSelection' };
@@ -66,32 +62,41 @@ export function useProcessCaptureSelection(
     const request = { rowId };
     operation.current = request;
     setPending(request);
+    async function sendPlaylists<Source>(
+      read: (resource: EmbeddedBrowserCapturedResource) => Promise<Source>,
+      open: ((sources: Source[]) => void) | undefined,
+      failureMessage: MessageKey,
+    ) {
+      const sources: Source[] = [];
+      const failed: EmbeddedBrowserCapturedResource[] = [];
+      const batchSize = 4;
+      for (let start = 0; start < resources.length; start += batchSize) {
+        const batch = resources.slice(start, start + batchSize);
+        const results = await Promise.allSettled(batch.map(read));
+        if (operation.current !== request) return;
+        results.forEach((result, index) => {
+          if (result.status === 'fulfilled') sources.push(result.value);
+          else failed.push(batch[index]);
+        });
+      }
+      if (failed.length) {
+        const message = t(failureMessage, { count: failed.length, name: formatResourceTitle(failed[0]) });
+        if (sources.length) toast.warning(message);
+        else toast.error(message);
+      }
+      if (sources.length) open?.(sources);
+    }
     try {
       if (route === 'hls') {
-        const sources: HlsWorkspaceSource[] = [];
-        const failed: EmbeddedBrowserCapturedResource[] = [];
-        // Read a bounded number of playlists per tab and keep their visible order.
-        const batchSize = 4;
-        for (let start = 0; start < resources.length; start += batchSize) {
-          const batch = resources.slice(start, start + batchSize);
-          const results = await Promise.allSettled(batch.map(analyzeHlsResource));
-          if (operation.current !== request) return;
-          results.forEach((result, index) => {
-            const resource = batch[index];
-            if (result.status === 'fulfilled') sources.push({ resource, ...result.value, selection: selections.get(resource.id) });
-            else failed.push(resource);
-          });
-        }
-        if (failed.length) {
-          const message = t('capture.bulk.hlsReadFailed', { count: failed.length, name: formatResourceTitle(failed[0]) });
-          if (sources.length) toast.warning(message);
-          else toast.error(message);
-        }
-        if (sources.length) actions.onOpenHlsDownloadWorkspace?.(sources);
+        await sendPlaylists(
+          async resource => ({ resource, ...await analyzeHlsResource(resource), selection: selections.get(resource.id) }),
+          actions.onOpenHlsDownloadWorkspace, 'capture.bulk.hlsReadFailed',
+        );
       } else {
-        const single = resources[0];
-        const { manifest, plan } = await analyzeMpdResource(single);
-        if (operation.current === request) actions.onOpenMpdDownloadWorkspace?.(single, manifest, plan);
+        await sendPlaylists(
+          async resource => ({ resource, ...await analyzeMpdResource(resource) }),
+          actions.onOpenMpdDownloadWorkspace, 'capture.bulk.mpdReadFailed',
+        );
       }
     } catch {
       if (operation.current === request) toast.error(t(route === 'hls' ? 'capture.manifest.hlsAnalyzeFailed' : 'capture.manifest.mpdAnalyzeFailed'));

@@ -190,6 +190,7 @@ type EmbeddedBrowserMainIpcHandlers = {
   setBounds: (sender: Electron.WebContents, bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => void | Promise<void>
   stagePageDrag: (sender: Electron.WebContents, input: EmbeddedBrowserStagePageDragRequest) => Promise<EmbeddedBrowserStagedPageDragFile[]>
   setCaptureFeature: (tabId: string, feature: CaptureFeature, enabled: boolean) => Promise<unknown>
+  reloadWithDeepSearch: (tabId: string, url: string) => Promise<unknown>
   startCapturedResources: (tabId: string) => unknown
   startDeepResourceCapture: (tabId: string) => Promise<unknown>
   stopCapturedResources: (tabId: string) => unknown
@@ -310,6 +311,9 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
     return handlers.setCaptureFeature(tabId, feature, enabled)
   })
   tabRequest('embedded-browser:resource:start', (_event, tabId: string) => handlers.startCapturedResources(tabId))
+  tabRequest('embedded-browser:resource:reload-deep-search', (_event, tabId: string, url: string) => (
+    typeof url === 'string' ? handlers.reloadWithDeepSearch(tabId, url) : 'unavailable'
+  ))
   tabRequest('embedded-browser:resource:stop', (_event, tabId: string) => handlers.stopCapturedResources(tabId))
   tabRequest('embedded-browser:resource:clear', (_event, tabId: string) => handlers.clearCapturedResources(tabId))
   tabRequest(

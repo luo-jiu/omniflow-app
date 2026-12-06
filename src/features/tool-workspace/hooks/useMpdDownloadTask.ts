@@ -9,11 +9,13 @@ import {
 } from '@/features/embedded-browser/resources/services/embedded-browser-resource.api';
 
 import type {
+  HlsWorkspaceDestination,
   ToolWorkspaceMediaMpdRequest,
 } from '../types';
 
 export type MpdTaskStatus = {
   completedSegments?: number;
+  destination?: HlsWorkspaceDestination;
   error?: string;
   lastOutputPath?: string;
   stage?: 'preparing' | 'downloading' | 'merging' | 'saving';
@@ -22,6 +24,7 @@ export type MpdTaskStatus = {
 };
 
 type UseMpdDownloadTaskInput = {
+  destination?: HlsWorkspaceDestination;
   createOutputTargetSnapshot?: () => Promise<{
     cleanupOutputDirectory: () => Promise<void>;
     outputDirectoryPath?: string;
@@ -88,17 +91,9 @@ function formatMpdRepresentationLabel(
   return t('media.hls.track', { index: index + 1 })
 }
 
-function pickDefaultMpdRepresentation(
-  representations: ToolWorkspaceMediaMpdRequest['plan']['representations'],
-  contentType: 'audio' | 'video',
-) {
-  const candidates = representations.filter((item) => item.contentType === contentType)
-  if (!candidates.length) {
-    return null
-  }
-  return [...candidates].sort((left, right) => (
-    Number(right.bandwidth || 0) - Number(left.bandwidth || 0)
-  ))[0] || candidates[0] || null
+function pickDefaultMpdRepresentation(representations: ToolWorkspaceMediaMpdRequest['plan']['representations']) {
+  return representations.reduce<(typeof representations)[number] | null>((best, item) =>
+    !best || (item.bandwidth ?? 0) > (best.bandwidth ?? 0) ? item : best, null)
 }
 
 function deriveMpdOutputFileName(input: {
@@ -135,14 +130,15 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
   const { t, translate } = useLiveI18n();
   const {
     createOutputTargetSnapshot,
+    destination,
     mpdRequest,
     onCleanupOutputDirectory,
     onPersistOutput,
     resolveOutputDirectoryPath,
   } = input
   const [savingMpd, setSavingMpd] = React.useState(false)
-  const [selectedAudioRepresentationId, setSelectedAudioRepresentationId] = React.useState('')
-  const [selectedVideoRepresentationId, setSelectedVideoRepresentationId] = React.useState('')
+  const [audioChoice, setSelectedAudioRepresentationId] = React.useState<string>()
+  const [videoChoice, setSelectedVideoRepresentationId] = React.useState<string>()
   const [mpdTaskStatus, setMpdTaskStatus] = React.useState<MpdTaskStatus>({ state: 'idle' })
   const activeRequestIdRef = React.useRef<string>('')
   const activeRunTokenRef = React.useRef<string | null>(null)
@@ -154,24 +150,27 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     mpdRequest?.plan.representations.filter((item) => item.contentType === 'audio') || []
   ), [mpdRequest])
 
+  const requestOwnerId = String(mpdRequest?.id ?? '')
   React.useEffect(() => {
-    activeRequestIdRef.current = String(mpdRequest?.id || '')
+    activeRequestIdRef.current = requestOwnerId
     activeRunTokenRef.current = null
-    const defaultVideo = pickDefaultMpdRepresentation(mpdRequest?.plan.representations || [], 'video')
-    const defaultAudio = pickDefaultMpdRepresentation(mpdRequest?.plan.representations || [], 'audio')
-    setSelectedVideoRepresentationId(defaultVideo?.id || '')
-    setSelectedAudioRepresentationId(defaultAudio?.id || '')
+    setSelectedVideoRepresentationId(undefined)
+    setSelectedAudioRepresentationId(undefined)
     setSavingMpd(false)
     setMpdTaskStatus({ state: 'idle' })
     return () => { activeRunTokenRef.current = null }
-  }, [mpdRequest])
+  }, [requestOwnerId])
 
   const selectedVideoRepresentation = React.useMemo(() => (
-    videoRepresentations.find((item) => item.id === selectedVideoRepresentationId) || null
-  ), [selectedVideoRepresentationId, videoRepresentations])
+    videoChoice === undefined ? pickDefaultMpdRepresentation(videoRepresentations)
+      : videoRepresentations.find((item) => item.id === videoChoice) ?? null
+  ), [videoChoice, videoRepresentations])
   const selectedAudioRepresentation = React.useMemo(() => (
-    audioRepresentations.find((item) => item.id === selectedAudioRepresentationId) || null
-  ), [audioRepresentations, selectedAudioRepresentationId])
+    audioChoice === undefined ? pickDefaultMpdRepresentation(audioRepresentations)
+      : audioRepresentations.find((item) => item.id === audioChoice) ?? null
+  ), [audioChoice, audioRepresentations])
+  const selectedVideoRepresentationId = selectedVideoRepresentation?.id ?? ''
+  const selectedAudioRepresentationId = selectedAudioRepresentation?.id ?? ''
 
   const videoRepresentationOptions = React.useMemo<MpdRepresentationOption[]>(() => (
     videoRepresentations.map((representation, index) => ({
@@ -210,7 +209,6 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
       return
     }
 
-    const requestOwnerId = String(mpdRequest.id)
     const runToken = `${requestOwnerId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const isStillActive = () => (
       activeRunTokenRef.current === runToken
@@ -218,7 +216,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     )
     activeRunTokenRef.current = runToken
     setSavingMpd(true)
-    setMpdTaskStatus({ stage: 'preparing', state: 'running' })
+    setMpdTaskStatus({ destination, stage: 'preparing', state: 'running' })
 
     let outputProduced = false
     let unsubscribe: (() => void) | undefined
@@ -311,7 +309,9 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
   }, [
     Toast,
     createOutputTargetSnapshot,
+    destination,
     mpdRequest,
+    requestOwnerId,
     onCleanupOutputDirectory,
     onPersistOutput,
     resolveOutputDirectoryPath,
@@ -324,6 +324,7 @@ export function useMpdDownloadTask(input: UseMpdDownloadTaskInput) {
     audioRepresentationOptions,
     audioRepresentations,
     mpdRequest,
+    mpdTaskDestination: mpdTaskStatus.destination,
     mpdTaskStatus,
     savingMpd,
     selectedAudioRepresentation,

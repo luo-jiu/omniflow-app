@@ -6,6 +6,7 @@ export type EmbeddedBrowserExtractedResourcePayload = {
   mseReinitialized?: boolean
   base64: string
   fileName: string
+  manifestBaseUrl?: string
   mimeType?: string
   resourceKey?: string
   streamType?: 'audio' | 'video'

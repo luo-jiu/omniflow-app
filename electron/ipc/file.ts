@@ -3,6 +3,8 @@
 import { app, dialog } from 'electron';
 import fs from 'fs/promises';
 import path from 'node:path';
+import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../../src/shared/desktop-upload';
+import { workspaceLibraryId } from '../../src/shared/workspace-library-route';
 import { readLocalFilePreview } from '../service/local-file-preview';
 import { bufferedImportJobs } from '../service/embedded-browser/processing/buffered-import-jobs';
 
@@ -13,13 +15,6 @@ import {
   normalizeStagedFileName,
   resolveTempImportStagingRoot,
 } from '../service/stagedFilePolicy';
-
-interface DesktopUploadFileEntry {
-  name: string;
-  size: number;
-  localPath: string;
-  relativePath: string;
-}
 
 interface DesktopUploadPickResult {
   canceled: boolean;
@@ -329,17 +324,14 @@ async function collectFilesFromSelectedFilePaths(filePaths: string[]): Promise<D
   return files.filter((item): item is DesktopUploadFileEntry => Boolean(item)).sort(byRelativePath);
 }
 
-async function walkDirectoryFiles(
-  rootPath: string,
-  currentPath: string,
-  rootDisplayName: string,
-): Promise<DesktopUploadFileEntry[]> {
+async function walkDirectoryFiles(rootPath: string): Promise<DesktopUploadFileEntry[]> {
   interface PendingFileCandidate {
     absolutePath: string;
     name: string;
   }
 
-  const pendingDirectories: string[] = [currentPath];
+  const rootDisplayName = path.basename(rootPath);
+  const pendingDirectories: string[] = [rootPath];
   const pendingFiles: PendingFileCandidate[] = [];
 
   while (pendingDirectories.length > 0) {
@@ -386,7 +378,7 @@ async function walkDirectoryFiles(
       }
 
       const candidate = pendingFiles[workIndex];
-      const stat = await fs.stat(candidate.absolutePath).catch(() => null);
+      const stat = await fs.lstat(candidate.absolutePath).catch(() => null);
       if (!stat?.isFile()) {
         continue;
       }
@@ -413,11 +405,52 @@ async function collectFilesFromSelectedFolders(folderPaths: string[]): Promise<D
     if (!folderStat.isDirectory()) {
       continue;
     }
-    const folderName = path.basename(folderPath);
-    const files = await walkDirectoryFiles(folderPath, folderPath, folderName);
-    allFiles.push(...files);
+    for (const file of await walkDirectoryFiles(folderPath)) allFiles.push(file);
   }
   return allFiles.sort(byRelativePath);
+}
+
+interface DroppedUploadSource {
+  localPath: string;
+  type: string;
+  relativePath: string;
+}
+
+function isDroppedUploadSource(value: unknown): value is DroppedUploadSource {
+  if (!value || typeof value !== 'object') return false;
+  const source = value as Partial<DroppedUploadSource>;
+  return typeof source.localPath === 'string' && path.isAbsolute(source.localPath) && !source.localPath.includes('\0')
+    && typeof source.type === 'string' && typeof source.relativePath === 'string';
+}
+
+export function registerDroppedUploadFilesIpc(
+  contents: Electron.WebContents,
+  isTrustedFrame: (event: Electron.IpcMainInvokeEvent) => boolean,
+) {
+  contents.ipc.handle(COLLECT_DROPPED_UPLOAD_FILES, async (event, sources: unknown): Promise<DesktopUploadFileEntry[]> => {
+    if (!isTrustedFrame(event) || !workspaceLibraryId(contents.mainFrame.url)) {
+      throw new Error('Invalid upload workspace');
+    }
+    if (!Array.isArray(sources) || !sources.every(isDroppedUploadSource)) {
+      throw new TypeError('Invalid dropped files');
+    }
+    const files: DesktopUploadFileEntry[] = [];
+    for (const { localPath, type, relativePath } of sources) {
+      const name = path.basename(localPath);
+      if (shouldIgnoreSystemEntry(name)) continue;
+      const stat = await fs.lstat(localPath);
+      if (stat.isDirectory()) {
+        const children = await walkDirectoryFiles(localPath);
+        for (const child of children.sort(byRelativePath)) files.push(child);
+      } else if (stat.isFile()) {
+        const relative = normalizeRelativePath(relativePath);
+        const matchesFile = relative && !relative.split('/').some(part => part === '.' || part === '..')
+          && normalizeRelativePath(localPath).endsWith('/' + relative);
+        files.push({ name, size: stat.size, localPath, type, relativePath: matchesFile ? relative : name });
+      }
+    }
+    return files;
+  });
 }
 
 export function registerFileIpc(ipcMain: Electron.IpcMain) {

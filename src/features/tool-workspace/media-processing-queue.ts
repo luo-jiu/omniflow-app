@@ -1,8 +1,8 @@
 import { useReducer, type Dispatch } from 'react';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import type { DraggedLibraryNode } from '@/features/file-transfer/model/library-tree-drag';
-import { resolveNodeFileIdentity } from '@/features/file-identity';
-import { buildFileFullName, splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
+import { libraryMediaFormat } from '@/features/media-tools/library-media-format';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
 import type { MediaProcessingInput } from './media-processing-input';
 
 type LibraryInput = Extract<MediaProcessingInput, { source: 'library' }> & {
@@ -15,7 +15,7 @@ export type QueueInput = Extract<MediaProcessingInput, { source: 'capture' }> | 
 export type QueueEntry = { id: string; input: QueueInput; checked: boolean; completed?: boolean };
 
 type QueueAction =
-  | { type: 'add'; inputs: QueueInput[] }
+  | { type: 'add'; inputs: QueueInput[]; selectOnly?: boolean }
   | { type: 'remove' | 'toggle'; id: string }
   | { type: 'toggle-all' | 'clear-completed' }
   | { type: 'mark-completed'; inputs: QueueInput[]; completed: boolean };
@@ -30,12 +30,9 @@ export function libraryInputs(nodes: readonly DraggedLibraryNode[]): LibraryInpu
   return nodes.flatMap(node => {
     if (node.type !== 'file') return [];
     const name = buildFileFullName(node.name, node.ext);
-    const ext = (node.ext || splitFileBaseNameAndExt(name).ext).replace(/^\./, '').toLowerCase();
-    if (['m3u', 'm3u8', 'mpd'].includes(ext) || /mpegurl|dash\+xml/i.test(node.mimeType || '')) return [];
-    const { previewKind } = resolveNodeFileIdentity({ ...node, ext });
-    const role = previewKind === 'other' && ['aif', 'aiff', 'wma', 'weba'].includes(ext) ? 'audio' : previewKind;
-    if (role !== 'audio' && role !== 'video') return [];
-    return [{ source: 'library', nodeId: node.id, libraryId: node.libraryId, name, role, ext,
+    const format = libraryMediaFormat(node);
+    if (!format) return [];
+    return [{ source: 'library', nodeId: node.id, libraryId: node.libraryId, name, ...format,
       fileSize: node.fileSize, mimeType: node.mimeType, parentBuiltInType: node.parentBuiltInType }];
   });
 }
@@ -43,7 +40,7 @@ export function libraryInputs(nodes: readonly DraggedLibraryNode[]): LibraryInpu
 export function mediaQueueReducer(entries: QueueEntry[], action: QueueAction): QueueEntry[] {
   switch (action.type) {
     case 'add': {
-      const next = new Map(entries.map(entry => [entry.id, entry]));
+      const next = new Map(entries.map(entry => [entry.id, action.selectOnly && entry.checked ? { ...entry, checked: false } : entry]));
       for (const input of action.inputs) {
         const id = JSON.stringify(input.source === 'capture'
           ? [input.source, input.resource.tabId, input.resource.id]

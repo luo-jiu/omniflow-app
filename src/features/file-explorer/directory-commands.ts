@@ -1,5 +1,6 @@
 import { DEFAULT_LOCALE, getTranslator, type MessageKey } from '@/shared/i18n';
 import { HostCommandRegistry } from '@/features/extensions/host-command-registry';
+import { libraryMediaFormat } from '@/features/media-tools/library-media-format';
 
 export type DirectoryCommandLocation = 'root' | 'folder' | 'file';
 const definitions = [
@@ -64,35 +65,11 @@ directoryCommands.registerBatch('omniflow', Object.values(DIRECTORY_MENU_COMMAND
   run: context => context.dispatch(item.key),
 })));
 
-function normalizeExt(ext?: string | null): string {
-  return String(ext || '').trim().toLowerCase().replace(/^\./, '');
-}
-
 export function isDirectoryMediaFile(node: any): boolean {
-  const mimeType = String(node?.mimeType || '').toLowerCase();
-  if (mimeType.startsWith('audio/') || mimeType.startsWith('video/')) {
-    return true;
-  }
-  const ext = normalizeExt(node?.ext || node?.data?.rawExt);
-  return [
-    'aac',
-    'aiff',
-    'avi',
-    'flac',
-    'flv',
-    'm4a',
-    'm4v',
-    'mkv',
-    'mov',
-    'mp3',
-    'mp4',
-    'ogg',
-    'opus',
-    'ts',
-    'wav',
-    'weba',
-    'webm',
-    'wma',
-    'wmv',
-  ].includes(ext);
+  return !!node && !!libraryMediaFormat({
+    name: node.data?.rawName || node.name,
+    ext: node.data?.rawExt || node.ext,
+    mimeType: node.mimeType,
+    parentBuiltInType: node.data?.parentBuiltInType,
+  });
 }

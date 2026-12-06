@@ -1,5 +1,5 @@
 import { useI18n } from '@/shared/i18n/react';
-import { formatBytes, formatCaptureProcessingError } from '../model/embedded-browser-resource-display';
+import { formatBufferedBytes, formatCaptureProcessingError } from '../model/embedded-browser-resource-display';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import React from 'react';
 import { useEmbeddedBrowserCatchToolkit } from '../hooks/useEmbeddedBrowserCatchToolkit';
@@ -53,8 +53,15 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
   const [confirmClear, setConfirmClear] = React.useState(false);
   React.useEffect(() => { setConfirmClear(false); }, [tabId, active]);
   const sections = React.useMemo(() => createEmbeddedBrowserResourceSections(resources), [resources]);
-  const capturedBytes = Math.max(state.capturedMediaSizeBytes, resources.reduce((sum, track) => sum + (track.contentLength || 0), 0));
+  const hasWriteFailure = resources.some(track => track.mseWriteFailure);
+  const complete = state.isCaptureComplete && !resources.some(track => track.mseComplete === false);
+  const trackBytes = resources.reduce((sum, track) => sum + (track.contentLength || 0), 0);
+  const capturedBytes = hasWriteFailure ? trackBytes : Math.max(state.capturedMediaSizeBytes, trackBytes);
   const hasBytes = capturedBytes > 0;
+  const hasBuffer = hasBytes || hasWriteFailure;
+  const hasSavableBytes = hasWriteFailure
+    ? resources.some(track => !track.mseWriteFailure && track.contentLength)
+    : hasBytes;
   const runAction = async (action: 'restart' | 'clear') => {
     setConfirmClear(false);
     const restart = action === 'restart';
@@ -102,19 +109,21 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
         || t(clear ? 'capture.toolkit.clearFailed' : 'capture.toolkit.applyFailed'));
     }
   }
-  const status = state.isCaptureComplete ? 'capture.toolkit.complete'
+  const status = hasWriteFailure ? 'capture.toolkit.captureWriteError'
+    : complete ? 'capture.toolkit.complete'
+    : !active && !resources.length && !hasBuffer ? 'capture.toolkit.noTracks'
     : !active ? 'capture.toolkit.stopped'
     : hasBytes ? 'capture.toolkit.capturing' : 'capture.toolkit.empty';
 
   return (
     <section className="resource-toolkit-card">
-      <header className={`resource-toolkit-summary ${state.isCaptureComplete ? 'is-complete' : ''}`}>
+      <header className={`resource-toolkit-summary ${hasWriteFailure ? 'is-failed' : complete ? 'is-complete' : ''}`}>
         <div className="resource-toolkit-status">
-          <span aria-hidden="true" className={`resource-toolkit-status-dot ${active && hasBytes ? 'is-recording' : ''}`} />
+          <span aria-hidden="true" className={`resource-toolkit-status-dot ${active && hasBytes && !hasWriteFailure ? 'is-recording' : ''}`} />
           {t(status)}
         </div>
-        {hasBytes && <div className="resource-toolkit-metrics">
-          <strong>{formatBytes(capturedBytes, locale)}</strong>
+        {hasBuffer && <div className="resource-toolkit-metrics">
+          <strong>{formatBufferedBytes(capturedBytes, locale)}</strong>
           <span>{t('capture.toolkit.streamCount', { count: resources.length || state.streamCount })}</span>
         </div>}
         {state.currentFileName && <div className="resource-toolkit-meta-value" title={state.currentFileName}>{state.currentFileName}</div>}
@@ -124,7 +133,7 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
       {sections.map(section => <CapturedBufferTrackGroup key={section.items[0]?.mseGroupId || section.key} section={section}
         lastSegmentOnly={state.trimExtraMediaHeaders} disabled={disabled || loading || Boolean(librarySaveBusy)}
         onSave={(track, audio) => void save(track, audio)} onSaveToLibrary={onSaveToLibrary} />)}
-      {hasBytes && !librarySaveBusy && <p className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</p>}
+      {hasSavableBytes && !librarySaveBusy && <p className="resource-buffer-lifetime">{t('capture.panel.saveBeforeLeaving')}</p>}
 
       <section className="resource-toolkit-player">
         <h4>{t('capture.toolkit.playback')}</h4>
@@ -214,13 +223,13 @@ const EmbeddedBrowserCatchToolkitCard: React.FC<EmbeddedBrowserCatchToolkitCardP
       </details>
       <div className="resource-toolkit-cleanup">
         <div className="resource-toolkit-primary-actions">
-          <button type="button" className="resource-list-select" disabled={disabled || loading || librarySaveBusy || !hasBytes}
+          <button type="button" className="resource-list-select" disabled={disabled || loading || librarySaveBusy || !hasBuffer}
             onClick={() => setConfirmClear(true)}>{t('capture.toolkit.clearCache')}</button>
         </div>
         {confirmClear && <div role="group" className="resource-toolkit-confirm">
           <p>{t('capture.toolkit.discardBuffered')}</p>
           <button type="button" className="resource-card-btn" onClick={() => setConfirmClear(false)}>{t('common.cancel')}</button>
-          <button type="button" className="resource-card-btn" disabled={disabled || loading || librarySaveBusy || !hasBytes}
+          <button type="button" className="resource-card-btn" disabled={disabled || loading || librarySaveBusy || !hasBuffer}
             onClick={() => void runAction('clear')}>{t('capture.toolkit.clearCache')}</button>
         </div>}
       </div>

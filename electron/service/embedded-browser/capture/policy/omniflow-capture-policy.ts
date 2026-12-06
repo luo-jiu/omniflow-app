@@ -1,4 +1,5 @@
 import type { CapturedResourceKind } from '../../contracts/captured-resource'
+import { parseCaptureTypeRule } from '../../contracts/capture-type-rule'
 import {
   classifyResource,
   type NetworkResourceClassification,
@@ -8,6 +9,8 @@ import {
   CAT_CATCH_DEFAULT_EXTENSION_RULES,
   CAT_CATCH_DEFAULT_MIME_RULES,
   compileCatCatchRules,
+  checkCatCatchSize,
+  type CompiledCatCatchSizedRule,
   type CatCatchCompiledRules,
   type CatCatchExtensionRule,
   type CatCatchMimeRule,
@@ -30,6 +33,8 @@ export type OmniFlowNetworkResourceClassification = Omit<
 }
 
 export type OmniFlowResourceSignalInput = {
+  size?: number
+  browserMediaDestination?: 'audio' | 'video' | 'media'
   declaredKind?: string
   extension?: string
   mimeType?: string
@@ -54,6 +59,7 @@ export type OmniFlowCaptureSettings = {
 }
 
 export type CompiledOmniFlowCaptureSettings = {
+  matchesSize(input: OmniFlowResourceSignalInput): boolean
   allowsProductResource(input: OmniFlowResourceSignalInput): boolean
   allowsResourceUrl(input: { pageUrl?: string; url: string }): boolean
   rules: CatCatchCompiledRules
@@ -61,7 +67,7 @@ export type CompiledOmniFlowCaptureSettings = {
 
 export type OmniFlowProductCapturePolicy = Pick<
   CompiledOmniFlowCaptureSettings,
-  'allowsProductResource' | 'allowsResourceUrl'
+  'allowsProductResource' | 'allowsResourceUrl' | 'matchesSize'
 >
 
 const imageExtensions = new Set([
@@ -73,6 +79,9 @@ const subtitleExtensions = new Set([
   'webvtt', 'yrc',
 ])
 const keyExtensions = new Set(['base64key', 'key'])
+const genericMediaMimeTypes = new Set(['', 'application/octet-stream', 'binary/octet-stream',
+  'application/binary', 'application/x-binary', 'application/force-download', 'application/download',
+  'application/x-download', 'application/unknown', 'application/x-unknown'])
 const manifestExtensions = new Set(['m3u', 'm3u8', 'mpd'])
 const mediaExtensions = new Set(
   CAT_CATCH_DEFAULT_EXTENSION_RULES
@@ -213,8 +222,20 @@ function resolveGroupedUrl(match: RegExpExecArray, originalUrl: string) {
 export function compileOmniFlowCaptureSettings(
   input: OmniFlowCaptureSettings,
 ): CompiledOmniFlowCaptureSettings {
-  const extensions = new Set((input.extensions || []).map(normalizeExtension).filter(Boolean))
-  const mimeTypes = new Set((input.mimeTypes || []).map(normalizeMimeType).filter(Boolean))
+  const conditions = new Map<string, CompiledCatCatchSizedRule>()
+  function readTypes(values: readonly string[], normalize: (value: string) => string) {
+    const names = new Set<string>()
+    for (const value of values) {
+      const rule = parseCaptureTypeRule(value)
+      if (!rule) continue
+      const name = normalize(rule.name)
+      names.add(name)
+      if (rule.condition) conditions.set(name, rule.condition)
+    }
+    return names
+  }
+  const extensions = readTypes(input.extensions || [], normalizeExtension)
+  const mimeTypes = readTypes(input.mimeTypes || [], normalizeMimeType)
   const domainBlacklist = Array.from(new Set(
     (input.domainBlacklist || []).map(normalizeDomain).filter(Boolean),
   ))
@@ -223,10 +244,31 @@ export function compileOmniFlowCaptureSettings(
   ))
 
   return {
+    matchesSize(resource) {
+      const size = resource.size
+      // Running cache tracks report bytes buffered so far, not the file's size.
+      if (!conditions.size || size === undefined || resource.resourceType === 'mse-stream') return true
+      const extension = normalizeExtension(resource.extension) || parseUrlFile(resource.url).extension
+      const mime = normalizeMimeType(resource.mimeType)
+      const rules = [conditions.get(extension), conditions.get(mime), conditions.get(mime.split('/')[0] + '/*')]
+      if (resource.browserMediaDestination && genericMediaMimeTypes.has(mime)) {
+        const dest = resource.browserMediaDestination
+        if (dest === 'audio' || dest === 'video') rules.push(conditions.get(dest + '/*'))
+        if (dest === 'media' && !extension && mimeTypes.has('audio/*') && mimeTypes.has('video/*')) {
+          const candidates = [conditions.get('audio/*'), conditions.get('video/*')]
+          if (candidates.every(rule => rule && !checkCatCatchSize(size, rule))) return false
+        }
+      }
+      return rules.every(rule => !rule || checkCatCatchSize(size, rule))
+    },
     allowsProductResource(resource) {
       const parsedFile = parseUrlFile(resource.url)
       const extension = normalizeExtension(resource.extension) || parsedFile.extension
       const mimeType = normalizeMimeType(resource.mimeType)
+      if (!extension && resource.browserMediaDestination && genericMediaMimeTypes.has(mimeType)) {
+        const dest = resource.browserMediaDestination
+        if (dest === 'media' ? mimeTypes.has('audio/*') && mimeTypes.has('video/*') : mimeTypes.has(dest + '/*')) return true
+      }
       if (extension && extensions.has(extension)) return true
       if (mimeType && Array.from(mimeTypes).some(pattern => matchesMimePattern(mimeType, pattern))) {
         return true
@@ -271,11 +313,14 @@ export function classifyOmniFlowOnlyResource(
  * only fill product-owned resource kinds and never bypass a regex blacklist.
  */
 export function classifyOmniFlowNetworkResource(
-  input: NetworkResourceInput,
+  input: NetworkResourceInput & Pick<OmniFlowResourceSignalInput, 'browserMediaDestination'>,
   rules: CatCatchCompiledRules,
   productPolicy?: OmniFlowProductCapturePolicy,
 ): OmniFlowNetworkResourceClassification {
   const upstream = classifyResource(input, rules, productPolicy ? resolveGroupedUrl : undefined)
+  if (input.stage === 'response' && productPolicy && !productPolicy.matchesSize({
+    ...input, extension: upstream.reason === 'content-disposition' ? upstream.extension : undefined,
+  })) return { decision: 'reject', reason: 'capture-filter', url: input.url }
   if (upstream.decision === 'capture') {
     if (productPolicy && upstream.url !== input.url
       && (!productPolicy.allowsResourceUrl({ url: upstream.url })
@@ -284,6 +329,10 @@ export function classifyOmniFlowNetworkResource(
     }
     if (upstream.reason === 'resource-type' && productPolicy && !productPolicy.allowsProductResource(input)) {
       return { decision: 'ignore', reason: 'capture-filter', url: input.url }
+    }
+    if (input.browserMediaDestination && genericMediaMimeTypes.has(normalizeMimeType(input.mimeType))
+      && !parseUrlFile(input.url).extension && (upstream.reason === 'resource-type' || upstream.reason === 'mime-type')) {
+      return { ...upstream, kind: 'media', extension: undefined }
     }
     if (upstream.kind === 'other' || upstream.reason === 'mime-type') {
       // Acceptance follows Cat Catch's extension-first rules. Determine the display kind
@@ -338,6 +387,7 @@ export function classifyConfiguredProbeResource(
   pageOrigin: string | null,
 ): OmniFlowResourceSignalInput | null {
   if (!settings.allowsResourceUrl({ url: input.url, pageUrl: pageOrigin ?? undefined })) return null
+  if (!settings.matchesSize(input)) return null
   const request = classifyOmniFlowNetworkResource({ stage: 'request', url: input.url }, settings.rules, settings)
   if (request.decision === 'reject') return null
   if (request.decision === 'capture') {

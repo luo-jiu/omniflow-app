@@ -20,6 +20,26 @@ afterEach(() => {
 })
 
 describe('EmbeddedBrowserCaptureSettingsStore', () => {
+  it('reloads byte thresholds alongside legacy MIME parameters and unrestricted types', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'omniflow-sized-rules-'))
+    temporaryDirectories.push(directory)
+    const storePath = path.join(directory, 'capture-rules.json')
+    const store = new EmbeddedBrowserCaptureSettingsStore({ storePath })
+    store.update({ ...store.list(), extensions: ['.mp4 >= 2 KB', 'png'],
+      mimeTypes: ['video/mp4; codecs="avc1"', 'video/* >= 1 KB', 'audio/* >= 512 B'] })
+    const policy = compileOmniFlowCaptureSettings(new EmbeddedBrowserCaptureSettingsStore({ storePath }).list())
+    const video = { url: 'https://fixture.test/movie.mp4', mimeType: 'video/mp4' }
+    expect(policy.matchesSize({ ...video, size: 2047 })).toBe(false)
+    expect(policy.matchesSize({ ...video, size: 2048 })).toBe(true)
+    expect(policy.allowsProductResource({ url: 'https://fixture.test/image.png' })).toBe(true)
+    const legacy = compileOmniFlowCaptureSettings({ ...store.list(), extensions: [], mimeTypes: ['video/mp4; codecs="avc1"'] })
+    expect(legacy.allowsProductResource({ url: 'https://fixture.test/opaque', mimeType: 'video/mp4' })).toBe(true)
+    const media = { url: 'https://fixture.test/opaque', mimeType: 'application/octet-stream', browserMediaDestination: 'media' as const }
+    expect(policy.matchesSize({ ...media, size: 511 })).toBe(false)
+    expect(policy.matchesSize({ ...media, size: 512 })).toBe(true)
+    expect(policy.matchesSize(media)).toBe(true)
+  })
+
   it('keeps the last saved settings after a failed update or reset and allows a retry', () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'omniflow-capture-settings-'))
     temporaryDirectories.push(directory)

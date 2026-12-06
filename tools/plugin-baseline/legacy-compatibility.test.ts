@@ -31,7 +31,10 @@ afterEach(() => {
 describe('pre-plugin compatibility fixtures', () => {
   it('keeps the saved theme and tool order', () => {
     expect(parseUserPreferencesFromExt(fixture.themeExt).theme).toBe('dark');
-    expect(normalizeToolWorkspaceLayout(fixture.layout)).toEqual(fixture.layout);
+    expect(normalizeToolWorkspaceLayout(fixture.layout)).toEqual({
+      navWidth: fixture.layout.navWidth,
+      toolOrder: ['qqmusic-lyrics', 'subtitle-translation', 'ai-services', 'media-processing'],
+    });
   });
 
   it('restores saved subtitle contents without reviving an in-flight translation', () => {

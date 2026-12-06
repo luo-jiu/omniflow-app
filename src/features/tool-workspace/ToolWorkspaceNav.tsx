@@ -17,6 +17,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Tooltip } from '@douyinfe/semi-ui';
+import { useI18n } from '@/shared/i18n/react';
 import { toolRegistry } from './tool-registry';
 import type { ToolContribution } from './tool-contribution.types';
 import { mergeVisibleToolOrder, projectAvailableToolOrder } from './tool-workspace.layout';
@@ -53,6 +54,8 @@ const SortableToolItem: React.FC<SortableToolItemProps> = ({
   item,
   onSelect,
 }) => {
+  const { t } = useI18n();
+  const title = item.titleKey ? t(item.titleKey) : item.title;
   const {
     attributes,
     isDragging,
@@ -74,14 +77,14 @@ const SortableToolItem: React.FC<SortableToolItemProps> = ({
     >
       <button
         type="button"
-        aria-label={item.title}
+        aria-label={title}
         aria-current={active ? 'page' : undefined}
         className="tool-card-action"
         onClick={onSelect}
       >
         <span className="tool-card-title">
           <Tooltip
-            content={item.title}
+            content={title}
             position="right"
             showArrow={false}
             style={COLLAPSED_TOOLTIP_STYLE}
@@ -90,14 +93,14 @@ const SortableToolItem: React.FC<SortableToolItemProps> = ({
           >
             <span className="tool-card-icon" aria-hidden="true">{item.icon}</span>
           </Tooltip>
-          <span className="tool-card-label">{item.title}</span>
+          <span className="tool-card-label">{title}</span>
         </span>
       </button>
       <button
         type="button"
-        aria-label={`调整${item.title}顺序`}
+        aria-label={t('media.nav.reorderTool', { title })}
         className="tool-card-handle"
-        title={`拖动调整${item.title}顺序`}
+        title={t('media.nav.dragTool', { title })}
         {...attributes}
         {...listeners}
       >

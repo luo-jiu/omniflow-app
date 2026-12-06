@@ -29,7 +29,7 @@
 
 ## 与 Agent 产物上传的边界
 
-- 上传中心只管理普通本地文件路径上传，包括 `UploadManager.defaultExecutor` 和直接调用 `uploadLocalPathAndCreateNode` 的保存入口。
+- 本模块管理普通本地文件路径上传，包括 `UploadManager.defaultExecutor` 和直接调用 `uploadLocalPathAndCreateNode` 的保存入口。资料库左下角的「上传中心」还提供复制和存储迁移列表，这两类任务的进度由服务端提供，见[上传工作区与传输任务](../../../docs/transfer-center-architecture.md)。
 - `media.extractAudio` 生成的 sealed artifact 不进入 UploadManager 队列，也不调用 `runDirectUpload`。它通过唯一的 `agent:media:artifact:upload` IPC 交给 Electron main，由 `electron/service/agent/agent-media-artifact-upload.ts` 全程持有账号复验、init、sign、最多 4 路 PUT、complete、reconcile 和 abort。
 - Renderer 只能提交 artifact ID、认证凭据和 execution / owner 身份；上传目标来自 main 冻结的 `executionInput`。artifact 物理路径、签名 URL、upload session、part 和 ETag 不得进入上传中心状态或通用 `UploadTaskInput.filePath`。
 - Agent 上传使用 `committed / uncommitted / commit_unknown` 三态以及 main-only 一次性 fallback grant；这些结算语义不并入 UploadTask 状态机，避免上传中心和 Agent Broker 出现双 owner。

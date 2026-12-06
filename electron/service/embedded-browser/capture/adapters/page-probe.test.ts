@@ -29,6 +29,24 @@ describe('network.probe-store-handoff', () => {
     expect(adapter.captureDocumentTiming(observed).decision).toBe('stale-binding')
   })
 
+  it('projects UMP progress only for the owning buffered track and waits for its disk writes', () => {
+    const store = new ResourceStateStore()
+    const binding = store.registerTab({ tabId: 'ump', webContentsId: 31, pageUrl: 'https://page.test' })!.binding
+    store.setCaptureMode('ump', 'buffered')
+    const adapter = new PageProbeCaptureAdapter({ binding, store, emitChange: () => {} })
+    const payload = { url: 'mse://capturing/ump-track', resourceKey: 'mse-stream:ump-track', resourceType: 'mse-stream',
+      mimeType: 'video/mp4', contentLength: 300, mseComplete: false, ump: { itag: 137, received: 1, total: 2 } }
+    const first = adapter.capture(payload).resource!
+    expect(first.ump).toMatchObject({ received: 1, total: 2 })
+    store.updateMseWrite('ump', first.id, 'pending')
+    const complete = { ...payload, mseComplete: true, ump: { ...payload.ump, received: 2 } }
+    expect(adapter.capture(complete).resource).toMatchObject({ mseComplete: false, ump: { received: 2 } })
+    store.updateMseWrite('ump', first.id, 'committed')
+    expect(store.getOwnedResource('ump', first.id)?.mseComplete).toBe(true)
+    store.commitNavigation({ binding, pageUrl: 'https://page.test/next' })
+    expect(adapter.capture(complete).decision).toBe('stale-binding')
+  })
+
   it('upserts stable probe resources only for the bound deep-capture document', () => {
     const changes: ResourceStateChange[] = []
     let resourceIndex = 0

@@ -35,7 +35,6 @@ describe('tool workspace layout', () => {
       'subtitle-translation',
       'ai-services',
       'qqmusic-lyrics',
-      'media-file-processing',
     ]);
   });
 
@@ -51,7 +50,6 @@ describe('tool workspace layout', () => {
         'ai-services',
         'qqmusic-lyrics',
         'subtitle-translation',
-        'media-file-processing',
         'media-processing',
       ],
     });
@@ -65,5 +63,11 @@ describe('tool workspace layout', () => {
   it('migrates the legacy icon-only width without changing current custom widths', () => {
     expect(normalizeToolWorkspaceLayout({ navWidth: 58 }, 1).navWidth).toBe(MIN_TOOL_NAV_WIDTH);
     expect(normalizeToolWorkspaceLayout({ navWidth: 58 }, 2).navWidth).toBe(58);
+  });
+
+  it('keeps the earliest saved media slot while merging both legacy tools', () => {
+    expect(normalizeToolOrder(['example.a', 'media-file-processing', 'example.b', 'media-processing'])).toEqual([
+      'example.a', 'media-processing', 'example.b', 'ai-services', 'qqmusic-lyrics', 'subtitle-translation',
+    ]);
   });
 });

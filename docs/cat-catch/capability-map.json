@@ -805,7 +805,7 @@
       "currentImplementationRefs": [
         "electron/service/embedded-browser/processing/mse-spool.ts#MseSpoolStore",
         "electron/service/embeddedBrowserMainController.ts#clearEmbeddedBrowserMseSpoolFiles",
-        "electron/service/embeddedBrowserMainController.ts#appendEmbeddedBrowserMseSpoolChunk"
+        "electron/service/embedded-browser/capture/adapters/mse-main-relay.ts#queueMseTrackFlush"
       ],
       "targetRefs": [
         "electron/service/embedded-browser/processing/mse-spool.ts#MseSpoolStore"

@@ -1,7 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toDroppedUploadCandidate } from './desktop-upload-picker.api';
+import { collectDroppedUploadCandidates, toDroppedUploadCandidate } from './desktop-upload-picker.api';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('preserves nested destinations and leaf file names for mixed folder and file drops', async () => {
+  const roots = [new File([], 'Album'), new File(['notes'], 'notes.txt')];
+  const collectDroppedUploadFiles = vi.fn().mockResolvedValue([
+    { name: 'cover.jpg', size: 123, relativePath: 'Album/art/cover.jpg', localPath: '/tmp/Album/art/cover.jpg' },
+    { name: 'notes.txt', size: 5, type: 'text/plain', relativePath: 'notes.txt', localPath: '/tmp/notes.txt' },
+  ]);
+  vi.stubGlobal('window', { electronAPI: { collectDroppedUploadFiles } });
+
+  await expect(collectDroppedUploadCandidates(roots)).resolves.toEqual([
+    { relativePath: 'Album/art/cover.jpg', file: { name: 'cover.jpg', path: '/tmp/Album/art/cover.jpg', size: 123, type: '' } },
+    { relativePath: 'notes.txt', file: { name: 'notes.txt', path: '/tmp/notes.txt', size: 5, type: 'text/plain' } },
+  ]);
+  expect(collectDroppedUploadFiles).toHaveBeenCalledWith(roots);
+});
 
 describe('toDroppedUploadCandidate', () => {
   it('carries the native path and preserves upload metadata for a dropped file', () => {

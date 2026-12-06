@@ -22,9 +22,8 @@ import {
 import { isDisposingLibraryWorkspace } from '@/features/workspace-resource-release';
 import ToolWorkspaceNav from './ToolWorkspaceNav';
 import type {
-  ToolWorkspaceLibraryMediaRequest,
   HlsWorkspaceSelection,
-  ToolWorkspaceMediaMpdRequest,
+  MpdWorkspaceSelection,
   ToolWorkspaceMediaMode,
   ToolWorkspaceMediaRequest,
   ToolWorkspaceState,
@@ -48,12 +47,14 @@ const TOOL_NAV_KEYBOARD_STEP = 8;
 
 const emptyHlsWorkspace: HlsWorkspaceSelection = { hlsRequests: [], activeHlsKey: null, onSelectHls: () => {}, onRemoveHls: () => {} };
 
+const emptyMpdWorkspace: MpdWorkspaceSelection = { mpdRequests: [], activeMpdKey: null, onSelectMpd: () => {}, onRemoveMpd: () => {} };
+
 export type ToolWorkspaceProps = {
   visible?: boolean;
   hlsWorkspace?: HlsWorkspaceSelection;
+  mpdWorkspace?: MpdWorkspaceSelection;
   mediaQueue: MediaProcessingQueue;
   libraryId: number;
-  libraryMediaProcessingRequest?: ToolWorkspaceLibraryMediaRequest | null;
   rootNodeId: number | null;
   selectedTreeNode: SelectedTreeNode | null;
   selectedNodeIds?: number[];
@@ -65,8 +66,8 @@ export type ToolWorkspaceProps = {
 const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   visible = true,
   hlsWorkspace = emptyHlsWorkspace,
+  mpdWorkspace = emptyMpdWorkspace,
   libraryId,
-  libraryMediaProcessingRequest = null,
   mediaProcessingRequest = null,
   mediaQueue,
   onRefreshDirectory,
@@ -80,9 +81,7 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const [workspaceState, setWorkspaceState] = React.useState<ToolWorkspaceState>(() => (
     loadToolWorkspaceState(libraryId)
   ));
-  const [mediaProcessingMpdRequest, setMediaProcessingMpdRequest] = React.useState<ToolWorkspaceMediaMpdRequest | null>(null);
   const [mediaProcessingMode, setMediaProcessingMode] = React.useState<ToolWorkspaceMediaMode>('resources');
-  const [libraryMediaRequest, setLibraryMediaRequest] = React.useState<ToolWorkspaceLibraryMediaRequest | null>(libraryMediaProcessingRequest);
   const [isToolNavResizing, setIsToolNavResizing] = React.useState(false);
   const [toolNavWidth, setToolNavWidth] = React.useState(layout.navWidth);
   const initializedLibraryIdRef = React.useRef(libraryId);
@@ -106,12 +105,9 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const contributions = React.useSyncExternalStore(toolRegistry.subscribe, toolRegistry.getSnapshot);
   const ActiveTool = contributions.find(tool => tool.id === activeToolId)?.View;
   const MediaTool = contributions.find(tool => tool.id === 'media-processing')?.View;
-  const LibraryMediaTool = contributions.find(tool => tool.id === 'media-file-processing')?.View;
-  const [captureVisited, setCaptureVisited] = React.useState(false);
-  const [libraryMediaVisited, setLibraryMediaVisited] = React.useState(false);
+  const [mediaVisited, setMediaVisited] = React.useState(false);
   React.useLayoutEffect(() => {
-    if (activeToolId === 'media-processing') setCaptureVisited(true);
-    if (activeToolId === 'media-file-processing') setLibraryMediaVisited(true);
+    if (activeToolId === 'media-processing') setMediaVisited(true);
   }, [activeToolId]);
   const patchDraft = React.useCallback((updater: (current: typeof draft) => typeof draft) => {
     setWorkspaceState((current) => ({
@@ -140,7 +136,6 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
       return;
     }
     initializedLibraryIdRef.current = libraryId;
-    setLibraryMediaRequest(null);
     subtitleTranslation.resetState();
     setWorkspaceState(loadToolWorkspaceState(libraryId));
   }, [libraryId, subtitleTranslation]);
@@ -156,30 +151,12 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     if (!mediaProcessingRequest) {
       return;
     }
-    if (mediaProcessingRequest.kind === 'resources') {
-      setMediaProcessingMode('resources');
-    } else if (mediaProcessingRequest.kind === 'hls-download') {
-      setMediaProcessingMode('hls-download');
-    } else if (mediaProcessingRequest.kind === 'mpd-download') {
-      setMediaProcessingMpdRequest(mediaProcessingRequest);
-      setMediaProcessingMode('mpd-download');
-    }
+    setMediaProcessingMode(mediaProcessingRequest.kind);
     setWorkspaceState((current) => ({
       ...current,
       activeToolId: 'media-processing',
     }));
   }, [mediaProcessingRequest]);
-
-  React.useEffect(() => {
-    if (!libraryMediaProcessingRequest) {
-      return;
-    }
-    setLibraryMediaRequest(libraryMediaProcessingRequest);
-    setWorkspaceState((current) => ({
-      ...current,
-      activeToolId: 'media-file-processing',
-    }));
-  }, [libraryMediaProcessingRequest]);
 
   const openTool = React.useCallback((toolId: ToolWorkspaceState['activeToolId']) => {
     try {
@@ -337,8 +314,8 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
 
   const context = {
     libraryId, rootNodeId, selectedTreeNode, selectedNodeIds, pluginCommandRequest, onRefreshDirectory, subtitleTranslation,
-    onClearMpd: () => setMediaProcessingMpdRequest(null), mediaProcessingMode, mediaProcessingMpdRequest, mediaQueue, setMediaProcessingMode, libraryMediaRequest,
-    hlsRequests: hlsWorkspace.hlsRequests, activeHlsKey: hlsWorkspace.activeHlsKey, onSelectHls: hlsWorkspace.onSelectHls, onRemoveHls: hlsWorkspace.onRemoveHls,
+    mediaProcessingMode, mediaQueue, setMediaProcessingMode,
+    ...hlsWorkspace, ...mpdWorkspace,
   };
 
   return (
@@ -384,21 +361,14 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
       />
 
       <WorkspaceMain>
-        {MediaTool && (captureVisited || hlsWorkspace.hlsRequests.length > 0 || activeToolId === 'media-processing') && (
+        {MediaTool && (mediaVisited || hlsWorkspace.hlsRequests.length > 0 || mpdWorkspace.mpdRequests.length > 0 || activeToolId === 'media-processing') && (
           <WorkspaceSection $active={visible && activeToolId === 'media-processing'}>
             <WorkspaceVisibilityContext.Provider value={visible && activeToolId === 'media-processing'}>
               <MediaTool {...context} />
             </WorkspaceVisibilityContext.Provider>
           </WorkspaceSection>
         )}
-        {LibraryMediaTool && (libraryMediaVisited || activeToolId === 'media-file-processing') && (
-          <WorkspaceSection $active={visible && activeToolId === 'media-file-processing'}>
-            <WorkspaceVisibilityContext.Provider value={visible && activeToolId === 'media-file-processing'}>
-              <LibraryMediaTool {...context} />
-            </WorkspaceVisibilityContext.Provider>
-          </WorkspaceSection>
-        )}
-        {visible && activeToolId !== 'media-processing' && activeToolId !== 'media-file-processing' && (ActiveTool
+        {visible && activeToolId !== 'media-processing' && (ActiveTool
           ? <ActiveTool {...context} /> : <div role="status">此工具当前不可用，请从左侧选择其他工具。</div>)}
       </WorkspaceMain>
     </Wrapper>

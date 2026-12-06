@@ -4,6 +4,7 @@ import { trackCopy } from './copy-task.api';
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/service/request/ipcRequest', () => ({ ipcRequest: request, IpcRequestError: class extends Error {} }));
 vi.mock('@/utils/auth', () => ({ auth: { getUserInfo: () => ({ id: 42 }) } }));
+vi.mock('@/features/user/preferences/app-language', () => ({ getCurrentAppLanguage: () => 'zh-CN' }));
 
 const op = '04545786-bdf5-47ab-a857-f2b7fb374dca';
 const input = { libraryId: 3, targetLibraryId: 4, nodeId: 10, parentId: 12 };

@@ -35,6 +35,10 @@
 
 打开气泡时，工作区提交副窗 ID、资料库 ID 和按钮在副窗视口中的位置。桌面层验证发件主 frame 和当前库，在其登记的副窗上显示透明浮层。下载和网站信息使用各自固定的气泡类型，复用窗口、主题、语言和请求生命周期。网站信息面板展示主进程提供的安全状态，Cookie 管理和设置命令由打开气泡的工作区执行。[窗口服务](../electron/service/workspaceWindowServices.ts) · [下载按钮](../src/features/embedded-browser/downloads/components/BrowserDownloadsToolbar.tsx) · [网站信息按钮](../src/features/embedded-browser/site-info/BrowserSiteInfoButton.tsx)
 
+### 浏览器收藏位置
+
+收藏成功后，`browser-bookmark-saved` 在星标下方展示「更改位置」。主窗和分离窗均在当前网页上方打开浮层。用户可以在同一浮层内选择书签目录，确认后由发起窗口将新建的书签移动到选定目录。浮层只接收可选的目录树和星标位置，关闭时保留已经收藏的书签。[收藏浮层](../src/views/library/detail/BrowserBookmarkSavedSurface.tsx) · [窗口服务](../electron/service/workspaceWindowServices.ts)
+
 ### 浏览器保存目录
 
 缓存捕捉、普通下载和资源捕获的「保存资源」共用 `browser-library-picker`。捕获保存弹窗还支持本地目录，系统目录选择器挂在当前弹窗上，最终确认后由发起窗口执行保存。目录树、网格、路径和存储桶选择显示在发起窗口的透明浮层里。网页的原生视图保持挂载，弹框关闭后可以继续操作同一页面。

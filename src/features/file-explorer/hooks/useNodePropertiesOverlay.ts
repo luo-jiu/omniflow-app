@@ -10,7 +10,7 @@ import {
   fetchNodeDetailById,
   type NodeDetailDTO,
 } from '@/features/file-explorer/services/file.api';
-import { getNodeBucketUsage } from '../services/node-storage.api';
+import { getNodeStorageDistribution } from '../services/node-storage.api';
 import { openOverlay, openOverlaySession } from '@/service/overlay/overlay.api';
 import type { NodePropertiesOverlayProps, NodePropertiesOverlaySection, NodePropertyText } from '@/service/overlay/types';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
@@ -88,14 +88,14 @@ export function useNodePropertiesOverlay({
       path.push(detail);
 
       const parentId = Number(detail.parentId || 0);
-      if (!(Number.isFinite(parentId) && parentId > 0) || parentId === currentId) {
+      if (currentId === rootNodeId || !(Number.isFinite(parentId) && parentId > 0) || parentId === currentId) {
         break;
       }
       currentId = parentId;
     }
 
     return path.reverse();
-  }, [libraryId]);
+  }, [libraryId, rootNodeId]);
 
   const buildNodePropertiesOverlayProps = useCallback((params: {
     detail: NodeDetailDTO;
@@ -126,24 +126,11 @@ export function useNodePropertiesOverlay({
     const hasStorage = Boolean(storageProvider || storageProviderLabel || storageBucket || storageEndpoint || storageKey || storageProviderType);
     const folderStatisticsValues = resolveFolderStatisticsValues(folderStatistics);
 
-    const renderPathName = (item: NodeDetailDTO): string => {
-      const itemBaseName = String(item.name || '').trim();
-      const itemParentId = Number(item.parentId || 0);
-      if (Number(item.id) === Number(rootNodeId) || !(Number.isFinite(itemParentId) && itemParentId > 0)) {
-        return '';
-      }
-      return getNodeFullName({
-        isFile: item.type === 'file',
-        baseName: itemBaseName || '根目录',
-        ext: item.ext,
-      });
-    };
-
     const pathSegments = pathDetails
-      .filter((item) => Number(item.id) !== Number(detail.id))
-      .map(renderPathName)
+      .filter(item => item.id !== rootNodeId && !(item.type === 'dir' && (item.parentId <= 0 || item.parentId === item.id)))
+      .map(item => item.id === detail.id ? fullName : item.name)
       .filter(Boolean);
-    const path = pathSegments.length > 0 ? `/ ${pathSegments.join(' / ')}` : '/';
+    const path = `/${pathSegments.join('/')}`;
     const parentDetail = pathDetails.length > 1
       ? pathDetails[pathDetails.length - 2]
       : null;
@@ -190,9 +177,8 @@ export function useNodePropertiesOverlay({
           title: propertyMessage('files.properties.general'),
           items: [
             { label: propertyMessage('files.properties.location'), value: path },
-            { label: propertyMessage('files.properties.itemType'), value: propertyMessage('tags.results.folder') },
             { label: propertyMessage('files.properties.size'), value: folderStatisticsValues.size },
-            { label: propertyMessage('files.properties.fileCount'), value: folderStatisticsValues.count },
+            { label: propertyMessage('files.properties.contains'), value: folderStatisticsValues.count },
             { label: propertyMessage('files.properties.created'), value: createdAt },
             { label: propertyMessage('files.properties.modified'), value: updatedAt },
           ],
@@ -248,11 +234,11 @@ export function useNodePropertiesOverlay({
           pathDetails,
         });
         const session = openOverlaySession('node-properties', buildProps({ status: 'loading' }));
-        void getNodeBucketUsage(Number(libraryId), nodeId).then(
-          (buckets) => {
+        void getNodeStorageDistribution(Number(libraryId), nodeId).then(
+          (distribution) => {
             void session.updateProps(buildProps({
               status: 'ready',
-              buckets,
+              ...distribution,
             })).catch((error) => {
               runtimeLogger.warn('文件夹属性统计结果未能更新到弹框:', error);
             });

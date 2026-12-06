@@ -4,6 +4,7 @@ import {
 import type { HlsPreviewRead } from './service/embedded-browser/contracts/hls-preview'
 // 渲染进程中的Bridge API
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../src/shared/desktop-upload'
 import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps,
   type PickerActionAttempt, type PickerActionRequest, type PickerActionResponse } from '../src/shared/browser-library-picker'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
@@ -142,6 +143,9 @@ contextBridge.exposeInMainWorld('ipcRenderer', {
   },
   invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
     const [channel, ...omit] = args
+    if (typeof channel !== 'string' || channel === COLLECT_DROPPED_UPLOAD_FILES) {
+      throw new TypeError('Use the dropped File bridge')
+    }
     return ipcRenderer.invoke(channel, ...omit)
   },
 
@@ -166,6 +170,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pickUploadFiles: () => ipcRenderer.invoke('dialog:pick-upload-files'),
   pickUploadFolders: () => ipcRenderer.invoke('dialog:pick-upload-folders'),
   getDroppedFilePath: (file: File) => webUtils.getPathForFile(file),
+  collectDroppedUploadFiles: async (files: File[]): Promise<DesktopUploadFileEntry[]> => {
+    if (!Array.isArray(files)) throw new TypeError('Expected dropped files')
+    const sources = []
+    for (const file of files) {
+      const localPath = webUtils.getPathForFile(file)
+      if (!localPath) throw new TypeError('Expected a file on disk')
+      sources.push({ localPath, type: file.type, relativePath: file.webkitRelativePath || '' })
+    }
+    return ipcRenderer.invoke(COLLECT_DROPPED_UPLOAD_FILES, sources)
+  },
   pickDownloadDirectory: () => ipcRenderer.invoke('dialog:pick-download-directory'),
   getDownloadDirectory: () => ipcRenderer.invoke('fs:get-download-directory'),
   saveDownloadFile: (
@@ -559,6 +573,14 @@ if (process.platform === 'darwin') {
 }
 
 contextBridge.exposeInMainWorld('electronLibraryAccess', {
+  bindCliOwner: owner => ipcRenderer.invoke('library-access:bind-cli-owner', owner),
+  cliStatus: request => ipcRenderer.invoke('library-access:cli-status', request),
+  revokeCli: request => ipcRenderer.invoke('library-access:cli-revoke', request),
+  onCliChanged: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, id: number) => listener(id);
+    ipcRenderer.on('library-access:cli-changed', receive);
+    return () => ipcRenderer.removeListener('library-access:cli-changed', receive);
+  },
   status: request => ipcRenderer.invoke('library-access:status', request),
   verify: (request, action) => ipcRenderer.invoke('library-access:verify', request, action),
   lock: request => ipcRenderer.invoke('library-access:lock', request),
@@ -589,6 +611,12 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.invoke('workspace-site-info:update', host, id, props),
   cancelWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string) =>
     ipcRenderer.invoke('workspace-site-info:cancel', host, id),
+  openWorkspaceBookmarkSaved: (host: BrowserWorkspaceHost, id: string, props: unknown) =>
+    ipcRenderer.invoke('workspace-bookmark-saved:open', host, id, props),
+  updateWorkspaceBookmarkSaved: (host: BrowserWorkspaceHost, id: string, props: unknown) =>
+    ipcRenderer.invoke('workspace-bookmark-saved:update', host, id, props),
+  cancelWorkspaceBookmarkSaved: (host: BrowserWorkspaceHost, id: string) =>
+    ipcRenderer.invoke('workspace-bookmark-saved:cancel', host, id),
   openWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: BrowserLibraryPickerProps) =>
     ipcRenderer.invoke('workspace-library-picker:open', host, id, props),
   updateWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: BrowserLibraryPickerProps) =>
@@ -1016,6 +1044,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   reload: (tabId: string) => ipcRenderer.invoke('embedded-browser:reload', tabId),
   setCaptureFeature: (tabId: string, feature: import('./service/embedded-browser/contracts/captured-resource').CaptureFeature, enabled: boolean) => ipcRenderer.invoke('embedded-browser:resource:set-feature', tabId, feature, enabled),
   startDeepResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:start-deep-capture', tabId),
+  reloadWithDeepSearch: (tabId: string, url: string) => ipcRenderer.invoke('embedded-browser:resource:reload-deep-search', tabId, url),
   startResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:start', tabId),
   stopResourceCapture: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:stop', tabId),
   clearCapturedResources: (tabId: string) => ipcRenderer.invoke('embedded-browser:resource:clear', tabId),

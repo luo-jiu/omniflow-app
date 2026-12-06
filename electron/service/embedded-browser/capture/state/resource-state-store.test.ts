@@ -411,6 +411,38 @@ describe('state.capacity-ttl-dedupe', () => {
     })
   })
 
+  it('keeps a failed host write terminal across page updates and isolates cleanup, other tracks and navigation', () => {
+    const { store } = createStore()
+    const binding = registerCapturingTab(store)
+    const metadata = { kind: 'media' as const, resourceKey: 'mse-stream:one', resourceType: 'mse-stream', url: 'mse://capturing/one', mseGroupId: 'g1' }
+    const id = store.upsertProbeResource({ binding, metadata }).resource!.id
+    const audio = store.upsertProbeResource({ binding, metadata: { ...metadata, resourceKey: 'mse-stream:two' } }).resource!
+    const failure = { code: 'MSE_SPOOL_TRACK_LIMIT' as const, writtenBytes: 16 }
+    const expected = { id, mseComplete: false, contentLength: 16, mseWriteFailure: failure }
+    store.updateMseWrite(binding.tabId, id, 'pending')
+    store.updateMseWrite(binding.tabId, id, 'pending')
+    expect(store.upsertProbeResource({ binding, metadata: { ...metadata, mseComplete: true } }).resource?.mseComplete).toBe(false)
+    expect(store.updateMseWrite(binding.tabId, id, 'committed')).toBeNull()
+    expect(store.updateMseWrite(binding.tabId, id, failure)?.resources).toMatchObject([expected])
+    expect(store.upsertProbeResource({ binding, metadata: { ...metadata, contentLength: 512, mseComplete: true } }))
+      .toMatchObject({ change: null, resource: expected })
+    expect(store.updateMseWrite(binding.tabId, id, 'committed')).toBeNull()
+    store.updateMseWrite(binding.tabId, audio.id, 'pending')
+    store.upsertProbeResource({ binding, metadata: { ...metadata, resourceKey: 'mse-stream:two', mseComplete: true } })
+    expect(store.updateMseWrite(binding.tabId, audio.id, 'committed')?.resources[0]).toMatchObject({ id: audio.id, mseComplete: true })
+    expect(store.getOwnedResource(binding.tabId, audio.id)?.mseWriteFailure).toBeUndefined()
+    expect(store.updateMseWrite(binding.tabId, id, { code: 'MSE_CAPTURE_INCOMPLETE', writtenBytes: 0 })).toBeNull()
+    store.removeMseTrack(binding.tabId, metadata.resourceKey)
+    const replacement = store.upsertProbeResource({ binding, metadata }).resource!
+    expect(replacement.id).not.toBe(id)
+    expect(store.updateMseWrite(binding.tabId, id, failure)).toBeNull()
+    const next = store.commitNavigation({ binding, clearResources: false, pageUrl: 'https://other.example/' })!.binding
+    expect(store.updateMseWrite(binding.tabId, replacement.id, failure)).toBeNull()
+    const navigated = store.upsertProbeResource({ binding: next, metadata }).resource!
+    expect(store.getOwnedResourceByResourceKey(next.tabId, metadata.resourceKey)?.id).toBe(navigated.id)
+    expect(navigated.mseWriteFailure).toBeUndefined()
+  })
+
   it('keeps current buffered tracks available after catalog overflow, expiry, and network stop', () => {
     let now = 0
     const { store } = createStore({ maxResourcesPerTab: 2, now: () => now, resourceTtlMs: 100 })
@@ -735,4 +767,23 @@ describe('state.tab-navigation-close', () => {
     })
     expect(restored.binding.incarnation).toBeGreaterThan(replacement.binding.incarnation)
   })
+})
+
+it('matches current document player URLs before or after discovery and retracts shared claims', () => {
+  const { store } = createStore()
+  const binding = registerCapturingTab(store)
+  const movie = NETWORK_RESOURCE.url
+  const subtitle = 'https://cdn.example/sub.vtt'
+  const first = recordNetworkResource(store, binding, { url: movie }).resource!
+  const group = { id: 1, label: 'Movie', urls: [movie, subtitle] }
+  const inventory = { players: [group], picked: 1, pickRevision: 1 }
+  expect(store.updatePlayerAttribution(binding, inventory)?.resources[0]).toMatchObject({ id: first.id, playerId: 1 })
+  expect(recordNetworkResource(store, binding, { url: subtitle }).resource?.playerId).toBe(1)
+  const moved = store.updatePlayerAttribution(binding, { ...inventory, players: [group, { id: 2, label: 'Preview', urls: [subtitle] }] })
+  expect(moved?.resources).toEqual([expect.objectContaining({ url: subtitle, playerId: 0 })])
+  const next = store.commitNavigation({ binding, pageUrl: 'https://page.example/again', clearResources: false })!
+  expect(store.updatePlayerAttribution(binding, inventory)).toBeNull()
+  expect(recordNetworkResource(store, next.binding, { url: movie }).resource?.playerId).toBeUndefined()
+  const other = registerCapturingTab(store, { tabId: 'second', webContentsId: 42 })
+  expect(recordNetworkResource(store, other, { url: movie }).resource?.playerId).toBeUndefined()
 })

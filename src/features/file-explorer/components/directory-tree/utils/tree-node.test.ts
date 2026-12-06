@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areLoadedFileNodes, buildNodeLogicalPath } from './tree-node';
+import { buildNodeLogicalPath, captureTreeMenuSelection, resolveNodeType } from './tree-node';
 
 const nestedTree = [
   {
@@ -36,18 +36,30 @@ describe('buildNodeLogicalPath', () => {
   });
 });
 
-describe('areLoadedFileNodes', () => {
-  const tree = [
-    { id: 1, type: 'dir', children: [{ id: 2, type: 'file' }] },
-    { id: 3, type: 'file' },
-  ];
+it('treats a built-in folder rendered without an expand arrow as a directory', () => {
+  expect(resolveNodeType({ type: 'dir', builtInType: 'COMIC', isLeaf: true })).toBe('dir');
+});
 
-  it('allows a selection spanning loaded files in different branches', () => {
-    expect(areLoadedFileNodes(tree, [2, 3])).toBe(true);
+describe('captureTreeMenuSelection', () => {
+  const child = { id: 2, key: '1:2', parentId: 1, libraryId: 3, type: 'file', name: 'a', label: 'a', isLeaf: true };
+  const folder = { ...child, id: 1, type: 'dir', isLeaf: false, children: [child] };
+  const other = { ...child, id: 4, key: '0:4', parentId: 0 };
+  const tree = [folder, other];
+
+  it('preserves explicit order and visits shared subtrees only once for recursive operations', () => {
+    const selection = [other.id, child.id, folder.id];
+    const snapshot = captureTreeMenuSelection(tree, selection, child);
+    selection.pop();
+    expect(snapshot?.nodes).toEqual([other, child, folder]);
+    expect(snapshot?.roots).toEqual([folder, other]);
   });
 
-  it('rejects a selection containing a folder or a missing file', () => {
-    expect(areLoadedFileNodes(tree, [2, 1])).toBe(false);
-    expect(areLoadedFileNodes(tree, [2, 4])).toBe(false);
+  it('targets an unselected row alone and keeps the root menu independent', () => {
+    expect(captureTreeMenuSelection(tree, [folder.id, child.id], other)).toEqual({ nodes: [other], roots: [other] });
+    expect(captureTreeMenuSelection(tree, [folder.id, other.id], null)).toEqual({ nodes: [], roots: [] });
+  });
+
+  it('rejects a stale selection rather than applying a command to just its loaded members', () => {
+    expect(captureTreeMenuSelection(tree, [child.id, 99], child)).toBeNull();
   });
 });

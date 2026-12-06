@@ -80,6 +80,7 @@ interface Window {
       }>;
     }>;
     getDroppedFilePath: (file: File) => string;
+    collectDroppedUploadFiles: (files: File[]) => Promise<import('../src/shared/desktop-upload').DesktopUploadFileEntry[]>;
     pickDownloadDirectory: () => Promise<{
       canceled: boolean;
       directoryPath: string;
@@ -471,6 +472,9 @@ interface Window {
     openWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserSiteInfoOverlayProps) => Promise<import('../src/service/overlay/types').BrowserSiteInfoOverlayResult>;
     updateWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserSiteInfoOverlayProps) => Promise<boolean>;
     cancelWorkspaceSiteInfo: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
+    openWorkspaceBookmarkSaved: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserBookmarkSavedProps) => Promise<import('../src/service/overlay/types').BrowserBookmarkSavedResult>;
+    updateWorkspaceBookmarkSaved: (host: BrowserWorkspaceHost, id: string, props: import('../src/service/overlay/types').BrowserBookmarkSavedProps) => Promise<boolean>;
+    cancelWorkspaceBookmarkSaved: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
     openWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: import('../src/shared/browser-library-picker').BrowserLibraryPickerProps) => Promise<import('../src/shared/browser-library-picker').BrowserLibraryPickerResult>;
     updateWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string, props: import('../src/shared/browser-library-picker').BrowserLibraryPickerProps) => Promise<boolean>;
     cancelWorkspaceLibraryPicker: (host: BrowserWorkspaceHost, id: string) => Promise<boolean>;
@@ -657,9 +661,9 @@ interface Window {
     readCapturedResource: (tabId: string, resourceId: string) => Promise<{
       base64: string;
       fileName: string;
+      manifestBaseUrl?: string;
       pageUrl?: string;
       mimeType?: string;
-      resourceKey: string;
       streamType?: 'audio' | 'video';
     } | null>;
     saveCapturedResource: (tabId: string, payload: {
@@ -848,6 +852,7 @@ interface Window {
     setBounds: (bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) => Promise<void>;
     setCaptureFeature: (tabId: string, feature: import('./service/embedded-browser/contracts/captured-resource').CaptureFeature, enabled: boolean) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     startDeepResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
+    reloadWithDeepSearch: (tabId: string, url: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').DeepSearchReloadResult>;
     startResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     stopResourceCapture: (tabId: string) => Promise<import('./service/embedded-browser/contracts/captured-resource').ResourceStateSnapshot | null>;
     getCookies: (filter?: EmbeddedBrowserCookieFilter) => Promise<EmbeddedBrowserCookie[]>;

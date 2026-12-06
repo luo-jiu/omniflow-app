@@ -53,6 +53,10 @@ type TerminalDetails = {
 }
 
 export type ElectronNetworkWebRequestRegistrar = {
+  onBeforeSendHeaders?(listener: ((
+    details: RequestDetails & { uploadData?: readonly unknown[] },
+    resume: (changes: Record<string, never>) => void,
+  ) => void) | null): void
   onBeforeRedirect(listener: ((details: TerminalDetails) => void) | null): void
   onCompleted(listener: ((details: TerminalDetails) => void) | null): void
   onErrorOccurred(listener: ((details: TerminalDetails) => void) | null): void
@@ -82,6 +86,8 @@ export type ElectronNetworkCaptureAdapterOptions = {
 type PendingEvent = {
   binding: TabCaptureBinding
   blocked: boolean
+  browserMediaDestination?: 'audio' | 'video' | 'media'
+  bodylessPost?: boolean
   method: string
   requestId: string
   resourceType: string
@@ -107,6 +113,12 @@ function normalizeRequestId(value: unknown) {
   return requestId || null
 }
 
+function browserMediaDestination(details: RequestDetails) {
+  if (details.resourceType !== 'media') return undefined
+  const destination = Object.entries(details.requestHeaders).find(([name]) => name.toLowerCase() === 'sec-fetch-dest')?.[1]
+  return destination === 'audio' || destination === 'video' ? destination : 'media'
+}
+
 function requestKey(webContentsId: number, requestId: string) {
   return `${webContentsId}\u0000${requestId}`
 }
@@ -127,11 +139,14 @@ function normalizeMimeType(value: string) {
   return value.split(';')[0]?.trim().toLowerCase() || ''
 }
 
-function parseContentLength(responseHeaders: ResponseDetails['responseHeaders']) {
+function parseContentLength({ responseHeaders, statusCode }: Partial<Pick<ResponseDetails, 'responseHeaders' | 'statusCode'>>) {
   const contentRange = getHeaderValue(responseHeaders, 'content-range')
-  const rangeMatch = contentRange.match(/\/(\d+)\s*$/)
-  const value = Number(rangeMatch?.[1] || getHeaderValue(responseHeaders, 'content-length'))
-  return Number.isFinite(value) && value > 0 ? value : undefined
+  const raw = contentRange || statusCode === 206
+    ? contentRange.match(/\/(\d+)\s*$/)?.[1]
+    : getHeaderValue(responseHeaders, 'content-length').trim()
+  if (!raw || !/^\d+$/.test(raw)) return undefined
+  const value = Number(raw)
+  return Number.isSafeInteger(value) ? value : undefined
 }
 
 function inferStreamType(input: { mimeType?: string; url: string }) {
@@ -150,7 +165,7 @@ function toMetadata(
 ): CapturedResourceMetadataInput {
   return {
     capturedAt,
-    contentLength: parseContentLength(details.responseHeaders),
+    contentLength: parseContentLength(details),
     ext: classification.extension,
     kind: classification.kind || 'other',
     method: details.method,
@@ -175,6 +190,7 @@ export class ElectronNetworkCaptureAdapter {
   private readonly now: () => number
   private readonly options: ElectronNetworkCaptureAdapterOptions
   private readonly pendingEvents = new Map<string, PendingEvent>()
+  private readonly bodylessPosts = new Map<string, { binding: TabCaptureBinding; url: string }>()
   private rules: CatCatchCompiledRules
   private readonly unsubscribeInvalidations: () => void
 
@@ -191,6 +207,25 @@ export class ElectronNetworkCaptureAdapter {
       for (const change of options.store.invalidateContext(contextRef)) options.emitChange(change)
     })
 
+    options.webRequest.onBeforeSendHeaders?.((details, resume) => {
+      try {
+        if (details.method.toUpperCase() !== 'POST' || !details.webContentsId) return
+        const key = requestKey(details.webContentsId, String(details.id))
+        this.bodylessPosts.delete(key)
+        // Electron omits uploadData for a null request body. A present entry can
+        // represent bytes, a file, a blob or a stream; never inspect its contents.
+        if (details.uploadData !== undefined && !(Array.isArray(details.uploadData) && details.uploadData.length === 0)) return
+        const binding = options.resolveBindingByWebContentsId(details.webContentsId)
+        if (!binding || !isCaptureFeatureEnabled(options.store.getCaptureMode(binding.tabId), 'network')) return
+        if (this.bodylessPosts.size >= this.maxPendingEvents) {
+          const oldest = this.bodylessPosts.keys().next()
+          if (!oldest.done) this.bodylessPosts.delete(oldest.value)
+        }
+        this.bodylessPosts.set(key, { binding, url: details.url })
+      } finally {
+        resume({})
+      }
+    })
     options.webRequest.onSendHeaders(this.handleSendHeaders)
     options.webRequest.onResponseStarted(this.handleResponseStarted)
     options.webRequest.onBeforeRedirect(this.handleTerminal)
@@ -201,6 +236,8 @@ export class ElectronNetworkCaptureAdapter {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.options.webRequest.onBeforeSendHeaders?.(null)
+    this.bodylessPosts.clear()
     this.options.webRequest.onSendHeaders(null)
     this.options.webRequest.onResponseStarted(null)
     this.options.webRequest.onBeforeRedirect(null)
@@ -222,6 +259,9 @@ export class ElectronNetworkCaptureAdapter {
   }
 
   discardPendingForTab(tabId: string) {
+    for (const [key, post] of this.bodylessPosts) {
+      if (post.binding.tabId === tabId) this.bodylessPosts.delete(key)
+    }
     for (const [key, pending] of this.pendingEvents) {
       if (pending.binding.tabId !== tabId) continue
       this.pendingEvents.delete(key)
@@ -244,6 +284,8 @@ export class ElectronNetworkCaptureAdapter {
     const requestId = normalizeRequestId(details.id)
     if (webContentsId === null || !requestId || isFaviconPageRequest(webContentsId, details.url)) return
     const key = requestKey(webContentsId, requestId)
+    const bodylessPost = this.bodylessPosts.get(key)
+    this.bodylessPosts.delete(key)
     const previous = this.pendingEvents.get(key)
     if (previous) this.options.vault.finishRequest(previous)
     this.pendingEvents.delete(key)
@@ -275,6 +317,11 @@ export class ElectronNetworkCaptureAdapter {
     const pending: PendingEvent = {
       binding,
       blocked: classification.decision === 'reject',
+      browserMediaDestination: browserMediaDestination(details),
+      bodylessPost: details.method === 'POST' && bodylessPost?.url === details.url
+        && bodylessPost.binding.tabId === binding.tabId
+        && bodylessPost.binding.incarnation === binding.incarnation
+        && bodylessPost.binding.navigationGeneration === binding.navigationGeneration,
       method: details.method,
       requestId,
       resourceType: details.resourceType,
@@ -326,10 +373,11 @@ export class ElectronNetworkCaptureAdapter {
 
     const mimeType = normalizeMimeType(getHeaderValue(details.responseHeaders, 'content-type'))
     const classification = classifyOmniFlowNetworkResource({
+      browserMediaDestination: pending.browserMediaDestination,
       contentDisposition: getHeaderValue(details.responseHeaders, 'content-disposition'),
       mimeType,
       resourceType: details.resourceType,
-      size: parseContentLength(details.responseHeaders),
+      size: parseContentLength(details),
       stage: 'response',
       url: details.url,
     }, this.rules, this.captureSettings)
@@ -348,10 +396,14 @@ export class ElectronNetworkCaptureAdapter {
     if (!requestId) return
     if (webContentsId !== null) {
       const key = requestKey(webContentsId, requestId)
+      this.bodylessPosts.delete(key)
       const pending = this.pendingEvents.get(key)
       this.pendingEvents.delete(key)
       this.options.vault.finishRequest(pending || { requestId, webContentsId })
       return
+    }
+    for (const key of this.bodylessPosts.keys()) {
+      if (key.endsWith('\u0000' + requestId)) this.bodylessPosts.delete(key)
     }
     for (const [key, pending] of this.pendingEvents) {
       if (pending.requestId !== requestId) continue
@@ -391,6 +443,8 @@ export class ElectronNetworkCaptureAdapter {
   ) {
     const result = this.options.store.recordNetworkResource({
       binding: pending.binding,
+      bodylessPost: pending.bodylessPost && !!response && response.statusCode >= 200 && response.statusCode < 300
+        && classification.url === pending.url,
       context: context || undefined,
       metadata: toMetadata(classification, response || pending, this.now()),
     })

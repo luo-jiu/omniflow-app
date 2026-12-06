@@ -1,11 +1,10 @@
 import React from 'react';
 import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
-import { getNumberFormatter } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import { getCapturedTrackRole } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import { findMergeableResourcePair, type EmbeddedBrowserResourceSection } from '../model/embedded-browser-resource.presentation';
-import { formatBytes } from '../model/embedded-browser-resource-display';
+import { formatBufferedBytes, formatCaptureProcessingError } from '../model/embedded-browser-resource-display';
 import { openCapturedResource } from '../services/embedded-browser-resource-download-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
@@ -56,7 +55,8 @@ export default function CapturedBufferTrackGroup({ section, disabled, lastSegmen
   const pair = selectedVideo?.contentLength && selectedAudio?.contentLength
     ? findMergeableResourcePair([selectedVideo, selectedAudio]) : null;
   const single = tracks.length === 1 ? tracks[0] : undefined;
-  const outputTrack = pair?.video ?? single;
+  const outputTrack = pair?.video ?? (single?.mseWriteFailure || (single?.ump && !single.mseComplete) ? undefined : single);
+  const heading = section.player ? t('capture.section.playerTracks', { player: section.player }) : t(section.title);
   const trackNumbers = { audio: 0, video: 0 };
   async function preview(track: EmbeddedBrowserCapturedResource) {
     setPreviewing(true);
@@ -70,7 +70,7 @@ export default function CapturedBufferTrackGroup({ section, disabled, lastSegmen
   }
 
   return <section className="resource-toolkit-track-group" aria-labelledby={fieldId}>
-    <h4 id={fieldId}>{section.player ? t('capture.section.playerTracks', { player: section.player }) : t(section.title)}</h4>
+    <h4 id={fieldId}>{tracks[0]?.ump ? t('capture.ump.group', { heading }) : heading}</h4>
     <ul className="resource-track-list">
       {tracks.map((track, index) => {
         const role = getCapturedTrackRole(track);
@@ -81,7 +81,8 @@ export default function CapturedBufferTrackGroup({ section, disabled, lastSegmen
           ? t('capture.toolkit.numberedTrack', { role: title, number: ++trackNumbers[role] })
           : title;
         const descriptionId = fieldId + '-' + index;
-        const inactive = disabled || !track.contentLength;
+        const writeFailure = track.mseWriteFailure;
+        const inactive = disabled || !track.contentLength || Boolean(writeFailure) || Boolean(track.ump && !track.mseComplete);
         return <li className="resource-toolkit-track" key={track.id}>
           <div className="resource-track-info">
             <div className="resource-track-name">
@@ -90,12 +91,12 @@ export default function CapturedBufferTrackGroup({ section, disabled, lastSegmen
                     aria-label={t('capture.toolkit.trackChoice', { role: trackName })} aria-describedby={descriptionId} disabled={inactive}
                     onChange={() => setChoice(current => ({ ...current, [role]: track.id }))} />
                 : <OutlineIcon name={role === 'audio' ? 'file-audio' : role === 'video' ? 'file-video' : 'file-generic'} inheritColor />}
-              <span>{trackName}</span>
+              <span>{track.ump ? `${trackName} · ${track.ump.itag}` : trackName}</span>
             </div>
             <div id={descriptionId} className="resource-track-description">
-              <span className="resource-track-size">{track.contentLength === 0
-                ? getNumberFormatter(locale, { style: 'unit', unit: 'byte', unitDisplay: 'short' }).format(0)
-                : formatBytes(track.contentLength, locale)}</span>
+              {track.ump && <span>{t(track.ump.total ? 'capture.ump.progress' : 'capture.ump.received',
+                { received: track.ump.received, total: track.ump.total ?? 0 })}</span>}
+              <span className="resource-track-size">{formatBufferedBytes(track.contentLength, locale)}</span>
               {track.mimeType && <span className="resource-track-format" title={track.mimeType}>{trackFormat(track.mimeType)}</span>}
             </div>
           </div>
@@ -108,6 +109,10 @@ export default function CapturedBufferTrackGroup({ section, disabled, lastSegmen
                 onClick={() => onSaveToLibrary(track.id)} />}
             </>}
           </div>
+          {track.ump?.issue && !writeFailure && <p className="resource-track-write-error" role="alert">{t(track.ump.issue === 'limit' ? 'capture.ump.pendingLimit' : 'capture.ump.invalid')}</p>}
+          {writeFailure && <p className="resource-track-write-error" role="alert">
+            {formatCaptureProcessingError(writeFailure.code, locale, t('capture.toolkit.spoolWriteFailed'))}
+          </p>}
         </li>;
       })}
     </ul>

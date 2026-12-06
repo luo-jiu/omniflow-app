@@ -62,10 +62,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   useEffect(() => {
-    if (!user) {
+    if (!loading && !user) {
       disposeAuthSessionRuntimes();
     }
-  }, [user]);
+  }, [loading, user]);
 
   useEffect(() => {
     let disposed = false;

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { playerMediaUrl, type CapturePlayerInventory, type ObservedPlayers } from '../../contracts/resource-players'
 
 import { classifyResourceFingerprint } from '../../cat-catch-port/network/classifier'
 import {
@@ -13,6 +14,7 @@ import {
   type CapturedResourceSource,
   type CapturedResourceStreamType,
   type DisposedResourceStateSnapshot,
+  type MseWriteFailure,
   type ResourceStateActiveResetCause,
   type ResourceStateChange,
   type ResourceStateDisposeCause,
@@ -62,12 +64,14 @@ export type CapturedResourceMetadataInput = {
   resourceType?: string
   statusCode?: number
   mseGroupId?: string
+  ump?: CapturedResourceProjection['ump']
   mseComplete?: boolean
   streamType?: CapturedResourceStreamType
   url: string
 }
 
 export type OwnedCapturedResource = CapturedResourceProjection & {
+  bodylessPost?: boolean
   capturedIncarnation: number
   capturedNavigationGeneration: number
   capturedPageOrigin: string | null
@@ -107,7 +111,7 @@ export type RegisterTabResult = {
 
 export type NavigationCommitResult = {
   binding: TabCaptureBinding
-  change: ResourceStateResetChange | null
+  change: ResourceStateResetChange | ResourceStateUpsertChange | null
 }
 
 export type ResourceStateStoreOptions = {
@@ -132,12 +136,18 @@ type NormalizedResourceMetadata = {
   source: CapturedResourceSource
   statusCode?: number
   mseGroupId?: string
+  ump?: CapturedResourceProjection['ump']
   mseComplete?: boolean
   streamType?: CapturedResourceStreamType
   url: string
 }
 
 type StoredResource = NormalizedResourceMetadata & {
+  playerDocument?: string
+  playerId?: number
+  bodylessPost?: boolean
+  mseWriteFailure?: MseWriteFailure
+  pendingMseWrites?: number
   pageTitle?: string
   capturedIncarnation: number
   capturedNavigationGeneration: number
@@ -152,6 +162,8 @@ type StoredResource = NormalizedResourceMetadata & {
 }
 
 type TabOwnerState = {
+  playerInventory?: CapturePlayerInventory
+  playerUrls?: Map<string, number>
   captureMode: CaptureMode
   fingerprints: Set<string>
   incarnation: number
@@ -268,6 +280,7 @@ function normalizeResourceMetadata(
     resourceType: normalizeOptionalString(input.resourceType)?.toLowerCase(),
     source,
     statusCode,
+    ump: source === 'probe' && input.resourceType === 'mse-stream' ? input.ump : undefined,
     mseGroupId: source === 'probe' && input.resourceType === 'mse-stream' ? input.mseGroupId : undefined,
     mseComplete: source === 'probe' && input.resourceType === 'mse-stream' ? input.mseComplete : undefined,
     streamType,
@@ -321,7 +334,7 @@ function projectContext(
 function projectResource(resource: StoredResource): CapturedResourceProjection {
   return {
     capturedAt: resource.capturedAt,
-    contentLength: resource.contentLength,
+    contentLength: resource.mseWriteFailure?.writtenBytes ?? resource.contentLength,
     context: projectContext(resource.context),
     ext: resource.ext,
     id: resource.id,
@@ -331,10 +344,14 @@ function projectResource(resource: StoredResource): CapturedResourceProjection {
     name: resource.name,
     pageTitle: resource.pageTitle,
     resourceType: resource.resourceType,
+    ...(resource.playerDocument && { playerDocument: resource.playerDocument }),
+    ...(resource.playerId !== undefined && { playerId: resource.playerId }),
     source: resource.source,
     statusCode: resource.statusCode,
     mseGroupId: resource.mseGroupId,
-    mseComplete: resource.mseComplete,
+    ump: resource.ump && { ...resource.ump },
+    mseComplete: resource.mseWriteFailure || resource.pendingMseWrites ? false : resource.mseComplete,
+    mseWriteFailure: resource.mseWriteFailure && { ...resource.mseWriteFailure },
     streamType: resource.streamType,
     tabId: resource.tabId,
     url: resource.url,
@@ -344,6 +361,7 @@ function projectResource(resource: StoredResource): CapturedResourceProjection {
 function cloneOwnedResource(resource: StoredResource): OwnedCapturedResource {
   return {
     ...projectResource(resource),
+    bodylessPost: resource.bodylessPost,
     capturedIncarnation: resource.capturedIncarnation,
     capturedNavigationGeneration: resource.capturedNavigationGeneration,
     capturedPageOrigin: resource.capturedPageOrigin,
@@ -367,6 +385,7 @@ function storedMetadata(resource: StoredResource): NormalizedResourceMetadata {
     source: resource.source,
     statusCode: resource.statusCode,
     mseGroupId: resource.mseGroupId,
+    ump: resource.ump && { ...resource.ump },
     mseComplete: resource.mseComplete,
     streamType: resource.streamType,
     url: resource.url,
@@ -389,6 +408,7 @@ function mergeStableMetadata(
     resourceType: next.resourceType ?? previous.resourceType,
     source: next.source,
     statusCode: next.statusCode ?? previous.statusCode,
+    ump: next.ump ?? previous.ump,
     mseGroupId: previous.mseGroupId ?? next.mseGroupId,
     mseComplete: next.mseComplete ?? previous.mseComplete,
     streamType: next.streamType ?? previous.streamType,
@@ -504,7 +524,10 @@ export class ResourceStateStore {
     const pageUrl = String(input.pageUrl || '').trim()
     if (!state || !pageUrl) return null
 
-    let change: ResourceStateResetChange | null = null
+    let change: ResourceStateResetChange | ResourceStateUpsertChange | null = null
+    const hadPlayers = !!state.playerInventory
+    state.playerInventory = undefined
+    state.playerUrls = undefined
     if (input.clearResources !== false) this.clearStateResources(state)
     else {
       // A retained history may expire once the document no longer owns those bytes.
@@ -519,6 +542,9 @@ export class ResourceStateStore {
     if (input.clearResources !== false) {
       this.bumpRevision(state)
       change = this.activeResetChange(state, 'navigation')
+    } else if (hadPlayers) {
+      this.bumpRevision(state)
+      change = { ...this.upsertChange(state, []), playerInventory: { document: `${state.incarnation}-${state.navigationGeneration}`, players: [], picked: 0, pickRevision: 0 } }
     }
     return { binding: this.toBinding(state), change }
   }
@@ -526,6 +552,7 @@ export class ResourceStateStore {
   recordNetworkResource(
     input: {
       binding: TabCaptureBinding
+      bodylessPost?: boolean
       context?: NetworkContextProjection
       metadata: CapturedResourceMetadataInput
     },
@@ -561,6 +588,7 @@ export class ResourceStateStore {
         ownsFingerprint: fingerprintDecision.effect === 'record',
         now,
       })
+      if (input.bodylessPost && metadata.method === 'POST') resource.bodylessPost = true
     } catch (error) {
       this.releaseInputContext(context)
       throw error
@@ -605,6 +633,7 @@ export class ResourceStateStore {
     const existingId = state.stableProbeIds.get(stableKey)
     const existing = existingId ? state.resources.get(existingId) : undefined
     if (existing) {
+      if (existing.mseWriteFailure) return { change: null, decision: 'duplicate', resource: projectResource(existing) }
       const mergedMetadata = mergeStableMetadata(storedMetadata(existing), metadata)
       const updated: StoredResource = {
         ...existing,
@@ -653,10 +682,8 @@ export class ResourceStateStore {
     const state = this.getTab(tabId)
     const normalizedResourceKey = String(resourceKey || '').trim()
     if (!state || !normalizedResourceKey) return null
-    const resource = Array.from(state.resources.values()).find(item => (
-      item.resourceKey === normalizedResourceKey && item.expiresAt > this.now()
-    ))
-    return resource ? cloneOwnedResource(resource) : null
+    const id = state.stableProbeIds.get(buildStableProbeKey(state.navigationGeneration, normalizedResourceKey))
+    return id ? this.getOwnedResource(tabId, id) : null
   }
 
   /** Main-only lookup used to bind a page drag to the captured URL authority. */
@@ -691,6 +718,54 @@ export class ResourceStateStore {
     resource.context = undefined
     this.bumpRevision(state)
     return [this.upsertChange(state, [resource])]
+  }
+
+  updatePlayerAttribution(binding: TabCaptureBinding, report: ObservedPlayers): ResourceStateUpsertChange | null {
+    const state = this.getCurrentState(binding)
+    if (!state || state.captureMode === 'off') return null
+    if (!state.playerInventory && !report.players.length) return null
+    const document = `${state.incarnation}-${state.navigationGeneration}`
+    const urls = new Map<string, number>()
+    for (const player of report.players) {
+      for (const url of player.urls) {
+        const previous = urls.get(url)
+        urls.set(url, previous === undefined || previous === player.id ? player.id : 0)
+      }
+    }
+    state.playerInventory = { document, players: report.players.map(({ id, label }) => ({ id, label })), picked: report.picked, pickRevision: report.pickRevision }
+    state.playerUrls = urls
+    const changed: StoredResource[] = []
+    for (const resource of state.resources.values()) {
+      if (resource.capturedNavigationGeneration !== state.navigationGeneration || isBufferedTrack(resource)) continue
+      const owner = urls.get(playerMediaUrl(resource.url))
+      if (resource.playerId === owner && resource.playerDocument === document) continue
+      resource.playerDocument = document
+      resource.playerId = owner
+      changed.push(resource)
+    }
+    this.bumpRevision(state)
+    return { ...this.upsertChange(state, changed), playerInventory: state.playerInventory }
+  }
+
+  updateMseWrite(tabId: string, id: string, result: 'pending' | 'committed' | MseWriteFailure): ResourceStateUpsertChange | null {
+    const state = this.getTab(tabId)
+    const resource = state?.resources.get(id)
+    if (!state || !resource || !isBufferedTrack(resource) || resource.mseWriteFailure
+      || resource.capturedNavigationGeneration !== state.navigationGeneration) return null
+    const pending = resource.pendingMseWrites ?? 0
+    if (result === 'pending') {
+      resource.pendingMseWrites = pending + 1
+      if (pending || !resource.mseComplete) return null
+    } else if (result === 'committed') {
+      if (!pending) return null
+      resource.pendingMseWrites = pending - 1
+      if (resource.pendingMseWrites || !resource.mseComplete) return null
+    } else {
+      resource.mseWriteFailure = { ...result }
+      resource.pendingMseWrites = 0
+    }
+    this.bumpRevision(state)
+    return this.upsertChange(state, [resource])
   }
 
   removeMseTrack(tabId: string, resourceKey: string): ResourceStateRemoveChange | null {
@@ -827,6 +902,7 @@ export class ResourceStateStore {
       ...this.toStamp(state),
       captureMode: state.captureMode,
       cause,
+      ...(state.playerInventory && { playerInventory: state.playerInventory }),
       status: 'active',
       type: 'reset',
     }
@@ -850,6 +926,7 @@ export class ResourceStateStore {
       ...this.toStamp(state),
       captureMode: state.captureMode,
       resources,
+      ...(state.playerInventory && { playerInventory: state.playerInventory }),
       status: 'active',
     }
   }
@@ -865,6 +942,8 @@ export class ResourceStateStore {
   ): StoredResource {
     return {
       ...metadata,
+      playerDocument: state.playerInventory?.document,
+      playerId: state.playerUrls?.get(playerMediaUrl(metadata.url)),
       pageTitle: metadata.kind === 'manifest' ? this.getPageTitle?.(state.tabId)?.trim().slice(0, 512) || undefined : undefined,
       capturedIncarnation: state.incarnation,
       capturedNavigationGeneration: state.navigationGeneration,

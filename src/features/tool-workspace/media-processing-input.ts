@@ -1,6 +1,7 @@
 import type { WorkspaceMediaFile, WorkspaceMediaSelectionRequest, WorkspaceMediaTrack } from '../../../electron/service/embedded-browser/contracts/media-selection';
 import { getCapturedTrackRole, isNetworkM4sResource } from '../../../electron/service/embedded-browser/contracts/captured-resource';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
+import { resolveNodeFileIdentity } from '@/features/file-identity';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import { createManualMergePair } from '@/features/embedded-browser/resources/model/embedded-browser-resource-display';
 import { mergeCapturedResources, transcodeCapturedResource } from '@/features/embedded-browser/resources/services/embedded-browser-resource-download-actions';
@@ -38,6 +39,12 @@ export function canMergeProcessingInputs(inputs: readonly MediaProcessingInput[]
   return Boolean(mergeSelection(inputs));
 }
 
+export function canCompressProcessingInput(input: MediaProcessingInput) {
+  if (input.source === 'library') return input.role === 'video';
+  const role = getCapturedTrackRole(input.resource) ?? resolveNodeFileIdentity(input.resource).previewKind;
+  return input.resource.kind === 'media' && role !== 'audio';
+}
+
 async function resolveInput(input: MediaProcessingInput): Promise<WorkspaceMediaFile> {
   if (input.source === 'capture') return { source: 'capture', tabId: input.resource.tabId, resourceId: input.resource.id };
   const url = await getFileLink(input.nodeId, input.libraryId, 120);
@@ -48,7 +55,7 @@ async function processSelection(request: WorkspaceMediaSelectionRequest) {
   const result = await window.electronEmbeddedBrowser?.processMediaSelection?.(request);
   if (!result || (!result.ok && !result.cancelled)) {
     const t = getTranslator(getCurrentAppLanguage());
-    const fallback = request.operation === 'extract' ? 'media.tool.failed'
+    const fallback = request.operation === 'extract' || request.operation === 'compress' ? 'media.tool.failed'
       : request.operation === 'merge' ? 'capture.panel.mergeFailed' : 'capture.feedback.convertFailed';
     throw new Error(result?.error || t(fallback));
   }
@@ -72,4 +79,8 @@ export async function transcodeProcessingInput(input: MediaProcessingInput, form
 
 export async function extractProcessingInput(input: MediaProcessingInput, track: WorkspaceMediaTrack, outputDirectoryPath?: string, startId?: string) {
   return processSelection({ operation: 'extract', file: await resolveInput(input), track, outputDirectoryPath, startId });
+}
+
+export async function compressProcessingInput(input: MediaProcessingInput, outputDirectoryPath?: string, startId?: string) {
+  return processSelection({ operation: 'compress', file: await resolveInput(input), outputDirectoryPath, startId });
 }

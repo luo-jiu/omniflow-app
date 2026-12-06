@@ -6,6 +6,7 @@ export type CapturePanelSession = {
   expanded: string[];
   previewId: string | null;
   hlsSelections: Map<string, HlsMediaSelection>;
+  playerChoice?: { scope: string; id: number };
   showOptions: boolean;
   filterEnabled: boolean;
   extensionFilterIds: string[];

@@ -32,6 +32,8 @@ const requests = { icons: 0, pages: 0 };
 const loggedNavigationPhases = [];
 let origin;
 let english = false;
+let rendererServer;
+let rendererUrl = '';
 let addressPhase = false;
 const bookmarks = new Map();
 const server = createServer(async (request, response) => {
@@ -81,6 +83,33 @@ const server = createServer(async (request, response) => {
       const links = Array.from({ length: 20 }, (_, i) => link(920 + i, titles[2 + (i % 2)] + ' ' + (i + 1)));
       return json([...folders, ...links]);
     }
+    if (process.argv.includes('--bookmark-location') || process.argv.includes('--bookmark-edit')) {
+      const bookmark = bookmarks.get(account);
+      const folder = { id: 910, title: 'Fixture folder', kind: 'folder', ownerUserId: account, sortOrder: 0 };
+      if (url.pathname.endsWith('/browser-bookmarks/tree')) return json([
+        { ...folder, children: bookmark?.parentId === folder.id ? [bookmark] : [] },
+        ...(bookmark && !bookmark.parentId ? [bookmark] : []),
+      ]);
+      if (url.pathname.endsWith('/browser-bookmarks/904') && request.method === 'PUT') {
+        assert.ok(bookmark);
+        const patch = await readBody();
+        if ('title' in patch) assert.equal(patch.title, 'Moved fixture');
+        Object.assign(bookmark, patch);
+        return json(bookmark);
+      }
+      if (url.pathname.endsWith('/browser-bookmarks/904/move') && request.method === 'PATCH') {
+        assert.ok(bookmark);
+        assert.equal((await readBody()).parentId, folder.id);
+        bookmark.parentId = folder.id;
+        requests.bookmarkMoves = (requests.bookmarkMoves ?? 0) + 1;
+        return json(bookmark);
+      }
+      if (url.pathname.endsWith('/browser-bookmarks/904') && request.method === 'DELETE') {
+        assert.equal(bookmark?.parentId, folder.id);
+        bookmarks.delete(account);
+        return json(null);
+      }
+    }
     if (url.pathname.endsWith('/browser-bookmarks/tree')) return json(bookmarks.has(account) ? [bookmarks.get(account)] : []);
     if (url.pathname.endsWith('/browser-bookmarks/match')) {
       const bookmark = bookmarks.get(account);
@@ -123,7 +152,7 @@ origin = 'http://127.0.0.1:' + server.address().port;
 async function phase(name, userDataSuffix = 'history-smoke', iconTheme = 'material') {
   addressPhase = name.startsWith('address-') || name.startsWith('toolbar-');
   const result = await runFixture({ fixture, durationMs: 60_000, maxProcesses: 16, env: {
-    OMNIFLOW_HISTORY_SMOKE_DIR: directory, OMNIFLOW_HISTORY_SMOKE_PHASE: name,
+    OMNIFLOW_HISTORY_SMOKE_DIR: directory, OMNIFLOW_HISTORY_SMOKE_PHASE: name, OMNIFLOW_FIXTURE_RENDERER_URL: rendererUrl,
     OMNIFLOW_SITE_TLS_ORIGIN:tlsOrigin, OMNIFLOW_SITE_PUBLIC_HTTPS: publicHttps ? '1' : '',
     OMNIFLOW_HISTORY_SMOKE_ORIGIN: origin, OMNIFLOW_USER_DATA_SUFFIX: userDataSuffix, OMNIFLOW_HISTORY_SMOKE_ICON_THEME: iconTheme,
     OMNIFLOW_ENABLE_RUNTIME_LOGS: 'true', OMNIFLOW_DISABLE_THIRD_PARTY: '1', VITE_DEV_SERVER_URL: '', ELECTRON_RENDERER_URL: '',
@@ -214,6 +243,35 @@ try {
     await withHistoryDb(suffix, async ({ get }) => {
       assert.equal((await get('SELECT count(*) AS n FROM visits WHERE url=?', legacy)).n, 1);
     });
+  } else if (process.argv.includes('--bookmark-edit')) {
+    assert.ok(supportsAppKit, 'Bookmark editing coordinates require macOS 14.4 or later');
+    if (process.argv.includes('--dev-renderer')) {
+      const { createServer: createVite, loadConfigFromFile } = await import('vite');
+      const { config } = await loadConfigFromFile({ command: 'serve', mode: 'development' });
+      // Keep renderer transforms only. The fixture supervisor owns the sole Electron launch.
+      async function collect(plugins) {
+        const values = await Promise.all(plugins);
+        return (await Promise.all(values.map(value => Array.isArray(value) ? collect(value) : value))).flat();
+      }
+      const plugins = (await collect(config.plugins)).filter(plugin => plugin && [
+        'omniflow-csp-network-origins', 'vite:react-babel', 'vite:react-refresh',
+      ].includes(plugin.name));
+      rendererServer = await createVite({ ...config, configFile: false, plugins, mode: 'development',
+        cacheDir: path.join(directory, 'vite-cache'), server: { ...config.server, port: 0, host: '127.0.0.1', hmr: false, open: false } });
+      await rendererServer.listen();
+      rendererUrl = rendererServer.resolvedUrls.local[0];
+    }
+    english = true;
+    bookmarks.set(701, { id: 904, title: 'Root fixture', url: origin + '/bookmarked', kind: 'url', ownerUserId: 701, sortOrder: 1 });
+    const editPhase = process.argv.includes('--detached') ? 'bookmark-edit-detached-en' : 'bookmark-edit-en';
+    await phase(editPhase, editPhase);
+    assert.equal(requests.bookmarkMoves, 1);
+  } else if (process.argv.includes('--bookmark-location')) {
+    assert.ok(supportsAppKit, 'Bookmark location coordinates require macOS 14.4 or later');
+    english = true;
+    await phase('bookmark-location-en', 'bookmark-location-en');
+    assert.equal(requests.bookmarkMoves, 2);
+    assert.equal(bookmarks.size, 0);
   } else if (process.argv.includes('--toolbar')) {
     assert.ok(supportsAppKit, 'The native toolbar fixture requires macOS 14.4 or later');
     for (const [theme, locale] of [['material', 'zh'], ['outline', 'zh'], ['minimal', 'zh'], ['minimal', 'en']]) {
@@ -263,4 +321,4 @@ try {
   }
   await writeFile(path.join(directory, 'requests.json'), JSON.stringify(requests));
   assert.deepEqual(loggedNavigationPhases, [], 'A fixture navigation address appeared in the diagnostic log');
-} finally { tlsServer?.closeAllConnections(); tlsServer?.close(); server.closeAllConnections(); server.close(); }
+} finally { await rendererServer?.close(); tlsServer?.closeAllConnections(); tlsServer?.close(); server.closeAllConnections(); server.close(); }

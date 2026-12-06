@@ -8,6 +8,7 @@ import {
   createDeepSearchPageDiscoverySource,
   type DeepSearchPageDiscovery,
 } from '../../cat-catch-port/deep-search/page-discovery'
+import { createWorkerMediaObserver } from '../../cat-catch-port/deep-search/worker-media'
 import {
   createDeepSearchRuntimeInstallerSource,
   type DeepSearchRuntime,
@@ -28,6 +29,7 @@ type DeepSearchGeneratedResourcePayload = {
   base64: string
   ext: 'key' | 'm3u8' | 'mpd'
   kind: 'key' | 'manifest'
+  manifestBaseUrl?: string
   mimeType: string
   resourceType: string
   signature: string
@@ -38,6 +40,7 @@ type DeepSearchMaterializedResource = {
 }
 
 type DeepSearchPageDocument = {
+  baseURI?: string
   addEventListener: (type: string, listener: () => void, options?: unknown) => void
   querySelectorAll: (selector: string) => Iterable<{ textContent?: string | null }>
   readyState: string
@@ -52,6 +55,7 @@ export type DeepSearchPageAdapter = {
 }
 
 export type InstallDeepSearchPageAdapterInput = {
+  createWorkerMediaObserver: typeof createWorkerMediaObserver
   consumeWorkerMessage?: (value: unknown) => boolean
   createDiscoverySession: (options: DeepSearchDiscoveryOptions) => DeepSearchDiscoverySession
   createPageDiscovery: () => DeepSearchPageDiscovery
@@ -92,6 +96,7 @@ export function installDeepSearchPageAdapter(
   const emitGenerated = (
     discovery: Extract<DeepSearchDiscovery, { kind: 'inline' | 'key' }>,
     resourceType: string,
+    manifestBaseUrl?: string,
   ) => {
     if (discovery.kind === 'key') {
       input.emitGeneratedResource({
@@ -108,11 +113,14 @@ export function installDeepSearchPageAdapter(
       base64: input.textToBase64(discovery.text),
       ext: discovery.ext,
       kind: 'manifest',
+      manifestBaseUrl,
       mimeType: discovery.ext === 'mpd'
         ? 'application/dash+xml'
         : 'application/vnd.apple.mpegurl',
       resourceType,
-      signature: `${discovery.ext}:${discovery.text}`,
+      signature: manifestBaseUrl
+        ? JSON.stringify([discovery.ext, manifestBaseUrl, discovery.text])
+        : `${discovery.ext}:${discovery.text}`,
     })
   }
 
@@ -127,7 +135,7 @@ export function installDeepSearchPageAdapter(
       }
       input.emitCapture({
         ext: discovery.ext,
-        kind: discovery.ext === 'm3u8' || discovery.ext === 'mpd'
+        kind: ['m3u', 'm3u8', 'mpd'].includes(discovery.ext)
           ? 'manifest'
           : discovery.ext === 'key'
             ? 'key'
@@ -291,6 +299,10 @@ export function installDeepSearchPageAdapter(
     if (disposed) return
     emitVimeoManifest(value, observation)
     const resourceType = `deep-${observation.source}`
+    if (observation.mediaExtension && observation.method === 'GET' && typeof value === 'string') {
+      input.emitCapture({ ext: observation.mediaExtension, kind: 'media', resourceType, source: 'probe', url: observation.pageUrl })
+      return
+    }
     if (observation.source === 'xhr-url' && typeof value === 'string') {
       emitDiscoveries(discoverySession.discover({}, { pageUrl: value }), resourceType)
       return
@@ -305,6 +317,25 @@ export function installDeepSearchPageAdapter(
     }
     if (observation.source === 'json') {
       discoverObject(value, resourceType)
+      return
+    }
+    const isResponse = observation.source === 'fetch' || observation.source === 'xhr'
+    const xmlHead = isResponse && /^\s*</.test(value.slice(0, 4096))
+      ? value.slice(0, 4096).replace(/<!--[\s\S]*?-->|<\?xml\s[^?]*\?>/g, '').trimStart()
+      : ''
+    if (/^<(?:[^\s<>/:]+:)?MPD(?=[\s/>])/.test(xmlHead)) {
+      // Usually just the opening tag is needed to resolve its namespace.
+      const rootTag = /^<(?:[^"'<>]|"[^"]*"|'[^']*')*>/.exec(xmlHead)?.[0]
+      const rootXml = rootTag ? rootTag.replace(/\/?>$/, '/>') : value
+      const root = new DOMParser().parseFromString(rootXml, 'application/xml').documentElement
+      const hasDashNamespace = root.namespaceURI === 'urn:mpeg:dash:schema:mpd:2011'
+      if (root.localName !== 'MPD' || (!hasDashNamespace && (root.namespaceURI || root.prefix))) return
+      const responseUrl = /^https?:\/\//i.test(observation.pageUrl) ? observation.pageUrl : undefined
+      if (observation.method === 'GET' && responseUrl) {
+        input.emitCapture({ ext: 'mpd', kind: 'manifest', resourceType, source: 'probe', url: responseUrl })
+      } else {
+        emitGenerated({ ext: 'mpd', kind: 'inline', text: value }, resourceType, responseUrl)
+      }
       return
     }
     if (
@@ -384,7 +415,16 @@ export function installDeepSearchPageAdapter(
     }
     return input.consumeWorkerMessage?.(value) === true
   }
+  const workerMedia = input.document && input.createWorkerMediaObserver({
+    scope: input.scope,
+    baseUrl: () => input.document?.baseURI || input.scope.location.href,
+    extractScript: pageDiscovery.extractInlineScriptMediaCandidates,
+    getExtension: discoverySession.getExtension,
+    emit: (link, resourceType) => emitDiscoveries([{ ...link, kind: 'media' }], resourceType),
+  })
   const runtime = input.installRuntime({
+    observeNativeWorker: workerMedia?.onWorker,
+    workerObservationSignal: workerMedia?.signal,
     consumeWorkerMessage,
     inspect,
     scope: input.scope,
@@ -399,11 +439,13 @@ export function installDeepSearchPageAdapter(
     )
     const candidates = pageDiscovery.extractInlineScriptMediaCandidates(
       scriptTexts,
-      input.scope.location.protocol,
+      input.document.baseURI || input.scope.location.href,
+      discoverySession.getExtension,
     )
-    for (const url of candidates) {
+    for (const { url, ext } of candidates) {
       input.emitCapture({
-        ext: 'm3u8',
+        ext,
+        kind: ['m3u', 'm3u8', 'mpd'].includes(ext) ? 'manifest' : 'media',
         resourceType: 'deep-inline-script',
         source: 'probe',
         url,
@@ -425,6 +467,7 @@ export function installDeepSearchPageAdapter(
         inlineScanTimer = undefined
       }
       input.document?.removeEventListener?.('DOMContentLoaded', scanInlineScripts)
+      workerMedia?.dispose()
       runtime.dispose()
       if (scopeRecord[adapterSentinel] === adapter) delete scopeRecord[adapterSentinel]
     },
@@ -450,6 +493,7 @@ export function createDeepSearchPageAdapterBodySource() {
     `const createDeepSearchPageDiscovery = ${createDeepSearchPageDiscoverySource()};`,
     `const installDeepSearchRuntime = ${createDeepSearchRuntimeInstallerSource()};`,
     'const deepSearchPageAdapter = installDeepSearchPageAdapter({',
+    `  createWorkerMediaObserver: ${createWorkerMediaObserver.toString()},`,
     '  createDiscoverySession: createDeepSearchDiscoverySession,',
     '  createPageDiscovery: createDeepSearchPageDiscovery,',
     "  document: typeof document === 'undefined' ? undefined : document,",

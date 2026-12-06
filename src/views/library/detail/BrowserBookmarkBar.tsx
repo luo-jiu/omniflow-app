@@ -7,18 +7,22 @@ import { resolveVisibleBookmarkCount } from '@/features/embedded-browser/bookmar
 import { BOOKMARK_ITEM_MIN_WIDTH, BOOKMARK_TOOLBAR_INLINE_PADDING } from './layout-constants';
 import { BookmarkToolbar } from './layout-styles';
 import { BookmarkFolderIcon, BookmarkVisual } from './bookmark-visuals';
+import type { ObserveBookmarkIcon } from './use-bookmark-favicon-loader';
 import type { BookmarkIconDisplayEntry } from './bookmark-visual-helpers';
 import BrowserBookmarkManagement from './BrowserBookmarkManagement';
-import { BookmarkMenuPopup, type BookmarkMenuAnchor } from './BookmarkMenuPopup';
+import { BookmarkMenuPopup } from './BookmarkMenuPopup';
+import { useBookmarkContextMenu, type BookmarkContextAction } from './useBookmarkContextMenu';
 
 export interface BrowserBookmarkBarProps {
   bookmarks: BrowserBookmarkItem[];
+  observeIcon?: ObserveBookmarkIcon;
   getDisplayIcon: (item: BrowserBookmarkItem) => BookmarkIconDisplayEntry | undefined;
   faviconCacheOwnerKey: string;
   reloadBookmarks: () => Promise<void>;
   invalidateDisplayIcon: (id: number) => void;
   currentPage: { url: string; title?: string; iconSourceUrl?: string | null };
   ownerDocument: Document;
+  workspaceWindowId?: string;
   onOpen: (item: BrowserBookmarkItem) => void;
 }
 
@@ -35,19 +39,19 @@ type BookmarkMenuDropTarget = {
 
 export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
   const { t } = useI18n();
-  const { bookmarks, ownerDocument, onOpen, getDisplayIcon, faviconCacheOwnerKey, reloadBookmarks } = props;
+  const { bookmarks, ownerDocument, onOpen, getDisplayIcon, observeIcon, faviconCacheOwnerKey, reloadBookmarks } = props;
   const ownerWindow = ownerDocument.defaultView;
   const { toast } = useBrowserWindowFeedback();
   const [folderMenu, setFolderMenu] = React.useState<{ id: number | 'overflow'; anchor: HTMLButtonElement } | null>(null);
-  const [context, setContext] = React.useState<{ item: BrowserBookmarkItem | null; anchor: BookmarkMenuAnchor } | null>(null);
+  const openBookmarkContextMenu = useBookmarkContextMenu(props.workspaceWindowId);
+  const [context, setContext] = React.useState<{ item: BrowserBookmarkItem | null; action: BookmarkContextAction } | null>(null);
   const dismissFolder = React.useCallback(() => setFolderMenu(null), []);
   const dismissContext = React.useCallback(() => setContext(null), []);
-  const openContext = React.useCallback((event: React.MouseEvent, item: BrowserBookmarkItem | null) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const openContext = React.useCallback(async (event: React.MouseEvent, item: BrowserBookmarkItem | null) => {
     setFolderMenu(null);
-    setContext({ item, anchor: { x: event.clientX, y: event.clientY } });
-  }, []);
+    const action = await openBookmarkContextMenu(event, item);
+    if (action) setContext({ item, action });
+  }, [openBookmarkContextMenu]);
   const toggleFolder = (id: number | 'overflow', anchor: HTMLButtonElement) => {
     setContext(null);
     setFolderMenu(previous => previous?.id === id ? null : { id, anchor });
@@ -307,7 +311,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
                 bookmarkMenuItemRefMap.current.delete(item.id);
               }
             }}
-            style={{ background, border, borderRadius: 8, boxShadow }}
+            style={{ background, border, borderRadius: 'var(--app-radius-medium)', boxShadow }}
             onContextMenu={event => openContext(event, item)}
             onClickCapture={() => {
               if (!onSelect) {
@@ -397,7 +401,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
       return {
         key: `url:${item.id}`,
         label: <span title={item.title || item.url || t('browser.bookmark.unnamedBookmark')}>{item.title || item.url || t('browser.bookmark.unnamedBookmark')}</span>,
-        icon: <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />,
+        icon: <BookmarkVisual observeIcon={observeIcon} cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} />,
         render: (content) => renderDraggableItem(content, () => onOpen(item)),
       };
     });
@@ -408,6 +412,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
     detachBookmarkMenuDragListeners,
     faviconCacheOwnerKey,
     getDisplayIcon,
+    observeIcon,
     moveBookmarkWithinFolder,
     moveRootBookmark,
     openContext,
@@ -530,7 +535,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
           }
         }}
       >
-        <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} expanded={folderMenu?.id === item.id} />
+        <BookmarkVisual observeIcon={observeIcon} cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} expanded={folderMenu?.id === item.id} />
         <span className="bookmark-title">{item.title || item.url || t('browser.bookmark.unnamed')}</span>
       </button>
     );
@@ -554,7 +559,7 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
     </BookmarkToolbar>
     {folderMenu && hasMenuAnchor && <BookmarkMenuPopup
       ownerDocument={ownerDocument} anchor={folderMenu.anchor} alignEnd={folderMenu.id === 'overflow'}
-      folder items={buildBookmarkFolderMenuItems(folderItems, folderMenu.id === 'overflow' ? null : folderMenu.id)}
+      items={buildBookmarkFolderMenuItems(folderItems, folderMenu.id === 'overflow' ? null : folderMenu.id)}
       onClose={dismissFolder} />}
     <BrowserBookmarkManagement {...props} context={context} onCloseContext={dismissContext} />
   </>;

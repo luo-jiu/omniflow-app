@@ -3,13 +3,14 @@ import type { LibraryWorkspaceControlsContext } from '@/contexts/library-workspa
 import type { BrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import type { ToolWorkspaceProps } from './index';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
-import type { HlsWorkspaceSource, ToolWorkspaceLibraryMediaRequest, ToolWorkspaceMediaMpdRequest } from './types';
+import type { DraggedLibraryNode } from '@/features/file-transfer/model/library-tree-drag';
+import type { HlsWorkspaceSource, MpdWorkspaceSource } from './types';
 
 export type ToolWorkspaceCommand =
   | { kind: 'resources'; resources: EmbeddedBrowserCapturedResource[] }
   | { kind: 'hls-download'; sources: HlsWorkspaceSource[] }
-  | ToolWorkspaceMediaMpdRequest
-  | ({ kind: 'library-file' } & ToolWorkspaceLibraryMediaRequest);
+  | { kind: 'mpd-download'; sources: MpdWorkspaceSource[] }
+  | { kind: 'library-file'; node: DraggedLibraryNode };
 
 export type ToolWorkspaceBinding = {
   host: HTMLDivElement;

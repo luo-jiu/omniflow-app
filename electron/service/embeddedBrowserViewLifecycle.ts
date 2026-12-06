@@ -443,19 +443,23 @@ export function installEmbeddedBrowserResourceProbe(
   tabId: string,
   view: WebContentsView,
   documents: ProbeDocuments | null | (() => ProbeDocuments | null),
+  requireDocumentStart = false,
 ) {
   const contents = view.webContents
   if (!documents || !contents || contents.isDestroyed()) return Promise.resolve(false)
   const getDocuments = typeof documents === 'function' ? documents : () => documents
-  return queueProbeUpdate(contents, () => installProbeDocuments(tabId, contents, getDocuments))
+  return queueProbeUpdate(contents, () => installProbeDocuments(tabId, contents, getDocuments, requireDocumentStart))
 }
 
-async function installProbeDocuments(tabId: string, contents: WebContents, getDocuments: () => ProbeDocuments | null) {
+async function installProbeDocuments(tabId: string, contents: WebContents, getDocuments: () => ProbeDocuments | null, requireDocumentStart: boolean) {
   if (contents.isDestroyed()) return false
   const documents = getDocuments()
   if (!documents) return false
   try {
-    if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
+    if (!contents.debugger.isAttached()) {
+      embeddedBrowserProbeScripts.delete(contents)
+      contents.debugger.attach('1.3')
+    }
     const registered = embeddedBrowserProbeScripts.get(contents)
     if (!registered || registered.script !== documents.next.script) {
       await removeNewDocumentProbe(contents)
@@ -479,7 +483,7 @@ async function installProbeDocuments(tabId: string, contents: WebContents, getDo
     const current = getDocuments()?.current
     if (!current) return false
     await applyToProbeFrames(contents, current.script)
-    return true
+    return !requireDocumentStart || embeddedBrowserProbeScripts.get(contents)?.script === documents.next.script
   } catch {
     if (contents.isDestroyed()) return false
     runtimeLogger.warn('embedded browser resource probe install failed', {

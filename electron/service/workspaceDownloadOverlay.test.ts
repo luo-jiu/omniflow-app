@@ -17,6 +17,7 @@ vi.mock('./systemVideoWindowIpc', () => ({ registerSystemVideoWindowIpcHandlers(
 import { createWorkspaceWindowServices } from './workspaceWindowServices';
 
 it.each([
+  ['workspace-bookmark-saved', 'browser-bookmark-saved', { folders: [] }],
   ['workspace-downloads', 'browser-downloads', { items: [] }],
   ['workspace-site-info', 'browser-site-info', { host: 'example.test' }],
   ['workspace-library-picker', 'browser-library-picker', { libraryId: 3, mode: 'capture' }],

@@ -1,9 +1,5 @@
-export interface DesktopUploadFileEntry {
-  name: string;
-  size: number;
-  localPath: string;
-  relativePath: string;
-}
+import type { DesktopUploadFileEntry } from '@/shared/desktop-upload';
+export type { DesktopUploadFileEntry } from '@/shared/desktop-upload';
 
 export interface DesktopUploadPickResult {
   canceled: boolean;
@@ -64,9 +60,9 @@ function toUploadCandidateFile(entry: DesktopUploadFileEntry): UploadCandidateFi
   const normalizedRelativePath = normalizeRelativePath(entry.relativePath || entry.name);
   const fileName = buildFileNameFromLocalPath(entry.localPath);
   const fileLike: FileWithPath = {
-    name: normalizedRelativePath || fileName,
+    name: entry.name || fileName,
     size: Number(entry.size || 0),
-    type: '',
+    type: entry.type || '',
     path: entry.localPath,
   } as FileWithPath;
 
@@ -74,6 +70,13 @@ function toUploadCandidateFile(entry: DesktopUploadFileEntry): UploadCandidateFi
     file: fileLike,
     relativePath: normalizedRelativePath || fileName,
   };
+}
+
+export async function collectDroppedUploadCandidates(files: File[]): Promise<UploadCandidateFile[]> {
+  const collect = window.electronAPI?.collectDroppedUploadFiles;
+  if (collect) return (await collect(files)).map(toUploadCandidateFile);
+  return files.map(toDroppedUploadCandidate)
+    .filter(candidate => !isIgnoredSystemFilePath(candidate.relativePath));
 }
 
 async function pickBy(method: 'pickUploadFiles' | 'pickUploadFolders'): Promise<UploadCandidateFile[]> {

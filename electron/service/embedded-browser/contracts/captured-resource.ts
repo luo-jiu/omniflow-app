@@ -1,8 +1,11 @@
+import { parsePlayerInventory, type CapturePlayerInventory } from './resource-players'
+
 export const CAPTURE_MODES = [
   'off', 'network', 'buffered', 'search', 'network+buffered', 'network+search', 'buffered+search', 'deep',
 ] as const
 export const CAPTURE_FEATURES = ['network', 'buffered', 'search'] as const
 export type CaptureFeature = typeof CAPTURE_FEATURES[number]
+export type DeepSearchReloadResult = 'reloaded' | 'protected' | 'unavailable'
 
 // 'deep' is the original all-features mode, including in older IPC snapshots.
 const captureFeatures: Record<CaptureMode, readonly CaptureFeature[]> = {
@@ -46,11 +49,23 @@ export type CapturedResourceKind = typeof CAPTURED_RESOURCE_KINDS[number]
 export type CapturedResourceSource = 'network' | 'probe'
 export type CapturedResourceStreamType = 'audio' | 'video'
 
+export const MSE_WRITE_FAILURE_CODES = [
+  'MSE_SPOOL_TRACK_LIMIT', 'MSE_SPOOL_TOTAL_LIMIT', 'MSE_SPOOL_DISK_FULL',
+  'MSE_SPOOL_WRITE_FAILED', 'MSE_CAPTURE_INCOMPLETE',
+] as const
+export type MseWriteFailure = { code: typeof MSE_WRITE_FAILURE_CODES[number]; writtenBytes: number }
+
+export function isMseWriteFailureCode(value: unknown): value is MseWriteFailure['code'] {
+  return MSE_WRITE_FAILURE_CODES.some(code => code === value)
+}
+
 export type CapturedResourceContextProjection = {
   hasAuthorization: boolean
   hasCookie: boolean
   headerNames: string[]
 }
+
+export type UmpProgress = { itag: number; received: number; total?: number; issue?: 'limit' | 'invalid' }
 
 export type CapturedResourceProjection = {
   capturedAt: number
@@ -64,10 +79,14 @@ export type CapturedResourceProjection = {
   name?: string
   pageTitle?: string
   resourceType?: string
+  playerId?: number
+  playerDocument?: string
   source: CapturedResourceSource
   statusCode?: number
   mseGroupId?: string
   mseComplete?: boolean
+  mseWriteFailure?: MseWriteFailure
+  ump?: UmpProgress
   streamType?: CapturedResourceStreamType
   tabId: string
   url: string
@@ -146,6 +165,7 @@ export type ResourceStateStamp = {
 }
 
 export type ActiveResourceStateSnapshot = ResourceStateStamp & {
+  playerInventory?: CapturePlayerInventory
   captureMode: CaptureMode
   resources: CapturedResourceProjection[]
   status: 'active'
@@ -160,6 +180,7 @@ export type ResourceStateSnapshot =
   | DisposedResourceStateSnapshot
 
 export type ResourceStateUpsertChange = ResourceStateStamp & {
+  playerInventory?: CapturePlayerInventory
   resources: CapturedResourceProjection[]
   type: 'upsert'
 }
@@ -186,6 +207,7 @@ export type ResourceStateResetChange = ResourceStateStamp & (
   | {
     captureMode: CaptureMode
     cause: ResourceStateActiveResetCause
+    playerInventory?: CapturePlayerInventory
     status: 'active'
     type: 'reset'
   }
@@ -307,7 +329,7 @@ function parseResource(value: unknown): CapturedResourceProjection | null {
     return null
   }
 
-  const optionalStrings = ['ext', 'method', 'mimeType', 'name', 'pageTitle', 'resourceType'] as const
+  const optionalStrings = ['ext', 'method', 'mimeType', 'name', 'pageTitle', 'resourceType', 'playerDocument'] as const
   const strings: Partial<Record<typeof optionalStrings[number], string>> = {}
   for (const key of optionalStrings) {
     const parsed = readOptionalString(value, key)
@@ -315,12 +337,22 @@ function parseResource(value: unknown): CapturedResourceProjection | null {
     if (parsed !== undefined) strings[key] = parsed
   }
   const contentLength = readOptionalNumber(value, 'contentLength')
+  const playerId = readOptionalNumber(value, 'playerId', true)
+  if (playerId === null) return null
   const statusCode = readOptionalNumber(value, 'statusCode', true)
   if (contentLength === null || statusCode === null) return null
   const context = parseContext(value.context)
   if (context === null) return null
   const mseGroupId = readOptionalString(value, 'mseGroupId')
   const mseComplete = value.mseComplete
+  let mseWriteFailure: MseWriteFailure | undefined
+  if (value.mseWriteFailure !== undefined) {
+    if (!isRecord(value.mseWriteFailure)) return null
+    const { code, writtenBytes } = value.mseWriteFailure
+    if (!isMseWriteFailureCode(code) || typeof writtenBytes !== 'number' || !Number.isSafeInteger(writtenBytes)
+      || writtenBytes < 0 || writtenBytes !== contentLength || mseComplete !== false) return null
+    mseWriteFailure = { code, writtenBytes }
+  }
   if (mseGroupId === null || (mseGroupId && !/^[a-z0-9_-]{1,128}$/i.test(mseGroupId))) return null
   if (mseComplete !== undefined && typeof mseComplete !== 'boolean') return null
   if ((mseGroupId || mseComplete !== undefined) && (source !== 'probe' || strings.resourceType !== 'mse-stream')) return null
@@ -338,11 +370,14 @@ function parseResource(value: unknown): CapturedResourceProjection | null {
     mimeType: strings.mimeType,
     name: strings.name,
     pageTitle: strings.pageTitle,
+    ...(playerId === undefined ? {} : { playerId }),
+    ...(strings.playerDocument && { playerDocument: strings.playerDocument }),
     resourceType: strings.resourceType,
     source: source as CapturedResourceSource,
     statusCode,
     mseGroupId,
     mseComplete,
+    mseWriteFailure,
     streamType: rawStreamType as CapturedResourceStreamType | undefined,
     tabId,
     url,
@@ -370,11 +405,13 @@ function parseSnapshot(value: unknown): ResourceStateSnapshot | null {
   if (value.status !== 'active') return null
   const captureMode = readRequiredString(value, 'captureMode')
   const resources = parseResources(value.resources, stamp.tabId)
-  if (!captureMode || !captureModeSet.has(captureMode) || !resources) return null
+  const playerInventory = value.playerInventory === undefined ? undefined : parsePlayerInventory(value.playerInventory)
+  if (!captureMode || !captureModeSet.has(captureMode) || !resources || playerInventory === null) return null
   return {
     ...stamp,
     captureMode: captureMode as CaptureMode,
     resources,
+    ...(playerInventory && { playerInventory }),
     status: 'active',
   }
 }
@@ -399,7 +436,8 @@ function parseChange(value: unknown): ResourceStateChange | null {
 
   if (type === 'upsert') {
     const resources = parseResources(value.resources, stamp.tabId)
-    return resources ? { ...stamp, resources, type } : null
+    const playerInventory = value.playerInventory === undefined ? undefined : parsePlayerInventory(value.playerInventory)
+    return resources && playerInventory !== null ? { ...stamp, resources, type, ...(playerInventory && { playerInventory }) } : null
   }
   if (type === 'remove') {
     const resourceIds = parseStringArray(value.resourceIds)
@@ -420,8 +458,9 @@ function parseChange(value: unknown): ResourceStateChange | null {
     return { ...stamp, cause: cause as ResourceStateDisposeCause, status: 'disposed', type }
   }
   const captureMode = readRequiredString(value, 'captureMode')
+  const playerInventory = value.playerInventory === undefined ? undefined : parsePlayerInventory(value.playerInventory)
   if (
-    value.status !== 'active'
+    playerInventory === null || value.status !== 'active'
     || !activeResetCauseSet.has(cause)
     || !captureMode
     || !captureModeSet.has(captureMode)
@@ -432,6 +471,7 @@ function parseChange(value: unknown): ResourceStateChange | null {
     ...stamp,
     captureMode: captureMode as CaptureMode,
     cause: cause as ResourceStateActiveResetCause,
+    ...(playerInventory && { playerInventory }),
     status: 'active',
     type,
   }
@@ -448,6 +488,7 @@ function stateFromReset(change: ResourceStateResetChange): ResourceStateSnapshot
   }
   return {
     captureMode: change.captureMode,
+    ...(change.playerInventory && { playerInventory: change.playerInventory }),
     incarnation: change.incarnation,
     resources: [],
     revision: change.revision,
@@ -473,7 +514,7 @@ function applySequentialChange(
   const nextById = new Map(current.resources.map(resource => [resource.id, resource]))
   for (const resource of change.resources) nextById.set(resource.id, resource)
   const resources = Array.from(nextById.values())
-  return { ...current, resources, revision: change.revision }
+  return { ...current, resources, revision: change.revision, ...(change.playerInventory && { playerInventory: change.playerInventory }) }
 }
 
 function reduce(

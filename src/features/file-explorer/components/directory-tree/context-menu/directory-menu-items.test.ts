@@ -1,10 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import type { DirectoryContextMenuNodeSnapshot } from '@/service/overlay/types';
 import { buildDirectoryMenuItems, resolveDirectoryMenuAction } from './directory-menu-items';
+import { getDirectoryMenuBulkSelection } from './directory-mode-actions';
 
 const node: DirectoryContextMenuNodeSnapshot = { key: '1', label: '文件', type: 'file', builtInType: 'DEF', archiveMode: 0 };
 
 describe('directory menu presentation', () => {
+  const folder = { ...node, type: 'dir', builtInType: 'COMIC', archiveMode: 1 };
+  const file = { ...node, builtInType: 'ASMR' };
+  it.each([
+    { targets: [folder, { ...folder, builtInType: 'comic' }], kind: 'folders', checked: 'COMIC' },
+    { targets: [file, { ...file, type: '1' }], kind: 'files', checked: 'ASMR' },
+    { targets: [folder, file], kind: 'mixed', checked: undefined },
+    { targets: [file, folder], kind: 'mixed', checked: undefined },
+  ])('builds a $kind selection menu using the types shared by all targets', ({ targets, kind, checked }) => {
+    const bulkSelection = getDirectoryMenuBulkSelection(targets);
+    expect(bulkSelection).toEqual({ kind, commonBuiltInType: checked });
+    const items = buildDirectoryMenuItems({
+      node: targets[0], isFolder: targets[0].type === 'dir', bulkSelection,
+      checkedFileLabelPresets: ['red'], pluginCommands: [{ id: 'example.rename', title: 'Rename with plugin' }],
+    });
+    expect(items.map(item => item.key)).toEqual([
+      'built-in-type', ...(kind === 'files' ? ['plugin-commands'] : []),
+      'divider-file-labels', 'quick-file-label-colors', 'file-labels', 'divider-migrate-storage', 'migrate-storage',
+      'divider-delete', 'delete',
+    ]);
+    const types = items[0];
+    if (!('children' in types)) throw new Error('Missing type submenu');
+    const choices = types.children.flatMap(item => 'icon' in item ? [{ type: item.icon, checked: item.checked }] : []);
+    expect(choices.map(choice => choice.type)).toEqual(kind === 'folders'
+      ? ['DEF', 'COMIC', 'ASMR', 'VIDEO', 'AUDIO', 'GALLERY'] : ['DEF', 'COMIC', 'ASMR']);
+    expect(choices.filter(choice => choice.checked).map(choice => choice.type)).toEqual(checked ? [checked] : []);
+    expect(resolveDirectoryMenuAction(items, 'built-in-type-comic')).toBe('set-built-in-type:COMIC');
+    expect(resolveDirectoryMenuAction(items, 'file-label-preset:red')).toBe('file-label-preset:red');
+    expect(resolveDirectoryMenuAction(items, 'rename')).toBeUndefined();
+  });
+
+  it('keeps a single selected node on its own menu', () => {
+    expect(getDirectoryMenuBulkSelection([folder])).toBeUndefined();
+    expect(getDirectoryMenuBulkSelection([])).toBeUndefined();
+  });
+
   it('starts a library file tab menu with its close commands and only offers suitable file actions', () => {
     const items = buildDirectoryMenuItems({
       node: { ...node, mimeType: 'audio/opus' },

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import type { CapturedResourceProjection } from '../../contracts/captured-resource'
 import type { DocumentTimingResource } from './service-worker-timing'
 
 import {
@@ -97,6 +98,7 @@ export class PageProbeCaptureAdapter {
     const resourceType = readBoundedString(payload.resourceType, 128)?.toLowerCase()
     if (resourceType === 'service-worker' && !documentTiming) return rejectInvalid()
     const signal = {
+      size: readNonNegativeNumber(payload.contentLength),
       declaredKind: typeof payload.kind === 'string' ? payload.kind : undefined,
       extension: ext,
       mimeType,
@@ -116,11 +118,19 @@ export class PageProbeCaptureAdapter {
     const streamType = payload.streamType === 'audio' || payload.streamType === 'video'
       ? payload.streamType
       : undefined
+    const ump = payload.ump
+    const umpProgress: CapturedResourceProjection['ump'] = resourceType === 'mse-stream' && resourceKey.startsWith('mse-stream:ump-') && isRecord(ump)
+      && typeof ump.itag === 'number' && Number.isSafeInteger(ump.itag) && ump.itag > 0
+      && typeof ump.received === 'number' && Number.isSafeInteger(ump.received) && ump.received >= 0
+      ? { itag: ump.itag, received: ump.received, total: typeof ump.total === 'number' && Number.isSafeInteger(ump.total) && ump.total > 0 ? ump.total : undefined,
+          issue: ump.issue === 'limit' || ump.issue === 'invalid' ? ump.issue : undefined }
+      : undefined
     const result = this.store.upsertProbeResource({
       documentTiming,
       binding: this.binding,
       metadata: {
         capturedAt: this.now(),
+        ump: umpProgress,
         contentLength: readNonNegativeNumber(payload.contentLength),
         ext: accepted.extension,
         kind: classifyCapturedKind(accepted),

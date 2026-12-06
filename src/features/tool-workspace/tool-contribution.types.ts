@@ -2,10 +2,11 @@ import type { ComponentType, ReactNode } from 'react';
 import type { SelectedTreeNode } from '@/features/file-explorer';
 import type { MediaProcessingQueue } from './media-processing-queue';
 import type { useSubtitleTranslation } from './hooks/useSubtitleTranslation';
-import type { ToolWorkspaceToolId, ToolWorkspaceLibraryMediaRequest, HlsWorkspaceSelection, ToolWorkspaceMediaMpdRequest, ToolWorkspaceMediaMode } from './types';
+import type { ToolWorkspaceToolId, HlsWorkspaceSelection, MpdWorkspaceSelection, ToolWorkspaceMediaMode } from './types';
+import type { MessageKey } from '@/shared/i18n';
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
 
-export interface ToolContributionContext extends HlsWorkspaceSelection {
+export interface ToolContributionContext extends HlsWorkspaceSelection, MpdWorkspaceSelection {
   libraryId: number;
   rootNodeId: number | null;
   selectedTreeNode: SelectedTreeNode | null;
@@ -14,15 +15,13 @@ export interface ToolContributionContext extends HlsWorkspaceSelection {
   onRefreshDirectory?: (id: number) => void | Promise<void>;
   subtitleTranslation: ReturnType<typeof useSubtitleTranslation>;
   mediaProcessingMode: ToolWorkspaceMediaMode;
-  mediaProcessingMpdRequest: ToolWorkspaceMediaMpdRequest | null;
   mediaQueue: MediaProcessingQueue;
-  onClearMpd?: () => void;
   setMediaProcessingMode: (mode: ToolWorkspaceMediaMode) => void;
-  libraryMediaRequest: ToolWorkspaceLibraryMediaRequest | null;
 }
 export interface ToolContribution {
   readonly id: ToolWorkspaceToolId;
   readonly title: string;
+  readonly titleKey?: MessageKey;
   readonly icon: ReactNode;
   readonly View: ComponentType<ToolContributionContext>;
 }

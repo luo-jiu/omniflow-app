@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
-import { resolveEmbeddedBrowserFfmpegPath } from './embeddedBrowserResourceMergeService'
+import { AAC_192K_ENCODING_ARGS, MP4_COMPRESSION_ARGS, resolveEmbeddedBrowserFfmpegPath } from './embeddedBrowserResourceMergeService'
 import { defaultFfmpegTaskExecutor } from './embedded-browser/processing/ffmpeg-executor'
 import { getDesktopMediaOutputStore } from './embedded-browser/processing/staged-output-lease'
 import { publishStagedOutput } from './embedded-browser/processing/staged-output-publisher'
@@ -53,10 +53,7 @@ function buildMediaToolArgs(request: {
       '-i',
       request.inputUrl,
       '-vn',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
+      ...AAC_192K_ENCODING_ARGS,
       request.outputPath,
     ]
   }
@@ -65,22 +62,7 @@ function buildMediaToolArgs(request: {
     '-y',
     '-i',
     request.inputUrl,
-    '-map',
-    '0:v:0',
-    '-map',
-    '0:a:0?',
-    '-c:v',
-    'libx264',
-    '-preset',
-    'medium',
-    '-crf',
-    '28',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '128k',
-    '-movflags',
-    '+faststart',
+    ...MP4_COMPRESSION_ARGS,
     request.outputPath,
   ]
 }

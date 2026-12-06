@@ -68,12 +68,14 @@ export interface SelectedTreeNode {
   archiveMode?: number;
   builtInType?: string;
   ext?: string;
+  fileSize?: number;
   id: number;
   key: string;
   libraryId: number;
   mimeType?: string;
   name: string;
   parentId: number;
+  parentBuiltInType?: string;
   type: 'dir' | 'file';
 }
 
@@ -410,6 +412,8 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
               builtInType: String(node.builtInType || 'DEF'),
               ext: node.data?.rawExt ? String(node.data.rawExt) : node.ext ? String(node.ext) : undefined,
               id: Number(node.id),
+              fileSize: node.fileSize,
+              parentBuiltInType: node.data?.parentBuiltInType,
               key: String(node.key || ''),
               libraryId: Number(node.libraryId || libraryId),
               mimeType: node.mimeType ? String(node.mimeType) : undefined,

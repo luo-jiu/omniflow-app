@@ -2,6 +2,7 @@ import type { RouteObject } from 'react-router-dom'
 import { lazy, type ComponentType } from 'react'
 import { RequireAuth, RootRedirect } from './require-auth'
 import { LibraryAccessGate } from './library-access-gate'
+import { LegacyTransferRedirect } from './legacy-transfer-redirect'
 
 const CHUNK_RECOVERY_KEY = 'omniflow:chunk-load-recovery'
 const CHUNK_RECOVERY_COOLDOWN_MS = 15_000;
@@ -39,8 +40,6 @@ const Settings = lazyWithChunkRecovery(() => import('@/views/settings'))
 const TagManagement = lazyWithChunkRecovery(() => import('@/views/tag-management'))
 const BrowserFileMappings = lazyWithChunkRecovery(() => import('@/views/browser-file-mappings'))
 const StorageSettings = lazyWithChunkRecovery(() => import('@/views/storage-settings'))
-const UploadCenter = lazyWithChunkRecovery(() => import('@/views/upload-center'))
-const TransferCenter = lazyWithChunkRecovery(() => import('@/views/transfer-center'))
 const RecycleBin = lazyWithChunkRecovery(() => import('@/views/recycle-bin'))
 const Profile = lazyWithChunkRecovery(() => import('@/views/profile'))
 const Login = lazyWithChunkRecovery(() => import('@/views/login'))
@@ -79,7 +78,7 @@ const routes: RouteObject[] = [
     path: '/upload-center',
     element: (
       <RequireAuth>
-        <UploadCenter />
+        <LegacyTransferRedirect />
       </RequireAuth>
     )
   },
@@ -87,7 +86,7 @@ const routes: RouteObject[] = [
     path: '/transfer-center',
     element: (
       <RequireAuth>
-        <TransferCenter />
+        <LegacyTransferRedirect />
       </RequireAuth>
     )
   },

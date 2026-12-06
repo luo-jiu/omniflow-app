@@ -1,6 +1,6 @@
 # Cat Catch 当前迁移摘要
 
-更新时间：2026-12-03
+更新时间：2026-12-06
 
 状态：固定目标下的初始迁移已完成。本文只总结已确认事实，逐项状态以 `docs/cat-catch/capability-map.json` 为准；真实宿主和极端场景属于后续地毯式补测。
 
@@ -13,7 +13,80 @@
 | reviewedThrough | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
 | portedThrough | `2cb981d7c2f4614732edccc167c4b5793d1cb138` |
 
-当前映射包含 7 个 cutover unit、32 项能力、212 个上游 anchor 和 235 个唯一计划测试 ID；32 项能力均为 `verified`，当前没有 `pending` 或 `ported-unverified` capability。260 个唯一 active test ref 已落成 active pure behavior/contract、fake/real Electron integration 或 loopback redirect test，已落地 target owner 覆盖为 `32/32 = 100%`，固定目标下的初次迁移完成度为 `32/32 = 100%`。7 个 unit 均已完成原子 cutover，初始 legacy cleanup 已校验并删除；HLS/DASH 分片传输由 `TransferEngine` 唯一持有，HLS/DASH session owner 已接入统一 `ProcessingTaskRegistry`，旧 `embeddedBrowserFragmentDownloader` 兼容出口和 DASH renderer parser/planner 已删除。DASH parser/task/live/output adapter、staged output、应用级完成队列和 native download session 均已有 target owner 与定向证据；完成队列具备带年龄上限的版本化 journal，可在 renderer/app 重启后恢复待交付文件并将进行中状态复位为 `pending`，main 启动初始化会在任何 renderer replay 前清理过期、缺失或越界的 handoff 记录，renderer hydration 再以 main handoff 列表对账陈旧项；auth-session clear 会删除 journal、清理非活动排队暂存并隔离旧会话事件；UploadManager 交付具备显式终态分类和冻结 library target 的共享适配。Staged output lease 有意保持 main-only，当前没有需要 renderer 领取 lease 的生产入口，因此不新增 lease IPC；真实 Electron 页面 Cookie/Authorization 捕捉/opaque authority 和 64 MiB 下载/崩溃/replay/保存/清理链已通过，HLS/DASH 多分片写盘背压也已有 bounded 自动化证据，显式协议 smoke 已覆盖总 512 MiB 与总 2 GiB，2 GiB 档的整进程峰值 RSS 为 `225,099,776` bytes、无 swap；production merge/transcode 还通过超过 128 MiB H.264/AAC 与超过 192 MiB PCM 输入验证真实 FFmpeg 大媒体预算；HLS/DASH production live/filesystem append 的 5 分钟真实 timer 档也已通过；公开真实 HLS/DASH 还分别贯穿 production parser、真实媒体分片、production FFmpeg 和 FFprobe。完整资料库交付、完整应用 crash/restart、跨平台宿主、外部网站真实登录流程和更长宿主墙钟仍是第二阶段补测项，不代表初次 port 尚未完成。
+当前映射包含 7 个 cutover unit、32 项能力、212 个上游 anchor 和 237 个唯一计划测试 ID；32 项能力均为 `verified`，当前没有 `pending` 或 `ported-unverified` capability。258 个唯一 active test ref 已落成 active pure behavior/contract、fake/real Electron integration 或 loopback redirect test，已落地 target owner 覆盖为 `32/32 = 100%`，固定目标下的初次迁移完成度为 `32/32 = 100%`。7 个 unit 均已完成原子 cutover，初始 legacy cleanup 已校验并删除；HLS/DASH 分片传输由 `TransferEngine` 唯一持有，HLS/DASH session owner 已接入统一 `ProcessingTaskRegistry`，旧 `embeddedBrowserFragmentDownloader` 兼容出口和 DASH renderer parser/planner 已删除。DASH parser/task/live/output adapter、staged output、应用级完成队列和 native download session 均已有 target owner 与定向证据；完成队列具备带年龄上限的版本化 journal，可在 renderer/app 重启后恢复待交付文件并将进行中状态复位为 `pending`，main 启动初始化会在任何 renderer replay 前清理过期、缺失或越界的 handoff 记录，renderer hydration 再以 main handoff 列表对账陈旧项；auth-session clear 会删除 journal、清理非活动排队暂存并隔离旧会话事件；UploadManager 交付具备显式终态分类和冻结 library target 的共享适配。Staged output lease 有意保持 main-only，当前没有需要 renderer 领取 lease 的生产入口，因此不新增 lease IPC；真实 Electron 页面 Cookie/Authorization 捕捉/opaque authority 和 64 MiB 下载/崩溃/replay/保存/清理链已通过，HLS/DASH 多分片写盘背压也已有 bounded 自动化证据，显式协议 smoke 已覆盖总 512 MiB 与总 2 GiB，2 GiB 档的整进程峰值 RSS 为 `225,099,776` bytes、无 swap；production merge/transcode 还通过超过 128 MiB H.264/AAC 与超过 192 MiB PCM 输入验证真实 FFmpeg 大媒体预算；HLS/DASH production live/filesystem append 的 5 分钟真实 timer 档也已通过；公开真实 HLS/DASH 还分别贯穿 production parser、真实媒体分片、production FFmpeg 和 FFprobe。完整资料库交付、完整应用 crash/restart、跨平台宿主、外部网站真实登录流程和更长宿主墙钟仍是第二阶段补测项，不代表初次 port 尚未完成。
+
+### 2026-12-06 捕获效果复核
+
+在猫抓参考仓执行 `git pull --ff-only` 后，本地与远端 `master` 同为 `33b21ba`（11 月 20 日）。12 月 2 日以后无新提交。正式迁移目标 `2cb981d` 到当前上游相差 61 个提交，固定目标的验收数字只覆盖当时纳入的能力。本轮对照当前桌面源码，使用独立浏览器配置、本机合成媒体和回环服务。[上游版本差异](https://github.com/xifangczy/cat-catch/compare/2cb981d7c2f4614732edccc167c4b5793d1cb138...33b21ba98995d01602cd289f082754fa00ccf042)
+
+#### 修复清单
+
+本次发现的问题按下面的清单跟踪。完成项以实际入口的回归结果为准。
+
+| 顺序 | 项目 | 验收条件 | 状态 |
+| --- | --- | --- | --- |
+| 1 | 缓存写盘失败 | 首次拒写后显示实际落盘字节和失败原因，迟到的结束事件无法将该轨标为完成 | 已复验 |
+| 2 | 普通捕获漏掉无后缀音视频 | 浏览器确认播放的通用二进制响应进入列表，普通二进制 XHR 仍按规则过滤 | 已复验 |
+| 3 | 手动保存 POST 媒体 | 在能确认原请求无正文时按原方法保存，自动预览继续只读 | 已复验 |
+| 4 | 深搜地址与清单识别 | 内联相对路径、网络 DASH 正文和 JSON 中的常见音视频链接得到正确的地址与格式 | 已复验 |
+| 5 | 深搜读取大响应 | 识别无后缀媒体文件头后提前结束探测；长流正常播放，超限文本停止探测 | 已复验 |
+| 6 | 深搜开启时机 | 可原地开启，也可主动刷新以捕获页面初始化数据。分别核对立即和延迟启动的 Worker | 已复验 |
+| 7 | 普通资源按播放器归组 | 两个播放器加广告同页时，归属明确的资源分别列出，不确定的保留在公共列表 | 已复验 |
+| 8 | YouTube UMP/SABR | 用同一组乱序片段核对拆轨、进度和输出，再验真实站点 | 已复验 |
+| 9 | 按文件大小过滤 | 分别用高于、等于和低于阈值的同类型资源核对命中结果，同时覆盖大小未知的响应 | 已复验 |
+| 10 | Service Worker 后台请求归属 | 同站点在两个资料库打开时，仅将能关联到来源页面的请求归入对应列表 | 已复验 |
+
+Worker 内 MSE、WebRTC 和录屏作为独立能力记录。Worker 内 MSE 的验收起点是页面已缓冲两秒、两端捕获均为零的样例。WebRTC 和录屏的用户入口与本批捕获修复分开评估。
+
+同一组合成页面中，修复前猫抓报出 17 条、OmniFlow 报出 16 条。修复后两端均为 17 条，补回的是页面启动时创建的 Worker 脚本声明的媒体地址。[Worker 启动与回退](../electron/service/embedded-browser/cat-catch-port/deep-search/worker-media.ts)
+
+#### 本批修复验收
+
+1. 缓存拒写。在真实 Electron 的两秒双轨样例中缩小单轨限额。视频输入 1,693,363 字节，落盘 524,288 字节，侧栏投影也停在 524,288 字节并显示限额错误。该轨从未显示完成。两个语言的窄侧栏均能清除失败轨并重新捕捉，健康轨仍可单独保存。
+2. 普通捕获。复用原来的三个本地播放地址，两个通用 MIME 和一个标准 MIME 均进入列表。未播放的通用二进制请求仍按配置过滤。
+3. 手动保存。真实 Electron 对可确认无正文的 POST 按原方法保存成功；带正文的样例仅收到页面自己的请求。预览不重放 POST。301、302、303 后转 GET，要求再次发送 POST 的 307、308 停止。
+4. 深搜分类。原页面样例中的六种 JSON 媒体均进入列表，内联 MP4 和相对 FLV 得到正确地址与类型。fetch、XHR 的无后缀 DASH 清单均进入清单组。通过 POST 在两个站点收到内容相同的 MPD，生成的两个清单分别使用各自响应的最终地址解析分片。同一地址重复返回相同内容时仍只生成一条记录。
+5. 长响应。服务端保持连接时，网页读取 96 KiB，探测端已识别 MP4 并取消自己的读取分支，网页仍可读后续数据。超过 16 MiB 的文本和只覆盖开头一段的 HTTP 206 响应都不会生成残缺清单。
+6. 开启时机。在本机 Electron 样例中，原地开启深搜后，主文档请求数维持 1 次。点击「刷新并深搜」后增至 2 次，仅在新文档启动时生成的媒体地址进入列表。正在缓存捕捉、有下载任务或在注册探针期间切走页签时，主文档请求数维持原值。立即与延迟启动的 Worker 在对照页中均能命中。禁止启动、响应禁止缓存、脚本重定向及静默退出分别核对了页面收到的消息和服务端实际请求次数。
+7. 播放器归组。真实 Electron 页里，正片及字幕、预告、广告分为三组，独立请求在公共资源。两个播放器改用同一地址后，该地址回到公共资源。侧栏中选择预告，只显示 4 项中的 1 项，「全选 → 处理已选」交给工作区的只有预告视频。另用已解析的 HLS 主清单核对了子清单、分片、密钥与初始化段的归属。
+8. YouTube。在隔离 Electron 中播放公开的 Big Buck Bunny，实际播放器响应解析出 Opus 音轨（itag 251，收到 2/64 片）和 AV1 视频轨（itag 397，收到 4/123 片）。最终探针再次实站收到相同的两种格式后即停止捕捉。完整输出另用回环样例验证，fetch 和 XHR 交错收到乱序与重复片段，落盘两轨与输入逐字节相同，FFmpeg 合并后含 H.264 和 AAC，时长 1.243 秒。
+9. 大小规则。按后缀或 MIME 设置单边与区间条件，核对边界、零字节、未知大小及 HTTP 206 总长。在中英文设置页分别输入无效单位和倒序区间，均提示错误。改为有效规则后，重载页面仍显示保存的三条设置。
+10. Service Worker 归属。在同一临时 Chromium 会话中打开两个共享 Service Worker 的客户端。每个页签只收到自己顶层页面的 4 字节文件和同源 iframe 的 5 字节文件，3 字节文件被大小规则排除。服务端收到独立后台预取，两张资源列表均无该条目。停止后恢复捕获也没有回填停用期间的请求。
+
+#### 修复前的深度搜索对照
+
+在同一个 Electron 环境中分别运行猫抓深搜脚本和 OmniFlow 页面探针。OmniFlow 另经默认规则与资源存储核对最终记录。[猫抓探针](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/catch-script/search.js) · [桌面探针](../electron/service/embedded-browser/capture/adapters/deep-search-page.ts)
+
+| 同一输入 | 猫抓 | OmniFlow |
+| --- | --- | --- |
+| JSON 声明绝对媒体地址，页面没有请求这些地址 | 找到 M3U8、MPD、MP4、M4A、WebM、FLAC | 找到前三种，漏掉后三种 |
+| 无后缀接口直接返回 DASH XML | fetch 和 XHR 都识别为 MPD | 两种入口均漏掉 |
+| 内联脚本包含绝对 MP4 和相对路径 `./inline/trailer.flv` | 格式正确，相对地址指向原站 | 两条都进入清单分类，相对地址还变成 `http://./inline/trailer.flv` |
+| 无后缀二进制响应，开头有 MP4 文件签名，发出 96 KiB 后保持连接 | 识别 MP4，提前停止探测读取 | 页面正常读取，探测仍等待响应结束，结束后也没识别出 MP4 |
+
+开启时机也影响结果。猫抓从弹窗开启深搜默认重载网页。OmniFlow 原地开启，能回扫仍在 DOM 的内联脚本。在同一文档里先解析一次 JSON，再开启、暂停、恢复，实测只收到启用期间新解析的 URL。立即启动与延迟启动的经典 Worker 也有差别，前者的测试链接只有猫抓收到，延后启动时两端都收到。流式实验核对的是探测分支的读取时机，没有测量峰值内存或真实站点流量。[深搜运行时](../electron/service/embedded-browser/cat-catch-port/deep-search/runtime.ts) · [模式切换](../electron/service/embeddedBrowserMainController.ts)
+
+#### 修复前的普通捕获与缓存捕捉对照
+
+| 场景 | 结果 |
+| --- | --- |
+| 网络分类 | 21 组离线事件中，15 组是否新增条目一致。两端都识别清单 MIME、普通音视频 MIME、附件名、重定向和分段请求。4 组差异来自默认规则，包括 OmniFlow 多收的 TS、VTT、PNG 和默认屏蔽的 B 站直播 M4S。另 2 组是真漏抓。Chrome 与 Electron 播放同一组合法媒体，带正确 MIME 的对照项两端都收到；另外两个无后缀、通用二进制 MIME 的端点，浏览器都认定是媒体请求，猫抓列出两个，OmniFlow 均漏掉。普通 XHR 请求相同 MIME 时两边都跳过。[默认接收策略](../electron/service/embedded-browser/capture/policy/omniflow-capture-policy.ts) |
+| 已捕获资源的保存 | 本机端点接受无请求体的 POST 并返回 200。OmniFlow 记录了 POST，点击保存所用的访问服务却发出 GET，得到 405。猫抓单项与批量下载保留 POST 方法。需要请求体的资源另算。[桌面访问服务](../electron/service/embedded-browser/integrations/captured-resource-access.ts) · [猫抓普通下载](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/popup.js#L352-L358) |
+| 普通网页播放器缓存 | 同一段约 2 秒的 H.264/AAC，实例和原型两种写法都能抓。两端各得到相同的视频 6,878 字节、音频 18,917 字节，本机封装后均为 2.023 秒。同页增加第二个播放器，只结束第一个，OmniFlow 分成两组并按组标记完成，猫抓对该样例把三条轨道提交给了同一个合并请求。[桌面按媒体源归组](../electron/service/embedded-browser/cat-catch-port/mse/runtime.ts) |
+| Worker 内建立播放器缓存 | 同一视频在专用 Worker 内创建 MediaSource，网页实际缓冲 2 秒。猫抓与 OmniFlow 均捕到 0 字节；同时开启 OmniFlow 深搜也没有改变结果。 |
+| 长录制与写盘失败 | OmniFlow 的磁盘暂存默认每轨 10 GiB、合计 20 GiB。页面发出分块后即累计，主进程拒写时记日志。保存时检查长度和版本，缺段会被拒绝，但侧栏可能继续显示增长。把测试单轨限额调到 530,000 字节后，真实页面报告已完成 1,693,363 字节，磁盘只有 524,288 字节，后三次写入都被拒绝。未进行 20 GiB 实录。猫抓默认把分块留在页面内存。[暂存配额](../electron/service/embedded-browser/processing/mse-spool.ts) · [分块发送](../electron/service/embedded-browser/capture/adapters/mse-page.ts) · [导出校验](../electron/service/embeddedBrowserMainController.ts) |
+
+猫抓还允许按扩展名或 MIME 设置文件大小条件，OmniFlow 的产品设置目前只能配置名称列表。[桌面捕获设置](../electron/service/embedded-browser/contracts/capture-settings.ts) · [猫抓规则编辑器](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/options.js#L104)
+
+Service Worker 还涉及标签归属。猫抓的本机浏览器用例把页面转发和后台主动发起的两个请求都归到了原标签。OmniFlow 能用页面实际收到的资源计时记录补齐转发或缓存响应，这类补录条目只支持复制链接。纯后台预取可能缺少可验证的页面归属，尤其同站开在不同资料库时，应保留归属校验。[页面计时补录](../electron/service/embedded-browser/capture/adapters/service-worker-timing.ts)
+
+#### 修复前的同步取舍
+
+1. **先补日常漏抓和保存失败。** 优先移植二进制响应的限量读取、无后缀 DASH 与媒体文件头识别、内联 URL 的解析与格式判定。开启深搜时可提供主动重载选项，让用户决定是否重新捕获页面初始化数据。普通捕获应接收浏览器已确认的媒体请求，单项与批量保存应核对原请求方法。大文件同时要把实际落盘失败及时反馈到录制状态。这批分别影响能否发现、能否保存、何时知道录制已经中断。[上游嗅探修复](https://github.com/xifangczy/cat-catch/commit/d046c19831fdcd42bbe0db561765424ea634291e)
+2. **播放器归属可以复用到普通列表。** 猫抓在三个播放器的本机页面上把四条网络资源分为 1、1、2 条，其他播放器的资源折叠。OmniFlow 已能选定缓存播放器，还有按 MediaSource 分组的基础。普通网络列表缺少同等的逐播放器归属，侧栏也能承载这一能力。[猫抓多播放器验证](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/tests/cases/multi-video.js) · [桌面播放器选择](../electron/service/embedded-browser/orchestration/buffered-player-target.ts)
+3. **YouTube UMP/SABR 是独立的协议差距。** 猫抓在 Chromium 端能把播放器已请求的这种响应按格式和分片序号重组。用两个格式的本地合成载荷验证了拆轨和乱序重组。OmniFlow 没有对应的协议解析器。真实 YouTube 站点的可用性本轮未测。WebRTC、媒体元素录制和录屏是猫抓提供的其他入口，原迁移范围已明确排除这一类录制。[UMP 实现](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/ump.js) · [原迁移范围](cat-catch-full-migration-execution-plan.md#6-纳入与排除)
+
+本轮复跑 OmniFlow 的 Electron 宿主冒烟。猫抓本机 Chrome 另验证多播放器、Service Worker 和 48 片按序写入。签名 URL 的基本下载通过，跨重启续传及签名变化后的续传由上游用例跳过。站点登录态、Windows 和跨站独立进程 iframe 未纳入这次对照。
 
 ### 2026-12-02 缓存捕捉与 m3u8 对照
 
@@ -141,7 +214,7 @@ file-backed MSE 取消证据更新：`saveEmbeddedBrowserExtractedResourceFile` 
 3. HLS 固定目标的下载相关 parser/pipeline、静态/直播、authority、生命周期和真实输出范围均已完成测试验证与原子 cutover，不再保留旧算法作为备用。
 4. DASH unit 已完成固定目标下的 parser、静态/动态有限计划、SIDX、下载、live 和真实 FFmpeg/FFprobe output cutover。无 availability 证据的动态窗口、不完整或初始化冲突集合、复杂嵌套 SIDX 保持显式 bounded reject；它们不是仍在运行的 legacy fallback，也不重新打开已完成的初始 unit。
 5. `ProcessingTaskRegistry` 已建立并由共享 ffmpeg executor 使用，应用退出会等待并终止已登记进程；完成下载队列已由 `CapturedOutputWorkflowCoordinator` 提升为应用级并支持 renderer listener 重挂载，main-side `DownloadHandoffStore` 通过 replay/ack IPC 让 MSE/普通下载完成事件跨 renderer 重启恢复，普通 BrowserWindow 下载通过 `DownloadHandoff` 复用该 owner，完成元数据还会在 24 小时内持久化并在重启后恢复，且启动初始化会先剔除过期、缺失或越界记录；auth-session clear 会删除 renderer journal、确认 main handoff 并隔离旧会话事件。HLS/DASH/MSE 协议任务也已登记到共享 registry，跨入口取消、冻结 library target 和 UploadManager/delivery terminal 已有固定目标下的 adapter 合同。隔离 Electron 的 renderer crash/restart 已以 39 字节与 64 MiB 两种 fixture 通过，native、普通 streaming、file-backed MSE、MSE 双轨 merge、HLS/DASH 静态协议传输与一条真实 FFmpeg staged output 的宿主取消也已通过，macOS 系统保存框取消/确认及 production save IPC 也已通过；全部 Cat Catch 相关 FFmpeg wrapper 的 signal/owner contract 已审计闭合。完整登录态宿主、资料库交付和跨平台 smoke 仍待补测。
-6. 目前有 260 个唯一 active test ref；逐项名称与来源以 capability map 为准。Network/Deep/MSE/HLS/DASH/transfer/output integration 的固定目标证据已支撑对应 unit cutover；MSE 的纯 runtime、spool 生命周期、relay 合同、synthetic output contract、条件式真实 FFmpeg/FFprobe 双轨合并、merge/transcode 失败 partial output 清理、零退出非空 output 校验、周期保存阈值、完成/清理边界、稀疏缓冲自动跳转、所选播放器重播以及跨内存与磁盘的末段导出证据已有，并明确覆盖跨音视频轨道的全局累计字节；HLS/DASH live 有 32 个重叠窗口和 5 分钟真实 timer/filesystem append 证据，静态协议链新增 async sink 背压、写失败分类、乱序多分片磁盘输出和总 2 GiB 显式 stress 证据，公开真实 HLS/DASH 均已有 parser-to-FFprobe 证据，普通 native output 链新增 64 MiB 真实 Electron 证据，production merge/transcode 新增大于 128/192 MiB 的真实 FFmpeg 预算。剩余工作属于第二阶段外部网站真实登录/播放器页面、完整应用/跨平台 Electron、资料库交付、真实 crash recovery、更长宿主运行和上游增量验证。
+6. 目前有 258 个唯一 active test ref；逐项名称与来源以 capability map 为准。Network/Deep/MSE/HLS/DASH/transfer/output integration 的固定目标证据已支撑对应 unit cutover；MSE 的纯 runtime、spool 生命周期、relay 合同、synthetic output contract、条件式真实 FFmpeg/FFprobe 双轨合并、merge/transcode 失败 partial output 清理、零退出非空 output 校验、周期保存阈值、完成/清理边界、稀疏缓冲自动跳转、所选播放器重播以及跨内存与磁盘的末段导出证据已有，并明确覆盖跨音视频轨道的全局累计字节；HLS/DASH live 有 32 个重叠窗口和 5 分钟真实 timer/filesystem append 证据，静态协议链新增 async sink 背压、写失败分类、乱序多分片磁盘输出和总 2 GiB 显式 stress 证据，公开真实 HLS/DASH 均已有 parser-to-FFprobe 证据，普通 native output 链新增 64 MiB 真实 Electron 证据，production merge/transcode 新增大于 128/192 MiB 的真实 FFmpeg 预算。剩余工作属于第二阶段外部网站真实登录/播放器页面、完整应用/跨平台 Electron、资料库交付、真实 crash recovery、更长宿主运行和上游增量验证。
 
 ### 3.1 Deep 原子切换边界
 

@@ -34,18 +34,36 @@ const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
 async function click(wc, selector) {
   await until('visible ' + selector, () => js(wc, `(() => { const el = ${q(selector)}; if (!el?.getClientRects().length || el.disabled) return false; el.click(); return true })()`));
 }
-async function nativeClick(win, selector) {
-  const center = await until('coordinate ' + selector, () => js(win.webContents, `(() => {
-    const target = ${q(selector)};
-    const rect = target?.getBoundingClientRect();
-    return rect?.width > 0 && rect.height > 0 && {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
-  })()`));
-  return sendNativeClick(win, center.x, center.y);
+async function nativeClick(win, selector, exactWindow = false, rightClick = false) {
+  return until('native hit for ' + selector, async () => {
+    const point = await js(win.webContents, `(async () => {
+      const target = ${q(selector)};
+      const rect = target?.getBoundingClientRect();
+      if (!rect?.width || !rect.height) return null;
+      if (${exactWindow}) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const next = target.getBoundingClientRect();
+        if (!target.isConnected || next.x !== rect.x || next.y !== rect.y || next.width !== rect.width || next.height !== rect.height) return null;
+      }
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      if (${exactWindow} && !target.contains(document.elementFromPoint(x, y))) return null;
+      return {x, y};
+    })()`);
+    if (!point) return false;
+    try {
+      return sendNativeClick(win, point.x, point.y, exactWindow, rightClick);
+    } catch (error) {
+      // AppKit can still hit the parent as the popup appears (or its child as it hides).
+      // The helper raises this code before sending either mouse event.
+      if (exactWindow && error.code === 'FIXTURE_WINDOW_OCCLUDED') return false;
+      throw error;
+    }
+  });
 }
-function sendNativeClick(win, x, y) {
+function sendNativeClick(win, x, y, exactWindow = false, rightClick = false) {
   const number = Number(win.getMediaSourceId().split(':')[1]);
   const zoom = win.webContents.getZoomFactor();
-  return require(path.join(directory, 'window-click.node')).click(number, x * zoom, y * zoom);
+  return require(path.join(directory, 'window-click.node')).click(number, x * zoom, y * zoom, rightClick, exactWindow);
 }
 async function fill(wc, selector, value) {
   await until('input ' + selector, () => js(wc, `(() => { const el = ${q(selector)}; if (!el?.getClientRects().length) return false;
@@ -91,11 +109,15 @@ async function openApp() {
   nativeTheme.themeSource = dark ? 'dark' : 'light';
   app.setPath('appData', directory);
   app.setAppPath(path.resolve(__dirname, '../..'));
-  delete process.env.VITE_DEV_SERVER_URL;
+  const devRenderer = process.env.OMNIFLOW_FIXTURE_RENDERER_URL;
+  if (devRenderer) {
+    assert.match(devRenderer, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    process.env.VITE_DEV_SERVER_URL = devRenderer;
+  } else delete process.env.VITE_DEV_SERVER_URL;
   await app.whenReady();
   // Route even loopback API requests to the synthetic server. Refuse HTTPS
   // tunneling there, and cancel unrelated requests coming from the real shell.
-  await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: new URL(origin).host, proxyBypassRules: '<-loopback>' });
+  await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: new URL(origin).host, proxyBypassRules: devRenderer ? '<-loopback>;' + new URL(devRenderer).host : '<-loopback>' });
   const probe = await session.defaultSession.fetch('http://fixture.invalid/api/v1/user/me');
   assert.equal((await probe.json()).data.username, 'fixture-a');
   // The supervisor dispatches after Electron ready. Only these unrelated
@@ -107,9 +129,9 @@ async function openApp() {
   try {
     await import(pathToFileURL(path.resolve(__dirname, '../../dist-electron/main.js')).href);
   } finally { protocol.registerSchemesAsPrivileged = register; }
-  const main = await until('main window', () => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().startsWith('file:')), 11000);
+  const main = await until('main window', () => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().startsWith(devRenderer || 'file:')), devRenderer ? 28000 : 11000);
   const wc = main.webContents;
-  await until('renderer document', () => js(wc, 'Boolean(document.querySelector("input") || location.hash.includes("libraries"))'));
+  await until('renderer document', () => js(wc, 'Boolean(document.querySelector("input") || location.hash.includes("libraries"))'), devRenderer ? 20000 : 5000);
   await setAccount(wc, 'fixture-a');
   mark('isolated profile, synthetic second library and browser entry');
   return main;
@@ -473,6 +495,60 @@ async function run() {
     await click(wc,'.history-list [role=alert] button');
     await until('retry reads repaired storage', () => visible(wc,'.history-list .site-empty button'));
     mark('read failure and retry');
+    return;
+  }
+  if (phase.startsWith('bookmark-edit-')) {
+    const owner = phase.includes('-detached-') ? await detach(wc, await js(wc, "document.querySelector('.browser-tab-btn.active').dataset.workspaceTabId")) : main;
+    return require('./bookmark-edit.cjs').run({ main: owner, renderer: wc, directory, js, nativeClick, key, until, fill, mark, metrics });
+  }
+  if (phase.startsWith('bookmark-location-')) {
+    const url = origin + '/bookmark-location';
+    await navigate(wc, url);
+    const guest = await until('fixture guest', () => guestAt('/bookmark-location'));
+    await until('guest page loaded', () => js(guest, "document.title==='Fixture bookmark-location'"));
+    for (const detached of [false, true]) {
+      const owner = detached ? await detach(wc, await js(wc, "document.querySelector('.browser-tab-btn.active').dataset.workspaceTabId")) : main;
+      if (detached) owner.setSize(455, 610);
+      owner.focus();
+      const toolbar = owner.webContents;
+      const add = 'button[aria-pressed=false][title="'+(dark ? 'Add bookmark' : '加入书签栏')+'"]';
+      const remove = 'button[aria-pressed=true][title="'+(dark ? 'Remove bookmark' : '取消收藏')+'"]';
+      const child = () => BrowserWindow.getAllWindows().find(win => win.isVisible() && win.getParentWindow() === owner && win.webContents.getURL().includes('/overlay.html'));
+      await until('committed page in focused bookmark toolbar', async () => owner.isFocused() &&
+        await js(toolbar, `document.querySelector('[data-browser-address-field="toolbar"]')?.value === ${JSON.stringify(url)}
+          && document.querySelector(${JSON.stringify(add)})?.disabled === false
+          && document.querySelector('.browser-tab-btn.active')?.textContent.includes('Fixture bookmark-location')`));
+      await nativeClick(owner, add, true);
+      const receipt = await until('bookmark receipt above native guest', async () => {
+        const popup = child();
+        return popup && await visible(popup.webContents, '[data-browser-bookmark-saved]') && popup;
+      });
+      const geometry = await js(receipt.webContents, `(() => {
+        const rect = document.querySelector('[data-browser-bookmark-saved]').getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: innerWidth, height: innerHeight };
+      })()`);
+      const star = await js(toolbar, `(() => {
+        const rect = document.querySelector(${JSON.stringify(remove)}).getBoundingClientRect();
+        return { right: rect.right / innerWidth, bottom: rect.bottom / innerHeight };
+      })()`);
+      assert.ok(geometry.left >= 0 && geometry.right <= geometry.width && geometry.bottom <= geometry.height);
+      assert.ok(Math.abs(geometry.right - star.right * geometry.width) < 3);
+      assert.ok(Math.abs(geometry.top - star.bottom * geometry.height - 6) < 3);
+      await nativeClick(receipt, '[data-browser-bookmark-saved] button', true);
+      await nativeClick(receipt, '[data-bookmark-entry="910"]', true);
+      await until('folder selected', () => visible(receipt.webContents, '[data-bookmark-entry="910"][aria-pressed=true]'));
+      await nativeClick(receipt, '.semi-modal-footer .semi-button-primary', true);
+      await until('picker closed', () => !child());
+      await until('move persisted', () => session.defaultSession.fetch('http://fixture.invalid/api/v1/browser-bookmarks/tree').then(response => response.json())
+        .then(body => body.data[0]?.children?.[0]?.id === 904 && body.data[0].children[0].parentId === 910));
+      owner.focus();
+      await until('focused toolbar after picker', () => owner.isFocused());
+      await nativeClick(owner, remove, true);
+      await until('remove persisted', () => visible(toolbar, add));
+      assert.equal(child(), undefined);
+      assert.equal(await js(guest, 'location.href'), url);
+      mark('saved star, native receipt, folder picker, stored parent and unbookmark in ' + (detached ? 'detached' : 'main') + ' window');
+    }
     return;
   }
   if (phase.startsWith('toolbar-')) {

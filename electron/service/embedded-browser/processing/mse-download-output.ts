@@ -2,6 +2,24 @@ import { mkdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { EmbeddedBrowserDownloadPayload } from '../../embeddedBrowserService'
+import type { CapturedResourceProjection } from '../contracts/captured-resource'
+
+type MseDownloadTrack = { key: string; resource: Pick<CapturedResourceProjection, 'id' | 'mseGroupId' | 'mseWriteFailure' | 'ump' | 'mseComplete'> }
+
+/** Never downgrade a player's failed audio/video capture into a successful single-track save. */
+export function selectMseDownloadGroups(tracks: MseDownloadTrack[], triggerKey?: string) {
+  const groups = new Map<string, MseDownloadTrack[]>()
+  for (const track of tracks) {
+    const key = track.resource.mseGroupId || track.key
+    const group = groups.get(key)
+    if (group) group.push(track)
+    else groups.set(key, [track])
+  }
+  return [...groups.values()].filter(group =>
+    (!triggerKey || group.some(track => track.key === triggerKey))
+    && group.every(({ resource }) => !resource.mseWriteFailure && (!resource.ump || resource.mseComplete)),
+  )
+}
 
 export type MseDownloadOutputResource = {
   base64?: string

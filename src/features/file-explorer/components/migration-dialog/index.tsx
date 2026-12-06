@@ -1,175 +1,144 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Select, Spin, Toast, Typography } from '@douyinfe/semi-ui';
-import {
-  enqueueMigration,
-  getStorageDistribution,
-  type StorageDistributionEntry,
-} from '@/modules/transfer-center/services/migration.api';
-import { runtimeLogger } from '@/utils/runtimeLogger';
-import { useI18n } from '@/shared/i18n/react';
-import { getTranslator } from '@/shared/i18n';
-import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
-import { localizeApiError } from '@/service/request/localize-api-error';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Spin, Toast, Typography } from '@douyinfe/semi-ui';
+import { CompactModal } from '@/components/ui/compact-modal';
+import { StorageProviderSelect } from '@/features/file-explorer/components/directory-tree/modals/StorageProviderSelect';
+import { useStorageProviderDirectory } from '@/features/storage-config/use-storage-provider-directory';
+import { StorageDistribution } from '@/features/file-explorer/components/storage-distribution/StorageDistribution';
+import { enqueueMigration, enqueueMigrationBatch } from '@/modules/transfer-center/services/migration.api';
 import { formatMigrationBytes } from '@/modules/transfer-center/format-migration-bytes';
+import { runtimeLogger } from '@/utils/runtimeLogger';
+import { useLiveI18n } from '@/shared/i18n/react';
+import { ApiResponseError } from '@/service/request/api-error';
+import { localizeApiError } from '@/service/request/localize-api-error';
+import { loadMigrationSelectionUsage, type MigrationDialogNode, type MigrationSelectionUsage } from './selection-usage';
+
+export type { MigrationDialogNode } from './selection-usage';
 
 interface MigrationDialogProps {
-  visible: boolean;
   libraryId: number;
-  rootNodeId: number;
-  nodeName: string;
-  availableProviders: string[];
+  nodes: readonly MigrationDialogNode[];
   onCancel: () => void;
-  onSuccess: (taskId: string | null) => void;
+  onSuccess: () => void;
 }
 
 const { Text } = Typography;
 
-const MigrationDialog: React.FC<MigrationDialogProps> = ({
-  visible,
-  libraryId,
-  rootNodeId,
-  nodeName,
-  availableProviders,
-  onCancel,
-  onSuccess,
-}) => {
-  const { locale, t } = useI18n();
-  const [loading, setLoading] = useState(false);
-  const [distribution, setDistribution] = useState<StorageDistributionEntry[]>([]);
-  const [target, setTarget] = useState<string>('');
+export default function MigrationDialog({
+  libraryId, nodes, onCancel, onSuccess,
+}: MigrationDialogProps) {
+  const { locale, t, translate } = useLiveI18n();
+  const targetLabelId = useId();
+  const targetErrorId = useId();
+  const directory = useStorageProviderDirectory(true);
+  const targetError = directory.state === 'failed' ? t('files.create.loadBucketsFailed')
+    : directory.state === 'ready' && !directory.providers.length ? t('files.create.noBuckets') : '';
+  const [usage, setUsage] = useState<MigrationSelectionUsage>();
+  const [target, setTarget] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const busy = useRef(false);
+  const session = useRef<AbortController | null>(null);
+  const singleNode = nodes.length === 1 ? nodes[0] : undefined;
 
   useEffect(() => {
-    if (!visible) {
-      setDistribution([]);
-      setTarget('');
-      return;
+    const controller = new AbortController();
+    session.current = controller;
+    setUsage(undefined);
+    void loadMigrationSelectionUsage(libraryId, nodes, controller.signal).then(result => {
+      if (!controller.signal.aborted) setUsage(result);
+    });
+    return () => controller.abort();
+  }, [libraryId, nodes]);
+
+  const objectsByNode = usage?.objectsByNode;
+  const sourceProviders = useMemo(() => {
+    const providers = new Set<string>();
+    for (const rows of objectsByNode?.values() ?? []) {
+      for (const row of rows) if (row.fileCount > 0) providers.add(row.provider);
     }
-    let canceled = false;
-    setLoading(true);
-    getStorageDistribution(libraryId, rootNodeId)
-      .then((entries) => {
-        if (canceled) return;
-        setDistribution(entries);
-      })
-      .catch((err) => {
-        if (canceled) return;
-        runtimeLogger.error('storage distribution failed', err);
-        const t = getTranslator(getCurrentAppLanguage());
-        Toast.error(localizeApiError(err, t, t('transfer.migrationLoadingFailed')));
-      })
-      .finally(() => {
-        if (!canceled) setLoading(false);
-      });
-    return () => {
-      canceled = true;
-    };
-  }, [visible, libraryId, rootNodeId]);
-
-  const totalFiles = useMemo(
-    () => distribution.reduce((sum, e) => sum + e.fileCount, 0),
-    [distribution],
-  );
-  const totalBytes = useMemo(
-    () => distribution.reduce((sum, e) => sum + e.totalBytes, 0),
-    [distribution],
-  );
-
-  // 100% 已经在某个 provider 上 → 该项禁用
-  const fullProvider = useMemo(() => {
-    if (distribution.length !== 1) return null;
-    const only = distribution[0];
-    return only.fileCount === totalFiles ? only.provider : null;
-  }, [distribution, totalFiles]);
+    return providers;
+  }, [objectsByNode]);
+  const canSubmit = sourceProviders.size > 0 && !(sourceProviders.size === 1 && sourceProviders.has(target))
+    && directory.providers.some(provider => provider.alias === target);
+  const singleObjects = singleNode && objectsByNode?.get(singleNode.id);
 
   const handleConfirm = async () => {
-    if (!target) {
-      Toast.warning(t('transfer.migrationSelectTarget'));
-      return;
-    }
-    if (target === fullProvider) {
-      Toast.warning(t('transfer.migrationAlreadyThere'));
-      return;
-    }
+    const signal = session.current?.signal;
+    if (!canSubmit || busy.current || !signal || signal.aborted) return;
+    busy.current = true;
     setSubmitting(true);
     try {
-      const result = await enqueueMigration({
-        libraryId,
-        rootNodeId,
-        targetProvider: target,
-      });
-      Toast.success(getTranslator(getCurrentAppLanguage())('transfer.migrationQueued', { count: result.plannedObjects }));
-      onSuccess(result.task?.id ?? null);
+      const result = singleNode
+        ? await enqueueMigration({ libraryId, rootNodeId: singleNode.id, targetProvider: target })
+        : await enqueueMigrationBatch({ libraryId, rootNodeIds: nodes.map(node => node.id), targetProvider: target });
+      if (signal.aborted) return;
+      Toast.success(result.plannedObjects === 0
+        ? translate('transfer.migrationNothingToQueue')
+        : translate('transfer.migrationQueued', { count: result.plannedObjects }));
+      onSuccess();
     } catch (err) {
+      if (signal.aborted) return;
       runtimeLogger.error('enqueue migration failed', err);
-      const t = getTranslator(getCurrentAppLanguage());
-      Toast.error(localizeApiError(err, t, t('transfer.migrationQueueFailed')));
+      const unconfirmed = !singleNode && (!(err instanceof ApiResponseError) || err.status >= 500);
+      Toast.error(localizeApiError(err, translate, translate(unconfirmed ? 'transfer.migrationBatchUnconfirmed' : 'transfer.migrationQueueFailed')));
     } finally {
-      setSubmitting(false);
+      busy.current = false;
+      if (!signal.aborted) setSubmitting(false);
     }
   };
 
   return (
-    <Modal
-      title={t('transfer.migrationDialog')}
-      visible={visible}
-      onCancel={onCancel}
-      onOk={handleConfirm}
-      okText={submitting ? t('transfer.migrationSubmitting') : t('transfer.migrationStart')}
+    <CompactModal
+      title={t('transfer.migrationDialog')} visible centered width={420}
+      onCancel={onCancel} onOk={handleConfirm} confirmLoading={submitting}
+      maskClosable={!submitting} closable={!submitting} closeOnEsc={!submitting}
+      okButtonProps={{ disabled: !canSubmit }} cancelButtonProps={{ disabled: submitting }}
+      okText={t(submitting ? 'transfer.migrationSubmitting' : 'transfer.migrationStart')}
       cancelText={t('transfer.cancel')}
-      confirmLoading={submitting}
-      maskClosable={!submitting}
-      width={460}
+      bodyStyle={{ maxHeight: '65vh', overflowY: 'auto' }}
     >
-      {loading ? (
-        <div style={{ padding: 24, textAlign: 'center' }}>
-          <Spin />
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Text strong>{nodeName}</Text>
-          <Text type="secondary" size="small">
-            {t('transfer.migrationTotal', { count: totalFiles, bytes: formatMigrationBytes(totalBytes, locale) })}
-          </Text>
-
+      <div style={{ display: 'grid', gap: 12, minWidth: 0 }}>
+        {singleNode ? <Text strong style={{ overflowWrap: 'anywhere' }}>{singleNode.name}</Text> : (
+          <details>
+            <summary><Text strong>{t('transfer.migrationSelection', { count: nodes.length })}</Text></summary>
+            <ul style={{ paddingInlineStart: 20, overflowWrap: 'anywhere' }}>
+              {nodes.map(node => <li key={node.id}>{node.name}</li>)}
+            </ul>
+          </details>
+        )}
+        {!usage ? <Spin /> : <>
           <div>
-            <Text size="small" type="tertiary">
-              {t('transfer.migrationDistribution')}
-            </Text>
-            <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {distribution.length === 0 && (
-                <Text size="small" type="quaternary">
-                  {t('transfer.migrationNoObjects')}
-                </Text>
-              )}
-              {distribution.map((e) => (
-                <Text key={e.provider} size="small">
-                  {t('transfer.migrationProvider', { provider: e.provider, count: e.fileCount, bytes: formatMigrationBytes(e.totalBytes, locale) })}
-                </Text>
-              ))}
+            <Text strong size="small">{t('transfer.migrationDistribution')}</Text>
+            <div style={{ marginTop: 6 }}>
+              {usage.buckets && (singleNode || usage.buckets.length > 0)
+                ? <StorageDistribution buckets={usage.buckets} />
+                : <Text size="small" type="secondary">
+                  {t(usage.buckets ? 'transfer.migrationEmptySelection' : 'files.properties.statsUnavailable')}
+                </Text>}
             </div>
           </div>
-
           <div>
-            <Text size="small" type="tertiary" style={{ marginBottom: 4, display: 'block' }}>
+            <Text id={targetLabelId} size="small" type="secondary" style={{ display: 'block', marginBottom: 4 }}>
               {t('transfer.migrationDestination')}
             </Text>
-            <Select
-              value={target}
-              onChange={(v) => setTarget(String(v ?? ''))}
-              placeholder={t('transfer.migrationPickProvider')}
-              style={{ width: '100%' }}
-              optionList={availableProviders.map((p) => ({
-                label: p === fullProvider ? t('transfer.migrationAlreadyStored', { provider: p }) : p,
-                value: p,
-                disabled: p === fullProvider,
-              }))}
+            <StorageProviderSelect
+              labelId={targetLabelId} errorId={targetError ? targetErrorId : undefined}
+              value={target} onChange={setTarget} disabled={!sourceProviders.size || submitting}
+              providers={directory.providers} defaultProvider={directory.defaultProvider}
+              placeholder={t(directory.state === 'loading' ? 'files.create.bucketLoading' : 'transfer.migrationPickProvider')}
+              getDisabledReason={provider => sourceProviders.size === 1 && sourceProviders.has(provider.alias) ? t('transfer.migrationAlreadyStored') : undefined}
             />
+            {targetError && <Text id={targetErrorId} size="small" type="danger">{targetError}</Text>}
+            {(!objectsByNode || singleObjects) && (
+              <Text type="secondary" size="small" style={{ display: 'block', marginTop: 4 }}>
+                {singleObjects ? t('transfer.migrationTotal', {
+                  count: singleObjects.reduce((sum, row) => sum + row.fileCount, 0),
+                  bytes: formatMigrationBytes(singleObjects.reduce((sum, row) => sum + row.totalBytes, 0), locale),
+                }) : t('transfer.migrationLoadingFailed')}
+              </Text>
+            )}
           </div>
-        </div>
-      )}
-    </Modal>
+        </>}
+      </div>
+    </CompactModal>
   );
-};
-
-export default MigrationDialog;
+}

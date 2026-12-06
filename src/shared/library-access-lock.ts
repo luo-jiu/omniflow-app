@@ -15,6 +15,10 @@ export interface LibraryAccessState {
 }
 
 export interface LibraryAccessLockBridge {
+  bindCliOwner: (owner: Pick<LibraryAccessRequest, 'username' | 'token'> | null) => Promise<boolean>;
+  cliStatus: (request: LibraryAccessRequest) => Promise<{ active: boolean }>;
+  revokeCli: (request: LibraryAccessRequest) => Promise<void>;
+  onCliChanged: (listener: (libraryId: number) => void) => () => void;
   status: (request: LibraryAccessRequest) => Promise<LibraryAccessState>;
   verify: (request: LibraryAccessRequest, action: LibraryAccessAction) => Promise<LibraryAccessState | null>;
   lock: (request: LibraryAccessRequest) => Promise<void>;

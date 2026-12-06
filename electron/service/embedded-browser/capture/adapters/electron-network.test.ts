@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { withFaviconPageRequest } from '../../favicon-page-requests'
 import { NetworkContextVault } from '../state/network-context-vault'
 import { ResourceStateStore, type ResourceStateChange } from '../state/resource-state-store'
+import { compileOmniFlowCaptureSettings } from '../policy/omniflow-capture-policy'
 import {
   ElectronNetworkCaptureAdapter,
   type ElectronNetworkWebRequestRegistrar,
@@ -14,11 +15,16 @@ type ResponseDetails = Parameters<NonNullable<Parameters<ElectronNetworkWebReque
 type TerminalDetails = Parameters<NonNullable<Parameters<ElectronNetworkWebRequestRegistrar['onCompleted']>[0]>>[0]
 
 class FakeWebRequest implements ElectronNetworkWebRequestRegistrar {
+  beforeSend: Parameters<NonNullable<ElectronNetworkWebRequestRegistrar['onBeforeSendHeaders']>>[0] = null
   beforeRedirect: Listener<TerminalDetails> = null
   completed: Listener<TerminalDetails> = null
   errorOccurred: Listener<TerminalDetails> = null
   responseStarted: Listener<ResponseDetails> = null
   sendHeaders: Listener<SendDetails> = null
+
+  onBeforeSendHeaders(listener: typeof this.beforeSend) {
+    this.beforeSend = listener
+  }
 
   onBeforeRedirect(listener: Listener<TerminalDetails>) {
     this.beforeRedirect = listener
@@ -111,6 +117,77 @@ function createHarness() {
 }
 
 describe('network.first-byte-long-response', () => {
+  it('uses whole-file sizes for extension and MIME conditions and keeps unknown sizes', () => {
+    const { adapter, webRequest, store } = createHarness()
+    adapter.updateCaptureSettings(compileOmniFlowCaptureSettings({
+      extensions: ['mp4 >= 1 KB', 'png > 0 B'],
+      mimeTypes: ['video/* ~ 1-2 KB', 'image/png'],
+    }))
+    const request = (id: number, suffix: string, mime: string, headers: Record<string, string[]>, statusCode = 200) => {
+      const url = 'https://media.example/' + id + suffix
+      webRequest.sendHeaders!(sendDetails(id, url))
+      webRequest.responseStarted!({ ...responseDetails(id, url), statusCode, responseHeaders: { 'Content-Type': [mime], ...headers } })
+    }
+    request(1, '.mp4', 'video/mp4', { 'Content-Length': ['1023'] })
+    request(2, '.mp4', 'video/mp4', { 'Content-Length': ['1024'] })
+    request(3, '', 'video/webm', { 'Content-Length': ['2049'] })
+    request(4, '', 'video/webm', { 'Content-Length': ['4'], 'Content-Range': ['bytes 0-3/2048'] })
+    request(5, '.mp4', 'video/mp4', { 'Content-Length': ['4'], 'Content-Range': ['bytes 0-3/*'] })
+    request(6, '.png', 'image/png', { 'Content-Length': ['0'] })
+    request(7, '.png', 'image/png', {})
+    request(8, '.mp4', 'video/mp4', { 'Content-Length': ['4'] }, 206)
+    const snapshot = store.getSnapshot('tab-1')
+    expect(snapshot?.status === 'active' && snapshot.resources.map(row => new URL(row.url).pathname))
+      .toEqual(['/2.mp4', '/4', '/5.mp4', '/7.png', '/8.mp4'])
+  })
+
+  it('keeps empty POST evidence private and binds it to one observed successful response', () => {
+    const { webRequest, store } = createHarness()
+    function request(id: number, uploadData?: readonly unknown[], before = true, successful = true) {
+      const url = 'https://media.example/' + id + '.mp4'
+      const request = { ...sendDetails(id, url), method: 'POST' }
+      if (before) webRequest.beforeSend!({ ...request, uploadData }, changes => expect(changes).toEqual({}))
+      webRequest.sendHeaders!(request)
+      webRequest.responseStarted!({ ...responseDetails(id, url), method: 'POST', statusCode: successful ? 200 : 403 })
+      return store.getOwnedResource('tab-1', 'resource-' + id)
+    }
+    expect(request(1)?.bodylessPost).toBe(true)
+    expect(request(2, [])?.bodylessPost).toBe(true)
+    expect(request(3, [{ file: '/example' }])?.bodylessPost).toBeUndefined()
+    expect(request(4, undefined, false)?.bodylessPost).toBeUndefined()
+    expect(request(5, undefined, true, false)?.bodylessPost).toBeUndefined()
+    webRequest.beforeSend!({ ...sendDetails(6, 'https://media.example/other.mp4'), method: 'POST' }, () => {})
+    expect(request(6, undefined, false)?.bodylessPost).toBeUndefined()
+    webRequest.beforeSend!({ ...sendDetails(7, 'https://media.example/7.mp4'), method: 'POST' }, () => {})
+    webRequest.errorOccurred!({ id: 7 })
+    expect(request(7, undefined, false)?.bodylessPost).toBeUndefined()
+    const snapshot = store.getSnapshot('tab-1')
+    expect(snapshot?.status === 'active' && snapshot.resources.every(item => !('bodylessPost' in item))).toBe(true)
+  })
+
+  it('accepts extensionless browser media with generic MIME according to the enabled media families', () => {
+    const { adapter, webRequest, store } = createHarness()
+    const endpoint = (id: number, type: string, destination?: string) => {
+      const url = 'https://media.example/' + id
+      webRequest.sendHeaders!({ ...sendDetails(id, url), resourceType: type,
+        requestHeaders: destination ? { 'Sec-Fetch-Dest': destination } : {} })
+      webRequest.responseStarted!({ ...responseDetails(id, url), resourceType: type,
+        responseHeaders: { 'Content-Type': ['application/octet-stream'] } })
+    }
+    adapter.updateCaptureSettings(compileOmniFlowCaptureSettings({ mimeTypes: ['video/*', 'audio/*'] }))
+    endpoint(1, 'media', 'video')
+    endpoint(2, 'media', 'audio')
+    endpoint(3, 'media')
+    endpoint(4, 'xhr', 'video')
+    adapter.updateCaptureSettings(compileOmniFlowCaptureSettings({ mimeTypes: ['audio/*'] }))
+    endpoint(5, 'media', 'audio')
+    endpoint(6, 'media', 'video')
+    endpoint(7, 'media')
+    const snapshot = store.getSnapshot('tab-1')
+    expect(snapshot?.status === 'active' && snapshot.resources.map(item => [item.url.split('/').pop(), item.kind, item.ext]))
+      .toEqual(['1', '2', '3', '5'].map(id => [id, 'media', undefined]))
+  })
+
   it.each([
     ['audio/mp4', 'audio'],
     ['video/mp4', 'video'],

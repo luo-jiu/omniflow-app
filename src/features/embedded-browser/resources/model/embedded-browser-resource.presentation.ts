@@ -9,6 +9,7 @@ export type EmbeddedBrowserResourceSection = {
   items: EmbeddedBrowserCapturedResource[]
   key: string
   player?: number
+  groupLabel?: string
   title: MessageKey
 }
 
@@ -113,7 +114,7 @@ function isMediaSegmentCandidate(resource: EmbeddedBrowserCapturedResource) {
 
 export function findMergeableResourcePair(resources: EmbeddedBrowserCapturedResource[]): EmbeddedBrowserMergeableResourcePair | null {
   const tracks = resources.filter(isMseCapturedResource)
-  if (tracks.length !== 2) return null
+  if (tracks.length !== 2 || tracks.some(track => track.mseWriteFailure || (track.ump && !track.mseComplete))) return null
   const [first, second] = tracks
   if (!first.mseGroupId || first.mseGroupId !== second.mseGroupId || first.tabId !== second.tabId || first.id === second.id) return null
   const firstRole = getCapturedTrackRole(first)

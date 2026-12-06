@@ -26,19 +26,16 @@ export type DeepSearchDiscoveryOptions = {
 
 export type DeepSearchDiscoverySession = {
   discover: (input: unknown, options?: DeepSearchDiscoveryOptions) => DeepSearchDiscovery[]
+  getExtension: (url: string) => string | undefined
 }
 
 export function createDeepSearchDiscoverySession(
   options: DeepSearchDiscoveryOptions,
 ): DeepSearchDiscoverySession {
   const supportedUrlExtensions = new Set([
-    'flv',
-    'key',
-    'm3u',
-    'm3u8',
-    'mp3',
-    'mp4',
-    'mpd',
+    'm3u', 'm3u8', 'mpd', 'key',
+    'mp4', 'm4v', 'webm', 'mkv', 'mov', 'flv', 'avi',
+    'mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'ogv', 'opus', 'flac', 'weba',
   ])
   const dataUrlPattern = /^data:(application|video|audio)\//i
   const keyUriPattern = /URI="(.*)"/
@@ -241,6 +238,7 @@ export function createDeepSearchDiscoverySession(
   currentDiscoveries = []
 
   return {
+    getExtension,
     discover(input, nextOptions) {
       currentDiscoveries = []
       if (nextOptions?.pageUrl) rememberBaseUrl(nextOptions.pageUrl)

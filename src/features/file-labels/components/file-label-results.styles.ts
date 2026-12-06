@@ -1,5 +1,5 @@
 import styled from 'styled-components';
-import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles, interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { fileIconGridStyles, fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
@@ -123,19 +123,17 @@ export const ResultsList = styled.div`
 `;
 
 export const ResultColumns = styled.div`
+  ${stripedListPageHeaderStyles}
   display: grid;
   grid-template-columns: var(--file-label-list-columns);
+  align-items: center;
   gap: 9px;
   position: sticky;
   z-index: 1;
   top: 0;
-  padding: 10px 9px 7px;
+  padding: 0 9px;
   box-sizing: border-box;
-  border-bottom: 1px solid var(--app-border);
-  background: var(--app-panel);
-  color: var(--app-text-secondary);
-  font-size: 11px;
-  font-weight: 600;
+  background: var(--app-bg);
   white-space: nowrap;
 `;
 
@@ -159,7 +157,7 @@ export const ResultRow = styled.div`
   cursor: default;
 
   &:hover:not(.is-selected) { background: var(--app-hover-bg); }
-  &:focus-visible { scroll-margin-top: 34px; }
+  &:focus-visible { scroll-margin-top: 36px; }
 
   .file-label-cell {
     min-width: 0;

@@ -1,9 +1,12 @@
 import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useNodePropertiesOverlay } from './useNodePropertiesOverlay';
-import { getNodeBucketUsage } from '../services/node-storage.api';
+import { getNodeBucketUsage, type NodeBucketUsage } from '../services/node-storage.api';
+import { StorageDistribution } from '../components/storage-distribution/StorageDistribution';
 import { getTranslator, type AppLocale } from '@/shared/i18n';
+import { I18nProvider } from '@/shared/i18n/react';
 import { formatNodePropertyText } from './node-property-text';
 import type { NodePropertiesOverlayProps, NodePropertyText } from '@/service/overlay/types';
 import { resolveFolderStatisticsValues } from './node-properties-statistics';
@@ -43,32 +46,60 @@ function renderStatistics(stats: ReturnType<typeof resolveFolderStatisticsValues
   };
 }
 
+function distributionMarkup(buckets: NodeBucketUsage[], locale: AppLocale = 'zh-CN') {
+  return renderToStaticMarkup(createElement(I18nProvider, { locale, children: createElement(StorageDistribution, { buckets }) }));
+}
+
 const group = { provider: 'mac-minio', bucket: 'photos', fileCount: 2, totalBytes: 1024, unknownSizeFileCount: 0 };
 const groupURL = '/v1/libraries/3/storage-distribution?nodeId=71&groupBy=bucket';
 
 it('uses a scoped server aggregate and updates the existing folder overlay', async () => {
   const updateProps = vi.fn().mockResolvedValue(true);
   session.mockReturnValue({ updateProps, result: Promise.resolve({ type: 'close' }) });
-  request.mockResolvedValueOnce({ data: { id: 71, name: '素材', type: 'dir', libraryId: 3 } });
+  request.mockResolvedValueOnce({ data: { id: 71, name: '音乐', parentId: 70, type: 'dir', libraryId: 3 } });
+  request.mockResolvedValueOnce({ data: { id: 70, name: 'Win', parentId: 0, type: 'dir', libraryId: 3 } });
   let finish!: (reply: unknown) => void;
   request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   act(() => { view = create(createElement(Fixture)); });
   await act(async () => { await show({ id: 71 }); });
   expect(renderSections(session.mock.calls[0][1].sections)).toContainEqual(expect.objectContaining({ title: '存储分布', message: '正在计算...' }));
-  expect(request.mock.calls.map(call => call[0])).toEqual(['/v1/nodes/71', groupURL]);
-  await act(async () => { finish({ data: { byBucket: [group, { ...group, bucket: 'videos', fileCount: 1, totalBytes: 0 }] } }); });
+  expect(request.mock.calls.map(call => call[0])).toEqual(['/v1/nodes/71', '/v1/nodes/70', groupURL]);
+  await act(async () => { finish({ data: { subfolderCount: 1, byBucket: [group, { ...group, bucket: 'videos', fileCount: 1, totalBytes: 0 }] } }); });
   const { sections }: NodePropertiesOverlayProps = updateProps.mock.calls[0][0];
-  expect(renderSections(sections)[0].items).toEqual(expect.arrayContaining([{ label: '文件数量', value: '3 个' }, { label: '大小', value: '1 KB' }]));
-  expect(renderSections(sections)[1].items).toEqual([
-    { label: 'mac-minio / photos', value: '2 个文件 · 1 KB' },
-    { label: 'mac-minio / videos', value: '1 个文件 · 0 B' },
-  ]);
+  expect(renderSections(sections)[0].items).toEqual(expect.arrayContaining([
+    { label: '位置', value: '/音乐' }, { label: '包含', value: '3 个文件，1 个子文件夹' }, { label: '大小', value: '1 KB' },
+  ]));
+  expect(renderSections(sections)[0].items).not.toContainEqual(expect.objectContaining({ label: '所属类型' }));
+  const buckets = sections[1].buckets!;
+  const chineseMarkup = distributionMarkup(buckets);
+  for (const value of ['mac-minio', 'photos', 'videos', '100%', '3 个文件 · 1 KB', '2 个文件 · 1 KB', '1 个文件 · 0 B']) {
+    expect(chineseMarkup).toContain(value);
+  }
   const english = renderSections(sections, 'en-US');
-  expect(english[0].items).toContainEqual({ label: 'File count', value: '3 files' });
-  expect(english[1].items).toEqual([
-    { label: 'mac-minio / photos', value: '2 files · 1 KB' },
-    { label: 'mac-minio / videos', value: '1 file · 0 B' },
-  ]);
+  expect(english[0].items).toContainEqual({ label: 'Contains', value: '3 files, 1 subfolder' });
+  const englishMarkup = distributionMarkup(buckets, 'en-US');
+  expect(englishMarkup).toContain('2 files · 1 KB');
+  expect(englishMarkup).toContain('1 file · 0 B');
+});
+
+it('shows the library root as a slash', async () => {
+  session.mockReturnValue({ updateProps: vi.fn().mockResolvedValue(true), result: Promise.resolve({ type: 'close' }) });
+  request.mockResolvedValueOnce({ data: { id: 70, name: 'Win', parentId: 0, type: 'dir', libraryId: 3 } });
+  request.mockResolvedValueOnce({ data: { byBucket: [] } });
+  act(() => { view = create(createElement(Fixture)); });
+  await act(async () => { await show({ id: 70 }); });
+  expect(renderSections(session.mock.calls[0][1].sections)[0].items).toContainEqual({ label: '位置', value: '/' });
+});
+
+it.each(['片段 01', '片段 01.mp3'])('resolves the full path for %s with only a viewer node ID', async name => {
+  request.mockResolvedValueOnce({ data: { id: 73, parentId: 72, name, ext: 'mp3', type: 'file', libraryId: 3 } });
+  request.mockResolvedValueOnce({ data: { id: 72, parentId: 71, name: '现场', type: 'dir', libraryId: 3 } });
+  request.mockResolvedValueOnce({ data: { id: 71, parentId: 70, name: '音乐', type: 'dir', libraryId: 3 } });
+  request.mockResolvedValueOnce({ data: { id: 70, parentId: 0, name: 'Win', type: 'dir', libraryId: 3 } });
+  act(() => { view = create(createElement(Fixture)); });
+  await act(async () => { await show({ id: 73 }); });
+  const { sections }: NodePropertiesOverlayProps = open.mock.calls[0][1];
+  expect(renderSections(sections)[0].items).toContainEqual({ label: '位置', value: '/音乐/现场/片段 01.mp3' });
 });
 
 it.each([false, true])('shows the recorded bucket only and keeps the object key (inferred=%s)', async inferred => {
@@ -93,19 +124,26 @@ it.each([[0, '0 B'], [undefined, '未记录'], ['', '未记录']] as const)('pre
 });
 
 it('distinguishes empty folders, absent bindings, partial sizes and unavailable statistics', () => {
-  expect(renderStatistics(resolveFolderStatisticsValues({ status: 'ready', buckets: [] }))).toMatchObject({
-    count: '0 个', size: '0 B', distribution: { message: '此文件夹中没有文件', items: [] },
+  expect(renderStatistics(resolveFolderStatisticsValues({ status: 'ready', buckets: [], subfolderCount: 0 }))).toMatchObject({
+    count: '0 个文件，0 个子文件夹', size: '0 B', distribution: { buckets: [], items: [] },
   });
+  expect(distributionMarkup([])).toContain('此文件夹中没有文件');
   const partial = resolveFolderStatisticsValues({ status: 'ready', buckets: [
     { ...group, unknownSizeFileCount: 1 }, { provider: '', bucket: '', fileCount: 1, totalBytes: 0, unknownSizeFileCount: 1 },
   ] });
-  expect(renderStatistics(partial)).toMatchObject({ count: '3 个', size: '无法计算', distribution: { items: [
-    { label: 'mac-minio / photos', value: '2 个文件 · 已知 1 KB（1 个大小未知）' },
-    { label: '未记录存储位置', value: '1 个文件 · 大小未知' },
-  ] } });
+  expect(renderStatistics(partial)).toMatchObject({ count: '3 个文件', size: '无法计算' });
+  const markup = distributionMarkup(partial.distribution.buckets!);
+  for (const value of ['2 个文件 · 已知 1 KB（1 个大小未知）', '未记录存储位置', '1 个文件 · 大小未知', '部分文件大小未知']) {
+    expect(markup).toContain(value);
+  }
   expect(renderStatistics(resolveFolderStatisticsValues({ status: 'error' }))).toMatchObject({
     count: '统计暂不可用', size: '统计暂不可用', distribution: { message: '统计暂不可用' },
   });
+});
+
+it('counts subfolders even when the subtree contains no files', () => {
+  const { count } = resolveFolderStatisticsValues({ status: 'ready', buckets: [], subfolderCount: 2 });
+  expect(formatNodePropertyText(count, 'en-US', getTranslator('en-US'))).toBe('0 files, 2 subfolders');
 });
 
 it.each([{ byProvider: [] }, { byBucket: null }, { byBucket: [{ ...group, totalBytes: null }] },

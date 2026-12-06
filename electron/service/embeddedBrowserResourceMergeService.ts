@@ -107,6 +107,10 @@ export function buildEmbeddedBrowserResourceMergeArgs(request: {
 }
 
 export const AAC_192K_ENCODING_ARGS = ['-c:a', 'aac', '-b:a', '192k'] as const
+export const MP4_COMPRESSION_ARGS = [
+  '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'medium', '-crf', '28',
+  '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+] as const
 
 export function buildEmbeddedBrowserResourceTranscodeArgs(request: {
   input: EmbeddedBrowserPreparedMergeInput

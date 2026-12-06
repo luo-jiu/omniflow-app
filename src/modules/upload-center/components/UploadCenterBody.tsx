@@ -11,7 +11,6 @@ import type { UploadTask } from '@/modules/upload-center/model/upload-task.types
 import type { UploadTaskSummary } from '@/modules/upload-center/model/upload-task.store';
 import { formatETA, formatRate } from '@/modules/upload-center/utils';
 
-// 资料库和传输中心的上传页签共用任务列表。
 const Body = styled.div`
   container-type: inline-size;
 

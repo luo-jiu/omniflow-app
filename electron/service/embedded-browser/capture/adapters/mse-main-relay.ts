@@ -1,14 +1,52 @@
-export type AuthorizedMseControlPayload = {
-  base64?: string
-  checkpoint?: number
+import type { MseWriteFailure } from '../../contracts/captured-resource'
+import type { MseSpoolStore } from '../../processing/mse-spool'
+
+type MseFlushPayload = {
+  base64: string
+  event: 'mse-flush'
   mseRevision?: number
-  spoolOffset?: number
-  removed?: boolean
-  event: 'mse-complete' | 'mse-flush' | 'mse-reset' | 'mse-save'
+  spoolOffset: number
   fileName?: string
   mimeType?: string
   resourceKey: string
   streamType?: 'audio' | 'video'
+}
+
+export type AuthorizedMseControlPayload = MseFlushPayload | {
+  event: 'mse-complete' | 'mse-reset' | 'mse-save'
+  checkpoint?: number
+  removed?: boolean
+  resourceKey: string
+  streamType?: 'audio' | 'video'
+}
+
+/** Own the flush before enqueueing so an immediate endOfStream cannot finish a pending disk write. */
+export function queueMseTrackFlush(
+  runtime: {
+    getMseTrack: (tabId: string, idOrKey: string) => { id: string; mseWriteFailure?: MseWriteFailure } | null
+    updateMseWrite: (tabId: string, id: string, result: 'pending' | 'committed' | MseWriteFailure) => void
+  },
+  spool: Pick<MseSpoolStore, 'appendCapturedChunk'>,
+  tabId: string,
+  payload: MseFlushPayload,
+  enqueue: (write: () => Promise<void>) => Promise<void>,
+  onFailure: (failure: MseWriteFailure) => void,
+) {
+  const track = runtime.getMseTrack(tabId, payload.resourceKey)
+  if (!track || track.mseWriteFailure) return
+  runtime.updateMseWrite(tabId, track.id, 'pending')
+  return enqueue(async () => {
+    // A queued chunk belongs to this track even if a later document reuses its key.
+    const current = runtime.getMseTrack(tabId, track.id)
+    if (!current || current.mseWriteFailure) return
+    const failure = await spool.appendCapturedChunk({
+      chunk: Buffer.from(payload.base64, 'base64'),
+      fileName: payload.fileName, mimeType: payload.mimeType, offset: payload.spoolOffset,
+      resourceKey: payload.resourceKey, revision: payload.mseRevision, streamType: payload.streamType, tabId,
+    })
+    runtime.updateMseWrite(tabId, track.id, failure ?? 'committed')
+    if (failure) onFailure(failure)
+  })
 }
 
 type AuthorizeMseControlPayloadInput = {

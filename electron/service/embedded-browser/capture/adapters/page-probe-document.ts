@@ -5,6 +5,7 @@ import {
 } from '../../../embeddedBrowserResourceProbeScriptTemplate'
 import { createDeepSearchPageAdapterBodySource } from './deep-search-page'
 import { createDeepSearchToolkitAdapterBodySource } from './deep-search-toolkit'
+import { isYouTubePlaybackHostname } from './ump-page'
 import { createMsePageAdapterBodySource } from './mse-page'
 import { createPageGeneratedResourceStoreBodySource } from './page-generated-resource'
 import { embeddedBrowserPageProbeHostApiBody } from './page-probe-host-api'
@@ -28,7 +29,8 @@ export function createEmbeddedBrowserPageProbeDocumentScript(input?: {
     bodySources: [
       `const captureBuffered = ${input?.buffered ?? true}; const captureSearch = ${input?.search ?? true};`,
       createProbeBodySource(embeddedBrowserPageProbeRuntimeCoreBody),
-      'let msePageAdapter, searchAdapter;',
+      'let msePageAdapter, searchAdapter, bufferedEnabled = false;',
+      `const youtubePlayerDocument = (${isYouTubePlaybackHostname.toString()})(currentLocationHost);`,
       createProbeBodySource(embeddedBrowserPageProbeHostApiBody),
       'function startBufferedCapture() {',
       createMsePageAdapterBodySource(),
@@ -41,10 +43,14 @@ export function createEmbeddedBrowserPageProbeDocumentScript(input?: {
       'return deepSearchPageAdapter;',
       '}',
       'function configureCapture(buffered, search) {',
+      // Both observers own fetch on YouTube. Remove the outer search observer first when switching layers.
+      '  if (searchAdapter && (!search || (youtubePlayerDocument && bufferedEnabled !== buffered))) {',
+      '    searchAdapter.dispose(); searchAdapter = undefined;',
+      '  }',
       '  if (buffered && !msePageAdapter) msePageAdapter = startBufferedCapture();',
       '  msePageAdapter?.setCaptureEnabled(buffered);',
+      '  bufferedEnabled = buffered;',
       '  if (search && !searchAdapter) searchAdapter = startDeepSearch();',
-      '  if (!search && searchAdapter) { searchAdapter.dispose(); searchAdapter = undefined; }',
       '}',
       'globalScope.__OMNIFLOW_EMBEDDED_BROWSER_RESOURCE_PROBE__.configureCapture = configureCapture;',
       'configureCapture(captureBuffered, captureSearch);',

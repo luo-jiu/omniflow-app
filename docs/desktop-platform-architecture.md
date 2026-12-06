@@ -148,6 +148,8 @@ Windows 不模拟 macOS vibrancy：目录树侧栏和主内容圆角背板通过
 
 平台能力如果需要跨 preload 暴露，先更新本专题和 `electron/electron-env.d.ts`，再提供 renderer service；页面不得直接新增原始 IPC channel。
 
+macOS 的 CLI 仓库授权通过当前用户私有目录内的 Unix socket 交付。主窗口绑定当前登录身份，卡片通过 `electronLibraryAccess` 读取或结束 CLI 授权。renderer 只接收会话状态变化。主进程核对已配置的 API 地址、登录账号及服务端的仓库摘要，用户同意后由已登记的 Keychain 密钥签署独立的 `cli-session` 挑战。服务端和 CLI 必须同时支持此操作。交互及过期规则见[仓库访问锁](library-detail-workspace.md#仓库访问锁)。
+
 固定媒体 Tool 的受控本地进程生命周期继续由共享 `electron/service/agent/agent-local-process-runner.ts` 持有，不按平台复制 Tool 或任务状态。Runner 只把“如何请求结束受管进程组 / 进程树”委托给 `electron/platform/processTree.ts`：macOS / Linux 终止独立进程组，Windows 使用系统 `taskkill.exe /T` 并在不可用时退回直接终止子进程。该能力没有 preload / IPC 暴露，也不是任意 Shell 入口；raw Shell 走独立的 Provider、Process Supervisor、Runtime 与权限链。当前媒体 fallback 也不构成任意宿主命令不可逃逸的证明。
 
 ### 4.1 Agent Shell 目标平台边界

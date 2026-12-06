@@ -14,6 +14,7 @@ import type {
   NodePropertiesOverlaySection,
 } from '@/service/overlay/types';
 import { DirectoryTreeCompactModalStyle } from './compact-modal-style';
+import { StorageDistribution } from '../../storage-distribution/StorageDistribution';
 
 interface NodePropertiesModalProps {
   fullName: string;
@@ -41,9 +42,9 @@ const Content = styled.div`
 
   .properties-hero::after {
     position: absolute;
-    right: 12px;
+    right: 0;
     bottom: 0;
-    left: 12px;
+    left: 0;
     height: 1px;
     background: var(--semi-color-border);
     content: '';
@@ -81,14 +82,14 @@ const Content = styled.div`
 
   .properties-card {
     position: relative;
-    padding: 10px 12px;
+    padding: 10px 0;
   }
 
   .properties-card + .properties-card::before {
     position: absolute;
     top: 0;
-    right: 12px;
-    left: 12px;
+    right: 0;
+    left: 0;
     height: 1px;
     background: var(--semi-color-border);
     content: '';
@@ -122,20 +123,6 @@ const Content = styled.div`
     overflow-wrap: anywhere;
   }
 
-  .properties-distribution .properties-field {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .properties-distribution .properties-field-label {
-    color: var(--semi-color-text-0);
-    font-size: 12px;
-  }
-
-  .properties-distribution .properties-field-value {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-
   .properties-field-value {
     min-width: 0;
     font-size: 12px;
@@ -159,7 +146,7 @@ const ModalStyle = createGlobalStyle`
   .node-properties-modal .semi-modal-content {
     padding-right: 0;
     padding-left: 0;
-    border-radius: 8px;
+    border-radius: var(--app-radius-medium, 10px);
   }
 
   .node-properties-modal .semi-modal-header {
@@ -217,7 +204,7 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
         onCancel={onClose}
         footer={null}
         centered
-        width={520}
+        width="min(350px, calc(100vw - 32px))"
         maskClosable
       >
         <Content>
@@ -228,10 +215,11 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
 
           <div className="properties-grid">
             {sections.map((section) => (
-              <div key={nodePropertyKey(section.title)} className={`properties-card${section.layout ? ' properties-' + section.layout : ''}`}>
+              <div key={nodePropertyKey(section.title)} className="properties-card">
                 <div className="properties-card-title">{display(section.title)}</div>
                 {section.message && <div className="properties-field-value" role="status">{display(section.message)}</div>}
-                <div className="properties-fields">
+                {section.buckets && <StorageDistribution buckets={section.buckets} />}
+                {section.items.length > 0 && <div className="properties-fields">
                   {section.items.map((item, index) => (
                     <div key={`${nodePropertyKey(item.label)}-${index}`} className="properties-field">
                       <div className="properties-field-label">{display(item.label)}</div>
@@ -240,7 +228,7 @@ const NodePropertiesModal: React.FC<NodePropertiesModalProps> = ({
                       </div>
                     </div>
                   ))}
-                </div>
+                </div>}
               </div>
             ))}
           </div>

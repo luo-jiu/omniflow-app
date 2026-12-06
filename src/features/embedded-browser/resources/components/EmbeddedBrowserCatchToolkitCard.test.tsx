@@ -47,6 +47,33 @@ it('keeps local and library outputs separate and requires a choice between alter
   expect(local).toHaveBeenCalledWith('video', 'alt');
 });
 
+it.each([
+  { locale: 'zh-CN' as const, progress: '分片 1/2' },
+  { locale: 'en-US' as const, progress: 'Segments 1/2' },
+])('shows the YouTube format and progress and enables saving when complete in $locale', ({ locale, progress }) => {
+  const track: EmbeddedBrowserCapturedResource = {
+    id: 'ump', tabId: 'tab', kind: 'media', source: 'probe', resourceType: 'mse-stream', streamType: 'video',
+    url: 'mse://capturing/ump-video', capturedAt: 1, contentLength: 8192, mseGroupId: 'video-a',
+    ump: { itag: 397, received: 1, total: 2 },
+  };
+  const save = vi.fn();
+  function render(item: EmbeddedBrowserCapturedResource) {
+    return <I18nProvider locale={locale}><CapturedBufferTrackGroup
+      section={{ key: 'ump-video', title: 'capture.section.playable.title', items: [item] }}
+      disabled={false} lastSegmentOnly={false} onSave={save}
+    /></I18nProvider>;
+  }
+  act(() => { view = TestRenderer.create(render(track)); });
+  const output = () => view.root.findByProps({ className: 'resource-track-destinations' }).findByType('button');
+  expect(JSON.stringify(view.toJSON())).toContain('YouTube');
+  expect(JSON.stringify(view.toJSON())).toContain(progress);
+  expect(output().props.disabled).toBe(true);
+  act(() => view.update(render({ ...track, mseComplete: true, ump: { itag: 397, received: 2, total: 2 } })));
+  expect(output().props.disabled).toBe(false);
+  act(() => output().props.onClick());
+  expect(save).toHaveBeenCalledWith('ump', undefined);
+});
+
 function toolkitState(): EmbeddedBrowserCatchToolkitState {
   return {
     ...createCatchToolkitState().getState(),
@@ -58,6 +85,44 @@ function toolkitState(): EmbeddedBrowserCatchToolkitState {
       lastError: '', mediaSourceAvailable: true, mediaSourceHooked: true, sourceBufferCount: 1 },
   };
 }
+
+it.each([
+  { locale: 'en-US' as const, heading: 'Buffer write failure', reason: 'This track reached its capture limit.' },
+  { locale: 'zh-CN' as const, heading: '缓存写入失败', reason: '这条轨道已达到单轨暂存上限。' },
+])('keeps write failures visible and incomplete tracks out of exports in $locale', async ({ locale, heading, reason }) => {
+  const getCatchToolkitState = vi.fn(async () => ({
+    ...toolkitState(), capturedMediaSizeBytes: 1_693_363, isCaptureComplete: true,
+  }));
+  vi.stubGlobal('window', { setInterval: vi.fn(), clearInterval: vi.fn(), electronEmbeddedBrowser: { getCatchToolkitState } });
+  const video: EmbeddedBrowserCapturedResource = { id: 'v', tabId: 'tab-a', kind: 'media', source: 'probe',
+    resourceType: 'mse-stream', url: 'mse:v', capturedAt: 1, mseGroupId: 'player', streamType: 'video',
+    contentLength: 524_288, mseComplete: false, mseWriteFailure: { code: 'MSE_SPOOL_TRACK_LIMIT', writtenBytes: 524_288 } };
+  const audio: EmbeddedBrowserCapturedResource = { ...video, id: 'a', url: 'mse:a', streamType: 'audio', contentLength: 1024,
+    mseComplete: true, mseWriteFailure: undefined };
+  const render = (items: EmbeddedBrowserCapturedResource[]) => <I18nProvider locale={locale}>
+    <EmbeddedBrowserCatchToolkitCard active disabled={false} resources={items} tabId="tab-a" onSaveToLibrary={vi.fn()} />
+  </I18nProvider>;
+  const staging = { ...video, mseWriteFailure: undefined };
+  await act(async () => { view = TestRenderer.create(render([staging, audio])); });
+  const header = () => view.root.findByType('header');
+  expect(header().props.className).not.toContain('is-complete');
+  await act(async () => { view.update(render([video, audio])); });
+  expect(header().findByProps({ className: 'resource-toolkit-status' }).children).toContain(heading);
+  expect(header().findByType('strong').children).toEqual(['513 KB']);
+  const rows = view.root.findAllByType('li');
+  expect(rows[0].findByProps({ role: 'alert' }).children).toEqual([reason]);
+  expect(rows[0].findAllByType('button').every(button => button.props.disabled)).toBe(true);
+  expect(rows[1].findAllByType('button').every(button => !button.props.disabled)).toBe(true);
+  const destinations = () => view.root.findByProps({ className: 'resource-track-destinations' }).findAllByType('button');
+  expect(destinations().map(button => button.props.disabled)).toEqual([true, true]);
+  await act(async () => { view.update(render([{ ...video, contentLength: 0, mseWriteFailure: { code: 'MSE_SPOOL_TRACK_LIMIT', writtenBytes: 0 } }])); });
+  expect(header().findByType('strong').children.join('')).toMatch(/^0\D/);
+  expect(view.root.findByProps({ className: 'resource-list-select' }).props.disabled).toBeFalsy();
+  expect(destinations().map(button => button.props.disabled)).toEqual([true, true]);
+  await act(async () => { view.update(render([audio])); });
+  expect(view.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+  expect(destinations().map(button => button.props.disabled)).toEqual([false, false]);
+});
 
 it.each(['before', 'after'])('loads playback preferences when a missing-probe reply arrives %s the first track', async order => {
   const ready = { ...toolkitState(), autoSeekToBufferedEnd: true };

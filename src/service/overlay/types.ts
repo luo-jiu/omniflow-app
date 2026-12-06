@@ -1,4 +1,5 @@
 import type { BrowserDownloadDisplayItem } from '@/features/embedded-browser/downloads/components/browser-download-display';
+import type { NodeBucketUsage } from '@/features/file-explorer/services/node-storage.api';
 import type { FileLabelManagementResult, FileLabelManagementView } from '@/features/file-labels/components/FileLabelManagementDialog';
 import type { FileLabelPickerResult, FileLabelPickerView } from '@/features/file-labels/components/FileLabelPickerDialog';
 import type { FileLabelPaletteEntry } from '@/shared/directory-menu';
@@ -81,7 +82,7 @@ export type NodePropertiesOverlaySection = {
   title: NodePropertyText;
   items: NodePropertiesOverlayField[];
   message?: NodePropertyText;
-  layout?: 'distribution';
+  buckets?: NodeBucketUsage[];
 };
 
 export type NodePropertiesOverlayIcon = {
@@ -154,7 +155,13 @@ export type WorkspaceTabMenu = {
   hasOtherTabs: boolean;
 };
 
+export type DirectoryMenuBulkSelection = {
+  kind: 'folders' | 'files' | 'mixed';
+  commonBuiltInType?: string;
+};
+
 export type DirectoryContextMenuOverlayProps = {
+  bulkSelection?: DirectoryMenuBulkSelection;
   canCreateFileLabel?: boolean;
   quickBuiltInTypes?: boolean;
   pluginCommands?: Array<{ id: string; title: string }>;
@@ -198,7 +205,16 @@ export interface BrowserSiteInfoOverlayProps {
 
 export type BrowserSiteInfoOverlayResult = { type: 'cancel' | 'open-cookies' | 'open-settings' };
 
+export type BrowserBookmarkSavedProps = {
+  anchor: { rightFraction: number; bottomFraction: number };
+  folders: import('@/features/embedded-browser/services/browser-bookmark.api').BrowserBookmarkItem[];
+  parentId: number | null;
+};
+
+export type BrowserBookmarkSavedResult = { type: 'cancel' } | { type: 'move'; parentId: number | null };
+
 export type OverlayResultMap = {
+  'browser-bookmark-saved': BrowserBookmarkSavedResult;
   'browser-library-picker': import('@/shared/browser-library-picker').BrowserLibraryPickerResult;
   'browser-site-info': BrowserSiteInfoOverlayResult;
   'browser-downloads': BrowserDownloadsOverlayResult;
@@ -213,6 +229,7 @@ export type OverlayResultMap = {
 };
 
 export type OverlayPropsMap = {
+  'browser-bookmark-saved': BrowserBookmarkSavedProps;
   'browser-library-picker': import('@/shared/browser-library-picker').BrowserLibraryPickerProps;
   'browser-site-info': BrowserSiteInfoOverlayProps;
   'browser-downloads': BrowserDownloadsOverlayProps;

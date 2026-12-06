@@ -22,6 +22,18 @@ function setup() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('directory menu session', () => {
+  it('validates native selections against the common types of the captured batch', async () => {
+    const { open } = setup();
+    const target = { ...props, quickBuiltInTypes: true, node: { ...folder, builtInType: 'COMIC' }, bulkSelection: { kind: 'mixed' as const } };
+    open.mockResolvedValueOnce({ type: 'action', key: 'built-in-type-comic' })
+      .mockResolvedValueOnce({ type: 'action', key: 'built-in-type-audio' })
+      .mockResolvedValueOnce({ type: 'action', key: 'rename' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result)
+      .resolves.toEqual({ type: 'action', action: 'set-built-in-type:COMIC' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
+    await expect(openDirectoryContextMenu(target, 'outline', getPlacement).result).resolves.toEqual({ type: 'cancel' });
+  });
+
   it('sends display data and resolves a selection through the captured commands', async () => {
     const { open, overlay } = setup();
     open.mockResolvedValue({ type: 'action', key: 'new-folder' });

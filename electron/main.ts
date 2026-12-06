@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import registerIpcHandlers from './ipc'
+import { registerDroppedUploadFilesIpc } from './ipc/file'
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
 import { bindAccountPreferences, createDesktopAccountPreferences } from './service/accountPreferences'
@@ -321,6 +322,7 @@ function createWindow(libraryId?: number) {
   const services = createWorkspaceWindowServices(win, {
     preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
   }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
+  registerDroppedUploadFilesIpc(win.webContents, services.language.trusted)
   bindAccountPreferences(win, services.language.trusted, accountPreferences, embeddedBrowserMainController.history)
   const drafts = installWorkspaceDraftClose(win)
   workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false })
@@ -481,7 +483,7 @@ const appGracefulShutdown = createAppGracefulShutdown({
   cleanup: async () => {
     isQuitting = true
     for (const { tabs } of workspaces.values()) tabs.destroyChildren()
-    const revokingLibraryUnlocks = mainIpc?.revokeLibraryUnlocks()
+    const revokingLibraryUnlocks = Promise.allSettled([mainIpc?.stopCliBroker(), mainIpc?.revokeLibraryUnlocks()])
     agentWorkspaceRendering.shutdown()
     appUpdateService.dispose()
     await embeddedBrowserMainController.dispose()
@@ -566,10 +568,15 @@ app.whenReady().then(async () => {
   await agentMediaArtifactStore.sweepExpired().catch((error) => {
     console.error('[agent] media artifact sweep failed to start', error)
   })
-  mainIpc = registerIpcHandlers({ getMainWindow: resolveOwner, getWindows: () => [...workspaces.keys()], onLibraryRelock: ids => {
-    for (const id of ids) void embeddedBrowserMainController.closeLibrary(id)
-    for (const { tabs } of workspaces.values()) tabs.relockLibraries(ids)
-  } })
+  mainIpc = registerIpcHandlers({
+    getMainWindow: resolveOwner, getWindows: () => [...workspaces.keys()],
+    appDocumentUrl: VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
+    getLocale: owner => workspaces.get(owner)?.services.language.getLocale() ?? DEFAULT_LOCALE,
+    onLibraryRelock: ids => {
+      for (const id of ids) void embeddedBrowserMainController.closeLibrary(id)
+      for (const { tabs } of workspaces.values()) tabs.relockLibraries(ids)
+    },
+  })
   registerDirectoryMenuIpcHandlers({
     getMainWindow: resolveOwner,
     getWorkspaceWindow: (id, owner) => workspaces.get(owner)?.tabs.getWindow(id) ?? null,

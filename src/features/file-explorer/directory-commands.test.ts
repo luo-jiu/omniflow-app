@@ -10,7 +10,7 @@ describe('directory command compatibility', () => {
       .toEqual(['新建文件', '新建文件夹', '新建标签']);
     expect(getDirectoryMenuCommands('file.basic', { location: 'file', isMediaFile: false }).map(item => title(item.titleKey))).toEqual(['重命名', '属性']);
     expect(getDirectoryMenuCommands('file.open', { location: 'file', isMediaFile: false }).map(item => title(item.titleKey))).toEqual(['在浏览器打开']);
-    expect(getDirectoryMenuCommands('file.open', { location: 'file', isMediaFile: true }).map(item => title(item.titleKey)).at(-1)).toBe('在媒体工具打开');
+    expect(getDirectoryMenuCommands('file.open', { location: 'file', isMediaFile: true }).map(item => title(item.titleKey)).at(-1)).toBe('在媒体处理中打开');
     expect(getDirectoryMenuCommands('file.organize', { location: 'file', isMediaFile: false }).map(item => title(item.titleKey)))
       .toEqual(['复制相对路径', '复制仓库路径', '复制到...', '移动到...']);
     expect(getDirectoryMenuCommands('folder.organize', { location: 'folder', isMediaFile: false }).map(item => title(item.titleKey)))
@@ -35,5 +35,8 @@ describe('directory command compatibility', () => {
     expect(isDirectoryMediaFile({ mimeType: 'video/mp4' })).toBe(true);
     expect(isDirectoryMediaFile({ data: { rawExt: '.MP3' } })).toBe(true);
     expect(isDirectoryMediaFile({ ext: 'txt' })).toBe(false);
+    expect(isDirectoryMediaFile({ ext: 'm3u8', mimeType: 'audio/mpegurl' })).toBe(false);
+    expect(isDirectoryMediaFile({ ext: 'ts' })).toBe(false);
+    expect(isDirectoryMediaFile({ ext: 'ts', data: { parentBuiltInType: 'VIDEO' } })).toBe(true);
   });
 });

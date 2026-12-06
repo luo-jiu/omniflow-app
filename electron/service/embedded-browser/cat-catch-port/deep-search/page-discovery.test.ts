@@ -12,13 +12,16 @@ describe('Cat Catch deep-search page discovery', () => {
         const master = "//cdn.example/live/master.m3u8?token=1";
         const video = 'https://cdn.example/video.mp4';
         const relative = "relative.flv";
+        const trailer = "./inline/trailer.flv";
+        const audio = "/album/song.m4a";
         const ignoredSubtitle = "//cdn.example/subtitle.vtt";
       `,
       `const duplicate = "//cdn.example/live/master.m3u8?token=1";`,
-    ], 'https:')).toEqual([
+    ], 'https://page.test/watch/index.html')).toEqual([
       'https://cdn.example/live/master.m3u8?token=1',
       'https://cdn.example/video.mp4',
-      'https://relative.flv',
+      'https://page.test/watch/inline/trailer.flv',
+      'https://page.test/album/song.m4a',
       'https://cdn.example/live/master.m3u8?token=1',
     ])
   })

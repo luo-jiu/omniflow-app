@@ -4,6 +4,13 @@ import { pipeline } from 'node:stream/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createOwnedTempDirectory, releaseOwnedTempDirectory, sweepOrphanedTempDirectories } from '../../owned-temp-directory'
+import { isMseWriteFailureCode, type MseWriteFailure } from '../contracts/captured-resource'
+
+export function mseSpoolFailureCode(error: unknown): MseWriteFailure['code'] {
+  if (error instanceof Error && isMseWriteFailureCode(error.message)) return error.message
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'ENOSPC' || code === 'EDQUOT' ? 'MSE_SPOOL_DISK_FULL' : 'MSE_SPOOL_WRITE_FAILED'
+}
 
 export type MseSpoolFile = {
   bytesWritten: number
@@ -134,10 +141,10 @@ export class MseSpoolStore {
     const entryBytes = this.entries.get(key)?.bytesWritten || 0
     const reservedForKey = this.reservedBytesByKey.get(key) || 0
     if (entryBytes + reservedForKey + chunk.byteLength > this.maxEntryBytes) {
-      throw new Error('MSE 单轨暂存数据超过安全上限')
+      throw new Error('MSE_SPOOL_TRACK_LIMIT')
     }
     if (this.totalBytes + this.totalReservedBytes + chunk.byteLength > this.maxTotalBytes) {
-      throw new Error('MSE 暂存数据总量超过安全上限，请清理缓存后重试')
+      throw new Error('MSE_SPOOL_TOTAL_LIMIT')
     }
 
     this.totalReservedBytes += chunk.byteLength
@@ -215,6 +222,15 @@ export class MseSpoolStore {
     await this.queues.get(key)?.catch(() => undefined)
     const entry = this.entries.get(key)
     return entry ? { ...entry } : null
+  }
+
+  async appendCapturedChunk(input: MseSpoolAppendInput): Promise<MseWriteFailure | undefined> {
+    try {
+      await this.append(input)
+    } catch (error) {
+      const committed = await this.get(input.tabId, input.resourceKey)
+      return { code: mseSpoolFailureCode(error), writtenBytes: committed?.bytesWritten ?? 0 }
+    }
   }
 
   async clear(options: { all?: boolean; resourceKey?: string; tabId?: string }) {

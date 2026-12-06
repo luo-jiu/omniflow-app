@@ -4,18 +4,15 @@ import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu'
 import { getDocumentPopupContainer } from '@/utils/popup-container';
 import { BookmarkContextMenuLayer } from './layout-styles';
 
-export type BookmarkMenuAnchor = HTMLButtonElement | { x: number; y: number };
-
 interface Props {
   ownerDocument: Document;
-  anchor: BookmarkMenuAnchor;
+  anchor: HTMLButtonElement;
   alignEnd?: boolean;
-  folder?: boolean;
   items: ContextMenuItem[];
   onClose: () => void;
 }
 
-export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, folder, items, onClose }: Props) {
+export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, items, onClose }: Props) {
   const layer = React.useRef<HTMLDivElement>(null);
   const getSubmenuContainer = React.useCallback(() => layer.current ?? getDocumentPopupContainer(ownerDocument), [ownerDocument]);
 
@@ -23,33 +20,25 @@ export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, folder, ite
     const element = layer.current;
     const ownerWindow = ownerDocument.defaultView;
     if (!element || !ownerWindow) return;
-    const button = 'getBoundingClientRect' in anchor ? anchor : null;
     const position = () => {
-      let left: number;
-      let top: number;
-      if ('getBoundingClientRect' in anchor) {
-        if (!anchor.isConnected) {
-          onClose();
-          return;
-        }
-        const rect = anchor.getBoundingClientRect();
-        left = alignEnd ? rect.right - element.offsetWidth : rect.left;
-        top = rect.bottom + 6;
-      } else {
-        left = anchor.x;
-        top = anchor.y;
+      if (!anchor.isConnected) {
+        onClose();
+        return;
       }
+      const rect = anchor.getBoundingClientRect();
+      const left = alignEnd ? rect.right - element.offsetWidth : rect.left;
+      const top = rect.bottom + 6;
       element.style.left = Math.max(4, Math.min(left, ownerWindow.innerWidth - element.offsetWidth - 4)) + 'px';
       element.style.top = Math.max(4, Math.min(top, ownerWindow.innerHeight - element.offsetHeight - 4)) + 'px';
     };
     const outside = (event: PointerEvent) => {
       const path = event.composedPath();
-      if (!path.includes(element) && !(button && path.includes(button))) onClose();
+      if (!path.includes(element) && !path.includes(anchor)) onClose();
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
-        button?.focus();
+        anchor.focus();
       }
     };
     position();
@@ -70,9 +59,8 @@ export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, folder, ite
 
   return createPortal(
     <BookmarkContextMenuLayer ref={layer}>
-      <ContextMenu items={items} onItemClick={onClose} getPopupContainer={getSubmenuContainer}
-        className={folder ? 'directory-context-menu bookmark-folder-context-menu' : 'directory-context-menu'}
-        style={{ maxHeight: 'calc(100vh - 8px)', overflowY: 'auto' }} />
+      <ContextMenu items={items} onItemClick={onClose} getPopupContainer={getSubmenuContainer} anchorSubmenus
+        className="directory-context-menu bookmark-folder-context-menu" />
     </BookmarkContextMenuLayer>, getDocumentPopupContainer(ownerDocument),
   );
 }

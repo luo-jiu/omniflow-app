@@ -53,7 +53,7 @@ function normalizeOwnerKey(rawValue?: string | number | null) {
   return value ? `owner:${value}` : '';
 }
 
-function buildLookupKeys({ ownerKey, iconUrl, pageUrl }: FaviconCacheLookup) {
+function buildLookupKeys({ ownerKey, iconUrl, pageUrl }: FaviconCacheLookup, includeOrigin = true) {
   const keys: string[] = [];
   const pushKey = (value: string) => {
     if (value && !keys.includes(value)) {
@@ -71,7 +71,7 @@ function buildLookupKeys({ ownerKey, iconUrl, pageUrl }: FaviconCacheLookup) {
 
   pushKey(normalizedIconUrl ? `${normalizedOwnerKey}:icon:${normalizedIconUrl}` : '');
   pushKey(normalizedPageUrl ? `${normalizedOwnerKey}:page:${normalizedPageUrl}` : '');
-  pushKey(normalizedPageOrigin ? `${normalizedOwnerKey}:origin:${normalizedPageOrigin}` : '');
+  if (includeOrigin && normalizedPageOrigin) pushKey(`${normalizedOwnerKey}:origin:${normalizedPageOrigin}`);
 
   return keys;
 }
@@ -156,8 +156,8 @@ function trimFaviconCache() {
     });
 }
 
-export function getCachedFaviconDataUrl(lookup: FaviconCacheLookup) {
-  const keys = buildLookupKeys(lookup);
+export function getCachedFaviconDataUrl(lookup: FaviconCacheLookup, includeOrigin = true) {
+  const keys = buildLookupKeys(lookup, includeOrigin);
   for (const cacheKey of keys) {
     const entry = readFaviconCacheEntry(cacheKey);
     if (entry?.dataUrl) {

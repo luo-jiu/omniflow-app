@@ -27,6 +27,7 @@ import {
 import { isHttpResource } from '../services/embedded-browser-resource-request';
 import { canSaveOriginalHlsManifest, saveOriginalHlsManifest } from '../services/embedded-browser-resource-manifest-actions';
 import type { EmbeddedBrowserCapturedResource } from '../types';
+import { manifestMediaUrls } from '../model/resource-player-groups';
 import { useCapturedManifestInspection } from '../hooks/useCapturedManifestInspection';
 import { useVisibleCaptureRow, useVisibleCapturedVideoSize } from '../hooks/useVisibleCaptureRow';
 
@@ -45,6 +46,7 @@ const resourceLabels = {
 } as const;
 
 type EmbeddedBrowserResourceCardProps = {
+  onManifestLinks?: (id: string, urls: string[]) => void
   hlsControls?: HlsSidebarControls
   externalToolOptions?: EmbeddedBrowserExternalToolOption[]
   expanded: boolean
@@ -66,6 +68,7 @@ type EmbeddedBrowserResourceCardProps = {
 }
 
 const ResourceCardContent: React.FC<EmbeddedBrowserResourceCardProps> = ({
+  onManifestLinks,
   externalToolOptions = [],
   hlsControls,
   expanded,
@@ -114,6 +117,9 @@ const ResourceCardContent: React.FC<EmbeddedBrowserResourceCardProps> = ({
   const networkVideo = readable && resource.source === 'network' && isHttpResource(resource) && (hls || directVideo);
   const { row, visible } = useVisibleCaptureRow(listActive && readable && Boolean(manifestKind || networkVideo));
   const analysis = useCapturedManifestInspection(resource, readable ? manifestKind : undefined, visible, listActive && showPreview);
+  React.useEffect(() => {
+    if (onManifestLinks && analysis && analysis.type !== 'failed') onManifestLinks(resource.id, manifestMediaUrls(analysis));
+  }, [resource.id, analysis, onManifestLinks]);
   const [previewShortSide, setPreviewShortSide] = React.useState<number>();
   const knownQuality = React.useMemo(() => (manifestKind || directVideo || previewShortSide)
     ? capturedVideoQuality(resource, analysis, previewShortSide) : undefined,

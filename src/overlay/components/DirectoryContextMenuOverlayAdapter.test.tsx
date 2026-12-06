@@ -102,3 +102,27 @@ it.each([
     act(() => view.unmount());
   }
 });
+
+it('uses the mixed selection when choosing a quick type from the fallback menu', () => {
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const onResolve = vi.fn();
+  let view!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    view = TestRenderer.create(<I18nProvider locale="en-US">
+      <DirectoryContextMenuOverlayAdapter onCancel={vi.fn()} onResolve={onResolve} props={{
+        x: 50, y: 50, position: 'rightBottom', submenuPreferredHorizontal: 'right', boundaryRect: null,
+        isFolder: true, node: { key: '7', label: 'Folder', type: 'dir', builtInType: 'COMIC', archiveMode: 1 },
+        bulkSelection: { kind: 'mixed' }, quickBuiltInTypes: true,
+      }} />
+    </I18nProvider>);
+  });
+  try {
+    const types = view.root.findAll(node => node.type === 'button' && node.props.role === 'menuitemradio');
+    expect(types.map(button => button.props['aria-label'])).toEqual(['Default', 'Comic', 'ASMR']);
+    expect(types.every(button => button.props['aria-checked'] === false)).toBe(true);
+    act(() => types[1].props.onClick());
+    expect(onResolve.mock.calls).toEqual([[{ type: 'action', action: 'set-built-in-type:COMIC' }]]);
+  } finally {
+    act(() => view.unmount());
+  }
+});

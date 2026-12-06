@@ -208,10 +208,6 @@ export const ToolNav = styled.aside`
   }
 
   .tool-card[data-tool-id='media-processing'] .tool-card-icon {
-    color: light-dark(#a96719, #e5b062);
-  }
-
-  .tool-card[data-tool-id='media-file-processing'] .tool-card-icon {
     color: light-dark(#8657b2, #c49be8);
   }
 

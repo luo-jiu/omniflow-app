@@ -4,15 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Divider: (props: React.HTMLAttributes<HTMLDivElement>) => <div {...props} />,
-  Popover: ({ children, content, onVisibleChange, position }: {
+  Popover: ({ children, content, onVisibleChange, position, style }: {
     children: React.ReactNode;
     content: React.ReactNode;
     onVisibleChange?: (visible: boolean) => void;
     position?: string;
+    style?: React.CSSProperties;
   }) => {
     const [visible, setVisible] = React.useState(false);
     const change = (next: boolean) => { setVisible(next); onVisibleChange?.(next); };
-    return <div data-popover data-position={position} onMouseEnter={() => change(true)} onMouseLeave={() => change(false)}>
+    return <div data-popover data-position={position} style={style} onMouseEnter={() => change(true)} onMouseLeave={() => change(false)}>
       {children}{visible ? content : null}
     </div>;
   },
@@ -145,6 +146,22 @@ describe('ContextMenu accessibility and existing activation', () => {
     expect(window.requestAnimationFrame).not.toHaveBeenCalled();
     act(() => measure(0));
     expect(popover.props['data-position']).toBe('leftBottom');
+  });
+
+  it('anchors each nested bookmark flyout to its own folder', () => {
+    render([{ key: 'outer', label: 'Outer', children: [{ key: 'inner', label: 'Inner', children: [
+      { key: 'page', label: 'Page' },
+    ] }] }], { anchorSubmenus: true });
+    const folderAnchors = new Set<string>();
+    for (let depth = 0; depth < 2; depth++) {
+      const popover = renderer!.root.findAllByProps({ 'data-popover': true })[depth];
+      const anchor = popover.props.style.positionAnchor;
+      expect(anchor).toMatch(/^--submenu-/);
+      expect(popover.findAll(node => typeof node.type === 'string' && node.props.style?.anchorName === anchor)).toHaveLength(1);
+      folderAnchors.add(anchor);
+      act(() => popover.props.onMouseEnter());
+    }
+    expect(folderAnchors.size).toBe(2);
   });
 
   it('preserves a custom render wrapper as the activation owner', () => {

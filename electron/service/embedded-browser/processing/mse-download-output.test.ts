@@ -7,11 +7,23 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createMseDownloadStagingPath,
   emitMseDownloadCompleted,
+  selectMseDownloadGroups,
   stageMseDownloadResource,
   type MseDownloadOutputResource,
 } from './mse-download-output'
 
 describe('MSE download output', () => {
+  it('does not auto-save the remaining track in a failed group or block another player', () => {
+    const a = { key: 'audio', resource: { id: 'a', mseGroupId: 'first' } }
+    const v = { key: 'video', resource: { id: 'v', mseGroupId: 'first', mseWriteFailure: { code: 'MSE_SPOOL_TRACK_LIMIT' as const, writtenBytes: 16 } } }
+    const other = { key: 'separate', resource: { id: 's', mseGroupId: 'second' } }
+    expect(selectMseDownloadGroups([a, v, other], a.key)).toEqual([])
+    expect(selectMseDownloadGroups([a, v, other], other.key)).toEqual([[other]])
+    expect(selectMseDownloadGroups([a, v, other])).toEqual([[other]])
+    const partial = { key: 'partial', resource: { id: 'p', mseGroupId: 'first', ump: { itag: 137, received: 1, total: 3 } } }
+    expect(selectMseDownloadGroups([a, partial, other])).toEqual([[other]])
+  })
+
   it('mse.auto-download-output', async () => {
     const stagingRootPath = await mkdtemp(path.join(os.tmpdir(), 'omniflow-mse-output-'))
     const events: Array<Record<string, unknown>> = []

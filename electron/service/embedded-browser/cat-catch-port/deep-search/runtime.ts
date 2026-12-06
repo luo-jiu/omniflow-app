@@ -17,6 +17,7 @@ export type DeepSearchRuntimeObservationSource =
   | 'xhr-url'
 
 export type DeepSearchRuntimeObservation = {
+  mediaExtension?: string
   method?: string
   pageUrl: string
   source: DeepSearchRuntimeObservationSource
@@ -25,6 +26,7 @@ export type DeepSearchRuntimeObservation = {
 
 type DeepSearchWorkerEvent = {
   data?: unknown
+  isTrusted?: boolean
   stopImmediatePropagation?: () => void
 }
 
@@ -42,6 +44,7 @@ type DeepSearchWorkerConstructor = {
 type DeepSearchXhr = {
   addEventListener: (type: string, listener: () => void) => void
   open: (method: string, url: string | URL, async?: boolean, username?: string | null, password?: string | null) => void
+  readyState: number
   response: unknown
   responseText: string
   responseType: string
@@ -56,6 +59,9 @@ type DeepSearchXhrConstructor = {
 }
 
 export type DeepSearchRuntimeScope = {
+  navigator?: Pick<Navigator, 'serviceWorker'>
+  performance?: Pick<Performance, 'now'>
+  PerformanceObserver?: typeof PerformanceObserver
   Array: ArrayConstructor
   ArrayBuffer: typeof ArrayBuffer
   Blob: typeof Blob
@@ -89,6 +95,8 @@ export type DeepSearchRuntime = {
 }
 
 export type InstallDeepSearchRuntimeInput = {
+  observeNativeWorker?: (script: string | URL, startTime?: number) => (value: unknown) => void
+  workerObservationSignal?: AbortSignal
   consumeWorkerMessage?: (value: unknown) => boolean
   inspect: (value: unknown, observation: DeepSearchRuntimeObservation) => void
   scope: DeepSearchRuntimeScope
@@ -101,12 +109,7 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
   const runtimeSentinel = '__OMNIFLOW_DEEP_SEARCH_RUNTIME_V1__'
   const workerProbeMessage = '__OMNIFLOW_DEEP_SEARCH_WORKER_PROBE_V1__'
   const resolveRequestUrl = (request: RequestInfo | URL, pageUrl: string) => {
-    if (typeof request === 'string') return request
-    if (request && typeof request === 'object' && 'url' in request) {
-      const requestUrl = String((request as { url?: unknown }).url || '')
-      if (requestUrl) return requestUrl
-    }
-    const raw = String(request || '')
+    const raw = typeof request === 'object' && request && 'url' in request ? request.url : String(request || '')
     if (!raw) return pageUrl
     try {
       return new URL(raw, pageUrl).href
@@ -120,7 +123,7 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
   }
   let isInspecting = false
   const safeInspect = (value: unknown, observation: DeepSearchRuntimeObservation) => {
-    if (isInspecting) return
+    if (disposed || isInspecting) return
     isInspecting = true
     try {
       input.inspect(value, observation)
@@ -135,6 +138,8 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
   if (current && !current.isDisposed()) return current
 
   const scope = input.scope
+  const nativeUint8Array = scope.Uint8Array
+  const pendingReaders = new Set<ReadableStreamDefaultReader<Uint8Array>>()
   const restore: Array<() => void> = []
   const workerBlobUrls = new Set<string>()
   const workerBlobTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -182,6 +187,35 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
   })
 
   const nativeTextDecode = scope.TextDecoder.prototype.decode
+  const decoder = new scope.TextDecoder()
+  const sniffFileHeader = (bytes: Uint8Array) => {
+    if (bytes.length < 12) return
+    const head = nativeTextDecode.call(decoder, new nativeUint8Array(bytes.buffer, bytes.byteOffset, Math.min(64, bytes.length)))
+    if (head.slice(4, 8) === 'ftyp') {
+      const brand = head.slice(8, 12)
+      if (brand.startsWith('M4A')) return 'm4a'
+      if (brand.startsWith('qt')) return 'mov'
+      if (/^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |dash|MSNV|3gp)/.test(brand)) return 'mp4'
+    }
+    if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+      if (head.includes('webm')) return 'webm'
+      if (head.includes('matroska')) return 'mkv'
+    }
+    if (head.startsWith('fLaC')) return 'flac'
+    if (head.startsWith('OggS')) return 'ogg'
+    if (head.startsWith('FLV\x01')) return 'flv'
+    if (head.startsWith('ID3')) return 'mp3'
+    if (head.startsWith('RIFF') && head.slice(8, 12) === 'WAVE') return 'wav'
+  }
+  const reportFile = (bytes: Uint8Array, observation: DeepSearchRuntimeObservation, size: number | undefined) => {
+    if (observation.method !== 'GET' || !/^https?:\/\//i.test(observation.pageUrl)) return false
+    if (size !== undefined && size < 1024 * 1024) return false
+    if (/\.(?:m4s|cmfa|cmfv|ts)(?:[?#]|$)/i.test(observation.pageUrl)) return false
+    const mediaExtension = sniffFileHeader(bytes)
+    if (!mediaExtension) return false
+    safeInspect(observation.pageUrl, { ...observation, mediaExtension })
+    return true
+  }
   const wrappedTextDecode = function (this: TextDecoder, value?: AllowSharedBufferSource, options?: TextDecodeOptions) {
     const result = nativeTextDecode.call(this, value, options)
     if (result.startsWith('#EXTM3U') || result.toUpperCase().includes('#EXTM3U')) {
@@ -200,7 +234,51 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
     }
   })
 
-  const nativeXhrOpen = scope.XMLHttpRequest.prototype.open
+  const xhrRequests = new WeakMap<DeepSearchXhr, { method: string; url: string }>()
+  const inspectXhr = (xhr: DeepSearchXhr) => {
+    const request = xhrRequests.get(xhr)
+    if (!request) return
+    if (disposed || xhr.readyState !== 4 || xhr.status !== 200) return
+    const pageUrl = xhr.responseURL || request.url
+    const observation = {
+      method: request.method,
+      pageUrl,
+      source: 'xhr' as const,
+    }
+    const response = xhr.response
+    if (xhr.responseType === 'document') {
+      const root = (response as Document | null)?.documentElement
+      if (root?.localName === 'MPD') safeInspect(root.outerHTML, observation)
+      return
+    }
+    if (response instanceof scope.ArrayBuffer) {
+      if (response.byteLength >= 1024 * 1024) reportFile(new nativeUint8Array(response), observation, response.byteLength)
+      if (response.byteLength === 16 || response.byteLength === 32) {
+        safeInspect(response, observation)
+      }
+      if (xhr.responseURL.includes('.ts')) {
+        safeInspect(xhr.responseURL, {
+          method: request.method,
+          pageUrl,
+          source: 'xhr-url',
+        })
+      }
+      return
+    }
+    if (response && typeof response === 'object') {
+      safeInspect(response, observation)
+      return
+    }
+    if (typeof response === 'string' && response !== '') {
+      safeInspect(response, observation)
+      return
+    }
+    if ((!xhr.responseType || xhr.responseType === 'text') && xhr.responseText) {
+      safeInspect(xhr.responseText, observation)
+    }
+  }
+  const xhrPrototype = scope.XMLHttpRequest?.prototype
+  const nativeXhrOpen = xhrPrototype?.open
   const wrappedXhrOpen = function (
     this: DeepSearchXhr,
     ...argumentsList: [
@@ -212,83 +290,97 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
     ]
   ) {
     const [method, url] = argumentsList
-    const requestMethod = normalizeMethod(method)
-    this.addEventListener('readystatechange', () => {
-      if (this.status !== 200) return
-      const pageUrl = this.responseURL || String(url || scope.location.href)
-      const observation = {
-        method: requestMethod,
-        pageUrl,
-        source: 'xhr' as const,
-      }
-      const response = this.response
-      if (response instanceof scope.ArrayBuffer) {
-        if (response.byteLength === 16 || response.byteLength === 32) {
-          safeInspect(response, observation)
-        }
-        if (this.responseURL.includes('.ts')) {
-          safeInspect(this.responseURL, {
-            method: requestMethod,
-            pageUrl,
-            source: 'xhr-url',
-          })
-        }
-        return
-      }
-      if (response && typeof response === 'object') {
-        safeInspect(response, observation)
-        return
-      }
-      if (typeof response === 'string' && response !== '') {
-        safeInspect(response, observation)
-        return
-      }
-      if (typeof this.responseText === 'string' && this.responseText !== '') {
-        safeInspect(this.responseText, observation)
-      }
-    })
+    if (!xhrRequests.has(this)) this.addEventListener('readystatechange', () => inspectXhr(this))
+    xhrRequests.set(this, { method: normalizeMethod(method), url: resolveRequestUrl(url, scope.location.href) })
     return Reflect.apply(nativeXhrOpen, this, argumentsList)
   } as DeepSearchXhr['open']
-  wrappedXhrOpen.toString = () => nativeXhrOpen.toString()
-  scope.XMLHttpRequest.prototype.open = wrappedXhrOpen
-  restore.push(() => {
-    if (scope.XMLHttpRequest.prototype.open === wrappedXhrOpen) {
-      scope.XMLHttpRequest.prototype.open = nativeXhrOpen
-    }
-  })
+  if (typeof nativeXhrOpen === 'function') {
+    wrappedXhrOpen.toString = () => nativeXhrOpen.toString()
+    xhrPrototype.open = wrappedXhrOpen
+    restore.push(() => {
+      if (xhrPrototype.open === wrappedXhrOpen) xhrPrototype.open = nativeXhrOpen
+    })
+  }
 
   const nativeFetch = scope.fetch
+  const inspectResponse = async (response: Response, observation: DeepSearchRuntimeObservation) => {
+    const reader = response.body?.getReader()
+    if (!reader) return
+    pendingReaders.add(reader)
+    const head = new nativeUint8Array(64)
+    let buffer = new nativeUint8Array(0)
+    const textLimit = 16 * 1024 * 1024
+    const range = response.headers.get('content-range')
+    const rangeFromStart = range?.match(/^bytes 0-(\d+)\/(\d+|\*)$/i)
+    const length = rangeFromStart ? rangeFromStart[2] : response.headers.get('content-length')
+    const size = length && /^\d+$/.test(length) ? Number(length) : undefined
+    const partialBody = Boolean(rangeFromStart && Number(rangeFromStart[1]) + 1 !== size)
+    let headLength = 0
+    let total = 0
+    let checkedHeader = false
+    let done = false
+    try {
+      if ((range || response.status === 206) && !rangeFromStart) return
+      while (!disposed) {
+        const part = await reader.read()
+        if (disposed) return
+        done = part.done
+        const chunk = part.value
+        if (chunk) {
+          const take = Math.min(head.length - headLength, chunk.length)
+          if (take) {
+            head.set(new nativeUint8Array(chunk.buffer, chunk.byteOffset, take), headLength)
+            headLength += take
+          }
+        }
+        const nextTotal = total + (chunk?.length ?? 0)
+        if (!checkedHeader && (headLength === head.length || done)) {
+          checkedHeader = true
+          const prefix = new nativeUint8Array(head.buffer, 0, headLength)
+          if (reportFile(prefix, observation, size ?? (done ? nextTotal : undefined))) return
+          if (partialBody) return
+          if (nextTotal > 32 && prefix.some(byte => byte < 9)) return
+        }
+        if (nextTotal > textLimit) return
+        if (!chunk) break
+        if (nextTotal > buffer.length) {
+          const expanded = new nativeUint8Array(Math.min(textLimit, Math.max(1024, buffer.length * 2, nextTotal)))
+          expanded.set(buffer)
+          buffer = expanded
+        }
+        buffer.set(chunk, total)
+        total = nextTotal
+      }
+      if (!total || disposed) return
+      if (total === 16) safeInspect(buffer.buffer.slice(0, total), observation)
+      else safeInspect(nativeTextDecode.call(decoder, new nativeUint8Array(buffer.buffer, 0, total)), observation)
+    } finally {
+      pendingReaders.delete(reader)
+      if (!done) void reader.cancel().catch(() => undefined)
+      reader.releaseLock()
+    }
+  }
   const wrappedFetch = async function (this: unknown, request: RequestInfo | URL, init?: RequestInit) {
     const response = await Reflect.apply(nativeFetch, this, init === undefined ? [request] : [request, init])
-    const clone = response.clone()
-    const pageUrl = resolveRequestUrl(request, scope.location.href)
+    if (!response.ok || !response.body || disposed) return response
+    const pageUrl = response.url || resolveRequestUrl(request, scope.location.href)
     const requestMethod = normalizeMethod(init?.method, (
       scope.Request && request instanceof scope.Request ? request.method : 'GET'
     ))
-    void response.arrayBuffer().then((buffer) => {
-      if (buffer.byteLength === 16) {
-        safeInspect(buffer, {
-          method: requestMethod,
-          pageUrl,
-          source: 'fetch',
-        })
-        return
-      }
-      const text = nativeTextDecode.call(new scope.TextDecoder(), buffer)
-      if (text === '') return
-      safeInspect(text, {
-        method: requestMethod,
-        pageUrl,
-        source: 'fetch',
-      })
-    }).catch(() => undefined)
-    return clone
+    try {
+      void inspectResponse(response.clone(), { method: requestMethod, pageUrl, source: 'fetch' }).catch(() => undefined)
+    } catch {
+      // A page can supply a response whose body is already locked.
+    }
+    return response
   } as typeof fetch
-  wrappedFetch.toString = () => nativeFetch.toString()
-  scope.fetch = wrappedFetch
-  restore.push(() => {
-    if (scope.fetch === wrappedFetch) scope.fetch = nativeFetch
-  })
+  if (typeof nativeFetch === 'function') {
+    wrappedFetch.toString = () => nativeFetch.toString()
+    scope.fetch = wrappedFetch
+    restore.push(() => {
+      if (scope.fetch === wrappedFetch) scope.fetch = nativeFetch
+    })
+  }
 
   const nativeWorker = scope.Worker
   const nativeXhr = scope.XMLHttpRequest
@@ -311,26 +403,29 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
     workerProbeUrl = ''
   }
 
-  try {
-    workerProbeUrl = trackWorkerBlobUrl(scope.URL.createObjectURL(new scope.Blob([
-      `self.postMessage(${JSON.stringify(workerProbeMessage)})`,
-    ], { type: 'text/javascript' })))
-    workerProbe = Reflect.construct(nativeWorker, [workerProbeUrl]) as DeepSearchWorker
-    workerProbe.addEventListener('message', (event) => {
-      if (event.data === workerProbeMessage) finishWorkerProbe('supported')
-    })
-    workerProbe.addEventListener('error', () => finishWorkerProbe('unsupported'))
-    workerProbeTimer = scope.setTimeout(
-      () => finishWorkerProbe('unsupported'),
-      Math.max(100, input.workerProbeTimeoutMs ?? 2_000),
-    )
-  } catch {
-    finishWorkerProbe('unsupported')
+  if (typeof nativeWorker === 'function' && typeof nativeXhrOpen === 'function') {
+    try {
+      workerProbeUrl = trackWorkerBlobUrl(scope.URL.createObjectURL(new scope.Blob([
+        `self.postMessage(${JSON.stringify(workerProbeMessage)})`,
+      ], { type: 'text/javascript' })))
+      workerProbe = Reflect.construct(nativeWorker, [workerProbeUrl]) as DeepSearchWorker
+      workerProbe.addEventListener('message', (event) => {
+        if (event.data === workerProbeMessage) finishWorkerProbe('supported')
+      })
+      workerProbe.addEventListener('error', () => finishWorkerProbe('unsupported'))
+      workerProbeTimer = scope.setTimeout(
+        () => finishWorkerProbe('unsupported'),
+        Math.max(100, input.workerProbeTimeoutMs ?? 2_000),
+      )
+    } catch {
+      finishWorkerProbe('unsupported')
+    }
   }
 
-  const attachWorkerRelay = (worker: DeepSearchWorker) => {
-    if (!input.consumeWorkerMessage) return
+  const attachWorkerRelay = (worker: DeepSearchWorker, onPageMessage?: (value: unknown) => void) => {
+    if (!input.consumeWorkerMessage && !onPageMessage) return
     worker.addEventListener('message', (event) => {
+      if (disposed || event.isTrusted === false) return
       let consumed = false
       try {
         consumed = input.consumeWorkerMessage?.(event.data) === true
@@ -338,7 +433,10 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
         consumed = false
       }
       if (consumed) event.stopImmediatePropagation?.()
-    }, { capture: true })
+      else if (onPageMessage) {
+        try { onPageMessage(event.data) } catch { /* Page messages still reach their normal handler. */ }
+      }
+    }, { capture: true, signal: input.workerObservationSignal })
   }
 
   const createInjectedWorkerUrl = (scriptUrl: string | URL) => {
@@ -369,24 +467,26 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
         injectedUrl = ''
       }
     }
+    const startTime = !injectedUrl && input.observeNativeWorker ? scope.performance?.now() : undefined
     const worker = Reflect.construct(
       nativeWorker,
       injectedUrl ? [injectedUrl, options] : [scriptUrl, options],
     ) as DeepSearchWorker
-    attachWorkerRelay(worker)
+    attachWorkerRelay(worker, !injectedUrl ? input.observeNativeWorker?.(scriptUrl, startTime) : undefined)
     return worker
   } as unknown as DeepSearchWorkerConstructor
-  wrappedWorker.prototype = nativeWorker.prototype
-  wrappedWorker.toString = () => nativeWorker.toString()
-  scope.Worker = wrappedWorker
-  restore.push(() => {
-    if (scope.Worker === wrappedWorker) scope.Worker = nativeWorker
-  })
+  if (typeof nativeWorker === 'function') {
+    wrappedWorker.prototype = nativeWorker.prototype
+    wrappedWorker.toString = () => nativeWorker.toString()
+    scope.Worker = wrappedWorker
+    restore.push(() => {
+      if (scope.Worker === wrappedWorker) scope.Worker = nativeWorker
+    })
+  }
 
   const nativeArraySlice = scope.Array.prototype.slice
   const nativeArrayJoin = scope.Array.prototype.join
   const nativeInt8Array = scope.Int8Array
-  const nativeUint8Array = scope.Uint8Array
   const nativeUint16Array = scope.Uint16Array
   const nativeUint32Array = scope.Uint32Array
   const nativeDataView = scope.DataView
@@ -699,6 +799,7 @@ export function installDeepSearchRuntime(input: InstallDeepSearchRuntimeInput): 
     dispose() {
       if (disposed) return
       disposed = true
+      for (const reader of pendingReaders) void reader.cancel().catch(() => undefined)
       if (workerProbeTimer !== undefined) {
         scope.clearTimeout(workerProbeTimer)
         workerProbeTimer = undefined

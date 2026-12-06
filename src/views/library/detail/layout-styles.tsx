@@ -821,7 +821,7 @@ export const BookmarkToolbar = styled.div`
     min-width: ${BOOKMARK_ITEM_MIN_WIDTH}px;
     max-width: 120px;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--app-radius-medium);
     background: transparent;
     color: var(--app-text);
     display: inline-flex;
@@ -872,7 +872,7 @@ export const BookmarkToolbar = styled.div`
     box-sizing: border-box;
     width: ${BOOKMARK_MORE_WIDTH}px;
     height: 26px;
-    border-radius: 6px;
+    border-radius: var(--app-radius-medium);
     border: 1px solid transparent;
     background: transparent;
     color: var(--app-text-muted);
@@ -888,6 +888,33 @@ export const BookmarkToolbar = styled.div`
 export const BookmarkContextMenuLayer = styled.div`
   position: fixed;
   z-index: 3000;
+
+  /* Semi measures the main renderer. Anchor each flyout in the document that owns its bookmark. */
+  --bookmark-menu-width: min(290px, calc(100vw - 24px));
+  .semi-portal-inner:has(> .anchored-submenu) { transform: none !important; }
+  .anchored-submenu {
+    position: fixed;
+    top: max(4px, anchor(top));
+    left: clamp(4px, calc(anchor(right) + 4px), calc(100vw - var(--bookmark-menu-width) - 4px));
+    position-try-fallbacks: --bookmark-align-bottom, --bookmark-fit-viewport;
+  }
+  .anchored-submenu.opens-left {
+    left: clamp(4px, calc(anchor(left) - var(--bookmark-menu-width) - 4px), calc(100vw - var(--bookmark-menu-width) - 4px));
+  }
+  @position-try --bookmark-align-bottom {
+    top: auto;
+    bottom: max(4px, anchor(bottom));
+  }
+  @position-try --bookmark-fit-viewport {
+    top: 4px;
+  }
+
+  [role='menu'] {
+    max-height: calc(100dvh - 8px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    ${workspaceScrollbarStyles}
+  }
 
   ${bookmarkFaviconStyles}
 `;
@@ -913,146 +940,6 @@ export const SidebarCollapseIcon: React.FC = () => (
     />
   </svg>
 );
-
-export const BookmarkManagerContent = styled.div`
-  min-height: 310px;
-  max-height: 350px;
-  overflow: auto;
-  ${workspaceScrollbarStyles}
-  padding: 2px 0;
-
-  .bookmark-manager-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 3px 3px 8px;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--app-bg);
-  }
-
-  .bookmark-manager-toolbar-actions,
-  .bookmark-manager-toolbar-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .bookmark-manager-empty {
-    color: var(--app-text-muted);
-    padding: 12px 3px;
-    text-align: center;
-  }
-
-  .bookmark-manager-row {
-    min-height: 30px;
-    border-radius: 6px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 6px;
-  }
-
-  .bookmark-manager-row:hover {
-    background: var(--semi-color-fill-0);
-  }
-
-  .bookmark-manager-disclosure {
-    width: 18px;
-    height: 18px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--app-text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  .bookmark-manager-disclosure.placeholder {
-    cursor: default;
-    opacity: 0;
-  }
-
-  .bookmark-manager-disclosure:hover {
-    background: var(--semi-color-fill-1);
-  }
-
-  .bookmark-manager-disclosure-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transform: rotate(0deg);
-    transition: transform 120ms ease;
-  }
-
-  .bookmark-manager-disclosure-icon.expanded {
-    transform: rotate(90deg);
-  }
-
-  ${bookmarkFaviconStyles}
-
-  .bookmark-manager-title {
-    font-size: 13px;
-    line-height: 1.2;
-    font-weight: 500;
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .bookmark-manager-body {
-    min-width: 0;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .bookmark-manager-meta {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    color: var(--app-text-muted);
-  }
-
-  .bookmark-manager-actions {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-
-  .bookmark-manager-action {
-    height: 20px;
-    border-radius: 6px;
-    border: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
-    color: var(--app-text);
-    cursor: pointer;
-    padding: 0 6px;
-  }
-
-  .bookmark-manager-action.danger {
-    color: var(--semi-color-danger);
-  }
-
-  .bookmark-manager-action:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-  }
-`;
 
 export const BrowserSettingsContent = styled.div`
   flex: 1;

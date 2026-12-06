@@ -85,6 +85,10 @@ export class EmbeddedBrowserTabOwners {
     return reserved
   }
 
+  hasPendingTaskStart(tabId: string) {
+    return this.starts.has(tabId)
+  }
+
   forget(tabId: string) {
     this.starts.delete(tabId)
     this.owners.delete(tabId)

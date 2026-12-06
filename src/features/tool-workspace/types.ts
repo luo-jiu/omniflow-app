@@ -32,9 +32,11 @@ export interface ToolWorkspaceMediaHlsRequest {
 
 export type HlsWorkspaceSource = Omit<ToolWorkspaceMediaHlsRequest, 'kind' | 'id'>;
 
-export function hlsWorkspaceKey(resource: Pick<EmbeddedBrowserCapturedResource, 'tabId' | 'id'>) {
+export function playlistWorkspaceKey(resource: Pick<EmbeddedBrowserCapturedResource, 'tabId' | 'id'>) {
   return JSON.stringify([resource.tabId, resource.id]);
 }
+
+export const hlsWorkspaceKey = playlistWorkspaceKey;
 
 export interface HlsWorkspaceDestination {
   kind: 'local' | 'library';
@@ -57,15 +59,19 @@ export interface ToolWorkspaceMediaMpdRequest {
   resource: EmbeddedBrowserCapturedResource;
 }
 
+export type MpdWorkspaceSource = Omit<ToolWorkspaceMediaMpdRequest, 'kind' | 'id'>;
+
+export interface MpdWorkspaceSelection {
+  mpdRequests: readonly ToolWorkspaceMediaMpdRequest[];
+  activeMpdKey: string | null;
+  onSelectMpd: (key: string | null) => void;
+  onRemoveMpd: (key: string) => void;
+}
+
 export type ToolWorkspaceMediaRequest =
   | ToolWorkspaceMediaResourceRequest
   | Pick<ToolWorkspaceMediaHlsRequest, 'kind' | 'id'>
-  | ToolWorkspaceMediaMpdRequest;
-
-export interface ToolWorkspaceLibraryMediaRequest {
-  id: number;
-  node: SelectedTreeNode;
-}
+  | Pick<ToolWorkspaceMediaMpdRequest, 'kind' | 'id'>;
 
 export type SubtitleFileFormat = 'srt' | 'vtt';
 

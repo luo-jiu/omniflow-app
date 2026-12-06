@@ -8,6 +8,29 @@ import { StagedOutputLeaseStore } from './staged-output-lease'
 import { publishStagedOutput } from './staged-output-publisher'
 
 describe('staged output publisher', () => {
+  it('keeps both same-name DASH downloads and the previous file in the chosen directory', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-dash-collision-'))
+    const targetPath = path.join(directory, 'manifest.mp4')
+    const store = new StagedOutputLeaseStore({ rootPath: path.join(directory, 'staging') })
+    try {
+      await writeFile(targetPath, 'previous')
+      const results = await Promise.all(['first', 'second'].map(payload => publishStagedOutput({
+        ownerTaskId: payload,
+        purpose: 'mpd-plan-download',
+        store,
+        targetPath,
+        uniqueName: true,
+        write: stagedPath => writeFile(stagedPath, payload),
+      })))
+      expect(results.map(result => path.basename(result.outputPath)).sort()).toEqual(['manifest (1).mp4', 'manifest (2).mp4'])
+      expect(await Promise.all(results.map(result => readFile(result.outputPath, 'utf8')))).toEqual(['first', 'second'])
+      expect(await readFile(targetPath, 'utf8')).toBe('previous')
+      expect(store.getSnapshot()).toEqual([])
+    } finally {
+      await rm(directory, { force: true, recursive: true })
+    }
+  })
+
   it('publishes a claimed lease without exposing the staging path', async () => {
     const rootPath = await mkdtemp(path.join(os.tmpdir(), 'omniflow-output-publisher-'))
     const targetDirectory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-output-target-'))

@@ -264,6 +264,30 @@ describe('LibraryNodePickerModal', () => {
     expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ node: expect.objectContaining({ id: rootId }), pathLabel: '/' }));
   });
 
+  it('preserves the directory tree order at every level of a save picker in both views', async () => {
+    const first = { ...collection, name: 'Zebra' };
+    const second = { ...collection, id: 18, name: 'Alpha' };
+    const childFirst = { ...nested, name: 'Take 10' };
+    const childSecond = { ...nested, id: 19, name: 'Take 1' };
+    api.children.mockImplementation(async (id: number) => {
+      if (id === rootId) return [first, readme, second];
+      if (id === first.id) return [childFirst, lyrics, childSecond];
+      return [];
+    });
+    await renderPicker();
+    await expand(first.name);
+
+    const labels = renderer!.root.findAllByProps({ role: 'treeitem' }).map(item => item.props['aria-label']);
+    expect(labels).toEqual(['资料库根目录', first.name, childFirst.name, childSecond.name, second.name]);
+
+    const gridIds = () => renderer!.root.findAll(node => node.type === 'button' && node.props['data-picker-node-id'] !== undefined)
+      .map(item => item.props['data-picker-node-id']);
+    await clickButton('紧凑网格');
+    expect(gridIds()).toEqual([first.id, second.id]);
+    await act(async () => gridTile(first.id).props.onDoubleClick());
+    expect(gridIds()).toEqual([childFirst.id, childSecond.id]);
+  });
+
   it('lazily opens a typed destination and requires a separate confirmation', async () => {
     await renderPicker({ pathNavigation });
     await typePath('win:///素材/歌词');

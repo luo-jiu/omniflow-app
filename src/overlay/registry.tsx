@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrowserBookmarkSavedPopover } from '@/views/library/detail/BrowserBookmarkSavedPopover';
 import { BrowserSiteInfoPanel } from '@/features/embedded-browser/site-info/BrowserSiteInfoPanel';
 import { BrowserDownloadsPopover } from '@/features/embedded-browser/downloads/components/BrowserDownloadsPopover';
 import { FileLabelManagementDialog } from '@/features/file-labels/components/FileLabelManagementDialog';
@@ -25,6 +26,7 @@ export type OverlayRegistryEntry = {
 
 export const overlayRegistry: Record<string, OverlayRegistryEntry> = {
   'browser-library-picker': { component: BrowserLibraryPickerOverlayAdapter },
+  'browser-bookmark-saved': { component: BrowserBookmarkSavedPopover },
   'browser-site-info': { component: BrowserSiteInfoPanel },
   'browser-downloads': { component: BrowserDownloadsPopover },
   'create-file': { component: CreateFileOverlayAdapter },

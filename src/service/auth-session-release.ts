@@ -86,6 +86,7 @@ async function disposeWorkspaces(reason: string) {
 export function releaseDesktopAccountBinding() {
   if (typeof window !== 'undefined') {
     void window.electronAccountPreferences?.bind(null).catch(() => undefined);
+    void window.electronLibraryAccess?.bindCliOwner(null).catch(() => undefined);
   }
 }
 

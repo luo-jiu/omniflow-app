@@ -34,7 +34,7 @@ afterEach(async () => {
   )))
 })
 
-function createHarness(resourceUrl: string, referer?: string) {
+function createHarness(resourceUrl: string, referer?: string, post?: { bodyless: boolean }) {
   const vault = new NetworkContextVault({
     createContextRef: () => 'context-main-only',
   })
@@ -77,9 +77,11 @@ function createHarness(resourceUrl: string, referer?: string) {
   })!
   const write = store.recordNetworkResource({
     binding: registration.binding,
+    bodylessPost: post?.bodyless,
     context,
     metadata: {
       kind: 'media',
+      method: post ? 'POST' : 'GET',
       mimeType: 'video/mp4',
       resourceType: 'media',
       url: resourceUrl,
@@ -104,6 +106,38 @@ function headerRecord(headers: Array<[string, string]>) {
 }
 
 describe('network.owned-resource-consumer', () => {
+  it('sends a confirmed empty POST once per manual file save and follows a 303 with GET', async () => {
+    const requests: string[] = []
+    const base = await listen((req, res) => {
+      requests.push(req.method + ' ' + req.url)
+      res.writeHead(req.url === '/start' ? 303 : 200, req.url === '/start' ? { Location: '/file' } : {})
+      res.end('fixture')
+    })
+    const input = { purpose: 'resource-download' as const, resourceId: 'resource-opaque', tabId: 'tab-1' }
+    const { access } = createHarness(base + '/start', undefined, { bodyless: true })
+    for (const options of [{}, { manualFileSave: true, mediaPreview: true }, { manualFileSave: true, range: 'bytes=0-1' }]) {
+      await expect(access.fetch({ ...input, ...options })).rejects.toThrow('CAPTURE_METHOD_UNSUPPORTED')
+    }
+    const unknown = createHarness(base + '/start', undefined, { bodyless: false })
+    await expect(unknown.access.fetch({ ...input, manualFileSave: true })).rejects.toThrow('CAPTURE_METHOD_UNSUPPORTED')
+    expect(requests).toEqual([])
+    const { response } = await access.fetch({ ...input, manualFileSave: true })
+    expect(await response.text()).toBe('fixture')
+    expect(requests).toEqual(['POST /start', 'GET /file'])
+  })
+
+  it('stops a POST redirect that would require submitting twice', async () => {
+    const requests: string[] = []
+    const base = await listen((req, res) => {
+      requests.push(req.method + ' ' + req.url)
+      res.writeHead(307, { Location: '/next' })
+      res.end()
+    })
+    const { access } = createHarness(base + '/start', undefined, { bodyless: true })
+    await expect(access.fetch({ purpose: 'resource-download', resourceId: 'resource-opaque', tabId: 'tab-1', manualFileSave: true }))
+      .rejects.toThrow('CAPTURE_POST_REDIRECT')
+    expect(requests).toEqual(['POST /start'])
+  })
   it.each([
     ['https://media.example/video', 'https://page.example/watch?episode=1', 'https://page.example/'],
     ['https://page.example/video', 'https://page.example/watch?episode=1', 'https://page.example/watch?episode=1'],

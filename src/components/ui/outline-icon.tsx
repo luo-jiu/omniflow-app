@@ -3,7 +3,7 @@ import {
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp, CircleX,
   CloudUpload, Columns2, Cookie, Copy, Database, Download, FastForward, File, FileArchive, FileAudio, FileImage, FilePenLine, FileText, FileVideo,
   FolderClosed, FolderInput, FolderOpen,
-  FolderPlus, GalleryVertical, Globe, History, House, KeyRound, LayoutGrid, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
+  FolderPlus, GalleryVertical, Globe, HardDrive, History, House, KeyRound, LayoutGrid, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
   Music2, PanelRight, Pause, PictureInPicture2, Play, Plus, RectangleVertical, Repeat, Repeat1, Rewind,
   RotateCw, Search, Settings, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Sparkles, SquareTerminal,
   Star, Tags, Trash2, Volume1, Volume2, VolumeX, Wrench,
@@ -25,7 +25,7 @@ const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: Hi
   list: List, 'layout-grid': LayoutGrid, 'video-list': ListVideo, repeat: Repeat, 'repeat-one': Repeat1, shuffle: Shuffle,
   'volume-low': Volume1, 'volume-high': Volume2, muted: VolumeX, 'panel-right': PanelRight,
   'picture-in-picture': PictureInPicture2, 'wide-enter': ChevronsLeftRight, 'wide-exit': ChevronsRightLeft,
-  maximize: Maximize, minimize: Minimize, minus: Minus, music: Music2, database: Database,
+  maximize: Maximize, minimize: Minimize, minus: Minus, music: Music2, database: Database, 'hard-drive': HardDrive,
   download: Download, cookie: Cookie, key: KeyRound,
   'chevron-down': ChevronDown, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'chevron-up': ChevronUp };
 

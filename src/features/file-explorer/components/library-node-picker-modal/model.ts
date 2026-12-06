@@ -5,6 +5,8 @@ export type LibraryNodePickerDisplayMode = 'folders' | 'files' | 'all';
 
 export type LibraryNodePickerNode = {
   mimeType?: string;
+  fileSize?: number;
+  parentBuiltInType?: string;
   ext?: string;
   id: number;
   libraryId: number;
@@ -89,6 +91,7 @@ function normalizeNode(input: unknown, libraryId: number, fallbackParentId = 0):
     builtInType: typeof raw.builtInType === 'string' ? raw.builtInType : undefined,
     archiveMode: typeof raw.archiveMode === 'number' ? raw.archiveMode : undefined,
     mimeType: typeof raw.mimeType === 'string' ? raw.mimeType : undefined,
+    fileSize: typeof raw.fileSize === 'number' ? raw.fileSize : undefined,
   };
 }
 
@@ -108,7 +111,6 @@ export async function readPickerBranch(
   folderId: number,
   libraryId: number,
   mode: LibraryNodePickerDisplayMode,
-  preserveTreeOrder = false,
 ): Promise<PickerBranch> {
   try {
     const children = await getChildrenByNodeId(folderId, libraryId);
@@ -119,13 +121,7 @@ export async function readPickerBranch(
         nodes.set(node.id, node);
       }
     }
-    const entries = [...nodes.values()];
-    if (!preserveTreeOrder) {
-      entries.sort((a, b) => (
-        a.type === b.type ? pickerNodeName(a).localeCompare(pickerNodeName(b), 'zh-Hans-CN') : a.type === 'dir' ? -1 : 1
-      ));
-    }
-    return { state: 'ready', nodes: entries };
+    return { state: 'ready', nodes: [...nodes.values()] };
   } catch (error) {
     return { state: 'error', message: pickerErrorMessage(error) };
   }
@@ -166,9 +162,12 @@ export function buildPickerSelection(
   }
   const pathSegments = breadcrumb.slice(1).map(({ id, name }) => id === node.id ? pickerNodeName(node) : name);
   const { ext, id, libraryId, name, parentId, type } = node;
+  const parentBuiltInType = nodesById.get(parentId)?.builtInType;
   return {
     breadcrumb,
-    node: { ext, id, libraryId, name, parentId, type, ...(node.mimeType ? { mimeType: node.mimeType } : {}) },
+    node: { ext, id, libraryId, name, parentId, type, ...(node.mimeType ? { mimeType: node.mimeType } : {}),
+      ...(type === 'file' && node.fileSize !== undefined ? { fileSize: node.fileSize } : {}),
+      ...(type === 'file' && parentBuiltInType ? { parentBuiltInType } : {}) },
     pathLabel: `/${pathSegments.join('/')}`,
   };
 }

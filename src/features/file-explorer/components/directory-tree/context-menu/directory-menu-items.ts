@@ -2,7 +2,7 @@ import { BUILT_IN_TYPE_LABELS, getSetBuiltInTypeAction } from './directory-mode-
 import { DEFAULT_LOCALE, getTranslator, type AppLocale, type MessageKey } from '@/shared/i18n';
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
-import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
+import type { DirectoryContextMenuNodeSnapshot, DirectoryMenuBulkSelection, WorkspaceTabMenu, WorkspaceTabMenuAction } from '@/service/overlay/types';
 import { DIRECTORY_MENU_FOLDER_ICONS, getFileLabelPaletteEntries, type ArchiveFolderIconType, type DirectoryMenuIcon, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem, type NativeFileLabelPaletteItem } from '@/shared/directory-menu';
 import type { DirectoryMenuActionIcon } from '@/shared/directory-menu-action-icons';
 import type { FileLabelPresetKey } from '@/shared/file-label-presets';
@@ -27,7 +27,7 @@ export type DirectoryMenuStandardItem =
 export type DirectoryMenuItem = DirectoryMenuStandardItem | NativeFileLabelPaletteItem | NativeBuiltInTypePaletteItem;
 
 const folderTypeChoices = DIRECTORY_MENU_FOLDER_ICONS;
-const fileTypeChoices = folderTypeChoices.slice(0, 3);
+const fileTypeChoices = ['DEF', 'COMIC', 'ASMR'] as const satisfies readonly DirectoryMenuIcon[];
 
 function isBuiltInFolderIcon(type: string): type is ArchiveFolderIconType {
   return folderTypeChoices.some(choice => choice !== 'DEF' && choice === type);
@@ -57,9 +57,10 @@ const TAB_NODE_ACTIONS = new Set(
 
 export const isTabNodeAction = (action: string): boolean => TAB_NODE_ACTIONS.has(action);
 
-export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }: {
+export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginCommands = [], tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }: {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
+  bulkSelection?: DirectoryMenuBulkSelection;
   pluginCommands?: Array<{ id: string; title: string }>;
   tabMenu?: WorkspaceTabMenu;
   canCreateFileLabel?: boolean;
@@ -134,22 +135,51 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
     disabled: node.data?.audioArchiveCanToggleSubtitles !== true,
   } as const;
 
-  const items: DirectoryMenuItem[] = [];
-  if (isFolder) {
-    items.push(...commandItems('folder.create'), { type: 'divider', key: 'divider-basic-mode' });
-  }
-  const typeEntries = (isFolder ? folderTypeChoices : fileTypeChoices).map(type => ({
+  const allFolders = bulkSelection ? bulkSelection.kind === 'folders' : isFolder;
+  const checkedType = bulkSelection ? bulkSelection.commonBuiltInType : currentBuiltInType;
+  const typeEntries = (allFolders ? folderTypeChoices : fileTypeChoices).map(type => ({
     key: `built-in-type-${type.toLowerCase()}`,
     icon: type,
     label: t(BUILT_IN_TYPE_LABELS[type]),
-    checked: currentBuiltInType === type,
+    checked: checkedType === type,
   }));
-  items.push(quickBuiltInTypes ? {
+  const typeItem: DirectoryMenuItem = quickBuiltInTypes ? {
     key: 'quick-built-in-types', type: 'built-in-type-palette', entries: typeEntries,
   } : {
     key: 'built-in-type', label: t('files.menu.builtInType'), actionIcon: 'built-in-type',
     children: typeEntries.map(entry => ({ ...entry, action: getSetBuiltInTypeAction(entry.icon) })),
-  });
+  };
+  const pluginItems: DirectoryMenuItem[] = pluginCommands.length && (bulkSelection ? bulkSelection.kind === 'files' : !isFolder) ? [{
+    key: 'plugin-commands',
+    label: t('files.menu.pluginTools'),
+    actionIcon: 'plugin-commands',
+    children: pluginCommands.map(command => {
+      const action = `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`;
+      return { key: action, label: command.title, action };
+    }),
+  }] : [];
+  const commonItems: DirectoryMenuItem[] = [{ type: 'divider', key: 'divider-file-labels' }];
+  if (fileLabelEntries?.length) {
+    commonItems.push({ key: 'quick-file-label-colors', type: 'file-label-palette', entries: fileLabelEntries });
+  } else if (checkedFileLabelPresets) {
+    commonItems.push({ key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: checkedFileLabelPresets });
+  }
+  commonItems.push(
+    ...commandItems('common.labels'),
+    { type: 'divider', key: 'divider-migrate-storage' },
+    ...commandItems('common.migrate'),
+    { type: 'divider', key: 'divider-delete' },
+    ...commandItems('common.delete'),
+  );
+  if (bulkSelection) {
+    return [typeItem, ...pluginItems, ...commonItems];
+  }
+
+  const items: DirectoryMenuItem[] = [];
+  if (isFolder) {
+    items.push(...commandItems('folder.create'), { type: 'divider', key: 'divider-basic-mode' });
+  }
+  items.push(typeItem);
 
   if (isFolder) {
     items.push(quickBuiltInTypes ? {
@@ -222,34 +252,10 @@ export function buildDirectoryMenuItems({ node, isFolder, pluginCommands = [], t
       { type: 'divider', key: 'divider-file-open' },
       ...commandItems('file.open'),
     );
-    if (pluginCommands.length) {
-      items.push({
-        key: 'plugin-commands',
-        label: t('files.menu.pluginTools'),
-        actionIcon: 'plugin-commands',
-        children: pluginCommands.map(command => {
-          const action = `${PLUGIN_COMMAND_MENU_PREFIX}${command.id}`;
-          return { key: action, label: command.title, action };
-        }),
-      });
-    }
+    items.push(...pluginItems);
   }
 
-  items.push({ type: 'divider', key: 'divider-file-labels' });
-  if (fileLabelEntries?.length) {
-    items.push({ key: 'quick-file-label-colors', type: 'file-label-palette', entries: fileLabelEntries });
-  } else if (checkedFileLabelPresets) {
-    items.push({ key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: checkedFileLabelPresets });
-  }
-  items.push(
-    ...commandItems('common.labels'),
-    { type: 'divider', key: 'divider-migrate-storage' },
-    ...commandItems('common.migrate'),
-    { type: 'divider', key: 'divider-delete' },
-    ...commandItems('common.delete'),
-  );
-
-  return items;
+  return [...items, ...commonItems];
 }
 
 export function resolveDirectoryMenuAction(items: DirectoryMenuItem[], key: string): string | undefined {

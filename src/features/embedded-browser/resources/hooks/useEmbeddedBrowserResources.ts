@@ -127,6 +127,7 @@ export function useEmbeddedBrowserResources(activeTabId: string | null) {
   const resources = activeSnapshot?.status === 'active' ? activeSnapshot.resources : EMPTY_RESOURCES;
 
   return {
+    playerInventory: activeSnapshot?.status === 'active' ? activeSnapshot.playerInventory : undefined,
     hasSnapshot: Boolean(activeTabId && snapshotsByTabId[activeTabId]),
     captureEnabled: isCaptureFeatureEnabled(captureMode, 'network'),
     bufferedCaptureEnabled: isCaptureFeatureEnabled(captureMode, 'buffered'),

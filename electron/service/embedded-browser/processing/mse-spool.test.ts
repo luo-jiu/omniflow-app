@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MseSpoolStore, writeMseSpoolSnapshot } from './mse-spool'
+import { MseSpoolStore, mseSpoolFailureCode, writeMseSpoolSnapshot } from './mse-spool'
 
 const temporaryDirectories = new Set<string>()
 
@@ -75,7 +75,7 @@ describe('MSE spool store', () => {
       chunk: new Uint8Array([5]),
       resourceKey: 'mse-stream:blocked',
       tabId: 'tab-budget',
-    })).rejects.toThrow('总量超过安全上限')
+    })).rejects.toThrow('MSE_SPOOL_TOTAL_LIMIT')
     expect(store.getSnapshot()).toMatchObject({ totalBytes: 4 })
 
     await store.clear({ resourceKey: 'mse-stream:full', tabId: 'tab-budget' })
@@ -91,6 +91,22 @@ describe('MSE spool store', () => {
       totalBytes: 1,
     })
     await store.dispose()
+  })
+
+  it('reports the last contiguous committed byte count with each capture write failure', async () => {
+    const store = new MseSpoolStore({ maxEntryBytes: 5, maxTotalBytes: 6, temporaryRootPath: await createTemporaryRoot() })
+    const track = { tabId: 'test', resourceKey: 'mse-stream:a' }
+    try {
+      expect(await store.appendCapturedChunk({ ...track, offset: 0, chunk: Buffer.alloc(4) })).toBeUndefined()
+      expect(await store.appendCapturedChunk({ ...track, offset: 4, chunk: Buffer.alloc(2) }))
+        .toEqual({ code: 'MSE_SPOOL_TRACK_LIMIT', writtenBytes: 4 })
+      expect(await store.appendCapturedChunk({ ...track, offset: 8, chunk: Buffer.alloc(1) }))
+        .toEqual({ code: 'MSE_CAPTURE_INCOMPLETE', writtenBytes: 4 })
+      expect(await store.appendCapturedChunk({ ...track, resourceKey: 'mse-stream:b', offset: 0, chunk: Buffer.alloc(3) }))
+        .toEqual({ code: 'MSE_SPOOL_TOTAL_LIMIT', writtenBytes: 0 })
+      expect(mseSpoolFailureCode(Object.assign(new Error(), { code: 'ENOSPC' }))).toBe('MSE_SPOOL_DISK_FULL')
+      expect(mseSpoolFailureCode(Object.assign(new Error(), { code: 'EIO' }))).toBe('MSE_SPOOL_WRITE_FAILED')
+    } finally { await store.dispose() }
   })
 
   it('rejects a gap in an append stream without shifting subsequent bytes into the missing range', async () => {

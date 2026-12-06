@@ -85,6 +85,7 @@ async function readManifestResourceText(resource: ManifestSource) {
       throw new Error('页面里的 manifest 暂时读不到，先重新深度捕获一次');
     }
     return {
+      manifestBaseUrl: extracted.manifestBaseUrl,
       text: decodeBase64Text(extracted.base64),
       url: /^https?:/i.test(resource.url) ? resource.url : extracted.pageUrl || resource.url,
     };
@@ -123,9 +124,9 @@ export async function analyzeHlsResource(resource: EmbeddedBrowserCapturedResour
 }
 
 export async function readCapturedMpdManifest(resource: ManifestSource) {
-  const { text, url } = await readManifestResourceText(resource);
+  const { text, url, manifestBaseUrl } = await readManifestResourceText(resource);
   return parseEmbeddedBrowserMpdDocument({
-    baseUrl: url || resource.url,
+    baseUrl: manifestBaseUrl || url || resource.url,
     text,
   });
 }

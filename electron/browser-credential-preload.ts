@@ -1,5 +1,7 @@
 // Sandboxed preload for third-party pages. All IPC stays in the isolated world.
 import { ipcRenderer } from 'electron'
+import { observePageResourcePlayers } from './service/embedded-browser/capture/adapters/page-resource-players'
+import { observeServiceWorkerResources } from './browser-service-worker-timing'
 
 // Electron presents an ordinary target=_blank click and an unnamed window.open
 // identically to the main process. Keep the native default link action (with its
@@ -132,28 +134,19 @@ if (process.isMainFrame && window.isSecureContext && /^https?:$/.test(location.p
 // never appear here, even when several open tabs share the same worker.
 function installServiceWorkerTiming() {
   let restoredAt = 0
-  let observer: PerformanceObserver | null = null
+  let stop: (() => void) | undefined
   ipcRenderer.on('browser-capture:timing-mode', (_event, token: string, since: number | null) => {
-    observer?.disconnect()
-    observer = null
+    stop?.()
+    stop = undefined
     if (!token || since === null) return
-    observer = new PerformanceObserver(list => {
-      const rows = (list.getEntries() as PerformanceResourceTiming[])
-        .filter(entry => entry.workerStart > 0 && performance.timeOrigin + entry.startTime >= Math.max(since, restoredAt)
-          && /^https?:\/\//i.test(entry.name) && (!entry.responseStatus || entry.responseStatus < 400))
-        .map(entry => ({
-          url: entry.name,
-          mimeType: (entry as PerformanceResourceTiming & { contentType?: string }).contentType,
-          contentLength: entry.encodedBodySize,
-        }))
-      for (let i = 0; i < rows.length; i += 64) ipcRenderer.send('browser-capture:timing-rows', token, rows.slice(i, i + 64))
+    stop = observeServiceWorkerResources(document, Math.max(since, restoredAt), rows => {
+      ipcRenderer.send('browser-capture:timing-rows', token, rows)
     })
-    observer.observe({ type: 'resource', buffered: true })
   })
   window.addEventListener('DOMContentLoaded', event => {
     if (event.isTrusted) ipcRenderer.send('browser-capture:timing-ready')
   })
-  window.addEventListener('pagehide', event => { if (event.isTrusted) observer?.disconnect() })
+  window.addEventListener('pagehide', event => { if (event.isTrusted) stop?.() })
   window.addEventListener('pageshow', event => {
     if (!event.isTrusted || !event.persisted) return
     restoredAt = Date.now()
@@ -162,3 +155,14 @@ function installServiceWorkerTiming() {
 }
 
 if (process.isMainFrame && window.isSecureContext && /^https?:$/.test(location.protocol)) installServiceWorkerTiming()
+
+if (process.isMainFrame && /^https?:$/.test(location.protocol)) {
+  let stop: (() => void) | undefined
+  ipcRenderer.on('browser-capture:players-mode', (_event, token: string) => {
+    stop?.()
+    stop = token ? observePageResourcePlayers(document, report => ipcRenderer.send('browser-capture:players-update', token, report)) : undefined
+  })
+  window.addEventListener('DOMContentLoaded', event => { if (event.isTrusted) ipcRenderer.send('browser-capture:players-ready') })
+  window.addEventListener('pagehide', event => { if (event.isTrusted) stop?.() })
+  window.addEventListener('pageshow', event => { if (event.isTrusted && event.persisted) ipcRenderer.send('browser-capture:players-ready') })
+}

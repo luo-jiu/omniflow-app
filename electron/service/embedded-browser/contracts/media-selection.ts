@@ -7,6 +7,7 @@ export type WorkspaceMediaFile =
 export type WorkspaceMediaTrack = 'audio' | 'video'
 
 export type WorkspaceMediaSelectionRequest = (
+  | { operation: 'compress'; file: WorkspaceMediaFile }
   | { operation: 'extract'; file: WorkspaceMediaFile; track: WorkspaceMediaTrack }
   | { operation: 'transcode'; file: WorkspaceMediaFile; outputFormat: string }
   | { operation: 'merge'; video: WorkspaceMediaFile; audio: WorkspaceMediaFile }

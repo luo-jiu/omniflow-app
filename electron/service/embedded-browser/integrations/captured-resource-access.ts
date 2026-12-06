@@ -21,6 +21,7 @@ export type CapturedResourceAccessInput = {
 }
 
 export type CapturedResourceAccessGrant = {
+  bodylessPost?: boolean
   headers: Array<[name: string, value: string]>
   purpose: NetworkContextPurpose
   redirectMode: 'manual'
@@ -29,6 +30,7 @@ export type CapturedResourceAccessGrant = {
 }
 
 export type CapturedResourceFetchInput = CapturedResourceAccessInput & {
+  manualFileSave?: boolean
   cache?: RequestCache
   maxRedirects?: number
   mediaPreview?: boolean
@@ -189,6 +191,7 @@ export class CapturedResourceAccessService {
     }
 
     return {
+      bodylessPost: owned.bodylessPost,
       headers: headers.map(([name, value]) => [name, value]),
       purpose: input.purpose,
       redirectMode: 'manual',
@@ -200,6 +203,11 @@ export class CapturedResourceAccessService {
   async fetch(input: CapturedResourceFetchInput): Promise<CapturedResourceFetchResult> {
     const grant = this.redeem(input)
     if (!grant) throw new Error('Captured resource access is unavailable or stale')
+    const capturedMethod = grant.resource.method?.toUpperCase() || 'GET'
+    if (capturedMethod !== 'GET' && !(capturedMethod === 'POST' && grant.bodylessPost && input.manualFileSave
+      && input.purpose === 'resource-download' && !input.mediaPreview && !input.range)) {
+      throw new Error('CAPTURE_METHOD_UNSUPPORTED')
+    }
 
     const maxRedirects = normalizeMaxRedirects(input.maxRedirects)
     let currentUrl = grant.resource.url
@@ -208,12 +216,14 @@ export class CapturedResourceAccessService {
     const range = String(input.range || '').trim()
 
     for (;;) {
+      const post = capturedMethod === 'POST' && redirectCount === 0
       const requestHeaders = fetchHeaders(headers, currentUrl)
       if (input.mediaPreview) requestHeaders['accept-encoding'] = 'identity'
       if (range && (redirectCount === 0 || input.mediaPreview)) {
         requestHeaders.range = range
       }
       const response = await this.fetchImpl(currentUrl, {
+        ...(post ? { method: 'POST' } : {}),
         ...(input.purpose === 'page-drag-stage' ? { credentials: 'include' as const } : {}),
         ...(input.mediaPreview && redirectCount > 0 ? { credentials: 'omit' as const } : {}),
         ...(input.cache ? { cache: input.cache } : {}),
@@ -229,6 +239,10 @@ export class CapturedResourceAccessService {
           resource: grant.resource,
           response,
         }
+      }
+      if (post && ![301, 302, 303].includes(response.status)) {
+        await discardRedirectBody(response)
+        throw new Error('CAPTURE_POST_REDIRECT')
       }
       if (redirectCount >= maxRedirects) {
         await discardRedirectBody(response)

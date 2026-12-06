@@ -216,12 +216,13 @@ export const MenuContent = styled.div`
   }
 
   &.bookmark-folder-context-menu {
-    width: min(290px, calc(100vw - 24px));
+    width: var(--bookmark-menu-width);
     max-width: calc(100vw - 24px);
 
     .menu-item {
       width: 100%;
       box-sizing: border-box;
+      border-radius: var(--app-radius-medium);
     }
 
     .menu-item-label {

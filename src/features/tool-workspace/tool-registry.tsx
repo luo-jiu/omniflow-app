@@ -6,7 +6,6 @@ import type { ToolContribution, ToolContributionContext } from './tool-contribut
 import ToolWorkspaceSubtitle from './ToolWorkspaceSubtitle';
 import ToolWorkspaceMedia from './ToolWorkspaceMedia';
 import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
-import LibraryMediaTool from '@/features/media-tools/LibraryMediaTool';
 import AIServiceWorkspace from '@/features/ai-services/AIServiceWorkspace';
 import PluginCommandWorkspace from '@/features/plugin-commands/PluginCommandWorkspace';
 import { PLUGIN_COMMAND_WORKSPACE_ID } from '@/features/plugin-commands/command-open-request';
@@ -23,23 +22,15 @@ const views: Record<BuiltInToolId, React.ComponentType<ToolContributionContext>>
       selectedTreeNode={selectedTreeNode}
     />
   ),
-  'media-processing': ({ libraryId, hlsRequests, activeHlsKey, onSelectHls, onRemoveHls, mediaProcessingMode, mediaProcessingMpdRequest, onClearMpd, mediaQueue, onRefreshDirectory, setMediaProcessingMode }) => (
+  'media-processing': ({ libraryId, hlsRequests, activeHlsKey, onSelectHls, onRemoveHls, mediaProcessingMode, mpdRequests, activeMpdKey, onSelectMpd, onRemoveMpd, mediaQueue, onRefreshDirectory, setMediaProcessingMode }) => (
     <ToolWorkspaceMedia
       activeMode={mediaProcessingMode}
       hlsRequests={hlsRequests} activeHlsKey={activeHlsKey} onSelectHls={onSelectHls} onRemoveHls={onRemoveHls}
       libraryId={libraryId}
-      mpdRequest={mediaProcessingMpdRequest} onClearMpd={onClearMpd}
+      mpdRequests={mpdRequests} activeMpdKey={activeMpdKey} onSelectMpd={onSelectMpd} onRemoveMpd={onRemoveMpd}
       onModeChange={setMediaProcessingMode}
       onRefreshDirectory={onRefreshDirectory}
       queue={mediaQueue}
-    />
-  ),
-  'media-file-processing': ({ libraryId, libraryMediaRequest, onRefreshDirectory }) => (
-    <LibraryMediaTool
-      key={libraryId}
-      libraryId={libraryId}
-      onRefreshDirectory={onRefreshDirectory}
-      request={libraryMediaRequest}
     />
   ),
   'subtitle-translation': ({ subtitleTranslation }) => (
@@ -90,6 +81,7 @@ export const toolRegistry = new ContributionRegistry<ToolContribution>((tool, ow
 toolRegistry.registerBatch('omniflow', BUILT_IN_TOOL_DEFINITIONS.map(tool => ({
   id: tool.id,
   title: tool.title,
+  titleKey: 'titleKey' in tool ? tool.titleKey : undefined,
   icon: <OutlineIcon name={tool.icon} variant="rounded" inheritColor />,
   View: views[tool.id],
 })));

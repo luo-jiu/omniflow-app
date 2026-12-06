@@ -147,6 +147,11 @@ export async function clearEmbeddedBrowserCacheAndReload(tabId: string) {
   return window.electronEmbeddedBrowser.clearCacheAndReload(tabId) as Promise<boolean>;
 }
 
+export async function reloadEmbeddedBrowserWithDeepSearch(tabId: string, url: string) {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.reloadWithDeepSearch(tabId, url);
+}
+
 export async function resetEmbeddedBrowserPageStorageAndReload(tabId: string) {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.resetPageStorageAndReload(tabId) as Promise<boolean>;
@@ -199,13 +204,7 @@ export async function exportEmbeddedBrowserCapturedResource(tabId: string, resou
 
 export async function readEmbeddedBrowserCapturedResource(tabId: string, resourceId: string) {
   assertDesktopSupport();
-  return window.electronEmbeddedBrowser.readCapturedResource(tabId, resourceId) as Promise<{
-    base64: string;
-    fileName: string;
-    pageUrl?: string;
-    mimeType?: string;
-    streamType?: 'audio' | 'video';
-  } | null>;
+  return window.electronEmbeddedBrowser.readCapturedResource(tabId, resourceId);
 }
 
 export async function saveEmbeddedBrowserCapturedResource(
@@ -261,6 +260,8 @@ export async function transcodeEmbeddedBrowserCapturedResource(
 }
 
 const hlsErrors = {
+  CAPTURE_METHOD_UNSUPPORTED: 'capture.downloads.requestCannotReplay',
+  CAPTURE_POST_REDIRECT: 'capture.downloads.postRedirect',
   HLS_CAPTURE_EXPIRED: 'capture.hls.expired',
   HLS_DUAL_ADVANCED: 'capture.hls.dualAdvanced',
   HLS_FFMPEG_UNAVAILABLE: 'capture.hls.needsFfmpeg',

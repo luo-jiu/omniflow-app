@@ -10,6 +10,7 @@ import { AppearanceViewContext } from '@/features/appearance/appearance.context'
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { Tree, Toast, Input } from '@douyinfe/semi-ui';
 import { CopyCheckNeededError } from '@/modules/transfer-center/services/copy-task.api';
+import { libraryTransferPath } from '@/modules/transfer-center/navigation';
 import { API_CONFIG } from '@/config/api';
 import { ResourceLabel } from '@/components/business/resource-label';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
@@ -63,7 +64,8 @@ import {
   resolveVisibleTreeNodeAtPoint,
 } from './utils/external-upload';
 import {
-  areLoadedFileNodes,
+  captureTreeMenuSelection,
+  type TreeMenuSelection,
   buildNodeLogicalPath,
   buildNodeFileName,
   collectTreeBranchKeys,
@@ -78,7 +80,7 @@ import { findLoadedTreeLocatePath, resolveTreeLocatePath } from './utils/tree-lo
 import type { OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
-import { BUILT_IN_TYPE_LABELS, parseSetBuiltInTypeAction } from './context-menu/directory-mode-actions';
+import { BUILT_IN_TYPE_LABELS, getDirectoryMenuBulkSelection, parseSetBuiltInTypeAction } from './context-menu/directory-mode-actions';
 import { isAllowedWorkspaceTabAction, isTabNodeAction } from './context-menu/directory-menu-items';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import type {
@@ -89,8 +91,7 @@ import type {
   WorkspaceTabMenuAction,
 } from '@/service/overlay/types';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
-import MigrationDialog from '@/features/file-explorer/components/migration-dialog';
-import { fetchProviders } from '@/features/storage-config/services/storage-config.api';
+import MigrationDialog, { type MigrationDialogNode } from '@/features/file-explorer/components/migration-dialog';
 import {
   createFileTransferDownloadUrlClaim,
   rejectFileTransferDownloadUrlClaim,
@@ -294,9 +295,15 @@ export default function DirectoryTree({
       void session.cancel().catch(error => runtimeLogger.warn('关闭目录右键菜单失败:', error));
     }
   }, []);
+  const [migrationDialog, setMigrationDialog] = useState<{
+    scope: number;
+    libraryId: number;
+    nodes: MigrationDialogNode[];
+  } | null>(null);
   useEffect(() => {
     pluginManagementApi.start();
     menuScopeRef.current += 1;
+    setMigrationDialog(null);
     return () => {
       menuScopeRef.current += 1;
       dismissDirectoryMenu();
@@ -309,14 +316,6 @@ export default function DirectoryTree({
 
   const showCreateFile = useCreateFileOverlay({ libraryId, accountScope: viewerAccountScope });
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // 存储迁移 Dialog 状态
-  const [migrationDialog, setMigrationDialog] = useState<{
-    visible: boolean;
-    rootNodeId: number;
-    nodeName: string;
-  }>({ visible: false, rootNodeId: 0, nodeName: '' });
-  const [migrationProviders, setMigrationProviders] = useState<string[]>([]);
 
   // 内联编辑状态（重命名用）
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -899,18 +898,6 @@ export default function DirectoryTree({
     handleSelectionIntent(treeNode, event);
   };
 
-  const resolveDeleteSelection = (targetNode: any): any[] => {
-    const targetNodeId = Number(targetNode?.id);
-    if (!Number.isFinite(targetNodeId) || targetNodeId <= 0) {
-      return [];
-    }
-    if (!selectedNodeIds.includes(targetNodeId)) {
-      return [targetNode];
-    }
-    const normalizedSelection = normalizeMoveSelection(selectedNodeIds);
-    return normalizedSelection.length > 0 ? normalizedSelection : [targetNode];
-  };
-
   const applyTemporaryExpandedKeys = useCallback((keys: string[]) => {
     expandedKeysRef.current = keys;
     onExpand(keys);
@@ -1467,7 +1454,10 @@ export default function DirectoryTree({
   };
 
   // 菜单行为
-  const handleAction = async (action: string, node: any) => {
+  const handleAction = async (action: string, node: any, targets?: TreeMenuSelection) => {
+    const actionScope = menuScopeRef.current;
+    const actionBackend = API_CONFIG.BASE_URL;
+    const inActionScope = () => actionScope === menuScopeRef.current && actionBackend === API_CONFIG.BASE_URL;
     const t: Translate = (key, values) => getTranslator(getCurrentAppLanguage())(key, values);
     if (action === 'copy-path' || action === 'copy-library-path' || action === 'copy-to' || action === 'move-to') {
       const source = node && findNodeByKey(treeDataRef.current, node.key);
@@ -1506,7 +1496,7 @@ export default function DirectoryTree({
             ...(destination.libraryId !== libraryId && { targetLibraryId: destination.libraryId }),
           }, () => {
             if (isCurrent()) Toast.info({
-              content: <><span>{t('files.feedback.copying')} </span><a href="#/transfer-center?tab=copy">{t('files.feedback.viewCopyProgress')}</a></>,
+              content: <><span>{t('files.feedback.copying')} </span><a href={'#' + libraryTransferPath(libraryId, { section: 'copy' })}>{t('files.feedback.viewCopyProgress')}</a></>,
             });
           });
           notifyLibraryNodesMutated({
@@ -1643,40 +1633,44 @@ export default function DirectoryTree({
 
     const nextBuiltInType = parseSetBuiltInTypeAction(action);
     if (nextBuiltInType && node) {
-      if ((nextBuiltInType === 'VIDEO' || nextBuiltInType === 'AUDIO' || nextBuiltInType === 'GALLERY') && node.type !== 'dir') {
+      const nodes: RepositoryNode[] = targets?.nodes ?? [node];
+      const folderOnly = nextBuiltInType === 'VIDEO' || nextBuiltInType === 'AUDIO' || nextBuiltInType === 'GALLERY';
+      if (folderOnly && nodes.some(target => resolveNodeType(target) !== 'dir')) {
         Toast.warning(t('files.feedback.typeFolderOnly', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
         return;
       }
-      const currentArchiveMode = Number(node?.archiveMode ?? 0);
-      const nextArchiveMode = nextBuiltInType === 'DEF'
-        ? 0
-        : (currentArchiveMode === 1 ? 1 : 0);
-      const currentBuiltInType = String(node.builtInType || 'DEF').toUpperCase();
-      if (currentBuiltInType === nextBuiltInType && currentArchiveMode === nextArchiveMode) {
-        return;
+      let failed = 0;
+      let changed = 0;
+      let lastError: unknown;
+      for (const target of nodes) {
+        if (!inActionScope()) return;
+        if ((target.builtInType || 'DEF').toUpperCase() === nextBuiltInType
+          && (nextBuiltInType !== 'DEF' || Number(target.archiveMode ?? 0) === 0)) continue;
+        try {
+          await updateNodeConfig({ libraryId, id: target.id, builtInType: nextBuiltInType });
+          if (!inActionScope()) return;
+          onConfigSuccess?.(target.key, { builtInType: nextBuiltInType });
+          if (resolveNodeType(target) === 'dir' && nextBuiltInType !== 'DEF') {
+            collapseConfiguredDirectory(target);
+          }
+          changed++;
+        } catch (error) {
+          failed++;
+          lastError = error;
+          runtimeLogger.error('设置内置类型失败:', error);
+        }
       }
-      try {
-        await updateNodeConfig({
-          libraryId,
-          id: node.id,
-          builtInType: nextBuiltInType,
-          archiveMode: nextArchiveMode,
-        });
-        onConfigSuccess?.(node.key, {
-          builtInType: nextBuiltInType,
-          archiveMode: nextArchiveMode,
-        });
-        if (String(node.type) === 'dir' && nextBuiltInType !== 'DEF') {
-          collapseConfiguredDirectory(node);
-        }
-        if (nextBuiltInType === 'DEF') {
-          Toast.success(t(currentArchiveMode === 1 ? 'files.feedback.typeResetAndArchiveDisabled' : 'files.feedback.typeReset'));
-        } else {
-          Toast.success(t('files.feedback.typeChanged', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
-        }
-      } catch (error: any) {
-        runtimeLogger.error('设置内置类型失败:', error);
-        Toast.error(localizeApiError(error, t, t('files.feedback.typeFailed')));
+      if (!inActionScope()) return;
+      if (failed === nodes.length) {
+        Toast.error(localizeApiError(lastError, t, t('files.feedback.typeFailed')));
+      } else if (failed > 0) {
+        Toast.warning(t('files.feedback.typePartial', { completed: nodes.length - failed, failed }));
+      } else if (changed > 0 && nodes.length > 1) {
+        Toast.success(t('files.feedback.selectionTypeSet', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]), count: nodes.length }));
+      } else if (changed > 0 && nextBuiltInType === 'DEF') {
+        Toast.success(t(Number(node.archiveMode) === 1 ? 'files.feedback.typeResetAndArchiveDisabled' : 'files.feedback.typeReset'));
+      } else if (changed > 0) {
+        Toast.success(t('files.feedback.typeChanged', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
       }
       return;
     }
@@ -1721,28 +1715,12 @@ export default function DirectoryTree({
     }
 
     if (action === 'migrate-storage') {
-      const targetNodeId = Number(node?.id);
-      if (!Number.isFinite(targetNodeId) || targetNodeId <= 0) {
+      const nodes = (targets?.roots ?? []).map(target => ({ id: target.id, name: buildNodeFileName(target) }));
+      if (!nodes.length) {
         Toast.warning(t('files.feedback.cannotMigrate'));
         return;
       }
-      try {
-        const list = await fetchProviders();
-        const providers = (list?.providers || []).map((p) => p.alias).filter(Boolean);
-        if (providers.length === 0) {
-          Toast.warning(t('files.feedback.noProviders'));
-          return;
-        }
-        setMigrationProviders(providers);
-        setMigrationDialog({
-          visible: true,
-          rootNodeId: targetNodeId,
-          nodeName: String(node?.name || ''),
-        });
-      } catch (error: any) {
-        runtimeLogger.error('加载 provider 列表失败:', error);
-        Toast.error(localizeApiError(error, t, t('files.feedback.providersFailed')));
-      }
+      setMigrationDialog({ scope: actionScope, libraryId: Number(libraryId), nodes });
       return;
     }
 
@@ -1868,7 +1846,7 @@ export default function DirectoryTree({
       showNodeProperties(node);
     } else if (action === 'delete') {
       try {
-        const deleteTargets = resolveDeleteSelection(node);
+        const deleteTargets = targets?.roots ?? [];
         if (deleteTargets.length === 0) {
           return;
         }
@@ -1886,7 +1864,7 @@ export default function DirectoryTree({
           isFolder: resolveNodeType(firstTarget) === 'dir',
           nodeName: deleteNodeName,
         });
-        if (confirmResult.type !== 'confirm') {
+        if (confirmResult.type !== 'confirm' || !inActionScope()) {
           return;
         }
 
@@ -1898,6 +1876,7 @@ export default function DirectoryTree({
         let draftCleanupFailed = false;
 
         for (const targetNode of deleteTargets) {
+          if (!inActionScope()) return;
           try {
             const parentIdCandidate = Number(targetNode?.parentId);
             const parentId = Number.isFinite(parentIdCandidate) && parentIdCandidate > 0
@@ -1907,6 +1886,9 @@ export default function DirectoryTree({
               accountScope: viewerAccountScope,
               ancestorId: Number(targetNode.id),
               libraryId,
+              beforeDelete: async () => {
+                if (!inActionScope()) throw new Error('Directory menu scope changed');
+              },
             });
             result.deletedNodeIds.forEach((nodeId) => deletedNodeIds.add(nodeId));
             draftCleanupFailed = draftCleanupFailed
@@ -1921,10 +1903,10 @@ export default function DirectoryTree({
             }
           } catch (error) {
             deleteError = error;
-            break;
           }
         }
 
+        if (!inActionScope()) return;
         if (deletedNodeKeys.length > 0 && onDeleteSuccess) {
           deletedNodeKeys.forEach((deletedNodeKey) => {
             onDeleteSuccess(null, deletedNodeKey);
@@ -1935,6 +1917,7 @@ export default function DirectoryTree({
           await onMoveSuccess({ affectedParentIds: Array.from(affectedParentIds) });
         }
 
+        if (!inActionScope()) return;
         const playerState = globalAudioPlayer.getState();
         const shouldClearAudio = tabs.some(tab => (
           deletedNodeIds.has(Number(tab.nodeId)) &&
@@ -2060,28 +2043,33 @@ export default function DirectoryTree({
     const opening = menuRequestRef.current;
     const backendScope = API_CONFIG.BASE_URL;
     const targetNodeId = Number(node?.id);
-    const selection = selectedNodeIdsRef.current;
-    const targetNodeIds = selection.includes(targetNodeId) ? [...new Set(selection)] : node ? [targetNodeId] : [];
+    const targets = captureTreeMenuSelection(treeDataRef.current, tabRequest ? [] : selectedNodeIdsRef.current, node);
+    if (!targets) {
+      Toast.warning(t('files.feedback.selectionChanged'));
+      return;
+    }
+    const bulkSelection = getDirectoryMenuBulkSelection(targets.nodes);
+    const targetNodeIds = targets.nodes.map(target => target.id);
     const fileLabelEntries = !tabRequest && targetNodeId > 0 && onToggleQuickFileLabel && quickFileLabels
       ? buildQuickFileLabelEntries(quickFileLabels, label => targetNodeIds.every(id => (
         fileLabelBadges.get(id)?.some(tag => label.presetKey ? tag.presetKey === label.presetKey : tag.id === label.id)
       )))
       : undefined;
-    const commandNodeCount = !tabRequest && node && !isFolder && resolveNodeType(node) === 'file' ? targetNodeIds.length : 0;
-    const availableCommands = onOpenPluginCommand && commandNodeCount > 0
+    const commandNodeCount = !tabRequest && node && !isFolder && (!bulkSelection || bulkSelection.kind === 'files')
+      ? targetNodeIds.length : 0;
+    const pluginCommands = onOpenPluginCommand && commandNodeCount > 0
       ? getPluginCommandMenuItems(pluginManagementApi.getSnapshot(), commandNodeCount) : [];
-    const pluginCommands = availableCommands.length > 0 && commandNodeCount > 1 && !areLoadedFileNodes(treeDataRef.current, targetNodeIds)
-      ? [] : availableCommands;
 
     void (async () => {
       let result: DirectoryContextMenuResult;
       let session: ReturnType<typeof openDirectoryContextMenu> | null = null;
 
       try {
-        const subtitleState = !tabRequest && node ? getAudioArchiveSubtitleMenuState?.(node) : undefined;
+        const subtitleState = !tabRequest && !bulkSelection && node ? getAudioArchiveSubtitleMenuState?.(node) : undefined;
         const subtitleMenu = subtitleState ? await subtitleState : undefined;
         if (menuRequestRef.current !== opening || API_CONFIG.BASE_URL !== backendScope) return;
         session = openDirectoryContextMenu({
+          bulkSelection,
           pluginCommands,
           canCreateFileLabel: Boolean(onCreateFileLabel),
           quickBuiltInTypes,
@@ -2112,7 +2100,7 @@ export default function DirectoryTree({
 
       if (menuSessionRef.current !== session) return;
       menuSessionRef.current = null;
-      if (result.type !== 'action' || menuScopeRef.current !== menuScope || tabRequest && !tabRequest.isCurrent()) {
+      if (result.type !== 'action' || menuScopeRef.current !== menuScope || API_CONFIG.BASE_URL !== backendScope || tabRequest && !tabRequest.isCurrent()) {
         return;
       }
 
@@ -2146,13 +2134,13 @@ export default function DirectoryTree({
                 onEditFileLabels?.({ nodeIds: targetNodeIds, targetName: targetNodeIds.length === 1 ? buildNodeFileName(node) : undefined });
                 return;
               }
-              await handleAction(action, node);
+              await handleAction(action, node, targets);
             },
           });
         } else if (isNamespacedContributionId(result.action)) {
           Toast.error(t('files.feedback.menuUnavailable'));
         } else {
-          await handleAction(result.action, node);
+          await handleAction(result.action, node, targets);
         }
       } catch (error: any) {
         runtimeLogger.error('执行目录菜单失败:', error);
@@ -2171,6 +2159,11 @@ export default function DirectoryTree({
       const bounds = event.currentTarget.getBoundingClientRect();
       clientX = bounds.left;
       clientY = bounds.bottom;
+    }
+    if (node && !selectedNodeIdsRef.current.includes(node.id)) {
+      locateRequestRef.current += 1;
+      setPendingLocate(null);
+      commitSelection([node.id], node.key);
     }
     showContextMenu(clientX, clientY, node, isFolder);
   };
@@ -2620,18 +2613,16 @@ export default function DirectoryTree({
       {/* 新建文件表单由 useCreateFileOverlay 在独立 overlay 子窗口展示。 */}
 
       {/* 存储迁移对话框 */}
-      <MigrationDialog
-        visible={migrationDialog.visible}
-        libraryId={Number(libraryId)}
-        rootNodeId={migrationDialog.rootNodeId}
-        nodeName={migrationDialog.nodeName}
-        availableProviders={migrationProviders}
-        onCancel={() => setMigrationDialog({ visible: false, rootNodeId: 0, nodeName: '' })}
+      {migrationDialog && migrationDialog.libraryId === Number(libraryId) && <MigrationDialog
+        key={migrationDialog.nodes.map(node => node.id).join(',')}
+        libraryId={migrationDialog.libraryId}
+        nodes={migrationDialog.nodes}
+        onCancel={() => setMigrationDialog(null)}
         onSuccess={() => {
-          setMigrationDialog({ visible: false, rootNodeId: 0, nodeName: '' });
-          window.location.hash = '#/transfer-center?tab=migration';
+          if (migrationDialog.scope !== menuScopeRef.current) return;
+          setMigrationDialog(null);
         }}
-      />
+      />}
     </div>
   );
   return <>

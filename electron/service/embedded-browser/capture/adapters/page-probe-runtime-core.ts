@@ -253,6 +253,7 @@ export function embeddedBrowserPageProbeRuntimeCoreBody() {
       mimeType: payload.mimeType,
       mseGroupId: payload.mseGroupId,
       mseComplete: payload.mseComplete,
+      ump: payload.ump,
       pageUrl: currentLocationHref,
       resourceKey: payload.resourceKey,
       resourceType: payload.resourceType || 'probe',

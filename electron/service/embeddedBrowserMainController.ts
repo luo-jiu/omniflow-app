@@ -161,6 +161,7 @@ import {
   installEmbeddedBrowserResourceProbe,
   suspendEmbeddedBrowserResourceProbe,
 } from './embeddedBrowserViewLifecycle'
+import { bindPlayerAttribution } from './embedded-browser/capture/adapters/player-attribution'
 import { bindServiceWorkerTiming } from './embedded-browser/capture/adapters/service-worker-timing'
 import { EmbeddedBrowserCaptureRuntime } from './embedded-browser/orchestration/embedded-browser-capture-runtime'
 import {
@@ -172,7 +173,7 @@ import type {
   ResourceStateChange,
   ResourceStateSnapshot,
 } from './embedded-browser/contracts/captured-resource'
-import { isHlsResource, isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, isNetworkM4sPair, type CaptureFeature, type CaptureMode } from './embedded-browser/contracts/captured-resource'
+import { isHlsResource, isServiceWorkerTimingResource, changeCaptureFeature, getCapturedTrackRole, hasPageCapture, isCaptureFeatureEnabled, isNetworkM4sPair, type CaptureFeature, type CaptureMode, type DeepSearchReloadResult } from './embedded-browser/contracts/captured-resource'
 import { BufferedLibraryExports, type BufferedLibraryTarget, type SavedBufferedTrack } from './embedded-browser/processing/buffered-library-export'
 import type { WorkspaceMediaSelectionRequest } from './embedded-browser/contracts/media-selection'
 import { processWorkspaceMediaSelection, validateWorkspaceMediaSelection } from './embedded-browser/processing/workspace-media-selection'
@@ -184,6 +185,7 @@ import {
 import {
   createMseDownloadStagingPath,
   emitMseDownloadCompleted,
+  selectMseDownloadGroups,
   stageMseDownloadResource,
 } from './embedded-browser/processing/mse-download-output'
 import {
@@ -254,7 +256,7 @@ import {
   stageEmbeddedBrowserOpenFile,
 } from './embeddedBrowserOpenFile'
 import { EmbeddedBrowserDroppedFileStore } from './embeddedBrowserDroppedFileStore'
-import { authorizeMseControlPayload } from './embedded-browser/capture/adapters/mse-main-relay'
+import { authorizeMseControlPayload, queueMseTrackFlush } from './embedded-browser/capture/adapters/mse-main-relay'
 import {
   handleEmbeddedBrowserInputShortcut,
   toggleEmbeddedBrowserDevTools,
@@ -384,6 +386,7 @@ export function createEmbeddedBrowserMainController(
 
   const embeddedBrowserViews = new Map<string, WebContentsView>()
   const viewsAwaitingFirstNavigation = new WeakSet<WebContentsView>()
+  const playerAttributionModes = new WeakMap<WebContentsView, (enabled: boolean) => void>()
   const serviceWorkerTimingModes = new WeakMap<WebContentsView, (enabled: boolean) => void>()
   const embeddedBrowserLastCommittedUrls = new Map<string, string>()
   const embeddedBrowserIconUrls = new Map<string, string>()
@@ -837,47 +840,6 @@ export function createEmbeddedBrowserMainController(
     await embeddedBrowserMseSpoolStore.clear(options)
   }
 
-  async function appendEmbeddedBrowserMseSpoolChunk(tabId: string, payload: {
-    spoolOffset?: number
-    mseRevision?: number
-    base64: string
-    fileName?: string
-    mimeType?: string
-    resourceKey: string
-    streamType?: 'audio' | 'video'
-  }) {
-    const normalizedTabId = String(tabId || '').trim()
-    const normalizedResourceKey = String(payload.resourceKey || '').trim()
-    const normalizedBase64 = String(payload.base64 || '').trim()
-    if (!normalizedTabId || !normalizedResourceKey || !normalizedBase64) {
-      return null
-    }
-    if (
-      normalizedBase64.length > 90 * 1024 * 1024
-      || normalizedBase64.length % 4 !== 0
-      || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalizedBase64)
-    ) {
-      return null
-    }
-    const chunk = Buffer.from(normalizedBase64, 'base64')
-    return embeddedBrowserMseSpoolStore.append({
-      chunk,
-      revision: payload.mseRevision, offset: payload.spoolOffset,
-      fileName: payload.fileName,
-      mimeType: payload.mimeType,
-      resourceKey: normalizedResourceKey,
-      streamType: payload.streamType,
-      tabId: normalizedTabId,
-    }).catch((error) => {
-      runtimeLogger.warn('embedded browser MSE spool append failed', {
-        error: error instanceof Error ? error.message : String(error),
-        resourceKey: normalizedResourceKey,
-        tabId: normalizedTabId,
-      })
-      return null
-    })
-  }
-
   async function clearEmbeddedBrowserHlsRetrySessions(options: {
     all?: boolean
     requestId?: string
@@ -999,26 +961,25 @@ export function createEmbeddedBrowserMainController(
           })
           return
         }
+        const runtime = captureRuntime
+        if (!runtime) return
         if (controlPayload.event === 'mse-flush') {
-          void enqueueEmbeddedBrowserMseControl(tabId, async () => {
-            await appendEmbeddedBrowserMseSpoolChunk(tabId, {
-              spoolOffset: controlPayload.spoolOffset,
-              base64: controlPayload.base64 || '',
-              mseRevision: controlPayload.mseRevision,
-              fileName: controlPayload.fileName,
-              mimeType: controlPayload.mimeType,
-              resourceKey: controlPayload.resourceKey,
-              streamType: controlPayload.streamType,
-            })
-          })
+          void queueMseTrackFlush(runtime, embeddedBrowserMseSpoolStore, tabId, controlPayload,
+            write => enqueueEmbeddedBrowserMseControl(tabId, write),
+            failure => runtimeLogger.warn('embedded browser MSE spool append failed', { ...failure, resourceKey: controlPayload.resourceKey, tabId }),
+          )
           return
         }
         if (controlPayload.event === 'mse-complete' || controlPayload.event === 'mse-save') {
+          const track = runtime.getMseTrack(tabId, controlPayload.resourceKey)
+          if (!track || track.mseWriteFailure) return
           // Export may wait for a newer flush or run FFmpeg. Neither should
           // block the append queue that has to satisfy that very snapshot.
           const pendingWrites = embeddedBrowserMseControlQueues.get(tabId)
           void enqueueEmbeddedBrowserMseControl(tabId, async () => {
             await pendingWrites
+            const current = runtime.getMseTrack(tabId, track.id)
+            if (!current || current.mseWriteFailure) return
             await withEmbeddedBrowserView(tabId, async (view) => {
               const downloaded = await runEmbeddedBrowserMseDownloadTask(tabId, view, {
                 periodic: controlPayload.event === 'mse-save',
@@ -1185,10 +1146,9 @@ export function createEmbeddedBrowserMainController(
   }
 
   const suspendingProbeViews = new WeakSet<WebContentsView>()
-  const captureModeTransitions = new Map<string, Promise<ResourceStateSnapshot | null>>()
+  const captureModeTransitions = new Map<string, Promise<unknown>>()
 
-  function changeResourceCaptureMode(tabId: string, selectMode: (current: CaptureMode) => CaptureMode) {
-    const apply = () => applyCaptureMode(tabId, selectMode)
+  function queueCaptureTransition<T>(tabId: string, apply: () => Promise<T>) {
     const prior = captureModeTransitions.get(tabId)
     const result = prior ? prior.then(apply, apply) : apply()
     captureModeTransitions.set(tabId, result)
@@ -1199,13 +1159,17 @@ export function createEmbeddedBrowserMainController(
     return result
   }
 
-  async function tryInstallEmbeddedBrowserResourceProbe(tabId: string, view: WebContentsView) {
+  function changeResourceCaptureMode(tabId: string, selectMode: (current: CaptureMode) => CaptureMode) {
+    return queueCaptureTransition(tabId, () => applyCaptureMode(tabId, selectMode))
+  }
+
+  async function tryInstallEmbeddedBrowserResourceProbe(tabId: string, view: WebContentsView, requireDocumentStart = false) {
     return installEmbeddedBrowserResourceProbe(tabId, view, () => {
       if (suspendingProbeViews.has(view)) return null
       const current = captureRuntime?.bindProbeDocument(tabId)
       const next = captureRuntime?.prepareNextProbeDocument(tabId)
       return current && next ? { current, next } : null
-    })
+    }, requireDocumentStart)
   }
 
   function getEmbeddedBrowserCaptureSnapshot(tabId: string): ResourceStateSnapshot | null {
@@ -1222,6 +1186,7 @@ export function createEmbeddedBrowserMainController(
     }
     const view = getEmbeddedBrowserView(normalizedTabId)
     if (view) {
+      playerAttributionModes.get(view)?.(isCaptureFeatureEnabled(mode, 'network') || isCaptureFeatureEnabled(mode, 'search'))
       serviceWorkerTimingModes.get(view)?.(isCaptureFeatureEnabled(mode, 'network'))
       if (!isCaptureFeatureEnabled(mode, 'buffered')) forgetBufferedPlayer(view)
     }
@@ -1293,6 +1258,39 @@ export function createEmbeddedBrowserMainController(
 
   function setCaptureFeature(tabId: string, feature: CaptureFeature, enabled: boolean) {
     return changeResourceCaptureMode(tabId, current => changeCaptureFeature(current, feature, enabled))
+  }
+
+  async function reloadWithDeepSearch(tabId: string, url: string): Promise<DeepSearchReloadResult> {
+    const view = getEmbeddedBrowserView(tabId)
+    const host = viewHosts.host(tabId)
+    const generation = captureRuntime?.getNavigationGeneration(tabId)
+    if (!view || !host || generation === undefined || !/^https?:\/\//i.test(url) || captureModeTransitions.has(tabId)) return 'unavailable'
+    const revision = viewHosts.revision(host)
+    const checkPage = (current: ResourceStateSnapshot | null): Exclude<DeepSearchReloadResult, 'reloaded'> | undefined => {
+      if (current?.status !== 'active' || viewHosts.host(tabId) !== host || viewHosts.revision(host) !== revision
+        || viewHosts.activeTab(host) !== tabId || getEmbeddedBrowserView(tabId) !== view || view.webContents.isDestroyed()
+        || view.webContents.getURL() !== url || view.webContents.isLoadingMainFrame()
+        || captureRuntime?.getNavigationGeneration(tabId) !== generation) return 'unavailable'
+      if (isCaptureFeatureEnabled(current.captureMode, 'buffered') || current.resources.some(item => item.resourceType === 'mse-stream')
+        || embeddedBrowserHlsSessionOwner.hasDocumentWork(tabId) || embeddedBrowserDashSessionOwner.hasDocumentWork(tabId)
+        || embeddedBrowserMseControlQueues.has(tabId) || embeddedBrowserMseSaveQueues.has(tabId)
+        || tabOwners.hasPendingTaskStart(tabId) || defaultProcessingTaskRegistry.getSnapshot().some(task => task.tabId === tabId)) return 'protected'
+    }
+    return queueCaptureTransition<DeepSearchReloadResult>(tabId, async () => {
+      const current = getEmbeddedBrowserCaptureSnapshot(tabId)
+      if (current?.status !== 'active') return 'unavailable'
+      const blocked = checkPage(current)
+      if (blocked) return blocked
+      if (!isCaptureFeatureEnabled(current.captureMode, 'search')) {
+        setEmbeddedBrowserCaptureMode(tabId, changeCaptureFeature(current.captureMode, 'search', true))
+      }
+      const installed = await tryInstallEmbeddedBrowserResourceProbe(tabId, view, true)
+      const afterInstall = checkPage(getEmbeddedBrowserCaptureSnapshot(tabId))
+      if (afterInstall) return afterInstall
+      if (!installed) return 'unavailable'
+      await handleReload(tabId, true)
+      return 'reloaded'
+    })
   }
 
   function clearEmbeddedBrowserCaptureResources(tabId: string): ResourceStateSnapshot | null {
@@ -1513,6 +1511,16 @@ export function createEmbeddedBrowserMainController(
     resourceKey: string,
     selection: 'export' | 'original' = 'export',
   ): Promise<EmbeddedBrowserExtractedResourceFile | null> {
+    const runtime = captureRuntime
+    const owner = runtime?.getMseTrack(tabId, resourceKey)
+    if (!runtime || !owner) return null
+    const currentTrack = () => {
+      const track = runtime.getMseTrack(tabId, owner.id)
+      if (track?.mseWriteFailure) throw new Error(track.mseWriteFailure.code)
+      if (track?.ump && !track.mseComplete) throw new Error('MSE_CAPTURE_INCOMPLETE')
+      return track
+    }
+    if (!currentTrack()) return null
     const frames = getEmbeddedBrowserFrameList(view)
     const executors = frames.length
       ? frames.map(frame => (script: string) => frame.executeJavaScript(script, true))
@@ -1520,6 +1528,7 @@ export function createEmbeddedBrowserMainController(
     for (const execute of executors) {
       const capture = await extractEmbeddedBrowserResourceFromPage(execute, resourceKey).catch(() => null)
       if (!capture || capture.resourceKey !== resourceKey) continue
+      if (!currentTrack()) return null
       const startOffset = selection === 'original' ? 0 : capture.mseExportOffset ?? 0
       const spoolBytes = capture.spoolBytes ?? 0
       if (spoolBytes < 0 || startOffset < 0 || startOffset >= spoolBytes + Buffer.byteLength(capture.base64, 'base64')) return null
@@ -1531,6 +1540,7 @@ export function createEmbeddedBrowserMainController(
       for (let attempt = 0; attempt < 4; attempt++) {
         await embeddedBrowserMseControlQueues.get(tabId)
         const spool = await embeddedBrowserMseSpoolStore.get(tabId, resourceKey)
+        if (!currentTrack()) return null
         // Each append requires its exact original offset, and a retired track
         // receives a new key. A later revision still contains this prefix.
         if (!spool || spool.bytesWritten < spoolBytes || (spool.revision ?? -1) < (capture.spoolRevision ?? 0)) {
@@ -1597,12 +1607,8 @@ export function createEmbeddedBrowserMainController(
     const tracks = snapshot.resources.filter(resource => resource.kind === 'media' && resource.resourceType === 'mse-stream')
       .map(resource => ({ resource, key: captureRuntime?.resolvePageResourceKey(tabId, resource.id) || '' }))
       .filter(track => track.key)
-    const trigger = options.triggerKey ? tracks.find(track => track.key === options.triggerKey) : undefined
-    if (options.triggerKey && !trigger) return false
-    const selected = trigger ? tracks.filter(track => (
-      track.key === trigger.key || (trigger.resource.mseGroupId && track.resource.mseGroupId === trigger.resource.mseGroupId)
-    )) : tracks
-    const resourceKeys = selected.map(track => track.key)
+    const groups = selectMseDownloadGroups(tracks, options.triggerKey)
+    const resourceKeys = groups.flatMap(group => group.map(track => track.key))
     if (!resourceKeys.length) {
       return false
     }
@@ -1714,14 +1720,11 @@ export function createEmbeddedBrowserMainController(
       let downloaded = false
       // Use the main-owned resource registry to group tracks. Unattributed tracks stay independent.
       const extractedByKey = new Map(extractedResources.map(resource => [resource.resourceKey, resource]))
-      const groups = new Map<string, typeof selected>()
-      for (const track of selected) {
-        const groupKey = track.resource.mseGroupId || track.key
-        const group = groups.get(groupKey) || []
-        group.push(track)
-        groups.set(groupKey, group)
-      }
-      for (const group of groups.values()) {
+      for (const group of groups) {
+        if (group.some(({ resource }) => {
+          const current = captureRuntime?.getMseTrack(tabId, resource.id)
+          return !current || current.mseWriteFailure
+        })) continue
         const files = group.map(track => extractedByKey.get(track.key))
         const audio = files.find(file => file?.streamType === 'audio')
         const video = files.find(file => file?.streamType === 'video')
@@ -2039,6 +2042,7 @@ export function createEmbeddedBrowserMainController(
       return await runRegisteredEmbeddedBrowserTransfer(normalizedTabId, async (signal, taskId) => {
         output?.signal.throwIfAborted()
         const accessResult = await runtime.access.fetch({
+          manualFileSave: output !== undefined && payload.captureSave?.kind === 'file',
           purpose: 'resource-download',
           resourceId,
           signal,
@@ -2115,6 +2119,8 @@ export function createEmbeddedBrowserMainController(
     if (unordered ? !m4sPair : !networkPair && !bufferedPair) {
       return { error: unordered ? 'M4S_TRACKS_UNMATCHED' : '缺少要合并的音频或视频资源', ok: false }
     }
+    const writeFailure = first.mseWriteFailure ?? second.mseWriteFailure
+    if (writeFailure) return { ok: false, error: writeFailure.code }
     const savedTracks: EmbeddedBrowserExtractedResourceFile[] = []
     try {
       const suggestedName = String(payload.suggestedFileName || '').trim()
@@ -2284,11 +2290,12 @@ export function createEmbeddedBrowserMainController(
     const ids = selection.audioTrackId === undefined ? [selection.trackId] : [selection.trackId, selection.audioTrackId]
     const idsByKey = new Map<string, string>()
     for (const id of ids) {
-      const key = typeof id === 'string' && runtime.resolvePageResourceKey(tabId, id)
-      if (!key || !key.startsWith('mse-stream:') || idsByKey.has(key)
-        || !snapshot.resources.some(track => track.id === id && track.resourceType === 'mse-stream')) {
+      const track = typeof id === 'string' ? runtime.getMseTrack(tabId, id) : null
+      const key = track?.resourceKey
+      if (!key || track?.id !== id || !key.startsWith('mse-stream:') || idsByKey.has(key)) {
         return { ok: false, error: 'MSE_CAPTURE_EXPIRED' }
       }
+      if (track.mseWriteFailure) return { ok: false, error: track.mseWriteFailure.code }
       idsByKey.set(key, id)
     }
     const owner = tabOwners.get(tabId)
@@ -3782,6 +3789,7 @@ export function createEmbeddedBrowserMainController(
         purpose: 'mpd-plan-download',
         store: getEmbeddedBrowserStagedOutputLeaseStore(),
         targetPath: outputPath,
+        uniqueName: savingToDirectory(payload),
         write: async (stagedPath) => {
           const result = await new DashTaskExecutor({
             fetch: createEmbeddedBrowserCapturedResourceFetch(normalizedTabId, resourceId),
@@ -3986,6 +3994,7 @@ export function createEmbeddedBrowserMainController(
         if (historyRecorders.get(tabId)?.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
       }, certificates, origin, () => tabOwners.origin(tabId) === origin && !!history.accountScope(owner)))
     }
+    playerAttributionModes.set(view, bindPlayerAttribution(view.webContents, () => captureRuntime?.bindPlayerDocument(view.webContents.id) ?? null))
     serviceWorkerTimingModes.set(view, bindServiceWorkerTiming(
       view.webContents,
       () => captureRuntime?.bindServiceWorkerTimingDocument(view.webContents.id) ?? null,
@@ -4285,7 +4294,7 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
-  async function handleReload(tabId: string) {
+  async function handleReload(tabId: string, useHttpCache = false) {
     const normalizedTabId = String(tabId || '').trim()
     if (!normalizedTabId) {
       return
@@ -4299,7 +4308,8 @@ export function createEmbeddedBrowserMainController(
       state: 'loading',
       url: embeddedBrowserLastCommittedUrls.get(normalizedTabId) || view.webContents.getURL() || undefined,
     })
-    view.webContents.reloadIgnoringCache()
+    if (useHttpCache) view.webContents.reload()
+    else view.webContents.reloadIgnoringCache()
     emitEmbeddedBrowserTabSnapshot(normalizedTabId, view, {
       details: 'reload-requested',
     })
@@ -4555,6 +4565,7 @@ export function createEmbeddedBrowserMainController(
           return {
             base64: resource.base64,
             fileName: resource.fileName,
+            manifestBaseUrl: 'manifestBaseUrl' in resource ? resource.manifestBaseUrl : undefined,
             pageUrl: view.webContents.getURL(),
             mimeType: resource.mimeType,
             streamType: resource.streamType,
@@ -4947,6 +4958,7 @@ export function createEmbeddedBrowserMainController(
       setBounds: handleSetBounds,
       stagePageDrag: handleStagePageDrag,
       setCaptureFeature,
+      reloadWithDeepSearch,
       // Older renderers selected a complete mode with these three IPCs.
       startCapturedResources: tabId => changeResourceCaptureMode(tabId, () => 'network'),
       startDeepResourceCapture: tabId => changeResourceCaptureMode(tabId, () => 'deep'),

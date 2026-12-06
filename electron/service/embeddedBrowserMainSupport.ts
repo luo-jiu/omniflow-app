@@ -318,14 +318,17 @@ export async function resolveEmbeddedBrowserBookmarkFavicon(
   const pageUrl = String(payload?.pageUrl || '').trim()
   const browserSession = session.fromPartition(EMBEDDED_BROWSER_PARTITION)
   const candidates: string[] = []
+  const visited = new Set<string>()
   const providedIconUrl = resolveEmbeddedBrowserFaviconUrl(String(payload?.iconUrl || ''), pageUrl || undefined)
-  if (providedIconUrl && !providedIconUrl.startsWith('data:')) {
-    candidates.push(providedIconUrl)
+  if (providedIconUrl) {
+    visited.add(providedIconUrl)
+    const dataUrl = await fetchEmbeddedBrowserFaviconDataUrl(browserSession, providedIconUrl)
+    if (dataUrl) return { dataUrl, iconUrl: providedIconUrl.startsWith('data:') ? '' : providedIconUrl }
   }
 
   if (pageUrl) {
     try {
-      const response = await browserSession.fetch(pageUrl)
+      const response = await browserSession.fetch(pageUrl, { signal: AbortSignal.timeout(5000) })
       const contentType = response.headers.get('content-type') || ''
       if (response.ok && /text\/html|application\/xhtml\+xml/i.test(contentType)) {
         candidates.push(...extractEmbeddedBrowserFaviconCandidates(await response.text(), pageUrl))
@@ -341,7 +344,6 @@ export async function resolveEmbeddedBrowserBookmarkFavicon(
     }
   }
 
-  const visited = new Set<string>()
   for (const candidate of candidates) {
     if (!candidate || visited.has(candidate)) {
       continue
@@ -356,7 +358,7 @@ export async function resolveEmbeddedBrowserBookmarkFavicon(
     }
   }
   return {
-    dataUrl: providedIconUrl.startsWith('data:') ? providedIconUrl : '',
+    dataUrl: '',
     iconUrl: '',
   }
 }

@@ -2,6 +2,9 @@ import { API_CONFIG } from '@/config/api';
 import { ipcRequest, IpcRequestError } from '@/service/request/ipcRequest';
 import { auth } from '@/utils/auth';
 import type { NodeDetailDTO } from '@/features/file-explorer/services/file.api';
+import { libraryTransferPath } from '../navigation';
+import { getTranslator } from '@/shared/i18n';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 
 export interface CopyRequest {
   nodeId: number;
@@ -40,7 +43,7 @@ export async function listVisibleCopyTasks() {
 }
 
 export function copyTaskLink(operationId: string, libraryId: number, targetLibraryId: number) {
-  return '#/transfer-center?' + new URLSearchParams({ tab: 'copy', operationId, libraryId: String(libraryId), targetLibraryId: String(targetLibraryId) });
+  return '#' + libraryTransferPath(libraryId, { section: 'copy', operationId, targetLibraryId });
 }
 
 export class CopyCheckNeededError extends Error {
@@ -95,7 +98,9 @@ export async function trackCopy({ nodeId, ...body }: CopyRequest, onSlow: () => 
   const user = auth.getUserInfo()?.id;
   const { operationId, settle } = await copyIntent({ nodeId, ...body }, backend, user);
   function assertScope() {
-    if (backend !== API_CONFIG.BASE_URL || user !== auth.getUserInfo()?.id) throw new Error('复制任务已留在原账号的传输中心');
+    if (backend !== API_CONFIG.BASE_URL || user !== auth.getUserInfo()?.id) {
+      throw new Error(getTranslator(getCurrentAppLanguage())('transfer.copyOriginalAccount'));
+    }
   }
   assertScope();
   const started = Date.now();
@@ -105,14 +110,16 @@ export async function trackCopy({ nodeId, ...body }: CopyRequest, onSlow: () => 
   const target = body.targetLibraryId ?? body.libraryId;
   const href = copyTaskLink(operationId, body.libraryId, target);
   const lookup = () => readCopyTask(operationId, body.libraryId, target);
-  const recoveryMessage = `复制回执暂不可用，可在传输中心核对。操作 ID 为 ${operationId}`;
+  function unconfirmed(reason?: string) {
+    return new CopyCheckNeededError(href, reason || getTranslator(getCurrentAppLanguage())('transfer.copyUnconfirmed', { operationId }));
+  }
   let response: { data: CopyTask };
   try {
     response = await submit();
   } catch (error) {
     if (error instanceof IpcRequestError && error.status >= 400 && error.status < 500) throw error;
     assertScope();
-    try { response = await submit(); } catch { throw new CopyCheckNeededError(href, recoveryMessage); }
+    try { response = await submit(); } catch { throw unconfirmed(); }
   }
   let announced = false;
   for (;;) {
@@ -120,12 +127,12 @@ export async function trackCopy({ nodeId, ...body }: CopyRequest, onSlow: () => 
     const task = response?.data;
     if (task?.operationId !== operationId || task.sourceLibraryId !== body.libraryId || task.sourceNodeId !== nodeId
       || task.targetLibraryId !== (body.targetLibraryId ?? body.libraryId) || task.parentId !== body.parentId) {
-      throw new CopyCheckNeededError(href, recoveryMessage);
+      throw unconfirmed();
     }
     if (task.state === 'completed') {
       let result: CopyReceipt;
       try { result = verifiedCopyReceipt(task.result, { nodeId, ...body }); }
-      catch { throw new CopyCheckNeededError(href, recoveryMessage); }
+      catch { throw unconfirmed(); }
       await settle();
       return result;
     }
@@ -134,15 +141,15 @@ export async function trackCopy({ nodeId, ...body }: CopyRequest, onSlow: () => 
         await settle();
         throw new Error(task.errorMessage || '复制失败');
       }
-      throw new CopyCheckNeededError(href, task.errorMessage || recoveryMessage);
+      throw unconfirmed(task.errorMessage);
     }
-    if (Date.now() - started > 155_000) throw new CopyCheckNeededError(href, recoveryMessage);
+    if (Date.now() - started > 155_000) throw unconfirmed();
     if (!announced && Date.now() - started >= 1000) { announced = true; onSlow(); }
     await pause(announced ? 900 : 200);
     assertScope();
     try { response = { data: await lookup() }; } catch (error) {
       if (error instanceof IpcRequestError && error.status >= 400 && error.status < 500) throw error;
-      throw new CopyCheckNeededError(href, recoveryMessage);
+      throw unconfirmed();
     }
   }
 }

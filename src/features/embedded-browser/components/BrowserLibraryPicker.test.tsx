@@ -4,7 +4,7 @@ import BrowserLibraryPicker from './BrowserLibraryPicker';
 import type { BrowserLibraryPickerOwnerAction, BrowserLibraryPickerReply, BrowserLibraryPickerResult } from '@/shared/browser-library-picker';
 
 const api = vi.hoisted(() => ({
-  account: 'test-token', open: vi.fn(), readRoot: vi.fn(), readBranch: vi.fn(), verify: vi.fn(),
+  account: 'test-token', open: vi.fn(), readRoot: vi.fn(), children: vi.fn(), verify: vi.fn(),
 }));
 vi.mock('@/utils/auth', () => ({ auth: { getToken: () => api.account } }));
 vi.mock('@/service/overlay/overlay.api', () => ({ openBrowserLibraryPicker: api.open }));
@@ -12,9 +12,8 @@ vi.mock('@/features/resource-monitor/services/storage-provider-health', () => ({
 vi.mock('../resources/hooks/useBrowserPickerStorage', () => ({
   useBrowserPickerStorage: () => ({ storage: { state: 'ready', preferred: 'local', options: [{ value: 'local', label: 'Local' }] } }),
 }));
-vi.mock('@/features/file-explorer/components/library-node-picker-modal/model', async importOriginal => ({
-  ...await importOriginal<typeof import('@/features/file-explorer/components/library-node-picker-modal/model')>(),
-  readPickerRoot: api.readRoot, readPickerBranch: api.readBranch,
+vi.mock('@/features/file-explorer/services/file.api', () => ({
+  getLibraryRootNodeId: api.readRoot, getChildrenByNodeId: api.children, fetchNodeDetailById: vi.fn(),
 }));
 
 const root = { id: 10, libraryId: 3, name: 'root', parentId: 0, type: 'dir' as const };
@@ -25,8 +24,8 @@ function openPicker(mode: 'capture' | 'capture-save' = 'capture', localDirectory
   let settle!: (result: BrowserLibraryPickerResult) => void;
   const cancel = vi.fn(async () => true);
   api.open.mockReturnValue({ result: new Promise(done => { settle = done; }), updateProps: vi.fn(async () => true), cancel });
-  api.readRoot.mockResolvedValue(root);
-  api.readBranch.mockResolvedValue({ state: 'ready', nodes: [folder] });
+  api.readRoot.mockResolvedValue(root.id);
+  api.children.mockResolvedValue([folder]);
   const confirm = vi.fn(), confirmLocal = vi.fn(), error = vi.fn();
   act(() => {
     renderer = TestRenderer.create(<BrowserLibraryPicker libraryId={3} mode={mode} localDirectory={localDirectory} onConfirmLocal={confirmLocal} onConfirm={confirm} onCancel={vi.fn()} onError={error} />);
@@ -52,6 +51,17 @@ it('keeps a verified directory and provider scoped to the opened picker and uses
   expect(await handle({ type: 'verify-provider', alias: 'local' })).toMatchObject({ available: true });
   await act(async () => settle(confirmation));
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ pathLabel: '/Videos' }), 'local');
+});
+
+it('returns captured-video save folders to the overlay in directory tree order', async () => {
+  const { handle } = openPicker('capture-save');
+  const photos = { ...folder, id: 12, name: 'Albums' };
+  const file = { ...folder, id: 13, name: 'clip', ext: 'mp4', type: 'file' };
+  api.children.mockResolvedValue([folder, file, photos]);
+  await handle({ type: 'root' });
+  const reply = await handle({ type: 'branch', folderId: root.id });
+  expect(reply).toMatchObject({ type: 'branch', branch: { state: 'ready', nodes: [folder, photos] } });
+  expect(api.children).toHaveBeenCalledWith(root.id, root.libraryId);
 });
 
 it('ignores a late confirmation and storage check after the picker is unmounted', async () => {

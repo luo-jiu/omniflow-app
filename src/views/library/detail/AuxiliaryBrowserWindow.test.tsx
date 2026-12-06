@@ -75,7 +75,7 @@ it('opens a new-tab bookmark on the active detached page and hides the bar on we
       }}
       bookmarkBar={{ bookmarks: [link], getDisplayIcon: () => undefined, faviconCacheOwnerKey: 'test',
         reloadBookmarks: vi.fn(), invalidateDisplayIcon: vi.fn() }}
-      onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={<p>设置内容</p>}
+      onMoveBookmark={vi.fn()} onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={<p>设置内容</p>}
       downloadPreferenceKey={null} onRefreshDirectory={vi.fn()} onRevealDownload={vi.fn()} />;
   }
   await act(async () => { renderer = TestRenderer.create(<DetachedWindow />); });
@@ -106,7 +106,7 @@ it('keeps captured HLS sources when returning to the detached browser, and resto
     rail={{ tabs: [tab], activeId: tab.id, onSelect: vi.fn(), cacheOwnerKey: 'test', onClose: vi.fn(), onAdd: vi.fn(), onStart: vi.fn() }}
     openedTabs={new Set()} normalizeUrl={value => value} onFileHandled={vi.fn()} onNavigate={vi.fn()}
     bookmarkBar={{ bookmarks: [], getDisplayIcon: () => undefined, faviconCacheOwnerKey: 'test', reloadBookmarks: vi.fn(), invalidateDisplayIcon: vi.fn() }}
-    onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={null}
+    onMoveBookmark={vi.fn()} onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()} settings={null}
     downloadPreferenceKey={null} onRefreshDirectory={vi.fn()} onRevealDownload={vi.fn()} /></>;
   const doc = { createElement: () => ({ style: {}, remove: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), ownerDocument: { body: {} } }) };
   vi.stubGlobal('document', doc);

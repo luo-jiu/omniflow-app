@@ -90,6 +90,7 @@ export const DirectoryContextMenuOverlayAdapter: React.FC<
         <DirectoryContextMenu
           node={props.node}
           isFolder={props.isFolder}
+          bulkSelection={props.bulkSelection}
           canCreateFileLabel={props.canCreateFileLabel}
           quickBuiltInTypes={props.quickBuiltInTypes}
           onAction={(action) => onResolve({ type: 'action', action })}

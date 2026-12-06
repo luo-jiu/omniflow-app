@@ -10,13 +10,14 @@
 #include <initializer_list>
 
 static napi_value Click(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value args[4];
-  bool rightClick = false;
+  size_t argc = 5;
+  napi_value args[5];
+  bool rightClick = false, exactWindow = false;
   int32_t number = 0;
   double x = 0, y = 0;
-  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || (argc < 3 || argc > 4) ||
-      (argc == 4 && napi_get_value_bool(env, args[3], &rightClick) != napi_ok) ||
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || (argc < 3 || argc > 5) ||
+      (argc >= 4 && napi_get_value_bool(env, args[3], &rightClick) != napi_ok) ||
+      (argc == 5 && napi_get_value_bool(env, args[4], &exactWindow) != napi_ok) ||
       napi_get_value_int32(env, args[0], &number) != napi_ok ||
       napi_get_value_double(env, args[1], &x) != napi_ok ||
       napi_get_value_double(env, args[2], &y) != napi_ok || !std::isfinite(x) || !std::isfinite(y)) {
@@ -35,8 +36,8 @@ static napi_value Click(napi_env env, napi_callback_info info) {
   NSWindow *hit = [NSApp windowWithWindowNumber:hitNumber];
   // Window Server supplies the frontmost surface. Never post to another app or
   // even another workspace of this fixture when it covers the requested point.
-  if (!hit || (hit != window && hit.parentWindow != window)) {
-    napi_throw_range_error(env, nullptr, "The visible point is outside this fixture window and its children");
+  if (!hit || (hit != window && (exactWindow || hit.parentWindow != window))) {
+    napi_throw_range_error(env, "FIXTURE_WINDOW_OCCLUDED", "The requested fixture window is not frontmost at this point");
     return nullptr;
   }
   const NSPoint location = [hit convertPointFromScreen:screen];

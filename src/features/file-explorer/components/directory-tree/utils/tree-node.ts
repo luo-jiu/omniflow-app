@@ -1,3 +1,4 @@
+import type { Node as RepositoryNode } from '../../../hooks/use-repository-tree/types';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 
 export function findNodeById(nodes: any[], targetId: number): any | null {
@@ -85,20 +86,39 @@ export function buildNodeLogicalPath(
 
 export const resolveNodeType = (node: any): 'dir' | 'file' => {
   const type = String(node?.type ?? '');
+  if (type === 'dir' || type === '0') return 'dir';
   return type === 'file' || type === '1' || node?.isLeaf === true ? 'file' : 'dir';
 };
 
-export function areLoadedFileNodes(nodes: any[], nodeIds: readonly number[]): boolean {
-  const remaining = new Set(nodeIds);
-  const visit = (branch: any[]): boolean => {
+export interface TreeMenuSelection {
+  nodes: RepositoryNode[];
+  roots: RepositoryNode[];
+}
+
+// Keep explicit nodes for metadata edits, and just the outermost roots for recursive operations.
+export function captureTreeMenuSelection(
+  tree: readonly RepositoryNode[], selectedIds: readonly number[], target: RepositoryNode | null,
+): TreeMenuSelection | null {
+  if (!target) return { nodes: [], roots: [] };
+  if (selectedIds.length < 2 || !selectedIds.includes(target.id)) {
+    return { nodes: [target], roots: [target] };
+  }
+  const ids = new Set(selectedIds);
+  const found = new Map<number, RepositoryNode>();
+  const roots: RepositoryNode[] = [];
+  const visit = (branch: readonly RepositoryNode[], insideSelection: boolean) => {
     for (const node of branch) {
-      if (remaining.size === 0) break;
-      if (remaining.delete(node.id) && resolveNodeType(node) !== 'file') return false;
-      if (node.children?.length && !visit(node.children)) return false;
+      const selected = ids.has(node.id);
+      if (selected) {
+        found.set(node.id, node);
+        if (!insideSelection) roots.push(node);
+      }
+      if (node.children) visit(node.children, insideSelection || selected);
     }
-    return true;
   };
-  return visit(nodes) && remaining.size === 0;
+  visit(tree, false);
+  if (found.size !== ids.size) return null;
+  return { nodes: Array.from(ids, id => found.get(id)!), roots };
 }
 
 export const resolveNodeBaseName = (node: any): string =>

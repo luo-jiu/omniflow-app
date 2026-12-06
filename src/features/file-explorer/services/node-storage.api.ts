@@ -8,8 +8,13 @@ export interface NodeBucketUsage {
   unknownSizeFileCount: number;
 }
 
-export async function getNodeBucketUsage(libraryId: number, nodeId: number): Promise<NodeBucketUsage[]> {
-  const response = await ipcRequest<{ data?: { byBucket?: NodeBucketUsage[] } }>(
+export interface NodeStorageDistribution {
+  buckets: NodeBucketUsage[];
+  subfolderCount?: number;
+}
+
+export async function getNodeStorageDistribution(libraryId: number, nodeId: number): Promise<NodeStorageDistribution> {
+  const response = await ipcRequest<{ data?: { byBucket?: NodeBucketUsage[]; subfolderCount?: number } }>(
     `/v1/libraries/${libraryId}/storage-distribution?nodeId=${nodeId}&groupBy=bucket`, { method: 'GET' },
   );
   const rows = response?.data?.byBucket;
@@ -18,5 +23,14 @@ export async function getNodeBucketUsage(libraryId: number, nodeId: number): Pro
     && Number.isSafeInteger(row.unknownSizeFileCount) && row.unknownSizeFileCount >= 0 && row.unknownSizeFileCount <= row.fileCount)) {
     throw new Error('存储分布数据异常');
   }
-  return rows;
+  const count = response.data?.subfolderCount;
+  return {
+    buckets: rows,
+    subfolderCount: typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined,
+  };
+}
+
+export async function getNodeBucketUsage(libraryId: number, nodeId: number): Promise<NodeBucketUsage[]> {
+  const { buckets } = await getNodeStorageDistribution(libraryId, nodeId);
+  return buckets;
 }

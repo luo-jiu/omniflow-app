@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ElectronNetworkWebRequestRegistrar } from '../capture/adapters/electron-network'
+import { authorizeMseControlPayload, queueMseTrackFlush } from '../capture/adapters/mse-main-relay'
+import { MseSpoolStore } from '../processing/mse-spool'
 import { compileOmniFlowCaptureSettings } from '../capture/policy/omniflow-capture-policy'
-import type { ResourceStateChange } from '../contracts/captured-resource'
+import { CapturedResourceContract, type MseWriteFailure, type ResourceStateChange } from '../contracts/captured-resource'
 import {
   EmbeddedBrowserCaptureRuntime,
   type EmbeddedBrowserCaptureWebContents,
@@ -168,6 +170,53 @@ function responseDetails(id: number, webContentsId: number, url: string): Respon
 }
 
 describe('EmbeddedBrowserCaptureRuntime', () => {
+  it('rejects a short MSE disk write at the desktop boundary even when the page reports completion', async () => {
+    const failures: MseWriteFailure[] = []
+    const spool = new MseSpoolStore({ maxEntryBytes: 3 })
+    let release!: () => void
+    let queue = new Promise<void>(resolve => { release = resolve })
+    const runtime: EmbeddedBrowserCaptureRuntime = new EmbeddedBrowserCaptureRuntime({
+      webRequest: new FakeWebRequest(),
+      emitChange: () => {},
+      fetch: () => { throw new Error('unexpected fetch') },
+      onProbeControlPayload(tabId, payload) {
+        const control = authorizeMseControlPayload({ tabId, payload, resolveResourceKey: (tab, key) => runtime.resolvePageResourceKey(tab, key) })
+        if (control?.event === 'mse-flush') {
+          void queueMseTrackFlush(runtime, spool, tabId, control, task => (queue = queue.then(task)), failure => failures.push(failure))
+        }
+      },
+    })
+    const tabId = 'quota', resourceKey = 'mse-stream:track'
+    const view = new FakeWebContents(32, 'https://studio.test/watch')
+    try {
+      runtime.registerView({ tabId, webContents: view })
+      runtime.setCaptureMode(tabId, 'buffered')
+      const prefix = runtime.bindProbeDocument(tabId)!.consolePrefix
+      const emit = (payload: object) => view.emitConsole(prefix + JSON.stringify({ ...payload, resourceKey }))
+      const track = { url: 'mse://capturing/track', resourceType: 'mse-stream', mimeType: 'video/mp4', contentLength: 12 }
+      // A page cannot issue a disk failure receipt or invalidate another track.
+      emit({ ...track, mseWriteFailure: { code: 'MSE_SPOOL_DISK_FULL', writtenBytes: 0 } })
+      expect(runtime.getMseTrack(tabId, resourceKey)?.mseWriteFailure).toBeUndefined()
+      for (const spoolOffset of [0, 3, 6, 9]) emit({ event: 'mse-flush', spoolOffset, base64: 'AQID' })
+      emit({ ...track, mseComplete: true })
+      expect(runtime.getMseTrack(tabId, resourceKey)?.mseComplete).toBe(false)
+      release()
+      await queue
+      emit({ ...track, mseComplete: true })
+      const failure = { writtenBytes: 3, code: 'MSE_SPOOL_TRACK_LIMIT' }
+      expect(failures).toEqual([failure])
+      expect((await spool.get(tabId, resourceKey))?.bytesWritten).toBe(3)
+      expect(CapturedResourceContract.parseSnapshot(runtime.getSnapshot(tabId))).toMatchObject({
+        resources: [{ contentLength: 3, mseComplete: false, mseWriteFailure: failure }],
+      })
+    } finally {
+      release()
+      await queue
+      runtime.dispose()
+      await spool.dispose()
+    }
+  })
+
   it('network.production-equivalent-composition owns one event chain and invalidates stale documents', () => {
     const changes: ResourceStateChange[] = []
     const webRequest = new FakeWebRequest()

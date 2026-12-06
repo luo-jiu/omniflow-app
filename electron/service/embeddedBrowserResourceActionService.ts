@@ -44,6 +44,8 @@ export async function extractEmbeddedBrowserResourceFromPage(
   return {
     base64: payload.base64,
     fileName: payload.fileName,
+    manifestBaseUrl: typeof payload.manifestBaseUrl === 'string' && /^https?:\/\//i.test(payload.manifestBaseUrl)
+      ? payload.manifestBaseUrl : undefined,
     spoolRevision: Number.isSafeInteger(payload.spoolRevision) ? payload.spoolRevision : undefined,
     spoolBytes: Number.isSafeInteger(payload.spoolBytes) ? payload.spoolBytes : undefined,
     mseReinitialized: payload.mseReinitialized === true,

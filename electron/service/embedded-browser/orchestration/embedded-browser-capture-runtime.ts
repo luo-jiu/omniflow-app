@@ -1,4 +1,5 @@
 import { PageProbeCaptureAdapter } from '../capture/adapters/page-probe'
+import type { ObservedPlayers } from '../contracts/resource-players'
 import type { DocumentTimingResource } from '../capture/adapters/service-worker-timing'
 import type { CatCatchCompiledRules } from '../cat-catch-port/network/rules'
 import {
@@ -22,7 +23,7 @@ import {
   type ResourceStateStoreOptions,
   type TabCaptureBinding,
 } from '../capture/state/resource-state-store'
-import { hasPageCapture, isCaptureFeatureEnabled, isServiceWorkerTimingResource, type ResourceStateChange, type ResourceStateSnapshot } from '../contracts/captured-resource'
+import { hasPageCapture, isCaptureFeatureEnabled, isServiceWorkerTimingResource, type MseWriteFailure, type ResourceStateChange, type ResourceStateSnapshot } from '../contracts/captured-resource'
 import {
   CapturedResourceAccessService,
   type CapturedResourceFetch,
@@ -173,6 +174,15 @@ export class EmbeddedBrowserCaptureRuntime {
     return binding
   }
 
+  bindPlayerDocument(webContentsId: number) {
+    const binding = this.lifecycle.resolveBindingByWebContentsId(webContentsId)
+    if (this.disposed || !binding?.pageOrigin) return null
+    return (report: ObservedPlayers) => {
+      const change = this.store.updatePlayerAttribution(binding, report)
+      if (change) this.options.emitChange(change)
+    }
+  }
+
   bindServiceWorkerTimingDocument(webContentsId: number) {
     const binding = this.lifecycle.resolveBindingByWebContentsId(webContentsId)
     if (this.disposed || !binding?.pageOrigin) return null
@@ -208,6 +218,10 @@ export class EmbeddedBrowserCaptureRuntime {
     return this.store.getSnapshot(tabId)
   }
 
+  getNavigationGeneration(tabId: string) {
+    return this.store.getCaptureBinding(tabId)?.navigationGeneration
+  }
+
   private getCurrentProbeResource(tabId: string, resourceId: string) {
     if (this.disposed) return null
     const normalizedTabId = normalizeTabId(tabId)
@@ -234,6 +248,17 @@ export class EmbeddedBrowserCaptureRuntime {
 
   resolvePageResourceKey(tabId: string, resourceId: string): string | null {
     return this.getCurrentProbeResource(tabId, resourceId)?.resourceKey || null
+  }
+
+  getMseTrack(tabId: string, idOrKey: string) {
+    const resource = this.getCurrentProbeResource(tabId, idOrKey)
+    return resource?.resourceType === 'mse-stream' ? resource : null
+  }
+
+  updateMseWrite(tabId: string, resourceId: string, result: 'pending' | 'committed' | MseWriteFailure) {
+    if (this.disposed) return
+    const change = this.store.updateMseWrite(tabId, resourceId, result)
+    if (change) this.options.emitChange(change)
   }
 
   resolvePageResourceId(tabId: string, resourceKey: string): string | null {

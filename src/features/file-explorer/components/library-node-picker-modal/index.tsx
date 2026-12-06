@@ -175,7 +175,7 @@ function LibraryNodePickerDialog({
         let target = rootNode;
         for (const [index, node] of path.entries()) {
           if (node.type !== 'dir') break;
-          const branch = await reads.readPickerBranch(node.id, libraryId, displayMode, rootInBreadcrumb);
+          const branch = await reads.readPickerBranch(node.id, libraryId, displayMode);
           if (!isCurrent()) return;
           nextBranches.set(node.id, branch);
           nextExpanded.add(node.id);
@@ -190,7 +190,7 @@ function LibraryNodePickerDialog({
           const isRequestCurrent = () => isCurrent() && pathRequestRef.current === requestedPath.request;
           try {
             const resolved = await resolvePickerDirectory(rootNode, requestedPath.segments, async id => (
-              nextBranches.get(id) ?? await reads.readPickerBranch(id, libraryId, displayMode, rootInBreadcrumb)
+              nextBranches.get(id) ?? await reads.readPickerBranch(id, libraryId, displayMode)
             ), isRequestCurrent);
             if (resolved && isRequestCurrent()) {
               target = resolved.target;
@@ -223,12 +223,12 @@ function LibraryNodePickerDialog({
     return () => {
       sessionRef.current = null;
     };
-  }, [deferTree, displayMode, initialNodeId, libraryId, reads, retry, rootInBreadcrumb, setSelectedId, visible]);
+  }, [deferTree, displayMode, initialNodeId, libraryId, reads, retry, setSelectedId, visible]);
 
   function readBranch(session: PickerSession, nodeId: number) {
     const pending = session.pendingBranches.get(nodeId);
     if (pending) return pending;
-    const request = reads.readPickerBranch(nodeId, libraryId, displayMode, rootInBreadcrumb)
+    const request = reads.readPickerBranch(nodeId, libraryId, displayMode)
       .finally(() => session.pendingBranches.delete(nodeId));
     session.pendingBranches.set(nodeId, request);
     return request;

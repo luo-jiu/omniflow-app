@@ -1,9 +1,19 @@
 import { getCapturedTrackRole, isHlsResource, isNetworkM4sPair } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import { findMergeableResourcePair, type EmbeddedBrowserMergeableResourcePair } from './embedded-browser-resource.presentation';
-import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale } from '@/shared/i18n';
+import { DEFAULT_LOCALE, getDateTimeFormatter, getNumberFormatter, getTranslator, type AppLocale, type MessageKey } from '@/shared/i18n';
 import type { EmbeddedBrowserCapturedResource } from '../types';
 
+const spoolErrorMessages = new Map<string, MessageKey>([
+  ['MSE_SPOOL_TRACK_LIMIT', 'capture.toolkit.spoolTrackLimit'],
+  ['MSE_SPOOL_TOTAL_LIMIT', 'capture.toolkit.spoolTotalLimit'],
+  ['MSE_SPOOL_DISK_FULL', 'capture.toolkit.spoolDiskFull'],
+  ['MSE_SPOOL_WRITE_FAILED', 'capture.toolkit.spoolWriteFailed'],
+  ['MSE_CAPTURE_INCOMPLETE', 'capture.toolkit.spoolIncomplete'],
+]);
+
 export function formatCaptureProcessingError(message: string | undefined, locale: AppLocale, fallback: string) {
+  const spoolError = message && spoolErrorMessages.get(message);
+  if (spoolError) return getTranslator(locale)(spoolError);
   if (message === 'MSE_CAPTURE_EXPIRED') return getTranslator(locale)('capture.toolkit.sourceExpired');
   if (message === 'MSE_MULTIPLE_INITIALIZATIONS') return getTranslator(locale)('capture.toolkit.multipleSegments');
   if (message === 'M4S_FFPROBE_REQUIRED') return getTranslator(locale)('capture.merge.probeRequired');
@@ -28,6 +38,12 @@ export function formatBytes(value?: number, locale: AppLocale = DEFAULT_LOCALE) 
   }
   const decimals = size >= 100 || unitIndex === 0 ? 0 : 1;
   return `${getNumberFormatter(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(size)} ${units[unitIndex]}`;
+}
+
+export function formatBufferedBytes(bytes: number | undefined, locale: AppLocale) {
+  return bytes === 0
+    ? getNumberFormatter(locale, { style: 'unit', unit: 'byte', unitDisplay: 'short' }).format(0)
+    : formatBytes(bytes, locale);
 }
 
 export function formatCapturedAt(value: number, locale: AppLocale = DEFAULT_LOCALE) {

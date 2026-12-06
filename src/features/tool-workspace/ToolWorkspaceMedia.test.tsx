@@ -5,7 +5,7 @@ import { CompactActionSelect, CompactSelect } from '@/components/ui/compact-sele
 import { I18nProvider } from '@/shared/i18n/react';
 import type { AppLocale } from '@/shared/i18n/locale';
 import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal';
-import { fetchNodeDetailById, getLibraryRootNodeId } from '@/features/file-explorer/services/file.api';
+import { fetchNodeDetailById, getFileLink, getLibraryRootNodeId } from '@/features/file-explorer/services/file.api';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import { capturedInputs, useMediaProcessingQueue } from './media-processing-queue';
 import { StorageProviderSelect } from '@/features/file-explorer/components/directory-tree/modals/StorageProviderSelect';
@@ -35,10 +35,15 @@ vi.mock('@/features/file-explorer/components/library-node-picker-modal', () => (
     visible ? <div role="dialog">{footerStart}</div> : null,
 }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
-  fetchNodeDetailById: vi.fn(), getLibraryRootNodeId: vi.fn(),
+  fetchNodeDetailById: vi.fn(), getFileLink: vi.fn(), getLibraryRootNodeId: vi.fn(),
 }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 31 } }) }));
-vi.mock('@/features/media-tools/FfmpegStatus', () => ({ default: () => <span role="status">FFmpeg</span> }));
+vi.mock('@/features/media-tools/FfmpegStatus', () => ({
+  default: function FfmpegStatus({ onAvailabilityChange }: { onAvailabilityChange?: (ready: boolean) => void }) {
+    useEffect(() => onAvailabilityChange?.(true), [onAvailabilityChange]);
+    return <span role="status">FFmpeg</span>;
+  },
+}));
 const target = vi.hoisted(() => ({
   fetchProviders: vi.fn(), verify: vi.fn(), createTemp: vi.fn(), cleanup: vi.fn(), importOutput: vi.fn(),
 }));
@@ -74,7 +79,7 @@ function CaptureWorkspace({ resources, libraryId = 7, playlists = [] }: {
   const queue = useMediaProcessingQueue();
   const { dispatch } = queue;
   useEffect(() => dispatch({ type: 'add', inputs: capturedInputs(resources) }), [resources, dispatch]);
-  return <ToolWorkspaceMedia activeMode={mode} hlsRequests={playlists} activeHlsKey={activeHlsKey} onSelectHls={onSelectHls} onRemoveHls={vi.fn()} mpdRequest={null}
+  return <ToolWorkspaceMedia activeMode={mode} hlsRequests={playlists} activeHlsKey={activeHlsKey} onSelectHls={onSelectHls} onRemoveHls={vi.fn()} mpdRequests={[]} activeMpdKey={null} onSelectMpd={vi.fn()} onRemoveMpd={vi.fn()}
     queue={queue} libraryId={libraryId} onModeChange={setMode} />;
 }
 
@@ -104,6 +109,38 @@ beforeEach(() => {
     setItem: (key: string, value: string) => data.set(key, value),
     removeItem: (key: string) => data.delete(key),
   });
+});
+
+it.each([
+  ['en-US', 'Choose a media file', 'Compress video'], ['zh-CN', '选择媒体文件', '压缩视频'],
+] as const)('adds a library video and compresses the selected queue entry in %s', async (locale, pick, compress) => {
+  const processMediaSelection = vi.fn(async () => ({ ok: true, outputPath: '/downloads/clip-compressed.mp4' }));
+  const reserveMediaStart = vi.fn().mockResolvedValue('compression-start');
+  const releaseMediaStart = vi.fn().mockResolvedValue(undefined);
+  const root = await mountFiles([], { electronAPI: { reserveMediaStart, releaseMediaStart },
+    electronEmbeddedBrowser: { processMediaSelection } }, locale);
+  const select = (id: number, name: string, ext: string) => {
+    act(() => button(root, pick).props.onClick());
+    const picker = root.findByType(LibraryNodePickerModal);
+    const selection = { node: { id, libraryId: 7, parentId: 4, type: 'file', name, ext }, breadcrumb: [], pathLabel: '/' + name };
+    expect(picker.props.displayMode).toBe('files');
+    expect(picker.props.selectionDisabledReason(selection)).toBeUndefined();
+    act(() => picker.props.onConfirm(selection));
+  };
+  expect(button(root, compress).props.disabled).toBe(true);
+  select(8, 'clip', 'mp4');
+  vi.mocked(getFileLink).mockResolvedValue('https://fixture.test/signed');
+  await act(async () => button(root, compress).props.onClick());
+  expect(reserveMediaStart).toHaveBeenCalledWith({ libraryId: 7, operation: 'compress', inputs: [JSON.stringify(['library', 'clip.mp4'])] });
+  expect(processMediaSelection).toHaveBeenCalledWith(expect.objectContaining({
+    operation: 'compress', startId: 'compression-start',
+    file: { source: 'library', libraryId: 7, name: 'clip.mp4', url: 'https://fixture.test/signed' },
+  }));
+  expect(releaseMediaStart).toHaveBeenCalledWith('compression-start');
+  select(9, 'sound', 'mp3');
+  expect(button(root, compress).props.disabled).toBe(true);
+  act(() => root.findByProps({ 'aria-label': 'clip.mp4' }).props.onChange());
+  expect(button(root, compress).props.disabled).toBe(true);
 });
 
 it('checks the chosen bucket before merging and passes its alias together with the chosen library folder to the importer', async () => {
@@ -165,14 +202,12 @@ afterEach(() => {
 it.each([
   { locale: 'zh-CN', resources: [video, audio], tabs: ['音视频文件', 'M3U8（HLS）', 'MPD（DASH）'],
     save: '保存位置', library: '资料库', pick: '选择目录',
-    listTitle: '分片清单', columns: ['序号', '文件名（0）', '时长', '状态'],
-    playlist: '播放清单', download: '下载并导入' },
+    columns: ['文件名（0）', '进度', '保存位置', '操作'], playlist: '播放清单' },
   { locale: 'en-US', resources: [], tabs: ['Audio & video files', 'M3U8 (HLS)', 'MPD (DASH)'],
     save: 'Save location', library: 'Library', pick: 'Choose a folder',
-    listTitle: 'Segment list', columns: ['No.', 'File name (0)', 'Duration', 'Status'],
-    playlist: 'Playlists', download: 'Download and import' },
+    columns: ['File name (0)', 'Progress', 'Save location', 'Actions'], playlist: 'Playlists' },
 ] as const)('shares one destination above the three processing pages in $locale', async ({
-  locale, resources, tabs, save, library, pick, listTitle, columns, playlist, download,
+  locale, resources, tabs, save, library, pick, columns, playlist,
 }) => {
   const root = await mountFiles([...resources], {}, locale);
   const tabList = root.find(node => node.type === 'div' && node.props.role === 'tablist');
@@ -201,16 +236,13 @@ it.each([
     expect(tab.props['aria-controls']).toBe(panel.props.id);
     expect(panel.props['aria-labelledby']).toBe(tab.props.id);
     expect(panel.findAll(node => node.type === 'button' && node.children.includes('M4A'))).toHaveLength(index === 0 ? 1 : 0);
-    if (index === 1) {
-      const overview = panel.find(node => typeof node.type === 'string' && node.props['aria-label'] === playlist);
+    if (index === 1 || index === 2) {
+      const overview = panel.findByType('table');
+      expect(overview.props['aria-label']).toBe(playlist);
+      expect(panel.findByType('h3').children).toEqual([playlist]);
+      expect(overview.findByType('thead').findAllByType('th').map(cell => cell.children.join(''))).toEqual(columns);
       expect(overview.findAll(node => node.type === 'button' && node.props['aria-expanded'] !== undefined)).toHaveLength(0);
       expect(panel.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
-    } else if (index === 2) {
-      const table = panel.findByType('table');
-      expect(panel.findByType('h3').children).toEqual([listTitle]);
-      expect(table.props['aria-rowcount']).toBe(1);
-      expect(table.findByType('thead').findAllByType('th').map(cell => cell.children.join(''))).toContain(columns[1]);
-      expect(button(panel, download).props.disabled).toBe(true);
     }
   }
   for (const resource of resources) expect(JSON.stringify(view!.toJSON())).toContain(resource.url.split('/').pop());
@@ -330,12 +362,16 @@ it('starts two collapsed playlists, shows their separate progress and expands ju
   expect(download.mock.calls.map(([, request]) => request.outputDirectoryPath)).toEqual(['/downloads', '/staged/beta']);
   expect(download.mock.calls.map(([, request]) => request.resourceId)).toEqual(['alpha', 'beta']);
   expect(root.findAllByType(ToolWorkspaceHls)).toHaveLength(0);
+  act(() => button(root, 'Audio & video files').props.onClick());
   for (const [index, [, request]] of download.mock.calls.entries()) {
     act(() => subscribe.mock.calls[0][0]({
       requestId: request.requestId, manifestUrl: playlists[index].resource.url, mode: 'local-plan', revision: index + 1,
       stage: 'downloading-fragments', status: 'running', tabId: video.tabId, completedFragments: index + 1, totalFragments: 4,
     }));
   }
+  act(() => button(root, 'M3U8 (HLS)').props.onClick());
+  expect(download).toHaveBeenCalledTimes(2);
+  expect(stop).not.toHaveBeenCalled();
   const progress = (name: string) => playlistRow(name).findByType('progress').props;
   expect(progress('alpha')).toMatchObject({ value: 1, max: 4 });
   expect(progress('beta')).toMatchObject({ value: 2, max: 4 });

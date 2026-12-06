@@ -55,6 +55,7 @@ interface ContextMenuProps {
   onItemClick?: () => void;
   submenuPosition?: ContextMenuPosition | 'auto';
   submenuPreferredHorizontal?: 'left' | 'right';
+  anchorSubmenus?: boolean;
   boundaryRect?: OverlayBoundaryRect | null;
   getPopupContainer?: () => HTMLElement;
 }
@@ -67,13 +68,15 @@ const ContextMenuSubmenuItem: React.FC<{
   onItemClick?: () => void;
   submenuPosition: ContextMenuPosition | 'auto';
   submenuPreferredHorizontal: 'left' | 'right';
+  anchorSubmenus?: boolean;
   boundaryRect?: OverlayBoundaryRect | null;
   getPopupContainer?: () => HTMLElement;
-}> = ({ childrenItems, className, content, data, onItemClick, submenuPosition, submenuPreferredHorizontal, boundaryRect, getPopupContainer: getPopupContainerProp }) => {
+}> = ({ childrenItems, className, content, data, onItemClick, submenuPosition, submenuPreferredHorizontal, anchorSubmenus, boundaryRect, getPopupContainer: getPopupContainerProp }) => {
   const triggerRef = React.useRef<HTMLDivElement | null>(null);
   const cancelPlacementFrame = React.useRef<(() => void) | null>(null);
   const triggerId = React.useId();
   const menuId = React.useId();
+  const anchorName = anchorSubmenus ? `--submenu-${triggerId.replace(/[^\w-]/g, '')}` : undefined;
   // Popover retains visibility ownership; this state only projects its actual visibility to AX.
   const [expanded, setExpanded] = React.useState(false);
   const [resolvedPosition, setResolvedPosition] = React.useState<ContextMenuPosition>(
@@ -119,12 +122,16 @@ const ContextMenuSubmenuItem: React.FC<{
     cancelPlacementFrame.current = null;
   }, [resolvePreferredPosition]);
 
+  const position = submenuPosition === 'auto' ? resolvedPosition : submenuPosition;
   return (
     <Popover
       trigger="hover"
       showArrow={false}
-      position={submenuPosition === 'auto' ? resolvedPosition : submenuPosition}
+      position={position}
       spacing={4}
+      className={anchorName ? (position.startsWith('left') ? 'anchored-submenu opens-left' : 'anchored-submenu') : undefined}
+      style={anchorName ? { positionAnchor: anchorName } as React.CSSProperties : undefined}
+      motion={anchorName ? false : undefined}
       getPopupContainer={getPopupContainerProp ?? getAppPopupContainer}
       onVisibleChange={handleVisibleChange}
       content={
@@ -137,6 +144,7 @@ const ContextMenuSubmenuItem: React.FC<{
           onItemClick={onItemClick}
           submenuPosition={submenuPosition}
           submenuPreferredHorizontal={submenuPreferredHorizontal}
+          anchorSubmenus={anchorSubmenus}
           boundaryRect={boundaryRect}
           getPopupContainer={getPopupContainerProp}
         />
@@ -144,6 +152,7 @@ const ContextMenuSubmenuItem: React.FC<{
     >
       <div
         ref={triggerRef}
+        style={anchorName ? { anchorName } as React.CSSProperties : undefined}
         onMouseEnter={scheduleResolvePreferredPosition}
         onMouseMove={scheduleResolvePreferredPosition}
       >
@@ -169,6 +178,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onItemClick,
   submenuPosition = 'auto',
   submenuPreferredHorizontal = 'right',
+  anchorSubmenus,
   boundaryRect = null,
   getPopupContainer: getPopupContainerProp,
 }) => {
@@ -249,6 +259,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               onItemClick={onItemClick}
               submenuPosition={submenuPosition}
               submenuPreferredHorizontal={submenuPreferredHorizontal}
+              anchorSubmenus={anchorSubmenus}
               boundaryRect={boundaryRect}
               getPopupContainer={getPopupContainerProp}
               content={renderContent}

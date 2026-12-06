@@ -27,6 +27,7 @@ import type { QuickAccessMode } from './components/quick-access-sidebar'
 import LibraryCard from './components/library-card'
 import { LibraryOverviewModal } from '@/features/resource-monitor/components/LibraryOverviewModal'
 import LibraryCreateModal from './components/library-create-modal'
+import { LibraryCliSessionModal } from './components/LibraryCliSessionModal'
 import type { Library } from "@/features/file-explorer/services/file.api"
 import { useMediaEntries } from '@/hooks/useMediaRegistry'
 import { mediaRegistry } from '@/contexts/media-registry.singleton'
@@ -69,6 +70,7 @@ const LibraryPage: React.FC = () => {
   const closeOverview = React.useCallback(() => setOverview(null), [])
   const overviewVisible = overview !== null && overview.account === viewerAccountScope && isLoggedIn
   const [createVisible, setCreateVisible] = useState(false)
+  const [cliLibrary, setCliLibrary] = useState<{ library: Library; account: string | null } | null>(null)
   const [createName, setCreateName] = useState('')
   const [editingLibraryId, setEditingLibraryId] = useState<number | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -81,6 +83,7 @@ const LibraryPage: React.FC = () => {
   const accessIntent = useRef(0)
   useLayoutEffect(() => {
     setOverview(null)
+    setCliLibrary(null)
     return () => { accessIntent.current += 1 }
   }, [viewerAccountScope, librarySystemView])
 
@@ -318,6 +321,7 @@ const LibraryPage: React.FC = () => {
         { key: 'enable-lock', label: t('shell.library.setLock'), actionIcon: 'lock' as const, onClick: () => changeLibraryLock(library, true) },
       ] : []),
       ...(library.accessLocked === true && libraryAccessApi.canVerify() ? [
+        { key: 'cli-session', label: t('shell.library.cliAccess'), actionIcon: 'unlock' as const, onClick: () => setCliLibrary({ library, account: viewerAccountScope }) },
         { key: 'lock-now', label: t('shell.library.lock'), actionIcon: 'lock' as const, onClick: async () => { await libraryAccessApi.lock(library.id) } },
         { key: 'remove-lock', label: t('shell.library.removeLock'), actionIcon: 'unlock' as const, onClick: () => changeLibraryLock(library, false) },
       ] : []),
@@ -476,6 +480,8 @@ const LibraryPage: React.FC = () => {
 
       {overviewVisible && <LibraryOverviewModal key={overview.library.id} libraryId={overview.library.id}
         name={overview.library.name} onClose={closeOverview} />}
+      {cliLibrary && isLoggedIn && cliLibrary.account === viewerAccountScope && <LibraryCliSessionModal
+        key={cliLibrary.library.id} library={cliLibrary.library} onClose={() => setCliLibrary(null)} />}
       <LibraryCreateModal
         visible={createVisible}
         name={createName}

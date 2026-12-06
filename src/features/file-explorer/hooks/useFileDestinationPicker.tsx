@@ -173,7 +173,7 @@ export function useFileDestinationPicker(libraryId: number, ownerKey: string | n
         const root = await readPickerRoot(targetLibraryId);
         if (!isCurrent()) return;
         const resolved = await resolvePickerDirectory(root, choice.segments,
-          directoryId => readPickerBranch(directoryId, targetLibraryId, 'folders', true), isCurrent);
+          directoryId => readPickerBranch(directoryId, targetLibraryId, 'folders'), isCurrent);
         if (!isCurrent() || !resolved) return;
         id = resolved.target.id;
       }

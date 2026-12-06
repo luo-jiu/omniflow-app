@@ -12,10 +12,9 @@ import { localizeApiError } from '@/service/request/localize-api-error';
 import { getListFormatter, getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import {
-  isIgnoredSystemFilePath,
+  collectDroppedUploadCandidates,
   pickUploadFilesFromDesktop,
   pickUploadFoldersFromDesktop,
-  toDroppedUploadCandidate,
 } from '@/features/file-explorer/services/desktop-upload-picker.api';
 import type { UploadCandidateFile } from '@/features/file-explorer/services/desktop-upload-picker.api';
 import {
@@ -395,7 +394,7 @@ export function useDirectoryUpload({
       .finally(closePreparingToast);
   }, [startUploadInBackground, uploadScope]);
 
-  const handleExternalDropOnFolder = useCallback((treeNode: any, e: React.DragEvent) => {
+  const handleExternalDropOnFolder = useCallback(async (treeNode: any, e: React.DragEvent) => {
     const files = Array.from(e.dataTransfer.files || []);
     const browserResourceDrop = files.length > 0
       ? null
@@ -416,11 +415,20 @@ export function useDirectoryUpload({
     }
 
     if (files.length > 0) {
-      const candidates = files
-        .map(toDroppedUploadCandidate)
-        .filter(candidate => !isIgnoredSystemFilePath(candidate.relativePath || candidate.file.name));
+      const t = getTranslator(getCurrentAppLanguage());
+      let candidates: UploadCandidateFile[];
+      try {
+        candidates = await collectDroppedUploadCandidates(files);
+      } catch (error) {
+        if (currentUploadScope.current === uploadScope) {
+          runtimeLogger.warn('Failed to read dropped upload items:', error);
+          Toast.error(t('upload.feedback.dropReadFailed'));
+        }
+        return;
+      }
+      if (currentUploadScope.current !== uploadScope) return;
       if (!candidates.length) {
-        Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.hiddenOnly'));
+        Toast.warning(t('upload.feedback.emptyDrop'));
         return;
       }
       void openUploadModal(targetNode, candidates);
@@ -446,7 +454,7 @@ export function useDirectoryUpload({
         Toast.error(localizeApiError(error, t, t('upload.feedback.resourcesFailed')));
       })
       .finally(() => Toast.close(preparingToastId));
-  }, [openUploadModal, toUploadModalTargetNode]);
+  }, [openUploadModal, toUploadModalTargetNode, uploadScope]);
 
   const handlePickUploadFromDesktop = useCallback(async (mode: 'file' | 'folder', node: any | null) => {
     try {

@@ -1,12 +1,4 @@
-import { getTranslator, type Translate } from '@/shared/i18n';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
-
-export const ROOT_BOOKMARK_PARENT_VALUE = '__bookmark-root__';
-
-export type BrowserBookmarkParentOption = {
-  label: string;
-  value: string;
-};
 
 export function isURLBookmark(item: BrowserBookmarkItem | null | undefined): item is BrowserBookmarkItem {
   return Boolean(item && item.kind === 'url' && item.url);
@@ -87,71 +79,4 @@ export function replaceBookmarkIconInTree(
 export function getPersistableBookmarkIconUrl(rawIconUrl?: string | null) {
   const iconUrl = String(rawIconUrl || '').trim();
   return iconUrl && !iconUrl.startsWith('data:') ? iconUrl : '';
-}
-
-export function collectBookmarkFolderIds(items: BrowserBookmarkItem[]) {
-  const folderIds: number[] = [];
-  const visit = (nodes: BrowserBookmarkItem[]) => {
-    nodes.forEach((item) => {
-      if (item.kind === 'folder') {
-        folderIds.push(item.id);
-        if (item.children?.length) {
-          visit(item.children);
-        }
-      }
-    });
-  };
-  visit(items);
-  return folderIds;
-}
-
-function collectBookmarkDescendantIds(item: BrowserBookmarkItem) {
-  const ids = new Set<number>();
-  const visit = (nodes: BrowserBookmarkItem[]) => {
-    nodes.forEach((child) => {
-      ids.add(child.id);
-      if (child.children?.length) {
-        visit(child.children);
-      }
-    });
-  };
-  visit(item.children || []);
-  return ids;
-}
-
-export function buildBookmarkParentOptions(
-  items: BrowserBookmarkItem[],
-  editingItem: BrowserBookmarkItem | null,
-  t: Translate = getTranslator(),
-): BrowserBookmarkParentOption[] {
-  const options: BrowserBookmarkParentOption[] = [
-    { label: t('browser.bookmark.bar'), value: ROOT_BOOKMARK_PARENT_VALUE },
-  ];
-  const excludedIds = new Set<number>();
-  if (editingItem) {
-    excludedIds.add(editingItem.id);
-    if (editingItem.kind === 'folder') {
-      collectBookmarkDescendantIds(editingItem).forEach((id) => excludedIds.add(id));
-    }
-  }
-
-  const visit = (nodes: BrowserBookmarkItem[], depth: number) => {
-    nodes.forEach((item) => {
-      if (item.kind !== 'folder') {
-        return;
-      }
-      if (!excludedIds.has(item.id)) {
-        options.push({
-          label: `${'-> '.repeat(depth)}${item.title || t('browser.bookmark.unnamedFolder')}`,
-          value: String(item.id),
-        });
-      }
-      if (item.children?.length) {
-        visit(item.children, depth + 1);
-      }
-    });
-  };
-
-  visit(items, 0);
-  return options;
 }

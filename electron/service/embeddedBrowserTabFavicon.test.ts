@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events'
-import type { WebContents } from 'electron'
+import { session, type Session, type WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { isFaviconPageRequest } from './embedded-browser/favicon-page-requests'
 import { bindEmbeddedBrowserTabFavicon } from './embeddedBrowserTabFavicon'
+import { resolveEmbeddedBrowserBookmarkFavicon } from './embeddedBrowserMainSupport'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, session: {} }))
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, session: { fromPartition: vi.fn() } }))
 
 const pageUrl = 'https://example.com/library/index.html'
 const validIcon = 'https://example.com/artwork.png'
@@ -36,6 +37,43 @@ function createFixture() {
 }
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve))
+
+describe('bookmark favicon requests', () => {
+  it('honors the image type and size checks for saved inline icons', async () => {
+    for (const iconUrl of ['data:text/plain,invalid', 'data:image/png,' + 'a'.repeat(1500000)]) {
+      expect(await resolveEmbeddedBrowserBookmarkFavicon({ iconUrl })).toEqual({ dataUrl: '', iconUrl: '' })
+    }
+    expect(await resolveEmbeddedBrowserBookmarkFavicon({ iconUrl: pixels })).toEqual({ dataUrl: pixels, iconUrl: '' })
+  })
+
+  it('uses the saved icon directly without downloading the bookmarked page', async () => {
+    const fetchIcon = vi.fn<typeof fetch>().mockResolvedValue(pngResponse())
+    vi.mocked(session.fromPartition).mockReturnValue({ fetch: fetchIcon } as unknown as Session)
+    expect(await resolveEmbeddedBrowserBookmarkFavicon({ iconUrl: validIcon, pageUrl })).toEqual({ dataUrl: pixels, iconUrl: validIcon })
+    expect(fetchIcon.mock.calls.map(([url]) => url)).toEqual([validIcon])
+  })
+
+  it('continues to the origin icon when the page body times out during discovery', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const fetchIcon = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (url !== pageUrl) return pngResponse()
+      return new Response(new ReadableStream({ start(controller) {
+        options?.signal?.addEventListener('abort', () => controller.error(new Error('page timed out')))
+      } }), { headers: { 'Content-Type': 'text/html' } })
+    })
+    vi.mocked(session.fromPartition).mockReturnValue({ fetch: fetchIcon } as unknown as Session)
+    try {
+      const pending = resolveEmbeddedBrowserBookmarkFavicon({ pageUrl })
+      await settle()
+      deadline.abort()
+      expect(await pending).toEqual({ dataUrl: pixels, iconUrl: 'https://example.com/favicon.ico' })
+      expect(timeout).toHaveBeenCalledWith(5000)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+})
 
 describe('embedded browser tab favicons', () => {
   it('skips an HTML response and an undecodable image before publishing a valid candidate', async () => {

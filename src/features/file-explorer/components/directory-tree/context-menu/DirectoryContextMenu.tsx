@@ -8,7 +8,7 @@ import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { getDirectoryBuiltInIcon } from '@/features/file-explorer/utils/file-node-icon';
-import type { DirectoryContextMenuNodeSnapshot, WorkspaceTabMenu } from '@/service/overlay/types';
+import type { DirectoryContextMenuNodeSnapshot, DirectoryMenuBulkSelection, WorkspaceTabMenu } from '@/service/overlay/types';
 import { DIRECTORY_MENU_ICON_SIZE, DIRECTORY_MENU_TYPE_OUTLINE_SIZE, FILE_LABEL_PALETTE_LIMIT, getDirectoryArchiveIconColor, type DirectoryMenuIconTheme, type FileLabelPaletteEntry, type NativeBuiltInTypePaletteItem } from '@/shared/directory-menu';
 import { getFileLabelPresetAction, type FileLabelPresetKey } from '@/shared/file-label-presets';
 import type { Translate } from '@/shared/i18n';
@@ -18,6 +18,7 @@ import { buildDirectoryMenuItems, resolveDirectoryMenuAction, type DirectoryMenu
 interface DirectoryContextMenuProps {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
+  bulkSelection?: DirectoryMenuBulkSelection;
   canCreateFileLabel?: boolean;
   quickBuiltInTypes?: boolean;
   onAction: (action: string, node: DirectoryContextMenuNodeSnapshot | null) => void;
@@ -184,6 +185,7 @@ function toOverlayMenuItem(item: DirectoryMenuStandardItem, onAction: (action: s
 const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   node,
   isFolder,
+  bulkSelection,
   canCreateFileLabel,
   quickBuiltInTypes,
   onAction,
@@ -199,7 +201,7 @@ const DirectoryContextMenu: React.FC<DirectoryContextMenuProps> = ({
   const iconTheme = resolveDirectoryMenuIconTheme(useContext(AppearanceViewContext));
   const { locale, t } = useI18n();
   const select = (action: string) => onAction(action, node);
-  const entries = buildDirectoryMenuItems({ node, isFolder, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }, locale);
+  const entries = buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginCommands, tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }, locale);
   const items = entries.map((item): ContextMenuItem => {
     if ('type' in item && item.type === 'built-in-type-palette') {
       return {

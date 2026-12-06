@@ -2,6 +2,7 @@ type PageGeneratedResourcePayload = {
   base64: string
   ext: 'key' | 'm3u8' | 'mpd'
   kind: 'key' | 'manifest'
+  manifestBaseUrl?: string
   mimeType: string
   resourceType: string
   signature: string
@@ -13,6 +14,7 @@ type PageGeneratedResource = {
   blobUrl: string
   contentLength: number
   fileName: string
+  manifestBaseUrl?: string
   mimeType: string
   resourceKey: string
   streamType?: 'audio' | 'video'
@@ -24,6 +26,7 @@ type PageGeneratedResourceHostProbe = {
   readResource?: (resourceKey: string) => Promise<null | {
     base64: string
     fileName: string
+    manifestBaseUrl?: string
     mimeType?: string
     resourceKey: string
     streamType?: 'audio' | 'video'
@@ -87,7 +90,6 @@ export function installPageGeneratedResourceStore(
   const previousOpenResource = input.hostProbe.openResource
   const previousReadResource = input.hostProbe.readResource
   let disposed = false
-  let resourceSequence = 0
 
   const decodeBase64 = (base64: string) => {
     const binary = input.scope.atob(base64)
@@ -132,12 +134,14 @@ export function installPageGeneratedResourceStore(
     const blob = new input.scope.Blob([decodeBase64(payload.base64)], {
       type: payload.mimeType,
     })
-    const resourceKey = `probe-resource:${Date.now()}-${++resourceSequence}`
+    const blobUrl = input.scope.URL.createObjectURL(blob)
+    const resourceKey = `probe-resource:${blobUrl}`
     const resource: PageGeneratedResource = {
       base64: payload.base64,
-      blobUrl: input.scope.URL.createObjectURL(blob),
+      blobUrl,
       contentLength: blob.size,
       fileName: createFileName(payload),
+      manifestBaseUrl: payload.manifestBaseUrl,
       mimeType: payload.mimeType,
       resourceKey,
       streamType: payload.streamType,
@@ -189,6 +193,7 @@ export function installPageGeneratedResourceStore(
     return Promise.resolve({
       base64: resource.base64,
       fileName: resource.fileName,
+      manifestBaseUrl: resource.manifestBaseUrl,
       mimeType: resource.mimeType,
       resourceKey: resource.resourceKey,
       streamType: resource.streamType,

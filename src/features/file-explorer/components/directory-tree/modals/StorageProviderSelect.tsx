@@ -67,11 +67,13 @@ function StorageProviderLabel({
   defaultProvider,
   checking = false,
   showCheck = false,
+  disabledReason,
 }: {
   provider: OverlayStorageProvider;
   defaultProvider: string;
   checking?: boolean;
   showCheck?: boolean;
+  disabledReason?: string;
 }) {
   const { t } = useI18n();
   const status = checking ? 'checking' : provider.healthStatus ?? 'unknown';
@@ -80,7 +82,7 @@ function StorageProviderLabel({
     <ProviderLabel data-status={status}>
       <span className="upload-provider-icon"><OutlineIcon name="database" inheritColor /></span>
       <span className="upload-provider-name" title={alias}>{alias}</span>
-      <span className="upload-provider-status">{t(PROVIDER_STATUS_TEXT[status])}</span>
+      <span className="upload-provider-status">{disabledReason || t(PROVIDER_STATUS_TEXT[status])}</span>
       {showCheck && (
         <span className="upload-provider-check"><OutlineIcon name="confirm" variant="rounded" inheritColor /></span>
       )}
@@ -98,10 +100,11 @@ interface Props {
   defaultProvider: string;
   disabled?: boolean;
   checking?: boolean;
+  getDisabledReason?: (provider: OverlayStorageProvider) => string | undefined;
   onChange: (value: string) => void;
 }
 
-export function StorageProviderSelect({ labelId, errorId, value, providers, defaultProvider, placeholder, disabled, checking, onChange, position }: Props) {
+export function StorageProviderSelect({ labelId, errorId, value, providers, defaultProvider, placeholder, disabled, checking, onChange, position, getDisabledReason }: Props) {
   const { t } = useI18n();
   const selected = providers.find(provider => provider.alias === value);
   return <CompactSelect
@@ -117,11 +120,15 @@ export function StorageProviderSelect({ labelId, errorId, value, providers, defa
     // Semi defers controlled onChange until the popup finishes closing. Save can be pressed before then.
     onSelect={next => { if (typeof next === 'string') onChange(next); }}
     renderSelectedItem={() => selected && <StorageProviderLabel provider={selected} defaultProvider={defaultProvider} checking={checking} />}
-    optionList={providers.map(provider => ({
-      key: provider.alias,
-      value: provider.alias,
-      showTick: false,
-      label: <StorageProviderLabel provider={provider} defaultProvider={defaultProvider} showCheck />,
-    }))}
+    optionList={providers.map(provider => {
+      const disabledReason = getDisabledReason?.(provider);
+      return {
+        key: provider.alias,
+        value: provider.alias,
+        disabled: Boolean(disabledReason),
+        showTick: false,
+        label: <StorageProviderLabel provider={provider} defaultProvider={defaultProvider} disabledReason={disabledReason} showCheck />,
+      };
+    })}
   />;
 }

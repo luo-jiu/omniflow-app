@@ -1,17 +1,14 @@
-# 传输中心前端架构
+# 资料库上传工作区与传输任务
 
 ## 传输类型
 
-`/transfer-center` 是上传中心的扩展，包含以下 tab：
+从资料库左下角打开「上传」，在同一个工作区切换三个分段。
 
-- **上传**（`UploadTab`）：沿用旧 upload-center 的 store / engine / 任务行模板
-- **复制**（`CopyTab`）按需挂载，展示本人可读取的耗时复制和失败任务
-- **存储迁移**（`MigrationTab`）：5 s 轮询 `GET /api/v1/migration/tasks`，渲染任务列表
-- **处理任务**（`ProcessingTab`）：占位，等转码 / 归档真实 executor 落地
+- **上传**展示上传队列、进度和重试操作。
+- **复制**展示本人与当前资料库相关的可读复制任务，也能从进度或回执链接打开其中一项。
+- **存储迁移**按当前资料库加载迁移任务，展示进度并提供取消操作。
 
-入口路径：`#/transfer-center?tab=upload|copy|migration|processing`
-
-旧路由 `/upload-center` 重定向到 `/transfer-center?tab=upload`，保留书签 / 嗅探链路兼容。
+任务链接使用资料库路径，`tasks` 可取 `upload`、`copy` 或 `migration`。例如 `#/libraries/3?tasks=migration` 会打开资料库 3 的存储迁移列表。旧 `/upload-center` 和 `/transfer-center` 书签携带有效 `libraryId` 时转到对应资料库的上传工作区，复制链接保留单项参数，旧 `processing` 分段回到「上传」。缺少资料库上下文时转到资料库选择页。
 
 状态和操作按原有任务枚举选择翻译，统计、速率和百分比使用当前语言格式。上传的「清空已结束记录」清理任务记录。资料库回收站的「清空回收站」永久删除当前资料库中的已删除项目。复制和迁移记录的任务名称、存储桶原名、对象键和历史诊断按服务端值展示。
 
@@ -19,14 +16,11 @@
 
 ```
 src/modules/transfer-center/
-  services/migration.api.ts    # 迁移 6 端点的客户端封装
-src/modules/upload-center/      # 上传引擎不动；保持原导出
-src/views/transfer-center/
-  index.tsx                    # tabs 容器
-  tabs/UploadTab.tsx           # = 旧 upload-center 主体
-  tabs/CopyTab.tsx             # 复制进度、结果和重锁清理
-  tabs/MigrationTab.tsx        # 迁移列表 + 5 s 轮询 + 取消
-  tabs/ProcessingTab.tsx       # 占位
+  services/migration.api.ts    # 存储迁移客户端
+  services/copy-task.api.ts    # 复制进度与回执
+  components/CopyTaskList.tsx  # 复制列表与单项详情
+  components/MigrationTaskList.tsx  # 当前库的迁移列表、进度和取消操作
+src/modules/upload-center/     # 上传队列、引擎和列表
 src/features/file-explorer/components/migration-dialog/  # 入队对话框
 ```
 
@@ -36,28 +30,27 @@ src/features/file-explorer/components/migration-dialog/  # 入队对话框
 |---|---|---|
 | 上传 | `UploadManager` store | `subscribe()` 320 ms 节流，事件驱动 |
 | 复制 | 后端 `GET /copy-tasks?visibleOnly=true` | 打开时获取，前台约 1.1 秒轮询，重锁立即丢弃旧列表 |
-| 迁移 | 后端 `GET /migration/tasks` | `setInterval(refresh, 5000)`，无事件推送 |
-| 处理 | 暂无 | — |
+| 存储迁移 | 后端 `GET /migration/tasks?libraryId=N` | 打开分段时读取，挂载期间每 5 秒更新，取消后重新查询 |
 
-迁移 tab 故意没有走 UploadManager engine —— 后端是单一真相源，前端只是渲染。如果将来加 SSE / WebSocket，仍然可以保留同样的 React state 形状（`MigrationTask[]`），只是把 setInterval 换成订阅。
+迁移状态由后端维护。收起上传工作区、切换分段或离开资料库后，已入队的迁移继续执行。列表区分加载中、没有任务和查询失败。切库、账号变化或重新上锁时丢弃旧结果，再按新的访问范围读取。
+
+迁移进度条按已传字节占总字节的比例显示，单文件也随轮询更新。总大小为零时按已完成对象数显示。目标校验和引用切换完成后才显示 100%。取消后保留已完成、失败及跳过的对象数。旧记录若同时有完成或失败的终态和用户取消标记，保留该终态，在计数旁显示「曾请求取消」。实际错误仍按服务端诊断显示。
 
 ## 入队链路
 
-1. 文件树右键选择「迁移到其他存储」，由 `directory-tree/index.tsx` 按动作 ID `migrate-storage` 派发。
-2. `fetchProviders()` 拉 provider 列表
-3. 打开 MigrationDialog：
-   - 加载 `getStorageDistribution(libraryId, nodeId)` 显示当前分布
-   - 选目标 provider（100% 已经在该 provider 上的项禁用）
-   - 点击"开始迁移" → `enqueueMigration({libraryId, rootNodeId, targetProvider})`
-4. 入队成功后 → `Toast.success` + 跳转 `#/transfer-center?tab=migration`
-5. 迁移 tab 5 s 轮询会立刻拉到新任务
+1. 在文件树右键选择「迁移到其他存储」。单个文件、文件夹和混合选区都可以迁移。目录树固定这次选择的起点，选中父目录时合并其下同时选中的节点。
+2. 弹框使用共用的 `StorageProviderSelect` 和服务目录。多选时可展开选区查看各项名称，所有项目共用一个目标存储。
+3. 每个起点分别读取文件分布与物理对象分布。文件分布按服务与桶汇总，引用同一对象的文件分别计数。单个起点可显示去重物理对象数及总大小。选区内的起点可能共享对象，多选的准确对象数取自服务端批量回执。文件分布加载失败时仍可使用完整的物理对象统计。对象统计不完整或无可迁移对象时禁用提交；全部对象都在同一服务时禁用该目标。
+4. 单个起点沿用 `POST /migration/tasks`。多个起点一次提交至 `POST /migration/tasks/batch`，服务端在整批范围内去重并原子入队。只有贡献待迁移对象的起点生成任务。成功后按服务端返回的 `plannedObjects` 提示并关闭弹框。批量提交回执不明时提示在「上传 → 存储迁移」中核对，客户端不会自动重发。
+5. 迁移进度按任务展示在当前资料库的「上传 → 存储迁移」。该列表按账号和资料库筛选，并保留已结束的任务。
 
 ## API 契约
 
-`migration.api.ts` 6 个函数对应后端 6 端点：
+`migration.api.ts` 提供以下调用。
 
 ```
 enqueueMigration(req, {dryRun?}) → EnqueueMigrationResult
+enqueueMigrationBatch({libraryId, rootNodeIds, targetProvider}) → {tasks, plannedObjects, plannedBytes}
 listMigrationTasks({libraryId?, status?, limit?}) → MigrationTask[]
 getMigrationTask(taskId) → MigrationTask
 listMigrationTaskItems(taskId) → MigrationTaskItem[]
@@ -67,41 +60,9 @@ getStorageDistribution(libraryId, nodeId) → StorageDistributionEntry[]
 
 请求统一走 `electronAPI.fetch`（主进程，避免 CORS）；响应通过 `unwrapData` 统一解包 envelope（含 dryRun 嵌套层）。
 
-## 不变约束（嗅探链路 0 改动）
-
-- `UploadTaskInput` / `UploadManagerEvent` 形状不变
-- `upload-center` 模块路径仍可用，传输中心是其扩展不是替换
-- 嗅探 → 下载 → 资源库导入仍走 upload，不被迁移影响
-- 旧 `/upload-center` 路由保留并重定向
-
-## 依赖图
-
-```
-DirectoryTree (action: migrate-storage)
-  ↓ 打开
-MigrationDialog
-  ↓ 拉
-getStorageDistribution / fetchProviders
-  ↓ 提交
-enqueueMigration
-  ↓ 跳转
-TransferCenter (tab=migration)
-  → MigrationTab
-    ↓ 5 s 轮询
-    listMigrationTasks
-    ↓ 用户取消
-    cancelMigrationTask
-```
-
-## 已知 v2 候补
-
-- WebSocket / SSE 实时进度（去掉 5 s 轮询）
-- 任务详情 drawer（点击行展开 task items）
-- 跨任务批量取消
-- 处理任务 tab 真实落地
-
-
 ## 复制操作
+
+「查看进度」和「核对这次复制」都指向源库的 `#/libraries/:id?tasks=copy`，携带操作 ID 和目标库 ID。工作区据此打开对应回执，返回列表时仍留在当前库的「复制」分段。
 
 目录树的「复制到…」确认后，先用 Web Locks 在同一账号和后端作用域内取得操作 ID，再向现有复制端点登记。待确认 ID 存在本机，每个键只含复制意图的 SHA-256 摘要；刷新、新窗口或网络回执丢失后再次选择同一目标，继续核对原操作。校验成功回执或取得明确失败结果后释放该 ID。进程中断或回执归属不明时保留原 ID。结果待确认提示中的「核对这次复制」按操作 ID 打开单项视图，快速任务也可查询。再次显式提交已过期的原操作时由服务端封存，取得明确失败后才能重新复制。
 
@@ -109,6 +70,6 @@ TransferCenter (tab=migration)
 
 ## 双语验收
 
-2026-12-02 在隔离 macOS Electron 中使用 Win 库的 `/测试/国际化预览/回收站恢复样例`。通过 CLI 将样例移入回收站，桌面测试期间从另一窗口切换中英文，核对同一行的日期、名称及恢复操作，从 English (US) 界面恢复后通过 CLI 确认原节点编号 `19202` 和路径。独立的 Transfers 页面实查 Upload、Copy、Storage migration、Processing 入口。
+2026-12-02 在隔离 macOS Electron 中使用 Win 库的 `/测试/国际化预览/回收站恢复样例`。通过 CLI 将样例移入回收站，桌面测试期间从另一窗口切换中英文，核对同一行的日期、名称及恢复操作，从 English (US) 界面恢复后通过 CLI 确认原节点编号 `19202` 和路径。当天的传输入口验证使用当时的独立页面。现行资料库工作区的检查项目见[前端验证矩阵](frontend-validation-matrix.md#35-上传中心)。
 
 自动化覆盖上传队列的 0/1/2 项和混合状态、存储桶检查失败时语言切换与选区、回收站打开的确认对话框、类型化失败回执及历史兼容。实际上传、重试、迁移提交、彻底删除、清空回收站以及其他平台桌面流程待实测。

@@ -129,8 +129,9 @@ function visibleChildCount() {
   return view!.root.findAllByProps({ 'data-key': child.key }).length;
 }
 
-function selectRow(key?: string) {
+function selectRow(key?: string, metaKey = false) {
   act(() => view!.root.findByProps({ className: 'tree-container' }).props.onClick({
+    metaKey,
     target: { closest: (selector: string) => key && selector === '.semi-tree-option' ? { dataset: { key } } : null },
   }));
 }
@@ -199,6 +200,24 @@ it('localizes folder read failures, logs the original exception and permits a re
   await clickArrow('Expand or collapse folder');
   expect(visibleChildCount()).toBe(0);
   expect(mockRead).toHaveBeenCalledTimes(3);
+});
+
+it('applies a common type to every explicit target from the original menu, even after the selection changes', async () => {
+  let choose!: (result: NativeDirectoryMenuResult) => void;
+  const open = vi.fn(() => new Promise<NativeDirectoryMenuResult>(resolve => { choose = resolve; }));
+  window.electronDirectoryMenu = { open, cancel: vi.fn() };
+  await act(async () => { view = create(<TreeFixture />); });
+  await clickArrow();
+  selectRow(folder.key);
+  selectRow(child.key, true);
+  await act(async () => view!.root.findByProps({ 'data-node-key': child.key }).props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  selectRow(child.key);
+  await act(async () => choose({ type: 'action', key: 'built-in-type-comic' }));
+  expect(updateNodeConfig.mock.calls.map(([payload]) => payload)).toEqual([
+    { libraryId, id: folder.id, builtInType: 'COMIC' }, { libraryId, id: child.id, builtInType: 'COMIC' },
+  ]);
 });
 
 it('turns archive mode on in English and off after reopening its native menu in Chinese', async () => {
@@ -416,7 +435,7 @@ it.each([libraryId, 4])('copies a collapsed folder recursively into repository %
   }, expect.any(Function));
   act(() => copyLibraryNode.mock.lastCall?.[1]());
   const toast = toastInfo.mock.lastCall?.[0];
-  expect(toast.content.props.children[1].props.href).toBe('#/transfer-center?tab=copy');
+  expect(toast.content.props.children[1].props.href).toBe(`#/libraries/${libraryId}?tasks=copy`);
   unsubscribe();
   expect(mutation.mock.calls).toEqual([[expect.objectContaining({ libraryId: targetLibraryId, affectedParentIds: [rootNodeId] })]]);
   expect(mockRead).not.toHaveBeenCalled();

@@ -3,14 +3,18 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { openBrowserToolbarMenu } from '@/service/overlay/native-menu.api';
 import OutlineIcon from '@/components/ui/outline-icon';
 import MoreIcon from '@/components/ui/more-icon';
-import type { BrowserBookmarkMatchResult } from '@/features/embedded-browser/services/browser-bookmark.api';
+import { BrowserBookmarkSavedSurface } from './BrowserBookmarkSavedSurface';
+import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
+import type { BrowserBookmarkItem, BrowserBookmarkMatchResult } from '@/features/embedded-browser/services/browser-bookmark.api';
 import type { BrowserTab } from './workspace-state';
 
 export interface BrowserToolbarActionsProps {
   tab: BrowserTab | null;
-  workspaceWindowId?: string;
+  host?: BrowserWorkspaceHost;
+  bookmarks: BrowserBookmarkItem[];
   bookmark: BrowserBookmarkMatchResult;
-  onBookmark: (tab: BrowserTab, match: BrowserBookmarkMatchResult) => Promise<void>;
+  onBookmark: (tab: BrowserTab, match: BrowserBookmarkMatchResult) => Promise<BrowserBookmarkItem | null>;
+  onMoveBookmark: (id: number, parentId: number | null) => Promise<void>;
   onDownloadButton: (element: HTMLSpanElement | null) => void;
   captureVisible: boolean;
   onToggleCapture: () => void;
@@ -18,9 +22,10 @@ export interface BrowserToolbarActionsProps {
   onSettings: () => void;
 }
 
-export default function BrowserToolbarActions({ tab, workspaceWindowId, bookmark, onBookmark, onDownloadButton,
+export default function BrowserToolbarActions({ tab, host, bookmark, bookmarks, onMoveBookmark, onBookmark, onDownloadButton,
   captureVisible, onToggleCapture, onHistory, onSettings }: BrowserToolbarActionsProps) {
   const { t } = useI18n();
+  const workspaceWindowId = host?.windowId;
   const menuRequest = useRef<ReturnType<typeof openBrowserToolbarMenu>>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuError, setMenuError] = useState(false);
@@ -57,26 +62,51 @@ export default function BrowserToolbarActions({ tab, workspaceWindowId, bookmark
       }
     }
   };
+  const star = useRef<HTMLButtonElement>(null);
+  const operation = useRef(0);
   const busy = useRef(false);
-  const [error, setError] = useState(false);
+  const [saved, setSaved] = useState<BrowserBookmarkItem | null>(null);
+  const [error, setError] = useState<'toggle' | 'move' | null>(null);
+  useLayoutEffect(() => {
+    setSaved(null);
+    setError(null);
+    busy.current = false;
+    const revision = operation.current;
+    return () => { operation.current = revision + 1; };
+  }, [tab?.id, tab?.url, host]);
   const toggleBookmark = async () => {
     if (!tab?.url || busy.current) return;
+    const revision = operation.current;
     busy.current = true;
-    setError(false);
+    setError(null);
     try {
-      await onBookmark(tab, bookmark);
+      const created = await onBookmark(tab, bookmark);
+      if (operation.current === revision) setSaved(created);
     } catch {
-      setError(true);
+      if (operation.current === revision) setError('toggle');
     } finally {
-      busy.current = false;
+      if (operation.current === revision) busy.current = false;
     }
   };
+  const errorText = error === 'move' ? t('browser.bookmark.moveFailed') : t('browser.toolbar.bookmarkFailed');
   return <>
-    {error && <span role="alert" className="toolbar-bookmark-error" title={t('browser.toolbar.bookmarkFailed')}>{t('browser.toolbar.bookmarkFailed')}</span>}
-    <button type="button" className="toolbar-action-btn" onClick={() => void toggleBookmark()}
+    {error && <span role="alert" className="toolbar-bookmark-error" title={errorText}>{errorText}</span>}
+    <button type="button" ref={star} className="toolbar-action-btn" onClick={() => void toggleBookmark()}
       title={bookmark.matched ? t('browser.toolbar.removeBookmark') : t('browser.toolbar.bookmark')} aria-pressed={bookmark.matched} disabled={!tab?.url}>
       <OutlineIcon name="star" selected={bookmark.matched} />
     </button>
+    {saved && star.current && <BrowserBookmarkSavedSurface button={star.current} host={host} bookmarks={bookmarks}
+      parentId={saved.parentId ?? null}
+      onResult={result => {
+        setSaved(null);
+        star.current?.focus({ preventScroll: true });
+        if (result.type !== 'move' || result.parentId === (saved.parentId ?? null)) return;
+        const revision = operation.current;
+        void onMoveBookmark(saved.id, result.parentId).catch(() => {
+          if (revision === operation.current) setError('move');
+        });
+      }}
+      onError={() => { setSaved(null); setError('toggle'); }} />}
     <span ref={onDownloadButton} style={{ display: 'contents' }} />
     <button type="button" className={`toolbar-action-btn ${captureVisible ? 'is-active' : ''}`}
       onClick={onToggleCapture} aria-pressed={captureVisible}

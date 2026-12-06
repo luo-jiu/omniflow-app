@@ -8,9 +8,10 @@ import EmbeddedBrowserResourcePanel from './EmbeddedBrowserResourcePanel';
 import EmbeddedBrowserResourceCard from './EmbeddedBrowserResourceCard';
 import BrowserLibraryPicker from '@/features/embedded-browser/components/BrowserLibraryPicker';
 import * as actions from '../services/embedded-browser-resource-panel-actions';
+import * as manifests from '../services/embedded-browser-resource-manifest-actions';
 
 vi.mock('@/features/embedded-browser/components/BrowserLibraryPicker', () => ({ default: () => null }));
-vi.mock('@douyinfe/semi-ui', () => ({ Popover: 'div', Select: () => null, Toast: { warning: vi.fn(), error: vi.fn() } }));
+vi.mock('@douyinfe/semi-ui', () => ({ Popover: 'div', Select: () => null, Toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronRightStroked: () => null }));
 
 const tabId = 'fixture-tab';
@@ -22,6 +23,7 @@ function resource(file: string, kind: EmbeddedBrowserCapturedResource['kind'] = 
 
 async function mount(resources: EmbeddedBrowserCapturedResource[], captureMode: EmbeddedBrowserResourceCaptureSnapshot['captureMode'], preferences: Record<string, string> = {}, owner?: string) {
   const setCaptureFeature = vi.fn();
+  const reloadWithDeepSearch = vi.fn().mockResolvedValue('reloaded');
   const inspectCapturedResource = vi.fn().mockResolvedValue({ body: '', status: 404 });
   const cancelCapturedResourcePreview = vi.fn().mockResolvedValue(1);
   const onOpenMediaProcessing = vi.fn();
@@ -33,24 +35,33 @@ async function mount(resources: EmbeddedBrowserCapturedResource[], captureMode: 
     localStorage: { getItem: (key: string) => preferences[key] ?? null, setItem: vi.fn() },
     addEventListener: vi.fn(), removeEventListener: vi.fn(), setInterval: vi.fn(), clearInterval: vi.fn(),
     electronEmbeddedBrowser: {
-      listCapturedResources: async () => ({ status: 'active', tabId, revision, incarnation: 1, captureMode, resources }),
+      listCapturedResources: async (id: string) => ({ status: 'active', tabId: id, revision, incarnation: 1, captureMode,
+        resources: resources.filter(row => row.tabId === id) }),
       onResourceStateChange: (listener: typeof notify) => { notify = listener; return () => {}; },
       listEnabledExternalTools: async () => [],
       getCatchToolkitState: async () => null,
-      setCaptureFeature, inspectCapturedResource, cancelCapturedResourcePreview,
+      clearCacheAndReload: vi.fn(), resetPageStorageAndReload: vi.fn(), clearCapturedResources: vi.fn(),
+      setCaptureFeature, reloadWithDeepSearch, inspectCapturedResource, cancelCapturedResourcePreview,
     },
   });
-  await act(async () => {
-    view = TestRenderer.create(<I18nProvider locale="en-US">
-      <EmbeddedBrowserResourcePanel libraryId={3} savePreferenceKey={owner} activeTabId={tabId} onOpenMediaProcessing={onOpenMediaProcessing}
+  const panel = (id: string) => (
+    <I18nProvider locale="en-US">
+      <EmbeddedBrowserResourcePanel libraryId={3} savePreferenceKey={owner} activeTabId={id} currentPageUrl="https://fixture.test/" onOpenMediaProcessing={onOpenMediaProcessing}
         onOpenHlsDownloadWorkspace={onOpenHlsDownloadWorkspace} onOpenMpdDownloadWorkspace={onOpenMpdDownloadWorkspace} />
-    </I18nProvider>);
-  });
+    </I18nProvider>
+  );
+  await act(async () => { view = TestRenderer.create(panel(tabId)); });
   return {
     inspectCapturedResource,
     setCaptureFeature,
+    reloadWithDeepSearch,
     onOpenMediaProcessing,
     onOpenHlsDownloadWorkspace,
+    onOpenMpdDownloadWorkspace,
+    switchTab: (id: string) => act(async () => { view.update(panel(id)); }),
+    players(inventory: NonNullable<EmbeddedBrowserResourceCaptureSnapshot['playerInventory']>) {
+      act(() => notify({ type: 'upsert', tabId, revision: ++revision, incarnation: 1, playerInventory: inventory, resources: [] }));
+    },
     receive(row: EmbeddedBrowserCapturedResource) {
       act(() => notify({ type: 'upsert', tabId, revision: ++revision, incarnation: 1, resources: [row] }));
     },
@@ -65,6 +76,18 @@ function button(label: string) {
 afterEach(() => {
   act(() => view?.unmount());
   vi.unstubAllGlobals();
+});
+
+it('sends one page-bound reload action independently of the in-place deep search switch', async () => {
+  const { reloadWithDeepSearch, setCaptureFeature } = await mount([], 'network');
+  act(() => button('Filters and actions').props.onClick());
+  expect(button('Reload and deep search').props.disabled).toBe(false);
+  await act(async () => button('Reload and deep search').props.onClick());
+  expect(reloadWithDeepSearch.mock.calls).toEqual([[tabId, 'https://fixture.test/']]);
+  expect(setCaptureFeature).not.toHaveBeenCalled();
+  await act(async () => button('Deep search').props.onClick());
+  expect(setCaptureFeature).toHaveBeenCalledWith(tabId, 'search', true);
+  expect(reloadWithDeepSearch).toHaveBeenCalledTimes(1);
 });
 
 it('restores capture selection and details after returning to the same owner and drops them for a different owner', async () => {
@@ -106,6 +129,45 @@ it('keeps bulk actions below capture controls and outside the scrollable results
   )).toBe(true);
 });
 
+it('opens an empty cache from the sidebar header and starts capture only when requested', async () => {
+  const { setCaptureFeature, reloadWithDeepSearch } = await mount([], 'off');
+  const entry = button('View cache (0)');
+  expect(view.root.findByProps({ className: 'resource-panel-header' }).findAllByType('button')).toContain(entry);
+  act(() => entry.props.onClick());
+  expect(button('Start buffer capture')).toBeDefined();
+  expect(view.root.findByProps({ className: 'resource-toolkit-status' }).children).toContain('No cached tracks yet.');
+  act(() => button('Back to resources').props.onClick());
+  expect(setCaptureFeature).not.toHaveBeenCalled();
+  expect(reloadWithDeepSearch).not.toHaveBeenCalled();
+  expect(window.electronEmbeddedBrowser.clearCacheAndReload).not.toHaveBeenCalled();
+  expect(window.electronEmbeddedBrowser.resetPageStorageAndReload).not.toHaveBeenCalled();
+  expect(window.electronEmbeddedBrowser.clearCapturedResources).not.toHaveBeenCalled();
+
+  await act(async () => button('Capture buffer').props.onClick());
+  expect(setCaptureFeature.mock.calls).toEqual([[tabId, 'buffered', true]]);
+});
+
+it('counts only current-tab buffer tracks and opens them while a capture command is pending', async () => {
+  const { receive, setCaptureFeature, switchTab } = await mount([resource('network.mp4')], 'network');
+  for (const file of ['video.mp4', 'audio.mp4']) {
+    receive({ ...resource(file), source: 'probe', resourceType: 'mse-stream' });
+  }
+  expect(button('View cache (2)')).toBeDefined();
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  setCaptureFeature.mockReturnValueOnce(pending);
+  act(() => button('Stop capture').props.onClick());
+  expect(button('Capture buffer').props.disabled).toBe(true);
+  expect(button('View cache (2)').props.disabled).toBeFalsy();
+  act(() => button('View cache (2)').props.onClick());
+  expect(button('Resume buffer capture').props.disabled).toBe(true);
+  act(() => button('Back to resources').props.onClick());
+  expect(setCaptureFeature.mock.calls).toEqual([[tabId, 'network', false]]);
+  await act(async () => { finish(); await pending; });
+  await switchTab('other-tab');
+  expect(button('View cache (0)')).toBeDefined();
+});
+
 it.each([true, false])('keeps list state and opens an existing buffer session without restarting it (recording=%s)', async recording => {
   const tracks: EmbeddedBrowserCapturedResource[] = recording ? [] : [
     { ...resource('buffer.mp4'), source: 'probe', resourceType: 'mse-stream', contentLength: 64 },
@@ -118,8 +180,8 @@ it.each([true, false])('keeps list state and opens an existing buffer session wi
   act(() => filter().props.onChange({ target: { value: 'clip' } }));
   act(() => select().props.onChange());
   act(() => details().props.onToggle({ currentTarget: { open: true } }));
-  for (let visit = 0; visit < 2; visit++) {
-    act(() => button(recording ? 'Buffer capture on' : 'Capture buffer').props.onClick());
+  for (const entry of [`View cache (${tracks.length})`, recording ? 'Buffer capture on' : 'Capture buffer']) {
+    act(() => button(entry).props.onClick());
     expect(button(recording ? 'Stop buffer capture' : 'Resume buffer capture')).toBeDefined();
     act(() => button('Back to resources').props.onClick());
     expect(button('Stop capture')).toBeDefined();
@@ -209,6 +271,30 @@ it('loads all readable M3U8 playlists in list order using each captured quality,
   ]);
   const { Toast } = await import('@douyinfe/semi-ui');
   expect(Toast.warning).toHaveBeenCalledWith(expect.stringContaining('missing.m3u8'));
+});
+
+it('opens the readable MPDs together and processes a single row independently of the selection', async () => {
+  const first = resource('first.mpd', 'manifest');
+  const second = resource('second.mpd', 'manifest');
+  const missing = resource('missing.mpd', 'manifest');
+  const analyze = vi.spyOn(manifests, 'analyzeMpdResource').mockImplementation(async item => {
+    if (item.id === missing.id) throw new Error('Unavailable');
+    const manifest = { baseUrl: item.url, protections: [], hasDrm: false, representations: [] };
+    return { manifest, plan: { ...manifest, headers: {}, manifestUrl: item.url } };
+  });
+  try {
+    const { onOpenMpdDownloadWorkspace } = await mount([first, second, missing], 'network');
+    act(() => button('Select all').props.onClick());
+    expect(button('Process selected').props.disabled).toBe(false);
+    await act(async () => { await button('Process selected').props.onClick(); });
+    expect(onOpenMpdDownloadWorkspace.mock.calls[0][0]).toEqual([first, second].map(item => expect.objectContaining({
+      resource: item, plan: expect.objectContaining({ manifestUrl: item.url }),
+    })));
+    const { Toast } = await import('@douyinfe/semi-ui');
+    expect(Toast.warning).toHaveBeenCalledWith(expect.stringContaining(missing.id));
+    await act(async () => { button('Process second.mpd').props.onClick({ preventDefault() {} }); });
+    expect(onOpenMpdDownloadWorkspace.mock.calls[1][0]).toEqual([expect.objectContaining({ resource: second })]);
+  } finally { analyze.mockRestore(); }
 });
 
 it('prevents mixed playlist and file processing and cancels pending navigation when the selection changes', async () => {
@@ -402,4 +488,23 @@ it('saves the clicked playlist with the captured quality without changing checke
     await act(async () => view.root.findByType(BrowserLibraryPicker).props.onConfirmLocal('/Downloads'));
     expect(save.mock.calls[1][0]).toEqual([other]);
   } finally { save.mockRestore(); }
+});
+
+it('groups resources, focuses a player on page click and processes only that player', async () => {
+  const movie = { ...resource('movie.mp4'), playerDocument: '1-0', playerId: 1 };
+  const ad = { ...resource('ad.mp4'), playerDocument: '1-0', playerId: 2 };
+  const shared = { ...resource('common.vtt', 'subtitle'), playerDocument: '1-0', playerId: 0 };
+  const api = await mount([movie, ad, shared], 'network', {}, 'player-filter');
+  const snapshot = { document: '1-0', players: [{ id: 1, label: 'Movie' }, { id: 2, label: 'Advertisement' }], picked: 0, pickRevision: 0 };
+  api.players(snapshot);
+  expect(view.root.findAllByProps({ role: 'group' }).map(group => group.findByProps({ className: 'resource-section-disclosure' }).children[0]))
+    .toEqual(['Movie', 'Advertisement', 'Shared / unassigned']);
+  api.players({ ...snapshot, picked: 1, pickRevision: 1 });
+  expect(view.root.findAllByType(EmbeddedBrowserResourceCard).map(card => card.props.resource.id)).toEqual([movie.id]);
+  act(() => button('Select all').props.onClick());
+  await act(async () => { await button('Process selected').props.onClick(); });
+  expect(api.onOpenMediaProcessing.mock.calls[0][0].map((item: EmbeddedBrowserCapturedResource) => item.id)).toEqual([movie.id]);
+  api.players({ ...snapshot, picked: 2, pickRevision: 2 });
+  expect(button('Process selected').props.disabled).toBe(true);
+  expect(view.root.findAllByType(EmbeddedBrowserResourceCard).map(card => card.props.resource.id)).toEqual([ad.id]);
 });

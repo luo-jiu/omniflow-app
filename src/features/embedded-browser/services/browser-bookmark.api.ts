@@ -26,6 +26,10 @@ export interface BrowserBookmarkMatchResult {
   bookmark?: BrowserBookmarkItem | null;
 }
 
+export function resolveBrowserBookmarkFavicon(item: BrowserBookmarkItem) {
+  return window.electronEmbeddedBrowser.resolveFavicon({ iconUrl: item.iconUrl || undefined, pageUrl: item.url || undefined });
+}
+
 export interface CreateBrowserBookmarkPayload {
   parentId?: number | null;
   kind: BrowserBookmarkKind;

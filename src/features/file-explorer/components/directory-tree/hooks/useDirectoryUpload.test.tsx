@@ -11,7 +11,7 @@ import { useDirectoryUpload } from './useDirectoryUpload';
 const mocks = vi.hoisted(() => ({
   runDirectUpload: vi.fn(),
   stageResources: vi.fn(),
-  toDroppedCandidate: vi.fn(),
+  collectDropped: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -31,10 +31,9 @@ vi.mock('@douyinfe/semi-ui', () => ({
 }));
 
 vi.mock('@/features/file-explorer/services/desktop-upload-picker.api', () => ({
-  isIgnoredSystemFilePath: () => false,
+  collectDroppedUploadCandidates: mocks.collectDropped,
   pickUploadFilesFromDesktop: vi.fn(),
   pickUploadFoldersFromDesktop: vi.fn(),
-  toDroppedUploadCandidate: mocks.toDroppedCandidate,
 }));
 
 vi.mock('@/features/file-explorer/services/external-browser-resource-upload.api', async (importOriginal) => ({
@@ -136,6 +135,31 @@ afterEach(() => {
 });
 
 describe('directory drop upload', () => {
+  it('does not present an upload confirmation in another workspace if folder enumeration finishes late', async () => {
+    let finish!: (files: UploadCandidateFile[]) => void;
+    mocks.collectDropped.mockReturnValueOnce(new Promise<UploadCandidateFile[]>(resolve => { finish = resolve; }));
+    const localFile = makeFile('/tmp/Album/photo.jpg');
+    const { actions } = mountUpload();
+    const pending = actions.handleExternalDropOnFolder(target, dropEvent([new File([], 'Album')]));
+    act(() => {
+      renderer?.unmount();
+      renderer = undefined;
+    });
+    finish([{ file: localFile, relativePath: 'Album/photo.jpg' }]);
+    await pending;
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+  });
+
+  it('leaves an empty folder drop out of the upload queue', async () => {
+    mocks.collectDropped.mockResolvedValueOnce([]);
+    const { actions } = mountUpload();
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([new File([], 'Empty')])));
+    expect(mocks.warning).toHaveBeenCalledOnce();
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+    expect(mocks.runDirectUpload).not.toHaveBeenCalled();
+  });
+
   it('retains a staged file on failed confirmation and uploads it once after switching storage', async () => {
     const staged: UploadCandidateFile = {
       cleanupPath: '/tmp/fixture-retry',
@@ -152,7 +176,7 @@ describe('directory drop upload', () => {
     mocks.stageResources.mockResolvedValueOnce([staged]);
     mocks.runDirectUpload.mockResolvedValueOnce({ id: 36, parentId: target.id, name: 'photo', ext: 'jpg' });
     const { actions } = mountUpload();
-    act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
 
     await vi.waitFor(() => expect(mocks.openUploadConfirm).toHaveBeenCalledOnce());
     const [props, check] = mocks.openUploadConfirm.mock.calls[0];
@@ -193,7 +217,7 @@ describe('directory drop upload', () => {
     mocks.ensureAvailable.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
     mocks.stageResources.mockResolvedValueOnce([staged]);
     const { actions } = mountUpload();
-    act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
     await vi.waitFor(() => expect(mocks.openUploadConfirm).toHaveBeenCalledOnce());
     const check = mocks.openUploadConfirm.mock.calls[0][1];
     const pending = check('fixture-provider');
@@ -220,7 +244,7 @@ describe('directory drop upload', () => {
     mocks.runDirectUpload.mockResolvedValueOnce(savedNode);
     const { actions, onUploadSuccess } = mountUpload();
 
-    act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl)));
 
     await vi.waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
     expect(mocks.stageResources).toHaveBeenCalledWith(expect.objectContaining({
@@ -240,13 +264,13 @@ describe('directory drop upload', () => {
 
   it('keeps the default local-file conflict policy and names a failed file and reason', async () => {
     const localFile = makeFile('/tmp/fixture-local/photo.jpg');
-    mocks.toDroppedCandidate.mockReturnValueOnce({ file: localFile, relativePath: localFile.name });
+    mocks.collectDropped.mockResolvedValueOnce([{ file: localFile, relativePath: localFile.name }]);
     mocks.runDirectUpload.mockRejectedValueOnce(
       new UploadSessionRequestError(409, 'upload session HTTP 409: 同一目录下已存在同名节点'),
     );
     const { actions, onUploadSuccess } = mountUpload();
 
-    act(() => actions.handleExternalDropOnFolder(target, dropEvent([localFile])));
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([localFile])));
 
     await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledOnce());
     expect(mocks.stageResources).not.toHaveBeenCalled();
@@ -260,13 +284,13 @@ describe('directory drop upload', () => {
 
   it('reports an unconfirmed commit without calling it a failed upload', async () => {
     const localFile = makeFile('/tmp/fixture-local/photo.jpg');
-    mocks.toDroppedCandidate.mockReturnValueOnce({ file: localFile, relativePath: localFile.name });
+    mocks.collectDropped.mockResolvedValueOnce([{ file: localFile, relativePath: localFile.name }]);
     mocks.runDirectUpload.mockRejectedValueOnce(
       new UploadCommitUnknownError('fixture-upload', 'fixture-operation', new Error('network error')),
     );
     const { actions, onUploadSuccess } = mountUpload();
 
-    act(() => actions.handleExternalDropOnFolder(target, dropEvent([localFile])));
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([localFile])));
 
     await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalledOnce());
     expect(mocks.error).not.toHaveBeenCalled();

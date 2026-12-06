@@ -95,6 +95,17 @@ export function openWorkspaceDownloadsOverlay(
   };
 }
 
+export function openBrowserBookmarkSavedOverlay(host: BrowserWorkspaceHost | undefined, props: OverlayPropsMap['browser-bookmark-saved']): OverlaySession<'browser-bookmark-saved'> {
+  if (!host) return openOverlaySession('browser-bookmark-saved', props);
+  const bridge = window.electronOverlay;
+  const id = crypto.randomUUID();
+  return {
+    result: bridge.openWorkspaceBookmarkSaved(host, id, props),
+    updateProps: next => bridge.updateWorkspaceBookmarkSaved(host, id, next),
+    cancel: () => bridge.cancelWorkspaceBookmarkSaved(host, id),
+  };
+}
+
 export function openBrowserSiteInfoOverlay(host: BrowserWorkspaceHost | undefined, props: OverlayPropsMap['browser-site-info']): OverlaySession<'browser-site-info'> {
   if (!host) return openOverlaySession('browser-site-info', props);
   const bridge = window.electronOverlay;

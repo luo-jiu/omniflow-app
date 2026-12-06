@@ -98,6 +98,11 @@ describe('workspace media file selection', () => {
     const streams = (outputPath: string) => JSON.parse(execFileSync(ffprobe!, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,sample_rate', '-of', 'json', outputPath], { encoding: 'utf8' })).streams
     const converted = await processWorkspaceMediaSelection({ operation: 'transcode', file: libVideo, outputFormat: 'mp3' }, context)
     expect(streams(converted.outputPath)).toEqual([{ codec_type: 'audio', codec_name: 'mp3', sample_rate: '24000' }])
+    const compressed = await processWorkspaceMediaSelection({ operation: 'compress', file: libVideo }, context)
+    expect(path.basename(compressed.outputPath)).toBe('movie-compressed.mp4')
+    expect(streams(compressed.outputPath)).toEqual([
+      { codec_type: 'video', codec_name: 'h264' }, { codec_type: 'audio', codec_name: 'aac', sample_rate: '24000' },
+    ])
     for (const source of [libAudio, captured]) {
       const output = await processWorkspaceMediaSelection({ operation: 'merge', video: libVideo, audio: source }, context)
       expect(streams(output.outputPath)).toEqual([

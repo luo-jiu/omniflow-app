@@ -25,7 +25,7 @@ export class MacLibraryKeyError extends Error {
 
 type NativeKeyAddon = {
   getOrCreatePublicKey: (scope: Buffer) => Promise<Buffer>;
-  signChallenge: (scope: Buffer, challenge: Buffer) => { result: Promise<Buffer>; cancel: () => void };
+  signChallenge: (scope: Buffer, challenge: Buffer, reason?: string) => { result: Promise<Buffer>; cancel: () => void };
 };
 
 const require = createRequire(import.meta.url);
@@ -73,11 +73,13 @@ export async function loadMacLibraryKey(scopeKey: string): Promise<{ publicKey: 
 }
 
 /** Signs only with an existing device key, after macOS affirms fresh local presence. */
-export async function signMacLibraryChallenge(scopeKey: string, challenge: Buffer, signal?: AbortSignal): Promise<string> {
+export async function signMacLibraryChallenge(scopeKey: string, challenge: Buffer, signal?: AbortSignal, reason?: string): Promise<string> {
   if (!Buffer.isBuffer(challenge) || challenge.length < 32 || challenge.length > 2048) throw new MacLibraryKeyError('invalid-input');
   if (signal?.aborted) throw new MacLibraryKeyError('authentication-cancelled');
   try {
-    const operation = loadAddon().signChallenge(keyScope(scopeKey), challenge);
+    const addon = loadAddon();
+    const scope = keyScope(scopeKey);
+    const operation = reason ? addon.signChallenge(scope, challenge, reason) : addon.signChallenge(scope, challenge);
     signal?.addEventListener('abort', operation.cancel, { once: true });
     try {
       const signature = await operation.result;

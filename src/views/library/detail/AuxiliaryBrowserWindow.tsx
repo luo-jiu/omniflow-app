@@ -38,6 +38,7 @@ type Props = {
   onNavigate: (id: string, url: string, bookmarkTitle?: string) => void;
   bookmarkBar: Omit<BrowserBookmarkBarProps, 'onOpen' | 'currentPage' | 'ownerDocument'>;
   onBookmark: BrowserToolbarActionsProps['onBookmark'];
+  onMoveBookmark: BrowserToolbarActionsProps['onMoveBookmark'];
   onSettings: (section?: 'cookies' | null, cookieUrl?: string) => void;
   onHistory: () => void;
   historyTabs: React.ReactNode;
@@ -48,7 +49,7 @@ type Props = {
 };
 
 export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, libraryId, rootNodeId, rail, openedTabs,
-  pendingFileOpen, onFileHandled, normalizeUrl, onNavigate, bookmarkBar, onBookmark, onHistory, onSettings, settings, historyTabs,
+  pendingFileOpen, onFileHandled, normalizeUrl, onNavigate, bookmarkBar, onBookmark, onMoveBookmark, onHistory, onSettings, settings, historyTabs,
   downloadPreferenceKey, onRevealDownload, onRefreshDirectory }: Props) {
   const { t } = useI18n();
   const host = React.useMemo(() => ({ windowId, libraryId }), [windowId, libraryId]);
@@ -98,11 +99,12 @@ export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, li
             siteInfo={tab?.url && <BrowserSiteInfoButton tabId={tab.id} url={tab.url} title={getBrowserContentTitle(tab)}
               host={host} onSettings={(section, cookieUrl) => onSettings(section ?? null, cookieUrl)} />}
             onSubmit={submit} onReload={() => ref.current?.reload()}>
-            <BrowserToolbarActions key={tab?.id} workspaceWindowId={windowId} tab={tab} bookmark={bookmark} onBookmark={onBookmark}
+            <BrowserToolbarActions key={tab?.id} host={host} tab={tab} bookmark={bookmark} onBookmark={onBookmark}
+              bookmarks={bookmarkBar.bookmarks} onMoveBookmark={onMoveBookmark}
               onDownloadButton={setDownloadButton} captureVisible={capture}
               onToggleCapture={() => setCapture(value => !value)} onHistory={onHistory} onSettings={() => onSettings()} />
           </BrowserNavigationBar>
-          {tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar}
+          {tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar} workspaceWindowId={windowId}
             ownerDocument={target.document} currentPage={{ url: input, title: getBrowserContentTitle(tab), iconSourceUrl: tab.iconSourceUrl }}
             onOpen={item => { if (item.url) submit(item.url, item.title); }} />}
           <BrowserCredentialBars key={`credentials:${tab?.id}`} tabId={tab?.id} />
@@ -120,8 +122,9 @@ export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, li
                 toolSession.send({ kind: 'hls-download', sources });
                 toolSession.setProcessingTab(tab?.id ?? null);
               }}
-              onOpenMpdDownloadWorkspace={(resource, manifest, plan) => {
-                toolSession.send({ kind: 'mpd-download', id: Date.now(), resource, manifest, plan });
+              onOpenMpdDownloadWorkspace={sources => {
+                if (!sources.length) return;
+                toolSession.send({ kind: 'mpd-download', sources });
                 toolSession.setProcessingTab(tab?.id ?? null);
               }}
               onOpenMediaProcessing={resources => {

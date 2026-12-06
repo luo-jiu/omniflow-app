@@ -24,6 +24,19 @@ async function readAccessResult<T>(result: Promise<T>): Promise<T> {
 
 export const libraryAccessApi = {
   canVerify: () => Boolean(window.electronLibraryAccess && window.electronWindow?.platform === 'darwin'),
+  async cliStatus(libraryId: number) {
+    const bridge = window.electronLibraryAccess;
+    if (!bridge) throw new Error('library-access-unavailable');
+    return readAccessResult(bridge.cliStatus(credentials(libraryId)));
+  },
+  async revokeCli(libraryId: number) {
+    const bridge = window.electronLibraryAccess;
+    if (!bridge) throw new Error('library-access-unavailable');
+    return readAccessResult(bridge.revokeCli(credentials(libraryId)));
+  },
+  onCliChanged(listener: (libraryId: number) => void) {
+    return window.electronLibraryAccess?.onCliChanged(listener);
+  },
   async status(libraryId: number, context?: LibraryAccessRequest['context']): Promise<LibraryAccessState> {
     const bridge = window.electronLibraryAccess;
     if (bridge) return readAccessResult(bridge.status(credentials(libraryId, context)));
@@ -45,6 +58,14 @@ export const libraryAccessApi = {
 libraryAccessApi.onRelock(libraryIds => {
   for (const libraryId of libraryIds) void suspendLibraryWorkspaceAccess(libraryId);
 });
-registerAuthSessionRuntime({ dispose: () => {
-  if (typeof window !== 'undefined') void window.electronLibraryAccess?.clear().catch(() => undefined);
-} });
+registerAuthSessionRuntime({
+  start() {
+    if (typeof window === 'undefined' || !libraryAccessApi.canVerify()) return;
+    const username = auth.getUsername();
+    const token = auth.getToken();
+    if (username && token) void window.electronLibraryAccess?.bindCliOwner({ username, token }).catch(() => undefined);
+  },
+  dispose() {
+    if (typeof window !== 'undefined') void window.electronLibraryAccess?.clear().catch(() => undefined);
+  },
+});

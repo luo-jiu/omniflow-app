@@ -1,468 +1,216 @@
-import { useI18n } from '@/shared/i18n/react';
 import React from 'react';
+import styled from 'styled-components';
+import { BookmarkDialog } from './BookmarkDialog';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { Input, Modal } from '@douyinfe/semi-ui';
-import { CompactSelect } from '@/components/ui/compact-select';
-import type { ContextMenuItem } from '@/components/ui/context-menu';
-import { getDocumentPopupContainer } from '@/utils/popup-container';
+import { ThemeButton, ThemeInput } from '@/components/ui/theme-foundation';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
+import {
+  getDefaultBookmarkTitle, getPersistableBookmarkIconUrl,
+} from '@/features/embedded-browser/bookmarks/tree';
 import {
   createBrowserBookmark, deleteBrowserBookmark, moveBrowserBookmark, updateBrowserBookmark,
   type BrowserBookmarkItem, type BrowserBookmarkKind,
 } from '@/features/embedded-browser/services/browser-bookmark.api';
-import {
-  buildBookmarkParentOptions, collectBookmarkFolderIds, getDefaultBookmarkTitle,
-  getPersistableBookmarkIconUrl, ROOT_BOOKMARK_PARENT_VALUE,
-} from '@/features/embedded-browser/bookmarks/tree';
-import { BookmarkManagerContent } from './layout-styles';
-import { BookmarkVisual } from './bookmark-visuals';
-import { getBookmarkManagerMeta } from './bookmark-visual-helpers';
+import { useI18n } from '@/shared/i18n/react';
 import type { BrowserBookmarkBarProps } from './BrowserBookmarkBar';
-import { BookmarkMenuPopup, type BookmarkMenuAnchor } from './BookmarkMenuPopup';
+import { BookmarkLocationPicker, BookmarkManagerDialog } from './BookmarkFolderBrowser';
+import { bookmarkFolderPath } from './bookmark-folder-navigation';
+import { BookmarkFolderIcon } from './bookmark-visuals';
+import { useBookmarkContextMenu, type BookmarkContextAction } from './useBookmarkContextMenu';
 
-type BookmarkEditDraft = {
+interface BookmarkEditDraft {
   item: BrowserBookmarkItem | null;
   kind: BrowserBookmarkKind;
   parentId: number | null;
   title: string;
   url: string;
   iconUrl: string;
-} | null;
+}
 
 interface Props extends Omit<BrowserBookmarkBarProps, 'onOpen'> {
-  context: { item: BrowserBookmarkItem | null; anchor: BookmarkMenuAnchor } | null;
+  context: { action: BookmarkContextAction; item: BrowserBookmarkItem | null } | null;
   onCloseContext: () => void;
 }
 
+const EditForm = styled.form`
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  font-size: 13px;
+  label { color: var(--app-text-secondary); }
+  input, button { min-height: 30px; }
+`;
+
+const LocationButton = styled(ThemeButton)`
+  min-width: 0;
+  justify-content: flex-start;
+  span.path {
+    flex: 1;
+    text-align: start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+`;
+
 export default function BrowserBookmarkManagement({ bookmarks, currentPage, ownerDocument, context,
-  onCloseContext, getDisplayIcon, invalidateDisplayIcon, faviconCacheOwnerKey, reloadBookmarks }: Props) {
+  onCloseContext, getDisplayIcon, observeIcon, invalidateDisplayIcon, faviconCacheOwnerKey,
+  workspaceWindowId, reloadBookmarks }: Props) {
   const { t } = useI18n();
   const { toast } = useBrowserWindowFeedback();
-  const getPopupContainer = React.useCallback(() => getDocumentPopupContainer(ownerDocument), [ownerDocument]);
-  const [bookmarkEditDraft, setBookmarkEditDraft] = React.useState<BookmarkEditDraft>(null);
-  const [bookmarkManagerOpen, setBookmarkManagerOpen] = React.useState(false);
-  const editing = Boolean(bookmarkEditDraft);
-  React.useEffect(() => {
-    if (!editing && !bookmarkManagerOpen) return;
-    // Semi's default Escape listener binds to the renderer document, including for portaled modals.
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== 'Escape') return;
-      event.stopPropagation();
-      if (editing) setBookmarkEditDraft(null);
-      else setBookmarkManagerOpen(false);
-    };
-    ownerDocument.addEventListener('keydown', handleEscape);
-    return () => ownerDocument.removeEventListener('keydown', handleEscape);
-  }, [bookmarkManagerOpen, editing, ownerDocument]);
-  const [collapsedBookmarkFolderIds, setCollapsedBookmarkFolderIds] = React.useState<number[]>([]);
-  const bookmarkFolderIds = React.useMemo(() => collectBookmarkFolderIds(bookmarks), [bookmarks]);
-  const bookmarkParentOptions = React.useMemo(
-    () => buildBookmarkParentOptions(bookmarks, bookmarkEditDraft?.item ?? null, t)
-      .map(option => ({ ...option, key: option.value })),
-    [bookmarkEditDraft?.item, bookmarks, t],
-  );
-  React.useEffect(() => {
-    setCollapsedBookmarkFolderIds((current) => current.filter((id) => bookmarkFolderIds.includes(id)));
-  }, [bookmarkFolderIds]);
+  const openContextMenu = useBookmarkContextMenu(workspaceWindowId);
+  const [draft, setDraft] = React.useState<BookmarkEditDraft | null>(null);
+  const [managerOpen, setManagerOpen] = React.useState(false);
+  const [pickingLocation, setPickingLocation] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const saveInFlight = React.useRef(false);
+  const fieldPrefix = React.useId();
 
-  const openBookmarkEdit = React.useCallback((item: BrowserBookmarkItem) => {
-    setBookmarkEditDraft({
-      item,
-      kind: item.kind,
-      parentId: item.parentId ?? null,
-      title: item.title || '',
-      url: item.url || '',
-      iconUrl: getPersistableBookmarkIconUrl(item.iconUrl),
-    });
+  const edit = React.useCallback((item: BrowserBookmarkItem) => {
+    setDraft({ item, kind: item.kind, parentId: item.parentId ?? null,
+      title: item.title, url: item.url || '', iconUrl: getPersistableBookmarkIconUrl(item.iconUrl) });
   }, []);
 
-  const openBookmarkCreate = React.useCallback((kind: BrowserBookmarkKind, parentId: number | null = null) => {
-    const activeUrl = currentPage.url;
-    if (parentId != null) {
-      setCollapsedBookmarkFolderIds((current) => current.filter((id) => id !== parentId));
-    }
-    setBookmarkEditDraft({
-      item: null,
-      kind,
-      parentId,
-      title: kind === 'url' && activeUrl ? getDefaultBookmarkTitle(activeUrl, currentPage.title) : '',
-      url: kind === 'url' ? activeUrl : '',
-      iconUrl: kind === 'url' && activeUrl ? getPersistableBookmarkIconUrl(currentPage.iconSourceUrl) : '',
-    });
+  const create = React.useCallback((kind: BrowserBookmarkKind, parentId: number | null) => {
+    const url = kind === 'url' ? currentPage.url : '';
+    setDraft({ item: null, kind, parentId, url,
+      title: url ? getDefaultBookmarkTitle(url, currentPage.title) : '',
+      iconUrl: url ? getPersistableBookmarkIconUrl(currentPage.iconSourceUrl) : '' });
   }, [currentPage]);
 
-  const saveBookmarkEditDraft = React.useCallback(async () => {
-    if (!bookmarkEditDraft) {
-      return;
-    }
-    const title = bookmarkEditDraft.title.trim();
-    if (!title) {
-      toast.warning(t('browser.bookmark.nameRequired'));
-      return;
-    }
-    const normalizedUrl = bookmarkEditDraft.url.trim();
-    const normalizedIconUrl = getPersistableBookmarkIconUrl(bookmarkEditDraft.iconUrl);
-    if (bookmarkEditDraft.kind === 'url' && !normalizedUrl) {
-      toast.warning(t('browser.bookmark.urlRequired'));
-      return;
-    }
-    const shouldInvalidateDisplayIcon = Boolean(
-      bookmarkEditDraft.kind === 'url'
-      && bookmarkEditDraft.item
-      && (
-        normalizedUrl !== String(bookmarkEditDraft.item.url || '').trim()
-        || normalizedIconUrl !== getPersistableBookmarkIconUrl(bookmarkEditDraft.item.iconUrl)
-      )
-    );
-    try {
-      if (bookmarkEditDraft.item) {
-        await updateBrowserBookmark(bookmarkEditDraft.item.id, {
-          title,
-          ...(bookmarkEditDraft.kind === 'url' ? { url: normalizedUrl } : {}),
-          iconUrl: normalizedIconUrl,
-        });
-        const currentParentId = bookmarkEditDraft.item.parentId ?? null;
-        if (bookmarkEditDraft.parentId !== currentParentId) {
-          await moveBrowserBookmark(bookmarkEditDraft.item.id, {
-            parentId: bookmarkEditDraft.parentId,
-          });
+  const runMenuAction = React.useCallback(async (
+    action: BookmarkContextAction, item: BrowserBookmarkItem | null, currentFolder: number | null,
+  ) => {
+    const parentId = item?.kind === 'folder' ? item.id : currentFolder;
+    switch (action) {
+      case 'edit':
+        if (item) edit(item);
+        break;
+      case 'add-bookmark': create('url', parentId); break;
+      case 'add-folder': create('folder', parentId); break;
+      case 'manage': setManagerOpen(true); break;
+      case 'delete':
+        if (!item) return;
+        try {
+          await deleteBrowserBookmark(item.id);
+          toast.success(t('browser.bookmark.deleted'));
+          await reloadBookmarks();
+        } catch {
+          toast.error(t('browser.bookmark.deleteFailed'));
         }
-        toast.success(t('browser.bookmark.updated'));
+        break;
+    }
+  }, [create, edit, reloadBookmarks, t, toast]);
+
+  const handledContext = React.useRef<Props['context']>(null);
+  React.useEffect(() => {
+    if (handledContext.current === context) return;
+    handledContext.current = context;
+    if (!context) return;
+    onCloseContext();
+    void runMenuAction(context.action, context.item, null);
+  }, [context, onCloseContext, runMenuAction]);
+
+  const save = async () => {
+    if (!draft || saveInFlight.current) return;
+    const { item, kind, parentId } = draft;
+    const title = draft.title.trim();
+    const url = draft.url.trim();
+    const iconUrl = getPersistableBookmarkIconUrl(draft.iconUrl);
+    if (!title || (kind === 'url' && !url)) {
+      toast.warning(t(!title ? 'browser.bookmark.nameRequired' : 'browser.bookmark.urlRequired'));
+      return;
+    }
+    saveInFlight.current = true;
+    setSaving(true);
+    let changed = false;
+    try {
+      if (item) {
+        const updateUrl = kind === 'url' && url !== item.url;
+        const updateIcon = kind === 'url' && iconUrl !== getPersistableBookmarkIconUrl(item.iconUrl);
+        if (title !== item.title || updateUrl || updateIcon) {
+          const updated = await updateBrowserBookmark(item.id, {
+            ...(title !== item.title && { title }), ...(updateUrl && { url }), ...(updateIcon && { iconUrl }),
+          });
+          changed = true;
+          // If moving fails, retry only the outstanding change.
+          setDraft(previous => previous && { ...previous, item: updated });
+          if (updateUrl || updateIcon) invalidateDisplayIcon(item.id);
+        }
+        if (parentId !== (item.parentId ?? null)) {
+          await moveBrowserBookmark(item.id, { parentId });
+          changed = true;
+        }
       } else {
-        await createBrowserBookmark({
-          parentId: bookmarkEditDraft.parentId,
-          kind: bookmarkEditDraft.kind,
-          title,
-          url: bookmarkEditDraft.kind === 'url' ? normalizedUrl : null,
-          iconUrl: normalizedIconUrl || null,
-        });
-        toast.success(bookmarkEditDraft.kind === 'folder' ? t('browser.bookmark.folderCreated') : t('browser.bookmark.created'));
+        await createBrowserBookmark({ parentId, kind, title, url: kind === 'url' ? url : null, iconUrl: iconUrl || null });
+        changed = true;
       }
-      if (shouldInvalidateDisplayIcon && bookmarkEditDraft.item) {
-        invalidateDisplayIcon(bookmarkEditDraft.item.id);
-      }
-      setBookmarkEditDraft(null);
-      await reloadBookmarks();
+      setDraft(null);
+      toast.success(t(item ? 'browser.bookmark.updated' : kind === 'folder' ? 'browser.bookmark.folderCreated' : 'browser.bookmark.created'));
     } catch {
       toast.error(t('browser.bookmark.saveFailed'));
-    }
-  }, [bookmarkEditDraft, invalidateDisplayIcon, reloadBookmarks, t, toast]);
-
-  const removeBookmark = React.useCallback(async (item: BrowserBookmarkItem) => {
-    try {
-      await deleteBrowserBookmark(item.id);
-      toast.success(t('browser.bookmark.deleted'));
-      await reloadBookmarks();
-    } catch {
-      toast.error(t('browser.bookmark.deleteFailed'));
-    }
-  }, [reloadBookmarks, t, toast]);
-
-  const buildBookmarkContextMenuItems = React.useCallback((item: BrowserBookmarkItem | null): ContextMenuItem[] => {
-    const items: ContextMenuItem[] = [];
-    if (item) {
-      items.push({
-        key: 'edit',
-        label: t('browser.bookmark.edit'),
-        icon: <OutlineIcon name="pencil" variant="rounded" inheritColor />,
-        onClick: () => openBookmarkEdit(item),
-      });
-      if (item.kind === 'folder') {
-        items.push({
-          key: 'new-url-inside',
-          label: t('browser.bookmark.add'),
-          icon: <OutlineIcon name="star" inheritColor />,
-          onClick: () => openBookmarkCreate('url', item.id),
-        });
-        items.push({
-          key: 'new-folder-inside',
-          label: t('browser.bookmark.addFolder'),
-          icon: <OutlineIcon name="folder-plus" variant="rounded" inheritColor />,
-          onClick: () => openBookmarkCreate('folder', item.id),
-        });
+    } finally {
+      try {
+        if (changed) await reloadBookmarks();
+      } finally {
+        saveInFlight.current = false;
+        setSaving(false);
       }
-      items.push({ key: 'divider-item', type: 'divider' });
-      items.push({
-        key: 'delete',
-        label: t('browser.bookmark.delete'),
-        icon: <OutlineIcon name="trash" variant="rounded" inheritColor />,
-        danger: true,
-        onClick: () => {
-          void removeBookmark(item);
-        },
-      });
-    } else {
-      items.push({
-        key: 'new-url',
-        label: t('browser.bookmark.add'),
-        icon: <OutlineIcon name="star" inheritColor />,
-        onClick: () => openBookmarkCreate('url'),
-      });
-      items.push({
-        key: 'new-folder',
-        label: t('browser.bookmark.addFolder'),
-        icon: <OutlineIcon name="folder-plus" variant="rounded" inheritColor />,
-        onClick: () => openBookmarkCreate('folder'),
-      });
-    }
-    items.push({ key: 'divider-manager', type: 'divider' });
-    items.push({
-      key: 'manager',
-      label: t('browser.bookmark.manage'),
-      icon: <OutlineIcon name="list" inheritColor />,
-      onClick: () => setBookmarkManagerOpen(true),
-    });
-    return items;
-  }, [openBookmarkCreate, openBookmarkEdit, removeBookmark, t]);
-
-  const toggleBookmarkFolderCollapsed = React.useCallback((folderId: number) => {
-    setCollapsedBookmarkFolderIds((current) => (
-      current.includes(folderId)
-        ? current.filter((id) => id !== folderId)
-        : [...current, folderId]
-    ));
-  }, []);
-
-  const expandAllBookmarkFolders = React.useCallback(() => {
-    setCollapsedBookmarkFolderIds([]);
-  }, []);
-
-  const collapseAllBookmarkFolders = React.useCallback(() => {
-    setCollapsedBookmarkFolderIds(bookmarkFolderIds);
-  }, [bookmarkFolderIds]);
-  const moveBookmarkInManager = async (
-    item: BrowserBookmarkItem,
-    siblings: BrowserBookmarkItem[],
-    index: number,
-    direction: 'up' | 'down',
-    parentId: number | null,
-  ) => {
-    const target = direction === 'up' ? siblings[index - 1] : siblings[index + 1];
-    if (!target) {
-      return;
-    }
-    try {
-      await moveBrowserBookmark(item.id, {
-        parentId,
-        beforeId: direction === 'up' ? target.id : null,
-        afterId: direction === 'down' ? target.id : null,
-      });
-      await reloadBookmarks();
-    } catch {
-      toast.error(t('browser.bookmark.moveFailed'));
     }
   };
 
-  const renderBookmarkManagerRows = (
-    items: BrowserBookmarkItem[],
-    depth = 0,
-    parentId: number | null = null,
-  ): React.ReactNode => {
-    if (!items.length && depth === 0) {
-      return <div className="bookmark-manager-empty">{t('browser.bookmark.empty')}</div>;
-    }
-    return items.map((item, index) => (
-      <React.Fragment key={item.id}>
-        <div className="bookmark-manager-row" style={{ paddingLeft: 8 + depth * 18 }}>
-          {item.kind === 'folder' ? (
-            <button
-              type="button"
-              className="bookmark-manager-disclosure"
-              aria-expanded={!collapsedBookmarkFolderIds.includes(item.id)}
-              onClick={() => toggleBookmarkFolderCollapsed(item.id)}
-              title={collapsedBookmarkFolderIds.includes(item.id) ? t('browser.bookmark.expandFolder') : t('browser.bookmark.collapseFolder')}
-            >
-              <span className={`bookmark-manager-disclosure-icon ${collapsedBookmarkFolderIds.includes(item.id) ? '' : 'expanded'}`}>
-                <OutlineIcon name="chevron-right" inheritColor />
-              </span>
-            </button>
-          ) : (
-            <span className="bookmark-manager-disclosure placeholder" aria-hidden="true" />
-          )}
-          <BookmarkVisual cacheOwnerKey={faviconCacheOwnerKey} displayIcon={getDisplayIcon(item)} item={item} expanded={!collapsedBookmarkFolderIds.includes(item.id)} />
-          <div className="bookmark-manager-body">
-            <span className="bookmark-manager-title" title={item.title || item.url || ''}>
-              {item.title || item.url || t('browser.bookmark.unnamed')}
-            </span>
-            <span className="bookmark-manager-meta" title={item.kind === 'folder' ? '' : item.url || ''}>
-              {getBookmarkManagerMeta(item)}
-            </span>
-          </div>
-          <span className="bookmark-manager-actions">
-            {item.kind === 'folder' ? (
-              <>
-                <button
-                  type="button"
-                  className="bookmark-manager-action"
-                  onClick={() => openBookmarkCreate('url', item.id)}
-                >
-                  {t('browser.bookmark.add')}
-                </button>
-                <button
-                  type="button"
-                  className="bookmark-manager-action"
-                  onClick={() => openBookmarkCreate('folder', item.id)}
-                >
-                  {t('browser.bookmark.addFolder')}
-                </button>
-              </>
-            ) : null}
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              disabled={index === 0}
-              onClick={() => {
-                void moveBookmarkInManager(item, items, index, 'up', parentId);
-              }}
-            >
-              {t('browser.bookmark.up')}
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              disabled={index >= items.length - 1}
-              onClick={() => {
-                void moveBookmarkInManager(item, items, index, 'down', parentId);
-              }}
-            >
-              {t('browser.bookmark.down')}
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              onClick={() => openBookmarkEdit(item)}
-            >
-              {t('browser.bookmark.edit')}
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action danger"
-              onClick={() => {
-                void removeBookmark(item);
-              }}
-            >
-              {t('browser.bookmark.delete')}
-            </button>
-          </span>
-        </div>
-        {item.children?.length && !collapsedBookmarkFolderIds.includes(item.id)
-          ? renderBookmarkManagerRows(item.children, depth + 1, item.id)
-          : null}
-      </React.Fragment>
-    ));
-  };
+  const parentId = draft?.parentId ?? null;
+  const location = React.useMemo(() => {
+    const trail = parentId === null ? [] : bookmarkFolderPath(bookmarks, parentId);
+    return [t('browser.bookmark.bar'), ...trail.map(folder => folder.title || t('browser.bookmark.unnamedFolder'))].join(' / ');
+  }, [bookmarks, parentId, t]);
+  const renderField = (field: 'title' | 'url' | 'iconUrl', label: string) => (
+    <React.Fragment key={field}>
+      <label htmlFor={fieldPrefix + field}>{label}</label>
+      <ThemeInput id={fieldPrefix + field} value={draft?.[field] ?? ''} data-bookmark-autofocus={field === 'title' ? true : undefined}
+        disabled={saving} onChange={event => {
+          const value = event.currentTarget.value;
+          setDraft(previous => previous && { ...previous, [field]: value });
+        }} />
+    </React.Fragment>
+  );
 
   return <>
-    {context && <BookmarkMenuPopup ownerDocument={ownerDocument} anchor={context.anchor}
-      items={buildBookmarkContextMenuItems(context.item)} onClose={onCloseContext} />}
-    <Modal
-      getPopupContainer={getPopupContainer}
-      closeOnEsc={false}
-      closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
-      title={
-        bookmarkEditDraft?.item
-          ? (bookmarkEditDraft.kind === 'folder' ? t('browser.bookmark.editFolder') : t('browser.bookmark.editBookmark'))
-          : (bookmarkEditDraft?.kind === 'folder' ? t('browser.bookmark.addFolder') : t('browser.bookmark.add'))
-      }
-      visible={Boolean(bookmarkEditDraft)}
-      onCancel={() => setBookmarkEditDraft(null)}
-      onOk={() => {
-        void saveBookmarkEditDraft();
-      }}
-      okText={t('browser.bookmark.save')}
-      cancelText={t('common.cancel')}
-    >
-      {bookmarkEditDraft ? (
-        <form
-          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveBookmarkEditDraft();
-          }}
-        >
-          <Input
-            value={bookmarkEditDraft.title}
-            placeholder={t('browser.bookmark.name')}
-            onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, title: value } : draft)}
-          />
-          <CompactSelect
-            getPopupContainer={getPopupContainer}
-            optionList={bookmarkParentOptions}
-            value={bookmarkEditDraft.parentId == null ? ROOT_BOOKMARK_PARENT_VALUE : String(bookmarkEditDraft.parentId)}
-            onChange={(value) => {
-              const nextValue = String(value);
-              setBookmarkEditDraft((draft) => draft ? {
-                ...draft,
-                parentId: nextValue === ROOT_BOOKMARK_PARENT_VALUE ? null : Number(nextValue),
-              } : draft);
-            }}
-          />
-          {bookmarkEditDraft.kind === 'url' ? (
-            <>
-              <Input
-                value={bookmarkEditDraft.url}
-                placeholder={t('browser.bookmark.url')}
-                onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, url: value } : draft)}
-              />
-              <Input
-                value={bookmarkEditDraft.iconUrl}
-                placeholder={t('browser.bookmark.icon')}
-                onChange={(value) => setBookmarkEditDraft((draft) => draft ? { ...draft, iconUrl: value } : draft)}
-              />
-            </>
-          ) : null}
-        </form>
-      ) : null}
-    </Modal>
-    <Modal
-      getPopupContainer={getPopupContainer}
-      closeOnEsc={false}
-      closeIcon={<OutlineIcon name="close" variant="rounded" inheritColor />}
-      title={t('browser.bookmark.manage')}
-      visible={bookmarkManagerOpen}
-      onCancel={() => setBookmarkManagerOpen(false)}
-      footer={null}
-      width={860}
-    >
-      <BookmarkManagerContent>
-        <div className="bookmark-manager-toolbar">
-          <div className="bookmark-manager-toolbar-actions">
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              onClick={() => openBookmarkCreate('url')}
-            >
-              {t('browser.bookmark.add')}
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              onClick={() => openBookmarkCreate('folder')}
-            >
-              {t('browser.bookmark.addFolder')}
-            </button>
-          </div>
-          <div className="bookmark-manager-toolbar-right">
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              onClick={expandAllBookmarkFolders}
-              disabled={!bookmarkFolderIds.length || collapsedBookmarkFolderIds.length === 0}
-            >
-              {t('browser.bookmark.expandAll')}
-            </button>
-            <button
-              type="button"
-              className="bookmark-manager-action"
-              onClick={collapseAllBookmarkFolders}
-              disabled={!bookmarkFolderIds.length || collapsedBookmarkFolderIds.length === bookmarkFolderIds.length}
-            >
-              {t('browser.bookmark.collapseAll')}
-            </button>
-          </div>
-        </div>
-        {renderBookmarkManagerRows(bookmarks)}
-      </BookmarkManagerContent>
-    </Modal>
+    {managerOpen && <BookmarkManagerDialog bookmarks={bookmarks} ownerDocument={ownerDocument}
+      faviconCacheOwnerKey={faviconCacheOwnerKey} observeIcon={observeIcon} getDisplayIcon={getDisplayIcon}
+      reloadBookmarks={reloadBookmarks} onClose={() => setManagerOpen(false)}
+      onEdit={edit} onCreate={create} onContextMenu={async (event, item, parentId) => {
+        const action = await openContextMenu(event, item, true);
+        if (action) await runMenuAction(action, item, parentId);
+      }} />}
+    {draft && <BookmarkDialog ownerDocument={ownerDocument} width={420} confirmLoading={saving}
+      title={t(draft.item ? (draft.kind === 'folder' ? 'browser.bookmark.editFolder' : 'browser.bookmark.editBookmark')
+        : (draft.kind === 'folder' ? 'browser.bookmark.addFolder' : 'browser.bookmark.add'))}
+      onCancel={() => { if (!saveInFlight.current) setDraft(null); }} onOk={save}
+      okText={t('browser.bookmark.save')}>
+      <EditForm onSubmit={event => { event.preventDefault(); void save(); }}>
+        {renderField('title', t('browser.bookmark.name'))}
+        {draft.kind === 'url' && <>
+          {renderField('url', t('browser.bookmark.url'))}
+          {renderField('iconUrl', t('browser.bookmark.icon'))}
+        </>}
+        <label htmlFor={fieldPrefix + 'location'}>{t('browser.bookmark.location')}</label>
+        <LocationButton id={fieldPrefix + 'location'} title={location} aria-haspopup="dialog" aria-describedby={fieldPrefix + 'path'}
+          disabled={saving} onClick={() => setPickingLocation(true)}>
+          <BookmarkFolderIcon expanded={false} />
+          <span id={fieldPrefix + 'path'} className="path">{location}</span>
+          <OutlineIcon name="chevron-right" inheritColor />
+        </LocationButton>
+        <button type="submit" hidden />
+      </EditForm>
+    </BookmarkDialog>}
+    {draft && pickingLocation && <BookmarkLocationPicker
+      bookmarks={bookmarks} ownerDocument={ownerDocument} initialParentId={draft.parentId}
+      excludeFolderId={draft.item?.kind === 'folder' ? draft.item.id : undefined}
+      onCancel={() => setPickingLocation(false)} onConfirm={parentId => {
+        setDraft(previous => previous && { ...previous, parentId });
+        setPickingLocation(false);
+      }} />}
   </>;
 }

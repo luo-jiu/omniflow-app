@@ -1,8 +1,10 @@
 import { API_CONFIG } from '@/config/api';
 import { auth } from '@/utils/auth';
 import { clearAuthSessionAndDisposeWorkspaces } from '@/service/auth-session-release';
+import { ApiResponseError, readApiErrorDetails } from '@/service/request/api-error';
+import { LIBRARY_ACCESS_RECHECK_EVENT } from '@/shared/library-access-lock';
 
-// 存储迁移 HTTP 客户端：6 端点的轻封装。
+// 存储迁移 HTTP 客户端。
 // 调用走 electronAPI.fetch（主进程，避免 CORS / Cookie 问题）。
 
 export interface MigrationTask {
@@ -58,6 +60,18 @@ export interface EnqueueMigrationResult {
   storageObjectIds: number[];
 }
 
+interface EnqueueMigrationBatchRequest {
+  libraryId: number;
+  rootNodeIds: number[];
+  targetProvider: string;
+}
+
+interface EnqueueMigrationBatchResult {
+  plannedObjects: number;
+  plannedBytes: number;
+  tasks: MigrationTask[];
+}
+
 export interface StorageDistributionEntry {
   provider: string;
   fileCount: number;
@@ -95,24 +109,11 @@ interface DryRunEnvelope<T> {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-function buildHeaders(): Record<string, string> {
-  const token = auth.getToken();
-  const username = auth.getUsername();
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(username ? { username } : {}),
-  };
-}
-
 function unwrapData<T>(envelope: unknown): T {
   if (!isObject(envelope)) {
     throw new Error('migration response invalid');
   }
   const wrapped = envelope as ApiEnvelope<T>;
-  if (wrapped.success === false) {
-    throw new Error(String(wrapped.message ?? 'migration request failed'));
-  }
   if (wrapped.data === undefined) {
     return envelope as T;
   }
@@ -126,27 +127,33 @@ function unwrapData<T>(envelope: unknown): T {
 
 async function requestJson<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
   const url = `${API_CONFIG.BASE_URL}${path}`;
+  const token = auth.getToken();
+  const username = auth.getUsername();
   const res = (await window.electronAPI.fetch(url, {
     method: init.method,
-    headers: buildHeaders(),
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(username ? { username } : {}),
+    },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })) as IpcHttpResponse;
 
   const status = Number(res?.status ?? 0);
-  if (status === 401) {
+  const details = readApiErrorDetails(res?.body);
+  if (status === 401 || details.code === 'A00200') {
     await clearAuthSessionAndDisposeWorkspaces({
       reason: `migration auth expired ${path}`,
       redirectToLogin: true,
+      expectedSession: { token, username },
     });
-    throw new Error(`登录状态已失效 (${path})`);
+  }
+  if (status === 423 && details.code === 'LIBRARY_LOCKED') window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
+  if (status >= 400 || (details.code !== undefined && details.code !== '0') || (isObject(res?.body) && res.body.success === false)) {
+    throw new ApiResponseError(details.message || `migration request failed (${path})`, status, details.code, details);
   }
   if (status === 204) {
     return undefined as unknown as T;
-  }
-  if (status >= 400) {
-    const body = res?.body as unknown;
-    const msg = isObject(body) ? String((body as ApiEnvelope<T>).message ?? '') : '';
-    throw new Error(`migration HTTP ${status}: ${msg || path}`);
   }
   return unwrapData<T>(res?.body);
 }
@@ -162,13 +169,31 @@ export async function enqueueMigration(
   });
 }
 
+export async function enqueueMigrationBatch(req: EnqueueMigrationBatchRequest): Promise<EnqueueMigrationBatchResult> {
+  const result = await requestJson<EnqueueMigrationBatchResult>('/v1/migration/tasks/batch', {
+    method: 'POST', body: req,
+  });
+  const requestedRoots = new Set(req.rootNodeIds);
+  if (!Number.isSafeInteger(result?.plannedObjects) || result.plannedObjects < 0
+    || !Number.isSafeInteger(result.plannedBytes) || result.plannedBytes < 0 || !Array.isArray(result.tasks)
+    || (result.plannedObjects > 0) !== (result.tasks.length > 0)
+    || result.tasks.some(task => !task?.id || task.libraryId !== req.libraryId
+      || task.targetProvider !== req.targetProvider || !requestedRoots.has(task.rootNodeId))) {
+    throw new Error('invalid migration batch receipt');
+  }
+  return result;
+}
+
 export async function listMigrationTasks(params: {
   libraryId?: number;
   status?: string[];
   limit?: number;
 }): Promise<MigrationTask[]> {
   const search = new URLSearchParams();
-  if (params.libraryId && params.libraryId > 0) search.set('libraryId', String(params.libraryId));
+  if (params.libraryId !== undefined) {
+    if (!Number.isSafeInteger(params.libraryId) || params.libraryId <= 0) throw new Error('invalid migration library ID');
+    search.set('libraryId', String(params.libraryId));
+  }
   if (params.status && params.status.length > 0) search.set('status', params.status.join(','));
   if (params.limit && params.limit > 0) search.set('limit', String(params.limit));
   const qs = search.toString();
@@ -176,7 +201,10 @@ export async function listMigrationTasks(params: {
     `/v1/migration/tasks${qs ? `?${qs}` : ''}`,
     { method: 'GET' },
   );
-  return Array.isArray(res?.tasks) ? res.tasks : [];
+  if (!Array.isArray(res?.tasks) || res.tasks.some(task => !task?.id || (params.libraryId !== undefined && task.libraryId !== params.libraryId))) {
+    throw new Error('migration task list invalid');
+  }
+  return res.tasks;
 }
 
 export async function getMigrationTask(taskId: string): Promise<MigrationTask> {
