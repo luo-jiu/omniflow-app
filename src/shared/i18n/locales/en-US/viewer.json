@@ -182,5 +182,20 @@
   "viewer.text.writeConflict": "The file changed elsewhere. Your draft is still available. Review the latest version before saving.",
   "viewer.text.writeContextChanged": "The file or account changed. The save was canceled.",
   "viewer.text.writeIdentityChanged": "The file changed. Reopen it before saving.",
-  "viewer.text.writeRevisionMissing": "The file version is missing. Reload the file before saving."
+  "viewer.text.writeRevisionMissing": "The file version is missing. Reload the file before saving.",
+  "viewer.video.subtitles": "Subtitles",
+  "viewer.video.showSubtitles": "Show subtitles",
+  "viewer.video.loadSubtitles": "Load subtitles",
+  "viewer.video.clearSubtitles": "Clear subtitles",
+  "viewer.video.subtitleTrack": "Subtitle file",
+  "viewer.video.noSubtitle": "No subtitles loaded",
+  "viewer.video.fontSize": "Font size",
+  "viewer.video.bottomOffset": "Bottom offset",
+  "viewer.video.cueCount": "{count, plural, one {# subtitle cue} other {# subtitle cues}}",
+  "viewer.video.invalidSubtitle": "No valid timestamps were found in this subtitle file.",
+  "viewer.video.librarySubtitleFailed": "Could not load the library subtitles. Try again or choose another track.",
+  "viewer.video.localSubtitleFailed": "Could not read the subtitle file. Select it again.",
+  "viewer.video.exitFullscreenForSubtitles": "Exit full screen and show subtitle panel",
+  "viewer.video.hideSubtitlePanel": "Hide subtitle panel",
+  "viewer.video.showSubtitlePanel": "Show subtitle panel"
 }

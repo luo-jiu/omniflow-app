@@ -553,7 +553,7 @@ it('extracts only the requested track from the checked file independently of the
 
 
 it('keeps an unfinished format draft on an otherwise empty resource page until the field is cleared', async () => {
-  const session = new ToolSession('format-draft', 7, 'owner');
+  const session = new ToolSession('format-draft', 7);
   vi.stubGlobal('window', new EventTarget());
   await act(async () => {
     view = TestRenderer.create(<ToolSessionContext.Provider value={session}>

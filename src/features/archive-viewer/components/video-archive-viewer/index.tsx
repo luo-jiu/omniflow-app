@@ -3,7 +3,6 @@ import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
-  getChildrenByNodeId,
   getFileLink,
   renameNode,
   type ArchiveCardDTO,
@@ -39,17 +38,10 @@ import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import type {
-  FileViewerSubtitleSource,
   FileViewerVideoPlaylist,
   FileViewerVideoPlaylistItem,
 } from '@/contexts/file-viewer.context';
-import {
-  buildVideoSubtitleSources,
-  normalizeVideoArchiveMatchName,
-  VIDEO_ARCHIVE_EMPTY_SIDECARS,
-  type VideoArchiveChildNode,
-  type VideoArchiveSidecarIndex,
-} from './video-archive-sidecars';
+import { loadVideoPlaylistItemSubtitleSources } from '@/features/file-viewer/services/video-subtitle-sources';
 import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
 import { CollectionDiscCover, CollectionPreviewCover } from './collection-preview-cover';
 import type { CollectionPreviewTile } from './collection-preview-tiles';
@@ -70,7 +62,6 @@ interface VideoArchiveCard {
   coverNodeId: number | null;
   coverUrl: string | null;
   videoPreviewUrl: string | null;
-  subtitleCount: number;
   durationSeconds?: number;
   resumePositionSeconds?: number;
   playbackProgressUpdatedAt?: string;
@@ -98,25 +89,16 @@ function normalizeVideoArchiveCardKind(input?: string | null): VideoArchiveCard[
   return String(input || '').trim().toLowerCase() === 'collection' ? 'collection' : 'media';
 }
 
-function mapVideoArchiveCards(
-  items: ArchiveCardDTO[],
-  sidecarIndex: VideoArchiveSidecarIndex,
-): VideoArchiveCard[] {
+function mapVideoArchiveCards(items: ArchiveCardDTO[]): VideoArchiveCard[] {
   return items.map((item) => {
     const cardId = Number(item.id);
     const cardKind = normalizeVideoArchiveCardKind(item.cardKind);
     const mediaNodeId = Number.isFinite(Number(item.mediaNodeId)) && Number(item.mediaNodeId) > 0
       ? Number(item.mediaNodeId)
       : cardKind === 'collection' ? 0 : cardId;
-    const matchName = normalizeVideoArchiveMatchName(item.name);
     const explicitCoverNodeId = Number.isFinite(Number(item.coverNodeId)) && Number(item.coverNodeId) > 0
       ? Number(item.coverNodeId)
       : null;
-    const sidecarCoverNodeId = matchName ? sidecarIndex.coverNodeIdByName.get(matchName) ?? null : null;
-    const subtitleCount = Math.max(
-      Number(item.subtitleCount ?? 0),
-      matchName ? sidecarIndex.subtitlesByName.get(matchName)?.length ?? 0 : 0,
-    );
     const durationSeconds = Number(item.durationSeconds);
     const resumePositionSeconds = Number(item.resumePositionSeconds);
     return {
@@ -125,10 +107,9 @@ function mapVideoArchiveCards(
       title: String(item.name || ''),
       sortOrder: Number(item.sortOrder ?? 0),
       cardKind,
-      coverNodeId: explicitCoverNodeId || sidecarCoverNodeId,
+      coverNodeId: explicitCoverNodeId,
       coverUrl: null,
       videoPreviewUrl: null,
-      subtitleCount,
       durationSeconds: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : undefined,
       resumePositionSeconds: Number.isFinite(resumePositionSeconds) && resumePositionSeconds >= 2 ? resumePositionSeconds : undefined,
       playbackProgressUpdatedAt: item.playbackProgressUpdatedAt,
@@ -156,7 +137,7 @@ function resolveArchivePageNextOffset(page: ArchiveCardsPageResult, fallbackOffs
 }
 
 function sortCollectionMediaCards(items: ArchiveCardDTO[]): VideoArchiveCard[] {
-  return mapVideoArchiveCards(items, VIDEO_ARCHIVE_EMPTY_SIDECARS)
+  return mapVideoArchiveCards(items)
     .filter(card => card.cardKind === 'media' && card.mediaNodeId > 0)
     .sort((left, right) => left.sortOrder - right.sortOrder || left.id - right.id);
 }
@@ -229,34 +210,17 @@ async function resolveCollectionPreviewTiles(
   });
 }
 
-function buildSameLevelSubtitleSources(
+function toVideoPlaylistItem(
   card: VideoArchiveCard,
-  sidecarIndex: VideoArchiveSidecarIndex,
-  libraryId: number,
-): FileViewerSubtitleSource[] | undefined {
-  if ((card.subtitleCount || 0) <= 0) return undefined;
-  const matchName = normalizeVideoArchiveMatchName(card.title);
-  const sidecars = matchName ? sidecarIndex.subtitlesByName.get(matchName) ?? [] : [];
-  const sources = buildVideoSubtitleSources(sidecars, libraryId);
-  return sources.length > 0 ? sources : undefined;
-}
-
-function buildCollectionPlaylistItem(
-  card: VideoArchiveCard,
-  sidecarIndex: VideoArchiveSidecarIndex,
   libraryId: number,
 ): FileViewerVideoPlaylistItem {
-  const subtitleCardNodeId = (card.subtitleCount || 0) > 0 && card.mediaNodeId && card.mediaNodeId !== card.id
-    ? card.id
-    : null;
   return {
     nodeId: card.mediaNodeId || card.id,
     libraryId,
     title: card.title,
     sortOrder: card.sortOrder,
     durationSeconds: card.durationSeconds ?? null,
-    subtitleCardNodeId,
-    subtitleSources: subtitleCardNodeId ? undefined : buildSameLevelSubtitleSources(card, sidecarIndex, libraryId),
+    subtitleCardNodeId: card.mediaNodeId > 0 && card.mediaNodeId !== card.id ? card.id : null,
   };
 }
 
@@ -660,7 +624,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       });
       if (requestId !== requestIdRef.current) return;
 
-      const rawCards = mapVideoArchiveCards(page.items, VIDEO_ARCHIVE_EMPTY_SIDECARS);
+      const rawCards = mapVideoArchiveCards(page.items);
       const cardsWithCover = await resolveCardCoverUrls(rawCards);
       if (requestId !== requestIdRef.current) return;
 
@@ -678,7 +642,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             ...card,
             coverUrl: card.coverUrl || existing.coverUrl,
             videoPreviewUrl: card.videoPreviewUrl || existing.videoPreviewUrl,
-            subtitleCount: Math.max(card.subtitleCount || 0, existing.subtitleCount || 0),
             durationSeconds: card.durationSeconds || existing.durationSeconds,
             cardKind: card.cardKind || existing.cardKind,
           });
@@ -712,55 +675,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     void loadPage(nextOffset, true);
   }, [hasMore, listLoading, loadingMore, loadPage, nextOffset]);
 
-  const loadCardSubtitleSourcesWithIndex = useCallback(async (
-    card: VideoArchiveCard,
-    sidecarIndex: VideoArchiveSidecarIndex,
-  ): Promise<FileViewerSubtitleSource[]> => {
-    if (!libraryId) return [];
-    if (card.cardKind === 'collection') return [];
-    if ((card.subtitleCount || 0) <= 0) return [];
-
-    if (card.mediaNodeId && card.mediaNodeId !== card.id) {
-      try {
-        const children = (await getChildrenByNodeId(card.id, libraryId)) as VideoArchiveChildNode[];
-        return buildVideoSubtitleSources(children, libraryId);
-      } catch (error) {
-        runtimeLogger.warn('加载视频单元字幕失败:', error);
-        return [];
-      }
-    }
-
-    try {
-      const matchName = normalizeVideoArchiveMatchName(card.title);
-      const sidecars = matchName ? sidecarIndex.subtitlesByName.get(matchName) ?? [] : [];
-      return buildVideoSubtitleSources(sidecars, libraryId);
-    } catch (error) {
-      runtimeLogger.warn('加载历史视频同名字幕失败:', error);
-      return [];
-    }
-  }, [libraryId]);
-
-  const loadCardSubtitleSources = useCallback(async (
-    card: VideoArchiveCard,
-  ): Promise<FileViewerSubtitleSource[]> => {
-    return loadCardSubtitleSourcesWithIndex(card, VIDEO_ARCHIVE_EMPTY_SIDECARS);
-  }, [loadCardSubtitleSourcesWithIndex]);
-
-  const loadPlaylistItemSubtitleSources = useCallback(async (
-    item: FileViewerVideoPlaylistItem,
-  ): Promise<FileViewerSubtitleSource[]> => {
-    if (item.subtitleSources) return item.subtitleSources;
-    if (!item.subtitleCardNodeId) return [];
-
-    try {
-      const children = (await getChildrenByNodeId(item.subtitleCardNodeId, item.libraryId)) as VideoArchiveChildNode[];
-      return buildVideoSubtitleSources(children, item.libraryId);
-    } catch (error) {
-      runtimeLogger.warn('加载合集首播字幕失败:', error);
-      return [];
-    }
-  }, []);
-
   const buildCollectionPlaylist = useCallback(async (
     collectionCard: VideoArchiveCard,
   ): Promise<{
@@ -773,10 +687,10 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     if (!firstPage) return null;
     const { page, mediaCards } = firstPage;
 
-    const items = mediaCards.map(card => buildCollectionPlaylistItem(card, VIDEO_ARCHIVE_EMPTY_SIDECARS, libraryId));
+    const items = mediaCards.map(card => toVideoPlaylistItem(card, libraryId));
     const firstItem = items[0];
     if (!firstItem) return null;
-    const firstSubtitleSources = await loadPlaylistItemSubtitleSources(firstItem);
+    const firstSubtitleSources = await loadVideoPlaylistItemSubtitleSources(firstItem);
     const playlistItems = firstSubtitleSources.length > 0
       ? items.map(item => (
         item.nodeId === firstItem.nodeId && item.libraryId === firstItem.libraryId
@@ -802,7 +716,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       },
       firstItem: firstItemWithSubtitles,
     };
-  }, [libraryId, loadPlaylistItemSubtitleSources]);
+  }, [libraryId]);
 
   const handleOpenCard = useCallback(async (card: VideoArchiveCard) => {
     setInlinePreviewCardId(null);
@@ -852,17 +766,20 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       return;
     }
     try {
-      const nextUrl = await getFileLink(card.mediaNodeId || card.id, libraryId, LINK_EXPIRY_MINUTES);
+      const media = toVideoPlaylistItem(card, libraryId);
+      const [nextUrl, videoSubtitleSources] = await Promise.all([
+        getFileLink(media.nodeId, libraryId, LINK_EXPIRY_MINUTES),
+        loadVideoPlaylistItemSubtitleSources(media),
+      ]);
       if (!nextUrl) {
         Toast.error(translate('archive.video.linkMissing'));
         return;
       }
-      const videoSubtitleSources = await loadCardSubtitleSources(card);
       setFileUrl(
         nextUrl,
         card.title,
         'video',
-        card.mediaNodeId || card.id,
+        media.nodeId,
         {
           tabTypeLabel: 'VIDEO',
           returnTarget: {
@@ -885,7 +802,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     folderNodeId,
     buildCollectionPlaylist,
     libraryId,
-    loadCardSubtitleSources,
     setFileUrl,
     translate,
   ]);

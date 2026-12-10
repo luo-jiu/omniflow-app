@@ -30,6 +30,8 @@ export const ImageViewerWrapper = styled.div`
   .image-container {
     position: relative;
     flex: 1;
+    min-height: 0;
+    container-type: size;
     width: 100%;
     height: 100%;
     display: flex;
@@ -42,14 +44,15 @@ export const ImageViewerWrapper = styled.div`
 
   .viewer-image {
     display: block;
-    max-width: none;
-    max-height: none;
+    flex: none;
+    max-width: 100%;
+    max-height: 100%;
+    height: auto;
     user-select: none;
     pointer-events: none;
     box-shadow: none;
     border-radius: calc(var(--app-radius-small) / var(--preview-image-scale, 1));
     transform-origin: center center;
-    will-change: transform;
   }
 
   &[data-cropping] .viewer-image {

@@ -1,6 +1,9 @@
 import React from 'react';
-import { Button, Empty, Switch } from '@douyinfe/semi-ui';
-import { IconUpload } from '@douyinfe/semi-icons';
+import { Button, Switch } from '@douyinfe/semi-ui';
+import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
+import { CompactSelect } from '@/components/ui/compact-select';
+import OutlineIcon from '@/components/ui/outline-icon';
+import { useI18n } from '@/shared/i18n/react';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import type { TimedTextCue } from '@/features/file-viewer/timed-text/subtitle';
 import {
@@ -13,6 +16,7 @@ import {
 interface VideoSubtitlePanelProps {
   activeSubtitleCue: TimedTextCue | null;
   clearSubtitle: () => void;
+  commitSubtitleAppearance: () => void;
   librarySubtitleSources: FileViewerSubtitleSource[];
   loadLibrarySubtitle: (source: FileViewerSubtitleSource) => void;
   loadedSubtitleSourceId: string | null;
@@ -31,6 +35,7 @@ interface VideoSubtitlePanelProps {
 const VideoSubtitlePanel: React.FC<VideoSubtitlePanelProps> = ({
   activeSubtitleCue,
   clearSubtitle,
+  commitSubtitleAppearance,
   librarySubtitleSources,
   loadLibrarySubtitle,
   loadedSubtitleSourceId,
@@ -44,107 +49,74 @@ const VideoSubtitlePanel: React.FC<VideoSubtitlePanelProps> = ({
   subtitleError,
   subtitleFileName,
   subtitleFontSize,
-}) => (
-  <div className="console-section">
-    <div className="section-header">
-      <span className="section-title">字幕</span>
-      <Switch checked={subtitleEnabled} disabled={subtitleCues.length === 0} onChange={setSubtitleEnabled} />
-    </div>
-    <div className="section-actions">
-      <Button icon={<IconUpload />} onClick={openSubtitlePicker}>
-        加载字幕
-      </Button>
-      <Button disabled={subtitleCues.length === 0} onClick={clearSubtitle}>
-        清除字幕
-      </Button>
-    </div>
-    <div className="info-card">
-      <span className="info-label">当前文件</span>
-      <span className="info-value">{subtitleFileName || '未加载字幕文件'}</span>
-    </div>
-    {librarySubtitleSources.length > 0 && (
-      <div className="subtitle-source-list">
-        <div className="subtitle-source-title">
-          <span>库内字幕</span>
-          <strong>{librarySubtitleSources.length}</strong>
-        </div>
-        {librarySubtitleSources.map(source => (
-          <button
-            key={source.id}
-            type="button"
-            className={`subtitle-source-item ${loadedSubtitleSourceId === source.id ? 'active' : ''}`}
-            aria-pressed={loadedSubtitleSourceId === source.id}
-            title={source.fileName}
-            onClick={() => loadLibrarySubtitle(source)}
-          >
-            <span>{source.fileName}</span>
-          </button>
-        ))}
+}) => {
+  const { t } = useI18n();
+  const hasCues = subtitleCues.length > 0;
+  const localFileSelected = Boolean(subtitleFileName && !loadedSubtitleSourceId);
+  const options = React.useMemo(() => {
+    const tracks = librarySubtitleSources.map(source => ({ value: source.id, label: source.fileName }));
+    if (localFileSelected) tracks.unshift({ value: 'local', label: subtitleFileName });
+    return tracks;
+  }, [librarySubtitleSources, localFileSelected, subtitleFileName]);
+
+  return (
+    <section className="subtitle-settings" aria-label={t('viewer.video.subtitles')}>
+      <div className="subtitle-heading">
+        <h2>{t('viewer.video.subtitles')}</h2>
+        <Switch size="small" aria-label={t('viewer.video.showSubtitles')}
+          checked={subtitleEnabled} disabled={!hasCues} onChange={setSubtitleEnabled} />
       </div>
-    )}
-    {subtitleError && (
-      <div className="inline-alert error">{subtitleError}</div>
-    )}
-    {!subtitleError && subtitleCues.length > 0 && (
-      <>
-        <div className="info-grid">
-          <div className="info-card">
-            <span className="info-label">字幕片段</span>
-            <span className="info-value">{subtitleCues.length}</span>
-          </div>
-          <div className="info-card">
-            <span className="info-label">当前状态</span>
-            <span className="info-value">{activeSubtitleCue ? '跟随播放中' : '等待下一句'}</span>
-          </div>
-        </div>
-        <label className="slider-field">
-          <span>字号</span>
-          <div className="slider-row">
-            <input
-              type="range"
-              min={String(MIN_SUBTITLE_FONT_SIZE)}
-              max={String(MAX_SUBTITLE_FONT_SIZE)}
-              step="1"
-              value={subtitleFontSize}
-              onChange={event => setSubtitleFontSize(Number(event.target.value))}
-            />
-            <strong>{subtitleFontSize}px</strong>
-          </div>
-        </label>
-        <label className="slider-field">
-          <span>底部位置</span>
-          <div className="slider-row">
-            <input
-              type="range"
-              min={String(MIN_SUBTITLE_BOTTOM_OFFSET)}
-              max={String(MAX_SUBTITLE_BOTTOM_OFFSET)}
-              step="2"
-              value={subtitleBottomOffset}
-              onChange={event => setSubtitleBottomOffset(Number(event.target.value))}
-            />
-            <strong>{subtitleBottomOffset}px</strong>
-          </div>
-        </label>
-        <div className="subtitle-preview">
-          {activeSubtitleCue ? (
-            activeSubtitleCue.lines.map((line, index) => (
-              <span key={`${activeSubtitleCue.id}-preview-${index}`}>{line}</span>
-            ))
-          ) : (
-            <span>字幕已加载，播放到对应时间点后会固定显示在主画面底部。</span>
-          )}
-        </div>
-      </>
-    )}
-    {!subtitleError && subtitleCues.length === 0 && (
-      <div className="console-empty">
-        <Empty
-          title="还没有字幕"
-          description="先加载一个 .srt 或 .vtt 文件，字幕会固定显示在视频主内容区域。"
-        />
+      <div className="subtitle-actions">
+        <Button icon={<OutlineIcon variant="rounded" name="upload" inheritColor />} onClick={openSubtitlePicker}>
+          {t('viewer.video.loadSubtitles')}
+        </Button>
+        <Button icon={<OutlineIcon variant="rounded" name="broom" inheritColor />}
+          disabled={!hasCues && !subtitleError} onClick={clearSubtitle}>
+          {t('viewer.video.clearSubtitles')}
+        </Button>
       </div>
-    )}
-  </div>
-);
+      <CompactSelect
+        aria-label={t('viewer.video.subtitleTrack')}
+        placeholder={t('viewer.video.noSubtitle')}
+        disabled={!options.length}
+        optionList={options}
+        value={localFileSelected ? 'local' : loadedSubtitleSourceId ?? ''}
+        onChange={value => {
+          const source = librarySubtitleSources.find(item => item.id === value);
+          if (source) loadLibrarySubtitle(source);
+        }}
+      />
+      {subtitleError && <div role="alert" className="subtitle-error">{subtitleError}</div>}
+      {hasCues && (
+        <>
+          <div className="subtitle-adjustments" onPointerUp={commitSubtitleAppearance}
+            onKeyUp={commitSubtitleAppearance} onBlur={commitSubtitleAppearance}>
+            <label>
+              <span>{t('viewer.video.fontSize')}</span>
+              <AdjustmentSlider min={MIN_SUBTITLE_FONT_SIZE} max={MAX_SUBTITLE_FONT_SIZE} step={1}
+                aria-label={t('viewer.video.fontSize')} aria-valuetext={`${subtitleFontSize}px`}
+                value={subtitleFontSize} onChange={event => setSubtitleFontSize(event.currentTarget.valueAsNumber)} />
+              <span className="subtitle-value">{subtitleFontSize}px</span>
+            </label>
+            <label>
+              <span>{t('viewer.video.bottomOffset')}</span>
+              <AdjustmentSlider min={MIN_SUBTITLE_BOTTOM_OFFSET} max={MAX_SUBTITLE_BOTTOM_OFFSET} step={2}
+                aria-label={t('viewer.video.bottomOffset')} aria-valuetext={`${subtitleBottomOffset}px`}
+                value={subtitleBottomOffset} onChange={event => setSubtitleBottomOffset(event.currentTarget.valueAsNumber)} />
+              <span className="subtitle-value">{subtitleBottomOffset}px</span>
+            </label>
+          </div>
+          <div className="subtitle-preview">
+            <span className="subtitle-cue-count" title={t('viewer.video.cueCount', { count: subtitleCues.length })}
+              aria-label={t('viewer.video.cueCount', { count: subtitleCues.length })}>
+              {subtitleCues.length}
+            </span>
+            <div className="subtitle-preview-lines">{activeSubtitleCue?.lines.join('\n')}</div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+};
 
 export default VideoSubtitlePanel;

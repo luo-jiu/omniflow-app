@@ -40,6 +40,8 @@ import {
 import { isDisposingLibraryWorkspace } from '@/features/workspace-resource-release';
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
+import { loadSameNameVideoSubtitleSources } from '@/features/file-viewer/services/video-subtitle-sources';
+import { buildVideoUnitSubtitleSources } from '@/features/file-viewer/utils/video-subtitle-sources';
 import { resolvePendingTreeExpandDecision } from '../utils/tree-expand-behavior';
 import { useViewerAccountScope } from '@/features/file-viewer/session';
 import { API_CONFIG } from '@/config/api';
@@ -1150,6 +1152,7 @@ export function useRepositoryTree(
       tabNodeId?: number;
       linkNodeId?: number;
       tabTypeLabel?: string | null;
+      videoSubtitleSources?: FileViewerOpenOptions['videoSubtitleSources'];
       parentBuiltInType?: string | null;
       parentArchiveMode?: number | null;
     }) => {
@@ -1194,7 +1197,14 @@ export function useRepositoryTree(
         throw new Error('无法获取文件访问链接');
       }
 
-      openFile(fileUrl, fileName, fileType, tabNodeId, { tabTypeLabel: payload.tabTypeLabel ?? null });
+      if (!isCurrent() || !openInWindow) return;
+      const options: FileViewerOpenOptions = { tabTypeLabel: payload.tabTypeLabel ?? null };
+      if (fileType === 'video') {
+        if (linkNodeId !== tabNodeId) options.videoMediaNodeId = linkNodeId;
+        options.videoSubtitleSources = payload.videoSubtitleSources
+          ?? await loadSameNameVideoSubtitleSources(linkNodeId, selectedLibraryId);
+      }
+      openFile(fileUrl, fileName, fileType, tabNodeId, options);
     };
 
     if (node.type === 'dir') {
@@ -1358,6 +1368,7 @@ export function useRepositoryTree(
             displayName: node.name,
             tabNodeId: node.id,
             tabTypeLabel: builtInType,
+            videoSubtitleSources: buildVideoUnitSubtitleSources(children, firstVideoNode.id, selectedLibraryId),
             parentBuiltInType: builtInType,
             parentArchiveMode: archiveMode,
           });

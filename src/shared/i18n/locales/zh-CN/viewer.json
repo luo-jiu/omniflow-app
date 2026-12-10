@@ -182,5 +182,20 @@
   "viewer.text.writeConflict": "文件已被其他操作修改，草稿已保留，请核对最新内容后再保存",
   "viewer.text.writeContextChanged": "文件或账号环境已变化，未继续保存",
   "viewer.text.writeIdentityChanged": "文件身份已变化",
-  "viewer.text.writeRevisionMissing": "文件缺少读取版本，请重新加载后再保存"
+  "viewer.text.writeRevisionMissing": "文件缺少读取版本，请重新加载后再保存",
+  "viewer.video.subtitles": "字幕",
+  "viewer.video.showSubtitles": "显示字幕",
+  "viewer.video.loadSubtitles": "加载字幕",
+  "viewer.video.clearSubtitles": "清除字幕",
+  "viewer.video.subtitleTrack": "字幕文件",
+  "viewer.video.noSubtitle": "未加载字幕",
+  "viewer.video.fontSize": "字号",
+  "viewer.video.bottomOffset": "底部位置",
+  "viewer.video.cueCount": "{count, number} 个字幕片段",
+  "viewer.video.invalidSubtitle": "未能识别字幕中的时间轴。",
+  "viewer.video.librarySubtitleFailed": "无法加载库内字幕，请重试或选择其他字幕。",
+  "viewer.video.localSubtitleFailed": "无法读取字幕文件，请重新选择。",
+  "viewer.video.exitFullscreenForSubtitles": "退出全屏并显示字幕面板",
+  "viewer.video.hideSubtitlePanel": "收起字幕面板",
+  "viewer.video.showSubtitlePanel": "显示字幕面板"
 }

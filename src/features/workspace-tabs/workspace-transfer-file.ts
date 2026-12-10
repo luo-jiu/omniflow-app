@@ -67,6 +67,7 @@ export function receiveTransferFile({ tab, snapshot, audio }: TransferredFile, {
     recordRecent: false,
     viewerId: builtInViewerId(tab.fileType!), contentRevision: tab.contentRevision,
     returnTarget: tab.returnTarget, tabTypeLabel: tab.tabTypeLabel,
+    videoMediaNodeId: tab.videoMediaNodeId,
     videoPlaylist: tab.videoPlaylist, videoSubtitleSources: tab.videoSubtitleSources, videoAutoPlay: false,
   });
 }

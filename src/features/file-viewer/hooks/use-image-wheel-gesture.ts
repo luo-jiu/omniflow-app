@@ -12,7 +12,6 @@ interface ImageWheelGestureOptions {
   offsetRef: MutableRefObject<Point>;
   active: boolean;
   blocked: boolean;
-  baseScale?: number;
   rotateSteps: number;
   minZoom: number;
   maxZoom: number;
@@ -29,7 +28,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function useImageWheelGesture({
-  stageRef, imageRef, zoomRef, offsetRef, active, blocked, baseScale = 1,
+  stageRef, imageRef, zoomRef, offsetRef, active, blocked,
   rotateSteps, minZoom, maxZoom, setZoom, setOffset,
 }: ImageWheelGestureOptions) {
   useLayoutEffect(() => {
@@ -61,9 +60,8 @@ export function useImageWheelGesture({
       const rotated = rotateSteps % 2 !== 0;
       const imageWidth = rotated ? image.offsetHeight : image.offsetWidth;
       const imageHeight = rotated ? image.offsetWidth : image.offsetHeight;
-      const renderedScale = baseScale * nextZoom;
-      const halfWidthDifference = (imageWidth * renderedScale - width) / 2;
-      const limitY = Math.max(0, (imageHeight * renderedScale - height) / 2);
+      const halfWidthDifference = (imageWidth * nextZoom - width) / 2;
+      const limitY = Math.max(0, (imageHeight * nextZoom - height) / 2);
       // A zoomed portrait can use the side gutters while it scrolls vertically.
       // Ignore subpixel height overflow from rounding the layout dimensions.
       const limitX = limitY > 0.5 ? Math.abs(halfWidthDifference) : Math.max(0, halfWidthDifference);
@@ -97,5 +95,5 @@ export function useImageWheelGesture({
     // React's delegated wheel listener is passive. Claim the pinch on the image stage.
     stage.addEventListener('wheel', handleWheel, { passive: false });
     return () => stage.removeEventListener('wheel', handleWheel);
-  }, [active, baseScale, blocked, imageRef, maxZoom, minZoom, offsetRef, rotateSteps, setOffset, setZoom, stageRef, zoomRef]);
+  }, [active, blocked, imageRef, maxZoom, minZoom, offsetRef, rotateSteps, setOffset, setZoom, stageRef, zoomRef]);
 }

@@ -9,11 +9,13 @@ import { beginLibraryVideoResumeObservation, recordLibraryVideoDuration } from '
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import VideoArchiveViewer from './index';
 
-const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink, openMenu } = vi.hoisted(() => ({
+const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink, loadSubtitles, openMenu, setFileUrl } = vi.hoisted(() => ({
   batchGetFileLinks: vi.fn(),
   fetchArchiveCardsPage: vi.fn(),
   getFileLink: vi.fn(),
+  loadSubtitles: vi.fn(),
   openMenu: vi.fn(),
+  setFileUrl: vi.fn(),
 }));
 const visibleLabels = vi.hoisted(() => ({
   containerRef: vi.fn(),
@@ -37,7 +39,10 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
 }));
 vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: vi.fn() }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ capture: vi.fn() }) }));
-vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), setFileUrl: vi.fn() }) }));
+vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ closeTabByNodeId: vi.fn(), setFileUrl }) }));
+vi.mock('@/features/file-viewer/services/video-subtitle-sources', () => ({
+  loadVideoPlaylistItemSubtitleSources: loadSubtitles,
+}));
 vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
   useNodePropertiesOverlay: () => ({ showNodeProperties: vi.fn() }),
 }));
@@ -158,7 +163,37 @@ beforeEach(() => {
   batchGetFileLinks.mockReset().mockResolvedValue(new Map([[900, coverUrl]]));
   fetchArchiveCardsPage.mockReset();
   getFileLink.mockReset().mockResolvedValue(previewUrl);
+  loadSubtitles.mockReset().mockResolvedValue([]);
   openMenu.mockReset();
+  setFileUrl.mockReset();
+});
+
+it('opens a direct video with its same-name subtitle even when its card has no subtitle count', async () => {
+  const subtitles = [{ id: 'library:3:32', nodeId: 32, libraryId, fileName: '685477.srt', sourceType: 'library' }];
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([{ id: 31, name: '685477', mediaNodeId: 31 }]));
+  loadSubtitles.mockResolvedValue(subtitles);
+  await renderArchive();
+  expect(loadSubtitles).not.toHaveBeenCalled();
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(loadSubtitles).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 31, subtitleCardNodeId: null, libraryId }));
+  expect(setFileUrl).toHaveBeenCalledWith(previewUrl, '685477', 'video', 31,
+    expect.objectContaining({ videoSubtitleSources: subtitles, returnTarget: expect.objectContaining({ nodeId: folderNodeId }) }));
+});
+
+it('resolves only the first episode at collection open and keeps the next episode’s subtitle folder', async () => {
+  const subtitles = [{ id: 'library:3:32', nodeId: 32, libraryId, fileName: '685477.srt', sourceType: 'library' }];
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20)]))
+    .mockResolvedValueOnce(page([{ id: 31, name: '685477', sortOrder: 1 }, clip(33, 2)]));
+  loadSubtitles.mockResolvedValue(subtitles);
+  await renderArchive();
+  expect(loadSubtitles).not.toHaveBeenCalled();
+  await act(async () => collectionCard(20).props.onDoubleClick());
+  expect(loadSubtitles).toHaveBeenCalledTimes(1);
+  expect(loadSubtitles).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 31, subtitleCardNodeId: null, libraryId }));
+  expect(setFileUrl.mock.lastCall?.[4]).toMatchObject({
+    videoSubtitleSources: subtitles,
+    videoPlaylist: { items: [{ nodeId: 31, subtitleSources: subtitles }, { nodeId: 133, subtitleCardNodeId: 33 }] },
+  });
 });
 
 it('labels the video archive entry itself when it represents a file or a collection', async () => {

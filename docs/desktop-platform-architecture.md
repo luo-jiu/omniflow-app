@@ -4,6 +4,12 @@
 
 适用范围：`omniflow-app` 的 macOS、Windows 和 Linux 宿主差异，包含主窗口配置、renderer 平台识别、标题栏安全区、平台专属系统能力及分平台构建验证。
 
+## 应用图标
+
+macOS 的 Dock 和 Windows 的窗口图标在启动时按系统外观选择日间或夜间版，运行期间随系统切换。Windows 使用系统界面的明暗设置。应用内的配色偏好仅控制界面。Finder 中的应用、Windows 安装包和快捷方式、Linux 启动器使用日间版作为默认图标。
+
+窄边原稿保存在[日间版](assets/app-icon/日间版-窄边.png)和[夜间版](assets/app-icon/夜间版-窄边.png)。两版使用相同的圆角与透明留白，导出为 `build/icons/icon.png` 和 `build/icons/icon-dark.png`，打包时一并复制到应用资源目录的 `icons/`。验收时可将 OmniFlow 界面固定为浅色，再切换系统外观，核对已打开的应用和新建窗口的图标。
+
 ## 完整工作区窗口
 
 「窗口 → 新建工作区窗口」（⌘N / Ctrl+N）打开仓库列表。「在新窗口中打开」从仓库菜单直接进入所选仓库，沿用仓库的系统验证。每个完整窗口有独立的顶层文档、目录树、文件与网页页签、浮层队列及原生视频窗口。设备授权由 Electron 主进程按账号和资料库管理，锁定事件发给每个登记窗口。退出应用会回收全部窗口。[窗口入口](../electron/main.ts) · [窗口服务](../electron/service/workspaceWindowServices.ts)

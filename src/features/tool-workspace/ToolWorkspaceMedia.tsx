@@ -365,9 +365,8 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     ? { kind: 'local' as const, path: localOutputDirectory || defaultLocalOutputDirectory }
     : { kind: 'library' as const, path: internalDirectory?.pathLabel || '', storageProvider: storage.value || undefined };
 
-  useToolActivity(entries.length > 0 || Boolean(runningAction) || Boolean(customFormat.trim()),
-    entries.some(entry => entry.completed) ? () => dispatch({ type: 'clear-completed' }) : undefined,
-    entries.filter(entry => entry.completed).length);
+  useToolActivity(entries.length > 0 || hlsRequests.length > 0 || mpdRequests.length > 0
+    || Boolean(runningAction) || Boolean(customFormat.trim()));
   const handlePickLocalOutputDirectory = React.useCallback(async () => {
     try {
       const result = await pickDownloadDirectoryFromDesktop();
@@ -397,7 +396,6 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     }
 
     setRunningAction(action);
-    dispatch({ type: 'mark-completed', inputs, completed: false });
     let outputProduced = false;
     let outputTarget: MediaOutputTargetSnapshot | null = null;
     let startId: string | undefined;
@@ -425,7 +423,6 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
       }
       outputProduced = true;
       await outputTarget.persistOutput(result.outputPath);
-      dispatch({ type: 'mark-completed', inputs, completed: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : undefined;
       const fallback = action === 'merge' ? 'capture.panel.mergeFailed'

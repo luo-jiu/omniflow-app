@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button } from '@douyinfe/semi-ui';
+import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { CompactVolumeControl, MediaVolumeControlWrapper } from './style';
@@ -62,10 +63,7 @@ export const MediaVolumeControl: React.FC<MediaVolumeControlProps> = ({
   const icon = <OutlineIcon name={displayedVolume === 0 ? 'muted' : displayedVolume < 0.5 ? 'volume-low' : 'volume-high'} variant="rounded" inheritColor />;
 
   const controls = (
-    <MediaVolumeControlWrapper
-      className={compact ? undefined : className}
-      style={{ '--media-volume-progress': `${percentage}%` } as React.CSSProperties}
-    >
+    <MediaVolumeControlWrapper className={compact ? undefined : className}>
       <Button
         className="media-volume-toggle"
         icon={icon}
@@ -75,10 +73,9 @@ export const MediaVolumeControl: React.FC<MediaVolumeControlProps> = ({
         title={volumeLabel}
         aria-label={volumeLabel}
       />
-      <input
+      <AdjustmentSlider
         ref={compact ? focusRangeOnPopoverOpen : undefined}
         className="media-volume-range"
-        type="range"
         min={0}
         max={1}
         step={0.01}

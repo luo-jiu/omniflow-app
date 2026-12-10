@@ -49,6 +49,7 @@ import { clearFileTransferRuntime, initializeFileTransferRuntime } from './servi
 import { createAppUpdateService } from './service/appUpdateService'
 import { defaultProcessingTaskRegistry } from './service/embedded-browser/processing/task-registry'
 import { IMAGE_PREVIEW_PROTOCOL, registerImagePreviewProtocol } from './ipc/imagePreview'
+import { installSystemApplicationIcon } from './platform/applicationIcon'
 import {
   applyMainWindowPlatformBehavior,
   getMainWindowPlatformOptions,
@@ -82,7 +83,6 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
   ? path.join(process.env.APP_ROOT, 'public')
   : RENDERER_DIST
 
-const APP_ICON_PATH = path.join(process.env.APP_ROOT, 'build', 'icons', 'icon.png')
 const APP_DISPLAY_NAME = 'OmniFlow'
 const LEGACY_USER_DATA_DIRNAME = 'omniflow-app'
 const DEFAULT_WINDOW_WIDTH = 1400
@@ -120,10 +120,6 @@ try {
   app.setPath('userData', stableUserDataPath)
 } catch {
   // ignore
-}
-
-function getAppIconPath() {
-  return existsSync(APP_ICON_PATH) ? APP_ICON_PATH : null
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -279,7 +275,6 @@ const embeddedBrowserMainController = createEmbeddedBrowserMainController({
 })
 
 function createWindow(libraryId?: number) {
-  const appIconPath = getAppIconPath()
   const persistedWindowState = readPersistedWindowState()
   const initialWidth = persistedWindowState?.width ?? DEFAULT_WINDOW_WIDTH
   const initialHeight = persistedWindowState?.height ?? DEFAULT_WINDOW_HEIGHT
@@ -301,7 +296,6 @@ function createWindow(libraryId?: number) {
       navigateOnDragDrop: false,
     },
     autoHideMenuBar: true,
-    ...(appIconPath ? { icon: appIconPath } : {}),
   })
   mainWindow ??= win
   applyMainWindowPlatformBehavior(win)
@@ -544,10 +538,7 @@ app.on('activate', () => {
 registerPluginScheme()
 
 app.whenReady().then(async () => {
-  const appIconPath = getAppIconPath()
-  if (appIconPath && process.platform === 'darwin') {
-    app.dock?.setIcon(appIconPath)
-  }
+  installSystemApplicationIcon(process.env.APP_ROOT)
 
   embeddedBrowserMainController.configureSession()
   registerImagePreviewProtocol()

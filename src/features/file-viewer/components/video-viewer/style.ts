@@ -3,8 +3,6 @@ import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress-geometry';
 import {
   focusVisibleStyles,
-  interactiveItemStyles,
-  selectedItemStyles,
   surfaceStyles,
   textToneStyles,
 } from '@/components/ui/theme-foundation-styles';
@@ -225,9 +223,7 @@ export const VideoViewerWrapper = styled.div`
     pointer-events: none;
   }
 
-  .console-body,
-  .subtitle-source-list,
-  .playlist-panel-list {
+  .console-body, .playlist-panel-list {
     ${workspaceScrollbarStyles}
   }
 
@@ -235,225 +231,93 @@ export const VideoViewerWrapper = styled.div`
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    padding: 14px 12px;
   }
 
-  .console-section {
-    border: 1px solid var(--app-border);
-    ${surfaceStyles('panel')}
-    border-radius: 8px;
-    padding: 10px;
+  .subtitle-settings {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 12px;
   }
 
-  .section-header {
+  .subtitle-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 7px;
   }
 
-  .section-title {
-    font-size: var(--video-font-title);
-    font-weight: 700;
-    ${textToneStyles('primary')}
-  }
-
-  .section-meta {
-    font-size: var(--video-font-body);
-    ${textToneStyles('muted')}
-    text-align: right;
-    max-width: 116px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .section-description {
+  .subtitle-heading h2 {
     margin: 0;
-    font-size: var(--video-font-body);
-    line-height: 1.6;
-    ${textToneStyles('secondary')}
-  }
-
-  .section-actions {
-    display: flex;
-    gap: 7px;
-    flex-wrap: wrap;
-  }
-
-  .info-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
-  }
-
-  .info-card {
-    border-radius: 7px;
-    background: var(--app-fill-subtle);
-    padding: 8px 9px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-
-  .info-label {
-    font-size: var(--video-font-caption);
-    ${textToneStyles('secondary')}
-  }
-
-  .info-value {
-    font-size: var(--video-font-control);
-    ${textToneStyles('primary')}
-    font-weight: 600;
-    word-break: break-word;
-  }
-
-  .subtitle-source-list {
-    border-radius: 7px;
-    background: var(--app-fill-subtle);
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-height: 132px;
-    overflow: auto;
-  }
-
-  .subtitle-source-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: var(--video-font-caption);
-    ${textToneStyles('secondary')}
-  }
-
-  .subtitle-source-title strong {
-    font-size: var(--video-font-caption);
-    ${textToneStyles('secondary')}
-  }
-
-  .subtitle-source-item {
-    border: 1px solid var(--app-border);
-    border-radius: 6px;
-    ${surfaceStyles('panel')}
-    ${textToneStyles('primary')}
-    ${interactiveItemStyles}
-    min-height: 26px;
-    padding: 0 8px;
-    font-size: var(--video-font-body);
-    text-align: left;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    min-width: 0;
-  }
-
-  .subtitle-source-item span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .subtitle-source-item.active {
-    ${selectedItemStyles}
-    border-color: transparent;
-    font-weight: 700;
-  }
-
-  .inline-alert {
-    border-radius: 7px;
-    padding: 7px 8px;
-    font-size: var(--video-font-body);
-    line-height: 1.6;
-  }
-
-  .inline-alert.error {
-    background: var(--app-danger-bg);
-    color: var(--app-danger-text);
-  }
-
-  .slider-field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    font-size: var(--video-font-body);
-    ${textToneStyles('secondary')}
-  }
-
-  .slider-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .slider-row input[type='range'] {
-    width: 100%;
-    accent-color: var(--app-accent);
-    ${focusVisibleStyles}
-  }
-
-  .slider-row strong {
-    font-size: var(--video-font-body);
-    ${textToneStyles('primary')}
-    min-width: 43px;
-    text-align: right;
-  }
-
-  .subtitle-preview {
-    border-radius: 8px;
-    background: rgba(0, 0, 0, 0.84);
-    color: rgba(255, 255, 255, 0.92);
-    padding: 9px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-height: 64px;
-    font-size: var(--video-font-control);
-    line-height: 1.6;
-  }
-
-  .console-empty {
-    border-radius: 8px;
-    background: var(--app-fill-subtle);
-    padding: 8px;
-  }
-
-  .console-empty .semi-empty {
-    padding: 7px 0;
-  }
-
-  .console-empty .semi-empty-title {
-    font-size: var(--video-font-body);
-    line-height: 1.35;
-  }
-
-  .console-empty .semi-empty-description {
-    font-size: var(--video-font-caption);
+    font-size: var(--video-font-title);
     line-height: 1.5;
   }
 
-  .placeholder-grid {
+  .subtitle-actions {
     display: flex;
-    gap: 6px;
     flex-wrap: wrap;
+    gap: 6px;
   }
 
-  .placeholder-chip {
-    border-radius: 999px;
-    padding: 5px 9px;
-    font-size: var(--video-font-body);
+  .subtitle-actions .semi-button {
+    ${focusVisibleStyles}
+    min-height: 28px;
+    border-radius: var(--app-radius-medium);
+    padding: 0 8px;
+    font-size: var(--video-font-control);
+  }
+
+  .subtitle-error {
+    color: var(--app-danger-text);
+    font-size: var(--video-font-control);
+    overflow-wrap: anywhere;
+  }
+
+  .subtitle-adjustments {
+    display: grid;
+    grid-template-columns: auto minmax(32px, 112px) auto;
+    align-items: center;
+    gap: 2px 8px;
+    font-size: var(--video-font-control);
     ${textToneStyles('secondary')}
-    background: var(--app-fill-subtle);
-    border: 1px dashed var(--app-border);
+  }
+
+  .subtitle-adjustments label {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+
+  .subtitle-value {
+    ${textToneStyles('primary')}
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .subtitle-preview {
+    /* Match the overlay's dark viewing surface, including in light themes. */
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 136px;
+    padding: 8px 12px 14px;
+    border-radius: var(--app-radius-medium);
+    background: #232427;
+    color: #fff;
+  }
+
+  .subtitle-cue-count {
+    align-self: flex-end;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--video-font-body);
+    color: #c5c6c9;
+  }
+
+  .subtitle-preview-lines {
+    font-size: 14px;
+    line-height: 1.65;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
 
   .controls-panel {
@@ -747,6 +611,9 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .volume-panel {
+    /* The popover stays dark even when the workspace uses a dark accent on light surfaces. */
+    --adjustment-fill: color-mix(in srgb, var(--app-accent) 65%, white);
+    --adjustment-track: rgba(255, 255, 255, 0.24);
     width: 54px;
     display: flex;
     flex-direction: column;
@@ -754,47 +621,17 @@ export const VideoViewerWrapper = styled.div`
     gap: 8px;
   }
 
-  .volume-slider-vertical {
-    appearance: none;
-    writing-mode: vertical-lr;
-    direction: rtl;
-    width: 24px;
-    height: 112px;
-    accent-color: var(--semi-color-primary);
+  .volume-readout {
+    border: 0;
+    border-radius: var(--app-radius-medium);
     background: transparent;
+    color: rgba(255, 255, 255, 0.92);
+    padding: 2px 4px;
+    font: inherit;
+    font-size: var(--video-font-control);
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
-  }
-
-  .volume-slider-vertical::-webkit-slider-runnable-track {
-    width: 4px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.2);
-  }
-
-  .volume-slider-vertical::-webkit-slider-thumb {
-    appearance: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 999px;
-    background: var(--semi-color-primary);
-    border: 2px solid rgba(255, 255, 255, 0.9);
-    box-shadow: 0 2px 7px rgba(0, 0, 0, 0.24);
-    margin-left: -5px;
-  }
-
-  .volume-slider-vertical::-moz-range-track {
-    width: 4px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.2);
-  }
-
-  .volume-slider-vertical::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
-    border-radius: 999px;
-    background: var(--semi-color-primary);
-    border: 2px solid rgba(255, 255, 255, 0.9);
-    box-shadow: 0 2px 7px rgba(0, 0, 0, 0.24);
+    ${focusVisibleStyles}
   }
 
   .rate-panel {
@@ -957,23 +794,6 @@ export const VideoViewerWrapper = styled.div`
 
   .floating-action-chip:hover {
     border-color: rgba(255, 255, 255, 0.22);
-  }
-
-  .console-section .semi-button {
-    ${focusVisibleStyles}
-    min-height: 30px;
-    font-size: var(--video-font-body);
-    padding: 0 10px;
-    border-radius: 6px;
-  }
-
-  .console-section .semi-button-content {
-    line-height: 1.2;
-  }
-
-  .console-section .semi-switch {
-    transform: scale(0.84);
-    transform-origin: center right;
   }
 
   @media (max-width: 1200px) {

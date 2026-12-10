@@ -52,7 +52,7 @@ function readResult(input: unknown, libraryId: number): FileLabelResult {
 }
 
 type LabelNodeQuery =
-  | { mode: 'children'; parentId: number }
+  | { mode: 'children'; parentId: number; nodeType?: 'file' }
   | { mode: 'search'; tagIds: [number] }
   | { mode: 'node'; nodeId: number };
 
@@ -66,7 +66,10 @@ async function queryPage(libraryId: number, query: LabelNodeQuery, cursor?: stri
   }
   const data = (await ipcRequest('/v1/nodes/metadata/query', {
     method: 'POST',
-    body: JSON.stringify({ libraryId, ...query, includeCovers: true, keyword: keyword?.trim() || undefined, cursor, limit }),
+    body: JSON.stringify({
+      libraryId, ...query, includeCovers: query.mode !== 'children' || query.nodeType !== 'file',
+      keyword: keyword?.trim() || undefined, cursor, limit,
+    }),
   }))?.data;
   if (!data || !Array.isArray(data.entries) || data.entries.length > limit
     || typeof data.hasMore !== 'boolean' || (query.mode === 'node' && data.hasMore)
@@ -90,6 +93,10 @@ export function queryFileLabelResults(libraryId: number, labelId: number, cursor
 
 export function queryFileLabelChildren(libraryId: number, parentId: number, cursor?: string, keyword?: string) {
   return queryPage(libraryId, { mode: 'children', parentId }, cursor, keyword);
+}
+
+export function queryLibraryChildFiles(libraryId: number, parentId: number, keyword: string, cursor?: string) {
+  return queryPage(libraryId, { mode: 'children', parentId, nodeType: 'file' }, cursor, keyword);
 }
 
 export async function queryLibraryNodeMetadata(libraryId: number, nodeId: number): Promise<FileLabelResult | null> {

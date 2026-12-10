@@ -8,7 +8,6 @@ import ToolWorkspaceHls from './ToolWorkspaceHls';
 import { hlsManifestUrls, useHlsDownloadTask } from './hooks/useHlsDownloadTask';
 import { describeHlsPlaylistProgress, useHlsPlaylistAction } from './hls-playlist-presentation';
 import { ManifestPlaylistRow, ManifestPlaylistTable, type PlaylistRowControls, type PlaylistSelection } from './ManifestPlaylistTable';
-import { useToolActivity } from './retained-workspace-store';
 import type { HlsWorkspaceDestination, ToolWorkspaceMediaHlsRequest } from './types';
 
 type CommonProps = {
@@ -38,7 +37,6 @@ function HlsPlaylistRow({ request, visible, destination, destinationHistory,
     showFragmentDetails: visible && expanded, onPersistOutput: async () => undefined,
   });
   const action = useHlsPlaylistAction(task, display.loadingDestination);
-  useToolActivity(true, task.hlsTaskStatus.state === 'success' && !task.configurationLocked ? () => onRemove(playlistKey) : undefined);
   if (!visible) return null;
   const progress = describeHlsPlaylistProgress(task, t);
   const target = task.hlsTaskDestination ?? (task.hlsTaskStatus.state === 'idle' && !task.configurationLocked ? destination : undefined);

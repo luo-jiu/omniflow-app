@@ -50,6 +50,7 @@ export interface FileViewerOpenOptions {
   tabTypeLabel?: string | null;
   returnTarget?: FileViewerReturnTarget | null;
   replaceTabId?: string | null;
+  videoMediaNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;
@@ -73,6 +74,7 @@ export interface FileViewerState {
   fileName: string | null;
   fileType: FileViewerFileType | null;
   tabTypeLabel?: string | null;
+  videoMediaNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;
@@ -90,6 +92,7 @@ export interface FileViewerTab {
   fileType: FileViewerFileType | null;
   tabTypeLabel?: string | null;
   returnTarget?: FileViewerReturnTarget | null;
+  videoMediaNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;

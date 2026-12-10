@@ -40,14 +40,14 @@ function setup(options: CapturedOutputWorkflowCoordinatorOptions = {}) {
 }
 
 describe('browser download lifecycle', () => {
-  it('clears only delivered rows from the owning library and ignores a late local completion', async () => {
+  it('discards a single delivered row and ignores a late local completion', async () => {
     const { owner, emit, clean, journal } = setup();
     for (const [id, libraryId] of [['capture-save-a', 7], ['capture-save-b', 8]] as const) {
       emit({ ...file(id), libraryId, tempPath: undefined });
     }
     emit({ ...file('pending'), libraryId: 7 });
     emit({ ...file('failed', 'failed'), libraryId: 7 });
-    owner.clearCompleted(7, new Set());
+    expect(await owner.discard('capture-save-a')).toBe(true);
     expect(owner.getSnapshot().map(row => row.download.downloadId).sort()).toEqual(['capture-save-b', 'failed', 'pending']);
     expect(clean).not.toHaveBeenCalled();
     expect(journal.getItem('journal')).not.toContain('capture-save-a');

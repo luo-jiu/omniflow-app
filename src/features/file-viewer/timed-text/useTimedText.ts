@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
+import { useI18n } from '@/shared/i18n/react';
+import type { MessageKey } from '@/shared/i18n';
+import { IpcRequestError } from '@/service/request/ipcRequest';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { findActiveTimedTextCue, parseTimedText, type TimedTextCue } from './subtitle';
 
@@ -11,6 +14,7 @@ interface IpcTextFetchResponse {
 
 interface UseTimedTextOptions {
   currentTime: number;
+  autoLoadFirst?: boolean;
   subtitleSources?: FileViewerSubtitleSource[];
   url: string;
 }
@@ -39,9 +43,11 @@ function readTextResponseBody(body: unknown): string {
 
 export function useTimedText({
   currentTime,
+  autoLoadFirst = true,
   subtitleSources,
   url,
 }: UseTimedTextOptions) {
+  const { t } = useI18n();
   const subtitleInputRef = useRef<HTMLInputElement>(null);
   const subtitleLoadRequestIdRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -50,7 +56,7 @@ export function useTimedText({
   const [subtitleEnabled, setSubtitleEnabledState] = useState(true);
   const [subtitleFileName, setSubtitleFileName] = useState('');
   const [loadedSubtitleSourceId, setLoadedSubtitleSourceId] = useState<string | null>(null);
-  const [subtitleError, setSubtitleError] = useState<string | null>(null);
+  const [errorKey, setSubtitleError] = useState<MessageKey | null>(null);
   const [subtitleCues, setSubtitleCues] = useState<TimedTextCue[]>([]);
   const [subtitleFontSize, setSubtitleFontSize] = useState(DEFAULT_SUBTITLE_FONT_SIZE);
   const [subtitleBottomOffset, setSubtitleBottomOffset] = useState(DEFAULT_SUBTITLE_BOTTOM_OFFSET);
@@ -93,7 +99,7 @@ export function useTimedText({
     if (cues.length === 0) {
       setSubtitleFileName('');
       setSubtitleCues([]);
-      setSubtitleError('字幕文件没有解析出有效时间轴，当前支持常见的 .srt / .vtt / .ass / .ssa / .lrc / .qrc.xml 格式。');
+      setSubtitleError('viewer.video.invalidSubtitle');
       return false;
     }
     setSubtitleFileName(displayName);
@@ -114,6 +120,7 @@ export function useTimedText({
     const requestId = subtitleLoadRequestIdRef.current + 1;
     subtitleLoadRequestIdRef.current = requestId;
 
+    let missing = false;
     try {
       const subtitleUrl = await getFileLink(source.nodeId, source.libraryId, SUBTITLE_LINK_EXPIRY_MINUTES);
       const response = await window.electronAPI.fetch(subtitleUrl, {
@@ -121,6 +128,7 @@ export function useTimedText({
       }) as IpcTextFetchResponse;
       const status = Number(response?.status ?? 0);
       if (status >= 400) {
+        missing = status === 404 || status === 410;
         throw new Error(`HTTP ${status}`);
       }
       const raw = readTextResponseBody(response?.body);
@@ -129,6 +137,7 @@ export function useTimedText({
       }
       const loaded = applySubtitleText(raw, source.fileName, options?.preserveEnabled);
       setLoadedSubtitleSourceId(loaded ? source.id : null);
+      return loaded ? 'loaded' as const : 'invalid' as const;
     } catch (error) {
       if (!isMountedRef.current || requestId !== subtitleLoadRequestIdRef.current) {
         return;
@@ -137,7 +146,8 @@ export function useTimedText({
       setSubtitleFileName('');
       setLoadedSubtitleSourceId(null);
       setSubtitleCues([]);
-      setSubtitleError('库内字幕加载失败，请在操作台里手动选择其他字幕或加载本地字幕。');
+      setSubtitleError('viewer.video.librarySubtitleFailed');
+      if (missing || (error instanceof IpcRequestError && [404, 410].includes(error.status))) return 'missing' as const;
     }
   }, [applySubtitleText]);
 
@@ -166,7 +176,7 @@ export function useTimedText({
       setSubtitleFileName('');
       setLoadedSubtitleSourceId(null);
       setSubtitleCues([]);
-      setSubtitleError('字幕文件读取失败，请重新选择。');
+      setSubtitleError('viewer.video.localSubtitleFailed');
     } finally {
       event.target.value = '';
     }
@@ -186,9 +196,9 @@ export function useTimedText({
 
   useEffect(() => {
     const firstSource = librarySubtitleSources[0];
-    if (!firstSource) return;
+    if (!autoLoadFirst || !firstSource) return;
     void loadLibrarySubtitle(firstSource, { preserveEnabled: true });
-  }, [librarySubtitleSources, loadLibrarySubtitle, url]);
+  }, [autoLoadFirst, librarySubtitleSources, loadLibrarySubtitle, url]);
 
   return {
     activeSubtitleCue,
@@ -204,7 +214,7 @@ export function useTimedText({
     subtitleBottomOffset,
     subtitleCues,
     subtitleEnabled,
-    subtitleError,
+    subtitleError: errorKey ? t(errorKey) : null,
     subtitleFileName,
     subtitleFontSize,
     subtitleInputRef,

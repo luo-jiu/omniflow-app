@@ -54,7 +54,7 @@ type ViewerZoomShortcutAction = 'zoom-in' | 'zoom-out' | 'reset';
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 10;
-const FIT_RETRY_FRAMES = 6;
+const RESTORE_RETRY_FRAMES = 6;
 
 function normalizeExt(value?: string | null): string {
   return String(value || '').trim().toLowerCase().replace(/^\./, '');
@@ -82,7 +82,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
-  const [baseScale, setBaseScale] = useState(1);
   const { locale, t, translate } = useViewerTranslator();
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
@@ -121,16 +120,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const previewPending = isHeic && !imageUrl && !previewError;
 
   const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-
-  const computeContainScale = useCallback((
-    containerWidth: number,
-    containerHeight: number,
-    imageWidth: number,
-    imageHeight: number
-  ) => {
-    if (containerWidth <= 0 || containerHeight <= 0 || imageWidth <= 0 || imageHeight <= 0) return 1;
-    return Math.min(containerWidth / imageWidth, containerHeight / imageHeight);
-  }, []);
 
   const applySessionSnapshot = useCallback((snapshot: ImageViewerSessionSnapshot) => {
     const container = containerRef.current;
@@ -181,19 +170,24 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     };
   }, []);
 
+  const restorePendingSnapshot = useCallback((attempt = 0) => {
+    const pending = pendingSessionRestoreRef.current;
+    const container = containerRef.current;
+    if (!container || !pending || pending.resourceUrl !== url || loadedResourceUrlRef.current !== url) return;
+    if ((!container.clientWidth || !container.clientHeight) && attempt < RESTORE_RETRY_FRAMES) {
+      requestAnimationFrame(() => restorePendingSnapshot(attempt + 1));
+      return;
+    }
+    pendingSessionRestoreRef.current = null;
+    applySessionSnapshot(pending.snapshot);
+  }, [applySessionSnapshot, url]);
+
   const restoreImageSnapshot = useCallback((payload: ImageViewerSessionSnapshot) => {
     const snapshot = parseImageViewerSessionSnapshot(payload);
     if (!snapshot) return;
     pendingSessionRestoreRef.current = { resourceUrl: url, snapshot };
-    if (
-      loadedResourceUrlRef.current === url
-      && imageNaturalRef.current.width > 0
-      && imageNaturalRef.current.height > 0
-    ) {
-      pendingSessionRestoreRef.current = null;
-      applySessionSnapshot(snapshot);
-    }
-  }, [applySessionSnapshot, url]);
+    restorePendingSnapshot();
+  }, [restorePendingSnapshot, url]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<ImageViewerSessionSnapshot>>(() => ({
     capture: captureImageSnapshot,
@@ -217,37 +211,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     viewerKind: 'image',
   });
 
-  const fitToViewport = useCallback((attempt = 0) => {
-    if (loadedResourceUrlRef.current !== url) return;
-    const container = containerRef.current;
-    const { width: imageWidth, height: imageHeight } = imageNaturalRef.current;
-    if (!container || imageWidth <= 0 || imageHeight <= 0) return;
-
-    const viewportWidth = Math.round(container.clientWidth);
-    const viewportHeight = Math.round(container.clientHeight);
-
-    // 初次渲染时容器高度可能还没稳定，延后一两帧再测
-    if ((viewportWidth <= 0 || viewportHeight <= 0) && attempt < FIT_RETRY_FRAMES) {
-      requestAnimationFrame(() => fitToViewport(attempt + 1));
-      return;
-    }
-
-    const nextBase = computeContainScale(viewportWidth, viewportHeight, imageWidth, imageHeight);
-    setBaseScale(Number.isFinite(nextBase) && nextBase > 0 ? nextBase : 1);
-    const pendingRestore = pendingSessionRestoreRef.current;
-    if (pendingRestore?.resourceUrl === url) {
-      pendingSessionRestoreRef.current = null;
-      applySessionSnapshot(pendingRestore.snapshot);
-      return;
-    }
-    resetTransformState();
-  }, [applySessionSnapshot, computeContainScale, resetTransformState, url]);
-
-  // 重置视图：完整显示图片（上下左右都可见）并尽量大
   const resetView = useCallback(() => {
     pendingSessionRestoreRef.current = null;
-    fitToViewport(0);
-  }, [fitToViewport]);
+    resetTransformState();
+  }, [resetTransformState]);
 
   const rotateCounterclockwise = useCallback(() => {
     if (cropMode) return;
@@ -256,17 +223,12 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   const handleImageLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
-    imageNaturalRef.current = {
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-    };
-    setNaturalSize({
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-    });
+    const size = { width: img.naturalWidth, height: img.naturalHeight };
+    imageNaturalRef.current = size;
+    setNaturalSize(size);
     loadedResourceUrlRef.current = url;
-    fitToViewport(0);
-  }, [fitToViewport, url]);
+    restorePendingSnapshot();
+  }, [restorePendingSnapshot, url]);
 
   // 切换图片时清空上一张图的尺寸和拖拽状态，避免“旧尺寸残留”
   useEffect(() => {
@@ -275,7 +237,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       pendingSessionRestoreRef.current = null;
     }
     setNaturalSize({ width: 0, height: 0 });
-    setBaseScale(1);
     resetTransformState();
     imageNaturalRef.current = { width: 0, height: 0 };
   }, [resetTransformState, url]);
@@ -340,7 +301,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     offsetRef,
     active,
     blocked: cropMode || cropApplying || Boolean(fallback),
-    baseScale,
     rotateSteps,
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,
@@ -534,7 +494,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [active, inputFocused, inputWindow, cancelCropMode, cropMode, fallback]);
 
   useViewerZoomShortcuts(active && !cropMode, applyViewerZoomShortcut, true);
-  const imageScale = baseScale * zoom;
+  // Size the layout box to the stage so the compositor never needs an original-size layer to fit the image.
+  const fittedWidth = naturalSize.height > 0
+    ? `min(100cqw, ${100 * naturalSize.width / naturalSize.height}cqh)`
+    : undefined;
 
   return (
     <ImageViewerWrapper
@@ -555,16 +518,15 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           <img
             ref={imageRef}
             src={imageUrl}
+            decoding="async"
             alt={fileName || t('viewer.image.alt')}
             className="viewer-image"
             onLoad={handleImageLoad}
             onError={() => setUnreadableImageUrl(imageUrl)}
             style={{
-              width: naturalSize.width > 0 ? `${naturalSize.width}px` : undefined,
-              height: naturalSize.height > 0 ? `${naturalSize.height}px` : undefined,
-              '--preview-image-scale': imageScale,
-              transform: `translate(${offset.x}px, ${offset.y}px) scale(${imageScale}) rotate(${-90 * rotateSteps}deg)`,
-              transition: 'none'
+              width: fittedWidth,
+              '--preview-image-scale': zoom,
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom}) rotate(${-90 * rotateSteps}deg)`,
             } as React.CSSProperties}
           />
         ) : previewPending ? null : (

@@ -3,15 +3,13 @@ import { useI18n } from '@/shared/i18n/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import { API_CONFIG } from '@/config/api';
 import { VideoViewerWrapper } from './style';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import {
   fetchArchiveCardsPage,
-  fetchNodeDetailById,
-  getChildrenByNodeId,
   getFileLink,
-  updateNodeConfig,
   type ArchiveCardDTO,
 } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
@@ -29,16 +27,14 @@ import type {
   FileViewerVideoTransition,
 } from '@/contexts/file-viewer.context';
 import VideoSubtitlePanel from './VideoSubtitlePanel';
-import { useTimedText } from '@/features/file-viewer/timed-text/useTimedText';
+import { useVideoSubtitles } from './use-video-subtitles';
+import { changeVideoNode, readVideoNode, readVideoPlayerState, videoNodeOwner } from './video-node-preferences';
 import { AudioDockMeteor } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
 import { MediaPlaybackControls } from '@/features/file-viewer/components/media-playback-controls';
 import { useVideoDockMeteor } from './use-video-dock-meteor';
 import { useFileViewer } from '@/hooks/useFileViewer';
-import {
-  buildVideoSubtitleSources,
-  type VideoSubtitleSourceNode,
-} from '@/features/file-viewer/utils/video-subtitle-sources';
+import { loadVideoPlaylistItemSubtitleSources } from '@/features/file-viewer/services/video-subtitle-sources';
 import {
   getGlobalVideoElement,
   mountGlobalVideoElement,
@@ -71,6 +67,7 @@ interface VideoViewerProps {
   contentRevision: string | null;
   libraryId: number | null;
   nodeId?: number | null;
+  mediaNodeId?: number;
   url: string;
   fileName?: string | null;
   active?: boolean;
@@ -85,7 +82,6 @@ interface VideoViewerProps {
 
 const SEEK_SECONDS = 5;
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
-const PLACEHOLDER_TOOL_OPTIONS = ['同名字幕自动发现', '双语字幕', '片段标注', 'AI 字幕'];
 const VIDEO_PROGRESS_REMOTE_SYNC_INTERVAL_MS = 8000;
 const RESTORE_MIN_SECONDS = 2;
 const RESTORE_END_GUARD_SECONDS = 5;
@@ -95,10 +91,6 @@ const VIDEO_THUMBNAIL_MAX_HEIGHT = 72;
 const VIDEO_THUMBNAIL_CAPTURE_DELAY_MS = 160;
 const VIDEO_THUMBNAIL_CAPTURE_MAX_ATTEMPTS = 5;
 const VIDEO_THUMBNAIL_MIN_LUMA = 8;
-const VIEW_META_VIEWER_STATE_KEY = '__omniflowViewerStateV1';
-const VIEW_META_VIEWER_STATE_LEGACY_KEY = '__omniflow_viewer_state_v1';
-const VIEW_META_VIDEO_PLAYER_KEY = 'videoPlayer';
-const VIEW_META_VIDEO_PLAYER_LEGACY_KEY = 'video_player';
 const KEYBOARD_SEEK_SECONDS = 10;
 const KEYBOARD_FAST_SEEK_SECONDS = 30;
 const KEYBOARD_VOLUME_STEP = 0.05;
@@ -106,20 +98,6 @@ const PLAYLIST_LINK_EXPIRY_MINUTES = 120;
 const PLAYLIST_PAGE_SIZE = 80;
 const VIDEO_CONTROLS_HIDE_DELAY_MS = 3200;
 const VIDEO_CONTROLS_LEAVE_DELAY_MS = 220;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
-
-function parseViewMetaObject(raw: string | null | undefined): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return isPlainObject(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
 
 function parseFiniteNumber(value: unknown): number | null {
   const numeric = Number(value);
@@ -137,7 +115,6 @@ function mapArchiveCardToPlaylistItem(item: ArchiveCardDTO, libraryId: number): 
   if (!Number.isFinite(mediaNodeId) || mediaNodeId <= 0 || !Number.isFinite(libraryId) || libraryId <= 0) {
     return null;
   }
-  const subtitleCount = Number(item.subtitleCount ?? 0);
   const cardOwnsMediaFolder = mediaNodeId !== cardId;
   return {
     nodeId: mediaNodeId,
@@ -145,18 +122,12 @@ function mapArchiveCardToPlaylistItem(item: ArchiveCardDTO, libraryId: number): 
     title: String(item.name || ''),
     sortOrder: Number(item.sortOrder ?? 0),
     durationSeconds: Number(item.durationSeconds ?? 0) > 0 ? Number(item.durationSeconds) : null,
-    subtitleCardNodeId: cardOwnsMediaFolder && subtitleCount > 0 ? cardId : null,
+    subtitleCardNodeId: cardOwnsMediaFolder ? cardId : null,
   };
 }
 
 function parseVideoRemoteProgress(viewMetaRaw: string | null | undefined): VideoPlaybackProgress | null {
-  const meta = parseViewMetaObject(viewMetaRaw);
-  const viewerState = meta[VIEW_META_VIEWER_STATE_KEY] ?? meta[VIEW_META_VIEWER_STATE_LEGACY_KEY];
-  if (!isPlainObject(viewerState)) return null;
-
-  const videoState = viewerState[VIEW_META_VIDEO_PLAYER_KEY] ?? viewerState[VIEW_META_VIDEO_PLAYER_LEGACY_KEY];
-  if (!isPlainObject(videoState)) return null;
-
+  const videoState = readVideoPlayerState(viewMetaRaw);
   const currentTime = parseFiniteNumber(videoState.currentTime);
   const duration = parseFiniteNumber(videoState.duration);
   if (currentTime === null || duration === null || currentTime < 0 || duration <= 0) {
@@ -168,28 +139,6 @@ function parseVideoRemoteProgress(viewMetaRaw: string | null | undefined): Video
     duration,
     updatedAt: String(videoState.updatedAt || ''),
   };
-}
-
-function buildNextViewMetaWithVideoProgress(
-  baseMeta: Record<string, unknown>,
-  progress: VideoPlaybackProgress,
-): Record<string, unknown> {
-  const nextMeta: Record<string, unknown> = { ...baseMeta };
-  const viewerStateCandidate = nextMeta[VIEW_META_VIEWER_STATE_KEY] ?? nextMeta[VIEW_META_VIEWER_STATE_LEGACY_KEY];
-  const currentViewerState = isPlainObject(viewerStateCandidate)
-    ? { ...(viewerStateCandidate as Record<string, unknown>) }
-    : {};
-  delete currentViewerState[VIEW_META_VIDEO_PLAYER_LEGACY_KEY];
-  delete nextMeta[VIEW_META_VIEWER_STATE_LEGACY_KEY];
-  nextMeta[VIEW_META_VIEWER_STATE_KEY] = {
-    ...currentViewerState,
-    [VIEW_META_VIDEO_PLAYER_KEY]: {
-      currentTime: progress.currentTime,
-      duration: progress.duration,
-      updatedAt: progress.updatedAt,
-    },
-  };
-  return nextMeta;
 }
 
 function resolveRestorableTime(progress: VideoPlaybackProgress | null | undefined): number | null {
@@ -220,6 +169,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   contentRevision,
   libraryId,
   nodeId,
+  mediaNodeId,
   url,
   fileName,
   active = true,
@@ -252,7 +202,10 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const remoteProgressSyncTimerRef = useRef<number>(0);
   const remoteProgressSyncInFlightRef = useRef(false);
   const viewMetaBaseReadyRef = useRef(false);
-  const viewMetaBaseRef = useRef<Record<string, unknown>>({});
+  // Folder tabs keep their existing resume history; subtitle settings belong to the actual video file.
+  const progressOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, nodeId), [accountScope, libraryId, nodeId]);
+  const subtitleOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, mediaNodeId ?? nodeId),
+    [accountScope, libraryId, mediaNodeId, nodeId]);
   const pendingRemoteProgressRef = useRef<VideoPlaybackProgress | null>(null);
   const pendingRestoreTimeRef = useRef<number | null>(null);
   const pendingRestoreNodeIdRef = useRef<number | null>(null);
@@ -384,6 +337,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const {
     activeSubtitleCue,
     clearSubtitle,
+    commitSubtitleAppearance,
+    restoreWarmSubtitles,
     handleSubtitleFileChange,
     librarySubtitleSources,
     loadLibrarySubtitle,
@@ -399,7 +354,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     subtitleFileName,
     subtitleFontSize,
     subtitleInputRef,
-  } = useTimedText({
+  } = useVideoSubtitles({
+    owner: subtitleOwner,
     currentTime,
     subtitleSources,
     url,
@@ -453,14 +409,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     pendingRestoreNodeIdRef.current = nodeId ?? null;
     setPlaybackRate(snapshot.playbackRate);
     setSubtitleEnabled(snapshot.subtitleEnabled);
-    setSubtitleFontSize(snapshot.subtitleFontSize);
-    setSubtitleBottomOffset(snapshot.subtitleBottomOffset);
+    restoreWarmSubtitles(snapshot);
     setIsConsoleOpen(snapshot.consoleOpen);
-    if (snapshot.subtitleSourceId) {
-      const source = librarySubtitleSources.find(item => item.id === snapshot.subtitleSourceId);
-      if (source) void loadLibrarySubtitle(source, { preserveEnabled: true });
-    }
-  }, [librarySubtitleSources, loadLibrarySubtitle, nodeId, setSubtitleBottomOffset, setSubtitleEnabled, setSubtitleFontSize]);
+  }, [nodeId, restoreWarmSubtitles, setSubtitleEnabled]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<VideoViewerSessionSnapshot>>(() => ({
     capture: captureVideoSession,
@@ -624,7 +575,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   ]);
 
   const flushRemoteVideoProgress = useCallback(async (force = false) => {
-    if (!nodeId || !Number.isFinite(nodeId)) {
+    if (!progressOwner) {
       pendingRemoteProgressRef.current = null;
       return;
     }
@@ -652,17 +603,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     remoteProgressSyncInFlightRef.current = true;
     const finishResumeObservation = beginLibraryVideoResumeObservation({ accountScope, libraryId, nodeId });
     try {
-      const nextMeta = buildNextViewMetaWithVideoProgress(viewMetaBaseRef.current, pending);
-      await updateNodeConfig({
-        id: nodeId,
-        viewMeta: JSON.stringify(nextMeta),
-      });
+      await changeVideoNode(progressOwner, { progress: pending });
       finishResumeObservation?.({
         positionSeconds: resolveRestorableTime(pending),
         updatedAt: Date.parse(pending.updatedAt),
       });
       if (requestId !== remoteProgressRequestIdRef.current) return;
-      viewMetaBaseRef.current = nextMeta;
       lastSyncedRemoteProgressSignatureRef.current = signature;
       shouldFlushLatest = acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
     } catch (error) {
@@ -682,7 +628,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         }
       }
     }
-  }, [accountScope, libraryId, nodeId]);
+  }, [accountScope, libraryId, nodeId, progressOwner]);
 
   const queueRemoteVideoProgressSync = useCallback((progress: VideoPlaybackProgress, force = false) => {
     pendingRemoteProgressRef.current = progress;
@@ -932,7 +878,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const isSameSource = video.getAttribute('src') === url;
     remoteProgressRequestIdRef.current += 1;
     viewMetaBaseReadyRef.current = false;
-    viewMetaBaseRef.current = {};
     pendingRemoteProgressRef.current = null;
     remoteProgressSyncInFlightRef.current = false;
     lastSyncedRemoteProgressSignatureRef.current = '';
@@ -1022,17 +967,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     remoteProgressRequestIdRef.current += 1;
     const requestId = remoteProgressRequestIdRef.current;
 
-    if (!nodeId || !Number.isFinite(nodeId)) {
+    if (!progressOwner) {
       viewMetaBaseReadyRef.current = true;
-      viewMetaBaseRef.current = {};
       return;
     }
 
-    fetchNodeDetailById(nodeId)
+    readVideoNode(progressOwner)
       .then(async (detail) => {
         if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
-        const baseMeta = parseViewMetaObject(detail.viewMeta);
-        viewMetaBaseRef.current = baseMeta;
 
         const initialRestoreSource = await waitForInitialRestore();
         if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
@@ -1064,7 +1006,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
         runtimeLogger.warn('加载视频观看进度失败:', error);
       });
-  }, [applyPendingRestoreTime, flushRemoteVideoProgress, nodeId, url, waitForInitialRestore]);
+  }, [applyPendingRestoreTime, flushRemoteVideoProgress, progressOwner, url, waitForInitialRestore]);
 
   useEffect(() => {
     if (active) return;
@@ -1197,26 +1139,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setIsRatePanelOpen(false);
   }, []);
 
-  const resolvePlaylistItemSubtitleSources = useCallback(async (
-    item: FileViewerVideoPlaylistItem,
-  ): Promise<FileViewerSubtitleSource[] | undefined> => {
-    if (item.subtitleSources && item.subtitleSources.length > 0) {
-      return item.subtitleSources;
-    }
-    if (!item.subtitleCardNodeId) {
-      return undefined;
-    }
-
-    try {
-      const children = (await getChildrenByNodeId(item.subtitleCardNodeId, item.libraryId)) as VideoSubtitleSourceNode[];
-      const sources = buildVideoSubtitleSources(children, item.libraryId);
-      return sources.length > 0 ? sources : undefined;
-    } catch (error) {
-      runtimeLogger.warn('加载合集视频字幕失败:', error);
-      return undefined;
-    }
-  }, []);
-
   const openPlaylistItem = useCallback(async (item: FileViewerVideoPlaylistItem) => {
     if (!playlist) return;
     if (item.nodeId === nodeId) {
@@ -1227,12 +1149,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       persistVideoProgress(true);
       const [nextUrl, nextSubtitleSources] = await Promise.all([
         getFileLink(item.nodeId, item.libraryId, PLAYLIST_LINK_EXPIRY_MINUTES),
-        resolvePlaylistItemSubtitleSources(item),
+        loadVideoPlaylistItemSubtitleSources(item),
       ]);
       if (!nextUrl) {
         throw new Error('未获取到视频访问链接');
       }
-      const nextPlaylist = nextSubtitleSources
+      const nextPlaylist = nextSubtitleSources.length
         ? {
           ...playlist,
           items: playlist.items.map(playlistItem => (
@@ -1267,7 +1189,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       runtimeLogger.error('切换合集视频失败:', error);
       Toast.error(error?.message || '切换视频失败');
     }
-  }, [nodeId, persistVideoProgress, playlist, resolvePlaylistItemSubtitleSources, returnTarget, setFileUrl, tabId]);
+  }, [nodeId, persistVideoProgress, playlist, returnTarget, setFileUrl, tabId]);
 
   const loadMorePlaylistItems = useCallback(async () => {
     const source = playlist?.source;
@@ -1492,6 +1414,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
   const visibleCurrentTime = seekingTime ?? currentTime;
   const controlsVisible = active && (areControlsVisible || Boolean(meteor));
+  const subtitlePanelLabel = t(isFullscreen ? 'viewer.video.exitFullscreenForSubtitles' : isConsoleOpen ? 'viewer.video.hideSubtitlePanel' : 'viewer.video.showSubtitlePanel');
   const displayedVolume = Math.round((isMuted ? 0 : volume) * 100);
   const detachedPosterUrl = floatingVideoState.thumbnailUrl || thumbnailUrl;
   const detachedPosterStyle = useMemo<React.CSSProperties | undefined>(() => (
@@ -1700,23 +1623,27 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                     icon={<OutlineIcon name={isMuted || volume === 0 ? 'muted' : volume < 0.5 ? 'volume-low' : 'volume-high'} variant="rounded" inheritColor />}
                     theme="borderless"
                     onClick={toggleVolumePanel}
-                    title={isMuted ? '取消静音' : '音量'}
-                    aria-label={isMuted ? '取消静音' : '音量'}
+                    title={t('media.playback.volume')}
+                    aria-label={t('media.playback.volume')}
+                    aria-expanded={isVolumePanelOpen}
                   />
                   {isVolumePanelOpen && (
                     <div className="floating-control-panel volume-panel">
-                      <input
-                        className="volume-slider-vertical"
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.01"
+                      <AdjustmentSlider
+                        orientation="vertical"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        aria-label={t('media.playback.volume')}
+                        aria-valuetext={`${displayedVolume}%`}
                         value={isMuted ? 0 : volume}
                         onChange={handleVolumeChange}
                       />
                       <button
                         type="button"
-                        className="floating-action-chip"
+                        className="volume-readout"
+                        aria-label={t(isMuted ? 'media.playback.unmute' : 'media.playback.mute')}
+                        title={t(isMuted ? 'media.playback.unmute' : 'media.playback.mute')}
                         onClick={() => setIsMuted(prev => !prev)}
                       >
                         {displayedVolume}%
@@ -1761,8 +1688,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   onClick={() => {
                     void toggleConsole();
                   }}
-                  title={isFullscreen ? '退出全屏并显示工具台' : isConsoleOpen ? '隐藏工具台' : '显示工具台'}
-                  aria-label={isFullscreen ? '退出全屏并显示工具台' : isConsoleOpen ? '隐藏工具台' : '显示工具台'}
+                  title={subtitlePanelLabel}
+                  aria-label={subtitlePanelLabel}
+                  aria-expanded={isConsoleOpen}
                 />
 
                 <Button
@@ -1802,11 +1730,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           </div>
         </div>
 
-        <aside className={`console-panel ${isConsoleOpen ? 'open' : 'closed'}`}>
+        <aside className={`console-panel ${isConsoleOpen ? 'open' : 'closed'}`} {...(isConsoleOpen ? {} : { inert: '' })}>
           <div className="console-body">
             <VideoSubtitlePanel
               activeSubtitleCue={activeSubtitleCue}
               clearSubtitle={clearSubtitle}
+              commitSubtitleAppearance={commitSubtitleAppearance}
               librarySubtitleSources={librarySubtitleSources}
               loadLibrarySubtitle={(source) => {
                 void loadLibrarySubtitle(source);
@@ -1823,38 +1752,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
               subtitleFileName={subtitleFileName}
               subtitleFontSize={subtitleFontSize}
             />
-
-            <div className="console-section">
-              <div className="section-header">
-                <span className="section-title">播放状态</span>
-                <span className="section-meta">{isPlaying ? '播放中' : '已暂停'}</span>
-              </div>
-              <div className="info-grid">
-                <div className="info-card">
-                  <span className="info-label">播放速率</span>
-                  <span className="info-value">{playbackRate}x</span>
-                </div>
-                <div className="info-card">
-                  <span className="info-label">音量</span>
-                  <span className="info-value">{Math.round((isMuted ? 0 : volume) * 100)}%</span>
-                </div>
-              </div>
-              <p className="section-description">
-                基础播放控制仍然放在底部控制条；右侧操作台主要承接视频扩展能力，避免和其他 viewer 混在一起。
-              </p>
-            </div>
-
-            <div className="console-section">
-              <div className="section-header">
-                <span className="section-title">预留能力</span>
-                <span className="section-meta">后续扩展</span>
-              </div>
-              <div className="placeholder-grid">
-                {PLACEHOLDER_TOOL_OPTIONS.map(item => (
-                  <span key={item} className="placeholder-chip">{item}</span>
-                ))}
-              </div>
-            </div>
           </div>
         </aside>
       </div>

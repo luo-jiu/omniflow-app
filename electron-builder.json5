@@ -13,6 +13,13 @@
   "productName": "Omniflow",
   "executableName": "Omniflow",
   "icon": "build/icons/icon.png",
+  "extraResources": [
+    {
+      "from": "build/icons",
+      "to": "icons",
+      "filter": ["icon.png", "icon-dark.png"]
+    }
+  ],
   "directories": {
     "output": "release/${version}"
   },

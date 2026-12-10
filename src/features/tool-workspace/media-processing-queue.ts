@@ -12,13 +12,12 @@ type LibraryInput = Extract<MediaProcessingInput, { source: 'library' }> & {
   parentBuiltInType?: string;
 };
 export type QueueInput = Extract<MediaProcessingInput, { source: 'capture' }> | LibraryInput;
-export type QueueEntry = { id: string; input: QueueInput; checked: boolean; completed?: boolean };
+export type QueueEntry = { id: string; input: QueueInput; checked: boolean };
 
 type QueueAction =
   | { type: 'add'; inputs: QueueInput[]; selectOnly?: boolean }
   | { type: 'remove' | 'toggle'; id: string }
-  | { type: 'toggle-all' | 'clear-completed' }
-  | { type: 'mark-completed'; inputs: QueueInput[]; completed: boolean };
+  | { type: 'toggle-all' };
 
 export type MediaProcessingQueue = { entries: QueueEntry[]; dispatch: Dispatch<QueueAction> };
 
@@ -49,11 +48,6 @@ export function mediaQueueReducer(entries: QueueEntry[], action: QueueAction): Q
       }
       return [...next.values()];
     }
-    case 'mark-completed': {
-      const inputs = new Set(action.inputs);
-      return entries.map(entry => inputs.has(entry.input) ? { ...entry, completed: action.completed } : entry);
-    }
-    case 'clear-completed': return entries.filter(entry => !entry.completed);
     case 'remove': return entries.filter(entry => entry.id !== action.id);
     case 'toggle': return entries.map(entry => entry.id === action.id ? { ...entry, checked: !entry.checked } : entry);
     case 'toggle-all': {

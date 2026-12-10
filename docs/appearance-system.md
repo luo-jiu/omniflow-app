@@ -65,6 +65,8 @@
 
 ## 3. 主题应用
 
+桌面应用图标跟随操作系统外观，独立于账号的界面配色。各平台的展示位置见[桌面平台适配](desktop-platform-architecture.md#应用图标)。
+
 系统默认 → 当前明暗变体 → 用户覆盖。颜色、效果和原子拒绝规则见 [外观解析契约](plugin-system-a1-color-contract.md)。内置目录中的 name 是显示元信息，不进入主题 schema 校验对象。
 
 `applyThemeView` 在 layout effect 中设置 body 的 theme-mode/theme-source 和受限 CSS 变量。原 `--app-*` 名称继续保留；Semi 只消费适配结果。`src/main.tsx` 已移除独立的静态 styled-components ThemeProvider，改由 ThemeContext 提供解析后的 styled theme；旧 mixin 保留，旧颜色不再是权威来源。

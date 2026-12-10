@@ -5,7 +5,6 @@ import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browse
 import { ManifestPlaylistRow, ManifestPlaylistTable, type PlaylistRowControls, type PlaylistSelection } from './ManifestPlaylistTable';
 import ToolWorkspaceMpd from './ToolWorkspaceMpd';
 import { useMpdDownloadTask, type MpdTaskStatus } from './hooks/useMpdDownloadTask';
-import { useToolActivity } from './retained-workspace-store';
 import type { HlsWorkspaceDestination, ToolWorkspaceMediaMpdRequest } from './types';
 
 type MpdRowOptions = {
@@ -42,7 +41,6 @@ function MpdPlaylistRow({ request, controls, visible, destination, loadingDestin
   const { t } = useI18n();
   const task = useMpdDownloadTask({ mpdRequest: request, destination, createOutputTargetSnapshot, onPersistOutput: async () => undefined });
   const { mpdTaskStatus, savingMpd, handlers } = task;
-  useToolActivity(true, mpdTaskStatus.state === 'success' && !savingMpd ? () => controls.onRemove(controls.playlistKey) : undefined);
   if (!visible) return null;
   const disabled = loadingDestination || savingMpd || request.plan.hasDrm || Boolean(request.plan.unsupportedReasons?.length)
     || !(task.selectedVideoRepresentation || task.selectedAudioRepresentation);

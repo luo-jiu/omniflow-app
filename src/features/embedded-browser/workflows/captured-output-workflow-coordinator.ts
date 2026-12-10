@@ -11,7 +11,7 @@ import {
   listEmbeddedBrowserHlsTaskSnapshots, retryEmbeddedBrowserHlsPlanFailed, subscribeEmbeddedBrowserHlsRetryReleased,
   subscribeEmbeddedBrowserHlsTask, type EmbeddedBrowserHlsTaskProjection,
 } from '../resources/services/embedded-browser-resource.api';
-import { downloadBelongsToLibrary, isDeliveredDownload, type BrowserDownloadItem, type BrowserDownloadTarget, type EmbeddedBrowserDownloadEvent } from '../downloads/types';
+import type { BrowserDownloadItem, BrowserDownloadTarget, EmbeddedBrowserDownloadEvent } from '../downloads/types';
 import {
   DOWNLOAD_HISTORY_LIMIT, DOWNLOAD_RETENTION_MS, isHistory, missingDownloadMessage, readDownloadJournal, writeDownloadJournal,
   type CapturedOutputWorkflowStorage,
@@ -358,21 +358,6 @@ export class CapturedOutputWorkflowCoordinator {
       return false;
     }
   };
-
-  clearCompleted(libraryId: number, tabIds: ReadonlySet<string>) {
-    const delivered = this.rows.filter(row => isDeliveredDownload(row) && downloadBelongsToLibrary(row, libraryId, tabIds));
-    if (!delivered.length) return;
-    const ids = new Set(delivered.map(row => row.download.downloadId));
-    for (const id of ids) {
-      this.retire(id);
-      this.queuedAt.delete(id);
-      this.pendingRecovery.delete(id);
-      // Acknowledge any delayed handoff. The user's delivered file belongs to the destination.
-      void this.source.acknowledge(id).catch(() => false);
-    }
-    this.rows = this.rows.filter(row => !ids.has(row.download.downloadId));
-    this.publish(true);
-  }
 
   discard = async (id: string) => {
     const row = this.find(id);

@@ -43,7 +43,3 @@ export function downloadBelongsToLibrary(row: BrowserDownloadItem, libraryId: nu
   const source = row.download.libraryId ?? row.target?.libraryId;
   return source ? source === libraryId : !!row.download.tabId && tabIds.has(row.download.tabId);
 }
-
-export function isDeliveredDownload(row: BrowserDownloadItem) {
-  return row.status === 'saved' || row.status === 'imported';
-}

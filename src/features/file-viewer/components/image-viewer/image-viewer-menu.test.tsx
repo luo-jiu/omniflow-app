@@ -1,8 +1,12 @@
 import { I18nProvider } from '@/shared/i18n/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import TestRenderer, { act } from 'react-test-renderer';
+import { ServerStyleSheet } from 'styled-components';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useViewerSession } from '@/features/file-viewer/session';
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import ImageViewer from './index';
+import { ImageViewerWrapper } from './style';
 
 const mocks = vi.hoisted(() => ({ openNativeMenu: vi.fn(), copy: vi.fn() }));
 vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: vi.fn() } }));
@@ -103,6 +107,51 @@ function readTransform() {
   if (!match) throw new Error(`Unexpected image transform: ${transform}`);
   return { x: Number(match[1]), y: Number(match[2]), scale: Number(match[3]) };
 }
+
+it('bounds the image to the preview even before its dimensions are known', () => {
+  const sheet = new ServerStyleSheet();
+  try {
+    renderToStaticMarkup(sheet.collectStyles(<ImageViewerWrapper />));
+    const css = sheet.getStyleTags();
+    const imageRules = /\.viewer-image\{([^}]*)\}/.exec(css)?.[1];
+    expect(css).toMatch(/\.image-container\{[^}]*container-type:size/);
+    expect(imageRules).toContain('max-width:100%');
+    expect(imageRules).toContain('max-height:100%');
+    expect(imageRules).not.toContain('will-change:transform');
+  } finally {
+    sheet.seal();
+  }
+});
+
+it('fits the original large image in layout and zooms relative to its fitted width', () => {
+  const largeUrl = 'https://fixtures.invalid/large-photo.png';
+  act(() => viewer.update(<ImageViewer {...props} url={largeUrl} />));
+  const image = viewer.root.findByType('img');
+  expect(image.props.src).toBe(largeUrl);
+  act(() => image.props.onLoad({ currentTarget: { naturalWidth: 9600, naturalHeight: 6400 } }));
+  expect(image.props.src).toBe(largeUrl);
+  expect(image.props.style.width).toBe('min(100cqw, 150cqh)');
+  expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 });
+
+  scrollImage({ ctrlKey: true, deltaY: -20 });
+  const zoom = readTransform().scale;
+  expect(zoom).toBeCloseTo(Math.exp(0.2));
+  scrollImage({ deltaX: 10000 });
+  expect(readTransform().x).toBeCloseTo(-480 * (zoom - 1) / 2);
+  expect(image.props.style.width).toBe('min(100cqw, 150cqh)');
+});
+
+it('restores a saved zoom, pan, and rotation when the original image finishes loading', () => {
+  act(() => viewer.update(<ImageViewer {...props} url="https://fixtures.invalid/restored.png" />));
+  const adapter = vi.mocked(useViewerSession).mock.lastCall![0].adapter;
+  const snapshot = { zoom: 2, offsetRatioX: 0.25, offsetRatioY: -0.1, offsetX: 120, offsetY: -36, rotateSteps: 1 };
+  act(() => adapter.restore(snapshot));
+  const image = viewer.root.findByType('img');
+  act(() => image.props.onLoad({ currentTarget: { naturalWidth: 9600, naturalHeight: 6400 } }));
+  expect(readTransform()).toEqual({ x: 120, y: -36, scale: 2 });
+  expect(image.props.style.transform).toContain('rotate(-90deg)');
+  expect(adapter.capture()).toEqual(snapshot);
+});
 
 it('pans on plain wheel input, pinches around the pointer, and preserves held drag', () => {
   expect(scrollImage({ deltaX: 12, deltaY: 18 }).defaultPrevented).toBe(true);

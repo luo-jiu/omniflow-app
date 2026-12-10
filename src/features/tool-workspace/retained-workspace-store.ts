@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo } from 'react';
 import type { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 import type { BrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import type { ToolWorkspaceProps } from './index';
@@ -33,8 +33,6 @@ export const subscribeToolWorkspaces = (listener: () => void) => {
   return () => { listeners.delete(listener); };
 };
 
-type Activity = { clear: (() => void) | null; count: number };
-
 // A session owns its mounted task components. A route merely attaches their DOM
 // to a slot while visible. Explicit release invalidates late route callbacks.
 export class ToolSession {
@@ -45,18 +43,18 @@ export class ToolSession {
   private pendingDirectories = new Set<number>();
   private processingTab: string | null = null;
   readonly getProcessingTab = () => this.processingTab;
-  records = new Map<symbol, Activity>();
+  private readonly activities = new Set<symbol>();
   private routes = 0;
   private disposed = false;
   private revision = 0;
   readonly getRevision = () => this.revision;
 
-  constructor(readonly key: string, readonly libraryId: number, readonly owner: string) {}
+  constructor(readonly key: string, readonly libraryId: number) {}
 
   private changed() {
     if (this.disposed) return;
     this.revision++;
-    if (this.binding || this.commands.length || this.records.size) sessions.set(this.key, this);
+    if (this.binding || this.commands.length || this.activities.size) sessions.set(this.key, this);
     else if (sessions.get(this.key) === this) sessions.delete(this.key);
     publish();
   }
@@ -108,14 +106,15 @@ export class ToolSession {
     this.changed();
   }
 
-  report(id: symbol, present: boolean, clear: (() => void) | null, count = 1) {
+  retainActivity() {
     if (this.disposed) return;
-    if (present) {
-      const previous = this.records.get(id);
-      if (previous?.clear === clear && previous.count === count) return;
-      this.records.set(id, { clear, count });
-    } else if (!this.records.delete(id)) return;
+    const id = Symbol('tool activity');
+    this.activities.add(id);
     this.changed();
+    return () => {
+      this.activities.delete(id);
+      this.changed();
+    };
   }
 
   dispose() {
@@ -124,7 +123,7 @@ export class ToolSession {
     this.refreshDirectory = undefined;
     this.pendingDirectories.clear();
     this.binding = null;
-    this.records.clear();
+    this.activities.clear();
     this.commands.length = 0;
     sessions.delete(this.key);
   }
@@ -133,7 +132,7 @@ export class ToolSession {
 export function useToolSession(owner: string, libraryId: number, windowId = 'main') {
   const session = useMemo(() => {
     const key = JSON.stringify([owner, windowId]);
-    return sessions.get(key) ?? new ToolSession(key, libraryId, owner);
+    return sessions.get(key) ?? new ToolSession(key, libraryId);
   }, [libraryId, owner, windowId]);
   useLayoutEffect(() => session.connectRoute(), [session]);
   return session;
@@ -148,24 +147,9 @@ export function releaseRetainedToolWorkspaces(libraryId?: number) {
 
 export const ToolSessionContext = createContext<ToolSession | null>(null);
 
-// Only a successful, fully delivered task supplies a clear action. Active tasks,
-// drafts and failed/retryable work keep the instance alive without being cleared.
-export function useToolActivity(present: boolean, clear?: () => void, count = 1) {
+export function useToolActivity(present: boolean) {
   const session = useContext(ToolSessionContext);
-  const id = useMemo(() => Symbol('tool activity'), []);
-  const latest = useRef(clear);
-  const invoke = useCallback(() => latest.current?.(), []);
-  const ready = Boolean(clear);
-  useLayoutEffect(() => { latest.current = clear; });
   useLayoutEffect(() => {
-    session?.report(id, present, ready ? invoke : null, count);
-  }, [session, id, present, ready, invoke, count]);
-  useLayoutEffect(() => () => { session?.report(id, false, null); }, [session, id]);
-}
-
-export function useToolCompletedTasks(owner: string) {
-  const completed = () => [...sessions.values()].filter(item => item.owner === owner)
-    .flatMap(item => [...item.records.values()].filter(record => record.clear));
-  const doneTaskCount = useSyncExternalStore(subscribeToolWorkspaces, () => completed().reduce((total, record) => total + record.count, 0));
-  return { doneTaskCount, clearCompleted: () => completed().forEach(record => record.clear?.()) };
+    if (present) return session?.retainActivity();
+  }, [session, present]);
 }

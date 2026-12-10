@@ -161,6 +161,7 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true, pres
                   fileName={tab.fileName}
                   fileType={tab.fileType}
                   returnTarget={tab.returnTarget}
+                  videoMediaNodeId={tab.videoMediaNodeId}
                   videoSubtitleSources={tab.videoSubtitleSources}
                   videoPlaylist={tab.videoPlaylist}
                   videoAutoPlay={tab.videoAutoPlay}

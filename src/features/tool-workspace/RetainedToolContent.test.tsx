@@ -17,7 +17,7 @@ function source(tabId: string, id: string, capturedAt: number): MpdWorkspaceSour
 }
 
 it('retains MPD rows across batches and scopes duplicate capture ids to their source tab', () => {
-  const session = new ToolSession('owner/library/window', 3, 'owner');
+  const session = new ToolSession('owner/library/window', 3);
   const leave = session.connectRoute();
   const first = source('one', 'same', 1), second = source('two', 'same', 2), newest = source('two', 'new', 3);
   const render = () => <RetainedToolContent session={session} binding={null} />;
@@ -53,7 +53,7 @@ it('retains MPD rows across batches and scopes duplicate capture ids to their so
 });
 
 it('opens a tree file in the same queue, selects it once, and keeps other media and playlist work', () => {
-  const session = new ToolSession('owner/library/window', 19, 'owner');
+  const session = new ToolSession('owner/library/window', 19);
   const leave = session.connectRoute();
   const node = { id: 7, libraryId: 19, type: 'file', name: 'movie', ext: 'mp4', fileSize: 120 };
   const captured = { ...source('tab', 'clip', 2).resource, kind: 'media' as const };

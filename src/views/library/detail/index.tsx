@@ -63,8 +63,7 @@ import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
 import BrowserToolbarActions from './BrowserToolbarActions';
 import BrowserCaptureAside from './BrowserCaptureAside';
 import { forgetCapturePanelTab } from '@/features/embedded-browser/resources/model/capture-panel-session';
-import { useCompletedBrowserDownloads } from '@/features/embedded-browser/downloads/hooks/useCompletedBrowserDownloads';
-import { useToolSession, useToolCompletedTasks } from '@/features/tool-workspace/retained-workspace-store';
+import { useToolSession } from '@/features/tool-workspace/retained-workspace-store';
 import { useBrowserToolbarBookmark } from './browser-toolbar-bookmark';
 import type { EmbeddedBrowserCapturedResource } from "@/features/embedded-browser/resources/types";
 import type {
@@ -328,8 +327,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const mainContentId = mainGroup ? focusedContent(mainGroup) : null;
 
   const hlsOwner = JSON.stringify([agentOwnerScope?.backendScope, agentOwnerScope?.accountScope, libraryId]);
-  const completedTools = useToolCompletedTasks(hlsOwner);
-  const completedDownloads = useCompletedBrowserDownloads(libraryId, browserTabIds);
   const toolSession = useToolSession(hlsOwner, libraryId);
   const [videoWideModeActive, setVideoWideModeActive] = React.useState(false);
   const latestWorkspaceStateRef = React.useRef<LibraryDetailWorkspaceState>(initialWorkspaceState);
@@ -1868,11 +1865,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             ) : null}
             <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
             {!isWindows ? fileRefreshButton : null}
-            <button type="button" className="toolbar-action-btn" disabled={!completedTools.doneTaskCount && !completedDownloads.doneCount}
-              onClick={() => { completedTools.clearCompleted(); completedDownloads.clearCompleted(); }} title={t('shell.workspace.clearCompletedMediaTasks')}
-              aria-label={t('shell.workspace.clearCompletedMediaTasks')}>
-              <OutlineIcon name="trash-stack" variant="rounded" />
-            </button>
           </div>
         </ContentToolbar>
         {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&

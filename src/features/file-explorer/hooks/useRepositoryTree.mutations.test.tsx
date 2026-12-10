@@ -1,10 +1,11 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ children: vi.fn(), detail: vi.fn(), link: vi.fn(), account: 'user:7' }));
+const mocks = vi.hoisted(() => ({ children: vi.fn(), detail: vi.fn(), link: vi.fn(), subtitles: vi.fn(), account: 'user:7' }));
 vi.mock('../services/file.api', () => ({
   getChildrenByNodeId: mocks.children, fetchNodeDetailById: mocks.detail, getFileLink: mocks.link, getLibraryRootNodeId: async () => 100,
 }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
+vi.mock('@/features/file-viewer/services/video-subtitle-sources', () => ({ loadSameNameVideoSubtitleSources: mocks.subtitles }));
 vi.mock('@/features/workspace-resource-release', () => ({ isDisposingLibraryWorkspace: () => false }));
 vi.mock('../utils/file-node-icon', async importOriginal => ({
   ...await importOriginal<typeof import('../utils/file-node-icon')>(),
@@ -76,6 +77,38 @@ it('does not let an older parent response overwrite a later mutation refresh', a
 function node(id: number, parentId: number, type: NodeRespDTO['type']): NodeRespDTO {
   return { id, parentId, type, libraryId: 3, name: `${type}-${id}` };
 }
+
+it('opens the primary video of a VIDEO folder with its companion subtitles and keeps the folder tab identity', async () => {
+  const folder = { ...node(300, 100, 'dir'), builtInType: 'VIDEO' };
+  const media = { ...node(301, 300, 'file'), name: '685477', ext: 'mp4' };
+  const subtitle = { ...node(302, 300, 'file'), name: '685477', ext: 'srt' };
+  mocks.detail.mockResolvedValue(folder);
+  mocks.children.mockImplementation(async id => id === 100 ? [folder] : [media, subtitle]);
+  mocks.link.mockResolvedValue('video-link');
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const open = vi.fn();
+  await tree.openNodePreviewById(folder.id, () => true, open);
+  expect(open).toHaveBeenCalledWith('video-link', folder.name, 'video', folder.id, {
+    tabTypeLabel: 'VIDEO', videoMediaNodeId: media.id, videoSubtitleSources: [expect.objectContaining({ nodeId: subtitle.id, fileName: '685477.srt' })],
+  });
+  expect(mocks.subtitles).not.toHaveBeenCalled();
+});
+
+it('requests same-name subtitles when opening a video file directly', async () => {
+  const media = { ...node(401, 100, 'file'), name: '685477', ext: 'mp4' };
+  const sources = [{ id: 'library:3:402', nodeId: 402, sourceType: 'library', fileName: '685477.srt', libraryId: 3 }];
+  mocks.detail.mockImplementation(async id => id === 100 ? node(100, 0, 'dir') : media);
+  mocks.children.mockResolvedValue([media]);
+  mocks.link.mockResolvedValue('video-link');
+  mocks.subtitles.mockResolvedValue(sources);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const open = vi.fn();
+  await tree.openNodePreviewById(media.id, () => true, open);
+  expect(mocks.subtitles).toHaveBeenCalledWith(media.id, 3);
+  expect(open).toHaveBeenCalledWith('video-link', '685477.mp4', 'video', media.id, {
+    tabTypeLabel: null, videoSubtitleSources: sources,
+  });
+});
 
 it('reopens a recent raw file by its current node identity and rejects a node from another library', async () => {
   const file = { ...node(841, 100, 'file'), name: 'raw', ext: 'bin' };
