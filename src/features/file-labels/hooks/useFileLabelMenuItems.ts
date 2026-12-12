@@ -31,7 +31,6 @@ export function useFileLabelMenuItems() {
     if (quickLabels && toggleQuickLabel) {
       const entries = buildQuickFileLabelEntries(quickLabels, label => isQuickLabelChecked?.(nodeId, label) ?? false);
       if (entries.length) items.push(
-        { key: 'divider-file-labels', type: 'divider' },
         {
           key: 'quick-file-label-colors',
           type: 'file-label-palette',
@@ -43,7 +42,6 @@ export function useFileLabelMenuItems() {
         },
       );
     } else if (togglePreset) items.push(
-      { key: 'divider-file-labels', type: 'divider' },
       {
         key: 'quick-file-label-colors',
         type: 'file-label-palette',

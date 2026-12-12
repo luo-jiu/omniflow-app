@@ -24,13 +24,15 @@ import { useFileViewer } from '@/hooks/useFileViewer';
 import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
-import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
 import { useLiveI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
@@ -288,6 +290,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     getLibraryVideoDurationsRevision,
   );
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const download = useLibraryDownload(active, libraryId, folderNodeId, reloadToken);
   const title = fileName || t('viewer.kind.videoArchive');
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const fileLabelMenuItems = useFileLabelMenuItems();
@@ -503,46 +506,15 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: VideoArchiveCard) => {
     if (!libraryId) return;
     if (canSelectCard) setSelectedCardId(card.id);
-    const items: ViewerMenuItem[] = [
-      {
-        key: 'rename',
-        label: t('files.menu.rename'),
-        actionIcon: 'rename',
-        onClick: () => openRenameDialog(card),
-      },
-      {
-        key: 'locate-in-tree',
-        label: t('tags.results.reveal'),
-        actionIcon: 'locate-in-tree',
-        onClick: () => {
-          locateNodeInDirectoryTree({
-            libraryId,
-            nodeId: card.id,
-          });
-        },
-      },
-      ...fileLabelMenuItems(libraryId, card.id, card.title),
-      {
-        key: 'props',
-        label: t('files.menu.properties'),
-        actionIcon: 'props',
-        onClick: async () => {
-          await showNodeProperties({
-            id: card.id,
-            label: card.title,
-          });
-        },
-      },
-      {
-        key: 'delete',
-        label: t('files.menu.delete'),
-        actionIcon: 'delete',
-        danger: true,
-        onClick: () => handleDeleteCard(card),
-      },
-    ];
-    openMenu(event, items);
-  }, [canSelectCard, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
+    openMenu(event, buildViewerNodeMenu(t, {
+      rename: () => openRenameDialog(card),
+      properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
+      locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
+      download: card.cardKind === 'media' ? () => download({ id: card.mediaNodeId, type: 'file' }) : undefined,
+      labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      delete: () => handleDeleteCard(card),
+    }));
+  }, [canSelectCard, download, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
 
   const resolveCardCoverUrls = useCallback(async (
     inputCards: VideoArchiveCard[],

@@ -76,8 +76,6 @@ import {
   ExpandedLyricsRoller,
 } from './audio-viewer-presenters';
 
-const getAudioCardMenuContainer = () => document.body;
-
 interface UnifiedAudioViewerProps {
   accountScope: string | null;
   contentRevision: string | null;
@@ -884,21 +882,25 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       await play();
     }
   }, [cancelPendingPlayback, clearPendingCoverClick, pause, play, playCard, readCardPlayback]);
+  const menuMediaId = expanded ? effectiveCard?.mediaNodeId : null;
   const menuResourceScope = useMemo(
-    () => ({ accountScope, contentRevision, fileUrl, folderNodeId, reloadToken, tabId }),
-    [accountScope, contentRevision, fileUrl, folderNodeId, reloadToken, tabId],
+    () => ({ accountScope, contentRevision, expanded, fileUrl, folderNodeId, menuMediaId, reloadToken, tabId }),
+    [accountScope, contentRevision, expanded, fileUrl, folderNodeId, menuMediaId, reloadToken, tabId],
   );
   const {
     open: openCardContextMenu,
     close: closeContextMenu,
     fallback: fallbackCardMenu,
   } = useAudioCardMenu({
-    enabled: active && !expanded && !bareAudioMode,
+    enabled: active && !listLoading && !error,
     libraryId,
     resourceScope: menuResourceScope,
     isPlaying: isCardPlaying,
     onPlaybackChange: handleMenuPlayback,
   });
+  const openPlayerContextMenu = (event: React.MouseEvent) => {
+    if (effectiveCard) openCardContextMenu(event, effectiveCard, 'player');
+  };
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
 
   const handleLyricJump = useCallback((cue: TimedTextCue) => {
@@ -1160,7 +1162,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     >
       {archiveViewToolbarHost && archiveSearch && createPortal(archiveSearch, archiveViewToolbarHost)}
       {expanded && (
-        <section className="expanded-player" aria-label="展开播放器" aria-busy={listLoading}>
+        <section
+          className="expanded-player"
+          aria-label="展开播放器"
+          aria-busy={listLoading}
+          onContextMenu={openPlayerContextMenu}
+        >
           {listLoading ? (
             <div className="expanded-state" />
           ) : error ? (
@@ -1420,6 +1427,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           coverUrl={effectiveCard?.coverUrl}
           expanded={expanded}
           onToggleExpanded={() => setExpanded(prev => !prev)}
+          onContextMenu={openPlayerContextMenu}
           subtitleFileName={subtitleFileName}
           title={effectiveCard?.title}
         />
@@ -1462,7 +1470,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         onClose={closeContextMenu}
         className="directory-context-menu"
         ariaLabel={t('media.menu.audioActions')}
-        getPopupContainer={getAudioCardMenuContainer}
+        getPopupContainer={inputWindow ? () => inputWindow.document.body : undefined}
       />
     </UnifiedAudioViewerWrapper>
   );

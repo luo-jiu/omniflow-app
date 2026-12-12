@@ -9,11 +9,13 @@ import {
 } from '@/features/file-explorer/services/file.api';
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { CardFileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
-import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
@@ -159,6 +161,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     containerRef(element);
   }, [containerRef, viewportRef]);
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const download = useLibraryDownload(active, libraryId, folderNodeId, reloadToken);
   const cardElementMapRef = useRef<Map<number, HTMLButtonElement>>(new Map());
   const loadingDetailIdsRef = useRef<Set<number>>(new Set());
   const detailQueueRef = useRef<number[]>([]);
@@ -290,40 +293,20 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
 
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: GalleryArchiveCard) => {
     if (!libraryId) return;
-    const items: ViewerMenuItem[] = [
-      {
+    openMenu(event, buildViewerNodeMenu(t, {
+      primary: [{
         key: 'open',
         label: t(card.cardKind === 'collection' ? 'archive.gallery.openArchive' : 'archive.gallery.open'),
         actionIcon: 'open',
         onClick: () => openCard(card),
-      },
-      {
-        key: 'locate-in-tree',
-        label: t('tags.results.reveal'),
-        actionIcon: 'locate-in-tree',
-        onClick: () => {
-          locateNodeInDirectoryTree({ libraryId, nodeId: card.id });
-        },
-      },
-      ...fileLabelMenuItems(libraryId, card.id, card.title),
-      {
-        key: 'props',
-        label: t('files.menu.properties'),
-        actionIcon: 'props',
-        onClick: async () => {
-          await showNodeProperties({ id: card.id, label: card.title });
-        },
-      },
-      {
-        key: 'delete',
-        label: t('files.menu.delete'),
-        actionIcon: 'delete',
-        danger: true,
-        onClick: () => handleDeleteCard(card),
-      },
-    ];
-    openMenu(event, items);
-  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties, t]);
+      }],
+      properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
+      locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
+      download: card.cardKind === 'album' ? () => download({ id: card.id, type: 'dir' }) : undefined,
+      labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      delete: () => handleDeleteCard(card),
+    }));
+  }, [download, fileLabelMenuItems, handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties, t]);
 
   const createGalleryCard = useCallback((node: GalleryArchiveNode): GalleryArchiveCard => ({
     id: Number(node.id),

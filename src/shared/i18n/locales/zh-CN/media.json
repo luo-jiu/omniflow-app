@@ -74,8 +74,6 @@
   "media.menu.moreFor": "更多 · {title}",
   "media.menu.audioActions": "音频卡片操作",
   "media.menu.asmrActions": "ASMR 列表操作",
-  "media.download.audio": "下载音频",
-  "media.download.audioFileMissing": "未找到这首歌对应的音频文件",
   "media.download.fileLinkMissing": "无法获取文件访问地址",
   "media.download.failed": "下载失败",
   "media.asmr.directoryInvalid": "ASMR 目录参数异常",

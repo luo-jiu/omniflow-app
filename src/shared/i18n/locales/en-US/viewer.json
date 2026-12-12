@@ -29,7 +29,6 @@
   "viewer.dispatcher.comic": "Comic",
   "viewer.dispatcher.comicDefault": "The default applies to this account and library on this device when you open the same kind of comic folder.",
   "viewer.dispatcher.crashed": "The viewer could not display this file.",
-  "viewer.dispatcher.downloadFile": "Download file",
   "viewer.dispatcher.fallback": "The selected viewer is unavailable. The built-in viewer is open. Your saved selection and reading state are kept.",
   "viewer.dispatcher.localFailed": "Could not preview the local file. It may be missing, unreadable, unsupported, or larger than 32 MiB.",
   "viewer.dispatcher.openOriginal": "Open original file",

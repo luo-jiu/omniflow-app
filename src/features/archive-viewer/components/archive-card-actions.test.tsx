@@ -16,6 +16,7 @@ const fixtures = vi.hoisted(() => ({
   confirm: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  download: vi.fn(),
   showProperties: vi.fn(),
   locate: vi.fn(),
   setFileUrl: vi.fn(),
@@ -38,6 +39,10 @@ const cards = [
 vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: fixtures.confirm }));
 vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: fixtures.remove }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree: fixtures.locate }));
+vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({
+  useLibraryDownload: (active: boolean, libraryId: number) =>
+    (target: unknown) => active && fixtures.download(libraryId, target),
+}));
 vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
   useNodePropertiesOverlay: () => ({ showNodeProperties: fixtures.showProperties }),
 }));
@@ -46,8 +51,11 @@ vi.mock('@/hooks/useFileViewer', () => ({
 }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   fetchNodeDetailById: async () => ({}),
-  fetchArchiveCardsPage: async ({ nodeId }: { nodeId: number }) => {
-    const items = nodeId === 72 ? [{ id: 73, name: '第一集原名', cardKind: 'media', mediaNodeId: 173 }] : cards;
+  fetchArchiveCardsPage: async ({ nodeId, builtInType }: { nodeId: number; builtInType: string }) => {
+    let items = cards;
+    if (nodeId === 72) items = [{ id: 73, name: '第一集原名', cardKind: 'media', mediaNodeId: 173 }];
+    else if (builtInType === 'ASMR') items = cards.map(card => ({ ...card, cardKind: 'media' }));
+    else if (builtInType === 'VIDEO') items = [...cards, { id: 74, name: '直属文件.mp4', cardKind: 'media' }];
     return { items, offset: 0, total: items.length, hasMore: false };
   },
   getChildrenByNodeId: async (nodeId: number) => nodeId === 70 ? cards.map(card => ({
@@ -120,6 +128,53 @@ afterEach(() => {
 
 describe('localized archive card actions', () => {
   it.each([
+    ['ASMR', AsmrArchiveViewer, { id: 71, type: 'dir' }], ['Comic', ComicArchiveViewer, { id: 71, type: 'dir' }],
+    ['Video', VideoArchiveViewer, { id: 171, type: 'file' }], ['Gallery', GalleryArchiveViewer, { id: 71, type: 'dir' }],
+  ] as const)('%s downloads the selected unit and excludes collections in every layout', async (_label, Archive, target) => {
+    await act(async () => { viewer = TestRenderer.create(tree(Archive, 'zh-CN')); });
+    expect(await openAction(71, 'download')).toMatchObject({ label: '下载', actionIcon: 'download' });
+    expect(openMenu.mock.lastCall![0].items).toMatchObject([
+      Archive === GalleryArchiveViewer ? { key: 'open', actionIcon: 'open' } : { key: 'rename', actionIcon: 'rename' },
+      ...(Archive === GalleryArchiveViewer ? [{ type: 'divider' }] : []),
+      { key: 'props', actionIcon: 'props' },
+      { key: 'locate-in-tree', actionIcon: 'locate-in-tree' },
+      { key: 'download', actionIcon: 'download' },
+      { type: 'divider' },
+      { key: 'delete', actionIcon: 'delete' },
+    ]);
+    expect(fixtures.download.mock.calls).toEqual([[3, target]]);
+    if (Archive !== AsmrArchiveViewer) {
+      expect(await openAction(72, 'download')).toBeUndefined();
+      expect(fixtures.download).toHaveBeenCalledTimes(1);
+    }
+
+    act(() => viewer!.update(tree(Archive, 'en-US')));
+    if (Archive !== GalleryArchiveViewer) {
+      act(() => viewer!.root.findByProps({ title: 'Cover icons' }).props.onClick());
+      expect(await openAction(71, 'download')).toMatchObject({ label: 'Download', actionIcon: 'download' });
+      expect(fixtures.download).toHaveBeenLastCalledWith(3, target);
+      act(() => viewer!.root.findByProps({ title: 'List view' }).props.onClick());
+    }
+    openMenu.mockRejectedValueOnce(new Error('native test failure'));
+    await act(async () => card(71).props.onContextMenu(mouseEvent()));
+    const download = viewer!.root.find(node => node.type === 'div' && node.props.role === 'menuitem'
+      && node.findAllByProps({ className: 'menu-item-label' }).some(label => label.children.includes('Download')));
+    expect(download.findAllByProps({ className: 'directory-menu-action-icon' })).toHaveLength(1);
+    expect(viewer!.root.findAll(node => node.props.role === 'menu' && node.type === 'div'
+      && String(node.props.className).includes('directory-context-menu'))).toHaveLength(1);
+    await act(async () => download.props.onClick(mouseEvent()));
+    expect(fixtures.download).toHaveBeenCalledTimes(Archive === GalleryArchiveViewer ? 2 : 3);
+    expect(fixtures.download).toHaveBeenLastCalledWith(3, target);
+    expect(fixtures.setFileUrl).not.toHaveBeenCalled();
+  });
+
+  it('downloads a legacy direct video by its file ID when the media ID is absent', async () => {
+    await act(async () => { viewer = TestRenderer.create(tree(VideoArchiveViewer, 'en-US')); });
+    await openAction(74, 'download');
+    expect(fixtures.download.mock.calls).toEqual([[3, { id: 74, type: 'file' }]]);
+  });
+
+  it.each([
     ['ASMR', AsmrArchiveViewer, 'Rename', 'asmr', 72],
     ['Comic', ComicArchiveViewer, 'Rename comic collection', 'comic_archive', 72],
     ['Video', VideoArchiveViewer, 'Rename video', 'video', 173],
@@ -139,7 +194,7 @@ describe('localized archive card actions', () => {
 
       expect((await openAction(72, 'props'))).toMatchObject({ key: 'props', label: 'Properties' });
       expect(fixtures.showProperties.mock.calls).toEqual([[{ id: 72, label: draftName }]]);
-      expect((await openAction(71, 'locate-in-tree'))).toMatchObject({ key: 'locate-in-tree', label: 'Reveal in folder tree' });
+      expect((await openAction(71, 'locate-in-tree'))).toMatchObject({ key: 'locate-in-tree', label: 'Show in file tree' });
       expect(fixtures.locate.mock.calls).toEqual([[{ libraryId: 3, nodeId: 71 }]]);
 
       await act(async () => card(72).props.onDoubleClick());

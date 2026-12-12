@@ -21,13 +21,15 @@ import { getFileLabelFolderArtwork } from '@/features/file-labels/components/Fil
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
-import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
 import { useLiveI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import type { FileViewerReturnTarget } from '@/contexts/file-viewer.context';
 import { buildFileViewerReturnTarget } from '@/contexts/file-viewer-return-target';
@@ -121,6 +123,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const download = useLibraryDownload(active, libraryId, folderNodeId, reloadToken);
 
   const [listLoading, setListLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -276,37 +279,15 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: ComicArchiveCard) => {
     if (!libraryId) return;
     if (viewModeRef.current !== 'grid') setSelectedCardId(card.id);
-    const items: ViewerMenuItem[] = [
-      {
-        key: 'rename',
-        label: t('files.menu.rename'),
-        actionIcon: 'rename',
-        onClick: () => openRenameDialog(card),
-      },
-      {
-        key: 'locate-in-tree',
-        label: t('tags.results.reveal'),
-        actionIcon: 'locate-in-tree',
-        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
-      },
-      ...fileLabelMenuItems(libraryId, card.id, card.title),
-      {
-        key: 'props',
-        label: t('files.menu.properties'),
-        actionIcon: 'props',
-        onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); },
-      },
-      { key: 'delete-divider', type: 'divider' },
-      {
-        key: 'delete',
-        label: t('files.menu.delete'),
-        actionIcon: 'delete',
-        danger: true,
-        onClick: () => handleDeleteCard(card),
-      },
-    ];
-    openMenu(event, items);
-  }, [fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
+    openMenu(event, buildViewerNodeMenu(t, {
+      rename: () => openRenameDialog(card),
+      properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
+      locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
+      download: card.cardKind === 'media' ? () => download({ id: card.id, type: 'dir' }) : undefined,
+      labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      delete: () => handleDeleteCard(card),
+    }));
+  }, [download, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;

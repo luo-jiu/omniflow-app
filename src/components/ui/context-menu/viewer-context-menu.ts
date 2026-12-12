@@ -10,10 +10,10 @@ import type { FileLabelMenuPaletteItem } from './file-label-menu-palette';
 
 export { default as ViewerContextMenu } from './viewer-context-menu-fallback';
 
-type ViewerMenuAction = {
+export type ViewerMenuAction = {
   key: string;
   label: string;
-  actionIcon?: DirectoryMenuActionIcon;
+  actionIcon: DirectoryMenuActionIcon;
   danger?: boolean;
   disabled?: boolean;
   onClick: () => void | Promise<void>;
@@ -28,7 +28,7 @@ export interface ViewerMenuFallback {
 }
 
 export function useViewerContextMenu(active: boolean, resourceKey: unknown, libraryId: number | null, reloadToken?: number) {
-  const { windowId } = useWorkspaceViewerInput();
+  const { windowId, window: host } = useWorkspaceViewerInput();
   const nativeRef = useRef<ReturnType<typeof openNativeMenu>>(null);
   const menuVersionRef = useRef(0);
   const [fallback, setFallback] = useState<ViewerMenuFallback | null>(null);
@@ -50,14 +50,8 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
     setFallback(null);
   }, [cancelPendingMenu]);
 
-  const openMenu = useCallback((event: MouseEvent, items: ViewerMenuItem[], position?: { x: number; y: number }) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!active || items.length === 0) return;
-
-    closeMenu();
-    const version = menuVersionRef.current;
-    const { x, y } = position ?? { x: event.clientX, y: event.clientY };
+  const showMenu = useCallback((items: ViewerMenuItem[], version: number, { x, y }: { x: number; y: number }) => {
+    if (version !== menuVersionRef.current || items.length === 0) return;
     const select = async (action: ViewerMenuAction['onClick']) => {
       if (menuVersionRef.current !== version) return;
       closeMenu();
@@ -121,7 +115,29 @@ export function useViewerContextMenu(active: boolean, resourceKey: unknown, libr
       runtimeLogger.warn('打开查看器系统菜单失败:', error);
       showFallback();
     });
-  }, [active, closeMenu, windowId]);
+  }, [closeMenu, windowId]);
+
+  const openMenu = useCallback((event: MouseEvent, items: ViewerMenuItem[] | Promise<ViewerMenuItem[]>, position?: { x: number; y: number }) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!active) return;
+    closeMenu();
+    const version = menuVersionRef.current;
+    const point = position ?? { x: event.clientX, y: event.clientY };
+    if (Array.isArray(items)) return showMenu(items, version, point);
+
+    const cancel = () => {
+      if (version === menuVersionRef.current) closeMenu();
+    };
+    host?.addEventListener('pointerdown', cancel, true);
+    host?.addEventListener('keydown', cancel, true);
+    host?.addEventListener('blur', cancel);
+    void items.finally(() => {
+      host?.removeEventListener('pointerdown', cancel, true);
+      host?.removeEventListener('keydown', cancel, true);
+      host?.removeEventListener('blur', cancel);
+    }).then(ready => showMenu(ready, version, point), error => runtimeLogger.warn('准备查看器菜单失败:', error));
+  }, [active, closeMenu, host, showMenu]);
 
   return { openMenu, closeMenu, fallback };
 }

@@ -10,6 +10,8 @@ import ComicReaderDock from './ComicReaderDock';
 
 const session = vi.hoisted(() => ({ capture: vi.fn(), markInteracted: vi.fn(), notifyRetentionChanged: vi.fn(), waitForInitialRestore: vi.fn(async () => 'none') }));
 const locateNodeInDirectoryTree = vi.hoisted(() => vi.fn());
+const download = vi.hoisted(() => vi.fn());
+vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({ useLibraryDownload: () => download }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => session, acknowledgeLatestPendingValue: vi.fn() }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
@@ -122,6 +124,7 @@ beforeEach(async () => {
   listeners.clear();
   wheelListeners.clear();
   locateNodeInDirectoryTree.mockClear();
+  download.mockClear();
   openLabels.mockClear();
   togglePreset.mockClear();
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -212,7 +215,7 @@ it('turns only one spread per horizontal swipe and ignores vertical scrolling at
   expect(page()).toBe(3);
 });
 
-it('locates each right-clicked scroll page including an image error placeholder', () => {
+it('downloads and locates each right-clicked scroll page including an image error placeholder', () => {
   act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('scroll'));
   act(() => renderer.root.findByType(ComicReaderDock).props.onColumnsChange(2));
   const scroll = renderer.root.findByProps({ className: 'pages-scroll' });
@@ -220,6 +223,12 @@ it('locates each right-clicked scroll page including an image error placeholder'
   expect(pages[2].findByProps({ className: 'page-skeleton' }).props['aria-busy']).toBe(false);
 
   clickMenuItem(rightClick(scroll, new FixtureElement(pages[1])), 'locate-in-tree');
+  clickMenuItem(rightClick(scroll, new FixtureElement(pages[1])), 'download');
+  clickMenuItem(rightClick(scroll, new FixtureElement(pages[2])), 'download');
+  expect(download.mock.calls).toEqual([
+    [{ id: 2, type: 'file', name: '2.png' }],
+    [{ id: 3, type: 'file', name: '3.png' }],
+  ]);
   const errorPageMenu = rightClick(scroll, new FixtureElement(pages[2]));
   clickMenuItem(errorPageMenu, 'locate-in-tree');
   clickMenuItem(rightClick(scroll, new FixtureElement(pages[2])), 'file-labels');
@@ -230,15 +239,23 @@ it('locates each right-clicked scroll page including an image error placeholder'
   ]);
 
   const backgroundMenu = rightClick(scroll, new FixtureElement());
-  expect(backgroundMenu.map(item => item.key)).toEqual(['reset-view', 'd-settings', 'viewer-settings']);
+  expect(backgroundMenu.map(item => item.key)).toEqual(['reset-view', 'viewer-settings']);
 });
 
-it('locates the correct flip page and omits locating for letterboxes or the empty half', () => {
+it('targets only the clicked flip page and omits file actions for letterboxes or the empty half', () => {
   const firstImage = () => stage().findAllByType('img')[0];
   const singleMenu = rightClick(stage(), new FixturePageImage(firstImage()));
+  expect(singleMenu.map(item => item.key)).toEqual([
+    'reset-view', 'rotate-ccw-90', 'viewer-settings', 'divider-file-actions', 'locate-in-tree', 'download',
+    'divider-file-labels', 'quick-file-label-colors', 'file-labels',
+  ]);
+  expect(singleMenu.slice(0, 3)).toMatchObject([
+    { icon: { props: { name: 'reset-view' } } }, { icon: { props: { name: 'rotate-left' } } }, { icon: { props: { name: 'settings' } } },
+  ]);
   clickMenuItem(singleMenu, 'locate-in-tree');
   expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 42, nodeId: 1 });
   const letterboxMenu = rightClick(stage(), new FixturePageImage(firstImage()), 20);
+  expect(letterboxMenu.map(item => item.key)).not.toContain('download');
   expect(letterboxMenu.map(item => item.key)).not.toContain('locate-in-tree');
   expect(letterboxMenu.map(item => item.key)).not.toContain('file-labels');
 
@@ -250,6 +267,7 @@ it('locates the correct flip page and omits locating for letterboxes or the empt
   const [left, right] = stage().findAllByType('img');
   for (const image of [left, right]) {
     const target = new FixturePageImage(image);
+    clickMenuItem(rightClick(stage(), target), 'download');
     clickMenuItem(rightClick(stage(), target), 'locate-in-tree');
     const menu = rightClick(stage(), target);
     const paletteIndex = menu.findIndex(item => item.type === 'file-label-palette');
@@ -260,6 +278,10 @@ it('locates the correct flip page and omits locating for letterboxes or the empt
     clickMenuItem(rightClick(stage(), target), 'file-labels');
   }
   expect(togglePreset.mock.calls).toEqual([[1, 'blue'], [2, 'blue']]);
+  expect(download.mock.calls).toEqual([
+    [{ id: 1, type: 'file', name: '1.png' }],
+    [{ id: 2, type: 'file', name: '2.png' }],
+  ]);
   expect(openLabels.mock.calls).toEqual([[1, '1.png'], [2, '2.png']]);
   expect(locateNodeInDirectoryTree.mock.calls.slice(-2)).toEqual([
     [{ libraryId: 42, nodeId: 1 }],
@@ -274,6 +296,7 @@ it('locates the correct flip page and omits locating for letterboxes or the empt
   expect(locateNodeInDirectoryTree).toHaveBeenLastCalledWith({ libraryId: 42, nodeId: 3 });
   const emptyHalf = stage().findByProps({ className: 'flip-image-empty' });
   const emptyMenu = rightClick(stage(), new FixtureElement(emptyHalf));
+  expect(emptyMenu.map(item => item.key)).not.toContain('download');
   expect(emptyMenu.map(item => item.key)).not.toContain('locate-in-tree');
   expect(emptyMenu.map(item => item.key)).not.toContain('file-labels');
 });
@@ -293,11 +316,13 @@ it('reopens reader actions in the current language and keeps the selected page a
   const target = () => new FixturePageImage(stage().findByType('img'));
   const chineseMenu = rightClick(stage(), target());
   expect(menuLabel(chineseMenu, 'viewer-settings')).toBe('设置');
+  expect(menuLabel(chineseMenu, 'download')).toBe('下载');
   expect(menuLabel(chineseMenu, 'locate-in-tree')).toBe('在目录树中定位');
   act(() => renderer.update(reader(true, 'en-US')));
   const englishMenu = rightClick(stage(), target());
   expect(englishMenu.map(item => item.key)).toEqual(chineseMenu.map(item => item.key));
   expect(menuLabel(englishMenu, 'reset-view')).toBe('Reset view');
+  expect(menuLabel(englishMenu, 'download')).toBe('Download');
   expect(menuLabel(englishMenu, 'rotate-ccw-90')).toBe('Rotate 90° counterclockwise');
   expect(menuLabel(englishMenu, 'locate-in-tree')).toBe('Show in file tree');
   expect(menuLabel(englishMenu, 'viewer-settings')).toBe('Settings');

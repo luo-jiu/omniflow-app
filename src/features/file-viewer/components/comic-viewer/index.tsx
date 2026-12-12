@@ -13,7 +13,9 @@ import {
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import { useI18n } from '@/shared/i18n/react';
 import { ComicViewerWrapper } from './style';
-import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuAction, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { captureComicZoomAnchor, restoreComicZoomAnchor, type ComicZoomAnchor } from './comic-zoom-anchor';
@@ -341,6 +343,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const [flipDragging, setFlipDragging] = useState(false);
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { fallback: viewerMenu, openMenu, closeMenu } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const download = useLibraryDownload(active, libraryId, folderNodeId, reloadToken);
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const [viewerSettingsVisible, setViewerSettingsVisible] = useState(false);
@@ -1314,44 +1317,26 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const resetScrollZoom = useCallback(() => applyScrollZoom(1), [applyScrollZoom]);
 
   const buildViewerMenuItems = useCallback((page: ComicPageItem | undefined): ViewerMenuItem[] => {
-    const items: ViewerMenuItem[] = [];
-    if (isFlipMode) {
-      items.push({
-        key: 'reset-view',
-        label: t('viewer.image.reset'),
-        onClick: resetFlipZoomToFit,
-      });
-      if (scrollColumnMode === 1) {
-        items.push({
-          key: 'rotate-ccw-90',
-          label: t('viewer.image.rotateLeft'),
-          onClick: rotateFlipCounterclockwise,
-        });
-      }
-    } else {
-      items.push({
-        key: 'reset-view',
-        label: t('viewer.image.reset'),
-        onClick: resetScrollZoom,
+    const primary: ViewerMenuAction[] = [{
+      key: 'reset-view', label: t('viewer.image.reset'), actionIcon: 'reset-view',
+      onClick: isFlipMode ? resetFlipZoomToFit : resetScrollZoom,
+    }];
+    if (isFlipMode && scrollColumnMode === 1) {
+      primary.push({
+        key: 'rotate-ccw-90', label: t('viewer.image.rotateLeft'), actionIcon: 'rotate-left',
+        onClick: rotateFlipCounterclockwise,
       });
     }
-    if (page && libraryId != null) {
-      items.push({
-        key: 'locate-in-tree',
-        label: t('media.menu.locate'),
-        actionIcon: 'locate-in-tree',
-        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: page.id }),
-      });
-      items.push(...fileLabelMenuItems(libraryId, page.id, buildFileFullName(page.name, page.ext)));
-    }
-    items.push({ key: 'd-settings', type: 'divider' });
-    items.push({
-      key: 'viewer-settings',
-      label: t('viewer.comic.settings'),
-      onClick: openViewerSettings,
+    primary.push({ key: 'viewer-settings', label: t('viewer.comic.settings'), actionIcon: 'settings', onClick: openViewerSettings });
+    if (!page || libraryId == null) return primary;
+    const name = buildFileFullName(page.name, page.ext);
+    return buildViewerNodeMenu(t, {
+      primary,
+      locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: page.id }) },
+      download: () => download({ id: page.id, type: 'file', name }),
+      labels: fileLabelMenuItems(libraryId, page.id, name),
     });
-    return items;
-  }, [fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, t]);
+  }, [download, fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, t]);
 
   const goToPrevFlipPage = useCallback(() => {
     if (pages.length === 0) return;

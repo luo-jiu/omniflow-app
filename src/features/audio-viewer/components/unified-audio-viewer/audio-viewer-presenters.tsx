@@ -28,9 +28,10 @@ export const AudioPlayerBrief: React.FC<{
   coverUrl?: string | null;
   expanded: boolean;
   onToggleExpanded: () => void;
+  onContextMenu?: React.MouseEventHandler;
   subtitleFileName?: string | null;
   title?: string | null;
-}> = ({ archiveMode, bareAudioMode, coverUrl, expanded, onToggleExpanded, subtitleFileName, title }) => {
+}> = ({ archiveMode, bareAudioMode, coverUrl, expanded, onToggleExpanded, onContextMenu, subtitleFileName, title }) => {
   const toggleLabel = expanded ? '收起播放器' : '展开播放器';
   const cover = (
     <>
@@ -51,7 +52,7 @@ export const AudioPlayerBrief: React.FC<{
 
   if (archiveMode) {
     return (
-      <div className="player-brief">
+      <div className="player-brief" onContextMenu={onContextMenu}>
         <button
           type="button"
           className="player-cover-trigger"
@@ -72,6 +73,7 @@ export const AudioPlayerBrief: React.FC<{
       type="button"
       className="player-brief"
       disabled={bareAudioMode}
+      onContextMenu={onContextMenu}
       onClick={bareAudioMode ? undefined : onToggleExpanded}
       title={bareAudioMode ? title || undefined : toggleLabel}
       aria-label={bareAudioMode ? title || '当前音频' : toggleLabel}

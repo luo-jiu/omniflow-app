@@ -11,6 +11,7 @@ import { mapAudioArchiveChildrenForDisplay, normalizeArchiveMode } from '@/featu
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 import { AsmrCoverPickerList, AsmrViewerWrapper } from './style';
 import { useFileViewer } from '@/hooks/useFileViewer';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { parseAsmrRouteInfo, resolveAsmrOwnerKey } from '@/features/file-viewer/utils/asmr-owner-key';
 import type { PreviewFileType } from '@/utils/preview-file-type';
@@ -90,11 +91,7 @@ function resolveDisplayName(item: AsmrNodeItem): string {
   if (isDirectoryNode(item)) {
     return item.name;
   }
-  const ext = normalizeExt(item.ext);
-  if (!ext) {
-    return item.name;
-  }
-  return `${item.name}.${ext}`;
+  return buildFileFullName(item.name, item.ext);
 }
 
 function formatFileSize(size?: number): string {
@@ -230,7 +227,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const { containerRef: fileLabelContainerRef, badgesByNode } = useViewerFileLabelBadges(
     libraryId, active && !listLoading && !listError,
   );
-  const { open: openFileMenu, close: closeFileMenu, fallback: fileMenu } = useAsmrFileMenu({
+  const { open: openFileMenu, openMediaDownload, close: closeFileMenu, fallback: fileMenu } = useAsmrFileMenu({
     enabled: active && !listLoading && !listError,
     libraryId,
     resourceScope: pathStack,
@@ -1135,7 +1132,11 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   return (
     <AsmrViewerWrapper data-player-active={currentAudioId !== null}>
       <section className="top-section">
-        <div className="cover-panel" aria-busy={coverLoading}>
+        <div
+          className="cover-panel"
+          aria-busy={coverLoading}
+          onContextMenu={coverLoading ? undefined : event => openMediaDownload(event, coverNodeId)}
+        >
           {coverLoading ? null : coverUrl ? (
             <img src={coverUrl} alt={title} className="cover-image" draggable={false} />
           ) : (
@@ -1242,6 +1243,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
                       onContextMenu={event => openFileMenu(event, {
                         id: item.id,
                         label: displayName,
+                        builtInType: item.builtInType,
+                        archiveMode: item.archiveMode,
                         openFolder: isDir ? () => handleOpenNode(item) : undefined,
                       })}
                       onDoubleClick={() => {
@@ -1307,7 +1310,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
               onCancel={() => setSeekingTime(null)}
             />
 
-            <div className="player-brief">
+            <div className="player-brief" onContextMenu={event => openMediaDownload(event, currentAudioId)}>
               <span className="audio-cover mini">
                 {coverUrl ? <img src={coverUrl} alt="" draggable={false} /> : <OutlineIcon name="music" inheritColor />}
               </span>

@@ -3,6 +3,7 @@ import { useI18n } from '@/shared/i18n/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import { API_CONFIG } from '@/config/api';
 import { VideoViewerWrapper } from './style';
@@ -27,6 +28,7 @@ import type {
   FileViewerVideoTransition,
 } from '@/contexts/file-viewer.context';
 import VideoSubtitlePanel from './VideoSubtitlePanel';
+import { useVideoDownloadMenu } from './use-video-download-menu';
 import { useVideoSubtitles } from './use-video-subtitles';
 import { changeVideoNode, readVideoNode, readVideoPlayerState, videoNodeOwner } from './video-node-preferences';
 import { AudioDockMeteor } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
@@ -158,6 +160,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const { t } = useI18n();
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { setFileUrl, consumeVideoTransition } = useFileViewer();
+  const { open: openDownloadMenu, closeMenu, fallback } = useVideoDownloadMenu({
+    active, libraryId, tabId, nodeId, mediaNodeId, contentRevision, reloadToken,
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   const videoHostRef = useRef<HTMLDivElement>(null);
   const viewerRootRef = useRef<HTMLDivElement>(null);
@@ -232,7 +237,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     enabled: active && !isVideoHostedOutsideInline,
     consumeTransition: consumeVideoTransition,
   });
-  controlsLockedRef.current = isVolumePanelOpen || isRatePanelOpen || isPlaylistPanelOpen;
+  controlsLockedRef.current = isVolumePanelOpen || isRatePanelOpen || isPlaylistPanelOpen || Boolean(fallback);
 
   const clearControlsHideTimer = useCallback(() => {
     if (!controlsHideTimerRef.current) return;
@@ -285,6 +290,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     scheduleControlsHide();
   }, [
     clearControlsHideTimer,
+    fallback,
     isPlaylistPanelOpen,
     isRatePanelOpen,
     isVolumePanelOpen,
@@ -1242,7 +1248,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [setVideoWideMode]);
 
   useEffect(() => {
-    if (!active || !inputFocused || !inputWindow) return;
+    if (!active || !inputFocused || !inputWindow || fallback) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1312,7 +1318,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
     inputWindow.addEventListener('keydown', handleKeyDown, true);
     return () => inputWindow.removeEventListener('keydown', handleKeyDown, true);
-  }, [active, inputWindow, inputFocused, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
+  }, [active, inputWindow, inputFocused, fallback, adjustVolumeBy, markVideoSessionInteracted, seekBy, toggleFullscreen, togglePlay]);
 
   const visibleCurrentTime = seekingTime ?? currentTime;
   const controlsVisible = active && (areControlsVisible || Boolean(meteor));
@@ -1349,6 +1355,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 className={`video-element-host ${isVideoHostedOutsideInline ? 'detached' : ''}`}
                 aria-busy={!isVideoHostedOutsideInline && loadingPhase !== null}
                 onDoubleClick={toggleFullscreen}
+                onContextMenu={openDownloadMenu}
               />
               {isVideoHostedOutsideInline && (
                 <div className="video-detached-placeholder">
@@ -1488,6 +1495,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                                 key={`${item.libraryId}:${item.nodeId}`}
                                 type="button"
                                 className={`playlist-panel-item ${current ? 'active' : ''}`}
+                                onContextMenu={event => openDownloadMenu(event, item)}
                                 onClick={() => {
                                   void openPlaylistItem(item);
                                 }}
@@ -1657,6 +1665,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           </div>
         </aside>
       </div>
+      <ViewerContextMenu
+        fallback={fallback}
+        onClose={closeMenu}
+        className="directory-context-menu"
+        getPopupContainer={isFullscreen ? () => containerRef.current ?? inputWindow?.document.body ?? document.body : undefined}
+      />
     </VideoViewerWrapper>
   );
 };

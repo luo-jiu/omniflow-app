@@ -21,13 +21,15 @@ import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
 import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
-import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
 import { useLiveI18n } from '@/shared/i18n/react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
@@ -289,6 +291,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const title = fileName || t('viewer.kind.asmrArchive');
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
+  const download = useLibraryDownload(active, libraryId, folderNodeId, reloadToken);
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
 
@@ -455,37 +458,15 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: AsmrArchiveCard) => {
     if (!libraryId) return;
     if (canSelectCards) setSelectedCardId(card.id);
-    const items: ViewerMenuItem[] = [
-      {
-        key: 'rename',
-        label: t('files.menu.rename'),
-        actionIcon: 'rename',
-        onClick: () => openRenameDialog(card),
-      },
-      {
-        key: 'locate-in-tree',
-        label: t('tags.results.reveal'),
-        actionIcon: 'locate-in-tree',
-        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }),
-      },
-      ...fileLabelMenuItems(libraryId, card.id, card.title),
-      {
-        key: 'props',
-        label: t('files.menu.properties'),
-        actionIcon: 'props',
-        onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); },
-      },
-      { type: 'divider', key: 'before-delete' },
-      {
-        key: 'delete',
-        label: t('files.menu.delete'),
-        actionIcon: 'delete',
-        danger: true,
-        onClick: () => handleDeleteCard(card),
-      },
-    ];
-    openMenu(event, items);
-  }, [canSelectCards, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
+    openMenu(event, buildViewerNodeMenu(t, {
+      rename: () => openRenameDialog(card),
+      properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
+      locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
+      download: () => download({ id: card.id, type: 'dir' }),
+      labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      delete: () => handleDeleteCard(card),
+    }));
+  }, [canSelectCards, download, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;

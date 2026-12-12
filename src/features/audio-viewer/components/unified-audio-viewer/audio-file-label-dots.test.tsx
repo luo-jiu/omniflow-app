@@ -7,11 +7,18 @@ const mocks = vi.hoisted(() => {
   vi.stubGlobal('Audio', class extends EventTarget {});
   return {
     fileLabels: vi.fn(),
+    download: vi.fn(),
+    openNativeMenu: vi.fn(),
     setViewport: vi.fn(),
     session: { capture: vi.fn(), notifyRetentionChanged: vi.fn() },
   };
 });
 
+vi.mock('@/features/file-explorer/services/desktop-download.api', () => ({
+  pickDownloadDirectoryFromDesktop: async () => ({ directoryPath: '/downloads' }),
+  downloadUrlToDesktopPath: mocks.download,
+}));
+vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
 vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
   useViewerFileLabelBadges: mocks.fileLabels.mockImplementation(() => ({
     containerRef: mocks.setViewport,
@@ -25,9 +32,12 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
     total: 1, offset: 0, hasMore: false,
   }),
   getChildrenByNodeId: async () => [{ id: 22, name: '歌曲', ext: 'mp3', type: 'file' }],
-  getFileLink: async () => '',
+  fetchNodeDetailById: async (id: number) => ({ id, libraryId: 3, type: 'file', name: `track-${id}`, ext: 'mp3' }),
+  getFileLink: async (id: number) => `https://test.invalid/${id}`,
 }));
-vi.mock('@douyinfe/semi-ui', () => ({ Button: () => null, Popover: () => null, Spin: () => null }));
+vi.mock('@douyinfe/semi-ui', () => ({
+  Button: () => null, Popover: () => null, Spin: () => null, Toast: { success: vi.fn(), error: vi.fn() },
+}));
 vi.mock('@douyinfe/semi-icons', () => ({
   IconMore: () => null,
   IconMusic: () => null,
@@ -88,6 +98,40 @@ it('places file labels between name and album only for archive song rows', async
     expect(mocks.fileLabels).toHaveBeenLastCalledWith(3, false);
     expect(viewer.root.findAllByProps({ className: 'song-labels' })).toHaveLength(0);
     expect(viewer.root.findByProps({ role: 'listitem' }).props['data-file-label-node-id']).toBeUndefined();
+  } finally {
+    act(() => viewer?.unmount());
+  }
+});
+
+it.each([
+  { fileUrl: 'audio-archive://library/3/node/12', expectedId: 22 },
+  { fileUrl: 'audio-folder://library/3/node/12', expectedId: 22 },
+  { fileUrl: 'https://test.invalid/song.mp3', expectedId: 12 },
+])('downloads the actual track from the current view and brief for $fileUrl', async ({ fileUrl, expectedId }) => {
+  let viewer!: TestRenderer.ReactTestRenderer;
+  const event = { clientX: 24, clientY: 48, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  mocks.openNativeMenu.mockReturnValue({
+    result: Promise.resolve({ type: 'action', key: 'download' }), cancel: vi.fn(),
+  });
+  try {
+    await act(async () => {
+      viewer = TestRenderer.create(
+        <UnifiedAudioViewer accountScope={null} active contentRevision={null} folderNodeId={12}
+          libraryId={3} fileUrl={fileUrl} tabId="audio-download" />,
+      );
+    });
+    const content = fileUrl.startsWith('audio-archive:')
+      ? viewer.root.findByProps({ role: 'listitem' })
+      : viewer.root.findByProps({ className: 'expanded-player' });
+    for (const target of [content, viewer.root.findByProps({ className: 'player-brief' })]) {
+      mocks.download.mockClear();
+      await act(async () => target.props.onContextMenu(event));
+      expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({
+        items: expect.arrayContaining([{ key: 'download', label: '下载', actionIcon: 'download' }]),
+      }));
+      expect(mocks.download).toHaveBeenCalledTimes(1);
+      expect(mocks.download).toHaveBeenCalledWith(`https://test.invalid/${expectedId}`, '/downloads', `track-${expectedId}.mp3`);
+    }
   } finally {
     act(() => viewer?.unmount());
   }

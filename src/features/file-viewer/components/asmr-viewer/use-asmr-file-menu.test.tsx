@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   openNativeMenu: vi.fn(),
   pickDownloadDirectoryFromDesktop: vi.fn(),
   downloadUrlToDesktopPath: vi.fn(),
+  ensureDesktopDirectory: vi.fn(),
+  getAllDescendantsByNodeId: vi.fn(),
   getFileLink: vi.fn(),
   locateNodeInDirectoryTree: vi.fn(),
   showNodeProperties: vi.fn(),
@@ -23,8 +25,12 @@ vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.open
 vi.mock('@/features/file-explorer/services/desktop-download.api', () => ({
   pickDownloadDirectoryFromDesktop: mocks.pickDownloadDirectoryFromDesktop,
   downloadUrlToDesktopPath: mocks.downloadUrlToDesktopPath,
+  ensureDesktopDirectory: mocks.ensureDesktopDirectory,
 }));
-vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.getFileLink }));
+vi.mock('@/features/file-explorer/services/file.api', () => ({
+  getFileLink: mocks.getFileLink,
+  getAllDescendantsByNodeId: mocks.getAllDescendantsByNodeId,
+}));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree: mocks.locateNodeInDirectoryTree }));
 vi.mock('@/features/file-explorer/hooks/useNodePropertiesOverlay', () => ({
   useNodePropertiesOverlay: () => ({ showNodeProperties: mocks.showNodeProperties }),
@@ -88,6 +94,7 @@ describe('ASMR file row context menu', () => {
     menu.open(folder);
     expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
       { key: 'open', label: 'Open', actionIcon: 'open' },
+      { key: 'download', label: 'Download', actionIcon: 'download' },
       { key: 'locate', label: 'Show in file tree', actionIcon: 'locate-in-tree' },
       { key: 'properties', label: 'Properties', actionIcon: 'props' },
       { key: 'file-labels', label: 'Tags…', actionIcon: 'file-labels' },
@@ -129,6 +136,32 @@ describe('ASMR file row context menu', () => {
     menu.unmount();
   });
 
+  it.each(['COMIC', 'VIDEO'])('only allows opening, locating and inspecting a %s collection', (builtInType) => {
+    const menu = mountMenu();
+    menu.open({ id: 14, label: '合集', openFolder: vi.fn(), builtInType, archiveMode: 1 });
+    expect(menu.fallback?.items.map(item => item.key)).toEqual(['open', 'properties', 'locate']);
+    menu.unmount();
+  });
+
+  it('downloads a subdirectory with its original name and children without opening it', async () => {
+    const menu = mountMenu();
+    const session = nextNativeSelection();
+    const folder = { id: 14, label: '合集子目录', openFolder: vi.fn() };
+    mocks.pickDownloadDirectoryFromDesktop.mockResolvedValue({ directoryPath: '/downloads' });
+    mocks.getAllDescendantsByNodeId.mockResolvedValue([
+      { id: 14, libraryId: 7, type: 'dir', name: '合集子目录', parentId: 9 },
+      { id: 15, libraryId: 7, type: 'file', name: '第一首', ext: 'flac', parentId: 14 },
+    ]);
+    mocks.getFileLink.mockResolvedValue('https://test.invalid/song');
+    menu.open(folder);
+    await session.select('download');
+    expect(folder.openFolder).not.toHaveBeenCalled();
+    expect(mocks.getAllDescendantsByNodeId).toHaveBeenCalledWith(14, 7);
+    expect(mocks.ensureDesktopDirectory).toHaveBeenCalledWith('/downloads', '合集子目录');
+    expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith('https://test.invalid/song', '/downloads', '合集子目录/第一首.flac');
+    menu.unmount();
+  });
+
   it('downloads a right-clicked file even when it has no preview', async () => {
     const menu = mountMenu();
     const session = nextNativeSelection();
@@ -139,9 +172,9 @@ describe('ASMR file row context menu', () => {
     expect(mocks.openNativeMenu).toHaveBeenCalledWith(expect.objectContaining({
       x: 21, y: 34,
       items: [
-        { key: 'download', label: '下载', actionIcon: 'download' },
-        { key: 'locate', label: '在目录树中定位', actionIcon: 'locate-in-tree' },
         { key: 'properties', label: '属性', actionIcon: 'props' },
+        { key: 'locate', label: '在目录树中定位', actionIcon: 'locate-in-tree' },
+        { key: 'download', label: '下载', actionIcon: 'download' },
       ],
     }));
     expect(mocks.getFileLink).toHaveBeenCalledWith(file.id, 7);
@@ -181,7 +214,7 @@ describe('ASMR file row context menu', () => {
     });
     menu.open();
     await act(async () => {});
-    expect(menu.fallback?.items.map(item => item.key)).toEqual(['download', 'locate', 'properties']);
+    expect(menu.fallback?.items.map(item => item.key)).toEqual(['properties', 'locate', 'download']);
     menu.unmount();
   });
 

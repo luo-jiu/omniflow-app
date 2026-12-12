@@ -87,7 +87,7 @@ describe('music row context menu', () => {
     const chinese = nextNativeSelection();
     menu.open();
     expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
-      { key: 'pause', label: '暂停' }, { key: 'download', label: '下载音频' },
+      { key: 'pause', label: '暂停', actionIcon: 'pause' }, { key: 'download', label: '下载', actionIcon: 'download' },
     ]) }));
     await chinese.select('pause');
     expect(menu.onPlaybackChange).toHaveBeenLastCalledWith(card, false);
@@ -96,11 +96,15 @@ describe('music row context menu', () => {
     menu.setLocale('en-US');
     const english = nextNativeSelection();
     menu.open();
-    expect(mocks.openNativeMenu).toHaveBeenLastCalledWith(expect.objectContaining({ items: expect.arrayContaining([
-      { key: 'play', label: 'Play' }, { key: 'download', label: 'Download audio' },
-      { key: 'locate', label: 'Reveal in folder tree' }, { key: 'properties', label: 'Properties' },
+    expect(mocks.openNativeMenu.mock.lastCall?.[0].items).toMatchObject([
+      { key: 'play', label: 'Play', actionIcon: 'play' },
+      { type: 'divider' },
+      { key: 'properties', label: 'Properties', actionIcon: 'props' },
+      { key: 'locate', label: 'Show in file tree', actionIcon: 'locate-in-tree' },
+      { key: 'download', label: 'Download', actionIcon: 'download' },
+      { type: 'divider' },
       { key: 'file-labels', label: 'Tags…', actionIcon: 'file-labels' },
-    ]) }));
+    ]);
     await english.select('play');
     expect(menu.onPlaybackChange).toHaveBeenLastCalledWith(card, true);
 
@@ -124,7 +128,7 @@ describe('music row context menu', () => {
     menu.open();
     const download = menu.fallback?.items.find(item => item.key === 'download');
     if (!download || !('onClick' in download)) throw new Error('Missing fallback download action');
-    expect(download.label).toBe('下载音频');
+    expect(download.label).toBe('下载');
     await act(async () => { void download.onClick(); });
     expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith('https://test.invalid/song', '/原样目录', '原始音轨.flac');
 
@@ -132,7 +136,7 @@ describe('music row context menu', () => {
     await act(async () => { finish('/原样目录/原始音轨.flac'); });
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Finished downloading 原始音轨.flac');
     menu.open();
-    expect(menu.fallback?.items).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'download', label: 'Download audio' })]));
+    expect(menu.fallback?.items).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'download', label: 'Download', actionIcon: 'download' })]));
     menu.unmount();
   });
 
@@ -145,7 +149,7 @@ describe('music row context menu', () => {
     menu.open();
     await download.select('download');
     expect(mocks.openNativeMenu).toHaveBeenCalledWith(expect.objectContaining({
-      x: 21, y: 34, items: expect.arrayContaining([{ key: 'pause', label: '暂停' }]),
+      x: 21, y: 34, items: expect.arrayContaining([{ key: 'pause', label: '暂停', actionIcon: 'pause' }]),
     }));
     expect(mocks.getFileLink).toHaveBeenCalledWith(12, 3);
     expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith('https://test.invalid/song', '/downloads', '原始音轨.flac');

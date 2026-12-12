@@ -311,7 +311,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
             <p>{t('viewer.dispatcher.unsupported')}</p>
             <p className="filename">{fileName}</p>
             <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="download-btn">
-              {t('viewer.dispatcher.downloadFile')}
+              {t('viewer.action.download')}
             </a>
           </div>
         </DispatcherWrapper>

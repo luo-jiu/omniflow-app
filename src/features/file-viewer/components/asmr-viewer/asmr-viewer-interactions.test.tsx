@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => {
     getFileLink: vi.fn(async (id: number) => `https://files.example.test/${id}`),
     resolveCover: vi.fn(async () => 'data:image/png;base64,AA=='),
     openNativeMenu: vi.fn(),
+    download: vi.fn(),
     setFileUrl: vi.fn(),
     toastError: vi.fn(),
   };
@@ -94,6 +95,7 @@ vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
     badgesByNode: new Map<number, FileLabelBadge[]>([[101, [{ id: 1, name: '待整理', color: '#FF6566' }]]]),
   }),
 }));
+vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({ useLibraryDownload: () => mocks.download }));
 vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ setFileUrl: mocks.setFileUrl }) }));
 vi.mock('@/features/file-viewer/session', () => {
@@ -181,6 +183,19 @@ describe('ASMR directory interactions', () => {
 
     await doubleClickRow('第二首.mp3');
     expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 102, isPlaying: true, currentTime: 0 });
+  });
+
+  it('downloads the visible cover and playing track separately without changing playback', async () => {
+    const event = { clientX: 12, clientY: 42, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    await doubleClickRow('第一首.mp3');
+    for (const [className, id] of [['cover-panel', 109], ['player-brief', 101]] as const) {
+      mocks.openNativeMenu.mockReturnValueOnce({
+        result: Promise.resolve({ type: 'action', key: 'download' }), cancel: vi.fn(),
+      });
+      await act(async () => renderer.root.findByProps({ className }).props.onContextMenu(event));
+      expect(mocks.download).toHaveBeenLastCalledWith({ id, type: 'file' });
+    }
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 101, isPlaying: true });
   });
 
   it('publishes the collection cover and keeps track controls functional outside the viewer', async () => {
@@ -293,8 +308,10 @@ describe('ASMR directory interactions', () => {
       y: 34,
       items: [
         { key: 'open', label: '打开', actionIcon: 'open' },
-        { key: 'locate', label: '在目录树中定位', actionIcon: 'locate-in-tree' },
+        { key: 'divider-file-actions', type: 'divider' },
         { key: 'properties', label: '属性', actionIcon: 'props' },
+        { key: 'locate', label: '在目录树中定位', actionIcon: 'locate-in-tree' },
+        { key: 'download', label: '下载', actionIcon: 'download' },
       ],
     }));
     expect(renderer.root.findAllByType('span').find(node => node.props['aria-current'] === 'location')?.children).toEqual(['资料']);
