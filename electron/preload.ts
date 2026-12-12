@@ -197,6 +197,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('fs:ensure-directory', baseDirectory, relativePath),
   saveStagedDownloadFile: (stagedPath: string, targetFilePath: string) =>
     ipcRenderer.invoke('fs:save-staged-download-file', stagedPath, targetFilePath),
+  setDownloadConcurrency: (limit: number) => ipcRenderer.invoke('fs:set-download-concurrency', limit),
   downloadUrlToPath: (
     url: string,
     baseDirectory: string,

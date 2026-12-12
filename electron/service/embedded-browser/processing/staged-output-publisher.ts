@@ -1,5 +1,4 @@
-import { constants } from 'node:fs'
-import { copyFile, link, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -9,6 +8,7 @@ import {
   type OutputDeliveryTerminal,
   type ProcessingTaskTerminal,
 } from '../contracts/processing-task'
+import { publishNewOutput } from '../../publish-new-output'
 import { StagedOutputLeaseStore } from './staged-output-lease'
 
 export type StagedOutputPublishResult = {
@@ -113,33 +113,6 @@ async function publishClaimedOutput(
     await (dependencies.removeFile || rm)(sourcePath, { force: true })
   } finally {
     await (dependencies.removeFile || rm)(publishDirectory, { force: true, recursive: true }).catch(() => undefined)
-  }
-}
-
-/** A folder selection permits a new file only. EEXIST wins even when another
- * task or application publishes between candidate selection and the write. */
-async function publishNewOutput(sourcePath: string, targetPath: string) {
-  const { dir, name, ext } = path.parse(targetPath)
-  await mkdir(dir, { recursive: true })
-  let useCopy = false
-  for (let index = 0; ; index++) {
-    const candidate = index ? path.join(dir, name + ' (' + index + ')' + ext) : targetPath
-    try {
-      if (!useCopy) {
-        try {
-          await link(sourcePath, candidate)
-          return candidate
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code
-          if (!code || !['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EMLINK', 'ENOSYS'].includes(code)) throw error
-          useCopy = true
-        }
-      }
-      await copyFile(sourcePath, candidate, constants.COPYFILE_EXCL)
-      return candidate
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
   }
 }
 

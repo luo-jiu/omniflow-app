@@ -1,6 +1,7 @@
 import PluginManagement from '@/features/plugin-management/PluginManagement';
 import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
+import DownloadConcurrencySetting from '@/features/file-explorer/components/DownloadConcurrencySetting';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import styled, { css } from 'styled-components';
 import { Button, Input, Switch, Toast } from '@douyinfe/semi-ui';
@@ -306,6 +307,7 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       <section data-settings-section="files" aria-labelledby="settings-files-title">
       <h2 className="settings-section-title" id="settings-files-title">{t('shell.settings.files')}</h2>
       <DirectoryTreeIndentSetting />
+      <DownloadConcurrencySetting />
       <div className="setting-item">
         <div>
           <div className="setting-title">{t('shell.settings.fileExtensions')}</div>

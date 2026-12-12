@@ -101,6 +101,7 @@ interface Window {
     }>;
     ensureDirectory: (baseDirectory: string, relativePath: string) => Promise<string>;
     saveStagedDownloadFile: (stagedPath: string, targetFilePath: string) => Promise<string>;
+    setDownloadConcurrency: (limit: number) => Promise<boolean>;
     downloadUrlToPath: (
       url: string,
       baseDirectory: string,

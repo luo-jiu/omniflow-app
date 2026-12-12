@@ -11,8 +11,13 @@ import { DirectoryTreeToolbar } from './DirectoryTreeToolbar';
 import DirectoryTree, { type DirectoryTreeHandle } from './index';
 import DirectoryContextMenu from './context-menu/DirectoryContextMenu';
 
-const { copyLibraryNode, fetchNodeDetailById, getCurrentAppLanguage, toastError, toastInfo, toastSuccess, updateNodeConfig } = vi.hoisted(() => ({
+const {
+  copyLibraryNode, fetchNodeDetailById, getAllDescendantsByNodeId, getFileLink, getCurrentAppLanguage,
+  toastError, toastInfo, toastSuccess, updateNodeConfig,
+} = vi.hoisted(() => ({
   copyLibraryNode: vi.fn(),
+  getAllDescendantsByNodeId: vi.fn(),
+  getFileLink: vi.fn(),
   fetchNodeDetailById: vi.fn(),
   getCurrentAppLanguage: vi.fn<() => AppLocale>(),
   toastError: vi.fn(),
@@ -49,6 +54,8 @@ vi.mock('@/features/user/preferences/app-language', async (importOriginal) => ({
 vi.mock('../../services/file.api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/file.api')>(),
   copyLibraryNode,
+  getAllDescendantsByNodeId,
+  getFileLink,
   fetchNodeDetailById,
   updateNodeConfig,
 }));
@@ -200,6 +207,73 @@ it('localizes folder read failures, logs the original exception and permits a re
   await clickArrow('Expand or collapse folder');
   expect(visibleChildCount()).toBe(0);
   expect(mockRead).toHaveBeenCalledTimes(3);
+});
+
+it('downloads just the selected song and video through a single native destination dialog', async () => {
+  const open = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>()
+    .mockResolvedValue({ type: 'action', key: 'download' });
+  window.electronDirectoryMenu = { open, cancel: vi.fn() };
+  const pickDownloadDirectory = vi.fn().mockResolvedValue({ canceled: false, directoryPath: '/downloads' });
+  const downloadUrlToPath = vi.fn();
+  Object.assign(window.electronAPI!, { pickDownloadDirectory, downloadUrlToPath });
+  const song = { ...child, name: 'Song', ext: 'flac' };
+  const video = { ...child, id: 12, key: '9:12', name: 'Episode', ext: 'mp4' };
+  mockRead.mockResolvedValue([song, video, { ...child, id: 13, key: '9:13' }]);
+  getFileLink.mockImplementation(async (id: number) => 'https://example.invalid/' + id);
+  await act(async () => { view = create(<TreeFixture />); });
+  await clickArrow();
+  selectRow(song.key);
+  selectRow(video.key, true);
+  await act(async () => view!.root.findByProps({ 'data-node-key': video.key }).props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  expect(open.mock.calls[0][0].items).toContainEqual(expect.objectContaining({ key: 'download', label: '下载' }));
+  expect(pickDownloadDirectory).toHaveBeenCalledOnce();
+  expect(getFileLink.mock.calls).toEqual([[11, libraryId], [12, libraryId]]);
+  expect(downloadUrlToPath.mock.calls.map(call => call.slice(0, 3))).toEqual([
+    ['https://example.invalid/11', '/downloads', 'Song.flac'],
+    ['https://example.invalid/12', '/downloads', 'Episode.mp4'],
+  ]);
+  expect(toastSuccess).toHaveBeenCalledWith('已下载 2 项');
+});
+
+it('downloads an unopened archive and its nested collection directly from the native tree menu', async () => {
+  const open = vi.fn<(request: NativeDirectoryMenuRequest) => Promise<NativeDirectoryMenuResult>>()
+    .mockResolvedValue({ type: 'action', key: 'download' });
+  window.electronDirectoryMenu = { open, cancel: vi.fn() };
+  const pickDownloadDirectory = vi.fn().mockResolvedValue({ canceled: false, directoryPath: '/downloads' });
+  const ensureDirectory = vi.fn();
+  const downloadUrlToPath = vi.fn();
+  Object.assign(window.electronAPI!, { pickDownloadDirectory, ensureDirectory, downloadUrlToPath });
+  const archive = { ...folder, libraryId, name: '漫画归档', builtInType: 'COMIC', archiveMode: 1 };
+  getAllDescendantsByNodeId.mockResolvedValueOnce([
+    archive,
+    { libraryId, id: 21, parentId: archive.id, name: '合集', type: 'dir', builtInType: 'COMIC', archiveMode: 1 },
+    { libraryId, id: 22, parentId: 21, name: '第一册', type: 'dir', builtInType: 'COMIC', archiveMode: 0 },
+    { libraryId, id: 23, parentId: 22, name: '001', type: 'file', ext: 'png' },
+  ]);
+  getFileLink.mockResolvedValueOnce('https://example.invalid/23');
+  await act(async () => {
+    view = create(<DirectoryTree libraryId={libraryId} rootNodeId={rootNodeId} treeData={[archive]} expandedKeys={[]}
+      onExpand={vi.fn()} onDoubleClick={openViewer} ensureTreeChildForLocate={vi.fn()} expandTreePathForLocate={vi.fn()} />);
+  });
+  await act(async () => view!.root.findByProps({ 'data-node-key': archive.key }).props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  expect(open.mock.calls[0][0].items).toContainEqual(expect.objectContaining({ key: 'download', label: '下载' }));
+  expect(pickDownloadDirectory).toHaveBeenCalledOnce();
+  expect(getAllDescendantsByNodeId.mock.calls).toEqual([[archive.id, libraryId]]);
+  expect(ensureDirectory.mock.calls).toEqual([
+    ['/downloads', '漫画归档'],
+    ['/downloads', '漫画归档/合集'],
+    ['/downloads', '漫画归档/合集/第一册'],
+  ]);
+  expect(getFileLink.mock.calls).toEqual([[23, libraryId]]);
+  expect(downloadUrlToPath.mock.calls.map(call => call.slice(0, 3))).toEqual([
+    ['https://example.invalid/23', '/downloads', '漫画归档/合集/第一册/001.png'],
+  ]);
+  expect(toastSuccess).toHaveBeenCalledWith('下载完成：漫画归档');
+  expect(openViewer).not.toHaveBeenCalled();
 });
 
 it('applies a common type to every explicit target from the original menu, even after the selection changes', async () => {

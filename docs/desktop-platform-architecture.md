@@ -154,6 +154,8 @@ Windows 不模拟 macOS vibrancy：目录树侧栏和主内容圆角背板通过
 - 文件树、预览器、上传任务和 embedded browser 生命周期
 - 跨平台文件路径拼接、系统对话框和 `app.getPath()` 能覆盖的目录
 
+资料库下载的并发数保存在本机。完整应用窗口通过 preload 的 `setDownloadConcurrency` 将当前值传给 `fs:set-download-concurrency`。主进程只接受已登记窗口的可信顶层文档和 1 至 10 的整数，默认值为 3。所有窗口的 `fs:download-url-to-path` 共用主进程的文件传输上限。下调时允许正在传输的文件完成。浏览器下载、预览和上传各自保持原有调度。
+
 平台能力如果需要跨 preload 暴露，先更新本专题和 `electron/electron-env.d.ts`，再提供 renderer service；页面不得直接新增原始 IPC channel。
 
 macOS 的 CLI 仓库授权通过当前用户私有目录内的 Unix socket 交付。主窗口绑定当前登录身份，卡片通过 `electronLibraryAccess` 读取或结束 CLI 授权。renderer 只接收会话状态变化。主进程核对已配置的 API 地址、登录账号及服务端的仓库摘要，用户同意后由已登记的 Keychain 密钥签署独立的 `cli-session` 挑战。服务端和 CLI 必须同时支持此操作。交互及过期规则见[仓库访问锁](library-detail-workspace.md#仓库访问锁)。

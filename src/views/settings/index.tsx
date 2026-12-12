@@ -3,6 +3,7 @@ import AppearanceSettings from '@/features/appearance/AppearanceSettings';
 import FileLabelOpenSetting from '@/features/system-workspace/views/settings/FileLabelOpenSetting';
 import BuiltInMenuSetting from '@/features/system-workspace/views/settings/BuiltInMenuSetting';
 import DirectoryTreeIndentSetting from '@/features/file-explorer/components/DirectoryTreeIndentSetting';
+import DownloadConcurrencySetting from '@/features/file-explorer/components/DownloadConcurrencySetting';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { Typography, Divider, Switch, Button, Input, Toast } from '@douyinfe/semi-ui';
@@ -311,6 +312,7 @@ const Settings: React.FC = () => {
         <AppLanguageSetting />
 
         <DirectoryTreeIndentSetting />
+        <DownloadConcurrencySetting />
         <div className="setting-item">
           <div>
             <div className="setting-title">{t('shell.settings.fileExtensions')}</div>

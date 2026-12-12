@@ -18,7 +18,6 @@ import {
   batchSetArchiveChildrenBuiltInType,
   copyLibraryNode,
   createNode,
-  getAllDescendantsByNodeId,
   fetchLibrary,
   fetchNodeDetailById,
   getFileLink,
@@ -49,12 +48,7 @@ import { DirectorySectionBody, DirectorySectionHeading } from './DirectorySectio
 import { DirectoryTreeIndentProperties } from './style';
 import { useDirectoryTreeIndentMode } from '../../hooks/useDirectoryTreeIndentMode';
 import { useBuiltInMenuMode } from '../../hooks/useBuiltInMenuMode';
-import {
-  downloadUrlToDesktopPath,
-  ensureDesktopDirectory,
-  normalizeDownloadRelativePath,
-  pickDownloadDirectoryFromDesktop,
-} from '@/features/file-explorer/services/desktop-download.api';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { hasExternalUploadData } from '@/features/file-explorer/services/external-browser-resource-upload.api';
 import { TREE_LOCATE_NODE_EVENT, type TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
 import { useDirectoryUpload } from './hooks/useDirectoryUpload';
@@ -405,74 +399,7 @@ export default function DirectoryTree({
     rootNodeId: ROOT_PARENT_ID,
   });
 
-  const handleDownloadNode = async (node: any) => {
-    if (!node) {
-      Toast.warning(t('files.feedback.chooseDownload'));
-      return;
-    }
-
-    const pickResult = await pickDownloadDirectoryFromDesktop();
-    if (pickResult.canceled || !pickResult.directoryPath) {
-      return;
-    }
-
-    const targetDirectory = pickResult.directoryPath;
-    const nodeType = resolveNodeType(node);
-
-    if (nodeType === 'file') {
-      const fileName = buildNodeFileName(node) || `file-${node.id}`;
-      const fileLink = await getFileLink(Number(node.id), libraryId);
-      await downloadUrlToDesktopPath(fileLink, targetDirectory, fileName);
-      Toast.success(t('files.feedback.downloaded', { name: fileName }));
-      return;
-    }
-
-    const folderNameRaw = resolveNodeBaseName(node);
-    const folderName = folderNameRaw === '' ? `folder-${node.id}` : folderNameRaw;
-    const rootRelativePath = normalizeDownloadRelativePath(folderName);
-    await ensureDesktopDirectory(targetDirectory, rootRelativePath);
-
-    const descendants = await getAllDescendantsByNodeId(Number(node.id), libraryId);
-    const rootNodeId = Number(node.id);
-    const childrenByParent = new Map<number, any[]>();
-
-    (descendants || []).forEach((item: any) => {
-      const itemId = Number(item?.id);
-      if (!Number.isFinite(itemId) || itemId <= 0 || itemId === rootNodeId) {
-        return;
-      }
-      const parentId = Number(item?.parentId);
-      if (!Number.isFinite(parentId) || parentId <= 0) {
-        return;
-      }
-      const bucket = childrenByParent.get(parentId) || [];
-      bucket.push(item);
-      childrenByParent.set(parentId, bucket);
-    });
-
-    const downloadSubtree = async (parentId: number, parentRelativePath: string): Promise<void> => {
-      const children = childrenByParent.get(parentId) || [];
-      for (const child of children) {
-        const childType = resolveNodeType(child);
-        if (childType === 'dir') {
-          const childNameRaw = String(child?.name ?? '');
-          const childName = childNameRaw === '' ? `folder-${child.id}` : childNameRaw;
-          const childRelativePath = normalizeDownloadRelativePath(`${parentRelativePath}/${childName}`);
-          await ensureDesktopDirectory(targetDirectory, childRelativePath);
-          await downloadSubtree(Number(child.id), childRelativePath);
-          continue;
-        }
-
-        const fileName = buildFileFullName(String(child?.name || ''), String(child?.ext ?? '').replace(/^\./, '')) || `file-${child.id}`;
-        const fileRelativePath = normalizeDownloadRelativePath(`${parentRelativePath}/${fileName}`);
-        const fileLink = await getFileLink(Number(child.id), libraryId);
-        await downloadUrlToDesktopPath(fileLink, targetDirectory, fileRelativePath);
-      }
-    };
-
-    await downloadSubtree(rootNodeId, rootRelativePath);
-    Toast.success(t('files.feedback.downloaded', { name: folderName }));
-  };
+  const download = useLibraryDownload(true, libraryId, viewerAccountScope, rootNodeId ?? undefined);
 
   React.useLayoutEffect(() => {
     treeDataRef.current = treeData;
@@ -1724,16 +1651,6 @@ export default function DirectoryTree({
       return;
     }
 
-    if (action === 'download') {
-      try {
-        await handleDownloadNode(node);
-      } catch (error: any) {
-        runtimeLogger.error('下载节点失败:', error);
-        Toast.error(localizeApiError(error, t, t('files.feedback.downloadFailed')));
-      }
-      return;
-    }
-
     if (action === 'open-in-browser') {
       const nodeId = Number(node?.id);
       const fileExt = String(resolveNodeExt(node) || '').trim();
@@ -2128,6 +2045,13 @@ export default function DirectoryTree({
             dispatch: async action => {
               if (action === 'new-label') {
                 onCreateFileLabel?.();
+                return;
+              }
+              if (action === 'download') {
+                await download(targets.roots.map(target => ({
+                  id: target.id, type: resolveNodeType(target), name: buildNodeFileName(target),
+                  source: tabRequest ? 'view' as const : 'directory-tree' as const,
+                })), () => menuScopeRef.current === menuScope && API_CONFIG.BASE_URL === backendScope);
                 return;
               }
               if (action === 'file-labels' && targetNodeId > 0) {

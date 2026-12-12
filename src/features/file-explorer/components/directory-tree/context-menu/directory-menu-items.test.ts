@@ -21,7 +21,7 @@ describe('directory menu presentation', () => {
       checkedFileLabelPresets: ['red'], pluginCommands: [{ id: 'example.rename', title: 'Rename with plugin' }],
     });
     expect(items.map(item => item.key)).toEqual([
-      'built-in-type', ...(kind === 'files' ? ['plugin-commands'] : []),
+      'built-in-type', ...(kind === 'files' ? ['plugin-commands'] : []), 'download',
       'divider-file-labels', 'quick-file-label-colors', 'file-labels', 'divider-migrate-storage', 'migrate-storage',
       'divider-delete', 'delete',
     ]);
@@ -34,6 +34,17 @@ describe('directory menu presentation', () => {
     expect(resolveDirectoryMenuAction(items, 'built-in-type-comic')).toBe('set-built-in-type:COMIC');
     expect(resolveDirectoryMenuAction(items, 'file-label-preset:red')).toBe('file-label-preset:red');
     expect(resolveDirectoryMenuAction(items, 'rename')).toBeUndefined();
+  });
+
+  it.each(['COMIC', 'VIDEO', 'AUDIO', 'ASMR', 'GALLERY'])('offers %s archives from the tree but not the view tab', builtInType => {
+    const collection = { ...folder, builtInType };
+    const unit = { ...collection, archiveMode: 0 };
+    const tree = buildDirectoryMenuItems({ node: collection, isFolder: true });
+    expect(resolveDirectoryMenuAction(tree, 'download')).toBe('omniflow.node.download');
+    const tabMenu = { hasTarget: true, hasOtherTabs: false };
+    const tab = (target: typeof unit) => buildDirectoryMenuItems({ node: target, isFolder: true, tabMenu });
+    expect(resolveDirectoryMenuAction(tab(collection), 'download')).toBeUndefined();
+    expect(resolveDirectoryMenuAction(tab(unit), 'download')).toBe('omniflow.node.download');
   });
 
   it('keeps a single selected node on its own menu', () => {

@@ -1,3 +1,4 @@
+import { isDownloadExcluded } from '@/features/file-identity/download-policy';
 import { BUILT_IN_TYPE_LABELS, getSetBuiltInTypeAction } from './directory-mode-actions';
 import { DEFAULT_LOCALE, getTranslator, type AppLocale, type MessageKey } from '@/shared/i18n';
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
@@ -101,7 +102,7 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
       ...tabItems,
       { type: 'divider', key: 'tab-node-divider' },
       ...commandItems(isFolder ? 'folder.info' : 'file.basic'),
-      ...commandItems(isFolder ? 'folder.download' : 'file.download'),
+      ...(isDownloadExcluded(node) ? [] : commandItems(isFolder ? 'folder.download' : 'file.download')),
       ...(!isFolder ? commandItems('file.open') : []),
     ];
   }
@@ -172,7 +173,7 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
     ...commandItems('common.delete'),
   );
   if (bulkSelection) {
-    return [typeItem, ...pluginItems, ...commonItems];
+    return [typeItem, ...pluginItems, ...commandItems(isFolder ? 'folder.download' : 'file.download'), ...commonItems];
   }
 
   const items: DirectoryMenuItem[] = [];

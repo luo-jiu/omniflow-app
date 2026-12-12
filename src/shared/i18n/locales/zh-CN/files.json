@@ -87,8 +87,9 @@
   "files.tree.expandOrCollapse": "展开或折叠目录",
   "files.tree.librarySuffix": "（仓库）",
   "files.feedback.rootPending": "目录根节点初始化中，请稍后重试",
-  "files.feedback.chooseDownload": "请选择要下载的节点",
+  "files.feedback.archiveDownloadBlocked": "包含归档目录，请选择其中的单项下载",
   "files.feedback.downloaded": "下载完成：{name}",
+  "files.feedback.downloadedItems": "已下载 {count, plural, other {# 项}}",
   "files.feedback.locateMissing": "无法在目录树中找到该节点，请稍后重试",
   "files.feedback.locateNotShown": "目标未能显示在目录树中，请稍后重试",
   "files.feedback.archiveDragUpload": "归档模式目录不支持拖拽上传，请使用右键上传",
@@ -105,7 +106,6 @@
   "files.feedback.cannotMigrate": "当前节点不支持迁移",
   "files.feedback.noProviders": "未配置任何存储 provider",
   "files.feedback.providersFailed": "加载存储 provider 失败",
-  "files.feedback.downloadFailed": "下载失败",
   "files.feedback.browserUnavailable": "当前文件暂时无法在浏览器中打开",
   "files.feedback.browserMissingExt": "当前文件没有可用后缀，请先配置后再重试",
   "files.feedback.browserOpenFailed": "在浏览器打开失败",
@@ -239,5 +239,7 @@
   "files.settings.indentUniformHelp": "空间不足时，所有层级一起收窄，同一层级始终对齐。",
   "files.settings.indentShallowHelp": "空间不足时，保留前两级的间距，从更深的层级开始收窄。",
   "files.settings.indentShallow": "前两级固定",
-  "files.settings.indentUniform": "整树等距"
+  "files.settings.indentUniform": "整树等距",
+  "files.settings.downloadConcurrency": "下载并发数",
+  "files.settings.downloadConcurrencyHelp": "所有资料库同时下载的文件数上限。"
 }

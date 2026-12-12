@@ -4,11 +4,12 @@ import { app, dialog } from 'electron';
 import fs from 'fs/promises';
 import path from 'node:path';
 import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../../src/shared/desktop-upload';
+import { isDownloadConcurrency, type LibraryDownloadQueue } from '../../src/shared/library-download-concurrency';
 import { workspaceLibraryId } from '../../src/shared/workspace-library-route';
 import { readLocalFilePreview } from '../service/local-file-preview';
 import { bufferedImportJobs } from '../service/embedded-browser/processing/buffered-import-jobs';
 
-import { downloadUrlToFile } from '../service/fileTransfer';
+import { downloadToDesktopPath, ensureDownloadDirectory } from '../service/desktop-download';
 import {
   createTempImportJobDirectory,
   isPathInsideAllowedRoots,
@@ -283,23 +284,6 @@ async function cleanupStagedFile(stagedPath: string): Promise<boolean> {
   return true;
 }
 
-function resolveTargetPath(baseDirectory: string, relativePath: string): string {
-  const normalizedRelativePath = normalizeRelativePath(relativePath || '');
-  if (!normalizedRelativePath) {
-    return baseDirectory;
-  }
-  const segments = normalizedRelativePath.split('/').filter(Boolean);
-  for (const segment of segments) {
-    if (segment === '.' || segment === '..') {
-      throw new Error(`非法下载路径片段: ${segment}`);
-    }
-    if (segment.includes('\0')) {
-      throw new Error('非法下载路径：包含空字符');
-    }
-  }
-  return path.join(baseDirectory, ...segments);
-}
-
 function byRelativePath(a: DesktopUploadFileEntry, b: DesktopUploadFileEntry): number {
   return a.relativePath.localeCompare(b.relativePath, 'zh-Hans-CN');
 }
@@ -450,6 +434,35 @@ export function registerDroppedUploadFilesIpc(
       }
     }
     return files;
+  });
+}
+
+export function registerWorkspaceDownloadIpc(
+  contents: Electron.WebContents,
+  isTrustedFrame: (event: Electron.IpcMainInvokeEvent) => boolean,
+  queue: LibraryDownloadQueue,
+) {
+  const trusted = (event: Electron.IpcMainInvokeEvent) => !contents.isDestroyed() && isTrustedFrame(event);
+  contents.ipc.handle('fs:set-download-concurrency', (event, limit: unknown) => {
+    if (!trusted(event) || !isDownloadConcurrency(limit)) return false;
+    queue.setLimit(limit);
+    return true;
+  });
+  contents.ipc.handle('fs:download-url-to-path', async (
+    event,
+    url: string,
+    baseDirectory: string,
+    relativePath: string,
+    headers: Record<string, string> = {},
+  ): Promise<string> => {
+    if (!trusted(event)) throw new Error('Invalid download workspace');
+    const frame = event.senderFrame;
+    const [savedPath] = await queue.run([url], source => {
+      // A queued request can outlive its originating document or window.
+      if (!trusted(event) || event.senderFrame !== frame) throw new Error('Invalid download workspace');
+      return downloadToDesktopPath(source, baseDirectory, relativePath, headers);
+    });
+    return savedPath;
   });
 }
 
@@ -611,21 +624,7 @@ export function registerFileIpc(ipcMain: Electron.IpcMain) {
     baseDirectory: string,
     relativePath: string = '',
   ): Promise<string> => {
-    const targetPath = resolveTargetPath(baseDirectory, relativePath);
-    await fs.mkdir(targetPath, { recursive: true });
-    return targetPath;
-  });
-
-  ipcMain.handle('fs:download-url-to-path', async (
-    _event,
-    url: string,
-    baseDirectory: string,
-    relativePath: string,
-    headers: Record<string, string> = {},
-  ): Promise<string> => {
-    const targetPath = resolveTargetPath(baseDirectory, relativePath);
-    await downloadUrlToFile(url, targetPath, headers);
-    return targetPath;
+    return ensureDownloadDirectory(baseDirectory, relativePath);
   });
 
   ipcMain.handle('fs:save-staged-download-file', async (

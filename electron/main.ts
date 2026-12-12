@@ -11,7 +11,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import registerIpcHandlers from './ipc'
-import { registerDroppedUploadFilesIpc } from './ipc/file'
+import { registerDroppedUploadFilesIpc, registerWorkspaceDownloadIpc } from './ipc/file'
+import { LibraryDownloadQueue } from '../src/shared/library-download-concurrency'
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
 import { bindAccountPreferences, createDesktopAccountPreferences } from './service/accountPreferences'
@@ -241,6 +242,7 @@ function scheduleSaveWindowState(win: BrowserWindow) {
   }, WINDOW_STATE_SAVE_DEBOUNCE_MS)
 }
 
+const libraryDownloadQueue = new LibraryDownloadQueue()
 const workspaces = new Map<BrowserWindow, {
   tabs: ReturnType<typeof installWorkspaceTabWindows>
   services: ReturnType<typeof createWorkspaceWindowServices>
@@ -317,6 +319,7 @@ function createWindow(libraryId?: number) {
     preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
   }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
   registerDroppedUploadFilesIpc(win.webContents, services.language.trusted)
+  registerWorkspaceDownloadIpc(win.webContents, services.language.trusted, libraryDownloadQueue)
   bindAccountPreferences(win, services.language.trusted, accountPreferences, embeddedBrowserMainController.history)
   const drafts = installWorkspaceDraftClose(win)
   workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false })

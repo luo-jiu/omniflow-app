@@ -87,8 +87,9 @@
   "files.tree.expandOrCollapse": "Expand or collapse folder",
   "files.tree.librarySuffix": " (Library)",
   "files.feedback.rootPending": "The root folder is loading. Try again shortly.",
-  "files.feedback.chooseDownload": "Select an item to download.",
+  "files.feedback.archiveDownloadBlocked": "This selection includes an archive. Select individual items to download.",
   "files.feedback.downloaded": "Finished downloading {name}",
+  "files.feedback.downloadedItems": "Downloaded {count, plural, one {# item} other {# items}}",
   "files.feedback.locateMissing": "Couldn't locate the item in the folder tree. Try again shortly.",
   "files.feedback.locateNotShown": "The item didn't appear in the folder tree. Try again shortly.",
   "files.feedback.archiveDragUpload": "To upload to an archive folder, use its context menu.",
@@ -105,7 +106,6 @@
   "files.feedback.cannotMigrate": "This item can't be migrated.",
   "files.feedback.noProviders": "No storage providers are configured.",
   "files.feedback.providersFailed": "Couldn't load storage providers.",
-  "files.feedback.downloadFailed": "Download failed",
   "files.feedback.browserUnavailable": "This file can't currently be opened in the browser.",
   "files.feedback.browserMissingExt": "The file has no usable extension. Set one and try again.",
   "files.feedback.browserOpenFailed": "Couldn't open the file in the browser.",
@@ -239,5 +239,7 @@
   "files.settings.indentUniformHelp": "When space is limited, indent every level by the same amount.",
   "files.settings.indentShallowHelp": "When space is limited, keep the first two levels fixed and reduce the indentation of deeper levels.",
   "files.settings.indentShallow": "Keep first two levels fixed",
-  "files.settings.indentUniform": "Space levels evenly"
+  "files.settings.indentUniform": "Space levels evenly",
+  "files.settings.downloadConcurrency": "Concurrent downloads",
+  "files.settings.downloadConcurrencyHelp": "Maximum number of files downloading at once across all libraries."
 }

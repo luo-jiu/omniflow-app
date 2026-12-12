@@ -50,7 +50,3 @@ export async function downloadUrlToDesktopPath(
   const normalized = normalizeRelativePath(relativePath);
   return window.electronAPI.downloadUrlToPath(url, baseDirectory, normalized, headers);
 }
-
-export function normalizeDownloadRelativePath(input: string): string {
-  return normalizeRelativePath(input);
-}

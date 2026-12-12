@@ -52,5 +52,5 @@ export function createLocalChoicePreference<T extends string>(
     return useSyncExternalStore(subscribe, getSnapshot, () => defaultValue);
   }
 
-  return { useValue, setValue };
+  return { useValue, setValue, getSnapshot, subscribe };
 }
