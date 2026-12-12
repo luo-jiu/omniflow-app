@@ -1,3 +1,4 @@
+import { nextAudioTrackIndex, previousAudioTrackIndex, type AudioRepeatMode } from '@/features/file-viewer/services/audio-playlist';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -94,7 +95,7 @@ type AudioProgressStyle = React.CSSProperties & {
   '--player-progress-start': string;
 };
 
-type AudioRepeatMode = 'order' | 'list-loop' | 'single-loop' | 'random';
+
 
 const REPEAT_MODE_ICONS: Record<AudioRepeatMode, OutlineIconName> = {
   order: 'list',
@@ -233,6 +234,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     beginPlaybackRequest,
     cancelPlaybackRequest,
     ensureSource,
+    updateTrackPresentation,
     getPlayerState,
     isOwnedSource,
     isPlaybackRequestCurrent,
@@ -702,11 +704,25 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     [getPlayerState],
   );
 
+  const presentation = useMemo(() => ({
+    album: bareAudioMode ? undefined : title,
+    playlist: archiveMode && cards.length > 1 ? {
+      mode: repeatMode,
+      tracks: cards.map(card => ({ nodeId: card.mediaNodeId || card.id, title: card.title, thumbnailUrl: card.coverUrl, coverNodeId: card.coverNodeId })),
+    } : undefined,
+  }), [archiveMode, bareAudioMode, cards, repeatMode, title]);
+  useEffect(() => {
+    if (currentCard && isCurrentAudioSource) {
+      updateTrackPresentation(currentCard.mediaNodeId || currentCard.id, currentCard.title, currentCard.coverUrl, { ...presentation, coverNodeId: currentCard.coverNodeId });
+    }
+  }, [currentCard, isCurrentAudioSource, presentation, updateTrackPresentation]);
+
   const {
     cancelPendingPlayback,
     playCard,
     restartCard,
   } = useAudioCardPlayback({
+    presentation,
     audioOwnerKey,
     bareAudioMode,
     beginPlaybackRequest,
@@ -733,29 +749,14 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       if (!fromEnded) setMeteor(null);
       void playCard(card, { automatic: fromEnded, restart: fromEnded });
     };
-    if (repeatMode === 'single-loop' && currentCard && fromEnded) {
-      start(currentCard);
-      return;
-    }
-    let nextIndex = currentCardIndex >= 0 ? currentCardIndex + 1 : 0;
-    if (repeatMode === 'random') {
-      nextIndex = cards.length === 1 ? 0 : Math.floor(Math.random() * cards.length);
-      if (cards.length > 1 && nextIndex === currentCardIndex) {
-        nextIndex = (nextIndex + 1) % cards.length;
-      }
-    }
-    if (nextIndex >= cards.length) {
-      if (repeatMode !== 'list-loop' && repeatMode !== 'random') return;
-      nextIndex = 0;
-    }
+    const nextIndex = nextAudioTrackIndex(currentCardIndex, cards.length, repeatMode, fromEnded);
     const nextCard = cards[nextIndex];
     if (nextCard) start(nextCard);
-  }, [cards, currentCard, currentCardIndex, playCard, repeatMode]);
+  }, [cards, currentCardIndex, playCard, repeatMode]);
 
   const playPrevCard = useCallback(() => {
     if (cards.length === 0) return;
-    let nextIndex = currentCardIndex >= 0 ? currentCardIndex - 1 : 0;
-    if (nextIndex < 0) nextIndex = repeatMode === 'list-loop' ? cards.length - 1 : 0;
+    const nextIndex = previousAudioTrackIndex(currentCardIndex, cards.length, repeatMode);
     const prevCard = cards[nextIndex];
     if (prevCard) void playCard(prevCard);
   }, [cards, currentCardIndex, playCard, repeatMode]);

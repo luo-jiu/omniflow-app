@@ -26,6 +26,7 @@ export function describeTransferFile(tab: FileViewerTab | undefined) {
   const paused = ownsAudio && audio.src && (audio.hasStarted || audio.currentTime > 0) ? {
     src: audio.src, currentTime: audio.currentTime, sourceNodeId: audio.sourceNodeId, trackName: audio.trackName,
     ownerKey: audio.ownerKey, ownerType: audio.ownerType, thumbnailUrl: audio.thumbnailUrl,
+    artist: audio.artist, album: audio.album, coverNodeId: audio.coverNodeId,
   } : undefined;
   if (paused && /^(?:blob|data):/i.test(paused.src)) return blocked('此音轨仅在原窗口可用');
   if (video.libraryId === tab.libraryId && video.tabId === tab.id && (video.isPlaying || video.hostMode !== 'inline'))
@@ -68,6 +69,7 @@ export function receiveTransferFile({ tab, snapshot, audio }: TransferredFile, {
     viewerId: builtInViewerId(tab.fileType!), contentRevision: tab.contentRevision,
     returnTarget: tab.returnTarget, tabTypeLabel: tab.tabTypeLabel,
     videoMediaNodeId: tab.videoMediaNodeId,
+    videoCoverNodeId: tab.videoCoverNodeId,
     videoPlaylist: tab.videoPlaylist, videoSubtitleSources: tab.videoSubtitleSources, videoAutoPlay: false,
   });
 }

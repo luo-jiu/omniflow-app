@@ -9,6 +9,15 @@ import {HashRouter} from "react-router-dom";
 import { installDesktopPlatformDomState } from '@/platform';
 import { installAppInputModalityTracking } from '@/components/ui/input-modality';
 
+import { mediaRegistry } from '@/contexts/media-registry.singleton';
+import { connectSystemMediaSessions } from '@/contexts/system-media-session';
+import { connectBrowserMedia } from '@/features/embedded-browser/services/browser-media-registry';
+
+const disconnectMediaSessions = connectSystemMediaSessions(mediaRegistry, window);
+import.meta.hot?.dispose(disconnectMediaSessions);
+const disconnectBrowserMedia = connectBrowserMedia(mediaRegistry, window.electronBrowserMedia);
+import.meta.hot?.dispose(disconnectBrowserMedia);
+
 const disposePlatformDomState = installDesktopPlatformDomState();
 import.meta.hot?.dispose(disposePlatformDomState);
 installAppInputModalityTracking();

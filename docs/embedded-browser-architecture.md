@@ -1,6 +1,6 @@
 # Embedded Browser 架构说明
 
-更新时间：2026-12-02
+更新时间：2026-12-12
 
 适用范围：`omniflow-app` 内置浏览器的 renderer UI、preload bridge、Electron main controller、资源捕捉、下载导入与缓存捕捉工具链。
 
@@ -15,6 +15,8 @@ OmniFlow 的 embedded browser 不是单纯的 React 组件，而是“renderer �
 - renderer 只能通过 preload 暴露的桥接能力驱动浏览器，不直接依赖 main 内部结构。
 - 资源捕捉分为网络捕捉和深度捕捉两条链路，最终都汇总回 renderer 里的资源面板。
 - 资源面板负责“发现和发起”，长时间下载、合并、转格式等重处理优先下沉到工具区。
+
+网页音视频由沙箱 preload 观察，主进程按原账号、工作窗口、资料库和文档校验播放指令。主窗口的媒体控制中心汇总各标签，系统媒体会话由实际播放页面持有。覆盖范围、封面和释放规则见[媒体控制中心契约](media-hub-contract.md#内置浏览器)。
 
 ## 2. 模块地图
 

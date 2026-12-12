@@ -1152,6 +1152,7 @@ export function useRepositoryTree(
       tabNodeId?: number;
       linkNodeId?: number;
       tabTypeLabel?: string | null;
+      videoCoverNodeId?: number;
       videoSubtitleSources?: FileViewerOpenOptions['videoSubtitleSources'];
       parentBuiltInType?: string | null;
       parentArchiveMode?: number | null;
@@ -1200,6 +1201,7 @@ export function useRepositoryTree(
       if (!isCurrent() || !openInWindow) return;
       const options: FileViewerOpenOptions = { tabTypeLabel: payload.tabTypeLabel ?? null };
       if (fileType === 'video') {
+        if (payload.videoCoverNodeId) options.videoCoverNodeId = payload.videoCoverNodeId;
         if (linkNodeId !== tabNodeId) options.videoMediaNodeId = linkNodeId;
         options.videoSubtitleSources = payload.videoSubtitleSources
           ?? await loadSameNameVideoSubtitleSources(linkNodeId, selectedLibraryId);
@@ -1368,6 +1370,7 @@ export function useRepositoryTree(
             displayName: node.name,
             tabNodeId: node.id,
             tabTypeLabel: builtInType,
+            videoCoverNodeId: children.find(item => isFileNodeType(item.type) && !isHiddenNodeName(item.name, item.ext) && isImageFileNode(item))?.id,
             videoSubtitleSources: buildVideoUnitSubtitleSources(children, firstVideoNode.id, selectedLibraryId),
             parentBuiltInType: builtInType,
             parentArchiveMode: archiveMode,

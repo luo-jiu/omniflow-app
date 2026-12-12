@@ -2,31 +2,42 @@ import { createContext } from 'react';
 
 export type MediaKind = 'audio' | 'video';
 
-export interface MediaEntry {
-  entryId: string;
-  kind: MediaKind;
-  tabId: string;
-  // 用于跨路由跳转：MediaHub 在非资料库页面打开时，通过 libraryId 决定 navigate 目标。
+interface MediaDetails {
+  source?: 'browser';
   libraryId: number | null;
   title: string;
+  artist?: string;
+  album?: string;
   isPlaying: boolean;
   currentTime?: number;
   duration?: number;
+  seekStart?: number;
+  seekEnd?: number;
+  playbackRate?: number;
   thumbnailUrl?: string;
   previewUrl?: string;
+  externalMediaSession?: boolean;
+  mediaSessionWindow?: Window | null;
 }
 
-export interface MediaRegistryRegisterInput {
+interface MediaIdentity {
   entryId: string;
   kind: MediaKind;
   tabId: string;
-  libraryId: number | null;
-  title: string;
-  isPlaying: boolean;
-  currentTime?: number;
-  duration?: number;
-  thumbnailUrl?: string;
-  previewUrl?: string;
+}
+
+interface TrackActions {
+  previousTrack?: () => void;
+  nextTrack?: () => void;
+}
+
+export interface MediaEntry extends MediaIdentity, MediaDetails {
+  hasPreviousTrack?: boolean;
+  hasNextTrack?: boolean;
+  playbackOrder?: number;
+}
+
+export interface MediaRegistryRegisterInput extends MediaIdentity, MediaDetails, TrackActions {
   play: () => void | Promise<void>;
   pause: () => void;
   seek: (time: number) => void;
@@ -34,15 +45,7 @@ export interface MediaRegistryRegisterInput {
 }
 
 export interface MediaRegistryRegistration {
-  update(patch: {
-    title?: string;
-    isPlaying?: boolean;
-    currentTime?: number;
-    duration?: number;
-    thumbnailUrl?: string;
-    previewUrl?: string;
-    libraryId?: number | null;
-  }): void;
+  update(patch: Partial<MediaDetails & TrackActions>): void;
   unregister(): void;
 }
 
@@ -53,6 +56,8 @@ export interface MediaRegistryAPI {
   play(entryId: string): void | Promise<void>;
   pause(entryId: string): void;
   seek(entryId: string, time: number): void;
+  previousTrack(entryId: string): void;
+  nextTrack(entryId: string): void;
   dismiss(entryId: string): void;
 }
 

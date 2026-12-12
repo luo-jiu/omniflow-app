@@ -1279,6 +1279,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     };
   }, [activeDisplayUrl, activeImagePreview, activeItem, activeUrl, imagePreviewErrorMap, metadataVisible, prepareHeicPreview, videoState.duration]);
 
+  const galleryCoverId = activeVideoKey ? items.find(item => item.kind === 'image')?.id : undefined;
+  const playGalleryVideo = useRef<number | null>(null);
+
   useEffect(() => {
     if (!activeVideoKey || !activeItem || !activeUrl || !libraryId) {
       videoRef.current = null;
@@ -1304,6 +1307,11 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       forceInline: true,
     });
 
+    if (playGalleryVideo.current === activeItem.id) {
+      playGalleryVideo.current = null;
+      void video.play().catch(() => undefined);
+    }
+
     const sync = () => {
       setVideoState({
         isPlaying: !video.paused && !video.ended,
@@ -1323,7 +1331,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       video.removeEventListener('timeupdate', sync);
       video.removeEventListener('loadedmetadata', sync);
       const mountToken = videoMountTokenRef.current ?? mounted.mountToken;
-      if (isLibraryWorkspaceRoute(window.location.hash)) {
+      if (isLibraryWorkspaceRoute(window.location.hash, libraryId)) {
         const floatingState = floatingVideoService.getState();
         const isHostedOutsideInline = floatingState.key === activeVideoKey
           && floatingState.hostMode !== 'inline';
@@ -1355,6 +1363,35 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     releaseCurrentVideoIfNeeded(nextItem.id);
     setActiveIndex(index);
   }, [releaseCurrentVideoIfNeeded]);
+
+  useEffect(() => {
+    if (!activeVideoKey || !activeItem || activeIndex === null) return;
+    const playItem = (index: number) => {
+      floatingVideoService.continueFloatingForTrack(activeVideoKey, `gallery-video:${tabId}:${items[index].id}`);
+      playGalleryVideo.current = items[index].id;
+      openDetail(index);
+    };
+    const previous = items.slice(0, activeIndex).map(item => item.kind).lastIndexOf('video');
+    const next = items.findIndex((item, index) => index > activeIndex && item.kind === 'video');
+    const presentation = {
+      fileName: activeItem.title, album: title, coverNodeId: galleryCoverId,
+      previousTrack: previous >= 0 ? () => playItem(previous) : undefined,
+      nextTrack: next >= 0 ? () => playItem(next) : undefined,
+    };
+    const claim = () => {
+      if (floatingVideoService.getState().key !== activeVideoKey) {
+        floatingVideoService.bindInline({ key: activeVideoKey, libraryId, claim: true, nodeId: activeItem.id, tabId, ...presentation });
+      }
+      floatingVideoService.updatePresentation(activeVideoKey, presentation);
+    };
+    floatingVideoService.updatePresentation(activeVideoKey, presentation);
+    const video = videoRef.current;
+    video?.addEventListener('play', claim);
+    return () => {
+      video?.removeEventListener('play', claim);
+      floatingVideoService.detachTrackActions(activeVideoKey);
+    };
+  }, [activeIndex, activeItem, activeUrl, activeVideoKey, items, libraryId, openDetail, tabId, title, galleryCoverId]);
 
   const closeDetail = useCallback(() => {
     releaseCurrentVideoIfNeeded();

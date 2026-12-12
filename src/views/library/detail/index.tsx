@@ -48,12 +48,13 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { FileViewerProvider } from "@/contexts/FileViewerContext";
 import { LibraryWorkspaceControlsContext, type GalleryGridReturnAction, type WorkspaceFileLabelPicker } from "@/contexts/library-workspace-controls.context";
 import { MediaRegistryProvider } from "@/contexts/MediaRegistryContext";
-import { useMediaEntries, useMediaRegistry } from "@/hooks/useMediaRegistry";
-import MediaHubPopover from "@/components/business/media-hub-popover";
+import { useMediaEntries } from "@/hooks/useMediaRegistry";
+import type { MediaEntry } from "@/contexts/media-registry.context";
+import { MediaHubButton } from "@/components/business/media-hub-popover/MediaHubButton";
 import { useFileViewer } from "@/hooks/useFileViewer";
 import { IconArrowLeft } from "@douyinfe/semi-icons";
 import BrowserBookmarkBar from "./BrowserBookmarkBar";
-import { Avatar, Popover, Toast } from '@douyinfe/semi-ui';
+import { Avatar, Toast } from '@douyinfe/semi-ui';
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
 import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from "@/features/embedded-browser/components/EmbeddedBrowserPanel";
 import { subscribeBrowserHistoryShortcut, subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
@@ -91,7 +92,6 @@ import {
 import { useBookmarkFaviconLoader } from './use-bookmark-favicon-loader';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { resolveBrowserFileMapping } from '@/features/browser-file-mappings/services/browser-file-mapping.api';
-import { getAppPopupContainer } from '@/utils/popup-container';
 import { getDesktopPlatform } from '@/platform';
 import { useAuth } from '@/hooks/useAuth';
 import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
@@ -207,7 +207,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     closeTab,
   } = fileOwner;
   const mediaEntries = useMediaEntries();
-  const mediaRegistry = useMediaRegistry();
   const navigate = useNavigate();
   const location = useLocation();
   const sidePanelRef = React.useRef<HTMLDivElement>(null);
@@ -883,11 +882,51 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     setBrowserInput(activeBrowserTab.url);
   }, [activeBrowserTab, createAndActivateBrowserTab]);
 
+  const revealBrowserMedia = React.useCallback((tabId: string) => {
+    const tab = browserDataById.get(tabId);
+    if (!tab || isBrowserInternalTab(tab)) return;
+    const windowId = locateWorkspaceTab(browserLayoutRef.current, tabId)?.windowId ?? 'main';
+    selectBrowserContent(tabId, windowId);
+    if (windowId !== 'main') {
+      controlWorkspaceTabWindow(windowId, 'focus');
+      return;
+    }
+    setBrowserModeOpen(true);
+    setWorkspaceDisplayMode('browser');
+    setBookmarkBarVisible(false);
+    setBrowserInput(tab.url);
+    setSearchMode('web');
+  }, [browserDataById, browserLayoutRef, selectBrowserContent]);
+
   const openFileWorkspace = React.useCallback(() => {
     setBrowserModeOpen(false);
     setWorkspaceDisplayMode('file-viewer');
   }, []);
 
+  const revealMedia = React.useCallback((entry: MediaEntry) => {
+    if (entry.libraryId != null && entry.libraryId !== libraryId) {
+      navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } });
+    } else if (entry.source === 'browser') {
+      revealBrowserMedia(entry.tabId);
+    } else {
+      const windowId = routeOpen(entry.tabId);
+      activateTab(entry.tabId);
+      if (windowId === 'main') openFileWorkspace();
+    }
+  }, [activateTab, libraryId, navigate, openFileWorkspace, revealBrowserMedia, routeOpen]);
+
+  React.useEffect(() => {
+    const state = location.state;
+    if (!state?.mediaEntryId) return;
+    const entry = mediaEntries.find(item => item.entryId === state.mediaEntryId
+      && item.tabId === state.mediaTabId && item.libraryId === libraryId);
+    if (entry) {
+      const loaded = entry.source === 'browser' ? browserDataById.has(entry.tabId) : tabs.some(tab => tab.id === entry.tabId);
+      if (!loaded) return;
+      revealMedia(entry);
+    }
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [browserDataById, libraryId, location, mediaEntries, navigate, revealMedia, tabs]);
 
   const openToolsWorkspace = React.useCallback(() => {
     setBrowserModeOpen(false);
@@ -1824,44 +1863,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           </div>
           <div className="toolbar-right">
             {mediaEntries.length > 0 ? (
-              <Popover
-                trigger="click"
-                showArrow={false}
-                position="bottomRight"
-                spacing={6}
-                getPopupContainer={getAppPopupContainer}
-                content={
-                  <MediaHubPopover
-                    entries={mediaEntries}
-                    onActivate={(tabId) => {
-                      const win = routeOpen(tabId);
-                      activateTab(tabId);
-                      if (win === 'main') openFileWorkspace();
-                    }}
-                    onToggle={(entry) => {
-                      if (entry.isPlaying) {
-                        mediaRegistry.pause(entry.entryId);
-                      } else {
-                        void mediaRegistry.play(entry.entryId);
-                      }
-                    }}
-                    onSeek={(entry, time) => {
-                      mediaRegistry.seek(entry.entryId, time);
-                    }}
-                    onDismiss={(entry) => {
-                      mediaRegistry.dismiss(entry.entryId);
-                    }}
-                  />
-                }
-              >
-                <button
-                  type="button"
-                  className="toolbar-action-btn"
-                  title={t('shell.workspace.playing')}
-                >
-                  <OutlineIcon name="media-hub" variant="rounded" />
-                </button>
-              </Popover>
+              <MediaHubButton entries={mediaEntries} title={t('shell.workspace.playing')}
+                nativeSurface={browserModeOpen && !activeBrowserTabIsInternal}
+                onActivate={revealMedia} />
             ) : null}
             <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
             {!isWindows ? fileRefreshButton : null}

@@ -1,32 +1,30 @@
 # MediaHub 契约
 
-更新时间：2026-12-02
+更新时间：2026-12-12
 适用范围：`MediaRegistry`、`globalAudioPlayer`、`floatingVideoService`、`MediaHubPopover`、`FloatingMiniVideoPlayer`，以及 audio / video / asmr / audio-archive viewer 与 `FileViewerContext` 的 tab close 路径。
 
 > 本文是 MediaHub 行为的**单一真源**。修改任何与"出声"或 MediaHub 入口相关的代码前必须先读这里。变更行为时必须同步更新本文，并在 PR 描述中点名。
 
 ## 1. 角色与不变量
 
-### 1.1 出声实体（v1）
-
-只有以下两类被纳入 MediaHub：
+### 1.1 出声实体
 
 - **音频**：普通音频 viewer、ASMR viewer、音频归档 viewer，统一通过 `globalAudioPlayer`（模块级单例 `<audio>`）出声。
 - **视频**：普通视频 viewer、视频归档点开后的 video viewer、图集 viewer 内的视频详情，DOM 元素由 `global-video-elements` 单例池持有，由 `floatingVideoService`（模块级单例）跨路由跟踪状态。
 
-**内置浏览器内的视频暂不纳入 MediaHub**（v2 候补，参见 §6）。
+网页音视频由内置浏览器的沙箱 preload 观察。主文档和同源 iframe 内实际播放的媒体都可以入列。多个标签可以分别登记，同一标签同时显示一个播放器。
 
 ### 1.2 单例约束
 
-- 同一时刻 MediaHub 至多 1 条 audio 记录（`entryId = 'audio:active'`）。
-- 同一时刻 MediaHub 至多 1 条 video 记录（`entryId = 'video:active'`）。
+- 同一时刻资料库播放器至多登记 1 条 audio 记录（`entryId = 'audio:active'`）。
+- 同一时刻资料库播放器至多登记 1 条 video 记录（`entryId = 'video:active'`）。
 - 新源接管旧源：在 audio / video 服务内通过 `ensureSource` / `bindInline` 直接覆盖。
 
 ### 1.3 注册由"服务层"完成，不绑定 React 生命周期
 
 > ⚠️ 这是 MediaHub 最重要的契约。打破它会立刻引发"音频/视频还在出声但 MediaHub 看不到"或者"切走页面就被自动暂停"。
 
-- `globalAudioPlayer` 在 `ensureSource()` 后由内部 `syncMediaRegistry()` 调用 `mediaRegistry.register()`；`clear()`（含 `releaseForTab`）时取消注册。
+- `globalAudioPlayer` 在音源首次成功播放且有 `tabId` 时通过 `syncMediaRegistry()` 注册。只预载音源不会进入控制中心。`clear()`（含 `releaseForTab`）时取消注册。
 - `floatingVideoService` 在视频被 play 过（`hasStarted=true`）且有 `tabId` 时注册；`dismiss()`（含 `releaseForTab`）时取消注册。
 - `GalleryViewer` 不复用普通 `VideoViewer` UI，但图集视频详情必须继续通过 `mountGlobalVideoElement` + `floatingVideoService.bindInline()` 接入服务层；不得在图集组件内直接调用 `mediaRegistry.register()`。
 - **viewer 组件不得调用 `useRegisterMediaEntry`**。`MediaRegistryProvider` 仍存在但只做 Context 注入，不再决定 registry 生命周期。
@@ -70,12 +68,12 @@ B2 在同一 tab 显式切换查看器时，也由 FileViewerContext 捕获旧�
 
 离开 `/libraries/:id` 时：
 
-- 视频：`VideoViewer` cleanup 调 `floatingVideoService.handoffToFloating()`，`<video>` 元素永远停留在 connected document，从 inline host appendChild 到 floating host。**禁止**改成 `setTimeout(0)` + `parkGlobalVideoElement` —— 中间脱离 document 的那一拍会触发 Chromium 自动暂停。
+- 视频：`VideoViewer` 卸载时调用 `floatingVideoService.handoffToFloating()`。服务在打开小窗期间让原视频元素保持连接，并保留播放位置与播放或暂停状态。
 - 音频：`globalAudioPlayer` 不依赖 DOM，单纯继续播放，无需任何额外搬运。
 
 回到 `/libraries/:id` 且对应 tab 重建 viewer 时：
 
-- 视频：`mountGlobalVideoElement(key, host)` 把元素从 floating host 搬回 inline host；`floatingVideoService.bindInline()` 收起浮窗。
+- 视频：`mountGlobalVideoElement(key, host)` 把原元素挂回播放器，`floatingVideoService.bindInline()` 收回小窗。Electron 独立小窗的最新进度和播放状态同步回原元素。
 - 音频：`ensureSource` 看到同一 url 时只更新 metadata，不重建 audio。
 
 同一工作区页签在主窗、副窗和分屏之间移动时保留播放器实例。音频单例一直由主文档持有。视频元素在同一文档使用保留状态的节点移动；跨文档时 Chromium 会重新选择媒体资源，工作区在同一次移动中设置原来的时间、倍速和播放意图。之后的手动暂停与跳转直接作用于新宿主的同一元素。原资源可能重新缓冲。[媒体元素交接](../src/features/file-viewer/services/move-workspace-surface.ts)
@@ -105,13 +103,43 @@ import { mediaRegistry } from '@/contexts/media-registry.singleton';
 mediaRegistry.register(input): MediaRegistryRegistration
 mediaRegistry.subscribe(listener): () => void
 mediaRegistry.getEntries(): MediaEntry[]
-mediaRegistry.play(entryId)   // 仅供 MediaHubPopover 转发
+mediaRegistry.play(entryId)
 mediaRegistry.pause(entryId)
 mediaRegistry.seek(entryId, t)
+mediaRegistry.previousTrack(entryId)
+mediaRegistry.nextTrack(entryId)
 mediaRegistry.dismiss(entryId)
 ```
 
 `update(patch)` 不接受 `tabId`。tabId 变化必须 `unregister` + `register` 重建（已在两个服务中实现）。
+
+对于资料库播放器，系统「正在播放」与应用内媒体控制中心读取同一份登记信息。应用内显示已开始播放的各项。系统每个文档只接收一个来源，优先最近开始且仍在播放的一项，全部暂停后保留最近播放的一项。清除或关闭来源时重新选择；最后一项移除后，清空系统的封面、进度和控制回调。静音封面预览和纯图片、漫画阅读不会占用系统媒体控制。
+
+| 播放入口 | 控制中心的封面 |
+|---|---|
+| 单个音频文件 | 播放器没有封面，清空上一项的图片 |
+| 音乐文件夹、音乐归档 | 文件夹播放器的封面、当前歌曲卡片的封面 |
+| ASMR 音轨 | 当前作品指定的封面，未指定时沿用作品根目录首张图片 |
+| 单个视频 | 视频中可读取的画面 |
+| 视频归档、视频合集 | 当前条目的封面，分集可回退到合集封面，缺图时取视频画面 |
+| 图集内播放视频 | 图集首张图片，纯视频图集取当前视频画面 |
+| 网页音视频 | 网站媒体封面，缺省时依次取视频海报和网站图标 |
+
+切项或异步封面就绪时，两个控制中心都按当前来源更新。播放、暂停和跳转作用于实际播放器。队列可以向相应方向切换时才提供上一项或下一项。系统进度包含播放倍速。
+
+音频开始播放后才为当前项读取封面缩略图。服务在后台保留该图，服务器不提供缩略图时使用可续期的签名链接。释放音源或切换曲目后，旧请求返回的图片不得覆盖当前封面。
+
+切换小窗时，系统媒体信息与控制跟随实际播放文档。Electron 独立小窗自行发布，主窗口继续向应用内媒体控制中心提供同一条视频记录。主窗口同时播放音频时保留该音频的系统会话。
+
+视频合集在独立小窗中切集时复用当前窗口。如果合集所在的工作区已经卸载，切集会先激活所属仓库和原页签，再由恢复的播放器打开目标集。音频队列由音频服务持有，后台切歌可以直接完成。
+
+#### 内置浏览器
+
+每个标签保留自己的 Chromium 媒体会话。系统操作由播放网页处理，应用的乐符菜单通过 `connectBrowserMedia` 登记和控制同一播放器。网页提供的标题、作者、专辑和封面优先。仅有网页标题或视频海报时，preload 可补齐媒体信息。
+
+网页播放后入列，暂停后保留。自动播放的静音预览会被过滤。进度条使用媒体元素当前可跳转的时间范围，上一项或下一项跟随网站已登记的操作。点 × 请求暂停并移除当前播放器，列表以网页返回的实际状态为准。在网页再次播放可重新入列。
+
+普通切库让网页继续播放，返回按钮定位原库、原窗口和原标签。主进程核对工作窗口、账号、库、标签、文档和播放器。网页换文档、标签关闭或所属库释放后，旧条目和指令随之失效。浏览器标签的生命周期独立于资源捕获。[网页状态与指令](../electron/service/embeddedBrowserMedia.ts)
 
 ### 2.2 `globalAudioPlayer`（音频服务）
 
@@ -147,7 +175,7 @@ clear()                              // 同时取消 registry 注册
 
 ```ts
 seek(time: number): void
-requestSystemFloating(): Promise<boolean> // 用户主动触发桌面小窗；优先 Document PiP，其次 Electron 系统小窗，最后应用内浮窗
+requestSystemFloating(): Promise<boolean> // 请求桌面小窗
 softClose(): void          // 暂停 + 收起浮窗 UI；元素/hub entry 保留
 hide(): void               // 仅收起浮窗 UI；不暂停
 releaseForTab(tabId: string): void
@@ -162,15 +190,13 @@ dismiss(): void            // 完全释放：pause + remove src + delete element
 - `inline`：视频在 `VideoViewer` 的 `.video-element-host`。
 - `app-floating`：视频在应用内 `FloatingMiniVideoPlayer` host。
 - `document-pip`：视频在 Chromium Document Picture-in-Picture window。
-- `system-window`：视频由 Electron 独立 `BrowserWindow` 播放。该模式不是搬同一个 DOM 元素，而是用同一视频 URL + 当前进度接力播放，并通过 IPC 同步 play/pause/seek/currentTime。它可以拖到应用窗口外，是 Document PiP 不可用时的桌面级小窗 fallback。
+- `system-window`：视频由 Electron 独立 `BrowserWindow` 按当前 URL、进度、倍速和播放状态接续，通过 IPC 同步播放、暂停与跳转。窗口可拖到应用外。
 
 `softClose` / `hide` 都不动 `hasStarted` 也不取消注册。处于 `app-floating` 时，元素继续留在 floating host（`transform: translate(20000px, 20000px)` 移到屏外但保持 connected document）；处于 `document-pip` 时，会先把元素移回应用内 floating host 再关闭 PiP 窗口。用户回 library 时 `mountGlobalVideoElement` + `bindInline({ forceInline: true })` 把元素搬回 inline。
 
-Document PiP / Electron 系统小窗只作为**用户主动点击**的优先路径，因为 Chromium 通常要求用户手势。离开资料库等被动 cleanup 仍走 `handoffToFloating()`；已有 Document PiP 或 Electron 系统小窗时保持当前外部小窗，否则才走应用内浮窗。
+点击播放器小窗按钮和离开资料库都优先打开同一个 Electron 独立小窗。独立小窗打不开时尝试 Document PiP。Document PiP 缺少用户手势、返回零尺寸窗口或打开失败时，使用应用内浮窗。离库时已有桌面小窗则沿用该窗口。
 
-部分 Electron / Chromium 环境会暴露 `documentPictureInPicture.requestWindow`，但返回尺寸为 `0x0` 的不可见窗口并立即 `pagehide`。这类情况视为 Document PiP 不可用，`requestSystemFloating()` 必须继续降级到 Electron 系统小窗；若系统小窗也不可用，最后才降级到可见的应用内浮窗，避免出现“视频继续播放但用户看不到任何小窗”的隐藏播放态。
-
-普通视频的标签页可以同时保活。主动打开小窗前，当前标签确保服务绑定的是自己的视频。Document PiP 窗口就绪后也要核对请求对应的视频仍由服务持有，再移动视频元素。
+小窗就绪时服务重新核对当前请求和视频归属。等待期间回到原播放器、切换视频或释放标签，旧请求即失效。
 
 ### 2.4 跨路由"待激活 tab"协调器
 
@@ -187,16 +213,13 @@ subscribePendingActivation(listener)      // 同 libraryId 内多次 set 也能�
 ## 3. UI 入口
 
 - **库 / 资源页原有头部工具区**：仓库页新增与资源页同规格的主内容头部，MediaHub Popover 入口放在右侧工具按钮组，设置仍保留在左下角侧栏；`library detail` 继续使用 `ContentToolbar .toolbar-right`。这里沿用原本的工作区工具按钮，不新增全局产品顶栏。
-- **`MediaHubPopover`**：弹窗组件本身保留为 dumb component，`onActivate` / `onToggle` / `onSeek` / `onDismiss` 由调用方提供。entry 行的"跳转 tab"按钮根据 `kind` 显示不同 title（`回到视频 tab` / `回到音频 tab`）。
+- **`MediaHubPopover`**：播放操作和移除通过 registry 调用所属播放器。「返回播放器」由当前页面按条目的资料库和标签页定位。
   - Registry 内的 `currentTime` 仍允许按秒级低频更新，避免全局广播抖动；Popover 打开时可在组件内部用 `requestAnimationFrame` 做播放中进度插值，只影响本地显示，不改变 `MediaRegistry` 的状态 owner。
 - **`FloatingMiniVideoPlayer`**：在 `App.tsx` 顶层始终挂载（host ref 不被卸载），通过 `data-visible` 控制显隐：`transform: translate(20000px, 20000px)` 移到屏外但保持 connected DOM。
   - header 包含两个按钮：「收起」（IconChevronDown）→ `hide()`；「×」→ `softClose()`
   - 点击 header 主体：写入 pending activation 并 navigate 回 `/libraries/:libraryId`，触发对应 viewer 重新 mount → `bindInline` 把元素搬回 inline host → 浮窗自动收起
   - 拖拽 header 可在应用窗口内移动小窗；应用内浮窗不能越出 Electron 主窗口，真正桌面级浮窗由 Document PiP 或 Electron 系统小窗提供。
 - **`VideoViewer` 桌面小窗按钮**：底部控制条的小窗按钮调用 `floatingVideoService.requestSystemFloating()`。
-  - 支持 `documentPictureInPicture.requestWindow` 时，打开桌面级 Document PiP 窗口，视频元素直接搬入 PiP document。
-  - Document PiP 不支持、请求失败或返回 `0x0` 不可见窗口时，降级为 Electron 独立系统小窗。该小窗是独立 `BrowserWindow`，可以拖到应用主窗口外；由于跨 renderer 不能搬 DOM，系统小窗使用当前视频 URL 和时间点接力播放。
-  - Electron 系统小窗也不可用时，最后降级为应用内浮窗。
   - inline 区域显示海报占位 + “收回 inline”按钮；这只是 UI 占位，不是新的播放器实例。
 - **库左下角设置入口**：保留原设置按钮，用户头像可放在同一侧栏容器右下角，不因 MediaHub 改造移动设置入口。
 - **旧全屏系统页**：`/settings`、`/profile`、旧上传 / 回收站页面只作为迁移期兼容入口。新入口应优先使用仓库页或资源页右侧系统视图，避免路由切换影响媒体 DOM、MediaHub entry 和后台任务状态。
@@ -211,8 +234,8 @@ subscribePendingActivation(listener)      // 同 libraryId 内多次 set 也能�
 |---|---|---|
 | 首次播放 | service 注册 entry | service 注册 entry（hasStarted=true 起） |
 | viewer 卸载（同库内切 tab） | 不动 audio，继续在 hub | `parkGlobalVideoElement`，浮窗不弹 |
-| 离开 `/libraries/:id` | 不动 audio，继续在 hub | `handoffToFloating()`；已有 Document PiP / Electron 系统小窗时保持现有小窗，否则弹出应用内浮窗 |
-| 视频底部小窗按钮 | —— | 优先进入 Document PiP；不可用时进入 Electron 系统小窗；再不可用时进入应用内浮窗；inline 显示海报 + 收回 |
+| 离开 `/libraries/:id` | 不动 audio，继续在 hub | 与手动按钮使用同一小窗，已打开的桌面小窗继续播放或保持暂停 |
+| 视频底部小窗按钮 | —— | 按 §2.3 打开小窗，inline 显示海报和收回按钮 |
 | inline 收回按钮 | —— | `mountGlobalVideoElement` + `bindInline({ forceInline: true })`，视频回到 inline |
 | Document PiP 原生关闭 | —— | 暂停视频，移回应用内 floating host 并收起，hub entry 保留（已暂停） |
 | Electron 系统小窗关闭 | —— | 暂停系统窗口播放，把最后进度同步回 inline/global video，hub entry 保留（已暂停） |
@@ -239,11 +262,9 @@ subscribePendingActivation(listener)      // 同 libraryId 内多次 set 也能�
 
 ## 6. 已知缺口与 v2 候补
 
-- 内置浏览器中的视频未接入 MediaHub。需要在 `embedded-browser` 侧暴露 `play/pause/seek/dismiss + tabId/libraryId/title` 才能纳入；目前出于对 webview 生命周期的不确定性放后处理。
+- 跨域 iframe 中的播放器保留 Chromium 原生系统会话。应用内条目目前覆盖主文档和同源 iframe 中可访问的音视频元素。
 - 浮窗仅 video。音频离库时没有"小窗"，回到库详情后可通过原有工具区 MediaHub 完整控制（play/pause/seek/dismiss/jump）。
 - 应用内浮窗收起后用户在外部点 hub play → 视频在 off-screen floating host 内继续播放（仅声）；要看见画面需 navigate 回 library 或从 inline 占位收回。这是预期行为。
-- Document PiP 依赖 Chromium 支持和用户手势；不可用、权限拒绝或请求失败时自动降级到 Electron 系统小窗，再失败才降级到应用内浮窗。
-- 若 Document PiP API 名义存在但窗口尺寸为 `0x0` 或立即关闭，也按不可用处理并自动降级。
 - Electron 系统小窗使用新 `<video>` 元素接力播放，依赖当前视频 URL 仍可访问。若未来预签名 URL 过短导致接力失败，应在 `floatingVideoService` 里按 `nodeId/libraryId` 重新申请 fresh link，而不是让系统窗口直接复用过期 URL。
 - 暂无全局产品顶栏；不要为了 MediaHub 单独新增一个顶栏。若未来要在非库路由控制音频 / 视频，应优先复用现有窗口级工具区域或重新设计跨路由工具入口。
 

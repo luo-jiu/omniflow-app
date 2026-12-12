@@ -1,18 +1,33 @@
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
+import { getFileLink } from '@/features/file-explorer/services/file.api';
+import { runtimeLogger } from '@/utils/runtimeLogger';
+import { isGlobalAudioOwnedBy, type GlobalAudioOwnerIdentity } from './global-audio-owner';
+import { nextAudioTrackIndex, previousAudioTrackIndex, type AudioPlaylist } from './audio-playlist';
 import { GlobalAudioSpectrumAnalyser } from './global-audio-spectrum-analyser';
 import { mediaVolumePreference } from './media-volume-preference';
 import { GlobalAudioPlaybackRequestGate } from './global-audio-playback-request';
+import { MEDIA_COVER_LINK_MINUTES, resolveLibraryMediaCover } from './library-media-cover';
+
+export interface AudioTrackPresentation {
+  artist?: string;
+  album?: string;
+  playlist?: AudioPlaylist;
+  coverNodeId?: number | null;
+}
 
 export interface GlobalAudioPlayerState {
   src: string | null;
   sourceNodeId: number | null;
   trackName: string | null;
+  album?: string;
+  artist?: string;
   ownerType: 'default' | 'asmr';
   ownerKey: string | null;
   tabId: string | null;
   libraryId: number | null;
   thumbnailUrl: string | null;
+  coverNodeId?: number | null;
   hasStarted: boolean;
   isPlaying: boolean;
   endedSerial: number;
@@ -24,7 +39,13 @@ export interface GlobalAudioPlayerState {
 
 type StateListener = (state: GlobalAudioPlayerState) => void;
 
-const MEDIA_SESSION_POSITION_SYNC_MIN_DELTA_SECONDS = 1;
+interface AudioCoverRequest {
+  sourceRevision: number;
+  nodeId: number;
+  url?: string;
+  refreshTimer?: ReturnType<typeof setTimeout>;
+  failed?: boolean;
+}
 
 // 单例 entryId：同一时刻最多一条 audio 记录在 MediaHub 中。详见 docs/media-hub-contract.md。
 const AUDIO_REGISTRY_ENTRY_ID = 'audio:active';
@@ -44,9 +65,11 @@ export class GlobalAudioPlayer {
   private tabId: string | null = null;
   private libraryId: number | null = null;
   private thumbnailUrl: string | null = null;
+  private cover?: AudioCoverRequest;
   private hasStarted = false;
   private endedSerial = 0;
-  private lastMediaSessionPositionSignature = '';
+  private presentation: AudioTrackPresentation = {};
+  private trackIndex = -1;
   private registration: MediaRegistryRegistration | null = null;
   private registeredTabId: string | null = null;
 
@@ -90,7 +113,7 @@ export class GlobalAudioPlayer {
       }
     });
 
-    this.setupMediaSession();
+    this.audio.addEventListener('ratechange', emit);
   }
 
   subscribe(listener: StateListener) {
@@ -104,7 +127,7 @@ export class GlobalAudioPlayer {
   ensureSource(
     url: string,
     trackName?: string | null,
-    options?: {
+    options?: AudioTrackPresentation & {
       ownerType?: 'default' | 'asmr';
       ownerKey?: string | null;
       tabId?: string | null;
@@ -129,46 +152,25 @@ export class GlobalAudioPlayer {
     const nextSourceNodeId = Number.isFinite(options?.sourceNodeId)
       ? Math.max(Math.floor(options?.sourceNodeId as number), 0) || null
       : null;
-    if (this.sourceUrl === url) {
-      if (
-        trackName !== undefined && trackName !== this.trackName
-        || nextSourceNodeId !== this.sourceNodeId
-        || nextOwnerType !== this.ownerType
-        || nextOwnerKey !== this.ownerKey
-        || nextTabId !== this.tabId
-        || nextLibraryId !== this.libraryId
-        || nextThumbnailUrl !== this.thumbnailUrl
-      ) {
-        if (trackName !== undefined) {
-          this.trackName = trackName;
-        }
-        this.sourceNodeId = nextSourceNodeId;
-        this.ownerType = nextOwnerType;
-        this.ownerKey = nextOwnerKey;
-        this.tabId = nextTabId;
-        this.libraryId = nextLibraryId;
-        this.thumbnailUrl = nextThumbnailUrl;
-        this.lastMediaSessionPositionSignature = '';
-        this.syncMediaSessionMetadata();
-        this.emitState();
-      }
-      return true;
-    }
+    const sameSource = this.sourceUrl === url;
     this.sourceUrl = url;
     this.sourceNodeId = nextSourceNodeId;
-    this.trackName = trackName ?? null;
+    if (!sameSource || trackName !== undefined) this.trackName = trackName ?? null;
     this.ownerType = nextOwnerType;
     this.ownerKey = nextOwnerKey;
     this.tabId = nextTabId;
     this.libraryId = nextLibraryId;
     this.thumbnailUrl = nextThumbnailUrl;
+    this.applyPresentation(options ?? {});
+    if (sameSource) {
+      this.emitState();
+      return true;
+    }
     this.hasStarted = false;
     this.endedSerial = 0;
-    this.lastMediaSessionPositionSignature = '';
     this.spectrumAnalyser.reset();
     this.audio.src = url;
     this.audio.load();
-    this.syncMediaSessionMetadata();
     this.emitState();
     return true;
   }
@@ -218,6 +220,7 @@ export class GlobalAudioPlayer {
       return false;
     }
     this.hasStarted = true;
+    if (this.cover?.failed) this.cover = undefined;
     this.emitState();
     this.spectrumAnalyser.ensureReady(this.sourceUrl);
     return true;
@@ -271,7 +274,7 @@ export class GlobalAudioPlayer {
     this.libraryId = null;
     this.thumbnailUrl = null;
     this.hasStarted = false;
-    this.clearMediaSession();
+    this.applyPresentation({});
     this.emitState();
   }
 
@@ -280,11 +283,14 @@ export class GlobalAudioPlayer {
       src: this.sourceUrl,
       sourceNodeId: this.sourceNodeId,
       trackName: this.trackName,
+      artist: this.presentation.artist,
+      album: this.presentation.album,
       ownerType: this.ownerType,
       ownerKey: this.ownerKey,
       tabId: this.tabId,
       libraryId: this.libraryId,
       thumbnailUrl: this.thumbnailUrl,
+      coverNodeId: this.presentation.coverNodeId,
       hasStarted: this.hasStarted,
       isPlaying: !this.audio.paused,
       endedSerial: this.endedSerial,
@@ -296,9 +302,8 @@ export class GlobalAudioPlayer {
   }
 
   private emitState() {
+    this.syncCover();
     const snapshot = this.getState();
-    this.syncMediaSessionPlaybackState(snapshot);
-    this.syncMediaSessionPositionState(snapshot);
     this.syncMediaRegistry(snapshot);
     this.listeners.forEach(listener => listener(snapshot));
   }
@@ -326,20 +331,29 @@ export class GlobalAudioPlayer {
       ? Math.floor(snapshot.currentTime)
       : 0;
     const duration = Number.isFinite(snapshot.duration) && snapshot.duration > 0
-      ? Math.floor(snapshot.duration)
+      ? snapshot.duration
       : undefined;
-    const thumbnailUrl = snapshot.thumbnailUrl ?? undefined;
+    const playlist = this.presentation.playlist;
+    const count = playlist?.tracks.length ?? 0;
+    const canSkip = this.trackIndex >= 0 && count > 1;
+    const cycle = playlist?.mode === 'list-loop';
+    const media = {
+      title, currentTime, duration,
+      isPlaying: snapshot.isPlaying,
+      artist: snapshot.artist,
+      album: snapshot.album,
+      thumbnailUrl: this.cover?.url || snapshot.thumbnailUrl || undefined,
+      playbackRate: this.audio.playbackRate || 1,
+      previousTrack: canSkip && (this.trackIndex > 0 || cycle) ? this.previousTrack : undefined,
+      nextTrack: canSkip && (this.trackIndex + 1 < count || cycle || playlist?.mode === 'random') ? this.nextTrack : undefined,
+    };
     if (!this.registration) {
       this.registration = mediaRegistry.register({
         entryId: AUDIO_REGISTRY_ENTRY_ID,
         kind: 'audio',
         tabId: snapshot.tabId,
         libraryId: snapshot.libraryId,
-        title,
-        isPlaying: snapshot.isPlaying,
-        currentTime,
-        duration,
-        thumbnailUrl,
+        ...media,
         play: () => { void this.play().catch(() => {}); },
         pause: () => this.pause(),
         seek: (time: number) => this.seekTo(time),
@@ -349,123 +363,90 @@ export class GlobalAudioPlayer {
       return;
     }
     this.registration.update({
-      title,
-      isPlaying: snapshot.isPlaying,
-      currentTime,
-      duration,
-      thumbnailUrl,
+      ...media,
       libraryId: snapshot.libraryId,
     });
   }
 
-  private get mediaSession() {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
-      return null;
-    }
-    return navigator.mediaSession;
-  }
-
-  private setupMediaSession() {
-    const mediaSession = this.mediaSession;
-    if (!mediaSession) return;
-
-    try {
-      mediaSession.setActionHandler('play', () => {
-        void this.play().catch(() => {});
-      });
-      mediaSession.setActionHandler('pause', () => {
-        this.pause();
-      });
-      mediaSession.setActionHandler('seekbackward', (details) => {
-        const offset = details.seekOffset ?? 10;
-        this.seekTo((this.audio.currentTime || 0) - offset);
-      });
-      mediaSession.setActionHandler('seekforward', (details) => {
-        const offset = details.seekOffset ?? 10;
-        this.seekTo((this.audio.currentTime || 0) + offset);
-      });
-      mediaSession.setActionHandler('seekto', (details) => {
-        if (details.seekTime === undefined) return;
-        this.seekTo(details.seekTime);
-      });
-    } catch {
-      // MediaSession support varies by runtime; playback itself should keep working.
-    }
-  }
-
-  private syncMediaSessionMetadata() {
-    const mediaSession = this.mediaSession;
-    if (!mediaSession || typeof MediaMetadata === 'undefined') return;
-    if (!this.sourceUrl) {
-      mediaSession.metadata = null;
-      return;
-    }
-
-    mediaSession.metadata = new MediaMetadata({
-      title: this.trackName || '音频',
-      artist: this.ownerType === 'asmr' ? 'ASMR' : 'OmniFlow',
-      album: 'OmniFlow',
-    });
-  }
-
-  private syncMediaSessionPlaybackState(snapshot: GlobalAudioPlayerState) {
-    const mediaSession = this.mediaSession;
-    if (!mediaSession) return;
-    if (!snapshot.src || !snapshot.hasStarted) {
-      mediaSession.playbackState = 'none';
-      return;
-    }
-    mediaSession.playbackState = snapshot.isPlaying ? 'playing' : 'paused';
-  }
-
-  private syncMediaSessionPositionState(snapshot: GlobalAudioPlayerState) {
-    const mediaSession = this.mediaSession;
-    if (
-      !mediaSession
-      || typeof mediaSession.setPositionState !== 'function'
-      || !snapshot.src
-      || !snapshot.hasStarted
-      || snapshot.duration <= 0
-      || snapshot.currentTime < 0
-    ) {
-      return;
-    }
-
-    const normalizedPosition = Math.min(Math.max(snapshot.currentTime, 0), snapshot.duration);
-    const roundedPosition = Math.floor(normalizedPosition / MEDIA_SESSION_POSITION_SYNC_MIN_DELTA_SECONDS)
-      * MEDIA_SESSION_POSITION_SYNC_MIN_DELTA_SECONDS;
-    const signature = [
-      roundedPosition.toFixed(0),
-      snapshot.duration.toFixed(0),
-      snapshot.isPlaying ? 'playing' : 'paused',
-    ].join('|');
-    if (signature === this.lastMediaSessionPositionSignature) return;
-    this.lastMediaSessionPositionSignature = signature;
-
-    try {
-      mediaSession.setPositionState({
-        duration: snapshot.duration,
-        playbackRate: 1,
-        position: normalizedPosition,
-      });
-    } catch {
-      // Invalid metadata must not break the in-app audio player.
-    }
-  }
-
-  private clearMediaSession() {
-    const mediaSession = this.mediaSession;
-    if (!mediaSession) return;
-    mediaSession.metadata = null;
-    mediaSession.playbackState = 'none';
-    this.lastMediaSessionPositionSignature = '';
-
-    if (typeof mediaSession.setPositionState === 'function') {
-      try {
-        mediaSession.setPositionState();
-      } catch {
-        // Some runtimes reject clearing position state; metadata/playbackState are enough.
+  private syncCover(refresh = false) {
+    const libraryId = this.libraryId;
+    const nodeId = this.presentation.coverNodeId;
+    const previous = this.cover;
+    if (!previous && (!this.hasStarted || !nodeId)) return;
+    const sameCover = previous && previous.sourceRevision === this.sourceRevision && previous.nodeId === nodeId;
+    if (sameCover && !refresh) return;
+    clearTimeout(previous?.refreshTimer);
+    this.cover = undefined;
+    if (!this.hasStarted || !libraryId || !nodeId) return;
+    const request: AudioCoverRequest = {
+      nodeId, sourceRevision: this.sourceRevision,
+      url: sameCover ? previous.url : undefined,
+    };
+    this.cover = request;
+    void resolveLibraryMediaCover(libraryId, nodeId).then(url => {
+      if (this.cover !== request || !url) return;
+      request.url = url;
+      // Older backends return a signed URL. Renew it while this track still owns the session, including when paused.
+      if (!url.startsWith('data:')) {
+        request.refreshTimer = setTimeout(() => {
+          if (this.cover === request) this.syncCover(true);
+        }, (MEDIA_COVER_LINK_MINUTES - 1) * 60_000);
       }
+      this.emitState();
+    }).catch(() => { if (this.cover === request) request.failed = true; });
+  }
+
+  private applyPresentation({ artist, album, playlist, coverNodeId }: AudioTrackPresentation) {
+    this.presentation = { artist, album, playlist, coverNodeId };
+    this.trackIndex = playlist?.tracks.findIndex(track => track.nodeId === this.sourceNodeId) ?? -1;
+  }
+
+  updateTrackPresentation(
+    owner: GlobalAudioOwnerIdentity, sourceNodeId: number, trackName: string,
+    thumbnailUrl: string | null, presentation: AudioTrackPresentation,
+  ) {
+    if (this.sourceNodeId !== sourceNodeId || !isGlobalAudioOwnedBy(this.getState(), owner)) return;
+    if (this.trackName === trackName && this.thumbnailUrl === thumbnailUrl
+      && this.presentation.album === presentation.album && this.presentation.artist === presentation.artist
+      && this.presentation.coverNodeId === presentation.coverNodeId
+      && this.presentation.playlist === presentation.playlist) return;
+    this.trackName = trackName;
+    this.thumbnailUrl = thumbnailUrl;
+    this.applyPresentation(presentation);
+    this.emitState();
+  }
+
+  private previousTrack = () => this.skipTrack(false);
+  private nextTrack = () => this.skipTrack(true);
+
+  private async skipTrack(forward: boolean) {
+    const { playlist } = this.presentation;
+    if (!this.libraryId || !playlist || this.trackIndex < 0) return;
+    const target = forward
+      ? nextAudioTrackIndex(this.trackIndex, playlist.tracks.length, playlist.mode)
+      : previousAudioTrackIndex(this.trackIndex, playlist.tracks.length, playlist.mode);
+    const track = playlist.tracks[target];
+    if (!track || target === this.trackIndex) return;
+    const requestId = this.beginPlaybackRequest();
+    try {
+      const url = await getFileLink(track.nodeId, this.libraryId);
+      if (!url || !this.isPlaybackRequestCurrent(requestId)) return;
+      const currentTrack = this.presentation.playlist?.tracks.find(item => item.nodeId === track.nodeId);
+      if (!currentTrack) return;
+      this.ensureSource(url, currentTrack.title, {
+        ...this.presentation,
+        ownerKey: this.ownerKey,
+        ownerType: this.ownerType,
+        tabId: this.tabId,
+        libraryId: this.libraryId,
+        sourceNodeId: currentTrack.nodeId,
+        thumbnailUrl: currentTrack.thumbnailUrl,
+        coverNodeId: currentTrack.coverNodeId,
+        playbackRequestId: requestId,
+      });
+      await this.play(requestId);
+    } catch (error) {
+      if (this.isPlaybackRequestCurrent(requestId)) runtimeLogger.error('切换音轨失败:', error);
     }
   }
 }

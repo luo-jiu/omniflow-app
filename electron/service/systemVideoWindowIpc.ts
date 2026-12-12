@@ -18,6 +18,10 @@ export function registerSystemVideoWindowIpcHandlers(controller: SystemVideoWind
     controller.sendCommand(payload)
   ));
 
+  ipc.on('system-video-window:host:track', (event, direction: 'previous' | 'next') => {
+    controller.changeTrack(event.sender, direction);
+  });
+
   ipc.on('system-video-window:host:ready', (event) => {
     controller.markReady(event.sender);
   });

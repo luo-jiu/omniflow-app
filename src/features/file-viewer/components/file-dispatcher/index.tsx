@@ -84,6 +84,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
   fileType,
   returnTarget,
   videoMediaNodeId,
+  videoCoverNodeId,
   videoSubtitleSources,
   videoPlaylist,
   videoAutoPlay = false,
@@ -143,6 +144,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
           tabId={tabId}
           returnTarget={returnTarget}
           mediaNodeId={videoMediaNodeId}
+          coverNodeId={videoCoverNodeId}
           subtitleSources={videoSubtitleSources}
           playlist={videoPlaylist}
           autoPlay={videoAutoPlay}

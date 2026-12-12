@@ -1,7 +1,39 @@
 // Sandboxed preload for third-party pages. All IPC stays in the isolated world.
-import { ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
+import { observeBrowserMedia } from './browser-media-player'
+import { observeSiteTrackActions } from './browser-media-track-actions'
+import type { BrowserMediaCommand } from '../src/shared/browser-media'
 import { observePageResourcePlayers } from './service/embedded-browser/capture/adapters/page-resource-players'
 import { observeServiceWorkerResources } from './browser-service-worker-timing'
+
+// Independent of resource capture. Only the isolated document can publish to
+// its owning WebContents; the site itself keeps its original system controls.
+if (process.isMainFrame && /^https?:$/.test(location.protocol)) {
+  try { contextBridge.executeInMainWorld({ func: observeSiteTrackActions }) } catch { /* Optional site queue controls. */ }
+  let documentId = ''
+  let player: ReturnType<typeof observeBrowserMedia> | undefined
+  const start = () => {
+    player?.stop()
+    // Ordinary HTTP media pages also have getRandomValues, unlike randomUUID.
+    documentId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+    ipcRenderer.send('browser-media:ready', documentId)
+    player = observeBrowserMedia(document, state => ipcRenderer.send('browser-media:update', documentId, state))
+  }
+  window.addEventListener('DOMContentLoaded', event => { if (event.isTrusted) start() }, { once: true })
+  window.addEventListener('pagehide', event => {
+    if (!event.isTrusted) return
+    player?.stop()
+    player = undefined
+    ipcRenderer.send('browser-media:update', documentId, null)
+  })
+  window.addEventListener('pageshow', event => { if (event.isTrusted && event.persisted) start() })
+  ipcRenderer.on('browser-media:command', (_event, owner: string, playerId: string, cmd: BrowserMediaCommand) => {
+    if (documentId === owner) player?.command(playerId, cmd)
+  })
+  ipcRenderer.on('browser-media:favicon', (_event, owner: string, url?: string) => {
+    if (documentId === owner) player?.setFavicon(url)
+  })
+}
 
 // Electron presents an ordinary target=_blank click and an unnamed window.open
 // identically to the main process. Keep the native default link action (with its

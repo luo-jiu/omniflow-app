@@ -1,3 +1,4 @@
+import { EmbeddedBrowserMedia } from './embeddedBrowserMedia'
 import { CaptureSaveOutputs, type CaptureSaveOutput } from './embedded-browser/processing/capture-save-output'
 import { DEFAULT_LOCALE, getTranslator } from '../../src/shared/i18n'
 import { probeCapturedVideoSize } from './embedded-browser/processing/captured-video-size'
@@ -391,6 +392,7 @@ export function createEmbeddedBrowserMainController(
   const embeddedBrowserLastCommittedUrls = new Map<string, string>()
   const embeddedBrowserIconUrls = new Map<string, string>()
   const embeddedBrowserIconSourceUrls = new Map<string, string>()
+  const browserMedia = new EmbeddedBrowserMedia(owner => history.accountScope(owner), id => embeddedBrowserIconUrls.get(id))
   const embeddedBrowserPendingOpenFiles = new Map<string, EmbeddedBrowserPendingOpenFile>()
   const embeddedBrowserAttachedOpenFiles = new Map<string, string>()
   const embeddedBrowserOpenFileRequestVersions = new Map<string, number>()
@@ -1089,6 +1091,7 @@ export function createEmbeddedBrowserMainController(
     if (!view.webContents || view.webContents.isDestroyed() || embeddedBrowserViews.get(tabId) !== view) return
     const currentDocument = !payload.url || payload.url === view.webContents.getURL()
     const title = payload.title ?? getEmbeddedBrowserTitle(view)
+    if (currentDocument && payload.details === 'page-favicon-updated') browserMedia.updateFavicon(tabId)
     emitEmbeddedBrowserState({
       canGoBack: view.webContents.canGoBack(),
       canGoForward: view.webContents.canGoForward(),
@@ -3989,6 +3992,11 @@ export function createEmbeddedBrowserMainController(
       return null
     }
     const origin = tabOwners.origin(tabId)
+    if (origin) {
+      browserMedia.bind(tabId, origin.libraryId, owner, view.webContents, () => (
+        embeddedBrowserViews.get(tabId) === view && tabOwners.origin(tabId) === origin
+      ))
+    }
     if (origin && !siteSecurity.has(view.webContents)) {
       siteSecurity.set(view.webContents, bindBrowserSiteSecurity(view.webContents, () => {
         if (historyRecorders.get(tabId)?.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
@@ -4119,6 +4127,7 @@ export function createEmbeddedBrowserMainController(
     if (!normalizedTabId) {
       return
     }
+    browserMedia.release(normalizedTabId)
     captureSaveOutputs.cancelTab(normalizedTabId)
     const transferCleanupPromise = defaultProcessingTaskRegistry.cancel({ tabId: normalizedTabId })
     const hlsCleanupPromise = embeddedBrowserHlsHostLifecycle.onTabClosed(normalizedTabId)
@@ -4855,6 +4864,7 @@ export function createEmbeddedBrowserMainController(
     void bufferedImportJobs.initialize()
     history.start()
     registerEmbeddedBrowserMainIpcHandlers({
+      media: browserMedia,
       readSiteSecurity: (sender, tabId) => activeSiteSecurity(sender, tabId)?.security.read(embeddedBrowserFileSystemOriginDecisions) ?? null,
       readSiteCookieCount,
       processMediaSelection,

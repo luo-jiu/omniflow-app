@@ -25,6 +25,7 @@ export interface FileViewerVideoPlaylistItem {
   title: string;
   sortOrder?: number | null;
   durationSeconds?: number | null;
+  coverNodeId?: number;
   subtitleCardNodeId?: number | null;
   subtitleSources?: FileViewerSubtitleSource[];
 }
@@ -33,6 +34,7 @@ export interface FileViewerVideoPlaylist {
   id: string;
   title: string;
   items: FileViewerVideoPlaylistItem[];
+  coverNodeId?: number;
   total?: number | null;
   nextOffset?: number | null;
   hasMore?: boolean;
@@ -51,6 +53,7 @@ export interface FileViewerOpenOptions {
   returnTarget?: FileViewerReturnTarget | null;
   replaceTabId?: string | null;
   videoMediaNodeId?: number;
+  videoCoverNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;
@@ -75,6 +78,7 @@ export interface FileViewerState {
   fileType: FileViewerFileType | null;
   tabTypeLabel?: string | null;
   videoMediaNodeId?: number;
+  videoCoverNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;
@@ -93,6 +97,7 @@ export interface FileViewerTab {
   tabTypeLabel?: string | null;
   returnTarget?: FileViewerReturnTarget | null;
   videoMediaNodeId?: number;
+  videoCoverNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;

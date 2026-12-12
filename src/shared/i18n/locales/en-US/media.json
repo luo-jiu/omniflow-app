@@ -1,4 +1,13 @@
 {
+  "media.hub.title": "Media controls",
+  "media.hub.count": "{count, plural, one {# item} other {# items}}",
+  "media.hub.empty": "No media playing",
+  "media.hub.audio": "Audio",
+  "media.hub.playing": "Playing",
+  "media.hub.paused": "Paused",
+  "media.hub.return": "Return to player",
+  "media.hub.remove": "Remove from media controls",
+  "media.hub.seek": "Seek",
   "media.capture.selectionList.name": "File name ({count})",
   "media.capture.selectionList.toggleAll": "Select all files",
   "media.capture.selectionList.actions": "Actions",

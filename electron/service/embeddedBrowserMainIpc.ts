@@ -1,3 +1,4 @@
+import type { EmbeddedBrowserMedia } from './embeddedBrowserMedia'
 import type { CapturedMediaPreviewBridge } from './embedded-browser/processing/captured-media-preview'
 import type { HlsPreviewBridge } from './embedded-browser/contracts/hls-preview'
 import type { HlsSelectionInspection } from './embedded-browser/contracts/hls'
@@ -56,6 +57,7 @@ import type {
 import type { EmbeddedBrowserHistory } from './embeddedBrowserHistory'
 
 type EmbeddedBrowserMainIpcHandlers = {
+  media: Pick<EmbeddedBrowserMedia, 'list' | 'command'>
   processMediaSelection: (sender: Electron.WebContents, request: import('./embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>
   readSiteSecurity: (sender: Electron.WebContents, tabId: string) => import('../../src/shared/browser-site-security').BrowserSiteSecurity | null
   readSiteCookieCount: (sender: Electron.WebContents, tabId: string) => Promise<{ origin: string; count: number } | null>
@@ -263,6 +265,8 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:task:reserve-start', (event, tabId, requestId) => handlers.reserveTaskStart(event.sender, tabId, requestId))
   workspaceRequest('embedded-browser:task:release-start', (event, tabId, requestId) => { handlers.takeTaskStart(event.sender, tabId, requestId) })
 
+  workspaceRequest('browser-media:list', event => handlers.media.list(event.sender))
+  workspaceRequest('browser-media:command', (event, target, command) => handlers.media.command(event.sender, target, command))
   tabRequest('embedded-browser:site-security:read', (event, tabId) => handlers.readSiteSecurity(event.sender, tabId))
   tabRequest('embedded-browser:site-security:cookie-count', (event, tabId) => handlers.readSiteCookieCount(event.sender, tabId))
   workspaceRequest('embedded-browser:history:suggest', (event, query) => handlers.history.suggest(event.sender, query))

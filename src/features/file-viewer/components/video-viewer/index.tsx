@@ -8,10 +8,9 @@ import { API_CONFIG } from '@/config/api';
 import { VideoViewerWrapper } from './style';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import {
-  fetchArchiveCardsPage,
   getFileLink,
-  type ArchiveCardDTO,
 } from '@/features/file-explorer/services/file.api';
+import { extendVideoCollectionPlaylist } from '@/features/file-viewer/services/video-collection-playlist';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import {
   isTextEditingKeyboardTarget,
@@ -19,6 +18,7 @@ import {
   isViewerInteractiveKeyboardTarget,
   releaseExternalKeyboardFocus,
 } from '@/features/file-viewer/utils/media-keyboard-target';
+import { resolveFileTabId } from '@/contexts/file-viewer.context';
 import type {
   FileViewerReturnTarget,
   FileViewerSubtitleSource,
@@ -68,6 +68,7 @@ interface VideoViewerProps {
   libraryId: number | null;
   nodeId?: number | null;
   mediaNodeId?: number;
+  coverNodeId?: number;
   url: string;
   fileName?: string | null;
   active?: boolean;
@@ -86,44 +87,16 @@ const VIDEO_PROGRESS_REMOTE_SYNC_INTERVAL_MS = 8000;
 const RESTORE_MIN_SECONDS = 2;
 const RESTORE_END_GUARD_SECONDS = 5;
 const RESTORE_END_GUARD_RATIO = 0.98;
-const VIDEO_THUMBNAIL_MAX_WIDTH = 96;
-const VIDEO_THUMBNAIL_MAX_HEIGHT = 72;
-const VIDEO_THUMBNAIL_CAPTURE_DELAY_MS = 160;
-const VIDEO_THUMBNAIL_CAPTURE_MAX_ATTEMPTS = 5;
-const VIDEO_THUMBNAIL_MIN_LUMA = 8;
 const KEYBOARD_SEEK_SECONDS = 10;
 const KEYBOARD_FAST_SEEK_SECONDS = 30;
 const KEYBOARD_VOLUME_STEP = 0.05;
 const PLAYLIST_LINK_EXPIRY_MINUTES = 120;
-const PLAYLIST_PAGE_SIZE = 80;
 const VIDEO_CONTROLS_HIDE_DELAY_MS = 3200;
 const VIDEO_CONTROLS_LEAVE_DELAY_MS = 220;
 
 function parseFiniteNumber(value: unknown): number | null {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : null;
-}
-
-function mapArchiveCardToPlaylistItem(item: ArchiveCardDTO, libraryId: number): FileViewerVideoPlaylistItem | null {
-  if (String(item.cardKind || '').trim().toLowerCase() === 'collection') {
-    return null;
-  }
-  const cardId = Number(item.id);
-  const mediaNodeId = Number.isFinite(Number(item.mediaNodeId)) && Number(item.mediaNodeId) > 0
-    ? Number(item.mediaNodeId)
-    : cardId;
-  if (!Number.isFinite(mediaNodeId) || mediaNodeId <= 0 || !Number.isFinite(libraryId) || libraryId <= 0) {
-    return null;
-  }
-  const cardOwnsMediaFolder = mediaNodeId !== cardId;
-  return {
-    nodeId: mediaNodeId,
-    libraryId,
-    title: String(item.name || ''),
-    sortOrder: Number(item.sortOrder ?? 0),
-    durationSeconds: Number(item.durationSeconds ?? 0) > 0 ? Number(item.durationSeconds) : null,
-    subtitleCardNodeId: cardOwnsMediaFolder ? cardId : null,
-  };
 }
 
 function parseVideoRemoteProgress(viewMetaRaw: string | null | undefined): VideoPlaybackProgress | null {
@@ -170,6 +143,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   libraryId,
   nodeId,
   mediaNodeId,
+  coverNodeId: routeCoverNodeId,
   url,
   fileName,
   active = true,
@@ -206,6 +180,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const progressOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, nodeId), [accountScope, libraryId, nodeId]);
   const subtitleOwner = useMemo(() => videoNodeOwner(accountScope, libraryId, mediaNodeId ?? nodeId),
     [accountScope, libraryId, mediaNodeId, nodeId]);
+  const [configuredCover, setConfiguredCover] = useState<{ owner: typeof progressOwner; id: number }>();
+  const coverNodeId = configuredCover && configuredCover.owner === progressOwner ? configuredCover.id : routeCoverNodeId;
   const pendingRemoteProgressRef = useRef<VideoPlaybackProgress | null>(null);
   const pendingRestoreTimeRef = useRef<number | null>(null);
   const pendingRestoreNodeIdRef = useRef<number | null>(null);
@@ -216,9 +192,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const activeRef = useRef(active);
   const persistVideoProgressRef = useRef<(forceRemoteSync?: boolean) => void>(() => {});
   const pendingSeekTimeRef = useRef<number | null>(null);
-  const thumbnailCaptureTimerRef = useRef<number>(0);
-  const thumbnailCaptureAttemptRef = useRef(0);
-  const thumbnailCaptureUrlRef = useRef('');
   const consoleOpenRef = useRef(false);
   const consoleOpenBeforeWideModeRef = useRef<boolean | null>(null);
   const wideModeAppliedRef = useRef(false);
@@ -239,7 +212,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [seekingTime, setSeekingTime] = useState<number | null>(null);
-  const [thumbnailUrl, setThumbnailUrl] = useState<string | undefined>(undefined);
   const [volume, setVolume] = useState(0.75);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -473,73 +445,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     });
   }, [flushVideoSession]);
 
-  const captureVideoThumbnail = useCallback((): boolean => {
-    const video = videoRef.current;
-    if (!video || thumbnailUrl || video.videoWidth <= 0 || video.videoHeight <= 0) return false;
-
-    const ratio = Math.min(
-      VIDEO_THUMBNAIL_MAX_WIDTH / video.videoWidth,
-      VIDEO_THUMBNAIL_MAX_HEIGHT / video.videoHeight,
-      1,
-    );
-    const width = Math.max(1, Math.round(video.videoWidth * ratio));
-    const height = Math.max(1, Math.round(video.videoHeight * ratio));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
-
-    try {
-      ctx.drawImage(video, 0, 0, width, height);
-      const sample = ctx.getImageData(0, 0, width, height).data;
-      let lumaTotal = 0;
-      const pixelCount = Math.max(width * height, 1);
-      for (let index = 0; index < sample.length; index += 4) {
-        lumaTotal += (sample[index] * 0.2126) + (sample[index + 1] * 0.7152) + (sample[index + 2] * 0.0722);
-      }
-      if (lumaTotal / pixelCount < VIDEO_THUMBNAIL_MIN_LUMA) {
-        return false;
-      }
-      setThumbnailUrl(canvas.toDataURL('image/jpeg', 0.72));
-      return true;
-    } catch (error) {
-      runtimeLogger.debug('视频缩略图生成失败，媒体中心将回退默认图标:', error);
-      return false;
-    }
-  }, [thumbnailUrl]);
-
-  const scheduleVideoThumbnailCapture = useCallback(() => {
-    const video = videoRef.current;
-    if (!video || thumbnailUrl) return;
-    if (thumbnailCaptureTimerRef.current) {
-      window.clearTimeout(thumbnailCaptureTimerRef.current);
-    }
-    thumbnailCaptureTimerRef.current = window.setTimeout(() => {
-      thumbnailCaptureTimerRef.current = 0;
-      const currentVideo = videoRef.current;
-      if (!currentVideo || thumbnailUrl) return;
-      if (currentVideo.currentSrc && thumbnailCaptureUrlRef.current !== currentVideo.currentSrc) {
-        thumbnailCaptureAttemptRef.current = 0;
-        thumbnailCaptureUrlRef.current = currentVideo.currentSrc;
-      }
-
-      const captured = captureVideoThumbnail();
-      if (captured || thumbnailCaptureAttemptRef.current >= VIDEO_THUMBNAIL_CAPTURE_MAX_ATTEMPTS) {
-        return;
-      }
-      thumbnailCaptureAttemptRef.current += 1;
-      if (!currentVideo.paused || currentVideo.currentTime >= 0.05) {
-        scheduleVideoThumbnailCapture();
-      }
-    }, VIDEO_THUMBNAIL_CAPTURE_DELAY_MS);
-  }, [captureVideoThumbnail, thumbnailUrl]);
-
-  const scheduleVideoThumbnailCaptureRef = useRef(scheduleVideoThumbnailCapture);
-  useEffect(() => {
-    scheduleVideoThumbnailCaptureRef.current = scheduleVideoThumbnailCapture;
-  }, [scheduleVideoThumbnailCapture]);
-
   // MediaHub 注册由 floatingVideoService 服务层完成；详见 docs/media-hub-contract.md。
   // 关闭视频 tab 时由 FileViewerContext.releaseForTab 释放，不依赖组件卸载。
 
@@ -682,13 +587,13 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       tabId,
       nodeId: nodeId ?? null,
       fileName: fileName ?? '',
-      thumbnailUrl,
+      coverNodeId,
       forceInline: true,
     });
 
     return () => {
       const elBefore = videoRef.current;
-      const inLibrary = isLibraryWorkspaceRoute(window.location.hash);
+      const inLibrary = isLibraryWorkspaceRoute(window.location.hash, libraryId);
       console.log('[video-viewer] cleanup.start', {
         key: videoElementKey,
         hash: window.location.hash,
@@ -721,18 +626,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoElementKey]);
-
-  // metadata 后续变化（如异步加载到的封面、文件名修正、libraryId 切换）也要同步给浮窗 service。
-  useEffect(() => {
-    floatingVideoService.bindInline({
-      key: videoElementKey,
-      libraryId,
-      tabId,
-      nodeId: nodeId ?? null,
-      fileName: fileName ?? '',
-      thumbnailUrl,
-    });
-  }, [videoElementKey, libraryId, tabId, nodeId, fileName, thumbnailUrl]);
 
   const applyPendingRestoreTime = useCallback(() => {
     const video = videoRef.current;
@@ -795,10 +688,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
   useEffect(() => {
     return () => {
-      if (thumbnailCaptureTimerRef.current) {
-        window.clearTimeout(thumbnailCaptureTimerRef.current);
-        thumbnailCaptureTimerRef.current = 0;
-      }
       if (sessionCaptureRafRef.current) {
         window.cancelAnimationFrame(sessionCaptureRafRef.current);
         sessionCaptureRafRef.current = 0;
@@ -816,7 +705,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       applyPendingRestoreTime();
       setCurrentTime(video.currentTime || 0);
       setLoadingPhase(null);
-      scheduleVideoThumbnailCapture();
       startMeteor();
     };
     const onTimeUpdate = () => {
@@ -837,7 +725,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const onWaiting = () => setLoadingPhase(video.played.length > 0 ? 'buffering' : 'opening');
     const onCanPlay = () => {
       setLoadingPhase(null);
-      scheduleVideoThumbnailCapture();
     };
 
     video.addEventListener('loadedmetadata', onLoadedMetadata);
@@ -859,7 +746,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('playing', onCanPlay);
     };
-  }, [applyPendingRestoreTime, cancelMeteor, persistVideoProgress, scheduleVideoThumbnailCapture, startMeteor]);
+  }, [applyPendingRestoreTime, cancelMeteor, persistVideoProgress, startMeteor]);
 
   useEffect(() => {
     const doc = inputWindow?.document;
@@ -888,7 +775,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       setIsPlaying(!video.paused && !video.ended);
       const waitingForData = !video.paused && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
       setLoadingPhase(waitingForData ? (video.played.length > 0 ? 'buffering' : 'opening') : null);
-      scheduleVideoThumbnailCaptureRef.current();
       return;
     }
 
@@ -898,15 +784,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       lastPlaybackProgressRef.current = null;
     }
     pendingRestoreNodeIdRef.current = nodeId ?? null;
-    if (thumbnailCaptureTimerRef.current) {
-      window.clearTimeout(thumbnailCaptureTimerRef.current);
-      thumbnailCaptureTimerRef.current = 0;
-    }
-    thumbnailCaptureAttemptRef.current = 0;
-    thumbnailCaptureUrlRef.current = '';
     video.src = url;
     video.load();
-    setThumbnailUrl(undefined);
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
@@ -976,6 +855,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       .then(async (detail) => {
         if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
 
+        if (detail.viewMeta) {
+          try {
+            const id = Number(JSON.parse(detail.viewMeta)?.coverNodeId);
+            if (Number.isSafeInteger(id) && id > 0) setConfiguredCover({ owner: progressOwner, id });
+          } catch { /* Earlier nodes can have empty or unstructured metadata. */ }
+        }
         const initialRestoreSource = await waitForInitialRestore();
         if (!isMountedRef.current || requestId !== remoteProgressRequestIdRef.current) return;
         viewMetaBaseReadyRef.current = true;
@@ -1083,10 +968,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       tabId,
       nodeId: nodeId ?? null,
       fileName: fileName ?? '',
-      thumbnailUrl,
+      coverNodeId,
       forceInline: true,
+      claim: true,
     });
-  }, [fileName, libraryId, nodeId, tabId, thumbnailUrl, videoElementKey]);
+  }, [fileName, libraryId, nodeId, tabId, coverNodeId, videoElementKey]);
 
   const requestFloatingVideo = useCallback(() => {
     const floatingState = floatingVideoService.getState();
@@ -1139,9 +1025,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setIsRatePanelOpen(false);
   }, []);
 
-  const openPlaylistItem = useCallback(async (item: FileViewerVideoPlaylistItem) => {
-    if (!playlist) return;
-    if (item.nodeId === nodeId) {
+  const openPlaylistItem = useCallback(async (item: FileViewerVideoPlaylistItem, fromMediaControl = false, sourcePlaylist = playlist) => {
+    if (!sourcePlaylist) return;
+    if (item.nodeId === (mediaNodeId ?? nodeId)) {
       setIsPlaylistPanelOpen(false);
       return;
     }
@@ -1154,16 +1040,18 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       if (!nextUrl) {
         throw new Error('未获取到视频访问链接');
       }
+      if (!isMountedRef.current || (fromMediaControl && floatingVideoService.getState().key !== videoElementKey)) return;
+      floatingVideoService.continueFloatingForTrack(videoElementKey, `video:${resolveFileTabId(nextUrl, item.nodeId)}`);
       const nextPlaylist = nextSubtitleSources.length
         ? {
-          ...playlist,
-          items: playlist.items.map(playlistItem => (
+          ...sourcePlaylist,
+          items: sourcePlaylist.items.map(playlistItem => (
             playlistItem.nodeId === item.nodeId && playlistItem.libraryId === item.libraryId
               ? { ...playlistItem, subtitleSources: nextSubtitleSources }
               : playlistItem
           )),
         }
-        : playlist;
+        : sourcePlaylist;
       setIsPlaylistPanelOpen(false);
       const previousVideo = videoRef.current;
       const previousDuration = previousVideo?.duration ?? 0;
@@ -1179,6 +1067,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           tabTypeLabel: 'VIDEO',
           returnTarget,
           replaceTabId: tabId,
+          videoCoverNodeId: item.coverNodeId ?? sourcePlaylist.coverNodeId,
           videoSubtitleSources: nextSubtitleSources,
           videoPlaylist: nextPlaylist,
           videoAutoPlay: true,
@@ -1186,54 +1075,35 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         },
       );
     } catch (error: any) {
+      floatingVideoService.cancelTrackChange(videoElementKey);
       runtimeLogger.error('切换合集视频失败:', error);
       Toast.error(error?.message || '切换视频失败');
     }
-  }, [nodeId, persistVideoProgress, playlist, returnTarget, setFileUrl, tabId]);
+  }, [mediaNodeId, nodeId, persistVideoProgress, playlist, returnTarget, setFileUrl, tabId, videoElementKey]);
 
-  const loadMorePlaylistItems = useCallback(async () => {
+  const playlistPagePending = useRef(false);
+  const loadMorePlaylistItems = useCallback(async (playFirstAdded = false) => {
     const source = playlist?.source;
     if (
       !playlist
       || source?.kind !== 'video_archive_collection'
       || !playlist.hasMore
-      || isLoadingPlaylistMore
+      || playlistPagePending.current
     ) {
       return;
     }
 
-    const nextOffset = Number.isFinite(Number(playlist.nextOffset))
-      ? Number(playlist.nextOffset)
-      : playlist.items.length;
+    playlistPagePending.current = true;
     setIsLoadingPlaylistMore(true);
     try {
-      const page = await fetchArchiveCardsPage({
-        nodeId: source.nodeId,
-        libraryId: source.libraryId,
-        builtInType: 'VIDEO',
-        offset: Math.max(Math.floor(nextOffset), 0),
-        limit: PLAYLIST_PAGE_SIZE,
-      });
-      const known = new Set(playlist.items.map(item => `${item.libraryId}:${item.nodeId}`));
-      const moreItems = page.items
-        .map(item => mapArchiveCardToPlaylistItem(item, source.libraryId))
-        .filter((item): item is FileViewerVideoPlaylistItem => {
-          if (!item) return false;
-          const key = `${item.libraryId}:${item.nodeId}`;
-          if (known.has(key)) return false;
-          known.add(key);
-          return true;
-        });
-      const resolvedNextOffset = page.items.length > 0
-        ? page.offset + page.items.length
-        : nextOffset;
-      const nextPlaylist: FileViewerVideoPlaylist = {
-        ...playlist,
-        items: [...playlist.items, ...moreItems],
-        total: page.total,
-        nextOffset: resolvedNextOffset,
-        hasMore: page.items.length > 0 && page.hasMore,
-      };
+      const isCurrent = () => isMountedRef.current && (!playFirstAdded || floatingVideoService.getState().key === videoElementKey);
+      const nextPlaylist = await extendVideoCollectionPlaylist(playlist, isCurrent);
+      if (!isCurrent()) return;
+      const nextItem = nextPlaylist.items[playlist.items.length];
+      if (playFirstAdded && nextItem) {
+        await openPlaylistItem(nextItem, true, nextPlaylist);
+        return;
+      }
       setFileUrl(
         url,
         fileName ?? null,
@@ -1243,20 +1113,27 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           tabTypeLabel: 'VIDEO',
           returnTarget,
           replaceTabId: tabId,
+          videoCoverNodeId: coverNodeId,
+          videoMediaNodeId: mediaNodeId,
           videoSubtitleSources: subtitleSources,
           videoPlaylist: nextPlaylist,
           videoAutoPlay: false,
         },
       );
     } catch (error: any) {
+      if (playFirstAdded) floatingVideoService.cancelTrackChange(videoElementKey);
       runtimeLogger.error('加载更多合集视频失败:', error);
       Toast.error(error?.message || '加载更多失败');
     } finally {
-      setIsLoadingPlaylistMore(false);
+      playlistPagePending.current = false;
+      if (isMountedRef.current) setIsLoadingPlaylistMore(false);
     }
   }, [
+    coverNodeId,
+    mediaNodeId,
     fileName,
-    isLoadingPlaylistMore,
+    openPlaylistItem,
+    videoElementKey,
     nodeId,
     playlist,
     returnTarget,
@@ -1265,6 +1142,31 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     tabId,
     url,
   ]);
+
+  useEffect(() => {
+    const index = playlistItems.findIndex(item => item.nodeId === (mediaNodeId ?? nodeId) && item.libraryId === libraryId);
+    const previous = index > 0 ? playlistItems[index - 1] : undefined;
+    const next = index >= 0 ? playlistItems[index + 1] : undefined;
+    const presentation = {
+      fileName: fileName ?? '', coverNodeId, album: playlist?.title || returnTarget?.fileName || undefined,
+      previousTrack: previous ? () => { void openPlaylistItem(previous, true); } : undefined,
+      nextTrack: next ? () => { void openPlaylistItem(next, true); } :
+        (index >= 0 && canLoadPlaylistMore ? () => { void loadMorePlaylistItems(true); } : undefined),
+    };
+    const video = videoRef.current;
+    const claim = () => {
+      if (floatingVideoService.getState().key !== videoElementKey) {
+        floatingVideoService.bindInline({ key: videoElementKey, libraryId, tabId, claim: true, nodeId: nodeId ?? null, ...presentation });
+      }
+      floatingVideoService.updatePresentation(videoElementKey, presentation);
+    };
+    floatingVideoService.updatePresentation(videoElementKey, presentation);
+    video?.addEventListener('play', claim);
+    return () => {
+      video?.removeEventListener('play', claim);
+      floatingVideoService.detachTrackActions(videoElementKey);
+    };
+  }, [canLoadPlaylistMore, fileName, libraryId, loadMorePlaylistItems, mediaNodeId, nodeId, openPlaylistItem, playlist?.title, playlistItems, returnTarget?.fileName, tabId, coverNodeId, videoElementKey]);
 
   const toggleConsole = useCallback(async () => {
     if (inputWindow?.document.fullscreenElement) {
@@ -1416,7 +1318,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const controlsVisible = active && (areControlsVisible || Boolean(meteor));
   const subtitlePanelLabel = t(isFullscreen ? 'viewer.video.exitFullscreenForSubtitles' : isConsoleOpen ? 'viewer.video.hideSubtitlePanel' : 'viewer.video.showSubtitlePanel');
   const displayedVolume = Math.round((isMuted ? 0 : volume) * 100);
-  const detachedPosterUrl = floatingVideoState.thumbnailUrl || thumbnailUrl;
+  const detachedPosterUrl = floatingVideoState.key === videoElementKey ? floatingVideoState.thumbnailUrl : undefined;
   const detachedPosterStyle = useMemo<React.CSSProperties | undefined>(() => (
     detachedPosterUrl
       ? { backgroundImage: `url(${JSON.stringify(detachedPosterUrl)})` }
@@ -1580,7 +1482,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                         </div>
                         <div className="playlist-panel-list">
                           {playlistItems.map((item, index) => {
-                            const current = item.nodeId === nodeId;
+                            const current = item.nodeId === (mediaNodeId ?? nodeId);
                             return (
                               <button
                                 key={`${item.libraryId}:${item.nodeId}`}

@@ -66,7 +66,7 @@ export function useSmoothMediaDisplayTimes(entries: MediaEntry[]) {
           const anchor = anchorRef.current[entry.entryId];
           if (!anchor) return;
           const baseTime = entry.isPlaying
-            ? anchor.time + ((now - anchor.at) / 1000)
+            ? anchor.time + ((now - anchor.at) / 1000) * (entry.playbackRate ?? 1)
             : anchor.time;
           const displayTime = clampMediaTime(baseTime, entry.duration);
           if (Math.abs((previous[entry.entryId] ?? 0) - displayTime) >= 0.016) {

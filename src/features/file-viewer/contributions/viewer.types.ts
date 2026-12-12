@@ -12,6 +12,7 @@ export interface FileDispatcherProps {
   fileType: FileViewerFileType | null;
   returnTarget?: FileViewerReturnTarget | null;
   videoMediaNodeId?: number;
+  videoCoverNodeId?: number;
   videoSubtitleSources?: FileViewerSubtitleSource[];
   videoPlaylist?: FileViewerVideoPlaylist | null;
   videoAutoPlay?: boolean;

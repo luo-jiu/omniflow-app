@@ -76,7 +76,7 @@ macOS原生全屏时，左上角目录树开关使用10px左边距，退出后�
 
 ### 目录和工作区首屏
 
-首次进入时，目录等待本库根节点和首层子项。已有工作区在权限确认后先恢复已展开的目录，再按树版本核对服务端变更。PDF 阅读器、文本编辑器、Agent 面板和 QQ 音乐歌词工具在对应面板首次挂载时载入。恢复到已打开的面板也走同一路径，加载期间用户可以继续操作侧栏。面板代码载入失败时，其他标签页和目录仍可操作。用户保存修改后可以点击「重新加载工作区」。系统写入当前窗口的文本草稿，写入成功后才重新加载承载面板的工作区。写入失败时保留现场并提示。
+首次进入时，目录等待本库根节点和首层子项。已有工作区在权限确认后先恢复已展开的目录，再按树版本核对服务端变更。PDF 阅读器、文本编辑器、Agent 面板和 QQ 音乐歌词工具在对应面板首次挂载时载入。恢复到已打开的面板也走同一路径，切换面板时，载入提示仅供读屏，侧栏仍可操作。面板代码载入失败时，其他标签页和目录仍可操作。用户保存修改后可以点击「重新加载工作区」。系统写入当前窗口的文本草稿，写入成功后才重新加载承载面板的工作区。写入失败时保留现场并提示。
 
 ### 2.1 显式释放范围
 
@@ -312,11 +312,11 @@ Agent模式的主工具栏隐藏刷新、长期记忆和新建入口，不再提
 工具栏右侧（刷新按钮左侧）的乐符按钮是页面级"媒体控制中心"入口：
 
 - 仅当 `MediaRegistry` 中存在已注册（即至少播放过一次的）audio / video entry 时才出现，空态隐藏。
-- 进入浏览器模式后仍保留媒体控制入口；已播放的文件媒体不会因为切换到浏览器而暂停，后续浏览器内媒体接入时也走同一个控制中心入口。
+- 资料库播放器和内置浏览器中实际开始播放的网页共用这个入口。网页上方的列表显示在原生浮层。
 - `file-viewer` 工作区在切到浏览器 / 搜索 / 工具区时只隐藏、不卸载；隐藏时会向 viewer 传递 `active=false`，让非前台快捷键和局部 portal 浮层收起，同时保留正在播放的 video DOM、audio viewer 注册关系和 `MediaRegistry` entry。
 - `library detail` 通过 `LibraryWorkspaceControlsContext` 向 viewer 暴露极窄的页面级控制能力：视频宽屏模式临时折叠 / 恢复目录树，以及通过 `openWebUrl` 请求在内置浏览器新标签打开网页链接。目录树和浏览器标签仍由页面 owner 管理，viewer 不直接持有或持久化这些状态。
 - 点击弹出 `MediaHubPopover`，列出当前所有注册项；每条支持 play/pause、点击进度条 seek、播放进度与时长展示、通过专门按钮跳到对应 tab，以及通过 `x` 按钮结束并移出媒体控制中心。
-- "跳到 tab" 路径：点击行内跳转按钮后调用 `useFileViewer().activateTab(tabId)`，再调 `openFileWorkspace()` 切回 file-viewer 模式。
+- 点击返回按钮时定位来源仓库，文件条目打开原文件标签，网页条目激活原浏览器标签或聚焦承载它的分离窗口。
 - "移除" 路径：不关闭文件 tab；audio / asmr 会清空 `globalAudioPlayer`，video 会 pause 并退出本次媒体注册，下次在原 tab 里播放会重新注册。
 - 不再保留旧的"顶部 GlobalAudioMiniBar"——audio 跨 tab 不再叠加额外 UI。
 - 不再保留"video tab 失活自动 pause"和"audio play 自动暂停 video"的互斥；多个视频可并行，音频可与视频并行。音频底座仍是单例 `<audio>`，所以同时播多首音频仍受单例限制（属预期范围）。
@@ -555,28 +555,7 @@ AgentWorkspace默认选择右侧会话目录，用户通过头部拖拽或ArrowL
 
 ## 11. MediaRegistry 状态 owner
 
-媒体控制中心使用一个独立的 renderer-only 注册表 `MediaRegistry`：
-
-- Provider：`src/contexts/MediaRegistryContext.tsx`，挂在 `FileViewerProvider` 内层，作用域与一次 library detail 进入对齐。
-- Context value 与类型：`src/contexts/media-registry.context.ts`。
-- 消费 hook：`src/hooks/useMediaRegistry.ts` 暴露 `useMediaRegistry()`、`useMediaEntries()`、`useRegisterMediaEntry()`。
-- 当前注册者：
-  - 统一音频 viewer（裸音频、普通音乐文件夹和音频归档，`kind: 'audio'`，仅在 owns globalAudioPlayer 且 `hasStarted` 时注册）
-  - `asmr-viewer`（`kind: 'audio'`，同上但 ownerType 为 `'asmr'`）
-  - `video-viewer`（`kind: 'video'`，本 tab `<video>` 至少播放过一次后注册）
-- entry 关键字段：`entryId`（`<kind>:<tabId>` 格式）、`tabId`（用于跳转）、`title`、`isPlaying`、`currentTime`、`duration`。
-- 注册表还保存每个 entry 的 `play` / `pause` / `seek(time)` / `dismiss()` 回调；这些控制回调只存在于 registry 内部，不进入可订阅快照。
-- `useRegisterMediaEntry` 会把 `currentTime` / `duration` 归一到整秒再更新注册表，避免 audio/video 高频 `timeupdate` 造成页面级广播抖动。
-- 注册表只持有索引和回调，不持有 `<audio>` / `<video>` 元素本身。
-- 每个 viewer 必须在挂载且"曾播放"后才注册，关闭 viewer / unmount / 用户点击媒体行 `x` 时清理。
-- 浏览器内嵌页面（main 进程的 `WebContentsView`）的媒体不在本 registry 范围内。
-
-`globalAudioPlayer` 同时接入浏览器 `navigator.mediaSession`：
-
-- 作用范围只覆盖 audio / asmr 这条全局音频播放器，不覆盖多实例 video，也不覆盖 embedded browser 内网页媒体。
-- 系统媒体信息里的标题来自 `globalAudioPlayer.trackName`，普通音频由文件名推导，ASMR 由当前播放节点显示名推导。
-- 系统媒体键 / macOS Now Playing 支持 play、pause、seekforward、seekbackward、seekto；进度通过 `setPositionState` 按秒同步。
-- `globalAudioPlayer.clear()` 会清空 MediaSession metadata 和 playbackState，避免系统媒体控制器保留过期条目。
+主窗口使用模块级 `MediaRegistry` 汇总资料库音频、视频和内置浏览器各标签的播放器。控件通过 `useMediaEntries` 订阅快照，用户操作交给原播放器。网页播放状态独立于资源捕获，切换工作区后控制指令仍发往原文档。来源、封面、系统媒体会话和释放行为见[媒体控制中心契约](media-hub-contract.md)。
 
 后续如果继续治理这页，优先方向应该是：
 

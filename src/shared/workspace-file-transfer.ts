@@ -27,6 +27,9 @@ export interface TransferredAudio {
   sourceNodeId: number | null;
   trackName: string | null;
   thumbnailUrl: string | null;
+  coverNodeId?: number | null;
+  album?: string;
+  artist?: string;
   ownerType: 'default' | 'asmr';
   ownerKey: string | null;
 }

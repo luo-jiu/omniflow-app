@@ -86,9 +86,10 @@ export function mountGlobalVideoElement(
 export function parkGlobalVideoElement(key: string, mountToken?: number) {
   const record = videoRecords.get(key);
   if (!record || (mountToken !== undefined && mountToken !== record.mountToken)) {
-    return;
+    return false;
   }
   moveWorkspaceSurface(ensureParkingHost(), record.element);
+  return true;
 }
 
 export function releaseGlobalVideoElement(key: string, mountToken?: number) {

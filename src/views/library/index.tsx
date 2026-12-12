@@ -2,7 +2,7 @@ import { useI18n } from '@/shared/i18n/react';
 import { canOpenWorkspaceWindow, openWorkspaceWindow } from '@/service/workspace-tab-windows'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Avatar, Popover, Toast } from '@douyinfe/semi-ui'
+import { Avatar, Toast } from '@douyinfe/semi-ui'
 import OutlineIcon from '@/components/ui/outline-icon'
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu'
 
@@ -30,10 +30,8 @@ import LibraryCreateModal from './components/library-create-modal'
 import { LibraryCliSessionModal } from './components/LibraryCliSessionModal'
 import type { Library } from "@/features/file-explorer/services/file.api"
 import { useMediaEntries } from '@/hooks/useMediaRegistry'
-import { mediaRegistry } from '@/contexts/media-registry.singleton'
-import MediaHubPopover from '@/components/business/media-hub-popover'
-import { setPendingActivation } from '@/contexts/file-viewer-pending-activation'
-import { getAppPopupContainer } from '@/utils/popup-container'
+import type { MediaEntry } from '@/contexts/media-registry.context'
+import { MediaHubButton } from '@/components/business/media-hub-popover/MediaHubButton'
 import { systemWorkspaceMeta, systemWorkspaceViews } from '@/features/system-workspace/registry'
 import type {
   SettingsWorkspaceSection,
@@ -117,11 +115,9 @@ const LibraryPage: React.FC = () => {
     </div>
   )
 
-  const handleMediaActivate = (tabId: string) => {
-    const entry = mediaEntries.find(item => item.tabId === tabId)
-    if (!entry || entry.libraryId == null) return
-    setPendingActivation(entry.libraryId, tabId)
-    navigate(`/libraries/${entry.libraryId}`)
+  const handleMediaActivate = (entry: MediaEntry) => {
+    if (entry.libraryId == null) return
+    navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } })
   }
 
   const handleMediaRefresh = () => {
@@ -384,40 +380,7 @@ const LibraryPage: React.FC = () => {
             <div className="toolbar-spacer" />
             <div className="toolbar-right">
               {mediaEntries.length > 0 ? (
-                <Popover
-                  trigger="click"
-                  showArrow={false}
-                  position="bottomRight"
-                  spacing={6}
-                  getPopupContainer={getAppPopupContainer}
-                  content={
-                    <MediaHubPopover
-                      entries={mediaEntries}
-                      onActivate={handleMediaActivate}
-                      onToggle={(entry) => {
-                        if (entry.isPlaying) {
-                          mediaRegistry.pause(entry.entryId)
-                        } else {
-                          void mediaRegistry.play(entry.entryId)
-                        }
-                      }}
-                      onSeek={(entry, time) => {
-                        mediaRegistry.seek(entry.entryId, time)
-                      }}
-                      onDismiss={(entry) => {
-                        mediaRegistry.dismiss(entry.entryId)
-                      }}
-                    />
-                  }
-                >
-                  <button
-                    type="button"
-                    className="toolbar-action-btn"
-                    title={t('shell.library.playing')}
-                  >
-                    <OutlineIcon name="media-hub" variant="rounded" />
-                  </button>
-                </Popover>
+                <MediaHubButton entries={mediaEntries} title={t('shell.library.playing')} onActivate={handleMediaActivate} />
               ) : null}
               <button
                 type="button"

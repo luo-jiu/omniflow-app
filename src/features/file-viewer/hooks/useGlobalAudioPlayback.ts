@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   globalAudioPlayer,
   type GlobalAudioPlayerState,
+  type AudioTrackPresentation,
 } from '@/features/file-viewer/services/global-audio-player';
 import { isGlobalAudioOwnedBy } from '@/features/file-viewer/services/global-audio-owner';
 
@@ -40,6 +41,7 @@ export function useGlobalAudioPlayback({
     thumbnailUrl?: string | null,
     sourceNodeId?: number | null,
     playbackRequestId?: number,
+    presentation?: AudioTrackPresentation,
   ) => {
     return globalAudioPlayer.ensureSource(
       url,
@@ -52,8 +54,15 @@ export function useGlobalAudioPlayback({
         thumbnailUrl: thumbnailUrl ?? null,
         sourceNodeId: sourceNodeId ?? null,
         playbackRequestId,
+        ...presentation,
       },
     );
+  }, [ownerKey, ownerType, tabId, libraryId]);
+
+  const updateTrackPresentation = useCallback((
+    sourceNodeId: number, trackName: string, thumbnailUrl: string | null, presentation: AudioTrackPresentation,
+  ) => {
+    globalAudioPlayer.updateTrackPresentation({ libraryId, ownerKey, ownerType, tabId }, sourceNodeId, trackName, thumbnailUrl, presentation);
   }, [ownerKey, ownerType, tabId, libraryId]);
 
   const play = useCallback(async (playbackRequestId?: number) => {
@@ -128,6 +137,7 @@ export function useGlobalAudioPlayback({
     setMuted,
     setVolume,
     togglePlay,
+    updateTrackPresentation,
   }), [
     adjustVolumeBy,
     beginPlaybackRequest,
@@ -144,5 +154,6 @@ export function useGlobalAudioPlayback({
     setMuted,
     setVolume,
     togglePlay,
+    updateTrackPresentation,
   ]);
 }

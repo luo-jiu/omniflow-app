@@ -5,6 +5,7 @@ import { AppearanceViewContext } from '@/features/appearance/appearance.context'
 import { resolveAppearanceTheme } from '@/features/appearance/appearance-theme';
 import type { ThemeView } from '@/features/appearance/theme-view';
 import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
+import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
 import AsmrViewer from './index';
@@ -40,6 +41,7 @@ const mocks = vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   return {
     getFileLink: vi.fn(async (id: number) => `https://files.example.test/${id}`),
+    resolveCover: vi.fn(async () => 'data:image/png;base64,AA=='),
     openNativeMenu: vi.fn(),
     setFileUrl: vi.fn(),
     toastError: vi.fn(),
@@ -66,6 +68,7 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
       { id: 102, name: '第二首', type: 'file', ext: 'mp3' },
       { id: 103, name: '资料', type: 'dir', builtInType: 'DEF' },
       { id: 104, name: '未知文件', type: 'file', ext: 'unknownformat', mimeType: 'application/octet-stream' },
+      { id: 109, name: '封面', type: 'file', ext: 'png', mimeType: 'image/png' },
       { id: 106, name: '音频归档', type: 'dir', builtInType: 'AUDIO', archiveMode: 1 },
     ];
     if (id === 103) return [{ id: 105, name: '说明', type: 'file', ext: 'txt', mimeType: 'text/plain' }];
@@ -80,6 +83,9 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
 
 vi.mock('@/features/tag-management/services/tag.api', () => ({
   readNodeTags: async () => ({ tagIds: [] }),
+}));
+vi.mock('@/features/file-viewer/services/library-media-cover', () => ({
+  resolveLibraryMediaCover: mocks.resolveCover, MEDIA_COVER_LINK_MINUTES: 120,
 }));
 vi.mock('@/features/tag-management/components/LibraryTagPicker', () => ({ LibraryTagPicker: () => null }));
 vi.mock('@/features/file-labels/hooks/useViewerFileLabelBadges', () => ({
@@ -124,6 +130,7 @@ beforeEach(async () => {
   await act(async () => {
     renderer = TestRenderer.create(renderViewer(), rendererOptions);
   });
+  mocks.getFileLink.mockClear();
 });
 
 afterEach(() => {
@@ -174,6 +181,44 @@ describe('ASMR directory interactions', () => {
 
     await doubleClickRow('第二首.mp3');
     expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 102, isPlaying: true, currentTime: 0 });
+  });
+
+  it('publishes the collection cover and keeps track controls functional outside the viewer', async () => {
+    await doubleClickRow('第二首.mp3');
+    const cover = renderer.root.findByProps({ className: 'cover-image' }).props.src;
+    expect(cover).toBe('https://files.example.test/109');
+    expect(mocks.resolveCover).toHaveBeenCalledWith(3, 109);
+    const artwork = 'data:image/png;base64,AA==';
+    const [first] = mediaRegistry.getEntries();
+    expect(first).toMatchObject({
+      title: '第二首.mp3', album: '测试音频集合', artist: 'ASMR', thumbnailUrl: artwork,
+      hasPreviousTrack: false, hasNextTrack: true,
+    });
+    await act(async () => { await mediaRegistry.nextTrack(first.entryId); });
+    expect(globalAudioPlayer.getState().sourceNodeId).toBe(101);
+    expect(renderer.root.findByProps({ className: 'player-title' }).children).toEqual(['第一首.mp3']);
+    act(() => renderer.unmount());
+    const [second] = mediaRegistry.getEntries();
+    expect(second).toMatchObject({ title: '第一首.mp3', thumbnailUrl: artwork, hasPreviousTrack: true, hasNextTrack: false });
+    await mediaRegistry.previousTrack(second.entryId);
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: 102, isPlaying: true });
+    globalAudioPlayer.releaseForTab('asmr-test');
+    expect(mediaRegistry.getEntries()).toEqual([]);
+  });
+
+  it('ignores a late next-track link after its library releases the player', async () => {
+    await doubleClickRow('第二首.mp3');
+    const [entry] = mediaRegistry.getEntries();
+    let resolveLink!: (url: string) => void;
+    mocks.getFileLink.mockImplementationOnce(() => new Promise(resolve => { resolveLink = resolve; }));
+    const switching = mediaRegistry.nextTrack(entry.entryId);
+    await act(async () => {
+      globalAudioPlayer.releaseForLibrary(3);
+      resolveLink('https://files.example.test/101');
+      await switching;
+    });
+    expect(globalAudioPlayer.getState()).toMatchObject({ sourceNodeId: null, isPlaying: false });
+    expect(mediaRegistry.getEntries()).toEqual([]);
   });
 
   it('lets the inline button toggle the current audio and stops its events at the button', async () => {

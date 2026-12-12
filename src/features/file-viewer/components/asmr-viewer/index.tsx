@@ -14,6 +14,7 @@ import { useFileViewer } from '@/hooks/useFileViewer';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { parseAsmrRouteInfo, resolveAsmrOwnerKey } from '@/features/file-viewer/utils/asmr-owner-key';
 import type { PreviewFileType } from '@/utils/preview-file-type';
+import type { AudioTrackPresentation } from '@/features/file-viewer/services/global-audio-player';
 import { useGlobalAudioPlayback } from '@/features/file-viewer/hooks/useGlobalAudioPlayback';
 import { isGlobalAudioOwnedBy } from '@/features/file-viewer/services/global-audio-owner';
 import { isOwnedGlobalAudioPlaying } from '@/features/file-viewer/services/global-audio-retention';
@@ -236,7 +237,9 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   });
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
   const [coverLoading, setCoverLoading] = useState(true);
-  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const [cover, setCover] = useState<{ nodeId: number; url: string } | null>(null);
+  const coverUrl = cover?.url ?? null;
+  const coverNodeId = cover?.nodeId ?? null;
   const [audioQueue, setAudioQueue] = useState<AsmrNodeItem[]>([]);
   const [currentAudioId, setCurrentAudioId] = useState<number | null>(null);
   const [currentAudioSrc, setCurrentAudioSrc] = useState<string | null>(null);
@@ -267,6 +270,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     beginPlaybackRequest,
     cancelPlaybackRequest,
     ensureSource,
+    updateTrackPresentation,
     getPlayerState,
     isOwnedSource,
     isPlaybackRequestCurrent,
@@ -527,6 +531,23 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     libraryId,
   ]);
 
+  const describeAudioQueue = useCallback((queue: AsmrNodeItem[]): AudioTrackPresentation => ({
+    artist: 'ASMR',
+    album: title,
+    coverNodeId,
+    playlist: queue.length > 1 ? {
+      mode: 'order',
+      tracks: queue.map(item => ({ nodeId: item.id, title: resolveDisplayName(item), thumbnailUrl: coverUrl, coverNodeId })),
+    } : undefined,
+  }), [coverNodeId, coverUrl, title]);
+  const presentation = useMemo(() => describeAudioQueue(audioQueue), [audioQueue, describeAudioQueue]);
+  useEffect(() => {
+    const track = audioQueue[currentAudioQueueIndex];
+    if (track && isCurrentAudioSource && !coverLoading) {
+      updateTrackPresentation(track.id, resolveDisplayName(track), coverUrl, presentation);
+    }
+  }, [audioQueue, coverLoading, coverUrl, currentAudioQueueIndex, isCurrentAudioSource, presentation, updateTrackPresentation]);
+
   const playAudioInAsmr = useCallback(async (
     targetAudio: AsmrNodeItem,
     queue: AsmrNodeItem[],
@@ -550,9 +571,10 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       const claimed = ensureSource(
         url,
         resolveDisplayName(targetAudio),
-        null,
+        coverUrl,
         targetAudio.id,
         requestId,
+        describeAudioQueue(queue),
       );
       if (!claimed) return;
       const started = await play(requestId);
@@ -582,6 +604,8 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     }
   }, [
     beginPlaybackRequest,
+    coverUrl,
+    describeAudioQueue,
     ensureSource,
     getPlayerState,
     isPlaybackRequestCurrent,
@@ -594,7 +618,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     preferredCoverNodeId?: number | null,
   ) => {
     if (!libraryId) {
-      setCoverUrl(null);
+      setCover(null);
       setCoverLoading(false);
       return;
     }
@@ -608,7 +632,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
     if (candidateIds.length === 0) {
 
-      setCoverUrl(null);
+      setCover(null);
       setCoverLoading(false);
       return;
     }
@@ -621,7 +645,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         if (requestId !== coverRequestIdRef.current) return;
         if (url) {
 
-          setCoverUrl(url);
+          setCover({ nodeId: candidateId, url });
           setCoverLoading(false);
           return;
         }
@@ -632,7 +656,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
 
     if (requestId === coverRequestIdRef.current) {
 
-      setCoverUrl(null);
+      setCover(null);
     }
     if (requestId === coverRequestIdRef.current) {
       setCoverLoading(false);
@@ -747,7 +771,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       setCollectionTagIds([]);
       setCollectionSn('');
 
-      setCoverUrl(null);
+      setCover(null);
       setCoverLoading(false);
       return;
     }
@@ -755,7 +779,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     const rootPath: AsmrPathItem[] = [{ id: rootNodeId, name: 'ROOT' }];
     hasLoadedListRef.current = false;
     audioUrlCacheRef.current.clear();
-    setCoverUrl(null);
+    setCover(null);
 
     setCoverLoading(true);
 
@@ -827,7 +851,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
         const restoredQueue = audioParentItems.filter(item => (
           !isDirectoryNode(item) && resolveFileType(item) === 'audio'
         ));
-        const restoredAudio = restoredQueue.find(item => item.id === pendingRestore.currentAudioId);
+        const restoredAudio = restoredQueue.find(item => item.id === getPlayerState().sourceNodeId);
         if (restoredAudio) {
           setAudioQueue(restoredQueue);
           setCurrentAudioId(restoredAudio.id);
@@ -844,6 +868,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     };
   }, [
     fallbackTitle,
+    getPlayerState,
     libraryId,
     loadCollectionMeta,
     loadDirectory,
@@ -856,6 +881,16 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     if (currentAudioId === null) {
       return;
     }
+    if (isOwnedSource && playerState.src && playerState.sourceNodeId !== currentAudioId) {
+      const track = audioQueue.find(item => item.id === playerState.sourceNodeId);
+      if (track) {
+        setCurrentAudioId(track.id);
+        setCurrentAudioSrc(playerState.src);
+        setSelectedId(track.id);
+        setSeekingTime(null);
+        return;
+      }
+    }
     if (!playerState.src || !currentAudioSrc || playerState.src !== currentAudioSrc) {
       setCurrentAudioId(null);
       currentAudioParentNodeIdRef.current = null;
@@ -863,7 +898,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
       setAudioQueue([]);
       setSeekingTime(null);
     }
-  }, [currentAudioId, currentAudioSrc, playerState.src]);
+  }, [audioQueue, currentAudioId, currentAudioSrc, isOwnedSource, playerState.sourceNodeId, playerState.src]);
 
   useEffect(() => {
     if (!active || !hasLoadedListRef.current) return;

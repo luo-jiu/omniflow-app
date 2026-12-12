@@ -106,23 +106,70 @@
     });
     window.addEventListener('pagehide', () => stopObservingLanguage?.(), { once: true });
 
+    const mediaSession = navigator.mediaSession;
+    function setAction(action, handler) {
+      try { mediaSession?.setActionHandler(action, handler); } catch { /* Unsupported by this platform. */ }
+    }
+    function seek(time) {
+      if (!Number.isFinite(time) || !Number.isFinite(video.duration)) return;
+      applyCurrentTime(Math.max(0, Math.min(time, video.duration)));
+    }
+    setAction('play', () => { void video.play().catch(() => undefined); });
+    setAction('pause', () => video.pause());
+    setAction('stop', () => { video.pause(); seek(0); });
+    setAction('seekto', details => seek(details.seekTime));
+    setAction('seekbackward', details => seek(video.currentTime - (details.seekOffset ?? 10)));
+    setAction('seekforward', details => seek(video.currentTime + (details.seekOffset ?? 10)));
+    let previousPresentation = '';
+    function present(presentation) {
+      if (!mediaSession) return;
+      const signature = JSON.stringify(presentation);
+      if (signature === previousPresentation) return;
+      previousPresentation = signature;
+      const metadata = { title: presentation.title || document.title, album: presentation.album || '' };
+      try {
+        mediaSession.metadata = new MediaMetadata({
+          ...metadata, artwork: presentation.artwork ? [{ src: presentation.artwork }] : [],
+        });
+      } catch { mediaSession.metadata = new MediaMetadata(metadata); }
+      setAction('previoustrack', presentation.hasPreviousTrack ? () => window.electronSystemVideoHost?.changeTrack('previous') : null);
+      setAction('nexttrack', presentation.hasNextTrack ? () => window.electronSystemVideoHost?.changeTrack('next') : null);
+    }
+    function updateMediaPosition() {
+      if (!mediaSession) return;
+      mediaSession.playbackState = video.paused || video.ended ? 'paused' : 'playing';
+      try {
+        if (Number.isFinite(video.duration) && video.duration > 0 && video.playbackRate > 0) {
+          mediaSession.setPositionState({
+            duration: video.duration, playbackRate: video.playbackRate,
+            position: Math.max(0, Math.min(video.currentTime, video.duration)),
+          });
+        } else {
+          mediaSession.setPositionState();
+        }
+      } catch { /* setPositionState is optional. */ }
+    }
+
     function report(force = false) {
       const now = Date.now();
       if (!force && now - lastReportAt < 180) return;
       lastReportAt = now;
+      updateMediaPosition();
       window.electronSystemVideoHost?.reportState({
-        currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+        currentTime: pendingCurrentTime ?? (Number.isFinite(video.currentTime) ? video.currentTime : 0),
         duration: Number.isFinite(video.duration) ? video.duration : 0,
         isPlaying: !video.paused && !video.ended,
         volume: Number.isFinite(video.volume) ? video.volume : 1,
         muted: Boolean(video.muted),
         ended: Boolean(video.ended),
+        playbackRate: video.playbackRate,
       });
     }
 
     function applyCurrentTime(time) {
       if (!Number.isFinite(time) || time < 0) return;
       if (video.readyState >= 1) {
+        pendingCurrentTime = null;
         video.currentTime = time;
       } else {
         pendingCurrentTime = time;
@@ -139,17 +186,24 @@
 
     window.electronSystemVideoHost?.onInit((payload) => {
       applyCopy(payload.copy);
+      present(payload);
       video.src = payload.src;
       video.volume = Number.isFinite(payload.volume) ? Math.min(Math.max(payload.volume, 0), 1) : 1;
       video.muted = Boolean(payload.muted);
-      applyCurrentTime(payload.currentTime || 0);
-      if (payload.isPlaying) {
+      pendingCurrentTime = payload.currentTime || 0;
+      video.defaultPlaybackRate = payload.playbackRate || 1;
+      video.playbackRate = video.defaultPlaybackRate;
+      if (payload.isPlaying && !payload.deferPlayback) {
         video.play().catch(() => undefined);
       }
       report(true);
     });
 
     window.electronSystemVideoHost?.onCommand((command) => {
+      if (command.type === 'presentation') {
+        present(command.presentation);
+        return;
+      }
       if (command.type === 'play') {
         video.play().catch(() => undefined);
       } else if (command.type === 'pause') {
@@ -167,7 +221,7 @@
       }
       report(true);
     });
-    ['play', 'pause', 'ended', 'volumechange', 'seeked'].forEach((eventName) => {
+    ['play', 'pause', 'ended', 'volumechange', 'seeked', 'ratechange', 'durationchange'].forEach((eventName) => {
       video.addEventListener(eventName, () => report(true));
     });
     video.addEventListener('timeupdate', () => report(false));

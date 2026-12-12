@@ -214,6 +214,7 @@ export type BrowserBookmarkSavedProps = {
 export type BrowserBookmarkSavedResult = { type: 'cancel' } | { type: 'move'; parentId: number | null };
 
 export type OverlayResultMap = {
+  'media-hub': { type: 'cancel' };
   'browser-bookmark-saved': BrowserBookmarkSavedResult;
   'browser-library-picker': import('@/shared/browser-library-picker').BrowserLibraryPickerResult;
   'browser-site-info': BrowserSiteInfoOverlayResult;
@@ -229,6 +230,7 @@ export type OverlayResultMap = {
 };
 
 export type OverlayPropsMap = {
+  'media-hub': import('@/shared/media-hub-overlay').MediaHubOverlayProps;
   'browser-bookmark-saved': BrowserBookmarkSavedProps;
   'browser-library-picker': import('@/shared/browser-library-picker').BrowserLibraryPickerProps;
   'browser-site-info': BrowserSiteInfoOverlayProps;

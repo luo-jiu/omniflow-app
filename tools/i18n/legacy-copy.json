@@ -24,7 +24,6 @@
   "electron/service/embeddedBrowserInputShortcuts.ts": {"05bfe7ebed5fe5fd":1},
   "src/components/business/app-header/index.tsx": {"074c90b36bd6cff3":1,"1a8410db5a79f550":1,"46d4b50b85cefd09":1,"515d9136cc2ad316":1,"7ca44c937f6b28fe":1,"870e2b414327f115":1,"8d8ba87509da4477":1,"f3ff12e3105ee160":1},
   "src/components/business/app-main/FileTabsBar.tsx": {"90ff78d9573164e2":1,"a0afe260e34d9003":1},
-  "src/components/business/media-hub-popover/index.tsx": {"1c302e92fd94dcfd":1,"1dba69c25e5effb9":1,"1f6febb6af5b8005":1,"1fe825e3cc9fa33c":1,"3d9e563e4677eb97":1,"4dd5de38fe81e35f":1,"4fdcd0444c80c517":1,"63fc9ba0439bb66b":1,"8e0f4d0c5b440a3d":1,"a0063b674842bb64":1,"b24614ae5031d539":1,"cbd5202878155ccb":1,"cc6891b9a793c161":1,"d7884dc4ac09efb5":1,"e849858145f2d61f":1,"f50f0ab901c66b60":1},
   "src/components/ui/context-menu/index.tsx": {"7732e1c0d04346ed":1},
   "src/components/ui/context-menu/viewer-context-menu.ts": {"0dc642fe8cd5f481":1},
   "src/components/ui/floating-viewer-dock.tsx": {"f9e7bc89e4a25095":1},

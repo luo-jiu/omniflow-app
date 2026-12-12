@@ -1,4 +1,13 @@
 {
+  "media.hub.title": "媒体控制中心",
+  "media.hub.count": "{count, plural, other {# 项}}",
+  "media.hub.empty": "当前没有正在播放的媒体",
+  "media.hub.audio": "音频",
+  "media.hub.playing": "播放中",
+  "media.hub.paused": "已暂停",
+  "media.hub.return": "返回播放器",
+  "media.hub.remove": "从媒体控制中心移除",
+  "media.hub.seek": "跳转播放进度",
   "media.capture.selectionList.name": "文件名（{count}）",
   "media.capture.selectionList.toggleAll": "全选文件",
   "media.capture.selectionList.actions": "操作",

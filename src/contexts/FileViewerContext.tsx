@@ -76,6 +76,7 @@ function toFileState(tab: FileViewerTab | null): FileViewerState {
     fileType: tab.fileType,
     tabTypeLabel: tab.tabTypeLabel ?? null,
     videoMediaNodeId: tab.videoMediaNodeId,
+    videoCoverNodeId: tab.videoCoverNodeId,
     videoSubtitleSources: tab.videoSubtitleSources,
     videoPlaylist: tab.videoPlaylist ?? null,
     videoAutoPlay: tab.videoAutoPlay ?? false,
@@ -115,6 +116,7 @@ function normalizeVideoPlaylist(
   ));
   if (items.length === 0) return null;
   return {
+    coverNodeId: normalizePositiveId(playlist.coverNodeId) ?? undefined,
     id: String(playlist.id || ''),
     title: String(playlist.title || ''),
     items,
@@ -418,6 +420,7 @@ export const FileViewerProvider: React.FC<{
         tabTypeLabel: options?.tabTypeLabel ?? null,
         returnTarget,
         videoMediaNodeId: fileType === 'video' ? normalizePositiveId(options?.videoMediaNodeId) ?? undefined : undefined,
+        videoCoverNodeId: fileType === 'video' ? normalizePositiveId(options?.videoCoverNodeId) ?? undefined : undefined,
         videoSubtitleSources,
         videoPlaylist,
         videoAutoPlay: Boolean(options?.videoAutoPlay),

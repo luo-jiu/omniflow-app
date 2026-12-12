@@ -5,9 +5,9 @@
 ## 现状速览
 
 - `MediaRegistry`：库维度，`audio`/`video` kind，每条 `{ entryId, kind, tabId, title, isPlaying, currentTime, duration }`，控制回调包括 `play/pause/seek/dismiss`。
-- 三类注册者：统一音频 viewer / asmr-viewer / video-viewer，均由媒体服务在 hasStarted 后注册，tab 关闭时释放。
+- 资料库音视频与内置浏览器中开始播放的网页媒体共用一个列表。
 - audio / asmr cleanup 会在自己是 globalAudioPlayer owner 时调 `clear()`，避免孤立后台音频。
-- `globalAudioPlayer` 已接入 MediaSession：系统媒体控制器标题来自真实 trackName，支持 play/pause/seek，clear 时清理系统媒体状态。
+- 系统「正在播放」和应用内控制中心使用同一份音视频登记信息。封面来源、队列操作和小窗接管见[媒体控制中心契约](../media-hub-contract.md#21-mediaregistry模块单例)。
 - 已删除：`GlobalAudioMiniBar` 组件、video 跨 tab 自动 pause、audio↔video 互斥。
 
 ---
@@ -72,18 +72,7 @@
 
 ### 5. OS 级 MediaSession API（已完成）
 
-**状态**：已完成。锁屏 / 蓝牙耳机暂停键 / macOS 状态栏 NowPlaying widget 可控制 `globalAudioPlayer` 当前播放。
-
-**实现**：
-- 在 `globalAudioPlayer` 内部接入 `navigator.mediaSession`。
-- `metadata = new MediaMetadata({ title, artist, album })`，title 使用当前 `trackName`。
-- `setActionHandler('play' | 'pause' | 'seekbackward' | 'seekforward' | 'seekto')`。
-- `setPositionState({ duration, position, playbackRate })` 在 `emitState()` 时按秒同步。
-- `clear()` 会清空 metadata / playbackState / positionState。
-
-**边界**：
-- video 暂不接（多实例，MediaSession 只一份；除非后续有"焦点 video"概念）。
-- previous/next 暂不接，需要统一 audio 队列概念后再做。
+资料库音视频按播放文档向系统「正在播放」发布信息和操作。独立小窗自行发布，队列提供的上一项和下一项可以从系统及应用内控制中心触发。[媒体控制中心契约](../media-hub-contract.md#21-mediaregistry模块单例)
 
 ---
 
@@ -113,20 +102,9 @@
 
 ## Tier 3 — 长期 / 跨进程
 
-### 8. 把 embedded browser 的媒体也接入
+### 8. 内置浏览器媒体（已完成）
 
-**目标**：浏览器内打开 youtube/bilibili 等，那条 `<video>` 也出现在媒体控制中心。
-
-**架构**：
-- main 进程：`webContents.audioMutedAt` / `isCurrentlyAudible()` 周期性轮询。
-- 进一步控制：`webContents.executeJavaScript('document.querySelectorAll("video").forEach(v=>v.pause())')`（或 MediaSession 事件桥）。
-- preload 暴露：`window.electronEmbeddedBrowser.media.list/play/pause(tabId)`。
-- renderer：写一个 `useRegisterEmbeddedBrowserMedia` hook 把 main 的状态翻译成 MediaRegistry 条目。
-- entry 的 `tabId` 改成 browser tab id；`onActivate` 路径要分支：file tab → activateTab；browser tab → activate browser tab。
-
-**触及面**：electron/service/embeddedBrowserMainController.ts、preload、新 IPC、library detail toolbar 跳转分发。是独立战线，建议拆成单独的 wip 文档。
-
-**前置**：`MediaEntry` 应该先抽象 `tabKind: 'file' | 'browser'`，不然 popover onActivate 没法分支。
+网页标签已接入工具栏媒体控制中心，网站已有的系统媒体操作继续由其所属文档处理。适用范围及跨域嵌入边界见[网页播放契约](../media-hub-contract.md#内置浏览器)。
 
 ---
 
@@ -148,9 +126,7 @@
 
 当前结论：
 
-- 用户主动点击普通视频的小窗按钮时，优先使用 Chromium Document PiP。
-- Document PiP 不可用或请求失败时，降级到应用内右下角浮窗。
-- 离开资料库等被动场景不强行开 PiP，仍走应用内浮窗；如果用户已主动进入 PiP，则继续保持 PiP。
+- 点击播放器按钮和离开资料库共用桌面小窗。宿主选择与回退顺序见正式契约。
 - inline 区域显示海报占位 + “收回 inline”按钮。
 - 第一版目标是跑通宿主迁移、关闭、收回、降级和 MediaHub 状态链路，不追求最终播放器质感。
 
@@ -170,8 +146,6 @@
 ## 推荐做的下一步
 
 如果只想做一轮：**#1 + #5 + #3**。三个加起来从"够用"直接跳到"chrome 级"，且互相独立可分别 PR。
-
-#8（embedded browser 接入）单独开一份 wip 文档，跨进程动比较深，值得专题处理。
 
 ---
 

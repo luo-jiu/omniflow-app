@@ -1,8 +1,13 @@
+import { setPendingActivation } from '@/contexts/file-viewer-pending-activation';
+import type { SystemVideoWindowStatePayload, SystemVideoPresentation } from '../../../../electron/service/systemVideoWindowTypes';
+import { resolveLibraryMediaCover } from './library-media-cover';
+import { watchVideoFrame } from './video-media-artwork';
 import { moveWorkspaceSurface } from './move-workspace-surface';
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
 import {
   getGlobalVideoElement,
+  parkGlobalVideoElement,
   releaseGlobalVideoElement,
   releaseGlobalVideoElementsForTab,
 } from './global-video-elements';
@@ -27,19 +32,20 @@ type WindowWithDocumentPictureInPicture = Window & {
   documentPictureInPicture?: DocumentPictureInPictureController;
 };
 
-type DocumentPipRequestSnapshot = {
+type FloatingWindowRequest = {
+  signal: AbortSignal;
   key: string;
   tabId: string | null;
   element: HTMLVideoElement | null;
 };
 
-type SystemVideoWindowStatePayload = {
-  currentTime: number;
-  duration: number;
-  isPlaying: boolean;
-  volume: number;
-  muted: boolean;
-  ended: boolean;
+type VideoPresentation = {
+  fileName: string;
+  thumbnailUrl?: string;
+  album?: string;
+  coverNodeId?: number;
+  previousTrack?: () => void;
+  nextTrack?: () => void;
 };
 
 export interface FloatingVideoState {
@@ -56,7 +62,7 @@ export interface FloatingVideoState {
   thumbnailUrl?: string;
 }
 
-export interface BindInlineMeta {
+export interface BindInlineMeta extends VideoPresentation {
   key: string;
   libraryId: number | null;
   tabId: string;
@@ -64,6 +70,7 @@ export interface BindInlineMeta {
   fileName: string;
   thumbnailUrl?: string;
   forceInline?: boolean;
+  claim?: boolean;
 }
 
 type StateListener = (state: FloatingVideoState) => void;
@@ -87,7 +94,7 @@ class FloatingVideoService {
   private listeners = new Set<StateListener>();
   private floatingHostEl: HTMLDivElement | null = null;
   private boundElement: HTMLVideoElement | null = null;
-  private pendingHandoff: { key: string; mountToken: number } | null = null;
+  private pendingOpen: { controller: AbortController; result: Promise<boolean> } | null = null;
   // 自动续播"单发"开关：handoff 进入浮窗时上膛一次；用户手动操作或一次续播尝试后立即卸膛。
   // 这样路由切换造成 Chromium 自发暂停时能补一次 play()，但不会跟用户后续的手动 pause 抢节奏。
   private autoResumeArmed = false;
@@ -102,11 +109,145 @@ class FloatingVideoService {
   private closingDocumentPipForInline = false;
   private systemWindowUnsubscribers: Array<() => void> = [];
 
+  private presentation: VideoPresentation = { fileName: '' };
+  private frameUrl?: string;
+  private cover?: { id: number; libraryId: number; key: string; url?: string; failed?: boolean };
+  private syncCover() {
+    const { key, libraryId } = this.state;
+    const id = this.presentation.coverNodeId;
+    if (!key || !libraryId || !id) {
+      this.cover = undefined;
+      return;
+    }
+    if (this.cover?.id === id && this.cover.libraryId === libraryId && this.cover.key === key) return;
+    const request = this.cover = { id, libraryId, key };
+    void resolveLibraryMediaCover(libraryId, id).then(url => {
+      if (this.cover !== request || !url) return;
+      this.cover.url = url;
+      this.stopFrameWatch?.();
+      this.setState({ thumbnailUrl: url });
+      this.sendSystemPresentation();
+    }).catch(() => {
+      if (this.cover !== request) return;
+      this.cover.failed = true;
+      this.startFrameWatch();
+    });
+  }
+  private stopFrameWatch?: () => void;
+  private systemPlaybackRate = 1;
+  private deferredTrack?: { key: string; libraryId: number; direction: 'previous' | 'next'; floating: boolean };
+  private reopenForKey?: { key: string; libraryId: number };
+  private switchedFromFloatingKey?: string;
+  private retainedWindow = false;
+
+  private releaseRetainedWindow(close: boolean) {
+    if (!this.retainedWindow) return;
+    this.retainedWindow = false;
+    if (close) this.closeSystemVideoWindow();
+  }
+
+  private retainWindowForTrack() {
+    if (this.retainedWindow) return;
+    this.retainedWindow = true;
+    void window.electronSystemVideo?.pause();
+  }
+
+  cancelTrackChange = (key: string) => {
+    if (this.state.key !== key) return;
+    this.switchedFromFloatingKey = undefined;
+    this.reopenForKey = undefined;
+    this.releaseRetainedWindow(true);
+  };
+
+  private onMediaError = () => {
+    if (this.state.key && this.reopenForKey?.key === this.state.key) this.cancelTrackChange(this.state.key);
+  };
+
+  private startFrameWatch = () => {
+    this.stopFrameWatch?.();
+    this.frameUrl = undefined;
+    const video = this.boundElement;
+    if (!video || this.presentation.thumbnailUrl || (this.cover && !this.cover.failed)) return;
+    this.setState({ thumbnailUrl: undefined });
+    this.stopFrameWatch = watchVideoFrame(video, url => {
+      if (this.boundElement !== video || this.presentation.thumbnailUrl) return;
+      this.frameUrl = url;
+      this.setState({ thumbnailUrl: url });
+      this.sendSystemPresentation();
+    });
+  };
+
+  updatePresentation = (key: string, presentation: VideoPresentation) => {
+    if (key !== this.state.key) return;
+    const pending = this.deferredTrack;
+    if (pending && pending.key === key && pending.libraryId === this.state.libraryId) {
+      this.deferredTrack = undefined;
+      this.switchedFromFloatingKey = pending.floating ? key : undefined;
+      const action = pending.direction === 'previous' ? presentation.previousTrack : presentation.nextTrack;
+      action?.();
+    }
+    const old = this.presentation;
+    this.presentation = presentation;
+    this.syncCover();
+    if (presentation.thumbnailUrl || (this.cover && !this.cover.failed)) this.stopFrameWatch?.();
+    else if ((old.thumbnailUrl || old.coverNodeId) && !this.frameUrl) this.startFrameWatch();
+    this.setState({ fileName: presentation.fileName, thumbnailUrl: this.cover?.url || presentation.thumbnailUrl || this.frameUrl });
+    this.sendSystemPresentation();
+  };
+
+  detachTrackActions = (key: string) => {
+    const { libraryId, tabId } = this.state;
+    if (key !== this.state.key || !libraryId || !tabId) return;
+    const restore = (direction: 'previous' | 'next') => {
+      if (key !== this.state.key || libraryId !== this.state.libraryId) return;
+      this.deferredTrack = { key, libraryId, direction, floating: this.state.hostMode !== 'inline' };
+      setPendingActivation(libraryId, tabId);
+      if (window.location.hash !== `#/libraries/${libraryId}`) window.location.hash = `/libraries/${libraryId}`;
+    };
+    // The viewer may unmount while its media keeps playing. Drop the callbacks
+    // that close over that library's component and reacquire them on restore.
+    this.presentation = {
+      ...this.presentation,
+      previousTrack: this.presentation.previousTrack ? () => restore('previous') : undefined,
+      nextTrack: this.presentation.nextTrack ? () => restore('next') : undefined,
+    };
+    this.syncMediaRegistry();
+  };
+
+  continueFloatingForTrack = (from: string, to: string) => {
+    const { key, libraryId, hostMode } = this.state;
+    if (key !== from || !libraryId) return;
+    if (hostMode !== 'inline' || this.switchedFromFloatingKey === from) this.reopenForKey = { key: to, libraryId };
+    this.switchedFromFloatingKey = undefined;
+  };
+
+  private reopenAfterTrackChange() {
+    if (!this.reopenForKey || this.reopenForKey.key !== this.state.key || this.reopenForKey.libraryId !== this.state.libraryId) return;
+    const target = this.reopenForKey;
+    void this.requestSystemFloating().finally(() => {
+      if (this.reopenForKey === target) this.reopenForKey = undefined;
+    });
+  }
+
+  private getSystemPresentation(): SystemVideoPresentation {
+    return {
+      title: this.state.fileName, album: this.presentation.album, artwork: this.state.thumbnailUrl,
+      hasPreviousTrack: Boolean(this.presentation.previousTrack), hasNextTrack: Boolean(this.presentation.nextTrack),
+    };
+  }
+
+  private sendSystemPresentation() {
+    if (this.state.hostMode === 'system-window') void window.electronSystemVideo?.setPresentation?.(this.getSystemPresentation());
+  }
+
+  private onRateChange = () => this.syncMediaRegistry();
+
   private onPlay = () => {
     if (this.state.hostMode === 'system-window') return;
     dbg('video.event play', { key: this.state.key, paused: this.boundElement?.paused, ct: this.boundElement?.currentTime });
     this.hasStarted = true;
     this.setState({ isPlaying: true });
+    this.reopenAfterTrackChange();
   };
   private onPause = () => {
     if (this.state.hostMode === 'system-window') return;
@@ -153,35 +294,46 @@ class FloatingVideoService {
   bindInline = (meta: BindInlineMeta) => {
     dbg('bindInline', { meta, prevKey: this.state.key, prevVisible: this.state.visible });
     const isNewKey = this.state.key !== meta.key;
-    const shouldForceInline = meta.forceInline || isNewKey || this.state.hostMode === 'inline';
+    // Mounting a paused viewer in a different tab/library must not interrupt
+    // the currently playing or detached video. Play and PiP explicitly claim it.
+    if (isNewKey && this.state.key && !meta.claim && (this.hasStarted || this.state.hostMode !== 'inline')) return;
+    // React can mount the same warmed tab twice while its native host is
+    // opening. Only an explicit return-to-viewer action cancels that handoff.
+    if (!isNewKey && !meta.claim && this.pendingOpen && this.reopenForKey?.key === meta.key) return;
+    const shouldForceInline = meta.forceInline || isNewKey;
     const shouldRestoreFromSystemWindow = !isNewKey && this.state.hostMode === 'system-window';
+    const restoringForTrack = shouldRestoreFromSystemWindow && this.deferredTrack?.key === meta.key;
     const systemWindowTime = this.state.currentTime;
     const systemWindowWasPlaying = this.state.isPlaying;
 
-    if (!shouldForceInline && this.state.key === meta.key) {
-      this.setState({
-        libraryId: meta.libraryId,
-        tabId: meta.tabId,
-        nodeId: meta.nodeId,
-        fileName: meta.fileName,
-        thumbnailUrl: meta.thumbnailUrl,
-      });
+    if (!shouldForceInline) {
+      this.updatePresentation(meta.key, meta);
       return;
     }
 
+    this.cancelPendingOpen();
     this.closeDocumentPipForInlineRestore();
-    if (this.state.hostMode === 'system-window') {
-      this.closeSystemVideoWindow();
-    }
+    if (restoringForTrack) this.retainWindowForTrack();
+    else if (this.state.hostMode === 'system-window') this.closeSystemVideoWindow();
     // 切到新视频时，若浮窗里还有旧视频，释放旧元素，避免双实例。
     if (this.state.key && isNewKey && this.state.hostMode !== 'inline') {
       releaseGlobalVideoElement(this.state.key);
     }
     if (isNewKey) {
+      if (this.reopenForKey && (this.reopenForKey.key !== meta.key || this.reopenForKey.libraryId !== meta.libraryId)) {
+        this.reopenForKey = undefined;
+        this.releaseRetainedWindow(true);
+      }
+      this.deferredTrack = undefined;
       this.hasStarted = false;
+      if (this.boundElement && !this.boundElement.paused) this.boundElement.pause();
+      this.frameUrl = undefined;
+      this.cover = undefined;
+      this.presentation = meta;
     }
     this.attachVideoListeners(meta.key);
     const el = this.boundElement;
+    if (el && !el.paused && !el.ended) this.hasStarted = true;
     // 回到 inline：卸膛 + 清掉残留 timer，浮窗逻辑完全交还给 inline 模式。
     this.autoResumeArmed = false;
     this.clearAutoResumeTimer();
@@ -196,12 +348,15 @@ class FloatingVideoService {
       tabId: meta.tabId,
       nodeId: meta.nodeId,
       fileName: meta.fileName,
-      thumbnailUrl: meta.thumbnailUrl,
+      thumbnailUrl: this.cover?.url || this.presentation.thumbnailUrl || this.frameUrl,
       isPlaying: el ? !el.paused && !el.ended : false,
       currentTime: el && Number.isFinite(el.currentTime) ? el.currentTime : 0,
       duration: el && Number.isFinite(el.duration) ? el.duration : 0,
     });
-    if (shouldRestoreFromSystemWindow && systemWindowWasPlaying && el && !el.ended) {
+    this.syncCover();
+    if (isNewKey) this.startFrameWatch();
+    if (el && !el.paused && !el.ended) this.reopenAfterTrackChange();
+    if (shouldRestoreFromSystemWindow && !restoringForTrack && systemWindowWasPlaying && el && !el.ended) {
       void el.play().catch(() => {
         /* swallow restore autoplay rejection */
       });
@@ -227,131 +382,88 @@ class FloatingVideoService {
       dbg('requestSystemFloating.keep system-window', { key });
       return true;
     }
-    const el = this.boundElement;
-    const requestSnapshot: DocumentPipRequestSnapshot = {
+    if (this.pendingOpen) return this.pendingOpen.result;
+    const controller = new AbortController();
+    const result = this.openFloatingWindow({
       key,
       tabId: this.state.tabId,
-      element: el,
-    };
-    const wasPlaying = !!(el && !el.paused && !el.ended) || this.state.isPlaying;
-    this.autoResumeArmed = wasPlaying;
-    const canDocumentPip = this.canUseDocumentPictureInPicture();
-    dbg('requestSystemFloating.start', {
-      key,
-      tabId: this.state.tabId,
-      hostMode: this.state.hostMode,
-      canDocumentPip,
-      hasElement: !!el,
-      paused: el?.paused,
-      currentTime: el?.currentTime,
-      wasPlaying,
+      element: this.boundElement,
+      signal: controller.signal,
     });
+    this.pendingOpen = { controller, result };
+    try {
+      return await result;
+    } finally {
+      if (this.pendingOpen?.controller === controller) this.pendingOpen = null;
+    }
+  };
 
-    if (canDocumentPip) {
+  private async openFloatingWindow(request: FloatingWindowRequest) {
+    const el = request.element;
+    const wasPlaying = !!(el && !el.paused && !el.ended) || this.state.isPlaying;
+    this.autoResumeArmed = wasPlaying && this.state.hostMode === 'app-floating';
+    if (window.electronSystemVideo && await this.openSystemVideoWindow(request, wasPlaying)) return true;
+    if (!this.isSameVideoRequest(request)) return false;
+
+    // Moving the original element to a fallback host can make Chromium pause it.
+    // Only arm recovery for that move and honor any pause while the window opened.
+    this.autoResumeArmed ||= !!el && !el.paused && !el.ended;
+    if (this.canUseDocumentPictureInPicture()) {
       try {
-        const opened = await this.openDocumentPictureInPicture(requestSnapshot);
-        dbg('requestSystemFloating.document-pip.result', { opened, hostMode: this.state.hostMode });
-        if (opened) return true;
+        if (await this.openDocumentPictureInPicture(request)) return true;
       } catch (error) {
-        dbg('document-pip.open failed, fallback app-floating', { error: String(error) });
+        dbg('document-pip.open failed', { error: String(error) });
       }
     }
 
-    if (!this.isSameVideoRequest(requestSnapshot)) {
-      dbg('requestSystemFloating.skip stale before app-floating', {
-        requestKey: requestSnapshot.key,
-        stateKey: this.state.key,
-      });
-      return false;
+    if (this.isSameVideoRequest(request)) {
+      this.showAppFloating();
+      if (this.autoResumeArmed && el?.paused && !el.ended) {
+        this.autoResumeArmed = false;
+        this.scheduleAutoResume();
+      }
     }
-    const openedSystemWindow = await this.openSystemVideoWindow(requestSnapshot, wasPlaying);
-    if (openedSystemWindow) return true;
-    if (!this.isSameVideoRequest(requestSnapshot)) {
-      dbg('requestSystemFloating.skip stale before app-floating after system-window', {
-        requestKey: requestSnapshot.key,
-        stateKey: this.state.key,
-      });
-      return false;
-    }
-    this.showAppFloating();
     return false;
-  };
+  }
+
+  private cancelPendingOpen() {
+    this.pendingOpen?.controller.abort();
+    this.pendingOpen = null;
+  }
 
   // 关闭某个 tab 时由 FileViewerContext 调用：若当前视频归属于该 tab，整体释放。
   releaseForTab = (tabId: string) => {
     if (this.state.tabId === tabId) {
-      this.dismiss();
+      // Replacing a collection episode releases its old tab before mounting the
+      // next. Keep this physical window alive so close() cannot race the new init.
+      const retain = !!this.reopenForKey && this.reopenForKey.key !== this.state.key
+        && (this.state.hostMode === 'system-window' || this.retainedWindow);
+      if (!retain) this.reopenForKey = undefined;
+      this.reset(retain);
     }
     releaseGlobalVideoElementsForTab(tabId);
   };
 
   releaseForLibrary = (libraryId: number) => {
+    if (this.reopenForKey?.libraryId === libraryId) {
+      this.reopenForKey = undefined;
+      this.releaseRetainedWindow(true);
+    }
     if (this.state.libraryId !== libraryId) return;
     this.dismiss();
   };
 
   handoffToFloating = (key: string, mountToken: number) => {
-    const el = this.boundElement;
-    dbg('handoffToFloating.start', {
-      key,
-      mountToken,
-      stateKey: this.state.key,
-      hostReady: !!this.floatingHostEl,
-      paused: el?.paused,
-      ct: el?.currentTime,
-      connected: el?.isConnected,
-      parentTag: el?.parentElement?.tagName,
-      parentClass: el?.parentElement?.className,
-      pathname: typeof window !== 'undefined' ? window.location.pathname : '',
-    });
-    if (this.state.key !== key) {
-      dbg('handoffToFloating.skip stale key', { wantKey: key, curKey: this.state.key });
-      return;
-    }
-    if (this.state.hostMode === 'document-pip') {
-      dbg('handoffToFloating.keep document-pip', { key });
-      this.setState({ visible: false });
-      return;
-    }
-    if (this.state.hostMode === 'system-window') {
-      dbg('handoffToFloating.keep system-window', { key });
-      this.pendingHandoff = null;
-      this.autoResumeArmed = false;
-      this.clearAutoResumeTimer();
-      this.setState({ visible: false });
-      return;
-    }
-    // 仅当离开 inline 时元素是播放中，才上膛一次自动续播 —— 用户原本暂停的视频不会被强行播放。
-    const wasPlaying = !!(el && !el.paused && !el.ended) || this.state.isPlaying;
-    this.autoResumeArmed = wasPlaying;
-
-    if (this.floatingHostEl) {
-      this.showAppFloating();
-    } else {
-      dbg('handoffToFloating.host not ready, pending', { key, mountToken });
-      this.pendingHandoff = { key, mountToken };
-    }
-    const elAfter = this.boundElement;
-    dbg('handoffToFloating.end', {
-      paused: elAfter?.paused,
-      connected: elAfter?.isConnected,
-      parentClass: elAfter?.parentElement?.className,
-      armed: this.autoResumeArmed,
-    });
-    // 若移动到浮窗时元素已被 Chromium 提前暂停，把 armed 烧掉立刻补一次 play()。
-    if (this.autoResumeArmed && elAfter && elAfter.paused && !elAfter.ended) {
-      this.autoResumeArmed = false;
-      this.scheduleAutoResume();
-    }
+    if (this.state.key !== key || this.state.hostMode !== 'inline') return;
+    // 路由卸载时立即接住原元素；独立小窗就绪前继续保有画面和播放进度。
+    if (!parkGlobalVideoElement(key, mountToken)) return;
+    this.setState({ visible: false, hostMode: 'app-floating' });
+    void this.requestSystemFloating();
   };
 
   attachFloatingHost = (el: HTMLDivElement | null) => {
-    dbg('attachFloatingHost', { hadEl: !!this.floatingHostEl, nextEl: !!el, hadPending: !!this.pendingHandoff });
     this.floatingHostEl = el;
-    if (el && this.pendingHandoff) {
-      this.pendingHandoff = null;
-      this.showAppFloating();
-    }
+    if (el && this.state.hostMode === 'app-floating') this.moveElementToFloatingHost();
   };
 
   play = () => {
@@ -403,6 +515,7 @@ class FloatingVideoService {
   // 用户回到 library tab 时 mountGlobalVideoElement 把元素搬回 inline。
   // 详见 docs/media-hub-contract.md。
   softClose = () => {
+    this.cancelPendingOpen();
     this.autoResumeArmed = false;
     this.clearAutoResumeTimer();
     const el = this.boundElement;
@@ -422,6 +535,7 @@ class FloatingVideoService {
 
   // 收起：仅收起浮窗 UI，不暂停。tab/元素/hub entry 全保留。
   hide = () => {
+    this.cancelPendingOpen();
     this.autoResumeArmed = false;
     this.clearAutoResumeTimer();
     if (this.state.hostMode === 'system-window') {
@@ -435,28 +549,43 @@ class FloatingVideoService {
   };
 
   dismiss = () => {
+    this.reopenForKey = undefined;
+    this.reset(false);
+  };
+
+  private reset(retainSystemWindow: boolean) {
     const key = this.state.key;
     this.autoResumeArmed = false;
     this.clearAutoResumeTimer();
+    this.cancelPendingOpen();
     this.cleanupDocumentPipWindow({ close: true });
-    this.closeSystemVideoWindow();
+    if (!retainSystemWindow) this.releaseRetainedWindow(true);
+    if (retainSystemWindow) {
+      this.retainWindowForTrack();
+    } else if (this.state.hostMode === 'system-window') {
+      this.closeSystemVideoWindow();
+    }
     this.detachVideoListeners();
     if (key) {
       releaseGlobalVideoElement(key);
     }
     this.boundElement = null;
-    this.pendingHandoff = null;
+    this.presentation = { fileName: '' };
+    this.frameUrl = undefined;
+    this.cover = undefined;
+    this.deferredTrack = undefined;
+    this.switchedFromFloatingKey = undefined;
     this.hasStarted = false;
     this.state = { ...INITIAL_STATE };
     this.emit();
-  };
+  }
 
   private canUseDocumentPictureInPicture() {
     const controller = (window as WindowWithDocumentPictureInPicture).documentPictureInPicture;
     return typeof controller?.requestWindow === 'function';
   }
 
-  private async openSystemVideoWindow(requestSnapshot: DocumentPipRequestSnapshot, wasPlaying: boolean) {
+  private async openSystemVideoWindow(requestSnapshot: FloatingWindowRequest, wasPlaying: boolean) {
     const el = requestSnapshot.element;
     const api = window.electronSystemVideo;
     const src = el?.currentSrc || el?.src || '';
@@ -468,34 +597,48 @@ class FloatingVideoService {
     const currentTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
     const duration = Number.isFinite(el.duration) ? el.duration : 0;
     const volume = Number.isFinite(el.volume) ? el.volume : 1;
+    const cancelOpen = () => { void api.close(); };
+    requestSnapshot.signal.addEventListener('abort', cancelOpen, { once: true });
     try {
       const opened = await api.open({
         src,
-        title: this.state.fileName || '',
+        ...this.getSystemPresentation(),
         currentTime,
         duration,
+        playbackRate: el.playbackRate,
+        deferPlayback: true,
         isPlaying: wasPlaying,
         volume,
         muted: el.muted,
       });
       dbg('system-window.open.result', { opened });
       if (!opened || !this.isSameVideoRequest(requestSnapshot)) {
-        if (opened) void api.close();
         return false;
       }
+      // The original player owns the timeline until the native host is ready.
+      const handoffTime = Number.isFinite(el.currentTime) ? el.currentTime : currentTime;
+      const handoffPlaying = !el.ended && (!el.paused || this.autoResumeArmed || this.autoResumeTimer !== null);
       this.autoResumeArmed = false;
+      this.clearAutoResumeTimer();
+      this.releaseRetainedWindow(false);
+      this.systemPlaybackRate = el.playbackRate;
       if (!el.paused) el.pause();
       this.setState({
         visible: false,
         hostMode: 'system-window',
-        isPlaying: wasPlaying,
-        currentTime,
+        isPlaying: handoffPlaying,
+        currentTime: handoffTime,
         duration,
       });
+      if (handoffTime !== currentTime) void api.seek(handoffTime);
+      if (handoffPlaying) void api.play();
+      this.sendSystemPresentation();
       return true;
     } catch (error) {
-      dbg('system-window.open failed, fallback app-floating', { error: String(error) });
+      dbg('system-window.open failed', { error: String(error) });
       return false;
+    } finally {
+      requestSnapshot.signal.removeEventListener('abort', cancelOpen);
     }
   }
 
@@ -507,10 +650,17 @@ class FloatingVideoService {
       api.onState((payload) => this.handleSystemWindowState(payload)),
       api.onClosed((payload) => this.handleSystemWindowClosed(payload)),
     ];
+    if (api.onTrack) this.systemWindowUnsubscribers.push(api.onTrack(direction => {
+      if (this.state.hostMode !== 'system-window') return;
+      if (direction === 'previous') this.presentation.previousTrack?.();
+      else if (direction === 'next') this.presentation.nextTrack?.();
+    }));
   }
 
   private handleSystemWindowState(payload: SystemVideoWindowStatePayload) {
     if (this.state.hostMode !== 'system-window') return;
+    if (payload.isPlaying) this.hasStarted = true;
+    this.systemPlaybackRate = payload.playbackRate ?? this.systemPlaybackRate;
     this.setState({
       currentTime: Number.isFinite(payload.currentTime) ? payload.currentTime : 0,
       duration: Number.isFinite(payload.duration) ? payload.duration : 0,
@@ -519,6 +669,13 @@ class FloatingVideoService {
   }
 
   private handleSystemWindowClosed(payload: SystemVideoWindowStatePayload | null) {
+    if (this.retainedWindow) {
+      this.releaseRetainedWindow(false);
+      this.reopenForKey = undefined;
+      this.switchedFromFloatingKey = undefined;
+      this.deferredTrack = undefined;
+      this.cancelPendingOpen();
+    }
     if (this.state.hostMode !== 'system-window') return;
     const el = this.boundElement;
     const nextTime = payload && Number.isFinite(payload.currentTime) ? payload.currentTime : this.state.currentTime;
@@ -538,7 +695,7 @@ class FloatingVideoService {
     void window.electronSystemVideo?.close();
   }
 
-  private async openDocumentPictureInPicture(requestSnapshot: DocumentPipRequestSnapshot) {
+  private async openDocumentPictureInPicture(requestSnapshot: FloatingWindowRequest) {
     if (!requestSnapshot.key || !requestSnapshot.element) throw new Error('No active video');
     const controller = (window as WindowWithDocumentPictureInPicture).documentPictureInPicture;
     if (!controller) throw new Error('Document Picture-in-Picture is not available');
@@ -679,8 +836,9 @@ class FloatingVideoService {
     };
   }
 
-  private isSameVideoRequest(requestSnapshot: DocumentPipRequestSnapshot) {
-    return this.state.key === requestSnapshot.key
+  private isSameVideoRequest(requestSnapshot: FloatingWindowRequest) {
+    return !requestSnapshot.signal.aborted
+      && this.state.key === requestSnapshot.key
       && this.state.tabId === requestSnapshot.tabId
       && this.boundElement === requestSnapshot.element;
   }
@@ -796,6 +954,9 @@ class FloatingVideoService {
     if (this.boundElement === nextEl) return;
     this.detachVideoListeners();
     this.boundElement = nextEl;
+    nextEl.addEventListener('error', this.onMediaError);
+    nextEl.addEventListener('ratechange', this.onRateChange);
+    nextEl.addEventListener('loadstart', this.startFrameWatch);
     nextEl.addEventListener('play', this.onPlay);
     nextEl.addEventListener('pause', this.onPause);
     nextEl.addEventListener('timeupdate', this.onTimeUpdate);
@@ -810,6 +971,11 @@ class FloatingVideoService {
   private detachVideoListeners() {
     const el = this.boundElement;
     if (!el) return;
+    this.stopFrameWatch?.();
+    this.stopFrameWatch = undefined;
+    el.removeEventListener('error', this.onMediaError);
+    el.removeEventListener('ratechange', this.onRateChange);
+    el.removeEventListener('loadstart', this.startFrameWatch);
     el.removeEventListener('play', this.onPlay);
     el.removeEventListener('pause', this.onPause);
     el.removeEventListener('timeupdate', this.onTimeUpdate);
@@ -850,19 +1016,22 @@ class FloatingVideoService {
       this.registeredTabId = null;
     }
     const title = fileName || '视频';
-    const ct = Number.isFinite(currentTime) && currentTime >= 0 ? Math.floor(currentTime) : 0;
-    const dur = Number.isFinite(duration) && duration > 0 ? Math.floor(duration) : undefined;
+    const externalMediaSession = this.state.hostMode === 'system-window';
+    const details = {
+      title, libraryId, isPlaying, thumbnailUrl,
+      previewUrl: this.boundElement?.currentSrc || this.boundElement?.src,
+      album: this.presentation.album,
+      previousTrack: this.presentation.previousTrack,
+      nextTrack: this.presentation.nextTrack,
+      playbackRate: externalMediaSession ? this.systemPlaybackRate : this.boundElement?.playbackRate,
+      currentTime: Number.isFinite(currentTime) ? currentTime : 0,
+      duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
+      externalMediaSession,
+      mediaSessionWindow: this.boundElement?.ownerDocument?.defaultView,
+    };
     if (!this.registration) {
       this.registration = mediaRegistry.register({
-        entryId: VIDEO_REGISTRY_ENTRY_ID,
-        kind: 'video',
-        tabId,
-        libraryId,
-        title,
-        isPlaying,
-        currentTime: ct,
-        duration: dur,
-        thumbnailUrl,
+        entryId: VIDEO_REGISTRY_ENTRY_ID, kind: 'video', tabId, ...details,
         play: () => this.play(),
         pause: () => this.pause(),
         seek: (time: number) => this.seek(time),
@@ -871,14 +1040,7 @@ class FloatingVideoService {
       this.registeredTabId = tabId;
       return;
     }
-    this.registration.update({
-      title,
-      isPlaying,
-      currentTime: ct,
-      duration: dur,
-      thumbnailUrl,
-      libraryId,
-    });
+    this.registration.update(details);
   }
 }
 

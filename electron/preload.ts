@@ -8,6 +8,7 @@ import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../sr
 import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps,
   type PickerActionAttempt, type PickerActionRequest, type PickerActionResponse } from '../src/shared/browser-library-picker'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
+import { RECEIVE_MEDIA_HUB_ACTION, SEND_MEDIA_HUB_ACTION, type MediaHubActionRequest } from '../src/shared/media-hub-overlay';
 import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
 import {
@@ -593,6 +594,11 @@ contextBridge.exposeInMainWorld('electronLibraryAccess', {
 } satisfies LibraryAccessLockBridge);
 
 contextBridge.exposeInMainWorld('electronOverlay', {
+  onMediaHubAction: (listener: (request: MediaHubActionRequest) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, request: MediaHubActionRequest) => listener(request);
+    ipcRenderer.on(RECEIVE_MEDIA_HUB_ACTION, wrapped);
+    return () => ipcRenderer.removeListener(RECEIVE_MEDIA_HUB_ACTION, wrapped);
+  },
   open: (type: string, props: unknown, requestId?: string) =>
     ipcRenderer.invoke('overlay:open', { requestId, type, props }),
   update: (requestId: string, props: unknown) =>
@@ -641,6 +647,7 @@ contextBridge.exposeInMainWorld('electronOverlay', {
 });
 
 contextBridge.exposeInMainWorld('electronOverlayHost', {
+  sendMediaHubAction: (request: MediaHubActionRequest) => ipcRenderer.invoke(SEND_MEDIA_HUB_ACTION, request),
   onShow: (listener: (spec: { requestId: string; type: string; props: unknown }) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, spec: { requestId: string; type: string; props: unknown }) => {
       listener(spec);
@@ -673,19 +680,18 @@ contextBridge.exposeInMainWorld('electronOverlayHost', {
 });
 
 contextBridge.exposeInMainWorld('electronSystemVideo', {
-  open: (payload: {
-    src: string;
-    title: string;
-    currentTime: number;
-    duration?: number;
-    isPlaying: boolean;
-    volume: number;
-    muted: boolean;
-  }) => ipcRenderer.invoke('system-video-window:open', payload),
+  open: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowOpenPayload) => ipcRenderer.invoke('system-video-window:open', payload),
   close: () => ipcRenderer.invoke('system-video-window:close'),
   play: () => ipcRenderer.invoke('system-video-window:command', { type: 'play' }),
   pause: () => ipcRenderer.invoke('system-video-window:command', { type: 'pause' }),
   seek: (time: number) => ipcRenderer.invoke('system-video-window:command', { type: 'seek', time }),
+  setPresentation: (presentation: import('./service/systemVideoWindowTypes').SystemVideoPresentation) =>
+    ipcRenderer.invoke('system-video-window:command', { type: 'presentation', presentation }),
+  onTrack: (listener: (direction: 'previous' | 'next') => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, direction: 'previous' | 'next') => listener(direction);
+    ipcRenderer.on('system-video-window:track', wrapped);
+    return () => ipcRenderer.removeListener('system-video-window:track', wrapped);
+  },
   onState: (listener: (payload: {
     currentTime: number;
     duration: number;
@@ -737,14 +743,15 @@ contextBridge.exposeInMainWorld('electronSystemVideoHost', {
     ipcRenderer.on('system-video-window:host:copy', wrapped);
     return () => ipcRenderer.removeListener('system-video-window:host:copy', wrapped);
   },
-  onCommand: (listener: (payload: { type: 'play' } | { type: 'pause' } | { type: 'seek'; time: number }) => void) => {
+  onCommand: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCommandPayload) => void) => {
     const wrapped = (
       _event: Electron.IpcRendererEvent,
-      payload: { type: 'play' } | { type: 'pause' } | { type: 'seek'; time: number },
+      payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCommandPayload,
     ) => listener(payload);
     ipcRenderer.on('system-video-window:host:command', wrapped);
     return () => ipcRenderer.removeListener('system-video-window:host:command', wrapped);
   },
+  changeTrack: (direction: 'previous' | 'next') => ipcRenderer.send('system-video-window:host:track', direction),
   reportReady: () => ipcRenderer.send('system-video-window:host:ready'),
   reportState: (payload: {
     currentTime: number;
@@ -799,6 +806,16 @@ const toolbarMenu: BrowserToolbarMenuBridge = {
     ipcRenderer.invoke(DIRECTORY_MENU_OPEN_CHANNEL, { kind: 'browser-more', requestId, x, y, workspaceWindowId }),
   cancel: requestId => ipcRenderer.invoke(DIRECTORY_MENU_CANCEL_CHANNEL, requestId),
 };
+const browserMedia: import('../src/shared/browser-media').BrowserMediaBridge = {
+  list: () => ipcRenderer.invoke('browser-media:list'),
+  command: (target, command) => ipcRenderer.invoke('browser-media:command', target, command),
+  onChange: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, tabs: import('../src/shared/browser-media').BrowserMediaTab[]) => listener(tabs);
+    ipcRenderer.on('browser-media:changed', wrapped);
+    return () => ipcRenderer.removeListener('browser-media:changed', wrapped);
+  },
+};
+contextBridge.exposeInMainWorld('electronBrowserMedia', browserMedia);
 contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   toolbarMenu,
   siteSecurity,

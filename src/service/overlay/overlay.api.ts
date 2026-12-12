@@ -1,5 +1,6 @@
 import type { BrowserLibraryPickerAction, BrowserLibraryPickerOwnerAction, BrowserLibraryPickerProps, BrowserLibraryPickerReply } from '@/shared/browser-library-picker';
 import type { BrowserWorkspaceHost } from '@/shared/browser-workspace-host';
+import type { MediaHubAction, MediaHubOverlayProps } from '@/shared/media-hub-overlay';
 import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckResult } from '@/shared/upload-confirm-overlay';
 import type { OverlayPropsMap, OverlayResultMap, OverlayType, UploadConfirmOverlayProps } from './types';
 
@@ -43,6 +44,20 @@ function createOverlaySession<T extends OverlayType>(
     updateProps: (nextProps) => bridge.update(requestId, nextProps),
     cancel: () => bridge.cancel(requestId),
   };
+}
+
+export function openMediaHubOverlay(props: MediaHubOverlayProps, receive: (command: MediaHubAction) => void) {
+  const id = crypto.randomUUID();
+  const unsubscribe = window.electronOverlay.onMediaHubAction(({ requestId, command }) => {
+    if (requestId === id) receive(command);
+  });
+  try {
+    const session = createOverlaySession('media-hub', props, id);
+    return { ...session, result: session.result.finally(unsubscribe) };
+  } catch (error) {
+    unsubscribe();
+    throw error;
+  }
 }
 
 export function openUploadConfirmOverlaySession(

@@ -127,5 +127,5 @@ npm run build
 - 未阅读必读文档，不得修改 `omniflow-app` 下的任何代码或文档。
 - 不得绕过前端规范修改 API / IPC 契约、状态所有权、Electron 边界、主题布局或验证门禁。
 - 不得把工作区状态、文件预览状态、浏览器 tab 状态或资源捕捉状态做成多份 source of truth。
-- 不得绕过 `docs/media-hub-contract.md`：MediaHub 注册必须由 `globalAudioPlayer` / `floatingVideoService` 服务层完成，不得让 viewer 组件再走 `useRegisterMediaEntry`；tab 关闭释放必须经 `FileViewerContext.closeTab` / `closeTabByNodeId` 走 `releaseForTab`。
+- 不得绕过 `docs/media-hub-contract.md`：资料库播放器由 `globalAudioPlayer` / `floatingVideoService` 注册，网页播放器由 `connectBrowserMedia` 按原网页文档注册。文件 tab 关闭释放必须经 `FileViewerContext.closeTab` / `closeTabByNodeId` 走 `releaseForTab`。
 - 不得用项目 README 替代专题文档或规范文档。

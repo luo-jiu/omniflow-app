@@ -22,6 +22,7 @@ export type SystemVideoWindowController = {
   open: (payload: SystemVideoWindowOpenPayload) => Promise<boolean>;
   close: () => boolean;
   sendCommand: (payload: SystemVideoWindowCommandPayload) => boolean;
+  changeTrack: (from: Electron.WebContents, direction: 'previous' | 'next') => void;
   markReady: (fromWebContents: Electron.WebContents) => void;
   updateState: (payload: SystemVideoWindowStatePayload) => void;
   refreshLanguage: () => void;
@@ -167,6 +168,14 @@ export function createSystemVideoWindowController(
     return true;
   }
 
+  function changeTrack(from: Electron.WebContents, direction: 'previous' | 'next') {
+    if (!videoWin || videoWin.isDestroyed() || from !== videoWin.webContents) return;
+    const main = options.getMainWindow();
+    if (main && !main.isDestroyed() && (direction === 'previous' || direction === 'next')) {
+      main.webContents.send('system-video-window:track', direction);
+    }
+  }
+
   function markReady(fromWebContents: Electron.WebContents) {
     if (!videoWin || videoWin.isDestroyed()) return;
     if (fromWebContents !== videoWin.webContents) return;
@@ -195,6 +204,7 @@ export function createSystemVideoWindowController(
     open,
     close,
     sendCommand,
+    changeTrack,
     markReady,
     updateState,
     refreshLanguage,

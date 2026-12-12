@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import type { AudioTrackPresentation } from '@/features/file-viewer/services/global-audio-player';
 import type { AudioArchiveCard } from './audio-viewer-content';
 
 const LINK_EXPIRY_MINUTES = 120;
 
 interface UseAudioCardPlaybackOptions {
+  presentation?: AudioTrackPresentation;
   audioOwnerKey: string | null;
   bareAudioMode: boolean;
   beginPlaybackRequest: () => number;
@@ -17,6 +19,7 @@ interface UseAudioCardPlaybackOptions {
     thumbnailUrl?: string | null,
     sourceNodeId?: number | null,
     playbackRequestId?: number,
+    presentation?: AudioTrackPresentation,
   ) => boolean;
   fileUrl: string;
   getEndedSerial: () => number;
@@ -34,6 +37,7 @@ interface UseAudioCardPlaybackOptions {
 
 export function useAudioCardPlayback({
   audioOwnerKey,
+  presentation,
   bareAudioMode,
   beginPlaybackRequest,
   cancelPlaybackRequest,
@@ -85,6 +89,7 @@ export function useAudioCardPlayback({
         card.coverUrl ?? null,
         card.mediaNodeId || card.id,
         requestId,
+        { ...presentation, coverNodeId: card.coverNodeId },
       );
       if (!claimed) return false;
       if (options.restart) seekTo(0);
@@ -119,6 +124,7 @@ export function useAudioCardPlayback({
     isPlaybackRequestCurrent,
     onStarted,
     play,
+    presentation,
     seekTo,
   ]);
 

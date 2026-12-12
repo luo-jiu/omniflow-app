@@ -463,6 +463,7 @@ interface Window {
   electronDirectoryMenu?: import('../src/shared/directory-menu').NativeDirectoryMenuBridge;
 
   electronOverlay: {
+    onMediaHubAction(listener: (request: import('../src/shared/media-hub-overlay').MediaHubActionRequest) => void): () => void;
     open: <T = unknown>(type: string, props: unknown, requestId?: string) => Promise<T>;
     update: (requestId: string, props: unknown) => Promise<boolean>;
     cancel: (requestId: string) => Promise<boolean>;
@@ -485,6 +486,7 @@ interface Window {
   };
 
   electronOverlayHost: {
+    sendMediaHubAction(request: import('../src/shared/media-hub-overlay').MediaHubActionRequest): Promise<boolean>;
     onShow: (listener: (spec: { requestId: string; type: string; props: unknown }) => void) => () => void;
     onDismissFromMain: (listener: (payload: { requestId: string }) => void) => () => void;
     onUpdate: (listener: (payload: { requestId: string; props: unknown }) => void) => () => void;
@@ -496,41 +498,22 @@ interface Window {
   };
 
   electronSystemVideo?: {
-    open: (payload: {
-      src: string;
-      title: string;
-      currentTime: number;
-      duration?: number;
-      isPlaying: boolean;
-      volume: number;
-      muted: boolean;
-    }) => Promise<boolean>;
+    open: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowOpenPayload) => Promise<boolean>;
     close: () => Promise<boolean>;
     play: () => Promise<boolean>;
     pause: () => Promise<boolean>;
     seek: (time: number) => Promise<boolean>;
-    onState: (listener: (payload: {
-      currentTime: number;
-      duration: number;
-      isPlaying: boolean;
-      volume: number;
-      muted: boolean;
-      ended: boolean;
-    }) => void) => () => void;
-    onClosed: (listener: (payload: {
-      currentTime: number;
-      duration: number;
-      isPlaying: boolean;
-      volume: number;
-      muted: boolean;
-      ended: boolean;
-    } | null) => void) => () => void;
+    setPresentation: (presentation: import('./service/systemVideoWindowTypes').SystemVideoPresentation) => Promise<boolean>;
+    onTrack: (listener: (direction: 'previous' | 'next') => void) => () => void;
+    onState: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowStatePayload) => void) => () => void;
+    onClosed: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowStatePayload | null) => void) => () => void;
   };
 
   electronSystemVideoHost?: {
     onInit: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowInitPayload) => void) => () => void;
     onCopy: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCopy) => void) => () => void;
-    onCommand: (listener: (payload: { type: 'play' } | { type: 'pause' } | { type: 'seek'; time: number }) => void) => () => void;
+    changeTrack: (direction: 'previous' | 'next') => void;
+    onCommand: (listener: (payload: import('./service/systemVideoWindowTypes').SystemVideoWindowCommandPayload) => void) => () => void;
     reportReady: () => void;
     reportState: (payload: {
       currentTime: number;
@@ -597,6 +580,7 @@ interface Window {
   electronPluginCommands: import('../src/shared/plugins/manual-command.types').PluginCommandsBridge;
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
+  electronBrowserMedia: import('../src/shared/browser-media').BrowserMediaBridge;
   electronEmbeddedBrowser: import('./service/embedded-browser/contracts/captured-resource').BufferedLibraryBridge & {
     processMediaSelection: (request: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     toolbarMenu: import('../src/shared/directory-menu').BrowserToolbarMenuBridge;

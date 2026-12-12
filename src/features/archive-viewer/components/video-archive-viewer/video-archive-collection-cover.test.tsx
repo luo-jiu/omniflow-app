@@ -170,20 +170,20 @@ beforeEach(() => {
 
 it('opens a direct video with its same-name subtitle even when its card has no subtitle count', async () => {
   const subtitles = [{ id: 'library:3:32', nodeId: 32, libraryId, fileName: '685477.srt', sourceType: 'library' }];
-  fetchArchiveCardsPage.mockResolvedValueOnce(page([{ id: 31, name: '685477', mediaNodeId: 31 }]));
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([{ id: 31, name: '685477', mediaNodeId: 31, coverNodeId: 812 }]));
   loadSubtitles.mockResolvedValue(subtitles);
   await renderArchive();
   expect(loadSubtitles).not.toHaveBeenCalled();
   await act(async () => viewer.root.findByType('article').props.onDoubleClick());
   expect(loadSubtitles).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 31, subtitleCardNodeId: null, libraryId }));
   expect(setFileUrl).toHaveBeenCalledWith(previewUrl, '685477', 'video', 31,
-    expect.objectContaining({ videoSubtitleSources: subtitles, returnTarget: expect.objectContaining({ nodeId: folderNodeId }) }));
+    expect.objectContaining({ videoCoverNodeId: 812, videoSubtitleSources: subtitles, returnTarget: expect.objectContaining({ nodeId: folderNodeId }) }));
 });
 
 it('resolves only the first episode at collection open and keeps the next episode’s subtitle folder', async () => {
   const subtitles = [{ id: 'library:3:32', nodeId: 32, libraryId, fileName: '685477.srt', sourceType: 'library' }];
-  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20)]))
-    .mockResolvedValueOnce(page([{ id: 31, name: '685477', sortOrder: 1 }, clip(33, 2)]));
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20, 811)]))
+    .mockResolvedValueOnce(page([{ id: 31, name: '685477', sortOrder: 1 }, clip(33, 2, 812)]));
   loadSubtitles.mockResolvedValue(subtitles);
   await renderArchive();
   expect(loadSubtitles).not.toHaveBeenCalled();
@@ -191,8 +191,9 @@ it('resolves only the first episode at collection open and keeps the next episod
   expect(loadSubtitles).toHaveBeenCalledTimes(1);
   expect(loadSubtitles).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 31, subtitleCardNodeId: null, libraryId }));
   expect(setFileUrl.mock.lastCall?.[4]).toMatchObject({
+    videoCoverNodeId: 811,
     videoSubtitleSources: subtitles,
-    videoPlaylist: { items: [{ nodeId: 31, subtitleSources: subtitles }, { nodeId: 133, subtitleCardNodeId: 33 }] },
+    videoPlaylist: { coverNodeId: 811, items: [{ nodeId: 31, subtitleSources: subtitles }, { nodeId: 133, coverNodeId: 812, subtitleCardNodeId: 33 }] },
   });
 });
 

@@ -76,7 +76,7 @@ it('loads the PDF reader on selection and keeps the workspace visible while its 
     const pending = JSON.stringify(renderer!.toJSON());
     expect(pending).toContain('Fixture directory');
     expect(pending).not.toContain('Loading workspace');
-    expect(renderer!.root.findAllByProps({ 'aria-busy': 'true' })).toHaveLength(1);
+    expect(renderer!.root.findByProps({ 'aria-busy': 'true' }).children).toEqual([]);
   } finally {
     await act(async () => { finishDownload(); await vi.dynamicImportSettled(); });
   }

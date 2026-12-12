@@ -1,7 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useState } from 'react';
+import { useI18n } from '@/shared/i18n/react';
+import { useMediaRegistry } from '@/hooks/useMediaRegistry';
+import OutlineIcon from '@/components/ui/outline-icon';
 import styled from 'styled-components';
 import { IconMusic, IconVideoStroked, IconPlay, IconPause, IconExternalOpenStroked, IconClose } from '@douyinfe/semi-icons';
-import type { MediaEntry } from '@/contexts/media-registry.context';
+import type { MediaEntry, MediaRegistryAPI } from '@/contexts/media-registry.context';
 import {
   normalizeMediaTime,
   resolveProgressPercentFromTime,
@@ -10,7 +13,9 @@ import {
 
 const PopoverWrapper = styled.div`
   width: 368px;
-  max-width: 388px;
+  max-width: 100%;
+  max-height: min(540px, 80vh);
+  overflow-y: auto;
   padding: 8px;
 `;
 
@@ -37,7 +42,7 @@ const PopoverHeader = styled.div`
 const EntryRow = styled.div`
   position: relative;
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) 28px 28px;
+  grid-template-columns: 42px minmax(0, 1fr) auto 28px;
   grid-template-rows: auto auto auto;
   column-gap: 10px;
   row-gap: 5px;
@@ -174,10 +179,21 @@ const EntryRow = styled.div`
     font-variant-numeric: tabular-nums;
   }
 
-  .toggle-btn {
+  .transport {
     grid-column: 3;
     grid-row: 1 / span 2;
     align-self: center;
+    display: flex;
+    gap: 3px;
+  }
+
+  .artist-album {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .toggle-btn {
     flex-shrink: 0;
     width: 28px;
     height: 28px;
@@ -299,10 +315,8 @@ const EmptyHint = styled.div`
 
 interface MediaHubPopoverProps {
   entries: MediaEntry[];
-  onActivate: (tabId: string) => void;
-  onToggle: (entry: MediaEntry) => void;
-  onSeek: (entry: MediaEntry, time: number) => void;
-  onDismiss: (entry: MediaEntry) => void;
+  onActivate: (entry: MediaEntry) => void;
+  controls?: Pick<MediaRegistryAPI, 'play' | 'pause' | 'seek' | 'nextTrack' | 'previousTrack' | 'dismiss'>;
 }
 
 function formatMediaTime(value: number | undefined) {
@@ -317,29 +331,12 @@ function formatMediaTime(value: number | undefined) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-function resolveSeekTime(entry: MediaEntry, event: React.MouseEvent<HTMLButtonElement>) {
-  const duration = Number(entry.duration ?? 0);
-  if (!Number.isFinite(duration) || duration <= 0) return null;
+function resolveSeekTime(start: number, end: number, event: React.MouseEvent<HTMLButtonElement>) {
+  if (!Number.isFinite(end) || end <= start) return null;
   const rect = event.currentTarget.getBoundingClientRect();
   if (rect.width <= 0) return null;
   const offsetX = Math.min(Math.max(event.clientX - rect.left, 0), rect.width);
-  return (offsetX / rect.width) * duration;
-}
-
-function getMediaKindLabel(kind: MediaEntry['kind']) {
-  return kind === 'audio' ? '音频' : '视频';
-}
-
-function groupMediaEntries(entries: MediaEntry[]) {
-  if (entries.length <= 4) {
-    return [{ key: 'all', label: '', entries }];
-  }
-  const audioEntries = entries.filter(entry => entry.kind === 'audio');
-  const videoEntries = entries.filter(entry => entry.kind === 'video');
-  return [
-    audioEntries.length > 0 ? { key: 'audio', label: `音频 ${audioEntries.length}`, entries: audioEntries } : null,
-    videoEntries.length > 0 ? { key: 'video', label: `视频 ${videoEntries.length}`, entries: videoEntries } : null,
-  ].filter((group): group is { key: string; label: string; entries: MediaEntry[] } => Boolean(group));
+  return start + (offsetX / rect.width) * (end - start);
 }
 
 function seekVideoPreviewFrame(video: HTMLVideoElement) {
@@ -351,9 +348,10 @@ function seekVideoPreviewFrame(video: HTMLVideoElement) {
   }
 }
 
-function renderKindIcon(entry: MediaEntry) {
-  if (entry.thumbnailUrl) {
-    return <img src={entry.thumbnailUrl} alt="" className="thumbnail" />;
+function MediaCover({ entry }: { entry: MediaEntry }) {
+  const [failed, setFailed] = useState(false);
+  if (entry.thumbnailUrl && !failed) {
+    return <img src={entry.thumbnailUrl} alt="" referrerPolicy="no-referrer" className="thumbnail" onError={() => setFailed(true)} />;
   }
   if (entry.kind === 'video' && entry.previewUrl) {
     return (
@@ -371,14 +369,21 @@ function renderKindIcon(entry: MediaEntry) {
   return entry.kind === 'audio' ? <IconMusic /> : <IconVideoStroked />;
 }
 
-const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, onToggle, onSeek, onDismiss }) => {
+const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, controls }) => {
+  const { t } = useI18n();
+  const workspaceRegistry = useMediaRegistry();
+  const registry = controls ?? workspaceRegistry;
   const displayTimes = useSmoothMediaDisplayTimes(entries);
-  const groupedEntries = useMemo(() => groupMediaEntries(entries), [entries]);
+  const groups = entries.length <= 4 ? [{ key: 'all', entries }] : [
+    { key: 'audio', entries: entries.filter(entry => entry.kind === 'audio') },
+    { key: 'video', entries: entries.filter(entry => entry.kind === 'video') },
+  ].filter(group => group.entries.length);
+  const kindLabel = (kind: string) => kind === 'audio' ? t('media.hub.audio') : t('media.video.title');
 
   if (entries.length === 0) {
     return (
       <PopoverWrapper>
-        <EmptyHint>当前没有正在播放的媒体</EmptyHint>
+        <EmptyHint>{t('media.hub.empty')}</EmptyHint>
       </PopoverWrapper>
     );
   }
@@ -386,15 +391,18 @@ const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, 
   return (
     <PopoverWrapper>
       <PopoverHeader>
-        <span className="heading">媒体控制中心</span>
-        <span className="count">{entries.length} 项</span>
+        <span className="heading">{t('media.hub.title')}</span>
+        <span className="count">{t('media.hub.count', { count: entries.length })}</span>
       </PopoverHeader>
-      {groupedEntries.map(group => (
+      {groups.map(group => (
         <GroupBlock key={group.key}>
-          {group.label ? <div className="group-title">{group.label}</div> : null}
+          {group.key !== 'all' && <div className="group-title">{kindLabel(group.key)} {group.entries.length}</div>}
           {group.entries.map((entry) => {
             const displayTime = displayTimes[entry.entryId] ?? normalizeMediaTime(entry.currentTime);
-            const progressPercent = resolveProgressPercentFromTime(displayTime, entry.duration);
+            const seekStart = entry.seekStart ?? 0;
+            const seekEnd = (entry.source === 'browser' ? entry.seekEnd : entry.duration) ?? 0;
+            const progressPercent = resolveProgressPercentFromTime(displayTime - seekStart, seekEnd - seekStart);
+            const description = [entry.artist, entry.album].filter(Boolean).join(' · ');
             return (
               <EntryRow
                 key={entry.entryId}
@@ -402,60 +410,74 @@ const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, 
                 title={entry.title}
               >
                 <span className="kind-icon">
-                  {renderKindIcon(entry)}
+                  <MediaCover key={entry.thumbnailUrl} entry={entry} />
                 </span>
                 <span className="title">{entry.title}</span>
                 <span className="meta">
                   <span className="status-dot" />
-                  <span>{getMediaKindLabel(entry.kind)}</span>
-                  <span>{entry.isPlaying ? '播放中' : '已暂停'}</span>
+                  <span className="artist-album" title={description}>{description || kindLabel(entry.kind)}</span>
+                  <span>{entry.isPlaying ? t('media.hub.playing') : t('media.hub.paused')}</span>
                 </span>
-                <button
-                  type="button"
-                  className={`toggle-btn ${entry.isPlaying ? 'is-playing' : ''}`}
-                  onClick={() => onToggle(entry)}
-                  title={entry.isPlaying ? '暂停' : '播放'}
-                >
-                  {entry.isPlaying ? <IconPause /> : <IconPlay />}
-                </button>
+                <div className="transport">
+                  {entry.hasPreviousTrack && (
+                    <button className="toggle-btn" type="button" title={t('media.playback.previous')}
+                      onClick={() => registry.previousTrack(entry.entryId)}>
+                      <OutlineIcon name="skip-back" inheritColor />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`toggle-btn ${entry.isPlaying ? 'is-playing' : ''}`}
+                    onClick={() => entry.isPlaying ? registry.pause(entry.entryId) : void registry.play(entry.entryId)}
+                    title={entry.isPlaying ? t('media.playback.pause') : t('media.playback.play')}
+                  >
+                    {entry.isPlaying ? <IconPause /> : <IconPlay />}
+                  </button>
+                  {entry.hasNextTrack && (
+                    <button className="toggle-btn" type="button" title={t('media.playback.next')}
+                      onClick={() => registry.nextTrack(entry.entryId)}>
+                      <OutlineIcon name="skip-forward" inheritColor />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="jump-btn"
-                  onClick={() => onActivate(entry.tabId)}
-                  title={entry.kind === 'video' ? '回到视频 tab' : '回到音频 tab'}
-                  aria-label={entry.kind === 'video' ? '回到视频 tab' : '回到音频 tab'}
+                  onClick={() => onActivate(entry)}
+                  title={t('media.hub.return')}
+                  aria-label={t('media.hub.return')}
                 >
                   <IconExternalOpenStroked />
                 </button>
                 <button
                   type="button"
                   className="dismiss-btn"
-                  onClick={() => onDismiss(entry)}
-                  title="从媒体控制中心移除"
-                  aria-label="从媒体控制中心移除"
+                  onClick={() => registry.dismiss(entry.entryId)}
+                  title={t('media.hub.remove')}
+                  aria-label={t('media.hub.remove')}
                 >
                   <IconClose />
                 </button>
-                <div className="progress-row">
+                {(entry.source !== 'browser' || seekEnd > seekStart) && <div className="progress-row">
                   <button
                     type="button"
                     className="progress-track"
                     onClick={(event) => {
-                      const seekTime = resolveSeekTime(entry, event);
+                      const seekTime = resolveSeekTime(seekStart, seekEnd, event);
                       if (seekTime !== null) {
-                        onSeek(entry, seekTime);
+                        registry.seek(entry.entryId, seekTime);
                       }
                     }}
-                    title="跳转播放进度"
+                    title={t('media.hub.seek')}
                   >
                     <span className="progress-bar">
                       <span className="progress-fill" style={{ width: `${progressPercent}%` }} />
                     </span>
                   </button>
                   <span className="time-text">
-                    {formatMediaTime(displayTime)} / {formatMediaTime(entry.duration)}
+                    {formatMediaTime(displayTime)} / {formatMediaTime(entry.duration ?? entry.seekEnd)}
                   </span>
-                </div>
+                </div>}
               </EntryRow>
             );
           })}

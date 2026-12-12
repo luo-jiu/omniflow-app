@@ -15,6 +15,7 @@ import {
 import { DISPATCH_PICKER_ACTION, REQUEST_PICKER_ACTION, REPLY_PICKER_ACTION, type BrowserLibraryPickerProps,
   type BrowserLibraryPickerResult, type PickerActionRequest, type PickerActionResponse } from '../../src/shared/browser-library-picker';
 import { BrowserLibraryPickerActions } from './browserLibraryPickerActions';
+import { isMediaHubAction, SEND_MEDIA_HUB_ACTION, RECEIVE_MEDIA_HUB_ACTION, type MediaHubActionRequest, type MediaHubOverlayProps } from '../../src/shared/media-hub-overlay';
 import { workspaceLibraryId } from './workspaceLibraryRoute';
 import type { OverlayWindowController } from './overlayWindowController';
 import type {
@@ -375,6 +376,16 @@ export function registerOverlayWindowIpcHandlers(controller: OverlayWindowContro
     return pending.picker.reply(payload);
   }
   ipc.handle(REPLY_PICKER_ACTION, replyPicker);
+  ipc.handle(SEND_MEDIA_HUB_ACTION, (event, payload: MediaHubActionRequest) => {
+    const pending = currentRequest;
+    if (!pending || pending.type !== 'media-hub' || pending.requestId !== payload?.requestId
+      || !isHost(event) || pending.hostWindow !== host?.window || !isMediaHubAction(payload.command)
+      || !isOwner(pending, { sender: pending.senderContents, senderFrame: pending.senderFrame })) return false;
+    const { entries } = pending.props as MediaHubOverlayProps;
+    if (!entries.some(entry => entry.entryId === payload.command.entryId)) return false;
+    pending.senderFrame.send(RECEIVE_MEDIA_HUB_ACTION, payload);
+    return true;
+  });
   ipc.handle('overlay:open', open);
   ipc.handle('overlay:update', update);
   ipc.handle('overlay:cancel', cancel);

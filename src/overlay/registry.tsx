@@ -1,4 +1,5 @@
 import React from 'react';
+import { MediaHubOverlay } from '@/components/business/media-hub-popover/MediaHubOverlay';
 import { BrowserBookmarkSavedPopover } from '@/views/library/detail/BrowserBookmarkSavedPopover';
 import { BrowserSiteInfoPanel } from '@/features/embedded-browser/site-info/BrowserSiteInfoPanel';
 import { BrowserDownloadsPopover } from '@/features/embedded-browser/downloads/components/BrowserDownloadsPopover';
@@ -25,6 +26,7 @@ export type OverlayRegistryEntry = {
 };
 
 export const overlayRegistry: Record<string, OverlayRegistryEntry> = {
+  'media-hub': { component: MediaHubOverlay },
   'browser-library-picker': { component: BrowserLibraryPickerOverlayAdapter },
   'browser-bookmark-saved': { component: BrowserBookmarkSavedPopover },
   'browser-site-info': { component: BrowserSiteInfoPanel },

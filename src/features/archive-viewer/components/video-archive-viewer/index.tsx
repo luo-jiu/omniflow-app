@@ -220,6 +220,7 @@ function toVideoPlaylistItem(
     title: card.title,
     sortOrder: card.sortOrder,
     durationSeconds: card.durationSeconds ?? null,
+    coverNodeId: card.coverNodeId ?? undefined,
     subtitleCardNodeId: card.mediaNodeId > 0 && card.mediaNodeId !== card.id ? card.id : null,
   };
 }
@@ -704,6 +705,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       playlist: {
         id: `video-collection:${libraryId}:${collectionCard.id}`,
         title: collectionCard.title,
+        coverNodeId: collectionCard.coverNodeId ?? undefined,
         items: playlistItems,
         total: page.total,
         nextOffset: resolveArchivePageNextOffset(page, 0),
@@ -754,6 +756,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
               nodeId: folderNodeId,
               tabTypeLabel: 'VIDEO-ARCHIVE',
             },
+            videoCoverNodeId: collection.firstItem.coverNodeId ?? collection.playlist.coverNodeId,
             videoSubtitleSources: collection.firstItem.subtitleSources,
             videoPlaylist: collection.playlist,
             videoAutoPlay: true,
@@ -789,6 +792,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             nodeId: folderNodeId,
             tabTypeLabel: 'VIDEO-ARCHIVE',
           },
+          videoCoverNodeId: media.coverNodeId,
           videoSubtitleSources,
         },
       );
