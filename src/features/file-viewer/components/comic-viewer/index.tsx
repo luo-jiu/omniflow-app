@@ -1,4 +1,5 @@
 import { keyboardTargetElement } from '@/features/file-viewer/utils/media-keyboard-target';
+import { getImageWheelInput, getPinchZoom, isImageViewTransformed } from '@/utils/image-wheel';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +16,8 @@ import { ComicViewerWrapper } from './style';
 import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
+import { captureComicZoomAnchor, restoreComicZoomAnchor, type ComicZoomAnchor } from './comic-zoom-anchor';
+import { comicFlipPanLimits } from './comic-flip-viewport';
 import { ComicFlipImage } from './ComicFlipImage';
 import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
@@ -72,12 +75,11 @@ const MIN_PAGE_WIDTH = 240;
 const MAX_PAGE_WIDTH = 656;
 const DOUBLE_COLUMN_INNER_GAP = 0;
 const SINGLE_SCROLL_ZOOM_MIN = 0.45;
-const SINGLE_SCROLL_ZOOM_MAX = 3.2;
+const SCROLL_ZOOM_MAX = 3.2;
 const DOUBLE_SCROLL_ZOOM_MIN = 0.55;
-const DOUBLE_SCROLL_ZOOM_MAX = 1;
 const FLIP_ZOOM_MIN = 0.4;
 const FLIP_ZOOM_MAX = 4.2;
-const CTRL_WHEEL_ZOOM_STEP = 0.08;
+const KEYBOARD_ZOOM_STEP = 0.08;
 const FLIP_DECODE_WINDOW_BEHIND = 2;
 const FLIP_DECODE_WINDOW_AHEAD = 8;
 const DEFAULT_SCROLL_PAGE_GAP_PX = 0;
@@ -130,8 +132,8 @@ function easeOutCubic(t: number): number {
 
 function getScrollZoomBounds(columnMode: ScrollColumnMode) {
   return columnMode === 2
-    ? { min: DOUBLE_SCROLL_ZOOM_MIN, max: DOUBLE_SCROLL_ZOOM_MAX }
-    : { min: SINGLE_SCROLL_ZOOM_MIN, max: SINGLE_SCROLL_ZOOM_MAX };
+    ? { min: DOUBLE_SCROLL_ZOOM_MIN, max: SCROLL_ZOOM_MAX }
+    : { min: SINGLE_SCROLL_ZOOM_MIN, max: SCROLL_ZOOM_MAX };
 }
 
 function normalizeComicTitle(fileName?: string | null): string {
@@ -151,11 +153,6 @@ interface AnchorSnapshot {
   anchorPageId: number | null;
   anchorOffsetRatio: number;
   currentPageNumber: number;
-}
-
-interface CenterPageSnapshot {
-  pageId: number | null;
-  pageIndex: number;
 }
 
 interface ComicRemoteReadingProgress {
@@ -351,10 +348,17 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const scrollRowGap = scrollPageGapPx;
   const hotCostUnits = estimateComicViewerHotCostUnits(layoutMode, visibleCount);
 
+  const swipeRef = useRef({ time: -Infinity, distance: 0, turned: false });
+  const flipStageRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
   const setScrollViewport = useCallback((element: HTMLDivElement | null) => {
     scrollRef.current = element;
+    containerRef(element);
+  }, [containerRef]);
+  const setFlipViewport = useCallback((element: HTMLDivElement | null) => {
+    swipeRef.current = { time: -Infinity, distance: 0, turned: false };
+    flipStageRef.current = element;
     containerRef(element);
   }, [containerRef]);
   const flipDragStartRef = useRef({ x: 0, y: 0 });
@@ -379,11 +383,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const restoredSessionResourceNodeIdRef = useRef<number | null>(null);
   const scrollPersistRafRef = useRef<number>(0);
   const backTopAnimationRafRef = useRef<number>(0);
-  const suppressNextScrollPersistRef = useRef(false);
-  const pendingZoomAnchorRef = useRef<{
-    anchorPageId: number | null;
-    anchorPageIndex: number;
-  } | null>(null);
+  const pendingZoomAnchorRef = useRef<ComicZoomAnchor | null>(null);
   const lastFocusedPageIdRef = useRef<number | null>(null);
   const viewMetaBaseRef = useRef<Record<string, unknown>>({});
   const remoteProgressSyncTimerRef = useRef<number>(0);
@@ -425,12 +425,24 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setFlipDragging(false);
   }, [active]);
 
-  const applyFlipZoomRatio = useCallback((ratio: number) => {
-    if (!Number.isFinite(ratio) || ratio <= 0) {
-      return;
+  const applyFlipZoom = useCallback((next: number, point?: { clientX: number; clientY: number }) => {
+    const previous = flipZoomScaleRef.current;
+    if (next === previous) return;
+    const stage = flipStageRef.current;
+    if (stage) {
+      const bounds = stage.getBoundingClientRect();
+      const x = point ? point.clientX - bounds.left - bounds.width / 2 : 0;
+      const y = point ? point.clientY - bounds.top - bounds.height / 2 : 0;
+      const ratio = next / previous;
+      const limits = comicFlipPanLimits(stage, next, flipRotateStepsRef.current, true);
+      setFlipOffset(offset => ({
+        x: clamp(x - (x - offset.x) * ratio, limits.x.min, limits.x.max),
+        y: clamp(y - (y - offset.y) * ratio, limits.y.min, limits.y.max),
+      }));
     }
-    setFlipZoomCustomized(true);
-    setFlipZoomScale(prev => clamp(prev * ratio, FLIP_ZOOM_MIN, FLIP_ZOOM_MAX));
+    flipZoomScaleRef.current = next;
+    setFlipZoomCustomized(Math.abs(next - 1) > 0.0001);
+    setFlipZoomScale(next);
   }, []);
 
   const resetFlipZoomToFit = useCallback(() => {
@@ -517,7 +529,8 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setFlipZoomCustomized(snapshot.flipZoomCustomized);
     setFlipPageIndex(Math.max(snapshot.currentPageNumber - 1, 0));
     skipNextFlipTransformResetRef.current = snapshot.layoutMode === 'flip';
-    setFlipOffset(snapshot.scrollColumnMode === 2 ? { x: 0, y: 0 } : { x: snapshot.flipOffsetX, y: snapshot.flipOffsetY });
+    setFlipOffset(snapshot.scrollColumnMode === 2 && snapshot.flipZoomScale <= 1
+      ? { x: 0, y: 0 } : { x: snapshot.flipOffsetX, y: snapshot.flipOffsetY });
     setFlipRotateSteps(snapshot.flipRotateSteps);
     setScrollPageGapPx(snapshot.scrollPageGapPx);
     setCurrentPageNumber(snapshot.currentPageNumber);
@@ -693,46 +706,11 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     };
   }, [renderedPages]);
 
-  const captureCenterPageSnapshot = useCallback((scrollEl: HTMLDivElement): CenterPageSnapshot => {
-    if (renderedPages.length === 0) {
-      return {
-        pageId: null,
-        pageIndex: 0,
-      };
-    }
-
-    const viewportCenter = scrollEl.scrollTop + scrollEl.clientHeight / 2;
-    const measured = renderedPages
-      .map((page, index) => {
-        const el = pageRefs.current.get(page.id);
-        if (!el) return null;
-        const top = Math.max(el.offsetTop, 0);
-        const height = Math.max(el.offsetHeight, 1);
-        const center = top + height / 2;
-        return { pageId: page.id, index, distance: Math.abs(center - viewportCenter) };
-      })
-      .filter((item): item is { pageId: number; index: number; distance: number } => Boolean(item));
-
-    if (measured.length === 0) {
-      const fallbackIndex = clamp(Math.max(currentPageNumber - 1, 0), 0, renderedPages.length - 1);
-      return {
-        pageId: renderedPages[fallbackIndex]?.id ?? null,
-        pageIndex: fallbackIndex,
-      };
-    }
-
-    measured.sort((a, b) => a.distance - b.distance || a.index - b.index);
-    const target = measured[0];
-    return {
-      pageId: target.pageId,
-      pageIndex: target.index,
-    };
-  }, [currentPageNumber, renderedPages]);
-
   useEffect(() => {
     const currentSession = sessionRef.current + 1;
     sessionRef.current = currentSession;
     pendingRestoreRef.current = null;
+    pendingZoomAnchorRef.current = null;
     hasLoadedListRef.current = false;
     viewMetaBaseRef.current = {};
     pendingRemoteProgressRef.current = null;
@@ -908,7 +886,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setScrollWidth(Math.round(scrollEl.clientWidth));
 
     return () => observer.disconnect();
-  }, []);
+  }, [isFlipMode, listLoading, pages.length]);
 
   useEffect(() => {
     if (!isFlipMode) return;
@@ -1033,10 +1011,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
   const handleScroll = useCallback(() => {
     if (isFlipMode) return;
-    if (suppressNextScrollPersistRef.current) {
-      suppressNextScrollPersistRef.current = false;
-      return;
-    }
     if (scrollPersistRafRef.current) return;
     scrollPersistRafRef.current = window.requestAnimationFrame(() => {
       scrollPersistRafRef.current = 0;
@@ -1322,39 +1296,22 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     }
   }, [active, isFlipMode, pages.length]);
 
-  const primeScrollZoomAnchor = useCallback(() => {
+  const applyScrollZoom = useCallback((next: number, point?: { clientX: number; clientY: number }) => {
     const scrollEl = scrollRef.current;
-    if (scrollEl && renderedPages.length > 0) {
-      const centerPage = captureCenterPageSnapshot(scrollEl);
-      pendingZoomAnchorRef.current = {
-        anchorPageId: centerPage.pageId,
-        anchorPageIndex: centerPage.pageIndex,
-      };
-      if (centerPage.pageIndex + 1 > visibleCount) {
-        setVisibleCount(centerPage.pageIndex + 1);
-      }
-    } else {
-      pendingZoomAnchorRef.current = null;
+    if (!scrollEl || next === scrollZoomScaleRef.current) return;
+    pendingRestoreRef.current = null;
+    if (backTopAnimationRafRef.current) {
+      window.cancelAnimationFrame(backTopAnimationRafRef.current);
+      backTopAnimationRafRef.current = 0;
     }
-  }, [captureCenterPageSnapshot, renderedPages.length, visibleCount]);
+    pendingZoomAnchorRef.current = captureComicZoomAnchor(
+      scrollEl, renderedPages, pageRefs.current, scrollColumnMode, point,
+    );
+    scrollZoomScaleRef.current = next;
+    setScrollZoomScale(next);
+  }, [renderedPages, scrollColumnMode]);
 
-  const zoomScrollByDirection = useCallback((direction: 1 | -1) => {
-    primeScrollZoomAnchor();
-    const next = scrollZoomScale * (1 + direction * CTRL_WHEEL_ZOOM_STEP);
-    setScrollZoomScale(clamp(next, scrollZoomBounds.min, scrollZoomBounds.max));
-  }, [
-    primeScrollZoomAnchor,
-    scrollZoomBounds.max,
-    scrollZoomBounds.min,
-    scrollZoomScale,
-  ]);
-
-  const resetScrollZoom = useCallback(() => {
-    primeScrollZoomAnchor();
-    setScrollZoomScale(1);
-  }, [
-    primeScrollZoomAnchor,
-  ]);
+  const resetScrollZoom = useCallback(() => applyScrollZoom(1), [applyScrollZoom]);
 
   const buildViewerMenuItems = useCallback((page: ComicPageItem | undefined): ViewerMenuItem[] => {
     const items: ViewerMenuItem[] = [];
@@ -1396,34 +1353,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     return items;
   }, [fileLabelMenuItems, isFlipMode, libraryId, openViewerSettings, resetFlipZoomToFit, resetScrollZoom, rotateFlipCounterclockwise, scrollColumnMode, t]);
 
-  useEffect(() => {
-    if (isFlipMode) return;
-    const scrollEl = scrollRef.current;
-    if (!scrollEl) return;
-
-    const handleNativeWheel = (event: WheelEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.cancelable) {
-        event.preventDefault();
-      }
-      event.stopPropagation();
-    };
-
-    scrollEl.addEventListener('wheel', handleNativeWheel, { passive: false, capture: true });
-    return () => {
-      scrollEl.removeEventListener('wheel', handleNativeWheel, { capture: true } as EventListenerOptions);
-    };
-  }, [isFlipMode]);
-
-  const handleFlipWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-    if (!(event.ctrlKey || event.metaKey)) {
-      return;
-    }
-    event.preventDefault();
-    const direction = event.deltaY > 0 ? -1 : 1;
-    applyFlipZoomRatio(1 + direction * CTRL_WHEEL_ZOOM_STEP);
-  }, [applyFlipZoomRatio]);
-
   const goToPrevFlipPage = useCallback(() => {
     if (pages.length === 0) return;
     const step = scrollColumnMode === 2 ? 2 : 1;
@@ -1444,6 +1373,58 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setFlipOffset({ x: 0, y: 0 });
   }, [normalizeFlipIndexForPageMode, pages.length, scrollColumnMode]);
 
+  useEffect(() => {
+    if (!active || listLoading || viewerSettingsVisible) return;
+    const viewport = isFlipMode ? flipStageRef.current : scrollRef.current;
+    if (!viewport) return;
+    // Chromium sends a stream of wheel events for one swipe, including its momentum.
+    const onWheel = (event: WheelEvent) => {
+      if (event.defaultPrevented) return;
+      const { deltaX, deltaY, zooming } = getImageWheelInput(event, viewport);
+      if (zooming) {
+        event.preventDefault();
+        event.stopPropagation();
+        markComicSessionInteracted();
+        if (isFlipMode) {
+          applyFlipZoom(getPinchZoom(flipZoomScaleRef.current, deltaY, FLIP_ZOOM_MIN, FLIP_ZOOM_MAX), event);
+        } else {
+          applyScrollZoom(getPinchZoom(scrollZoomScaleRef.current, deltaY, scrollZoomBounds.min, scrollZoomBounds.max), event);
+        }
+        return;
+      }
+      if (!isFlipMode) return; // Native scrolling handles both axes, including inertia.
+      const zoom = flipZoomScaleRef.current;
+      if (zoom > 1.0001 || flipRotateStepsRef.current % 2 !== 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        const limits = comicFlipPanLimits(viewport, zoom, flipRotateStepsRef.current);
+        setFlipOffset(offset => ({
+          x: clamp(offset.x - deltaX, Math.min(limits.x.min, offset.x), Math.max(limits.x.max, offset.x)),
+          y: clamp(offset.y - deltaY, Math.min(limits.y.min, offset.y), Math.max(limits.y.max, offset.y)),
+        }));
+        return;
+      }
+      const swipe = swipeRef.current;
+      if (event.timeStamp - swipe.time > 180) {
+        swipe.distance = 0;
+        swipe.turned = false;
+      }
+      swipe.time = event.timeStamp;
+      if (Math.abs(deltaX) < Math.max(Math.abs(deltaY) * 1.5, 1)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      swipe.distance += deltaX;
+      if (swipe.turned || Math.abs(swipe.distance) < 64) return;
+      swipe.turned = true;
+      markComicSessionInteracted();
+      if (swipe.distance > 0) goToNextFlipPage();
+      else goToPrevFlipPage();
+    };
+    viewport.addEventListener('wheel', onWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', onWheel);
+  }, [active, applyFlipZoom, applyScrollZoom, goToNextFlipPage, goToPrevFlipPage, isFlipMode, listLoading,
+    markComicSessionInteracted, scrollZoomBounds, viewerSettingsVisible]);
+
   const toggleScrollColumnMode = useCallback(() => {
     if (pages.length === 0) return;
     setScrollColumnMode(prev => {
@@ -1459,8 +1440,11 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
       }
       return nextMode;
     });
-    if (isFlipMode && !flipZoomCustomized) {
-      setFlipZoomScale(1);
+    if (isFlipMode) {
+      setFlipOffset({ x: 0, y: 0 });
+      setFlipPanMode(false);
+      setFlipDragging(false);
+      if (!flipZoomCustomized) setFlipZoomScale(1);
     }
   }, [flipZoomCustomized, isFlipMode, pages.length]);
 
@@ -1649,38 +1633,18 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const applyViewerZoomShortcut = useCallback((action: ViewerZoomShortcutAction) => {
     if (!active) return;
     markComicSessionInteracted();
-    if (action === 'zoom-in') {
-      if (isFlipMode) {
-        applyFlipZoomRatio(1 + CTRL_WHEEL_ZOOM_STEP);
-      } else {
-        zoomScrollByDirection(1);
-      }
+    if (action === 'reset') {
+      if (isFlipMode) resetFlipZoomToFit();
+      else resetScrollZoom();
       return;
     }
-
-    if (action === 'zoom-out') {
-      if (isFlipMode) {
-        applyFlipZoomRatio(1 - CTRL_WHEEL_ZOOM_STEP);
-      } else {
-        zoomScrollByDirection(-1);
-      }
-      return;
-    }
-
+    const ratio = 1 + (action === 'zoom-in' ? KEYBOARD_ZOOM_STEP : -KEYBOARD_ZOOM_STEP);
     if (isFlipMode) {
-      resetFlipZoomToFit();
+      applyFlipZoom(clamp(flipZoomScaleRef.current * ratio, FLIP_ZOOM_MIN, FLIP_ZOOM_MAX));
     } else {
-      resetScrollZoom();
+      applyScrollZoom(clamp(scrollZoomScaleRef.current * ratio, scrollZoomBounds.min, scrollZoomBounds.max));
     }
-  }, [
-    active,
-    applyFlipZoomRatio,
-    isFlipMode,
-    markComicSessionInteracted,
-    resetFlipZoomToFit,
-    resetScrollZoom,
-    zoomScrollByDirection,
-  ]);
+  }, [active, applyFlipZoom, applyScrollZoom, isFlipMode, markComicSessionInteracted, resetFlipZoomToFit, resetScrollZoom, scrollZoomBounds]);
 
   useViewerZoomShortcuts(active, applyViewerZoomShortcut, true);
 
@@ -1754,13 +1718,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     }
   }, [flipRotateSteps, isFlipMode, scrollColumnMode]);
 
-  useEffect(() => {
-    if (scrollColumnMode !== 2) return;
-    setFlipOffset({ x: 0, y: 0 });
-    setFlipPanMode(false);
-    setFlipDragging(false);
-  }, [scrollColumnMode]);
-
   const menuPage = isFlipMode ? flipPrimaryIndex : currentPageNumber;
   useLayoutEffect(() => {
     closeMenu();
@@ -1784,46 +1741,13 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setCurrentPageNumber(clamp(flipPrimaryIndex + 1, 1, pages.length));
   }, [flipPageIndex, flipPrimaryIndex, isFlipMode, pages, scrollColumnMode]);
 
-  useEffect(() => {
-    if (isFlipMode) return;
-    const pending = pendingZoomAnchorRef.current;
-    if (!pending) return;
-    const scrollEl = scrollRef.current;
-    if (!scrollEl) {
-      pendingZoomAnchorRef.current = null;
-      return;
+  useLayoutEffect(() => {
+    const anchor = pendingZoomAnchorRef.current;
+    pendingZoomAnchorRef.current = null;
+    if (anchor && !isFlipMode && scrollRef.current) {
+      restoreComicZoomAnchor(scrollRef.current, anchor);
     }
-
-    const applyAnchor = () => {
-      const latest = pendingZoomAnchorRef.current;
-      if (!latest) return;
-
-      let anchorEl: HTMLElement | null = null;
-      if (latest.anchorPageId) {
-        anchorEl = pageRefs.current.get(latest.anchorPageId) ?? null;
-      }
-      if (!anchorEl && renderedPages.length > 0) {
-        const fallbackPage = renderedPages[clamp(latest.anchorPageIndex, 0, renderedPages.length - 1)];
-        if (fallbackPage) {
-          anchorEl = pageRefs.current.get(fallbackPage.id) ?? null;
-        }
-      }
-      if (!anchorEl) {
-        pendingZoomAnchorRef.current = null;
-        return;
-      }
-
-      const pageCenter = anchorEl.offsetTop + anchorEl.offsetHeight / 2;
-      const targetTop = pageCenter - scrollEl.clientHeight / 2;
-      const maxScrollable = Math.max(scrollEl.scrollHeight - scrollEl.clientHeight, 0);
-      suppressNextScrollPersistRef.current = true;
-      scrollEl.scrollTop = clamp(targetTop, 0, maxScrollable);
-      pendingZoomAnchorRef.current = null;
-    };
-
-    const rafId = window.requestAnimationFrame(applyAnchor);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [effectiveScrollZoom, isFlipMode, pageWidth, renderedPages, scrollColumnMode, visibleCount]);
+  }, [effectiveScrollZoom, isFlipMode]);
 
   if (listLoading) {
     return (
@@ -1852,25 +1776,30 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   }
 
   const pageGap = scrollRowGap;
+  const canResetView = isFlipMode
+    ? isImageViewTransformed(effectiveFlipZoom, flipOffset, flipRotateSteps)
+    : Math.abs(effectiveScrollZoom - 1) > 0.0001;
 
   return (
     <ComicViewerWrapper>
       {isFlipMode ? (
         <div
           className={`flip-stage ${flipPanMode && scrollColumnMode === 1 ? 'can-pan space-pan' : ''} ${flipDragging && scrollColumnMode === 1 ? 'is-panning' : ''}`}
-          ref={containerRef}
+          ref={setFlipViewport}
           tabIndex={0}
           role="group"
           aria-label="漫画阅读区域"
           onClick={handleFlipStageClick}
           onContextMenu={handleViewerContextMenu}
-          onWheel={handleFlipWheel}
           onMouseDown={handleFlipMouseDown}
           onMouseMove={handleFlipMouseMove}
           onMouseUp={handleFlipMouseUp}
           onMouseLeave={handleFlipMouseUp}
         >
-          <div className={`flip-canvas ${scrollColumnMode === 2 ? 'double' : 'single'}`}>
+          <div
+            className={`flip-canvas ${scrollColumnMode === 2 ? 'double' : 'single'}`}
+            style={{ transform: `translate(${flipOffset.x}px, ${flipOffset.y}px) scale(${effectiveFlipZoom})` }}
+          >
             {flipDisplayPages.map((page, index) => (
               <div className="flip-page-panel" data-file-label-node-id={page?.id} key={`flip-page-${index}`}>
                 {page?.status === 'ready' && page.url ? (
@@ -1879,8 +1808,6 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
                     nodeId={page.id}
                     src={page.url}
                     name={page.name}
-                    offsetX={scrollColumnMode === 1 ? flipOffset.x : 0}
-                    offsetY={scrollColumnMode === 1 ? flipOffset.y : 0}
                     zoom={effectiveFlipZoom}
                     quarterTurns={flipRotateSteps}
                     labels={badgesByNode.get(page.id)}
@@ -2024,6 +1951,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
         columns={scrollColumnMode}
         onProgressChange={handleProgressJump}
         onBackToTop={handleBackToTop}
+        onResetView={canResetView ? () => applyViewerZoomShortcut('reset') : undefined}
         onLayoutChange={() => { markComicSessionInteracted(); toggleLayoutMode(); }}
         onColumnsChange={() => { markComicSessionInteracted(); toggleScrollColumnMode(); }}
       />

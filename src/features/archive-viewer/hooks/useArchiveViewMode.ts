@@ -37,7 +37,10 @@ export function useArchiveViewMode(viewportRef: RefObject<HTMLElement | null>, o
     if (viewMode !== viewModeRef.current) return false;
     captureAnchor();
   }, [captureAnchor, viewMode]);
-  const zoomScale = useCardGridZoom(options, viewMode === 'list' ? null : viewMode, captureZoomAnchor);
+  const imageArchive = options?.viewerKind === 'gallery_archive' || options?.viewerKind === 'comic_archive';
+  const { scale: zoomScale, reset: resetZoom } = useCardGridZoom(
+    options, viewMode === 'list' ? null : viewMode, captureZoomAnchor, imageArchive ? viewportRef : undefined,
+  );
 
   const changeViewMode = useCallback((mode: ArchiveViewMode) => {
     if (mode === viewModeRef.current) return;
@@ -63,5 +66,5 @@ export function useArchiveViewMode(viewportRef: RefObject<HTMLElement | null>, o
     viewport.scrollTop += top - viewportTop + anchor.offsetRatio * height;
   }, [active, viewMode, viewportRef, zoomScale, scope]);
 
-  return { viewMode, viewModeRef, changeViewMode, restoreViewMode, zoomScale };
+  return { viewMode, viewModeRef, changeViewMode, restoreViewMode, zoomScale, resetZoom };
 }

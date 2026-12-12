@@ -34,7 +34,7 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
   })),
 }));
 vi.mock('@/features/file-viewer/services/gallery-thumbnail.api', () => ({ fetchGalleryThumbnail }));
-vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ notifyRetentionChanged: vi.fn() }) }));
+vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => ({ markInteracted: vi.fn(), notifyRetentionChanged: vi.fn() }) }));
 vi.mock('@/features/file-viewer/services/floating-video.service', () => ({
   floatingVideoService: { getState: () => ({}), subscribe: () => () => undefined },
 }));
@@ -42,7 +42,7 @@ vi.mock('@/features/file-viewer/services/floating-video.service', () => ({
 const failedNodeId = 41;
 const imageName = '封面.png';
 const imageUrl = (id: number, attempt = 1) => `https://fixtures.invalid/${id}.png?attempt=${attempt}`;
-const grid = { clientWidth: 368, clientHeight: 360, scrollHeight: 5200, scrollTop: 0 };
+const grid = Object.assign(new EventTarget(), { clientWidth: 368, clientHeight: 360, scrollHeight: 5200, scrollTop: 0 });
 const frames = new Map<number, FrameRequestCallback>();
 let frameId = 0;
 let viewer: TestRenderer.ReactTestRenderer;
@@ -146,6 +146,36 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => viewer?.unmount());
   vi.unstubAllGlobals();
+});
+
+it('pinches the thumbnail grid independently of the detail image and restores the first visible row', async () => {
+  const footer = () => viewer.root.findByType('footer');
+  const cardWidth = () => parseFloat(viewer.root.findByProps({ className: 'gallery-grid-content' }).props.style['--gallery-grid-card-width']);
+  const wheel = (ctrlKey: boolean) => {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey, deltaMode: 0, deltaX: 0, deltaY: -40 });
+    act(() => { grid.dispatchEvent(event); });
+    return event;
+  };
+  expect(footer().findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
+  expect(wheel(false).defaultPrevented).toBe(false);
+  const originalWidth = cardWidth();
+  const originalScroll = 2 * (originalWidth + 14);
+  await scrollTo(originalScroll);
+  expect(wheel(true).defaultPrevented).toBe(true);
+  act(advanceFrame);
+  expect(cardWidth()).toBeGreaterThan(originalWidth);
+  // Two columns become one. The fifth image stays at the top.
+  expect(grid.scrollTop).toBe(4 * (cardWidth() + 14));
+  await act(async () => viewer.root.findByProps({ title: '图片 5.png' }).props.onClick());
+  expect(footer().findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
+  expect(wheel(true).defaultPrevented).toBe(false);
+  act(() => footer().findByProps({ className: 'gallery-tool-button gallery-back-button' }).props.onClick());
+  act(advanceFrame);
+  act(() => footer().findByProps({ 'aria-label': '重置视图' }).props.onClick());
+  act(advanceFrame);
+  expect(footer().findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
+  expect(grid.scrollTop).toBe(originalScroll);
+  expect(cardWidth()).toBe(originalWidth);
 });
 
 it('re-signs only the broken image and ignores repeated events from the old source', async () => {

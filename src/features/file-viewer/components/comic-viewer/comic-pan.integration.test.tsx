@@ -50,7 +50,25 @@ const drag = () => {
   act(() => stage().props.onMouseDown({ button: 0, clientX: 100, clientY: 100, preventDefault: vi.fn(), currentTarget: { focus: vi.fn() } }));
   act(() => stage().props.onMouseMove({ buttons: 1, clientX: 140, clientY: 130 }));
 };
-const transform = () => renderer.root.findAllByType('img')[0].props.style.transform as string;
+const transform = () => stage().findAllByType('div').find(node => String(node.props.className).startsWith('flip-canvas'))!.props.style.transform as string;
+
+const wheelListeners = new Set<(event: Partial<WheelEvent>) => void>();
+const fixtureStage = {
+  clientWidth: 800, clientHeight: 600,
+  querySelectorAll: () => [],
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+  addEventListener: (_type: string, listener: (event: Partial<WheelEvent>) => void) => wheelListeners.add(listener),
+  removeEventListener: (_type: string, listener: (event: Partial<WheelEvent>) => void) => wheelListeners.delete(listener),
+};
+
+function wheel(input: Partial<WheelEvent>) {
+  const event = {
+    clientX: 600, clientY: 200, deltaX: 0, deltaY: 0, deltaMode: 0, timeStamp: 1,
+    preventDefault: vi.fn(), stopPropagation: vi.fn(), ...input,
+  };
+  act(() => { for (const listener of wheelListeners) listener(event); });
+  return event;
+}
 
 class FixtureElement {
   nodeType = 1;
@@ -102,6 +120,7 @@ function menuLabel(items: ContextMenuItem[], key: string) {
 
 beforeEach(async () => {
   listeners.clear();
+  wheelListeners.clear();
   locateNodeInDirectoryTree.mockClear();
   openLabels.mockClear();
   togglePreset.mockClear();
@@ -115,7 +134,9 @@ beforeEach(async () => {
     removeEventListener: (type: string, handler: (event: unknown) => void) => listeners.get(type)?.delete(handler),
     requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(), setTimeout: () => 1, clearTimeout: vi.fn(),
   });
-  await act(async () => { renderer = TestRenderer.create(reader()); });
+  await act(async () => { renderer = TestRenderer.create(reader(), {
+      createNodeMock: node => String(node.props.className).startsWith('flip-stage') ? fixtureStage : null,
+    }); });
   act(() => renderer.root.findByType(ComicReaderDock).props.onLayoutChange('flip'));
 });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
@@ -157,6 +178,38 @@ it('clears single-page offset on entering double-page and forbids panning even w
   key('keydown', 'Space'); drag();
   expect(transform()).toContain('translate(0px, 0px)');
   expect(stage().props.className).not.toContain('can-pan');
+});
+
+it.each([1, 2])('zooms a %i-page spread around the pointer, pans, and resets without changing page', columns => {
+  if (columns === 2) act(() => renderer.root.findByType(ComicReaderDock).props.onColumnsChange(2));
+  const dock = () => renderer.root.findByType(ComicReaderDock).props;
+  expect(dock().onResetView).toBeUndefined();
+  expect(wheel({ ctrlKey: true, deltaY: -10 }).preventDefault).toHaveBeenCalledOnce();
+  const scale = Math.exp(0.1);
+  const pose = () => transform().match(/-?[\d.]+/g)!.map(Number);
+  expect(pose()[0]).toBeCloseTo(200 * (1 - scale));
+  expect(pose()[1]).toBeCloseTo(-100 * (1 - scale));
+  expect(pose()[2]).toBeCloseTo(scale);
+  wheel({ deltaX: 4, deltaY: 3 });
+  expect(pose()[0]).toBeCloseTo(200 * (1 - scale) - 4);
+  expect(pose()[1]).toBeCloseTo(-100 * (1 - scale) - 3);
+  act(() => dock().onResetView());
+  expect(transform()).toBe('translate(0px, 0px) scale(1)');
+  expect(dock().page).toBe(1);
+  expect(dock().onResetView).toBeUndefined();
+});
+
+it('turns only one spread per horizontal swipe and ignores vertical scrolling at fit', () => {
+  const page = () => renderer.root.findByType(ComicReaderDock).props.page;
+  wheel({ deltaX: 40, deltaY: 60 });
+  wheel({ deltaX: 40, timeStamp: 20 });
+  expect(page()).toBe(1);
+  wheel({ deltaX: 30, timeStamp: 40 });
+  expect(page()).toBe(2);
+  wheel({ deltaX: 90, timeStamp: 60 });
+  expect(page()).toBe(2);
+  wheel({ deltaX: 70, timeStamp: 400 });
+  expect(page()).toBe(3);
 });
 
 it('locates each right-clicked scroll page including an image error placeholder', () => {

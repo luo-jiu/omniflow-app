@@ -55,6 +55,7 @@ import { localizeApiError } from '@/service/request/localize-api-error';
 import { useLiveI18n } from '@/shared/i18n/react';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { useImageWheelGesture } from '@/features/file-viewer/hooks/use-image-wheel-gesture';
+import { isImageViewTransformed } from '@/utils/image-wheel';
 import { useCardGridZoom } from '@/hooks/useCardGridZoom';
 import { API_CONFIG } from '@/config/api';
 
@@ -724,10 +725,11 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       gridRestoreFrameRef.current = null;
     }
   }, [captureGallerySnapshot, markInteracted]);
-  const gridZoomScale = useCardGridZoom({
-    active: active && activeIndex === null && !loading && !error && !fallback,
+  const gridVisible = activeIndex === null && items.length > 0 && !loading && !error;
+  const { scale: gridZoomScale, reset: resetGridZoom } = useCardGridZoom({
+    active: active && gridVisible && !fallback,
     accountScope, libraryId, folderNodeId, viewerKind: 'gallery',
-  }, 'grid', preserveGridAnchorForZoom);
+  }, 'grid', preserveGridAnchorForZoom, gridScrollRef);
 
   useEffect(() => {
     let pinMask = readOwnedFloatingVideoRetentionPinMask(
@@ -1122,7 +1124,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }, [active]);
 
   useEffect(() => {
-    if (activeIndex !== null) return;
+    if (!gridVisible) return;
     const grid = gridScrollRef.current;
     if (!grid) return;
     const layout = resolveGridLayout(grid.clientWidth, gridZoomScale);
@@ -1140,13 +1142,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       return;
     }
     const pendingRestore = pendingGridRestoreRef.current;
-    const fallbackScrollTop = gridScrollTopRef.current;
-    if (gridRestoreFrameRef.current !== null) {
-      window.cancelAnimationFrame(gridRestoreFrameRef.current);
-    }
     gridRestoreFrameRef.current = window.requestAnimationFrame(() => {
       gridRestoreFrameRef.current = null;
-      let targetScrollTop = fallbackScrollTop;
+      let targetScrollTop = gridScrollTopRef.current;
       if (pendingRestore) {
         targetScrollTop = resolveGalleryGridRestoreScrollTop({
           cardWidth: layout.cardWidth,
@@ -1165,11 +1163,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       gridScrollRatioRef.current = maxScrollable > 0 ? nextScrollTop / maxScrollable : null;
       setGridScrollTop(nextScrollTop);
     });
-  }, [activeIndex, gridCardWidth, gridColumnCount, gridViewportHeight, gridZoomScale, items]);
+    return () => {
+      if (gridRestoreFrameRef.current !== null) {
+        window.cancelAnimationFrame(gridRestoreFrameRef.current);
+        gridRestoreFrameRef.current = null;
+      }
+    };
+  }, [gridVisible, gridCardWidth, gridColumnCount, gridViewportHeight, gridZoomScale, items]);
 
   useEffect(() => {
     const grid = gridScrollRef.current;
-    if (!grid || activeIndex !== null) return undefined;
+    if (!grid || !gridVisible) return undefined;
     const updateMetrics = () => {
       const { cardWidth, columns } = resolveGridLayout(grid.clientWidth, gridZoomScale);
       gridCardWidthRef.current = cardWidth;
@@ -1184,16 +1188,12 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [activeIndex, gridZoomScale, items.length]);
+  }, [gridVisible, gridZoomScale]);
 
   useEffect(() => () => {
     if (gridScrollFrameRef.current !== null) {
       window.cancelAnimationFrame(gridScrollFrameRef.current);
       gridScrollFrameRef.current = null;
-    }
-    if (gridRestoreFrameRef.current !== null) {
-      window.cancelAnimationFrame(gridRestoreFrameRef.current);
-      gridRestoreFrameRef.current = null;
     }
   }, []);
 
@@ -1512,7 +1512,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     imageRef: detailImageRef,
     zoomRef: imageZoomRef,
     offsetRef: imageOffsetRef,
-    active: active && activeItem?.kind === 'image',
+    active: active && !loading && !error && activeItem?.kind === 'image',
     blocked: cropMode || cropApplying || metadataVisible || Boolean(fallback),
     rotateSteps: imageRotateSteps,
     minZoom: IMAGE_ZOOM_MIN,
@@ -1777,6 +1777,14 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     );
   };
 
+  const renderResetView = (onClick: () => void) => (
+    <Tooltip content={t('viewer.image.reset')} position="top">
+      <button type="button" className="gallery-tool-button" onClick={onClick} aria-label={t('viewer.image.reset')}>
+        <OutlineIcon name="reset-view" variant="rounded" inheritColor />
+      </button>
+    </Tooltip>
+  );
+
   const renderGrid = () => (
     <div className="gallery-grid-wrap">
       {items.length === 0 ? (
@@ -1877,6 +1885,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           <span>{imageCount} 张图片</span>
           <span>{items.length - imageCount} 个视频</span>
         </div>
+        {items.length > 0 && gridZoomScale !== 1 && renderResetView(resetGridZoom)}
       </footer>
     </div>
   );
@@ -2069,28 +2078,16 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             {activeItem.kind === 'image' && (
               <>
                 {!cropMode && (
-                  <>
-                    <Tooltip content={t('viewer.image.reset')} position="top">
-                      <button
-                        type="button"
-                        className="gallery-tool-button"
-                        onClick={resetImageView}
-                        aria-label={t('viewer.image.reset')}
-                      >
-                        <OutlineIcon name="reset-view" variant="rounded" inheritColor />
-                      </button>
-                    </Tooltip>
-                    <Tooltip content={t('viewer.gallery.rotateRight')} position="top">
-                      <button
-                        type="button"
-                        className="gallery-tool-button"
-                        onClick={rotateImage}
-                        aria-label={t('viewer.gallery.rotateRight')}
-                      >
-                        <OutlineIcon name="rotate-right" variant="rounded" inheritColor />
-                      </button>
-                    </Tooltip>
-                  </>
+                  <Tooltip content={t('viewer.gallery.rotateRight')} position="top">
+                    <button
+                      type="button"
+                      className="gallery-tool-button"
+                      onClick={rotateImage}
+                      aria-label={t('viewer.gallery.rotateRight')}
+                    >
+                      <OutlineIcon name="rotate-right" variant="rounded" inheritColor />
+                    </button>
+                  </Tooltip>
                 )}
                 <Tooltip content={t(cropMode ? 'viewer.image.cancelCrop' : 'viewer.image.cropCopy')} position="top">
                   <button
@@ -2104,6 +2101,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
                     {cropMode ? t('common.cancel') : null}
                   </button>
                 </Tooltip>
+                {!cropMode && isImageViewTransformed(imageZoom, imageOffset, imageRotateSteps) && renderResetView(resetImageView)}
                 {cropMode ? (
                   <button
                     type="button"

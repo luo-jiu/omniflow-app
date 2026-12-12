@@ -154,6 +154,8 @@ it('restores a saved zoom, pan, and rotation when the original image finishes lo
 });
 
 it('pans on plain wheel input, pinches around the pointer, and preserves held drag', () => {
+  const resetButton = () => viewer.root.findAllByType('button').find(button => button.props['aria-label'] === '重置视图');
+  expect(resetButton()).toBeUndefined();
   expect(scrollImage({ deltaX: 12, deltaY: 18 }).defaultPrevented).toBe(true);
   expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 });
 
@@ -178,6 +180,19 @@ it('pans on plain wheel input, pinches around the pointer, and preserves held dr
   expect(dragged.scale).toBe(panned.scale);
   expect(dragged.x).toBeCloseTo(panned.x + 10);
   expect(dragged.y).toBeCloseTo(panned.y + 5);
+  act(() => resetButton()!.props.onClick());
+  expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 });
+  expect(resetButton()).toBeUndefined();
+});
+
+it('keeps the pointer on the same image pixel while the fitted image grows through the viewport width', () => {
+  Object.assign(imageStage, { clientWidth: 600,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 360 }) });
+  for (let n = 0; n < 3; n++) {
+    scrollImage({ ctrlKey: true, clientX: 400, deltaY: -10 });
+    const { x, scale } = readTransform();
+    expect((100 - x) / scale).toBeCloseTo(100);
+  }
 });
 
 it('uses English menu labels with the original actions and updates a visible load error', async () => {

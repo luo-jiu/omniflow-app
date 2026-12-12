@@ -26,6 +26,8 @@ import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-viewer/session';
 import { useImageWheelGesture } from '@/features/file-viewer/hooks/use-image-wheel-gesture';
+import ViewerResetButton from '@/components/ui/viewer-reset-button';
+import { isImageViewTransformed } from '@/utils/image-wheel';
 import {
   IMAGE_VIEWER_SESSION_ESTIMATED_BYTES,
   IMAGE_VIEWER_SESSION_SCHEMA_VERSION,
@@ -548,6 +550,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           <span className="info-tag">{fileName}</span>
           <span className="scale-tag">{getNumberFormatter(locale, { style: 'percent' }).format(zoom)}</span>
         </div>
+      )}
+
+      {imageUrl && unreadableImageUrl !== imageUrl && !cropMode && isImageViewTransformed(zoom, offset, rotateSteps) && (
+        <ViewerResetButton onClick={resetView} />
       )}
 
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" />

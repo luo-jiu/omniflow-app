@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Toast } from '@douyinfe/semi-ui';
 import { GalleryArchiveViewerWrapper } from './style';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
+import ViewerResetButton from '@/components/ui/viewer-reset-button';
 import {
   batchGetFileLinks,
   getChildrenByNodeId,
@@ -128,7 +129,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
 }) => {
   const { t, translate } = useLiveI18n();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
-  const { viewportRef, wrapperStyle } = useArchiveCardGrid({
+  const { viewportRef, wrapperStyle, zoomScale, resetZoom } = useArchiveCardGrid({
     baseCardWidth: 220,
     gridGap: 18,
     zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'gallery_archive' },
@@ -616,6 +617,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
           )}
         </section>
         <FloatingViewerDock label={t('viewer.kind.galleryArchive')} title={title} icon="folder" />
+        {cards.length > 0 && zoomScale !== 1 && <ViewerResetButton onClick={resetZoom} />}
       </GalleryArchiveViewerWrapper>
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('archive.menu.actions')} />
     </>

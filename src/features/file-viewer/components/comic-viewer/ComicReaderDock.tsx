@@ -10,7 +10,7 @@ import ComicScrollProgress from './ComicScrollProgress';
 
 type Panel = 'reading' | 'pages';
 
-export default function ComicReaderDock({ active, title, page, total, progress, animateProgress = false, layoutMode, columns, onProgressChange, onBackToTop, onLayoutChange, onColumnsChange }: {
+export default function ComicReaderDock({ active, title, page, total, progress, animateProgress = false, layoutMode, columns, onProgressChange, onBackToTop, onResetView, onLayoutChange, onColumnsChange }: {
   active: boolean;
   title: string;
   page: number;
@@ -21,6 +21,7 @@ export default function ComicReaderDock({ active, title, page, total, progress, 
   columns: ComicScrollColumnMode;
   onProgressChange: (progress: number) => void;
   onBackToTop: () => void;
+  onResetView?: () => void;
   onLayoutChange: (mode: ComicReaderLayoutMode) => void;
   onColumnsChange: (columns: ComicScrollColumnMode) => void;
 }) {
@@ -116,6 +117,12 @@ export default function ComicReaderDock({ active, title, page, total, progress, 
           </WorkspaceViewModeButton>
         </ComicDockPanel>}
       </div>
+      {onResetView && (
+        <FloatingViewerDockButton title={t('viewer.image.reset')} aria-label={t('viewer.image.reset')}
+          onClick={() => { setOpen(null); onResetView(); }}>
+          <OutlineIcon name="reset-view" variant="rounded" inheritColor />
+        </FloatingViewerDockButton>
+      )}
       <ViewerOptionsButton />
     </ComicDockControls>
   </FloatingViewerDock>;

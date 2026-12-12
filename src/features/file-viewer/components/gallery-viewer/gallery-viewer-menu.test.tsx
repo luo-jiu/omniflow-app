@@ -211,10 +211,12 @@ it('renders preview actions below the media and returns to the grid from that fo
   expect(media.props.className).toBe('gallery-media-viewport');
   expect(footer.type).toBe('footer');
   expect(footer.findByProps({ title: '缩放 100%' })).toBeDefined();
+  expect(footer.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   act(() => footer.findByProps({ 'aria-label': '顺时针旋转 90°' }).props.onClick());
   expect(media.findByProps({ className: 'gallery-detail-image' }).props.style.transform).toContain('rotate(90deg)');
   act(() => footer.findByProps({ 'aria-label': '重置视图' }).props.onClick());
   expect(media.findByProps({ className: 'gallery-detail-image' }).props.style.transform).toContain('rotate(0deg)');
+  expect(footer.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   act(() => media.findByProps({ className: 'gallery-detail-image' }).props.onLoad({
     currentTarget: { naturalWidth: 480, naturalHeight: 360 },
   }));

@@ -11,6 +11,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { ComicArchiveViewerWrapper } from './style';
 import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
+import ViewerResetButton from '@/components/ui/viewer-reset-button';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
 import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
 import { queryFolderArtworkCoverIds } from '@/features/file-labels/services/file-label-results.api';
@@ -86,7 +87,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const { t, translate } = useLiveI18n();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId } = useFileViewer();
-  const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
+  const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode, zoomScale, resetZoom } = useArchiveCardGrid({
     baseCardWidth: 224,
     gridGap: 15,
     zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'comic_archive' },
@@ -902,6 +903,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
         </section>
 
         <ArchiveViewModeSwitch active={active} label={t('viewer.kind.comicArchive')} title={title} mode={viewMode} onChange={changeViewMode} placement="right" />
+        {cards.length > 0 && zoomScale !== 1 && <ViewerResetButton onClick={resetZoom} />}
       </ComicArchiveViewerWrapper>
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('archive.menu.actions')} />
 

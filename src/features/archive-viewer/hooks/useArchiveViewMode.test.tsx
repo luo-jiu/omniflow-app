@@ -137,10 +137,10 @@ describe('archive view mode', () => {
       const top = 200 * scale - viewport.scrollTop;
       return { top, bottom: top + 100 * scale, height: 100 * scale };
     } };
-    const viewport = {
+    const viewport = Object.assign(new EventTarget(), {
       clientTop: 0, scrollTop: 250, contains: (node: object) => node === card,
       getBoundingClientRect: () => ({ top: 0 }), querySelectorAll: vi.fn(() => [card]),
-    };
+    });
     const viewportRef = { current: viewport as unknown as HTMLElement };
     function Archive({ active }: { active: boolean }) {
       const layout = useArchiveViewMode(viewportRef, {

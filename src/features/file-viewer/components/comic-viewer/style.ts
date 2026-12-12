@@ -20,6 +20,7 @@ export const ComicViewerWrapper = styled.div`
     min-height: 0;
     width: calc(100% - 64px);
     box-sizing: border-box;
+    overscroll-behavior: contain;
     overflow-y: auto;
     overflow-x: auto;
     padding: 7px 0 13px;
@@ -107,6 +108,7 @@ export const ComicViewerWrapper = styled.div`
   }
 
   .flip-stage {
+    overscroll-behavior: contain;
     outline: none;
     flex: 1;
     min-height: 0;
@@ -129,7 +131,7 @@ export const ComicViewerWrapper = styled.div`
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: hidden;
+    will-change: transform;
     gap: 4px;
     padding: 0 29px;
     box-sizing: border-box;
@@ -179,7 +181,7 @@ export const ComicViewerWrapper = styled.div`
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .flip-canvas.double .flip-page-panel:first-child {
@@ -190,21 +192,12 @@ export const ComicViewerWrapper = styled.div`
     justify-content: flex-start;
   }
 
-  .flip-canvas.double .flip-page-panel:first-child :is(.flip-image, .flip-label-layer) {
-    transform-origin: right center;
-  }
-
-  .flip-canvas.double .flip-page-panel:last-child :is(.flip-image, .flip-label-layer) {
-    transform-origin: left center;
-  }
-
   .flip-image {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
     transform-origin: center center;
-    will-change: transform;
   }
 
   .flip-label-layer {

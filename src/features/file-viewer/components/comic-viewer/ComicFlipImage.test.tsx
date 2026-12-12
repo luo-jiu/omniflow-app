@@ -4,7 +4,7 @@ import { ComicFlipImage } from './ComicFlipImage';
 
 it('anchors a fixed-size badge to the fitted page while panning, zooming and rotating', () => {
   const props = {
-    nodeId: 12, src: 'portrait.png', name: '12', offsetX: 32, offsetY: -16, zoom: 2,
+    nodeId: 12, src: 'portrait.png', name: '12', zoom: 2,
     labels: [{ id: 4, name: '红色', color: '#ff403e' }],
   };
   const render = (quarterTurns: number) => <ComicFlipImage {...props} quarterTurns={quarterTurns} />;
@@ -19,8 +19,7 @@ it('anchors a fixed-size badge to the fitted page while panning, zooming and rot
   expect(dimensions()).toEqual({ width, height });
   act(() => view.update(render(1)));
   expect(dimensions()).toEqual({ width: height, height: width });
-  expect(view.root.findByType('img').props.style.transform).toBe('translate(32px, -16px) scale(2) rotate(-90deg)');
-  expect(view.root.findByProps({ className: 'flip-label-layer' }).props.style.transform).toBe('translate(32px, -16px) scale(2)');
+  expect(view.root.findByType('img').props.style.transform).toBe('rotate(-90deg)');
   expect(view.root.findByProps({ className: 'comic-page-labels' }).props.style.transform).toBe('scale(0.5)');
   act(() => view.unmount());
 });

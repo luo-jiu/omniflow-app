@@ -20,7 +20,7 @@ it('reads existing archive preferences and keeps an ordinary gallery grid indepe
   let scale: number;
   function Cards({ viewerKind, detail }: { viewerKind: CardGridZoomOptions['viewerKind']; detail?: boolean }) {
     scale = useCardGridZoom({ active: true, accountScope: 'user:7', libraryId: 42, folderNodeId: 77, viewerKind },
-      detail ? null : 'grid', capture);
+      detail ? null : 'grid', capture).scale;
     return null;
   }
 

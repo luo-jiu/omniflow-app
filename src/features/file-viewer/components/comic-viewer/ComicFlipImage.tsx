@@ -6,16 +6,13 @@ interface ComicFlipImageProps {
   nodeId: number;
   src: string;
   name: string;
-  offsetX: number;
-  offsetY: number;
   zoom: number;
   quarterTurns: number;
   labels?: readonly FileLabelBadge[];
 }
 
-export function ComicFlipImage({ nodeId, src, name, offsetX, offsetY, zoom, quarterTurns, labels }: ComicFlipImageProps) {
+export function ComicFlipImage({ nodeId, src, name, zoom, quarterTurns, labels }: ComicFlipImageProps) {
   const [ratio, setRatio] = useState(0);
-  const panAndZoom = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
 
   // The image fills the panel with object-fit: contain. The centered overlay
   // follows its painted rectangle, swapping width and height on quarter turns.
@@ -35,10 +32,10 @@ export function ComicFlipImage({ nodeId, src, name, offsetX, offsetY, zoom, quar
         const { naturalWidth, naturalHeight } = event.currentTarget;
         if (naturalWidth > 0 && naturalHeight > 0) setRatio(naturalWidth / naturalHeight);
       }}
-      style={{ transform: `${panAndZoom} rotate(${-90 * quarterTurns}deg)` }}
+      style={{ transform: `rotate(${-90 * quarterTurns}deg)` }}
     />
     {ratio > 0 && Boolean(labels?.length) && (
-      <span className="flip-label-layer" style={{ transform: panAndZoom }}>
+      <span className="flip-label-layer">
         <span className="flip-label-page" style={{
           width: sideways ? fittedHeight : fittedWidth,
           height: sideways ? fittedWidth : fittedHeight,
