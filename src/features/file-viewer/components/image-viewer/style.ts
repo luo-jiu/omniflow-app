@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { imageCropToolbarStyles } from '../image-crop-overlay/style';
 
 export const ImageViewerWrapper = styled.div`
   width: 100%;
@@ -75,55 +76,6 @@ export const ImageViewerWrapper = styled.div`
     white-space: nowrap;
   }
 
-  /* 悬浮功能栏：居中、透明玻璃效果 */
-  .viewer-floating-bar {
-    position: absolute;
-    bottom: 32px;
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 10px 20px;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    
-    background: var(--semi-color-bg-3);
-    /* 玻璃拟态效果 */
-    backdrop-filter: blur(16px) saturate(180%);
-    -webkit-backdrop-filter: blur(16px) saturate(180%);
-    background-color: rgba(var(--semi-grey-9), 0.7); /* 半透明背景 */
-    
-    border: 1px solid var(--semi-color-border);
-    border-radius: 24px;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
-    z-index: 100;
-    
-    /* 默认半透明，悬浮时更清晰 */
-    opacity: 0.85;
-    transition: all 0.3s ease;
-    
-    &:hover {
-      opacity: 1;
-      transform: translateX(-50%) translateY(-2px);
-      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
-    }
-  }
-
-  .info-tag {
-    font-size: 13px;
-    font-weight: 500;
-    color: #fff;
-    white-space: nowrap;
-    text-shadow: 0 1px 2px rgba(0,0,0,0.2);
-  }
-
-  .scale-tag {
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.7);
-    background: rgba(255, 255, 255, 0.15);
-    padding: 2px 8px;
-    border-radius: 10px;
-  }
-
   .image-crop-layer {
     position: absolute;
     inset: 0;
@@ -132,45 +84,7 @@ export const ImageViewerWrapper = styled.div`
     cursor: default;
   }
 
-  .image-crop-toolbar {
-    position: absolute;
-    top: 16px;
-    left: 50%;
-    z-index: 4;
-    min-height: 38px;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 5px 6px 5px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 8px;
-    background: rgba(17, 24, 39, 0.78);
-    color: #fff;
-    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.28);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    transform: translateX(-50%);
-  }
-
-  .image-crop-title,
-  .image-crop-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .image-crop-title {
-    font-size: 12px;
-    font-weight: 650;
-    white-space: nowrap;
-  }
-
-  .image-crop-action.semi-button {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border-radius: 6px;
-  }
+  ${imageCropToolbarStyles}
 
   .image-crop-dim {
     position: absolute;

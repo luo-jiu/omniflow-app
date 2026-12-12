@@ -2,13 +2,16 @@ import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Modal, Spin, Toast, Tooltip } from '@douyinfe/semi-ui';
+import { Button, Modal, Toast, Tooltip } from '@douyinfe/semi-ui';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
-import { useFileLabelMenuItems, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { useImageFileLabelMenu, usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import { CardFileLabelDots } from '@/features/file-labels/components/FileLabelDots';
+import { ImageCornerLabels } from '../ImageCornerLabels';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import ViewerResetButton from '@/components/ui/viewer-reset-button';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuAction } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { GalleryViewerWrapper } from './style';
 import { retainGalleryThumbnail } from './gallery-thumbnail-retention';
 import { useImageThumbnails } from '@/features/file-viewer/hooks/use-image-thumbnails';
@@ -23,9 +26,8 @@ import ImageCropOverlay from '../image-crop-overlay';
 import {
   batchGetFileLinks,
   getChildrenByNodeId,
-  getFileLink,
 } from '@/features/file-explorer/services/file.api';
-import { downloadUrlToDesktopPath, pickDownloadDirectoryFromDesktop } from '@/features/file-explorer/services/desktop-download.api';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
 import {
@@ -95,18 +97,8 @@ interface VideoRuntimeState {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
-}
-
-interface GalleryMetadataRow {
-  label: string;
-  value: string;
-}
-
-interface GalleryImagePreview {
-  metadataRows: GalleryMetadataRow[];
-  originalSize?: number;
-  previewUrl: string;
-  previewPath?: string;
+  width?: number;
+  height?: number;
 }
 
 interface ImageLoadAttempt {
@@ -115,7 +107,6 @@ interface ImageLoadAttempt {
 }
 
 type ViewerZoomShortcutAction = 'zoom-in' | 'zoom-out' | 'reset';
-type ExifValue = string | number | number[] | undefined;
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif', 'heic', 'heif', 'heics', 'heifs']);
 const VIDEO_EXTENSIONS = new Set([
@@ -148,43 +139,6 @@ const GRID_HORIZONTAL_PADDING = 48;
 const GALLERY_LINK_EXPIRY_MINUTES = 240;
 const IMAGE_ZOOM_MIN = 0.2;
 const IMAGE_ZOOM_MAX = 6;
-const TIFF_TYPE_BYTE = 1;
-const TIFF_TYPE_ASCII = 2;
-const TIFF_TYPE_SHORT = 3;
-const TIFF_TYPE_LONG = 4;
-const TIFF_TYPE_RATIONAL = 5;
-const TIFF_TYPE_UNDEFINED = 7;
-const TIFF_TYPE_SLONG = 9;
-const TIFF_TYPE_SRATIONAL = 10;
-const TIFF_TYPE_BYTES: Record<number, number> = {
-  [TIFF_TYPE_BYTE]: 1,
-  [TIFF_TYPE_ASCII]: 1,
-  [TIFF_TYPE_SHORT]: 2,
-  [TIFF_TYPE_LONG]: 4,
-  [TIFF_TYPE_RATIONAL]: 8,
-  [TIFF_TYPE_UNDEFINED]: 1,
-  [TIFF_TYPE_SLONG]: 4,
-  [TIFF_TYPE_SRATIONAL]: 8,
-};
-const EXIF_TAGS: Record<number, string> = {
-  0x010f: '相机品牌',
-  0x0110: '相机型号',
-  0x0112: '方向',
-  0x0131: '软件',
-  0x0132: '修改时间',
-  0x829a: '曝光时间',
-  0x829d: '光圈',
-  0x8827: 'ISO',
-  0x9003: '拍摄时间',
-  0x9004: '数字化时间',
-  0x9209: '闪光灯',
-  0x920a: '焦距',
-  0xa002: '原始宽度',
-  0xa003: '原始高度',
-};
-const EXIF_POINTER_TAG = 0x8769;
-const GPS_POINTER_TAG = 0x8825;
-
 function pushLimitedId(prev: Set<number>, id: number, limit: number): Set<number> {
   const next = new Set(prev);
   if (next.has(id)) {
@@ -257,206 +211,6 @@ function formatTime(value: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
-function formatBytes(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '未知';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let next = value;
-  let unitIndex = 0;
-  while (next >= 1024 && unitIndex < units.length - 1) {
-    next /= 1024;
-    unitIndex += 1;
-  }
-  return `${next >= 10 || unitIndex === 0 ? next.toFixed(0) : next.toFixed(1)} ${units[unitIndex]}`;
-}
-
-function formatExifDate(value?: ExifValue): string | null {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  const matches = /^(\d{4}):(\d{2}):(\d{2})\s+(\d{2}):(\d{2}):(\d{2})$/.exec(raw);
-  if (!matches) return raw || null;
-  return `${matches[1]}-${matches[2]}-${matches[3]} ${matches[4]}:${matches[5]}:${matches[6]}`;
-}
-
-function formatExifValue(value: ExifValue): string | null {
-  if (value === undefined) return null;
-  if (typeof value === 'string') return value.trim() || null;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    return Number.isInteger(value) ? String(value) : value.toFixed(4).replace(/\.?0+$/, '');
-  }
-  if (Array.isArray(value)) {
-    return value
-      .map(item => formatExifValue(item))
-      .filter((item): item is string => Boolean(item))
-      .join(', ') || null;
-  }
-  return null;
-}
-
-function formatCoordinate(value: number): string {
-  const direction = value >= 0 ? '' : '-';
-  return `${direction}${Math.abs(value).toFixed(6)}°`;
-}
-
-function readAscii(dataView: DataView, offset: number, count: number): string {
-  const chars: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const code = dataView.getUint8(offset + index);
-    if (code === 0) break;
-    chars.push(String.fromCharCode(code));
-  }
-  return chars.join('').trim();
-}
-
-function readExifNumber(dataView: DataView, offset: number, type: number, littleEndian: boolean): number {
-  if (type === TIFF_TYPE_BYTE || type === TIFF_TYPE_UNDEFINED) return dataView.getUint8(offset);
-  if (type === TIFF_TYPE_SHORT) return dataView.getUint16(offset, littleEndian);
-  if (type === TIFF_TYPE_LONG) return dataView.getUint32(offset, littleEndian);
-  if (type === TIFF_TYPE_SLONG) return dataView.getInt32(offset, littleEndian);
-  if (type === TIFF_TYPE_RATIONAL || type === TIFF_TYPE_SRATIONAL) {
-    const numerator = type === TIFF_TYPE_SRATIONAL
-      ? dataView.getInt32(offset, littleEndian)
-      : dataView.getUint32(offset, littleEndian);
-    const denominator = type === TIFF_TYPE_SRATIONAL
-      ? dataView.getInt32(offset + 4, littleEndian)
-      : dataView.getUint32(offset + 4, littleEndian);
-    return denominator ? numerator / denominator : 0;
-  }
-  return 0;
-}
-
-function readExifValue(
-  dataView: DataView,
-  tiffOffset: number,
-  valueOffset: number,
-  type: number,
-  count: number,
-  littleEndian: boolean,
-): ExifValue {
-  const bytesPerItem = TIFF_TYPE_BYTES[type];
-  if (!bytesPerItem || count <= 0) return undefined;
-  const byteLength = bytesPerItem * count;
-  const inlineOffset = valueOffset + 8;
-  const dataOffset = byteLength <= 4
-    ? inlineOffset
-    : tiffOffset + dataView.getUint32(valueOffset + 8, littleEndian);
-  if (dataOffset < 0 || dataOffset + byteLength > dataView.byteLength) return undefined;
-  if (type === TIFF_TYPE_ASCII) return readAscii(dataView, dataOffset, count);
-  const values = Array.from({ length: count }, (_, index) => (
-    readExifNumber(dataView, dataOffset + index * bytesPerItem, type, littleEndian)
-  ));
-  return count === 1 ? values[0] : values;
-}
-
-function readIfd(
-  dataView: DataView,
-  tiffOffset: number,
-  ifdOffset: number,
-  littleEndian: boolean,
-): { values: Map<number, ExifValue>; exifPointer?: number; gpsPointer?: number } {
-  const values = new Map<number, ExifValue>();
-  let exifPointer: number | undefined;
-  let gpsPointer: number | undefined;
-  const absoluteOffset = tiffOffset + ifdOffset;
-  if (absoluteOffset < 0 || absoluteOffset + 2 > dataView.byteLength) return { values };
-  const entryCount = dataView.getUint16(absoluteOffset, littleEndian);
-  for (let index = 0; index < entryCount; index += 1) {
-    const entryOffset = absoluteOffset + 2 + index * 12;
-    if (entryOffset + 12 > dataView.byteLength) break;
-    const tag = dataView.getUint16(entryOffset, littleEndian);
-    const type = dataView.getUint16(entryOffset + 2, littleEndian);
-    const count = dataView.getUint32(entryOffset + 4, littleEndian);
-    const value = readExifValue(dataView, tiffOffset, entryOffset, type, count, littleEndian);
-    if (tag === EXIF_POINTER_TAG && typeof value === 'number') {
-      exifPointer = value;
-      continue;
-    }
-    if (tag === GPS_POINTER_TAG && typeof value === 'number') {
-      gpsPointer = value;
-      continue;
-    }
-    values.set(tag, value);
-  }
-  return { values, exifPointer, gpsPointer };
-}
-
-function resolveGpsCoordinate(values: Map<number, ExifValue>, refTag: number, valueTag: number): number | null {
-  const ref = formatExifValue(values.get(refTag));
-  const rawValue = values.get(valueTag);
-  if (!ref || !Array.isArray(rawValue) || rawValue.length < 3) return null;
-  const degrees = Number(rawValue[0]);
-  const minutes = Number(rawValue[1]);
-  const seconds = Number(rawValue[2]);
-  if (![degrees, minutes, seconds].every(Number.isFinite)) return null;
-  const sign = ref === 'S' || ref === 'W' ? -1 : 1;
-  return sign * (degrees + minutes / 60 + seconds / 3600);
-}
-
-function findExifTiffOffset(buffer: ArrayBuffer): number | null {
-  const dataView = new DataView(buffer);
-  if (dataView.byteLength < 12 || dataView.getUint16(0) !== 0xffd8) return null;
-  let offset = 2;
-  while (offset + 4 < dataView.byteLength) {
-    if (dataView.getUint8(offset) !== 0xff) return null;
-    const marker = dataView.getUint8(offset + 1);
-    const segmentLength = dataView.getUint16(offset + 2);
-    const segmentStart = offset + 4;
-    if (marker === 0xe1 && segmentStart + 6 < dataView.byteLength) {
-      const header = readAscii(dataView, segmentStart, 6);
-      if (header === 'Exif') return segmentStart + 6;
-    }
-    offset += 2 + segmentLength;
-  }
-  return null;
-}
-
-function parseExifRows(buffer: ArrayBuffer): GalleryMetadataRow[] {
-  const tiffOffset = findExifTiffOffset(buffer);
-  if (tiffOffset === null) return [];
-  const dataView = new DataView(buffer);
-  const byteOrder = readAscii(dataView, tiffOffset, 2);
-  const littleEndian = byteOrder === 'II';
-  if (!littleEndian && byteOrder !== 'MM') return [];
-  if (dataView.getUint16(tiffOffset + 2, littleEndian) !== 42) return [];
-  const firstIfdOffset = dataView.getUint32(tiffOffset + 4, littleEndian);
-  const primary = readIfd(dataView, tiffOffset, firstIfdOffset, littleEndian);
-  const exif = primary.exifPointer ? readIfd(dataView, tiffOffset, primary.exifPointer, littleEndian) : null;
-  const gps = primary.gpsPointer ? readIfd(dataView, tiffOffset, primary.gpsPointer, littleEndian) : null;
-  const merged = new Map<number, ExifValue>(primary.values);
-  exif?.values.forEach((value, tag) => merged.set(tag, value));
-  const rows: GalleryMetadataRow[] = [];
-  const captureTime = formatExifDate(merged.get(0x9003)) || formatExifDate(merged.get(0x0132));
-  if (captureTime) rows.push({ label: '拍摄时间', value: captureTime });
-  const latitude = gps ? resolveGpsCoordinate(gps.values, 0x0001, 0x0002) : null;
-  const longitude = gps ? resolveGpsCoordinate(gps.values, 0x0003, 0x0004) : null;
-  if (latitude !== null && longitude !== null) {
-    rows.push({ label: '定位', value: `${formatCoordinate(latitude)}, ${formatCoordinate(longitude)}` });
-  }
-  Object.entries(EXIF_TAGS).forEach(([tagKey, label]) => {
-    const tag = Number(tagKey);
-    if (tag === 0x9003 || tag === 0x0132) return;
-    const value = formatExifValue(merged.get(tag));
-    if (value) rows.push({ label, value });
-  });
-  return rows;
-}
-
-function readImageSize(url: string): Promise<GalleryMetadataRow[]> {
-  return new Promise((resolve) => {
-    if (!url) {
-      resolve([]);
-      return;
-    }
-    const image = new Image();
-    image.onload = () => {
-      resolve([
-        { label: '尺寸', value: `${image.naturalWidth} × ${image.naturalHeight}` },
-      ]);
-    };
-    image.onerror = () => resolve([]);
-    image.src = url;
-  });
-}
-
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
@@ -491,7 +245,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const title = useMemo(() => normalizeGalleryTitle(fileName), [fileName]);
   const galleryScopeKey = JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]);
   const [items, setItems] = useState<GalleryMediaItem[]>([]);
-  const imageCount = useMemo(() => items.reduce((count, item) => count + Number(item.kind === 'image'), 0), [items]);
   const [linkMap, setLinkMap] = useState<Map<number, string>>(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -515,11 +268,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     duration: 0,
   });
   const [metadataVisible, setMetadataVisible] = useState(false);
-  const [metadataLoading, setMetadataLoading] = useState(false);
-  const [metadataRows, setMetadataRows] = useState<GalleryMetadataRow[]>([]);
-  const [metadataError, setMetadataError] = useState<string | null>(null);
-  const [imagePreviewMap, setImagePreviewMap] = useState<Map<number, GalleryImagePreview>>(() => new Map());
-  const [imagePreviewErrorMap, setImagePreviewErrorMap] = useState<Map<number, string>>(() => new Map());
+  const [imagePreviewMap, setImagePreviewMap] = useState<Map<number, string>>(() => new Map());
   const [keptImageIds, setKeptImageIds] = useState<Set<number>>(() => new Set());
   const [gridScrollTop, setGridScrollTop] = useState(0);
   const [gridViewportHeight, setGridViewportHeight] = useState(0);
@@ -528,13 +277,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const imageLoadAttemptsRef = useRef(imageLoadAttempts);
   const requestedLinkIdsRef = useRef<Set<number>>(new Set());
   const linkMapRef = useRef<Map<number, string>>(new Map());
-  const imagePreviewMapRef = useRef<Map<number, GalleryImagePreview>>(new Map());
+  const imagePreviewMapRef = useRef<Map<number, string>>(new Map());
   const requestedImagePreviewIdsRef = useRef<Set<number>>(new Set());
   const requestedImagePreviewGenerationsRef = useRef<Map<number, number>>(new Map());
   const mountedRef = useRef(false);
   const previewGenerationRef = useRef(0);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
-  const { containerRef: labelViewportRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active && activeIndex === null);
+  const activeItem = activeIndex === null ? null : items[activeIndex] ?? null;
+  const activeImageId = activeItem?.kind === 'image' ? activeItem.id : undefined;
+  const { containerRef: labelViewportRef, badgesByNode } = useViewerFileLabelBadges(
+    libraryId, active && (activeIndex === null || activeImageId !== undefined), activeImageId,
+  );
   const setGridScrollRef = useCallback((element: HTMLDivElement | null) => {
     gridScrollRef.current = element;
     labelViewportRef(element);
@@ -567,22 +320,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     resourceNodeId: number | null;
     snapshot: GalleryViewerSessionSnapshot;
   } | null>(null);
-  const activeItem = activeIndex === null ? null : items[activeIndex] ?? null;
   const activeImageAttempt = activeItem?.kind === 'image' ? imageLoadAttempts.get(activeItem.id) : undefined;
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, activeItem?.id ?? folderNodeId, libraryId, reloadToken);
-  const fileLabelMenuItems = useFileLabelMenuItems();
+  const download = useLibraryDownload(active, libraryId, activeItem?.id ?? folderNodeId, reloadToken);
+  const withFileLabels = useImageFileLabelMenu(libraryId);
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
-  const activeImageId = activeItem?.kind === 'image' ? activeItem.id : undefined;
-  useEffect(() => {
-    if (active && activeImageId !== undefined) prefetchFileLabels(activeImageId);
-  }, [active, activeImageId, prefetchFileLabels]);
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const activeUrl = activeItem ? linkMap.get(activeItem.id) || '' : '';
-  const activeImagePreview = activeItem ? imagePreviewMap.get(activeItem.id) || null : null;
   const activeImageUnavailable = activeImageAttempt?.status === 'failed' || activeImageAttempt?.status === 'requesting';
   const activeDisplayUrl = activeImageUnavailable ? ''
-    : isHeicMediaItem(activeItem) ? activeImagePreview?.previewUrl || '' : activeUrl;
+    : activeItem && isHeicMediaItem(activeItem) ? imagePreviewMap.get(activeItem.id) || '' : activeUrl;
   const activeVideoKey = activeItem?.kind === 'video'
     ? `gallery-video:${tabId}:${activeItem.id}`
     : null;
@@ -780,7 +528,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     item: GalleryMediaItem,
     sourceUrl: string,
     recovering = false,
-  ): Promise<GalleryImagePreview | null> => {
+  ): Promise<string | null> => {
     if (!libraryId || !isHeicMediaItem(item) || !sourceUrl) return null;
     const existing = imagePreviewMapRef.current.get(item.id);
     if (existing) return existing;
@@ -810,30 +558,12 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         throw new Error(result?.error || '生成 HEIC 预览失败');
       }
       if (!isPreviewGenerationCurrent(requestGeneration)) return null;
-      const preview: GalleryImagePreview = {
-        metadataRows: Array.isArray(result.metadataRows) ? result.metadataRows : [],
-        originalSize: result.originalSize,
-        previewUrl: nextPreviewUrl,
-        previewPath: result.previewPath,
-      };
-      const nextPreviews = new Map(imagePreviewMapRef.current).set(item.id, preview);
+      const nextPreviews = new Map(imagePreviewMapRef.current).set(item.id, nextPreviewUrl);
       imagePreviewMapRef.current = nextPreviews;
       setImagePreviewMap(nextPreviews);
-      setImagePreviewErrorMap((prev) => {
-        if (!prev.has(item.id)) return prev;
-        const next = new Map(prev);
-        next.delete(item.id);
-        return next;
-      });
-      return preview;
-    } catch (previewError: any) {
+      return nextPreviewUrl;
+    } catch (previewError) {
       if (!isPreviewGenerationCurrent(requestGeneration)) return null;
-      const message = previewError?.message || '生成 HEIC 预览失败';
-      setImagePreviewErrorMap((prev) => {
-        const next = new Map(prev);
-        next.set(item.id, message);
-        return next;
-      });
       if (!recovering) recordImageAttempt(item.id, { revision: attempt?.revision ?? 0, status: 'failed' });
       runtimeLogger.warn('生成 HEIC 预览失败:', previewError);
       return null;
@@ -967,7 +697,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       return false;
     }
     const currentUrl = isHeicMediaItem(item)
-      ? imagePreviewMapRef.current.get(item.id)?.previewUrl
+      ? imagePreviewMapRef.current.get(item.id)
       : linkMapRef.current.get(item.id);
     return currentUrl === url;
   };
@@ -1017,7 +747,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       requestedLinkIdsRef.current.clear();
       imagePreviewMapRef.current = new Map();
       setImagePreviewMap(new Map());
-      setImagePreviewErrorMap(new Map());
       requestedImagePreviewIdsRef.current.clear();
       requestedImagePreviewGenerationsRef.current.clear();
       setKeptImageIds(new Set());
@@ -1197,88 +926,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     }
   }, []);
 
-  useEffect(() => {
-    if (!metadataVisible || !activeItem) return;
-    let cancelled = false;
-    const metadataItem = activeItem;
-    async function loadMetadata() {
-      setMetadataLoading(true);
-      setMetadataError(null);
-      const baseRows: GalleryMetadataRow[] = [
-        { label: '类型', value: metadataItem.kind === 'image' ? '图片' : '视频' },
-        { label: '节点 ID', value: String(metadataItem.id) },
-      ];
-      if (metadataItem.ext) baseRows.push({ label: '扩展名', value: normalizeExt(metadataItem.ext).toUpperCase() });
-      if (metadataItem.mimeType) baseRows.push({ label: 'MIME', value: metadataItem.mimeType });
-
-      try {
-        if (metadataItem.kind === 'video') {
-          const video = videoRef.current;
-          const rows = [...baseRows];
-          if (video && video.videoWidth > 0 && video.videoHeight > 0) {
-            rows.push({ label: '尺寸', value: `${video.videoWidth} × ${video.videoHeight}` });
-          }
-          if (videoState.duration > 0) {
-            rows.push({ label: '时长', value: formatTime(videoState.duration) });
-          }
-          if (!cancelled) {
-            setMetadataRows(rows);
-            setMetadataError(null);
-          }
-          return;
-        }
-
-        if (isHeicMediaItem(metadataItem)) {
-          const preview = activeImagePreview || await prepareHeicPreview(metadataItem, activeUrl);
-          const rows = [...baseRows];
-          if (preview?.originalSize) rows.push({ label: '文件大小', value: formatBytes(preview.originalSize) });
-          rows.push(...(preview?.metadataRows ?? []));
-          if (!cancelled) {
-            setMetadataRows(rows);
-            setMetadataError(preview?.metadataRows?.length ? null : (imagePreviewErrorMap.get(metadataItem.id) || '未发现可读 HEIC 信息'));
-          }
-          return;
-        }
-
-        const [sizeRows, response] = await Promise.all([
-          readImageSize(activeDisplayUrl),
-          activeUrl ? fetch(activeUrl) : Promise.resolve(null),
-        ]);
-        const rows = [...baseRows, ...sizeRows];
-        let exifRows: GalleryMetadataRow[] = [];
-        if (response) {
-          const contentLength = Number(response.headers.get('content-length'));
-          if (Number.isFinite(contentLength) && contentLength > 0) {
-            rows.push({ label: '文件大小', value: formatBytes(contentLength) });
-          }
-          const buffer = await response.arrayBuffer();
-          if (!Number.isFinite(contentLength) || contentLength <= 0) {
-            rows.push({ label: '文件大小', value: formatBytes(buffer.byteLength) });
-          }
-          exifRows = parseExifRows(buffer);
-        }
-        if (!cancelled) {
-          setMetadataRows([...rows, ...exifRows]);
-          setMetadataError(exifRows.length === 0 ? '未发现可读 EXIF 信息' : null);
-        }
-      } catch (loadError) {
-        runtimeLogger.warn('读取图集媒体详情失败:', loadError);
-        if (!cancelled) {
-          setMetadataRows(baseRows);
-          setMetadataError('无法读取图片底层信息');
-        }
-      } finally {
-        if (!cancelled) {
-          setMetadataLoading(false);
-        }
-      }
-    }
-    void loadMetadata();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeDisplayUrl, activeImagePreview, activeItem, activeUrl, imagePreviewErrorMap, metadataVisible, prepareHeicPreview, videoState.duration]);
-
   const galleryCoverId = activeVideoKey ? items.find(item => item.kind === 'image')?.id : undefined;
   const playGalleryVideo = useRef<number | null>(null);
 
@@ -1317,6 +964,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         isPlaying: !video.paused && !video.ended,
         currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
         duration: Number.isFinite(video.duration) ? video.duration : 0,
+        width: video.videoWidth,
+        height: video.videoHeight,
       });
     };
     video.addEventListener('play', sync);
@@ -1347,6 +996,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const releaseCurrentVideoIfNeeded = useCallback((nextItemId?: number) => {
     if (activeItem?.kind === 'video' && activeItem.id !== nextItemId) {
       floatingVideoService.releaseForTab(tabId);
+      setMetadataVisible(false);
       setVideoState({ isPlaying: false, currentTime: 0, duration: 0 });
     }
   }, [activeItem, tabId]);
@@ -1513,7 +1163,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     zoomRef: imageZoomRef,
     offsetRef: imageOffsetRef,
     active: active && !loading && !error && activeItem?.kind === 'image',
-    blocked: cropMode || cropApplying || metadataVisible || Boolean(fallback),
+    blocked: cropMode || cropApplying || Boolean(fallback),
     rotateSteps: imageRotateSteps,
     minZoom: IMAGE_ZOOM_MIN,
     maxZoom: IMAGE_ZOOM_MAX,
@@ -1566,9 +1216,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
 
   const openMediaContextMenu = useCallback((event: React.MouseEvent, item: GalleryMediaItem, fromDetail: boolean) => {
     if (libraryId === null) return;
-    const menuItems: ViewerMenuItem[] = [];
+    const primary: ViewerMenuAction[] = [];
     if (!fromDetail) {
-      menuItems.push(
+      primary.push(
         {
           key: 'preview', label: t('viewer.gallery.preview'), actionIcon: 'open',
           onClick: () => {
@@ -1576,56 +1226,29 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             if (index !== -1) openDetail(index);
           },
         },
-        { key: 'preview-divider', type: 'divider' },
       );
     } else if (item.kind === 'image') {
       const canCrop = Boolean(activeDisplayUrl)
         && imageRotateSteps === 0
         && imageNaturalSize.width > 0 && imageNaturalSize.height > 0
         && isCropBoundsUsable(getDisplayedImageBounds(imageStageRef.current, detailImageRef.current));
-      menuItems.push(
+      primary.push(
         { key: 'reset-view', label: t('viewer.image.reset'), actionIcon: 'reset-view', onClick: resetImageView },
         { key: 'rotate-right', label: t('viewer.gallery.rotateRight'), actionIcon: 'rotate-right', onClick: rotateImage },
         { key: 'crop', label: t('viewer.image.cropCopy'), actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
-        { key: 'image-tools-divider', type: 'divider' },
       );
     }
-    menuItems.push(
-      {
-        key: 'download', label: t('viewer.gallery.downloadOriginal'), actionIcon: 'download',
-        onClick: async () => {
-          const generation = previewGenerationRef.current;
-          const isCurrent = () => activeRef.current && isPreviewGenerationCurrent(generation);
-          try {
-            const directory = await pickDownloadDirectoryFromDesktop();
-            if (directory.canceled || !directory.directoryPath || !isCurrent()) return;
-            const url = await getFileLink(item.id, libraryId);
-            if (!isCurrent()) return;
-            if (!url) {
-              Toast.error(translate('media.download.fileLinkMissing'));
-              return;
-            }
-            await downloadUrlToDesktopPath(url, directory.directoryPath, item.title);
-            if (isCurrent()) Toast.success(translate('files.feedback.downloaded', { name: item.title }));
-          } catch (error) {
-            if (!isCurrent()) return;
-            runtimeLogger.error('下载图集原文件失败:', error);
-            Toast.error(localizeApiError(error, translate, translate('media.download.failed')));
-          }
-        },
+    const menu = buildViewerNodeMenu(t, {
+      primary,
+      properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: item.id, label: item.title }); } },
+      locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: item.id }) },
+      download: () => {
+        const generation = previewGenerationRef.current;
+        return download({ id: item.id, type: 'file', name: item.title }, () => isPreviewGenerationCurrent(generation));
       },
-      {
-        key: 'locate-in-tree', label: t('media.menu.locate'), actionIcon: 'locate-in-tree',
-        onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: item.id }),
-      },
-      {
-        key: 'props', label: t('files.menu.properties'), actionIcon: 'props',
-        onClick: async () => { await showNodeProperties({ id: item.id, label: item.title }); },
-      },
-      ...(!fromDetail || item.kind === 'image' ? fileLabelMenuItems(libraryId, item.id, item.title) : []),
-    );
-    openMenu(event, menuItems);
-  }, [activeDisplayUrl, enterCropMode, fileLabelMenuItems, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties, t, translate]);
+    });
+    openMenu(event, !fromDetail || item.kind === 'image' ? withFileLabels(menu, item.id, item.title) : menu);
+  }, [activeDisplayUrl, download, enterCropMode, withFileLabels, imageNaturalSize, imageRotateSteps, isPreviewGenerationCurrent, libraryId, openDetail, openMenu, resetImageView, rotateImage, showNodeProperties, t]);
 
   const applyCrop = useCallback(async () => {
     if (cropApplying || !activeItem || activeItem.kind !== 'image' || !activeDisplayUrl || !cropSelection || !folderNodeId || !libraryId) {
@@ -1689,7 +1312,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     const status = imageLoadAttempts.get(item.id)?.status;
     if (status === 'failed' || status === 'requesting') return '';
     if (isHeicMediaItem(item)) {
-      return imagePreviewMap.get(item.id)?.previewUrl || '';
+      return imagePreviewMap.get(item.id) || '';
     }
     return linkMap.get(item.id) || '';
   }, [imageLoadAttempts, imagePreviewMap, linkMap]);
@@ -1776,14 +1399,6 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       </div>
     );
   };
-
-  const renderResetView = (onClick: () => void) => (
-    <Tooltip content={t('viewer.image.reset')} position="top">
-      <button type="button" className="gallery-tool-button" onClick={onClick} aria-label={t('viewer.image.reset')}>
-        <OutlineIcon name="reset-view" variant="rounded" inheritColor />
-      </button>
-    </Tooltip>
-  );
 
   const renderGrid = () => (
     <div className="gallery-grid-wrap">
@@ -1879,14 +1494,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           </div>
         </div>
       )}
-      <footer className="gallery-footer">
-        <span className="gallery-title" title={title}>{title}</span>
-        <div className="gallery-counts" role="group" aria-label="图集数量">
-          <span>{imageCount} 张图片</span>
-          <span>{items.length - imageCount} 个视频</span>
-        </div>
-        {items.length > 0 && gridZoomScale !== 1 && renderResetView(resetGridZoom)}
-      </footer>
+      {items.length > 0 && gridZoomScale !== 1 && <ViewerResetButton onClick={resetGridZoom} />}
     </div>
   );
 
@@ -1894,6 +1502,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     ? t('viewer.gallery.retryImage', { name: activeItem.title })
     : undefined;
 
+  const showImageReset = !cropMode && isImageViewTransformed(imageZoom, imageOffset, imageRotateSteps);
   const renderImageDetail = (item: GalleryMediaItem) => (
     <div
       ref={imageStageRef}
@@ -1945,8 +1554,20 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           <OutlineIcon name="refresh" inheritColor />
         </button>
       ) : null}
+      {activeDisplayUrl && !cropMode && (
+        <ImageCornerLabels
+          key={`labels:${item.id}:${activeImageAttempt?.revision ?? 0}`}
+          tags={badgesByNode.get(item.id)}
+          stageRef={imageStageRef}
+          imageRef={detailImageRef}
+          zoom={imageZoom}
+          offset={imageOffset}
+          rotateSteps={imageRotateSteps}
+        />
+      )}
       {cropMode ? (
         <ImageCropOverlay
+          actions={{ onApply: applyCrop, onCancel: cancelCropMode }}
           applying={cropApplying}
           bounds={cropBounds}
           selection={cropSelection}
@@ -1982,13 +1603,23 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
           onChange={handleSeek}
         />
         <span className="video-time">{formatTime(videoState.duration)}</span>
+        <Tooltip content={t('viewer.gallery.mediaDetails')} position="top">
+          <button
+            type="button"
+            className="gallery-tool-button"
+            onClick={() => setMetadataVisible(true)}
+            aria-label={t('viewer.gallery.mediaDetails')}
+          >
+            <OutlineIcon name="info" variant="rounded" inheritColor />
+          </button>
+        </Tooltip>
       </div>
     </div>
   );
 
-  const renderMetadataModal = () => (
+  const renderVideoMetadataModal = (item: GalleryMediaItem) => (
     <Modal
-      title="媒体详情"
+      title={t('viewer.gallery.mediaDetails')}
       visible={metadataVisible}
       onCancel={() => setMetadataVisible(false)}
       footer={null}
@@ -1997,31 +1628,23 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       maskClosable
       getPopupContainer={() => detailRootRef.current ?? document.body}
     >
-      {metadataLoading ? (
-        <div className="gallery-metadata-loading">
-          <Spin tip="正在读取详情..." />
-        </div>
-      ) : (
-        <div className="gallery-metadata-body">
-          {metadataRows.length > 0 ? (
-            <dl className="gallery-metadata-list">
-              {metadataRows.map(row => (
-                <React.Fragment key={`${row.label}:${row.value}`}>
-                  <dt>{row.label}</dt>
-                  <dd>{row.value}</dd>
-                </React.Fragment>
-              ))}
-            </dl>
-          ) : null}
-          {metadataError ? <div className="gallery-metadata-note">{metadataError}</div> : null}
-        </div>
-      )}
+      <div className="gallery-metadata-body">
+        <dl className="gallery-metadata-list">
+          <dt>{t('viewer.gallery.type')}</dt><dd>{t('viewer.kind.video')}</dd>
+          <dt>{t('viewer.gallery.nodeId')}</dt><dd>{item.id}</dd>
+          {item.ext && <><dt>{t('viewer.gallery.extension')}</dt><dd>{normalizeExt(item.ext).toUpperCase()}</dd></>}
+          {item.mimeType && <><dt>{t('files.properties.mime')}</dt><dd>{item.mimeType}</dd></>}
+          {Boolean(videoState.width && videoState.height) && (
+            <><dt>{t('viewer.gallery.dimensions')}</dt><dd>{videoState.width} × {videoState.height}</dd></>
+          )}
+          {videoState.duration > 0 && <><dt>{t('viewer.gallery.duration')}</dt><dd>{formatTime(videoState.duration)}</dd></>}
+        </dl>
+      </div>
     </Modal>
   );
 
   const renderDetail = () => {
     if (!activeItem || activeIndex === null) return null;
-    const zoomText = `${Math.round(imageZoom * 100)}%`;
     return (
       <div className="gallery-detail" ref={detailRootRef} data-cropping={cropMode || undefined}>
         <div className="gallery-media-viewport">
@@ -2045,86 +1668,21 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             <OutlineIcon name="chevron-right" inheritColor />
           </button>
         </div>
-        <footer className="gallery-footer gallery-detail-footer" aria-label={t('viewer.gallery.toolbar')}>
-          {cropMode ? (
-            <div className="gallery-detail-navigation gallery-crop-label">
-              <OutlineIcon name="crop" variant="rounded" inheritColor />
-              {t('viewer.image.crop')}
-            </div>
-          ) : (
-            <div className="gallery-detail-navigation" role="group" aria-label={t('viewer.gallery.navigation')}>
-              {!registerGalleryGridReturn && (
-                <button type="button" className="gallery-tool-button gallery-back-button" onClick={closeDetail}>
-                  <OutlineIcon name="back" inheritColor />
-                  {t('viewer.gallery.back')}
-                </button>
-              )}
-              <span className="gallery-position" title={t('viewer.gallery.position')}>{activeIndex + 1} / {items.length}</span>
-            </div>
-          )}
-          <div className="gallery-image-tools" role="group" aria-label={t(cropMode ? 'viewer.gallery.cropActions' : 'viewer.gallery.mediaActions')}>
-            {!cropMode && (
-              <Tooltip content="媒体详情" position="top">
-                <button
-                  type="button"
-                  className="gallery-tool-button"
-                  onClick={() => setMetadataVisible(true)}
-                  aria-label="媒体详情"
-                >
-                  <OutlineIcon name="info" variant="rounded" inheritColor />
-                </button>
-              </Tooltip>
-            )}
-            {activeItem.kind === 'image' && (
-              <>
-                {!cropMode && (
-                  <Tooltip content={t('viewer.gallery.rotateRight')} position="top">
-                    <button
-                      type="button"
-                      className="gallery-tool-button"
-                      onClick={rotateImage}
-                      aria-label={t('viewer.gallery.rotateRight')}
-                    >
-                      <OutlineIcon name="rotate-right" variant="rounded" inheritColor />
-                    </button>
-                  </Tooltip>
-                )}
-                <Tooltip content={t(cropMode ? 'viewer.image.cancelCrop' : 'viewer.image.cropCopy')} position="top">
-                  <button
-                    type="button"
-                    className={cropMode ? 'gallery-tool-button gallery-crop-button' : 'gallery-tool-button'}
-                    onClick={cropMode ? cancelCropMode : enterCropMode}
-                    aria-label={t(cropMode ? 'viewer.image.cancelCrop' : 'viewer.image.cropCopy')}
-                    disabled={cropApplying}
-                  >
-                    <OutlineIcon name={cropMode ? 'close' : 'crop'} variant="rounded" inheritColor />
-                    {cropMode ? t('common.cancel') : null}
-                  </button>
-                </Tooltip>
-                {!cropMode && isImageViewTransformed(imageZoom, imageOffset, imageRotateSteps) && renderResetView(resetImageView)}
-                {cropMode ? (
-                  <button
-                    type="button"
-                    className="gallery-crop-button gallery-crop-save"
-                    onClick={applyCrop}
-                    aria-label={t('viewer.image.saveCrop')}
-                    aria-busy={cropApplying || undefined}
-                    disabled={cropApplying}
-                  >
-                    <OutlineIcon name="confirm" variant="rounded" inheritColor />
-                    {t(cropApplying ? 'viewer.gallery.saving' : 'viewer.action.saveCopy')}
-                  </button>
-                ) : (
-                  <span className="gallery-tool-readout" title={t('viewer.gallery.zoom', { value: zoomText })}>
-                    <OutlineIcon name="search" inheritColor />
-                    {zoomText}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        </footer>
-        {renderMetadataModal()}
+        {!registerGalleryGridReturn && !cropMode && (
+          <button
+            type="button"
+            className="gallery-nav gallery-back-button"
+            onClick={closeDetail}
+            title={t('viewer.gallery.back')}
+            aria-label={t('viewer.gallery.back')}
+          >
+            <OutlineIcon name="back" inheritColor />
+          </button>
+        )}
+        {activeItem.kind === 'image' && showImageReset && (
+          <ViewerResetButton onClick={resetImageView} />
+        )}
+        {activeItem.kind === 'video' && renderVideoMetadataModal(activeItem)}
       </div>
     );
   };

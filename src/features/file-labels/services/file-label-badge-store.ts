@@ -4,12 +4,14 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 const BATCH_SIZE = 100;
 const CACHE_LIMIT = 1024;
 const MAX_AGE_MS = 15_000;
+const MENU_WAIT_MS = 700;
 
 const emptyBadges: readonly FileLabelBadge[] = [];
 
 export function createFileLabelBadgeStore(libraryId: number) {
   const entries = new Map<number, { tags: readonly FileLabelBadge[]; nextReadAt: number }>();
   const pending = new Map<number, symbol>();
+  const edits = new Map<number, Promise<void>>();
   const queued = new Set<number>();
   const listeners = new Set<() => void>();
   let flushScheduled = false;
@@ -50,6 +52,7 @@ export function createFileLabelBadgeStore(libraryId: number) {
     });
   };
 
+  const menuReady = (id: number) => !edits.has(id) && (entries.get(id)?.nextReadAt ?? 0) > Date.now();
   return {
     badgesByNode: { get: (nodeId: number) => entries.get(nodeId)?.tags },
     getVersion: () => version,
@@ -57,6 +60,35 @@ export function createFileLabelBadgeStore(libraryId: number) {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    async trackEdit(nodeId: number, edit: Promise<void>) {
+      edits.set(nodeId, edit);
+      try {
+        await edit;
+      } finally {
+        if (edits.get(nodeId) === edit) {
+          edits.delete(nodeId);
+          publish();
+        }
+      }
+    },
+    // Native and fallback menus both take a one-time snapshot of the checked colors.
+    // Reuse the visible node's read and wait through any edit and its invalidation.
+    prepareMenu(nodeId: number): Promise<boolean> | undefined {
+      if (menuReady(nodeId)) return;
+      this.ensure([nodeId]);
+      return new Promise(resolve => {
+        const finish = (ready: boolean) => {
+          listeners.delete(check);
+          clearTimeout(timer);
+          resolve(ready);
+        };
+        const check = () => {
+          if (menuReady(nodeId)) finish(true);
+        };
+        const timer = setTimeout(() => finish(false), MENU_WAIT_MS);
+        listeners.add(check);
+      });
     },
     ensure(nodeIds: readonly number[]) {
       const now = Date.now();
@@ -89,6 +121,7 @@ export function createFileLabelBadgeStore(libraryId: number) {
     reset() {
       entries.clear();
       pending.clear();
+      edits.clear();
       queued.clear();
       invalidationVersion += 1;
       publish();

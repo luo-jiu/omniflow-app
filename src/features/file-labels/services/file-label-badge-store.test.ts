@@ -4,6 +4,29 @@ import { createFileLabelBadgeStore } from './file-label-badge-store';
 
 vi.mock('@/features/tag-management/services/tag.api', () => ({ readNodeFileLabelBadges: vi.fn() }));
 
+it('bounds the first menu wait without canceling the shared badge read', async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi.mocked(readNodeFileLabelBadges).mockClear();
+    let finish!: () => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve([]); }));
+    const store = createFileLabelBadgeStore(3);
+    store.ensure([42]);
+    const ready = store.prepareMenu(42);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await ready).toBe(false);
+    expect(store.badgesByNode.get(42)).toBeUndefined();
+    finish();
+    await Promise.resolve();
+    expect(store.badgesByNode.get(42)).toEqual([]);
+    expect(store.prepareMenu(42)).toBeUndefined();
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  }
+});
+
 it('batches nearby IDs and keeps a refreshed badge when an older batch finishes late', async () => {
   const read = vi.mocked(readNodeFileLabelBadges);
   type ReadResult = Awaited<ReturnType<typeof readNodeFileLabelBadges>>;

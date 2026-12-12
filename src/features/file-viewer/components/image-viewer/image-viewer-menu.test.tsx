@@ -4,12 +4,24 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { ServerStyleSheet } from 'styled-components';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useViewerSession } from '@/features/file-viewer/session';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
+import { createFileLabelBadgeStore } from '@/features/file-labels/services/file-label-badge-store';
+import { readNodeFileLabelBadges } from '@/features/tag-management/services/tag.api';
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import ImageViewer from './index';
 import { ImageViewerWrapper } from './style';
 
-const mocks = vi.hoisted(() => ({ openNativeMenu: vi.fn(), copy: vi.fn() }));
-vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: vi.fn() } }));
+const mocks = vi.hoisted(() => ({
+  openNativeMenu: vi.fn(), copy: vi.fn(), getFileLink: vi.fn(),
+  pickDownloadDirectoryFromDesktop: vi.fn(), downloadUrlToDesktopPath: vi.fn(),
+}));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@/features/file-explorer/services/desktop-download.api', () => ({
+  downloadUrlToDesktopPath: mocks.downloadUrlToDesktopPath,
+  pickDownloadDirectoryFromDesktop: mocks.pickDownloadDirectoryFromDesktop,
+}));
+vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.getFileLink }));
+vi.mock('@/features/tag-management/services/tag.api', () => ({ readNodeFileLabelBadges: vi.fn() }));
 vi.mock('@/service/overlay/native-menu.api', () => ({ openNativeMenu: mocks.openNativeMenu }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu-fallback', () => ({ default: () => null }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: vi.fn() }));
@@ -69,7 +81,7 @@ it('assigns a rounded icon to each native action and uses the counterclockwise r
     { key: 'crop', actionIcon: 'crop', disabled: false },
     { type: 'divider' },
     { key: 'copy-link', actionIcon: 'link' },
-    { key: 'save', actionIcon: 'download', disabled: true },
+    { key: 'download', label: '下载', actionIcon: 'download' },
   ]);
   await menu.select('rotate-left');
   expect(viewer.root.findByType('img').props.style.transform).toContain('rotate(-90deg)');
@@ -79,6 +91,60 @@ it('assigns a rounded icon to each native action and uses the counterclockwise r
   expect(viewer.root.findByType('img').props.style.transform).toContain('rotate(0deg)');
   await openMenu().select('crop');
   expect(viewer.root.findByProps({ 'data-cropping': true })).toBeDefined();
+});
+
+it('uses the image node for custom label dots and the very first menu, and skips local previews', async () => {
+  const store = createFileLabelBadgeStore(3);
+  const blue = { id: 76, name: 'Sky', color: '#4CA0FF', enabled: 1, sortOrder: 0 };
+  const open = vi.fn();
+  const fileLabelPicker = {
+    libraryId: 3, quickLabels: [blue], open, toggleQuickLabel: vi.fn(),
+    isQuickLabelChecked: (id: number) => !!store.badgesByNode.get(id)?.some(tag => tag.id === blue.id),
+  };
+  const render = (nodeId: number | null) => (
+    <LibraryWorkspaceControlsContext.Provider value={{ fileLabelPicker, fileLabelBadges: { libraryId: 3, store } }}>
+      <ImageViewer {...props} nodeId={nodeId} fileName="Sky.png" />
+    </LibraryWorkspaceControlsContext.Provider>
+  );
+  let finish!: () => void;
+  vi.mocked(readNodeFileLabelBadges).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve([{ nodeId: 42, tags: [blue] }]);
+  }));
+  await act(async () => viewer.update(render(42)));
+  const menu = openMenu();
+  expect(mocks.openNativeMenu).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(viewer.root.findByProps({ 'data-file-label-dots': '' }).props.title).toBe('Sky');
+  expect(mocks.openNativeMenu.mock.lastCall?.[0].items).toContainEqual(expect.objectContaining({
+    type: 'file-label-palette', entries: [expect.objectContaining({ checked: true, name: 'Sky' })],
+  }));
+  await menu.select('file-labels');
+  expect(open).toHaveBeenCalledWith(42, 'Sky.png');
+  act(() => viewer.update(render(null)));
+  expect(viewer.root.findAllByProps({ 'data-file-label-dots': '' })).toHaveLength(0);
+  expect(openMenu().items).not.toContainEqual(expect.objectContaining({ key: 'file-labels' }));
+  expect(readNodeFileLabelBadges).toHaveBeenCalledOnce();
+});
+
+it('downloads the original HEIC node even when the viewer displays a PNG preview', async () => {
+  const previewUrl = 'omniflow-preview://fixture/preview.png';
+  Object.assign(window, { electronAPI: { prepareImagePreview: async () => ({ ok: true, previewUrl }) } });
+  await act(async () => viewer.update(<ImageViewer {...props} fileName="原图.heic" url="https://fixtures.invalid/old.heic" />));
+  expect(viewer.root.findByType('img').props.src).toBe(previewUrl);
+  const originalUrl = 'https://fixtures.invalid/fresh.heic';
+  mocks.pickDownloadDirectoryFromDesktop.mockResolvedValue({ canceled: false, directoryPath: '/downloads' });
+  mocks.getFileLink.mockResolvedValue(originalUrl);
+  await openMenu().select('download');
+  expect(mocks.getFileLink).toHaveBeenCalledWith(42, 3);
+  expect(mocks.downloadUrlToDesktopPath).toHaveBeenCalledWith(originalUrl, '/downloads', '原图.heic');
+});
+
+it('omits library download in local previews and cancels the previous library menu', async () => {
+  const menu = openMenu();
+  act(() => viewer.update(<ImageViewer {...props} nodeId={null} libraryId={null} />));
+  await menu.select('download');
+  expect(mocks.pickDownloadDirectoryFromDesktop).not.toHaveBeenCalled();
+  expect(openMenu().items).not.toContainEqual(expect.objectContaining({ key: 'download' }));
 });
 
 it('cancels an open menu when the image link changes and copies only the current link', async () => {
@@ -115,6 +181,7 @@ it('bounds the image to the preview even before its dimensions are known', () =>
     const css = sheet.getStyleTags();
     const imageRules = /\.viewer-image\{([^}]*)\}/.exec(css)?.[1];
     expect(css).toMatch(/\.image-container\{[^}]*container-type:size/);
+    expect(css).toMatch(/\.image-crop-toolbar\{[^}]*position:absolute/);
     expect(imageRules).toContain('max-width:100%');
     expect(imageRules).toContain('max-height:100%');
     expect(imageRules).not.toContain('will-change:transform');
@@ -154,13 +221,17 @@ it('restores a saved zoom, pan, and rotation when the original image finishes lo
 });
 
 it('pans on plain wheel input, pinches around the pointer, and preserves held drag', () => {
+  act(() => viewer.update(<ImageViewer {...props} fileName="photo.png" />));
   const resetButton = () => viewer.root.findAllByType('button').find(button => button.props['aria-label'] === '重置视图');
   expect(resetButton()).toBeUndefined();
+  expect(viewer.root.findAllByProps({ className: 'viewer-floating-bar' })).toHaveLength(0);
   expect(scrollImage({ deltaX: 12, deltaY: 18 }).defaultPrevented).toBe(true);
   expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 });
 
   expect(scrollImage({ ctrlKey: true, deltaY: -20 }).defaultPrevented).toBe(true);
   const pinched = readTransform();
+  expect(resetButton()).toBeDefined();
+  expect(viewer.root.findAllByProps({ className: 'viewer-floating-bar' })).toHaveLength(0);
   expect(pinched.scale).toBeCloseTo(Math.exp(0.2));
   expect(viewer.root.findByType('img').props.style['--preview-image-scale']).toBe(pinched.scale);
   expect(pinched.x).toBeCloseTo(60 * (1 - pinched.scale));
@@ -204,6 +275,7 @@ it('uses English menu labels with the original actions and updates a visible loa
   expect(viewer.root.findByType('img').props.alt).toBe(imageName);
   const menu = openMenu();
   expect(menu.items).toContainEqual(expect.objectContaining({ key: 'copy-link', label: 'Copy link' }));
+  expect(menu.items).toContainEqual(expect.objectContaining({ key: 'download', label: 'Download' }));
   await menu.select('copy-link');
   expect(mocks.copy).toHaveBeenCalledWith(imageUrl);
 

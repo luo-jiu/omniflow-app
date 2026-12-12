@@ -1,6 +1,7 @@
 import styled from 'styled-components';
-import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { imageCropToolbarStyles } from '../image-crop-overlay/style';
 
 export const GalleryViewerWrapper = styled.div`
   width: 100%;
@@ -38,6 +39,7 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-grid-wrap {
+    position: relative;
     height: 100%;
     min-height: 0;
     display: flex;
@@ -49,41 +51,6 @@ export const GalleryViewerWrapper = styled.div`
     flex: 1;
     min-height: 0;
     height: auto;
-  }
-
-  .gallery-footer {
-    height: 46px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 14px;
-    border-top: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-1);
-  }
-
-  .gallery-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .gallery-counts {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
-
-  .gallery-counts span {
-    padding: 0 7px;
-    color: var(--semi-color-text-2);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
 
   .gallery-grid {
@@ -211,7 +178,6 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-detail {
-    container: gallery-detail / inline-size;
     position: relative;
     height: 100%;
     min-height: 0;
@@ -227,29 +193,6 @@ export const GalleryViewerWrapper = styled.div`
     min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-
-  .gallery-detail-footer {
-    box-sizing: border-box;
-    height: auto;
-    min-height: 46px;
-    padding-block: 5px;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-  }
-
-  .gallery-detail-navigation,
-  .gallery-image-tools {
-    min-height: 28px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .gallery-image-tools {
-    margin-inline-start: auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
   }
 
   .gallery-tool-button {
@@ -272,77 +215,6 @@ export const GalleryViewerWrapper = styled.div`
 
   .gallery-tool-button:not(:disabled):is(:hover, :focus-visible) {
     color: var(--app-text);
-  }
-
-  .gallery-back-button {
-    width: auto;
-    padding-inline: 6px;
-    gap: 5px;
-    white-space: nowrap;
-  }
-
-  .gallery-crop-label {
-    gap: 5px;
-    padding-inline: 6px;
-    color: var(--app-text-secondary);
-    font-size: 12px;
-  }
-
-  .gallery-crop-button {
-    width: auto;
-    height: 28px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    padding-inline: 9px;
-    border: 0;
-    border-radius: var(--app-radius-medium);
-    white-space: nowrap;
-  }
-
-  .gallery-crop-save {
-    ${buttonStyles('primary')}
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .gallery-position,
-  .gallery-tool-readout {
-    display: inline-flex;
-    align-items: center;
-    min-height: 18px;
-    color: var(--app-text-secondary);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
-  .gallery-back-button + .gallery-position,
-  .gallery-tool-readout {
-    margin-inline-start: 4px;
-    padding-inline-start: 10px;
-    border-inline-start: 1px solid var(--semi-color-border);
-  }
-
-  .gallery-tool-readout {
-    gap: 5px;
-  }
-
-  @container gallery-detail (max-width: 420px) {
-    .gallery-detail-footer {
-      padding-inline: 8px;
-    }
-
-    .gallery-detail-navigation {
-      box-sizing: border-box;
-      flex-basis: 100%;
-    }
-
-    .gallery-image-tools {
-      flex-wrap: nowrap;
-      gap: 2px;
-    }
   }
 
   .gallery-detail-stage {
@@ -419,6 +291,11 @@ export const GalleryViewerWrapper = styled.div`
     outline-offset: 2px;
   }
 
+  .gallery-nav.gallery-back-button {
+    top: 16px;
+    inset-inline-start: 20px;
+  }
+
   .gallery-nav.prev {
     left: 20px;
   }
@@ -437,10 +314,11 @@ export const GalleryViewerWrapper = styled.div`
     left: 50%;
     bottom: 20px;
     z-index: 5;
-    width: min(720px, calc(100% - 96px));
+    box-sizing: border-box;
+    width: min(720px, calc(100% - 32px));
     min-height: 42px;
     display: grid;
-    grid-template-columns: 38px 42px minmax(120px, 1fr) 42px;
+    grid-template-columns: auto max-content minmax(0, 1fr) max-content 28px;
     align-items: center;
     gap: 8px;
     padding: 6px 10px;
@@ -453,6 +331,8 @@ export const GalleryViewerWrapper = styled.div`
 
   .gallery-video-controls input[type="range"] {
     width: 100%;
+    min-width: 0;
+    margin: 0;
   }
 
   .video-time {
@@ -460,13 +340,6 @@ export const GalleryViewerWrapper = styled.div`
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     text-align: center;
-  }
-
-  .gallery-metadata-loading {
-    min-height: 140px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
 
   .gallery-metadata-body {
@@ -496,15 +369,7 @@ export const GalleryViewerWrapper = styled.div`
     overflow-wrap: anywhere;
   }
 
-  .gallery-metadata-note {
-    margin-top: 14px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--semi-color-fill-0);
-    color: var(--semi-color-text-2);
-    font-size: 12px;
-    line-height: 18px;
-  }
+  ${imageCropToolbarStyles}
 
   .image-crop-layer {
     position: absolute;

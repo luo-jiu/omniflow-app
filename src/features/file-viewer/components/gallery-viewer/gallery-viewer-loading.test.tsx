@@ -149,14 +149,13 @@ afterEach(() => {
 });
 
 it('pinches the thumbnail grid independently of the detail image and restores the first visible row', async () => {
-  const footer = () => viewer.root.findByType('footer');
   const cardWidth = () => parseFloat(viewer.root.findByProps({ className: 'gallery-grid-content' }).props.style['--gallery-grid-card-width']);
   const wheel = (ctrlKey: boolean) => {
     const event = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey, deltaMode: 0, deltaX: 0, deltaY: -40 });
     act(() => { grid.dispatchEvent(event); });
     return event;
   };
-  expect(footer().findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
+  expect(viewer.root.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   expect(wheel(false).defaultPrevented).toBe(false);
   const originalWidth = cardWidth();
   const originalScroll = 2 * (originalWidth + 14);
@@ -167,13 +166,13 @@ it('pinches the thumbnail grid independently of the detail image and restores th
   // Two columns become one. The fifth image stays at the top.
   expect(grid.scrollTop).toBe(4 * (cardWidth() + 14));
   await act(async () => viewer.root.findByProps({ title: '图片 5.png' }).props.onClick());
-  expect(footer().findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
+  expect(viewer.root.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   expect(wheel(true).defaultPrevented).toBe(false);
-  act(() => footer().findByProps({ className: 'gallery-tool-button gallery-back-button' }).props.onClick());
+  act(() => viewer.root.findByProps({ 'aria-label': '返回图集' }).props.onClick());
   act(advanceFrame);
-  act(() => footer().findByProps({ 'aria-label': '重置视图' }).props.onClick());
+  act(() => viewer.root.findByProps({ 'aria-label': '重置视图' }).props.onClick());
   act(advanceFrame);
-  expect(footer().findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
+  expect(viewer.root.findAllByProps({ 'aria-label': '重置视图' })).toHaveLength(0);
   expect(grid.scrollTop).toBe(originalScroll);
   expect(cardWidth()).toBe(originalWidth);
 });

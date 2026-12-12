@@ -169,6 +169,8 @@ const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
                 icon={<IconTick />}
                 onClick={actions.onApply}
                 aria-label={t('viewer.image.saveCrop')}
+                aria-busy={applying || undefined}
+                disabled={applying}
                 loading={applying}
               />
             </Tooltip>

@@ -17,7 +17,7 @@ export function usePrefetchFileLabelMenu(libraryId: number | null | undefined) {
 }
 
 export function useFileLabelMenuItems() {
-  const { fileLabelPicker } = useLibraryWorkspaceControls();
+  const { fileLabelPicker, fileLabelBadges } = useLibraryWorkspaceControls();
   const { t } = useI18n();
   return useCallback((
     libraryId: number | null | undefined,
@@ -37,7 +37,10 @@ export function useFileLabelMenuItems() {
           entries,
           onSelect: (key: string) => {
             const label = quickLabels.find(label => getQuickFileLabelAction(label) === key);
-            if (label) return toggleQuickLabel(nodeId, label);
+            if (!label) return;
+            const edit = toggleQuickLabel(nodeId, label);
+            if (edit && fileLabelBadges?.libraryId === libraryId) return fileLabelBadges.store.trackEdit(nodeId, edit);
+            return edit;
           },
         },
       );
@@ -56,5 +59,21 @@ export function useFileLabelMenuItems() {
       onClick: () => open(nodeId, targetName),
     });
     return items;
-  }, [fileLabelPicker, t]);
+  }, [fileLabelBadges, fileLabelPicker, t]);
+}
+
+export function useImageFileLabelMenu(libraryId: number | null) {
+  const { fileLabelBadges, fileLabelPicker } = useLibraryWorkspaceControls();
+  const labelItems = useFileLabelMenuItems();
+  return useCallback((items: ViewerMenuItem[], nodeId: number, name?: string) => {
+    if (!fileLabelPicker || fileLabelPicker.libraryId !== libraryId || !isFileLabelTarget(nodeId)) return items;
+    const append = (ready: boolean) => {
+      const labels = labelItems(libraryId, nodeId, name);
+      // On a slow or unavailable connection keep the picker, without guessing any checkmarks.
+      const visible = ready ? labels : labels.filter(item => !('type' in item));
+      return [...items, { type: 'divider' as const, key: 'divider-file-labels' }, ...visible];
+    };
+    const waiting = fileLabelBadges?.libraryId === libraryId && fileLabelBadges.store.prepareMenu(nodeId);
+    return waiting ? waiting.then(append) : append(true);
+  }, [fileLabelBadges, fileLabelPicker, labelItems, libraryId]);
 }

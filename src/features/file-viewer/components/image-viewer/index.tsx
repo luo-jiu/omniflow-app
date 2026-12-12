@@ -1,4 +1,4 @@
-import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
+import type { MessageKey } from '@/shared/i18n';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { useViewerTranslator } from '../useViewerTranslator';
 import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
@@ -7,7 +7,11 @@ import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useState, MouseEvent, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { ImageViewerWrapper } from './style';
-import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { ViewerContextMenu, useViewerContextMenu, type ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
+import { ImageCornerLabels } from '../ImageCornerLabels';
+import { useImageFileLabelMenu } from '@/features/file-labels/hooks/useFileLabelMenuItems';
+import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import ImageCropOverlay from '../image-crop-overlay';
 import {
   createDefaultCropSelection,
@@ -84,7 +88,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
-  const { locale, t, translate } = useViewerTranslator();
+  const { t, translate } = useViewerTranslator();
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
@@ -100,7 +104,11 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const [cropSelection, setCropSelection] = useState<CropSelection | null>(null);
   const [cropApplying, setCropApplying] = useState(false);
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
-  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, `${nodeId ?? ''}:${url}`, libraryId, reloadToken);
+  const resourceKey = `${nodeId ?? ''}:${url}`;
+  const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, resourceKey, libraryId, reloadToken);
+  const download = useLibraryDownload(active, libraryId, resourceKey, reloadToken);
+  const withFileLabels = useImageFileLabelMenu(libraryId);
+  const { badgesByNode } = useViewerFileLabelBadges(libraryId, active && !!nodeId, nodeId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const imageNaturalRef = useRef({ width: 0, height: 0 });
@@ -422,14 +430,22 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       && rotateSteps === 0
       && naturalSize.width > 0 && naturalSize.height > 0
       && isCropBoundsUsable(getDisplayedImageBounds(containerRef.current, imageRef.current));
-    openMenu(event, [
+    const items: ViewerMenuItem[] = [
       { key: 'reset-view', label: t('viewer.image.reset'), actionIcon: 'reset-view', onClick: resetView },
       { key: 'rotate-left', label: t('viewer.image.rotateLeft'), actionIcon: 'rotate-left', onClick: rotateCounterclockwise },
       { key: 'crop', label: t('viewer.image.cropCopy'), actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
       { type: 'divider', key: 'image-tools-divider' },
       { key: 'copy-link', label: t('viewer.image.copyLink'), actionIcon: 'link', onClick: () => navigator.clipboard.writeText(url) },
-      { key: 'save', label: t('viewer.image.save'), actionIcon: 'download', disabled: true, onClick: () => undefined },
-    ]);
+    ];
+    if (nodeId && nodeId > 0 && libraryId && libraryId > 0) {
+      items.push({
+        key: 'download', label: t('files.menu.download'), actionIcon: 'download',
+        onClick: () => download({ id: nodeId, type: 'file', name: fileName }),
+      });
+      openMenu(event, withFileLabels(items, nodeId, fileName ?? undefined));
+      return;
+    }
+    openMenu(event, items);
   };
 
   useEffect(() => {
@@ -496,6 +512,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [active, inputFocused, inputWindow, cancelCropMode, cropMode, fallback]);
 
   useViewerZoomShortcuts(active && !cropMode, applyViewerZoomShortcut, true);
+  const showReset = !!imageUrl && unreadableImageUrl !== imageUrl && !cropMode && isImageViewTransformed(zoom, offset, rotateSteps);
   // Size the layout box to the stage so the compositor never needs an original-size layer to fit the image.
   const fittedWidth = naturalSize.height > 0
     ? `min(100cqw, ${100 * naturalSize.width / naturalSize.height}cqh)`
@@ -534,6 +551,16 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         ) : previewPending ? null : (
           <div className="image-preview-placeholder" role="alert">{t(previewError ?? 'viewer.image.unavailable')}</div>
         )}
+        {nodeId && imageUrl && unreadableImageUrl !== imageUrl && !cropMode ? (
+          <ImageCornerLabels
+            tags={badgesByNode.get(nodeId)}
+            stageRef={containerRef}
+            imageRef={imageRef}
+            zoom={zoom}
+            offset={offset}
+            rotateSteps={rotateSteps}
+          />
+        ) : null}
         {cropMode ? (
           <ImageCropOverlay
             applying={cropApplying}
@@ -545,16 +572,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         ) : null}
       </div>
 
-      {fileName && !previewPending && (
-        <div className="viewer-floating-bar">
-          <span className="info-tag">{fileName}</span>
-          <span className="scale-tag">{getNumberFormatter(locale, { style: 'percent' }).format(zoom)}</span>
-        </div>
-      )}
-
-      {imageUrl && unreadableImageUrl !== imageUrl && !cropMode && isImageViewTransformed(zoom, offset, rotateSteps) && (
-        <ViewerResetButton onClick={resetView} />
-      )}
+      {showReset && <ViewerResetButton onClick={resetView} />}
 
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" />
     </ImageViewerWrapper>

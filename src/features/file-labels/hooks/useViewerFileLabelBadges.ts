@@ -7,7 +7,7 @@ const emptyBadges: FileLabelBadgeStore['badgesByNode'] = { get: () => undefined 
 const noSubscription = () => () => {};
 const emptyVersion = () => 0;
 
-export function useViewerFileLabelBadges(libraryId: number | null, active = true) {
+export function useViewerFileLabelBadges(libraryId: number | null, active = true, currentNodeId?: number | null) {
   const { fileLabelBadges } = useLibraryWorkspaceControls();
   const store = active && fileLabelBadges?.libraryId === libraryId ? fileLabelBadges.store : undefined;
   const [root, containerRef] = useState<HTMLElement | null>(null);
@@ -21,8 +21,10 @@ export function useViewerFileLabelBadges(libraryId: number | null, active = true
   }, [root, store]);
 
   useEffect(() => {
-    if (store && observed?.root === root && observed.store === store) store.ensure(observed.ids);
-  }, [invalidationVersion, observed, root, store]);
+    if (!store) return;
+    if (currentNodeId != null) store.ensure([currentNodeId]);
+    else if (observed?.root === root && observed.store === store) store.ensure(observed.ids);
+  }, [currentNodeId, invalidationVersion, observed, root, store]);
 
   return { containerRef, badgesByNode: store?.badgesByNode ?? emptyBadges };
 }
