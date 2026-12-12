@@ -10,9 +10,13 @@ import { queryFileLabelChildren, queryFileLabelResults } from '../services/file-
 import { FileLabelTransferSessions } from '../services/file-label-transfer';
 import { FileLabelDisplayPreferences, FileLabelResults, type FileLabelResult } from './FileLabelResults';
 
-const { openMenu, thumbnails } = vi.hoisted(() => ({
+const { openMenu, thumbnails, download } = vi.hoisted(() => ({
   thumbnails: new Map<number, string>(),
+  download: vi.fn(),
   openMenu: vi.fn<(_event: unknown, _items: { key: string; actionIcon?: string; onClick: () => void }[]) => void>(),
+}));
+vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({
+  useLibraryDownload: (visible: boolean, libraryId: number) => (target: unknown) => visible && download(libraryId, target),
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconChevronRightStroked: () => null }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
@@ -94,9 +98,12 @@ function openNameFilter(root: ReactTestInstance) {
 }
 
 it.each([
+  { name: '漫画', builtInType: 'COMIC', archiveMode: 0 },
+  { name: '声音', builtInType: 'ASMR', archiveMode: 0 },
   { name: '音乐', builtInType: 'AUDIO', archiveMode: 0 },
   { name: '图集归档', builtInType: 'GALLERY', archiveMode: 1 },
-])('browses the real children of $name independently of its preview', async metadata => {
+  { name: '视频归档', builtInType: 'VIDEO', archiveMode: 1 },
+])('opens $name in its viewer by default and browses children only on request', async metadata => {
   const dir: FileLabelResult = { ...metadata, id: 12, libraryId: 42, parentId: 1, type: 'dir', path: `/媒体/${metadata.name}` };
   const child: FileLabelResult = { id: 13, libraryId: 42, parentId: 12, type: 'file', name: '内容', ext: 'txt' };
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir] });
@@ -145,9 +152,13 @@ it.each([
   expect(breadcrumbNavigation(tree)).toBeUndefined();
   expect(onOpen).toHaveBeenCalledTimes(1);
   act(() => card().props.onDoubleClick());
-  expectFolderPath();
-  act(() => button('标签：红色').props.onClick());
+  act(() => card().props.onKeyDown({ key: 'Enter', preventDefault() {} }));
+  expect(onOpen.mock.calls).toEqual([[dir], [dir], [dir]]);
   expect(breadcrumbNavigation(tree)).toBeUndefined();
+  act(() => card().props.onContextMenu({}));
+  act(() => openMenu.mock.lastCall![1].find(item => item.key === 'open')!.onClick());
+  expect(onOpen).toHaveBeenCalledTimes(4);
+  expect(onOpen).toHaveBeenLastCalledWith(dir);
   act(() => card().props.onContextMenu({}));
   const raw = openMenu.mock.lastCall?.[1].find(item => item.key === 'open-raw-folder');
   expect(raw?.actionIcon).toBe('open-raw-folder');
@@ -160,6 +171,43 @@ it.each([
   expect(breadcrumbNavigation(tree)).toBeUndefined();
   expect(row(12).props['aria-expanded']).toBe(true);
   expect(row(13).props['aria-level']).toBe(2);
+});
+
+it.each(['COMIC', 'VIDEO'])('downloads only the targeted file or unit below a %s collection', async builtInType => {
+  const collection: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'dir', name: '合集', builtInType, archiveMode: 1 };
+  const unit = { ...collection, id: 13, parentId: 12, name: '单项', archiveMode: 0 };
+  const file: FileLabelResult = { id: 14, libraryId: 42, parentId: 12, type: 'file', name: '封面', ext: 'png' };
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [collection] });
+  vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [unit, file] });
+  const onOpen = vi.fn();
+  await act(async () => {
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
+  });
+  const tree = renderer!.root;
+  const button = (name: string) => activeSection(tree).find(item => item.type === 'button' && item.props['aria-label'] === name);
+  const card = (id: number) => activeSection(tree).find(item => item.type === 'button' && item.props['data-file-label-result'] === id);
+  const downloadItem = (item: ReactTestInstance) => {
+    act(() => item.props.onContextMenu({}));
+    return openMenu.mock.lastCall![1].find(action => action.key === 'download');
+  };
+  expect(downloadItem(resultRow(tree, 12))).toBeUndefined();
+  await act(async () => button('展开 合集').props.onClick({ detail: 1, stopPropagation() {} }));
+  act(() => resultRow(tree, 13).props.onKeyDown({ key: 'a', metaKey: true, preventDefault() {} }));
+  const imageAction = downloadItem(resultRow(tree, 14));
+  expect(imageAction).toMatchObject({ label: '下载', actionIcon: 'download' });
+  expect([12, 13, 14].map(id => resultRow(tree, id).props['aria-selected'])).toEqual([false, false, true]);
+  act(() => imageAction!.onClick());
+  act(() => button('紧凑网格').props.onClick());
+  expect(downloadItem(card(12))).toBeUndefined();
+  act(() => openMenu.mock.lastCall![1].find(action => action.key === 'open-raw-folder')!.onClick());
+  const unitAction = downloadItem(card(13));
+  act(() => unitAction!.onClick());
+  expect(download.mock.calls).toEqual([
+    [42, { id: 14, type: 'file', name: '封面.png' }],
+    [42, { id: 13, type: 'dir', name: '单项' }],
+  ]);
+  expect(onOpen).not.toHaveBeenCalled();
 });
 
 it('applies the opening preference immediately to list, grid, keyboard and context menu actions', async () => {
@@ -191,6 +239,11 @@ it('applies the opening preference immediately to list, grid, keyboard and conte
   const click = { detail: 1, stopPropagation() {} };
   const enter = { key: 'Enter', preventDefault() {} };
   act(() => button('紧凑网格').props.onClick());
+  act(() => setFileLabelOpenMode('view-default'));
+  await act(async () => card().props.onDoubleClick());
+  expectFolderAndReturn();
+  act(() => card().props.onKeyDown(enter));
+  expectFolderAndReturn();
   act(() => setFileLabelOpenMode('built-in'));
   act(() => card().props.onClick(click));
   expect(onOpen).not.toHaveBeenCalled();

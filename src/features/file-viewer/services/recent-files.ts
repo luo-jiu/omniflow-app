@@ -53,11 +53,6 @@ export function removeRecentFileVisits(scope: string, removed: readonly RecentFi
   });
 }
 
-export function restoreRecentFileVisit(scope: string, { id, openedAt }: RecentFileVisit) {
-  return changeVisits(scope, visits => visits.some(row => row.id === id) ? visits :
-    [...visits, { id, openedAt }].sort((a, b) => b.openedAt - a.openedAt).slice(0, MAX_RECENT_FILES));
-}
-
 export function invalidateRecentFileMetadata(scope: string) {
   listeners.forEach(notify => notify(scope, true));
 }

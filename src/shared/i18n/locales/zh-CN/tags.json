@@ -29,7 +29,6 @@
   "tags.results.collapse": "收起 {name}",
   "tags.results.open": "打开",
   "tags.results.openBuiltIn": "用内置查看器打开",
-  "tags.results.reveal": "在目录树中定位",
   "tags.results.remove": "移除此标签",
   "tags.results.menu": "结果操作",
   "tags.results.filterName": "筛选名称",

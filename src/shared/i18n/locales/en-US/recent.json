@@ -11,9 +11,6 @@
   "recent.menuLabel": "Recently opened item actions",
   "recent.remove": "Remove from recently opened",
   "recent.removeFailed": "Couldn't remove the item. Try again.",
-  "recent.removed": "Removed “{name}” from recently opened",
-  "recent.undo": "Undo",
-  "recent.restoreFailed": "Couldn't restore the item. Try again.",
   "recent.today": "Today, {time}",
   "recent.yesterday": "Yesterday, {time}"
 }

@@ -7,10 +7,13 @@ import { useGridMarquee } from '@/components/ui/use-grid-marquee';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import { getNodeTypeLabel, resolveNodeFileIdentity } from '@/features/file-identity';
+import { isDownloadExcluded } from '@/features/file-identity/download-policy';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { useViewerContextMenu, ViewerContextMenu, type ViewerMenuAction } from '@/components/ui/context-menu/viewer-context-menu';
+import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { API_CONFIG } from '@/config/api';
 import { isMediaDirectoryType } from '@/shared/file-viewer-types';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { useDebouncedTagKeyword } from '@/features/tag-management/hooks/useLibraryTagPage';
@@ -317,7 +320,9 @@ function LocationContent({
   const restored = useRef(false);
   const snapshot = useSyncExternalStore(visible ? pages.subscribe : skipPageUpdates, pages.snapshot);
   const top = snapshot.get(labelPageKey(folderId, keyword));
-  const { fallback, closeMenu, openMenu } = useViewerContextMenu(visible, JSON.stringify([label.id, folderId, keyword, mode, openMode]), libraryId, pages.revision);
+  const menuScope = JSON.stringify([label.id, folderId, keyword, mode, openMode]);
+  const { fallback, closeMenu, openMenu } = useViewerContextMenu(visible, menuScope, libraryId, pages.revision);
+  const download = useLibraryDownload(visible, libraryId, menuScope, pages.revision);
   const rows = useMemo(() => {
     const flat: Array<NodeRow | PageEnd> = [];
     const ancestors = new Set(folderId === null ? [] : [folderId]);
@@ -428,19 +433,27 @@ function LocationContent({
     selectOne(row.key);
     const result = row.node;
     const tagged = Array.from(snapshot.values()).some(page => page.parentId === null && page.entries.some(entry => entry.id === result.id));
-    openMenu(event, [
-      ...(canOpen(result) ? [{ key: 'open', label: t('tags.results.open'), actionIcon: 'open' as const, onClick: () => activate(row) }] : []),
-      ...(isBuiltInDirectory(result) ? [openMode === 'folder' ? {
-        key: 'open-built-in', label: t('tags.results.openBuiltIn'), actionIcon: 'open' as const, onClick: () => onOpen(result),
+    const primary: ViewerMenuAction[] = [];
+    if (canOpen(result)) primary.push({ key: 'open', label: t('tags.results.open'), actionIcon: 'open', onClick: () => activate(row) });
+    if (isBuiltInDirectory(result)) {
+      primary.push(openMode === 'folder' ? {
+        key: 'open-built-in', label: t('tags.results.openBuiltIn'), actionIcon: 'open', onClick: () => onOpen(result),
       } : {
-        key: 'open-raw-folder', label: t('files.menu.openRawFolder'), actionIcon: 'open-raw-folder' as const, onClick: () => enterDirectory(row),
-      }] : []),
-      { key: 'locate', label: t('tags.results.reveal'), actionIcon: 'locate-in-tree', onClick: () => onReveal(result) },
-      ...(tagged ? [{ key: 'remove-label', label: t('tags.results.remove'), actionIcon: 'file-labels' as const, onClick: async () => {
-        await onRemove(result);
-        pages.removeLabel(result.id);
-      } }] : []),
-    ]);
+        key: 'open-raw-folder', label: t('files.menu.openRawFolder'), actionIcon: 'open-raw-folder', onClick: () => enterDirectory(row),
+      });
+    }
+    openMenu(event, buildViewerNodeMenu(t, {
+      primary,
+      locate: { key: 'locate', onClick: () => onReveal(result) },
+      download: isDownloadExcluded(result) ? undefined : () => download({ id: result.id, type: result.type, name: getFullName(result) }),
+      labels: tagged ? [{
+        key: 'remove-label', label: t('tags.results.remove'), actionIcon: 'file-labels',
+        onClick: async () => {
+          await onRemove(result);
+          pages.removeLabel(result.id);
+        },
+      }] : [],
+    }));
   }
 
   function moveFocus(key?: string) {

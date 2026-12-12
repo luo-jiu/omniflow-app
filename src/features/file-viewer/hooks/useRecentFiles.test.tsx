@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('recent library files', () => {
-  it('deduplicates visits, keeps undo in timestamp order and preserves newer opens during a stale removal', async () => {
+  it('persists removal and preserves newer opens during a stale removal', async () => {
     await recordRecentFileOpen(scope, 12);
     await recordRecentFileOpen(scope, 13);
     await show(false);
@@ -48,8 +48,8 @@ describe('recent library files', () => {
     const original = model.entries[1];
     await act(() => model.remove(original));
     expect(model.entries.map(row => row.id)).toEqual([13]);
-    await act(() => model.restore(original));
-    expect(model.entries[1]).toEqual(original);
+    expect(readRecentFileVisits(scope).map(row => row.id)).toEqual([13]);
+    await act(() => recordRecentFileOpen(scope, 12));
     await act(() => recordRecentFileOpen(scope, 12));
     await act(() => model.remove(original));
     expect(model.entries.map(row => row.id)).toEqual([12, 13]);

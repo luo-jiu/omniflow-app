@@ -3,7 +3,7 @@ import { queryLibraryNodeMetadata, type FileLabelResult } from '@/features/file-
 import { libraryWindowScope } from '@/service/library-window-changes';
 import {
   invalidateRecentFileMetadata, readRecentFileVisits, removeRecentFileVisits,
-  restoreRecentFileVisit, subscribeRecentFileVisits, type RecentFileEntry, type RecentFileVisit,
+  subscribeRecentFileVisits, type RecentFileEntry, type RecentFileVisit,
 } from '../services/recent-files';
 
 interface RecentPage {
@@ -79,13 +79,10 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
   const remove = useCallback(async (entry: RecentFileEntry) => {
     if (scope && entry.libraryId === libraryId) await removeRecentFileVisits(scope, [entry]);
   }, [scope, libraryId]);
-  const restore = useCallback(async (entry: RecentFileEntry) => {
-    if (scope && entry.libraryId === libraryId) await restoreRecentFileVisit(scope, entry);
-  }, [scope, libraryId]);
   const refresh = useCallback(() => { if (scope) invalidateRecentFileMetadata(scope); }, [scope]);
   const current = active && page?.scope === scope ? page : null;
   return {
     entries: current?.entries ?? [], loading: current?.loading ?? Boolean(active && scope), error: current?.error ?? null,
-    remove, restore, refresh,
+    remove, refresh,
   };
 }

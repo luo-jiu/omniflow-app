@@ -1,6 +1,8 @@
 import { useCallback, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { IconMore } from '@douyinfe/semi-icons';
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
+import { isDownloadExcluded } from '@/features/file-identity/download-policy';
 import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { getNodeTypeLabel, resolveNodeFileIdentity } from '@/features/file-identity';
 import { FileLabelDocumentThumbnail } from '@/features/file-labels/components/FileLabelDocumentThumbnail';
@@ -44,7 +46,7 @@ export default function RecentFilesPage(props: RecentFilesPageProps) {
 function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen }: RecentFilesPageProps) {
   const { locale, t } = useI18n();
   const listId = useId();
-  const { entries, loading, error, remove, restore, refresh } = useRecentFiles(accountScope, backendScope, libraryId, active);
+  const { entries, loading, error, remove, refresh } = useRecentFiles(accountScope, backendScope, libraryId, active);
   const videoFolderCovers = useMemo(() => new Map(entries
     .filter(entry => entry.type === 'dir' && entry.builtInType === 'VIDEO')
     .map(entry => [entry.id, videoCoverCandidates(entry)])), [entries]);
@@ -59,46 +61,37 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen
     reloadToken: 0, active, retainPreviews: false, variant: 'grid',
   });
   const { fallback, closeMenu, openMenu } = useViewerContextMenu(active, 'recent-files', libraryId);
+  const download = useLibraryDownload(active, libraryId, 'recent-files');
   const [selected, setSelected] = useState<number | null>(null);
-  const [removed, setRemoved] = useState<RecentFileEntry[]>([]);
-  const [actionError, setActionError] = useState<'recent.removeFailed' | 'recent.restoreFailed' | null>(null);
-  const [undoPending, setUndoPending] = useState(false);
-  const lastRemoved = removed.at(-1);
+  const [removeFailed, setRemoveFailed] = useState(false);
   const formatDate = createRecentDateFormatter(locale);
   const removeLabel = t('recent.remove');
+  const downloadLabel = t('files.menu.download');
   const localMenu = fallback && {
     ...fallback,
-    items: fallback.items.map(item => 'label' in item && item.key === 'remove-recent'
-      ? { ...item, label: removeLabel } : item),
+    items: fallback.items.map(item => 'label' in item
+      ? { ...item, label: item.key === 'download' ? downloadLabel : removeLabel } : item),
   };
 
   async function removeEntry(entry: RecentFileEntry) {
     try {
       await remove(entry);
-      setActionError(null);
-      setRemoved(previous => [...previous.filter(item => item.id !== entry.id), entry]);
+      setRemoveFailed(false);
     } catch {
-      setActionError('recent.removeFailed');
-    }
-  }
-
-  async function undoRemove(entry: RecentFileEntry) {
-    setUndoPending(true);
-    try {
-      await restore(entry);
-      setActionError(null);
-      setRemoved(previous => previous.filter(item => item.id !== entry.id));
-    } catch {
-      setActionError('recent.restoreFailed');
-    } finally {
-      setUndoPending(false);
+      setRemoveFailed(true);
     }
   }
 
   function showMenu(event: MouseEvent<HTMLElement>, entry: RecentFileEntry, anchor?: DOMRect) {
     setSelected(entry.id);
     const position = anchor && { x: anchor.left, y: anchor.bottom };
-    openMenu(event, [{ key: 'remove-recent', label: removeLabel, actionIcon: 'delete', onClick: () => removeEntry(entry) }], position);
+    openMenu(event, [
+      ...(isDownloadExcluded(entry) ? [] : [{
+        key: 'download', label: downloadLabel, actionIcon: 'download' as const,
+        onClick: () => download({ id: entry.id, type: entry.type, name: displayName(entry) }),
+      }]),
+      { key: 'remove-recent', label: removeLabel, actionIcon: 'delete', onClick: () => removeEntry(entry) },
+    ], position);
   }
 
   function thumbnailImage(id: number | undefined, className?: string) {
@@ -164,7 +157,7 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen
                   {entry.path && <span className="recent-path">{entry.path}</span>}
                 </span>
                 <span className="recent-kind" id={`${metadataId}-kind`} title={kind}>{kind}</span>
-                <span className="recent-labels" id={`${metadataId}-labels`}><FileLabelDots tags={badgesByNode.get(entry.id)} showNames /></span>
+                <span className="recent-labels" id={`${metadataId}-labels`}><FileLabelDots tags={badgesByNode.get(entry.id)} /></span>
                 <time dateTime={new Date(entry.openedAt).toISOString()} title={date.title}>{date.label}</time>
               </button>
               <button type="button" className="recent-more" aria-label={t('recent.moreActions', { name })} aria-haspopup="menu"
@@ -173,9 +166,7 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen
           })}
         </RecentList>
       </RecentScroll>
-      {actionError && <RecentFeedback role="alert">{t(actionError)}</RecentFeedback>}
-      {lastRemoved && <RecentFeedback role="status"><span>{t('recent.removed', { name: displayName(lastRemoved) })}</span>
-        <button type="button" disabled={undoPending} onClick={() => void undoRemove(lastRemoved)}>{t('recent.undo')}</button></RecentFeedback>}
+      {removeFailed && <RecentFeedback role="alert">{t('recent.removeFailed')}</RecentFeedback>}
       <ViewerContextMenu fallback={localMenu} onClose={closeMenu} ariaLabel={t('recent.menuLabel')} />
     </RecentFrame>
   );

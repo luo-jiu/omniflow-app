@@ -25,7 +25,7 @@ export const RecentScroll = styled.div`
   flex: 1;
   overflow: auto;
   padding: 12px 10px;
-  --recent-columns: 46px minmax(0, 1fr) clamp(100px, 14%, 180px) clamp(110px, 18%, 220px) clamp(116px, 12%, 145px) 26px;
+  --recent-columns: 46px minmax(0, 1fr) 128px 72px 132px 26px;
   --recent-column-gap: 9px;
   .recent-heading {
     display: flex;
@@ -45,10 +45,6 @@ export const RecentScroll = styled.div`
     column-gap: var(--recent-column-gap);
     flex-shrink: 0;
     align-items: center;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--app-bg);
   }
   .recent-columns > :first-child { grid-column: 2; }
   .recent-columns > :last-child { text-align: end; padding-inline-end: 5px; }
@@ -120,7 +116,7 @@ export const RecentRow = styled.li`
   .recent-labels { display: flex; min-width: 0; }
   .recent-name, .recent-path, .recent-kind { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .recent-name { font-size: 14px; line-height: 20px; }
-  .recent-path, .recent-kind, .recent-labels, time { font-size: 12px; line-height: 16px; color: var(--app-text-secondary); }
+  .recent-path, .recent-kind, time { font-size: 12px; line-height: 16px; color: var(--app-text-secondary); }
   time { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .file-label-video-poster { display: grid; place-items: center; }
   .file-label-video-poster canvas {
@@ -171,7 +167,6 @@ export const RecentFeedback = styled.div`
   padding: 8px 16px;
   color: var(--app-text-secondary);
   font-size: 12px;
-  span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button {
     ${interactiveItemStyles}
     border: 0;
