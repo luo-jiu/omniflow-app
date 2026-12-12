@@ -4,6 +4,7 @@ import { resolveLibraryMediaCover } from './library-media-cover';
 import { watchVideoFrame } from './video-media-artwork';
 import { moveWorkspaceSurface } from './move-workspace-surface';
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
+import { systemArtworkUrl } from '@/contexts/system-media-session';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
 import {
   getGlobalVideoElement,
@@ -231,7 +232,7 @@ class FloatingVideoService {
 
   private getSystemPresentation(): SystemVideoPresentation {
     return {
-      title: this.state.fileName, album: this.presentation.album, artwork: this.state.thumbnailUrl,
+      title: this.state.fileName, album: this.presentation.album, artwork: systemArtworkUrl(this.state.thumbnailUrl),
       hasPreviousTrack: Boolean(this.presentation.previousTrack), hasNextTrack: Boolean(this.presentation.nextTrack),
     };
   }
@@ -555,6 +556,9 @@ class FloatingVideoService {
 
   private reset(retainSystemWindow: boolean) {
     const key = this.state.key;
+    // The owning document must still be live when its system session is cleared.
+    this.hasStarted = false;
+    this.unregisterMedia();
     this.autoResumeArmed = false;
     this.clearAutoResumeTimer();
     this.cancelPendingOpen();
@@ -575,7 +579,6 @@ class FloatingVideoService {
     this.cover = undefined;
     this.deferredTrack = undefined;
     this.switchedFromFloatingKey = undefined;
-    this.hasStarted = false;
     this.state = { ...INITIAL_STATE };
     this.emit();
   }
@@ -998,23 +1001,21 @@ class FloatingVideoService {
     this.listeners.forEach((listener) => listener(this.state));
   }
 
+  private unregisterMedia() {
+    this.registration?.unregister();
+    this.registration = null;
+    this.registeredTabId = null;
+  }
+
   // 服务层自注册：只要视频被 play 过且当前有 tab 归属，就在 MediaHub 出现；dismiss 时取消注册。
   // 不依赖 React 组件生命周期，避免"切走资料库后视频消失/被卸载"。
   private syncMediaRegistry() {
     const { key, tabId, libraryId, fileName, thumbnailUrl, isPlaying, currentTime, duration } = this.state;
     if (!key || !tabId || !this.hasStarted) {
-      if (this.registration) {
-        this.registration.unregister();
-        this.registration = null;
-        this.registeredTabId = null;
-      }
+      if (this.registration) this.unregisterMedia();
       return;
     }
-    if (this.registration && this.registeredTabId !== tabId) {
-      this.registration.unregister();
-      this.registration = null;
-      this.registeredTabId = null;
-    }
+    if (this.registration && this.registeredTabId !== tabId) this.unregisterMedia();
     const title = fileName || '视频';
     const externalMediaSession = this.state.hostMode === 'system-window';
     const details = {

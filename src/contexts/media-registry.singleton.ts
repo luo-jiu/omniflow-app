@@ -20,6 +20,7 @@ export function createMediaRegistry(): MediaRegistryAPI {
       title: record.title,
       artist: record.artist,
       album: record.album,
+      lyricLine: record.lyricLine,
       isPlaying: record.isPlaying,
       currentTime: record.currentTime,
       duration: record.duration,

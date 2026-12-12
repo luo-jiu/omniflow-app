@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { getFileLink } from '@/features/file-explorer/services/file.api';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import { useI18n } from '@/shared/i18n/react';
 import type { MessageKey } from '@/shared/i18n';
 import { IpcRequestError } from '@/service/request/ipcRequest';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { findActiveTimedTextCue, parseTimedText, type TimedTextCue } from './subtitle';
-
-interface IpcTextFetchResponse {
-  status?: number;
-  body?: unknown;
-}
+import { orderedLibrarySubtitles, readLibrarySubtitle } from './library-subtitle';
 
 interface UseTimedTextOptions {
   currentTime: number;
@@ -25,21 +20,6 @@ export const MAX_SUBTITLE_FONT_SIZE = 72;
 export const DEFAULT_SUBTITLE_BOTTOM_OFFSET = 72;
 export const MIN_SUBTITLE_BOTTOM_OFFSET = 36;
 export const MAX_SUBTITLE_BOTTOM_OFFSET = 160;
-
-const SUBTITLE_LINK_EXPIRY_MINUTES = 60;
-
-function compareSubtitleSource(left: FileViewerSubtitleSource, right: FileViewerSubtitleSource): number {
-  const leftOrder = Number(left.sortOrder ?? 0);
-  const rightOrder = Number(right.sortOrder ?? 0);
-  if (leftOrder !== rightOrder) return leftOrder - rightOrder;
-  return left.nodeId - right.nodeId;
-}
-
-function readTextResponseBody(body: unknown): string {
-  if (typeof body === 'string') return body;
-  if (body === null || body === undefined) return '';
-  return String(body);
-}
 
 export function useTimedText({
   currentTime,
@@ -61,11 +41,7 @@ export function useTimedText({
   const [subtitleFontSize, setSubtitleFontSize] = useState(DEFAULT_SUBTITLE_FONT_SIZE);
   const [subtitleBottomOffset, setSubtitleBottomOffset] = useState(DEFAULT_SUBTITLE_BOTTOM_OFFSET);
 
-  const librarySubtitleSources = useMemo(() => (
-    [...(subtitleSources ?? [])]
-      .filter(source => source.sourceType === 'library' && source.nodeId > 0 && source.libraryId > 0)
-      .sort(compareSubtitleSource)
-  ), [subtitleSources]);
+  const librarySubtitleSources = useMemo(() => orderedLibrarySubtitles(subtitleSources), [subtitleSources]);
 
   const activeSubtitleCue = useMemo(() => {
     if (!subtitleEnabled) return null;
@@ -120,18 +96,8 @@ export function useTimedText({
     const requestId = subtitleLoadRequestIdRef.current + 1;
     subtitleLoadRequestIdRef.current = requestId;
 
-    let missing = false;
     try {
-      const subtitleUrl = await getFileLink(source.nodeId, source.libraryId, SUBTITLE_LINK_EXPIRY_MINUTES);
-      const response = await window.electronAPI.fetch(subtitleUrl, {
-        method: 'GET',
-      }) as IpcTextFetchResponse;
-      const status = Number(response?.status ?? 0);
-      if (status >= 400) {
-        missing = status === 404 || status === 410;
-        throw new Error(`HTTP ${status}`);
-      }
-      const raw = readTextResponseBody(response?.body);
+      const raw = await readLibrarySubtitle(source);
       if (!isMountedRef.current || requestId !== subtitleLoadRequestIdRef.current) {
         return;
       }
@@ -147,7 +113,7 @@ export function useTimedText({
       setLoadedSubtitleSourceId(null);
       setSubtitleCues([]);
       setSubtitleError('viewer.video.librarySubtitleFailed');
-      if (missing || (error instanceof IpcRequestError && [404, 410].includes(error.status))) return 'missing' as const;
+      if (error instanceof IpcRequestError && [404, 410].includes(error.status)) return 'missing' as const;
     }
   }, [applySubtitleText]);
 

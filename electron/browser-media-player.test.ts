@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserMediaPlayback } from '../src/shared/browser-media'
 import { observeBrowserMedia } from './browser-media-player'
 import { observeSiteTrackActions } from './browser-media-track-actions'
+import { EMPTY_SYSTEM_ARTWORK } from '../src/shared/system-media-artwork'
 
 class Page extends EventTarget {
   readonly defaultView = { navigator: { mediaSession: { metadata: null as MediaMetadata | null, setActionHandler: vi.fn() } } }
@@ -41,6 +42,30 @@ beforeEach(() => {
   vi.stubGlobal('MediaMetadata', class { constructor(args: MediaMetadataInit) { Object.assign(this, args) } })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+it('clears inherited macOS artwork without publishing a blank cover to the hub or replacing later website art', () => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin' })
+  const page = new Page(), video = media(page)
+  video.poster = ''
+  page.players.push(video)
+  const session = page.defaultView.navigator.mediaSession
+  const publish = vi.fn<(state: BrowserMediaPlayback | null) => void>()
+  const observer = observeBrowserMedia(page as unknown as Document, publish)
+  vi.advanceTimersByTime(70)
+  expect(session.metadata?.artwork).toEqual([{ src: EMPTY_SYSTEM_ARTWORK }])
+  expect(publish.mock.lastCall![0]?.artwork).toBeUndefined()
+  const website = new MediaMetadata({ title: 'Episode' })
+  session.metadata = website
+  page.emit('seeked', video)
+  vi.advanceTimersByTime(70)
+  expect(website.artwork).toEqual([{ src: EMPTY_SYSTEM_ARTWORK }])
+  website.artwork = [{ src: 'https://example.test/site.png' }]
+  page.emit('seeked', video)
+  vi.advanceTimersByTime(70)
+  expect(publish.mock.lastCall![0]?.artwork).toBe('https://example.test/site.png')
+  observer.stop()
+  expect(website.artwork).toEqual([{ src: 'https://example.test/site.png' }])
+})
 
 it('ignores a muted preview, preserves site metadata, and addresses only the active player', () => {
   const page = new Page(), child = new Page()

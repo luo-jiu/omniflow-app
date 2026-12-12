@@ -1,4 +1,5 @@
 import { browserMediaArtworkUrl, type BrowserMediaCommand, type BrowserMediaPlayback } from '../src/shared/browser-media'
+import { EMPTY_SYSTEM_ARTWORK } from '../src/shared/system-media-artwork'
 
 type Candidate = { media: HTMLMediaElement; id: string; started: number; picked: number; smallVideo: boolean }
 
@@ -72,6 +73,7 @@ export function observeBrowserMedia(page: Document, publish: (state: BrowserMedi
     const icon = (doc.querySelector<HTMLLinkElement>('link[rel~="icon"][href]') || page.querySelector<HTMLLinkElement>('link[rel~="icon"][href]'))?.href
     const poster = media.tagName === 'VIDEO' ? (media as HTMLVideoElement).poster : undefined
     const artwork = browserMediaArtworkUrl(ownArt?.src, doc.baseURI) || browserMediaArtworkUrl(poster, doc.baseURI) || browserMediaArtworkUrl(icon, doc.baseURI) || tabFavicon
+    const systemArtwork = artwork || (process.platform === 'darwin' ? EMPTY_SYSTEM_ARTWORK : undefined)
     // Keep the site's MediaMetadata object and its live updates. Supply only
     // missing fields; restore them on release if the site has not changed them.
     if (metadata) {
@@ -80,10 +82,10 @@ export function observeBrowserMedia(page: Document, publish: (state: BrowserMedi
         metadata.title = supplemented.title = title
       }
       if (!metadata.artwork?.length || hasSupplementalArt(metadata)) {
-        if (supplemented?.artwork !== artwork) {
+        if (supplemented?.artwork !== systemArtwork) {
           supplemented ??= { metadata }
-          metadata.artwork = artwork ? [{ src: artwork }] : []
-          supplemented.artwork = artwork
+          metadata.artwork = systemArtwork ? [{ src: systemArtwork }] : []
+          supplemented.artwork = systemArtwork
         }
       }
     }
@@ -92,7 +94,7 @@ export function observeBrowserMedia(page: Document, publish: (state: BrowserMedi
       if (!fallback || fallback.session !== session || fallback.signature !== signature) {
         clearFallback()
         try {
-          session.metadata = new MediaMetadata({ title, artist: metadata?.artist, album: metadata?.album, artwork: artwork ? [{ src: artwork }] : [] })
+          session.metadata = new MediaMetadata({ title, artist: metadata?.artist, album: metadata?.album, artwork: systemArtwork ? [{ src: systemArtwork }] : [] })
           fallback = { session, metadata: session.metadata, signature }
         } catch { /* Some ordinary HTTP pages have no system Media Session. */ }
       }

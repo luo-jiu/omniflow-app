@@ -1,7 +1,13 @@
 export type AudioRepeatMode = 'order' | 'list-loop' | 'single-loop' | 'random';
 
 export interface AudioPlaylist {
-  tracks: ReadonlyArray<{ nodeId: number; title: string; thumbnailUrl: string | null; coverNodeId: number | null }>;
+  tracks: ReadonlyArray<{
+    nodeId: number;
+    cardNodeId?: number;
+    title: string;
+    thumbnailUrl: string | null;
+    coverNodeId: number | null;
+  }>;
   mode: AudioRepeatMode;
 }
 

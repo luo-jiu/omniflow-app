@@ -80,6 +80,27 @@ describe('audio lyrics before playback', () => {
     expect(api.subtitleCues[0].segmentLines?.[0][0]).toEqual({ text: '第一句', start: 0, end: 10 });
   });
 
+  it('shares pending discovery and parsed lyrics with playback even after the preview unmounts', async () => {
+    const discovery = deferred<Awaited<ReturnType<typeof getChildrenByNodeId>>>();
+    vi.mocked(getChildrenByNodeId).mockReturnValueOnce(discovery.promise);
+    await render();
+    const reader = api.lyricsReader!;
+    const playing = vi.fn();
+    const release = reader.subscribe(12, 13, playing);
+    act(() => renderer?.unmount());
+    renderer = undefined;
+    await act(async () => { discovery.resolve([lyricNode]); });
+    expect(playing.mock.calls[0][0].cues[0].lines).toEqual(['第一句']);
+    const second = vi.fn();
+    const stop = reader.subscribe(12, 13, second);
+    await Promise.resolve();
+    expect(second.mock.calls[0][0]).toBe(playing.mock.calls[0][0]);
+    expect(getChildrenByNodeId).toHaveBeenCalledOnce();
+    expect(fetchText).toHaveBeenCalledOnce();
+    release();
+    stop();
+  });
+
   it('reloads changed resource content without waiting for playback', async () => {
     await render();
     await render({ ...defaultOptions, resourceKey: 'archive:20:revision2' });

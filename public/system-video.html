@@ -106,7 +106,7 @@
     });
     window.addEventListener('pagehide', () => stopObservingLanguage?.(), { once: true });
 
-    const mediaSession = navigator.mediaSession;
+    let mediaSession = navigator.mediaSession;
     function setAction(action, handler) {
       try { mediaSession?.setActionHandler(action, handler); } catch { /* Unsupported by this platform. */ }
     }
@@ -182,7 +182,17 @@
       closeButton.title = copy.closeLabel;
     }
     const stopObservingCopy = window.electronSystemVideoHost?.onCopy(applyCopy);
-    window.addEventListener('pagehide', () => stopObservingCopy?.(), { once: true });
+    window.addEventListener('pagehide', () => {
+      stopObservingCopy?.();
+      if (!mediaSession) return;
+      for (const action of ['play', 'pause', 'stop', 'seekto', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack']) {
+        setAction(action, null);
+      }
+      mediaSession.metadata = null;
+      mediaSession.playbackState = 'none';
+      try { mediaSession.setPositionState?.(); } catch { /* Window is closing. */ }
+      mediaSession = null;
+    }, { once: true });
 
     window.electronSystemVideoHost?.onInit((payload) => {
       applyCopy(payload.copy);

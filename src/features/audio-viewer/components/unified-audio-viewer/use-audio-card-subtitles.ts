@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
-import { getChildrenByNodeId } from '@/features/file-explorer/services/file.api';
-import { useTimedText } from '@/features/file-viewer/timed-text/useTimedText';
-import { runtimeLogger } from '@/utils/runtimeLogger';
-import { buildAudioSubtitleSources, type AudioArchiveChildNode, type AudioViewerMode } from './audio-viewer-content';
+import { createAudioLyricsReader, type AudioLyrics } from '@/features/file-viewer/services/audio-lyrics';
+import { findActiveTimedTextCue } from '@/features/file-viewer/timed-text/subtitle';
+import { useI18n } from '@/shared/i18n/react';
+import type { AudioViewerMode } from './audio-viewer-content';
 
 interface AudioCardSubtitleOptions {
   cardNodeId: number | null;
@@ -15,6 +15,8 @@ interface AudioCardSubtitleOptions {
   viewerMode: AudioViewerMode;
 }
 
+const emptyLyrics: AudioLyrics = { cues: [] };
+
 export function useAudioCardSubtitles({
   cardNodeId,
   mediaNodeId,
@@ -24,33 +26,26 @@ export function useAudioCardSubtitles({
   resourceKey,
   viewerMode,
 }: AudioCardSubtitleOptions) {
-  const cardKey = JSON.stringify([libraryId, resourceKey, cardNodeId, mediaNodeId]);
-  const [discovered, setDiscovered] = useState<{
-    key: string;
-    sources: FileViewerSubtitleSource[] | undefined;
-  } | null>(null);
-
-  useEffect(() => {
-    if (viewerMode !== 'archive' || !libraryId || !cardNodeId || !mediaNodeId || cardNodeId === mediaNodeId) return;
-    let cancelled = false;
-    void getChildrenByNodeId(cardNodeId, libraryId).then((children) => {
-      if (cancelled) return;
-      const sources = buildAudioSubtitleSources(children as AudioArchiveChildNode[], libraryId);
-      setDiscovered({ key: cardKey, sources: sources.length > 0 ? sources : undefined });
-    }).catch((error) => {
-      if (cancelled) return;
-      runtimeLogger.warn('加载歌曲文件夹歌词失败:', error);
-      setDiscovered({ key: cardKey, sources: undefined });
+  const { t } = useI18n();
+  const lyricsReader = useMemo(() => {
+    if (!libraryId || viewerMode === 'bare') return undefined;
+    return createAudioLyricsReader({
+      libraryId, resourceKey, archive: viewerMode === 'archive', folderSubtitleSources,
     });
-    return () => { cancelled = true; };
-  }, [cardKey, cardNodeId, libraryId, mediaNodeId, viewerMode]);
+  }, [folderSubtitleSources, libraryId, resourceKey, viewerMode]);
 
-  const subtitleSources = viewerMode === 'folder'
-    ? folderSubtitleSources
-    : viewerMode === 'archive' && discovered?.key === cardKey
-      ? discovered.sources
-      : undefined;
-
-  // The displayed song owns lyrics; starting playback must not reset them.
-  return useTimedText({ currentTime, subtitleSources, url: cardKey });
+  const song = useMemo(() => ({ lyricsReader, cardNodeId, mediaNodeId }), [lyricsReader, cardNodeId, mediaNodeId]);
+  const [loaded, setLoaded] = useState<{ song: typeof song; lyrics: AudioLyrics }>();
+  useEffect(() => {
+    if (!song.cardNodeId || !song.mediaNodeId) return;
+    return song.lyricsReader?.subscribe(song.cardNodeId, song.mediaNodeId, lyrics => setLoaded({ song, lyrics }));
+  }, [song]);
+  const lyrics = loaded?.song === song ? loaded.lyrics : emptyLyrics;
+  return {
+    lyricsReader,
+    activeSubtitleCue: findActiveTimedTextCue(lyrics.cues, currentTime),
+    subtitleCues: lyrics.cues,
+    subtitleError: lyrics.error ? t(lyrics.error) : null,
+    subtitleFileName: lyrics.fileName ?? '',
+  };
 }

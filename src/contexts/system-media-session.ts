@@ -1,4 +1,10 @@
+import { getDesktopPlatform } from '@/platform';
+import { EMPTY_SYSTEM_ARTWORK } from '@/shared/system-media-artwork';
 import type { MediaEntry, MediaRegistryAPI } from './media-registry.context';
+
+export function systemArtworkUrl(url?: string) {
+  return url || (getDesktopPlatform() === 'macos' ? EMPTY_SYSTEM_ARTWORK : undefined);
+}
 
 function sameMetadata(a: MediaEntry | undefined, b: MediaEntry) {
   return !!a && a.title === b.title && a.artist === b.artist && a.album === b.album && a.thumbnailUrl === b.thumbnailUrl;
@@ -53,11 +59,13 @@ function bindSession(session: MediaSession, registry: MediaRegistryAPI) {
 
     if (!sameMetadata(previous, entry) && typeof MediaMetadata !== 'undefined') {
       const { title, artist, album, thumbnailUrl } = entry;
+      const src = systemArtworkUrl(thumbnailUrl);
       try {
-        session.metadata = new MediaMetadata({ title, artist, album, artwork: thumbnailUrl ? [{ src: thumbnailUrl }] : [] });
+        session.metadata = new MediaMetadata({ title, artist, album, artwork: src ? [{ src }] : [] });
       } catch {
         // A malformed artwork URL must not leave the previous track on screen.
-        session.metadata = new MediaMetadata({ title, artist, album });
+        const fallback = systemArtworkUrl();
+        session.metadata = new MediaMetadata({ title, artist, album, artwork: fallback ? [{ src: fallback }] : [] });
       }
     }
     if (entry.isPlaying !== previous?.isPlaying) session.playbackState = entry.isPlaying ? 'playing' : 'paused';

@@ -2,6 +2,8 @@ import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { resolveFocusedTimedTextCueIndex, type TimedTextCue } from '../timed-text/subtitle';
+import type { AudioLyricsReader } from './audio-lyrics';
 import { isGlobalAudioOwnedBy, type GlobalAudioOwnerIdentity } from './global-audio-owner';
 import { nextAudioTrackIndex, previousAudioTrackIndex, type AudioPlaylist } from './audio-playlist';
 import { GlobalAudioSpectrumAnalyser } from './global-audio-spectrum-analyser';
@@ -12,6 +14,8 @@ import { MEDIA_COVER_LINK_MINUTES, resolveLibraryMediaCover } from './library-me
 export interface AudioTrackPresentation {
   artist?: string;
   album?: string;
+  cardNodeId?: number;
+  lyricsReader?: AudioLyricsReader;
   playlist?: AudioPlaylist;
   coverNodeId?: number | null;
 }
@@ -66,6 +70,13 @@ export class GlobalAudioPlayer {
   private libraryId: number | null = null;
   private thumbnailUrl: string | null = null;
   private cover?: AudioCoverRequest;
+  private lyrics?: {
+    reader: AudioLyricsReader;
+    cardId: number;
+    mediaId: number;
+    cues: TimedTextCue[];
+    unsubscribe: () => void;
+  };
   private hasStarted = false;
   private endedSerial = 0;
   private presentation: AudioTrackPresentation = {};
@@ -259,11 +270,7 @@ export class GlobalAudioPlayer {
   }
 
   clear() {
-    this.pause();
-    this.audio.currentTime = 0;
-    this.audio.removeAttribute('src');
-    this.audio.load();
-    this.spectrumAnalyser.reset();
+    this.playbackRequestGate.begin();
     this.sourceUrl = null;
     this.sourceRevision += 1;
     this.sourceNodeId = null;
@@ -275,6 +282,12 @@ export class GlobalAudioPlayer {
     this.thumbnailUrl = null;
     this.hasStarted = false;
     this.applyPresentation({});
+    // Release or hand off Now Playing before native teardown can report a pause.
+    this.unregisterMedia();
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.spectrumAnalyser.reset();
     this.emitState();
   }
 
@@ -303,9 +316,16 @@ export class GlobalAudioPlayer {
 
   private emitState() {
     this.syncCover();
+    this.syncLyrics();
     const snapshot = this.getState();
     this.syncMediaRegistry(snapshot);
     this.listeners.forEach(listener => listener(snapshot));
+  }
+
+  private unregisterMedia() {
+    this.registration?.unregister();
+    this.registration = null;
+    this.registeredTabId = null;
   }
 
   // 服务层自注册：必须 src + tabId + 已 play 过（hasStarted）才进 MediaHub；clear() 时取消注册。
@@ -313,19 +333,11 @@ export class GlobalAudioPlayer {
   // 不依赖 React 组件生命周期，避免"关闭归档 tag 后音频仍播但 hub 消失"的旧 bug。
   private syncMediaRegistry(snapshot: GlobalAudioPlayerState) {
     if (!snapshot.src || !snapshot.tabId || !snapshot.hasStarted) {
-      if (this.registration) {
-        this.registration.unregister();
-        this.registration = null;
-        this.registeredTabId = null;
-      }
+      if (this.registration) this.unregisterMedia();
       return;
     }
     // tabId 切换（换源 / 换库）时必须重建注册：MediaRegistry update 不接受 tabId 变更。
-    if (this.registration && this.registeredTabId !== snapshot.tabId) {
-      this.registration.unregister();
-      this.registration = null;
-      this.registeredTabId = null;
-    }
+    if (this.registration && this.registeredTabId !== snapshot.tabId) this.unregisterMedia();
     const title = snapshot.trackName ?? '音频';
     const currentTime = Number.isFinite(snapshot.currentTime) && snapshot.currentTime >= 0
       ? Math.floor(snapshot.currentTime)
@@ -337,8 +349,12 @@ export class GlobalAudioPlayer {
     const count = playlist?.tracks.length ?? 0;
     const canSkip = this.trackIndex >= 0 && count > 1;
     const cycle = playlist?.mode === 'list-loop';
+    // Use the player's sub-second clock even though the progress label ticks in whole seconds.
+    const cues = this.lyrics?.cues;
+    const lyric = cues?.[resolveFocusedTimedTextCueIndex(cues, snapshot.currentTime)];
     const media = {
       title, currentTime, duration,
+      lyricLine: lyric?.lines.join(' '),
       isPlaying: snapshot.isPlaying,
       artist: snapshot.artist,
       album: snapshot.album,
@@ -396,8 +412,25 @@ export class GlobalAudioPlayer {
     }).catch(() => { if (this.cover === request) request.failed = true; });
   }
 
-  private applyPresentation({ artist, album, playlist, coverNodeId }: AudioTrackPresentation) {
-    this.presentation = { artist, album, playlist, coverNodeId };
+  private syncLyrics() {
+    const { lyricsReader: reader, cardNodeId: cardId } = this.presentation;
+    const mediaId = this.sourceNodeId;
+    const current = this.lyrics;
+    if (this.hasStarted && current && current.reader === reader && current.cardId === cardId
+      && current.mediaId === mediaId && reader.libraryId === this.libraryId) return;
+    current?.unsubscribe();
+    this.lyrics = undefined;
+    if (!this.hasStarted || !reader || reader.libraryId !== this.libraryId || !cardId || !mediaId) return;
+    const unsubscribe = reader.subscribe(cardId, mediaId, ({ cues }) => {
+      if (this.lyrics?.unsubscribe !== unsubscribe) return;
+      this.lyrics.cues = cues;
+      this.syncMediaRegistry(this.getState());
+    });
+    this.lyrics = { reader, cardId, mediaId, cues: [], unsubscribe };
+  }
+
+  private applyPresentation({ artist, album, playlist, coverNodeId, cardNodeId, lyricsReader }: AudioTrackPresentation) {
+    this.presentation = { artist, album, playlist, coverNodeId, cardNodeId, lyricsReader };
     this.trackIndex = playlist?.tracks.findIndex(track => track.nodeId === this.sourceNodeId) ?? -1;
   }
 
@@ -409,6 +442,8 @@ export class GlobalAudioPlayer {
     if (this.trackName === trackName && this.thumbnailUrl === thumbnailUrl
       && this.presentation.album === presentation.album && this.presentation.artist === presentation.artist
       && this.presentation.coverNodeId === presentation.coverNodeId
+      && this.presentation.cardNodeId === presentation.cardNodeId
+      && this.presentation.lyricsReader === presentation.lyricsReader
       && this.presentation.playlist === presentation.playlist) return;
     this.trackName = trackName;
     this.thumbnailUrl = thumbnailUrl;
@@ -440,6 +475,7 @@ export class GlobalAudioPlayer {
         tabId: this.tabId,
         libraryId: this.libraryId,
         sourceNodeId: currentTrack.nodeId,
+        cardNodeId: currentTrack.cardNodeId,
         thumbnailUrl: currentTrack.thumbnailUrl,
         coverNodeId: currentTrack.coverNodeId,
         playbackRequestId: requestId,

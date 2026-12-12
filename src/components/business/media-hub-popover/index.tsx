@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '@/shared/i18n/react';
 import { useMediaRegistry } from '@/hooks/useMediaRegistry';
 import OutlineIcon from '@/components/ui/outline-icon';
 import styled from 'styled-components';
-import { IconMusic, IconVideoStroked, IconPlay, IconPause, IconExternalOpenStroked, IconClose } from '@douyinfe/semi-icons';
+import { IconMusic, IconVideoStroked, IconExternalOpenStroked } from '@douyinfe/semi-icons';
 import type { MediaEntry, MediaRegistryAPI } from '@/contexts/media-registry.context';
 import {
   normalizeMediaTime,
@@ -12,7 +12,7 @@ import {
 } from './use-smooth-media-display-times';
 
 const PopoverWrapper = styled.div`
-  width: 368px;
+  width: min(368px, calc(100vw - 16px));
   max-width: 100%;
   max-height: min(540px, 80vh);
   overflow-y: auto;
@@ -34,21 +34,23 @@ const PopoverHeader = styled.div`
 
   .count {
     font-size: 10px;
-    color: var(--app-text-muted);
+    color: var(--app-text-secondary);
     font-variant-numeric: tabular-nums;
   }
 `;
 
+const titleFade = 6;
+
 const EntryRow = styled.div`
   position: relative;
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto 28px;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
   grid-template-rows: auto auto auto;
   column-gap: 10px;
   row-gap: 5px;
-  padding: 11px 12px 9px 10px;
+  padding: 11px 10px 9px;
   border: 1px solid var(--app-border);
-  border-radius: 8px;
+  border-radius: var(--app-radius-medium);
   background: color-mix(in srgb, var(--app-bg-elevated) 82%, transparent);
   transition: border-color 0.12s ease, background 0.12s ease;
 
@@ -68,18 +70,14 @@ const EntryRow = styled.div`
     flex-shrink: 0;
     width: 42px;
     height: 32px;
-    border-radius: 8px;
+    border-radius: var(--app-radius-small);
     background: color-mix(in srgb, var(--app-text) 8%, transparent);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--app-text-muted);
+    color: var(--app-text-secondary);
     font-size: 15px;
     overflow: hidden;
-  }
-
-  .kind-icon:has(> .thumbnail) {
-    border-radius: var(--app-radius-small);
   }
 
   .thumbnail {
@@ -98,41 +96,43 @@ const EntryRow = styled.div`
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
-    padding-right: 10px;
     overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 12px;
+    line-height: 16px;
     color: var(--app-text);
+    margin-inline: -${titleFade}px;
+    padding-inline: ${titleFade}px;
+    mask-image: linear-gradient(to right, transparent, black ${titleFade}px, black calc(100% - ${titleFade}px), transparent);
+  }
+
+  .title > span {
+    display: block;
+    width: max-content;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .title > span {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 
   .meta {
     grid-column: 2;
     grid-row: 2;
     min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 10px;
-    line-height: 1;
-    color: var(--app-text-muted);
-  }
-
-  .status-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--app-text-muted) 65%, transparent);
-  }
-
-  &.is-playing .status-dot {
-    background: #22d3ee;
-    box-shadow: 0 0 8px color-mix(in srgb, #22d3ee 55%, transparent);
+    line-height: 13px;
+    color: var(--app-text-secondary);
   }
 
   .progress-row {
-    grid-column: 2 / span 3;
-    grid-row: 3;
+    grid-column: 2 / -1;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -175,7 +175,7 @@ const EntryRow = styled.div`
     text-align: right;
     font-size: 10px;
     line-height: 1;
-    color: var(--app-text-muted);
+    color: var(--app-text-secondary);
     font-variant-numeric: tabular-nums;
   }
 
@@ -184,23 +184,21 @@ const EntryRow = styled.div`
     grid-row: 1 / span 2;
     align-self: center;
     display: flex;
-    gap: 3px;
+    align-items: center;
+    /* Leave the corner button's hit area clear, including on live streams. */
+    margin-right: 14px;
   }
 
-  .artist-album {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .toggle-btn {
+  .transport button,
+  .dismiss-btn {
     flex-shrink: 0;
     width: 28px;
     height: 28px;
-    border-radius: 8px;
+    padding: 0;
+    border-radius: var(--app-radius-medium);
     border: none;
-    background: color-mix(in srgb, var(--app-text) 7%, transparent);
-    color: var(--app-text-muted);
+    background: transparent;
+    color: var(--app-text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -208,78 +206,26 @@ const EntryRow = styled.div`
     font-size: 14px;
   }
 
-  .toggle-btn:hover {
-    background: color-mix(in srgb, var(--app-text) 12%, transparent);
-    color: var(--app-text);
+  .transport button:disabled {
+    cursor: default;
+    color: color-mix(in srgb, var(--app-text-secondary) 42%, transparent);
   }
 
-  .toggle-btn.is-playing {
-    background: color-mix(in srgb, #22d3ee 16%, transparent);
+  .transport .is-playing {
     color: #22d3ee;
   }
 
-  .toggle-btn.is-playing:hover {
-    background: color-mix(in srgb, #22d3ee 22%, transparent);
-    color: #67e8f9;
-  }
-
-  .jump-btn {
-    grid-column: 4;
-    grid-row: 1 / span 2;
-    align-self: center;
-    flex-shrink: 0;
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    border: none;
-    background: color-mix(in srgb, var(--app-text) 7%, transparent);
-    color: var(--app-text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    font-size: 14px;
-    transform: translateX(-2px);
-  }
-
-  .jump-btn:hover {
-    background: color-mix(in srgb, var(--app-text) 12%, transparent);
+  .transport button:enabled:hover,
+  .dismiss-btn:hover {
     color: var(--app-text);
   }
 
   .dismiss-btn {
     position: absolute;
-    top: 1px;
-    right: 1px;
-    width: 18px;
-    height: 18px;
-    border-radius: 999px;
-    border: none;
-    background: transparent;
-    color: var(--app-text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    font-size: 11px;
-    line-height: 1;
-    opacity: 0;
-    transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
-
-    svg {
-      width: 11px;
-      height: 11px;
-    }
-  }
-
-  &:hover .dismiss-btn,
-  .dismiss-btn:focus-visible {
-    opacity: 1;
-  }
-
-  .dismiss-btn:hover {
-    background: color-mix(in srgb, var(--app-text) 10%, transparent);
-    color: var(--app-text);
+    top: 2px;
+    right: 2px;
+    width: 20px;
+    height: 20px;
   }
 `;
 
@@ -295,7 +241,7 @@ const GroupBlock = styled.div`
     gap: 6px;
     font-size: 10px;
     line-height: 1;
-    color: var(--app-text-muted);
+    color: var(--app-text-secondary);
   }
 
   .group-title::after {
@@ -369,6 +315,43 @@ function MediaCover({ entry }: { entry: MediaEntry }) {
   return entry.kind === 'audio' ? <IconMusic /> : <IconVideoStroked />;
 }
 
+const MediaTitle = React.memo(function MediaTitle({ title }: { title: string }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    const viewport = text?.parentElement;
+    if (!text || !viewport) return;
+
+    let scroll: Animation | undefined;
+    const observer = new ResizeObserver(() => {
+      scroll?.cancel();
+      // Reduced motion constrains the text to the viewport, so it has no distance to travel.
+      const availableWidth = viewport.clientWidth - 2 * titleFade;
+      const distance = text.offsetWidth - availableWidth;
+      if (availableWidth <= 0 || distance <= 0) return;
+      const holdMs = 700;
+      const pixelsPerSecond = 25;
+      const duration = Math.max(1, distance / pixelsPerSecond) * 1000 + 2 * holdMs;
+      const hold = holdMs / duration;
+      const start = 'translateX(0)';
+      const end = `translateX(-${distance}px)`;
+      scroll = text.animate([
+        { transform: start }, { transform: start, offset: hold },
+        { transform: end, offset: 1 - hold }, { transform: end },
+      ], { duration, direction: 'alternate', iterations: Infinity });
+    });
+    observer.observe(viewport);
+    observer.observe(text);
+    return () => {
+      observer.disconnect();
+      scroll?.cancel();
+    };
+  }, [title]);
+
+  return <span className="title"><span ref={textRef}>{title}</span></span>;
+});
+
 const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, controls }) => {
   const { t } = useI18n();
   const workspaceRegistry = useMediaRegistry();
@@ -402,7 +385,10 @@ const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, 
             const seekStart = entry.seekStart ?? 0;
             const seekEnd = (entry.source === 'browser' ? entry.seekEnd : entry.duration) ?? 0;
             const progressPercent = resolveProgressPercentFromTime(displayTime - seekStart, seekEnd - seekStart);
-            const description = [entry.artist, entry.album].filter(Boolean).join(' · ');
+            const description = entry.lyricLine
+              ? (entry.isPlaying ? entry.lyricLine : t('media.hub.music'))
+              : [entry.artist, entry.album].filter(Boolean).join(' · ');
+            const playbackLabel = entry.isPlaying ? t('media.playback.pause') : t('media.playback.play');
             return (
               <EntryRow
                 key={entry.entryId}
@@ -412,43 +398,48 @@ const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, 
                 <span className="kind-icon">
                   <MediaCover key={entry.thumbnailUrl} entry={entry} />
                 </span>
-                <span className="title">{entry.title}</span>
-                <span className="meta">
-                  <span className="status-dot" />
-                  <span className="artist-album" title={description}>{description || kindLabel(entry.kind)}</span>
-                  <span>{entry.isPlaying ? t('media.hub.playing') : t('media.hub.paused')}</span>
-                </span>
+                <MediaTitle title={entry.title} />
+                <span className="meta" title={description}>{description || kindLabel(entry.kind)}</span>
                 <div className="transport">
-                  {entry.hasPreviousTrack && (
-                    <button className="toggle-btn" type="button" title={t('media.playback.previous')}
-                      onClick={() => registry.previousTrack(entry.entryId)}>
-                      <OutlineIcon name="skip-back" inheritColor />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="toggle-btn"
+                    title={t('media.playback.previous')}
+                    aria-label={t('media.playback.previous')}
+                    disabled={!entry.hasPreviousTrack}
+                    onClick={() => registry.previousTrack(entry.entryId)}
+                  >
+                    <OutlineIcon name="rewind" variant="rounded" inheritColor />
+                  </button>
                   <button
                     type="button"
                     className={`toggle-btn ${entry.isPlaying ? 'is-playing' : ''}`}
                     onClick={() => entry.isPlaying ? registry.pause(entry.entryId) : void registry.play(entry.entryId)}
-                    title={entry.isPlaying ? t('media.playback.pause') : t('media.playback.play')}
+                    title={playbackLabel}
+                    aria-label={playbackLabel}
                   >
-                    {entry.isPlaying ? <IconPause /> : <IconPlay />}
+                    <OutlineIcon name={entry.isPlaying ? 'pause' : 'play'} variant="rounded" inheritColor />
                   </button>
-                  {entry.hasNextTrack && (
-                    <button className="toggle-btn" type="button" title={t('media.playback.next')}
-                      onClick={() => registry.nextTrack(entry.entryId)}>
-                      <OutlineIcon name="skip-forward" inheritColor />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="toggle-btn"
+                    title={t('media.playback.next')}
+                    aria-label={t('media.playback.next')}
+                    disabled={!entry.hasNextTrack}
+                    onClick={() => registry.nextTrack(entry.entryId)}
+                  >
+                    <OutlineIcon name="fast-forward" variant="rounded" inheritColor />
+                  </button>
+                  <button
+                    type="button"
+                    className="jump-btn"
+                    onClick={() => onActivate(entry)}
+                    title={t('media.hub.return')}
+                    aria-label={t('media.hub.return')}
+                  >
+                    <IconExternalOpenStroked />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="jump-btn"
-                  onClick={() => onActivate(entry)}
-                  title={t('media.hub.return')}
-                  aria-label={t('media.hub.return')}
-                >
-                  <IconExternalOpenStroked />
-                </button>
                 <button
                   type="button"
                   className="dismiss-btn"
@@ -456,7 +447,7 @@ const MediaHubPopover: React.FC<MediaHubPopoverProps> = ({ entries, onActivate, 
                   title={t('media.hub.remove')}
                   aria-label={t('media.hub.remove')}
                 >
-                  <IconClose />
+                  <OutlineIcon name="close" variant="rounded" inheritColor />
                 </button>
                 {(entry.source !== 'browser' || seekEnd > seekStart) && <div className="progress-row">
                   <button

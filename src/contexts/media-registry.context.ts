@@ -8,6 +8,8 @@ interface MediaDetails {
   title: string;
   artist?: string;
   album?: string;
+  /** Only the focused line for the in-app media hub. */
+  lyricLine?: string;
   isPlaying: boolean;
   currentTime?: number;
   duration?: number;

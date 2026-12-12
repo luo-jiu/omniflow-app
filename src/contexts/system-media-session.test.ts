@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createMediaRegistry } from './media-registry.singleton';
 import { connectSystemMediaSessions } from './system-media-session';
 import type { MediaRegistryRegisterInput } from './media-registry.context';
+import { EMPTY_SYSTEM_ARTWORK } from '@/shared/system-media-artwork';
 
 function mediaWindow() {
   const handlers = new Map<MediaSessionAction, MediaSessionActionHandler | null>();
@@ -24,6 +25,47 @@ function player(kind: 'audio' | 'video'): MediaRegistryRegisterInput {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps the focused lyric in the app without changing system metadata or resetting playback position', () => {
+  vi.stubGlobal('MediaMetadata', class { constructor(value: MediaMetadataInit) { Object.assign(this, value); } });
+  const registry = createMediaRegistry();
+  const { window, session } = mediaWindow();
+  const disconnect = connectSystemMediaSessions(registry, window);
+  const audio = registry.register({ ...player('audio'), artist: 'Artist', album: 'Album', lyricLine: 'First line' });
+  const metadata = session.metadata;
+  expect(metadata).toMatchObject({ title: 'audio', artist: 'Artist', album: 'Album' });
+  expect(metadata).not.toHaveProperty('lyricLine');
+  session.setPositionState.mockClear();
+  audio.update({ lyricLine: 'Second line' });
+  expect(registry.getEntries()[0].lyricLine).toBe('Second line');
+  expect(session.metadata).toBe(metadata);
+  expect(session.setPositionState).not.toHaveBeenCalled();
+  disconnect();
+});
+
+it('replaces a closed tab’s cover when returning to a paused, coverless macOS source', () => {
+  vi.stubGlobal('MediaMetadata', class { constructor(value: MediaMetadataInit) { Object.assign(this, value); } });
+  const { window, session, handlers } = mediaWindow();
+  vi.stubGlobal('window', { electronWindow: { platform: 'darwin' } });
+  const registry = createMediaRegistry();
+  const disconnect = connectSystemMediaSessions(registry, window);
+  const song = { ...player('audio'), isPlaying: false };
+  const audio = registry.register(song);
+  const video = registry.register({ ...player('video'), thumbnailUrl: 'https://fixture.test/movie.jpg' });
+  expect(session.metadata?.artwork).toEqual([{ src: 'https://fixture.test/movie.jpg' }]);
+  video.unregister();
+  expect(session.metadata).toMatchObject({ title: 'audio', artwork: [{ src: EMPTY_SYSTEM_ARTWORK }] });
+  expect(registry.getEntries()[0].thumbnailUrl).toBeUndefined();
+  const play = handlers.get('play');
+  play?.({ action: 'play' });
+  expect(song.play).toHaveBeenCalledOnce();
+  audio.unregister();
+  play?.({ action: 'play' });
+  expect(song.play).toHaveBeenCalledOnce();
+  expect(session.metadata).toBeNull();
+  expect(session.playbackState).toBe('none');
+  disconnect();
+});
 
 it('routes system controls to the most recent playing source and falls back when that source pauses', () => {
   vi.stubGlobal('MediaMetadata', class { constructor(value: MediaMetadataInit) { Object.assign(this, value); } });

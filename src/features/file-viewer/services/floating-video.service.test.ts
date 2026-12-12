@@ -120,6 +120,20 @@ it('ignores cleanup from the previous mount after the same video is back inline'
   expect(bridge.open).not.toHaveBeenCalled();
 });
 
+it('keeps a soft-closed video registered until its tab closes, then unregisters before removing the source', async () => {
+  const { service, video } = await fixture(true);
+  const { mediaRegistry } = await import('@/contexts/media-registry.singleton');
+  service.softClose();
+  service.releaseForTab('other');
+  expect(mediaRegistry.getEntries()[0]?.tabId).toBe(meta.tabId);
+  video.removeAttribute.mockImplementation(() => expect(mediaRegistry.getEntries()).toEqual([]));
+  service.releaseForTab(meta.tabId);
+  expect(video.removeAttribute).toHaveBeenCalledWith('src');
+  expect(video.remove).toHaveBeenCalledOnce();
+  video.dispatchEvent(new Event('play'));
+  expect(mediaRegistry.getEntries()).toEqual([]);
+});
+
 it('publishes a first play in the independent window, routes its controls and updates late covers', async () => {
   const { service, bridge } = await fixture();
   const { mediaRegistry } = await import('@/contexts/media-registry.singleton');

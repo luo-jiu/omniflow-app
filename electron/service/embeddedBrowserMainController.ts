@@ -4157,11 +4157,12 @@ export function createEmbeddedBrowserMainController(
       pendingOpenFiles: embeddedBrowserPendingOpenFiles,
       tabId: normalizedTabId,
     })
+    // Closing the guest releases its native media session even if spool cleanup stalls.
+    const contents = view?.webContents
+    if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
     await enqueueEmbeddedBrowserMseControl(normalizedTabId, async () => {
       await clearEmbeddedBrowserMseSpoolFiles({ tabId: normalizedTabId })
     })
-    const contents = view?.webContents
-    if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
     await transferCleanupPromise
     await hlsCleanupPromise
   }

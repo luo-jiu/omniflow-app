@@ -24,6 +24,7 @@ const card = { id: 12, title: 'song' } as AudioArchiveCard;
 it('marks successful automatic replay and seeks to zero before playing', async () => {
   const { api, options } = mount();
   await api.playCard(card, { automatic: true, restart: true });
+  expect(options.ensureSource).toHaveBeenCalledWith('audio-url', 'song', null, 12, 1, expect.objectContaining({ cardNodeId: 12 }));
   expect(options.seekTo).toHaveBeenCalledWith(0);
   expect(options.seekTo.mock.invocationCallOrder[0]).toBeLessThan(options.play.mock.invocationCallOrder[0]);
   expect(options.onStarted).toHaveBeenCalledWith(expect.objectContaining({ automatic: true, url: 'audio-url' }));

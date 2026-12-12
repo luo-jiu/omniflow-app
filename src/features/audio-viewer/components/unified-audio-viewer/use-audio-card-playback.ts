@@ -89,7 +89,7 @@ export function useAudioCardPlayback({
         card.coverUrl ?? null,
         card.mediaNodeId || card.id,
         requestId,
-        { ...presentation, coverNodeId: card.coverNodeId },
+        { ...presentation, cardNodeId: card.id, coverNodeId: card.coverNodeId },
       );
       if (!claimed) return false;
       if (options.restart) seekTo(0);

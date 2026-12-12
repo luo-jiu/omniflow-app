@@ -297,6 +297,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     && (!dockProgressMode || (isCurrentAudioSource && playerState.hasStarted));
 
   const {
+    lyricsReader,
     subtitleCues,
     subtitleError,
     subtitleFileName,
@@ -706,14 +707,20 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
   const presentation = useMemo(() => ({
     album: bareAudioMode ? undefined : title,
+    lyricsReader,
     playlist: archiveMode && cards.length > 1 ? {
       mode: repeatMode,
-      tracks: cards.map(card => ({ nodeId: card.mediaNodeId || card.id, title: card.title, thumbnailUrl: card.coverUrl, coverNodeId: card.coverNodeId })),
+      tracks: cards.map(card => ({
+        nodeId: card.mediaNodeId || card.id, cardNodeId: card.id, title: card.title,
+        thumbnailUrl: card.coverUrl, coverNodeId: card.coverNodeId,
+      })),
     } : undefined,
-  }), [archiveMode, bareAudioMode, cards, repeatMode, title]);
+  }), [archiveMode, bareAudioMode, cards, lyricsReader, repeatMode, title]);
   useEffect(() => {
     if (currentCard && isCurrentAudioSource) {
-      updateTrackPresentation(currentCard.mediaNodeId || currentCard.id, currentCard.title, currentCard.coverUrl, { ...presentation, coverNodeId: currentCard.coverNodeId });
+      updateTrackPresentation(currentCard.mediaNodeId || currentCard.id, currentCard.title, currentCard.coverUrl, {
+        ...presentation, cardNodeId: currentCard.id, coverNodeId: currentCard.coverNodeId,
+      });
     }
   }, [currentCard, isCurrentAudioSource, presentation, updateTrackPresentation]);
 

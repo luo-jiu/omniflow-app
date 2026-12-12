@@ -4,6 +4,7 @@ const { resolveCover } = vi.hoisted(() => ({ resolveCover: vi.fn<(libraryId: num
 vi.mock('./library-media-cover', () => ({ resolveLibraryMediaCover: resolveCover, MEDIA_COVER_LINK_MINUTES: 120 }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   getFileLink: async (id: number) => `https://files.example.test/${id}`,
+  getChildrenByNodeId: vi.fn(),
 }));
 
 class SharedPendingPlayAudio {
@@ -20,7 +21,11 @@ class SharedPendingPlayAudio {
   private pendingPlay: Promise<void> | null = null;
   private resolvePendingPlay: (() => void) | null = null;
 
-  addEventListener() {}
+  timeUpdate = () => {};
+
+  addEventListener(event: string, callback: () => void) {
+    if (event === 'timeupdate') this.timeUpdate = callback;
+  }
 
   load() {}
 
@@ -72,6 +77,88 @@ describe('GlobalAudioPlayer playback attempts', () => {
     await expect(secondPlay).resolves.toBe(true);
     expect(audio.pauseCalls).toBe(0);
     expect(player.getState().isPlaying).toBe(true);
+  });
+
+  it.each([true, false])('clears Now Playing before audio teardown on tab close (paused=%s)', async paused => {
+    vi.stubGlobal('Audio', SharedPendingPlayAudio);
+    vi.stubGlobal('MediaMetadata', class { constructor(value: MediaMetadataInit) { Object.assign(this, value); } });
+    const { GlobalAudioPlayer } = await import('./global-audio-player');
+    const { mediaRegistry } = await import('@/contexts/media-registry.singleton');
+    const { connectSystemMediaSessions } = await import('@/contexts/system-media-session');
+    const session = { metadata: null, playbackState: 'none', setPositionState: vi.fn(), setActionHandler: vi.fn() };
+    const disconnect = connectSystemMediaSessions(mediaRegistry, { navigator: { mediaSession: session } } as unknown as Window);
+    const audio = new SharedPendingPlayAudio();
+    const player = new GlobalAudioPlayer(audio as unknown as HTMLAudioElement);
+    player.ensureSource('track.mp3', 'Track', { ownerType: 'asmr', libraryId: 3, tabId: 'track' });
+    const play = player.play();
+    audio.resolvePlay();
+    await play;
+    if (paused) player.pause();
+    player.releaseForTab('other');
+    expect(session.metadata).toMatchObject({ title: 'Track' });
+    expect(session.playbackState).toBe(paused ? 'paused' : 'playing');
+    const teardown = vi.spyOn(audio, 'pause').mockImplementationOnce(() => {
+      expect(session.metadata).toBeNull();
+      expect(session.playbackState).toBe('none');
+      expect(session.setPositionState).toHaveBeenLastCalledWith();
+      audio.paused = true;
+    });
+    player.releaseForTab('track');
+    expect(teardown).toHaveBeenCalledOnce();
+    expect(mediaRegistry.getEntries()).toEqual([]);
+    expect(audio.src).toBe('');
+    disconnect();
+  });
+
+  it('follows sub-second lyric changes, paused seeks and background track skips without leaking old lyrics', async () => {
+    vi.stubGlobal('Audio', SharedPendingPlayAudio);
+    const { GlobalAudioPlayer } = await import('./global-audio-player');
+    const { createAudioLyricsReader } = await import('./audio-lyrics');
+    const { getChildrenByNodeId } = await import('@/features/file-explorer/services/file.api');
+    const { mediaRegistry } = await import('@/contexts/media-registry.singleton');
+    const audio = new SharedPendingPlayAudio();
+    const player = new GlobalAudioPlayer(audio as unknown as HTMLAudioElement);
+    const tracks = [11, 12, 13].map(nodeId => ({
+      nodeId, cardNodeId: nodeId + 20, title: String(nodeId), coverNodeId: null, thumbnailUrl: null,
+    }));
+    const source = { type: 'file', name: 'song', ext: 'lrc', id: 51 };
+    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([source])
+      .mockResolvedValueOnce([{ ...source, id: 52 }]).mockResolvedValueOnce([]);
+    let finishLate!: (response: { status: number; body: string }) => void;
+    const fetch = vi.fn().mockResolvedValueOnce({ status: 200, body: '[00:00]One\n[00:00.50]Two' })
+      .mockImplementationOnce(() => new Promise(resolve => { finishLate = resolve; }));
+    vi.stubGlobal('window', { electronAPI: { fetch } });
+    player.ensureSource('song.mp3', '11', {
+      tabId: 'tab', libraryId: 3, sourceNodeId: 11, cardNodeId: 31, playlist: { tracks, mode: 'order' },
+      lyricsReader: createAudioLyricsReader({ libraryId: 3, resourceKey: 'archive:21', archive: true }),
+    });
+    expect(getChildrenByNodeId).not.toHaveBeenCalled();
+    const play = player.play();
+    audio.resolvePlay();
+    await play;
+    const current = () => mediaRegistry.getEntries()[0];
+    await vi.waitFor(() => expect(current()?.lyricLine).toBe('One'));
+    audio.currentTime = 0.75;
+    audio.timeUpdate();
+    expect(current()).toMatchObject({ currentTime: 0, lyricLine: 'Two' });
+    const unchanged = current();
+    audio.currentTime = 0.9;
+    audio.timeUpdate();
+    expect(current()).toBe(unchanged);
+    player.pause();
+    mediaRegistry.seek('audio:active', 0.1);
+    expect(current()).toMatchObject({ isPlaying: false, lyricLine: 'One' });
+    await mediaRegistry.nextTrack('audio:active');
+    expect(current().lyricLine).toBeUndefined();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await mediaRegistry.nextTrack('audio:active');
+    finishLate({ status: 200, body: '[00:00]Old song' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(vi.mocked(getChildrenByNodeId).mock.calls).toEqual([[31, 3], [32, 3], [33, 3]]);
+    expect(current().title).toBe('13');
+    expect(current().lyricLine).toBeUndefined();
+    player.releaseForTab('tab');
+    expect(mediaRegistry.getEntries()).toEqual([]);
   });
 
   it('loads artwork only for the playing track and ignores stale cover completions across skips', async () => {
