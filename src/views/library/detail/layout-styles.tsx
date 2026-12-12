@@ -1,6 +1,7 @@
 import React from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { WorkspaceViewModeGroup } from '@/components/ui/workspace-view-mode-controls';
 import { stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { BOOKMARK_BAR_GAP, BOOKMARK_MORE_WIDTH } from '@/features/embedded-browser/bookmarks/tree';
@@ -766,8 +767,10 @@ export const ContentToolbar = styled.div`
   }
   .workspace-view-toolbar-host {
     display: flex;
+    align-items: center;
     min-width: 0;
 
+    ${WorkspaceViewModeGroup} { padding: 2px; }
     &:empty { display: none; }
   }
   ${toolbarBackButtonStyles}
