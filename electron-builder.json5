@@ -69,6 +69,7 @@
     }
   ],
   "mac": {
+    "icon": "build/icons/icon-macos.icns",
     "extraResources": [
       {
         "from": "build/native/library-access-key/darwin-${arch}",

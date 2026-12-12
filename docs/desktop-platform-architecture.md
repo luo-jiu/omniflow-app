@@ -8,7 +8,9 @@
 
 macOS 的 Dock 和 Windows 的窗口图标在启动时按系统外观选择日间或夜间版，运行期间随系统切换。Windows 使用系统界面的明暗设置。应用内的配色偏好仅控制界面。Finder 中的应用、Windows 安装包和快捷方式、Linux 启动器使用日间版作为默认图标。
 
-窄边原稿保存在[日间版](assets/app-icon/日间版-窄边.png)和[夜间版](assets/app-icon/夜间版-窄边.png)。两版使用相同的圆角与透明留白，导出为 `build/icons/icon.png` 和 `build/icons/icon-dark.png`，打包时一并复制到应用资源目录的 `icons/`。验收时可将 OmniFlow 界面固定为浅色，再切换系统外观，核对已打开的应用和新建窗口的图标。
+图标原稿分为[日间版](assets/app-icon/日间版-窄边.png)和[夜间版](assets/app-icon/夜间版-窄边.png)。两版的麦金文件夹、水纹和水滴最宽处都约占纸面宽度的 82%，切换浅色与靛蓝纸底时，主体大小和位置保持一致。
+
+制作成品时，从每份满版原稿生成多尺寸 ICNS，用 AppKit 按 512 点、2 倍分辨率导出带圆角、细亮边和透明留白的 PNG。日间和夜间 PNG 分别位于 `build/icons/icon.png` 和 `build/icons/icon-dark.png`，打包时复制到应用资源目录的 `icons/`，供运行中的应用直接显示。macOS 安装包单独使用日间满版 `build/icons/icon-macos.icns`，由 Finder 绘制系统外沿。验收时可将应用界面固定为浅色，核对系统外观切换前后的 Dock 图标，并在 Finder 检查应用包图标的大小与留白。
 
 ## 完整工作区窗口
 
