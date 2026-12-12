@@ -3,6 +3,9 @@ import ThemedFileIcon from '@/features/appearance/ThemedFileIcon';
 import { resolveDirectoryIconSemantic } from '@/features/appearance/icon-theme';
 import React from 'react';
 import { resolveNodeFileIdentity, type FileIdentityPreviewKind } from '@/features/file-identity';
+import { isSubtitleExtension } from '@/utils/preview-file-type';
+
+export { isSubtitleExtension };
 
 // 共享资源的默认尺寸，目录树使用侧栏自己的节点图标槽位。
 const TREE_ICON_SIZE = 15;
@@ -133,12 +136,6 @@ function isVideoExtension(ext?: string, fileName?: string, options?: FileNodeIco
     parentBuiltInType: options?.parentBuiltInType,
     parentArchiveMode: options?.parentArchiveMode,
   }).previewKind === 'video';
-}
-
-export function isSubtitleExtension(ext?: string): boolean {
-  const normalized = normalizeExt(ext);
-  const subtitleExtensions = ['lrc', 'srt', 'vtt', 'ass', 'ssa'];
-  return subtitleExtensions.includes(normalized);
 }
 
 const FILE_ICON_BY_NAME: Record<string, string> = {

@@ -184,3 +184,36 @@ it('loads the distinct images belonging to visible folder artwork and keeps miss
   expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, 101, 'cover'], [3, 102, 'cover'], [3, 103, 'cover']]);
   expect(getFileLink).not.toHaveBeenCalled();
 });
+
+it('requests one candidate per video folder and advances after an HTTP or image decode failure', async () => {
+  fetchGalleryThumbnail.mockReset().mockImplementation(async (_libraryId: number, id: number) =>
+    id === 11 ? null : new Blob(['fixture'], { type: 'image/jpeg' }));
+  const folder = { dataset: { artworkNodeId: '5' } };
+  const viewportRef = { current: { querySelectorAll: () => [folder] } as unknown as HTMLElement };
+  const orderedCovers = new Map([[5, [11, 12, 13, 14]]]);
+  const cards: { coverNodeId: number }[] = [];
+  let observe!: IntersectionObserverCallback;
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect() {}
+    constructor(callback: IntersectionObserverCallback) { observe = callback; }
+  });
+  let result!: ReturnType<typeof useArchiveCoverThumbnails>;
+  function Probe() {
+    result = useArchiveCoverThumbnails({
+      viewportRef, libraryId: 3, accountScope: 'fixture', folderNodeId: 12, reloadToken: 0, active: true,
+      orderedCovers, cards, onlyRenderNearby: true, allowOriginalFallback: false,
+    });
+    return null;
+  }
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  await act(async () => observe([{ target: folder, isIntersecting: true }] as unknown as IntersectionObserverEntry[], {} as IntersectionObserver));
+  const requests = () => fetchGalleryThumbnail.mock.calls.map(call => call[1]);
+  expect(requests()).toEqual([11, 12]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await act(async () => result.thumbnailLoadFailed(12, result.getCover(12)!.url));
+  }
+  expect(requests()).toEqual([11, 12, 12, 13]);
+  expect(result.getCover(13)?.url).toMatch(/^blob:/);
+  expect(result.getCover(14)).toBeNull();
+});

@@ -1,3 +1,5 @@
+import { classifyVideoFrame, videoFrameSampleTimes } from '@/utils/video-frame';
+
 type SampledFrame = { url: string; dark: boolean };
 
 function readFrame(video: HTMLVideoElement): SampledFrame | undefined {
@@ -9,20 +11,8 @@ function readFrame(video: HTMLVideoElement): SampledFrame | undefined {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) return;
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  // Chromium can report dimensions and HAVE_CURRENT_DATA before its first
-  // frame can be painted. A clear canvas also serializes as a valid black JPEG.
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  let painted = false;
-  let dark = true;
-  for (let i = 0; i < pixels.length; i += 4 * 7) {
-    if (pixels[i + 3] === 0) continue;
-    painted = true;
-    if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) > 12) {
-      dark = false;
-      break;
-    }
-  }
-  return painted ? { dark, url: canvas.toDataURL('image/jpeg', 0.82) } : undefined;
+  const frame = classifyVideoFrame(context, canvas.width, canvas.height);
+  return frame === 'empty' ? undefined : { dark: frame === 'dark', url: canvas.toDataURL('image/jpeg', 0.82) };
 }
 
 // Sample the player without seeking it. A separate muted decoder seeks only a
@@ -61,10 +51,9 @@ export function watchVideoFrame(video: HTMLVideoElement, publish: (url: string) 
     probe.preload = 'metadata';
     probe.crossOrigin = 'anonymous';
     let seekIndex = 0;
-    const seekTimes = [0.5, 2, 4];
     function seekProbe() {
       if (!probe || !Number.isFinite(probe.duration) || probe.duration <= 0) return;
-      const time = Math.min(seekTimes[seekIndex++], probe.duration / 2);
+      const time = Math.min(videoFrameSampleTimes[seekIndex++], probe.duration / 2);
       if (Math.abs(time - probe.currentTime) < 0.001 || !Number.isFinite(time)) return;
       probe.currentTime = time;
     }
@@ -78,7 +67,7 @@ export function watchVideoFrame(video: HTMLVideoElement, publish: (url: string) 
         const frame = readFrame(probe);
         if (frame && !frame.dark) { complete(frame.url); return; }
         if (frame) darkFrame = frame.url;
-        if (seekIndex < seekTimes.length) seekProbe();
+        if (seekIndex < videoFrameSampleTimes.length) seekProbe();
       } catch { /* The active player can still supply a committed frame. */ }
     };
     timer = setTimeout(() => complete(darkFrame), 8000);

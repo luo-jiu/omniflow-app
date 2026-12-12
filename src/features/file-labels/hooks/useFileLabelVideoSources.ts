@@ -154,9 +154,10 @@ function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasEl
 
 export function useFileLabelVideoSources(libraryId: number, active: boolean, revision = 0, retainPreviews = active) {
   // A refreshed result set can contain replaced media under the same node ID.
-  const posters = useMemo(() => retainPreviews ? new Map<string, HTMLCanvasElement>() : null,
+  const keepPosters = active || retainPreviews;
+  const posters = useMemo(() => keepPosters ? new Map<string, HTMLCanvasElement>() : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [libraryId, revision, retainPreviews]);
+    [libraryId, revision, keepPosters]);
   useLayoutEffect(() => () => posters?.clear(), [posters]);
   return useMemo(() => posters ? createVideoSources(libraryId, posters, active) : null, [libraryId, posters, active]);
 }

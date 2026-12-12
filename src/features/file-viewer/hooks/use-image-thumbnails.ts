@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { fetchGalleryThumbnail, type ImageThumbnailVariant } from '@/features/file-viewer/services/gallery-thumbnail.api';
 
@@ -10,10 +10,15 @@ export type ImageThumbnailState =
   | { status: 'ready'; url: string }
   | { status: 'loading' | 'fallback' | 'failed' };
 
+export function isThumbnailUnavailable(thumbnail?: ImageThumbnailState) {
+  return thumbnail?.status === 'failed' || thumbnail?.status === 'fallback';
+}
+
 interface ImageThumbnailOptions {
   scopeKey: string;
   libraryId: number | null;
   targetIds: readonly number[];
+  orderedCovers?: ReadonlyMap<number, readonly number[]>;
   variant?: ImageThumbnailVariant;
   allowOriginalFallback?: boolean;
   paused?: boolean;
@@ -209,19 +214,36 @@ function createThumbnailQueue() {
   };
 }
 
-export function useImageThumbnails({ scopeKey: key, libraryId, targetIds, variant = 'grid', allowOriginalFallback = variant === 'cover', paused = false }: ImageThumbnailOptions) {
+export function useImageThumbnails({ scopeKey: key, libraryId, targetIds, orderedCovers, variant = 'grid',
+  allowOriginalFallback = variant === 'cover', paused = false }: ImageThumbnailOptions) {
   const scopeKey = JSON.stringify([key, variant, allowOriginalFallback]);
   const [queue] = useState(createThumbnailQueue);
   const snapshot = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
+  const thumbnails = snapshot.scopeKey === scopeKey && snapshot.libraryId === libraryId ? snapshot.thumbnails : EMPTY_THUMBNAILS;
+  const requestIds = useMemo(() => {
+    if (!orderedCovers?.size) return targetIds;
+    const ids = new Set<number>();
+    for (const target of targetIds) {
+      const candidates = orderedCovers.get(target);
+      if (!candidates) {
+        ids.add(target);
+        continue;
+      }
+      for (const candidate of candidates) {
+        // Keep failed candidates in the visible cache so eviction cannot restart the chain.
+        ids.add(candidate);
+        if (!isThumbnailUnavailable(thumbnails.get(candidate))) break;
+      }
+    }
+    return [...ids];
+  }, [orderedCovers, targetIds, thumbnails]);
   useEffect(() => () => queue.dispose(), [queue]);
   useEffect(() => {
-    queue.update({ scopeKey, libraryId, targetIds, variant, allowOriginalFallback, paused });
-  }, [queue, scopeKey, libraryId, targetIds, variant, allowOriginalFallback, paused]);
+    queue.update({ scopeKey, libraryId, targetIds: requestIds, variant, allowOriginalFallback, paused });
+  }, [queue, scopeKey, libraryId, requestIds, variant, allowOriginalFallback, paused]);
 
   const retryThumbnail = useCallback((nodeId: number) => queue.retry(scopeKey, libraryId, nodeId), [queue, scopeKey, libraryId]);
   const thumbnailLoadFailed = useCallback((nodeId: number, url: string) => queue.loadFailed(scopeKey, libraryId, nodeId, url), [queue, scopeKey, libraryId]);
   const invalidateThumbnail = useCallback((nodeId: number) => queue.invalidate(scopeKey, libraryId, nodeId), [queue, scopeKey, libraryId]);
-  const thumbnails = snapshot.scopeKey === scopeKey && snapshot.libraryId === libraryId ? snapshot.thumbnails : EMPTY_THUMBNAILS;
-
   return { thumbnails, retryThumbnail, thumbnailLoadFailed, invalidateThumbnail };
 }

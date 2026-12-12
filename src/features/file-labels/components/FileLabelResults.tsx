@@ -6,7 +6,7 @@ import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import { useGridMarquee } from '@/components/ui/use-grid-marquee';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
-import { resolveNodeFileIdentity } from '@/features/file-identity';
+import { getNodeTypeLabel, resolveNodeFileIdentity } from '@/features/file-identity';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { API_CONFIG } from '@/config/api';
@@ -67,7 +67,7 @@ function getDirectoryPath(path: string | undefined) {
 function getResultIcon(result: FileLabelResult, expanded = false) {
   return result.type === 'dir'
     ? getDirectoryBuiltInIcon(result.builtInType, result.archiveMode, expanded) ?? <OutlineIcon name="folder" />
-    : getFileNodeIcon(result.ext, result.name, { mimeType: result.mimeType });
+    : getFileNodeIcon(result.ext, result.name, result);
 }
 
 function getDisplayDate(formatter: Intl.DateTimeFormat, value?: string) {
@@ -559,7 +559,7 @@ function LocationContent({
                 {caption}
               </ResultCard>;
             }
-            const kind = result.type === 'dir' ? t('tags.results.folder') : result.ext?.replace(/^\./, '').toUpperCase() || t('tags.results.file');
+            const kind = getNodeTypeLabel(result, t);
             const updatedAt = getDisplayDate(dateFormat, result.updatedAt);
             return <ResultRow key={row.key} {...props} role="treeitem" aria-level={row.depth + 1} aria-selected={highlighted.has(row.key)}
               data-cover-node-id={isFileListThumbnailSupported(result) ? result.id : undefined}

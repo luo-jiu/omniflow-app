@@ -1,5 +1,5 @@
 import styled from 'styled-components';
-import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 
@@ -25,6 +25,8 @@ export const RecentScroll = styled.div`
   flex: 1;
   overflow: auto;
   padding: 12px 10px;
+  --recent-columns: 46px minmax(0, 1fr) clamp(100px, 14%, 180px) clamp(110px, 18%, 220px) clamp(116px, 12%, 145px) 26px;
+  --recent-column-gap: 9px;
   .recent-heading {
     display: flex;
     align-items: baseline;
@@ -36,22 +38,40 @@ export const RecentScroll = styled.div`
   h2 { margin: 0; font-size: 15px; line-height: 22px; }
   .recent-heading > span { font-size: 12px; color: var(--app-text-secondary); white-space: nowrap; }
   .recent-empty { margin: auto; font-size: 13px; color: var(--app-text-secondary); }
+  .recent-columns {
+    ${stripedListPageHeaderStyles}
+    display: grid;
+    grid-template-columns: var(--recent-columns);
+    column-gap: var(--recent-column-gap);
+    flex-shrink: 0;
+    align-items: center;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--app-bg);
+  }
+  .recent-columns > :first-child { grid-column: 2; }
+  .recent-columns > :last-child { text-align: end; padding-inline-end: 5px; }
+  @container recent-files (width < 610px) {
+    --recent-columns: 40px fit-content(30%) minmax(0, 1fr) max-content 26px;
+    --recent-column-gap: 6px;
+    .recent-columns { display: none; }
+  }
+  @container recent-files (width < 380px) {
+    --recent-columns: 33px fit-content(40%) minmax(0, 1fr) 26px;
+    --recent-column-gap: 4px;
+  }
 `;
 
 export const RecentList = styled.ul`
   ${stripedListStyles}
   --striped-list-row-height: 50px;
-  --recent-column-gap: 9px;
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr) max-content max-content 26px;
+  grid-template-columns: var(--recent-columns);
   column-gap: var(--recent-column-gap);
   margin: 0;
   padding: 0;
   list-style: none;
-  @container recent-files (width < 330px) {
-    grid-template-columns: 32px minmax(0, 1fr) max-content max-content 26px;
-    --recent-column-gap: 4px;
-  }
 `;
 
 export const RecentRow = styled.li`
@@ -97,14 +117,19 @@ export const RecentRow = styled.li`
   }
   .recent-open .file-label-folder-artwork[data-folder-tone='comic'] .artwork-stage { scale: none; }
   .recent-lines { display: grid; min-width: 0; }
-  .recent-labels { display: flex; justify-content: flex-end; }
-  .recent-labels:not(:empty) { padding-inline-end: var(--recent-column-gap); }
-  .recent-name, .recent-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent-labels { display: flex; min-width: 0; }
+  .recent-name, .recent-path, .recent-kind { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .recent-name { font-size: 14px; line-height: 20px; }
-  .recent-path, time { font-size: 12px; line-height: 16px; color: var(--app-text-secondary); }
+  .recent-path, .recent-kind, .recent-labels, time { font-size: 12px; line-height: 16px; color: var(--app-text-secondary); }
   time { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .file-label-video-poster { display: grid; place-items: center; }
-  .file-label-video-poster canvas { max-width: 38px; max-height: 38px; }
+  .file-label-video-poster canvas {
+    max-width: var(--file-label-preview-size);
+    max-height: var(--file-label-preview-size);
+    border-radius: 3px;
+  }
+  .video-case .file-label-video-poster { inset: 0; }
+  .video-case canvas { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
   .recent-more {
     ${interactiveItemStyles}
     display: grid;
@@ -120,8 +145,21 @@ export const RecentRow = styled.li`
     opacity: 0;
   }
   &:hover .recent-more, &:focus-within .recent-more, &.is-selected .recent-more { opacity: 1; }
-  @container recent-files (width < 330px) {
-    .recent-open { --file-label-preview-size: 30px; }
+  @container recent-files (width < 610px) {
+    --striped-list-row-height: 66px;
+    .recent-open { grid-template-rows: auto auto; align-content: center; row-gap: 1px; --file-label-preview-size: 30px; }
+    .recent-open > :first-child { grid-column: 1; grid-row: 1 / 3; }
+    .recent-lines { grid-column: 2 / 4; grid-row: 1; }
+    .recent-kind { grid-column: 2; grid-row: 2; }
+    .recent-labels { grid-column: 3 / 5; grid-row: 2; }
+    time { grid-column: 4; grid-row: 1; }
+  }
+  @container recent-files (width < 380px) {
+    --striped-list-row-height: 80px;
+    .recent-open { grid-template-rows: auto auto auto; }
+    .recent-open > :first-child { grid-row: 1 / 4; }
+    .recent-labels { grid-column: 3; }
+    time { grid-column: 2 / 4; grid-row: 3; text-align: start; }
   }
 `;
 

@@ -16,10 +16,11 @@ export function isFileListThumbnailSupported(node: FileLabelResult) {
     || IMAGE_TYPES.has(node.mimeType?.split(';')[0].toLowerCase() ?? ''));
 }
 
-export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryId, accountScope, folderNodeId,
+export function useFileListPreviews({ nodes, artworkNodes, orderedCovers, viewportRef, libraryId, accountScope, folderNodeId,
   reloadToken, active, retainPreviews, variant }: {
   nodes: readonly FileLabelResult[];
   artworkNodes?: readonly FileLabelResult[];
+  orderedCovers?: ReadonlyMap<number, readonly number[]>;
   viewportRef: RefObject<HTMLElement>;
   libraryId: number;
   accountScope: string | null;
@@ -45,7 +46,7 @@ export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryI
   const cards = useMemo(() => nodes.filter(isFileListThumbnailSupported).map(node => ({ coverNodeId: node.id })), [nodes]);
   const covers = useFileLabelArtworkCovers({
     viewportRef, libraryId, accountScope, folderNodeId, reloadToken, active, retainPreviews,
-    cards, nodes: artworkNodes, variant,
+    cards, nodes: artworkNodes, orderedCovers, variant,
   });
   const videoSources = useFileLabelVideoSources(libraryId, active, reloadToken, retainPreviews);
   return { ...covers, documentPreviews, videoSources };

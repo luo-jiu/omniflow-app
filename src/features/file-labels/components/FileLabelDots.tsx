@@ -23,18 +23,30 @@ const Dots = styled.span`
   }
 `;
 
-export function FileLabelDots({ tags, className }: {
+const NamedLabels = styled.span`
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  .file-label-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`;
+
+export function FileLabelDots({ tags, className, showNames = false }: {
   tags: readonly FileLabelBadge[] | undefined;
   className?: string;
+  showNames?: boolean;
 }) {
   const { locale, t } = useI18n();
   if (!tags?.length) return null;
   const names = getListFormatter(locale, { type: 'conjunction', style: 'narrow' }).format(tags.map(tag => tag.name));
-  return (
+  const dots = (
     <Dots className={className} role="img" aria-label={t('common.tags', { names })} title={names} data-file-label-dots="">
       {tags.slice(0, 3).map(tag => <FileLabelSwatch key={tag.id} color={tag.color} presetKey={tag.presetKey} />)}
     </Dots>
   );
+  return showNames
+    ? <NamedLabels title={names}>{dots}<span className="file-label-names" aria-hidden="true">{names}</span></NamedLabels>
+    : dots;
 }
 
 export const CardFileLabelDots = styled(FileLabelDots)`

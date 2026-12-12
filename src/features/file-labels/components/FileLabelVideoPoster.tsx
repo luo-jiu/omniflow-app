@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { VideoSourceUpdate, useFileLabelVideoSources } from '../hooks/useFileLabelVideoSources';
+import { captureVideoPoster } from '../services/capture-video-poster';
 
 type VideoSources = NonNullable<ReturnType<typeof useFileLabelVideoSources>>;
 type PosterUpdate = { sources: VideoSources; key: string; value: VideoSourceUpdate };
@@ -25,44 +26,11 @@ export function FileLabelVideoPoster({ nodeId, updatedAt, sources, fallback }: {
   useEffect(() => {
     const target = slot.current;
     if (!url || !target || !sources) return;
-    let settled = false;
-    const video = document.createElement('video');
-    video.muted = true;
-    video.preload = 'metadata';
-    video.onloadedmetadata = () => {
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        try { video.currentTime = Math.min(0.2, video.duration / 2); } catch { /* Use the first available frame. */ }
-      }
-    };
-    const failed = () => {
-      if (settled) return;
-      settled = true;
+    return captureVideoPoster(url, poster => {
+      if (poster) return sources.cachePoster(target, poster);
       sources.frameSettled(target);
       setUpdate(undefined);
-    };
-    const capture = () => {
-      if (settled || video.seeking || !video.videoWidth || !video.videoHeight) return;
-      const poster = document.createElement('canvas');
-      const scale = 40 / Math.max(video.videoWidth, video.videoHeight);
-      poster.width = Math.max(1, Math.round(video.videoWidth * scale));
-      poster.height = Math.max(1, Math.round(video.videoHeight * scale));
-      const context = poster.getContext('2d');
-      if (!context) return failed();
-      try {
-        context.drawImage(video, 0, 0, poster.width, poster.height);
-      } catch { return failed(); }
-      settled = true;
-      sources.cachePoster(target, poster);
-    };
-    video.onloadeddata = video.onseeked = capture;
-    video.onerror = failed;
-    video.src = url;
-    return () => {
-      settled = true;
-      video.onloadedmetadata = video.onloadeddata = video.onseeked = video.onerror = null;
-      video.removeAttribute('src');
-      video.load();
-    };
+    });
   }, [url, sources, key]);
 
   const poster = source ? source.poster : sources?.getPoster(key);

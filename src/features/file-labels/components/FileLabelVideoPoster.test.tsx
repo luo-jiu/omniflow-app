@@ -6,16 +6,20 @@ import { FileLabelVideoPoster } from './FileLabelVideoPoster';
 
 vi.mock('@/features/file-explorer/services/file.api', () => ({ batchGetFileLinks: vi.fn() }));
 
+let framePixels: Uint8ClampedArray;
 function makeVideo() {
   return {
     src: '', currentTime: 0, duration: 8, videoWidth: 1920, videoHeight: 1080, seeking: false,
+    crossOrigin: null as string | null, readyState: 0,
     onloadedmetadata: null as (() => void) | null, onloadeddata: null as (() => void) | null,
     onseeked: null as (() => void) | null, onerror: null as (() => void) | null,
-    removeAttribute: vi.fn(), load: vi.fn(),
+    removeAttribute: vi.fn(function (this: { crossOrigin: string | null }, attribute: string) {
+      if (attribute === 'crossorigin') this.crossOrigin = null;
+    }), load: vi.fn(),
   };
 }
 function makeCanvas() {
-  const context = { drawImage: vi.fn() };
+  const context = { drawImage: vi.fn(), getImageData: vi.fn(() => ({ data: framePixels })) };
   return { width: 0, height: 0, getContext: () => context };
 }
 
@@ -39,6 +43,7 @@ function render(ids: number[], updatedAt?: string) {
   });
 }
 beforeEach(() => {
+  framePixels = new Uint8ClampedArray([100, 75, 150, 255]);
   vi.stubGlobal('document', { createElement(tag: string) {
     if (tag === 'canvas') {
       const canvas = makeCanvas();
@@ -77,7 +82,7 @@ it('captures a small still after seeking, releases the decoder and reuses the st
   expect(videos).toHaveLength(1);
   const [video] = videos;
   act(() => video.onloadedmetadata?.());
-  expect(video.currentTime).toBe(0.2);
+  expect(video.currentTime).toBe(0.5);
   video.seeking = true;
   act(() => video.onloadeddata?.());
   expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
@@ -101,6 +106,68 @@ it('captures a small still after seeking, releases the decoder and reuses the st
   expect(batchGetFileLinks).toHaveBeenCalledOnce();
 
   act(() => renderer.update(<List ids={[1]} updatedAt="v2" />));
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
+  await act(async () => notify(true));
+  expect(videos).toHaveLength(2);
+});
+
+it('skips a transparent frame and a dark opening before publishing the first visible frame', async () => {
+  render([1]);
+  await act(async () => notify(true));
+  const [video] = videos;
+  act(() => video.onloadedmetadata?.());
+  framePixels = new Uint8ClampedArray([0, 0, 0, 0]);
+  act(() => video.onseeked?.());
+  expect(video.currentTime).toBe(2);
+  framePixels = new Uint8ClampedArray([0, 0, 0, 255]);
+  act(() => video.onseeked?.());
+  expect(video.currentTime).toBe(4);
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
+  framePixels = new Uint8ClampedArray([165, 10, 70, 255]);
+  act(() => video.onseeked?.());
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(1);
+  expect(video.load).toHaveBeenCalledOnce();
+});
+
+it('finishes short dark clips without seeking the same frame twice', async () => {
+  render([1]);
+  await act(async () => notify(true));
+  const [video] = videos;
+  video.duration = 0.6;
+  framePixels = new Uint8ClampedArray([3, 0, 0, 255]);
+  act(() => video.onloadedmetadata?.());
+  expect(video.currentTime).toBe(0.3);
+  act(() => video.onseeked?.());
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(1);
+  expect(video.load).toHaveBeenCalledOnce();
+});
+
+it('displays a frame from a bucket that allows playback but refuses CORS pixel access', async () => {
+  vi.mocked(batchGetFileLinks).mockResolvedValueOnce(new Map([[1, 'https://bucket.example/video.mp4']]));
+  render([1]);
+  await act(async () => notify(true));
+  const [video] = videos;
+  expect(video.crossOrigin).toBe('anonymous');
+  act(() => video.onerror?.());
+  expect(video.crossOrigin).toBeNull();
+  act(() => video.onloadedmetadata?.());
+  expect(video.currentTime).toBe(2);
+  act(() => video.onseeked?.());
+  expect(stills[0].getContext().getImageData).not.toHaveBeenCalled();
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(1);
+  expect(video.load).toHaveBeenCalledOnce();
+});
+
+it('captures active previews even when the page discards its cache as soon as it is hidden', async () => {
+  render([]);
+  act(() => renderer.update(<List ids={[1]} retainPreviews={false} />));
+  await act(async () => notify(true));
+  act(() => videos[0].onloadeddata?.());
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(1);
+  act(() => renderer.update(<List ids={[1]} visible={false} retainPreviews={false} />));
+  expect(observed.size).toBe(0);
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
+  act(() => renderer.update(<List ids={[1]} retainPreviews={false} />));
   expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
   await act(async () => notify(true));
   expect(videos).toHaveLength(2);

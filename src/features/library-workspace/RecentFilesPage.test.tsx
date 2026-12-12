@@ -2,6 +2,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
+import { FileLabelVideoPoster } from '@/features/file-labels/components/FileLabelVideoPoster';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { useWorkspaceFileLabelBadges } from '@/features/file-labels/hooks/useWorkspaceFileLabelBadges';
 import { observeFileLabelNodes } from '@/features/file-labels/services/observe-file-label-nodes';
@@ -13,6 +14,10 @@ import { I18nProvider } from '@/shared/i18n/react';
 import RecentFilesPage from './RecentFilesPage';
 
 const openMenu = vi.hoisted(() => vi.fn());
+const { getCover, coverUnavailable } = vi.hoisted(() => ({
+  getCover: vi.fn<(id: number) => { url: string } | null>(() => null),
+  coverUnavailable: vi.fn<() => boolean>(() => false),
+}));
 vi.mock('@douyinfe/semi-icons', () => ({ IconMore: () => null }));
 vi.mock('@/features/file-explorer/utils/file-node-icon', () => ({ getFileNodeIcon: () => null }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
@@ -23,12 +28,52 @@ vi.mock('@/features/file-labels/services/observe-file-label-nodes', () => ({ obs
 vi.mock('@/features/tag-management/services/tag.api', () => ({ readNodeFileLabelBadges: vi.fn() }));
 vi.mock('@/features/file-labels/hooks/useFileListPreviews', () => ({
   isFileListThumbnailSupported: () => false,
-  useFileListPreviews: () => ({ documentPreviews: new Map(), getCover: () => null, getCoverUrls: () => [] }),
+  useFileListPreviews: () => ({ documentPreviews: new Map(), getCover, coverUnavailable, getCoverUrls: () => [] }),
 }));
 
 const entry: RecentFileEntry = { libraryId: 3, parentId: 8, id: 12, name: '漫画', path: '/测试/漫画', type: 'dir', builtInType: 'COMIC', openedAt: 1700000000000 };
 let view: TestRenderer.ReactTestRenderer;
 afterEach(() => { act(() => view?.unmount()); vi.clearAllMocks(); });
+
+it('uses a video still inside the disc case and waits for the file’s configured cover before decoding', () => {
+  const video = { ...entry, type: 'file' as const, id: 25, ext: 'mp4', name: 'Clip', builtInType: undefined, updatedAt: 'v2' };
+  const folder = { ...entry, builtInType: 'VIDEO', previewVideoNodeId: video.id, previewVideoUpdatedAt: video.updatedAt };
+  const covered = { ...video, id: 29, coverNodeIds: [30] };
+  vi.mocked(useRecentFiles).mockReturnValue({
+    entries: [folder, video, covered], loading: false, error: null, remove: vi.fn(), restore: vi.fn(), refresh: vi.fn(),
+  });
+  const page = () => <RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />;
+  act(() => { view = TestRenderer.create(page()); });
+  const [folderRow, fileRow, coveredRow] = view.root.findAllByType('li');
+  const media = { nodeId: video.id, updatedAt: video.updatedAt };
+  expect(folderRow.findByProps({ className: 'video-case' }).findByType(FileLabelVideoPoster).props).toMatchObject(media);
+  expect(fileRow.findByType(FileLabelVideoPoster).props).toMatchObject(media);
+  expect(coveredRow.findAllByType(FileLabelVideoPoster)).toHaveLength(0);
+  expect(coveredRow.props['data-artwork-node-id']).toBe(covered.id);
+  getCover.mockImplementation(id => id === 30 ? { url: 'cover.png' } : null);
+  act(() => view.update(page()));
+  expect(coveredRow.findByType('img').props.src).toBe('cover.png');
+  getCover.mockReturnValue(null);
+  coverUnavailable.mockReturnValue(true);
+  act(() => view.update(page()));
+  expect(coveredRow.findByType(FileLabelVideoPoster).props.nodeId).toBe(covered.id);
+  coverUnavailable.mockReturnValue(false);
+});
+
+it('uses a legacy archive cover only when the server did not resolve the first item', () => {
+  const archive = { ...entry, builtInType: 'VIDEO', archiveMode: 1, coverNodeIds: [30, 31] };
+  vi.mocked(useRecentFiles).mockReturnValue({
+    entries: [archive, { ...archive, id: 13, previewCoverNodeIds: [] }, { ...archive, id: 14, previewVideoNodeId: 25 }],
+    loading: false, error: null, remove: vi.fn(), restore: vi.fn(), refresh: vi.fn(),
+  });
+  getCover.mockImplementation(id => id === 30 ? { url: 'legacy.png' } : null);
+  act(() => { view = TestRenderer.create(<RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />); });
+  const [legacy, empty, firstVideo] = view.root.findAllByType('li');
+  expect(legacy.findByType('img').props.src).toBe('legacy.png');
+  expect(empty.findAllByType('img')).toHaveLength(0);
+  expect(firstVideo.findByType(FileLabelVideoPoster).props.nodeId).toBe(25);
+  getCover.mockReturnValue(null);
+});
 
 it('opens a selected item on double click or keyboard activation and undoes removal in the same scope', async () => {
   const remove = vi.fn(async () => {}), restore = vi.fn(async () => {}), onOpen = vi.fn();
@@ -83,6 +128,9 @@ it('switches visible recent items, counts and accessible names without replacing
   vi.mocked(useRecentFiles).mockReturnValue(snapshot);
   act(() => { view = TestRenderer.create(render('zh-CN')); });
   const row = view.root.findByType('li');
+  const headings = () => view.root.findByProps({ className: 'recent-columns' }).findAllByType('span').map(cell => cell.children[0]);
+  expect(headings()).toEqual(['名称', '类型', '标签', '打开时间']);
+  expect(row.findByProps({ className: 'recent-kind' }).children).toEqual(['漫画']);
   act(() => row.props.onContextMenu({ clientX: 21, clientY: 30 }));
   await act(() => openMenu.mock.lastCall?.[1][0].onClick());
   const dateTime = row.findByType('time').props.dateTime;
@@ -90,6 +138,8 @@ it('switches visible recent items, counts and accessible names without replacing
   act(() => view.update(render('en-US')));
   expect(view.root.findByType('li')).toBe(row);
   expect(row.props.className).toContain('is-selected');
+  expect(headings()).toEqual(['Name', 'Type', 'Tags', 'Last opened']);
+  expect(row.findByProps({ className: 'recent-kind' }).children).toEqual(['Comic']);
   expect(view.root.findByType('h2').children).toEqual(['Recently opened']);
   expect(view.root.findByProps({ className: 'recent-heading' }).findByType('span').children).toEqual(['1 item']);
   const open = row.findByProps({ 'aria-label': 'Open 漫画' });
@@ -138,11 +188,14 @@ it('observes nearby recent rows and updates their overlapping labels when the fi
   expect(read).toHaveBeenCalledWith(3, [entry.id, plain.id]);
   const [taggedRow, plainRow] = view.root.findAllByType('li');
   expect(taggedRow.findByProps({ role: 'img' }).props.title).toBe('收藏、绿色、测试、蓝色');
+  expect(taggedRow.findByProps({ className: 'file-label-names' }).children).toEqual(['收藏、绿色、测试、蓝色']);
   expect(taggedRow.findAllByType(FileLabelSwatch).map(dot => dot.props.color)).toEqual(tags.slice(0, 3).map(tag => tag.color));
   expect(plainRow.findAllByType(FileLabelSwatch)).toHaveLength(0);
+  expect(plainRow.findAllByProps({ className: 'file-label-names' })).toHaveLength(0);
   await act(async () => notifyLibraryNodesMutated({
     accountScope: 'test', backendScope: 'local', libraryId: 3, affectedParentIds: [], fileLabelsChanged: true, nodeId: entry.id,
   }));
   expect(read).toHaveBeenLastCalledWith(3, [entry.id]);
   expect(taggedRow.findAllByType(FileLabelSwatch)).toHaveLength(0);
+  expect(taggedRow.findAllByProps({ className: 'file-label-names' })).toHaveLength(0);
 });

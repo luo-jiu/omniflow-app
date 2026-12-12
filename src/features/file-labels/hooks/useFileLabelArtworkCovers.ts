@@ -11,6 +11,7 @@ interface FileLabelArtworkOptions {
   active: boolean;
   retainPreviews: boolean;
   nodes?: readonly FileLabelResult[];
+  orderedCovers?: ReadonlyMap<number, readonly number[]>;
   cards: readonly { coverNodeId?: number | null }[];
   variant: 'grid' | 'cover';
 }
@@ -19,16 +20,16 @@ export function useFileLabelArtworkCovers({ nodes, ...options }: FileLabelArtwor
   const artworkCovers = useMemo(() => {
     const covers = new Map<number, readonly number[]>();
     for (const node of nodes ?? []) {
-      if (node.type === 'dir' && node.coverNodeIds?.length) covers.set(node.id, node.coverNodeIds);
+      if (node.coverNodeIds?.length && !options.orderedCovers?.has(node.id)) covers.set(node.id, node.coverNodeIds);
     }
     return covers;
-  }, [nodes]);
-  const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
+  }, [nodes, options.orderedCovers]);
+  const { getCover, thumbnailLoadFailed, coverUnavailable } = useArchiveCoverThumbnails({
     ...options, artworkCovers, allowOriginalFallback: false, onlyRenderNearby: true,
   });
 
   return {
-    getCover, thumbnailLoadFailed,
+    getCover, thumbnailLoadFailed, coverUnavailable,
     getCoverUrls: (folderId: number) => (artworkCovers.get(folderId) ?? []).flatMap(id => {
       const cover = getCover(id);
       return cover ? [cover.url] : [];

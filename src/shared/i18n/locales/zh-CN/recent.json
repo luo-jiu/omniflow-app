@@ -1,5 +1,6 @@
 {
   "recent.title": "最近打开",
+  "recent.openedAt": "打开时间",
   "recent.listLabel": "当前仓库最近打开的项目",
   "recent.itemCount": "{count, plural, other {# 项}}",
   "recent.loading": "正在读取最近记录…",

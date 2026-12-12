@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/service/request/ipcRequest', () => ({ ipcRequest: request }));
 
-import { queryFileLabelChildren, queryFileLabelResults, queryFolderArtworkCoverIds } from './file-label-results.api';
+import { queryFileLabelChildren, queryFileLabelResults, queryFolderArtworkCoverIds, queryLibraryNodeMetadata } from './file-label-results.api';
 
 const entry = { id: 25, libraryId: 3, parentId: 7, name: 'Notes', type: 'file', path: '/Work/Notes.txt', ext: 'txt' };
 
@@ -41,6 +41,19 @@ describe('file label results', () => {
     expect(entries[1].coverNodeIds).toBeUndefined();
   });
 
+  it('preserves the current parent context for recent and tagged entries', async () => {
+    const file = { ...entry, ext: 'ts', coverNodeIds: [77], parentBuiltInType: 'VIDEO', parentArchiveMode: 0 };
+    const collection = { ...entry, id: 26, type: 'dir', builtInType: 'VIDEO', archiveMode: 1,
+      parentBuiltInType: 'VIDEO', parentArchiveMode: 1 };
+    request.mockResolvedValueOnce({ data: { entries: [file], hasMore: false } });
+    expect(await queryLibraryNodeMetadata(3, file.id)).toMatchObject(file);
+    request.mockResolvedValueOnce({ data: { entries: [collection, file, { ...file, id: 27, parentBuiltInType: 'DEF' }], hasMore: false } });
+    const { entries } = await queryFileLabelResults(3, 18);
+    expect(entries[0]).toMatchObject(collection);
+    expect(entries[1]).toMatchObject(file);
+    expect(entries[2].coverNodeIds).toBeUndefined();
+  });
+
   it('resolves one directory’s artwork by its own ID and checks the returned scope', async () => {
     const directory = { ...entry, type: 'dir', coverNodeIds: [5, 6, 7, 8] };
     request.mockResolvedValueOnce({ data: { entries: [directory], hasMore: false } });
@@ -50,6 +63,21 @@ describe('file label results', () => {
     });
     request.mockResolvedValueOnce({ data: { entries: [{ ...directory, id: 7 }], hasMore: false } });
     await expect(queryFolderArtworkCoverIds(3, 25)).rejects.toThrow('目录不匹配');
+  });
+
+  it('keeps frame sources on video folders and only one assigned image on individual videos', async () => {
+    const source = { previewVideoNodeId: 41, previewVideoUpdatedAt: '2026-01-01T00:00:00Z', previewCoverNodeIds: [13, 7] };
+    request.mockResolvedValue({ data: { hasMore: false, entries: [
+      { ...entry, type: 'dir', builtInType: 'VIDEO', ...source },
+      { ...entry, id: 26, type: 'dir', builtInType: 'COMIC', ...source },
+      { ...entry, id: 27, ext: 'mp4', coverNodeIds: [0, 12, 13], ...source },
+      { ...entry, id: 28, type: 'dir', builtInType: 'VIDEO', previewVideoNodeId: -1 },
+    ] } });
+    const { entries } = await queryFileLabelResults(3, 18);
+    expect(entries[0]).toMatchObject(source);
+    expect(entries.slice(1).map(item => item.previewVideoNodeId)).toEqual([undefined, undefined, undefined]);
+    expect(entries.slice(1).map(item => item.previewCoverNodeIds)).toEqual([undefined, undefined, undefined]);
+    expect(entries[2].coverNodeIds).toEqual([12]);
   });
 
   it('rejects another library and never loops on an unchanged page cursor', async () => {

@@ -1,9 +1,12 @@
+import { resolveNodeFileIdentity } from '@/features/file-identity';
 import { ipcRequest } from '@/service/request/ipcRequest';
 
 export interface FileLabelResult {
   id: number;
   libraryId: number;
   parentId: number;
+  parentBuiltInType?: string;
+  parentArchiveMode?: 0 | 1;
   name: string;
   type: 'dir' | 'file';
   path?: string;
@@ -11,12 +14,20 @@ export interface FileLabelResult {
   mimeType?: string;
   fileSize?: number;
   coverNodeIds?: number[];
+  previewCoverNodeIds?: number[];
+  previewVideoNodeId?: number;
+  previewVideoUpdatedAt?: string;
   builtInType?: string;
   archiveMode?: number;
   updatedAt?: string;
 }
 
 const PAGE_SIZE = 60;
+
+function readCoverIds(value: unknown, limit: number): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return [...new Set(value.filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, limit);
+}
 
 interface FileLabelResultPage {
   entries: FileLabelResult[];
@@ -32,19 +43,32 @@ function readResult(input: unknown, libraryId: number): FileLabelResult {
     || (item.type !== 'dir' && item.type !== 'file')) {
     throw new Error('标签结果包含无效的资料库节点');
   }
+  const isVideoFolder = item.type === 'dir' && item.builtInType === 'VIDEO';
+  const ext = typeof item.ext === 'string' ? item.ext : undefined;
+  const mimeType = typeof item.mimeType === 'string' ? item.mimeType : undefined;
+  const parentBuiltInType = typeof item.parentBuiltInType === 'string' ? item.parentBuiltInType : undefined;
+  const parentArchiveMode = item.parentArchiveMode === 0 || item.parentArchiveMode === 1 ? item.parentArchiveMode : undefined;
+  const hasImageCovers = item.type === 'dir'
+    || resolveNodeFileIdentity({ name: item.name, ext, mimeType, parentBuiltInType, parentArchiveMode }).previewKind === 'video';
+  const previewVideoNodeId = isVideoFolder && Number.isSafeInteger(item.previewVideoNodeId) && Number(item.previewVideoNodeId) > 0
+    ? Number(item.previewVideoNodeId) : undefined;
   return {
     id: Number(item.id),
     libraryId,
     parentId: Number(item.parentId),
+    parentBuiltInType,
+    parentArchiveMode,
     name: item.name,
     type: item.type,
     path: typeof item.path === 'string' ? item.path : undefined,
-    ext: typeof item.ext === 'string' ? item.ext : undefined,
-    mimeType: typeof item.mimeType === 'string' ? item.mimeType : undefined,
+    ext,
+    mimeType,
     fileSize: Number.isSafeInteger(item.fileSize) && Number(item.fileSize) >= 0 ? item.fileSize : undefined,
-    coverNodeIds: item.type === 'dir' && Array.isArray(item.coverNodeIds)
-      ? [...new Set(item.coverNodeIds.filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, 3)
-      : undefined,
+    coverNodeIds: hasImageCovers ? readCoverIds(item.coverNodeIds, item.type === 'dir' ? 3 : 1) : undefined,
+    // Archive, first collection and first unit can each have an assigned and a direct image, plus the video's own cover.
+    previewCoverNodeIds: isVideoFolder ? readCoverIds(item.previewCoverNodeIds, 7) : undefined,
+    previewVideoNodeId,
+    previewVideoUpdatedAt: previewVideoNodeId && typeof item.previewVideoUpdatedAt === 'string' ? item.previewVideoUpdatedAt : undefined,
     builtInType: typeof item.builtInType === 'string' ? item.builtInType : undefined,
     archiveMode: typeof item.archiveMode === 'number' ? item.archiveMode : undefined,
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,

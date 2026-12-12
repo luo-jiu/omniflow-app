@@ -24,6 +24,7 @@ const VIDEO_EXTENSIONS = new Set([
   '3gp',
 ]);
 const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'aac', 'flac', 'm4a', 'ogg', 'oga', 'opus']);
+const SUBTITLE_EXTENSIONS = new Set(['lrc', 'srt', 'vtt', 'ass', 'ssa']);
 const PDF_EXTENSIONS = new Set(['pdf']);
 const TEXT_EXTENSIONS = new Set([
   'txt', 'text', 'md', 'markdown', 'mdx', 'json', 'json5', 'jsonc',
@@ -37,7 +38,7 @@ const TEXT_EXTENSIONS = new Set([
   'env', 'gitignore', 'dockerignore', 'editorconfig',
   'log', 'csv', 'tsv', 'sql', 'pgsql', 'psql', 'mysql', 'sqlite',
   'diff', 'patch', 'dockerfile', 'nginx', 'cmake',
-  'srt', 'vtt', 'ass', 'ssa', 'lrc',
+  ...SUBTITLE_EXTENSIONS,
 ]);
 const TEXT_FILE_NAMES = new Set([
   'dockerfile',
@@ -58,6 +59,10 @@ const TEXT_FILE_NAMES = new Set([
 
 export function normalizeFileExtension(ext?: string): string {
   return String(ext || '').toLowerCase().replace(/^\./, '');
+}
+
+export function isSubtitleExtension(ext?: string): boolean {
+  return SUBTITLE_EXTENSIONS.has(normalizeFileExtension(ext?.trim()));
 }
 
 function normalizeFileName(fileName?: string): string {
