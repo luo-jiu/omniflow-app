@@ -1,12 +1,12 @@
 import { lazy, Suspense, useState, type ComponentType, type MouseEvent } from 'react';
-import { ThemeButton, ThemeText } from '@/components/ui/theme-foundation';
+import { ThemeButton } from '@/components/ui/theme-foundation';
 import { flushWindowTextDrafts } from '@/features/file-viewer/services/text-edit-lease';
 import { useI18n } from '@/shared/i18n/react';
 
 export function lazyWorkspaceView<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>) {
   function LoadingView() {
     const { t } = useI18n();
-    return <div role="status" aria-busy="true"><ThemeText $tone="secondary">{t('common.loadingView')}</ThemeText></div>;
+    return <div role="status" aria-busy="true" aria-label={t('common.loadingView')} />;
   }
   function FailedView() {
     const { t } = useI18n();

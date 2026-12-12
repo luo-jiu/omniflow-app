@@ -64,8 +64,12 @@ const LibraryPage: React.FC = () => {
     toggleStar
   } = useLibraryPage()
 
-  const [overview, setOverview] = useState<{ library: Library; account: string | null } | null>(null)
-  const closeOverview = React.useCallback(() => setOverview(null), [])
+  const accessIntent = useRef(0)
+  const [overview, setOverview] = useState<{ library: Library; account: string | null; accessReady: boolean } | null>(null)
+  const closeOverview = React.useCallback(() => {
+    accessIntent.current += 1
+    setOverview(null)
+  }, [])
   const overviewVisible = overview !== null && overview.account === viewerAccountScope && isLoggedIn
   const [createVisible, setCreateVisible] = useState(false)
   const [cliLibrary, setCliLibrary] = useState<{ library: Library; account: string | null } | null>(null)
@@ -78,7 +82,6 @@ const LibraryPage: React.FC = () => {
   const [librarySettingsSection, setLibrarySettingsSection] = useState<SettingsWorkspaceSection>('home')
 
   const renameSubmitRef = useRef<number | null>(null)
-  const accessIntent = useRef(0)
   useLayoutEffect(() => {
     setOverview(null)
     setCliLibrary(null)
@@ -264,7 +267,7 @@ const LibraryPage: React.FC = () => {
   const withLibraryAccess = async (library: Library, action: (access?: LibraryAccessState) => void | Promise<unknown>, opening = false) => {
     const intent = ++accessIntent.current
     let access: LibraryAccessState | undefined
-    if (opening || library.accessLocked) {
+    if (opening || library.accessLocked !== false) {
       try {
         access = await libraryAccessApi.status(library.id)
         if (intent !== accessIntent.current) return
@@ -292,6 +295,21 @@ const LibraryPage: React.FC = () => {
       .finally(entry.finish)
   }
 
+  const openOverview = (library: Library) => {
+    const target = { library, account: viewerAccountScope, accessReady: library.accessLocked === false }
+    setOverview(target)
+    if (target.accessReady) {
+      accessIntent.current += 1
+      return
+    }
+
+    void withLibraryAccess(library, () => {
+      setOverview(current => current === target ? { ...target, accessReady: true } : current)
+    }).finally(() => {
+      setOverview(current => current === target ? null : current)
+    })
+  }
+
   const changeLibraryLock = async (library: Library, enabled: boolean) => {
     try {
       if (!(await libraryAccessApi.verify(library.id, enabled ? 'enable' : 'disable'))) return
@@ -311,8 +329,7 @@ const LibraryPage: React.FC = () => {
         key: 'open-in-window', label: t('shell.library.newWindow'), actionIcon: 'open-raw-folder' as const,
         onClick: () => withLibraryAccess(library, async () => { await openWorkspaceWindow(library.id) }, true),
       }] : []),
-      { key: 'overview', label: t('shell.library.overview'), actionIcon: 'props',
-        onClick: () => withLibraryAccess(library, () => setOverview({ library, account: viewerAccountScope })) },
+      { key: 'overview', label: t('shell.library.overview'), actionIcon: 'props', onClick: () => openOverview(library) },
       ...(library.accessLocked === false && libraryAccessApi.canVerify() ? [
         { key: 'enable-lock', label: t('shell.library.setLock'), actionIcon: 'lock' as const, onClick: () => changeLibraryLock(library, true) },
       ] : []),
@@ -442,7 +459,7 @@ const LibraryPage: React.FC = () => {
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} className="directory-context-menu" ariaLabel={t('shell.library.actions')} />
 
       {overviewVisible && <LibraryOverviewModal key={overview.library.id} libraryId={overview.library.id}
-        name={overview.library.name} onClose={closeOverview} />}
+        name={overview.library.name} accessReady={overview.accessReady} onClose={closeOverview} />}
       {cliLibrary && isLoggedIn && cliLibrary.account === viewerAccountScope && <LibraryCliSessionModal
         key={cliLibrary.library.id} library={cliLibrary.library} onClose={() => setCliLibrary(null)} />}
       <LibraryCreateModal

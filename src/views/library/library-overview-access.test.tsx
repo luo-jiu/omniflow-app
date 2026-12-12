@@ -1,0 +1,50 @@
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, expect, it, vi } from 'vitest';
+import LibraryPage from './index';
+import LibraryCard from './components/library-card';
+import { LibraryOverviewModal } from '@/features/resource-monitor/components/LibraryOverviewModal';
+import type { LibraryAccessState } from '@/shared/library-access-lock';
+
+const access = vi.hoisted(() => ({ status: vi.fn(), verify: vi.fn(), menu: vi.fn() }));
+vi.mock('@/components/business/media-hub-popover/MediaHubButton', () => ({ MediaHubButton: () => null }));
+vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@douyinfe/semi-ui', () => ({ Avatar: () => null, Toast: { error: vi.fn() } }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 12 }, isLoggedIn: true }) }));
+vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => 'fixture-account' }));
+vi.mock('./hooks/useLibraryPage.ts', () => ({ useLibraryPage: () => ({ libraries: [{ id: 4, name: 'Fixture' }] }) }));
+vi.mock('@/service/library-access.api', () => ({
+  libraryAccessApi: { status: access.status, verify: access.verify, canVerify: () => true },
+}));
+vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
+  useViewerContextMenu: () => ({ openMenu: access.menu }), ViewerContextMenu: () => null,
+}));
+vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: vi.fn() }));
+vi.mock('@/features/system-workspace/registry', () => ({ systemWorkspaceMeta: {}, systemWorkspaceViews: {} }));
+vi.mock('@/features/workspace-resource-release', () => ({ disposeLibraryWorkspace: vi.fn() }));
+vi.mock('@/features/resource-monitor/components/LibraryOverviewModal', () => ({ LibraryOverviewModal: () => null }));
+vi.mock('./components/library-card', () => ({ default: () => null }));
+vi.mock('./components/quick-access-sidebar', () => ({ default: () => null }));
+vi.mock('./components/library-create-modal', () => ({ default: () => null }));
+vi.mock('./components/LibraryCliSessionModal', () => ({ LibraryCliSessionModal: () => null }));
+
+let view: ReactTestRenderer;
+afterEach(() => { act(() => view?.unmount()); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([false, true])('checks an unmarked card before reading its overview (granted=%s)', async granted => {
+  let finish!: (state: LibraryAccessState) => void;
+  access.status.mockReturnValueOnce(new Promise<LibraryAccessState>(resolve => { finish = resolve; }));
+  access.verify.mockResolvedValue(null);
+  vi.stubGlobal('window', {});
+  act(() => { view = create(<LibraryPage />); });
+  act(() => view.root.findByType(LibraryCard).props.onContextMenu({}));
+  const item = access.menu.mock.calls[0][1].find((item: { key: string }) => item.key === 'overview');
+  act(() => item.onClick());
+  expect(access.status).toHaveBeenCalledWith(4);
+  expect(view.root.findByType(LibraryOverviewModal).props.accessReady).toBe(false);
+  await act(async () => finish({ accessLocked: !granted, unlocked: granted, supported: true }));
+  if (granted) expect(view.root.findByType(LibraryOverviewModal).props.accessReady).toBe(true);
+  else {
+    expect(access.verify).toHaveBeenCalledWith(4, 'unlock');
+    expect(view.root.findAllByType(LibraryOverviewModal)).toHaveLength(0);
+  }
+});
