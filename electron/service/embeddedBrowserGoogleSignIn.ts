@@ -41,12 +41,15 @@ type GoogleSignInOptions = {
   getLocale: () => AppLocale | undefined
   openInChrome: (url: string) => Promise<ChromeOpenResult>
   siteUrl?: string
+  openerSite?: string
 }
 
 export function bindGoogleSignInRefusal(contents: WebContents, options: GoogleSignInOptions) {
   // A popup freezes the initiating tab's site. Same-tab redirects use the last committed website.
   const popupSite = options.siteUrl === undefined ? null : webUrl(options.siteUrl)?.origin ?? googleAccounts
-  let site = popupSite ?? webUrl(contents.getURL())?.origin
+  // A new tab can start at about:blank or go straight to the identity provider.
+  // Use the opener only until this tab commits its own ordinary website.
+  let site = popupSite ?? webUrl(options.openerSite ?? '')?.origin ?? webUrl(contents.getURL())?.origin
   let broker: string | undefined
   let attempt: AbortController | null = null
   let checkedPath: string | undefined
@@ -108,7 +111,7 @@ export function bindGoogleSignInRefusal(contents: WebContents, options: GoogleSi
     trackBroker(url)
     if (url?.origin === googleAccounts || (broker && broker === url?.origin)) return
     broker = undefined
-    if (popupSite === null) site = url?.origin
+    if (popupSite === null && href !== 'about:blank') site = url?.origin
   }
 
   contents.on('did-start-navigation', event => {

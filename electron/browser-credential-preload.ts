@@ -35,29 +35,6 @@ if (process.isMainFrame && /^https?:$/.test(location.protocol)) {
   })
 }
 
-// Electron presents an ordinary target=_blank click and an unnamed window.open
-// identically to the main process. Keep the native default link action (with its
-// referrer policy and any site cancellation) in the tab that owns the browser UI.
-if (process.isMainFrame && /^https?:$/.test(location.protocol)) {
-  window.addEventListener('click', event => {
-    if (!event.isTrusted || event.defaultPrevented || event.button !== 0
-      || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-    const anchor = event.composedPath().find(node => node instanceof HTMLAnchorElement)
-    if (!anchor || anchor.getAttribute('role') === 'button' || anchor.hasAttribute('download') || !/^https?:$/.test(anchor.protocol)
-      || anchor.rel.toLowerCase().split(/\s+/).includes('opener')) return
-    const target = anchor.getAttribute('target')
-    const effectiveTarget = target ?? document.querySelector('base[target]')?.getAttribute('target')
-    if (effectiveTarget?.toLowerCase() !== '_blank') return
-
-    anchor.target = '_self'
-    setTimeout(() => {
-      if (anchor.target !== '_self') return
-      if (target === null) anchor.removeAttribute('target')
-      else anchor.target = target
-    }, 0)
-  })
-}
-
 function installCredentialFormHandlers() {
   const documentId = crypto.randomUUID()
   let requested = false

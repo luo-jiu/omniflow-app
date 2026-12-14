@@ -5,6 +5,7 @@ import { probeCapturedVideoSize } from './embedded-browser/processing/captured-v
 import { CapturedMediaPreviewSessions } from './embedded-browser/processing/captured-media-preview'
 import { fetchUncapturedHlsPreviewUrl, HlsPreviewSessions } from './embedded-browser/processing/hls-preview'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
+import { BROWSER_PAGE_TAB, type BrowserPageTabEvent } from '../../src/shared/browser-page-tab'
 import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window'
 import { bindGoogleSignInRefusal } from './embeddedBrowserGoogleSignIn'
 import { openEmbeddedBrowserSiteInChrome } from '../platform/openInChrome'
@@ -3864,7 +3865,33 @@ export function createEmbeddedBrowserMainController(
     }
   }
 
-  function createEmbeddedBrowserView(tabId: string) {
+  function openPageTab(sourceTabId: string, view: WebContentsView, url: string, background: boolean, openerSite?: string) {
+    const owner = tabOwners.get(sourceTabId)
+    const tabId = `browser-tab:${randomUUID()}`
+    if (!owner || !tabOwners.claim(owner, tabId)) return false
+    try {
+      if (createEmbeddedBrowserView(tabId, view, openerSite) === view && sendTabEvent(tabId, BROWSER_PAGE_TAB, {
+        type: 'open', tabId, sourceTabId, url, background,
+      } satisfies BrowserPageTabEvent)) {
+        // Only script-initiated closes leave this exact view registered. A reset
+        // or a workspace close has already removed it before destroying the guest.
+        view.webContents.once('destroyed', () => {
+          if (embeddedBrowserViews.get(tabId) !== view) return
+          sendTabEvent(tabId, BROWSER_PAGE_TAB, { type: 'close', tabId } satisfies BrowserPageTabEvent)
+          void closeEmbeddedBrowserTab(tabId)
+        })
+        return true
+      }
+    } catch {
+      runtimeLogger.warn('embedded browser page tab registration failed', { tabId, sourceTabId })
+    }
+    // Leave native disposal to createWindow after it returns the rejected guest.
+    embeddedBrowserViews.delete(tabId)
+    void closeEmbeddedBrowserTab(tabId)
+    return false
+  }
+
+  function createEmbeddedBrowserView(tabId: string, adoptedView?: WebContentsView, openerSite?: string): WebContentsView | null {
     const owner = tabOwners.get(tabId)
     if (!owner || owner.isDestroyed()) return null
     const recorder = historyRecorders.get(tabId) ?? history.createRecorder(owner)
@@ -3873,6 +3900,12 @@ export function createEmbeddedBrowserMainController(
     const initiatingSites = new WeakMap<Electron.WebContents, () => string>()
     const googleSignIn = { getLocale: () => options.getLocale?.(owner), openInChrome: openEmbeddedBrowserSiteInChrome }
     const view = createEmbeddedBrowserManagedView({
+      adoptedView,
+      pageTabs: {
+        preload: options.credentialPreloadPath,
+        canOpen: () => viewHosts.activeTab(viewHosts.host(tabId) ?? null) === tabId,
+        open: (child, url, background) => openPageTab(tabId, child, url, background, initiatingSites.get(view.webContents)?.()),
+      },
       getPopupParent,
       history: {
         start: () => historyRecorders.get(tabId)?.start(),
@@ -3970,6 +4003,7 @@ export function createEmbeddedBrowserMainController(
     })
     initiatingSites.set(view.webContents, bindGoogleSignInRefusal(view.webContents, {
       ...googleSignIn,
+      openerSite,
       getParent: () => {
         const host = getPopupParent()
         return host && viewHosts.activeTab(host) === tabId ? host : null
@@ -3985,7 +4019,7 @@ export function createEmbeddedBrowserMainController(
     })
     if (!binding) {
       embeddedBrowserViews.delete(tabId)
-      if (!view.webContents.isDestroyed()) {
+      if (!adoptedView && !view.webContents.isDestroyed()) {
         view.webContents.close({ waitForBeforeUnload: false })
       }
       runtimeLogger.error('embedded browser capture owner registration failed', { tabId })

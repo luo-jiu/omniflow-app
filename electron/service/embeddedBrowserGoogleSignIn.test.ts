@@ -12,7 +12,7 @@ const rejection = 'https://accounts.google.com/v3/signin/rejected?state=one-use'
 const insecure = 'This browser or app may not be secure.'
 const settled = () => new Promise<void>(resolve => setImmediate(resolve))
 
-function fixture(popup?: string, en = false) {
+function fixture(popup?: string, en = false, openerSite?: string) {
   let address = 'about:blank'
   let body = ''
   const contents = Object.assign(new EventEmitter(), {
@@ -27,7 +27,7 @@ function fixture(popup?: string, en = false) {
   const openInChrome = vi.fn().mockResolvedValue('opened')
   const getParent = vi.fn<() => BrowserWindow | null>(() => parent)
   const initiatingSite = bindGoogleSignInRefusal(contents as unknown as WebContents, {
-    siteUrl: popup, getLocale: () => en ? 'en-US' : 'zh-CN', getParent, openInChrome,
+    siteUrl: popup, openerSite, getLocale: () => en ? 'en-US' : 'zh-CN', getParent, openInChrome,
   })
   function visit(url: string, text = '') {
     contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url })
@@ -72,6 +72,18 @@ describe('Chrome confirmation for rejected Google sign-in', () => {
     page.visit(rejection, insecure)
     await settled()
     expect(page.openInChrome.mock.calls).toEqual([[site + '/']])
+  })
+
+  it('uses the opening site for an initially blank login tab only until it visits its own site', async () => {
+    showMessageBox.mockResolvedValue({ response: 0 })
+    const page = fixture(undefined, false, site + '/login?token=private')
+    page.visit('about:blank')
+    page.visit(rejection, insecure)
+    await settled()
+    page.visit('https://next.example/home')
+    page.visit(rejection, insecure)
+    await settled()
+    expect(page.openInChrome.mock.calls).toEqual([[site + '/'], ['https://next.example/']])
   })
 
   it('keeps the relying site across a hosted identity broker and its subsequent popup', async () => {

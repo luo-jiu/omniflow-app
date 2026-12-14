@@ -10,7 +10,7 @@ import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspac
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
-import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit } from '@/features/workspace-tabs/layout';
+import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit } from '@/features/workspace-tabs/layout';
 import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
 import AuxiliaryWorkspaceWindow from './AuxiliaryWorkspaceWindow';
 import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
@@ -57,7 +57,7 @@ import BrowserBookmarkBar from "./BrowserBookmarkBar";
 import { Avatar, Toast } from '@douyinfe/semi-ui';
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
 import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from "@/features/embedded-browser/components/EmbeddedBrowserPanel";
-import { subscribeBrowserHistoryShortcut, subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
+import { subscribeBrowserHistoryShortcut, subscribeBrowserPageTabs, subscribeWebUrlRequests } from '@/features/embedded-browser/services/embedded-browser-navigation';
 import { normalizeWebUrl } from '@/shared/web-url';
 import BrowserCredentialBars from "@/features/embedded-browser/passwords/components/BrowserCredentialBars";
 import BrowserWorkspaceDownloads from './BrowserWorkspaceDownloads';
@@ -166,6 +166,7 @@ import {
   updateBrowserTabList,
   applyBrowserPageState,
   getBrowserContentTitle,
+  placeBrowserPageTab,
 } from './browser-tabs';
 import {
   getBookmarkIconDisplaySignature,
@@ -294,7 +295,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const closeContentsRef = React.useRef<(ids: string[]) => void>(() => {});
   const workspace = useWorkspaceTabWindows(workspaceTabIds, activeTabId, ids => closeContentsRef.current(ids), fileOwner.commitTabOrder);
   const browserTabIds = React.useMemo(() => browserTabs.map(tab => tab.id), [browserTabs]);
-  const closeBrowserContentsRef = React.useRef<(ids: string[]) => void>(() => {});
+  const closeBrowserContentsRef = React.useRef<(ids: string[], closeNative?: boolean) => void>(() => {});
   const openedBrowserViews = React.useRef(new Set<string>());
   const browserWindows = useWorkspaceTabWindows(browserTabIds, initialWorkspaceState.activeBrowserTabId,
     ids => closeBrowserContentsRef.current(ids), ordered => {
@@ -857,11 +858,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     }
   }), [activeBrowserTabId, applyBrowserTabUpdate, faviconCacheOwnerKey, urlAtFocus]);
 
-  const createAndActivateBrowserTab = React.useCallback((windowId = 'main') => {
+  const createAndActivateBrowserTab = React.useCallback((windowId = 'main', showWorkspace = true) => {
     const next = createEmptyBrowserTab();
     setBrowserTabs(prev => [...prev, next.tab]);
     selectBrowserContent(next.id, windowId);
-    if (windowId === 'main') {
+    if (windowId === 'main' && showWorkspace) {
       setBrowserModeOpen(true);
       setBookmarkBarVisible(true);
       setWorkspaceDisplayMode('browser');
@@ -1321,18 +1322,53 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     });
   }
 
-  const closeBrowserContents = React.useCallback((ids: string[]) => {
+  const closeBrowserContents = React.useCallback((ids: string[], closeNative = true) => {
     const closing = new Set(ids);
+    changeBrowserLayout(layout => reconcileWorkspaceTabs(layout, Object.values(layout.windows)
+      .flatMap(window => window.tabs.filter(tab => !closing.has(tab.id)).map(tab => tab.id))));
     for (const id of closing) {
       forgetCapturePanelTab(id);
       openedBrowserViews.current.delete(id);
-      if (!isBrowserInternalTab(browserDataById.get(id))) void window.electronEmbeddedBrowser.closeTab(id);
+      if (closeNative && !isBrowserInternalTab(browserDataById.get(id))) void window.electronEmbeddedBrowser.closeTab(id);
     }
     setBrowserTabs(prev => prev.filter(tab => !closing.has(tab.id)));
     setBrowserSettingsSections(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !closing.has(id))));
     setPendingBrowserFileOpenByTabId(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !closing.has(id))));
-  }, [browserDataById]);
+  }, [browserDataById, changeBrowserLayout]);
   closeBrowserContentsRef.current = closeBrowserContents;
+
+  const closeBrowserTab = React.useCallback((tabId: string, closeNative = true) => {
+    const layout = browserLayoutRef.current;
+    const windowId = locateWorkspaceTab(layout, tabId)?.windowId;
+    if (!windowId) return;
+    closeBrowserContentsRef.current([tabId], closeNative);
+    if (windowId === 'main' && layout.windows.main.tabs.length === 1) {
+      // A script can close a background page while the user is in another workspace.
+      createAndActivateBrowserTab('main', closeNative);
+    }
+  }, [browserLayoutRef, createAndActivateBrowserTab]);
+
+  React.useEffect(() => subscribeBrowserPageTabs(event => {
+    if (event.type === 'close') {
+      closeBrowserTab(event.tabId, false);
+      return;
+    }
+    const layout = browserLayoutRef.current;
+    if (locateWorkspaceTab(layout, event.tabId)) return;
+    const placed = placeBrowserPageTab(layout, event);
+    if (!placed) {
+      void window.electronEmbeddedBrowser.closeTab(event.tabId);
+      return;
+    }
+    // The main process owns navigation and has already created the guest.
+    openedBrowserViews.current.add(event.tabId);
+    setBrowserTabs(previous => [...previous, placed.tab]);
+    changeBrowserLayout(() => placed.layout);
+    if (event.background || placed.windowId !== 'main') return;
+    setBrowserModeOpen(true);
+    setWorkspaceDisplayMode('browser');
+    setSearchMode('web');
+  }), [browserLayoutRef, changeBrowserLayout, closeBrowserTab]);
 
   const clearPendingBrowserFileOpen = React.useCallback((tabId: string) => {
     setPendingBrowserFileOpenByTabId((prev) => {
@@ -1559,10 +1595,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     return {
       tabs: browserTabsFor(windowId), activeId: group?.activeId ?? null, cacheOwnerKey: faviconCacheOwnerKey,
       onSelect: id => selectBrowserContent(id, windowId),
-      onClose: id => {
-        closeBrowserContents([id]);
-        if (windowId === 'main' && group.tabs.length === 1) createAndActivateBrowserTab();
-      },
+      onClose: closeBrowserTab,
       onAdd: () => createAndActivateBrowserTab(windowId),
       onStart: (event, id) => browserWindows.start(event, id, windowId),
     };

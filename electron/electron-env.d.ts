@@ -589,6 +589,7 @@ interface Window {
     addressPopup: import('../src/shared/browser-address-popup').BrowserAddressPopupBridge;
     history: import('../src/shared/browser-history').BrowserHistoryBridge;
     onOpenWebUrl: (listener: (payload: { url: string }) => void) => () => void;
+    onPageTab: (listener: (event: import('../src/shared/browser-page-tab').BrowserPageTabEvent) => void) => () => void;
     activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => Promise<void>;
     acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>;
     cancelDownload: (downloadId: string) => Promise<boolean>;

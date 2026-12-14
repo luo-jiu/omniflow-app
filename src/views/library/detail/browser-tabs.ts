@@ -1,20 +1,34 @@
 import { isBrowserInternalTab, type BrowserTab, type BrowserInternalTabKind } from './workspace-state';
+import { activateWorkspaceTab, locateWorkspaceTab, openWorkspaceContent, type WorkspaceTabLayout } from '@/features/workspace-tabs/layout';
 import type { EmbeddedBrowserStatePayload } from '../../../../electron/service/embedded-browser/contracts/tab-state';
+import type { BrowserPageTabEvent } from '@/shared/browser-page-tab';
 import type { Translate } from '@/shared/i18n';
 
 function createBrowserTabId() {
   return `browser-tab:${crypto.randomUUID()}`;
 }
 
-export function createBrowserTab(): BrowserTab {
+export function createBrowserTab(id = createBrowserTabId()): BrowserTab {
   return {
     canGoBack: false,
     canGoForward: false,
-    id: createBrowserTabId(),
+    id,
     kind: 'page',
     title: '',
     titleSource: 'system',
     url: '',
+  };
+}
+
+export function placeBrowserPageTab(layout: WorkspaceTabLayout, event: Extract<BrowserPageTabEvent, { type: 'open' }>) {
+  const windowId = locateWorkspaceTab(layout, event.sourceTabId)?.windowId;
+  if (!windowId) return null;
+  const { activeId } = layout.windows[windowId];
+  const nextLayout = openWorkspaceContent(layout, windowId, event.tabId);
+  return {
+    windowId,
+    layout: event.background && activeId ? activateWorkspaceTab(nextLayout, windowId, activeId) : nextLayout,
+    tab: { ...createBrowserTab(event.tabId), url: event.url, titleSource: 'url' } satisfies BrowserTab,
   };
 }
 

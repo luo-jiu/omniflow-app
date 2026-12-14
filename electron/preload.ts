@@ -8,6 +8,7 @@ import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../sr
 import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps,
   type PickerActionAttempt, type PickerActionRequest, type PickerActionResponse } from '../src/shared/browser-library-picker'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
+import { BROWSER_PAGE_TAB, type BrowserPageTabEvent } from '../src/shared/browser-page-tab'
 import { RECEIVE_MEDIA_HUB_ACTION, SEND_MEDIA_HUB_ACTION, type MediaHubActionRequest } from '../src/shared/media-hub-overlay';
 import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
@@ -822,6 +823,11 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   siteSecurity,
   addressPopup,
   history,
+  onPageTab: (listener: (event: BrowserPageTabEvent) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: BrowserPageTabEvent) => listener(payload);
+    ipcRenderer.on(BROWSER_PAGE_TAB, wrapped);
+    return () => ipcRenderer.removeListener(BROWSER_PAGE_TAB, wrapped);
+  },
   onOpenWebUrl: (listener: (payload: { url: string }) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: { url: string }) => listener(payload);
     ipcRenderer.on('app:open-web-url', wrapped);

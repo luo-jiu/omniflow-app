@@ -7,7 +7,7 @@ import {
 import {
   collectEmbeddedBrowserDebugMeta,
 } from './embeddedBrowserMainSupport'
-import { bindEmbeddedBrowserPopups } from './embeddedBrowserPopups'
+import { bindEmbeddedBrowserPopups, type PageTabTarget } from './embeddedBrowserPopups'
 import { bindEmbeddedBrowserTabFavicon } from './embeddedBrowserTabFavicon'
 import { type EmbeddedBrowserStatePayload } from './embeddedBrowserMainTypes'
 import {
@@ -55,6 +55,8 @@ export function afterBufferedCaptureNavigation(contents: WebContents, ready: (ur
 }
 
 type CreateEmbeddedBrowserViewOptions = {
+  adoptedView?: WebContentsView
+  pageTabs?: PageTabTarget
   bindCurrentProbeFrame?: (tabId: string, view: WebContentsView, frame: Electron.WebFrameMain) => void
   createIfMissingProbe: (tabId: string, view: WebContentsView) => Promise<boolean>
   currentUrls: Map<string, string>
@@ -96,7 +98,7 @@ export function createEmbeddedBrowserView(
     return existingView
   }
 
-  const view = new WebContentsView({
+  const view = options.adoptedView ?? new WebContentsView({
     webPreferences: {
       devTools: true,
       contextIsolation: true,
@@ -390,7 +392,8 @@ export function createEmbeddedBrowserView(
       })
     }
   })
-  bindEmbeddedBrowserPopups(contents, () => isCurrentView() && Boolean(options.getOwner()), options.getPopupParent ?? (() => null), options.onPopupCreated)
+  bindEmbeddedBrowserPopups(contents, () => isCurrentView() && Boolean(options.getOwner()),
+    options.getPopupParent ?? (() => null), options.onPopupCreated, options.pageTabs)
 
   return view
 }

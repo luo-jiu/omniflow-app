@@ -416,8 +416,9 @@ library detail submit / click
 - 地址栏和 tab URL 的 source of truth 在页面层，不在 `EmbeddedBrowserPanel`。
 - `EmbeddedBrowserPanel` 只负责把“当前应该显示哪个 tab、应该打开什么 URL”转给 main。
 - 真正导航结果以后续 `state` 事件为准。
-- 在网页正文普通点击隐式 `noopener` 的 `target="_blank"` 链接，仍在带地址栏和资源捕捉面板的当前标签导航。按键修饰的点击、下载、显式 `rel="opener"`、按钮和脚本弹窗沿用网页交互。
-- 网页通过 `window.open` 打开登录窗时，主进程创建可见的沙箱子窗，标题显示当前来源。网页可先打开 `about:blank`，再用原窗口句柄跳转。Chromium 处理命名窗口、表单 POST、`window.opener`、`postMessage` 和关闭。子窗与原标签共用内置浏览器会话，原文档换页、关闭或进程退出会清理子窗。
+- 网页中的 `target="_blank"` 链接、搜索表单和普通 `window.open` 在来源窗口新建标签。前台请求选中新标签，后台请求保留当前选择。显式要求独立窗口的请求（如带尺寸的登录弹窗）沿用沙箱子窗，标题显示来源。关闭或替换原文档时清理其子窗，独立标签仍可使用。
+- 主进程按 Chromium 的 `disposition` 分流。标签通过 `createWindow` 接管原始 `WebContents` 并注册为受管网页视图，保留空白页后跳转、命名复用、POST、`opener` 和 `postMessage`。每个活动来源每秒最多新建 8 个标签，登录子窗保留独立的数量上限。[网页新开请求](../electron/service/embeddedBrowserPopups.ts)
+- 主进程通过 `embedded-browser:page-tab` 向所属工作区发送开关事件。页面按来源标签定位窗口，登记已打开的视图，避免重复导航。来源消失时回收孤立视图，网页脚本关页时只移除对应标签。[事件契约](../src/shared/browser-page-tab.ts) · [标签放置](../src/views/library/detail/browser-tabs.ts)
 - Google 拒绝内置浏览器登录时，只有来自 `https://accounts.google.com` 的授权或错误页面显示明确的浏览器拒绝提示，才弹出「在 Chrome 中打开？」。取消或离开该页面即结束这次确认。确定后打开原网站首页，用户在 Chrome 重新发起登录。交接地址只含协议、主机和端口，授权页的参数和两个浏览器的登录会话各自保留。在其他账号错误、普通选账号页面和无响应时均不触发外部打开。[登录弹窗](../electron/service/embeddedBrowserPopups.ts) · [拒绝检测与确认](../electron/service/embeddedBrowserGoogleSignIn.ts) · [Google OAuth 嵌入式浏览器说明](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#authorization-errors)
 
 #### 地址栏与网站信息
