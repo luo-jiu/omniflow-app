@@ -67,9 +67,12 @@ export function prepareAuxiliaryDocument(child: Window) {
   // Copy new rules before the first layout can expose a button at its unstyled position.
   const classes = new MutationObserver(syncRules);
   classes.observe(target.body, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
-  return () => {
-    theme.disconnect();
-    sheets.disconnect();
-    classes.disconnect();
+  return {
+    syncStyles: syncSources,
+    dispose() {
+      theme.disconnect();
+      sheets.disconnect();
+      classes.disconnect();
+    },
   };
 }

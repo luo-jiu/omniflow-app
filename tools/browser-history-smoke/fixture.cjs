@@ -156,8 +156,12 @@ async function shortcut(wc) {
   await key(wc, process.platform === 'darwin' ? 'Y' : 'H', [process.platform === 'darwin' ? 'meta' : 'control']);
 }
 async function detach(wc, id) {
-  const rect = await js(wc, `(() => { const r = document.querySelector('[data-workspace-tab-id="'+CSS.escape(${JSON.stringify(id)})+'"]').getBoundingClientRect();
-    return {x:r.x+r.width/3,y:r.y+r.height/2} })()`);
+  const measure = target => js(target, `(() => {
+    const r = document.querySelector('[data-workspace-tab-id="'+CSS.escape(${JSON.stringify(id)})+'"]')?.getBoundingClientRect();
+    return r && {x:r.x+r.width/3,y:r.y+r.height/2,left:r.left,top:r.top};
+  })()`);
+  const rect = await measure(wc);
+  const source = BrowserWindow.fromWebContents(wc).getContentBounds();
   if (!wc.debugger.isAttached()) wc.debugger.attach();
   const dispatch = (type, offset) => wc.debugger.sendCommand('Input.dispatchMouseEvent', {
     type, x: rect.x, y: rect.y + offset, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
@@ -165,6 +169,11 @@ async function detach(wc, id) {
   await dispatch('mousePressed', 0);
   await dispatch('mouseMoved', 85);
   const win = await until('detached tab', () => BrowserWindow.getAllWindows().find(win => win.webContents !== wc && win.webContents.getURL() === 'about:blank'));
+  // Compare the pressed point before release, when the OS has not clamped the window to a display.
+  const tab = await until('visible detached tab', () => win.isVisible() && measure(win.webContents));
+  const target = win.getContentBounds();
+  assert.ok(Math.abs(target.x+tab.left-source.x-rect.left)<=1, 'tab stays under the pointer horizontally');
+  assert.ok(Math.abs(target.y+tab.top-source.y-rect.top-85)<=1, 'tab follows the vertical drag');
   await dispatch('mouseReleased', 85);
   await until('auxiliary chrome', () => visible(win.webContents, '.browser-tabs-list'));
   return win;

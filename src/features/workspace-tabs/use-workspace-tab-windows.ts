@@ -20,7 +20,7 @@ export function useWorkspaceTabWindows(
   const current = useRef(layout);
   const ownContentRef = useRef<HTMLDivElement>(null);
   const primaryContentRef = sharedContentRef ?? ownContentRef;
-  const auxiliary = useRef(new Map<string, { id: string; window: Window; dispose: () => void }>());
+  const auxiliary = useRef(new Map<string, { id: string; window: Window; dispose: () => void; syncStyles: () => void }>());
   const layers = useRef([{ id: 'main', visible: true, fullscreen: false }]);
   const [focusedWindow, setFocusedWindow] = useState('main');
   const [windowIds, setWindowIds] = useState<string[]>([]);
@@ -133,23 +133,29 @@ export function useWorkspaceTabWindows(
         const rect = primaryContentRef.current?.getBoundingClientRect();
         const win = openWorkspaceTabWindow(id, { pointer, contentSize: rect && { width: rect.width, height: rect.height } });
         if (!win) return null;
-        const releaseStyles = prepareAuxiliaryDocument(win);
+        const styles = prepareAuxiliaryDocument(win);
         const activated = () => focus(id);
         win.addEventListener('focus', activated);
-        const entry = { id, window: win, dispose() {
+        const entry = { id, window: win, syncStyles: styles.syncStyles, dispose() {
           if (!win.closed) win.removeEventListener('focus', activated);
-          releaseStyles();
+          styles.dispose();
         } };
         auxiliary.current.set(id, entry);
         gestureWindows.set(id, win);
         if (!layers.current.some(layer => layer.id === id)) layers.current.push({ id, visible: false, fullscreen: false });
-        setWindowIds([...auxiliary.current.keys()]);
         return entry;
       },
       begin: () => { snapshot.current = current.current; },
       moveTab: (id, target, before) => {
         const previous = current.current;
-        flushSync(() => change(value => moveWorkspaceTab(value, id, target, before)));
+        // Commit the new portal and its tab together. The gesture measures it before
+        // showing the window, before mutation observers can copy newly inserted CSS.
+        const opening = previous.windows[target] ? undefined : auxiliary.current.get(target);
+        flushSync(() => {
+          if (opening) setWindowIds([...auxiliary.current.keys()]);
+          change(value => moveWorkspaceTab(value, id, target, before));
+        });
+        opening?.syncStyles();
         for (const [windowId, state] of Object.entries(current.current.windows)) {
           if (state !== previous.windows[windowId]) dragSelections.set(windowId, state.activeId);
         }

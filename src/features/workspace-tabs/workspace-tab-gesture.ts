@@ -63,6 +63,20 @@ function nextTab(tab: HTMLElement) {
   return sibling?.dataset.workspaceTabId ?? null;
 }
 
+function browserTabOrigin(rail: HTMLElement, selector: string) {
+  const tab = rail.querySelector<HTMLElement>(selector);
+  if (!tab) return null;
+  // A hidden about:blank can still be zero-width on its first layout. Its single
+  // tab will fit the native window, so exclude the transient top scrollbar now.
+  const previous = rail.style.overflowX;
+  try {
+    rail.style.overflowX = 'hidden';
+    return tab.getBoundingClientRect();
+  } finally {
+    rail.style.overflowX = previous;
+  }
+}
+
 export function beginWorkspaceTabGesture(
   down: PointerEvent,
   tabId: string,
@@ -77,6 +91,7 @@ export function beginWorkspaceTabGesture(
   const railKind = tab.closest<HTMLElement>('[data-workspace-tab-rail]')?.dataset.workspaceTabRail;
   if (railKind === undefined) return () => {};
   const railSelector = `[data-workspace-tab-rail="${CSS.escape(railKind)}"]`;
+  const tabSelector = `[data-workspace-tab-id="${CSS.escape(tabId)}"]`;
   const sourceWindow = source.window;
   // The document root lives for the entire press, even when its tab or its
   // source rail moves into another document. Never capture on the tab itself.
@@ -84,6 +99,7 @@ export function beginWorkspaceTabGesture(
   const pointerId = down.pointerId;
   const tabRect = tab.getBoundingClientRect();
   const grabX = down.clientX - tabRect.left;
+  const grabY = down.clientY - tabRect.top;
   const originalPosition = { x: sourceWindow.screenX, y: sourceWindow.screenY };
   let anchor = screenPoint(down);
   let last = anchor;
@@ -151,7 +167,7 @@ export function beginWorkspaceTabGesture(
     place(owner, insertionBefore(rail, contentX, tabId));
     if (!painted?.isConnected || paintedOwner !== owner) {
       clearFeedback();
-      painted = rail.querySelector<HTMLElement>(`[data-workspace-tab-id="${CSS.escape(tabId)}"]`);
+      painted = rail.querySelector<HTMLElement>(tabSelector);
       paintedOwner = owner;
     }
     if (painted) {
@@ -208,6 +224,13 @@ export function beginWorkspaceTabGesture(
       y: anchor.y - owner.window.screenY,
     };
     place(carrier, null);
+    if (railKind === 'browser' && !reuseSource) {
+      // Browser tabs share the title bar with native controls. Measure the actual
+      // destination once per tear-off, including its platform inset and tab curve.
+      const targetRail = getRail(carrier);
+      const origin = targetRail && browserTabOrigin(targetRail, tabSelector);
+      if (origin) floatOffset = { x: origin.left + grabX, y: origin.top + grabY };
+    }
     floating = true;
     moveCarrier(point);
     controlWorkspaceTabWindow(carrier.id, carrier.id === sourceId ? 'show' : 'show-passive');
