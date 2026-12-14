@@ -83,6 +83,29 @@ const SuggestionList = styled.div`
   }
   .address-suggestion-title { flex: 0 1 auto; max-width: 56%; }
   .address-suggestion-url { flex: 1; color: var(--app-text-secondary); font-size: 12px; }
+  &[data-inline] {
+    position: static;
+    min-height: 0;
+    padding: 0 var(--suggestion-inset);
+    margin-bottom: var(--suggestion-inset);
+    border: 0;
+    /* The field and list share the search box's rounded outer edge. */
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+
+    [role='option'] {
+      height: var(--suggestion-height);
+      padding-inline: 9px 40px;
+      gap: 12px;
+      border-radius: var(--app-radius-medium);
+      font-size: 14px;
+    }
+    img { border-radius: var(--app-radius-small); }
+    .address-suggestion-url { font-size: 13px; }
+    .address-suggestion-remove { top: 8px; inset-inline-end: 5px; }
+  }
+
   @container address-history (max-width: 520px) {
     .address-suggestion-title { max-width: 48%; }
     .address-suggestion-scheme {
@@ -102,6 +125,7 @@ interface SuggestionsProps {
   selected: number;
   reservedCount: number;
   nativeTab?: string | null;
+  inline?: boolean;
   onChoose: (url: string) => void;
   onRemove: (row: BrowserAddressSuggestion) => void;
   onDismiss: () => void;
@@ -111,7 +135,7 @@ function keepInputFocused(event: React.MouseEvent) {
   if (event.button === 0) event.preventDefault();
 }
 
-export function BrowserAddressSuggestions({ input, id, rows, reservedCount, selected, onChoose, onRemove, onDismiss, nativeTab }: SuggestionsProps) {
+export function BrowserAddressSuggestions({ input, id, rows, reservedCount, selected, onChoose, onRemove, onDismiss, nativeTab, inline }: SuggestionsProps) {
   const { t } = useI18n();
   const list = useRef<HTMLDivElement>(null);
   const dismiss = useRef(onDismiss);
@@ -131,10 +155,11 @@ export function BrowserAddressSuggestions({ input, id, rows, reservedCount, sele
   }, [input, nativeTab]);
 
   useLayoutEffect(() => {
+    if (inline) return;
     const field = input.current;
     const visibleList = list.current;
     const owner = field?.ownerDocument.defaultView;
-    const container = field?.closest('.embedded-browser-empty') ?? field?.closest('[role="toolbar"]');
+    const container = field?.closest('[role="toolbar"]');
     if (!field || !visibleList || !owner || !container) return;
     const align = () => {
       const layout = measureAddressPopup(field, container, count);
@@ -159,7 +184,7 @@ export function BrowserAddressSuggestions({ input, id, rows, reservedCount, sele
       owner.removeEventListener('resize', align);
       field.ownerDocument.removeEventListener('scroll', scroll, true);
     };
-  }, [input, popup, count]);
+  }, [input, popup, count, inline]);
   useLayoutEffect(() => {
     const element = list.current;
     const row = element?.children.item(selected);
@@ -171,6 +196,8 @@ export function BrowserAddressSuggestions({ input, id, rows, reservedCount, sele
 
   const renderList = (surface: 'document' | 'accessibility' | 'native') => <SuggestionList
     id={id} className="browser-address-suggestions" role="listbox" data-address-surface={surface}
+    data-inline={inline || undefined}
+    style={inline ? { height: `calc(${count} * var(--suggestion-height))` } : undefined}
     aria-hidden={surface === 'native' || undefined} aria-busy={reservedCount > 0 || undefined}
     aria-label={t('browser.address.historySuggestions')} ref={surface === 'accessibility' ? undefined : list}>
     {rows.map((row, index) => {
@@ -202,6 +229,7 @@ export function BrowserAddressSuggestions({ input, id, rows, reservedCount, sele
     {renderList('accessibility')}
     {popup && createPortal(<StyleSheetManager target={popup.target.head}>{renderList('native')}</StyleSheetManager>, popup.target.body)}
   </>;
+  if (inline) return renderList('document');
   const ownerBody = input.current?.ownerDocument.body;
   return ownerBody ? createPortal(renderList('document'), ownerBody) : renderList('document');
 }

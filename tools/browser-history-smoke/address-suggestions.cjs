@@ -8,7 +8,7 @@ const toolbar = '[data-browser-address-field="toolbar"]';
 const home = '[data-browser-address-field="new-tab"]';
 
 async function run({ main, origin, phase, directory, js, key, until, nativeClick, sendNativeClick,
-  navigate, detach, guestAt, historyList, selectToolbarAction, mark, metrics }) {
+  detach, guestAt, historyList, selectToolbarAction, mark, metrics }) {
   let win = main;
   let wc = main.webContents;
   let field = toolbar;
@@ -44,8 +44,55 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     }
     win.moveTop();
     await until('address window owns focus', () => win.isFocused());
+    // Escape retains focus. Wait for the new click to place the caret before selecting the draft.
+    await inspect(`(() => {
+      const el = ${input()};
+      el.dataset.awaitingClick = 'true';
+      el.addEventListener('click', () => { delete el.dataset.awaitingClick; }, { once:true });
+    })()`);
     await nativeClick(win, field);
-    await until('input is native keyboard target', async () => wc.isFocused() && await focused());
+    await until('input received the click and owns keyboard focus', async () =>
+      wc.isFocused() && await focused() && await inspect('!' + input() + '.dataset.awaitingClick'));
+  }
+  async function checkHome(layout) {
+    assert.equal(overlay.surface(), win);
+    assert.deepEqual(await overlay.layout(), layout);
+    const shape = await inspect(`(() => {
+      const input = ${input()}, shell = input.closest('.embedded-browser-empty-search');
+      const list = document.getElementById(input.getAttribute('aria-controls'));
+      const submit = input.form.querySelector('[type=submit]');
+      const box = shell.getBoundingClientRect(), row = input.getBoundingClientRect();
+      const history = list.getBoundingClientRect(), button = submit.getBoundingClientRect();
+      return {
+        width:box.width, height:row.height, bottom:box.bottom,
+        visibleRows:history.height / list.querySelector('[role=option]').getBoundingClientRect().height,
+        integrated:shell.contains(list) && getComputedStyle(list).position === 'static' &&
+          Math.abs(history.top - row.bottom) < 1 && history.bottom <= box.bottom,
+        buttonInside:button.right < row.right && button.top > row.top && button.bottom < row.bottom &&
+          !!submit.querySelector('svg') && !submit.textContent.trim(),
+        name:submit.getAttribute('aria-label'), title:submit.title,
+      };
+    })()`);
+    assert.ok(shape.integrated && shape.buttonInside, JSON.stringify(shape));
+    assert.ok(Number.isInteger(shape.visibleRows) && shape.visibleRows > 0, JSON.stringify(shape));
+    assert.equal(shape.name, phase === 'address-en' ? 'Search or open URL' : '搜索或打开网址');
+    assert.equal(shape.title, shape.name);
+    assert.ok(Math.abs(shape.width - Math.min(720, layout.host.width - 32)) < 1);
+    assert.ok(shape.bottom <= layout.host.y + layout.host.height);
+    await key(wc, 'Up');
+    await until('last inline suggestion visible in its own scroll area', () => inspect(`(() => {
+      const list = document.getElementById(${input()}.getAttribute('aria-controls'));
+      const last = list.querySelector('[role=option][aria-selected=true]');
+      return last && last === list.querySelectorAll('[role=option]')[7] &&
+        last.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1;
+    })()`));
+    assert.deepEqual(await overlay.layout(),layout);
+    await key(wc,'Escape');
+    await closed();
+    assert.deepEqual(await overlay.layout(),layout);
+    await focusInput();
+    await waitFor('reopen inline history after Escape',rows => rows.length === 8);
+    return shape;
   }
   async function type(text) {
     if (!await focused()) assert.fail('Address field lost focus before text entry: ' + await focusState());
@@ -108,8 +155,7 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   await focusInput();
   await waitFor('empty-page recent suggestions', rows => rows.length === 8);
   assert.deepEqual(await values(), recent);
-  assert.deepEqual(await overlay.layout(),blankBefore);
-  metrics.homeShape = await overlay.assertShape(field,'document');
+  metrics.homeShape = await checkHome(blankBefore);
   await overlay.screenshot(phase+'-home.png');
   assert.deepEqual(await countSiteRequests(), requestsBeforeFocus);
   assert.equal(await overlay.inspect(`[...document.querySelectorAll(${JSON.stringify(panel+' img')})].every(img=>img.src.startsWith('data:image/png;base64,'))`), true);
@@ -121,12 +167,22 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   assert.equal(await inspect('document.querySelector(".browser-tab-btn.active .browser-tab-title").innerText'), phase === 'address-en' ? 'New tab' : '新标签页');
   mark('blank-page input, eight unique recent URLs, Tab fills without navigating');
 
-  field = toolbar;
-  if (phase === 'address-zh') await require('./address-removal.cjs').checkBlankRemoval({ wc, shell, origin, phase, js, key,
-    historyList, overlay, focusInput, type, focused, value, activeTab, tabCount, waitFor, nativeClick, until });
+  const checkBlankRemoval = async target => {
+    field = target;
+    await require('./address-removal.cjs').checkBlankRemoval({ wc, shell, origin,
+      phase:target === home ? 'home-' + phase : phase, js, key, historyList, overlay,
+      focusInput, type, focused, value, activeTab, tabCount, waitFor, nativeClick, until });
+  };
+  await checkBlankRemoval(home);
+  if (phase === 'address-zh') await checkBlankRemoval(toolbar);
   const currentUrl = origin + '/address-current';
-  await navigate(wc, currentUrl);
+  field = home;
+  await focusInput();
+  await type(currentUrl);
+  await nativeClick(win, '.embedded-browser-empty-submit');
+  field = toolbar;
   const guest = await until('current web page', () => guestAt('/address-current'));
+  mark('inline new-tab history, last row, Escape, reopen and SVG submit');
   await until('current guest is ready', () => js(guest, 'document.readyState==="complete"'));
   await js(guest, "document.title='A more recent localhost reference'");
   await until('recent title committed', async () => (await historyList(shell, 'localhost reference')).rows.length === 1);
@@ -297,14 +353,11 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     field = home;
     await focusInput();
     await waitFor('centered input in a narrow detached blank tab', rows=>rows.length===8);
-    assert.deepEqual(await overlay.layout(),blankLayout);
-    metrics.detachedHomeShape = await overlay.assertShape(field,'document');
+    metrics.detachedHomeShape = await checkHome(blankLayout);
     await overlay.screenshot(phase+'-detached-home.png');
     await key(wc,'Escape');
     await closed();
-    field = toolbar;
-    await require('./address-removal.cjs').checkBlankRemoval({ wc, shell, origin, phase, js, key,
-      historyList, overlay, focusInput, type, focused, value, activeTab, tabCount, waitFor, nativeClick, until });
+    await checkBlankRemoval(toolbar);
   }
   await focusInput();
   await waitFor('toolbar offers recent visits over the bookmark bar',rows=>rows.length===8);

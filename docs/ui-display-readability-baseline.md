@@ -250,6 +250,8 @@
 
 内置浏览器主窗和分离窗的页签等宽，使用中圆角。从 174px 一起收窄，隐藏标题后继续压缩留白，直到 20px 才横向滚动。窄页签悬停图标时，× 原位替换图标。各宽度下的 × 在悬停或键盘聚焦时显示中性灰圆形底色。显示地址栏时，当前页签下沿向两侧弯出，与导航栏、书签栏同色相连。地址框高 32px，独立铺底，仅占位提示加粗。书签悬停或展开时用胶囊底色，展开菜单用中圆角。标签栏末尾的「+」是直径 26px 的圆形按钮，键盘焦点环沿按钮轮廓内收。
 
+新标签页的中央搜索框单行高 52px，最大宽度 720px。左侧放搜索图标，右侧内嵌圆形回车键。历史候选在同一外框内向下展开，标题和输入行保持原位。
+
 新增界面优先复用公共组件。表单下拉使用 `CompactSelect`，列表／网格切换使用 `ListGridSwitch`，标准弹框使用 `CompactModal`。页内选项复用 [SegmentedControl 和 TextSegmentButton](../src/components/ui/segmented-control.ts)，默认显示纯文字。图文并排的组选用 `data-segmented-control="icon-text"`，工作区纯图标组选用 [WorkspaceViewModeGroup](../src/components/ui/workspace-view-mode-controls.ts)。调整旧界面时一并对齐本次涉及的组件。多个入口共用的样式在公共组件中调整，保留现有控件的主题覆盖、点击范围和键盘反馈。
 
 高频 `14px～20px` 小图标的清晰度、整数网格、视觉包围盒和自制 SVG 规则见 `docs/small-icon-rendering-guidelines.md`。小图标不得只按 CSS 宽高判断是否一致，也不得把不适合目标尺寸的复杂图标直接缩小后依靠放大倍率补救。

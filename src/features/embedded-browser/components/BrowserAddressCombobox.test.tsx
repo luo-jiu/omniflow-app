@@ -63,7 +63,10 @@ it.each(['toolbar', 'new-tab'] as const)('supports recent suggestions, selection
   expect(props()['aria-description']).toContain('Tab');
   expect(view.root.findAllByType('kbd')).toHaveLength(0);
   const surface = kind === 'toolbar' ? 'accessibility' : 'document';
-  expect(view.root.findByProps({ 'data-address-surface': surface, role: 'listbox' }).props.id).toBe(props()['aria-controls']);
+  const list = view.root.findByProps({ 'data-address-surface': surface, role: 'listbox' });
+  expect(list.props.id).toBe(props()['aria-controls']);
+  expect(!!list.props['data-inline']).toBe(kind === 'new-tab');
+  expect(view.root.findAllByProps({ type: 'submit' })).toHaveLength(kind === 'new-tab' ? 1 : 0);
   expect(props()['aria-activedescendant']).toBeUndefined();
   expect(view.root.findAllByType('img')).toHaveLength(0);
   act(() => { key('ArrowDown'); });
@@ -162,7 +165,7 @@ it.each(['edit', 'blur', 'session', 'visits', 'tab'])('cancels a pending Tab on 
   expect(submit).not.toHaveBeenCalled();
 });
 
-it('submits the new-tab draft when the Go button takes focus after a highlighted visit', async () => {
+it('submits the new-tab draft when the return button takes focus after a highlighted visit', async () => {
   act(() => { view = create(<Field kind="new-tab" />); });
   await act(async () => focus());
   act(() => type('fixture'));

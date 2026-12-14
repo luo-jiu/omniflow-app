@@ -1,5 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { addressCaretAtX, presentBrowserAddress } from './browser-address-presentation';
 import type { BrowserAddressSuggestion } from '@/shared/browser-history';
 import { useI18n } from '@/shared/i18n/react';
@@ -149,13 +150,12 @@ interface AddressProps {
   onInput: (value: string) => void;
   onSubmit: (value: string) => void;
   onEditingChange?: (editing: boolean) => void;
-  submitButton?: ReactNode;
   siteInfo?: ReactNode;
   layout?: (form: ReactElement, suggestions: ReactElement | null) => ReactElement;
 }
 
 export default function BrowserAddressCombobox({ currentUrl, tabId, input, onInput, onSubmit, onEditingChange, kind,
-  formClassName, inputClassName, placeholder, submitButton, siteInfo, layout }: AddressProps) {
+  formClassName, inputClassName, placeholder, siteInfo, layout }: AddressProps) {
   const { t } = useI18n();
   const field = useRef<HTMLInputElement>(null);
   const siteSlot = useRef<HTMLSpanElement>(null);
@@ -288,6 +288,7 @@ export default function BrowserAddressCombobox({ currentUrl, tabId, input, onInp
     navigate(fromInput ? rows[selected]?.url ?? input : input);
   }}>
     {showSiteControl && <span className="browser-address-site-info" ref={siteSlot}>{siteControl}</span>}
+    {kind === 'new-tab' && <OutlineIcon name="search" variant="rounded" inheritColor />}
     <input ref={field} dir="ltr" className={inputClassName} data-browser-address-field={kind}
       data-browser-address-tab={tabId ?? ''} value={compact ? compact.value : input} role="combobox" aria-autocomplete="list"
       aria-expanded={visible} aria-controls={visible ? id : undefined}
@@ -342,17 +343,20 @@ export default function BrowserAddressCombobox({ currentUrl, tabId, input, onInp
         composing.current = false;
         if (focused.current) searchDraft(event.currentTarget.value, false);
       }}
-      aria-label={t('browser.navigation.url')} placeholder={placeholder}
+      aria-label={kind === 'new-tab' ? placeholder : t('browser.navigation.url')} placeholder={placeholder}
       autoComplete="off" spellCheck={false} autoCorrect="off" autoCapitalize="off" />
     {display && <span className="browser-address-display" data-browser-address-display="" dir="ltr" aria-hidden="true">
       {display.prefix && <span className="browser-address-prefix">{display.prefix}</span>}
       <span className="browser-address-host"><bdi dir="ltr">{display.host}</bdi></span>
       {display.tail && <span className="browser-address-tail">{display.tail}</span>}
     </span>}
-    {submitButton}
+    {kind === 'new-tab' && <button type="submit" className="embedded-browser-empty-submit"
+      title={t('browser.panel.open')} aria-label={t('browser.panel.open')}>
+      <OutlineIcon name="return-key" variant="rounded" inheritColor />
+    </button>}
   </form>;
   const list = visible ? <BrowserAddressSuggestions key={nativeTab ?? 'document'} input={field} id={id} rows={rows} reservedCount={suggestions.reservedCount}
     selected={selected} onChoose={navigate} onRemove={suggestions.remove} onDismiss={suggestions.close}
-    nativeTab={nativeTab} /> : null;
+    inline={kind === 'new-tab'} nativeTab={nativeTab} /> : null;
   return layout ? layout(form, list) : <>{form}{list}</>;
 }

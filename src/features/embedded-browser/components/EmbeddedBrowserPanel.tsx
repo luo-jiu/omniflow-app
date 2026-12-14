@@ -40,8 +40,6 @@ type BrowserNotice = {
 
 type EmbeddedBrowserPanelMode = 'idle' | 'blank' | 'attached';
 
-const EMBEDDED_BROWSER_EMPTY_VISUAL_OFFSET_PX = -100;
-
 function syncEmbeddedBrowserBounds(host: HTMLElement, windowHost?: BrowserWorkspaceHost) {
   const rect = host.getBoundingClientRect();
   void window.electronEmbeddedBrowser.setBounds({
@@ -88,30 +86,27 @@ const BrowserSurface = styled.div`
     position: absolute;
     inset: 0;
     display: flex;
-    align-items: center;
     justify-content: center;
-    padding: 16px;
+    padding: 0 16px 12px;
     background: var(--app-bg);
+    container: browser-home / size;
   }
 
   .embedded-browser-empty-anchor {
-    width: min(576px, 100%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    transform: translateY(var(--embedded-browser-empty-offset));
+    width: min(720px, 100%);
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    /* Keep the field anchored while the suggestions grow into the space below. */
+    grid-template-rows: max(76px, 50% - 64px) minmax(0, 1fr);
   }
 
   .embedded-browser-empty-header {
-    width: 100%;
-    min-height: 102px;
     display: flex;
-    flex-direction: column;
-    align-items: center;
+    align-items: flex-end;
     justify-content: center;
-    gap: 9px;
-    margin-bottom: 13px;
-    text-align: center;
+    box-sizing: border-box;
+    padding-bottom: 24px;
   }
 
   .embedded-browser-empty-title {
@@ -122,49 +117,95 @@ const BrowserSurface = styled.div`
     line-height: 1.1;
   }
 
-  .embedded-browser-empty-subtitle {
-    margin: 0;
-    color: var(--app-text-muted);
-    font-size: 13px;
-    line-height: 1.6;
+  .embedded-browser-empty-search {
+    --search-height: 52px;
+    --suggestion-height: 40px;
+    --suggestion-inset: 8px;
+    --search-chrome: calc(var(--search-height) + var(--suggestion-inset));
+    grid-row: 2;
+    align-self: start;
+    box-sizing: border-box;
+    /* Fit whole rows below the field, including when this tab is detached. */
+    max-height: min(100%, var(--search-chrome) + max(var(--suggestion-height),
+      round(down, 100% - var(--search-chrome), var(--suggestion-height))));
+    display: flex;
+    flex-direction: column;
+    /* Preserve the capsule ends when history expands the same surface. */
+    border-radius: min(var(--app-radius-large), calc(var(--search-height) / 2));
+    border: 1px solid var(--app-border);
+    background: var(--app-bg-elevated);
+    box-shadow: var(--app-shadow), 0 3px 12px color-mix(in srgb, var(--app-text) 6%, transparent);
+    overflow: hidden;
+  }
+
+  .embedded-browser-empty-search:focus-within {
+    border-color: color-mix(in srgb, var(--app-accent) 45%, var(--app-border));
+    box-shadow: var(--app-shadow), 0 4px 18px color-mix(in srgb, var(--app-text) 9%, transparent);
   }
 
   .embedded-browser-empty-form {
-    width: 100%;
-    margin: 0;
+    position: relative;
+    flex: none;
+    height: calc(var(--search-height) - 2px);
     display: flex;
     align-items: center;
-    gap: 7px;
+    margin: 0;
+    color: var(--app-text-muted);
+  }
+
+  .embedded-browser-empty-form > .app-outline-icon {
+    position: absolute;
+    left: 17px;
+    pointer-events: none;
   }
 
   .embedded-browser-empty-input {
-    flex: 1;
+    width: 100%;
     min-width: 0;
-    height: 38px;
-    border-radius: var(--app-radius-large);
-    border: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
+    height: 100%;
+    box-sizing: border-box;
+    padding: 0 54px 0 45px;
+    border: 0;
+    background: transparent;
     color: var(--app-text);
-    padding: 0 11px;
     outline: none;
-    font-size: 14px;
-  }
-
-  .embedded-browser-empty-input:focus {
-    border-color: var(--semi-color-primary);
+    font-size: 15px;
+    &::placeholder { color: var(--app-text-muted); }
   }
 
   .embedded-browser-empty-submit {
-    height: 31px;
-    border-radius: 8px;
-    border: none;
-    background: var(--semi-color-primary);
-    color: var(--app-accent-foreground);
-    padding: 0 13px;
+    position: absolute;
+    right: 7px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--app-radius-large);
+    background: color-mix(in srgb, var(--app-accent) 13%, var(--app-bg-elevated));
+    color: var(--app-accent);
     cursor: pointer;
-    flex-shrink: 0;
-    font-size: 11px;
-    font-weight: 600;
+    /* Animate only the button. The SVG inherits its color without a second transition. */
+    transition: background-color 180ms ease-out, color 80ms ease-in-out 24ms, box-shadow 210ms ease-out;
+    &:hover, &:focus-visible {
+      background: var(--app-accent);
+      color: var(--app-accent-foreground);
+      box-shadow: 0 0 9px color-mix(in srgb, var(--app-accent) 34%, transparent);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
+
+  @container browser-home (height < 260px) {
+    .embedded-browser-empty-anchor { grid-template-rows: 56px minmax(0, 1fr); }
+    .embedded-browser-empty-header { padding-bottom: 12px; }
+    .embedded-browser-empty-title { font-size: 30px; }
+  }
+  @container browser-home (height < 164px) {
+    .embedded-browser-empty-header { display: none; }
+    .embedded-browser-empty-anchor { grid-template-rows: 8px minmax(0, 1fr); }
   }
 `;
 
@@ -428,26 +469,20 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         ? t('browser.panel.download')
         : panelMode === 'idle' ? t('browser.navigation.placeholder') : '';
     return (
-      <BrowserSurface
-        style={
-          {
-            ['--embedded-browser-empty-offset' as string]: `${EMBEDDED_BROWSER_EMPTY_VISUAL_OFFSET_PX}px`,
-          } as React.CSSProperties
-        }
-      >
+      <BrowserSurface>
         <div ref={hostRef} className="embedded-browser-host" />
         {panelMode === 'blank' ? (
           <div className="embedded-browser-empty">
             <div className="embedded-browser-empty-anchor">
               <div className="embedded-browser-empty-header">
                 <h1 className="embedded-browser-empty-title">Omniflow</h1>
-                <p className="embedded-browser-empty-subtitle">{t('browser.panel.subtitle')}</p>
               </div>
-              <BrowserAddressCombobox key={activeTabId} kind="new-tab" tabId={activeTabId} currentUrl=""
-                input={emptyDraftValue} onInput={setEmptyDraftValue} onSubmit={onSubmitDraft}
-                formClassName="embedded-browser-empty-form" inputClassName="embedded-browser-empty-input"
-                placeholder={t('browser.panel.placeholder')}
-                submitButton={<button type="submit" className="embedded-browser-empty-submit">{t('browser.panel.open')}</button>} />
+              <div className="embedded-browser-empty-search">
+                <BrowserAddressCombobox key={activeTabId} kind="new-tab" tabId={activeTabId} currentUrl=""
+                  input={emptyDraftValue} onInput={setEmptyDraftValue} onSubmit={onSubmitDraft}
+                  formClassName="embedded-browser-empty-form" inputClassName="embedded-browser-empty-input"
+                  placeholder={t('browser.panel.placeholder')} />
+              </div>
             </div>
           </div>
         ) : null}
