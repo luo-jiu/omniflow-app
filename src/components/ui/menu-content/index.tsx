@@ -218,6 +218,7 @@ export const MenuContent = styled.div`
   &.bookmark-folder-context-menu {
     width: var(--bookmark-menu-width);
     max-width: calc(100vw - 24px);
+    border-radius: var(--app-radius-medium);
 
     .menu-item {
       width: 100%;

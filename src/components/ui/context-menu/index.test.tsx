@@ -4,17 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Divider: (props: React.HTMLAttributes<HTMLDivElement>) => <div {...props} />,
-  Popover: ({ children, content, onVisibleChange, position, style }: {
+  Popover: ({ children, content, onVisibleChange, position, style, visible: controlled }: {
     children: React.ReactNode;
     content: React.ReactNode;
     onVisibleChange?: (visible: boolean) => void;
     position?: string;
     style?: React.CSSProperties;
+    visible?: boolean;
   }) => {
     const [visible, setVisible] = React.useState(false);
     const change = (next: boolean) => { setVisible(next); onVisibleChange?.(next); };
     return <div data-popover data-position={position} style={style} onMouseEnter={() => change(true)} onMouseLeave={() => change(false)}>
-      {children}{visible ? content : null}
+      {children}{(controlled ?? visible) ? content : null}
     </div>;
   },
 }));
@@ -30,6 +31,7 @@ describe('ContextMenu accessibility and existing activation', () => {
 
   afterEach(() => {
     act(() => renderer?.unmount());
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -159,9 +161,43 @@ describe('ContextMenu accessibility and existing activation', () => {
       expect(anchor).toMatch(/^--submenu-/);
       expect(popover.findAll(node => typeof node.type === 'string' && node.props.style?.anchorName === anchor)).toHaveLength(1);
       folderAnchors.add(anchor);
-      act(() => popover.props.onMouseEnter());
+      act(() => role('menuitem')[depth].props.onMouseEnter());
     }
     expect(folderAnchors.size).toBe(2);
+  });
+
+  it('keeps the bookmark branch across a gap, a diagonal crossing and a native context menu', () => {
+    vi.useFakeTimers();
+    render([
+      { key: 'a', label: 'A', children: [{ key: 'first', label: 'First' }] },
+      { key: 'b', label: 'B', children: [{ key: 'second', label: 'Second' }] },
+      { key: 'leaf', label: 'Page' },
+    ], { anchorSubmenus: true });
+    const [a, b, leaf] = role('menuitem');
+    act(() => b.props.onMouseEnter());
+    act(() => {
+      b.props.onMouseLeave();
+      a.props.onMouseEnter();
+      vi.advanceTimersByTime(80);
+      a.props.onMouseLeave();
+      vi.advanceTimersByTime(500);
+    });
+    expect(b.props['aria-expanded']).toBe(true);
+    expect(role('menu')[1].props['aria-labelledby']).toBe(b.props.id);
+
+    act(() => {
+      leaf.props.onMouseEnter();
+      role('menu')[0].props.onContextMenuCapture();
+      vi.advanceTimersByTime(500);
+    });
+    expect(b.props['aria-expanded']).toBe(true);
+
+    act(() => { a.props.onMouseEnter(); vi.advanceTimersByTime(500); });
+    expect(b.props['aria-expanded']).toBe(false);
+    expect(a.props['aria-expanded']).toBe(true);
+    expect(role('menu')[1].props['aria-labelledby']).toBe(a.props.id);
+    act(() => { leaf.props.onMouseEnter(); vi.advanceTimersByTime(500); });
+    expect(role('menu')).toHaveLength(1);
   });
 
   it('preserves a custom render wrapper as the activation owner', () => {

@@ -27,9 +27,8 @@ export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, items, onCl
       }
       const rect = anchor.getBoundingClientRect();
       const left = alignEnd ? rect.right - element.offsetWidth : rect.left;
-      const top = rect.bottom + 6;
       element.style.left = Math.max(4, Math.min(left, ownerWindow.innerWidth - element.offsetWidth - 4)) + 'px';
-      element.style.top = Math.max(4, Math.min(top, ownerWindow.innerHeight - element.offsetHeight - 4)) + 'px';
+      element.style.setProperty('--bookmark-menu-top', `${rect.bottom + 6}px`);
     };
     const outside = (event: PointerEvent) => {
       const path = event.composedPath();
@@ -44,6 +43,7 @@ export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, items, onCl
     position();
     const observer = new ownerWindow.ResizeObserver(position);
     observer.observe(element);
+    observer.observe(anchor);
     ownerWindow.addEventListener('resize', position);
     ownerWindow.addEventListener('blur', onClose);
     ownerDocument.addEventListener('pointerdown', outside, true);
@@ -58,7 +58,11 @@ export function BookmarkMenuPopup({ ownerDocument, anchor, alignEnd, items, onCl
   }, [alignEnd, anchor, onClose, ownerDocument]);
 
   return createPortal(
-    <BookmarkContextMenuLayer ref={layer}>
+    <BookmarkContextMenuLayer ref={layer} onContextMenu={event => {
+      // Rows handle their own native menu. Keep unused space inside the popup local too.
+      event.preventDefault();
+      event.stopPropagation();
+    }}>
       <ContextMenu items={items} onItemClick={onClose} getPopupContainer={getSubmenuContainer} anchorSubmenus
         className="directory-context-menu bookmark-folder-context-menu" />
     </BookmarkContextMenuLayer>, getDocumentPopupContainer(ownerDocument),

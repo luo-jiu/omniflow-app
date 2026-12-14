@@ -890,30 +890,30 @@ export const BookmarkToolbar = styled.div`
 
 export const BookmarkContextMenuLayer = styled.div`
   position: fixed;
+  top: var(--bookmark-menu-top);
   z-index: 3000;
+  -webkit-app-region: no-drag;
 
   /* Semi measures the main renderer. Anchor each flyout in the document that owns its bookmark. */
-  --bookmark-menu-width: min(290px, calc(100vw - 24px));
+  --bookmark-menu-width: clamp(160px, calc(50vw - 8px), 290px);
   .semi-portal-inner:has(> .anchored-submenu) { transform: none !important; }
   .anchored-submenu {
     position: fixed;
-    top: max(4px, anchor(top));
+    top: max(var(--bookmark-menu-top), anchor(top));
     left: clamp(4px, calc(anchor(right) + 4px), calc(100vw - var(--bookmark-menu-width) - 4px));
-    position-try-fallbacks: --bookmark-align-bottom, --bookmark-fit-viewport;
+    position-try-fallbacks: --bookmark-fit-viewport;
   }
   .anchored-submenu.opens-left {
     left: clamp(4px, calc(anchor(left) - var(--bookmark-menu-width) - 4px), calc(100vw - var(--bookmark-menu-width) - 4px));
   }
-  @position-try --bookmark-align-bottom {
-    top: auto;
-    bottom: max(4px, anchor(bottom));
-  }
   @position-try --bookmark-fit-viewport {
-    top: 4px;
+    top: auto;
+    bottom: 4px;
   }
 
   [role='menu'] {
-    max-height: calc(100dvh - 8px);
+    box-sizing: border-box;
+    max-height: calc(100dvh - var(--bookmark-menu-top) - 4px);
     overflow-y: auto;
     overscroll-behavior: contain;
     ${workspaceScrollbarStyles}

@@ -29,6 +29,16 @@ function createRect({
 }
 
 describe('resolveOverlayPlacement', () => {
+  it('uses the roomier side when neither side fits in a narrow window', () => {
+    const boundaryRect = { ...VIEWPORT, right: 470 };
+    expect(resolveOverlayPlacement(createRect({
+      left: 12, right: 292, top: 130, bottom: 156,
+    }), { boundaryRect })).toBe('rightTop');
+    expect(resolveOverlayPlacement(createRect({
+      left: 178, right: 458, top: 130, bottom: 156,
+    }), { boundaryRect, preferredHorizontal: 'left' })).toBe('leftTop');
+  });
+
   it('顶部对齐的侧边菜单在下方空间充足时向下展开', () => {
     expect(resolveOverlayPlacement(createRect({
       bottom: 140,

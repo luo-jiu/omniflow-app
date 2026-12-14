@@ -48,9 +48,10 @@ export default function BrowserBookmarkBar(props: BrowserBookmarkBarProps) {
   const dismissFolder = React.useCallback(() => setFolderMenu(null), []);
   const dismissContext = React.useCallback(() => setContext(null), []);
   const openContext = React.useCallback(async (event: React.MouseEvent, item: BrowserBookmarkItem | null) => {
-    setFolderMenu(null);
     const action = await openBookmarkContextMenu(event, item);
-    if (action) setContext({ item, action });
+    if (!action) return;
+    setFolderMenu(null);
+    setContext({ item, action });
   }, [openBookmarkContextMenu]);
   const toggleFolder = (id: number | 'overflow', anchor: HTMLButtonElement) => {
     setContext(null);

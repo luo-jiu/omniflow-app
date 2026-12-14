@@ -47,9 +47,12 @@ export function resolveOverlayPlacement(
   const spaceTop = triggerRect.top - boundaryTop - VIEWPORT_MARGIN;
   const spaceBottom = boundaryBottom - triggerRect.bottom - VIEWPORT_MARGIN;
 
-  const horizontal = preferredHorizontal === 'right'
+  let horizontal = preferredHorizontal === 'right'
     ? (spaceRight >= popupWidth ? 'right' : 'left')
     : (spaceLeft >= popupWidth ? 'left' : 'right');
+  if (spaceLeft < popupWidth && spaceRight < popupWidth) {
+    horizontal = spaceRight >= spaceLeft ? 'right' : 'left';
+  }
 
   // `leftTop` / `rightTop` align the popup's top edge with the trigger and
   // therefore need room below it. The `Bottom` variants grow upward.

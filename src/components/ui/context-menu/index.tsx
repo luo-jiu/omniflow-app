@@ -68,17 +68,17 @@ const ContextMenuSubmenuItem: React.FC<{
   onItemClick?: () => void;
   submenuPosition: ContextMenuPosition | 'auto';
   submenuPreferredHorizontal: 'left' | 'right';
-  anchorSubmenus?: boolean;
+  anchoredExpanded?: boolean;
   boundaryRect?: OverlayBoundaryRect | null;
   getPopupContainer?: () => HTMLElement;
-}> = ({ childrenItems, className, content, data, onItemClick, submenuPosition, submenuPreferredHorizontal, anchorSubmenus, boundaryRect, getPopupContainer: getPopupContainerProp }) => {
+}> = ({ childrenItems, className, content, data, onItemClick, submenuPosition, submenuPreferredHorizontal, anchoredExpanded, boundaryRect, getPopupContainer: getPopupContainerProp }) => {
   const triggerRef = React.useRef<HTMLDivElement | null>(null);
   const cancelPlacementFrame = React.useRef<(() => void) | null>(null);
   const triggerId = React.useId();
   const menuId = React.useId();
+  const anchorSubmenus = anchoredExpanded !== undefined;
   const anchorName = anchorSubmenus ? `--submenu-${triggerId.replace(/[^\w-]/g, '')}` : undefined;
-  // Popover retains visibility ownership; this state only projects its actual visibility to AX.
-  const [expanded, setExpanded] = React.useState(false);
+  const [hoverExpanded, setHoverExpanded] = React.useState(false);
   const [resolvedPosition, setResolvedPosition] = React.useState<ContextMenuPosition>(
     submenuPreferredHorizontal === 'left' ? 'leftTop' : 'rightTop',
   );
@@ -110,7 +110,7 @@ const ContextMenuSubmenuItem: React.FC<{
   }, [resolvePreferredPosition]);
 
   const handleVisibleChange = React.useCallback((visible: boolean) => {
-    setExpanded(visible);
+    setHoverExpanded(visible);
     if (!visible) {
       return;
     }
@@ -125,7 +125,8 @@ const ContextMenuSubmenuItem: React.FC<{
   const position = submenuPosition === 'auto' ? resolvedPosition : submenuPosition;
   return (
     <Popover
-      trigger="hover"
+      trigger={anchorSubmenus ? 'custom' : 'hover'}
+      visible={anchoredExpanded}
       showArrow={false}
       position={position}
       spacing={4}
@@ -133,7 +134,7 @@ const ContextMenuSubmenuItem: React.FC<{
       style={anchorName ? { positionAnchor: anchorName } as React.CSSProperties : undefined}
       motion={anchorName ? false : undefined}
       getPopupContainer={getPopupContainerProp ?? getAppPopupContainer}
-      onVisibleChange={handleVisibleChange}
+      onVisibleChange={anchorSubmenus ? undefined : handleVisibleChange}
       content={
         <ContextMenu
           id={menuId}
@@ -156,11 +157,37 @@ const ContextMenuSubmenuItem: React.FC<{
         onMouseEnter={scheduleResolvePreferredPosition}
         onMouseMove={scheduleResolvePreferredPosition}
       >
-        {content({ expanded, triggerId, menuId })}
+        {content({ expanded: anchoredExpanded ?? hoverExpanded, triggerId, menuId })}
       </div>
     </Popover>
   );
 };
+
+// A bookmark flyout can open above its row. Keep the path across gaps and
+// diagonal movement until the pointer settles on a sibling at this level.
+function useAnchoredSubmenu() {
+  const [activeKey, setActiveKey] = React.useState<string | null>(null);
+  const pending = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = React.useCallback(() => {
+    if (pending.current !== null) clearTimeout(pending.current);
+    pending.current = null;
+  }, []);
+  React.useEffect(() => cancel, [cancel]);
+
+  const enter = (key: string | null) => {
+    cancel();
+    if (key === activeKey) return;
+    if (!activeKey) {
+      setActiveKey(key);
+      return;
+    }
+    pending.current = setTimeout(() => {
+      pending.current = null;
+      setActiveKey(key);
+    }, 200);
+  };
+  return { activeKey, enter, cancel };
+}
 
 /**
  * 通用右键菜单/下拉菜单组件
@@ -184,6 +211,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 }) => {
   const { t } = useI18n();
   const [colorPreview, setColorPreview] = React.useState<string>();
+  const anchored = useAnchoredSubmenu();
   return (
     <MenuContent
       style={style}
@@ -193,6 +221,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       aria-label={ariaLabelledBy ? undefined : ariaLabel ?? title ?? t('common.contextMenu')}
       aria-labelledby={ariaLabelledBy}
       aria-orientation="vertical"
+      onContextMenuCapture={anchorSubmenus ? anchored.cancel : undefined}
     >
       {title && <div className="menu-title">{title}</div>}
       {items.map((item, index) => {
@@ -228,6 +257,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               aria-haspopup={item.children?.length ? 'menu' : undefined}
               aria-expanded={item.children?.length ? submenu?.expanded ?? false : undefined}
               aria-controls={submenu?.expanded ? submenu.menuId : undefined}
+              onMouseEnter={anchorSubmenus ? () => anchored.enter(submenu ? itemKey : null) : undefined}
+              onMouseLeave={anchorSubmenus ? anchored.cancel : undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 if (item.disabled) return;
@@ -259,7 +290,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               onItemClick={onItemClick}
               submenuPosition={submenuPosition}
               submenuPreferredHorizontal={submenuPreferredHorizontal}
-              anchorSubmenus={anchorSubmenus}
+              anchoredExpanded={anchorSubmenus ? anchored.activeKey === itemKey : undefined}
               boundaryRect={boundaryRect}
               getPopupContainer={getPopupContainerProp}
               content={renderContent}
