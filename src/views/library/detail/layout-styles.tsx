@@ -464,6 +464,8 @@ const toolbarBackButtonStyles = css`
   }
 `;
 
+const browserChromeBackground = 'color-mix(in srgb, var(--app-accent) 20%, var(--app-bg))';
+
 export const ContentToolbar = styled.div`
   /* Animate width locally so platform safe-space changes still apply immediately. */
   --toolbar-side-panel-width: var(--side-panel-visual-width);
@@ -485,7 +487,7 @@ export const ContentToolbar = styled.div`
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
 
   &.primary-content-toolbar {
-    background: var(--app-workspace-toolbar-bg);
+    background: var(--app-bg);
   }
 
   html[data-platform="windows"] &.primary-content-toolbar {
@@ -504,8 +506,12 @@ export const ContentToolbar = styled.div`
   }
 
   &.browser-url-toolbar {
-    background: var(--app-bg);
+    height: ${BROWSER_INPUT_HEIGHT + 10}px;
+    /* The navigation band spans the workspace edge to edge below the tabs. */
+    border-top-left-radius: 0;
+    background: ${browserChromeBackground};
     padding-left: 7px;
+    gap: 4px;
 
     > .toolbar-left { transform: none; }
     [data-browser-toolbar-more] {
@@ -544,17 +550,28 @@ export const ContentToolbar = styled.div`
   }
 
   .browser-tabs-list {
+    --browser-add-size: 26px;
+    --browser-tab-curve: 8px;
+    --browser-tab-gap: clamp(2px, calc(9% / var(--browser-tab-count)), 5px);
     position: relative;
-    min-height: ${BROWSER_TAB_HEIGHT}px;
+    height: ${CONTENT_TOOLBAR_HEIGHT}px;
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 5px;
-    margin-left: 3px;
+    gap: var(--browser-tab-gap);
+    padding-inline-start: var(--browser-tab-curve);
     overflow-x: auto;
     overflow-y: hidden;
+    /* Keep the curves visible and the close button clear of the sticky +. */
+    scroll-padding-inline: var(--browser-tab-curve) calc(var(--browser-add-size) + var(--browser-tab-curve));
     ${workspaceScrollbarStyles}
+    /* Move the native track above the tabs so scrolling never cuts through the join.
+       Flip the buttons back in place. Horizontal wheel and drag coordinates stay unchanged. */
+    transform: scaleY(-1);
+    > button { transform: scaleY(-1); }
+    scrollbar-width: auto;
+    scrollbar-color: auto;
     &::-webkit-scrollbar { height: 6px; }
   }
 
@@ -566,9 +583,9 @@ export const ContentToolbar = styled.div`
     position: sticky;
     right: 0;
     z-index: 1;
-    width: 26px;
-    height: 26px;
-    margin-left: 3px;
+    width: var(--browser-add-size);
+    height: var(--browser-add-size);
+    margin-left: calc(var(--browser-tab-curve) - var(--browser-tab-gap));
     padding: 0;
     border-radius: 50%;
     border: 0;
@@ -589,30 +606,34 @@ export const ContentToolbar = styled.div`
   }
 
   .browser-tabs-add,
-  .browser-tab-btn {
+  .browser-tab-btn,
+  .browser-tab-close {
     ${focusVisibleStyles}
   }
 
   .browser-tab-btn {
-    min-width: 94px;
+    container: browser-tab / inline-size;
+    flex: 1 1 0;
+    min-width: ${BROWSER_TAB_ICON_SIZE + 2}px;
     max-width: 174px;
     height: ${BROWSER_TAB_HEIGHT}px;
-    padding: 0 9px;
+    padding: 0;
     border-radius: var(--app-radius-medium);
-    border: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
-    color: var(--app-text-muted);
+    border: 0;
+    background: color-mix(in srgb, var(--app-accent) 7%, var(--app-bg));
+    color: var(--app-text-secondary);
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
     cursor: pointer;
-    flex-shrink: 0;
     -webkit-app-region: no-drag;
   }
 
   .browser-tab-favicon {
     width: ${BROWSER_TAB_ICON_SIZE}px;
     height: ${BROWSER_TAB_ICON_SIZE}px;
+    margin-left: 9px;
     flex-shrink: 0;
     border-radius: 3px;
     object-fit: contain;
@@ -643,10 +664,39 @@ export const ContentToolbar = styled.div`
     .browser-tab-loading svg { animation: none; }
   }
 
-  .browser-tab-btn.active {
-    border-color: var(--semi-color-primary);
-    background: var(--app-control-selected-bg);
+  .browser-tab-btn:hover {
+    background: color-mix(in srgb, var(--app-accent) 13%, var(--app-bg));
     color: var(--app-text);
+  }
+
+  .browser-tab-btn.active {
+    background: ${browserChromeBackground};
+    color: var(--app-text);
+  }
+
+  /* Internal pages have no navigation band. Keep their selected tab fully rounded. */
+  &.primary-content-toolbar:has(~ .browser-url-toolbar) .browser-tab-btn.active {
+    position: relative;
+    align-self: stretch;
+    height: auto;
+    /* The rail is flipped, so this margin leaves space at the window's top. */
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+    /* The square base and two outward curves join the tab to the toolbar. */
+    border-radius: var(--app-radius-medium) var(--app-radius-medium) 0 0;
+
+    &::before, &::after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      width: var(--browser-tab-curve);
+      height: var(--browser-tab-curve);
+      pointer-events: none;
+      background: radial-gradient(circle var(--browser-tab-curve) at top left, transparent 94%, ${browserChromeBackground} 100%);
+    }
+
+    &::before { right: 100%; }
+    &::after { left: 100%; transform: scaleX(-1); }
   }
 
   .browser-tab-title {
@@ -664,8 +714,8 @@ export const ContentToolbar = styled.div`
   .browser-tab-close {
     width: 20px;
     height: 20px;
-    border-radius: var(--app-radius-small);
-    margin-left: auto;
+    border-radius: 50%;
+    margin: 0 9px 0 auto;
     border: none;
     background: transparent;
     color: inherit;
@@ -681,11 +731,36 @@ export const ContentToolbar = styled.div`
   .browser-tab-close:hover,
   .browser-tab-close:focus-visible {
     color: var(--app-text);
-    background: var(--semi-color-fill-1);
+    background: color-mix(in srgb, var(--app-text) 20%, var(--app-bg-elevated));
+  }
+
+  /* Give the title the remaining width. The close target shares the icon's
+     center, leaving the rest of the tab available for selection. */
+  @container browser-tab (width < 88px) {
+    .browser-tab-title { margin-right: 9px; }
+    .browser-tab-close {
+      position: absolute;
+      left: 10px;
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      opacity: 0;
+    }
+
+    .browser-tab-btn:has(> .browser-tab-close:is(:hover, :focus-visible)) {
+      .browser-tab-favicon { visibility: hidden; }
+      .browser-tab-close { opacity: 1; }
+    }
+  }
+
+  @container browser-tab (width < 66px) {
+    .browser-tab-title { display: none; }
+    .browser-tab-favicon { margin-left: 0; }
+    .browser-tab-close { left: auto; }
   }
 
   .toolbar-browser-form {
-    --browser-address-inset: 9px;
+    --browser-address-inset: 14px;
     position: relative;
     width: 100%;
     margin: 0;
@@ -694,10 +769,10 @@ export const ContentToolbar = styled.div`
     -webkit-app-region: no-drag;
   }
 
-  .toolbar-browser-form[data-has-site-info] { --browser-address-inset: 33px; }
+  .toolbar-browser-form[data-has-site-info] { --browser-address-inset: 36px; }
   .browser-address-site-info {
     position: absolute;
-    inset-inline-start: 3px;
+    inset-inline-start: 5px;
     z-index: 1;
     display: inline-flex;
     align-items: center;
@@ -705,7 +780,7 @@ export const ContentToolbar = styled.div`
   }
   .browser-address-display {
     position: absolute;
-    inset: 1px 9px 1px var(--browser-address-inset);
+    inset: 1px 14px 1px var(--browser-address-inset);
     display: grid;
     grid-template-columns: max-content minmax(0, max-content) minmax(0, 1fr);
     align-items: center;
@@ -732,17 +807,24 @@ export const ContentToolbar = styled.div`
     width: 100%;
     height: ${BROWSER_INPUT_HEIGHT}px;
     border-radius: var(--app-radius-large);
-    border: 1px solid var(--app-border);
-    background: var(--app-bg-elevated);
+    border: 1px solid transparent;
+    background: color-mix(in srgb, var(--app-accent) 5%, var(--app-bg));
     color: var(--app-text);
     font-family: inherit;
-    padding: 0 8px 0 calc(var(--browser-address-inset) - 1px);
+    padding: 0 13px 0 calc(var(--browser-address-inset) - 1px);
     outline: none;
     font-size: ${BROWSER_INPUT_FONT_SIZE}px;
+
+    &::placeholder { color: var(--app-text-muted); font-weight: 600; }
+  }
+
+  .toolbar-browser-input:hover {
+    border-color: var(--app-border-strong);
   }
 
   .toolbar-browser-input:focus {
-    border-color: var(--semi-color-primary);
+    border-color: var(--app-focus-border);
+    box-shadow: 0 0 0 1px var(--app-focus-border);
   }
 
   .toolbar-bookmark-error {
@@ -800,7 +882,7 @@ export const BookmarkToolbar = styled.div`
   height: ${BOOKMARK_TOOLBAR_HEIGHT}px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--app-border);
-  background: color-mix(in srgb, var(--app-bg) 94%, var(--semi-color-fill-0) 6%);
+  background: ${browserChromeBackground};
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -824,7 +906,7 @@ export const BookmarkToolbar = styled.div`
     min-width: ${BOOKMARK_ITEM_MIN_WIDTH}px;
     max-width: 120px;
     border: 1px solid transparent;
-    border-radius: var(--app-radius-medium);
+    border-radius: var(--app-radius-large);
     background: transparent;
     color: var(--app-text);
     display: inline-flex;
@@ -836,10 +918,9 @@ export const BookmarkToolbar = styled.div`
     user-select: none;
   }
 
-  .bookmark-item:hover,
-  .bookmark-more-btn:hover {
-    background: var(--semi-color-fill-0);
-    border-color: var(--app-border);
+  .bookmark-item:is(:hover, [aria-expanded="true"]),
+  .bookmark-more-btn:is(:hover, [aria-expanded="true"]) {
+    background: color-mix(in srgb, var(--app-text) 9%, transparent);
   }
 
   .bookmark-item.dragging {
@@ -875,7 +956,7 @@ export const BookmarkToolbar = styled.div`
     box-sizing: border-box;
     width: ${BOOKMARK_MORE_WIDTH}px;
     height: 26px;
-    border-radius: var(--app-radius-medium);
+    border-radius: var(--app-radius-large);
     border: 1px solid transparent;
     background: transparent;
     color: var(--app-text-muted);

@@ -271,7 +271,7 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 
 同一工作区里的轻量浏览器窗由原 renderer 渲染。网页页签可在栏内排序，纵向移动一个页签高度即可拖出。在另一道浏览器页签栏中线附近即可合回，同一次按住可以反复拆合。工具栏空白处可拖动整个窗口。副窗有独立的活动页、地址栏、导航和新建入口。完整窗口与副窗共用地址栏操作区。收藏、下载和资源捕获可直接点击，最右侧的竖三点「更多」菜单提供「历史记录」和「浏览器设置」。主进程校验工作区及分离窗口归属后，用系统菜单展示这两个固定命令。菜单覆盖原生网页，命令名称左侧分别显示历史记录的回转时钟和浏览器设置的齿轮。收藏使用当前页网址，提交前复核服务器上的匹配项。设置在点击的窗口中打开，重复点击会选中本窗已有的设置页签。设置分区随页签拆合。[网页页签栏](../src/views/library/detail/BrowserTabRail.tsx) · [轻量浏览器窗](../src/views/library/detail/AuxiliaryBrowserWindow.tsx)
 
-空白新标签页在地址栏下显示单行书签栏，两行之间没有分隔线。完整工作窗口与它拆出的窗口共用账号书签树和图标。各窗口按书签按钮的实际宽度从左到右排列，放不下的书签按原顺序收进右端黄色文件夹「更多书签」。普通书签文件夹沿用目录树的图标样式。窗口拉宽后，能放下的书签回到栏内。书签文件夹和右键菜单在本窗展开，点击书签会在本窗的活动页打开网址，进入网页后收起书签栏。[书签栏](../src/views/library/detail/BrowserBookmarkBar.tsx)
+主窗和分离窗的当前网页页签下沿与导航栏相连。书签和「更多书签」悬停或展开时用胶囊底色，菜单及子菜单用中圆角。空白新标签页下方显示单行书签栏，三者共用主题色底，地址框独立铺底。历史记录和设置没有导航栏，当前页签保留四角圆弧。完整工作窗口与它拆出的窗口共用账号书签树和图标。各窗口按书签按钮的实际宽度从左到右排列，放不下的书签按原顺序收进右端黄色文件夹「更多书签」。普通书签文件夹沿用目录树的图标样式。窗口拉宽后，能放下的书签回到栏内。书签文件夹和右键菜单在本窗展开，点击书签会在本窗的活动页打开网址，进入网页后收起书签栏。[书签栏](../src/views/library/detail/BrowserBookmarkBar.tsx)
 
 书签菜单始终展现在本窗的书签栏下方，超高时各层独立滚动。子菜单跟随文件夹行，窄窗优先向空间较大的一侧展开。鼠标斜穿相邻行进入子菜单、取消系统右键菜单时保留展开路径。停在同级其他项上才切换分支。[书签弹层](../src/views/library/detail/BookmarkMenuPopup.tsx)
 
@@ -419,6 +419,7 @@ library detail submit / click
 - 网页中的 `target="_blank"` 链接、搜索表单和普通 `window.open` 在来源窗口新建标签。前台请求选中新标签，后台请求保留当前选择。显式要求独立窗口的请求（如带尺寸的登录弹窗）沿用沙箱子窗，标题显示来源。关闭或替换原文档时清理其子窗，独立标签仍可使用。
 - 主进程按 Chromium 的 `disposition` 分流。标签通过 `createWindow` 接管原始 `WebContents` 并注册为受管网页视图，保留空白页后跳转、命名复用、POST、`opener` 和 `postMessage`。每个活动来源每秒最多新建 8 个标签，登录子窗保留独立的数量上限。[网页新开请求](../electron/service/embeddedBrowserPopups.ts)
 - 主进程通过 `embedded-browser:page-tab` 向所属工作区发送开关事件。页面按来源标签定位窗口，登记已打开的视图，避免重复导航。来源消失时回收孤立视图，网页脚本关页时只移除对应标签。[事件契约](../src/shared/browser-page-tab.ts) · [标签放置](../src/views/library/detail/browser-tabs.ts)
+- 同一窗口的网页、历史记录和设置页签等宽。空间不足时从 174px 一起收窄，间距从 5px 缩至 2px。窄页签中，悬停图标或用键盘聚焦关闭按钮时，× 原位替换图标。点击周围留白可切换，按住图标仍可拖动。标题隐藏后继续收窄至 20px，保留 18px 图标、完整悬停标题和读屏名称。滚动时为右侧加号留出空间。横向滚动条在页签上方占用 6px，避开关闭按钮，保持当前页签与导航栏相连。[浏览器标签栏](../src/views/library/detail/BrowserTabRail.tsx)
 - Google 拒绝内置浏览器登录时，只有来自 `https://accounts.google.com` 的授权或错误页面显示明确的浏览器拒绝提示，才弹出「在 Chrome 中打开？」。取消或离开该页面即结束这次确认。确定后打开原网站首页，用户在 Chrome 重新发起登录。交接地址只含协议、主机和端口，授权页的参数和两个浏览器的登录会话各自保留。在其他账号错误、普通选账号页面和无响应时均不触发外部打开。[登录弹窗](../electron/service/embeddedBrowserPopups.ts) · [拒绝检测与确认](../electron/service/embeddedBrowserGoogleSignIn.ts) · [Google OAuth 嵌入式浏览器说明](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#authorization-errors)
 
 #### 地址栏与网站信息

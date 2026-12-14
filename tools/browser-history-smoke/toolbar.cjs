@@ -99,8 +99,19 @@ async function checkBookmarkChrome({ owner, wc, js, key, nativeClick, until, scr
     }
   };
   async function menuVisible(visible) {
-    return until('bookmark menu visible=' + visible,
+    await until('bookmark menu visible=' + visible,
       () => inspect('Boolean(' + query(menu) + '?.getClientRects().length)===' + visible));
+    if (!visible) return;
+    const shape = await inspect(`(() => {
+      const button = document.querySelector('.bookmark-bar-list [aria-expanded=true], .bookmark-more-btn[aria-expanded=true]');
+      const panel = getComputedStyle(${query(menu)});
+      const css = getComputedStyle(button);
+      return { pill: parseFloat(css.borderTopLeftRadius) >= button.offsetHeight / 2,
+        fill:css.backgroundColor, radius:panel.borderRadius, medium:panel.getPropertyValue('--app-radius-medium').trim() };
+    })()`);
+    assert.ok(shape.pill);
+    assert.notEqual(shape.fill, 'rgba(0, 0, 0, 0)');
+    assert.equal(shape.radius,shape.medium);
   }
 
   const closedFolder = await until('root bookmark folder', () => imageSource(folder));
@@ -110,9 +121,11 @@ async function checkBookmarkChrome({ owner, wc, js, key, nativeClick, until, scr
     const before = getComputedStyle(url), after = getComputedStyle(bar);
     return {width:innerWidth,theme:document.body.getAttribute('theme-mode'),join:bar.getBoundingClientRect().top-url.getBoundingClientRect().bottom,
       toolbarBottom:before.borderBottomWidth, bookmarksTop:after.borderTopWidth,
+      toolbarFill:before.backgroundColor, bookmarksFill:after.backgroundColor,
       more:url.querySelector('[data-browser-toolbar-more]').getAttribute('aria-label')};
   })()`);
   assert.deepEqual([layout.toolbarBottom, layout.bookmarksTop], ['0px', '0px']);
+  assert.equal(layout.toolbarFill,layout.bookmarksFill);
   assert.ok(Math.abs(layout.join) < 1, 'adjoining URL and bookmarks toolbars');
   assert.equal(layout.more, english ? 'More' : '更多');
   const bar = await box('.browser-url-toolbar');

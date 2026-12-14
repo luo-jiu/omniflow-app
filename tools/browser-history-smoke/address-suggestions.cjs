@@ -345,20 +345,33 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     const tab=document.querySelector('.browser-tab-btn.active');
     const other=document.querySelector('.browser-tab-btn:not(.active)');
     const add=document.querySelector('.browser-tabs-add');
+    const navigation=document.querySelector('.browser-url-toolbar');
+    const address=navigation.querySelector('.toolbar-browser-input');
     const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
     const describe=el=>{const css=getComputedStyle(el);return {...rect(el),topLeft:css.borderTopLeftRadius,
       topRight:css.borderTopRightRadius,bottomRight:css.borderBottomRightRadius,bottomLeft:css.borderBottomLeftRadius,
       border:css.borderColor,borderWidth:css.borderTopWidth,fill:css.backgroundColor}};
     return {tab:describe(tab),inactive:describe(other),add:describe(add),addName:add.getAttribute('aria-label'),
-      rail:rect(tab.parentElement)};
+      rail:rect(tab.parentElement),track:tab.parentElement.offsetHeight-tab.parentElement.clientHeight,
+      navigation:describe(navigation),address:describe(address),
+      hintWeight:Number(getComputedStyle(address,'::placeholder').fontWeight),
+      inputWeight:Number(getComputedStyle(address).fontWeight),
+      curves:['::before','::after'].map(side=>getComputedStyle(tab,side).backgroundImage!=='none')};
   })()`);
-  assert.ok(rail.tab.border !== rail.inactive.border || rail.tab.fill !== rail.inactive.fill);
-  assert.deepEqual([rail.tab.height,rail.inactive.height],[28,28]);
+  assert.notEqual(rail.tab.fill,rail.inactive.fill);
+  assert.equal(rail.tab.fill,rail.navigation.fill);
+  assert.notEqual(rail.address.fill,rail.navigation.fill);
+  assert.deepEqual([rail.address.height,rail.inactive.height],[32,28]);
+  assert.ok(rail.hintWeight>=600 && rail.hintWeight>rail.inputWeight,'only the URL hint is bold');
+  assert.ok(Math.abs(rail.tab.width-rail.inactive.width)<1,'tab widths are independent of titles');
+  assert.equal(rail.tab.height + rail.track,34);
+  assert.ok(Math.abs(rail.tab.y+rail.tab.height-rail.navigation.y)<1,'active tab joins navigation');
+  assert.deepEqual(rail.curves,[true,true]);
   assert.deepEqual([rail.add.width,rail.add.height,rail.add.borderWidth],[26,26,'0px']);
   assert.equal(rail.addName,phase==='address-zh' ? '新建浏览器标签' : 'New browser tab');
   for (const corner of ['topLeft','topRight','bottomRight','bottomLeft']) {
     assert.equal(rail.add[corner],'50%');
-    assert.equal(rail.tab[corner],'10px');
+    assert.equal(rail.tab[corner],corner.startsWith('top') ? '10px' : '0px');
     assert.equal(rail.inactive[corner],'10px');
   }
   await overlay.screenshot(phase+'-tabs.png', {
@@ -377,5 +390,42 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     screenshot:overlay.screenshot, phase, selectToolbarAction, metrics });
   mark('window-scoped browser menu, adjoining toolbars and bookmark folders with expanded and collapsed artwork');
 
+  if (win !== main) {
+    // At 450px the same strip should fit ten icons without scrolling, then overflow at 16.
+    const overflowCount = 16;
+    for (let count=await tabCount(); count<overflowCount; ++count) {
+      await inspect('document.querySelector(".browser-tabs-add").click()');
+      await until('compact tab added',async () => await tabCount()===count+1);
+      if (count+1===10) {
+        assert.ok(await inspect(`(() => {
+          const list=document.querySelector('.browser-tabs-list');
+          const width=list.querySelector('.browser-tab-btn').offsetWidth;
+          return list.scrollWidth===list.clientWidth && width<36 && width>20;
+        })()`),'tabs keep shrinking after titles disappear');
+      }
+    }
+    await until('last compact tab clear of the add button', () => inspect(`(() => {
+      const list=document.querySelector('.browser-tabs-list');
+      const current=list.querySelector('.browser-tab-btn.active');
+      return list.scrollWidth>list.clientWidth && current.getBoundingClientRect().right<=list.querySelector('.browser-tabs-add').getBoundingClientRect().left;
+    })()`));
+    assert.ok(await inspect(`Array.from(document.querySelectorAll('.browser-tab-btn')).every(tab=>
+      tab.offsetWidth===20 && tab.getAttribute('aria-label')===tab.title && tab.title &&
+      !tab.querySelector('.browser-tab-title').getClientRects().length && tab.querySelector('.browser-tab-favicon').offsetWidth>0)`));
+    const last = await activeTab();
+    await inspect('document.querySelector(".browser-tab-btn.active").focus()');
+    await key(wc,'Tab');
+    await keyboardFocusOn('.browser-tab-btn.active .browser-tab-close');
+    assert.ok(await inspect(`(() => {
+      const close=document.activeElement;
+      const icon=close.parentElement.querySelector('.browser-tab-favicon');
+      const a=close.getBoundingClientRect(), b=icon.getBoundingClientRect();
+      return getComputedStyle(close).opacity==='1' && getComputedStyle(icon).visibility==='hidden' &&
+        Math.abs(a.x+a.width/2-b.x-b.width/2)<1 && Math.abs(a.y+a.height/2-b.y-b.height/2)<1;
+    })()`),'the close action replaces the favicon in place');
+    await key(wc,'Return');
+    await until('compact tab closes by keyboard',async () => await tabCount()===overflowCount-1 && await activeTab()!==last);
+    mark('equal icon-only tabs, accessible names, sticky add clearance and keyboard close');
+  }
 }
 module.exports = { run };

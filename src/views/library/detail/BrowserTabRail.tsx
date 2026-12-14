@@ -36,12 +36,22 @@ export default function BrowserTabRail({ tabs, activeId, cacheOwnerKey, onSelect
   }, []);
 
   React.useEffect(() => {
-    if (!activeId) return;
-    rail.current?.querySelector<HTMLElement>(`[data-workspace-tab-id="${CSS.escape(activeId)}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const list = rail.current;
+    const host = list?.ownerDocument.defaultView;
+    if (!activeId || !list || !host) return;
+    const active = list.querySelector<HTMLElement>(`[data-workspace-tab-id="${CSS.escape(activeId)}"]`);
+    if (!active) return;
+    // At icon width the viewport can shrink without resizing the selected tab.
+    const observer = new host.ResizeObserver(() => {
+      active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+    observer.observe(active);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [activeId]);
 
   return <div ref={rail} data-workspace-tab-rail="browser" className={`browser-tabs-list${scrollMode ? ' scroll-mode' : ''}`}
+    style={{ '--browser-tab-count': Math.max(1, tabs.length) } as React.CSSProperties}
     onWheelCapture={event => {
       const el = event.currentTarget;
       if (!event.shiftKey || el.scrollWidth <= el.clientWidth + 1) return;
@@ -52,12 +62,14 @@ export default function BrowserTabRail({ tabs, activeId, cacheOwnerKey, onSelect
       const title = getBrowserTabTitle(tab, t);
       return <button key={tab.id} type="button" data-workspace-tab-id={tab.id}
         className={`browser-tab-btn${tab.id === activeId ? ' active' : ''}`} aria-busy={tab.isLoading || undefined}
-        title={title} onClick={() => onSelect(tab.id)}
+        title={title} aria-label={title} aria-current={tab.id === activeId ? 'page' : undefined}
+        onClick={() => onSelect(tab.id)}
         onPointerDown={event => onStart(event.nativeEvent, tab.id)}>
         <BrowserTabVisual cacheOwnerKey={cacheOwnerKey} tab={tab} />
         <span className="browser-tab-title">{title}</span>
+        {/* The compact close button occupies the icon slot. Drag starts on pointer
+            movement and suppresses the click, so the whole tab stays draggable. */}
         <span role="button" tabIndex={0} aria-label={t('browser.tab.close', { name: title })} className="browser-tab-close"
-          onPointerDown={event => event.stopPropagation()}
           onClick={event => { event.stopPropagation(); onClose(tab.id); }}
           onKeyDown={event => {
             if (event.key === 'Enter' || event.key === ' ') {
