@@ -32,6 +32,8 @@ export class CapturedMediaPreviewSessions {
     return { sessionId: source.sessionId, url: source.url }
   }
 
+  hasTab(tabId: string) { return this.active.has(tabId) }
+
   close(tabId: string, sessionId?: string) {
     const current = this.active.get(tabId)
     if (!current || (sessionId !== undefined && sessionId !== current.sessionId)) return

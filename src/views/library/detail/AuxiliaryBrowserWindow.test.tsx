@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import BrowserPerformanceSettings from '@/features/embedded-browser/components/BrowserPerformanceSettings';
 import type { BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
 import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
 import BrowserCaptureAside from './BrowserCaptureAside';
@@ -20,8 +21,10 @@ vi.mock('react-dom', async importOriginal => ({
 vi.mock('@douyinfe/semi-ui', () => ({
   ConfigProvider: ({ children }: React.PropsWithChildren) => children,
   Popover: ({ children }: React.PropsWithChildren) => children,
+  Select: 'select',
   Toast: { useToast: () => [{}, null] },
 }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 701 } }) }));
 vi.mock('@douyinfe/semi-icons', () => ({
   IconClose: () => null, IconPlus: () => null, IconGlobeStroke: () => null, IconMore: () => null,
 }));
@@ -93,6 +96,38 @@ it('opens a new-tab bookmark on the active detached page and hides the bar on we
   select(settings.id);
   expect(root.findByType('p').children).toEqual(['设置内容']);
   expect(bookmarkButtons()).toHaveLength(0);
+});
+
+it('opens the Memory Saver menu in the detached settings document and dismisses it on an outside press there', async () => {
+  const main = { body: { id: 'main' }, getElementById: () => null };
+  const detached = Object.assign(new EventTarget(), { body: { id: 'detached' }, getElementById: () => null });
+  const target = Object.assign(new EventTarget(), { document: detached }) as unknown as Window;
+  vi.stubGlobal('document', main);
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { document: main }));
+  vi.stubGlobal('localStorage', { getItem: () => null });
+  const tab = createBrowserInternalTab('settings');
+  const select = { triggerRef: { current: { ownerDocument: detached } }, optionContainerEl: { current: null }, close: vi.fn() };
+  await act(async () => {
+    renderer = TestRenderer.create(<AuxiliaryBrowserWindow target={target} windowId="detached" libraryId={3} rootNodeId={null}
+      rail={{ tabs: [tab], activeId: tab.id, onSelect: vi.fn(), cacheOwnerKey: 'test', onClose: vi.fn(), onAdd: vi.fn(), onStart: vi.fn() }}
+      openedTabs={new Set()} normalizeUrl={value => value} onFileHandled={vi.fn()} onNavigate={vi.fn()}
+      bookmarkBar={{ bookmarks: [], getDisplayIcon: () => undefined, faviconCacheOwnerKey: 'test', reloadBookmarks: vi.fn(), invalidateDisplayIcon: vi.fn() }}
+      onMoveBookmark={vi.fn()} onBookmark={vi.fn()} onHistory={vi.fn()} historyTabs={null} onSettings={vi.fn()}
+      settings={<BrowserPerformanceSettings onBack={vi.fn()} />} downloadPreferenceKey={null}
+      onRefreshDirectory={vi.fn()} onRevealDownload={vi.fn()} />, { createNodeMock: node => node.type === 'select' ? select : null });
+  });
+  const menu = renderer!.root.findByType('select');
+  expect(menu.props.getPopupContainer()).toBe(detached.body);
+  // The descriptions need more space than the trigger. Expand toward the window interior.
+  expect(menu.props['data-detached-select-corner']).toBe('bottomRight');
+  expect(menu.props.dropdownMatchSelectWidth).toBe(false);
+  expect(menu.props.dropdownStyle.width).toBeGreaterThan(menu.props.style.width);
+  act(() => menu.props.onDropdownVisibleChange(true));
+  detached.dispatchEvent(new Event('mousedown'));
+  expect(select.close).toHaveBeenCalledOnce();
+  act(() => menu.props.onDropdownVisibleChange(false));
+  detached.dispatchEvent(new Event('mousedown'));
+  expect(select.close).toHaveBeenCalledOnce();
 });
 
 it('keeps captured HLS sources when returning to the detached browser, and restores only their original warehouse on return', async () => {

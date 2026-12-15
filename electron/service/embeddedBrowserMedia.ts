@@ -72,6 +72,10 @@ export class EmbeddedBrowserMedia {
     return this.authorized(tab) && tab.frame && !tab.frame.detached && tab.contents.mainFrame === tab.frame
   }
 
+  hasPlayer(tabId: string) {
+    return !!this.tabs.get(tabId)?.playback
+  }
+
   list(owner: WebContents): BrowserMediaTab[] {
     const result: BrowserMediaTab[] = []
     for (const [tabId, tab] of this.tabs) {

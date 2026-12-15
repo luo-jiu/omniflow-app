@@ -67,6 +67,8 @@ type EmbeddedBrowserMainIpcHandlers = {
   ownsLibraryTab: (sender: Electron.WebContents, tabId: string, libraryId: number) => boolean
   listActiveDownloads: (sender: Electron.WebContents) => unknown
   cancelDownload: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
+  setMemorySaver: (sender: Electron.WebContents, settings: unknown, visibleTabs: unknown) => void
+  getPagePrivateBytes: (sender: Electron.WebContents, tabId: string) => Promise<number | null>
   activateTab: (sender: Electron.WebContents, tabId: string | null, host?: BrowserWorkspaceHost) => void | Promise<void>
   cleanupDownloadFile: (sender: Electron.WebContents, tempPath: string) => Promise<boolean>
   acknowledgeDownloadHandoff: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
@@ -265,6 +267,8 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   tabRequest('embedded-browser:task:reserve-start', (event, tabId, requestId) => handlers.reserveTaskStart(event.sender, tabId, requestId))
   workspaceRequest('embedded-browser:task:release-start', (event, tabId, requestId) => { handlers.takeTaskStart(event.sender, tabId, requestId) })
 
+  workspaceRequest('embedded-browser:memory-saver:set', (event, settings, visible) => handlers.setMemorySaver(event.sender, settings, visible))
+  tabRequest('embedded-browser:page-private-bytes', (event, tabId) => handlers.getPagePrivateBytes(event.sender, tabId))
   workspaceRequest('browser-media:list', event => handlers.media.list(event.sender))
   workspaceRequest('browser-media:command', (event, target, command) => handlers.media.command(event.sender, target, command))
   tabRequest('embedded-browser:site-security:read', (event, tabId) => handlers.readSiteSecurity(event.sender, tabId))

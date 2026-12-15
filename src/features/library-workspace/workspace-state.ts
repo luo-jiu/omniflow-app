@@ -11,6 +11,8 @@ export type BrowserTab = {
   iconSourceUrl?: string;
   iconUrl?: string;
   isLoading?: boolean;
+  /** Live native guest state only. Like loading, never persist across a restart. */
+  isDiscarded?: boolean;
   kind?: BrowserTabKind;
   title: string;
   titleSource?: BrowserTitleSource;

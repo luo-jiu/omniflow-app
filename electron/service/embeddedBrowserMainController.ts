@@ -1,3 +1,5 @@
+import { EmbeddedBrowserMemorySaver } from './embeddedBrowserMemorySaver'
+import { restoreIdlePage } from './embeddedBrowserPageResume'
 import { EmbeddedBrowserMedia } from './embeddedBrowserMedia'
 import { CaptureSaveOutputs, type CaptureSaveOutput } from './embedded-browser/processing/capture-save-output'
 import { DEFAULT_LOCALE, getTranslator } from '../../src/shared/i18n'
@@ -327,6 +329,7 @@ export function createEmbeddedBrowserMainController(
   const history = new EmbeddedBrowserHistory(new BrowserHistoryStore(() => path.join(app.getPath('userData'), 'browser-history.sqlite3')),
     backend.origin + backend.pathname.replace(/\/+$/, ''), (owner, sessionEnded) => {
       addressPopups.get(owner)?.dismiss()
+      memorySaver.configure(owner, null, [])
       if (sessionEnded) {
         for (const [id, view] of embeddedBrowserViews) {
           const origin = tabOwners.origin(id)
@@ -443,10 +446,12 @@ export function createEmbeddedBrowserMainController(
   const downloadOwners = new Map<string, DownloadOwner>()
   const downloadFiles = new Map<string, { senderId: number; accountScope?: string }>()
   const viewHosts = new EmbeddedBrowserViewHosts(tabId => {
+    memorySaver.visibilityChanged(tabId)
     cancelEmbeddedBrowserLibraryFileDropRequests(tabId)
     const owner = tabOwners.get(tabId)
     if (owner) addressPopups.get(owner)?.dismiss(tabId)
   }, tabId => {
+    memorySaver.visibilityChanged(tabId)
     if (historyRecorders.get(tabId)?.hasSession()) sendTabEvent(tabId, 'embedded-browser:site-security:changed', tabId)
   })
 
@@ -482,6 +487,45 @@ export function createEmbeddedBrowserMainController(
   const hlsPreviews = new HlsPreviewSessions()
   const mediaPreviews = new CapturedMediaPreviewSessions(getFileTransferDownloadUrlBroker)
   let captureRuntime: EmbeddedBrowserCaptureRuntime | null = null
+
+  function hasDocumentWork(tabId: string) {
+    return embeddedBrowserHlsSessionOwner.hasDocumentWork(tabId) || embeddedBrowserDashSessionOwner.hasDocumentWork(tabId)
+      || embeddedBrowserMseControlQueues.has(tabId) || embeddedBrowserMseSaveQueues.has(tabId)
+      || tabOwners.hasPendingTaskStart(tabId) || defaultProcessingTaskRegistry.getSnapshot().some(task => task.tabId === tabId)
+  }
+
+  const memorySaver = new EmbeddedBrowserMemorySaver({
+    isAttached: tabId => !!viewHosts.host(tabId),
+    ownsPage(tabId, contents, owner) {
+      const view = embeddedBrowserViews.get(tabId)
+      return !!view && view.webContents === contents && tabOwners.get(tabId) === owner
+        && history.hasSession(owner) && !viewsAwaitingFirstNavigation.has(view)
+    },
+    canRelease(tabId) {
+      if (tabPopups.has(tabId) || browserMedia.hasPlayer(tabId)
+        || embeddedBrowserAttachedOpenFiles.has(tabId) || embeddedBrowserPendingOpenFiles.has(tabId)
+        || embeddedBrowserLibraryFileDropRequests.has(tabId) || embeddedBrowserDroppedFileStore.hasTab(tabId)
+        || mediaPreviews.hasTab(tabId) || hlsPreviews.hasTab(tabId)
+        || !captureRuntime || captureRuntime.hasCapture(tabId) || captureModeTransitions.has(tabId)
+        || hasDocumentWork(tabId)) return false
+      return !listActiveEmbeddedBrowserDownloads().some(item => item.tabId === tabId)
+        && !Array.from(captureSaveOutputs.active.values()).some(item => item.tabId === tabId)
+    },
+    released(tabId) {
+      // Native destruction already released the player and capture registration.
+      // Remove the exact guest before any script-close listener sees the destroyed event.
+      embeddedBrowserViews.delete(tabId)
+      clearEmbeddedBrowserPageDragSources(tabId)
+    },
+    markDiscarded(tabId) {
+      // sendTabEvent requires this tab's original library to be current.
+      emitEmbeddedBrowserState({ tabId, state: 'idle', details: 'memory-release', isLoading: false })
+    },
+    wake(tabId) {
+      const host = viewHosts.host(tabId)
+      if (host) activateEmbeddedBrowserTab(host, tabId)
+    },
+  })
 
   function getEmbeddedBrowserStagedOutputLeaseStore() {
     if (!embeddedBrowserStagedOutputLeaseStore) {
@@ -916,6 +960,7 @@ export function createEmbeddedBrowserMainController(
       runtimeLogger.warn('embedded browser capture temp cleanup failed', { error: String(error) })
     })
     configureEmbeddedBrowserSession({
+      onFileSystemRequest: contents => memorySaver.protect(contents.id),
       decisionCache: embeddedBrowserFileSystemOriginDecisions,
       windowForContents(contents) {
         const tabId = resolveEmbeddedBrowserTabIdByWebContents(contents)
@@ -934,6 +979,7 @@ export function createEmbeddedBrowserMainController(
       return
     }
     captureRuntime = new EmbeddedBrowserCaptureRuntime({
+      onRequestActivity: (id, request, activity) => memorySaver.requestActivity(id, request, activity),
       resourceStateOptions: { getPageTitle: tabId => {
         const view = getEmbeddedBrowserView(tabId)
         return view && !view.webContents.isDestroyed() ? getEmbeddedBrowserTitle(view) : undefined
@@ -1124,7 +1170,8 @@ export function createEmbeddedBrowserMainController(
 
   function getEmbeddedBrowserView(tabId: string) {
     const view = embeddedBrowserViews.get(tabId)
-    if (!view?.webContents || view.webContents.isDestroyed()) {
+    if (!view) return null
+    if (!view.webContents || view.webContents.isDestroyed()) {
       embeddedBrowserViews.delete(tabId)
       embeddedBrowserLastCommittedUrls.delete(tabId)
       embeddedBrowserIconUrls.delete(tabId)
@@ -1276,9 +1323,7 @@ export function createEmbeddedBrowserMainController(
         || view.webContents.getURL() !== url || view.webContents.isLoadingMainFrame()
         || captureRuntime?.getNavigationGeneration(tabId) !== generation) return 'unavailable'
       if (isCaptureFeatureEnabled(current.captureMode, 'buffered') || current.resources.some(item => item.resourceType === 'mse-stream')
-        || embeddedBrowserHlsSessionOwner.hasDocumentWork(tabId) || embeddedBrowserDashSessionOwner.hasDocumentWork(tabId)
-        || embeddedBrowserMseControlQueues.has(tabId) || embeddedBrowserMseSaveQueues.has(tabId)
-        || tabOwners.hasPendingTaskStart(tabId) || defaultProcessingTaskRegistry.getSnapshot().some(task => task.tabId === tabId)) return 'protected'
+        || hasDocumentWork(tabId)) return 'protected'
     }
     return queueCaptureTransition<DeepSearchReloadResult>(tabId, async () => {
       const current = getEmbeddedBrowserCaptureSnapshot(tabId)
@@ -4041,6 +4086,7 @@ export function createEmbeddedBrowserMainController(
       view.webContents,
       () => captureRuntime?.bindServiceWorkerTimingDocument(view.webContents.id) ?? null,
     ))
+    memorySaver.track(tabId, owner, view.webContents)
     return view
   }
 
@@ -4061,16 +4107,35 @@ export function createEmbeddedBrowserMainController(
     if (historyRecorders.has(tabId) && !historyRecorders.get(tabId)?.hasSession()) {
       historyRecorders.set(tabId, history.createRecorder(owner))
     }
-    const nextView = getEmbeddedBrowserView(tabId)
-      ?? (activateOptions.createIfMissing ? createEmbeddedBrowserView(tabId) : null)
+    // Explicit navigation supersedes an old document. Ordinary tab selection wakes it.
+    const resume = memorySaver.resumeState(tabId, owner)
+    const deferredUrl = resume && 'navigateTo' in resume && !activateOptions.createIfMissing ? resume.navigateTo : undefined
+    const retainedView = getEmbeddedBrowserView(tabId)
+    const nextView = retainedView
+      ?? (resume || activateOptions.createIfMissing ? createEmbeddedBrowserView(tabId) : null)
+    if (resume && nextView) {
+      memorySaver.clearResumeState(tabId)
+      if (!activateOptions.createIfMissing && !('navigateTo' in resume)) {
+        restoreIdlePage(nextView.webContents, resume)
+      } else if (!retainedView) {
+        // A beforeunload veto retains the document and its metadata until the new navigation commits.
+        embeddedBrowserLastCommittedUrls.delete(tabId)
+        embeddedBrowserIconUrls.delete(tabId)
+        embeddedBrowserIconSourceUrls.delete(tabId)
+      }
+    }
     if (nextView && viewsAwaitingFirstNavigation.has(nextView)) {
-      if (!activateOptions.createIfMissing) {
+      if (!activateOptions.createIfMissing && !deferredUrl) {
         viewHosts.show(targetWindow, tabId, null)
         return null
       }
       viewsAwaitingFirstNavigation.delete(nextView)
     }
     viewHosts.show(targetWindow, tabId, nextView)
+    if (nextView && deferredUrl) {
+      // The original IPC already returned while close was pending. Load errors still reach the tab via state events.
+      void navigateEmbeddedBrowserView(tabId, nextView, deferredUrl, 'navigate-exception').catch(() => undefined)
+    }
     for (const popup of tabPopups.get(tabId) ?? []) {
       if (parkedPopups.delete(popup) && !popup.isDestroyed()) popup.showInactive()
     }
@@ -4130,6 +4195,16 @@ export function createEmbeddedBrowserMainController(
       })
       return
     }
+    if (!activateOnly && memorySaver.deferNavigation(normalizedTabId, view.webContents, normalizedUrl)) return
+    await navigateEmbeddedBrowserView(normalizedTabId, view, normalizedUrl, errorDetails)
+  }
+
+  async function navigateEmbeddedBrowserView(
+    normalizedTabId: string,
+    view: WebContentsView,
+    normalizedUrl: string,
+    errorDetails: 'open-exception' | 'navigate-exception',
+  ) {
     setLastEmbeddedBrowserDownload(view.webContents)
     emitEmbeddedBrowserTabState(normalizedTabId, view, {
       details: 'load-url',
@@ -4161,6 +4236,7 @@ export function createEmbeddedBrowserMainController(
     if (!normalizedTabId) {
       return
     }
+    memorySaver.forget(normalizedTabId)
     browserMedia.release(normalizedTabId)
     captureSaveOutputs.cancelTab(normalizedTabId)
     const transferCleanupPromise = defaultProcessingTaskRegistry.cancel({ tabId: normalizedTabId })
@@ -4899,6 +4975,8 @@ export function createEmbeddedBrowserMainController(
     void bufferedImportJobs.initialize()
     history.start()
     registerEmbeddedBrowserMainIpcHandlers({
+      setMemorySaver: (sender, settings, visible) => memorySaver.configure(sender, settings, visible),
+      getPagePrivateBytes: (sender, tabId) => memorySaver.getPagePrivateBytes(sender, tabId),
       media: browserMedia,
       readSiteSecurity: (sender, tabId) => activeSiteSecurity(sender, tabId)?.security.read(embeddedBrowserFileSystemOriginDecisions) ?? null,
       readSiteCookieCount,
@@ -5048,6 +5126,7 @@ export function createEmbeddedBrowserMainController(
   }
 
   async function dispose() {
+    memorySaver.dispose()
     const historyCleanup = history.close().catch(() => runtimeLogger.warn('Browser history shutdown failed'))
     await Promise.all([tabOwners.closeAll(), cancelWorkspaceMediaTasks({})])
     // Stop every tab-scoped output before tearing down capture and MSE owners.

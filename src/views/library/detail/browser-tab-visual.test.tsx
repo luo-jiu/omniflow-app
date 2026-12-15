@@ -45,6 +45,17 @@ it('replaces the site icon with the spinner and restores the site icon once load
   act(() => renderer.unmount());
 });
 
+it('keeps the page identity when released and clears the live marker on wake or restart', () => {
+  const page = { ...createBrowserTab('a'), title: 'Notes', url: 'https://example.test/', iconUrl, canGoBack: true };
+  const sleeping = applyBrowserPageState(page, { state: 'idle', details: 'memory-release', isLoading: false });
+  expect(sleeping).toMatchObject({ ...page, isDiscarded: true, isLoading: false });
+  expect(applyBrowserPageState(sleeping, { state: 'loading', isLoading: true }).isDiscarded).toBe(false);
+  const restored = normalizeLibraryDetailWorkspaceState({
+    ...createDefaultLibraryDetailWorkspaceState(), browserTabs: [sleeping],
+  });
+  expect(restored.browserTabs[0].isDiscarded).toBeUndefined();
+});
+
 it('preserves an explicit clear through later IPC events and restoration even with an old origin icon', () => {
   const cleared = applyBrowserPageState(tab, { url: 'https://example.test/next', iconSourceUrl: '', iconUrl: '' });
   const titled = applyBrowserPageState(cleared, { title: 'New document' });

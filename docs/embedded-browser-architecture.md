@@ -639,6 +639,23 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 ## 6. 生命周期规则
 
+### 后台网页省内存
+
+完整工作区通过 `electronEmbeddedBrowser.setMemorySaver(settings, visibleTabs)` 上报[网页设置](embedded-browser-settings.md#性能)及主窗、分离窗和分屏的可见 ID。`embedded-browser:memory-saver:set` 仅允许可信工作区主框架调用。主进程 [EmbeddedBrowserMemorySaver](../electron/service/embeddedBrowserMemorySaver.ts) 按发件窗口管理策略，核对标签原始归属、当前账号会话、资料库和视图。切库撤销旧策略及在途检查，返回原库后重新下发休眠标记。
+
+- **候选页。** 原生视图已挂载或页面仍在可见选区内都受保护，临时摘下视图不会触发释放。启用且有后台候选时，每 30 秒轮查最多 8 页。排除常驻站点、正在加载或写入的页面，以及有子框架、弹窗、`opener` 关联、DevTools 或调试器连接的页面。
+- **导航和权限。** [网络监听](../electron/service/embedded-browser/capture/adapters/electron-network.ts)只向回收逻辑报告请求标识和活动类型。当前主文档须有 GET 响应。主框架发起 POST 等写请求、SPA 同文档导航改变路径或查询参数、请求 `fileSystem` 权限或受限路径访问，都会保护该 `WebContents` 直至销毁。后退或拒绝授权不解除保护。只变更网址片段可继续检查。
+- **媒体和任务。** 正在出声、被采集或已登记播放器的页面，以及涉及文件交付、拖入、预览、下载、保存或处理任务的页面都受保护。开启或切换捕捉模式时保留原页。停止捕捉后，只要还有普通资源或 MSE 轨道就继续保留。清空普通列表不会清除轨道。
+- **关闭前检查。** [隔离 preload](../electron/browser-memory-activity.ts) 遇到离线、真实编辑事件、表单值偏离默认值、全屏、画中画、媒体流或播放未结束且已有进度等情况会拒绝。只回传主文档滚动坐标或空值。主进程校验原主框架和一次性令牌，再次核对归属及保护条件。超过 1.5 秒、导航或重新可见即放弃。
+- **关闭与新导航。** `close({ waitForBeforeUnload: true })` 允许页面阻止离开。若被阻止，停止对该视图的自动回收。原生页面销毁后才发送 `idle / memory-release`，逻辑标签保留。等待关闭期间，最后一次显式导航取代旧快照。关闭完成或被阻止后，仍挂载的标签在清理回调结束后执行该导航，否则留待下次激活。
+- **按需恢复。** [内存快照](../electron/service/embeddedBrowserPageResume.ts)只含最多 64 条有效 HTTP(S) 地址与标题、活动索引、缩放和主文档滚动位置。任一地址超过 2048 字符或历史不合格时保留原页，每条标题最多保留 512 字符。不保存 Chromium `pageState`、表单值或 JS 堆。切回时在新视图上先调用 `navigationHistory.restore`，仅当恢复调用失败且尚未开始加载、网址仍为空时才直接加载原网址。成功加载且网址一致才恢复缩放和滚动，滚动最多补偿 3 秒，用户交互即停止。显式新导航、关闭标签或释放工作区会清除旧快照。
+
+**标签悬停。** [网页提示](../src/features/embedded-browser/components/BrowserTabHint.tsx)在指针停留 400 毫秒后按需调用 `electronEmbeddedBrowser.getPagePrivateBytes(tabId)`。加载中和已休眠时不取样。即使关闭自动回收，已加载网页仍可查询。`embedded-browser:page-private-bytes` 经 `tabRequest` 校验工作区和标签归属，只向现有 HTTP(S) 页的顶层隔离 preload 发请求，不向网站暴露接口，不创建或唤醒页面，也不重置闲置计时。
+
+同页并发查询合并，不轮询。主进程核对原视图、主框架及一次性令牌，导航、切库、关闭、销毁或 1 秒超时后丢弃结果。不可用时接口返回 `null`。读数取 `process.getProcessMemoryInfo().private`，由 KiB 乘 1024 转成字节，界面按 MiB 或 GiB 展示。Chromium 可让多个页面共享渲染进程，不能将各标签的进程私有内存相加。
+
+生产构建后运行 `node tools/browser-history-smoke/run.mjs --memory-saver`。脚本只推进隔离主进程的单调时钟，保留原生检查定时器，验证编辑及脚本回填草稿保护、切库、悬停读数、休眠不唤醒和重建后的缩放、滚动与前进后退。
+
 ### 6.1 面板停用规则
 
 以下情况必须 `deactivate()`：
@@ -682,7 +699,7 @@ embedded browser 的真实资源在 Electron main，不能依赖 React 组件卸
 
 当前释放约定：
 
-- 同一窗口切库或回仓库列表时，主进程摘下原生视图并保留网页文档。普通空白起始页由 renderer 展示。返回原库通过访问检查后，页签接回原视图，恢复表单、滚动位置以及导航栈。此现场的生命周期限于当前窗口和应用会话。
+- 同一窗口切库或回仓库列表时，主进程摘下原生视图。返回原库通过访问检查后，仍存活的页面接回原视图，保留表单、滚动位置和导航栈。已休眠的页签按[后台网页省内存](#后台网页省内存)规则恢复。空白起始页由 renderer 展示。此现场限于当前窗口和应用会话。
 - 捕获面板按库及页签保留勾选、展开项、清晰度选择、分组与列表滚动位置。关闭页签、释放仓库和登录会话结束会清理各自范围的数据。
 - 单库释放和重新上锁时，主进程根据页签归属关闭该库的视图及相关任务。显式释放同时清理该库的工作区状态。
 - session 释放时，`workspace-resource-release` 调用 `closeAll()` 全量关闭所有 `WebContentsView`，用于主动退出登录和 401 登录失效。

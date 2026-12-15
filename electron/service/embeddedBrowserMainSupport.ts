@@ -19,6 +19,7 @@ import type {
 
 type ConfigureEmbeddedBrowserSessionOptions = {
   decisionCache: Map<string, boolean>
+  onFileSystemRequest?: (contents: Electron.WebContents) => void
   windowForContents: (contents: Electron.WebContents) => BrowserWindow | null
 }
 
@@ -112,6 +113,7 @@ export function configureEmbeddedBrowserSession(
       callback(false)
       return
     }
+    options.onFileSystemRequest?.(contents)
     void confirmEmbeddedBrowserFileSystemOrigin(options, details.requestingUrl || '', requestingWindow).then((granted) => {
       callback(granted)
     }).catch(() => {
@@ -123,6 +125,7 @@ export function configureEmbeddedBrowserSession(
     event.preventDefault()
     const requestingWindow = details.webContents && options.windowForContents(details.webContents)
     if (!requestingWindow) { callback('deny'); return }
+    if (details.webContents) options.onFileSystemRequest?.(details.webContents)
     void resolveRestrictedPathAccessAction(requestingWindow, details).then((action) => {
       callback(action)
     }).catch(() => {

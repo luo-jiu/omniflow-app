@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { BrowserWindow } = require('electron');
 
-async function run({ main, phase, origin, enterBrowser, thirdLibraryWindow, js, click, visible, fill, until, key, navigate,
+async function run({ main, phase, origin, switchLibrary, thirdLibraryWindow, js, click, visible, fill, until, key, navigate,
   historyList, openHistory, clearRange, mark }) {
   const owner = main.webContents;
   const query = 'library-scope';
@@ -45,16 +45,6 @@ async function run({ main, phase, origin, enterBrowser, thirdLibraryWindow, js, 
       return equalUrls(urls, expected);
     });
   }
-  async function switchLibrary(id) {
-    const name = id === 602 ? 'Fixture Win' : 'Fixture Other';
-    assert.ok(id === 602 || id === 603);
-    await js(owner, 'location.hash="/libraries"');
-    const card = '[title="' + name + '"][tabindex]';
-    await until('library card ' + name, () => visible(owner, card));
-    await js(owner, 'document.querySelector(' + JSON.stringify(card) + ').dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
-    await until('selected library route', () => js(owner, 'location.hash===' + JSON.stringify('#/libraries/' + id)));
-    await enterBrowser(owner);
-  }
   async function stale(wc, operation) {
     assert.equal(await js(wc, bridge + '.' + operation + '.then(()=>true,()=>false)'), false, 'operation from the previous library expired');
   }
@@ -92,7 +82,7 @@ async function run({ main, phase, origin, enterBrowser, thirdLibraryWindow, js, 
 
     // Two full windows now show library 603. Keep the peer's history page open
     // while the first window deletes the shared URL from its address bar.
-    await switchLibrary(603);
+    await switchLibrary(owner, 603);
     assert.equal(winPage.isDestroyed(), false);
     assert.ok(!main.contentView.children.includes(winView) || !winView.getVisible());
     await historyPage(owner, otherUrls);
@@ -106,7 +96,7 @@ async function run({ main, phase, origin, enterBrowser, thirdLibraryWindow, js, 
     await expectHistory(peer, [otherOnly]);
     await commit(owner, common);
     await expectHistory(peer, otherUrls);
-    await switchLibrary(602);
+    await switchLibrary(owner, 602);
     await click(owner, '.browser-tab-btn[data-workspace-tab-id="' + tabId + '"]');
     await until('same native Win view is attached again', () => main.contentView.children.includes(winView) && winView.getVisible());
     assert.deepEqual(await js(winPage, "[document.querySelector('#retained-draft')?.value, window.scrollY]"),
@@ -141,7 +131,7 @@ async function run({ main, phase, origin, enterBrowser, thirdLibraryWindow, js, 
   await expectHistory(owner, []);
   await expectHistory(peer, otherUrls);
   assert.deepEqual(await js(owner,bridge+'.suggest("")'), []);
-  await switchLibrary(603);
+  await switchLibrary(owner, 603);
   await historyPage(owner, otherUrls);
   await addressResults(owner, otherUrls);
   mark('both library scopes survive restart, foreign row ID is inert, row deletion and all-time clear affect one library only');

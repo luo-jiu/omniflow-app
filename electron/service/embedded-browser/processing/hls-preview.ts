@@ -42,6 +42,8 @@ export async function fetchUncapturedHlsPreviewUrl(url: string, init: RequestIni
 export class HlsPreviewSessions {
   private readonly tabs = new Map<string, Preview>()
 
+  hasTab(tabId: string) { return this.tabs.has(tabId) }
+
   open(tabId: string, url: string, fetch: Preview['fetch'], isCurrent: Preview['isCurrent']) {
     this.release(tabId)
     const session: Preview = { id: randomUUID(), url, fetch, isCurrent, requests: new Map(), manifests: new Map() }

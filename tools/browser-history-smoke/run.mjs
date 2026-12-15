@@ -226,7 +226,9 @@ async function seedOlderVisits() {
 
 try {
   console.log('Temporary synthetic profile and results:', directory);
-  if (process.argv.includes('--library-scope')) {
+  if (process.argv.includes('--memory-saver')) {
+    await phase('memory-saver');
+  } else if (process.argv.includes('--library-scope')) {
     english = true;
     const suffix = 'library-scope';
     await phase('scope-setup', suffix);

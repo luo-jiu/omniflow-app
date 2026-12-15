@@ -64,7 +64,10 @@ export type ElectronNetworkWebRequestRegistrar = {
   onSendHeaders(listener: ((details: RequestDetails) => void) | null): void
 }
 
+export type BrowserRequestActivity = 'document-read' | 'document-write' | 'write' | 'done'
+
 export type ElectronNetworkCaptureAdapterOptions = {
+  onRequestActivity?: (webContentsId: number, requestId: number, activity: BrowserRequestActivity) => void
   captureSettings?: CompiledOmniFlowCaptureSettings
   emitChange: (change: ResourceStateChange) => void
   maxPendingEvents?: number
@@ -209,7 +212,12 @@ export class ElectronNetworkCaptureAdapter {
 
     options.webRequest.onBeforeSendHeaders?.((details, resume) => {
       try {
-        if (details.method.toUpperCase() !== 'POST' || !details.webContentsId) return
+        // One webRequest owner per session. Publish only the activity class, never the body or URL.
+        const method = details.method.toUpperCase()
+        if (details.webContentsId && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+          options.onRequestActivity?.(details.webContentsId, details.id, details.resourceType === 'mainFrame' ? 'document-write' : 'write')
+        }
+        if (method !== 'POST' || !details.webContentsId) return
         const key = requestKey(details.webContentsId, String(details.id))
         this.bodylessPosts.delete(key)
         // Electron omits uploadData for a null request body. A present entry can
@@ -354,6 +362,9 @@ export class ElectronNetworkCaptureAdapter {
     const webContentsId = normalizeWebContentsId(details.webContentsId)
     const requestId = normalizeRequestId(details.id)
     if (webContentsId === null || !requestId) return
+    if (details.resourceType === 'mainFrame') {
+      this.options.onRequestActivity?.(webContentsId, details.id, details.method === 'GET' ? 'document-read' : 'document-write')
+    }
     const key = requestKey(webContentsId, requestId)
     const pending = this.pendingEvents.get(key)
     this.pendingEvents.delete(key)
@@ -395,6 +406,7 @@ export class ElectronNetworkCaptureAdapter {
     const webContentsId = normalizeWebContentsId(details.webContentsId)
     if (!requestId) return
     if (webContentsId !== null) {
+      this.options.onRequestActivity?.(webContentsId, details.id, 'done')
       const key = requestKey(webContentsId, requestId)
       this.bodylessPosts.delete(key)
       const pending = this.pendingEvents.get(key)

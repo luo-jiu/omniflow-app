@@ -458,8 +458,10 @@ describe('state.capacity-ttl-dedupe', () => {
     now = 101
     store.setCaptureMode(binding.tabId, 'off')
     expect(store.sweepExpired()).toEqual([])
+    expect(store.hasResources(binding.tabId)).toBe(true)
     expect(store.getOwnedResource(binding.tabId, track.id)?.resourceKey).toBe('mse-stream:video')
     expect(store.removeMseTrack(binding.tabId, 'mse-stream:video')).toMatchObject({ resourceIds: [track.id] })
+    expect(store.hasResources(binding.tabId)).toBe(false)
   })
 
   it('matches upstream overflow reset and removes expired entries on explicit maintenance', () => {
@@ -488,6 +490,7 @@ describe('state.capacity-ttl-dedupe', () => {
       resources: [],
     })
     expect(releasedContexts).toEqual(['context-1', 'context-2', 'context-overflow'])
+    expect(store.hasResources(binding.tabId)).toBe(false)
 
     expect(store.recordNetworkResource({
       binding,
@@ -495,7 +498,9 @@ describe('state.capacity-ttl-dedupe', () => {
       metadata: NETWORK_RESOURCE,
     }).decision).toBe('accepted')
     now = 1_100
+    expect(store.hasResources(binding.tabId)).toBe(true)
     expect(store.sweepExpired()).toHaveLength(1)
+    expect(store.hasResources(binding.tabId)).toBe(false)
     expect(getActiveSnapshot(store, binding.tabId).resources).toEqual([])
     expect(releasedContexts.at(-1)).toBe('context-expiring')
   })

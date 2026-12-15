@@ -46,6 +46,7 @@ export type RegisterEmbeddedBrowserCaptureViewInput = {
 }
 
 export type EmbeddedBrowserCaptureRuntimeOptions = {
+  onRequestActivity?: ElectronNetworkCaptureAdapterOptions['onRequestActivity']
   captureSettings?: CompiledOmniFlowCaptureSettings
   createDocumentToken?: () => string
   emitChange: (change: ResourceStateChange) => void
@@ -110,6 +111,7 @@ export class EmbeddedBrowserCaptureRuntime {
     })
 
     this.networkAdapter = new ElectronNetworkCaptureAdapter({
+      onRequestActivity: options.onRequestActivity,
       captureSettings: options.captureSettings,
       emitChange: options.emitChange,
       maxPendingEvents: options.maxPendingEvents,
@@ -211,6 +213,11 @@ export class EmbeddedBrowserCaptureRuntime {
     if (!hasPageCapture(this.store.getCaptureMode(normalizedTabId))) return null
     return this.probeRegistrationsByTabId.get(normalizedTabId)?.adapter.prepareNextDocument()
       || null
+  }
+
+  hasCapture(tabId: string) {
+    // Stopping capture keeps the guest's request contexts and buffered tracks available for export.
+    return this.store.getCaptureMode(tabId) !== 'off' || this.store.hasResources(tabId)
   }
 
   getSnapshot(tabId: string): ResourceStateSnapshot | null {

@@ -848,6 +848,10 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     ipcRenderer.on('app:open-web-url', wrapped);
     return () => ipcRenderer.removeListener('app:open-web-url', wrapped);
   },
+  setMemorySaver: (settings: import('../src/shared/tab-memory-saver').BrowserMemorySaverSettings, visibleTabs: string[]) =>
+    ipcRenderer.invoke('embedded-browser:memory-saver:set', settings, visibleTabs),
+  getPagePrivateBytes: (tabId: string) =>
+    ipcRenderer.invoke('embedded-browser:page-private-bytes', tabId).catch(() => null),
   activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:activate-tab', tabId, host),
   acknowledgeDownloadHandoff: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download-handoff:acknowledge', downloadId),
   cancelDownload: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download:cancel', downloadId),

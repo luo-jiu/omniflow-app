@@ -54,6 +54,7 @@ export function applyBrowserPageState(tab: BrowserTab, payload: EmbeddedBrowserS
     iconSourceUrl: payload.iconSourceUrl ?? tab.iconSourceUrl,
     iconUrl: payload.iconUrl ?? tab.iconUrl,
     isLoading: payload.isLoading ?? tab.isLoading,
+    isDiscarded: payload.state ? payload.details === 'memory-release' : tab.isDiscarded,
     title: systemTitle ? '' : payload.title || tab.title,
     titleSource: systemTitle ? 'system' : payload.title ? 'page' : tab.titleSource,
     url,

@@ -8,6 +8,7 @@ import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from '@/features/emb
 import type { TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
 import { ToolWorkspaceOutlet } from '@/features/tool-workspace/retained-workspaces';
 import { subscribeToolWorkspaces, useToolSession } from '@/features/tool-workspace/retained-workspace-store';
+import { WorkspaceViewerInputProvider } from '@/features/workspace-tabs/viewer-input-scope';
 import BrowserTabRail, { type BrowserRailProps } from './BrowserTabRail';
 import BrowserBookmarkBar, { type BrowserBookmarkBarProps } from './BrowserBookmarkBar';
 import BrowserCredentialBars from '@/features/embedded-browser/passwords/components/BrowserCredentialBars';
@@ -94,7 +95,11 @@ export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, li
         </ContentToolbar>}
         <ToolWorkspaceOutlet session={toolSession} visible={showProcessing}
           rootNodeId={rootNodeId} selectedTreeNode={null} onRefreshDirectory={onRefreshDirectory} />
-        {tab?.kind === 'history' ? null : tab?.kind === 'settings' ? settings : showProcessing ? null : <>
+        {tab?.kind === 'history' ? null : tab?.kind === 'settings' ? (
+          <WorkspaceViewerInputProvider window={target} windowId={windowId} focused>
+            {settings}
+          </WorkspaceViewerInputProvider>
+        ) : showProcessing ? null : <>
           <BrowserNavigationBar tab={tab} input={input} onInput={setInput} onEditingChange={onEditingChange}
             siteInfo={tab?.url && <BrowserSiteInfoButton tabId={tab.id} url={tab.url} title={getBrowserContentTitle(tab)}
               host={host} onSettings={(section, cookieUrl) => onSettings(section ?? null, cookieUrl)} />}

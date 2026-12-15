@@ -367,6 +367,16 @@ async function enterBrowser(wc) {
   if (!await visible(wc, '.browser-tabs-list')) await click(wc, 'button[title="Open browser"],button[title="打开内置浏览器"]');
   await until('browser tabs in this library', () => visible(wc, '.browser-tabs-list'));
 }
+async function switchLibrary(wc, id) {
+  assert.ok(id === 602 || id === 603);
+  const name = id === 602 ? 'Fixture Win' : 'Fixture Other';
+  await js(wc, 'location.hash="/libraries"');
+  const card = '[title="' + name + '"][tabindex]';
+  await until('library card ' + name, () => visible(wc, card));
+  await js(wc, 'document.querySelector(' + JSON.stringify(card) + ').dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+  await until('selected library route', () => js(wc, 'location.hash===' + JSON.stringify('#/libraries/' + id)));
+  await enterBrowser(wc);
+}
 async function thirdLibraryWindow(main) {
   await js(main.webContents, 'window.electronWindow.newWorkspace(603)');
   const peer = await until('third library in another workspace', () => BrowserWindow.getAllWindows().find(win =>
@@ -497,6 +507,9 @@ async function afterRestart(main) {
 async function run() {
   const main = await openApp();
   const wc = main.webContents;
+  if (phase === 'memory-saver') {
+    return require('./memory-saver.cjs')({ wc, origin, guestAt, navigate, click, until, js, mark, metrics, switchLibrary });
+  }
   if (phase === 'recovery') {
     await openHistory(wc);
     await until('read failure action', () => visible(wc,'.history-list [role=alert] button'));
@@ -585,7 +598,7 @@ async function run() {
     main, origin, phase, directory, js, key, until, nativeClick, sendNativeClick, navigate, detach, guestAt, mark, metrics,
   });
   if (phase.startsWith('scope-')) return require('./library-scope.cjs').run({
-    main, phase, origin, enterBrowser, thirdLibraryWindow, js, click, visible, fill, until, key, navigate,
+    main, phase, origin, switchLibrary, thirdLibraryWindow, js, click, visible, fill, until, key, navigate,
     historyList, openHistory, clearRange, mark,
   });
   if (phase === 'restart') return afterRestart(main);

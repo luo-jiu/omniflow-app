@@ -502,6 +502,10 @@ export class ResourceStateStore {
     return this.getTab(tabId)?.captureMode ?? 'off'
   }
 
+  hasResources(tabId: string): boolean {
+    return !!this.getTab(tabId)?.resources.size
+  }
+
   setCaptureMode(tabId: string, captureMode: CaptureMode): ResourceStateModeChange | null {
     const state = this.getTab(tabId)
     const normalizedMode = normalizeCaptureMode(captureMode)

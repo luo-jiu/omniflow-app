@@ -666,6 +666,14 @@ export const ContentToolbar = styled.div`
     object-fit: contain;
   }
 
+  .browser-tab-btn[data-discarded] .browser-tab-favicon {
+    transform: scale(0.72);
+    opacity: 0.75;
+    outline: 1px dashed var(--app-text-secondary);
+    outline-offset: 2px;
+    border-radius: 50%;
+  }
+
   .browser-tab-favicon.favicon-fallback,
   .browser-tab-loading {
     display: inline-flex;

@@ -480,6 +480,44 @@ describe('EmbeddedBrowserCaptureRuntime', () => {
     runtime.dispose()
   })
 
+  it('protects the guest after capture stops until its network records and buffered tracks are cleared', () => {
+    const webRequest = new FakeWebRequest()
+    const runtime = new EmbeddedBrowserCaptureRuntime({
+      emitChange: () => {},
+      fetch: async () => new Response('fixture'),
+      webRequest,
+    })
+    const tabId = 'tab-memory'
+    const view = new FakeWebContents(51, 'https://studio.test/watch')
+    runtime.registerView({ tabId, webContents: view })
+    expect(runtime.hasCapture(tabId)).toBe(false)
+
+    runtime.setCaptureMode(tabId, 'network')
+    expect(runtime.hasCapture(tabId)).toBe(true)
+    const url = 'https://studio.test/video.mp4'
+    webRequest.sendHeaders?.(sendDetails(1, 51, url))
+    webRequest.responseStarted?.(responseDetails(1, 51, url))
+    runtime.setCaptureMode(tabId, 'off')
+    expect(runtime.getSnapshot(tabId)).toMatchObject({ captureMode: 'off', resources: [{ url }] })
+    expect(runtime.hasCapture(tabId)).toBe(true)
+    runtime.clearResources(tabId)
+    expect(runtime.hasCapture(tabId)).toBe(false)
+
+    runtime.setCaptureMode(tabId, 'buffered')
+    const { consolePrefix } = runtime.bindProbeDocument(tabId)!
+    const resourceKey = 'mse-stream:one'
+    view.emitConsole(consolePrefix + JSON.stringify({
+      resourceKey, resourceType: 'mse-stream', url: 'blob:https://studio.test/track', mimeType: 'video/mp4',
+    }))
+    runtime.setCaptureMode(tabId, 'off')
+    runtime.clearResources(tabId)
+    expect(runtime.getMseTrack(tabId, resourceKey)).not.toBeNull()
+    expect(runtime.hasCapture(tabId)).toBe(true)
+    runtime.removeMseTrack(tabId, resourceKey)
+    expect(runtime.hasCapture(tabId)).toBe(false)
+    runtime.dispose()
+  })
+
   it('records buffered tracks without network or search, preserves them across ordinary clears, and removes stopped tracks on request', () => {
     const webRequest = new FakeWebRequest()
     const runtime = new EmbeddedBrowserCaptureRuntime({

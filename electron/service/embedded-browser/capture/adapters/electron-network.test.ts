@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { withFaviconPageRequest } from '../../favicon-page-requests'
 import { NetworkContextVault } from '../state/network-context-vault'
@@ -78,6 +78,7 @@ function responseDetails(id: number, url: string): ResponseDetails {
 
 function createHarness() {
   const changes: ResourceStateChange[] = []
+  const onRequestActivity = vi.fn()
   const pageUrls = new Map([[41, 'https://page.example/watch/one']])
   let contextIndex = 0
   let resourceIndex = 0
@@ -96,6 +97,7 @@ function createHarness() {
   store.setCaptureMode('tab-1', 'network')
   const webRequest = new FakeWebRequest()
   const adapter = new ElectronNetworkCaptureAdapter({
+    onRequestActivity,
     emitChange: change => changes.push(change),
     resolveBindingByWebContentsId: webContentsId => (
       webContentsId === 41 ? store.getCaptureBinding('tab-1') : null
@@ -107,6 +109,7 @@ function createHarness() {
   })
   return {
     adapter,
+    onRequestActivity,
     changes,
     initialBinding: registration.binding,
     pageUrls,
@@ -115,6 +118,28 @@ function createHarness() {
     webRequest,
   }
 }
+
+it('classifies navigation and writes for idle protection even with capture off, without forwarding payloads', () => {
+  const { store, webRequest, onRequestActivity, adapter } = createHarness()
+  store.setCaptureMode('tab-1', 'off')
+  const destination = 'https://example.test/path?token=sensitive'
+  const resume = vi.fn()
+  webRequest.beforeSend!({ ...sendDetails(1, destination), resourceType: 'mainFrame' }, resume)
+  expect(onRequestActivity).not.toHaveBeenCalled()
+  webRequest.responseStarted!({ ...responseDetails(1, destination), resourceType: 'mainFrame' })
+  webRequest.completed!({ id: 1, webContentsId: 41 })
+  webRequest.beforeSend!({ ...sendDetails(2, destination), method: 'PUT', uploadData: ['body'] }, resume)
+  webRequest.errorOccurred!({ id: 2, webContentsId: 41 })
+  webRequest.beforeSend!({ ...sendDetails(3, destination), resourceType: 'mainFrame', method: 'POST' }, resume)
+  webRequest.beforeRedirect!({ id: 3, webContentsId: 41 })
+  expect(resume).toHaveBeenCalledTimes(3)
+  expect(onRequestActivity.mock.calls).toEqual([
+    [41, 1, 'document-read'], [41, 1, 'done'],
+    [41, 2, 'write'], [41, 2, 'done'],
+    [41, 3, 'document-write'], [41, 3, 'done'],
+  ])
+  adapter.dispose()
+})
 
 describe('network.first-byte-long-response', () => {
   it('uses whole-file sizes for extension and MIME conditions and keeps unknown sizes', () => {

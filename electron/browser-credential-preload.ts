@@ -1,5 +1,6 @@
 // Sandboxed preload for third-party pages. All IPC stays in the isolated world.
 import { contextBridge, ipcRenderer } from 'electron'
+import { observeBrowserActivity } from './browser-memory-activity'
 import { observeBrowserMedia } from './browser-media-player'
 import { observeSiteTrackActions } from './browser-media-track-actions'
 import type { BrowserMediaCommand } from '../src/shared/browser-media'
@@ -9,6 +10,7 @@ import { observeServiceWorkerResources } from './browser-service-worker-timing'
 // Independent of resource capture. Only the isolated document can publish to
 // its owning WebContents; the site itself keeps its original system controls.
 if (process.isMainFrame && /^https?:$/.test(location.protocol)) {
+  observeBrowserActivity(ipcRenderer)
   try { contextBridge.executeInMainWorld({ func: observeSiteTrackActions }) } catch { /* Optional site queue controls. */ }
   let documentId = ''
   let player: ReturnType<typeof observeBrowserMedia> | undefined

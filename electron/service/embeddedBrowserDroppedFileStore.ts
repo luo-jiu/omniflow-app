@@ -32,6 +32,8 @@ export class EmbeddedBrowserDroppedFileStore {
       : DEFAULT_TTL_MS
   }
 
+  hasTab(tabId: string) { return this.entriesByTab.has(tabId) }
+
   retain(tabId: string, stagedPath: string, sizeBytes: number): void {
     const normalizedTabId = String(tabId || '').trim()
     const normalizedPath = String(stagedPath || '').trim()

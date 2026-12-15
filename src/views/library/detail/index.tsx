@@ -7,6 +7,7 @@ import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { DirectorySectionAction } from '@/features/file-explorer/components/directory-tree/DirectorySection';
 import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspace-file-transfer';
+import { useBrowserMemoryPolicy } from '@/features/embedded-browser/use-browser-memory-saver';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
@@ -307,6 +308,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         return current.map(tab => order.has(tab.id) ? moved[i++] : tab);
       });
     }, workspace.primaryContentRef);
+  useBrowserMemoryPolicy(browserWindows.layout, workspaceDisplayMode === 'browser');
   const { current: browserLayoutRef, change: changeBrowserLayout } = browserWindows;
   const activeBrowserTabId = browserWindows.layout.windows.main.activeId;
   const selectBrowserContent = React.useCallback((tabId: string, windowId = 'main') => {

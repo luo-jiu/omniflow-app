@@ -2,6 +2,7 @@ import React from 'react';
 import { useI18n } from '@/shared/i18n/react';
 import type { MessageKey } from '@/shared/i18n';
 import OutlineIcon from '@/components/ui/outline-icon';
+import BrowserPerformanceSettings from '@/features/embedded-browser/components/BrowserPerformanceSettings';
 import EmbeddedBrowserCookieSettings from '@/features/embedded-browser/cookies/components/EmbeddedBrowserCookieSettings';
 import EmbeddedBrowserPasswordSettings from '@/features/embedded-browser/passwords/components/EmbeddedBrowserPasswordSettings';
 import EmbeddedBrowserCaptureRuleSettings from '@/features/embedded-browser/resources/components/EmbeddedBrowserCaptureRuleSettings';
@@ -10,6 +11,7 @@ import EmbeddedBrowserExternalToolSettings from '@/features/embedded-browser/ext
 import { BrowserSettingsContent } from './layout-styles';
 
 const panels = {
+  performance: BrowserPerformanceSettings,
   'capture-rules': EmbeddedBrowserCaptureRuleSettings,
   'capture-temp-files': CaptureTempFileSettings,
   'external-tools': EmbeddedBrowserExternalToolSettings,
@@ -32,6 +34,7 @@ const groups: {
   {
     title: 'browser.settings.resourcesGroup',
     items: [
+      { section: 'performance', icon: <OutlineIcon name="tools" inheritColor />, title: 'browser-settings.performance.title', description: 'browser-settings.performance.description' },
       { section: 'capture-rules', icon: <OutlineIcon name="activity" inheritColor />, title: 'browser-settings.capture.title', description: 'browser.settings.capture.body' },
       { section: 'capture-temp-files', icon: <OutlineIcon name="database" inheritColor />, title: 'browser-settings.tempFiles.title', description: 'browser-settings.tempFiles.description' },
       { section: 'external-tools', icon: <OutlineIcon name="download" variant="rounded" inheritColor />, title: 'browser-settings.external.title', description: 'browser.settings.tools.body' },

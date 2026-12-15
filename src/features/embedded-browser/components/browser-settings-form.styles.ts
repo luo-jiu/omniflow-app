@@ -71,6 +71,14 @@ export const BrowserSettingsForm = styled.div`
   .settings-section-heading > :not(:first-child) { flex: none; }
   h2 + .settings-help { margin-top: 2px; }
   .settings-label { color: var(--app-text); font-weight: 500; font-size: 13px; line-height: 1.45; }
+  .memory-saver-site {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+  .memory-saver-site input { min-width: 0; }
   .settings-body { margin-top: 12px; }
   .settings-load-state {
     display: flex;
@@ -86,6 +94,7 @@ export const BrowserSettingsForm = styled.div`
   .semi-input, .semi-input-textarea { font-size: 13px; }
   textarea { ${workspaceScrollbarStyles} }
   @container browser-settings-form (max-width: 520px) {
+    .memory-saver-mode { flex-direction: column; }
     .settings-toolbar { align-items: flex-start; gap: 8px; }
     .settings-title-group { gap: 6px; }
     .settings-sections { margin-top: 14px; }

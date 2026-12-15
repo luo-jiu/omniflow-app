@@ -33,6 +33,40 @@ describe('EmbeddedBrowser main IPC', () => {
     electronMock.handlers.clear()
   })
 
+  it('only accepts memory policy and visible tab ids from the workspace main frame', () => {
+    const setMemorySaver = vi.fn()
+    const guest = { mainFrame: {} }
+    registerEmbeddedBrowserMainIpcHandlers({
+      ...access, setMemorySaver,
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const configure = electronMock.handlers.get('embedded-browser:memory-saver:set')!
+    const policy = { mode: 'moderate', keepActiveSites: ['example.org'] }
+    expect(() => configure({ sender, senderFrame: {} }, policy, [])).toThrow()
+    expect(() => configure({ sender: guest, senderFrame: guest.mainFrame }, policy, [])).toThrow()
+    expect(setMemorySaver).not.toHaveBeenCalled()
+    configure(ownerEvent, policy, ['visible'])
+    expect(setMemorySaver).toHaveBeenCalledWith(sender, policy, ['visible'])
+  })
+
+  it('reads page memory only for a trusted workspace main frame and its own tab', async () => {
+    const other = { mainFrame: {} }
+    const guest = { mainFrame: {} }
+    const getPagePrivateBytes = vi.fn().mockResolvedValue(2048)
+    registerEmbeddedBrowserMainIpcHandlers({
+      getPagePrivateBytes,
+      getOwner: (contents: unknown) => contents === sender || contents === other ? contents : null,
+      ownsTab: (contents: unknown, id: string) => contents === sender && id === 'tab',
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const read = electronMock.handlers.get('embedded-browser:page-private-bytes')!
+    expect(() => read({ sender: guest, senderFrame: guest.mainFrame }, 'tab')).toThrow()
+    expect(() => read({ sender, senderFrame: {} }, 'tab')).toThrow()
+    expect(() => read({ sender: other, senderFrame: other.mainFrame }, 'tab')).toThrow()
+    expect(() => read(ownerEvent, 'unowned')).toThrow()
+    expect(getPagePrivateBytes).not.toHaveBeenCalled()
+    await expect(read(ownerEvent, 'tab', 123)).resolves.toBe(2048)
+    expect(getPagePrivateBytes.mock.calls).toEqual([[sender, 'tab']])
+  })
+
   it('only routes a workspace main frame to its own pages and forwards the local surface identity', async () => {
     const other = { mainFrame: {} }
     const activateTab = vi.fn()
