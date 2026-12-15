@@ -27,6 +27,7 @@ import {
   pickChromeBookmarkImportFile,
 } from '@/features/embedded-browser/bookmarks/import/chrome-bookmark-import';
 import { getAppPopupContainer } from '@/utils/popup-container';
+import { FileMemorySaverSetting } from '@/features/tab-memory-saver/MemorySaverSelect';
 import BrowserFileMappingsPage from '@/views/browser-file-mappings';
 import StorageSettings from '@/views/storage-settings';
 import TagManagement from '@/views/tag-management';
@@ -296,6 +297,7 @@ const SettingsWorkspace: React.FC<SystemWorkspaceViewProps> = ({
       <section data-settings-section="general" aria-labelledby="settings-general-title">
       <h2 className="settings-section-title" id="settings-general-title">{t('shell.settings.general')}</h2>
       <AppLanguageSetting getPopupContainer={getAppPopupContainer} />
+      <FileMemorySaverSetting />
       </section>
 
       <section data-settings-section="personalization" aria-labelledby="settings-personalization-title">

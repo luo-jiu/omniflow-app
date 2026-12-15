@@ -48,6 +48,7 @@ import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/servi
 import {
   FLOATING_VIDEO_RETENTION_PIP_MASK,
   FLOATING_VIDEO_RETENTION_PLAYING_MASK,
+  FLOATING_VIDEO_RETENTION_SESSION_MASK,
   readOwnedFloatingVideoRetentionPinMask,
 } from '@/features/file-viewer/services/floating-video-retention';
 import { isLibraryWorkspaceRoute } from '@/features/file-viewer/utils/media-route';
@@ -303,6 +304,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoMountTokenRef = useRef<number | null>(null);
   const activeRef = useRef(active);
+  const cropping = useRef(false);
+  cropping.current = cropMode || cropApplying;
   const activeIndexRef = useRef<number | null>(activeIndex);
   const loadedGalleryScopeRef = useRef<string | null>(null);
   const gridCardWidthRef = useRef(gridCardWidth);
@@ -439,14 +442,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     resume: () => undefined,
     estimateSnapshotBytes: () => GALLERY_VIEWER_SESSION_ESTIMATED_BYTES,
     getPinReasons: () => {
-      const reasons: Array<'active' | 'playing' | 'pip'> = [];
+      const reasons: Array<'active' | 'playing' | 'pip' | 'busy'> = [];
+      if (cropping.current) reasons.push('busy');
       if (activeRef.current) reasons.push('active');
       const pinMask = readOwnedFloatingVideoRetentionPinMask(
         floatingVideoService.getState(),
         tabId,
         libraryId,
       );
-      if (pinMask & FLOATING_VIDEO_RETENTION_PLAYING_MASK) reasons.push('playing');
+      const video = videoRef.current;
+      if ((pinMask & FLOATING_VIDEO_RETENTION_PLAYING_MASK) || (video && !video.paused && !video.ended)) reasons.push('playing');
+      if (pinMask & FLOATING_VIDEO_RETENTION_SESSION_MASK) reasons.push('busy');
       if (pinMask & FLOATING_VIDEO_RETENTION_PIP_MASK) reasons.push('pip');
       return reasons;
     },
@@ -464,6 +470,9 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     tabId,
     viewerKind: 'gallery',
   });
+  useEffect(() => {
+    notifyRetentionChanged();
+  }, [cropMode, cropApplying, videoState.isPlaying, notifyRetentionChanged]);
 
   const preserveGridAnchorForZoom = useCallback(() => {
     markInteracted();

@@ -32,6 +32,7 @@
   "viewer.dispatcher.fallback": "The selected viewer is unavailable. The built-in viewer is open. Your saved selection and reading state are kept.",
   "viewer.dispatcher.localFailed": "Could not preview the local file. It may be missing, unreadable, unsupported, or larger than 32 MiB.",
   "viewer.dispatcher.openOriginal": "Open original file",
+  "viewer.dispatcher.refreshLinkFailed": "Couldn’t refresh the file link.",
   "viewer.dispatcher.retry": "Retry viewer",
   "viewer.dispatcher.setDefault": "Set as default for this file type",
   "viewer.dispatcher.settings": "Viewer settings",

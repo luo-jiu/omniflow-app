@@ -19,6 +19,10 @@ export function updateExistingFileViewerTabResource(
   if (targetIndex < 0) return null;
   const targetTab = tabs[targetIndex];
   if (targetTab.nodeId !== update.expectedNodeId) return null;
+  const source = update.expectedSource;
+  if (source && (source.libraryId !== targetTab.libraryId || source.fileUrl !== targetTab.fileUrl
+    || source.contentRevision !== targetTab.contentRevision || source.videoMediaNodeId !== targetTab.videoMediaNodeId
+    || source.reloadToken !== targetTab.reloadToken)) return null;
   const updatedTab: FileViewerTab = {
     ...targetTab,
     fileUrl: normalizedUrl,

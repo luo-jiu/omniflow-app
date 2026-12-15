@@ -32,6 +32,7 @@
   "viewer.dispatcher.fallback": "所选查看器不可用，已回退到内置查看器；原选择与恢复状态保留。",
   "viewer.dispatcher.localFailed": "无法预览本机文件：文件不存在、不可读、格式不支持或超过 32 MiB。",
   "viewer.dispatcher.openOriginal": "访问原始文件",
+  "viewer.dispatcher.refreshLinkFailed": "无法更新文件链接。",
   "viewer.dispatcher.retry": "重试查看器",
   "viewer.dispatcher.setDefault": "设为此类文件默认",
   "viewer.dispatcher.settings": "查看器设置",

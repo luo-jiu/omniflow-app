@@ -113,6 +113,8 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const imageNaturalRef = useRef({ width: 0, height: 0 });
   const activeRef = useRef(active);
+  const cropping = useRef(false);
+  cropping.current = cropMode || cropApplying;
   const loadedResourceUrlRef = useRef('');
   const offsetRef = useRef<Point>({ x: 0, y: 0 });
   const pendingSessionRestoreRef = useRef<{
@@ -205,10 +207,15 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     suspend: () => undefined,
     resume: () => undefined,
     estimateSnapshotBytes: () => IMAGE_VIEWER_SESSION_ESTIMATED_BYTES,
-    getPinReasons: () => (activeRef.current ? ['active'] : []),
+    estimateHotCostUnits: () => {
+      const { width, height } = imageNaturalRef.current;
+      // Decoding is driven by pixel count, not the size of the compressed file.
+      return Math.max(2, Math.ceil(width * height / (4 * 1024 * 1024)));
+    },
+    getPinReasons: () => activeRef.current ? ['active'] : cropping.current ? ['busy'] : [],
   }), [captureImageSnapshot, restoreImageSnapshot]);
 
-  useViewerSession({
+  const { notifyRetentionChanged } = useViewerSession({
     accountScope,
     active,
     adapter: sessionAdapter,
@@ -220,6 +227,9 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     tabId,
     viewerKind: 'image',
   });
+  useEffect(() => {
+    notifyRetentionChanged();
+  }, [cropMode, cropApplying, naturalSize, notifyRetentionChanged]);
 
   const resetView = useCallback(() => {
     pendingSessionRestoreRef.current = null;
@@ -240,13 +250,14 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     restorePendingSnapshot();
   }, [restorePendingSnapshot, url]);
 
-  // 切换图片时清空上一张图的尺寸和拖拽状态，避免“旧尺寸残留”
-  useEffect(() => {
+  // Reset before a cached image's load event. A passive reset can erase its
+  // natural size, making the new view impossible to snapshot or release.
+  React.useLayoutEffect(() => {
     loadedResourceUrlRef.current = '';
     if (pendingSessionRestoreRef.current?.resourceUrl !== url) {
       pendingSessionRestoreRef.current = null;
     }
-    setNaturalSize({ width: 0, height: 0 });
+    setNaturalSize(previous => previous.width || previous.height ? { width: 0, height: 0 } : previous);
     resetTransformState();
     imageNaturalRef.current = { width: 0, height: 0 };
   }, [resetTransformState, url]);

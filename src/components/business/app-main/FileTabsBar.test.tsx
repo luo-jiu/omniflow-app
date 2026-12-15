@@ -106,11 +106,11 @@ it('updates a renamed label tab in place and uses the same swatch in the overflo
   const runFrames = () => act(() => frameCallbacks.splice(0).forEach(callback => callback(0)));
 
   try {
-    expect(tab(labelId).props.title).toBe('红色');
+    expect(tab(labelId).props['aria-label']).toBe('红色');
     expect(swatch(tab(labelId), '#FF5E63').map(node => node.props.style)).toEqual([
       expect.objectContaining({ width: 12, height: 12 }),
     ]);
-    expect(tab(settings.id).findAllByProps({ title: '系统' }).length).toBeGreaterThan(0);
+    expect(tab(settings.id).findAllByProps({ title: '系统' })).toHaveLength(0);
     runFrames();
     expect(scrollTo).toHaveBeenLastCalledWith({ left: 70, behavior: 'smooth' });
 
@@ -119,7 +119,7 @@ it('updates a renamed label tab in place and uses the same swatch in the overflo
     act(() => view.update(render(longTitle, '#3885DB')));
     runFrames();
     expect(scrollTo).toHaveBeenLastCalledWith({ left: 92, behavior: 'smooth' });
-    expect(tab(labelId).props.title).toBe(longTitle);
+    expect(tab(labelId).props['aria-label']).toBe(longTitle);
     expect(swatch(tab(labelId), '#FF5E63')).toHaveLength(0);
     expect(swatch(tab(labelId), '#3885DB')).toHaveLength(1);
 
@@ -137,7 +137,7 @@ it('updates a renamed label tab in place and uses the same swatch in the overflo
     expect(close().props.disabled).toBe(true);
 
     act(() => view.update(render('橙色', '#FF9F45')));
-    expect(tab(labelId).props.title).toBe('橙色');
+    expect(tab(labelId).props['aria-label']).toBe('橙色');
     expect(close().props.disabled).toBe(false);
     expect(swatch(tab(labelId), '#FF9F45')).toHaveLength(1);
     expect(swatch(tab(labelId), '#3885DB')).toHaveLength(0);

@@ -104,10 +104,22 @@ export function releaseGlobalVideoElement(key: string, mountToken?: number) {
   videoRecords.delete(key);
 }
 
-export function releaseGlobalVideoElementsForTab(tabId: string) {
+function videoKeysForTab(tabId: string) {
   const tabVideoKey = `video:${tabId}`;
   const galleryVideoPrefix = `gallery-video:${tabId}:`;
-  [...videoRecords.keys()]
-    .filter(key => key === tabVideoKey || key.startsWith(galleryVideoPrefix))
-    .forEach(key => releaseGlobalVideoElement(key));
+  return [...videoRecords.keys()].filter(key => key === tabVideoKey || key.startsWith(galleryVideoPrefix));
+}
+
+export function releaseGlobalVideoElementsForTab(tabId: string) {
+  videoKeysForTab(tabId).forEach(key => releaseGlobalVideoElement(key));
+}
+
+export function idleParkedVideoKeys(tabId: string) {
+  if (!parkingHost) return [];
+  return videoKeysForTab(tabId).filter(key => {
+    const element = videoRecords.get(key)?.element;
+    if (!element || element.parentElement !== parkingHost || !element.paused || element.seeking) return false;
+    // A gallery snapshot has no video timeline. Keep an unfinished position.
+    return !key.startsWith('gallery-video:') || !element.currentTime || element.ended;
+  });
 }

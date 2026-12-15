@@ -11,7 +11,23 @@ function normalizeTabId(tabId: string): string {
  */
 export class ViewerHotAccessOrderOwner {
   private readonly accessOrders = new Map<string, number>();
+  private readonly hiddenSince = new Map<string, number>();
   private sequence = 0;
+
+  observe(tabIds: string[], visible: ReadonlySet<string>, now: number) {
+    this.retain(tabIds);
+    for (const id of tabIds) {
+      if (visible.has(id)) {
+        if (this.hiddenSince.delete(id) || !this.accessOrders.has(id)) this.touch(id);
+      } else if (!this.hiddenSince.has(id)) {
+        this.hiddenSince.set(id, now);
+      }
+    }
+  }
+
+  backgroundSince(tabId: string): number | undefined {
+    return this.hiddenSince.get(tabId);
+  }
 
   touch(tabId: string): number {
     const normalizedTabId = normalizeTabId(tabId);
@@ -22,6 +38,9 @@ export class ViewerHotAccessOrderOwner {
 
   retain(tabIds: string[]): void {
     const retained = new Set(tabIds.map(normalizeTabId));
+    for (const id of this.hiddenSince.keys()) {
+      if (!retained.has(id)) this.hiddenSince.delete(id);
+    }
     Array.from(this.accessOrders.keys()).forEach((tabId) => {
       if (!retained.has(tabId)) {
         this.accessOrders.delete(tabId);

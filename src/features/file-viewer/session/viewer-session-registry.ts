@@ -58,6 +58,7 @@ const VIEWER_SESSION_PIN_REASONS = new Set<ViewerSessionPinReason>([
   'dirty',
   'playing',
   'pip',
+  'busy',
 ]);
 
 function readLivePinProjection(registration: ViewerLiveRegistration): {
@@ -80,6 +81,7 @@ function readLivePinProjection(registration: ViewerLiveRegistration): {
         uniqueReasons.add(reason as ViewerSessionPinReason);
       });
       pinReasons = Array.from(uniqueReasons);
+      if (registration.adapter.transferBlockReason?.() && pinReasons.length === 0) pinReasons.push('busy');
     }
   } catch {
     projectionReliable = false;

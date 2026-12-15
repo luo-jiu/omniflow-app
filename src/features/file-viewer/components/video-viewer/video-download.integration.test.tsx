@@ -34,7 +34,7 @@ vi.mock('@/features/file-viewer/services/global-video-elements', () => ({
 vi.mock('@/features/file-viewer/services/floating-video.service', () => {
   const idle = { key: null };
   return { floatingVideoService: {
-    subscribe: () => () => undefined, getState: () => idle,
+    subscribe: () => () => undefined, getState: () => idle, retainsPlaybackSource: () => false,
     updatePresentation: vi.fn(), detachTrackActions: vi.fn(),
   } };
 });

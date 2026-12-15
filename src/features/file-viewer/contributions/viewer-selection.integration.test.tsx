@@ -57,6 +57,27 @@ function ReadingViewer(props: FileDispatcherProps) {
 function select(id: string) { renderer!.root.findByProps({ 'aria-label': '查看器打开方式' }).props.onChange({ target: { value: id } }); }
 afterEach(() => { act(() => renderer?.unmount()); disposers.splice(0).forEach(dispose => dispose()); viewerSessionRuntime.dispose(); renderer = undefined; });
 
+it('keeps the editor surface and header fade while a Markdown tab and its module load', async () => {
+  // Use a fresh React.lazy boundary even if another test has already opened text.
+  vi.resetModules();
+  const { default: ColdDispatcher } = await import('../components/file-dispatcher');
+  const tab: FileDispatcherProps = {
+    accountScope: 'user:900001', libraryId: 900007, nodeId: 900105, tabId: 'node:900105',
+    fileUrl: 'https://fixture.invalid/notes.md', fileName: 'notes.md', fileType: 'text',
+    contentRevision: null, loading: true,
+  };
+  const surface = { 'data-text-viewer': true, 'data-scroll-under-tabs': 'viewer' };
+  act(() => { renderer = TestRenderer.create(<ColdDispatcher {...tab} fileUrl={null} loading={false} />); });
+  expect(renderer!.root.findAllByProps(surface)).toHaveLength(0);
+  act(() => renderer!.update(<ColdDispatcher {...tab} />));
+  expect(renderer!.root.findByProps(surface).props['aria-busy']).toBe('true');
+  act(() => renderer!.update(<ColdDispatcher {...tab} loading={false} />));
+  expect(renderer!.root.findByProps({ role: 'status' }).props).toMatchObject(surface);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(renderer!.root.findByProps({ 'data-testid': 'core-view' }).children).toEqual(['Core text']);
+  expect(renderer!.root.findAllByProps({ role: 'status' })).toHaveLength(0);
+});
+
 it('loads the PDF reader on selection and keeps the workspace visible while its module arrives', async () => {
   let finishDownload!: () => void;
   loadPdfModule.mockReturnValueOnce(new Promise<void>(resolve => { finishDownload = resolve; }));
@@ -77,6 +98,7 @@ it('loads the PDF reader on selection and keeps the workspace visible while its 
     expect(pending).toContain('Fixture directory');
     expect(pending).not.toContain('Loading workspace');
     expect(renderer!.root.findByProps({ 'aria-busy': 'true' }).children).toEqual([]);
+    expect(renderer!.root.findAllByProps({ 'data-text-viewer': true })).toHaveLength(0);
   } finally {
     await act(async () => { finishDownload(); await vi.dynamicImportSettled(); });
   }
@@ -114,6 +136,8 @@ it('switches two matching viewers in one tab, isolates reading state and falls b
   await act(async () => owner.setFileUrl('https://fixture.invalid/sample.csv', 'sample.csv', 'text', 900099));
   expect(renderer!.root.findAllByProps({ 'data-testid': 'core-view' })).toHaveLength(1);
   await act(async () => select('example.a'));
+  expect(renderer!.root.findAllByProps({ 'data-text-viewer': true })).toHaveLength(0);
+  expect(renderer!.root.findByProps({ 'data-viewer-header': true }).findByType('select')).toBeTruthy();
   act(() => renderer!.root.findByProps({ 'data-testid': 'position' }).props.onClick());
   await act(async () => select('example.b'));
   expect(renderer!.root.findByProps({ 'data-testid': 'position' }).children).toEqual(['0']);

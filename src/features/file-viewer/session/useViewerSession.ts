@@ -1,5 +1,6 @@
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { ViewerContributionContext } from './viewer-contribution.context';
+import { ViewerParkingContext } from './viewer-parking';
 import { useContext, useCallback, useEffect, useMemo, useRef } from 'react';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { createViewerResourceKey } from './viewer-session-identity';
@@ -47,6 +48,7 @@ export function useViewerSession<TPayload>(
   options: UseViewerSessionOptions<TPayload>,
 ): ViewerSessionHandle<TPayload> {
   const viewerId = useContext(ViewerContributionContext);
+  const parking = useContext(ViewerParkingContext);
   const { window: inputWindow } = useWorkspaceViewerInput();
   const activeRef = useRef(options.active);
   const hasRestorableSnapshotRef = useRef(false);
@@ -118,12 +120,17 @@ export function useViewerSession<TPayload>(
     if (!liveKey) return;
 
     liveKeyRef.current = liveKey;
+    const binding = parking?.bind(identity.viewerKind, options.adapter);
+    const adapter = binding?.adapter ?? options.adapter;
     const unregister = viewerSessionRegistry.registerLiveInstance({
       key: liveKey,
       identity,
       schemaVersion: options.schemaVersion,
       contentRevision: options.contentRevision,
-      adapter: options.adapter,
+      adapter: {
+        ...adapter,
+        getPinReasons: () => restoreGate.getSettledSource() === null ? ['busy'] : adapter.getPinReasons(),
+      },
     });
     const snapshot = viewerSessionRegistry.readSnapshot<TPayload>(identity, {
       schemaVersion: options.schemaVersion,
@@ -131,7 +138,7 @@ export function useViewerSession<TPayload>(
     });
     if (snapshot) {
       try {
-        options.adapter.restore(snapshot.payload);
+        adapter.restore(snapshot.payload);
         hasRestorableSnapshotRef.current = true;
         restoreGate.settle('warm');
       } catch (error) {
@@ -169,7 +176,7 @@ export function useViewerSession<TPayload>(
           viewerSessionRegistry.writeSnapshot(coldSnapshot, {
             diagnosticType: 'restored',
           });
-          options.adapter.restore(coldSnapshot.payload);
+          adapter.restore(coldSnapshot.payload);
           hasRestorableSnapshotRef.current = true;
           restoreGate.settle('cold');
         } catch (error) {
@@ -186,6 +193,11 @@ export function useViewerSession<TPayload>(
       });
     }
 
+    if (restoreGate.getSettledSource() === null) {
+      void restoreGate.wait().then(() => {
+        if (liveKeyRef.current === liveKey) viewerSessionRegistry.notifyLiveRetentionChanged(liveKey);
+      });
+    }
     return () => {
       const shouldCaptureOnCleanup = restoreGate.getSettledSource() !== null;
       restoreGate.dispose();
@@ -196,6 +208,7 @@ export function useViewerSession<TPayload>(
       } catch (error) {
         runtimeLogger.warn('capture viewer session during cleanup failed', { error });
       } finally {
+        binding?.release();
         unregister();
         if (liveKeyRef.current === liveKey) {
           liveKeyRef.current = null;
@@ -208,6 +221,7 @@ export function useViewerSession<TPayload>(
   }, [
     capture,
     identity,
+    parking,
     options.adapter,
     options.coldRestoreReady,
     options.contentRevision,

@@ -3,6 +3,7 @@ import type { FloatingVideoState } from './floating-video.service';
 import {
   FLOATING_VIDEO_RETENTION_PIP_MASK,
   FLOATING_VIDEO_RETENTION_PLAYING_MASK,
+  FLOATING_VIDEO_RETENTION_SESSION_MASK,
   readOwnedFloatingVideoRetentionPinMask,
 } from './floating-video-retention';
 
@@ -41,7 +42,7 @@ describe('floating video retention projection', () => {
     },
   );
 
-  it('combines playing and PiP while ignoring the ordinary app floating host', () => {
+  it('protects paused media sessions and combines playing and PiP', () => {
     expect(readOwnedFloatingVideoRetentionPinMask(state({
       hostMode: 'document-pip',
       isPlaying: true,
@@ -50,6 +51,9 @@ describe('floating video retention projection', () => {
     );
     expect(readOwnedFloatingVideoRetentionPinMask(state({
       hostMode: 'app-floating',
-    }), 'tab-1', 1)).toBe(0);
+    }), 'tab-1', 1)).toBe(FLOATING_VIDEO_RETENTION_SESSION_MASK);
+    expect(readOwnedFloatingVideoRetentionPinMask(state({ hasStarted: true }), 'tab-1', 1))
+      .toBe(FLOATING_VIDEO_RETENTION_SESSION_MASK);
+    expect(readOwnedFloatingVideoRetentionPinMask(state(), 'tab-1', 1)).toBe(0);
   });
 });

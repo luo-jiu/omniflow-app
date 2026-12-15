@@ -34,6 +34,7 @@ export function useVideoSubtitles({ owner, url, currentTime, subtitleSources }: 
   const { setSubtitleFontSize, setSubtitleBottomOffset, loadLibrarySubtitle, librarySubtitleSources } = text;
   const [restoredSource, setRestoredSource] = useState<FileViewerSubtitleSource | null>(null);
   const [missingSourceId, setMissingSourceId] = useState<number | null>(null);
+  const [pendingLocalRead, setPendingLocalRead] = useState<symbol | null>(null);
   const session = useMemo(() => ({
     owner, url, sourceTouched: false, initialSourceLoaded: false, storedSource: false, warm: null as VideoViewerSessionSnapshot | null,
     touched: new Set<AppearanceKey>(), pending: {} as VideoSubtitlePreferencePatch,
@@ -48,6 +49,7 @@ export function useVideoSubtitles({ owner, url, currentTime, subtitleSources }: 
   useEffect(() => {
     setRestoredSource(null);
     setMissingSourceId(null);
+    setPendingLocalRead(null);
     setSubtitleFontSize(DEFAULT_SUBTITLE_FONT_SIZE);
     setSubtitleBottomOffset(DEFAULT_SUBTITLE_BOTTOM_OFFSET);
   }, [session, setSubtitleFontSize, setSubtitleBottomOffset]);
@@ -133,21 +135,32 @@ export function useVideoSubtitles({ owner, url, currentTime, subtitleSources }: 
   };
   const selectSubtitle = async (source: FileViewerSubtitleSource) => {
     session.sourceTouched = true;
+    setPendingLocalRead(null);
     const result = await loadLibrarySubtitle(source);
     if (result === 'loaded') save(owner, { sourceNodeId: source.nodeId });
   };
   const clearSubtitle = () => {
     session.sourceTouched = true;
+    setPendingLocalRead(null);
     text.clearSubtitle();
     save(owner, { sourceNodeId: null });
   };
-  const handleSubtitleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    if (event.target.files?.length) session.sourceTouched = true;
-    return text.handleSubtitleFileChange(event);
+  const handleSubtitleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    if (!event.target.files?.length) return;
+    session.sourceTouched = true;
+    const request = Symbol();
+    setPendingLocalRead(request);
+    try {
+      await text.handleSubtitleFileChange(event);
+    } finally {
+      setPendingLocalRead(current => current === request ? null : current);
+    }
   };
 
   return {
     ...text, restoreWarmSubtitles, commitSubtitleAppearance, handleSubtitleFileChange, clearSubtitle,
+    // A local selection cannot be restored from the library source ID in a snapshot.
+    hasLocalSubtitle: pendingLocalRead !== null || (text.subtitleCues.length > 0 && text.loadedSubtitleSourceId === null),
     librarySubtitleSources: useMemo(() => {
       const visible = librarySubtitleSources.filter(item => item.nodeId !== missingSourceId);
       if (!restoredSource) return visible;

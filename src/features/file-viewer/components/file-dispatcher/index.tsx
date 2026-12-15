@@ -26,7 +26,9 @@ import ViewerOptionsDialog from '../ViewerOptionsDialog';
 import { ViewerOptionsContext } from '../viewer-options.context';
 import type { FileDispatcherProps } from '../../contributions/viewer.types';
 const PdfViewer = lazyWorkspaceView(() => import('../pdf-viewer'));
-const TextViewer = lazyWorkspaceView(() => import('../text-viewer'));
+// Keep the editor surface and header fade in place before the lazy editor mounts.
+const textSurface = { 'data-text-viewer': true, 'data-scroll-under-tabs': 'viewer' };
+const TextViewer = lazyWorkspaceView(() => import('../text-viewer'), textSurface);
 
 const DispatcherWrapper = styled.div`
   position: relative;
@@ -100,7 +102,6 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
   videoPlaylist,
   videoAutoPlay = false,
   videoTransition,
-  loading,
   active = true,
   reloadToken = 0,
   contentRevision,
@@ -109,7 +110,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
   const { t } = useI18n();
   if (fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) return <LocalFilePreview
     source={fileUrl} tabId={tabId} active={active} reloadToken={reloadToken} />;
-  if (loading || !fileUrl) return null;
+  if (!fileUrl) return null;
 
   switch (fileType) {
     case 'image':
@@ -365,6 +366,12 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   const [failedChoice, setFailedChoice] = React.useState(false);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
   React.useEffect(() => { if (props.active === false) setOptionsOpen(false); }, [props.active]);
+  // No viewer, including a contributed one, may start with a stale signed URL.
+  if (props.loading && !props.fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) {
+    return <DispatcherWrapper aria-busy="true">
+      {props.fileType === 'text' && <div {...textSurface} aria-busy="true" />}
+    </DispatcherWrapper>;
+  }
   const choice = resolveViewerContribution(props, props.viewerId);
   const candidates = choice.candidates.map((viewer) => ({
     id: viewer.id,

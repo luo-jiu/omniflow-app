@@ -1,4 +1,5 @@
 import { getNumberFormatter } from '@/shared/i18n';
+import { decodeBase64 } from '@/service/request/text-resource-codec';
 import { useI18n } from '@/shared/i18n/react';
 import { useViewerTranslator } from '../useViewerTranslator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -374,10 +375,13 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     suspend: () => undefined,
     resume: () => undefined,
     estimateSnapshotBytes: () => PDF_VIEWER_SESSION_ESTIMATED_BYTES,
-    getPinReasons: () => (activeRef.current ? ['active'] : []),
+    getPinReasons: () => {
+      if (activeRef.current) return ['active'];
+      return fileActionInFlight.current ? ['busy'] : [];
+    },
   }), [capturePdfSnapshot, restorePdfSnapshot]);
 
-  const { capture: captureSessionSnapshot } = useViewerSession({
+  const { capture: captureSessionSnapshot, notifyRetentionChanged } = useViewerSession({
     accountScope,
     active,
     adapter: sessionAdapter,
@@ -410,16 +414,16 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
-      setStageMeasuredWidth(Math.round(entry.contentRect.width));
+      setStageMeasuredWidth(entry.contentRect.height > 0 ? Math.round(entry.contentRect.width) : 0);
     });
     observer.observe(stage);
-    setStageMeasuredWidth(Math.round(stage.clientWidth));
+    setStageMeasuredWidth(stage.clientHeight > 0 ? Math.round(stage.clientWidth) : 0);
 
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    if (stageMeasuredWidth <= 0) return;
+    if (!active || stageMeasuredWidth <= 0) return;
     if (stageRenderWidth <= 0) {
       setStageRenderWidth(stageMeasuredWidth);
       return;
@@ -428,7 +432,8 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
     const timer = window.setTimeout(() => {
       const stage = stageRef.current;
-      if (stage && numPagesRef.current > 0 && !pendingJumpPageRef.current) {
+      if (!activeRef.current || !stage || stage.clientHeight <= 0) return;
+      if (numPagesRef.current > 0 && !pendingJumpPageRef.current) {
         if (!pendingRestoreRef.current) {
           const anchorSnapshot = resolveViewportAnchor(
             stage,
@@ -462,7 +467,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
       setRestoreTick((prev) => prev + 1);
     }, RESIZE_RENDER_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [stageMeasuredWidth, stageRenderWidth]);
+  }, [active, stageMeasuredWidth, stageRenderWidth]);
 
   useEffect(() => {
     pageHeightByPageRef.current.clear();
@@ -473,7 +478,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   useEffect(() => {
     let active = true;
     const loadingTask = getDocument(url.startsWith('data:application/pdf;base64,')
-      ? { data: Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), char => char.charCodeAt(0)) }
+      ? { data: decodeBase64(url.slice(url.indexOf(',') + 1)) }
       : url);
 
     setLoadFailed(false);
@@ -616,6 +621,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
+        if (!activeRef.current || stage.clientHeight <= 0) return;
         hasScrollMutationRef.current = true;
         const nextScrollTop = Math.max(stage.scrollTop, 0);
         const maxScrollable = Math.max(stage.scrollHeight - stage.clientHeight, 0);
@@ -663,6 +669,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
       if (rafId) {
         window.cancelAnimationFrame(rafId);
       }
+      if (!activeRef.current || stage.clientHeight <= 0) return;
       const finalScrollTop = Math.max(stage.scrollTop, 0);
       const maxScrollable = Math.max(stage.scrollHeight - stage.clientHeight, 0);
       const finalScrollRatio = maxScrollable > 0
@@ -707,12 +714,12 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     setRestoreTick((prev) => prev + 1);
   }, [numPages]);
 
+  // Parked page shells all report zero offsets. Keep the intended anchor until layout resumes.
+  const stageReady = active && stageMeasuredWidth > 0 && stageRenderWidth > 0;
   useEffect(() => {
     const pendingJump = pendingJumpPageRef.current;
-    if (!pendingJump) return;
-
     const stage = stageRef.current;
-    if (!stage) return;
+    if (!pendingJump || !stageReady || !stage || stage.clientHeight <= 0) return;
 
     const targetPage = pendingJump.pageNumber;
     const targetShell = pageShellRefs.current.get(targetPage);
@@ -794,6 +801,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     persistViewerSnapshot,
     renderedPageNumbers,
     restoreTick,
+    stageReady,
     stageRenderWidth,
     zoom,
   ]);
@@ -801,7 +809,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   useEffect(() => {
     const pendingRestore = pendingRestoreRef.current;
     const stage = stageRef.current;
-    if (!pendingRestore || !stage) return;
+    if (!pendingRestore || !stageReady || !stage || stage.clientHeight <= 0) return;
 
     const maxScrollable = Math.max(stage.scrollHeight - stage.clientHeight, 0);
     const targetShell = pageShellRefs.current.get(pendingRestore.anchorPage);
@@ -866,6 +874,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     persistViewerSnapshot,
     renderedPageNumbers,
     restoreTick,
+    stageReady,
     stageRenderWidth,
     zoom,
   ]);
@@ -929,6 +938,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     } finally {
       fileActionInFlight.current = false;
       setFileAction(null);
+      notifyRetentionChanged();
     }
   };
 

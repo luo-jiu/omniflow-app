@@ -1,10 +1,9 @@
 # Viewer Session 状态架构
 
-更新时间：2026-12-01
+更新时间：2026-12-15
 适用范围：`src/components/business/app-main/`、`src/contexts/FileViewerContext.tsx`、`src/features/file-viewer/`、`src/features/archive-viewer/`、`src/features/workspace-resource-release/` 中与 viewer tab 保活、阅读现场、编辑草稿、缓存恢复和资源释放相关的代码。
 
-状态：阶段 0 到阶段 5 的核心链路已完成。全部 Warm-capable viewer 已迁移到公共 registry，有限 Hot 保活与 device Cold 跨重启恢复均已启用；10/30 个混合 viewer 的性能基线、Cold 真实重启样本和本轮 Electron 人工验收明确后补。
-
+状态：文件标签共用工作区渲染进程，支持有限 Hot 保活、Warm 快照和按类型启用的 device Cold 恢复。10 / 30 个混合查看器的测量见[验证矩阵](../frontend-validation-matrix.md)。本轮未验证 Cold 跨重启。
 
 在同一窗口调整页签顺序后，松手时将该窗口的文件相对顺序一次交回 FileViewerContext，沿用现有资料库页签恢复流程。其他窗口的文件保留各自在缓存中的位置。分屏只投影左右文件的顺序，窗口归属、配对和分割比例仅在当前工作区有效。撤销拖动保留此前的缓存顺序。
 
@@ -29,19 +28,11 @@ Viewer Session 治理需要同时解决以下问题：
 
 ## 2. 当前事实
 
-### 2.1 Tab 当前是全部实例保活
+### 2.1 文件标签与已挂载实例
 
-`AppMain` 会记录所有访问过且尚未关闭的文件 tab，并持续渲染对应 `FileDispatcher`。非活动 tab 只使用 `visibility: hidden` 和 `pointer-events: none` 隐藏。
+`FileViewerContext` 保存打开的标签，`AppMain` 用 `useRetainedViewers` 渲染可见和近期使用的实例。恢复工作区时按需挂载。休眠保留标签，切回时重建查看器。显式刷新继续由 `reloadToken` 控制。
 
-因此当前行为是：
-
-- 同一资料库内，访问过的 tab 一般不会因普通切换而卸载。
-- 保活集合没有数量、内存或资源成本上限。
-- 从缓存恢复资料库时，先只挂载 active tab；其他 tab 第一次重新激活时才创建 viewer。
-- `reloadToken` 变化会改变 `FileDispatcher` key，明确触发 active viewer remount。
-- 保活只能保存组件实例；组件内部不稳定 effect 仍可能在 rerender 时重置现场。
-
-保活容器必须维持已经挂载 tab 的稳定 DOM 顺序。active tab 切换不能为了记录最近使用而重排 `keepAliveTabIds`，否则 CodeMirror 等依赖 DOM 测量的 viewer 即使没有卸载，也可能在节点移动后丢失滚动现场；未来 Hot LRU 的访问时间必须与渲染顺序分离维护。
+`ViewerHotAccessOrderOwner` 单独维护访问顺序和进入后台的单调时间，不为 LRU 重排 DOM。`WorkspaceSurfaces` 把不可见面板移入隐藏容器前通过 `ViewerParking` 捕获几何现场，避免隐藏后的零尺寸覆盖阅读位置。
 
 ### 2.2 工作区缓存只保存 tab 事实
 
@@ -60,10 +51,10 @@ Viewer Session 治理需要同时解决以下问题：
 | Viewer | Hot 实例 | Warm 快照 | 远端进度 | 主要缺口 |
 | --- | --- | --- | --- | --- |
 | Image | 有 | 公共 registry：缩放、比例/绝对平移、旋转 | 无 | adapter/codec 已接入，并通过 Electron 真实图片样本验收 |
-| Audio | 有；播放由全局音频服务持有 | 无独立 UI 快照 | 无 | 播放资源和 viewer UI 生命周期未统一分类 |
+| Audio | 有，播放由全局音频服务持有 | 公共 registry，支持重建 UI | 无 | 播放或暂停的当前歌曲以及切歌请求受保护 |
 | Video | 有；视频元素由全局服务保活 | 公共 registry：播放进度投影、倍速、字幕开关/来源/样式、操作台 | `viewMeta` 播放进度 | 媒体 DOM 和 URL 始终由服务层拥有，不进入 snapshot |
 | PDF | 有 | 公共 registry：页码、缩放、滚动、比例、页锚点 | 设备 Cold | adapter/codec 已接入并通过 80 页 Electron 样本验收；跨重启自动化链路已启用，真实重启样本待验收 |
-| Text | 有 | 公共 registry：选区、顶部行、滚动、字号、缩进宽度、换行 | IndexedDB dirty draft | adapter/codec 与 DraftStore 已接入并通过 Electron 草稿恢复、冲突和保存并发验收；后端稳定 revision 尚未提供 |
+| Text | 有 | 公共 registry：选区、顶部行、源码与 Markdown 预览滚动、字号、缩进宽度、换行 | IndexedDB dirty draft | adapter/codec 与 DraftStore 已接入并通过 Electron 草稿恢复、冲突和保存并发验收；后端稳定 revision 尚未提供 |
 | Comic | 有 | 公共 registry：页锚点、滚动降级、阅读/单双页模式、缩放、页间距、翻页变换 | `viewMeta` 阅读进度 | 页列表和临时图片链接重新加载 |
 | Gallery | 有 | 公共 registry：详情节点、网格锚点 / 比例、图片变换 | 无 | adapter/codec 已接入；临时链接和 HEIC 预览不进入 snapshot |
 | ASMR | 有 | 公共 registry：稳定路径、选择、列表锚点/比例、播放节点和队列父目录 | `viewMeta` 仅承担集合元信息 | 目录列表、封面和临时音频链接重新加载；播放 owner 仍是全局音频服务 |
@@ -288,17 +279,21 @@ interface ViewerSessionSnapshot<TPayload> {
 
 ### 5.1 Hot：已挂载实例
 
-Hot 层保留完整 React/DOM/canvas 现场，目标规则：
+打开「设置 → 通用」选择文件标签的省内存模式。每个账号在本机独立保存。与[网页模式](../embedded-browser-settings.md#性能)共用档名和说明，独立配置。菜单只说明各档取舍。[闲置时长](../../src/shared/tab-memory-saver.ts)和[挂载预算](../../src/features/file-viewer/session/viewer-reclamation.ts)共同决定回收时机。
 
-- active tab 始终保留。
-- dirty 且尚未安全写入 DraftStore 的编辑器必须保留。
-- 正在播放或处于 PiP 的媒体由媒体服务 pin，不按普通 viewer 淘汰。
-- 其他 tab 按最近访问和成本预算保留。
-- 被淘汰前先同步 capture 最新 snapshot，再从 keep-alive 集合移除。
+| 模式 | 闲置等待 | 挂载数 / 成本单位上限 |
+| --- | ---: | ---: |
+| 关闭 | 不自动回收 | 不限 |
+| 适中 | 较长 | 12 / 24 |
+| 均衡（默认） | 居中 | 8 / 16 |
+| 最大限度 | 较短 | 4 / 8 |
 
-初始实现先支持 `light / medium / heavy` 三档成本，不把最终数字写死。完成真实内存基线后再确定桌面默认预算；至少需要覆盖长 PDF、漫画、图集和多个视频同时打开的场景。
-
-在所有 viewer 具备可靠 Warm 恢复前，不启用 Hot 淘汰。
+- 到期可休眠。数量或成本超预算时可提前回收最近最少使用的实例。成本来自静态档位和查看器动态估计，单位不等于字节。文件标签悬停显示多标签共享的渲染进程私有内存，不能相加。
+- 有可回收候选时最多每 30 秒检查一次系统内存。低内存时等待时间缩至十分之一，最少 30 秒。切换前后台、修改设置、保护条件或成本档位变化都会重新评估。关闭后停止自动回收，已休眠的标签仍按需唤醒。
+- 保护所有可见窗口和分屏、加载和恢复中的实例、未保存或正在恢复的草稿、编辑与传输任务、媒体服务仍持有的播放和暂停会话。没有可靠快照时继续保留实例，允许超预算。
+- [回收计划](../../src/features/file-viewer/session/hot-viewer-retention.ts)优先处理已到期的候选，再按最近最少使用顺序处理超预算的部分。每轮对每个候选最多尝试一次，捕获前复查保护条件。捕获失败的实例仍计入挂载数和成本，若仍超预算则继续尝试下一项。
+- 整批捕获结束后统一复核快照。后写入的快照可能挤出先前的 Warm 记录，失去恢复依据的实例继续挂载。只在卸载提交后清理空闲视频解码器。关闭标签、删除文件和退出账号沿用原有 owner。
+- 切回休眠标签时 `FileTabViewer` 发现节点的 S3 签名链接已到期或 15 秒内到期会重新请求。只有原标签和资源仍匹配才接受结果，刷新与主动切换资源优先。
 
 ### 5.2 Warm：进程内 snapshot
 
@@ -387,6 +382,8 @@ interface ViewerSessionAdapter<TPayload> {
 - 页面进入后台和应用退出前尽力 flush Cold；不能把这一时机当作唯一保存入口。
 - 恢复分为同步 state hydration 和异步布局定位两阶段。
 
+初始恢复未决时，`useViewerSession` 将实例标记为 `busy`。若查看器已移入隐藏容器，成功应用的 Warm 或设备 Cold 快照会更新 [ViewerParking](../../src/features/file-viewer/session/viewer-parking.ts) 缓存。回收和卸载都使用更新后的位置，避免把隐藏前的默认页码写回。面板重新显示后恢复实时捕获。视频、音频和 ASMR 播放器始终从各自的适配器读取当前状态。
+
 ### 6.4 滚动锚点
 
 列表、分页文档和虚拟化 viewer 的恢复顺序统一为：
@@ -409,6 +406,12 @@ PDF、Comic、Comic Archive 和 ASMR Archive 的现有 anchor 模型可作为公
 统一 session handle 应提供 generation 或 `isCurrent()` 判断。reload、资源切换和卸载后，旧请求不能把结果写回新 session。
 
 支持 `AbortSignal` 的请求应主动取消；不支持取消的请求至少在提交 state 前校验 generation。Gallery 当前已有 generation 防护，可作为迁移参考。
+
+[文本全文读取](../../src/service/request/read-text-resource.ts)通过[可取消的二进制读取](../desktop-platform-architecture.md#44-可取消的二进制读取)获取原始字节。每个工作区渲染进程最多同时处理 3 份远程全文，从发起 GET 到解码结束都占用名额。其余 URL 按顺序等待，避免预取后积压大段正文。Base64 长度达到 512 KiB 时最多并行使用 2 个临时 Worker，短文本直接解码。内联文本跳过网络队列。
+
+换源或卸载时，`AbortSignal` 会移除排队任务、中止在途 GET 或终止正在解码的 Worker。发出 GET 后最多等待 IPC 回复 65 秒，Worker 单独限时 60 秒。HTTP 206、截断或无效 UTF-8 都会导致读取失败，残缺正文不能成为编辑基线。
+
+[保存前的版本核对](../../src/features/file-viewer/components/text-viewer/text-viewer-save.ts)复用同一读取队列和取消机制。切到后台会保留核对任务。条件写入一旦提交，即使查看器随后卸载，也要等待写入结果。
 
 远端 `viewMeta` 进度同步必须采用 latest-wins：完成中的请求只能确认并清除自己发送的 pending 值；如果请求期间产生了新位置，必须保留并继续调度最新版。资源 generation 已变化时，旧请求即使完成也不能修改新资源的 base meta、in-flight 标记或重试计时器。
 
@@ -511,27 +514,12 @@ src/features/file-viewer/session/
 
 ### 阶段 4：启用有限 Hot 保活
 
-当前状态：快速核心版已启用。Hot retention planner、访问顺序 owner、live pin / cost 投影、安全淘汰事务和 `AppMain` 渲染应用均已接通；当前使用静态 policy 作为成本基线，并已让 Comic 按实际保留图片页数覆盖动态成本；性能基线与人工验收作为后续调优项保留。
+当前策略见 [5.1](#51-hot已挂载实例)。实现约束如下。
 
-- planner 按 `maxMountedCount + maxCostUnits` 双预算决策，LRU 只决定淘汰优先级，输出的 retained tab 始终保持原挂载顺序，不能因访问时间重排 DOM。
-- active、dirty、playing、PiP 和无 Warm 恢复能力的 viewer 必须受保护；受保护集合本身超预算时明确报告 pressure，不允许为了满足数字误杀 pin。
-- session policy 的 `light / medium / heavy` 权重继续作为 provisional fallback。adapter 契约已明确拆分 Warm `estimateSnapshotBytes()` 与 Hot `estimateHotCostUnits()`，非法或异常 Hot 投影会回退 policy，不能破坏 retention 计划。
-- Comic 首批接入动态 Hot cost：翻页模式维持 heavy 基线；滚动模式只按实际保留在 DOM 的图片页数分桶，从 4 单位逐级增加并封顶 8。PDF 已使用固定渲染窗口，Gallery 的隐藏图片 keep-alive 有固定上限，本轮不按文档总页数或卡片总数虚增成本。
-- `FileTabsBar` 的浏览器内存探针采到的是 renderer 总量或 JS heap 总量，不是单 tab 独占内存；它只能辅助做前后差分基线，不能直接作为 tab 淘汰成本。
-- `AppMain` 已用独立 `ViewerHotAccessOrderOwner` 记录 active tab 的单调访问序号，并在 tab 关闭后清理元数据；访问顺序不参与 DOM 排序，也不会写回 `FileViewerContext` 形成第二份 tab 事实。
-- registry 已能按需读取 live adapter 的 pin 投影并去重；adapter 抛错、返回非法 pin、尚未注册或 viewer kind 不匹配时一律标为不可安全淘汰。active pin 额外由 tab owner 投影，不能只依赖子组件 effect 的提交时序。
-- `AppMain` 已启用 enforcement，当前 provisional budget 为最多 8 个挂载实例、16 个成本单位；该数字是未经过 10/30 viewer 内存基线校准的保守默认值，后续可以只调整预算而不重写淘汰内核。
-- 每个计划淘汰项在移除渲染集合前都会重新读取 pin 并同步 capture。整批 capture 结束后还会再次确认每个 snapshot 仍可恢复，避免后续 capture 触发 Warm LRU 后挤掉本批较早的 snapshot；live 缺失、kind 不匹配、pin 投影异常、临时变成 pinned、capture 为空/抛错或批次末尾 snapshot 未留存都必须 fail closed。
-- Gallery、ASMR 和 Audio Archive 已按 `tabId + libraryId` 从全局媒体服务补投 playing/PiP pin；普通 Video 继续使用全局视频宿主状态，Text dirty draft 未安全落盘时继续 pin。
-- 快速核心版的淘汰正确性不依赖动态 cost/pin 主动通知：事务提交前始终同步读取最新状态。低频 retention revision 只负责让状态边沿更及时触发重新平衡，不改变 fail-closed 安全事务。
-- registry 已提供独立 retention revision 订阅：live adapter 注册、替换和卸载会推动 `AppMain` 重新评估；`useViewerSession` 向 viewer 暴露当前 mount generation 约束下的主动通知。Text Viewer 已按 `dirty && !draftPersisted` 的 pin 边沿通知；Gallery、Video 已按各自拥有的视频 playing / PiP bitmask 边沿通知；普通 ASMR 和 Audio Archive 已按各自拥有的全局音频 playing 边沿通知；Comic 已按 Hot cost 分桶边沿通知。媒体 ownership 投影统一校验 `tabId + libraryId` 并由纯函数单测覆盖，避免其他 tab 的媒体状态造成误 pin。连续输入、媒体 `timeupdate` 和同一 cost 分桶内的翻页/滚动都不会触发全局重算。
-- `useViewerSession` 会在初始恢复得出结论后，随 Viewer 后续 render 尝试建立第一份可恢复 snapshot；live viewer 首次形成与当前 schema/revision 匹配且仍留在 Warm 预算内的 snapshot 时，会额外推动一次 retention revision。这样首次淘汰因 `capture-empty` fail closed 的加载中 viewer 能在 ready 后自动重试；后续普通 capture 不重复推动全局规划。
-- 本轮按用户选择跳过 10/30 个混合 viewer 的内存基线和 Electron 人工验收；这些是预算调优与回归确认缺口，不再阻塞核心有限 Hot 保活启用。
-
-- 后续补充 viewer 成本基线测量，用实测结果校准当前 policy 基线、Comic 动态分桶和 8/16 预算。
-- 已引入按成本的 Hot LRU、pin 规则与 fail-closed capture 事务。
-- 自动化已覆盖淘汰决策与 capture 边界；恢复后 ready、媒体 handoff 和 dirty draft 的本轮 Electron 人工验收后补。
-- 后续确认打开大量 tab 后内存进入稳定区间；当前已经替换无限 keep-alive，不再以性能基线作为核心启用前置条件。
+- `light / medium / heavy` 基线为 1 / 2 / 4，单实例上限 8。漫画按实际保留页数、图片按解码像素、文本按内容规模估算。PDF 沿用固定渲染窗口。Warm 快照体积只参与缓存预算。
+- 注册、替换、卸载、首次出现可恢复快照和保护状态切换推动 retention revision。连续输入、媒体时间变化和同一档内的滚动不会逐帧重排。
+- 逐项捕获前检查代际、身份、类型和 pin。投影异常、空快照、捕获抛错、批内被 Warm LRU 挤出时跳过该项。初始恢复结束后重试。
+- 保护条件按标签和资料库关联到原播放器。未保存编辑即使已写入本地草稿仍保留。媒体释放边界见 [MediaHub 契约](../media-hub-contract.md)。
 
 ### 阶段 5：Cold 持久化
 
@@ -605,7 +593,7 @@ Text 额外验证：
 
 ## 11. 自动化与诊断
 
-项目已提供 `npm test`，当前使用 Vitest 覆盖 Viewer Session identity、policy、registry、Hot retention、Cold Store、Cold 写入协调、restore gate 和节点清理。2026-08-13 收尾时全量 lint、135 个 Vitest 用例和生产构建均已通过；Electron 人工恢复与性能样本仍按本文阶段状态后补。后续每个 viewer 迁移时必须继续补 codec/adapter 单元测试与对应手工恢复验证，不能只依赖现有公共内核测试。
+使用 `npm test` 覆盖会话身份、策略、缓存、恢复、淘汰与节点清理。新增查看器仍需提供 codec、adapter 单元测试和对应界面的恢复验证。
 
 Registry 应提供开发环境诊断事件：
 

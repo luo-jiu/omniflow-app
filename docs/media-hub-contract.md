@@ -1,9 +1,23 @@
 # MediaHub 契约
 
-更新时间：2026-12-12
+更新时间：2026-12-15
 适用范围：`MediaRegistry`、`globalAudioPlayer`、`floatingVideoService`、`MediaHubPopover`、`FloatingMiniVideoPlayer`，以及 audio / video / asmr / audio-archive viewer 与 `FileViewerContext` 的 tab close 路径。
 
 > 本文是 MediaHub 行为的**单一真源**。修改任何与"出声"或 MediaHub 入口相关的代码前必须先读这里。变更行为时必须同步更新本文，并在 PR 描述中点名。
+
+## 省内存模式与播放会话
+
+文件页签休眠只卸载可恢复的界面。全局服务按资料库和标签核对归属。隐藏页签不会转移媒体中心控制权，暂停也不会解除当前会话的保护。
+
+| 播放器 | 暂缓回收的条件 |
+|---|---|
+| [音频和 ASMR](viewers/audio-viewer.md#后台保活) | 正在请求起播或切歌，或全局服务仍持有该标签的音源。预载音源可以受到保护，首次成功播放后才登记到媒体中心。 |
+| [普通视频](viewers/video-viewer.md#后台保活) | 正在播放、起播后暂停、处于浮窗或画中画，或仍在等待自动起播、列表翻页、切集、小窗交接。本机外挂字幕读取中或仍在使用时也保留查看器。 |
+| 图集视频 | 正在播放、当前播放会话已起播后暂停，或处于浮窗或画中画。 |
+
+`FileViewerContext.onViewerReclaimed` 在确认原页签仍存在且查看器已卸载后调用 `floatingVideoService.trimIdleDecoders`，并清除原页签的一次性自动播放指令。只清理该标签停放的空闲视频元素，跳过播放中、正在定位或交接窗口的元素，以及有未结束进度的图集视频。真正关闭继续经 `closeTab` 或 `closeTabByNodeId` 走 `releaseForTab`。
+
+内置浏览器在存在网页播放器、采集和其他原文档任务时跳过自动释放。网页重载后由 `connectBrowserMedia` 按新文档重新注册。
 
 ## 1. 角色与不变量
 
@@ -73,7 +87,7 @@ B2 在同一 tab 显式切换查看器时，也由 FileViewerContext 捕获旧�
 
 回到 `/libraries/:id` 且对应 tab 重建 viewer 时：
 
-- 视频：`mountGlobalVideoElement(key, host)` 把原元素挂回播放器，`floatingVideoService.bindInline()` 收回小窗。Electron 独立小窗的最新进度和播放状态同步回原元素。
+- `mountGlobalVideoElement(key, host)` 把原视频元素挂回播放器，`floatingVideoService.bindInline()` 收回小窗。Electron 独立小窗的最新进度和播放状态同步回原元素。普通视频仍由原服务接管且来源一致时，复用现有媒体源，避免重新加载签名链接或让旧快照回退进度。
 - 音频：`ensureSource` 看到同一 url 时只更新 metadata，不重建 audio。
 
 同一工作区页签在主窗、副窗和分屏之间移动时保留播放器实例。音频单例一直由主文档持有。视频元素在同一文档使用保留状态的节点移动；跨文档时 Chromium 会重新选择媒体资源，工作区在同一次移动中设置原来的时间、倍速和播放意图。之后的手动暂停与跳转直接作用于新宿主的同一元素。原资源可能重新缓冲。[媒体元素交接](../src/features/file-viewer/services/move-workspace-surface.ts)
@@ -182,6 +196,8 @@ clear()                              // 同时取消 registry 注册
 ```ts
 seek(time: number): void
 requestSystemFloating(): Promise<boolean> // 请求桌面小窗
+retainsPlaybackSource(tabId: string, libraryId: number | null, url: string): boolean // 挂载时核对原播放源
+trimIdleDecoders(tabId: string): void // 确认回收后清理空闲元素
 softClose(): void          // 暂停 + 收起浮窗 UI；元素/hub entry 保留
 hide(): void               // 仅收起浮窗 UI；不暂停
 releaseForTab(tabId: string): void

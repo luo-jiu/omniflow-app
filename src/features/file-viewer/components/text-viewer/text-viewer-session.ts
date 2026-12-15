@@ -1,3 +1,5 @@
+import { textRevision } from '@/service/request/text-resource-codec';
+
 export const TEXT_VIEWER_SESSION_SCHEMA_VERSION = 1;
 export const TEXT_VIEWER_SESSION_ESTIMATED_BYTES = 512;
 export const DEFAULT_TEXT_INDENT_SIZE = 4;
@@ -14,6 +16,7 @@ export interface TextViewerSessionSnapshot {
   topLineOffset: number;
   scrollTop: number;
   scrollLeft: number;
+  markdown?: { source: boolean; top: number; left: number };
 }
 
 function readFiniteNumber(value: unknown): number | null {
@@ -38,6 +41,7 @@ export function parseTextViewerSessionSnapshot(value: unknown): TextViewerSessio
   const topLineOffset = readFiniteNumber(candidate.topLineOffset);
   const scrollTop = readFiniteNumber(candidate.scrollTop);
   const scrollLeft = readFiniteNumber(candidate.scrollLeft);
+  const preview = candidate.markdown;
   if (
     fontSize == null
     || fontSize <= 0
@@ -62,6 +66,11 @@ export function parseTextViewerSessionSnapshot(value: unknown): TextViewerSessio
     topLineOffset: normalizeNonNegativeNumber(topLineOffset),
     scrollTop: normalizeNonNegativeNumber(scrollTop),
     scrollLeft: normalizeNonNegativeNumber(scrollLeft),
+    ...(preview && typeof preview.source === 'boolean' ? { markdown: {
+      source: preview.source,
+      top: normalizeNonNegativeNumber(readFiniteNumber(preview.top) ?? 0),
+      left: normalizeNonNegativeNumber(readFiniteNumber(preview.left) ?? 0),
+    } } : {}),
   };
 }
 
@@ -70,9 +79,5 @@ export async function createTextContentRevision(content: string): Promise<string
     throw new Error('Web Crypto is unavailable');
   }
   const bytes = new TextEncoder().encode(content);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  const hash = Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-  return `sha256:${hash}`;
+  return textRevision(bytes);
 }

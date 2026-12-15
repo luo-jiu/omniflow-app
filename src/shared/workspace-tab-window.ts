@@ -15,6 +15,9 @@ export interface WorkspaceWindowOpening {
 export interface WorkspaceWindowLayer { id: string; visible: boolean; fullscreen: boolean }
 
 export interface WorkspaceTabWindowBridge {
+  isSystemMemoryLow(): boolean
+  /** Private memory of this renderer process, shared by all tabs hosted in it. */
+  getRendererPrivateBytes(): Promise<number | null>
   onStack(listener: (frontToBack: WorkspaceWindowLayer[]) => void): () => void
   prepare(id: string, opening: WorkspaceWindowOpening): string | null
   control(id: string, action: WorkspaceWindowAction, point?: WorkspaceWindowPoint): void

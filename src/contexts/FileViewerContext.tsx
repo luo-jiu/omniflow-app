@@ -355,10 +355,24 @@ export const FileViewerProvider: React.FC<{
   // 关闭或替换 tab 时务必通知媒体服务释放对应资源（同浏览器关 tab 一致）。
   // 服务层是 MediaHub 的真实持有者，组件卸载不再触发释放，必须从这里兜底。
   // 详见 docs/media-hub-contract.md。
-  const releaseMediaForTab = (tabId: string) => {
+  const releaseMediaForTab = React.useCallback((tabId: string) => {
     globalAudioPlayer.releaseForTab(tabId);
     floatingVideoService.releaseForTab(tabId);
-  };
+  }, []);
+
+  const onViewerReclaimed = React.useCallback((tab: FileViewerTab) => {
+    if (tab.fileType !== 'video' && tab.fileType !== 'gallery') return;
+    floatingVideoService.trimIdleDecoders(tab.id);
+    // Playlist autoplay belongs to the original open. Waking a paused episode must stay quiet.
+    if (!tab.videoAutoPlay) return;
+    setViewerState(previous => {
+      const index = previous.tabs.indexOf(tab);
+      if (index < 0) return previous;
+      const tabs = [...previous.tabs];
+      tabs[index] = { ...tab, videoAutoPlay: false };
+      return { ...previous, tabs, fileState: previous.activeTabId === tab.id ? toFileState(tabs[index]) : previous.fileState };
+    });
+  }, []);
 
   const setFileUrl = (
     url: string | null,
@@ -502,7 +516,7 @@ export const FileViewerProvider: React.FC<{
     });
   };
 
-  const updateFileTabResource = (
+  const updateFileTabResource = React.useCallback((
     tabId: string,
     update: FileViewerTabResourceUpdate,
   ) => {
@@ -517,7 +531,7 @@ export const FileViewerProvider: React.FC<{
           : prev.fileState,
       };
     });
-  };
+  }, []);
 
   const activateTab = (tabId: string) => {
     setViewerState(prev => {
@@ -598,7 +612,7 @@ export const FileViewerProvider: React.FC<{
     });
   }), [libraryId, viewerAccountScope]);
 
-  const selectViewer = (tabId: string, viewerId: string, remember = false) => {
+  const selectViewer = React.useCallback((tabId: string, viewerId: string, remember = false) => {
     const tab = tabsRef.current.find(item => item.id === tabId);
     const contribution = viewerRegistry.get(viewerId);
     if (!tab || !contribution || !viewerMatches(contribution, tab)) throw new Error('Viewer unavailable');
@@ -615,7 +629,7 @@ export const FileViewerProvider: React.FC<{
       const tabs = previous.tabs.map(item => item.id === tabId ? { ...item, viewerId, viewerGeneration: (item.viewerGeneration ?? 0) + 1 } : item);
       return { ...previous, tabs, fileState: toFileState(tabs.find(item => item.id === previous.activeTabId) ?? null) };
     });
-  };
+  }, [releaseMediaForTab, viewerAccountScope]);
 
   const reloadActiveTab = (targetId?: string) => {
     setViewerState(prev => {
@@ -703,6 +717,7 @@ export const FileViewerProvider: React.FC<{
         reloadActiveTab,
         selectViewer,
         consumeVideoTransition,
+        onViewerReclaimed,
         reorderTabs,
         commitTabOrder,
       }}

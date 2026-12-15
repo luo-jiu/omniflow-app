@@ -2,6 +2,7 @@ import type { FloatingVideoState } from './floating-video.service';
 
 export const FLOATING_VIDEO_RETENTION_PLAYING_MASK = 1;
 export const FLOATING_VIDEO_RETENTION_PIP_MASK = 2;
+export const FLOATING_VIDEO_RETENTION_SESSION_MASK = 4;
 
 export function readOwnedFloatingVideoRetentionPinMask(
   state: FloatingVideoState,
@@ -14,5 +15,8 @@ export function readOwnedFloatingVideoRetentionPinMask(
   const pipMask = state.hostMode === 'document-pip' || state.hostMode === 'system-window'
     ? FLOATING_VIDEO_RETENTION_PIP_MASK
     : 0;
+  if (!playingMask && !pipMask && (state.hasStarted || state.hostMode === 'app-floating')) {
+    return FLOATING_VIDEO_RETENTION_SESSION_MASK;
+  }
   return playingMask | pipMask;
 }

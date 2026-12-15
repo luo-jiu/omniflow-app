@@ -10,7 +10,7 @@ import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspac
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
-import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit } from '@/features/workspace-tabs/layout';
+import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit, visibleWorkspaceContentIds } from '@/features/workspace-tabs/layout';
 import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
 import AuxiliaryWorkspaceWindow from './AuxiliaryWorkspaceWindow';
 import AuxiliaryBrowserWindow from './AuxiliaryBrowserWindow';
@@ -1653,15 +1653,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   ), []);
 
   const [auxToolbars, setAuxToolbars] = React.useState<Record<string, HTMLDivElement | null>>({});
-  const visibleContents = React.useMemo(() => {
-    const ids = new Set<string>();
-    for (const [id, win] of Object.entries(workspace.layout.windows)) {
-      if (id === 'main' && !isFileWorkspaceActive) continue;
-      const tab = win.tabs.find(item => item.id === win.activeId);
-      if (tab) { ids.add(tab.left); if (tab.right) ids.add(tab.right); }
-    }
-    return ids;
-  }, [isFileWorkspaceActive, workspace.layout]);
+  const visibleContents = React.useMemo(
+    () => visibleWorkspaceContentIds(workspace.layout, isFileWorkspaceActive),
+    [isFileWorkspaceActive, workspace.layout],
+  );
   const toolbarForContent = (id: string) => {
     const place = locateWorkspaceTab(workspace.layout, id);
     if (!place || !visibleContents.has(id) || focusedContent(place.tab) !== id) return null;

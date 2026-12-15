@@ -32,6 +32,16 @@ describe('File viewer tab resource updates', () => {
     expect(result?.updatedTab.id).toBe(first.id);
   });
 
+  it('never overwrites a save, reload or changed video while a wake-up link is pending', () => {
+    const original = createTab('node:8', 8);
+    const update = { expectedSource: original, expectedNodeId: 8, fileUrl: 'new://8', contentRevision: original.contentRevision };
+    expect(updateExistingFileViewerTabResource([original], original.id, update)?.updatedTab.fileUrl).toBe('new://8');
+    for (const change of [{ libraryId: 4 }, { reloadToken: 1 }, { contentRevision: 'sha256:saved' },
+      { fileUrl: 'saved://8' }, { videoMediaNodeId: 9 }]) {
+      expect(updateExistingFileViewerTabResource([{ ...original, ...change }], original.id, update)).toBeNull();
+    }
+  });
+
   it('does not recreate a closed tab or update a replaced resource', () => {
     const tab = createTab('node:9', 9);
     expect(updateExistingFileViewerTabResource([tab], 'node:8', {

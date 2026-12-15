@@ -17,6 +17,7 @@ async function fixture(playing = false) {
     parentElement: null, isConnected: true,
     pause() { this.paused = true; },
     async play() { this.paused = false; },
+    getAttribute(name: string) { return name === 'src' ? this.src : null; },
     removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn(),
   });
   const bridge = {
@@ -49,6 +50,49 @@ async function fixture(playing = false) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('only reuses the exact player source for its owning library and tab', async () => {
+  const { service, video } = await fixture();
+  const retained = () => service.retainsPlaybackSource(meta.tabId, meta.libraryId, video.src);
+  expect(retained()).toBe(false);
+  await service.requestSystemFloating();
+  expect(retained()).toBe(true);
+  expect(service.retainsPlaybackSource(meta.tabId, 602, video.src)).toBe(false);
+  expect(service.retainsPlaybackSource('other', meta.libraryId, video.src)).toBe(false);
+  expect(service.retainsPlaybackSource(meta.tabId, meta.libraryId, video.src + '?changed')).toBe(false);
+  service.releaseForTab(meta.tabId);
+  expect(retained()).toBe(false);
+});
+
+it('trims an unused decoder only after the confirmed viewer has parked its element', async () => {
+  const { service, video, mountInline } = await fixture();
+  const { parkGlobalVideoElement } = await import('./global-video-elements');
+  service.trimIdleDecoders(meta.tabId);
+  expect(video.remove).not.toHaveBeenCalled();
+  parkGlobalVideoElement(meta.key);
+  mountInline();
+  service.trimIdleDecoders(meta.tabId);
+  expect(video.remove).not.toHaveBeenCalled();
+  parkGlobalVideoElement(meta.key);
+  service.trimIdleDecoders(meta.tabId);
+  expect(video.removeAttribute).toHaveBeenCalledWith('src');
+  expect(video.load).toHaveBeenCalledOnce();
+  expect(video.remove).toHaveBeenCalledOnce();
+  expect(service.getState().key).toBeNull();
+});
+
+it('preserves a paused media session even if a stale idle decision reaches the service', async () => {
+  const { service, video } = await fixture(true);
+  const { parkGlobalVideoElement } = await import('./global-video-elements');
+  video.pause();
+  video.dispatchEvent(new Event('pause'));
+  parkGlobalVideoElement(meta.key);
+  service.trimIdleDecoders(meta.tabId);
+  expect(service.getState()).toMatchObject({ key: meta.key, hasStarted: true, isPlaying: false });
+  expect(video.remove).not.toHaveBeenCalled();
+  service.releaseForTab(meta.tabId);
+  expect(video.remove).toHaveBeenCalledOnce();
 });
 
 it.each([

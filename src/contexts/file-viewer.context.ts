@@ -66,6 +66,7 @@ export interface FileViewerVideoTransition {
 }
 
 export interface FileViewerTabResourceUpdate {
+  expectedSource?: Pick<FileViewerTab, 'libraryId' | 'fileUrl' | 'contentRevision' | 'videoMediaNodeId' | 'reloadToken'>;
   contentRevision: string | null;
   expectedNodeId: number | null;
   fileUrl: string;
@@ -125,6 +126,7 @@ export interface FileViewerContextType {
   setLoading: (loading: boolean, targetId?: string) => void;
   activateTab: (tabId: string) => void;
   closeTab: (tabId: string) => void;
+  onViewerReclaimed: (tab: FileViewerTab) => void;
   releaseTransferredTab?: (tabId: string) => void;
   closeTabByNodeId: (nodeId: number) => void;
   reloadActiveTab: (targetId?: string) => void;

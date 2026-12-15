@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { moveWorkspaceSurface } from '@/features/file-viewer/services/move-workspace-surface';
+import { ViewerParking, ViewerParkingContext } from '@/features/file-viewer/session/viewer-parking';
 
 // Flowing documents rewrap in split view. Measure from the first block so the tab
 // inset itself never counts as part of the document.
@@ -24,10 +25,24 @@ function captureBlockReflow(viewport: HTMLElement) {
   return () => block.parentElement === viewport && first === viewport.firstElementChild ? offset() - before : 0;
 }
 
+function scrollViewports(element: HTMLElement) {
+  return element.querySelectorAll<HTMLElement>(
+    '[data-workspace-scroll], [data-scroll-under-tabs]:not([data-scroll-under-tabs="viewer"])',
+  );
+}
+
+interface MountedSurface {
+  element: HTMLElement;
+  document: Document;
+  parking?: ViewerParking;
+  cancelRestore?: () => void;
+}
+
 // The portal container and component identity survive changes of window or split side.
 export class WorkspaceSurfaces {
   private slots = new Map<string, HTMLElement>();
-  private surfaces = new Map<string, { element: HTMLElement; document: Document }>();
+  private surfaces = new Map<string, MountedSurface>();
+  private readonly mountListeners = new Set<() => void>();
   private auxiliaryParking = new WeakMap<Document, HTMLElement>();
   private parking: HTMLElement | null = null;
   private parkedScroll = new WeakMap<HTMLElement, { top: number; left: number; reflow?: () => number }>();
@@ -48,11 +63,24 @@ export class WorkspaceSurfaces {
     };
   }
 
-  mount(id: string, surface: HTMLElement) {
-    this.surfaces.set(id, { element: surface, document: surface.ownerDocument });
+  // The tab hint observes the existing portal lifetime, including viewers parked
+  // in another window. It must never instantiate a viewer to check its status.
+  isMounted(id: string) { return this.surfaces.has(id); }
+
+  subscribeMounts = (listener: () => void) => {
+    this.mountListeners.add(listener);
+    return () => { this.mountListeners.delete(listener); };
+  };
+
+  mount(id: string, surface: HTMLElement, parking?: ViewerParking) {
+    const entry: MountedSurface = { element: surface, document: surface.ownerDocument, parking };
+    this.surfaces.set(id, entry);
     this.place(id);
+    this.mountListeners.forEach(listener => listener());
     return () => {
+      entry.cancelRestore?.();
       this.surfaces.delete(id);
+      this.mountListeners.forEach(listener => listener());
       const previousParent = surface.parentElement;
       surface.remove();
       this.dropEmptyParking(previousParent);
@@ -87,6 +115,32 @@ export class WorkspaceSurfaces {
     }
   }
 
+  private restoreScroll(entry: MountedSurface) {
+    const doc = entry.element.ownerDocument;
+    const view = doc === document ? null : doc.defaultView;
+    // A newly opened Electron window can still be 0 × 0. Measuring blocks now
+    // would use a temporary line width and Chromium would clamp scrollTop to 0.
+    if (view && (view.innerWidth === 0 || view.innerHeight === 0)) {
+      const onResize = () => {
+        entry.cancelRestore?.();
+        this.restoreScroll(entry);
+      };
+      view.addEventListener('resize', onResize);
+      entry.cancelRestore = () => {
+        view.removeEventListener('resize', onResize);
+        entry.cancelRestore = undefined;
+      };
+      return;
+    }
+    for (const viewport of scrollViewports(entry.element)) {
+      const position = this.parkedScroll.get(viewport);
+      if (!position) continue;
+      this.parkedScroll.delete(viewport);
+      viewport.scrollTop = position.top + (position.reflow?.() ?? 0);
+      viewport.scrollLeft = position.left;
+    }
+  }
+
   private place(id: string) {
     const entry = this.surfaces.get(id);
     if (!entry) return;
@@ -96,27 +150,21 @@ export class WorkspaceSurfaces {
     const parent = slot?.ownerDocument === doc ? slot : this.parkingFor(doc);
     const previousParent = entry.element.parentElement;
     if (!parent || previousParent === parent) return;
+    entry.cancelRestore?.();
 
     // Moving into display:none can clear Chromium's scroll offsets even with moveBefore.
     // Keep only the same live reading surfaces. A replacement gets its own viewer snapshot.
-    const viewports = previousParent ? entry.element.querySelectorAll<HTMLElement>(
-      '[data-workspace-scroll], [data-scroll-under-tabs]:not([data-scroll-under-tabs="viewer"])',
-    ) : [];
-    if (parent !== slot) {
-      for (const viewport of viewports) {
+    if (parent !== slot && previousParent) {
+      if (previousParent.dataset.workspaceContentSlot !== undefined) entry.parking?.setParked(true);
+      for (const viewport of scrollViewports(entry.element)) {
         const { scrollTop: top, scrollLeft: left } = viewport;
         if (top || left) this.parkedScroll.set(viewport, { top, left, reflow: captureBlockReflow(viewport) });
       }
     }
     moveWorkspaceSurface(parent, entry.element);
     if (parent === slot) {
-      for (const viewport of viewports) {
-        const position = this.parkedScroll.get(viewport);
-        if (!position) continue;
-        this.parkedScroll.delete(viewport);
-        viewport.scrollTop = position.top + (position.reflow?.() ?? 0);
-        viewport.scrollLeft = position.left;
-      }
+      entry.parking?.setParked(false);
+      if (previousParent) this.restoreScroll(entry);
     }
     this.dropEmptyParking(previousParent);
   }
@@ -149,7 +197,8 @@ export function WorkspaceSurface({ id, host, surfaces, children }: { id: string;
     node.style.cssText = 'position:relative;display:flex;flex:1;min-width:0;min-height:0;overflow:hidden';
     return node;
   });
-  useLayoutEffect(() => surfaces.mount(id, surface), [id, surface, surfaces]);
+  const [parking] = useState(() => new ViewerParking());
+  useLayoutEffect(() => surfaces.mount(id, surface, parking), [id, surface, surfaces, parking]);
   useLayoutEffect(() => surfaces.setHost(id, host), [id, host, surfaces]);
-  return createPortal(children, surface);
+  return createPortal(<ViewerParkingContext.Provider value={parking}>{children}</ViewerParkingContext.Provider>, surface);
 }

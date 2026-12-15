@@ -1,0 +1,358 @@
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { viewerSessionRegistry, viewerSessionRuntime } from '../../session/viewer-session-runtime';
+import type { ViewerResourceKey, ViewerSessionSnapshot } from '../../session/viewer-session.types';
+import { floatingVideoService } from '../../services/floating-video.service';
+import { MediaPlaybackControls } from '../media-playback-controls';
+import VideoViewer from './index';
+import VideoSubtitlePanel from './VideoSubtitlePanel';
+import { VIDEO_VIEWER_SESSION_SCHEMA_VERSION, type VideoViewerSessionSnapshot } from './video-viewer-session';
+
+const mocks = vi.hoisted(() => ({
+  getFileLink: vi.fn<() => Promise<string>>(),
+  setFileUrl: vi.fn(),
+  readVideoNode: vi.fn<() => Promise<{ type: 'file'; viewMeta: string | null }>>(),
+  readSnapshot: vi.fn<(identity: ViewerResourceKey) => Promise<ViewerSessionSnapshot<VideoViewerSessionSnapshot> | null>>(),
+  changeVideoNode: vi.fn<(owner: unknown, change: unknown) => Promise<void>>(),
+}));
+vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.getFileLink }));
+vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ setFileUrl: mocks.setFileUrl }) }));
+vi.mock('../../services/video-subtitle-sources', () => ({ loadVideoPlaylistItemSubtitleSources: async () => [] }));
+vi.mock('../../session/viewer-session-cold-store', () => ({ viewerSessionColdStore: { readSnapshot: mocks.readSnapshot } }));
+vi.mock('./video-node-preferences', async importOriginal => ({
+  ...await importOriginal<typeof import('./video-node-preferences')>(),
+  readVideoNode: mocks.readVideoNode,
+  changeVideoNode: mocks.changeVideoNode,
+}));
+vi.mock('@douyinfe/semi-ui', () => ({
+  Button: () => null, Popover: () => null, Spin: () => null, Toast: { error: vi.fn() },
+}));
+vi.mock('./VideoSubtitlePanel', () => ({ default: () => null }));
+
+const props = {
+  accountScope: 'user:602', libraryId: 602, nodeId: 23, tabId: 'node:23', contentRevision: null,
+  url: 'https://test.invalid/video?Expires=1&Signature=a&AWSAccessKeyId=b',
+  playlist: { id: 'series', title: 'Series', items: [
+    { libraryId: 602, nodeId: 23, title: 'One' }, { libraryId: 602, nodeId: 24, title: 'Two' },
+  ] },
+};
+const pins = () => viewerSessionRegistry.getLiveRetentionProjections()[0].pinReasons;
+function delayColdSnapshot() {
+  let finish!: () => void;
+  mocks.readSnapshot.mockImplementationOnce(identity => new Promise(resolve => {
+    finish = () => resolve({
+      identity, contentRevision: null, savedAt: Date.now(), schemaVersion: VIDEO_VIEWER_SESSION_SCHEMA_VERSION,
+      payload: {
+        currentTime: 30, duration: 120, updatedAt: '', playbackRate: 1, subtitleEnabled: true,
+        subtitleSourceId: null, subtitleFontSize: 44, subtitleBottomOffset: 72, consoleOpen: false,
+      },
+    });
+  }));
+  return async () => { await act(async () => finish()); };
+}
+function loadMetadata() {
+  act(() => {
+    video.readyState = HTMLMediaElement.HAVE_METADATA;
+    video.dispatchEvent(new Event('loadedmetadata'));
+  });
+}
+function host() {
+  return {
+    style: {}, setAttribute: vi.fn(), isConnected: true,
+    appendChild(child: { parentElement: unknown }) { child.parentElement = this; },
+  };
+}
+function makeVideo() {
+  return Object.assign(new EventTarget(), {
+    src: props.url, style: {}, paused: true, ended: false, readyState: 0, networkState: 0, played: { length: 0 },
+    currentTime: 12, duration: 120, playbackRate: 1, volume: 1, muted: false,
+    getAttribute(name: string) { return name === 'src' ? this.src : null; },
+    parentElement: null, isConnected: true,
+    pause() { this.paused = true; },
+    play: vi.fn(async function (this: { paused: boolean }) { this.paused = false; }),
+    removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn(),
+  });
+}
+let video: ReturnType<typeof makeVideo>;
+let viewer: ReactTestRenderer;
+let publishWindowState: (state: { currentTime: number; duration: number; isPlaying: boolean }) => void;
+const bridge = {
+  open: vi.fn(async () => true), close: vi.fn(), play: vi.fn(), seek: vi.fn(), onClosed: vi.fn(),
+  onState: (listener: typeof publishWindowState) => { publishWindowState = listener; },
+};
+async function mount(autoPlay = false) {
+  await act(async () => {
+    viewer = create(<VideoViewer {...props} active autoPlay={autoPlay} />, {
+      createNodeMock: node => node.props.className?.startsWith('video-element-host') ? host() : null,
+    });
+  });
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.readSnapshot.mockResolvedValue(null);
+  mocks.readVideoNode.mockResolvedValue({ type: 'file', viewMeta: null });
+  mocks.changeVideoNode.mockResolvedValue(undefined);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  video = makeVideo();
+  vi.stubGlobal('HTMLMediaElement', { HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2, NETWORK_LOADING: 2 });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+    location: { hash: '#/libraries/602' }, electronSystemVideo: bridge,
+    setTimeout: vi.fn(setTimeout), clearTimeout, requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
+  }));
+  vi.stubGlobal('document', {
+    createElement: (name: string) => name === 'video' ? video : host(),
+    body: { ...host(), contains: () => true },
+  });
+  viewerSessionRuntime.start();
+});
+afterEach(() => {
+  act(() => viewer?.unmount());
+  floatingVideoService.releaseForTab(props.tabId);
+  viewerSessionRuntime.dispose();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it.each(['metadata', 'snapshot'])('restores a Cold position once when %s arrives first', async first => {
+  const finish = delayColdSnapshot();
+  await mount();
+  if (first === 'metadata') {
+    loadMetadata();
+    act(() => { video.dispatchEvent(new Event('timeupdate')); });
+    await finish();
+  } else {
+    await finish();
+    expect(video.currentTime).toBe(12);
+    loadMetadata();
+  }
+  expect(video.currentTime).toBe(30);
+  expect(mocks.changeVideoNode).not.toHaveBeenCalled();
+  video.currentTime = 45;
+  loadMetadata();
+  expect(video.currentTime).toBe(45);
+});
+
+it('keeps a manual seek when the Cold position arrives late', async () => {
+  const finish = delayColdSnapshot();
+  await mount();
+  loadMetadata();
+  act(() => viewer.root.findByType(MediaPlaybackControls).props.onForward());
+  expect(video.currentTime).toBe(17);
+  await finish();
+  loadMetadata();
+  expect(video.currentTime).toBe(17);
+});
+
+it('waits for a finite duration before applying the Cold position', async () => {
+  const finish = delayColdSnapshot();
+  video.duration = Number.NaN;
+  await mount();
+  loadMetadata();
+  await finish();
+  expect(video.currentTime).toBe(12);
+  video.duration = 120;
+  act(() => { video.dispatchEvent(new Event('durationchange')); });
+  expect(video.currentTime).toBe(30);
+});
+
+it.each([false, true])('respects manual playback while remote progress is still loading (interacted %s)', async interacted => {
+  let finish!: () => void;
+  mocks.readVideoNode.mockReturnValue(new Promise(resolve => {
+    finish = () => resolve({ type: 'file', viewMeta: JSON.stringify({
+      __omniflowViewerStateV1: { videoPlayer: { currentTime: 77, duration: 120 } },
+    }) });
+  }));
+  await mount();
+  loadMetadata();
+  if (interacted) act(() => viewer.root.findByType(MediaPlaybackControls).props.onToggle());
+  await act(async () => finish());
+  expect(video.currentTime).toBe(interacted ? 12 : 77);
+});
+
+it('keeps the native window position when the Cold read finishes after returning', async () => {
+  await mount();
+  await act(async () => {
+    video.paused = false;
+    video.dispatchEvent(new Event('play'));
+    await floatingVideoService.requestSystemFloating();
+  });
+  act(() => viewer.unmount());
+  viewerSessionRegistry.invalidateSnapshot(mocks.readSnapshot.mock.calls[0][0], 'test-warm-eviction');
+  publishWindowState({ currentTime: 72, duration: 120, isPlaying: false });
+  const finish = delayColdSnapshot();
+  await mount(true);
+  loadMetadata();
+  await finish();
+  expect(video.currentTime).toBe(72);
+  expect(video.play).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('returns from a native window with its latest time and play intent (%s)', async isPlaying => {
+  await mount();
+  await act(async () => {
+    video.paused = false;
+    video.dispatchEvent(new Event('play'));
+    await floatingVideoService.requestSystemFloating();
+  });
+  act(() => publishWindowState({ currentTime: 54, duration: 120, isPlaying }));
+  act(() => viewer.unmount());
+  expect(mocks.changeVideoNode).toHaveBeenLastCalledWith(expect.anything(), {
+    progress: expect.objectContaining({ currentTime: 54 }),
+  });
+  publishWindowState({ currentTime: 72, duration: 120, isPlaying });
+  await mount(true);
+  act(() => {
+    video.dispatchEvent(new Event('loadedmetadata'));
+    video.dispatchEvent(new Event('canplay'));
+  });
+  expect(video.currentTime).toBe(72);
+  expect(video.paused).toBe(!isPlaying);
+  expect(video.play).toHaveBeenCalledTimes(isPlaying ? 1 : 0);
+  expect(video.load).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('preserves a retained inline player when the library remounts (%s)', async isPlaying => {
+  await mount();
+  act(() => {
+    video.paused = false;
+    video.dispatchEvent(new Event('play'));
+    if (!isPlaying) {
+      video.pause();
+      video.dispatchEvent(new Event('pause'));
+    }
+  });
+  act(() => viewer.unmount());
+  video.currentTime = 43;
+  await mount(true);
+  act(() => {
+    video.dispatchEvent(new Event('loadedmetadata'));
+    video.dispatchEvent(new Event('canplay'));
+  });
+  expect(video.currentTime).toBe(43);
+  expect(video.paused).toBe(!isPlaying);
+  expect(video.play).not.toHaveBeenCalled();
+  expect(video.load).not.toHaveBeenCalled();
+});
+
+it('holds an unplayed episode while its replacement is resolving and releases it on completion', async () => {
+  let resolve!: (url: string) => void;
+  mocks.getFileLink.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await mount();
+  act(() => viewer.root.findByProps({ 'aria-label': '播放列表' }).props.onClick());
+  act(() => viewer.root.findByProps({ title: 'Two' }).props.onClick());
+  act(() => viewer.update(<VideoViewer {...props} active={false} />));
+  expect(pins()).toEqual(['busy']);
+  await act(async () => resolve('https://test.invalid/two'));
+  expect(mocks.setFileUrl).toHaveBeenCalledWith('https://test.invalid/two', 'Two', 'video', 24,
+    expect.objectContaining({ replaceTabId: props.tabId, videoAutoPlay: true }));
+  expect(pins()).toEqual([]);
+});
+
+it.each(['loaded', 'cancelled', 'invalid'])('protects a local subtitle only while selected (%s)', async outcome => {
+  let resolve!: (text: string) => void;
+  const file = { name: 'local.srt', text: () => new Promise<string>(done => { resolve = done; }) };
+  await mount();
+  act(() => {
+    void viewer.root.findByProps({ className: 'subtitle-file-input' }).props.onChange({ target: { files: [file] } });
+    viewer.update(<VideoViewer {...props} active={false} />);
+  });
+  expect(pins()).toEqual(['busy']);
+  const panel = () => viewer.root.findByType(VideoSubtitlePanel).props;
+  if (outcome === 'cancelled') {
+    act(() => panel().clearSubtitle());
+    expect(pins()).toEqual([]);
+  }
+  await act(async () => resolve(outcome === 'invalid' ? '' : '1\n00:00:01,000 --> 00:00:02,000\nLocal'));
+  if (outcome === 'loaded') {
+    expect(panel().subtitleFileName).toBe(file.name);
+    expect(pins()).toEqual(['busy']);
+    act(() => panel().clearSubtitle());
+  }
+  expect(panel().subtitleFileName).toBe('');
+  expect(pins()).toEqual([]);
+});
+
+it.each(['error', 'abort', 'pause'])('drops the pending autoplay pin on %s without a late replay', async event => {
+  await mount(true);
+  act(() => viewer.update(<VideoViewer {...props} active={false} autoPlay />));
+  expect(pins()).toEqual(['busy']);
+  act(() => { video.dispatchEvent(new Event(event)); });
+  expect(pins()).toEqual([]);
+  act(() => { video.dispatchEvent(new Event('canplay')); });
+  expect(video.play).not.toHaveBeenCalled();
+});
+
+it('ignores a previous source abort and starts the new metadata-only preload once', async () => {
+  video.src = 'https://test.invalid/old';
+  await mount(true);
+  expect(video.load).toHaveBeenCalledOnce();
+  act(() => viewer.update(<VideoViewer {...props} active={false} autoPlay />));
+  video.networkState = HTMLMediaElement.NETWORK_LOADING;
+  act(() => { video.dispatchEvent(new Event('abort')); });
+  expect(pins()).toEqual(['busy']);
+  await act(async () => {
+    video.readyState = HTMLMediaElement.HAVE_METADATA;
+    video.dispatchEvent(new Event('loadedmetadata'));
+    video.dispatchEvent(new Event('canplay'));
+  });
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(pins()).toEqual(['playing']);
+});
+
+it('releases the busy pin if the browser rejects play', async () => {
+  video.play.mockRejectedValueOnce(new Error('blocked'));
+  await mount(true);
+  act(() => viewer.update(<VideoViewer {...props} active={false} autoPlay />));
+  await act(async () => { video.dispatchEvent(new Event('loadedmetadata')); });
+  expect(pins()).toEqual([]);
+  act(() => { video.dispatchEvent(new Event('canplay')); });
+  expect(video.play).toHaveBeenCalledOnce();
+});
+
+it('retains a pending window handoff after a concurrent autoplay has been cancelled', async () => {
+  let finishOpen!: (result: boolean) => void;
+  bridge.open.mockImplementationOnce(() => new Promise<boolean>(resolve => { finishOpen = resolve; }));
+  await mount(true);
+  act(() => viewer.root.findByProps({ 'aria-label': '桌面小窗' }).props.onClick());
+  act(() => viewer.update(<VideoViewer {...props} active={false} autoPlay />));
+  act(() => { video.dispatchEvent(new Event('pause')); });
+  expect(pins()).toEqual(['busy']);
+  await act(async () => finishOpen(true));
+  expect(pins()).toEqual(['pip']);
+});
+
+it('pins pending autoplay until the browser has accepted playback, then follows the player', async () => {
+  let finishPlay!: () => void;
+  video.play.mockImplementationOnce(() => new Promise<void>(resolve => { finishPlay = resolve; }));
+  await mount(true);
+  act(() => viewer.update(<VideoViewer {...props} active={false} autoPlay />));
+  act(() => { video.dispatchEvent(new Event('canplay')); });
+  expect(pins()).toEqual(['busy']);
+  await act(async () => {
+    video.paused = false;
+    video.dispatchEvent(new Event('play'));
+    finishPlay();
+  });
+  expect(pins()).toEqual(['playing']);
+  act(() => {
+    video.pause();
+    video.dispatchEvent(new Event('pause'));
+  });
+  expect(pins()).toEqual(['busy']);
+});
+
+it('flushes a final seek during an earlier write without scheduling work after reclamation', async () => {
+  let complete!: () => void;
+  mocks.changeVideoNode.mockImplementationOnce(() => new Promise<void>(resolve => { complete = resolve; }));
+  await mount();
+  act(() => viewer.update(<VideoViewer {...props} active={false} />));
+  expect(mocks.changeVideoNode).toHaveBeenCalledOnce();
+  video.currentTime = 37;
+  act(() => viewer.unmount());
+  vi.mocked(window.setTimeout).mockClear();
+  await act(async () => complete());
+  expect(mocks.changeVideoNode).toHaveBeenLastCalledWith(expect.anything(), {
+    progress: expect.objectContaining({ currentTime: 37 }),
+  });
+  expect(window.setTimeout).not.toHaveBeenCalled();
+});

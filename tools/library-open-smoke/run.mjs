@@ -13,6 +13,7 @@ assertNodeSupervisor();
 const { values } = parseArgs({ options: {
   runs: { type: 'string', default: '5' },
   'delay-ms': { type: 'string', default: '50' },
+  'memory-saver': { type: 'boolean' },
   app: { type: 'string', default: fileURLToPath(new URL('../..', import.meta.url)) },
 } });
 const runs = Number(values.runs);
@@ -39,8 +40,26 @@ for (let i = 0; i < 3; i++) {
   children(1000 + 100 * i, 3000 + 10 * i, 4, 0, 'Leaf');
 }
 
+const memorySaver = values['memory-saver'];
+if (memorySaver) {
+  nodes.get(802).find(node => node.id === 901).name = '测试';
+  const names = ['reading.md', 'draft.txt', 'foreground.txt', 'stream.txt'];
+  for (const [index, name] of names.entries()) {
+    const file = nodes.get(1100)[index];
+    Object.assign(file, { name, path: '/测试/Branch 0/' + name });
+    if (!index) Object.assign(file, { ext: 'md', mimeType: 'text/markdown' });
+  }
+}
+
 function responseFor(url) {
   const route = url.pathname;
+  if (memorySaver && route.endsWith('/directory/link')) {
+    const id = Number(url.searchParams.get('node_id'));
+    assert.equal(url.searchParams.get('library_id'), '602');
+    if (id === 3013) return 'http://127.0.0.1:' + server.address().port + '/stream.txt';
+    const body = id === 3010 ? '# Reading\n\n' + 'A scrollable paragraph.\n\n'.repeat(150) : 'Text ' + id;
+    return 'data:text/plain;base64,' + Buffer.from(body).toString('base64');
+  }
   if (route.endsWith('/user/me')) return { id: 701, username: 'library-benchmark' };
   if (route.endsWith('/libraries/scroll')) return [reserved, win];
   if (route.endsWith('/602/access-lock')) return { accessLocked: false, unlocked: true };
@@ -58,6 +77,7 @@ function responseFor(url) {
 
 const timeline = [];
 let firstLibraryRequested = false;
+let streamState;
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://fixture.invalid');
   if (/\/(?:libraries|library)\/601(?:\/|$)/.test(url.pathname)
@@ -65,6 +85,20 @@ const server = createServer(async (request, response) => {
     firstLibraryRequested = true;
     response.writeHead(403).end();
     return;
+  }
+  if (memorySaver && url.pathname === '/stream-state') return response.end(streamState);
+  if (memorySaver && url.pathname === '/stream.txt') {
+    // Keep one actual response in flight until the viewer cancels it. Reopen through
+    // the same IPC with a complete body large enough to exercise Worker decoding.
+    const body = Buffer.from('\uFEFF断点读取\n' + '文档正文。\n'.repeat(40_000));
+    if (request.headers.range) {
+      return response.writeHead(206, { 'Content-Range': 'bytes 0-4095/' + body.length }).end(body.subarray(0, 4096));
+    }
+    response.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    if (streamState === 'aborted') return response.end(body);
+    streamState = 'started';
+    response.on('close', () => { if (!response.writableFinished) streamState = 'aborted'; });
+    return response.write(body.subarray(0, 8192));
   }
   const entry = { path: url.pathname, start: Date.now() };
   timeline.push(entry);
@@ -79,6 +113,7 @@ const samples = [];
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   for (let i = 0; i < runs; i++) {
+    streamState = 'idle';
     const start = timeline.length;
     const samplePath = path.join(output, 'sample-' + (i + 1) + '.json');
     const result = await runFixture({
@@ -88,6 +123,7 @@ try {
       env: {
         OMNIFLOW_LIBRARY_SMOKE_APP: appRoot,
         OMNIFLOW_LIBRARY_SMOKE_SAMPLE: samplePath,
+        OMNIFLOW_LIBRARY_SMOKE_MEMORY_SAVER: memorySaver ? '1' : '0',
         OMNIFLOW_LIBRARY_SMOKE_ORIGIN: 'http://127.0.0.1:' + server.address().port,
         OMNIFLOW_USER_DATA_SUFFIX: 'library-open-' + i,
         OMNIFLOW_DISABLE_THIRD_PARTY: '1',
@@ -101,6 +137,10 @@ try {
     assert.ok(result.cleanupConfirmed && result.reason === 'completed' && result.exitCode === 0,
       'The supervised GUI run failed. See ' + result.runDirectory);
     const sample = JSON.parse(await readFile(samplePath, 'utf8'));
+    if (memorySaver) {
+      assert.ok(sample.memorySaver?.restored);
+      assert.equal(streamState, 'aborted');
+    }
     for (const mode of ['cold', 'warm']) {
       const step = sample[mode];
       const checks = requests.filter(req => req.path.endsWith('/602/access-lock')

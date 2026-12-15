@@ -74,6 +74,8 @@ PDF adapter 使用 schema version 1，payload 包括：
 
 session restore 可能早于 PDF 页数解析完成。此时先恢复 snapshot/ref，底栏页码显示 `– / –`。文档解析出真实页数后，同时提交 `numPages` 和 `currentPage`，启用跳页控件。
 
+隐藏时仍接收设备端返回的进度，保留页码和页内锚点。跳页、滚动定位和宽度重排等到页面可见且视口有尺寸后再继续，避免用零高度的页壳覆盖阅读位置。新窗口打开或另存为尚未结束时，后台回收跳过该实例。
+
 ### 3.3 anchor 恢复优先于纯 scrollTop
 
 这个 viewer 恢复滚动位置时，不是单纯依赖 `scrollTop`。

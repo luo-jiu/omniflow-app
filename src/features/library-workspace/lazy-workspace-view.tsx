@@ -3,10 +3,13 @@ import { ThemeButton } from '@/components/ui/theme-foundation';
 import { flushWindowTextDrafts } from '@/features/file-viewer/services/text-edit-lease';
 import { useI18n } from '@/shared/i18n/react';
 
-export function lazyWorkspaceView<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>) {
+export function lazyWorkspaceView<Props extends object>(
+  load: () => Promise<{ default: ComponentType<Props> }>,
+  loadingAttributes?: Record<`data-${string}`, string | boolean>,
+) {
   function LoadingView() {
     const { t } = useI18n();
-    return <div role="status" aria-busy="true" aria-label={t('common.loadingView')} />;
+    return <div {...loadingAttributes} role="status" aria-busy="true" aria-label={t('common.loadingView')} />;
   }
   function FailedView() {
     const { t } = useI18n();

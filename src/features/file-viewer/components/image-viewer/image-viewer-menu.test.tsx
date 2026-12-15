@@ -34,6 +34,9 @@ let imageStage: EventTarget;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(useViewerSession).mockReturnValue({
+    capture: vi.fn(), enabled: true, markInteracted: vi.fn(), notifyRetentionChanged: vi.fn(), waitForInitialRestore: vi.fn(),
+  });
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal('navigator', { clipboard: { writeText: mocks.copy.mockResolvedValue(undefined) } });
   const width = 480;

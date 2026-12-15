@@ -4,7 +4,6 @@ import {
   planViewerHotRetention,
   prepareViewerHotEvictions,
   resolveDefaultViewerHotProfile,
-  VIEWER_HOT_RETENTION_ENFORCEMENT_ENABLED,
   type ViewerHotRetentionCandidate,
 } from './hot-viewer-retention';
 
@@ -76,6 +75,37 @@ describe('planViewerHotRetention', () => {
     expect(plan.pressure).toBe('count-and-cost');
   });
 
+  it('accounts for failed preparations in the retained cost, count and remaining pressure', () => {
+    const attempts: string[] = [];
+    const plan = planViewerHotRetention([
+      candidate('unavailable', { costUnits: 4 }),
+      candidate('ready', { costUnits: 2 }),
+      candidate('active', { costUnits: 3, pinReasons: ['active'] }),
+    ], { maxCostUnits: 6, maxMountedCount: 1 }, id => {
+      attempts.push(id);
+      return id === 'ready';
+    });
+    expect(attempts).toEqual(['unavailable', 'ready']);
+    expect(plan.retainedTabIds).toEqual(['unavailable', 'active']);
+    expect(plan.retainedCostUnits).toBe(7);
+    expect(plan.overBudget).toBe(true);
+    expect(plan.pressure).toBe('count-and-cost');
+  });
+
+  it('leaves a recent viewer alone when only an expired viewer failed and the budget fits', () => {
+    const attempts: string[] = [];
+    const plan = planViewerHotRetention([
+      candidate('recent'),
+      candidate('expired', { expired: 'idle' }),
+    ], { maxCostUnits: 2, maxMountedCount: 2 }, id => {
+      attempts.push(id);
+      return false;
+    });
+    expect(attempts).toEqual(['expired']);
+    expect(plan.retainedTabIds).toEqual(['recent', 'expired']);
+    expect(plan.overBudget).toBe(false);
+  });
+
   it('supports zero budgets without evicting protected tabs', () => {
     const plan = planViewerHotRetention([
       candidate('tab-free', { costUnits: 2, lastAccessOrder: 1 }),
@@ -122,7 +152,7 @@ describe('planViewerHotRetention', () => {
 
   it('uses session policy classes as provisional costs and protects warm-none viewers', () => {
     expect(resolveDefaultViewerHotProfile('other')).toEqual({ costUnits: 1, evictable: false });
-    expect(resolveDefaultViewerHotProfile('audio')).toEqual({ costUnits: 2, evictable: false });
+    expect(resolveDefaultViewerHotProfile('audio')).toEqual({ costUnits: 2, evictable: true });
     expect(resolveDefaultViewerHotProfile('text')).toEqual({ costUnits: 2, evictable: true });
     expect(resolveDefaultViewerHotProfile('comic')).toEqual({ costUnits: 4, evictable: true });
   });
@@ -232,7 +262,6 @@ describe('buildViewerHotRetentionCandidates', () => {
         lastAccessOrder: 1,
       }),
     ]);
-    expect(VIEWER_HOT_RETENTION_ENFORCEMENT_ENABLED).toBe(true);
   });
 
   it('normalizes projected Hot costs and falls back to the policy on invalid values', () => {

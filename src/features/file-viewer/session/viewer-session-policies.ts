@@ -26,7 +26,7 @@ export const viewerSessionPolicies = {
   },
   audio: {
     defaultHotCost: 'medium',
-    warm: 'none',
+    warm: 'memory',
     cold: 'none',
     closeBehavior: 'discard',
     hasDraft: false,

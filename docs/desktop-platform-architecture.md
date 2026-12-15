@@ -12,6 +12,10 @@ macOS 的 Dock 和 Windows 的窗口图标在启动时按系统外观选择日�
 
 制作成品时，从每份满版原稿生成多尺寸 ICNS，用 AppKit 按 512 点、2 倍分辨率导出带圆角、细亮边和透明留白的 PNG。日间和夜间 PNG 分别位于 `build/icons/icon.png` 和 `build/icons/icon-dark.png`，打包时复制到应用资源目录的 `icons/`，供运行中的应用直接显示。macOS 安装包单独使用日间满版 `build/icons/icon-macos.icns`，由 Finder 绘制系统外沿。验收时可将应用界面固定为浅色，核对系统外观切换前后的 Dock 图标，并在 Finder 检查应用包图标的大小与留白。
 
+## 系统内存信号
+
+[system-memory.ts](../electron/system-memory.ts) 读取 Electron 的 KiB 样本。Linux 使用 available，macOS 使用 free + purgeable，Windows 使用 free。余量同时低于物理内存的 5% 和 1 GiB 时缩短后台等待时间。数据缺失或读取失败时使用正常时长。工作区 preload 只提供 `electronWorkspaceTabWindows.isSystemMemoryLow()` 布尔信号，网页策略在主进程检查。该信号不代表单个页签的占用，也不会越过恢复与媒体保护条件。
+
 ## 完整工作区窗口
 
 「窗口 → 新建工作区窗口」（⌘N / Ctrl+N）打开仓库列表。「在新窗口中打开」从仓库菜单直接进入所选仓库，沿用仓库的系统验证。每个完整窗口有独立的顶层文档、目录树、文件与网页页签、浮层队列及原生视频窗口。设备授权由 Electron 主进程按账号和资料库管理，锁定事件发给每个登记窗口。退出应用会回收全部窗口。[窗口入口](../electron/main.ts) · [窗口服务](../electron/service/workspaceWindowServices.ts)
@@ -157,6 +161,8 @@ Windows 不模拟 macOS vibrancy：目录树侧栏和主内容圆角背板通过
 资料库下载的并发数保存在本机。完整应用窗口通过 preload 的 `setDownloadConcurrency` 将当前值传给 `fs:set-download-concurrency`。主进程只接受已登记窗口的可信顶层文档和 1 至 10 的整数，默认值为 3。所有窗口的 `fs:download-url-to-path` 共用主进程的文件传输上限。下调时允许正在传输的文件完成。浏览器下载、预览和上传各自保持原有调度。
 
 平台能力如果需要跨 preload 暴露，先更新本专题和 `electron/electron-env.d.ts`，再提供 renderer service；页面不得直接新增原始 IPC channel。
+
+工作区页签通过[窗口服务](../src/service/workspace-tab-windows.ts)调用只读的 `electronWorkspaceTabWindows.getRendererPrivateBytes()`。[preload](../electron/preload.ts) 读取当前渲染进程的 [`ProcessMemoryInfo.private`](https://www.electronjs.org/docs/latest/api/structures/process-memory-info)，将 KiB 换算为字节。该值涵盖同一进程中的所有页签和界面，无法拆分到单个页签。接口不接受进程号，读取失败或数值无效时返回 `null`。
 
 macOS 的 CLI 仓库授权通过当前用户私有目录内的 Unix socket 交付。主窗口绑定当前登录身份，卡片通过 `electronLibraryAccess` 读取或结束 CLI 授权。renderer 只接收会话状态变化。主进程核对已配置的 API 地址、登录账号及服务端的仓库摘要，用户同意后由已登记的 Keychain 密钥签署独立的 `cli-session` 挑战。服务端和 CLI 必须同时支持此操作。交互及过期规则见[仓库访问锁](library-detail-workspace.md#仓库访问锁)。
 

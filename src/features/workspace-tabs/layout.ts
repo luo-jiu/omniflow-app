@@ -21,6 +21,19 @@ export interface WorkspaceTabLayout {
 
 export const MAIN_WORKSPACE_WINDOW = 'main';
 
+// Both panes stay visible even when only one has keyboard focus.
+export function visibleWorkspaceContentIds(layout: WorkspaceTabLayout, mainVisible: boolean): Set<string> {
+  const ids = new Set<string>();
+  for (const [id, group] of Object.entries(layout.windows)) {
+    if (id === MAIN_WORKSPACE_WINDOW && !mainVisible) continue;
+    const selected = group.tabs.find(tab => tab.id === group.activeId);
+    if (!selected) continue;
+    ids.add(selected.left);
+    if (selected.right) ids.add(selected.right);
+  }
+  return ids;
+}
+
 function single(contentId: string): WorkspaceTabGroup {
   return { id: contentId, left: contentId, right: null, split: false, focus: 'left', ratio: 50 };
 }

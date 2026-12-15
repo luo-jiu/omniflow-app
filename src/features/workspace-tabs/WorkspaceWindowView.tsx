@@ -75,6 +75,7 @@ export function WorkspaceRail(props: WorkspaceWindowProps) {
     });
   }
   return <FileTabsBar tabs={files} extraTabs={extraTabs} itemOrder={groups.map(group => group.id)}
+    viewerMounts={owner.surfaces}
     activeTabId={files.some(file => file.id === windowLayout?.activeId) ? windowLayout!.activeId : null}
     onActivate={activate} onClose={close}
     onContextMenu={(event, item) => props.onContextMenu(event, item, windowId)}

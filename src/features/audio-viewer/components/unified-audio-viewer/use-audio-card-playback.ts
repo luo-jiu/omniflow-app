@@ -25,6 +25,7 @@ interface UseAudioCardPlaybackOptions {
   getEndedSerial: () => number;
   libraryId: number | null;
   isPlaybackRequestCurrent: (playbackRequestId: number) => boolean;
+  onPendingChange: (pending: boolean) => void;
   onStarted: (payload: {
     card: AudioArchiveCard;
     endedSerial: number;
@@ -46,6 +47,7 @@ export function useAudioCardPlayback({
   getEndedSerial,
   libraryId,
   isPlaybackRequestCurrent,
+  onPendingChange,
   onStarted,
   play,
   seekTo,
@@ -55,8 +57,11 @@ export function useAudioCardPlayback({
   const cancelPendingPlayback = useCallback(() => {
     const requestId = activeRequestIdRef.current;
     activeRequestIdRef.current = null;
-    if (requestId !== null) cancelPlaybackRequest(requestId);
-  }, [cancelPlaybackRequest]);
+    if (requestId !== null) {
+      cancelPlaybackRequest(requestId);
+      onPendingChange(false);
+    }
+  }, [cancelPlaybackRequest, onPendingChange]);
 
   useEffect(() => cancelPendingPlayback, [
     audioOwnerKey,
@@ -75,6 +80,7 @@ export function useAudioCardPlayback({
     }
     const requestId = beginPlaybackRequest();
     activeRequestIdRef.current = requestId;
+    onPendingChange(true);
 
     try {
       const nextUrl = bareAudioMode
@@ -111,6 +117,7 @@ export function useAudioCardPlayback({
     } finally {
       if (activeRequestIdRef.current === requestId) {
         activeRequestIdRef.current = null;
+        onPendingChange(false);
       }
     }
   }, [
@@ -122,6 +129,7 @@ export function useAudioCardPlayback({
     getEndedSerial,
     libraryId,
     isPlaybackRequestCurrent,
+    onPendingChange,
     onStarted,
     play,
     presentation,

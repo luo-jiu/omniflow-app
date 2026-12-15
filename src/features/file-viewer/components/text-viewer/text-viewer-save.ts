@@ -21,18 +21,29 @@ export class TextFileConflictError extends TextFileSaveError {
 
 export async function saveTextWithRevision(input: {
   nodeId: number; libraryId: number; content: string; baseRevision: string | null; assertCurrent: () => void;
+  validationSignal?: AbortSignal;
 }, deps = {
   detail: fetchNodeDetailById, link: getFileLink, update: updateNodeFileContent,
   read: readTextResource,
 }) {
+  const { validationSignal } = input;
+  validationSignal?.throwIfAborted();
   if (!input.baseRevision) throw new TextFileSaveError('missing-revision');
   input.assertCurrent();
   const detail = await deps.detail(input.nodeId);
+  validationSignal?.throwIfAborted();
   if (detail.libraryId !== input.libraryId || detail.id !== input.nodeId || detail.type !== 'file') throw new TextFileSaveError('identity-changed');
-  const remote = !detail.storageKey && Number(detail.fileSize) === 0 ? ''
-    : await deps.read(await deps.link(input.nodeId, input.libraryId));
-  if (await createTextContentRevision(remote) !== input.baseRevision) throw new TextFileConflictError();
+  let remote = '';
+  if (detail.storageKey || Number(detail.fileSize) !== 0) {
+    const url = await deps.link(input.nodeId, input.libraryId);
+    validationSignal?.throwIfAborted();
+    remote = await deps.read(url, validationSignal);
+  }
+  const remoteRevision = await createTextContentRevision(remote);
+  validationSignal?.throwIfAborted();
+  if (remoteRevision !== input.baseRevision) throw new TextFileConflictError();
   input.assertCurrent();
+  // Once submitted, the conditional write must settle even if the viewer closes.
   try {
     const savedNode = await deps.update({ nodeId: input.nodeId, libraryId: input.libraryId, content: input.content,
       contentType: detail.mimeType || 'text/plain; charset=utf-8', expectedStorageKey: detail.storageKey || '' });

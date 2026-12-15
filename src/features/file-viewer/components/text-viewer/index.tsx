@@ -56,7 +56,7 @@ import { resolveTextSaveFeedback, saveTextWithRevision, TextFileConflictError, T
 import { notifyLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { API_CONFIG } from '@/config/api';
 import { openTextEditLease, textEditLockName } from '@/features/file-viewer/services/text-edit-lease';
-import { readTextResource } from '@/service/request/read-text-resource';
+import { readTextDocument } from '@/service/request/read-text-resource';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/700.css';
 
@@ -170,9 +170,15 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const [saveAsVisible, setSaveAsVisible] = useState(false);
   const saveAsInputId = useId();
   const saveInFlightRef = useRef(false);
+  const saveValidationRef = useRef<AbortController | null>(null);
+  // A successful save can replace the object behind a still-valid signed URL.
+  const savedLinkPendingRef = useRef(false);
   const downloadInFlightRef = useRef(false);
   const [wordWrap, setWordWrap] = useState(false);
   const [markdownSourceMode, setMarkdownSourceMode] = useState(false);
+  const markdownViewport = useRef<HTMLDivElement>(null);
+  const markdownPosition = useRef({ source: false, top: 0, left: 0 });
+  const previewRestorePending = useRef(false);
   const contentRef = useRef('');
   const baseEditorContentRef = useRef('');
   const bufferIdentityRef = useRef<ViewerResourceKey | null>(null);
@@ -232,10 +238,26 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const canUseEditorContent = active && content !== null && !isLoading && !loadFailed;
   useEffect(() => { setSaveAsVisible(false); }, [active, resourceIdentity]);
   const isMarkdown = /\.(md|markdown)$/iu.test(String(fileName || ''));
-  useEffect(() => { setMarkdownSourceMode(false); }, [resourceIdentity, fileName]);
+  useEffect(() => {
+    markdownPosition.current = { source: false, top: 0, left: 0 };
+    previewRestorePending.current = false;
+    setMarkdownSourceMode(false);
+  }, [resourceIdentity, fileName]);
+
+  const restoreMarkdownPosition = useCallback(() => {
+    const viewport = markdownViewport.current;
+    if (!viewport || !previewRestorePending.current || !viewport.clientHeight) return;
+    const { top, left } = markdownPosition.current;
+    viewport.scrollTop = top;
+    viewport.scrollLeft = left;
+    previewRestorePending.current = false;
+  }, []);
+  useLayoutEffect(() => {
+    if (active && !isLoading && !markdownSourceMode) restoreMarkdownPosition();
+  }, [active, isLoading, markdownSourceMode, restoreMarkdownPosition]);
 
   const syncRetentionPin = useCallback(() => {
-    const nextPinned = isDirtyRef.current && !draftPersistedRef.current;
+    const nextPinned = isDirtyRef.current || !draftPersistedRef.current;
     if (nextPinned === retentionPinnedRef.current) return;
     retentionPinnedRef.current = nextPinned;
     notifyRetentionChangedRef.current();
@@ -367,7 +389,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       scrollTop: 0,
       scrollLeft: 0,
     };
-    if (view) {
+    if (view?.dom.isConnected) {
       const selection = view.state.selection.main;
       const scrollTop = Math.max(view.scrollDOM.scrollTop, 0);
       const scrollLeft = Math.max(view.scrollDOM.scrollLeft, 0);
@@ -399,9 +421,16 @@ const TextViewer: React.FC<TextViewerProps> = ({
         wordWrap: wordWrapRef.current,
       };
     }
+    if (isMarkdown) {
+      const viewport = markdownViewport.current;
+      if (viewport?.clientHeight && !previewRestorePending.current) {
+        markdownPosition.current = { source: false, top: viewport.scrollTop, left: viewport.scrollLeft };
+      }
+      nextSnapshot.markdown = { ...markdownPosition.current };
+    }
     latestSessionSnapshotRef.current = nextSnapshot;
     return nextSnapshot;
-  }, []);
+  }, [isMarkdown]);
 
   const applySessionSnapshotToEditor = useCallback((snapshot: TextViewerSessionSnapshot) => {
     const view = editorViewRef.current;
@@ -447,8 +476,14 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setFontSize(normalized.fontSize);
     setIndentSize(normalized.indentSize);
     setWordWrap(normalized.wordWrap);
+    if (isMarkdown && normalized.markdown) {
+      markdownPosition.current = { ...normalized.markdown };
+      previewRestorePending.current = true;
+      setMarkdownSourceMode(normalized.markdown.source);
+      if (!normalized.markdown.source) restoreMarkdownPosition();
+    }
     applySessionSnapshotToEditor(normalized);
-  }, [applySessionSnapshotToEditor]);
+  }, [applySessionSnapshotToEditor, isMarkdown, restoreMarkdownPosition]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<TextViewerSessionSnapshot>>(() => ({
     transferBlockReason: () => isDirtyRef.current || saveInFlightRef.current || draftRecoveryRef.current || draftHydratingRef.current
@@ -458,10 +493,18 @@ const TextViewer: React.FC<TextViewerProps> = ({
     suspend: () => undefined,
     resume: () => undefined,
     estimateSnapshotBytes: () => TEXT_VIEWER_SESSION_ESTIMATED_BYTES,
-    getPinReasons: () => (
-      isDirtyRef.current && !draftPersistedRef.current ? ['dirty'] : []
-    ),
-  }), [captureTextSessionSnapshot, restoreTextSessionSnapshot, translate]);
+    estimateHotCostUnits: () => {
+      const length = contentRef.current.length;
+      if (isMarkdown && !markdownPosition.current.source && length >= 128 * 1024) return 8;
+      return length >= 2 * 1024 * 1024 ? 8 : length >= 512 * 1024 ? 4 : 2;
+    },
+    getPinReasons: () => {
+      if (isDirtyRef.current || !draftPersistedRef.current || draftRecoveryRef.current) return ['dirty'];
+      if (draftHydratingRef.current || saveInFlightRef.current || savedLinkPendingRef.current || discardInFlightRef.current
+        || downloadInFlightRef.current) return ['busy'];
+      return [];
+    },
+  }), [captureTextSessionSnapshot, isMarkdown, restoreTextSessionSnapshot, translate]);
 
   const {
     capture: captureSessionSnapshot,
@@ -479,6 +522,9 @@ const TextViewer: React.FC<TextViewerProps> = ({
     viewerKind: 'text',
   });
   notifyRetentionChangedRef.current = notifyRetentionChanged;
+  useEffect(() => {
+    notifyRetentionChanged();
+  }, [isLoading, isSaving, isDownloading, isDiscardingDraft, draftRecovery, markdownSourceMode, notifyRetentionChanged]);
 
   const scheduleSessionCapture = useCallback(() => {
     if (sessionCaptureFrameRef.current != null) return;
@@ -522,6 +568,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     const loadKey = `${readOnlyPeer ? 'readonly:' : ''}${url}::${reloadToken}::${providedRevision ?? ''}`;
     if (loadedUrlRef.current === loadKey) return;
     let cancelled = false;
+    const controller = new AbortController();
     setIsLoading(true);
     setLoadFailed(false);
 
@@ -534,17 +581,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
         }
         if (cancelled) return;
         draftHydratingRef.current = true;
-        const remoteContent = url.startsWith('data:text/plain;')
-          ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-            Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), char => char.charCodeAt(0)),
-          )
-          : await readTextResource(url);
-        let contentHashRevision: string | null = null;
-        try {
-          contentHashRevision = await createTextContentRevision(remoteContent);
-        } catch (error) {
-          runtimeLogger.warn('创建文本内容 revision 失败，草稿恢复将降级:', error);
-        }
+        const { content: remoteContent, revision: contentHashRevision } = await readTextDocument(url, controller.signal);
+        if (!contentHashRevision) runtimeLogger.warn('Text content revision is unavailable');
         const remoteRevision = providedRevision && !providedRevision.startsWith('sha256:')
           ? providedRevision
           : (contentHashRevision ?? providedRevision);
@@ -556,6 +594,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         editGenerationRef.current += 1;
         updateDraftRecovery(null);
         loadedUrlRef.current = loadKey;
+        savedLinkPendingRef.current = false;
         const currentDraftKey = resourceIdentity && remoteRevision
           ? createViewerDraftKey(resourceIdentity, remoteRevision)
           : null;
@@ -601,6 +640,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     contentRevision,
@@ -656,6 +696,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
     };
   }, [clearDraftTimer, flushDraft]);
 
+  // A background tab still owns its pending save. Only disposal or a new
+  // source invalidates the read that checks the remote revision.
+  useLayoutEffect(() => () => {
+    saveValidationRef.current?.abort();
+  }, [resourceIdentity, url, reloadToken, contentRevision]);
+
   const handleSave = useCallback(async () => {
     if ((leaseName && writerRef.current !== leaseName) || !nodeId || !canUseEditorContent || !isDirtyRef.current || draftRecoveryRef.current || isSaving || saveInFlightRef.current) return;
     saveInFlightRef.current = true;
@@ -665,6 +711,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
     const savedEditorContent = normalizeEditorContent(savedContent);
     const saveIdentity = resourceIdentityRef.current;
     const saveLoadGeneration = bufferLoadGenerationRef.current;
+    const validation = new AbortController();
+    saveValidationRef.current = validation;
     try {
       let savedRevision: string | null = null;
       try {
@@ -674,6 +722,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       }
       const { detail, savedNode } = await saveTextWithRevision({
         nodeId, libraryId: Number(libraryId), content: savedContent, baseRevision: baseContentRevisionRef.current,
+        validationSignal: validation.signal,
         assertCurrent: () => {
           if (!isAliveRef.current || resourceIdentityRef.current !== saveIdentity
             || bufferLoadGenerationRef.current !== saveLoadGeneration) throw new TextFileSaveError('context-changed');
@@ -686,6 +735,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         return;
       }
       const identity = saveIdentity;
+      savedLinkPendingRef.current = true;
       baseContentRevisionRef.current = savedRevision;
       baseEditorContentRef.current = savedEditorContent;
       editGenerationRef.current += 1;
@@ -734,7 +784,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         Toast.success(translate(feedback.messageKey));
       }
       try {
-        const newUrl = await getFileLink(savedNodeId, detail.libraryId);
+        const newUrl = (await getFileLink(savedNodeId, detail.libraryId))?.trim();
         if (
           newUrl
           && isAliveRef.current
@@ -747,11 +797,13 @@ const TextViewer: React.FC<TextViewerProps> = ({
             expectedNodeId: savedNodeId,
             fileUrl: newUrl,
           });
+          savedLinkPendingRef.current = false;
         }
       } catch {
-        // URL 刷新失败不影响保存成功。
+        // Keep the buffer mounted until another save or reload supplies a usable link.
       }
     } catch (error: any) {
+      if (validation.signal.aborted && error === validation.signal.reason) return;
       runtimeLogger.error('文本保存失败:', error);
       if (isAliveRef.current && resourceIdentityRef.current === saveIdentity) {
         Toast.error(error instanceof TextFileSaveError
@@ -763,6 +815,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         }
       }
     } finally {
+      saveValidationRef.current = null;
       saveInFlightRef.current = false;
       if (isAliveRef.current) setIsSaving(false);
     }
@@ -1060,7 +1113,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
       ) : loadFailed ? (
         <div className="state-error" role="alert">{t('viewer.text.loadFailed')}</div>
       ) : isMarkdown && !markdownSourceMode ? (
-        <div className="markdown-stage" data-workspace-scroll="blocks">
+        <div className="markdown-stage" data-workspace-scroll="blocks" ref={markdownViewport}
+          onScroll={scheduleSessionCapture}>
           <MarkdownDocument>{content ?? ''}</MarkdownDocument>
         </div>
       ) : (
@@ -1129,7 +1183,13 @@ const TextViewer: React.FC<TextViewerProps> = ({
             className={`markdown-mode-toggle ${markdownSourceMode ? 'is-source' : 'is-rendered'}`}
             icon={markdownSourceMode ? <Code2 size={16} strokeWidth={1.25} /> : <Eye size={16} strokeWidth={1.25} />}
             size="small" theme="borderless" title={markdownSourceMode ? t('viewer.text.markdownPreview') : t('viewer.text.markdownSource')}
-            onClick={() => setMarkdownSourceMode(value => !value)} /> : null}
+            onClick={() => {
+              pendingSessionSnapshotRef.current = captureTextSessionSnapshot();
+              markdownPosition.current.source = !markdownSourceMode;
+              previewRestorePending.current = markdownSourceMode;
+              if (markdownSourceMode) editorViewRef.current = null;
+              setMarkdownSourceMode(!markdownSourceMode);
+            }} /> : null}
           <Button
             aria-label={t('viewer.action.save')}
             className="icon-action-btn"

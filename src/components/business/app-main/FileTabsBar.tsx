@@ -1,5 +1,7 @@
 import { getDisplayName } from './file-tab-name';
 import React from 'react';
+import { useWorkspaceTabHint } from '@/features/workspace-tabs/use-workspace-tab-hint';
+import { WorkspaceTabHint, type ViewerMounts } from './WorkspaceTabHint';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import MoreIcon from '@/components/ui/more-icon';
@@ -21,6 +23,7 @@ import { useI18n } from '@/shared/i18n/react';
 
 interface FileTabsBarProps {
   tabs: FileViewerTab[];
+  viewerMounts?: ViewerMounts;
   activeTabId: string | null;
   onActivate: (tabId: string) => void;
   onClose: (tabId: string) => void;
@@ -85,26 +88,6 @@ const TAB_MAX_WIDTH = TAB_CHROME_WIDTH + TAB_NAME_MAX_WIDTH;
 // Match the toolbar's right inset (7 + 4) and half of its 28px refresh button.
 const TAB_OVERFLOW_BUTTON_WIDTH = 50;
 const TAB_OVERFLOW_GAP = 4;
-const TAB_MEMORY_SAMPLE_DELAY_MS = 900;
-const TAB_MEMORY_MAX_STALE_MS = 120_000;
-const TAB_MEMORY_GLOBAL_COOLDOWN_MS = 8_000;
-
-const TAB_MEMORY_FALLBACK_BY_TYPE: Record<string, number> = {
-  image: 64 * 1024 * 1024,
-  video: 180 * 1024 * 1024,
-  audio: 24 * 1024 * 1024,
-  pdf: 72 * 1024 * 1024,
-  comic: 120 * 1024 * 1024,
-  gallery: 110 * 1024 * 1024,
-  asmr: 96 * 1024 * 1024,
-  video_archive: 118 * 1024 * 1024,
-  asmr_archive: 84 * 1024 * 1024,
-  comic_archive: 92 * 1024 * 1024,
-  audio_archive: 72 * 1024 * 1024,
-  gallery_archive: 88 * 1024 * 1024,
-  other: 36 * 1024 * 1024,
-};
-
 const TabsFrame = styled.div`
   --file-tabs-bg: var(--app-bg);
   width: 100%;
@@ -372,7 +355,7 @@ const CloseButton = styled.button`
 function TabCloseControl({ label, onClose, disabled }: { label: string; onClose: () => void; disabled: boolean }) {
   return (
     <CloseButton
-      type="button" disabled={disabled} aria-label={label} title={label}
+      type="button" data-tab-close="" disabled={disabled} aria-label={label} title={label}
       onPointerDown={event => event.stopPropagation()}
       onClick={event => {
         event.stopPropagation();
@@ -739,14 +722,11 @@ function getTabTypeLabel(tab: FileViewerTab) {
   return 'FILE';
 }
 
-function formatBytes(bytes: number, t: Translate) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return t('shell.workspace.unknownMemory');
-  const kb = 1024;
-  const mb = kb * 1024;
-  const gb = mb * 1024;
-  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`;
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / kb))} KB`;
+function hintType(item: FileTabsBarItem, t: Translate) {
+  if (item.kind === 'extra') {
+    return item.tab.icon === undefined && !item.tab.splitMembers ? t('shell.workspace.systemTab') : undefined;
+  }
+  return item.tab.tabTypeLabel?.trim() || isDirectoryLikeTab(item.tab) ? getTabTypeLabel(item.tab) : undefined;
 }
 
 function areSameStringArray(left: string[], right: string[]) {
@@ -759,44 +739,9 @@ function areSameStringArray(left: string[], right: string[]) {
   return true;
 }
 
-let uaMemoryProbeAvailable: boolean | null = null;
-
-async function estimateRendererMemoryBytes(): Promise<number | null> {
-  const perf = performance as Performance & {
-    memory?: { usedJSHeapSize?: number };
-    measureUserAgentSpecificMemory?: () => Promise<{ bytes?: number }>;
-  };
-  const uaMemoryProbe = perf.measureUserAgentSpecificMemory;
-  const canUseUaMemoryProbe = (
-    uaMemoryProbeAvailable !== false
-    && typeof uaMemoryProbe === 'function'
-  );
-  if (canUseUaMemoryProbe) {
-    try {
-      const result = await uaMemoryProbe();
-      if (typeof result?.bytes === 'number' && Number.isFinite(result.bytes) && result.bytes > 0) {
-        uaMemoryProbeAvailable = true;
-        return result.bytes;
-      }
-    } catch {
-      // 忽略不支持或权限受限的浏览器实现，回退到 JS Heap 估算
-      uaMemoryProbeAvailable = false;
-    }
-  }
-  const usedHeap = perf.memory?.usedJSHeapSize;
-  if (typeof usedHeap === 'number' && Number.isFinite(usedHeap) && usedHeap > 0) {
-    return usedHeap;
-  }
-  return null;
-}
-
-function resolveFallbackTabMemoryBytes(tab: FileViewerTab): number {
-  const key = String(tab.fileType ?? 'other');
-  return TAB_MEMORY_FALLBACK_BY_TYPE[key] ?? TAB_MEMORY_FALLBACK_BY_TYPE.other;
-}
-
 const FileTabsBar: React.FC<FileTabsBarProps> = ({
   tabs,
+  viewerMounts,
   activeTabId,
   onActivate,
   onClose,
@@ -829,15 +774,6 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
   const overflowTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = React.useRef<Map<string, number>>(new Map());
   const tabButtonRefMap = React.useRef(new Map<string, HTMLDivElement>());
-  const tabSampleTimerRef = React.useRef<number | null>(null);
-  const hoverTabIdRef = React.useRef<string | null>(null);
-  const samplingTabIdRef = React.useRef<string | null>(null);
-  const activeTabIdRef = React.useRef<string | null>(activeTabId);
-  const tabMemorySamplesRef = React.useRef<Record<string, { bytes: number; sampledAt: number }>>({});
-  const lastMemoryAttemptAtRef = React.useRef(0);
-  const [tabMemorySamples, setTabMemorySamples] = React.useState<Record<string, { bytes: number; sampledAt: number }>>(
-    {},
-  );
   const baseTabItems = React.useMemo<FileTabsBarItem[]>(() => [
     ...tabs.map(tab => ({ id: tab.id, kind: 'file' as const, tab })),
     ...extraTabs.map(tab => ({ id: tab.id, kind: 'extra' as const, tab })),
@@ -895,8 +831,8 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     overflowInset,
     onDrop: commitTabDrop,
   });
-  const [hoverHintsSuspended, setHoverHintsSuspended] = React.useState(false);
-  const showHoverHints = !hoverHintsSuspended && !dragPreview;
+  const tabHint = useWorkspaceTabHint(liveTabItemIds, tabsWrapperRef);
+  const hintId = React.useId();
   const exitingItemIds = React.useMemo(() => {
     const ids = new Set<string>();
     closingItemSnapshots.forEach((_, itemId) => {
@@ -976,10 +912,6 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     const nextTabIds = collectHiddenTabIds();
     setOverflowMenuTabIds((prev) => (areSameStringArray(prev, nextTabIds) ? prev : nextTabIds));
   }, [collectHiddenTabIds]);
-
-  React.useEffect(() => {
-    activeTabIdRef.current = activeTabId;
-  }, [activeTabId]);
 
   React.useLayoutEffect(() => {
     updateScrollIndicators();
@@ -1168,89 +1100,6 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
     closeTimerRef.current.clear();
   }, []);
 
-  const clearTabSampleTimer = React.useCallback(() => {
-    if (tabSampleTimerRef.current !== null) {
-      window.clearTimeout(tabSampleTimerRef.current);
-      tabSampleTimerRef.current = null;
-    }
-  }, []);
-
-  const sampleTabMemory = React.useCallback(async (tabId: string) => {
-    if (!tabId || activeTabIdRef.current !== tabId) {
-      return;
-    }
-    if (samplingTabIdRef.current === tabId) {
-      return;
-    }
-    const existing = tabMemorySamplesRef.current[tabId];
-    if (
-      existing
-      && Date.now() - existing.sampledAt < TAB_MEMORY_MAX_STALE_MS
-    ) {
-      return;
-    }
-    const now = Date.now();
-    if (now - lastMemoryAttemptAtRef.current < TAB_MEMORY_GLOBAL_COOLDOWN_MS) {
-      return;
-    }
-    lastMemoryAttemptAtRef.current = now;
-    samplingTabIdRef.current = tabId;
-    try {
-      const bytes = await estimateRendererMemoryBytes();
-      if (!bytes || hoverTabIdRef.current !== tabId) {
-        return;
-      }
-      const sampledAt = Date.now();
-      setTabMemorySamples((prev) => {
-        const next = {
-          ...prev,
-          [tabId]: { bytes, sampledAt },
-        };
-        tabMemorySamplesRef.current = next;
-        return next;
-      });
-    } finally {
-      if (samplingTabIdRef.current === tabId) {
-        samplingTabIdRef.current = null;
-      }
-    }
-  }, []);
-
-  React.useEffect(() => {
-    const validTabIds = new Set(tabs.map(tab => tab.id));
-    setTabMemorySamples((prev) => {
-      let changed = false;
-      const next: Record<string, { bytes: number; sampledAt: number }> = {};
-      Object.entries(prev).forEach(([tabId, value]) => {
-        if (validTabIds.has(tabId)) {
-          next[tabId] = value;
-        } else {
-          changed = true;
-        }
-      });
-      tabMemorySamplesRef.current = changed ? next : prev;
-      return changed ? next : prev;
-    });
-  }, [tabs]);
-
-  React.useEffect(() => () => {
-    clearTabSampleTimer();
-  }, [clearTabSampleTimer]);
-
-  const scheduleTabMemorySample = React.useCallback((tabId: string) => {
-    if (!tabId || tabId !== activeTabIdRef.current) {
-      return;
-    }
-    clearTabSampleTimer();
-    tabSampleTimerRef.current = window.setTimeout(() => {
-      tabSampleTimerRef.current = null;
-      if (hoverTabIdRef.current !== tabId) {
-        return;
-      }
-      void sampleTabMemory(tabId);
-    }, TAB_MEMORY_SAMPLE_DELAY_MS);
-  }, [clearTabSampleTimer, sampleTabMemory]);
-
   const handleTopScroll = React.useCallback(() => {
     const wrapper = tabsWrapperRef.current;
     const topScroll = topScrollRef.current;
@@ -1295,6 +1144,8 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
         {blurMasks && <TabScrollBlurFilter id={scrollBlurId} masks={blurMasks} />}
         <TabsWrapper
           ref={tabsWrapperRef}
+          onScroll={tabHint.hide}
+          onPointerDownCapture={tabHint.suspend}
           data-workspace-tab-rail={onWorkspaceTabPointerDown ? '' : undefined}
           $endPadding={tabEndPadding}
           $overflowInset={hasHorizontalOverflow ? overflowInset : 0}
@@ -1322,10 +1173,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
             const members = item.kind === 'extra' ? item.tab.splitMembers : undefined;
             const active = item.kind === 'file' ? item.id === activeTabId : item.tab.active;
             const local = item.kind === 'file' && item.tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX);
-            const memoryBytes = item.kind === 'file'
-              ? tabMemorySamples[item.id]?.bytes ?? resolveFallbackTabMemoryBytes(item.tab)
-              : null;
-            const title = memoryBytes === null ? name : t('shell.workspace.tabMemory', { name, size: formatBytes(memoryBytes, t) });
+            const hint = !isClosing && !dragPreview && tabHint.hint?.id === item.id ? tabHint.hint : null;
             const activate = () => {
               if (isClosing) return;
               if (item.kind === 'file') onActivate(item.id);
@@ -1338,13 +1186,13 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 data-file-tab-id={item.id}
                 data-workspace-tab-id={!isClosing && onWorkspaceTabPointerDown ? item.id : undefined}
                 role={members ? 'group' : 'button'}
-                aria-label={members ? name : undefined}
+                aria-label={name}
+                aria-describedby={hint ? hintId : undefined}
                 tabIndex={members ? undefined : isClosing ? -1 : 0}
                 $active={active}
                 $external={local}
                 $closing={isClosing}
                 $suspendHover={Boolean(dragPreview)}
-                title={showHoverHints && !isClosing ? title : undefined}
                 onDragStart={(event) => event.preventDefault()}
                 onContextMenu={(event) => {
                   if (!onContextMenu) return;
@@ -1354,27 +1202,20 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 }}
                 onPointerDown={(event) => {
                   if (isClosing) return;
-                  if (event.button === 0 && event.pointerType !== 'touch') {
-                    hoverTabIdRef.current = null;
-                    clearTabSampleTimer();
-                    setHoverHintsSuspended(true);
-                  }
                   if (onWorkspaceTabPointerDown) onWorkspaceTabPointerDown(event.nativeEvent, item.id);
                   else handleTabPointerDown(event, item.id);
                 }}
-                onPointerMove={(event) => {
-                  // Releasing capture can cause a hover without moving the pointer.
-                  if (!hoverHintsSuspended || dragPreview || event.buttons || (!event.movementX && !event.movementY)) return;
-                  setHoverHintsSuspended(false);
-                  if (item.kind === 'file') {
-                    hoverTabIdRef.current = item.id;
-                    scheduleTabMemorySample(item.id);
-                  }
+                onPointerEnter={(event) => {
+                  if (!isClosing && !dragPreview && event.pointerType !== 'touch') tabHint.enter(event, item.id);
                 }}
+                onPointerMove={(event) => {
+                  if (!dragPreview && !isClosing && event.pointerType !== 'touch') tabHint.move(event, item.id);
+                }}
+                onPointerLeave={tabHint.hide}
                 onClick={(event) => {
                   if (event.detail !== 0) {
                     if (ignoreMouseClickRef.current) return;
-                    setHoverHintsSuspended(false);
+                    tabHint.show(event, item.id);
                   }
                   activate();
                 }}
@@ -1383,23 +1224,15 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                   event.preventDefault();
                   activate();
                 }}
-                onMouseEnter={() => {
-                  if (!showHoverHints || item.kind !== 'file') return;
-                  hoverTabIdRef.current = item.id;
-                  scheduleTabMemorySample(item.id);
-                }}
-                onMouseLeave={() => {
-                  if (hoverTabIdRef.current !== item.id) return;
-                  hoverTabIdRef.current = null;
-                  clearTabSampleTimer();
-                }}
               >
                 {members ? <SplitTabContents members={members} title={name} disabled={isClosing} /> : <>
-                  {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={showHoverHints} /> : <ExtraTabIcon tab={item.tab} showTooltip={showHoverHints} />}
+                  {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={false} /> : <ExtraTabIcon tab={item.tab} showTooltip={false} />}
                   <Name data-file-tab-name>{name}</Name>
                   <TabCloseControl label={t('common.closeTab')} disabled={isClosing}
                     onClose={() => requestCloseItem(item.id, item.kind === 'file' ? () => onClose(item.id) : item.tab.onClose)} />
                 </>}
+                {hint && <WorkspaceTabHint id={hintId} anchor={hint.anchor} name={name} type={hintType(item, t)}
+                  tabId={item.id} viewerMounts={item.kind === 'file' ? viewerMounts : undefined} />}
               </TabButton>
             );
           })}

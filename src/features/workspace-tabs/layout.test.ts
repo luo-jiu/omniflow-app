@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { completedWorkspaceTabOrder, activateWorkspaceTab, beginWorkspaceSplit, createWorkspaceTabLayout, focusWorkspacePane, getWorkspaceSplitState, locateWorkspaceTab, moveWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, removeWorkspaceWindow, resizeWorkspaceSplit, restoreDraggedWorkspaceTab, swapWorkspaceSplit } from './layout';
+import { completedWorkspaceTabOrder, activateWorkspaceTab, beginWorkspaceSplit, createWorkspaceTabLayout, focusWorkspacePane, getWorkspaceSplitState, locateWorkspaceTab, moveWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, removeWorkspaceWindow, resizeWorkspaceSplit, restoreDraggedWorkspaceTab, swapWorkspaceSplit, visibleWorkspaceContentIds } from './layout';
 
 const initial = () => createWorkspaceTabLayout(['comic', 'note', 'gallery'], 'gallery');
 
 describe('workspace tab placement', () => {
+  it('protects both active panes and each auxiliary selection, including under a hidden main rail', () => {
+    const group = beginWorkspaceSplit(initial(), 'main', 'gallery');
+    const pair = openWorkspaceContent(group, 'main', 'image');
+    const layout = moveWorkspaceTab(pair, 'note', 'second-window', null);
+    expect(visibleWorkspaceContentIds(layout, true)).toEqual(new Set(['gallery', 'image', 'note']));
+    expect(visibleWorkspaceContentIds(layout, false)).toEqual(new Set(['note']));
+    expect(visibleWorkspaceContentIds(createWorkspaceTabLayout(), true).size).toBe(0);
+  });
+
   it('returns a rejected drag to the main window when its original window closed, keeping another split', () => {
     let original = moveWorkspaceTab(initial(), 'comic', 'source', null);
     original = moveWorkspaceTab(original, 'gallery', 'source', null);

@@ -8,7 +8,7 @@ vi.mock('@/features/file-viewer/services/text-edit-lease', () => ({ flushWindowT
 it('keeps the workspace on import failure and reloads only after an explicit click and successful draft flush', async () => {
   const load = vi.fn<() => Promise<{ default: (props: { title: string }) => JSX.Element }>>()
     .mockRejectedValue(new TypeError('Failed to fetch dynamically imported module'));
-  const View = lazyWorkspaceView(load);
+  const View = lazyWorkspaceView(load, { 'data-scroll-under-tabs': 'viewer' });
   const workspace = (title: string) => <main><nav>Fixture directory</nav><View title={title} /></main>;
   const renderer = create(workspace('First selection'));
   const reload = vi.fn();
@@ -18,6 +18,7 @@ it('keeps the workspace on import failure and reloads only after an explicit cli
   try {
     await act(async () => {});
     const directory = renderer.root.findByType('nav');
+    expect(renderer.root.findAllByProps({ 'data-scroll-under-tabs': 'viewer' })).toHaveLength(0);
     expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toContain('请先保存');
     expect(flushWindowTextDrafts).not.toHaveBeenCalled();
     act(() => renderer.update(workspace('Current selection')));

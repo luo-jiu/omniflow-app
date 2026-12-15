@@ -18,7 +18,7 @@ import type { PreviewFileType } from '@/utils/preview-file-type';
 import type { AudioTrackPresentation } from '@/features/file-viewer/services/global-audio-player';
 import { useGlobalAudioPlayback } from '@/features/file-viewer/hooks/useGlobalAudioPlayback';
 import { isGlobalAudioOwnedBy } from '@/features/file-viewer/services/global-audio-owner';
-import { isOwnedGlobalAudioPlaying } from '@/features/file-viewer/services/global-audio-retention';
+import { globalAudioRetentionReason } from '@/features/file-viewer/services/global-audio-retention';
 import {
   ASMR_VIEWER_SESSION_ESTIMATED_BYTES,
   ASMR_VIEWER_SESSION_SCHEMA_VERSION,
@@ -278,7 +278,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     setVolume,
     togglePlay: toggleOwnedPlay,
   } = useGlobalAudioPlayback({ ownerType: 'asmr', ownerKey: asmrOwnerKey, tabId, libraryId });
-  const retentionPlaying = isOwnedGlobalAudioPlaying(playerState, tabId, libraryId);
+  const retentionReason = globalAudioRetentionReason(playerState, tabId, libraryId);
   const spectrumColors = useAudioSpectrumColors(coverUrl);
   const [meteor, setMeteor] = useState<AudioDockMeteorEvent | null>(null);
   const meteorSerialRef = useRef(0);
@@ -311,7 +311,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const activeRef = useRef(active);
   const isOwnedSourceRef = useRef(isOwnedSource);
   const playerSrcRef = useRef(playerState.src);
-  const retentionPlayingRef = useRef(retentionPlaying);
+  const retentionReasonRef = useRef(retentionReason);
   const hasLoadedListRef = useRef(false);
   const pendingSessionRestoreRef = useRef<AsmrViewerSessionSnapshot | null>(null);
   const listScrollCaptureRafRef = useRef(0);
@@ -372,12 +372,12 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     resume: () => undefined,
     estimateSnapshotBytes: () => ASMR_VIEWER_SESSION_ESTIMATED_BYTES,
     getPinReasons: () => {
-      const reasons: Array<'active' | 'playing'> = [];
+      const reasons: Array<'active' | 'playing' | 'busy'> = [];
       if (activeRef.current) reasons.push('active');
-      const audioState = getPlayerState();
-      if (isOwnedGlobalAudioPlaying(audioState, tabId, libraryId)) {
-        reasons.push('playing');
-      }
+      const reason = globalAudioRetentionReason(
+        getPlayerState(), tabId, libraryId, activePlaybackRequestIdRef.current !== null,
+      );
+      if (reason) reasons.push(reason);
       return reasons;
     },
   }), [captureSessionSnapshot, getPlayerState, libraryId, restoreSessionSnapshot, tabId]);
@@ -400,10 +400,10 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   });
 
   useEffect(() => {
-    if (retentionPlayingRef.current === retentionPlaying) return;
-    retentionPlayingRef.current = retentionPlaying;
+    if (retentionReasonRef.current === retentionReason) return;
+    retentionReasonRef.current = retentionReason;
     notifyRetentionChanged();
-  }, [notifyRetentionChanged, retentionPlaying]);
+  }, [notifyRetentionChanged, retentionReason]);
 
   const currentAudioQueueIndex = useMemo(
     () => audioQueue.findIndex(item => item.id === currentAudioId),
@@ -519,8 +519,11 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   const cancelPendingAudioPlayback = useCallback(() => {
     const requestId = activePlaybackRequestIdRef.current;
     activePlaybackRequestIdRef.current = null;
-    if (requestId !== null) cancelPlaybackRequest(requestId);
-  }, [cancelPlaybackRequest]);
+    if (requestId !== null) {
+      cancelPlaybackRequest(requestId);
+      notifyRetentionChanged();
+    }
+  }, [cancelPlaybackRequest, notifyRetentionChanged]);
 
   useEffect(() => cancelPendingAudioPlayback, [
     asmrOwnerKey,
@@ -553,6 +556,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
   ) => {
     const requestId = beginPlaybackRequest();
     activePlaybackRequestIdRef.current = requestId;
+    notifyRetentionChanged();
     try {
       const url = await resolveAudioUrl(targetAudio);
       if (!isPlaybackRequestCurrent(requestId)) return;
@@ -597,6 +601,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     } finally {
       if (activePlaybackRequestIdRef.current === requestId) {
         activePlaybackRequestIdRef.current = null;
+        notifyRetentionChanged();
       }
     }
   }, [
@@ -606,6 +611,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
     ensureSource,
     getPlayerState,
     isPlaybackRequestCurrent,
+    notifyRetentionChanged,
     play,
     resolveAudioUrl,
   ]);

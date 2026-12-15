@@ -1,8 +1,11 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorState } from '@codemirror/state';
+import { MAX_CANCELLABLE_BINARY_READS } from '@/shared/binary-fetch';
+import { readTextDocument } from '@/service/request/read-text-resource';
 
 const mocks = vi.hoisted(() => ({
+  session: vi.fn(), getFileLink: vi.fn(), update: vi.fn(),
   detail: vi.fn(), upload: vi.fn(), stage: vi.fn(), cleanup: vi.fn(), capture: vi.fn(), notify: vi.fn(),
   editLease: vi.fn(), lockName: vi.fn((): string | null => null),
   dialog: vi.fn(), draftRead: vi.fn(), draftWrite: vi.fn<(key: unknown, content: string) => Promise<void>>(async () => undefined),
@@ -21,13 +24,16 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ resolvedTheme: 'dark' })
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ updateFileTabResource: mocks.notify }) }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   fetchNodeDetailById: mocks.detail, uploadLocalPathAndCreateNode: mocks.upload,
-  getFileLink: vi.fn(), updateNodeFileContent: vi.fn(),
+  getFileLink: mocks.getFileLink, updateNodeFileContent: mocks.update,
 }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ refreshDirectoryInTree: vi.fn() }));
 vi.mock('@/features/file-viewer/session', () => ({
   createViewerResourceKey: (input: unknown) => input,
   createViewerDraftKey: (resource: object, revision: unknown) => ({ ...resource, contentRevision: revision }),
-  useViewerSession: () => ({ capture: mocks.capture, notifyRetentionChanged: mocks.notify }),
+  useViewerSession: (options: unknown) => {
+    mocks.session(options);
+    return { capture: mocks.capture, notifyRetentionChanged: mocks.notify };
+  },
   ViewerDraftStoreError: class extends Error {},
   viewerDraftStore: { getWriteGeneration: () => 0, readLatest: mocks.draftRead, writeDraft: mocks.draftWrite, deleteDraft: mocks.draftDelete },
 }));
@@ -45,7 +51,7 @@ const props = { accountScope: 'test', libraryId: 3, nodeId: 1, tabId: 'test-tab'
 function saveModal() {
   return renderer!.root.findAllByType(Modal).find(item => item.props.className === 'text-viewer-save-as-modal')!;
 }
-async function mount(loading = false, waitForContent = true, body?: string) {
+async function mount(loading = false, waitForContent = true, body?: string, fileName = props.fileName) {
   mocks.stage.mockResolvedValue({ filePath: '/tmp/synthetic-stage.txt' });
   mocks.upload.mockResolvedValue({ id: 3 });
   mocks.cleanup.mockResolvedValue(true);
@@ -54,7 +60,7 @@ async function mount(loading = false, waitForContent = true, body?: string) {
     createStagedTextFile: mocks.stage, cleanupStagedTextFile: mocks.cleanup,
     saveDownloadFile: mocks.dialog,
   } });
-  await act(async () => { renderer = TestRenderer.create(<TextViewer {...props} />); });
+  await act(async () => { renderer = TestRenderer.create(<TextViewer {...props} fileName={fileName} />); });
   if (!loading && waitForContent) await vi.waitFor(() => expect(renderer!.root.findByType(CodeMirror).props.value).toBe(body ?? 'old body'));
 }
 afterEach(() => {
@@ -68,9 +74,102 @@ afterEach(() => {
   mocks.draftWrite.mockResolvedValue(undefined);
   mocks.draftDelete.mockResolvedValue(undefined);
   mocks.save.mockReset();
+  mocks.getFileLink.mockReset();
+});
+
+it('keeps the same reading surface while Markdown and its draft are loading', async () => {
+  let finish!: () => void;
+  mocks.draftRead.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  await mount(false, false, '# Notes', 'notes.md');
+  const surface = { 'data-text-viewer': true, 'data-scroll-under-tabs': 'viewer' };
+  const pending = renderer!.root.findByProps(surface);
+  expect(pending.props['aria-busy']).toBe(true);
+  expect(pending.findAllByType(CodeMirror)).toHaveLength(0);
+  await act(async () => finish());
+  await vi.waitFor(() => expect(renderer!.root.findByType('h1').children).toEqual(['Notes']));
+  expect(renderer!.root.findByProps(surface)).toBe(pending);
+  expect(pending.props['aria-busy']).toBeUndefined();
 });
 
 describe('Text viewer save actions', () => {
+  it.each(['queued', 'fetching', 'decoding', 'replaced'])('cancels obsolete save validation (%s) but keeps it in the background', async phase => {
+    await mount();
+    const actual = await vi.importActual<typeof import('./text-viewer-save')>('./text-viewer-save');
+    mocks.save.mockImplementationOnce(actual.saveTextWithRevision);
+    mocks.detail.mockResolvedValueOnce({ id: 1, libraryId: 3, type: 'file', storageKey: 'file' });
+    mocks.getFileLink.mockResolvedValueOnce('validation');
+    const worker = { postMessage: vi.fn(), terminate: vi.fn() };
+    vi.stubGlobal('Worker', vi.fn(() => worker));
+    const fetchBinaryAbort = vi.fn().mockResolvedValue(true);
+    const initialFetch = window.electronAPI.fetchBinary;
+    const fetchBinary = vi.fn((url: string, options: { requestId: string }) => {
+      if (url === 'replacement') return initialFetch(url, options);
+      if (phase === 'decoding') return Promise.resolve({ status: 200, base64: 'AAAA'.repeat(131072) });
+      return new Promise<never>(() => {});
+    });
+    Object.assign(window.electronAPI, { fetchBinary, fetchBinaryAbort });
+    const blockers = new AbortController();
+    const occupied = Promise.allSettled(Array.from({ length: phase === 'queued' ? MAX_CANCELLABLE_BINARY_READS : 0 },
+      (_, id) => readTextDocument('occupied/' + id, blockers.signal)));
+    act(() => renderer!.root.findByType(CodeMirror).props.onChange('new content'));
+    let saving!: Promise<void>;
+    act(() => { saving = renderer!.root.findByProps({ 'aria-label': '保存' }).props.onClick(); });
+    await vi.waitFor(() => expect(mocks.getFileLink).toHaveBeenCalledOnce());
+    await act(async () => renderer!.update(<TextViewer {...props} active={false} />));
+    expect(mocks.save.mock.calls[0][0].validationSignal.aborted).toBe(false);
+    expect(fetchBinaryAbort).not.toHaveBeenCalled();
+    expect(worker.terminate).not.toHaveBeenCalled();
+    if (phase === 'replaced') {
+      act(() => renderer!.update(<TextViewer {...props} url="replacement" reloadToken={1} />));
+    } else {
+      act(() => renderer!.unmount());
+      renderer = undefined;
+    }
+    blockers.abort();
+    await occupied;
+    if (phase === 'queued') expect(fetchBinary).toHaveBeenCalledTimes(MAX_CANCELLABLE_BINARY_READS);
+    else if (phase === 'decoding') expect(worker.terminate).toHaveBeenCalledOnce();
+    else expect(fetchBinaryAbort).toHaveBeenCalledWith(fetchBinary.mock.calls[0][1].requestId);
+    await act(async () => saving);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['empty', 'rejected'])('keeps the saved buffer until the tab has a usable link after an %s response', async failure => {
+    await mount();
+    const pins = () => mocks.session.mock.lastCall![0].adapter.getPinReasons();
+    mocks.save.mockResolvedValue({ detail: { parentId: 20, libraryId: 3 }, savedNode: { id: 1 } });
+    if (failure === 'empty') mocks.getFileLink.mockResolvedValueOnce(' ');
+    else mocks.getFileLink.mockRejectedValueOnce(new Error('offline'));
+    const save = async (body: string) => {
+      act(() => renderer!.root.findByType(CodeMirror).props.onChange(body));
+      await act(async () => { await renderer!.root.findByProps({ 'aria-label': '保存' }).props.onClick(); });
+      await vi.waitFor(() => expect(renderer!.root.findByProps({ 'aria-label': '保存' }).props.disabled).toBe(true));
+    };
+    await save('saved while the link service is unavailable');
+    await vi.waitFor(() => expect(mocks.getFileLink).toHaveBeenCalledOnce());
+    await act(async () => renderer!.update(<TextViewer {...props} active={false} />));
+    expect(pins()).toEqual(['busy']);
+    expect(renderer!.root.findByType(CodeMirror).props.value).toBe('saved while the link service is unavailable');
+    act(() => renderer!.update(<TextViewer {...props} />));
+    mocks.getFileLink.mockResolvedValueOnce('new');
+    await save('saved again');
+    await vi.waitFor(() => expect(pins()).toEqual([]));
+    expect(mocks.notify).toHaveBeenCalledWith('test-tab', expect.objectContaining({ fileUrl: 'new' }));
+  });
+
+  it('protects the full editing session even after a successful background draft write', async () => {
+    await mount();
+    const pins = () => mocks.session.mock.lastCall![0].adapter.getPinReasons();
+    expect(pins()).toEqual([]);
+    act(() => renderer!.root.findByType(CodeMirror).props.onChange('an unsaved change'));
+    await act(async () => renderer!.update(<TextViewer {...props} active={false} />));
+    expect(mocks.draftWrite).toHaveBeenCalledOnce();
+    expect(pins()).toEqual(['dirty']);
+    act(() => renderer!.update(<TextViewer {...props} />));
+    act(() => renderer!.root.findByType(CodeMirror).props.onChange('old body'));
+    await vi.waitFor(() => expect(pins()).toEqual([]));
+  });
+
   it('keeps a peer read-only and recovers the existing draft when editing is handed over', async () => {
     mocks.lockName.mockImplementation(() => 'resource');
     let becomeWriter = () => {};

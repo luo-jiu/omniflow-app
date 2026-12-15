@@ -23,7 +23,7 @@ import {
 } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useGlobalAudioPlayback } from '@/features/file-viewer/hooks/useGlobalAudioPlayback';
-import { isOwnedGlobalAudioPlaying } from '@/features/file-viewer/services/global-audio-retention';
+import { globalAudioRetentionReason } from '@/features/file-viewer/services/global-audio-retention';
 import { isGlobalAudioOwnedBy } from '@/features/file-viewer/services/global-audio-owner';
 import type { TimedTextCue } from '@/features/file-viewer/timed-text/subtitle';
 import type {
@@ -244,7 +244,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     setVolume,
     togglePlay: toggleOwnedPlay,
   } = useGlobalAudioPlayback({ ownerType: 'default', ownerKey: audioOwnerKey, tabId, libraryId });
-  const retentionPlaying = isOwnedGlobalAudioPlaying(playerState, tabId, libraryId);
+  const retentionReason = globalAudioRetentionReason(playerState, tabId, libraryId);
   const isCurrentAudioSource = Boolean(
     isOwnedSource
     && currentAudioUrl
@@ -316,7 +316,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const hasLoadedListRef = useRef(hasLoadedList);
   const pendingSessionRestoreRef = useRef<ArchiveCardSessionSnapshot | null>(null);
   const pendingSessionResourceNodeIdRef = useRef<number | null>(null);
-  const retentionPlayingRef = useRef(retentionPlaying);
+  const pendingPlaybackRef = useRef(false);
+  const retentionReasonRef = useRef(retentionReason);
   const restoreTriggeredLoadMoreRef = useRef(false);
   cardsRef.current = cards;
   selectedCardIdRef.current = selectedCardId;
@@ -388,12 +389,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     resume: () => undefined,
     estimateSnapshotBytes: () => ARCHIVE_CARD_SESSION_ESTIMATED_BYTES,
     getPinReasons: () => {
-      const reasons: Array<'active' | 'playing'> = [];
+      const reasons: Array<'active' | 'playing' | 'busy'> = [];
       if (activeRef.current) reasons.push('active');
-      const audioState = getPlayerState();
-      if (isOwnedGlobalAudioPlaying(audioState, tabId, libraryId)) {
-        reasons.push('playing');
-      }
+      const reason = globalAudioRetentionReason(
+        getPlayerState(), tabId, libraryId, pendingPlaybackRef.current,
+      );
+      if (reason) reasons.push(reason);
       return reasons;
     },
   }), [captureSessionSnapshot, getPlayerState, libraryId, restoreSessionSnapshot, tabId]);
@@ -402,7 +403,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     capture: flushSessionSnapshot,
     notifyRetentionChanged,
   } = useViewerSession({
-    accountScope: bareAudioMode ? null : accountScope,
+    accountScope,
     active,
     adapter: sessionAdapter,
     contentRevision,
@@ -415,10 +416,10 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   });
 
   useEffect(() => {
-    if (retentionPlayingRef.current === retentionPlaying) return;
-    retentionPlayingRef.current = retentionPlaying;
+    if (retentionReasonRef.current === retentionReason) return;
+    retentionReasonRef.current = retentionReason;
     notifyRetentionChanged();
-  }, [notifyRetentionChanged, retentionPlaying]);
+  }, [notifyRetentionChanged, retentionReason]);
 
   const clearPendingCoverClick = useCallback(() => {
     if (!coverClickTimerRef.current) return;
@@ -722,6 +723,11 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     }
   }, [currentCard, isCurrentAudioSource, presentation, updateTrackPresentation]);
 
+  const onPendingChange = useCallback((pending: boolean) => {
+    pendingPlaybackRef.current = pending;
+    notifyRetentionChanged();
+  }, [notifyRetentionChanged]);
+
   const {
     cancelPendingPlayback,
     playCard,
@@ -737,6 +743,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     getEndedSerial,
     libraryId,
     isPlaybackRequestCurrent,
+    onPendingChange,
     onStarted: handlePlaybackStarted,
     play,
     seekTo,

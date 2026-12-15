@@ -27,7 +27,7 @@ export interface ViewerSessionSnapshot<TPayload = unknown> {
   payload: TPayload;
 }
 
-export type ViewerSessionPinReason = 'active' | 'dirty' | 'playing' | 'pip';
+export type ViewerSessionPinReason = 'active' | 'dirty' | 'playing' | 'pip' | 'busy';
 
 export interface ViewerSessionAdapter<TPayload = unknown> {
   capture: () => TPayload | null;

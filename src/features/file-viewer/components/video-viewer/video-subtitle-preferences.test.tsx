@@ -102,10 +102,22 @@ it('treats a local import as temporary and only forgets the library choice on ex
   const file = { name: 'local.srt', text: async () => '1\n00:00:01,000 --> 00:00:02,000\nLocal' };
   await act(async () => { await hook.handleSubtitleFileChange({ target: { files: [file], value: 'pick' } } as never); });
   expect(hook.subtitleFileName).toBe('local.srt');
+  expect(hook.hasLocalSubtitle).toBe(true);
   expect(api.update).not.toHaveBeenCalled();
   await act(async () => { hook.clearSubtitle(); });
+  expect(hook.hasLocalSubtitle).toBe(false);
   expect(hook.subtitleFileName).toBe('');
   expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({ fontSize: 38 });
+});
+
+it('releases the local subtitle when a library track takes over', async () => {
+  await open();
+  const file = { name: 'local.srt', text: async () => '1\n00:00:01,000 --> 00:00:02,000\nLocal' };
+  await act(async () => { await hook.handleSubtitleFileChange({ target: { files: [file] } } as never); });
+  expect(hook.hasLocalSubtitle).toBe(true);
+  await act(async () => { await hook.loadLibrarySubtitle(sources[1]); });
+  expect(hook.loadedSubtitleSourceId).toBe(sources[1].id);
+  expect(hook.hasLocalSubtitle).toBe(false);
 });
 
 it('keeps the stored source after a temporary server failure', async () => {

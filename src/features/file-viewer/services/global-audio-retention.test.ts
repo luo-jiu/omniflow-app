@@ -1,26 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { isOwnedGlobalAudioPlaying } from './global-audio-retention';
+import { globalAudioRetentionReason } from './global-audio-retention';
 
 describe('global audio retention projection', () => {
-  it('pins the owning tab while audio is playing', () => {
-    expect(isOwnedGlobalAudioPlaying({
-      tabId: 'tab-1',
-      libraryId: 1,
-      isPlaying: true,
-    }, 'tab-1', 1)).toBe(true);
+  const state = { tabId: 'track', libraryId: 2, isPlaying: true, src: 'audio-url' };
+
+  it('keeps the owner available through play and pause until the player releases the source', () => {
+    expect(globalAudioRetentionReason(state, 'track', 2)).toBe('playing');
+    const paused = { ...state, isPlaying: false };
+    expect(globalAudioRetentionReason(paused, 'track', 2)).toBe('busy');
+    expect(globalAudioRetentionReason({ ...paused, src: null }, 'track', 2)).toBeNull();
   });
 
-  it('does not pin paused audio', () => {
-    expect(isOwnedGlobalAudioPlaying({
-      tabId: 'tab-1',
-      libraryId: 1,
-      isPlaying: false,
-    }, 'tab-1', 1)).toBe(false);
-  });
-
-  it('does not pin a different tab or library', () => {
-    const state = { tabId: 'tab-1', libraryId: 1, isPlaying: true };
-    expect(isOwnedGlobalAudioPlaying(state, 'tab-2', 1)).toBe(false);
-    expect(isOwnedGlobalAudioPlaying(state, 'tab-1', 2)).toBe(false);
+  it('only protects another tab while it has a pending playback request', () => {
+    expect(globalAudioRetentionReason(state, 'other', 2, true)).toBe('busy');
+    expect(globalAudioRetentionReason(state, 'other', 2)).toBeNull();
+    expect(globalAudioRetentionReason(state, 'track', 3)).toBeNull();
   });
 });

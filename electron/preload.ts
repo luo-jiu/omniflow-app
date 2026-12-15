@@ -101,6 +101,7 @@ import {
 } from '../src/shared/workspace-tab-window'
 
 import { FILE_TRANSFER, type WorkspaceFileTransferBridge, type TransferEvent } from '../src/shared/workspace-file-transfer'
+import { isSystemMemoryLow, privateMemoryBytes } from './system-memory'
 contextBridge.exposeInMainWorld('electronWorkspaceFileTransfer', {
   rail: value => ipcRenderer.send(FILE_TRANSFER + ':rail', value),
   preview: value => ipcRenderer.invoke(FILE_TRANSFER + ':preview', value),
@@ -115,6 +116,14 @@ contextBridge.exposeInMainWorld('electronWorkspaceFileTransfer', {
 } satisfies WorkspaceFileTransferBridge)
 
 contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
+  isSystemMemoryLow,
+  async getRendererPrivateBytes() {
+    try {
+      return privateMemoryBytes((await process.getProcessMemoryInfo()).private)
+    } catch {
+      return null
+    }
+  },
   onStack: listener => {
     const callback = (_event: Electron.IpcRendererEvent, layers: WorkspaceWindowLayer[]) => listener(layers)
     ipcRenderer.on(WORKSPACE_WINDOW_STACK, callback)

@@ -128,7 +128,11 @@ async function measure() {
   const cold = await open({ folder: 900, child: 1000, leaf: 3000, expectRestored: false });
   await click('[title="返回库列表"],[title="Back to libraries"]', 1);
   const warm = await open({ folder: 901, child: 1100, leaf: 3010, expectRestored: true });
-  writeFileSync(samplePath, JSON.stringify({ electron: process.versions.electron, platform: process.platform, cold, warm }, null, 2));
+  const sample = { electron: process.versions.electron, platform: process.platform, cold, warm };
+  if (process.env.OMNIFLOW_LIBRARY_SMOKE_MEMORY_SAVER === '1') {
+    sample.memorySaver = await require('./memory-saver.cjs')({ wc, js, waitFor, ready, click, row, origin });
+  }
+  writeFileSync(samplePath, JSON.stringify(sample, null, 2));
 }
 
 measure().then(() => app.quit()).catch(error => {

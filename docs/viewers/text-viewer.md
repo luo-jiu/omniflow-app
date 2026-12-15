@@ -1,6 +1,6 @@
 # Text Viewer 说明
 
-更新时间：2026-11-27
+更新时间：2026-12-15
 适用范围：`src/features/file-viewer/components/text-viewer/` 下的文本预览、编辑、保存和另存为链路。
 
 ## 1. 概述
@@ -66,7 +66,13 @@ Markdown 的显式链接、自动链接及 GFM 裸 URL 统一取消原生导航�
 
 正文和草稿恢复检查期间，编辑区只占据原有尺寸。底栏位置固定，依赖正文的操作保持禁用。检查完成后，正文与对应的草稿恢复提示一起显示。
 
-`text-viewer` 收到 `url + reloadToken` 后通过 `readTextResource` 复用宿主 `fetchBinary` 读取原始字节，再一次性按 UTF-8 解码；保存前的 revision 核对使用同一路径。普通 `http:fetch` 会自动解析 JSON，不能用于文件正文，否则对象会变成 `[object Object]`、数组和大整数会失真，原有缩进与换行也会丢失。文本读取保留 BOM，遇到截断或无效 UTF-8 则失败，不把残缺内容当作可保存基线。签名 URL 不作为 session 或 draft identity；稳定身份来自账号 scope、`libraryId` 和 `nodeId`。
+`text-viewer` 收到 `url + reloadToken` 后通过 `readTextDocument` 复用宿主 `fetchBinary` 读取原始字节。保存前的 revision 核对使用同一解码规则。普通 `http:fetch` 会自动解析 JSON，不能用于文件正文，否则对象会变成 `[object Object]`、数组和大整数会失真，原有缩进与换行也会丢失。文本读取保留 BOM，遇到截断或无效 UTF-8 则失败。签名 URL 不作为 session 或 draft identity，稳定身份来自账号 scope、`libraryId` 和 `nodeId`。
+
+首读和保存前的正文校验共用[读取队列](../../src/service/request/read-text-resource.ts)。每个工作区窗口最多同时处理 3 份远端正文，从发起 GET 到解码结束都占用名额。后续请求按顺序等待，排队时不下载文件。内联 `data:text/plain;` 正文直接进入解码流程。
+
+- 主进程为每个带 `requestId` 的正文 GET 设置 60 秒超时。渲染进程等待 IPC 回应最多 65 秒。HTTP 206、截断和中途断流均视为读取失败。
+- Base64 正文达到 512 KiB 时，最多同时运行 2 个临时 Worker，负责解码和按需计算 SHA-256。每个 Worker 启动后最多等待 60 秒，完成、取消或超时后立即终止。无法创建或加载 Worker 时，在渲染进程复用同一解码器。
+- 关闭标签或换源会移除排队任务、中止在途 GET 或终止正在解码的 Worker。切换资料库、刷新工作区、窗口销毁或渲染进程退出时，主进程也会清理该文档的在途请求。普通切换标签不取消读取。
 
 外部写入通过 FileViewerProvider 更新现存 tab 的链接及 reloadToken，不创建或切换 tab。刷新前必须先 flush 当前内存草稿；失败则保留缓冲区并停止刷新。成功后按新正文 revision 与已保存草稿比较；无本地修改时直接同步最新正文，有真实草稿时在对应文档内显示恢复条，不弹全局恢复 Modal。恢复条保留“恢复草稿 / 使用最新文件”选择，支持只读切换查看两个版本，以及下载或另存为当前查看版本，不阻塞其他文档或 Agent。选择恢复前不允许编辑或保存覆盖；选择恢复也不会自动提交，只有用户再次保存才更新文件。
 
@@ -89,14 +95,14 @@ CodeMirror 的 `basicSetup` 使用模块级稳定配置对象。普通 active ta
 
 两者必须保持同步。只更新 ref 会导致 CodeMirror 仍受旧 state 控制，保存或重渲染后用户看到的内容回退。
 
-dirty 以当前正文是否等于最近读取或保存成功的基线正文判断；Undo 回基线会恢复 clean，并清除已落盘的旧草稿。CodeMirror 的 `doc.toString()` 将 CRLF / CR 规范成 LF，dirty 基线预先使用相同表示，避免撤销回原文后出现假草稿；恢复读取时仅换行表示不同的残留草稿同样可清理。原始正文 SHA-256 仍按读取结果计算，clean 的普通保存入口直接返回，避免快捷键无意义改写原文件；这不新增编辑后保留原换行符的能力。每次真实输入都会把 draft 标记为尚未安全落盘，并在 700ms 后更新 IndexedDB；tab 失活、组件卸载和 `pagehide` 会立即尽力 flush。写入失败时 dirty 状态保持，adapter 继续投影 `dirty` pin reason，并提示用户及时保存，不能把失败当成已持久化。异步 flush 会追上等待期间的新输入，只有当前正文版本真正落盘才解除 pin；旧资源 flush 使用原文档身份，不使用新 props 的资源身份。初次草稿读取及未选择的恢复状态禁止 clean flush 删除存量草稿，查看版本也不会重写存量草稿。
+dirty 以当前正文是否等于最近读取或保存成功的基线正文判断；Undo 回基线会恢复 clean，并清除已落盘的旧草稿。CodeMirror 的 `doc.toString()` 将 CRLF / CR 规范成 LF，dirty 基线预先使用相同表示，避免撤销回原文后出现假草稿；恢复读取时仅换行表示不同的残留草稿同样可清理。原始正文 SHA-256 仍按读取结果计算，clean 的普通保存入口直接返回，避免快捷键无意义改写原文件；这不新增编辑后保留原换行符的能力。每次真实输入都会把 draft 标记为尚未安全落盘，并在 700ms 后更新 IndexedDB；tab 失活、组件卸载和 `pagehide` 会立即尽力 flush。写入失败时 dirty 状态保持，adapter 继续投影 `dirty` pin reason，并提示用户及时保存，不能把失败当成已持久化。异步 flush 会追上等待期间的新输入，只有当前正文版本真正落盘才标记草稿已持久化。正文仍有未保存修改时继续保留编辑器。旧资源 flush 使用原文档身份，不使用新 props 的资源身份。初次草稿读取及未选择的恢复状态禁止 clean flush 删除存量草稿，查看版本也不会重写存量草稿。
 
 ### 3.3 保存
 
 当前保存链路使用专用内容更新接口：
 
-1. 读取当前节点详情。
-2. 调用 `PUT /api/v1/nodes/:nodeId/content`，请求体包含 `libraryId`、`content` 和可选 `contentType` / `storageProvider`。
+1. 读取当前节点详情，核对文件身份和远端正文 SHA-256。关闭标签或换源时取消这次只读校验。已发出的节点详情或签名链接请求返回后，先检查取消信号再继续。
+2. 校验通过后调用 `PUT /api/v1/nodes/:nodeId/content/conditional`，请求体包含 `libraryId`、`content`、`expectedStorageKey` 和可选 `contentType` / `storageProvider`。已发出的条件写入继续等待服务端结果。
 3. 后端生成新的对象存储内容，并替换当前文件节点的 storage 绑定。
 4. 保留节点 ID、文件名和目录位置不变。
 5. 刷新目录树和当前 tab 的文件链接，但不触发 `reloadActiveTab`。
@@ -108,6 +114,8 @@ dirty 以当前正文是否等于最近读取或保存成功的基线正文判�
 保存成功后清除已提交 draft，并以已保存正文的新 SHA-256 作为后续编辑 baseline。如果保存请求进行期间用户继续输入，成功回调不能把编辑器回退到请求开始时的正文；新输入继续按已提交正文重新判断 dirty，并立即写成基于新 baseline 的 draft；即使请求期间 Undo 回请求前的旧基线，也仍保留为相对于已提交正文的未保存修改。返回已提交正文则恢复 clean。旧资源或旧加载代的迟到保存回执不改写当前文档的基线。
 
 保存后的签名 URL 只能通过 `FileViewerContext.updateFileTabResource(tabId, ...)` 静默更新发起保存的现存 tab。该入口不改变 `activeTabId`，目标 tab 已关闭或 node identity 不匹配时直接 no-op；旧保存回调不能调用 `setFileUrl` 重新激活或创建 tab。保存期间后续编辑的 draft flush 返回失败时，只能提示“文件已保存但草稿尚未写入”，不能声称修改已经保留。
+
+文件写入成功后，旧签名链接可能仍指向上一个对象。若申请新链接失败或返回空值，`savedLinkPendingRef` 让当前缓冲区保持 `busy`，避免休眠后从旧链接读回过期正文。后续保存取得可用链接或成功重新加载正文后解除这项保护。
 
 不要把普通保存重新改成 `uploadLocalPathAndCreateNode + conflictPolicy: 'replace'`。那条链路只适合兼容上传替换，不适合作为编辑器保存的主路径。
 
@@ -143,6 +151,8 @@ CodeMirror 的实际横纵滚动容器是 `.cm-scroller`。Text Viewer 在该容
 
 ### 3.7 Session 与 DraftStore
 
+同一标签分别保存源码与 Markdown 预览位置。隐藏前捕获几何现场，切回时恢复。未保存编辑、未完成的草稿写入和待确认的恢复提示都阻止后台回收，即使本地草稿已落盘也不会主动销毁仍在编辑的缓冲区。见[文件标签省内存模式](viewer-session-state.md#51-hot已挂载实例)。
+
 Text 的两类恢复数据必须分开：
 
 - Warm snapshot 只保存 `selectionAnchor`、`selectionHead`、`topLine`、行内偏移、横纵滚动、字号、`indentSize` 和换行，不保存正文。缩进宽度按文件恢复；旧 snapshot 缺少该字段或值无效时使用 4，保持 schema 1 兼容。
@@ -154,7 +164,7 @@ DraftStore 使用 IndexedDB，默认单草稿上限 5 MiB、单账号上限 50 M
 
 主动登出或收到其他窗口切换登录账号的通知时，窗口在释放工作区或重载前尝试写入本账号的文本草稿。普通关闭和崩溃继续沿用上述 hot-exit 行为。
 
-当前 `viewerSessionPolicies.text` 声明 Warm memory、Cold none、保留阅读位置和 `hasDraft=true`。这里的 Cold none 指普通 UI envelope 尚未跨重启持久化；独立 DraftStore 不属于可淘汰 UI snapshot。
+当前 `viewerSessionPolicies.text` 声明 Warm memory、Cold device、保留阅读位置和 `hasDraft=true`。可淘汰的阅读现场与独立 DraftStore 分开保存。
 
 ## 4. 边界
 

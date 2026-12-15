@@ -11,13 +11,14 @@ import type {
 
 export type ViewerHotCostClass = 'light' | 'medium' | 'heavy';
 export type ViewerHotBudgetPressure = 'none' | 'count' | 'cost' | 'count-and-cost';
-export type ViewerHotEvictionReason = 'count-budget' | 'cost-budget';
+export type ViewerHotEvictionReason = 'count-budget' | 'cost-budget' | 'idle' | 'low-memory';
 
 export interface ViewerHotRetentionCandidate {
   tabId: string;
   costUnits: number;
   evictable: boolean;
   lastAccessOrder: number;
+  expired?: 'idle' | 'low-memory';
   pinReasons: ViewerSessionPinReason[];
 }
 
@@ -73,9 +74,6 @@ export const DEFAULT_VIEWER_HOT_RETENTION_BUDGET: ViewerHotRetentionBudget = {
   maxCostUnits: 16,
   maxMountedCount: 8,
 };
-
-// Fast-core rollout: conservative budget with policy fallback; performance tuning remains follow-up work.
-export const VIEWER_HOT_RETENTION_ENFORCEMENT_ENABLED = true;
 
 function normalizeNonNegativeInteger(value: number, field: string): number {
   if (!Number.isFinite(value) || value < 0) {
@@ -156,6 +154,7 @@ export function buildViewerHotRetentionCandidates(
 export function planViewerHotRetention(
   candidates: ViewerHotRetentionCandidate[],
   inputBudget: ViewerHotRetentionBudget,
+  tryPrepare?: (tabId: string) => boolean,
 ): ViewerHotRetentionPlan {
   const budget: ViewerHotRetentionBudget = {
     maxCostUnits: normalizeNonNegativeInteger(inputBudget.maxCostUnits, 'maxCostUnits'),
@@ -193,14 +192,18 @@ export function planViewerHotRetention(
   const evictionCandidates = normalizedCandidates
     .filter(candidate => candidate.evictable && candidate.pinReasons.length === 0)
     .sort((left, right) => (
-      left.lastAccessOrder - right.lastAccessOrder
+      Number(Boolean(right.expired)) - Number(Boolean(left.expired))
+      || left.lastAccessOrder - right.lastAccessOrder
       || left.originalIndex - right.originalIndex
     ));
 
   for (const candidate of evictionCandidates) {
     const pressure = resolveBudgetPressure(retainedMountedCount, retainedCostUnits, budget);
-    if (pressure === 'none') break;
+    if (pressure === 'none' && !candidate.expired) break;
+    // A failed capture still consumes both budgets. Continue this LRU pass without retrying it.
+    if (tryPrepare && !tryPrepare(candidate.tabId)) continue;
     const reasons: ViewerHotEvictionReason[] = [];
+    if (candidate.expired) reasons.push(candidate.expired);
     if (pressure === 'count' || pressure === 'count-and-cost') reasons.push('count-budget');
     if (pressure === 'cost' || pressure === 'count-and-cost') reasons.push('cost-budget');
     retained.delete(candidate.tabId);
@@ -225,7 +228,7 @@ export function planViewerHotRetention(
 }
 
 export function prepareViewerHotEvictions(
-  evictions: ViewerHotEvictionDecision[],
+  input: ViewerHotEvictionDecision[] | { candidates: ViewerHotRetentionCandidate[]; budget: ViewerHotRetentionBudget },
   tabs: ViewerHotRetentionTabProjection[],
   prepare: (
     target: ViewerHotEvictionPreparationTarget,
@@ -236,36 +239,40 @@ export function prepareViewerHotEvictions(
   const blocked: ViewerHotEvictionCommitResult['blocked'] = [];
   const capturedTargets: ViewerHotEvictionPreparationTarget[] = [];
 
-  evictions.forEach(({ tabId }) => {
+  const tryPrepare = (tabId: string) => {
     const tab = tabsById.get(tabId);
     if (tab?.libraryId == null || tab.viewerKind == null) {
       blocked.push({ tabId, reason: 'invalid-target' });
-      return;
+      return false;
     }
+    const target = {
+      libraryId: tab.libraryId,
+      tabId,
+      viewerKind: tab.viewerKind,
+      ...(tab.viewerId ? { viewerId: tab.viewerId } : {}),
+    };
     let result: ViewerHotEvictionPreparationResult;
     try {
-      result = prepare({
-        libraryId: tab.libraryId,
-        tabId,
-        viewerKind: tab.viewerKind,
-        ...(tab.viewerId ? { viewerId: tab.viewerId } : {}),
-      });
+      result = prepare(target);
     } catch {
       blocked.push({ tabId, reason: 'preparation-failed' });
-      return;
+      return false;
     }
     if (result.status === 'captured') {
-      capturedTargets.push({
-        libraryId: tab.libraryId,
-        tabId,
-        viewerKind: tab.viewerKind,
-        ...(tab.viewerId ? { viewerId: tab.viewerId } : {}),
-      });
-      return;
+      capturedTargets.push(target);
+      return true;
     }
     blocked.push({ tabId, reason: result.reason });
-  });
+    return false;
+  };
 
+  if (Array.isArray(input)) {
+    for (const { tabId } of input) tryPrepare(tabId);
+  } else {
+    planViewerHotRetention(input.candidates, input.budget, tryPrepare);
+  }
+
+  // Later writes can displace earlier snapshots, including when a substitute was needed.
   const evictedTabIds = capturedTargets.flatMap((target) => {
     try {
       if (verify(target)) return [target.tabId];

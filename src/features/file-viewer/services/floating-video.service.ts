@@ -8,6 +8,7 @@ import { systemArtworkUrl } from '@/contexts/system-media-session';
 import { type MediaRegistryRegistration } from '@/contexts/media-registry.context';
 import {
   getGlobalVideoElement,
+  idleParkedVideoKeys,
   parkGlobalVideoElement,
   releaseGlobalVideoElement,
   releaseGlobalVideoElementsForTab,
@@ -50,6 +51,7 @@ type VideoPresentation = {
 };
 
 export interface FloatingVideoState {
+  hasStarted?: boolean;
   visible: boolean;
   hostMode: FloatingVideoHostMode;
   key: string | null;
@@ -292,6 +294,15 @@ class FloatingVideoService {
 
   getState = (): FloatingVideoState => this.state;
 
+  // The inline element also backs a detached player. A renewed URL would reload
+  // that element just after bindInline restored the native window's timeline.
+  retainsPlaybackSource = (tabId: string, libraryId: number | null, url: string) => {
+    const { key, tabId: owner, libraryId: library, hostMode, isPlaying } = this.state;
+    return libraryId !== null && library === libraryId && owner === tabId && key === `video:${tabId}`
+      && (this.hasStarted || isPlaying || hostMode !== 'inline' || !!this.pendingOpen)
+      && !this.boundElement?.error && this.boundElement?.getAttribute('src') === url;
+  };
+
   bindInline = (meta: BindInlineMeta) => {
     dbg('bindInline', { meta, prevKey: this.state.key, prevVisible: this.state.visible });
     const isNewKey = this.state.key !== meta.key;
@@ -431,6 +442,18 @@ class FloatingVideoService {
     this.pendingOpen?.controller.abort();
     this.pendingOpen = null;
   }
+
+  // Called only after a confirmed viewer eviction. Never drop a MediaHub owner or a handoff.
+  trimIdleDecoders = (tabId: string) => {
+    for (const key of idleParkedVideoKeys(tabId)) {
+      if (this.state.key !== key) {
+        releaseGlobalVideoElement(key);
+      } else if (!this.hasStarted && !this.pendingOpen && !this.retainedWindow && !this.reopenForKey
+        && this.state.hostMode === 'inline' && !this.state.isPlaying) {
+        this.reset(false);
+      }
+    }
+  };
 
   // 关闭某个 tab 时由 FileViewerContext 调用：若当前视频归属于该 tab，整体释放。
   releaseForTab = (tabId: string) => {
@@ -991,7 +1014,7 @@ class FloatingVideoService {
   }
 
   private setState(patch: Partial<FloatingVideoState>) {
-    this.state = { ...this.state, ...patch };
+    this.state = { ...this.state, ...patch, hasStarted: this.hasStarted };
     this.emit();
   }
 
