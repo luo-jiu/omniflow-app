@@ -237,12 +237,13 @@ export const SidePanel = styled.div`
 `;
 
 export const ResizeHandle = styled.div`
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: ${SIDE_PANEL_RESIZE_HANDLE_WIDTH}px;
+  /* Straddle the divider without taking layout space or clipping either half. */
+  position: relative;
+  flex: 0 0 ${SIDE_PANEL_RESIZE_HANDLE_WIDTH}px;
+  margin-inline: -${SIDE_PANEL_RESIZE_HANDLE_WIDTH / 2}px;
   height: 100%;
   cursor: col-resize;
+  -webkit-app-region: no-drag;
   z-index: 10;
 `;
 
@@ -300,7 +301,7 @@ export const SidePanelTree = styled.div`
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 5px 7px 0;
+  padding: 5px ${SIDE_PANEL_RESIZE_HANDLE_WIDTH / 2}px 0 7px;
 `;
 
 export const SidePanelFooter = styled.div`
@@ -368,7 +369,7 @@ export const ContentArea = styled.div`
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing),
     border-bottom-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
 
-  ${SidePanel}:has(${ResizeHandle}:hover) + &,
+  ${ResizeHandle}:hover + &,
   .is-side-panel-resizing > & {
     box-shadow: 0 0 0 2px var(--app-border-strong);
   }

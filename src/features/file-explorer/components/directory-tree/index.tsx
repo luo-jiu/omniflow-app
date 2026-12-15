@@ -45,7 +45,7 @@ import type { AudioArchiveSubtitleMenuState, Node as RepositoryNode } from '@/fe
 import DirectoryNodeIcon from './DirectoryNodeIcon';
 import { ExpandedDirectoryKeysContext } from './directory-icon.context';
 import { DirectorySectionBody, DirectorySectionHeading } from './DirectorySection';
-import { DirectoryTreeIndentProperties } from './style';
+import { DirectoryTreeProperties } from './style';
 import { useDirectoryTreeIndentMode } from '../../hooks/useDirectoryTreeIndentMode';
 import { useBuiltInMenuMode } from '../../hooks/useBuiltInMenuMode';
 import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
@@ -310,6 +310,25 @@ export default function DirectoryTree({
 
   const showCreateFile = useCreateFileOverlay({ libraryId, accountScope: viewerAccountScope });
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const viewport = treeContainerRef.current;
+    if (!viewport) return;
+    // A single wheel tick can emit scroll and scrollend in the same frame.
+    // Let the thumb paint before handing the fade-out back to CSS.
+    let idleTimer: number | undefined;
+    const show = () => {
+      if (!viewport.hasAttribute('data-scrolling')) viewport.setAttribute('data-scrolling', '');
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => viewport.removeAttribute('data-scrolling'), 80);
+    };
+    viewport.addEventListener('scroll', show);
+    return () => {
+      viewport.removeEventListener('scroll', show);
+      window.clearTimeout(idleTimer);
+      viewport.removeAttribute('data-scrolling');
+    };
+  }, []);
 
   // 内联编辑状态（重命名用）
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -2550,7 +2569,7 @@ export default function DirectoryTree({
     </div>
   );
   return <>
-    <DirectoryTreeIndentProperties />
+    <DirectoryTreeProperties />
     {renderToolbar?.(selectedDirectoryKeys, sectionOpen, openRootContextMenu)}
     {libraryTitle && (
       <header className="tree-library-header" onContextMenu={event => event.preventDefault()}>

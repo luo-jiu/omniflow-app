@@ -2,8 +2,8 @@ import styled, { createGlobalStyle } from 'styled-components';
 import { interactiveItemStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
 import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
 
-// Animate the shared lengths on the tree so rows inserted during a transition use its current spacing.
-export const DirectoryTreeIndentProperties = createGlobalStyle`
+export const DirectoryTreeProperties = createGlobalStyle`
+  /* Newly inserted rows use the current animated indentation. */
   @property --tree-indent-step {
     syntax: '<length>';
     inherits: true;
@@ -13,6 +13,12 @@ export const DirectoryTreeIndentProperties = createGlobalStyle`
     syntax: '<length>';
     inherits: true;
     initial-value: 20px;
+  }
+  /* Only the scrollbar thumb needs the animation, not every row in the tree. */
+  @property --tree-scrollbar-visibility {
+    syntax: '<percentage>';
+    inherits: false;
+    initial-value: 0%;
   }
 `;
 
@@ -55,23 +61,36 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     overflow-x: hidden;
     box-sizing: border-box;
     position: relative;
-    padding: 0 1px 7px;
+    padding: 0 0 7px 1px;
     overscroll-behavior: contain;
     font-size: 13px;
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-    /* Keep the thumb visible briefly after the last interaction ends. */
-    transition: scrollbar-color 0s linear 500ms;
+    /* Reserve the same space with and without overflow. Non-auto values
+       make Chromium use the system overlay instead of the fixed thumb. */
+    scrollbar-gutter: stable;
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+    transition: --tree-scrollbar-visibility 160ms ease 500ms;
   }
 
-  .tree-container::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  .tree-container:hover {
+    --tree-scrollbar-visibility: 100%;
+    transition-delay: 120ms;
+  }
+
+  .tree-container[data-scrolling] {
+    --tree-scrollbar-visibility: 100%;
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tree-container {
+      transition-duration: 0s;
+    }
   }
 
   .tree-library-header {
     flex: none;
-    margin: 0 1px 2px;
+    margin: 0 5px 2px 1px;
   }
 
   .tree-trailing-sections {
@@ -84,36 +103,30 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     padding-top: 6px;
   }
 
-  .tree-container::-webkit-scrollbar-track {
+  .tree-container::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .tree-container::-webkit-scrollbar-track,
+  .tree-container::-webkit-scrollbar-corner {
     background: var(--app-scrollbar-track);
   }
 
   .tree-container::-webkit-scrollbar-thumb {
-    background: transparent;
-    border-radius: 999px;
-  }
-
-  .tree-container:hover,
-  .tree-container:focus-within,
-  .tree-container:active,
-  .is-side-panel-resizing & .tree-container {
-    scrollbar-color: var(--app-scrollbar-thumb) var(--app-scrollbar-track);
-    transition-delay: 0s;
-  }
-
-  .tree-container:hover::-webkit-scrollbar-thumb,
-  .tree-container:focus-within::-webkit-scrollbar-thumb,
-  .tree-container:active::-webkit-scrollbar-thumb,
-  .is-side-panel-resizing & .tree-container::-webkit-scrollbar-thumb {
-    background: var(--app-scrollbar-thumb);
+    --tree-scrollbar-visibility: inherit;
+    background-color: color-mix(in srgb, var(--app-scrollbar-thumb) var(--tree-scrollbar-visibility), transparent);
+    /* The inner 2px extend the grab area towards the rows. Keep both caps round. */
+    border-left: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 4px 2px 2px 4px / 2px;
   }
 
   .tree-container::-webkit-scrollbar-thumb:hover {
-    background: var(--app-scrollbar-thumb-hover);
+    background-color: var(--app-scrollbar-thumb-hover);
   }
 
-  .tree-container::-webkit-scrollbar-corner {
-    background: var(--app-scrollbar-track);
+  .tree-container::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in srgb, var(--app-scrollbar-thumb-hover) 84%, var(--app-text));
   }
 
   .resize-handle {

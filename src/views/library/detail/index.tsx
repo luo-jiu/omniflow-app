@@ -1819,8 +1819,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             </button>
           </div>
         </SidePanelFooter>
-        {sidePanelVisualWidth > 0 ? <ResizeHandle onMouseDown={handleResizeMouseDown} /> : null}
       </SidePanel>
+      {sidePanelVisualWidth > 0 ? <ResizeHandle onMouseDown={handleResizeMouseDown} /> : null}
 
       <ContentArea ref={workspace.primaryContentRef}>
         {incomingFileTab}
