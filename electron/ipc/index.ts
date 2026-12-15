@@ -28,7 +28,7 @@ export default function registerIpcHandlers(options: {
     getLocale: options.getLocale, appDocumentUrl: options.appDocumentUrl,
   })
   void libraryAccess.startCliBroker().catch(() => console.warn('[library-access] CLI authorization socket unavailable'))
-  registerHttpIpc(ipcMain, libraryAccess)
+  registerHttpIpc(ipcMain, libraryAccess, options)
   registerMediaToolIpc(ipcMain, options.getMainWindow)
   registerImagePreviewIpc(ipcMain)
   registerFileTransferIpc()

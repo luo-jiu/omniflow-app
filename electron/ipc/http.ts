@@ -8,6 +8,8 @@ import type { ClientRequest, IncomingMessage } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
 import { runtimeLogger } from '../runtimeLogger';
 import type { registerLibraryAccessLockIpc } from '../service/libraryAccessLockIpc';
+import { BINARY_READ_TIMEOUT_MS, type BinaryFetchOptions } from '../../src/shared/binary-fetch';
+import { createBinaryReadRegistry, type BinaryReadWorkspace } from './binary-read-registry';
 
 // Query values can themselves be complete visited URLs (notably bookmark matching).
 function requestPathForLog(value: string): string {
@@ -47,7 +49,7 @@ function buildFileContentDisposition(fileName: string): string {
   return `Content-Disposition: form-data; name="file"; filename="${escaped}"; filename*=UTF-8''${encoded}\r\n`;
 }
 
-export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: ReturnType<typeof registerLibraryAccessLockIpc>) {
+export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: ReturnType<typeof registerLibraryAccessLockIpc>, workspace?: BinaryReadWorkspace) {
   const consumeHttpFault = createHttpFaultInjector(!app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL), process.env.OMNIFLOW_HTTP_FAULT || '');
   type PresignedPutRuntime = {
     uploadId: string;
@@ -159,7 +161,9 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
     }).catch(reportFetchFailure);
   });
 
-  ipcMain.handle("http:fetch-binary", async (event, url: string, options: any = {}) => {
+  const binaryReads = createBinaryReadRegistry(workspace);
+  ipcMain.handle("http:fetch-binary:abort", binaryReads.abort);
+  ipcMain.handle("http:fetch-binary", async (event, url: string, options: BinaryFetchOptions = {}) => {
     runtimeLogger.debug("http:fetch-binary start");
     runtimeLogger.debug("http:fetch-binary request:", {
       method: options.method || "GET",
@@ -167,91 +171,84 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       headerNames: Object.keys(options.headers || {}),
     });
     return new Promise((resolve, reject) => {
-      const unlockHeader = libraryAccess?.headerFor(event, url, options.headers);
-      const request = net.request({ url, method: options.method || "GET", ...(unlockHeader && { redirect: 'error' }) });
+      const tracked = options.requestId !== undefined;
+      if (tracked && ((options.method ?? 'GET') !== 'GET' || options.body !== undefined)) {
+        throw new Error('Invalid binary read method');
+      }
       const maxBytes = Math.max(0, Number(options.maxBytes || 0));
-      const timeoutMs = Number(options.timeoutMs);
+      const requestedTimeout = Number(options.timeoutMs);
+      const timeoutMs = tracked && !(requestedTimeout > 0 && requestedTimeout <= BINARY_READ_TIMEOUT_MS)
+        ? BINARY_READ_TIMEOUT_MS : requestedTimeout;
       const chunks: Buffer[] = [];
       let receivedBytes = 0;
       let settled = false;
       let timeout: ReturnType<typeof setTimeout> | undefined;
 
-      const safeResolve = (payload: unknown) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        resolve(payload);
-      };
-      const safeReject = (error: unknown) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        reject(error);
-      };
+      let unregister: (() => void) | undefined;
+      let request: Electron.ClientRequest | undefined;
 
-      if (options.headers) {
-        Object.entries(options.headers).forEach(([key, value]) => {
-          request.setHeader(key, value as string);
-        });
+      const settle = (complete: (value: unknown) => void, value: unknown, abort = false) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        chunks.length = 0;
+        unregister?.();
+        complete(value);
+        // Electron can synchronously emit abort/close, including on truncation.
+        if (abort) {
+          try { request?.abort(); } catch { /* already closed */ }
+        }
+      };
+      const fail = (error: unknown) => settle(reject, error, true);
+      const interrupted = () => {
+        if (!settled) settle(reject, new Error('Binary HTTP request interrupted'));
+      };
+      if (options.requestId !== undefined) {
+        unregister = binaryReads.register(event, options.requestId, () => settle(resolve, null, true));
       }
-      if (unlockHeader) request.setHeader(...unlockHeader);
-      request.on("response", (response) => {
-        if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
-        response.on("data", (chunk: Buffer) => {
-          if (settled) {
-            return;
-          }
-          let nextChunk = chunk;
-          let truncated = false;
-          if (maxBytes > 0 && receivedBytes + chunk.length > maxBytes) {
-            nextChunk = chunk.subarray(0, Math.max(0, maxBytes - receivedBytes));
-            truncated = true;
-          }
-          if (nextChunk.length > 0) {
-            chunks.push(nextChunk);
-            receivedBytes += nextChunk.length;
-          }
-          if (truncated) {
+      try {
+        const unlockHeader = libraryAccess?.headerFor(event, url, options.headers);
+        request = net.request({ url, method: options.method || 'GET', ...(unlockHeader && { redirect: 'error' }) });
+        request.on('error', fail);
+        request.on('abort', interrupted);
+        for (const [key, value] of Object.entries(options.headers ?? {})) request.setHeader(key, value);
+        if (unlockHeader) request.setHeader(...unlockHeader);
+        request.on('response', response => {
+          response.on('error', fail);
+          if (settled) return;
+          if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
+          const finish = (truncated: boolean) => {
+            if (settled) return;
             try {
-              request.abort();
-            } catch {
-              // ignore
+              settle(resolve, {
+                base64: Buffer.concat(chunks).toString('base64'),
+                headers: response.headers,
+                receivedBytes,
+                status: response.statusCode,
+                truncated,
+              }, truncated);
+            } catch (error) { fail(error); }
+          };
+          // The request writable can close before the response arrives. Follow the incoming body.
+          response.on('aborted', interrupted);
+          response.on('end', () => finish(false));
+          response.on('data', chunk => {
+            if (settled) return;
+            const truncated = maxBytes > 0 && receivedBytes + chunk.length > maxBytes;
+            const next = truncated ? chunk.subarray(0, maxBytes - receivedBytes) : chunk;
+            if (next.length > 0) {
+              chunks.push(next);
+              receivedBytes += next.length;
             }
-            safeResolve({
-              base64: Buffer.concat(chunks).toString('base64'),
-              headers: response.headers,
-              receivedBytes,
-              status: response.statusCode,
-              truncated: true,
-            });
-          }
-        });
-        response.on("end", () => {
-          safeResolve({
-            base64: Buffer.concat(chunks).toString('base64'),
-            headers: response.headers,
-            receivedBytes,
-            status: response.statusCode,
-            truncated: false,
+            if (truncated) finish(true);
           });
         });
-      });
-      request.on("error", (err) => {
-        if (settled) {
-          return;
+        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+          timeout = setTimeout(() => fail(new Error('Binary HTTP request timed out')), timeoutMs);
         }
-        safeReject(err);
-      });
-      if (options.body) {
-        request.write(options.body);
-      }
-      request.end();
-      if (!settled && Number.isFinite(timeoutMs) && timeoutMs > 0) {
-        timeout = setTimeout(() => {
-          safeReject(new Error('Binary HTTP request timed out'));
-          request.abort();
-        }, timeoutMs);
-      }
+        if (options.body) request.write(options.body);
+        request.end();
+      } catch (error) { fail(error); }
     }).catch(reportFetchFailure);
   });
 

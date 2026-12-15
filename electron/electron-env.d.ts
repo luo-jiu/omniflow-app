@@ -219,7 +219,7 @@ interface Window {
     }>;
     fetchBinary: (
       url: string,
-      options?: any
+      options?: import('../src/shared/binary-fetch').BinaryFetchOptions
     ) => Promise<{
       status: number;
       headers: Record<string, string | string[]>;
@@ -227,6 +227,7 @@ interface Window {
       receivedBytes: number;
       truncated: boolean;
     }>;
+    fetchBinaryAbort: (requestId: string) => Promise<boolean>;
     uploadPresignedPut: (args: {
       uploadId: string;
       partNumber: number;

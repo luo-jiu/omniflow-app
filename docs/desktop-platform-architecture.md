@@ -1,6 +1,6 @@
 # 桌面平台适配架构
 
-更新时间：2026-12-01
+更新时间：2026-12-15
 
 适用范围：`omniflow-app` 的 macOS、Windows 和 Linux 宿主差异，包含主窗口配置、renderer 平台识别、标题栏安全区、平台专属系统能力及分平台构建验证。
 
@@ -195,6 +195,15 @@ macOS 构建在本机用系统 lipo 将官方 arm64 / x64 binary 合并并验证
 rg 与既有 `omniflow-click` helper 都在各架构 app 组装前预合并为 universal，两个 app 内的对应资源字节相同。`@electron/universal` 默认拒绝相同 Mach-O，因此 `mac.x64ArchFiles` 只用精确 brace 列表 `Contents/Resources/{ripgrep/rg,computer-use/omniflow-click}` 允许跳过重复 lipo。该配置名来自依赖，并非允许这两份程序仅带 x64；两者仍必须含 arm64 / x86_64，两路径之外的相同 Mach-O 继续拒绝。
 
 2026-10-21：macOS 真实 rg 版本、双架构 lipo、PATH 清空的结构化 grep、实际 app.asar 外资源布局和损坏 / 缺失 / hook 顺序测试通过。`tools/ripgrep-universal.test.ts` 使用真实 `@electron/universal.makeUniversalApp` 合并最小 app 夹具：无规则拒绝、仅 rg 规则仍拒 helper、完整精确规则成功；合并后两份资源仍与输入同字节且含两片，rg 在空 PATH 下可执行，另加的无关相同 Mach-O 仍拒绝。helper 只检查字节与架构，没有执行 GUI 能力。Windows x64、Linux x64 / arm64 仅完成归档校验和资源制备，未执行跨平台 binary。未生成完整签名发行包，不能把最小合并夹具视为发行验收。完整搜索契约见[文件与正文搜索](agent-file-search.md)。
+
+### 4.4 可取消的二进制读取
+
+[preload](../electron/preload.ts) 的 `electronAPI.fetchBinary(url, options)` 调用 [`http:fetch-binary`](../electron/ipc/http.ts)，返回 `status`、`headers`、`base64`、`receivedBytes` 和 `truncated`。指定正数 `maxBytes` 后，超限时只返回限额内的字节并标记截断。未传 `requestId` 的调用沿用原有选项，不占用可取消读取的名额。
+
+- 请求写入端的 `close` 可能早于收到响应。以响应流的 `end` 作为正文完成信号，提前关闭、取消或异常都不能当作完整正文。
+- 传入新生成的 UUID v4 作为 `requestId` 时，只允许无请求体的 GET。[主进程登记表](../electron/ipc/binary-read-registry.ts)核对已登记工作区窗口、当前顶层帧和去掉 URL 片段后的应用文档地址。每个 `WebContents` 最多同时登记 [3 个请求](../src/shared/binary-fetch.ts)，重复 ID 和超额请求在联网前拒绝。超时默认 60 秒，可调短。资料库解锁凭证沿用访问锁规则，附带凭证时禁止重定向。
+- `electronAPI.fetchBinaryAbort(requestId)` 调用 `http:fetch-binary:abort`。只有发起请求的窗口和顶层帧能取消该请求，命中返回 `true`，其余返回 `false`。取消时主进程中止传输，原读取以 `null` 结束，preload 将其转为 `AbortError`。传输超时或意外中断会使读取失败。
+- [工作区文档释放](../electron/service/workspaceLibraryRoute.ts)时统一取消该窗口已登记的在途读取，包括切换资料库、刷新或更换顶层文档、销毁窗口和渲染进程退出。同一资料库内的同文档导航保留请求。每次结束都释放缓存块和计时器，最后一个登记请求结束时移除窗口监听。
 
 ## 5. Renderer 演进准则
 

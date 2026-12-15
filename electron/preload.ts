@@ -273,7 +273,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('app:viewer-zoom-shortcut', wrapped);
   },
   fetch: (url: string, options?: any) => ipcRenderer.invoke('http:fetch', url, options),
-  fetchBinary: (url: string, options?: any) => ipcRenderer.invoke('http:fetch-binary', url, options),
+  fetchBinary: async (url: string, options?: import('../src/shared/binary-fetch').BinaryFetchOptions) => {
+    const response = await ipcRenderer.invoke('http:fetch-binary', url, options);
+    // An expected cancellation is a normal IPC reply, never a partial file or a logged IPC error.
+    if (response === null) throw new DOMException('Binary request aborted', 'AbortError');
+    return response;
+  },
+  fetchBinaryAbort: (requestId: string) => ipcRenderer.invoke('http:fetch-binary:abort', requestId),
   uploadPresignedPut: (args: {
     uploadId: string;
     partNumber: number;
