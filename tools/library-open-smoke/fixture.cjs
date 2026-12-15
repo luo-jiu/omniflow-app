@@ -132,6 +132,9 @@ async function measure() {
   if (process.env.OMNIFLOW_LIBRARY_SMOKE_MEMORY_SAVER === '1') {
     sample.memorySaver = await require('./memory-saver.cjs')({ wc, js, waitFor, ready, click, row, origin });
   }
+  if (process.env.OMNIFLOW_LIBRARY_SMOKE_DETACH === '1') {
+    sample.detachedWorkspace = await require('./detached-workspace.cjs')({ wc, js, waitFor, ready, click });
+  }
   writeFileSync(samplePath, JSON.stringify(sample, null, 2));
 }
 

@@ -344,23 +344,26 @@ export const SidePanelFooter = styled.div`
   }
 `;
 
-export const ContentArea = styled.div`
+export const WorkspaceContentSurface = styled.div`
   ${workspaceToolbarSurfaceStyles}
-  /* Both surface adapters need to agree inside the right-hand workspace. */
+  /* Detached portals inherit the document theme, but not the main workspace surface. */
   --app-bg: color-mix(
     in srgb,
     var(--app-workspace-base, var(--app-panel)) 80%,
     var(--app-workspace-tint, var(--app-panel))
   );
   --semi-color-bg-0: var(--app-bg);
+  background: var(--app-bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+`;
+
+export const ContentArea = styled(WorkspaceContentSurface)`
   position: relative;
   flex: 1;
   min-width: 0;
   height: 100%;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background: var(--app-bg);
   border-top-left-radius: var(--content-corner-radius);
   border-bottom-left-radius: var(--content-corner-radius);
   /* Paint the outline outside the content so it also borders native browser views. */
@@ -488,7 +491,7 @@ export const ContentToolbar = styled.div`
     background: var(--app-bg);
   }
 
-  /* Only the main window has the toolbar, tab rail and active pane as adjacent siblings. */
+  /* File windows share the same toolbar, tab rail and active pane order. */
   &.primary-content-toolbar:has(+ .file-tabs-bar + ${MAIN_SCROLLABLE_PANE}) {
     z-index: 1;
     background: transparent;

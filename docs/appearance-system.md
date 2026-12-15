@@ -30,7 +30,7 @@
 
 | 可见区域 | 当前影响与边界 |
 | --- | --- |
-| 右侧工作区、设置、Agent、工具页主背景 | 资料库工作区亮色取 `surface.panel`，暗色取 `surface.app` 混合 20% 黑色。主工具栏与工作区同色。资料库的底色覆盖限定在 `ContentArea`，独立页面和窗口仍消费各自的主题角色。 |
+| 右侧工作区、设置、Agent、工具页主背景 | 资料库工作区亮色取 `surface.panel`，暗色取 `surface.app` 混合 20% 黑色。主窗内容区、文件副窗和浏览器副窗共用工作区底色及 Semi 背景变量。独立页面沿用各自的主题角色。 |
 | 面板、输入区、菜单、未激活 tab | 消费 `surface.panel/elevated/input/popover` 等角色；紫罗兰定义独立层次。旧海蓝在暗色下变蓝灰，旧亮色两套仍共用部分白底。并非所有控件状态都已接管。 |
 | 主色按钮、链接、焦点、tab 边框、Agent 用户气泡 | 使用强调色及链接/焦点颜色的部分会变化；自定义覆盖可能保留用户选色。 |
 | 工作区激活导航、目录树和各 tab/工具的选中底色 | 导航消费 `navigation.active`；选中控件消费 `control.selected.background/hover/active`，Semi 对应浅主色三态也由这些项适配。旧森林/海蓝保留原紫色导航和蓝色选中底色，紫罗兰统一为自身紫色层次。 |
@@ -92,7 +92,8 @@ TextViewer 将外观扩展直接交给 CodeMirror 的 theme 属性，覆盖背�
 - 动画期间，body 的 `data-app-theme-transition` 临时禁止其自身、后代及前后伪元素的 CSS transitions，防止组件对正在变化的颜色再执行一次渐变。CSS animations 不受影响；当时正在进行的局部 transition 会立即到达其目标，并不是暂停后续播。结束时先确认目标样式已落地，再移除属性，恢复组件交互动效。
 - 快速连续切换先读取 body 当前 computed 颜色，以当前显示色作为新动画起点，再取消旧动画。完成回调只清理仍由自己持有的动画，旧回调不能移除新动画的抑制属性。
 - source、revision 或预览阶段变化但颜色未变时，只更新主题投影，不重新开始或打断动画。首次应用、`prefers-reduced-motion: reduce`、注册/动画 API 不可用或动画启动异常时直接应用目标颜色，并在临时禁止组件 transition 的边界内结算样式。
-- 主主题 owner、overlay 卸载与开发 HMR 会取消现有动画并清理临时属性。动画只是展示状态，不保存另一份业务主题选择。
+- 文件和浏览器副窗读取主窗的同一份主题，在各自文档注册颜色并运行动画。[文档同步](../src/features/workspace-tabs/auxiliary-document.ts)保留各窗自己的全屏状态和 `data-app-theme-transition`，防止一个窗口提前结束另一个窗口的过渡。
+- 主窗、副窗、overlay 卸载与开发 HMR 会取消现有动画并清理临时属性。动画只用于展示，主题选择仍由主窗管理。
 
 统一动效覆盖当前文档内消费这些变量的组件。overlay 使用同一机制，但收到 IPC 后按自己的时间起点执行，不承诺跨窗口逐帧同步；隔离插件 WebContentsView、网页和原生系统材质不受此 DOM 动画控制。固定颜色或媒体内容原色也不会被强制改色。
 

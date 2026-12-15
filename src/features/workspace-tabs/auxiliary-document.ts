@@ -1,3 +1,6 @@
+// Each window finishes its own theme animation and enters fullscreen independently.
+const windowAttributes = new Set(['data-window-fullscreen', 'data-app-theme-transition']);
+
 // All React content belongs to the opener. Copy styles and theme, never its scripts.
 export function prepareAuxiliaryDocument(child: Window) {
   const target = child.document;
@@ -49,10 +52,12 @@ export function prepareAuxiliaryDocument(child: Window) {
   function syncAttributes() {
     for (const [source, dest] of [[document.documentElement, target.documentElement], [document.body, target.body]]) {
       for (const attr of Array.from(dest.attributes)) {
-        if (attr.name !== 'data-window-fullscreen' && !source.hasAttribute(attr.name)) dest.removeAttribute(attr.name);
+        if (!windowAttributes.has(attr.name) && !source.hasAttribute(attr.name)) dest.removeAttribute(attr.name);
       }
       for (const attr of Array.from(source.attributes)) {
-        if (attr.name !== 'data-window-fullscreen') dest.setAttribute(attr.name, attr.value);
+        if (!windowAttributes.has(attr.name) && dest.getAttribute(attr.name) !== attr.value) {
+          dest.setAttribute(attr.name, attr.value);
+        }
       }
     }
   }

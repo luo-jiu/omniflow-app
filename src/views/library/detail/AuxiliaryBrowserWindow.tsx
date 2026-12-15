@@ -83,7 +83,7 @@ export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, li
   const showProcessing = tab?.kind !== 'history' && tab?.kind !== 'settings' && Boolean(tab && processingTab === tab.id);
   return createPortal(<ConfigProvider getPopupContainer={() => target.document.body}>
     <BrowserWindowFeedbackProvider target={target}>
-      <AuxiliaryWindowShell data-workspace-window={windowId}>
+      <AuxiliaryWindowShell target={target} windowId={windowId}>
         <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label={t('browser.tabs.toolbar')}>
           <div className="toolbar-spacer"><BrowserTabRail {...rail} /></div>
         </ContentToolbar>

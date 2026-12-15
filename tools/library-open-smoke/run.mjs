@@ -14,6 +14,7 @@ const { values } = parseArgs({ options: {
   runs: { type: 'string', default: '5' },
   'delay-ms': { type: 'string', default: '50' },
   'memory-saver': { type: 'boolean' },
+  'detached-workspace': { type: 'boolean' },
   app: { type: 'string', default: fileURLToPath(new URL('../..', import.meta.url)) },
 } });
 const runs = Number(values.runs);
@@ -124,6 +125,7 @@ try {
         OMNIFLOW_LIBRARY_SMOKE_APP: appRoot,
         OMNIFLOW_LIBRARY_SMOKE_SAMPLE: samplePath,
         OMNIFLOW_LIBRARY_SMOKE_MEMORY_SAVER: memorySaver ? '1' : '0',
+        OMNIFLOW_LIBRARY_SMOKE_DETACH: values['detached-workspace'] ? '1' : '0',
         OMNIFLOW_LIBRARY_SMOKE_ORIGIN: 'http://127.0.0.1:' + server.address().port,
         OMNIFLOW_USER_DATA_SUFFIX: 'library-open-' + i,
         OMNIFLOW_DISABLE_THIRD_PARTY: '1',
@@ -137,6 +139,7 @@ try {
     assert.ok(result.cleanupConfirmed && result.reason === 'completed' && result.exitCode === 0,
       'The supervised GUI run failed. See ' + result.runDirectory);
     const sample = JSON.parse(await readFile(samplePath, 'utf8'));
+    if (values['detached-workspace']) assert.ok(sample.detachedWorkspace?.scrollTop > 0);
     if (memorySaver) {
       assert.ok(sample.memorySaver?.restored);
       assert.equal(streamState, 'aborted');
