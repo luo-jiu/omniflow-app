@@ -25,9 +25,9 @@ export default function BrowserNavigationBar({ tab, input, onInput, onSubmit, on
       <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label={t('browser.navigation.toolbar')}>
         <div className="toolbar-left">
           <button type="button" className="toolbar-action-btn" title={t('browser.navigation.back')} aria-label={t('browser.navigation.back')} disabled={!tab?.canGoBack}
-            onClick={() => tab && void window.electronEmbeddedBrowser.goBack(tab.id)}><OutlineIcon name="back" /></button>
+            onClick={() => tab && void window.electronEmbeddedBrowser.goBack(tab.id)}><OutlineIcon name="back" variant="rounded" /></button>
           <button type="button" className="toolbar-action-btn" title={t('browser.navigation.forward')} aria-label={t('browser.navigation.forward')} disabled={!tab?.canGoForward}
-            onClick={() => tab && void window.electronEmbeddedBrowser.goForward(tab.id)}><OutlineIcon name="forward" /></button>
+            onClick={() => tab && void window.electronEmbeddedBrowser.goForward(tab.id)}><OutlineIcon name="forward" variant="rounded" /></button>
           <button type="button" className="toolbar-action-btn" title={t('browser.navigation.reload')} aria-label={t('browser.navigation.reload')} disabled={!tab}
             onClick={onReload}><OutlineIcon name="refresh" /></button>
         </div>

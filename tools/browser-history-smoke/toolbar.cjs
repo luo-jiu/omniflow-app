@@ -54,7 +54,7 @@ function toolbarActions({ js, key, click, nativeClick, until, directory }) {
         await key(wc, 'Tab');
         assert.ok(await js(wc, 'document.activeElement.matches(' + JSON.stringify(moreButton + ':focus-visible') + ')'));
         await key(wc, 'Down');
-      } else if (native) await nativeClick(owner, moreButton);
+      } else if (native) await nativeClick(owner, moreButton, true);
       else await click(wc, moreButton);
       await until('native browser menu selected ' + action, () => opened && closed);
       for (const [index, bitmap] of iconBitmaps.entries()) {
@@ -119,7 +119,12 @@ async function checkBookmarkChrome({ owner, wc, js, key, nativeClick, until, scr
   const layout = await inspect(`(() => {
     const url = document.querySelector('.browser-url-toolbar'), bar = document.querySelector('.bookmark-bar-list').parentElement;
     const before = getComputedStyle(url), after = getComputedStyle(bar);
-    return {width:innerWidth,theme:document.body.getAttribute('theme-mode'),join:bar.getBoundingClientRect().top-url.getBoundingClientRect().bottom,
+    const navigation = [...url.querySelectorAll('.toolbar-left button svg')].map(svg => {
+      const slot = svg.getBoundingClientRect();
+      return {size:slot.width, width:svg.getBBox().width * slot.width / svg.viewBox.baseVal.width,
+        stroke:parseFloat(getComputedStyle(svg.querySelector('path')).strokeWidth)};
+    });
+    return {navigation,width:innerWidth,theme:document.body.getAttribute('theme-mode'),join:bar.getBoundingClientRect().top-url.getBoundingClientRect().bottom,
       toolbarBottom:before.borderBottomWidth, bookmarksTop:after.borderTopWidth,
       toolbarFill:before.backgroundColor, bookmarksFill:after.backgroundColor,
       more:url.querySelector('[data-browser-toolbar-more]').getAttribute('aria-label')};
@@ -128,15 +133,46 @@ async function checkBookmarkChrome({ owner, wc, js, key, nativeClick, until, scr
   assert.equal(layout.toolbarFill,layout.bookmarksFill);
   assert.ok(Math.abs(layout.join) < 1, 'adjoining URL and bookmarks toolbars');
   assert.equal(layout.more, english ? 'More' : '更多');
+  assert.equal(layout.navigation.length, 3);
+  for (const icon of layout.navigation) {
+    assert.equal(icon.size, 16);
+    assert.equal(icon.stroke, 1.25);
+    assert.ok(Math.abs(icon.width - 12) < 0.5, 'back, forward and reload have matching visual widths');
+  }
   const bar = await box('.browser-url-toolbar');
   const end = await box(overflow);
   await screenshot(phase + '-toolbar.png', { x:bar.x, y:bar.y, width:bar.width, height:end.y+end.height-bar.y });
 
-  await nativeClick(owner, folder);
+  await nativeClick(owner, folder, true);
   await menuVisible(true);
   const opened = await imageSource(folder);
   assert.ok(opened && opened !== closedFolder);
-  assert.equal(await imageSource(menu + ' [role=menuitem][aria-haspopup=menu]'), closedFolder);
+  const subfolder = menu + ' [role=menuitem][aria-haspopup=menu]';
+  assert.equal(await imageSource(subfolder), closedFolder);
+  const trigger = await box(subfolder);
+  const ownSession = !wc.debugger.isAttached();
+  if (ownSession) wc.debugger.attach('1.3');
+  try {
+    await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type:'mouseMoved', button:'none', buttons:0, x:trigger.x+trigger.width/2, y:trigger.y+trigger.height/2,
+    });
+    const submenu = '.anchored-submenu ' + menu;
+    await until('nested bookmark menu opens', () => inspect(query(submenu) + '?.getClientRects().length'));
+    const layers = await inspect(`(() => {
+      const inner = ${query(submenu)};
+      const frame = getComputedStyle(inner.closest('.anchored-submenu'));
+      const panel = getComputedStyle(inner);
+      return {outer:[frame.backgroundColor,frame.boxShadow,frame.borderTopWidth],
+        inner:[panel.borderTopWidth,panel.borderTopLeftRadius], medium:panel.getPropertyValue('--app-radius-medium').trim()};
+    })()`);
+    assert.deepEqual(layers.outer,['rgba(0, 0, 0, 0)','none','0px']);
+    assert.deepEqual(layers.inner,['1px',layers.medium]);
+    const child = await box(submenu);
+    assert.ok(child.y >= end.y+end.height, 'submenu stays below the bookmarks bar');
+    await screenshot(phase + '-submenu.png', child);
+  } finally {
+    if (ownSession) wc.debugger.detach();
+  }
   await key(wc, 'Escape');
   await menuVisible(false);
   assert.equal(await active(folder), true);

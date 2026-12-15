@@ -97,8 +97,8 @@ const BrowserSurface = styled.div`
     min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    /* Keep the field anchored while the suggestions grow into the space below. */
-    grid-template-rows: max(76px, 50% - 64px) minmax(0, 1fr);
+    /* Reserve more space below the field for history without moving it on focus. */
+    grid-template-rows: max(76px, 42% - 64px) minmax(0, 1fr);
   }
 
   .embedded-browser-empty-header {

@@ -1005,6 +1005,9 @@ export const BookmarkContextMenuLayer = styled.div`
   --bookmark-menu-width: clamp(160px, calc(50vw - 8px), 290px);
   .semi-portal-inner:has(> .anchored-submenu) { transform: none !important; }
   .anchored-submenu {
+    /* MenuContent paints the rounded panel. Semi's wrapper adds a second inset outline in dark mode. */
+    background: transparent;
+    box-shadow: none;
     position: fixed;
     top: max(var(--bookmark-menu-top), anchor(top));
     left: clamp(4px, calc(anchor(right) + 4px), calc(100vw - var(--bookmark-menu-width) - 4px));

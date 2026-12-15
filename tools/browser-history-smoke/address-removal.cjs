@@ -48,7 +48,7 @@ async function hoverAndRemove({ rowIndex, url, english, overlay, nativeClick, un
     if (ownSession) pointer.detach();
   }
   await overlay.screenshot(phase + '-remove-' + kind + '.png');
-  const hit = await nativeClick(surface, button);
+  const hit = await nativeClick(surface, button, true);
   assert.equal(hit, Number(surface.getMediaSourceId().split(':')[1]));
 }
 

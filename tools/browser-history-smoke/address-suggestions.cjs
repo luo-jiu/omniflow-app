@@ -78,6 +78,10 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     assert.equal(shape.name, phase === 'address-en' ? 'Search or open URL' : '搜索或打开网址');
     assert.equal(shape.title, shape.name);
     assert.ok(Math.abs(shape.width - Math.min(720, layout.host.width - 32)) < 1);
+    if (layout.host.height >= 400) {
+      const center = layout.home.y + layout.home.height / 2 - layout.host.y;
+      assert.ok(center < layout.host.height * 0.40, 'new-tab field leaves room for history below');
+    }
     assert.ok(shape.bottom <= layout.host.y + layout.host.height);
     await key(wc, 'Up');
     await until('last inline suggestion visible in its own scroll area', () => inspect(`(() => {
@@ -294,7 +298,7 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   const matches = await waitFor('clickable matching results', rows => rows.length === 8 && rows.every(url=>url.includes('/volume/987')));
   const visibleGuest = await overlay.layout(guest);
   await overlay.clickRow(1,[visibleGuest.native]);
-  await until('second row receives actual window-coordinate click', () => guest.getURL() === matches[1]);
+  await until('second row receives actual window-coordinate click', () => guest.getURL() === matches[1] && !guest.isLoading());
   await closed();
   await focusInput();
   const typedUrl = origin + '/volume/567';

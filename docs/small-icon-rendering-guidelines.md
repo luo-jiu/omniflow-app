@@ -38,7 +38,7 @@
 
 Agent 工具摘要与展开记录共用 `AgentToolIcon`，由同一份 ToolActivity 派生图标：读取使用 BookOpen，编辑/重命名使用 FilePenLine，搜索使用 Search，Shell 使用 SquareTerminal，删除/移动/复制使用 Trash2/FolderInput/Copy。失败、中断和待确认也使用同套轮廓状态图标，进行中的写操作保留加载圈。图形沿用 OutlineIcon 的 `16px / 1.25px` 规格；外层与内部行均使用 `20px` 图标槽、`7px` 图文间距及 `20px` 文字行高，不通过额外缩放或层级缩进调整位置。
 
-刷新（文件/库列表/浏览器）统一为 RotateCw；浏览器前进/后退为 ArrowRight/ArrowLeft，收藏、资源捕获面板、设置复用 Star/Activity/Settings。均经 OutlineIcon 使用16px、1.25px实际描边，收藏保持空心并以主题色和 aria-pressed 表达选中，不因旧 Semi 星标画布不同缩小。
+文件、库列表和浏览器的刷新共用 RotateCw。浏览器后退、前进使用镜像的圆角箭头，与刷新同为 16px 槽位、约 12px 图形宽度、1.25px 描边。收藏、资源捕获面板和设置复用 Star、Activity 和 Settings。收藏保持空心，以主题色和 aria-pressed 表达选中。
 
 库列表与资料库顶栏的媒体控制中心共用 `16px / 1.25px` 的空心双音符，连杆用圆弧过渡。浏览器地址栏、下载面板和文件标签栏共用 `MoreIcon`。在 `16px` 画布上绘制三个直径 `2px`、圆心间距 `4px` 的实心圆，随按钮继承前景色。地址栏常态和相邻的下载、捕获图标共用次级文字色，悬停和键盘聚焦时使用正文色。地址栏与文件标签栏用竖排，下载面板用横排。文件标签栏的点击热区为 `24px`。
 
