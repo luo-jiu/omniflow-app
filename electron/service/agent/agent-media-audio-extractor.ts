@@ -1,4 +1,4 @@
-import type { AgentToolProgress } from '@/shared/agent/agent.types';
+import { AGENT_AUDIO_OUTPUT_MIME_TYPES, type AgentToolProgress } from '../../../src/shared/agent/agent.types';
 import { AgentMediaError, classifyAgentMediaProcessFailure } from '../../../src/shared/agent/agent-media-error';
 import { inspectAgentMediaSource } from './agent-media-inspector';
 import { assertAgentMediaSourceReadable } from './agent-media-source-check';
@@ -63,12 +63,6 @@ const OUTPUT_ARGS: Record<AgentAudioOutputFormat, string[]> = {
   m4a: ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart'],
   mp3: ['-c:a', 'libmp3lame', '-b:a', '192k'],
   wav: ['-c:a', 'pcm_s16le'],
-};
-
-const OUTPUT_MIME_TYPES: Record<AgentAudioOutputFormat, string> = {
-  m4a: 'audio/mp4',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
 };
 
 export function buildAgentExtractAudioArgs(input: {
@@ -173,7 +167,7 @@ export async function extractAgentMediaAudio(
     return {
       artifactId: finalized.artifactId,
       fileName: finalized.fileName,
-      mimeType: OUTPUT_MIME_TYPES[input.outputFormat],
+      mimeType: AGENT_AUDIO_OUTPUT_MIME_TYPES[input.outputFormat],
       sizeBytes: finalized.sizeBytes,
     };
   } finally {

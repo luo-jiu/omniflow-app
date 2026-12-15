@@ -245,22 +245,7 @@
    - `docs/file-viewer-and-archive-viewer-map.md`
    - `docs/file-explorer-file-viewer-boundary.md`
 
-## 8. 何时继续细分文档
-
-当下面任一项继续膨胀时，应该继续在 `docs/viewers/` 下拆子文档：
-
-- 阅读进度同步模型
-- 滚动恢复与 anchor 机制
-- 翻页模式交互模型
-- 设置弹窗与阅读参数
-
-建议未来的拆分方向：
-
-- `docs/viewers/comic-reading-progress.md`
-- `docs/viewers/comic-scroll-restore.md`
-- `docs/viewers/comic-flip-mode.md`
-
-## 9. 验证方式
+## 8. 验证方式
 
 涉及 `comic-viewer` 改动时，至少手工验证：
 
@@ -273,7 +258,7 @@
 7. reload 后不恢复旧 Warm snapshot，关闭重开按 retain-reading-position 续读。
 8. 历史 `viewMeta` 兼容情况下不会白屏或丢进度。
 
-## 10. 维护规则
+## 9. 维护规则
 
 出现以下任一变化时，必须回写本文：
 

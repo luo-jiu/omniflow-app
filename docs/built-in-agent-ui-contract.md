@@ -74,7 +74,7 @@ AT1插件Tool的终态卡沿用受控details块显示宿主记录的插件/版�
 
 可信内置 `file.write` / `file.patch` 的终态摘要以显式提交态为准：即使 ToolRun 因后续失败、取消或中断结束，`committed` 仍显示“已保存”；未提交显示“文件未保存”，缺失、无效或冲突回执显示“保存待核对”。成功且明确未修改的回执显示“未修改”。卡片继续保留调用的失败 / 取消状态和错误详情，不把保存事实改写为调用成功。准备、执行和待决审批 / 交互仍显示原进度，不提前显示保存完成；插件工具不套用内置文件提交摘要。
 
-Diff按页读取与渲染，默认每页200行且单页最多32 Ki UTF-16单元；只保留当前页正文，上一页/下一页替换当前页并显示页码与行范围，超长行分段明确显示“长行已分段”。scope、文件、单次/净差异或查询变更、关闭和卸载均通过`agent.api`的AbortSignal取消原请求，迟到结果不能回写；取消由main绑定精确sender frame并等待真实线程退出。通过“返回对话”或改动入口关闭时丢弃分页cursor、正文与错误投影；再次打开先显示加载态，从第一页重新读取，关闭前的迟到结果不能填回。分页cursor只指向同一历史快照范围，保持打开时若分页过期或范围变化，仍提供显式“返回首屏”，不自动读取当前文件或无限重试。计算、行数、总展示量或页数达到上限时展示明确说明；实现预算与缓存生命周期见[架构](built-in-agent-architecture.md#内外文件工具与独立改动记录2026-10-21)。
+Diff按页读取与渲染，默认每页200行且单页最多32 Ki UTF-16单元；只保留当前页正文，上一页/下一页替换当前页并显示页码与行范围，超长行分段明确显示“长行已分段”。scope、文件、单次/净差异或查询变更、关闭和卸载均通过`agent.api`的AbortSignal取消原请求，迟到结果不能回写；取消由main绑定精确sender frame并等待真实线程退出。通过“返回对话”或改动入口关闭时丢弃分页cursor、正文与错误投影；再次打开先显示加载态，从第一页重新读取，关闭前的迟到结果不能填回。分页cursor只指向同一历史快照范围，保持打开时若分页过期或范围变化，仍提供显式“返回首屏”，不自动读取当前文件或无限重试。计算、行数、总展示量或页数达到上限时展示明确说明；实现预算与缓存生命周期见[架构](built-in-agent-architecture.md#内外文件工具与独立改动记录2026-10-22)。
 
 TextViewer草稿恢复不使用全局Modal，只在当前文件内显示恢复条；后台刷新不会遮住Agent。用户可比较草稿/保存版本、下载/另存、恢复或采用最新内容。真实dirty与保存基线比较，Undo回原文清除草稿；具体保存中输入和换行规则见[TextViewer](viewers/text-viewer.md)。
 
@@ -120,22 +120,9 @@ Composer 在模型选择器左侧挂载上下文圆环和一个百分比，只�
 
 本文是内置 Agent renderer UI 的权威契约。它回答“UI 可以怎样调整、状态从哪里来、哪些交互不能由页面自行实现”。Agent 的执行、持久化、IPC、安全和 Tool / Skill 事实以 `docs/built-in-agent-architecture.md` 为准；工作过程、commentary、稳定 assistant item、状态优先级和 reasoning summary 的分阶段设计见 `docs/built-in-agent-work-observability.md`，其中持久化、专用 item IPC、renderer 流式对账、工作过程 UI 与连续 Tool 分组已经落地，独立 Workflow / Active Run Dock 已从当前界面撤下，reasoning summary 仍不能视为现有能力；Shell UI / 日志 / 权限投影的现状见 `docs/built-in-agent-shell-architecture.md`。
 
-## 1. 阅读顺序与文档优先级
+## 1. 按变更选择契约
 
-修改 Agent UI 前必须按顺序阅读：
-
-1. `AGENTS.md`
-2. `.agent-docs/frontend-review-standard.md`
-3. `.agent-docs/frontend-handoff.md`
-4. `.agent-docs/frontend-documentation-standard.md`
-5. `docs/frontend-architecture-baseline.md`
-6. `docs/library-detail-workspace.md`
-7. `docs/built-in-agent-architecture.md`
-8. 涉及工作过程时继续读 `docs/built-in-agent-work-observability.md`
-9. 涉及 Shell 时继续读 `docs/built-in-agent-shell-architecture.md`
-10. 本文
-11. `docs/ui-display-readability-baseline.md`
-12. `docs/frontend-validation-matrix.md` 的“内置 Agent”章节
+状态和工具结果先核对[执行与持久化](built-in-agent-architecture.md)相应章节。涉及跨窗口投影查[工作区](library-detail-workspace.md)，涉及进度查[可观测性](built-in-agent-work-observability.md)，涉及本机进程查 [Shell](built-in-agent-shell-architecture.md)。布局与交互另按[显示基线](ui-display-readability-baseline.md)和[验证矩阵](frontend-validation-matrix.md#314-内置-agent)验收。
 
 阶段性讨论稿只保留设计历史、调研取舍和早期规划，不是当前 UI 契约。旧稿中的 `agent-home`、阶段状态、待验证项或页面草图不能覆盖当前代码、正式架构和本文。
 
@@ -322,7 +309,7 @@ Run 和 ToolActivity 当前共享八种状态 ID：
 
 ## 7. 受控展示协议
 
-ToolActivity 的定制 body 只能渲染 `AgentPresentationBlock` 声明的固定语义块；user 与过程消息按纯文本展示，completed final 使用下述受限 Markdown：
+ToolActivity 的定制 body 只能渲染 `AgentPresentationBlock` 声明的固定语义块。用户正文按纯文本展示，过程说明与最终回答共用受限 Markdown。
 
 ```text
 status / progress / approval / artifact / attachment-image / details
@@ -347,9 +334,9 @@ agent.interaction.submit
 
 ### 7.1 内容安全
 
-- completed final 与 commentary 使用 `AgentMessageContent` 的受限 Markdown，支持标题、列表、表格与代码；final 保留复制回答，commentary 不显示整段复制按钮。HTML / MDX 不执行，链接只渲染文本，图片只渲染 alt，不产生导航或外部资源请求。过程说明使用普通正文颜色，不对整段应用扫光，不要求模型每次读文件都额外播报。
+- completed final 与 commentary 使用 `AgentMessageContent` 的受限 Markdown，支持标题、列表、表格与代码；final 保留复制回答，commentary 不显示整段复制按钮。[受控文件引用](#文件引用链接2026-09-12)经工作区打开，其他链接只显示文本，图片仅显示 alt，不产生外部资源请求。过程说明使用普通正文颜色，不对整段应用扫光，不要求模型每次读文件都额外播报。
 - 不得直接渲染模型或 Tool `call.input` 提供的 HTML、JSX、CSS、React props、回调、IPC channel、任意 URL、本地路径或可执行行为。用户当前请求明确给出的 `file.stage` / `file.upload` 来源显示路径只能经 main strict normalizer 和 public prepared action 回显在审批卡；canonical 路径、其他本机路径和任意目标路径仍禁止展示。
-- 受限 Markdown 以 `react-markdown` 的 `skipHtml` 和元素白名单解析，不使用会求值 MDX 的组件。代码高亮、可点击链接、媒体内嵌或文件打开仍需先定义独立的安全和导航协议，不能因为 Markdown 支持而顺带放开。
+- 受限 Markdown 以 `react-markdown` 的 `skipHtml` 和元素白名单解析，不使用会求值 MDX 的组件。代码只使用本地解析器生成受控高亮，禁止执行模型内容。详见[组件测试](../src/features/agent/components/AgentMessageContent.test.tsx)。
 - UI 文案不能暴露 API Key、Cookie、签名 URL、完整环境变量、进程参数、stderr 或本地隐私路径。
 - Shell 与用户明确路径审批是上述规则的窄例外，但只能展示 main 生成的 public prepared action、逻辑 cwd、用户来源显示路径和已清洗日志投影；不得从 `call.input`、原始 stderr 或物理路径拼 UI。等待审批的 Shell 继续显示完整确认卡；其他 Shell 默认是无边框单行，只展示最低状态和来自 main public prepared action 的单行命令摘要，不展示输出预览、耗时、退出码或预览截断。只有具备 owner-bound 结果的单行可以点击，展开后复用同一工具文字详情表面，以最高约 `256px`、内部滚动的紧凑 Shell 区域通过 opaque cursor 读取受控详细日志；日志确实过期或存在不可恢复缺口时，只在展开区弱提示。页面不能渲染完整进程采集或模型 Tool result，不能把日志正文回填到默认单行，也不能自行添加可执行入口。
 

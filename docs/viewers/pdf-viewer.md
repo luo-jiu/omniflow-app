@@ -246,21 +246,7 @@ session restore 可能早于 PDF 页数解析完成。此时先恢复 snapshot/r
 3. `src/features/file-viewer/components/file-dispatcher/index.tsx`
 4. `docs/file-viewer-and-archive-viewer-map.md`
 
-## 8. 何时继续细分文档
-
-当下面任一项继续膨胀时，应该继续在 `docs/viewers/` 下拆子文档：
-
-- pdf.js worker 与资源加载策略
-- anchor 恢复与滚动同步模型
-- 虚拟化分页与高度估算
-- 页码跳转与缩放重排
-
-建议未来的拆分方向：
-
-- `docs/viewers/pdf-scroll-restore.md`
-- `docs/viewers/pdf-virtualized-layout.md`
-
-## 9. 验证方式
+## 8. 验证方式
 
 涉及 `pdf-viewer` 改动时，至少手工验证：
 
@@ -273,7 +259,7 @@ session restore 可能早于 PDF 页数解析完成。此时先恢复 snapshot/r
 7. 调整窗口宽度或打开/关闭右侧 DevTools 后，仍按页锚点保持阅读位置。
 8. 新窗口打开和下载按钮仍然正常。
 
-## 10. 维护规则
+## 9. 维护规则
 
 出现以下任一变化时，必须回写本文：
 

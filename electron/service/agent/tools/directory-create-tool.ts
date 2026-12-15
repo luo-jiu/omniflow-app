@@ -5,7 +5,6 @@ import { fileDeleteTool } from './file-delete-tool';
 import { libraryActionTools } from './library-action-tools';
 import { getAgentTagTools } from './tag-tools';
 import { normalizeAgentLibraryAction } from '../../../../src/shared/agent/agent-library-actions';
-import { libraryBatchTool } from './library-batch-tool';
 import { nodeConfigureTool } from './node-configure-tool';
 import { resolveAgentFileToolInput } from '../agent-file-path-resolver';
 
@@ -108,5 +107,5 @@ export const directoryCreateTool: AgentTool = {
 };
 
 export function getBuiltInActionTools(): AgentTool[] {
-  return [directoryCreateTool, nodeConfigureTool, fileWriteTool, filePatchTool, fileDeleteTool, ...libraryActionTools, ...getAgentTagTools(), libraryBatchTool];
+  return [directoryCreateTool, nodeConfigureTool, fileWriteTool, filePatchTool, fileDeleteTool, ...libraryActionTools, ...getAgentTagTools()];
 }

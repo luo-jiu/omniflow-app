@@ -10,6 +10,8 @@ export type AgentSkillSourceV1 = typeof AGENT_SKILL_SOURCE_V1;
 
 /** The only Tool name allowed to participate in the Skill control protocol. */
 export const AGENT_SKILL_ACTIVATE_TOOL_NAME = 'skill.activate' as const;
+// 内置目录注册和本轮投影共用上限，真实剩余空间不足时仍须原子拒绝。
+export const BUILT_IN_SKILL_ACTIVATION_TOKENS = 10_000;
 export const AGENT_SKILL_ACTIVATE_TOOL_REGISTRATION_ID = 'builtin:skill.activate@2' as const;
 
 export interface AgentSkillDefinitionV1 {

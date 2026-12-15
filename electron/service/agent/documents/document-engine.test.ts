@@ -16,6 +16,9 @@ describe('mature document parsers', () => {
     const scanned = await processAgentDocument({ format: 'pdf', operation: 'read', bytes, page: 2 });
     expect(scanned.text?.trim()).toBe('');
     expect(scanned.warnings?.[0]).toContain('attachment.view');
+    const library = await processAgentDocument({ source: 'library', format: 'pdf', operation: 'read', bytes, page: 2 });
+    expect(library.warnings?.[0]).toContain('扫描页');
+    expect(library.warnings?.[0]).not.toContain('attachment.view');
     const rendered = await processAgentDocument({ format: 'pdf', operation: 'render', bytes, page: 2 });
     expect(Buffer.from(rendered.png!).subarray(0, 8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]));
     expect(rendered).toMatchObject({ page: 2, pageCount: 2, width: 400, height: 240 });

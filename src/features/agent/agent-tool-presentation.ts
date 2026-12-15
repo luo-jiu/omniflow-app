@@ -1,6 +1,9 @@
-import type {
-  AgentPresentationBlock,
-  AgentToolActivitySnapshot,
+import { getTranslator, type MessageKey, type Translate } from '@/shared/i18n';
+import { isAgentDocumentIssueKey } from '@/shared/agent/agent-document-issue';
+import {
+  isAgentAudioOutputFormat,
+  type AgentPresentationBlock,
+  type AgentToolActivitySnapshot,
 } from '@/shared/agent/agent.types';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { equalAgentPreparedActionPublic, normalizeAgentPreparedActionPublic } from '@/shared/agent/agent-prepared-action';
@@ -247,7 +250,7 @@ function artifactPresenter(
   const format = textValue(data.format).toLowerCase();
   const kind = isDirectory
     ? 'directory' as const
-    : format === 'm4a' || format === 'mp3' || format === 'wav'
+    : isAgentAudioOutputFormat(format)
       ? 'audio' as const
       : 'file' as const;
   return [{
@@ -334,12 +337,25 @@ function computerStepTitle(activity: AgentToolActivitySnapshot): string | undefi
   return getAgentComputerStepTitle(activity.call.input);
 }
 
-export function buildAgentToolSummary(activity: AgentToolActivitySnapshot, libraryId: number): {
+const libraryLabels = new Map<string, MessageKey>([
+  ['library.document.inspect', 'agent.document.inspect'], ['library.document.query', 'agent.document.query'],
+  ['library.document.read', 'agent.document.read'], ['library.document.view', 'agent.document.view'],
+  ['library.batch', 'agent.batch.title'],
+]);
+
+export function buildAgentToolSummary(activity: AgentToolActivitySnapshot, libraryId: number, t: Translate = getTranslator()): {
   label: string;
   subject?: string;
   action?: Extract<import('@/shared/agent/agent.types').AgentPresentationAction, { action: 'tree.revealNode' }>;
 } {
   const data = asRecord(activity.result?.data);
+  const label = !activity.pluginSource && libraryLabels.get(activity.call.name);
+  if (label) {
+    const action = t(label);
+    if (activity.status === 'preparing') return { label: t('agent.tool.starting', { action }) };
+    if (activity.status === 'running') return { label: t('agent.tool.running', { action }) };
+    return { label: activity.status === 'completed' ? t('agent.tool.completed', { action }) : action };
+  }
   const stepTitle = computerStepTitle(activity);
   if (activity.status === 'running' || activity.status === 'preparing') {
     if (stepTitle) return { label: stepTitle };
@@ -444,6 +460,7 @@ export function getAgentToolNameTitle(toolName: string): string {
 export function buildAgentToolPresentation(
   activity: AgentToolActivitySnapshot,
   libraryId: number,
+  t: Translate = getTranslator(),
 ): AgentPresentationBlock[] {
   if (activity.interaction) {
     const { interaction } = activity;
@@ -516,6 +533,15 @@ export function buildAgentToolPresentation(
   if (activity.status === 'completed') {
     if (computerClickDispatched(activity, libraryId) || computerInputDispatched(activity, libraryId)
       || computerWindowInputDispatched(activity, libraryId) || computerMenuDispatched(activity, libraryId)) return [];
+    if (!activity.pluginSource && activity.call.name === 'library.batch' && activity.result?.ok) {
+      const rows = asRecord(activity.result.data)?.results;
+      if (Array.isArray(rows) && rows.length > 0 && rows.every((row, index) => row?.index === index && typeof row.status === 'string')) {
+        const committed = rows.filter(row => row.status === 'committed').length;
+        const unknown = rows.filter(row => row.status === 'commit_unknown').length;
+        return [{ type: 'notice', tone: committed === rows.length ? 'success' : 'warning',
+          message: t('agent.batch.receipt', { total: rows.length, committed, unknown }) }];
+      }
+    }
     const specific = TOOL_PRESENTERS[activity.call.name]?.(activity, libraryId) || [];
     return [
       ...pluginSourceBlocks,
@@ -524,6 +550,11 @@ export function buildAgentToolPresentation(
         ? [{ message: activity.result.message, tone: 'success' as const, type: 'notice' as const }]
         : []),
     ];
+  }
+  const issue = asRecord(activity.result?.data)?.documentIssue;
+  if (!activity.pluginSource && activity.status === 'failed' && activity.call.name.startsWith('library.document.')
+    && isAgentDocumentIssueKey(issue)) {
+    return [{ type: 'notice', tone: 'danger', message: t(issue) }];
   }
   const fallbackMessage = activity.result?.message || (
     activity.status === 'interrupted'

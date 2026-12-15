@@ -10,7 +10,7 @@
 
 ## 1.1 执行优先级
 
-初始迁移分为两个阶段，不能把最终验收标准提前套在每个中间切片上：
+以下记录首次迁移的阶段划分。第一阶段已结束，后续按第二阶段的验收要求追踪缺口。
 
 1. **整体完成度阶段**：优先让所有纳入 capability 进入可工作的 target owner，完成唯一 dispatch boundary 的切换，并把状态推进到 `ported-unverified` 或 `verified`。每个切片只运行能证明当前行为、集成和基本清理的最小测试集；已知但不阻塞后续切片的 parity、长时间稳定性、真实网站和极端异常记录为 gap，暂不展开。
 2. **地毯式补测阶段**：所有 capability 都已完成初次 port、`reviewedThrough` 已推进到 target 后，再集中补齐上游差分、异常/取消/重启、输出正确性、资源预算、真实场景和资料库交付，并据此把 `ported-unverified` 收口为 `verified`。

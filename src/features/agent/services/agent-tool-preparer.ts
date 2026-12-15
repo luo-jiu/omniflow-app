@@ -1,4 +1,10 @@
-import type { AgentToolPrepareRequest } from '@/shared/agent/agent.types';
+import {
+  AGENT_AUDIO_OUTPUT_FORMATS as OUTPUT_FORMATS,
+  AGENT_AUDIO_OUTPUT_MIME_TYPES,
+  isAgentAudioOutputFormat,
+  type AgentMediaExtractAudioOutputFormat as OutputFormat,
+  type AgentToolPrepareRequest,
+} from '@/shared/agent/agent.types';
 import { normalizeAgentLibraryDirectoryPath } from '@/shared/agent/agent-library-path';
 import { resolveAgentLibraryDirectoryTarget } from './agent-library.api';
 import { fetchNodeDetailById } from '@/features/file-explorer/services/file.api';
@@ -16,16 +22,7 @@ interface MediaExtractAudioPrepareInput {
   libraryId: number;
   mimeType?: string;
   nodeId: number;
-  outputFormat: 'm4a' | 'mp3' | 'wav';
-}
-
-const OUTPUT_FORMATS = ['m4a', 'mp3', 'wav'] as const;
-type OutputFormat = typeof OUTPUT_FORMATS[number];
-
-function outputMimeType(format: OutputFormat): string {
-  if (format === 'wav') return 'audio/wav';
-  if (format === 'mp3') return 'audio/mpeg';
-  return 'audio/mp4';
+  outputFormat: OutputFormat;
 }
 
 export interface AgentRendererToolPreparerDependencies {
@@ -69,7 +66,7 @@ function normalizeMediaExtractAudioPrepareInput(
     || fileSize < 0
     || (source.parentId !== undefined && (!Number.isSafeInteger(source.parentId) || Number(source.parentId) <= 0))
     || (source.parentId !== undefined && source.directoryPath !== undefined)
-    || (outputFormat !== 'm4a' && outputFormat !== 'mp3' && outputFormat !== 'wav')
+    || !isAgentAudioOutputFormat(outputFormat)
   ) {
     throw new Error('音频提取准备参数无效');
   }
@@ -153,7 +150,7 @@ export async function prepareAgentRendererTool(
         const routed = await resolveStorageTarget(
           input.fileSize,
           format,
-          outputMimeType(format),
+          AGENT_AUDIO_OUTPUT_MIME_TYPES[format],
         );
         const routedAlias = String(routed.providerAlias || '').trim();
         if (knownAliases.has(routedAlias)) providerAlias = routedAlias;

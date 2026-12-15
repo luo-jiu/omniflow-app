@@ -1,83 +1,19 @@
-# Viewer 文档入口
+# 查看器索引
 
-更新时间：2026-08-16
-适用范围：`file-viewer`、`archive-viewer` 以及后续各类具体 viewer 的长期说明文档。
+从[文件与归档映射](../file-viewer-and-archive-viewer-map.md)确认入口。按改动核对对应查看器即可。
 
-## 1. 作用
-
-本目录是 OmniFlow 前端 viewer 体系的统一文档入口。
-
-目标不是把所有 viewer 细节都堆进 `AGENTS.md`，而是让：
-
-- `AGENTS.md`
-  - 只暴露一个稳定入口
-- `docs/viewers/README.md`
-  - 负责继续分发阅读路径
-- `docs/viewers/*.md`
-  - 分别沉淀具体 viewer 或 viewer 体系文档
-
-这样后续即使 viewer 数量继续增加，也不会让入口层变成一串越来越长的路径清单。
-
-## 2. 当前文档地图
-
-- `file-viewer.md`
-  - 普通 viewer 体系入口、职责和阅读顺序
-- `audio-viewer.md`
-  - 裸音频、普通音乐文件夹和音频归档共用的展开播放器、全局音量偏好与实时频谱
-- `archive-viewer.md`
-  - 归档 viewer 体系入口、职责和阅读顺序；当前同时记录音频归档 viewer 的轻量规则
-- `asmr-viewer.md`
-  - ASMR 集合 viewer 的局部模型、Warm session、播放协作和编辑链路
-- `comic-viewer.md`
-  - 漫画 viewer 的阅读模式、进度恢复、远端同步和视图设置
-- `gallery-viewer.md`
-  - 图集 viewer 的相册网格、图片 / 视频详情切换、缩略图链接加载和 MediaHub 接入
-- `gallery-archive-viewer.md`
-  - 图集归档 viewer 的相册分类卡片、封面来源和逐层进入规则
-- `image-viewer.md`
-  - 普通图片 viewer 的缩放、平移、旋转、裁剪边界和 Warm session 恢复
-- `pdf-viewer.md`
-  - PDF viewer 的 pdf.js 渲染、窗口化分页、锚点恢复和缩放重排
-- `text-viewer.md`
-  - 文本文档 viewer 的 CodeMirror 编辑、暂存上传保存和链接刷新链路
-- `video-viewer.md`
-  - 普通视频 viewer 的底部控制条、右侧操作台和字幕覆盖层
-- `video-archive-viewer.md`
-  - 视频归档 viewer 的卡片来源、封面策略、Warm session 恢复和返回链路
-- `viewer-session-state.md`
-  - 跨 viewer 的 tab 保活、阅读现场、快照生命周期、资源预算、统一接入契约和分阶段迁移方案
-
-## 3. 阅读顺序
-
-建议按这个顺序读：
-
-1. `docs/file-viewer-and-archive-viewer-map.md`
-2. `docs/viewers/file-viewer.md`
-3. `docs/viewers/archive-viewer.md`
-4. 再按需读具体 viewer：
-   - `docs/viewers/audio-viewer.md`
-   - `docs/viewers/asmr-viewer.md`
-   - `docs/viewers/comic-viewer.md`
-   - `docs/viewers/gallery-viewer.md`
-   - `docs/viewers/gallery-archive-viewer.md`
-   - `docs/viewers/image-viewer.md`
-   - `docs/viewers/pdf-viewer.md`
-   - `docs/viewers/text-viewer.md`
-   - `docs/viewers/video-viewer.md`
-   - `docs/viewers/video-archive-viewer.md`
-5. 涉及 tab 保活、阅读位置、草稿、缓存、刷新失效或工作区释放时，继续阅读：
-   - `docs/viewers/viewer-session-state.md`
+| 场景 | 契约 |
+| --- | --- |
+| 普通文件、归档分发 | [File Viewer](file-viewer.md)、[Archive Viewer](archive-viewer.md)、[内置类型与归档](../built-in-type-and-archive-mode.md) |
+| 切换页签、草稿、缓存和恢复 | [会话与驻留](viewer-session-state.md)、[文件树与预览](../file-explorer-file-viewer-boundary.md) |
+| 音频与 ASMR | [音乐和音频归档](audio-viewer.md)、[ASMR](asmr-viewer.md)、[播放注册与释放](../media-hub-contract.md) |
+| 视频 | [播放器](video-viewer.md)、[视频归档](video-archive-viewer.md) |
+| 图片与图集 | [图片](image-viewer.md)、[图集](gallery-viewer.md)、[图集归档](gallery-archive-viewer.md) |
+| 文本与连续阅读 | [文本](text-viewer.md)、[PDF](pdf-viewer.md)、[漫画](comic-viewer.md) |
 
 ## 3.1 跨 tab 播放策略
 
-当前 viewer 体系的跨 tab / 多媒体规则：
-
-- 视频 viewer 不再因为所在 tab 失活而自动 pause；保留进度落库（`persistVideoProgress(true)`），但不再触发 `<video>.pause()`。多个视频可在不同 tab 并行播放。
-- 普通视频的 `<video>` 元素由 `global-video-elements` 按 tab 管理。离开资料库与点击播放器的小窗按钮使用同一桌面小窗。回到原 tab 时按小窗的进度与播放状态恢复。只有在库详情工作区内关闭对应 tab 或媒体控制中心移除时，才释放该 tab 的视频元素。
-- 音频 viewer / asmr viewer / 音频归档播放器共用 `globalAudioPlayer` 单例 `<audio>`，所以同一时刻仍只能有一个音频源在播放（属预期范围）；组件侧统一通过 `useGlobalAudioPlayback` 订阅和控制这个单例。播放条布局仍可由各 viewer 决定，但音量统一复用 `MediaVolumeControl`，不得各自保存音量。
-- 进入设置、传输中心、回收站等非库详情工作区页面时，音频 viewer 卸载不得清空 `globalAudioPlayer`，避免后台播放被页面跳转打断；只有在库详情工作区内关闭对应 tab，或通过媒体控制中心 / 播放器自身执行关闭、暂停、切歌等对应媒体操作时，才由 owner 清理或变更播放源。
-- video 启动播放不再调用 `globalAudioPlayer.pause()` 暂停音频；audio 启动播放不再暂停所有视频。音视频可并行。
-- 所有 audio / video / asmr viewer、图集 viewer 内的视频详情，以及音频归档页内置播放器，在挂载且首次播放后向 `MediaRegistry` 注册自身，由 `library detail` 工具栏右侧的"媒体控制中心"集中展示与控制，详见 `docs/library-detail-workspace.md` §11。
+音频、ASMR 和音频归档共用一个音频源。视频按标签独立，可与音频并行。切换页签、隐藏和暂离工作区不会主动暂停全部媒体。小窗接续、保活条件与真正的关闭释放见[媒体契约](../media-hub-contract.md)。组件只订阅服务的注册状态，避免重挂载后出现重复条目。
 
 ## 3.2 Viewer 共享能力边界
 
@@ -117,41 +53,3 @@
 - `M`：静音切换
 
 `video` 额外支持 `F` 切换全屏。所有快捷键必须受 viewer `active` 状态保护，避免在浏览器、搜索主页、工具区或其他 file tab 中拦截输入。
-
-## 4. 落点规则
-
-从现在开始，viewer 相关长期文档优先放在：
-
-- `docs/viewers/`
-
-而不是散落在：
-
-- `src/features/file-viewer/README.md`
-- `src/features/archive-viewer/README.md`
-- `src/features/**/components/**/docs/README.md`
-
-代码目录里的 README 只有在下面情况才值得保留：
-
-- 它是临时代码导览，不属于长期知识
-- 它强依赖与代码紧邻维护，而且不会进入全局阅读入口
-
-对 viewer 体系来说，长期知识更适合集中在 `docs/viewers/` 管理。
-
-## 5. 何时新增单个 viewer 文档
-
-满足任一条件时，应在本目录新增一个单独文档，而不是继续往总文档里堆：
-
-- viewer 有独立状态机
-- viewer 有缓存、恢复、排序、搜索、分页等复杂行为
-- viewer 有独立播放器或媒体协作模型
-- viewer 有项目内部术语，不适合只留在代码里
-- viewer 已成为多人或多 agent 高频改动点
-
-## 6. 维护规则
-
-出现以下任一变化时，必须更新本目录的索引或新增对应文档：
-
-- 新增新的 viewer
-- 某个 viewer 复杂度明显上升
-- viewer 文档路径调整
-- 阅读顺序发生变化

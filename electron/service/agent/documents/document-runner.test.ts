@@ -5,6 +5,15 @@ vi.mock('node:worker_threads', () => ({ Worker: class { constructor() { return m
 import { runAgentDocument } from './document-runner';
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
 describe('document worker lifecycle', () => {
+  it.each(['agent.document.sheetMissing', 'agent.other.unknown'])('limits forwarded causes from the worker: %s', async key => {
+    const worker = Object.assign(new EventEmitter(), { terminate: vi.fn(async () => 0) });
+    mocks.create.mockReturnValue(worker);
+    const work = runAgentDocument({ format: 'xlsx', operation: 'query', bytes: new Uint8Array() }, new AbortController().signal);
+    worker.emit('message', { error: 'raw error', documentIssue: key });
+    if (key === 'agent.document.sheetMissing') await expect(work).rejects.toMatchObject({ key });
+    else await expect(work).rejects.toThrow('raw error');
+    expect(worker.terminate).toHaveBeenCalledOnce();
+  });
   it('terminates and rejects on cancellation without returning partial output', async () => {
     const worker = Object.assign(new EventEmitter(), { terminate: vi.fn(async () => 0) });
     mocks.create.mockReturnValue(worker);

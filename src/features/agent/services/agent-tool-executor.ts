@@ -1,6 +1,7 @@
 import type {
   AgentAppContext,
   AgentMediaAudioExtractionRequest,
+  AgentMediaExtractAudioOutputFormat,
   AgentMediaInspectionRequest,
   AgentToolExecutionProgressRequest,
   AgentToolExecutionRequest,
@@ -23,13 +24,14 @@ import {
 import { readAgentPerception } from './agent-context.api';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { readAgentMediaError } from '@/shared/agent/agent-media-error';
+import { isAgentAudioOutputFormat } from '@/shared/agent/agent.types';
 import { normalizeAgentLibraryDirectoryPath } from '@/shared/agent/agent-library-path';
 import { readAgentLibraryNode } from './agent-library.api';
 import { executeAgentFileWrite, type AgentFileWriteDependencies } from './agent-file-write';
 import { verifyAgentToolAccess } from './agent.api';
 import { executeAgentFileDelete } from './agent-file-delete';
 import { executeAgentLibraryAction, executeAgentRecycleList, type AgentLibraryActionDependencies } from './agent-library-actions';
-import { executeAgentTagTool } from './agent-tag-tools';
+import { executeAgentTagTool, type AgentTagToolDependencies } from './agent-tag-tools';
 import { executeAgentLibraryBatch } from './agent-library-batch';
 import { AGENT_LIBRARY_MUTATION_TOOLS } from '@/shared/agent/agent-library-actions';
 import { executeAgentNodeConfigure } from './agent-node-configure';
@@ -48,7 +50,7 @@ interface MediaExtractAudioExecutionBase {
   mimeType?: string;
   nodeId: number;
   outputFileName: string;
-  outputFormat: 'm4a' | 'mp3' | 'wav';
+  outputFormat: AgentMediaExtractAudioOutputFormat;
   preparedActionId: string;
   snapshotHash: string;
   sourceFileName: string;
@@ -82,7 +84,8 @@ export interface AgentRendererToolOutcome {
   result: AgentToolResult;
 }
 
-export interface AgentRendererToolExecutorDependencies extends AgentLibraryActionDependencies {
+export interface AgentRendererToolExecutorDependencies extends AgentLibraryActionDependencies,
+  Pick<AgentTagToolDependencies, 'notifyMutated' | 'updateNodeTags'> {
   prepareMutation?: AgentFileWriteDependencies['prepareMutation'];
   readLibraryNode?: typeof readAgentLibraryNode;
   createDirectory?: typeof createNode;
@@ -212,7 +215,6 @@ function normalizeMediaExtractAudioInput(
   const preparedActionId = String(source.preparedActionId || '').trim();
   const snapshotHash = String(source.snapshotHash || '').trim();
   const storageProvider = String(source.storageProvider || '').trim() || undefined;
-  const validFormat = outputFormat === 'm4a' || outputFormat === 'mp3' || outputFormat === 'wav';
   const hasUnsafeFileName = (value: string) => (
     !value
     || value === '.'
@@ -237,7 +239,7 @@ function normalizeMediaExtractAudioInput(
     || nodeId <= 0
     || hasUnsafeFileName(sourceFileName)
     || hasUnsafeFileName(outputFileName)
-    || !validFormat
+    || !isAgentAudioOutputFormat(outputFormat)
     || !outputFileName.toLowerCase().endsWith(`.${outputFormat}`)
     || !preparedActionId
     || !snapshotHash
@@ -301,10 +303,10 @@ export async function executeAgentRendererTool(
     throwIfAborted(dependencies.signal);
     if (request.requireAccessCheck) {
       const beforeCommit = dependencies.beforeCommit;
-      dependencies = { ...dependencies, beforeCommit: async () => {
+      dependencies = { ...dependencies, beforeCommit: async (batchIndex?: number) => {
         throwIfAborted(dependencies.signal);
         if (beforeCommit) await beforeCommit();
-        await verifyAgentToolAccess(request);
+        if (!await verifyAgentToolAccess(request, batchIndex)) throw new Error('文件访问校验已失效');
       } };
       await dependencies.beforeCommit!();
     }

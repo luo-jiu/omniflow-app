@@ -5,6 +5,7 @@ import path from 'node:path';
 import sqlite3 from 'sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { AGENT_AUDIO_OUTPUT_FORMATS, type AgentMediaExtractAudioOutputFormat } from '@/shared/agent/agent.types';
 import type {
   AgentFilePublishPreparedActionPublicV1,
   AgentFileStagePreparedActionPublicV1,
@@ -736,6 +737,7 @@ describe('SQLite Agent session store', () => {
     databasePath: string,
     suffix: string,
     hashCharacter: string,
+    outputFormat: AgentMediaExtractAudioOutputFormat = 'm4a',
   ) {
     const store = await createStore(databasePath);
     const sessionId = `session-prepared-${suffix}`;
@@ -764,7 +766,7 @@ describe('SQLite Agent session store', () => {
       toolName: 'media.extractAudio',
     });
     await store.completeToolPreparation({
-      action: preparedAction(`${suffix}.m4a`),
+      action: { ...preparedAction(`${suffix}.${outputFormat}`), outputFormat },
       approvalId: `approval-prepared-${suffix}`,
       approvalInputHash: snapshotHash,
       approvalPreview: {
@@ -2754,6 +2756,18 @@ describe('SQLite Agent session store', () => {
     expect(snapshot?.toolActivities[0]).not.toHaveProperty('preparation');
   });
 
+  it.each(AGENT_AUDIO_OUTPUT_FORMATS)('round-trips %s through the SQLite prepared action trigger', async outputFormat => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'omniflow-agent-audio-format-'));
+    temporaryDirectories.push(directory);
+    const databasePath = path.join(directory, 'agent-sessions.sqlite3');
+    const { sessionId } = await createStoredPreparedAction(databasePath, 'audio', 'a', outputFormat);
+    const reopened = await createStore(databasePath);
+    const snapshot = await reopened.getSession(sessionId, OWNER_SCOPE, 3);
+    expect(snapshot?.toolActivities[0]?.preparation?.action).toMatchObject({
+      kind: 'media.extractAudio', outputFileName: `audio.${outputFormat}`, outputFormat,
+    });
+  });
+
   it('persists prepared actions atomically and freezes edits through approval', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'omniflow-agent-prepared-action-'));
     temporaryDirectories.push(directory);
@@ -3580,6 +3594,7 @@ describe('SQLite Agent session store', () => {
       WHERE id = 'tool-prepared-validation'
     `, [duplicateDiscriminator])).rejects.toThrow('prepared action is invalid');
     for (const [label, invalidPersistedAction] of [
+      ['unknown audio format', { ...validAction, outputFormat: 'unknown', outputFileName: 'movie-audio.unknown' }],
       ['backslash file name', { ...validAction, outputFileName: 'folder\\movie.m4a' }],
       ['NUL file name', { ...validAction, outputFileName: 'bad\0name.m4a' }],
       ['whitespace target', { ...validAction, targetLabel: '\u00a0' }],

@@ -15,7 +15,7 @@
 
 ## 2. 数据规则
 
-图集归档只读取当前目录的直属一代子目录：
+图集归档的[卡片选择](../../src/features/archive-viewer/components/gallery-archive-viewer/gallery-archive-cards.ts)仅处理当前目录的直属一层。[测试](../../src/features/archive-viewer/components/gallery-archive-viewer/gallery-archive-cards.test.ts)覆盖图集、子归档、其他类型目录和裸媒体。
 
 - 不递归铺平孙级图集。
 - 不展示普通文件、非 `GALLERY` 子目录或隐藏文件。

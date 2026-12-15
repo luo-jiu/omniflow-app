@@ -2,6 +2,7 @@ import type { AgentAppContext, AgentPerceptionSnapshot, AgentPluginToolSource, A
 import type { AgentLibraryNode, AgentLibraryQuery, AgentLibraryReadResult } from '../../../src/shared/agent/agent-library-query';
 import type { AgentLibraryAccessSnapshot } from '../../../src/shared/agent/agent-session-management';
 import { normalizeAgentLibraryDirectoryPath } from '../../../src/shared/agent/agent-library-path';
+import { hasAgentLibraryBatchScope, isAgentLibraryBatchAction } from '../../../src/shared/agent/agent-library-batch';
 import { normalizeAgentPluginToolSource } from './agent-plugin-source';
 
 export interface AgentAccessApproval {
@@ -50,8 +51,11 @@ function intentFor(name: string, value: unknown, context: AgentAppContext, actio
   if (['shell.run', 'computer.windows', 'computer.observe', 'computer.click', 'computer.setText', 'computer.scroll', 'computer.input', 'computer.menu', 'computer.hidePointer'].includes(name)) return { targets: [], external: true };
   if (['file.list', 'file.search', 'file.stat', 'file.resolve', 'file.read', 'file.grep', 'file.write', 'file.patch'].includes(name) && input.scope === 'host') return { targets: [], external: true };
   if (name === 'library.batch') {
-    if (!Array.isArray(input.actions) || input.actions.length > 50) throw new Error('批量操作参数无效');
-    const intents = input.actions.map(item => intentFor(String(record(item).operation), item, context));
+    if (!hasAgentLibraryBatchScope(input, context.libraryId)) throw new Error('批量操作参数无效');
+    const intents = Array.from(input.actions, item => {
+      if (!isAgentLibraryBatchAction(item)) throw new Error('批量操作参数无效');
+      return intentFor(item.operation, item, context);
+    });
     return intents.some(item => item.opaque || item.external) ? { targets: [], opaque: '批量操作包含不能自动确定范围的步骤' }
       : { targets: intents.flatMap(item => item.targets) };
   }
@@ -89,7 +93,9 @@ function intentFor(name: string, value: unknown, context: AgentAppContext, actio
     if (!sourceNodeId) throw new Error('请提供明确的文件或目录，才能确认访问范围');
     const targets: Target[] = [{ nodeId: sourceNodeId, write: false }];
     if (root.destination === 'local') return { targets, opaque: '保存媒体到本机，需要单独确认' };
-    targets.push({ nodeId: id(root.parentId) || context.currentDirectory?.id, write: true });
+    const directoryPath = !prepared && text(input.directoryPath);
+    targets.push({ ...(directoryPath ? { path: directoryPath }
+      : { nodeId: id(root.parentId) || context.currentDirectory?.id }), write: true, directoryOnly: true });
     return { targets };
   }
   return { targets: [], opaque: `${name} 不属于组目录的自动授权操作` };
@@ -220,7 +226,16 @@ export function createAgentLibraryAccessGuard(options: {
       { nodeId: parentId, write: true, directoryOnly: true }], toolRunId, mayAsk,
       `插件 ${pluginOutputTools.get(run.name)!.pluginId} · ${run.name}（仅读取来源并向目标创建新文件，产物另行确认）`);
   }
-  async function authorizeTool(call: AgentToolCallSnapshot, toolRunId: string, action?: AgentPreparedActionPublic, mayAsk = true): Promise<boolean> {
+  async function authorizeTool(call: AgentToolCallSnapshot, toolRunId: string, action?: AgentPreparedActionPublic, mayAsk = true, batchIndex?: number): Promise<boolean> {
+    if (batchIndex !== undefined) {
+      // 已完成的改名或移动会使旧路径消失。只用主进程保留的本项参数复核，不能从 renderer 接收新目标。
+      const input = call.input;
+      if (mayAsk || call.name !== 'library.batch' || !hasAgentLibraryBatchScope(input, options.context.libraryId)
+        || !Number.isSafeInteger(batchIndex) || !isAgentLibraryBatchAction(input.actions[batchIndex])) {
+        throw new Error('批量操作索引无效');
+      }
+      call = { ...call, input: { ...input, actions: [input.actions[batchIndex]] } };
+    }
     const previousRunName = pluginToolRuns.get(toolRunId)?.name ?? pluginRenameRuns.get(toolRunId)?.name ?? pluginOutputRuns.get(toolRunId)?.name;
     if (previousRunName && previousRunName !== call.name) throw new Error('插件 Tool 文件身份已变化');
     if (pluginOutputTools.has(call.name)) {

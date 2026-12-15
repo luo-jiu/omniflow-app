@@ -1,3 +1,4 @@
+import { AgentDocumentIssue } from '../../../src/shared/agent/agent-document-issue';
 import type { AgentFileChangePrepareRequest, AgentFileChangeListRequest, AgentFileDiffRequest } from '../../../src/shared/agent/agent-file-changes';
 import { normalizeAgentFileWriteInput, type AgentFileMutationHooks, type AgentFileMutationSnapshot } from '../../../src/shared/agent/agent-file-write';
 import { normalizeAgentFilePatchInput } from '../../../src/shared/agent/agent-file-patch';
@@ -18,7 +19,7 @@ import { isAgentRendererMutationTool } from '../../../src/shared/agent/agent-lib
 import { normalizeAgentNodeConfigFields } from '../../../src/shared/agent/agent-node-config';
 import { attachmentManifest } from '../../../src/shared/agent/agent-attachments';
 import { getAgentAttachmentStore, hydrateAgentAttachmentImages } from './agent-attachment-runtime';
-import { getBuiltInAgentComputerTools, isBuiltinComputerHidePointerTool } from './tools/computer-tools';
+import { isBuiltinComputerHidePointerTool } from './tools/computer-tools';
 import { agentComputerRuntime, keepAgentOwnerRendering, releaseAgentComputerRun } from './computer/agent-computer-service-runtime';
 import { operateAgentAttachment } from './documents/attachment-documents';
 import { runAgentDocument } from './documents/document-runner';
@@ -71,6 +72,7 @@ import type {
   AgentToolApprovalDecisionResult,
   AgentToolExecutionCompletion,
   AgentToolExecutionCommit,
+  AgentToolAccessCheck,
   AgentToolExecutionProgressRequest,
   AgentToolPrepareCompletion,
   AgentToolApprovalSnapshot,
@@ -78,6 +80,7 @@ import type {
   AgentToolResult,
   AgentToolRisk,
 } from '@/shared/agent/agent.types';
+import { AGENT_AUDIO_OUTPUT_MIME_TYPES, isAgentAudioOutputFormat } from '../../../src/shared/agent/agent.types';
 import { normalizeAgentOwnerScope } from '../../../src/shared/agent/agent-owner-scope';
 import {
   equalAgentPreparedActionPublic,
@@ -239,21 +242,14 @@ import {
 import { resolveAgentSkillActivationResult } from './skills/skill-activate-tool';
 import {
   AGENT_SKILL_ACTIVATE_TOOL_NAME,
+  BUILT_IN_SKILL_ACTIVATION_TOKENS,
   type AgentSkillSummaryV1,
 } from './skills/agent-skill.types';
-import { getBuiltInActionTools } from './tools/directory-create-tool';
-import { getBuiltInReadTools } from './tools/file-read-tools';
-import { libraryDocumentTools } from './tools/library-document-tools';
-import { libraryBatchTool } from './tools/library-batch-tool';
-import { operationVerifyTool } from './tools/operation-verify-tool';
-import {
-  mediaExtractAudioTool,
-  normalizeAgentAudioOutputFormat,
-} from './tools/media-extract-audio-tool';
-import { mediaInspectTool } from './tools/media-inspect-tool';
+import { getBuiltInAgentTools } from './tools/built-in-tools';
+import { AGENT_READ_DEFAULT_OUTPUT_TOKENS } from './agent-text-reader';
+import { normalizeAgentAudioOutputFormat } from './tools/media-extract-audio-tool';
 import { AGENT_INTERACTION_TIMEOUT_MS, AGENT_INTERACTION_SETTLEMENT_GRACE_MS,
   INTERACTION_REQUEST_TOOL_REGISTRATION_ID, interactionRequestTool } from './tools/interaction-request-tool';
-import { memoryProposeTool } from './tools/memory-propose-tool';
 import {
   getAgentShellProviderSnapshotForRun,
   releaseAgentShellRun,
@@ -279,7 +275,6 @@ const MAX_ASSISTANT_TURN_CHARACTERS = 64_000;
 const MAX_ASSISTANT_RUN_CHARACTERS = 64_000;
 const MAX_AGENT_PROVIDER_OUTPUT_TOKENS = Math.floor(MAX_ASSISTANT_TURN_CHARACTERS / 4);
 const DEFAULT_PROVIDER_TOOL_RESULT_TOKENS = 1_024;
-const SKILL_PROVIDER_TOOL_RESULT_TOKENS = 10_000;
 const SHELL_PROVIDER_TOOL_RESULT_TOKENS = 40_000;
 const MAX_AGENT_MODEL_CHARACTERS = 200;
 const MAX_AGENT_PROFILE_ID_CHARACTERS = 200;
@@ -294,7 +289,7 @@ const AVAILABLE_PERCEPTION_BUDGET_PROBE: AgentPerceptionSnapshot = {
   selectedNodes: [],
 };
 
-[...getBuiltInReadTools(), ...libraryDocumentTools, libraryBatchTool, operationVerifyTool, interactionRequestTool, memoryProposeTool, mediaInspectTool, mediaExtractAudioTool, ...getBuiltInActionTools(), ...getBuiltInAgentComputerTools()].forEach((tool) => {
+getBuiltInAgentTools().forEach((tool) => {
   if (!agentToolRegistry.get(tool.name)) agentToolRegistry.register(tool);
 });
 ensureBuiltInAgentCapabilities();
@@ -328,7 +323,7 @@ type AgentApprovalOutcome =
     };
 
 interface PendingAgentApproval {
-  verifyAccess?: () => Promise<void>;
+  verifyAccess?: (batchIndex?: number) => Promise<void>;
   appContext: AgentAppContext;
   approval: AgentToolApprovalSnapshot;
   executor: AgentToolExecutor;
@@ -872,6 +867,9 @@ function resolveAgentProviderToolResultPolicy(
     return { maxTokens: AGENT_COMPUTER_PROVIDER_RESULT_TOKENS,
       projectionOptions: { mode: canonicalToolName === 'computer.observe' ? 'computer-observe' : 'computer-windows' } };
   }
+  if (canonicalToolName === 'library.batch') {
+    return { maxTokens: DEFAULT_PROVIDER_TOOL_RESULT_TOKENS, projectionOptions: { mode: 'library-batch' } };
+  }
   if (canonicalToolName === AGENT_SHELL_RUN_TOOL_NAME) {
     return {
       maxTokens: SHELL_PROVIDER_TOOL_RESULT_TOKENS,
@@ -879,11 +877,13 @@ function resolveAgentProviderToolResultPolicy(
     };
   }
   if (canonicalToolName === AGENT_SKILL_ACTIVATE_TOOL_NAME) {
-    return { maxTokens: SKILL_PROVIDER_TOOL_RESULT_TOKENS };
+    return { maxTokens: BUILT_IN_SKILL_ACTIVATION_TOKENS };
   }
-  if (['file.read', 'file.grep', 'attachment.read', 'attachment.query', 'recycle.list', 'tag.list'].includes(canonicalToolName)) return { maxTokens: 10_000 };
-  if (canonicalToolName === 'operation.verify') return { maxTokens: 10_000 };
-  if (['file.list', 'file.search', 'file.resolve', 'file.stat'].includes(canonicalToolName)) return { maxTokens: 10_000 };
+  if ([
+    'file.read', 'file.grep', 'file.list', 'file.search', 'file.resolve', 'file.stat',
+    'attachment.read', 'attachment.query', 'library.document.read', 'library.document.query',
+    'recycle.list', 'tag.list', 'operation.verify',
+  ].includes(canonicalToolName)) return { maxTokens: AGENT_READ_DEFAULT_OUTPUT_TOKENS };
   return { maxTokens: DEFAULT_PROVIDER_TOOL_RESULT_TOKENS };
 }
 
@@ -1284,7 +1284,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
   }
 
   function waitForApproval(input: {
-    verifyAccess?: () => Promise<void>;
+    verifyAccess?: (batchIndex?: number) => Promise<void>;
     appContext: AgentAppContext;
     approval: AgentToolApprovalSnapshot;
     executor: AgentToolExecutor;
@@ -2103,15 +2103,10 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       || parentId <= 0
       || !storageProvider
       || conflictPolicy !== 'auto_rename'
-      || (outputFormat !== 'm4a' && outputFormat !== 'mp3' && outputFormat !== 'wav')
+      || !isAgentAudioOutputFormat(outputFormat)
     ) {
       throw new Error('音频上传目标与冻结后的 Agent 动作不匹配');
     }
-    const contentType = outputFormat === 'mp3'
-      ? 'audio/mpeg'
-      : outputFormat === 'wav'
-        ? 'audio/wav'
-        : 'audio/mp4';
     mediaArtifactFallbackGrants.delete(String(input.executionId || ''));
     const uploadResult = await mediaArtifactUploadManager.upload({
       artifactId: input.artifactId,
@@ -2137,7 +2132,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       signal: capability.signal,
       target: {
         conflictPolicy: 'auto_rename',
-        contentType,
+        contentType: AGENT_AUDIO_OUTPUT_MIME_TYPES[outputFormat],
         fileName: outputFileName,
         libraryId: Number(input.libraryId),
         parentId,
@@ -2461,11 +2456,11 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       },
       operateAttachment: (operation, query) => operateAgentAttachment(getAgentAttachmentStore(),
         { ownerScope: input.ownerScope, libraryId: Number(input.appContext.libraryId) }, sessionId,
-        operation, query, signal, readOutputTokenBudget ?? 10000),
+        operation, query, signal, readOutputTokenBudget ?? AGENT_READ_DEFAULT_OUTPUT_TOKENS),
       readAttachment: async query => {
         signal.throwIfAborted();
         const result = await operateAgentAttachment(getAgentAttachmentStore(), { ownerScope: input.ownerScope, libraryId: Number(input.appContext.libraryId) }, sessionId,
-          'read', query, signal, readOutputTokenBudget ?? 10000);
+          'read', query, signal, readOutputTokenBudget ?? AGENT_READ_DEFAULT_OUTPUT_TOKENS);
         signal.throwIfAborted(); return result;
       },
       readOutputTokenBudget,
@@ -3047,7 +3042,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           sessionId,
         };
         const approvalResult = waitForApproval({
-          verifyAccess: accessGuard ? async () => { await accessGuard.authorizeTool(call, toolRunId, preparedApproval?.current.action, false); } : undefined,
+          verifyAccess: accessGuard ? async batchIndex => { await accessGuard.authorizeTool(call, toolRunId, preparedApproval?.current.action, false, batchIndex); } : undefined,
           appContext: input.appContext,
           approval,
           executor: tool.executor || 'main',
@@ -3102,7 +3097,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         }
       } else if ((tool.executor || 'main') === 'renderer') {
         const execution = toolBroker.prepareRendererExecution({
-          verifyAccess: accessGuard ? async () => { await accessGuard.authorizeTool(call, toolRunId, preparedApproval?.current.action, false); } : undefined,
+          verifyAccess: accessGuard ? async batchIndex => { await accessGuard.authorizeTool(call, toolRunId, preparedApproval?.current.action, false, batchIndex); } : undefined,
           appContext: input.appContext,
           executionInput: rendererExecutionInput,
           ownerScope: input.ownerScope,
@@ -3147,6 +3142,8 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         throw error;
       }
       result = {
+        ...(error instanceof AgentDocumentIssue && !privateComputerText && !tool?.pluginSource
+          ? { data: { documentIssue: error.key } } : {}),
         message: privateComputerText ? '文字输入未发送，请重新查看窗口' : normalizeAgentErrorMessage(error, `${call.name} 执行失败`),
         ok: false,
       };
@@ -3347,6 +3344,8 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         deepseekThinking,
       );
       const messages: AgentProviderMessage[] = [
+        // 与协议降级共用启动时已按权限过滤、脱敏并计入预算的快照。
+        ...(!modelAdapter.toolCalling ? fallbackContextMessages : []),
         ...memoryContextMessages,
         ...contextProjection.messages,
         ...(continuationInstruction ? [{ role: 'user' as const, content: continuationInstruction }] : []),
@@ -3578,6 +3577,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           if (
             round !== 0
             || assistantRunCharacterCount !== characterCountBeforeTurn
+            || !modelAdapter.toolCalling
             || !isToolProtocolUnsupported(error)
           ) {
             throw error;
@@ -3963,7 +3963,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
                   } : currentPerception;
                 },
                 resolveComputerTextAuditSource,
-                Math.min(10_000, Math.max(1, getProviderRequestLimit() - preExecutionMinimumTokens)),
+                Math.min(AGENT_READ_DEFAULT_OUTPUT_TOKENS, Math.max(1, getProviderRequestLimit() - preExecutionMinimumTokens)),
               );
           if (isAgentRendererMutationTool(call.name) && !['directory.create', 'file.copy', 'file.write'].includes(call.name) && result.ok && currentPerception) {
             const nodeId = (result.data as { nodeId?: number } | undefined)?.nodeId;
@@ -3990,10 +3990,12 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
             omittedSkillCount,
             modelAdapter,
           );
-          const isComputerObservation = call.name === 'computer.observe'
-            && capabilitySnapshot.toolSnapshot.get(call.name)?.registrationId === 'builtin:computer.observe@1'
-            && !capabilitySnapshot.toolSnapshot.get(call.name)?.pluginSource;
-          const imageId = (call.name === 'attachment.view' || isComputerObservation) && result.ok
+          const imageTool = capabilitySnapshot.toolSnapshot.get(call.name);
+          const isBuiltInImageTool = !imageTool?.pluginSource && (
+            (call.name === 'computer.observe' && imageTool?.registrationId === 'builtin:computer.observe@1')
+            || (call.name === 'library.document.view' && imageTool?.registrationId === 'builtin:library.document.view@1')
+          );
+          const imageId = (call.name === 'attachment.view' || isBuiltInImageTool) && result.ok
             ? (result.data as { imageId?: string } | undefined)?.imageId : undefined;
           const visualAttachments = imageId ? await getAgentAttachmentStore().resolve(
             { ownerScope: input.ownerScope, libraryId: Number(input.appContext.libraryId) }, [imageId], sessionId) : [];
@@ -4020,7 +4022,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           if (call.name === 'file.grep' && result.ok && projectedResult.truncated) {
             throw new Error('上下文不足以完整交付正文搜索页，不能使用未交付页面的续搜游标');
           }
-          if (['file.read', 'attachment.read', 'attachment.query'].includes(call.name) && result.ok && projectedResult.truncated) {
+          if (['file.read', 'attachment.read', 'attachment.query', 'library.document.read', 'library.document.query'].includes(call.name) && result.ok && projectedResult.truncated) {
             throw new Error('当前上下文不足以完整交付正文页；不能使用未完整交付页面的续读位置');
           }
           const preferredCurrentResultMessage: AgentProviderMessage = {
@@ -4083,7 +4085,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
               data: { retryCursor: query.cursor || null, retryLimit: Math.max(1, Math.floor((query.limit || 50) / 2)) },
             }, projectedResult.estimatedTokens);
           }
-          if (['file.read', 'attachment.read', 'attachment.query'].includes(call.name) && result.ok && projectedResult.truncated) {
+          if (['file.read', 'attachment.read', 'attachment.query', 'library.document.read', 'library.document.query'].includes(call.name) && result.ok && projectedResult.truncated) {
             throw new Error('当前上下文不足以完整交付正文页；不能使用未完整交付页面的续读位置');
           }
           appendAgentActiveToolResult({
@@ -4863,7 +4865,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
     releaseOwner,
     readShellLogPage,
     renameSession,
-    verifyToolAccess: (ownerWebContentsId: number, input: Omit<AgentToolExecutionCommit, 'result'>) => toolBroker.verifyRendererAccess(ownerWebContentsId, input),
+    verifyToolAccess: (ownerWebContentsId: number, input: AgentToolAccessCheck) => toolBroker.verifyRendererAccess(ownerWebContentsId, input),
     listGroups,
     saveGroup,
     deleteGroup,

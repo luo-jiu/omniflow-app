@@ -1,4 +1,5 @@
 import type { AgentToolResult } from '@/shared/agent/agent.types';
+import { AGENT_LIBRARY_BATCH_LIMITS } from '../../../src/shared/agent/agent-library-batch';
 import { estimateAgentTextTokens } from './agent-token-estimator';
 import {
   containsAgentSensitiveData,
@@ -50,7 +51,7 @@ export interface AgentProviderToolResultProjection {
 }
 
 export interface AgentProviderToolResultProjectionOptions {
-  mode?: 'default' | 'shell' | 'computer-observe' | 'computer-windows';
+  mode?: 'default' | 'shell' | 'computer-observe' | 'computer-windows' | 'library-batch';
 }
 
 const PROJECTION_TIERS: readonly ProjectionLimits[] = [
@@ -311,6 +312,49 @@ function serialize(value: unknown): string | null {
   }
 }
 
+// 顶层 committed 只代表至少一项成功。先缩减详情，保留原始下标供模型对照 actions。
+function projectLibraryBatchWithinBudget(
+  payload: Record<string, unknown>,
+  budget: number,
+): AgentProviderToolResultProjection | null {
+  const data = payload.data as Record<string, unknown> | undefined;
+  const rows = data?.results;
+  const { minItems, maxItems } = AGENT_LIBRARY_BATCH_LIMITS;
+  if (!data || !Array.isArray(rows) || rows.length < minItems || rows.length > maxItems
+    || !rows.every((row, index) => row?.index === index && typeof row.status === 'string')) return null;
+
+  const fit = (projectedData?: Record<string, unknown>): AgentProviderToolResultProjection | null => {
+    const content = serialize(providerContextProjectionPayload({ ok: payload.ok === true, data: projectedData }));
+    if (!content) return null;
+    const estimatedTokens = estimateAgentTextTokens(content);
+    return estimatedTokens <= budget ? { content, estimatedTokens, truncated: true } : null;
+  };
+  const { counts, mutationCommitState, operationId } = data;
+  const summary = { counts, mutationCommitState, operationId };
+  const statuses = rows.map(({ index, status }) => ({ index, status }));
+  const identities = rows.map(({ index, status, nodeId, operation }) => ({
+    index, status, nodeId, ...(status === 'committed' ? {} : { operation }),
+  }));
+  const issues = identities.filter(item => item.status !== 'committed');
+  const candidates = [
+    rows.map((row, i) => row.status === 'committed'
+      ? { ...identities[i], configVerification: row.configVerification } : row),
+    identities,
+    identities.map((item, i) => item.status === 'committed' ? statuses[i] : item),
+    identities.map(({ index, status, nodeId }) => ({ index, status, nodeId })),
+    statuses,
+    // 剩余上下文连逐项状态都放不下时，优先交付待核对的回执。
+    issues,
+    issues.filter(item => item.status === 'commit_unknown'),
+  ];
+  for (const results of candidates) {
+    if (!results.length) continue;
+    const projection = fit({ ...summary, results });
+    if (projection) return projection;
+  }
+  return fit(summary) ?? fit({ counts, mutationCommitState }) ?? fit({ counts }) ?? fit();
+}
+
 function minimalProviderToolResultContent(ok: boolean): string {
   return JSON.stringify({
     _omniflowProjection: {
@@ -375,6 +419,10 @@ export function projectAgentToolResultForProvider(
     );
     if (shellProjection) return shellProjection;
   } else {
+    if (options.mode === 'library-batch') {
+      const batchProjection = projectLibraryBatchWithinBudget(completeProjection.payload, normalizedBudget);
+      if (batchProjection) return batchProjection;
+    }
     if (options.mode === 'computer-observe' || options.mode === 'computer-windows') {
       const computerProjection = projectAgentComputerResultForProvider(safeResult, normalizedBudget, options.mode);
       if (computerProjection) return computerProjection;

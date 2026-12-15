@@ -249,21 +249,7 @@
 4. `src/views/library/detail/index.tsx`
 5. `docs/viewers/archive-viewer.md`
 
-## 8. 何时继续细分文档
-
-当下面任一项继续膨胀时，应该继续在 `docs/viewers/` 下拆子文档：
-
-- 归档卡片来源和分页协议
-- 封面策略
-- 返回链路
-- 卡片级资源操作
-
-建议未来的拆分方向：
-
-- `docs/viewers/video-archive-cover-strategy.md`
-- `docs/viewers/video-archive-return-target.md`
-
-## 9. 验证方式
+## 8. 验证方式
 
 涉及 `video-archive-viewer` 改动时，至少手工验证：
 
@@ -281,7 +267,7 @@
 12. 切换 tab 或真卸载再回来后，重新请求卡片和临时链接，并恢复同一卡片锚点；锚点删除时合理降级。
 13. 视频单元存在字幕时，打开普通视频 viewer 后会默认加载排序最靠前的库内字幕；多个字幕可在视频操作台切换。
 
-## 10. 维护规则
+## 9. 维护规则
 
 出现以下任一变化时，必须回写本文：
 

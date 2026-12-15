@@ -9,6 +9,7 @@ import {
   LibraryNodePickerModal,
   type LibraryNodePickerSelection,
 } from '@/features/file-explorer';
+import { AGENT_AUDIO_OUTPUT_FORMATS, isAgentAudioOutputFormat } from '@/shared/agent/agent.types';
 import type {
   AgentMediaExtractAudioOutputFormat,
   AgentMediaExtractAudioPreparedActionPublicV1,
@@ -340,8 +341,6 @@ interface AgentConfirmationCardProps {
   onResolve: (approved: boolean, preparedAction?: AgentPreparedActionPublic) => void;
 }
 
-const OUTPUT_FORMATS = ['m4a', 'mp3', 'wav'] as const;
-
 interface LibraryTargetDraft {
   parentId?: number;
   targetLabel: string;
@@ -407,13 +406,14 @@ function normalizeRenamePreparedAction(action: AgentPreparedActionPublic | undef
   } catch { return undefined; }
 }
 
-function replaceOutputExtension(fileName: string, format: string): string {
+function replaceOutputExtension(fileName: string, format: AgentMediaExtractAudioOutputFormat): string {
   const normalized = String(fileName || '').trim();
   if (!normalized) return `extracted-audio.${format}`;
-  if (/\.(m4a|mp3|wav)$/iu.test(normalized)) {
-    return normalized.replace(/\.(m4a|mp3|wav)$/iu, `.${format}`);
-  }
-  return `${normalized}.${format}`;
+  const dot = normalized.lastIndexOf('.');
+  const stem = dot >= 0 && isAgentAudioOutputFormat(normalized.slice(dot + 1).toLowerCase())
+    ? normalized.slice(0, dot)
+    : normalized;
+  return `${stem}.${format}`;
 }
 
 export default function AgentConfirmationCard({
@@ -475,22 +475,19 @@ export default function AgentConfirmationCard({
     expectsComputerAction ? !computerAction
       : preparation && !initialAction && !shellAction && !fileBridgeAction && !renameAction && !fileOutputAction && !computerAction,
   );
-  const libraryTargetRef = React.useRef<LibraryTargetDraft>({
-    parentId: initialAction?.parentId,
-    targetLabel: initialAction?.destination === 'library' ? initialAction.targetLabel : '选择资料库目录',
-  });
+  const needsLibraryFolder = preparedAction?.destination === 'library'
+    && !(Number.isSafeInteger(preparedAction.parentId) && Number(preparedAction.parentId) > 0);
+  const libraryTargetLabel = needsLibraryFolder ? t('agent.approval.audio.chooseLibraryFolder') : preparedAction?.targetLabel;
+  const libraryTargetRef = React.useRef<LibraryTargetDraft>({ targetLabel: '' });
 
   React.useEffect(() => {
     setPreparedActionDraft(initialAction && preparedActionId
       ? { action: initialAction, preparedActionId }
       : undefined);
     setPickerVisible(false);
-    if (initialAction?.destination === 'library') {
-      libraryTargetRef.current = {
-        parentId: initialAction.parentId,
-        targetLabel: initialAction.targetLabel,
-      };
-    }
+    libraryTargetRef.current = initialAction?.destination === 'library'
+      ? { parentId: initialAction.parentId, targetLabel: initialAction.targetLabel }
+      : { targetLabel: '' };
   }, [initialAction, preparedActionId]);
 
   const updatePreparedAction = React.useCallback((
@@ -533,6 +530,7 @@ export default function AgentConfirmationCard({
         ...localAction,
         destination,
         fallbackPolicy: 'none',
+        // Keep the protocol label identical to the prepared action in main across locale changes.
         targetLabel: '本机（执行时选择位置）',
       };
     });
@@ -627,14 +625,14 @@ export default function AgentConfirmationCard({
           </div>
         ) : preparedAction ? (
           <div className="agent-confirmation-editor">
-            <div className="agent-confirmation-destination" role="group" aria-label="保存位置">
+            <div className="agent-confirmation-destination" role="group" aria-label={t('agent.approval.audio.saveLocation')}>
               <button
                 data-active={preparedAction.destination === 'library'}
                 disabled={busy}
                 onClick={() => updateDestination('library')}
                 type="button"
               >
-                资料库
+                {t('agent.approval.audio.library')}
               </button>
               <button
                 data-active={preparedAction.destination === 'local'}
@@ -642,11 +640,11 @@ export default function AgentConfirmationCard({
                 onClick={() => updateDestination('local')}
                 type="button"
               >
-                本机
+                {t('agent.approval.audio.local')}
               </button>
             </div>
             <label className="agent-confirmation-field">
-              <span>文件名</span>
+              <span>{t('agent.approval.audio.fileName')}</span>
               <input
                 disabled={busy}
                 onChange={event => updatePreparedAction(current => ({
@@ -657,11 +655,12 @@ export default function AgentConfirmationCard({
               />
             </label>
             <label className="agent-confirmation-field">
-              <span>格式</span>
+              <span>{t('agent.approval.audio.format')}</span>
               <select
                 disabled={busy}
                 onChange={(event) => {
-                  const outputFormat = event.target.value as AgentMediaExtractAudioOutputFormat;
+                  const outputFormat = event.target.value;
+                  if (!isAgentAudioOutputFormat(outputFormat)) return;
                   updatePreparedAction(current => ({
                     ...current,
                     outputFileName: replaceOutputExtension(current.outputFileName, outputFormat),
@@ -670,25 +669,27 @@ export default function AgentConfirmationCard({
                 }}
                 value={preparedAction.outputFormat}
               >
-                {OUTPUT_FORMATS.map(format => (
+                {AGENT_AUDIO_OUTPUT_FORMATS.map(format => (
                   <option key={format} value={format}>{format.toUpperCase()}</option>
                 ))}
               </select>
             </label>
             <div className="agent-confirmation-field">
-              <span>保存到</span>
+              <span>{t('agent.approval.audio.saveTo')}</span>
               {preparedAction.destination === 'library' ? (
                 <button
                   className="agent-confirmation-target"
                   disabled={busy}
                   onClick={() => setPickerVisible(true)}
-                  title={preparedAction.targetLabel}
+                  title={libraryTargetLabel}
                   type="button"
                 >
-                  {preparedAction.targetLabel}
+                  {libraryTargetLabel}
                 </button>
               ) : (
-                <span className="agent-confirmation-target">执行时选择本机位置</span>
+                <span className="agent-confirmation-target" title={t('agent.approval.audio.chooseLocalLater')}>
+                  {t('agent.approval.audio.chooseLocalLater')}
+                </span>
               )}
             </div>
             {preparedAction.destination === 'library' ? (
@@ -702,7 +703,7 @@ export default function AgentConfirmationCard({
                   }))}
                   type="checkbox"
                 />
-                上传在提交前明确失败时，询问保存到本机
+                {t('agent.approval.audio.promptLocal')}
               </label>
             ) : null}
           </div>
@@ -727,8 +728,7 @@ export default function AgentConfirmationCard({
           </button>
           <button
             className="agent-confirmation-allow"
-            disabled={busy || unsupportedPreparation || Boolean(initialAction && !preparedAction)
-              || (preparedAction?.destination === 'library' && !(Number.isSafeInteger(preparedAction.parentId) && Number(preparedAction.parentId) > 0))}
+            disabled={busy || unsupportedPreparation || Boolean(initialAction && !preparedAction) || needsLibraryFolder}
             onClick={() => onResolve(true, computerAction ?? fileOutputAction ?? renameAction ?? (shellAction ? undefined : preparedAction))}
             type="button"
           >
@@ -742,7 +742,7 @@ export default function AgentConfirmationCard({
           libraryId={libraryId}
           onCancel={() => setPickerVisible(false)}
           onConfirm={handleDirectorySelected}
-          title="选择保存目录"
+          title={t('agent.approval.audio.pickerTitle')}
           visible={workspaceActive && pickerVisible}
         />
       ) : null}

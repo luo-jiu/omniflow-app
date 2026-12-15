@@ -53,10 +53,10 @@ E1 在 D2 只读平台之上增加普通 `COMIC` 目录接管。独立漫画样�
 ## 构建与验证
 
 - `node tools/plugin-isolation/build-independent.mjs comic-viewer`：仓库外打包 SDK、离线构建，输出 packageDirectory。
-- 在输出的 sample 目录执行 `npm run package`，生成 `plugin.zip`；通过设置 → 插件管理安装、启用、批准读取。
+- 在输出的 sample 目录执行[样例打包脚本](../samples/comic-viewer/package.json) `package`，生成 `plugin.zip`；通过设置 → 插件管理安装、启用、批准读取。
 - `node tools/plugin-isolation/run.mjs --e1`：隔离临时 profile、回环合成 API 与 PNG，无真实资料库读写。验证正式安装、主窗口 IPC、主进程授权、隔离图片解码、翻页、快照恢复、节点移出拒绝和管理页撤权销毁。
 - `npm run lint`、`npm test`、`npm run build`：常规回归。
-- 真实资料库人工验证只能用非第一个资料库；优先 win（ID 3）与本机 macOS MinIO。需验证默认打开方式、侧栏/overlay、亮暗主题、切 tab 与长漫画资源趋势，未做前不能宣称 E1 完整用户验收完成。
+- 真实资料库人工验证只能用非第一个资料库；先核对列表顺序，优先选择非首个 Win 库与本机 macOS MinIO。需验证默认打开方式、侧栏/overlay、亮暗主题、切 tab 与长漫画资源趋势，未做前不能宣称 E1 完整用户验收完成。
 
 2026-09-22 验证结果：代码、独立样板与真实资料库核心交互验收通过；长漫画和大图性能尚未验收。
 

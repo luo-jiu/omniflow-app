@@ -16,7 +16,7 @@ function dependencies() {
   return { assertOwner: vi.fn(), queryLibraryTags: vi.fn(async () => ({ entries: [tag(1)], hasMore: false, nextCursor: undefined as string | undefined })),
   readLibraryNode: vi.fn(async () => node),
   updateNodeTags: vi.fn(async () => ({ nodeId: 9, libraryId: 3, parentId: 8, tagIds: [1, 3, 99], affectedParentIds: [8], dryRun: false })),
-  beforeCommit: vi.fn(async () => undefined), onCommitted: vi.fn(), notifyMutated: vi.fn() };
+  reportProgress: vi.fn(async () => true), beforeCommit: vi.fn(async () => undefined), onCommitted: vi.fn(), notifyMutated: vi.fn() };
 }
 describe('agent tags', () => {
   it('delegates library, keyword, dimension and cursor filtering to the server', async () => {

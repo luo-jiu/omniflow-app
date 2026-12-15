@@ -450,7 +450,8 @@ function summarizeToolActivities(
             resultTokenBudget,
             activity.call.name === AGENT_SHELL_RUN_TOOL_NAME
               ? { mode: 'shell' }
-              : windowObservation ? { mode: 'computer-observe' } : {},
+              : activity.call.name === 'library.batch' ? { mode: 'library-batch' }
+                : windowObservation ? { mode: 'computer-observe' } : {},
           );
         } catch (error) {
           // Historical observations may be malformed or lack room for their exact scope/identity.

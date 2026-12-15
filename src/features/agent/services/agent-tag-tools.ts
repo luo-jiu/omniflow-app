@@ -14,6 +14,7 @@ export interface AgentTagToolDependencies {
   queryLibraryTags?: typeof queryLibraryTags;
   updateNodeTags?: (nodeId: number, input: { libraryId: number; addTagIds: number[]; removeTagIds: number[] }) => Promise<AgentNodeTagState>;
   beforeCommit?: () => Promise<void>;
+  reportProgress?: typeof reportAgentToolExecutionProgress;
   onCommitted?: (result: AgentToolResult) => Promise<void> | void;
   notifyMutated?: typeof notifyLibraryNodesMutated;
   readLibraryNode?: typeof readAgentLibraryNode;
@@ -84,7 +85,7 @@ export async function executeAgentTagTool(
         const ids = [...addTagIds, ...removeTagIds];
         if (!ids.length || new Set(ids).size !== ids.length) throw new Error('增删标签必须非空且不可重复或重叠');
         if (deps.beforeCommit) await deps.beforeCommit();
-        else await reportAgentToolExecutionProgress({ executionId: request.executionId, ownerScope: owner,
+        await (deps.reportProgress || reportAgentToolExecutionProgress)({ executionId: request.executionId, ownerScope: owner,
           libraryId: input.libraryId, runId: request.runId, sessionId: request.sessionId,
           phase: 'committing', progress: { message: '正在更新节点标签' } });
         check();

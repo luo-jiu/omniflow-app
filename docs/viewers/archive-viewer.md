@@ -117,38 +117,8 @@ Comic Archive 和 ASMR Archive 还会把语义阅读位置写入 `viewMeta`。�
 
 `components/comic-archive-viewer/index.tsx` 只保留页面编排、加载和渲染；新增或修改漫画归档卡片类型、DTO 映射、返回栈导航或阅读位置解析时，优先维护同目录下的 `comic-archive-card-mapper.ts`、`useComicArchiveNavigation.ts` 和 `comic-archive-progress.ts`，不要继续把规则堆回主组件。
 
-## 3. 阅读顺序
+## 3. 排查入口
 
-建议按这个顺序读：
+[文件分发](../../src/features/file-viewer/components/file-dispatcher/index.tsx)决定进入哪一种查看器。按行为查[归档实现](../../src/features/archive-viewer/components/)、[查看器索引](README.md)和[视频归档的卡片、封面与返回链路](video-archive-viewer.md)。返回工作区时核对[资料库详情页](../../src/views/library/detail/index.tsx)。
 
-1. `../file-viewer/components/file-dispatcher/index.tsx`
-2. `components/video-archive-viewer/`
-3. `components/asmr-archive-viewer/`
-4. `components/comic-archive-viewer/`
-5. `components/gallery-archive-viewer/`
-6. `../../views/library/detail/index.tsx`
-   - 关注归档返回链路
-
-## 4. 何时继续细分文档
-
-如果后续某个归档 viewer 出现：
-
-- 独立卡片布局规则
-- 排序、筛选、搜索、分页
-- 媒体回放状态机
-- 明显不同于普通 viewer 的导航和交互
-
-就应该在 `docs/viewers/` 下继续补对应 viewer 文档，而不是继续把所有解释都堆在一份总文档里。
-
-当前如果 `video_archive` 后续继续膨胀，最适合先拆出的子文档方向会是：
-
-- `docs/viewers/video-archive-viewer.md`
-- 重点记录卡片来源、封面策略、返回链路和批量操作
-
-## 5. 相关文档
-
-- `docs/viewers/README.md`
-- `docs/file-viewer-and-archive-viewer-map.md`
-- `docs/built-in-type-and-archive-mode.md`
-- `docs/file-explorer-file-viewer-boundary.md`
-- `docs/viewers/video-archive-viewer.md`
+跨模块改动可对照[查看器关系](../file-viewer-and-archive-viewer-map.md)、[内置类型与归档](../built-in-type-and-archive-mode.md)和[文件树与预览边界](../file-explorer-file-viewer-boundary.md)。

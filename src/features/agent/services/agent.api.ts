@@ -76,8 +76,9 @@ export function reconcileAgentPluginOperation(input: Omit<import('@/shared/agent
   return bridge().reconcilePluginOperation({ ...input, credentials: { token, username } });
 }
 
-export function verifyAgentToolAccess(request: AgentToolExecutionRequest): Promise<boolean> {
+export function verifyAgentToolAccess(request: AgentToolExecutionRequest, batchIndex?: number): Promise<boolean> {
   return bridge().verifyToolAccess({ executionId: request.executionId, ownerScope: request.ownerScope,
+    ...(batchIndex === undefined ? {} : { batchIndex }),
     libraryId: Number(request.appContext.libraryId), sessionId: request.sessionId, runId: request.runId });
 }
 

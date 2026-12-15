@@ -54,7 +54,7 @@
 - 所有复用 `ContextMenu / MenuContent` 的菜单及其子菜单统一使用 `--app-bg-popover` 背景、1px `--app-border-strong` 细边框和 `--app-shadow` 阴影，避免 Semi 暗色 elevated 阴影内置的 1px 内描边与边框叠加；各业务菜单原有宽度、行高、padding、圆角、hover、图标槽和交互保持不变。
 - 紧凑 `directory-context-menu` 的普通项和危险项悬停底色使用独立伪元素绘制，仅左右外扩 2px，上下与菜单项对齐（相对原四周外扩上下各收回 2px），不移动文字、不改变行高或点击区域。通用二级菜单箭头使用 `10px × 12px` SVG 中的 1px 细线折角，不使用字体字符。
 - 目录树右键触发的弹框 / overlay（新建文件、上传确认、删除确认、属性、重命名输入）必须使用紧凑工作区基线：标题约 `14px`、正文约 `12px`、按钮高约 `28px`、输入框高约 `24px ~ 28px`，不能回到旧缩放时代的 `16px ~ 18px` 正文和 `40px` 按钮
-- 业务二次确认统一通过 `src/components/ui/compact-confirm.ts` 的 `openCompactConfirm` 打开，由 `src/assets/css/common.less` 的 `.app-compact-confirm` 提供 `360px` 最大宽度、`14px` 标题、`12px` 正文和 `28px` 按钮基线；除明确需要更宽内容并同步记录原因外，不得直接调用 Semi 默认 `Modal.confirm`
+- 业务二次确认用 [openCompactConfirm](../src/components/ui/compact-confirm.ts)，统一外观见 [common.less](../src/assets/css/common.less) 的 `.app-compact-confirm`。[ESLint](../.eslintrc.cjs) 拦截直接写在业务代码中的 `Modal.confirm()`。确实需要更宽内容时需说明原因。
 - 顶部滑入反馈（Semi Toast / Notification）按历史舒适尺寸收敛到约 `67%`：Toast 约 `10px / 14px`、`8px` 上下 padding、最大宽度约 `348px`；Notification 标题约 `11px`、正文约 `10px`。这类全局反馈只在 `src/assets/css/feedback.less` 统一调整，业务调用点不单独写尺寸
 
 说明：

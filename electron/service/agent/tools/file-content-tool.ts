@@ -49,7 +49,7 @@ export async function readAgentFileBytes(query: Pick<AgentTextReadQuery, 'scope'
 export const fileContentTool: AgentTool = {
   name: 'file.read', risk: 'read', timeoutMs: 30_000,
   presentation: { groupKind: 'resource-read', operationKind: 'stat' },
-  description: '读取library/host已保存UTF-8（最多8MiB），默认library。offset/column从1开始，column按Unicode字符；limit是行数，省略尽量读完。默认10000tokens，受剩余预算约束。返回原字节revision/sizeBytes/encoding/hasBom/lineEnding/endsWithNewline；L行号前缀不属于正文。hasMore按nextOffset/nextColumn/revision续读；PDF/二进制用文档工具。',
+  description: `读取library/host已保存UTF-8（最多${AGENT_TEXT_MAX_BYTES / 1024 / 1024}MiB），默认library。offset/column从1开始，column按Unicode字符；limit是行数，省略尽量读完。默认${AGENT_READ_DEFAULT_OUTPUT_TOKENS}tokens，受剩余预算约束。返回原字节revision/sizeBytes/encoding/hasBom/lineEnding/endsWithNewline；L行号前缀不属于正文。hasMore按nextOffset/nextColumn/revision续读；PDF/二进制用文档工具。`,
   inputSchema: { type: 'object', additionalProperties: false, required: ['path'], properties: {
     scope: { type: 'string', enum: ['library', 'host'] },
     path: { type: 'string', minLength: 1, maxLength: 4096 },
@@ -57,7 +57,7 @@ export const fileContentTool: AgentTool = {
     offset: { type: 'integer', minimum: 1 }, column: { type: 'integer', minimum: 1 },
     limit: { type: 'integer', minimum: 1 },
     maxOutputTokens: { type: 'integer', minimum: 1, maximum: AGENT_READ_OUTPUT_MAX_BYTES / 4,
-      description: '输出 token 预算，默认10000；更大请求仍受模型策略和剩余上下文限制。' },
+      description: `输出 token 预算，默认${AGENT_READ_DEFAULT_OUTPUT_TOKENS}；更大请求仍受模型策略和剩余上下文限制。` },
     revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },
   } },
   assess: assessFileScope,

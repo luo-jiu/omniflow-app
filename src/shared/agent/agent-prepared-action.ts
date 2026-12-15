@@ -44,6 +44,7 @@ import {
   type AgentFileStagePreparedActionPublicV1,
   type AgentFileUploadPreparedActionPublicV1,
   type AgentMediaExtractAudioOutputFormat,
+  isAgentAudioOutputFormat,
   type AgentMediaExtractAudioPreparedActionPublicV1,
   type AgentPreparedActionPublic,
   type AgentPluginRenamePreparedActionPublicV1,
@@ -139,11 +140,6 @@ const MEDIA_EXTRACT_AUDIO_FIELDS = new Set([
   'sourceNodeId',
   'targetLabel',
   'version',
-]);
-const MEDIA_EXTRACT_AUDIO_OUTPUT_FORMATS = new Set<AgentMediaExtractAudioOutputFormat>([
-  'm4a',
-  'mp3',
-  'wav',
 ]);
 const PLUGIN_RENAME_FIELDS = new Set(['kind', 'version', 'libraryId', 'operationId', 'pluginId', 'pluginVersion', 'packageFingerprint', 'items']);
 const PLUGIN_RENAME_ITEM_FIELDS = new Set(['nodeId', 'parentId', 'oldName', 'newName']);
@@ -697,10 +693,10 @@ export function normalizeAgentFilePublishPreparedActionPublicV1(
 
 function outputFormat(value: unknown): AgentMediaExtractAudioOutputFormat {
   const normalized = boundedText(value, '输出格式', 32).toLowerCase();
-  if (!MEDIA_EXTRACT_AUDIO_OUTPUT_FORMATS.has(normalized as AgentMediaExtractAudioOutputFormat)) {
+  if (!isAgentAudioOutputFormat(normalized)) {
     throw new Error('输出格式无效');
   }
-  return normalized as AgentMediaExtractAudioOutputFormat;
+  return normalized;
 }
 
 export function normalizeAgentMediaExtractAudioPreparedActionPublicV1(

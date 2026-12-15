@@ -7,6 +7,7 @@ import { createAgentFileChangeStore } from './agent-file-change-store';
 import { bootstrapAgentPersistenceDatabase } from './agent-persistence-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AGENT_AUDIO_OUTPUT_FORMATS, AGENT_AUDIO_OUTPUT_MIME_TYPES } from '@/shared/agent/agent.types';
 import type {
   AgentComputerSetTextPreparedActionPublicV1,
   AgentMediaArtifactUploadResult,
@@ -63,6 +64,7 @@ import { createAgentToolBroker } from './agent-tool-broker';
 import { AGENT_INTERACTION_TIMEOUT_MS, AGENT_INTERACTION_SETTLEMENT_GRACE_MS,
   interactionRequestTool } from './tools/interaction-request-tool';
 import { AgentAttachmentStore } from './agent-attachment-store';
+import * as documentRunner from './documents/document-runner';
 import type { AgentComputerSharedWindow } from '../../platform/computer-use';
 import { createAgentComputerRuntime, type AgentComputerRuntimeDependencies } from './computer/agent-computer-runtime';
 import { agentComputerRuntime } from './computer/agent-computer-service-runtime';
@@ -1057,7 +1059,7 @@ describe('Agent orchestrator', () => {
   function computerObservationFixture(
     registrationId = 'builtin:computer.observe@1',
     resultData?: Record<string, unknown>,
-    toolName: 'computer.observe' | 'computer.windows' = 'computer.observe',
+    toolName: 'computer.observe' | 'computer.windows' | 'library.document.view' = 'computer.observe',
   ) {
     const image = {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'isolated-screen.png',
@@ -1731,6 +1733,73 @@ describe('Agent orchestrator', () => {
     } finally { await orchestrator.shutdown(); fixture.restore(); }
   });
 
+  it('preserves the document issue when a continuation targets a changed revision', async () => {
+    const readLibraryText = vi.fn(async () => Buffer.from('updated-document'));
+    const access = await vi.importActual<typeof import('./agent-library-access')>('./agent-library-access');
+    mocks.createAgentLibraryAccessGuard.mockImplementation(access.createAgentLibraryAccessGuard);
+    mocks.streamAgentProviderTurn
+      .mockResolvedValueOnce({ content: '', toolCalls: [{ id: 'read-page', name: 'library.document.read',
+        input: { nodeId: 8, format: 'pdf', page: 1, revision: 'f'.repeat(64) } }] })
+      .mockImplementationOnce(async (_connection, _input, onDelta) => {
+        onDelta('请重新读取。');
+        return { content: '请重新读取。', toolCalls: [] };
+      });
+    const webContents = sender();
+    const orchestrator = createOrchestrator({ readLibraryText, contextBudget: { contextWindowTokens: 128_000 } });
+    try {
+      const started = await orchestrator.start(webContents as never, { ...request(), permissionMode: 'full-access' });
+      await waitForCompletedFinal(webContents, '请重新读取。', started);
+      expect(readLibraryText).toHaveBeenCalledOnce();
+      const session = await store.getSession(started.sessionId, OWNER_SCOPE, 3);
+      expect(session?.toolActivities[0].result).toMatchObject({
+        ok: false, data: { documentIssue: 'agent.document.revisionChanged' },
+      });
+    } finally { await orchestrator.shutdown(); }
+  });
+
+  it('delivers the authorized library page once and persists only its session-bound reference', async () => {
+    const image = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'library-node-8-page-1.png',
+      kind: 'image' as const, mimeType: 'image/png', sizeBytes: 32, width: 640, height: 400 };
+    const imageData = 'data:image/png;base64,aXNvbGF0ZWQtcGFnZQ==';
+    const render = vi.spyOn(documentRunner, 'runAgentDocument').mockResolvedValue({ page: 1, pageCount: 2, png: Buffer.from('isolated-page') });
+    const storeImage = vi.spyOn(AgentAttachmentStore.prototype, 'import').mockResolvedValue(image);
+    const bind = vi.spyOn(AgentAttachmentStore.prototype, 'bind').mockResolvedValue([image.id]);
+    const resolve = vi.spyOn(AgentAttachmentStore.prototype, 'resolve').mockResolvedValue([image]);
+    const read = vi.spyOn(AgentAttachmentStore.prototype, 'image').mockResolvedValue(imageData);
+    const release = vi.spyOn(AgentAttachmentStore.prototype, 'releaseSession').mockResolvedValue(undefined);
+    const readLibraryText = vi.fn(async () => Buffer.from('isolated-document'));
+    const access = await vi.importActual<typeof import('./agent-library-access')>('./agent-library-access');
+    mocks.createAgentLibraryAccessGuard.mockImplementation(access.createAgentLibraryAccessGuard);
+    mocks.streamAgentProviderTurn
+      .mockResolvedValueOnce({ content: '', toolCalls: [{ id: 'view-page', name: 'library.document.view', input: { nodeId: 8, page: 1, format: 'pdf' } }] })
+      .mockImplementationOnce(async (_connection, _input, onDelta) => {
+        onDelta('已查看页面。');
+        return { content: '已查看页面。', toolCalls: [] };
+      });
+    const webContents = sender();
+    const orchestrator = createOrchestrator({ readLibraryText, contextBudget: { contextWindowTokens: 128_000 },
+      getModelMetadata: async () => ({ supportsImages: true }) });
+    try {
+      const started = await orchestrator.start(webContents as never, { ...request(), permissionMode: 'full-access' });
+      await waitForCompletedFinal(webContents, '已查看页面。', started);
+      const scope = { ownerScope: OWNER_SCOPE, libraryId: 3 };
+      expect(readLibraryText).toHaveBeenCalledOnce();
+      expect(render).toHaveBeenCalledOnce();
+      expect(bind).toHaveBeenCalledWith(scope, [image.id], started.sessionId);
+      expect(resolve).toHaveBeenCalledWith(scope, [image.id], started.sessionId);
+      expect(read).toHaveBeenCalledWith(scope, image.id, started.sessionId);
+      expect(mocks.streamAgentProviderTurn.mock.calls[1][1].messages.at(-1)).toMatchObject({
+        role: 'tool', name: 'library.document.view', toolCallId: 'view-page', attachments: [image], images: [imageData],
+      });
+      const session = await store.getSession(started.sessionId, OWNER_SCOPE, 3);
+      expect(session?.toolActivities[0].result).toMatchObject({ ok: true, data: { imageId: image.id, page: 1 } });
+      expect(JSON.stringify(session)).not.toContain(imageData);
+    } finally {
+      await orchestrator.shutdown();
+      for (const spy of [render, storeImage, bind, resolve, read, release]) spy.mockRestore();
+    }
+  });
+
   it('hydrates only the exact built-in computer observation into the next provider turn with owner-bound pixels', async () => {
     const fixture = computerObservationFixture();
     const webContents = sender();
@@ -1794,8 +1863,8 @@ describe('Agent orchestrator', () => {
     }
   });
 
-  it('does not read a claimed screenshot from a computer observation with the wrong registration identity', async () => {
-    const fixture = computerObservationFixture('builtin:computer.observe@999');
+  it.each(['computer.observe', 'library.document.view'] as const)('does not read a claimed image from %s with the wrong registration identity', async name => {
+    const fixture = computerObservationFixture(`builtin:${name}@999`, undefined, name);
     const webContents = sender();
     const orchestrator = createOrchestrator({ getModelMetadata: async () => ({ supportsImages: true }) });
     try {
@@ -1804,7 +1873,7 @@ describe('Agent orchestrator', () => {
       expect(fixture.resolveImage).not.toHaveBeenCalled();
       expect(fixture.readImage).not.toHaveBeenCalled();
       const resultMessage = mocks.streamAgentProviderTurn.mock.calls[1][1].messages.at(-1);
-      expect(resultMessage).toMatchObject({ role: 'tool', name: 'computer.observe' });
+      expect(resultMessage).toMatchObject({ role: 'tool', name });
       expect(resultMessage).not.toHaveProperty('attachments');
       expect(resultMessage).not.toHaveProperty('images');
       expect(JSON.parse(resultMessage.content)).toMatchObject({ ok: true, data: { imageId: fixture.image.id } });
@@ -1936,13 +2005,24 @@ describe('Agent orchestrator', () => {
     expect(snapshots.some(snapshot => snapshot.lastUsage?.cachedInputTokens === 5000)).toBe(true);
   });
 
-  it('freezes provider capability restrictions and uses plain-text mode without a failed tool probe', async () => {
+  it.each(['ask', 'full-access'] as const)('sends only the permitted snapshot to a plain-text model (%s)', async permissionMode => {
+    const actual = await vi.importActual<typeof import('./agent-library-access')>('./agent-library-access');
+    mocks.createAgentLibraryAccessGuard.mockImplementation(actual.createAgentLibraryAccessGuard);
     const metadata = { supportsToolCalling: false, reasoningEfforts: [] as ('low' | 'medium' | 'high')[] };
     const getModelMetadata = vi.fn(async () => metadata);
     mocks.streamAgentProviderTurn.mockImplementationOnce(async (_connection, input, onDelta) => {
       expect(input.tools).toEqual([]);
       expect(input.reasoningEffort).toBe('auto');
       expect(input.systemPrompt).toContain('无工具兼容模式');
+      expect(input.systemPrompt).not.toContain('movie.mp4');
+      expect(input.messages.slice(0, 2)).toMatchObject([
+        { role: 'user', content: expect.stringContaining('低权限只读感知数据') },
+        { role: 'assistant', content: expect.stringContaining('agent-fallback-perception') },
+      ]);
+      const serialized = JSON.stringify(input.messages);
+      expect(serialized.match(/agent-fallback-perception/g)).toHaveLength(1);
+      expect(serialized.includes('movie.mp4')).toBe(permissionMode === 'full-access');
+      expect(input.messages.at(-1)).toMatchObject({ role: 'user', content: request().userPrompt });
       expect(input.modelAdapter.toolCalling).toBe(false);
       metadata.supportsToolCalling = true;
       expect(input.modelAdapter.toolCalling).toBe(false);
@@ -1950,7 +2030,7 @@ describe('Agent orchestrator', () => {
     });
     const webContents = sender();
     const orchestrator = createOrchestrator({ getModelMetadata });
-    const started = await orchestrator.start(webContents as never, request());
+    const started = await orchestrator.start(webContents as never, { ...request(), permissionMode });
     await waitForCompletedFinal(webContents, '仅文本回答。', started);
     expect(getModelMetadata).toHaveBeenCalledTimes(1);
     expect(mocks.streamAgentProviderTurn).toHaveBeenCalledTimes(1);
@@ -2347,7 +2427,9 @@ describe('Agent orchestrator', () => {
 
   function createMediaArtifactFallbackFixture(
     uploadResult: AgentMediaArtifactUploadResult,
+    outputFormat = 'm4a',
   ) {
+    const outputFileName = `movie-audio.${outputFormat}`;
     const webContents = sender();
     const signal = new AbortController().signal;
     const claimRendererCapability = vi.fn(() => ({
@@ -2357,8 +2439,8 @@ describe('Agent orchestrator', () => {
         destination: 'library',
         fallbackPolicy: 'prompt_local',
         libraryId: 3,
-        outputFileName: 'movie-audio.m4a',
-        outputFormat: 'm4a',
+        outputFileName,
+        outputFormat,
         parentId: 10,
         preparedActionId: 'prepared-action-1',
         snapshotHash: 'snapshot-hash-1',
@@ -2379,7 +2461,7 @@ describe('Agent orchestrator', () => {
     ) => consumer({
       artifact: {
         artifactId: 'artifact-1',
-        fileName: 'movie-audio.m4a',
+        fileName: outputFileName,
         sizeBytes: 512,
       },
       fileHandle: {},
@@ -2412,7 +2494,7 @@ describe('Agent orchestrator', () => {
     };
     const saveRequest = {
       artifactId: 'artifact-1',
-      defaultFileName: 'movie-audio.m4a',
+      defaultFileName: outputFileName,
       executionId: 'execution-1',
       libraryId: 3,
       ownerScope: OWNER_SCOPE,
@@ -5265,6 +5347,24 @@ describe('Agent orchestrator', () => {
     await waitForCompletedFinal(webContents, '音频已经提取并放回当前目录。');
     expect(JSON.stringify(webContents.send.mock.calls)).not.toContain('secret=value');
     expect(JSON.stringify(webContents.send.mock.calls)).not.toContain('/tmp/agent-media');
+  });
+
+  it.each(AGENT_AUDIO_OUTPUT_FORMATS)('uploads %s with the MIME type of the frozen audio action', async format => {
+    const fixture = createMediaArtifactFallbackFixture({ commitState: 'uncommitted' }, format);
+    await fixture.orchestrator.uploadMediaArtifact(fixture.webContents as never, fixture.uploadRequest);
+    expect(fixture.upload).toHaveBeenCalledWith(expect.objectContaining({
+      target: expect.objectContaining({
+        fileName: `movie-audio.${format}`,
+        contentType: AGENT_AUDIO_OUTPUT_MIME_TYPES[format],
+      }),
+    }));
+  });
+
+  it('rejects an unknown format before sending a media artifact to the upload manager', async () => {
+    const fixture = createMediaArtifactFallbackFixture({ commitState: 'uncommitted' }, 'unknown');
+    await expect(fixture.orchestrator.uploadMediaArtifact(fixture.webContents as never, fixture.uploadRequest))
+      .rejects.toThrow('音频上传目标与冻结后的 Agent 动作不匹配');
+    expect(fixture.upload).not.toHaveBeenCalled();
   });
 
   it('allows one fallback save only after an explicit uncommitted upload', async () => {

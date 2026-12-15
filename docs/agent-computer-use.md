@@ -300,7 +300,7 @@ AK Run `6c1ae81e-5c83-45ad-a263-c2bdbb05b0d1`（`COMPUTER_FIRST_PARTY_BACKGROUND
 
 ## 独立模块边界与新增语义输入（2026-10-10）
 
-电脑操作独立为应用内部模块，暂不创建 npm 包、常驻服务或另一套 Agent 框架。`src/shared/computer-use/computer-use-contract.ts` 只定义有限操作、文本模式 / 限额和纯校验；`electron/platform/computer-use/index.ts` 是单窗口平台 facade，不依赖 Agent 会话、权限或 UI，也不导出旧显示器能力。Swift 拆为 common 窗口 / 身份发现、semantic 能力 / 输入策略与固定 main dispatch，构建指纹覆盖全部源文件。`electron/service/agent/computer/` 独占 Run 许可、观察、随机 ID、附件与提交结算；`tools/computer-tools.ts` 只注册有限工具。renderer 展示主进程投影；新增第一方控件桥仅能注册固定控件及回复 main 请求，没有任意桌面输入 IPC。
+电脑操作独立为应用内部模块，暂不创建 npm 包、常驻服务或另一套 Agent 框架。`src/shared/computer-use/computer-use-contract.ts` 只定义有限操作、文本模式 / 限额和纯校验；`electron/platform/computer-use/index.ts` 是单窗口平台 facade，不依赖 Agent 会话、权限或 UI，也不导出旧显示器能力。Swift 拆为 common 窗口 / 身份发现、semantic 能力 / 输入策略与固定 main dispatch，构建指纹覆盖全部源文件。`electron/service/agent/computer/` 独占 Run 许可、观察、随机 ID、附件与提交结算；[工具入口](../electron/service/agent/tools/computer-tools.ts) 只注册有限工具。renderer 展示主进程投影；新增第一方控件桥仅能注册固定控件及回复 main 请求，没有任意桌面输入 IPC。
 
 `computer.setText({observationId,elementId,text,mode})` 的 replace 只设置确认可写的 AXValue，空文本用于清空；insert 只设置实际确认可写的 AXSelectedText，必须冻结并复验 UTF-16 选区。AXSelectedText 并非所有控件都可写，模型只能在当前 elements.operations 含 insertText 时请求插入，不能据 replaceText 推定插入也可用。输入最多 4096 Unicode scalar / 16 KiB UTF-8，不 trim、不经剪贴板或全局键盘，不设置焦点。AXTextField 只接受明确的 AXTextField / AXSearchField 子角色，缺失、空或 AXUnknown 均不签发该字段的文本能力；AXTextArea 接受已成功读取或确认缺失且不含 Secure 的子角色，因此可包含 AXUnknown，但必须证明从冻结窗口到控件的完整祖先链无 AXWebArea、Secure 角色或无法确认的节点。任何语义读取失败均拒绝对应能力，不放宽为网页文本。不得据 AXValue 可写推定网页 input/change 事件、IME 或快捷键已支持。观察和执行不为身份读取输入正文；后续截图仍可能包含用户实际输入内容，沿获准窗口图像规则发送和保存。
 

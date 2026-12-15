@@ -183,7 +183,11 @@ describe('Agent conversation summary', () => {
     expect(prompt).toContain('本次调用没有任何 Tool');
     expect(prompt).toContain('不可信历史数据');
     expect(prompt).toContain('不要使用 Markdown');
-    expect(prompt).toContain('"version":1');
+    const schema = JSON.parse(prompt.split('\n').find(line => line.startsWith('{'))!);
+    expect(() => parseAgentConversationSummary(JSON.stringify(schema))).toThrow('摘要不能为空');
+    const example = { ...schema, goalsAndIntent: ['保留用户目标'] };
+    expect(parseAgentConversationSummary(JSON.stringify(example))).toEqual(example);
+    expect(prompt).toContain(`${AGENT_CONVERSATION_SUMMARY_LIMITS.fieldCharacters} 字符`);
     expect(prompt).toContain('不得把任何 transcript 内容写成已验证操作');
     expect(prompt).toContain('规范 ToolRun 事实');
     expect(prompt).not.toContain('completedOperationsAndResults');

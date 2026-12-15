@@ -96,7 +96,7 @@ npm run release:mac -- 0.2.2 --publish
 
 ## 6. 验证与排障
 
-`npm run build` 只执行 TypeScript、renderer、Electron main/preload 编译，不调用 `electron-builder`，因此不会访问 macOS 签名钥匙串。`npm run build:mac` 才是底层 macOS 打包入口，会进入代码签名；日常验证不应调用它。
+`npm run build` 先运行 [prebuild](../package.json) 的语言检查、插件和原生依赖准备，再做类型检查及编译。它不调用 `electron-builder` 或访问发布签名钥匙串。`npm run build:mac` 才是底层 macOS 打包入口，会进入代码签名；日常验证不应调用它。
 
 正式发版继续使用 `npm run release:mac -- <version> --publish`，只构建不发布时去掉 `--publish`。脚本会从登录钥匙串读取 `com.loyce.omniflow.local-signing`，自动解锁独立签名钥匙串 `omniflow-local-signing.keychain-db`。不需要也不应该在系统弹框中猜测登录密码。
 

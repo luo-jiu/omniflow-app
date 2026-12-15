@@ -1,5 +1,6 @@
 import type { BufferedLibrarySelection } from '../../../../../electron/service/embedded-browser/contracts/captured-resource';
 import type { EmbeddedBrowserHlsTaskEventPayload } from '../../../../../electron/service/embedded-browser/contracts/hls';
+import type { EmbeddedBrowserHlsRecordingStartPayload } from '../../../../../electron/service/embeddedBrowserMainTypes';
 import { getTranslator } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import type {
@@ -331,27 +332,10 @@ export async function downloadEmbeddedBrowserHlsManifest(
 
 export async function startEmbeddedBrowserHlsRecording(
   tabId: string,
-  payload: {
-    audioRenditionUrl?: string;
-    ffmpegPath?: string;
-    manifestUrl: string;
-    manualKeyBase64?: string;
-    outputDirectoryPath?: string;
-    resourceId: string;
-    requestId: string;
-    segmentQuery?: string;
-    suggestedFileName?: string;
-    suggestedThreadCount?: number;
-    useSystemSaveDialog?: boolean;
-  },
+  payload: EmbeddedBrowserHlsRecordingStartPayload,
 ) {
   assertDesktopSupport();
-  const result = await window.electronEmbeddedBrowser.startHlsRecording(tabId, payload) as {
-    cancelled?: boolean;
-    error?: string;
-    ok: boolean;
-    requestId?: string;
-  };
+  const result = await window.electronEmbeddedBrowser.startHlsRecording(tabId, payload);
   return localizeHlsError(result);
 }
 

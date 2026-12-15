@@ -233,7 +233,7 @@ renderer tool workspace
 renderer tool workspace
   -> preload createStagedTextFile
   -> Electron main 在 userData staging 下生成真实文本文件
-  -> renderer 复用 /v1/directory/upload
+  -> renderer 调用 uploadLocalPathAndCreateNode → runDirectUpload
   -> 上传成功后清理 staging 文件
 ```
 
@@ -241,7 +241,7 @@ renderer tool workspace
 
 - Electron main 只负责“通用文本文件 staging / 写入”。
 - 上传业务仍由 renderer 侧现有上传链路负责。
-- 工具区生成内容属于系统插入，库内另存调用 `/v1/directory/upload` 时传 `conflictPolicy=auto_rename`；同目录重名由后端返回最终名称，例如 `字幕 (1).srt`。
+- 工具区生成内容属于系统插入，库内另存走[非队列直传](upload-direct-architecture.md#8-文本另存为--字幕保存的特例)，传 `conflictPolicy=auto_rename`；同目录重名由后端返回最终名称，例如 `字幕 (1).srt`。
 - QQ 音乐歌词保存复用同一链路，并固定保存解密后的 `.qrc.xml`，不上传 QQMusicMac 的 plist 或加密缓存载荷。
 
 M1/M2 插件文件产物另存使用独立的受控链路：main 持有执行记录、冻结产物与目标，批准后提交并维护回执；固定同名报错，不沿用上述 renderer 上传或 `auto_rename` 规则，见 [M1](plugin-system-m1-manual-commands.md)及 [M2](plugin-system-m2-tool-workspaces.md)。

@@ -1009,10 +1009,10 @@ export default function AgentToolActivityCard({
 
   const active = activity.status === 'running' || activity.status === 'preparing';
   const nameOnlyRead = ['file.read', 'attachment.read'].includes(activity.call.name) && (activity.status === 'completed' || active);
-  const blocks = nameOnlyRead ? [] : buildAgentToolPresentation(activity, libraryId);
+  const blocks = nameOnlyRead ? [] : buildAgentToolPresentation(activity, libraryId, t);
   const observationDetails = blocks.some(block => block.type === 'attachment-image' || block.type === 'computer-ax'
     || block.type === 'details' && block.collapsible);
-  const summary = buildAgentToolSummary(activity, libraryId);
+  const summary = buildAgentToolSummary(activity, libraryId, t);
   const forcedBody = activity.status === 'interrupted'
     || activity.status === 'cancelled' || Boolean(activity.interaction)
     || (activity.status === 'running' && Boolean(activity.progress));

@@ -67,7 +67,7 @@ export function agentModelAdapterPrompt(adapter?: AgentModelAdapter): string {
   if (!adapter.instructions && adapter.shellTool && adapter.parallelToolCalls !== false) return '';
   return `\n\n模型执行适配（不改变业务与权限规则）：\n${adapter.instructions}`
     + (!adapter.shellTool && adapter.toolCalling ? '\n当前连接未提供 Shell 工具，不得用未注册的命令接口替代。' : '')
-    + (adapter.parallelToolCalls === false ? '\n本次请求不启用并行工具调用，请一次调用一个工具。' : '');
+    + (adapter.toolCalling && adapter.parallelToolCalls === false ? '\n本次请求不启用并行工具调用，请一次调用一个工具。' : '');
 }
 
 export function resolveAgentAdapterEffort(adapter: AgentModelAdapter, effort?: string): Effort | undefined {
@@ -76,7 +76,7 @@ export function resolveAgentAdapterEffort(adapter: AgentModelAdapter, effort?: s
 
 export function restrictAgentToolsForModel(snapshot: AgentToolRegistrySnapshot, adapter: AgentModelAdapter): AgentToolRegistrySnapshot {
   const tools = Object.freeze(snapshot.tools.filter(tool => adapter.toolCalling && (adapter.shellTool || tool.name !== 'shell.run')
-    && (adapter.supportsImages !== false || !['attachment.view', 'computer.observe', 'computer.click', 'computer.setText', 'computer.scroll', 'computer.input', 'computer.menu'].includes(tool.name))));
+    && (adapter.supportsImages !== false || !['attachment.view', 'library.document.view', 'computer.observe', 'computer.click', 'computer.setText', 'computer.scroll', 'computer.input', 'computer.menu'].includes(tool.name))));
   const allowed = new Set(tools.map(tool => tool.name));
   const assertAllowed = (name: string) => { if (!allowed.has(name)) throw new Error('当前模型适配未开放该工具'); };
   return Object.freeze({ ...snapshot, tools,

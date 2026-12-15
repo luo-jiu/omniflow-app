@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/shared/i18n/react';
 import styled from 'styled-components';
 
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
@@ -238,6 +239,7 @@ export default function AgentToolActivityGroup({
   activities,
   ...props
 }: AgentToolActivityGroupProps) {
+  const { t } = useI18n();
   const [open, setOpen] = React.useState(false);
   const itemsRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
@@ -274,7 +276,7 @@ export default function AgentToolActivityGroup({
   };
   const latest = activities[activities.length - 1];
   if (!latest) return null;
-  const latestSummary = buildAgentToolSummary(latest, props.libraryId);
+  const latestSummary = buildAgentToolSummary(latest, props.libraryId, t);
   const latestIsActive = latest.status === 'running' || latest.status === 'preparing';
 
   return (

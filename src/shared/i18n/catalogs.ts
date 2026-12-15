@@ -1,3 +1,4 @@
+import type { AppLocale } from './locale';
 import zhArchive from './locales/zh-CN/archive.json';
 import enArchive from './locales/en-US/archive.json';
 import zhViewer from './locales/zh-CN/viewer.json';
@@ -44,7 +45,7 @@ import zhTrash from './locales/zh-CN/trash.json';
 import enTrash from './locales/en-US/trash.json';
 
 const zhCN = { ...zhArchive, ...zhViewer, ...zhBrowserSettings, ...zhCommon, ...zhCapture, ...zhBrowser, ...zhDesktop, ...zhAccount, ...zhShell, ...zhPreferences, ...zhRecent, ...zhRequest, ...zhTags, ...zhFiles, ...zhAgent, ...zhMedia, ...zhStorage, ...zhMonitor, ...zhPlugins, ...zhTrash, ...zhUpload, ...zhTransfer };
-const enUS = { ...enArchive, ...enViewer, ...enBrowserSettings, ...enCommon, ...enCapture, ...enBrowser, ...enDesktop, ...enAccount, ...enShell, ...enPreferences, ...enRecent, ...enRequest, ...enTags, ...enFiles, ...enAgent, ...enMedia, ...enStorage, ...enMonitor, ...enPlugins, ...enTrash, ...enUpload, ...enTransfer } satisfies typeof zhCN;
+const enUS = { ...enArchive, ...enViewer, ...enBrowserSettings, ...enCommon, ...enCapture, ...enBrowser, ...enDesktop, ...enAccount, ...enShell, ...enPreferences, ...enRecent, ...enRequest, ...enTags, ...enFiles, ...enAgent, ...enMedia, ...enStorage, ...enMonitor, ...enPlugins, ...enTrash, ...enUpload, ...enTransfer };
 
 export type MessageKey = keyof typeof zhCN;
-export const catalogs = { 'zh-CN': zhCN, 'en-US': enUS };
+export const catalogs = { 'zh-CN': zhCN, 'en-US': enUS } satisfies Record<AppLocale, typeof zhCN>;

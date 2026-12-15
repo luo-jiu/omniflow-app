@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AGENT_AUDIO_OUTPUT_FORMATS } from '@/shared/agent/agent.types';
 import type {
   AgentPluginFileOutputPreparedActionPublicV1,
   AgentFilePublishPreparedActionPublicV1,
@@ -14,6 +15,7 @@ import type {
   AgentToolApprovalSnapshot,
 } from '@/shared/agent/agent.types';
 import AgentConfirmationCard from './AgentConfirmationCard';
+import { LibraryNodePickerModal } from '@/features/file-explorer';
 import { COMPUTER_ELEMENT_OPERATIONS } from '@/shared/computer-use/computer-use-contract';
 import { WINDOW_INPUT_OPERATIONS } from '@/shared/computer-use/window-input-contract';
 import { I18nProvider } from '@/shared/i18n/react';
@@ -252,6 +254,89 @@ function textContent(instance: TestRenderer.ReactTestInstance): string {
 afterEach(() => {
   renderers.splice(0).forEach((renderer) => {
     act(() => renderer.unmount());
+  });
+});
+
+describe('localized audio extraction approval', () => {
+  function openCard(input: AgentToolApprovalSnapshot) {
+    const onResolve = vi.fn();
+    const card = (locale: AppLocale) => <I18nProvider locale={locale}>
+      <AgentConfirmationCard approval={input} busy={false} libraryId={3} onResolve={onResolve} />
+    </I18nProvider>;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(card('zh-CN')); });
+    renderers.push(renderer);
+    return {
+      renderer, onResolve,
+      changeLanguage: (locale: AppLocale) => act(() => renderer.update(card(locale))),
+      button: (label: string) => renderer.root.findAllByType('button').find(button => textContent(button) === label)!,
+      target: () => renderer.root.findByProps({ className: 'agent-confirmation-target' }),
+      picker: () => renderer.root.findByType(LibraryNodePickerModal).props,
+    };
+  }
+
+  it('translates the controls without changing the draft, path, or original preview', () => {
+    const action = mediaAction({ targetLabel: '/录音/资料库' });
+    const input = approval(action);
+    input.preview.description = '原始审批说明 /录音/资料库';
+    const { renderer, onResolve, changeLanguage, button, target } = openCard(input);
+    const editor = () => renderer.root.findByProps({ className: 'agent-confirmation-editor' });
+    const fileName = () => renderer.root.findAllByType('input').find(input => input.props.type !== 'checkbox')!;
+    expect(editor().findByProps({ role: 'group' }).props['aria-label']).toBe('保存位置');
+    for (const label of ['资料库', '本机', '文件名', '格式', '保存到', '上传在提交前明确失败时，询问保存到本机']) {
+      expect(textContent(editor())).toContain(label);
+    }
+    act(() => fileName().props.onChange({ target: { value: '中文草稿.m4a' } }));
+    act(() => renderer.root.findByType('select').props.onChange({ target: { value: 'wav' } }));
+    act(() => renderer.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: false } }));
+    changeLanguage('en-US');
+    expect(editor().findByProps({ role: 'group' }).props['aria-label']).toBe('Save location');
+    for (const label of ['Library', 'This device', 'File name', 'Format', 'Save to', 'Ask to save locally only if the upload fails before it’s committed.']) {
+      expect(textContent(editor())).toContain(label);
+    }
+    expect(textContent(renderer.root)).toContain(input.preview.description);
+    expect(fileName().props.value).toBe('中文草稿.wav');
+    expect(target().props.title).toBe(action.targetLabel);
+    expect(textContent(target())).toBe(action.targetLabel);
+    expect(renderer.root.findByProps({ type: 'checkbox' }).props.checked).toBe(false);
+    act(() => button('Allow').props.onClick());
+    expect(onResolve).toHaveBeenCalledWith(true, { ...action, outputFileName: '中文草稿.wav', outputFormat: 'wav', fallbackPolicy: 'none' });
+  });
+
+  it('translates an open picker and an unselected folder without translating a matching user folder name', () => {
+    const action = mediaAction({ destination: 'local', fallbackPolicy: 'none', targetLabel: '本机（执行时选择位置）' });
+    delete action.parentId;
+    const { button, target, picker, onResolve, changeLanguage } = openCard(approval(action));
+    expect(textContent(target())).toBe('执行时选择本机位置');
+    act(() => button('资料库').props.onClick());
+    expect(target().props.title).toBe('选择资料库目录');
+    act(() => target().props.onClick());
+    expect(picker()).toMatchObject({ title: '选择保存目录', visible: true, libraryId: 3, displayMode: 'folders' });
+    changeLanguage('en-US');
+    expect(picker()).toMatchObject({ title: 'Choose a destination folder', visible: true });
+    expect(textContent(target())).toBe('Choose a library folder');
+    expect(target().props.title).toBe('Choose a library folder');
+    expect(button('Allow').props.disabled).toBe(true);
+    act(() => picker().onConfirm({ node: { id: 20 }, pathLabel: '选择资料库目录' }));
+    expect(textContent(target())).toBe('选择资料库目录');
+    expect(button('Allow').props.disabled).toBe(false);
+    act(() => button('Allow').props.onClick());
+    expect(onResolve).toHaveBeenCalledWith(true, {
+      ...action, destination: 'library', fallbackPolicy: 'prompt_local', parentId: 20, targetLabel: '选择资料库目录',
+    });
+  });
+
+  it('keeps the local protocol label independent of the language of the open card', () => {
+    const action = mediaAction();
+    const { button, target, onResolve, changeLanguage } = openCard(approval(action));
+    changeLanguage('en-US');
+    act(() => button('This device').props.onClick());
+    expect(textContent(target())).toBe('Choose when the task runs');
+    expect(target().props.title).toBe('Choose when the task runs');
+    act(() => button('Allow').props.onClick());
+    const expected = { ...action, destination: 'local', fallbackPolicy: 'none', targetLabel: '本机（执行时选择位置）' };
+    delete expected.parentId;
+    expect(onResolve).toHaveBeenCalledWith(true, expected);
   });
 });
 
@@ -637,14 +722,16 @@ describe('AgentConfirmationCard', () => {
     expect(onResolve).toHaveBeenCalledWith(true, undefined);
   });
 
-  it('preserves the media action discriminator while editing the public draft', () => {
+  it.each(AGENT_AUDIO_OUTPUT_FORMATS)('preserves the media action discriminator when editing the draft to %s', outputFormat => {
     const { onResolve, renderer } = renderCard(approval(mediaAction()));
     const fileNameInput = renderer.root.findAllByType('input')
       .find(input => input.props.type !== 'checkbox');
     const formatSelect = renderer.root.findByType('select');
 
-    act(() => fileNameInput?.props.onChange({ target: { value: 'renamed.m4a' } }));
-    act(() => formatSelect.props.onChange({ target: { value: 'mp3' } }));
+    expect(formatSelect.findAllByType('option').map(option => option.props.value)).toEqual(AGENT_AUDIO_OUTPUT_FORMATS);
+    act(() => fileNameInput?.props.onChange({ target: { value: 'renamed.M4A' } }));
+    act(() => formatSelect.props.onChange({ target: { value: outputFormat } }));
+    act(() => formatSelect.props.onChange({ target: { value: 'unknown' } }));
     const allow = renderer.root.findAllByType('button')
       .find(button => textContent(button) === '允许');
     act(() => allow?.props.onClick());
@@ -655,8 +742,8 @@ describe('AgentConfirmationCard', () => {
       fallbackPolicy: 'prompt_local',
       kind: 'media.extractAudio',
       libraryId: 3,
-      outputFileName: 'renamed.mp3',
-      outputFormat: 'mp3',
+      outputFileName: `renamed.${outputFormat}`,
+      outputFormat,
       parentId: 10,
       sourceNodeId: 8,
       targetLabel: '视频',

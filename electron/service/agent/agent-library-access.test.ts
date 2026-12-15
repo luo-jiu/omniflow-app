@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { AgentPluginToolSource } from '@/shared/agent/agent.types';
 import type { AgentLibraryNode, AgentLibraryQuery } from '@/shared/agent/agent-library-query';
 import type { AgentLibraryAccessSnapshot } from '@/shared/agent/agent-session-management';
+import { AGENT_LIBRARY_BATCH_LIMITS } from '@/shared/agent/agent-library-batch';
 import { createAgentLibraryAccessGuard, type AgentAccessApproval } from './agent-library-access';
 
 function fixture(mode: AgentLibraryAccessSnapshot['mode'] = 'group', access: AgentLibraryAccessSnapshot['access'] = 'read-write',
@@ -36,6 +37,39 @@ function fixture(mode: AgentLibraryAccessSnapshot['mode'] = 'group', access: Age
 }
 
 describe('Client-owned Agent directory authorization', () => {
+  it.each(['ask', 'group'] as const)('checks the explicit audio directory before preparing in %s mode', async mode => {
+    const { guard, call, approve, nodes } = fixture(mode);
+    const audio = call('media.extractAudio', { nodeId: 11, directoryPath: '/secret' });
+    await guard.authorizeTool(audio, 'audio');
+    expect(approve).toHaveBeenCalledWith(expect.objectContaining({
+      targets: expect.arrayContaining([expect.objectContaining({ nodeId: 20, write: true })]),
+    }));
+    await expect(guard.authorizeTool(audio, 'audio', undefined, false)).resolves.toBe(true);
+    nodes.get(20)!.path = '/changed';
+    await expect(guard.authorizeTool(audio, 'audio', undefined, false)).rejects.toThrow();
+    await expect(guard.authorizeTool(call('media.extractAudio', {
+      nodeId: 11, directoryPath: '/docs/a.txt',
+    }), 'file')).rejects.toThrow('目录');
+  });
+
+  it.each(['ask', 'group'] as const)('rechecks the original pending batch item after another path changes in %s mode', async mode => {
+    const { guard, call, approve, nodes } = fixture(mode);
+    const batch = call('library.batch', { actions: [
+      { operation: 'file.rename', path: '/docs/a.txt', name: 'b.txt' },
+      { operation: 'tag.update', nodeId: 13, addTagIds: [3] },
+    ] });
+    await guard.authorizeTool(batch, 'batch');
+    approve.mockClear();
+    await guard.authorizeTool(batch, 'batch', undefined, false, 0);
+    nodes.get(11)!.path = '/docs/b.txt';
+    await expect(guard.authorizeTool(batch, 'batch', undefined, false, 1)).resolves.toBe(true);
+    nodes.get(13)!.parentId = 20;
+    await expect(guard.authorizeTool(batch, 'batch', undefined, false, 1)).rejects.toThrow('授权');
+    for (const index of [-1, 0.5, 2]) {
+      await expect(guard.authorizeTool(batch, 'batch', undefined, false, index)).rejects.toThrow('批量');
+    }
+    expect(approve).not.toHaveBeenCalled();
+  });
   it.each([
     { name: 'file.stat', input: {} },
     { name: 'media.inspect', input: {} },
@@ -88,6 +122,31 @@ describe('Client-owned Agent directory authorization', () => {
     readOnly.nodes.set(10, { ...readOnly.nodes.get(10)!, parentId: 20 });
     await expect(readOnly.guard.authorizeTool(readOnly.call('node.configure', { nodeId: 10, builtInType: 'COMIC' }), 'config', undefined, false)).rejects.toThrow('授权已变化');
   });
+  const tag = { operation: 'tag.update', nodeId: 21, addTagIds: [1] };
+  it.each([
+    ['an empty batch', { actions: [] }],
+    ['an oversized batch', { actions: Array.from({ length: AGENT_LIBRARY_BATCH_LIMITS.maxItems + 1 }, () => ({ ...tag })) }],
+    ['a different library', { libraryId: 4, actions: [tag] }],
+    ['a deletion', { actions: [{ operation: 'file.delete', nodeId: 11 }] }],
+    ['a nested batch', { actions: [{ operation: 'library.batch', actions: [tag] }] }],
+    ['an implicit selection for tagging', { actions: [{ operation: 'tag.update', addTagIds: [1] }] }],
+    ['a tag path masking another node ID', { actions: [{ ...tag, path: '/docs/a.txt' }] }],
+  ] as const)('rejects %s before reading or requesting batch scope', async (_reason, input) => {
+    const { guard, call, read, approve } = fixture('group', 'read-write', undefined, undefined, undefined, [11]);
+    await expect(guard.authorizeTool(call('library.batch', input), 'batch')).rejects.toThrow('批量操作参数无效');
+    expect(read).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('approves the explicit outside tag target even in a full-size batch', async () => {
+    const { guard, call, approve } = fixture();
+    const actions = Array.from({ length: AGENT_LIBRARY_BATCH_LIMITS.maxItems }, (_, index) => ({ ...tag, nodeId: index ? 11 : 21 }));
+    await guard.authorizeTool(call('library.batch', { actions }), 'batch');
+    expect(approve).toHaveBeenCalledWith(expect.objectContaining({
+      targets: [{ nodeId: 21, name: '/secret/private', write: true, descendants: false }],
+    }));
+  });
+
   it('authorizes the document viewer but does not trust arbitrary document tools', async () => {
     const { guard, call, approve } = fixture();
     expect(await guard.authorizeTool(call('library.document.view', { nodeId: 11 }), 'view')).toBe(true);

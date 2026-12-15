@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { AgentToolPrepareRequest } from '@/shared/agent/agent.types';
+import { AGENT_AUDIO_OUTPUT_FORMATS, AGENT_AUDIO_OUTPUT_MIME_TYPES, type AgentToolPrepareRequest } from '@/shared/agent/agent.types';
 import { prepareAgentRendererTool } from './agent-tool-preparer';
 
 vi.mock('./agent-library.api', () => ({
@@ -106,7 +106,10 @@ describe('Agent renderer tool preparer', () => {
         mp3: { providerAlias: 'routed-minio' },
       },
     });
-    expect(resolveStorageTarget).toHaveBeenCalledWith(100, 'mp3', 'audio/mpeg');
+    expect(resolveStorageTarget).toHaveBeenCalledTimes(AGENT_AUDIO_OUTPUT_FORMATS.length);
+    for (const format of AGENT_AUDIO_OUTPUT_FORMATS) {
+      expect(resolveStorageTarget).toHaveBeenCalledWith(100, format, AGENT_AUDIO_OUTPUT_MIME_TYPES[format]);
+    }
   });
 
   it('reports an unavailable source instead of treating a healthy destination as readable input', async () => {

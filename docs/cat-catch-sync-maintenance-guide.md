@@ -1,35 +1,14 @@
 # Cat Catch 同步维护指南
 
-更新时间：2026-08-26
-
-适用范围：Cat Catch 上游变化的检查、分类、port、fixture、验证和版本游标更新。
-
-目标是让新的 Agent 基于已有外部记忆继续工作，而不是重新理解整个仓库，也不是自动复制所有上游提交。
-
 ## 0. 当前工作节奏
 
-迁移期间以整体完成度为第一目标。先让纳入能力完成 target owner、最小集成和基本清理，允许把未阻塞后续工作的深层 parity 或稳定性问题记录为 gap；不要在单个 capability 上提前执行最终级别的地毯式补测。
+固定目标下的首次迁移已完成，逐项复验见[迁移摘要](cat-catch-migration-audit.md)。检查后续同步先比较[版本游标](cat-catch/upstream-state.json)中的目标、已审查版本、已移植版本与最新观察版本。不能因前三者一致就把新的上游提交或真实宿主行为记成已覆盖。
 
-每个工作切片结束时必须回答：
+## 1. 按任务取证
 
-- 是否新增或关闭了 capability，或至少让一个 capability 更接近 `ported-unverified`？
-- 如果没有，代码是否直接阻塞下一个 owner 切换？如果两者都不是，应停止该切片。
-- 当前只运行最小必要测试；完整差分、极端异常、长时间稳定性、真实页面和资料库交付统一放到全部初次 port 之后。
-
-当所有纳入 capability 都已经初次 port 且 `reviewedThrough` 到达 `migrationTarget` 后，再进入地毯式补测阶段，集中处理 `ported-unverified`、accepted differences 和所有记录的 gap。
-
-## 1. 必读输入
-
-开始同步前按顺序阅读：
-
-1. workspace 与 `omniflow-app/AGENTS.md`。
-2. `docs/cat-catch-full-migration-execution-plan.md`。
-3. `docs/cat-catch/upstream-state.json`。
-4. `docs/cat-catch/capability-map.json`。
-5. `electron/service/embedded-browser/cat-catch-port/README.md`。
-6. 最近一条 `docs/cat-catch-sync-log.md`。
-
-当前生产事实还应对照 `docs/embedded-browser-architecture.md`，不能只根据目标目录猜现状。
+- 判断受影响的能力时查[能力清单](cat-catch/capability-map.json)中对应条目及[同步记录](cat-catch-sync-log.md)最近一次相关变更。
+- 涉及职责边界时对照[迁移范围](cat-catch-full-migration-execution-plan.md)、[移植模块](../electron/service/embedded-browser/cat-catch-port/README.md)和[浏览器装配](embedded-browser-architecture.md)。
+- `npm run cat-catch:test-sync` 可离线验证检查工具。具体变更还需运行受影响的行为测试，真实站点、长任务、崩溃恢复与资料库写入分别记录验证范围。
 
 ## 2. 安全边界
 

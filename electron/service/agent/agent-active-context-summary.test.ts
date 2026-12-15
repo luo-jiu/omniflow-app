@@ -21,6 +21,14 @@ function summary(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Agent active context summary', () => {
+  it('accepts a populated copy of the exact JSON shape given to the model', () => {
+    const schema = JSON.parse(AGENT_ACTIVE_CONTEXT_SUMMARY_SYSTEM_PROMPT.split('\n').find(line => line.startsWith('{'))!);
+    expect(() => parseAgentActiveContextSummary(JSON.stringify(schema))).toThrow('摘要不能为空');
+    const example = { ...schema, objective: ['核对变更'] };
+    expect(parseAgentActiveContextSummary(JSON.stringify(example))).toEqual(example);
+    expect(AGENT_ACTIVE_CONTEXT_SUMMARY_SYSTEM_PROMPT).toContain(`最多${AGENT_ACTIVE_CONTEXT_SUMMARY_MAX_CHARACTERS}个字符`);
+  });
+
   it('packs excess facts without losing their order or content', () => {
     const facts = Array.from({ length: 40 }, (_, index) => `文件${index}: amount=${100 + index}; revision=${'a'.repeat(64)}`);
     const output = parseAgentActiveContextSummary(JSON.stringify(summary({ verifiedFacts: facts })));

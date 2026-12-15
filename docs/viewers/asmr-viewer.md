@@ -191,22 +191,7 @@ ASMR 归档在资料库顶部工具栏切换封面图标、卡片和列表，默
 4. `src/features/file-viewer/components/asmr-viewer/style.ts`
 5. `src/components/business/app-main/index.tsx`
 
-## 8. 何时继续细分文档
-
-当下面任一项继续膨胀时，应该继续在 `docs/viewers/` 里拆子文档，而不是把所有说明继续堆在这一页：
-
-- 播放器状态机
-- 封面与元信息编辑模型
-- 目录浏览和缓存恢复
-- 标签体系和兼容策略
-
-建议未来的拆分方向：
-
-- `docs/viewers/asmr-playback-model.md`
-- `docs/viewers/asmr-meta-editing.md`
-- `docs/viewers/asmr-cache-and-restore.md`
-
-## 9. 验证方式
+## 8. 验证方式
 
 涉及 `asmr-viewer` 改动时，至少手工验证：
 
@@ -223,7 +208,7 @@ ASMR 归档在资料库顶部工具栏切换封面图标、卡片和列表，默
 11. 集合内图片、视频、PDF 和文本打开独立标签。双击未知文件只选中，右键可下载、定位或查看属性。
 12. 右键子目录下载后检查嵌套文件和空目录。确认漫画合集与视频合集中无整包下载项，封面和音轨各自可单独保存。
 
-## 10. 维护规则
+## 9. 维护规则
 
 出现以下任一变化时，必须回写本文：
 

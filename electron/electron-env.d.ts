@@ -35,7 +35,7 @@ interface Window {
   electronPluginCommands: import('../src/shared/plugins/manual-command.types').PluginCommandsBridge;
   electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
-  ipcRenderer: import('electron').IpcRenderer
+  ipcRenderer: Pick<import('electron').IpcRenderer, 'on' | 'off' | 'send' | 'invoke'>
 
   electronAPI: {
     readLocalPreview: (path: string) => Promise<{ name: string; type: import('../src/utils/preview-file-type').PreviewFileType; dataUrl: string }>;
@@ -390,7 +390,7 @@ interface Window {
       sessionId: string,
     ) => Promise<boolean>;
     listGroups: (owner: import('@/shared/agent/agent.types').AgentOwnerScope, libraryId: number) => Promise<import('@/shared/agent/agent-session-management').AgentSessionDirectorySummary>;
-    verifyToolAccess: (input: Omit<import('@/shared/agent/agent.types').AgentToolExecutionCommit, 'result'>) => Promise<boolean>;
+    verifyToolAccess: (input: import('@/shared/agent/agent.types').AgentToolAccessCheck) => Promise<boolean>;
     saveGroup: (owner: import('@/shared/agent/agent.types').AgentOwnerScope, libraryId: number, input: import('@/shared/agent/agent-session-management').AgentSessionGroupInput) => Promise<import('@/shared/agent/agent-session-management').AgentSessionGroup>;
     deleteGroup: (owner: import('@/shared/agent/agent.types').AgentOwnerScope, libraryId: number, groupId: string, revision: number) => Promise<boolean>;
     organizeSession: (owner: import('@/shared/agent/agent.types').AgentOwnerScope, libraryId: number, sessionId: string, input: import('@/shared/agent/agent-session-management').AgentSessionOrganizationInput) => Promise<import('@/shared/agent/agent.types').AgentSessionSummary>;
@@ -578,10 +578,6 @@ type EmbeddedBrowserCatchToolkitState = import('./service/embeddedBrowserCatchTo
 type BrowserWorkspaceHost = import('../src/shared/browser-workspace-host').BrowserWorkspaceHost;
 
 interface Window {
-  electronPluginWorkspace: import('../src/shared/plugins/workspace.types').PluginWorkspaceBridge;
-  electronPluginCommands: import('../src/shared/plugins/manual-command.types').PluginCommandsBridge;
-  electronPluginManagement: import('../src/shared/plugin-management').PluginManagementBridge;
-  electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
   electronBrowserMedia: import('../src/shared/browser-media').BrowserMediaBridge;
   electronEmbeddedBrowser: import('./service/embedded-browser/contracts/captured-resource').BufferedLibraryBridge & {
     processMediaSelection: (request: import('./service/embedded-browser/contracts/media-selection').WorkspaceMediaSelectionRequest) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
@@ -692,26 +688,10 @@ interface Window {
       suggestedFileName?: string;
       useSystemSaveDialog?: boolean;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
-    startHlsRecording: (tabId: string, payload: {
-      audioRenditionUrl?: string;
-      ffmpegPath?: string;
-      headers?: Record<string, string>;
-      manifestUrl?: string;
-      manualKeyBase64?: string;
-      outputDirectoryPath?: string;
-      pageUrl?: string;
-      resourceId?: string;
-      requestId?: string;
-      segmentQuery?: string;
-      suggestedFileName?: string;
-      suggestedThreadCount?: number;
-      useSystemSaveDialog?: boolean;
-    }) => Promise<{
-      cancelled?: boolean;
-      error?: string;
-      ok: boolean;
-      requestId?: string;
-    }>;
+    startHlsRecording: (
+      tabId: string,
+      payload: import('./service/embeddedBrowserMainTypes').EmbeddedBrowserHlsRecordingStartPayload,
+    ) => Promise<import('./service/embeddedBrowserMainTypes').EmbeddedBrowserHlsRecordingStartResponse>;
     stopHlsRecording: (tabId: string, payload: {
       requestId?: string;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;

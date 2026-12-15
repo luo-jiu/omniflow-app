@@ -14,7 +14,7 @@ import type { AgentRendererToolOutcome } from './agent-tool-executor';
 
 export interface AgentLibraryActionDependencies {
   assertOwner?: () => void;
-  beforeCommit?: () => Promise<void>;
+  beforeCommit?: (batchIndex?: number) => Promise<void>;
   reportProgress?: typeof reportAgentToolExecutionProgress;
   readLibraryNode?: typeof readAgentLibraryNode;
   resolvePath?: typeof resolveAgentLibraryPath;
@@ -82,7 +82,7 @@ export async function executeAgentLibraryAction(request: AgentToolExecutionReque
     }
     assertAgentLibraryActionScope(request, deps);
     if (deps.beforeCommit) await deps.beforeCommit();
-    else await reportAgentToolExecutionProgress({ executionId: request.executionId, libraryId, ownerScope: request.ownerScope,
+    await (deps.reportProgress || reportAgentToolExecutionProgress)({ executionId: request.executionId, libraryId, ownerScope: request.ownerScope,
       runId: request.runId, sessionId: request.sessionId, phase: 'committing', progress: { message: '正在提交资料库操作' } });
     assertAgentLibraryActionScope(request, deps);
     let nodeId = source?.id || recycle?.id || 0;

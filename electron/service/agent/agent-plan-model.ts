@@ -10,8 +10,8 @@ import { toAgentProviderToolName } from './agent-provider-tool-name';
 
 export const AGENT_PLAN_CONTROL_TOOL_NAME = 'agent.plan.set';
 
-const MIN_PLAN_STEPS = 2;
-const MAX_PLAN_STEPS = 8;
+export const MIN_PLAN_STEPS = 2;
+export const MAX_PLAN_STEPS = 8;
 const MAX_PLAN_TITLE_LENGTH = 80;
 const MAX_PLAN_STEP_TITLE_LENGTH = 100;
 const ALLOWED_PLAN_KEYS = new Set(['steps', 'title']);

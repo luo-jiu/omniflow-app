@@ -21,6 +21,16 @@ describe('spreadsheet attachment processing', () => {
     expect(rows[2].cells[2]).toMatchObject({ address: 'C4', value: null, hasCachedValue: false });
     expect(rows[3].cells[2]).toMatchObject({ address: 'C5', value: 0, hasCachedValue: true });
   });
+  it('rejects unknown calculations instead of silently falling back to max or lte', async () => {
+    const bytes = await xlsxFixture();
+    const job = { format: 'xlsx', operation: 'query', bytes, source: 'library' } as const;
+    await expect(processAgentDocument({ ...job, sheet: 'missing' })).rejects.toThrow('请检查资料库文档');
+    await expect(processAgentDocument({ ...job, aggregate: { column: 'B', operation: 'median' as never } }))
+      .rejects.toThrow('统计运算');
+    await expect(processAgentDocument({ ...job, filters: [{ column: 'B', operator: 'neq' as never, value: 50 }] }))
+      .rejects.toThrow('筛选运算');
+  });
+
   it('filters and aggregates exact numeric cells while marking incomplete caches', async () => {
     const bytes = await xlsxFixture();
     const result = await processAgentDocument({ format: 'xlsx', operation: 'query', bytes, sheet: '销售', range: 'A2:C3',

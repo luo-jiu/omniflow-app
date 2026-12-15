@@ -121,7 +121,7 @@ describe('Agent renderer tool executor', () => {
 
     const outcome = await executeAgentRendererTool(request(), {
       createDirectory: createDirectory as never,
-      assertOwner: () => undefined, beforeCommit: async () => undefined,
+      assertOwner: () => undefined, beforeCommit: async () => undefined, reportProgress: async () => true,
       onCommitted,
       notifyMutation,
       readLibraryNode,
@@ -153,7 +153,7 @@ describe('Agent renderer tool executor', () => {
   it('does not report a completed write as failed when refresh verification fails', async () => {
     const outcome = await executeAgentRendererTool(request(), {
       createDirectory: vi.fn(async () => ({ id: 22 })) as never,
-      assertOwner: () => undefined, beforeCommit: async () => undefined,
+      assertOwner: () => undefined, beforeCommit: async () => undefined, reportProgress: async () => true,
       readLibraryNode: vi.fn(async (_library, id) => ({ id, libraryId: 3, parentId: 1, type: 'dir' as const, name: '测试' })),
       notifyMutation: vi.fn(() => {
         throw new Error('refresh failed');

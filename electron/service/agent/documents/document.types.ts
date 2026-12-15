@@ -1,7 +1,12 @@
-export type AgentDocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx';
-export interface AgentSheetFilter { column: string; operator: 'eq' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte'; value: string | number | boolean }
-export interface AgentSheetAggregate { column: string; operation: 'sum' | 'average' | 'min' | 'max' | 'count' }
+export const AGENT_DOCUMENT_FORMATS = ['pdf', 'docx', 'xlsx', 'pptx'] as const;
+export const SHEET_FILTER_OPERATORS = ['eq', 'contains', 'gt', 'gte', 'lt', 'lte'] as const;
+export const SHEET_AGGREGATIONS = ['sum', 'average', 'min', 'max', 'count'] as const;
+
+export type AgentDocumentFormat = typeof AGENT_DOCUMENT_FORMATS[number];
+export interface AgentSheetFilter { column: string; operator: typeof SHEET_FILTER_OPERATORS[number]; value: string | number | boolean }
+export interface AgentSheetAggregate { column: string; operation: typeof SHEET_AGGREGATIONS[number] }
 export interface AgentDocumentJob {
+  source?: 'attachment' | 'library';
   format: AgentDocumentFormat;
   operation: 'inspect' | 'read' | 'render' | 'query';
   bytes: Uint8Array;

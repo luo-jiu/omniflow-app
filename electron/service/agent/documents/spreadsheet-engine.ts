@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
+import { AgentDocumentIssue } from '../../../../src/shared/agent/agent-document-issue';
 import { readOfficeArchive } from './office-archive';
-import type { AgentDocumentJob, AgentDocumentResult } from './document.types';
+import { SHEET_AGGREGATIONS, SHEET_FILTER_OPERATORS, type AgentDocumentJob, type AgentDocumentResult } from './document.types';
 
 function scalar(cell: ExcelJS.Cell): string | number | boolean | null {
   const value = cell.type === ExcelJS.ValueType.Formula ? cell.result : cell.value;
@@ -18,6 +19,8 @@ function cellResult(cell: ExcelJS.Cell) {
 
 export async function processAgentSpreadsheet(job: AgentDocumentJob): Promise<AgentDocumentResult> {
   if (job.operation === 'render') throw new Error('Excel 当前提供单元格读取和查询，不提供版式截图');
+  if (job.aggregate && !SHEET_AGGREGATIONS.includes(job.aggregate.operation)) throw new AgentDocumentIssue('agent.document.aggregateUnsupported');
+  if (job.filters?.some(filter => !SHEET_FILTER_OPERATORS.includes(filter.operator))) throw new AgentDocumentIssue('agent.document.filterUnsupported');
   await readOfficeArchive(job.bytes, 'xl/workbook.xml');
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(job.bytes) as unknown as Parameters<typeof book.xlsx.load>[0]);
@@ -25,6 +28,7 @@ export async function processAgentSpreadsheet(job: AgentDocumentJob): Promise<Ag
   if (job.operation === 'inspect') return { sheets: book.worksheets.map(sheet => ({ name: sheet.name,
     rowCount: sheet.rowCount, columnCount: sheet.columnCount, state: sheet.state })), warnings };
   const sheet = job.sheet === undefined ? book.worksheets[0] : book.getWorksheet(job.sheet);
+  if (!sheet && job.source === 'library') throw new AgentDocumentIssue('agent.document.sheetMissing');
   if (!sheet) throw new Error('工作表不存在，请先 attachment.inspect 查看名称');
   if ((!sheet.rowCount || !sheet.columnCount) && !job.range && !job.aggregate && !job.filters?.length) return { text: '', sheet: sheet.name, matchedRows: 0, warnings };
   const range = job.range?.trim().toUpperCase() || `A1:${sheet.getRow(Math.max(1, sheet.rowCount)).getCell(Math.max(1, sheet.columnCount)).address}`;

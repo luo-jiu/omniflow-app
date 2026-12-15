@@ -34,6 +34,7 @@ import {
   resolveGalleryArchiveRestoreScrollTop,
   type GalleryArchiveViewerSessionSnapshot,
 } from './gallery-archive-viewer-session';
+import { galleryArchiveCards, type GalleryArchiveCard, type GalleryArchiveNode } from './gallery-archive-cards';
 
 interface GalleryArchiveViewerProps {
   accountScope: string | null;
@@ -48,29 +49,6 @@ interface GalleryArchiveViewerProps {
   tabId: string;
 }
 
-interface GalleryArchiveNode {
-  id: number;
-  name: string;
-  ext?: string;
-  mimeType?: string;
-  type: 'dir' | 'file' | number | string;
-  builtInType?: string;
-  archiveMode?: number;
-  fileSize?: number;
-}
-
-interface GalleryArchiveCard {
-  id: number;
-  title: string;
-  cardKind: 'album' | 'collection';
-  imageCount: number | null;
-  videoCount: number | null;
-  coverNode?: GalleryArchiveNode | null;
-  coverUrl?: string | null;
-  detailLoaded?: boolean;
-  detailLoading?: boolean;
-}
-
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif', 'heic', 'heif', 'heics', 'heifs']);
 const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ts', 'flv', 'f4v', 'mpeg', 'mpg', 'wmv', 'ogv', '3gp']);
 const LINK_EXPIRY_MINUTES = 240;
@@ -82,14 +60,6 @@ function normalizeExt(ext?: string): string {
 
 function isFileNode(item: GalleryArchiveNode): boolean {
   return String(item.type) === 'file' || Number(item.type) === 1;
-}
-
-function isDirNode(item: GalleryArchiveNode): boolean {
-  return String(item.type) === 'dir' || Number(item.type) === 0;
-}
-
-function isGalleryDirectory(item: GalleryArchiveNode): boolean {
-  return isDirNode(item) && String(item.builtInType || '').trim().toUpperCase() === 'GALLERY';
 }
 
 function resolveMediaKind(item: GalleryArchiveNode): 'image' | 'video' | null {
@@ -308,18 +278,6 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     }));
   }, [download, fileLabelMenuItems, handleDeleteCard, libraryId, openCard, openMenu, showNodeProperties, t]);
 
-  const createGalleryCard = useCallback((node: GalleryArchiveNode): GalleryArchiveCard => ({
-    id: Number(node.id),
-    title: buildFileFullName(String(node.name || ''), node.ext) || `gallery-${node.id}`,
-    cardKind: Number(node.archiveMode ?? 0) === 1 ? 'collection' : 'album',
-    imageCount: null,
-    videoCount: null,
-    coverNode: null,
-    coverUrl: null,
-    detailLoaded: false,
-    detailLoading: false,
-  }), []);
-
   const loadGalleryCardDetail = useCallback(async (card: GalleryArchiveCard): Promise<GalleryArchiveCard> => {
     const children = (await getChildrenByNodeId(card.id, libraryId as number)) as GalleryArchiveNode[];
     const mediaChildren = children
@@ -445,9 +403,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
       try {
         const children = (await getChildrenByNodeId(folderNodeId, libraryId)) as GalleryArchiveNode[];
         if (cancelled) return;
-        const galleryNodes = children
-          .filter(isGalleryDirectory);
-        const nextCards = galleryNodes.map(node => createGalleryCard(node));
+        const nextCards = galleryArchiveCards(children);
         if (!cancelled) {
           cardsRef.current = nextCards;
           setCards(nextCards);
@@ -470,7 +426,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
       cancelled = true;
       detailGenerationRef.current += 1;
     };
-  }, [createGalleryCard, folderNodeId, libraryId, reloadToken, viewportRef]);
+  }, [folderNodeId, libraryId, reloadToken, viewportRef]);
 
   useEffect(() => {
     if (loading || !archiveLoadedRef.current) return;

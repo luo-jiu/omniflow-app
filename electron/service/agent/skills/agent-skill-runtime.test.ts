@@ -3,11 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createAgentRunCapabilitySnapshot } from '../agent-run-capability-snapshot';
 import { createAgentCapabilitySnapshot } from '../capabilities/agent-capability-registry';
 import { agentToolRegistry, createAgentToolRegistry } from '../agent-tool-registry';
-import { fileListTool, fileStatTool, getBuiltInReadTools } from '../tools/file-read-tools';
-import { getBuiltInActionTools } from '../tools/directory-create-tool';
-import { interactionRequestTool } from '../tools/interaction-request-tool';
-import { mediaExtractAudioTool } from '../tools/media-extract-audio-tool';
-import { mediaInspectTool } from '../tools/media-inspect-tool';
+import { fileListTool, fileStatTool } from '../tools/file-read-tools';
+import { getBuiltInAgentTools } from '../tools/built-in-tools';
 import {
   builtInAgentSkillRegistry,
   ensureBuiltInAgentCapabilities,
@@ -22,15 +19,15 @@ import { resolveAgentSkillActivationResult, skillActivateTool } from './skill-ac
 
 describe('built-in Agent Skill runtime', () => {
   beforeAll(() => {
-    [
-      ...getBuiltInReadTools(),
-      ...getBuiltInActionTools(),
-      mediaInspectTool,
-      interactionRequestTool,
-      mediaExtractAudioTool,
-    ].forEach((tool) => {
+    getBuiltInAgentTools().forEach((tool) => {
       if (!agentToolRegistry.get(tool.name)) agentToolRegistry.register(tool);
     });
+  });
+
+  it('validates every production schema and rejects duplicate names before registration can mask them', () => {
+    const tools = getBuiltInAgentTools();
+    expect(new Set(tools.map(tool => tool.name)).size).toBe(tools.length);
+    expect(createAgentToolRegistry(tools).createSnapshot().tools).toHaveLength(tools.length);
   });
 
   it('registers the control Tool and validated built-in catalog idempotently', () => {

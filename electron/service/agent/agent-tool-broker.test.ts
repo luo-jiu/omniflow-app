@@ -43,6 +43,56 @@ function prepareInput(signal: AbortSignal) {
   };
 }
 
+describe('batch cancellation during a renderer mutation', () => {
+  it.each(['file.rename', 'tag.update'])('keeps the aggregate receipt when stopped during %s', async operation => {
+    const broker = createAgentToolBroker({ createId: () => 'batch' });
+    const owner = new AbortController();
+    const renderer = new AbortController();
+    const input = prepareInput(owner.signal);
+    const verifyAccess = vi.fn<(index?: number) => Promise<void>>().mockResolvedValue(undefined);
+    const execution = broker.prepareRendererExecution({
+      ...input, verifyAccess, onCancel: () => renderer.abort(), toolName: 'library.batch',
+      executionInput: { libraryId: 3, actions: [
+        operation === 'file.rename' ? { operation, nodeId: 9, name: 'b' } : { operation, nodeId: 9, addTagIds: [3] },
+        { operation: 'file.rename', nodeId: 10, name: 'c' },
+      ] },
+    });
+    const identity = { executionId: 'batch', ownerScope: OWNER_SCOPE, libraryId: 3, runId: input.runId, sessionId: input.sessionId };
+    const result = execution.outcome.catch(error => error);
+    const node = { id: 9, libraryId: 3, parentId: 10, type: 'file' as const, name: 'a', path: '/a' };
+    try {
+      vi.stubGlobal('window', { electronAgent: {
+        verifyToolAccess: (check: typeof identity) => broker.verifyRendererAccess(77, check),
+        reportToolExecutionProgress: broker.reportRendererProgress.bind(broker, 77),
+      } });
+      const receipt = vi.fn(async (value: AgentToolResult) => {
+        broker.markRendererExecutionCommitted(77, { ...identity, result: value });
+      });
+      const outcome = await executeAgentRendererTool(execution.request, {
+        assertOwner: vi.fn(), signal: renderer.signal, readLibraryNode: async () => ({ ...node }),
+        notifyMutation: vi.fn(), notifyMutated: vi.fn(), onCommitted: receipt,
+        rename: async () => { node.name = 'b'; node.path = '/b'; owner.abort(); },
+        updateNodeTags: async () => {
+          owner.abort();
+          return { nodeId: 9, libraryId: 3, parentId: 10, tagIds: [3], affectedParentIds: [10], dryRun: false };
+        },
+      });
+      // A cancelled execution settles as soon as the renderer sends the committed receipt.
+      expect(outcome.committed).toBe(true);
+      expect(() => broker.completeRendererExecution(77, { ...identity, result: outcome.result })).toThrow('不存在或已经失效');
+      expect(await result).toMatchObject({ result: { ok: true, data: { results: [
+        { index: 0, status: 'committed', nodeId: 9 }, { index: 1, status: 'cancelled' },
+      ] } } });
+      expect(receipt).toHaveBeenCalledOnce();
+      expect(verifyAccess.mock.calls.map(args => args[0])).toEqual([undefined, 0]);
+      expect(input.onProgress).toHaveBeenCalledOnce();
+    } finally {
+      owner.abort();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 function computerCommitReceipt(state: 'dispatched' | 'unknown', operation = 'computer.click'): AgentToolResult {
   return { ok: state === 'dispatched', message: state === 'dispatched' ? '已发送点击' : '请先观察，勿重复点击',
     data: { operation, operationId: '83fc584b-037d-4c82-8883-a609846ea0d4', dispatchState: state,

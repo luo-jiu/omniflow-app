@@ -4,6 +4,10 @@ import { STAGED_FILE_NAME_MAX_BYTES } from '../../stagedFilePolicy';
 import {
   AGENT_MEDIA_EXTRACT_AUDIO_PREPARED_ACTION_KIND,
   AGENT_MEDIA_EXTRACT_AUDIO_PREPARED_ACTION_VERSION,
+  AGENT_AUDIO_OUTPUT_FORMATS,
+  DEFAULT_AGENT_AUDIO_OUTPUT_FORMAT,
+  isAgentAudioOutputFormat,
+  type AgentMediaExtractAudioOutputFormat,
   type AgentMediaExtractAudioPreparedActionPublicV1,
   type AgentPreparedActionPublic,
 } from '../../../../src/shared/agent/agent.types';
@@ -18,8 +22,8 @@ import { normalizeAgentLibraryNode, type AgentLibraryNode } from '../../../../sr
 import { sanitizeAgentSensitiveText } from '../agent-sensitive-data';
 import { buildAgentMediaFileName, resolveAgentMediaNode } from './media-tool-node';
 
-export const AGENT_AUDIO_OUTPUT_FORMATS = ['m4a', 'mp3', 'wav'] as const;
-export type AgentAudioOutputFormat = typeof AGENT_AUDIO_OUTPUT_FORMATS[number];
+export { AGENT_AUDIO_OUTPUT_FORMATS };
+export type AgentAudioOutputFormat = AgentMediaExtractAudioOutputFormat;
 
 const FORMAT_LABELS: Record<AgentAudioOutputFormat, string> = {
   m4a: 'M4A（AAC 192 kb/s）',
@@ -30,14 +34,14 @@ const INVALID_FILE_NAME_CHARACTER = /[<>:"/\\|?*]/u;
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 export function normalizeAgentAudioOutputFormat(input: unknown): AgentAudioOutputFormat {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'm4a';
-  const format = String((input as Record<string, unknown>).format || 'm4a')
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return DEFAULT_AGENT_AUDIO_OUTPUT_FORMAT;
+  const format = String((input as Record<string, unknown>).format || DEFAULT_AGENT_AUDIO_OUTPUT_FORMAT)
     .trim()
     .toLowerCase();
-  if (!AGENT_AUDIO_OUTPUT_FORMATS.includes(format as AgentAudioOutputFormat)) {
+  if (!isAgentAudioOutputFormat(format)) {
     throw new Error('音频格式只支持 m4a、mp3 或 wav');
   }
-  return format as AgentAudioOutputFormat;
+  return format;
 }
 
 export function deriveAgentAudioOutputFileName(
@@ -264,8 +268,8 @@ export const mediaExtractAudioTool: AgentTool = {
       destination: { enum: ['library', 'local'], type: 'string', description: '默认 library；local 使用本机 Save As。内部优先是默认偏好，不限制为满足任务选择其他目标。' },
       fileName: { type: 'string', minLength: 1, maxLength: 240, description: '可选输出文件名，扩展名必须匹配 format。' },
       format: {
-        default: 'm4a',
-        description: '输出音频格式，默认 m4a。',
+        default: DEFAULT_AGENT_AUDIO_OUTPUT_FORMAT,
+        description: `输出音频格式，默认 ${DEFAULT_AGENT_AUDIO_OUTPUT_FORMAT}。`,
         enum: [...AGENT_AUDIO_OUTPUT_FORMATS],
         type: 'string',
       },

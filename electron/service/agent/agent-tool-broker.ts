@@ -12,6 +12,7 @@ import type {
   AgentPerceptionSnapshot,
   AgentToolExecutionCompletion,
   AgentToolExecutionCommit,
+  AgentToolAccessCheck,
   AgentToolExecutionProgressRequest,
   AgentToolExecutionRequest,
   AgentToolProgress,
@@ -64,7 +65,7 @@ interface AgentToolBrokerOptions {
 interface PrepareRendererExecutionInput {
   /** Main-only opt-in for a trusted file replacement's bounded no-op settlement. */
   fileNoopSettlement?: { expectedRevision: string };
-  verifyAccess?: () => Promise<void>;
+  verifyAccess?: (batchIndex?: number) => Promise<void>;
   appContext: AgentAppContext;
   executionInput: unknown;
   ownerScope: AgentOwnerScope;
@@ -79,7 +80,7 @@ interface PrepareRendererExecutionInput {
 }
 
 interface PendingRendererExecution {
-  verifyAccess?: () => Promise<void>;
+  verifyAccess?: (batchIndex?: number) => Promise<void>;
   beginCriticalSettlement: () => void;
   cancel: () => void;
   claimedCapabilities: Set<string>;
@@ -598,13 +599,15 @@ export function createAgentToolBroker(options: AgentToolBrokerOptions = {}) {
     return true;
   }
 
-  async function verifyRendererAccess(ownerWebContentsId: number, input: Omit<AgentToolExecutionCommit, 'result'>): Promise<boolean> {
+  async function verifyRendererAccess(ownerWebContentsId: number, input: AgentToolAccessCheck): Promise<boolean> {
     const pending = pendingExecutions.get(input.executionId);
     if (!pending || pending.ownerWebContentsId !== ownerWebContentsId || pending.libraryId !== input.libraryId
       || pending.runId !== input.runId || pending.sessionId !== input.sessionId
       || !sameOwnerScope(pending.ownerScope, normalizeAgentOwnerScope(input.ownerScope))) throw new Error('文件访问校验请求已失效');
     pending.signal.throwIfAborted();
-    await pending.verifyAccess?.();
+    if (input.batchIndex !== undefined && (pending.toolName !== 'library.batch'
+      || !Number.isSafeInteger(input.batchIndex) || input.batchIndex < 0)) throw new Error('批量操作索引无效');
+    await pending.verifyAccess?.(input.batchIndex);
     pending.signal.throwIfAborted();
     return true;
   }

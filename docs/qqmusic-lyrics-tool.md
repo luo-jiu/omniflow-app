@@ -17,7 +17,7 @@ renderer 搜索
   -> smart-lyric 内存解密
   -> renderer timed-text 逐字预览
   -> createStagedTextFile
-  -> /v1/directory/upload (auto_rename)
+  -> uploadLocalPathAndCreateNode → runDirectUpload (auto_rename)
   -> MinIO
   -> cleanupStagedTextFile
 ```

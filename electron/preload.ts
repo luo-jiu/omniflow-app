@@ -3,15 +3,14 @@ import {
 } from '../src/shared/browser-address-popup'
 import type { HlsPreviewRead } from './service/embedded-browser/contracts/hls-preview'
 // 渲染进程中的Bridge API
-import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import { ipcRenderer, contextBridge as electronContextBridge, webUtils } from 'electron'
 import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../src/shared/desktop-upload'
 import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps,
   type PickerActionAttempt, type PickerActionRequest, type PickerActionResponse } from '../src/shared/browser-library-picker'
 import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
 import { BROWSER_PAGE_TAB, type BrowserPageTabEvent } from '../src/shared/browser-page-tab'
 import { RECEIVE_MEDIA_HUB_ACTION, SEND_MEDIA_HUB_ACTION, type MediaHubActionRequest } from '../src/shared/media-hub-overlay';
-import type { LibraryAccessLockBridge } from '../src/shared/library-access-lock'
-import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge, type NativeDirectoryMenuBridge } from '../src/shared/directory-menu'
+import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge } from '../src/shared/directory-menu'
 import {
   DISPATCH_UPLOAD_PROVIDER_CHECK,
   REPLY_UPLOAD_PROVIDER_CHECK,
@@ -77,6 +76,7 @@ import type {
   AgentToolApprovalDecisionResult,
   AgentToolExecutionCompletion,
   AgentToolExecutionCommit,
+  AgentToolAccessCheck,
   AgentToolExecutionProgressRequest,
   AgentToolPrepareCompletion,
 } from '@/shared/agent/agent.types'
@@ -97,11 +97,18 @@ import type {
 } from '@/shared/qqmusic-lyrics/qqmusic-lyrics.types'
 
 import {
-  WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE, WORKSPACE_WINDOW_STACK, type WorkspaceWindowLayer, type WorkspaceTabWindowBridge, type WorkspaceWindowCloseReason,
+  WORKSPACE_WINDOW_CLOSED, WORKSPACE_WINDOW_CONTROL, WORKSPACE_WINDOW_PREPARE, WORKSPACE_WINDOW_STACK, type WorkspaceWindowLayer, type WorkspaceWindowCloseReason,
 } from '../src/shared/workspace-tab-window'
 
-import { FILE_TRANSFER, type WorkspaceFileTransferBridge, type TransferEvent } from '../src/shared/workspace-file-transfer'
+import { FILE_TRANSFER, type TransferEvent } from '../src/shared/workspace-file-transfer'
 import { isSystemMemoryLow, privateMemoryBytes } from './system-memory'
+
+// Electron 的 API 接受任意对象。按 Window 声明校验每个桥的注册名和实现。
+type BridgeName = Extract<keyof Window, `electron${string}` | 'ipcRenderer'>
+const contextBridge: {
+  exposeInMainWorld<Name extends BridgeName>(name: Name, api: NonNullable<Window[Name]>): void
+} = electronContextBridge
+
 contextBridge.exposeInMainWorld('electronWorkspaceFileTransfer', {
   rail: value => ipcRenderer.send(FILE_TRANSFER + ':rail', value),
   preview: value => ipcRenderer.invoke(FILE_TRANSFER + ':preview', value),
@@ -113,7 +120,7 @@ contextBridge.exposeInMainWorld('electronWorkspaceFileTransfer', {
     ipcRenderer.on(FILE_TRANSFER, receive)
     return () => { ipcRenderer.off(FILE_TRANSFER, receive) }
   },
-} satisfies WorkspaceFileTransferBridge)
+})
 
 contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
   isSystemMemoryLow,
@@ -136,9 +143,8 @@ contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
     ipcRenderer.on(WORKSPACE_WINDOW_CLOSED, callback)
     return () => { ipcRenderer.off(WORKSPACE_WINDOW_CLOSED, callback) }
   },
-} satisfies WorkspaceTabWindowBridge)
+})
 
-// --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
   on(...args: Parameters<typeof ipcRenderer.on>) {
     const [channel, listener] = args
@@ -159,9 +165,6 @@ contextBridge.exposeInMainWorld('ipcRenderer', {
     }
     return ipcRenderer.invoke(channel, ...omit)
   },
-
-  // You can expose other APTs you need here.
-  // ...
 })
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -487,7 +490,7 @@ contextBridge.exposeInMainWorld('electronAgent', {
   ),
   listGroups: (ownerScope: AgentOwnerScope, libraryId: number): Promise<AgentSessionDirectorySummary> =>
     ipcRenderer.invoke('agent:group:list', { ownerScope, libraryId }),
-  verifyToolAccess: (input: Omit<AgentToolExecutionCommit, 'result'>): Promise<boolean> =>
+  verifyToolAccess: (input: AgentToolAccessCheck): Promise<boolean> =>
     ipcRenderer.invoke('agent:tool:access-check', input),
   saveGroup: (ownerScope: AgentOwnerScope, libraryId: number, group: AgentSessionGroupInput): Promise<AgentSessionGroup> =>
     ipcRenderer.invoke('agent:group:save', { ownerScope, libraryId, group }),
@@ -587,7 +590,7 @@ if (process.platform === 'darwin') {
   contextBridge.exposeInMainWorld('electronDirectoryMenu', {
     open: request => ipcRenderer.invoke(DIRECTORY_MENU_OPEN_CHANNEL, request),
     cancel: requestId => ipcRenderer.invoke(DIRECTORY_MENU_CANCEL_CHANNEL, requestId),
-  } satisfies NativeDirectoryMenuBridge);
+  });
 }
 
 contextBridge.exposeInMainWorld('electronLibraryAccess', {
@@ -608,7 +611,7 @@ contextBridge.exposeInMainWorld('electronLibraryAccess', {
     ipcRenderer.on('library-access:relock', receive);
     return () => ipcRenderer.removeListener('library-access:relock', receive);
   },
-} satisfies LibraryAccessLockBridge);
+});
 
 contextBridge.exposeInMainWorld('electronOverlay', {
   onMediaHubAction: (listener: (request: MediaHubActionRequest) => void) => {
@@ -987,19 +990,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     suggestedFileName?: string;
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:download-hls', tabId, payload),
-  startHlsRecording: (tabId: string, payload: {
-      audioRenditionUrl?: string;
-    ffmpegPath?: string;
-    manifestUrl: string;
-    manualKeyBase64?: string;
-    outputDirectoryPath?: string;
-    resourceId: string;
-    requestId: string;
-    segmentQuery?: string;
-    suggestedFileName?: string;
-    suggestedThreadCount?: number;
-    useSystemSaveDialog?: boolean;
-  }) => ipcRenderer.invoke('embedded-browser:resource:start-hls-recording', tabId, payload),
+  startHlsRecording: (tabId, payload) => ipcRenderer.invoke('embedded-browser:resource:start-hls-recording', tabId, payload),
   stopHlsRecording: (tabId: string, payload: {
     requestId?: string;
   }) => ipcRenderer.invoke('embedded-browser:resource:stop-hls-recording', tabId, payload),
@@ -1249,7 +1240,7 @@ contextBridge.exposeInMainWorld('electronPluginCommands', {
     return () => ipcRenderer.removeListener('plugin-commands:file-authority:requested', wrapped);
   },
   completeFileAuthority: (input: AgentFileAuthorityCompletionV1) => ipcRenderer.invoke('plugin-commands:file-authority:complete', input),
-} satisfies import('../src/shared/plugins/manual-command.types').PluginCommandsBridge);
+});
 
 
 contextBridge.exposeInMainWorld('electronPluginWorkspace', {
@@ -1264,4 +1255,4 @@ contextBridge.exposeInMainWorld('electronPluginWorkspace', {
     ipcRenderer.on('plugin-workspace:event', handler);
     return () => ipcRenderer.removeListener('plugin-workspace:event', handler);
   },
-} satisfies import('../src/shared/plugins/workspace.types').PluginWorkspaceBridge);
+});

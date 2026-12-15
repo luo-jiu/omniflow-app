@@ -242,6 +242,26 @@ function finishToolCollapse(renderer: TestRenderer.ReactTestRenderer, propertyNa
     .props.onTransitionEnd?.({ currentTarget: target, target, propertyName }));
 }
 
+describe('localized library tool receipts', () => {
+  it('keeps the expanded diagnostic in sync with locale without rewriting the original failure', () => {
+    const activity: AgentToolActivitySnapshot = {
+      ...shellActivity(), status: 'failed', preparation: undefined, toolMetadata: undefined,
+      call: { id: 'query', name: 'library.document.query', input: {} },
+      result: { ok: false, message: 'engine-diagnostic', data: { documentIssue: 'agent.document.sheetMissing' } },
+    };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(<I18nProvider locale="zh-CN">{cardElement(activity)}</I18nProvider>); });
+    act(() => renderer.root.findByProps({ 'aria-label': '展开工具详情' }).props.onClick());
+    expect(textContent(renderer.root)).toContain('工作表不存在');
+    act(() => renderer.update(<I18nProvider locale="en-US">{cardElement(activity)}</I18nProvider>));
+    expect(textContent(renderer.root)).toContain('Query worksheet');
+    expect(textContent(renderer.root)).toContain('Worksheet not found.');
+    expect(textContent(renderer.root)).not.toContain('engine-diagnostic');
+    expect(activity.result?.message).toBe('engine-diagnostic');
+    act(() => renderer.unmount());
+  });
+});
+
 describe('AgentToolActivityCard computer presentation', () => {
   it('retains AX and controls through the closing transition and releases them only after the height settles', () => {
     const renderer = renderCard(axControlsActivity());

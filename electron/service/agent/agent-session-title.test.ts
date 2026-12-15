@@ -29,6 +29,10 @@ describe('Agent session titles', () => {
       model: 'model', profileId: 'profile', maxOutputTokens: 256,
       messages: [{ role: 'user', content: JSON.stringify({ question: '整理文件夹', answer: '已完成整理。' }) }],
     }), expect.any(Function), connection, signal, { maxContentCharacters: 512 });
-    expect(vi.mocked(streamAIServiceProfile).mock.calls[0][0]).not.toHaveProperty('tools');
+    const input = vi.mocked(streamAIServiceProfile).mock.calls[0][0];
+    expect(input).not.toHaveProperty('tools');
+    const limit = Number(input.systemPrompt.match(/最多(\d+)个字符/u)?.[1]);
+    expect(limit).toBe(40);
+    expect(normalizeGeneratedSessionTitle('📚'.repeat(limit + 1))).toBe('📚'.repeat(limit));
   });
 });

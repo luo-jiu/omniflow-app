@@ -101,27 +101,16 @@ Store 的 `create(fileName, owner, {maxBytes})` 可由 main 收窄本次产物�
 
 存储配置页和 `fetchProviders()` 需要透传 provider 的 `publicEndpoint` 字段。该字段用于后端生成前端 / Electron 可直接访问的 MinIO 预签名 URL，不进入 `UploadTaskInput`，上传任务仍只传 `storageProvider` alias。
 
-已验证：
-- `src/features/file-explorer/hooks/useResourceImportToLibrary.ts:62`
-- `src/features/embedded-browser/hooks/useEmbeddedBrowserDownloadImport.ts:87`
-- `src/features/auto-import/runner.ts:61`
-- `src/features/file-explorer/hooks/useDirectoryUpload.ts:144`
+调用入口见[资源导入](../src/features/embedded-browser/resources/hooks/useResourceImportToLibrary.ts)、[下载导入](../src/features/embedded-browser/downloads/hooks/useEmbeddedBrowserDownloadImport.ts)、[自动导入](../src/features/file-explorer/auto-import/runner.ts)和[目录上传](../src/features/file-explorer/components/directory-tree/hooks/useDirectoryUpload.ts)。
 
 ## 8. 文本另存为 / 字幕保存的特例
 
-文本编辑器“另存为”和字幕保存通过 `uploadLocalPathAndCreateNode` 走直传，但**不进 UploadManager 队列**，避免在上传中心 UI 出现“1 个文件正在上传”的体验干扰。它们直接调 `runDirectUpload`，不发 `UploadManagerEvent`。
+文本编辑器“另存为”、字幕和 [QQ 音乐歌词保存](../src/features/tool-workspace/qqmusic-lyrics.service.ts)通过 `uploadLocalPathAndCreateNode` 走直传，但**不进 UploadManager 队列**，避免在上传中心 UI 出现“1 个文件正在上传”的体验干扰。它们直接调 `runDirectUpload`，不发 `UploadManagerEvent`。
 
 `conflictPolicy='auto_rename'` 在 `runDirectUpload({ conflictPolicy })` 中透传到 `complete` 阶段。
 
-## 9. 已删除的旧前端链路
+## 9. 旧调用迁移
 
-| 删除 | 替代 |
-|---|---|
-| `src/modules/upload-center/services/upload-progress.api.ts` | `upload-session.api.ts` |
-| `src/features/file-explorer/services/file.api.ts::uploadAndCreateNode` | `runDirectUpload` |
-| `src/service/request/ipcRequest.ts::createIpcUploadTask` | 渲染进程不再持有上传字节流 |
-| `src/utils/uploadManager.ts::pollUploadProgress` 等轮询路径 | 直传字节进度由主进程 push |
-| `src/shared/upload-limits.ts` | 直传无 SDK 4 路 buffer 误差，限额由后端 init 校验 |
-| `electron/ipc/http.ts::http:upload`（chunked proxy） | `http:upload:presigned-put` |
+上传会话走 [upload-session.api.ts](../src/modules/upload-center/services/upload-session.api.ts)。原上传任务与节点创建改用 [runDirectUpload](../src/modules/upload-center/services/upload-direct.ts)，限额在 init 校验。主进程用 `http:upload:presigned-put` 直传并推送进度，渲染进程不再代理字节或轮询进度。
 
 `http:upload:formdata` 保留：仅服务于头像这类小文件、走后端 `POST /api/v1/files/upload` 代理保存。

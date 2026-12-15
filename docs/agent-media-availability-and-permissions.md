@@ -6,7 +6,7 @@
 
 默认优先在当前资料库内完成任务。这是提示词中的选择偏好，不是禁止本机操作的运行时规则；内部工具不适合、能力缺失或本机方案更合理时，Agent 可以选择已有 Shell 和文件桥，并说明选择原因。原有 Schema、owner、文件身份、Shell Policy 和执行凭据校验继续生效。
 
-`media-extract-audio@2.0.0` Skill 激活后在同一 Run 的下一次 Provider 调用中继续，不要求用户再发“开始”。Skill 声明 `shell.run / file.stage / file.publish / file.upload` 为可选备选工具；它们由宿主初始化延迟注册。内置 Skill 注册器只对这四个已知名字允许延迟声明，其他未知工具仍拒绝。Run 快照中缺失的可选工具使 Skill 降级而非使整个 Run 初始化失败。`requiredTools / optionalTools` 只描述流程依赖；Skill 定义与激活 envelope 已移除 `toolAllowlist`，激活前后保留同一份经环境和模型过滤的 Run 有效 Tool 集合，模型可继续组合删除、改名等已有能力。Skill 仍不能取得未注册或已过滤的 Tool，未知 active Skill 也不会回退放行。
+[音频提取 Skill](../electron/service/agent/skills/agent-skill-catalog.ts) 激活后在同一 Run 的下一次 Provider 调用中继续，不要求用户再发“开始”。Skill 声明 `shell.run / file.stage / file.publish / file.upload` 为可选备选工具；它们由宿主初始化延迟注册。内置 Skill 注册器只对这四个已知名字允许延迟声明，其他未知工具仍拒绝。Run 快照中缺失的可选工具使 Skill 降级而非使整个 Run 初始化失败。`requiredTools / optionalTools` 只描述流程依赖；Skill 定义与激活 envelope 已移除 `toolAllowlist`，激活前后保留同一份经环境和模型过滤的 Run 有效 Tool 集合，模型可继续组合删除、改名等已有能力。Skill 仍不能取得未注册或已过滤的 Tool，未知 active Skill 也不会回退放行。
 
 音频流程把 `file.delete` 声明为可选依赖：只有用户明确要求删除资料库源文件，且提取成功、输出保存已核对后，才调用它将源文件移入回收站；未要求删除、提取失败、取消或保存结果未知时保留源文件。此顺序是交给模型的流程指导，不是引擎强制的跨 Tool 前置条件，也不形成提取与删除的原子事务。删除自身继续遵守[内部文件操作](agent-internal-file-actions.md)的范围、审批和提交状态契约。
 

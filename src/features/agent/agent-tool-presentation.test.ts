@@ -1,11 +1,35 @@
 import { describe, expect, it } from 'vitest';
+import { getTranslator } from '@/shared/i18n';
 
-import type { AgentComputerInputPreparedActionPublicV1, AgentToolActivitySnapshot } from '@/shared/agent/agent.types';
+import { AGENT_AUDIO_OUTPUT_FORMATS, type AgentComputerInputPreparedActionPublicV1, type AgentToolActivitySnapshot } from '@/shared/agent/agent.types';
 import {
   buildAgentToolPresentation,
   buildAgentToolSummary,
   getAgentToolNameTitle,
 } from './agent-tool-presentation';
+
+describe('library tool localization', () => {
+  it('reports totals, committed and unknown items without claiming the entire batch succeeded', () => {
+    const activity = completedActivity('library.batch', {
+      results: ['committed', 'commit_unknown', 'cancelled'].map((status, index) => ({ index, status })),
+    });
+    expect(buildAgentToolPresentation(activity, 3, getTranslator('en-US'))).toMatchObject([
+      { tone: 'warning', message: '3 total, 1 committed, 1 with unknown status.' },
+    ]);
+    expect(buildAgentToolPresentation(activity, 3, getTranslator('zh-CN'))).toMatchObject([
+      { tone: 'warning', message: '共 3 项，已提交 1 项，提交状态未知 1 项。' },
+    ]);
+  });
+
+  it('keeps unknown diagnostics verbatim and ignores document keys on other tools', () => {
+    for (const [name, documentIssue] of [['library.document.read', 'other.key'], ['file.stat', 'agent.document.sheetMissing']]) {
+      const activity = completedActivity(name, {});
+      activity.status = 'failed';
+      activity.result = { ok: false, message: 'raw diagnostic', data: { documentIssue } };
+      expect(buildAgentToolPresentation(activity, 3, getTranslator('en-US'))).toMatchObject([{ message: 'raw diagnostic' }]);
+    }
+  });
+});
 
 function completedActivity(
   toolName: string,
@@ -735,11 +759,12 @@ describe('Agent Tool presentation registry', () => {
     }]);
   });
 
-  it('creates only a semantic tree action for a persisted library artifact', () => {
+  it.each(AGENT_AUDIO_OUTPUT_FORMATS)('creates only a semantic tree action for a persisted %s artifact', format => {
+    const name = `movie-audio.${format}`;
     const blocks = buildAgentToolPresentation(completedActivity('media.extractAudio', {
       createdNodeId: 22,
-      format: 'm4a',
-      name: 'movie-audio.m4a',
+      format,
+      name,
       parentId: 10,
       verified: true,
     }), 3);
@@ -751,7 +776,7 @@ describe('Agent Tool presentation registry', () => {
         libraryId: 3,
         nodeId: 22,
       }],
-      artifact: expect.objectContaining({ kind: 'audio', name: 'movie-audio.m4a', nodeId: 22 }),
+      artifact: expect.objectContaining({ kind: 'audio', name, nodeId: 22 }),
       type: 'artifact',
     })]);
   });

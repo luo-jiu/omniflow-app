@@ -1,3 +1,4 @@
+import { BUILT_IN_SKILL_ACTIVATION_TOKENS } from './agent-skill.types';
 import { agentToolRegistry } from '../agent-tool-registry';
 import { estimateAgentTextTokens } from '../agent-context-projection';
 import { createAgentSkillRegistry } from './agent-skill-registry';
@@ -19,7 +20,7 @@ const DEFERRED_HOST_TOOLS = new Set(['shell.run', 'file.stage', 'file.publish', 
  */
 export const builtInAgentSkillRegistry = createAgentSkillRegistry({
   estimateTokens: estimateAgentTextTokens,
-  maxActivationTokens: 10_000,
+  maxActivationTokens: BUILT_IN_SKILL_ACTIVATION_TOKENS,
   toolExists: toolName => {
     const tool = agentToolRegistry.get(toolName);
     return tool ? tool.kind === 'business' : DEFERRED_HOST_TOOLS.has(toolName);

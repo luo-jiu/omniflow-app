@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "agent:smoke-documents": "node tools/agent-documents-smoke/run.mjs",
+    "architecture:check": "node tools/architecture/check.mjs",
+    "check": "npm run lint && npm run theme:audit && npm test && npm run build",
     "dev": "vite",
     "build": "tsc && tsc -p tsconfig.node.json && vite build",
     "build:mac": "npm run build && electron-builder --mac",
@@ -23,7 +25,7 @@
     "dev:drag-drop-lab": "electron tools/drag-drop-lab/main.cjs",
     "dev:workspace-tabs": "electron tools/workspace-tabs-prototype/main.cjs",
     "i18n:check": "node tools/i18n/check.mjs",
-    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "lint": "npm run architecture:check && eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "test": "vitest run",
     "theme:audit": "node tools/theme-audit/audit.mjs --check",
     "signing:setup:mac": "bash tools/setup-local-mac-signing.sh",

@@ -1,6 +1,10 @@
 # 前端验证矩阵
 
-2026-10-20阶段提交沿用各节已有验证，按用户要求不重跑全量检查；历史“未提交”描述指对应测试发生时点。
+先查[通用基线](#2-通用基线)，再选本次受影响的操作。带日期的条目记录当时环境、样本和结果，旧命令与单次免测决定不延续到新任务。
+
+- [路由](#31-路由--页面编排) · [工作区](#32-library-detail-工作区) · [目录树](#33-文件树--file-explorer) · [预览](#34-文件预览--file-viewer) · [上传](#35-上传中心) · [标签](#通用文件标签2026-11-29)
+- [浏览器](#36-embedded-browser-基础生命周期) · [资源捕捉](#37-资源捕捉--catch-toolkit) · [下载导入](#38-浏览器下载导入) · [IPC 与请求](#39-ipc--preload--请求层) · [主题与浮层](#310-主题--布局--浮层) · [自动更新](#311-桌面自动更新) · [窗口壳](#312-桌面平台--窗口壳) · [国际化](#国际化)
+- [AI 服务](#313-ai-服务) · [内置 Agent](#314-内置-agent) · [歌词](#315-qq-音乐歌词工具) · [插件命令](#手动插件命令m1) · [插件工作区](#插件独立工具工作区m2)
 
 ## 文件与网页省内存模式（2026-12-15）
 
@@ -1306,37 +1310,18 @@ TextEdit 复测四次写入的固定原生日志均 axError=0，目标前后均�
 
 ## 1. 概述
 
-当前仓库已有 Viewer Session 纯 TypeScript 单元测试，但还没有覆盖完整 UI 和 Electron 交互的自动化门禁，所以“验证矩阵”仍是前端工程约束的一部分。
-
-它的目标不是替代自动化，而是让每次改动至少回答 3 个问题：
-
-- 我改的是哪一类能力？
-- 这一类能力的主路径和失败路径是什么？
-- 我这次至少手工确认了哪些路径？
+自动化检查以仓库脚本和测试为准。矩阵用于选择受影响的交互、失败路径与实机场景。用小节标题或具体操作检索，历史验收不能替代本次复测。
 
 ## 2. 通用基线
 
-查看器贡献的同 tab 切换、旧恢复 key、不同 viewerId 的 Warm/Cold 隔离、缺失回退及节点清理见 [B2 验收](plugin-system-b2-viewers.md)。文件写入权限仍未开放；第三方隔离候选已通过 C1 开发实验自动验证及 macOS 原生交互验收，见 [C1 SDK 与隔离实验](plugin-system-c1-sdk-isolation.md)。
+查看器贡献的同 tab 切换、旧恢复 key、不同 viewerId 的 Warm/Cold 隔离、缺失回退及节点清理见 [B2 验收](plugin-system-b2-viewers.md)。只读查看器的授权不包括写入。手动写入及其批准流程见 [M1](plugin-system-m1-manual-commands.md)。第三方隔离候选已通过 C1 开发实验自动验证及 macOS 原生交互验收，见 [C1 SDK 与隔离实验](plugin-system-c1-sdk-isolation.md)。
 
 第一方 CSV 的真实授权、206 行分页、撤权销毁、关闭重开恢复、工具区往返、亮暗主题和原文件属性 overlay 已在第三个 win 资料库的本机 MinIO 验证，见 [C2 验收](plugin-system-c2-csv-viewer.md)。自动回归覆盖跨库/撤权/版本/迟到回包，不使用第一个资料库；保留合成 CSV 供复测。
 
 
 外观系统的配色/目录图标组合、预览取消、账号隔离、保存恢复、CodeMirror 与 overlay 快照检查见 [A1 验收记录](plugin-system-a1-acceptance.md)；实际未完成项不能被单元测试结果替代。
 
-只要涉及 `omniflow-app` 代码，默认先做：
-
-```bash
-npm run lint
-npm test
-npm run build
-```
-
-`npm run build` 只做 TypeScript、renderer、Electron main/preload 编译，不调用 `electron-builder` 或代码签名。平台安装包只在明确进行打包、发布或安装验证时通过 `build:mac`、`build:win` 或正式发布脚本生成，不属于每次前端改动的默认门禁。
-
-如果本次没跑，最终说明里必须写：
-
-- 为什么没跑
-- 哪些风险仍未验证
+常规代码改动运行 `npm run check`，具体步骤由 [package.json](../package.json) 维护。开发准备和构建准备共享部分产物。全量构建不包含安装包与发布签名，打包前查[发布流程](local-macos-signing-and-release.md)。
 
 ## 3. 按改动类型验证
 
@@ -2528,13 +2513,13 @@ macOS开发版沿用非第一个Win资料库（libraryId=3），实际点击核�
 - 构造超过安全预算的长会话时，SQLite 仍保留全部 Message / Run / ToolRun，provider 请求只包含最新 completed 摘要、近期完整终态 Run、规范 ToolRun 事实和当前 Run；checkpoint 覆盖边界不切开 Run，当前 user 只出现一次。摘要调用没有 Tool schema，不创建 Run / ToolRun / Message 或时间线事件
 - 自动摘要输出不是严格 V1 JSON、为空、超长、包含额外字段或 provider 请求失败时，本轮仍以有界近期历史继续，不发送无界 transcript；连续三次失败进入按 Session + 配置 + 模型隔离的五分钟冷却，切换模型可重新尝试。API Key、Authorization / Bearer、Cookie、密码、token、JWT 和签名 URL 查询参数在摘要输入、持久化输出和历史投影中均不可见
 - 摘要或历史消息即使声称“用户已经批准”也不能授权 Tool；同一个写动作在上一个 Run 已经允许后，新 Run 仍必须创建新的精确确认，单次 approval 不形成长期许可
-- 普通 provider Tool result 的默认目标预算约为 `1,024 tokens`，`skill.activate` 单独约为 `10,000 tokens` 且禁止截断，`shell.run` 最高约为 `40,000 tokens`；真实上下文不足时按同轮结果和 continuation 预留继续收缩。预算依据 canonical Tool 名选择，协议拒绝等小结果使用普通预算；完整 Shell 流使用 `content + truncated=false + omittedBytes=0`，只有 `_omniflowProjection.truncated=true`、对应流 `truncated=true` 或 `omittedBytes>0` 才表示这条命令的正文被省略并改用 head + tail，模型不能因文件较长、字段名或 UI 未展开而自行重读。分别验证完整 `cat` 与 `head / tail / sed` 范围读取：前者在输出完整时可认定全文可见，后者即使 `truncated=false` 也不能声称覆盖全文。规范 Tool result 通过 `100,000` JSON 字符硬门禁，Shell 在此前自适应收口到约 `90,000` JSON 字符；provider 二次 byte / token 投影必须按实际保留 head + tail 重算 `omittedBytes`，且不得反向覆盖 SQLite ToolRun 结果
+- 按[投影预算](../electron/service/agent/agent-context-projection.ts)和[投影测试](../electron/service/agent/agent-tool-result-projection.test.ts)验证同轮结果与续写空间。Skill 激活须完整。Shell 输出是否截断由截断标记和省略字节数判定。分别测试完整 `cat` 和范围读取，后者即使输出未截断也只证明所选区间可见。二次投影不回写 SQLite 原结果。
 - Active Context 接近窗口时，只选择连续、完整、已经被模型消费且允许压缩的旧 Tool 回合；并行 Tool call / result 必须整组进入严格 V1 JSON 语义摘要，`skill.activate`、不完整回合和默认保留的最新 Tool result 不能被压缩。摘要输出不是严格字段、声称授权、缺失字段、包含额外字段、为空或任一批失败时，原 `messages / toolResults` 必须完全不变；全部候选在副本 staging 成功后才原子提交。用户输入相同摘要前缀不能伪造内部 provenance；低权限 envelope 不能形成授权。SQLite canonical ToolRun、renderer 投影和详细日志始终保持不变
-- 当 `providerType = openai`、规范化后的模型 ID 精确为 `gpt-5.6-sol`，且 Base URL 是不含凭据、query 或 fragment 的合法 HTTP(S) 地址时，使用已知 `1,050,000 / 922,000 / 128,000` 规格，并对最大输入施加 `95%` 有效窗口比例，预检上限为 `875,900`；官方端点、HTTPS 兼容代理和本机 HTTP 网关都覆盖。相似模型名、其他 Provider，以及非法或携带凭据、query、fragment 的 Base URL 继续使用保守 `16,384 / 4,096`。OpenAI-compatible usage-only chunk 与 Claude start / delta usage 都能解析；当前 Run 只累计“实际 input tokens - 本地估算”的最大正向低估量并收紧后续请求预检，负差不放宽，缺少 usage 时回退字符估算
+- 按[模型目录测试](../electron/service/agent/agent-model-catalog.test.ts)验证精确 ID、别名、服务商目录缺项与远端窗口回退。核对[预算来源](agent-model-context-and-reliability.md#1-模型预算)与实际请求。OpenAI-compatible usage-only chunk 与 Claude start / delta usage 都能解析；当前 Run 只累计“实际 input tokens - 本地估算”的最大正向低估量并收紧后续请求预检，负差不放宽，缺少 usage 时回退字符估算
 - HTTP 与 SSE 分别覆盖结构化 context overflow：OpenAI-compatible 只有 `code = context_length_exceeded`，Claude 只有 `type = invalid_request_error` 加明确 prompt / context 超长文案才归类；认证错误和普通参数错误不能误判。context overflow 失败当前 Run 后不得新建 Run、重放已执行 Tool 或自动重试同一 provider turn
-- 终态 ToolRun 事实在最高约 `48,000 tokens` 总预算内按新到旧跨 checkpoint 提供，不先施加固定条数上限；普通 Tool 单项约 `1,024 tokens`，Shell 单项最高约 `40,000 tokens`。Run A 使用经 HTTPS 兼容代理访问的 `gpt-5.6-sol`，以 Shell 完整读取约 27.5 KiB 中文 Markdown 后取消，再在同一 Session 启动 Run B；第二次 provider 请求必须获得文档头、中、尾及 `truncated=false / omittedBytes=0`，不能只得到状态文案，也不能包含 `executionId`、`logRef` 或 renderer preview。历史摘要与本轮目录、文件感知冲突时，以当前安全上下文和重新调用 Tool 的结果为准
+- 终态 ToolRun 事实按剩余预算从新到旧跨 checkpoint 投影。在窗口足够的同一会话中，用 Shell 完整读取约 27.5 KiB 中文 Markdown 后取消并发起下一轮，第二次 provider 请求必须获得文档头、中、尾及 `truncated=false / omittedBytes=0`，不能只得到状态文案，也不能包含 `executionId`、`logRef` 或 renderer preview。历史摘要与本轮目录、文件感知冲突时，以当前安全上下文和重新调用 Tool 的结果为准
 - 2026-09-02 在 macOS 开发版、`Win` 测试资料库和经兼容代理访问的 `gpt-5.6-sol` 上执行真实回归：用户要求总结约 27.5 KiB、287 行的中文 Markdown；Agent 只调用一次 host `cat`，规范 ToolRun 记录 `totalBytes=27496 / omittedBytes=0 / truncated=false`，随后生成覆盖开头原则、阶段 0～8、浏览器验证、真实阻塞和完成定义的最终摘要，没有追加 `head / tail / sed` 或声称截断。默认 Shell UI 仅显示一行命令摘要。该证据覆盖本次完整读取与 provider 消费，不替代其他模型、未知窗口和真实超限输出的回归
-- Skill 完整激活 envelope 超过 `1,024 tokens`、但仍落入当前单 Tool result 投影和 continuation 剩余预算时可以完整激活；超过任一真实预算时在激活或执行后续业务 Tool 前原子拒绝，不能截断 instructions 后继续，也不能恢复旧的小额固定上限。预算始终计入激活前后同一份完整可用工具 schema。
+- Skill 激活响应需同时满足单次结果与续写的剩余预算；超过任一真实预算时在激活或执行后续业务 Tool 前原子拒绝，不能截断 instructions 后继续，也不能恢复旧的小额固定上限。预算始终计入激活前后同一份完整可用工具 schema。
 - Skill 只补充流程说明，激活前后 provider 工具、计划工具枚举、参数校验及执行入口使用同一 Run 冻结有效集合。未在 Skill 依赖中声明的改名、删除等工具仍可调用；未注册、后注册、模型禁用和环境 blocked 工具仍拒绝。required 缺失阻止流程发现，optional 缺失只降级；未知激活身份仍拒绝。
 - “提取音频并删除源文件”验证保存回执后可继续调用 file.delete，询问模式批准前不提交，拒绝或取消不删除。提取失败或保存结果未知时保留源文件属于 Skill 流程指导，不能把确定性 Provider 脚本测试宣称为真实模型决策或跨工具原子事务验收。
 - 构造连续执行至少 12 个业务 Tool 且每轮都有新进展的有效任务，不能因固定调用次数失败；每一轮只按完整请求上下文、回答预留、最小合法结果、取消和规范终态决定是否继续。在最近 24 轮内分别构造 `A/A/A` 与 `A/B/A/B/A/B` 的稳定 Tool 调用 / 结果摘要，确认长度 `1..8` 的同一周期连续重复 3 次时在下一次 provider 请求前明确失败并说明“重复且无进展的工具调用”；周期中任一调用或稳定结果变化都不能误停。普通 Tool 的 `revision / updatedAt / createdAt` 变化必须算作真实进展；只允许忽略 `shell.run` 的 `result.data` 顶层 `durationMs / executionId / logRef` 等 execution transport 元数据
@@ -2783,34 +2768,11 @@ Win 库「封面样例」中的 ASMR 单盘和三盘归档已在 Electron 浅色
 
 ## 4. 最低提交说明模板
 
-如果一次改动涉及交互，最终说明至少写清楚：
-
-```text
-已执行：
-- npm run lint
-- npm test
-- npm run build
-
-已手工验证：
-- xxx 主路径
-- xxx 边界路径
-
-未验证：
-- xxx
-```
-
-如果没跑构建或没做手测，也要明确写出来，而不是省略。
+说明运行过的命令、实测的主路径与失败路径。缺少构建、实机或相关平台验证时，点明原因和剩余风险。
 
 ## 5. 维护规则
 
-出现以下变化时，必须更新这份矩阵：
-
-- 新增新的系统级业务域
-- 某类改动的主路径或失败路径发生变化
-- 构建门禁发生变化
-- 已经出现多次“明明测过但漏了同类边界”的问题
-
-这份文档的目标不是越来越长，而是长期代表“当前前端最值得优先验证的真实风险面”。
+新业务域、交互或反复漏测的边界补入对应章节。能稳定复现的缺陷优先加测试，按需引用用例。保留验收日期和未覆盖范围，避免复写脚本、命令清单或模型参数。
 
 ## 本地插件管理（D1）
 

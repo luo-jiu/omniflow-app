@@ -1,11 +1,98 @@
 import { describe, expect, it } from 'vitest';
 
+import { AGENT_LIBRARY_BATCH_LIMITS } from '../../../src/shared/agent/agent-library-batch';
 import { estimateAgentTextTokens } from './agent-context-projection';
 import {
   MINIMUM_AGENT_PROVIDER_TOOL_RESULT_CONTENT,
   MINIMUM_AGENT_PROVIDER_TOOL_RESULT_TOKENS,
   projectAgentToolResultForProvider,
 } from './agent-tool-result-projection';
+
+describe('library.batch provider receipts', () => {
+  const { maxItems } = AGENT_LIBRARY_BATCH_LIMITS;
+  const operationId = '0c43cd57-7101-4504-ad99-a63349925254';
+  const options = { mode: 'library-batch' } as const;
+  const results = Array.from({ length: maxItems }, (_, index) => ({
+    index, operationId, operation: 'file.move', nodeId: 100 + index,
+    status: index === maxItems - 1 ? 'commit_unknown' : index === maxItems - 2 ? 'conflict' : 'committed',
+    message: index === maxItems - 1 ? '网络中断，请先核对，勿重试' : '批次内单项操作结果',
+  }));
+  const counts = { committed: maxItems - 2, uncommitted: 0, commit_unknown: 1, conflict: 1, skipped: 0, cancelled: 0 };
+  const receipt = {
+    ok: true, data: { mutationCommitState: 'committed', operationId, affectedParentIds: [10, 20], revision: 3, results, counts },
+  };
+
+  it('keeps every index and status including a conflict and an uncertain last write at the normal budget', () => {
+    const projection = projectAgentToolResultForProvider(receipt, 1_024, options);
+    const payload = JSON.parse(projection.content);
+    expect(projection.estimatedTokens).toBe(estimateAgentTextTokens(projection.content));
+    expect(projection.estimatedTokens).toBeLessThanOrEqual(1_024);
+    expect(projection.truncated).toBe(true);
+    expect(payload._omniflowProjection).toMatchObject({ truncated: true, reason: 'provider_context_budget' });
+    expect(payload.data.results).toHaveLength(maxItems);
+    expect(payload.data.results).toMatchObject(results.map(({ index, status }) => ({ index, status })));
+    expect(payload.data).toMatchObject({ counts, operationId, mutationCommitState: 'committed' });
+    for (const { index, status, operation, nodeId } of results.slice(-2)) {
+      expect(payload.data.results[index]).toMatchObject({ index, status, operation, nodeId });
+    }
+  });
+
+  it('keeps every uncertain node identity even when all writes need verification', () => {
+    const unknown = results.map(({ index }) => ({
+      index, operationId, operation: 'node.configure', nodeId: Number.MAX_SAFE_INTEGER - index,
+      status: 'commit_unknown', message: '提交状态未确认，请先核对'.repeat(15),
+    }));
+    const unknownCounts = { ...counts, committed: 0, conflict: 0, commit_unknown: maxItems };
+    const projection = projectAgentToolResultForProvider({
+      ok: true, data: { operationId, mutationCommitState: 'commit_unknown', counts: unknownCounts, results: unknown },
+    }, 1_024, options);
+    const { data } = JSON.parse(projection.content);
+    expect(estimateAgentTextTokens(projection.content)).toBeLessThanOrEqual(1_024);
+    expect(data).toMatchObject({ operationId, mutationCommitState: 'commit_unknown', counts: unknownCounts });
+    expect(data.results).toMatchObject(unknown.map(({ index, nodeId, status }) => ({ index, nodeId, status })));
+  });
+
+  it('retains only sanitized evidence and never invents a missing node ID', () => {
+    const last = { index: maxItems - 1, operation: 'file.copy', status: 'commit_unknown', message: 'apiKey=sk-fixture-secret-value' };
+    const data = { ...receipt.data, results: [...results.slice(0, -1), last] };
+    const projection = projectAgentToolResultForProvider({ ok: true, data }, 1_024, options);
+    const tail = JSON.parse(projection.content).data.results.at(-1);
+    expect(tail).toMatchObject({ index: last.index, operation: last.operation, status: last.status });
+    expect(tail).not.toHaveProperty('nodeId');
+    expect(tail.message).toContain('[REDACTED]');
+    expect(projection.content).not.toContain('sk-fixture-secret-value');
+    expect(last.message).toContain('sk-fixture-secret-value');
+  });
+
+  it('prioritizes unresolved writes in a smaller budget and respects the minimum envelope', () => {
+    const small = projectAgentToolResultForProvider(receipt, 160, options);
+    expect(estimateAgentTextTokens(small.content)).toBeLessThanOrEqual(160);
+    expect(JSON.parse(small.content).data).toMatchObject({
+      operationId, counts, results: results.slice(-2).map(({ index, status, nodeId }) => ({ index, status, nodeId })),
+    });
+    const tighter = projectAgentToolResultForProvider(receipt, 120, options);
+    expect(estimateAgentTextTokens(tighter.content)).toBeLessThanOrEqual(120);
+    expect(JSON.parse(tighter.content).data).toMatchObject({
+      operationId, counts, results: [{ index: maxItems - 1, status: 'commit_unknown', operation: 'file.move' }],
+    });
+    const minimal = projectAgentToolResultForProvider(receipt, MINIMUM_AGENT_PROVIDER_TOOL_RESULT_TOKENS, options);
+    expect(estimateAgentTextTokens(minimal.content)).toBeLessThanOrEqual(MINIMUM_AGENT_PROVIDER_TOOL_RESULT_TOKENS);
+    expect(JSON.parse(minimal.content)).toMatchObject({ ok: true, _omniflowProjection: { truncated: true } });
+    expect(() => projectAgentToolResultForProvider(receipt, 2, options)).toThrow('没有足够的模型上下文预算');
+  });
+
+  it('leaves the complete batch intact when it fits', () => {
+    const full = projectAgentToolResultForProvider(receipt, 10_000, options);
+    expect(full.truncated).toBe(false);
+    expect(JSON.parse(full.content)).toEqual(receipt);
+  });
+
+  it('does not infer action identities from malformed indices', () => {
+    const malformed = { ...receipt, data: { ...receipt.data, results: results.slice(1) } };
+    expect(projectAgentToolResultForProvider(malformed, 1_024, options))
+      .toEqual(projectAgentToolResultForProvider(malformed, 1_024));
+  });
+});
 
 describe('Agent Tool result provider projection', () => {
   it('keeps a complete structured result when it fits', () => {

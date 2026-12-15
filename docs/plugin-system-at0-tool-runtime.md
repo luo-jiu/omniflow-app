@@ -37,7 +37,7 @@ Tool 实例一次调用结束即销毁，不写 Viewer 阅读快照，不共享�
 
 ## 验证与复现
 
-- `node tools/plugin-isolation/build-independent.mjs csv-tool`：仓库外 SDK 打包、离线依赖安装与独立构建；在输出的 sample 目录运行 `npm run package` 得到 ZIP。
+- `node tools/plugin-isolation/build-independent.mjs csv-tool`：仓库外 SDK 打包、离线依赖安装与独立构建；在输出的 sample 目录运行[样例打包脚本](../samples/csv-tool/package.json) `package` 得到 ZIP。
 - `node tools/plugin-isolation/run.mjs --at0`：隔离临时 profile + 合成 UTF-8 CSV，创建两个共享来源路由的宿主。验证真实无可见 Tool 执行、旧 Viewer 同时运行、两类实例撤权、跨实例句柄拒绝、终态来源、取消回收、销毁 Tool 宿主后旧 Viewer RPC 继续可用。
 - 单元测试覆盖清单兼容/Schema 限制、管理授权和目录碰撞、调用能力防伪/一次消费、读取/结果复验、取消/超时/迟到加载、初始化异常、外部销毁和结果预算。
 - 只用合成资源，不使用真实模型、真实资料库或用户现有安装配置。管理页显示 Tool 批准入口与实验状态，真实用户操作验收留到 AT1 接线后进行；当前组件交互由定向测试覆盖。

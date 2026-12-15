@@ -1,19 +1,15 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, TYPE } from '@formatjs/icu-messageformat-parser';
 import ts from 'typescript';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const locales = ['zh-CN', 'en-US'];
-const catalogDir = join(root, 'src/shared/i18n/locales');
-const registryPath = join(dirname(catalogDir), 'catalogs.ts');
 const baselinePath = join(root, 'tools/i18n/legacy-copy.json');
 const sourcePattern = /\.[cm]?[jt]sx?$/;
 const testPattern = /(?:\.(?:test|spec)\.[^/]+|\/(?:__tests__|__fixtures__|__mocks__)\/)/;
 const messageKeyPattern = /^[a-z][a-z0-9-]*(?:\.[a-zA-Z0-9-]+)+$/;
-const errors = [];
 const read = path => readFileSync(path, 'utf8');
 const repoPath = path => relative(root, path).split(sep).join('/');
 
@@ -53,7 +49,7 @@ function scanIcu(locale, message) {
   return JSON.stringify([...args.entries()].sort(([left], [right]) => left < right ? -1 : left === right ? 0 : 1));
 }
 
-function readCatalog(locale, path, messages) {
+function readCatalog(locale, path, messages, errors) {
   const name = repoPath(path);
   const domain = path.slice(path.lastIndexOf(sep) + 1, -5);
   try {
@@ -86,30 +82,48 @@ function readCatalog(locale, path, messages) {
   }
 }
 
-function checkCatalogs() {
+export function checkCatalogs(directory = join(root, 'src/shared/i18n')) {
+  const errors = [];
+  const locales = Object.keys(JSON.parse(read(join(directory, 'locale-names.json'))));
+  const catalogDir = join(directory, 'locales');
+  const registryPath = join(directory, 'catalogs.ts');
   const registry = ts.createSourceFile(registryPath, read(registryPath), ts.ScriptTarget.Latest, true);
   const registered = new Set(registry.statements
-    .filter(node => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier))
-    .map(node => node.moduleSpecifier.text.replace(/^\.\//, '')));
-  const catalogs = locales.map(locale => {
+    .filter(node => ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly &&
+      ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('./locales/'))
+    .map(node => node.moduleSpecifier.text.slice(2)));
+  const directories = new Set(readdirSync(catalogDir, { withFileTypes: true }).filter(item => item.isDirectory()).map(item => item.name));
+  for (const name of directories) {
+    if (!locales.includes(name)) errors.push(`locales/${name}: missing from locale-names.json`);
+  }
+  const catalogs = new Map();
+  for (const locale of locales) {
+    if (!directories.has(locale)) {
+      errors.push(`${locale}: missing catalog directory`);
+      continue;
+    }
     const messages = new Map();
     const dir = join(catalogDir, locale);
     for (const file of readdirSync(dir)) {
       if (!file.endsWith('.json')) continue;
       const expected = `locales/${locale}/${file}`;
       if (!registered.delete(expected)) errors.push(`${repoPath(dir)}/${file}: not imported by catalogs.ts`);
-      readCatalog(locale, join(dir, file), messages);
+      readCatalog(locale, join(dir, file), messages, errors);
     }
-    return messages;
-  });
-  for (const path of registered) errors.push(`catalogs.ts: unknown catalog ${path}`);
-  const [primary, alternate] = catalogs;
-  for (const [key, params] of primary) {
-    if (!alternate.has(key)) errors.push(`en-US: missing ${key}`);
-    else if (alternate.get(key) !== params) errors.push(`${key}: ICU arguments differ: ${params} vs. ${alternate.get(key)}`);
+    catalogs.set(locale, messages);
   }
-  for (const key of alternate.keys()) if (!primary.has(key)) errors.push(`zh-CN: missing ${key}`);
-  return primary;
+  for (const path of registered) errors.push(`catalogs.ts: unknown catalog ${path}`);
+  const [sourceLocale, keys] = catalogs.entries().next().value ?? [undefined, new Map()];
+  if (!keys.size) errors.push('No source messages registered');
+  for (const [locale, alternate] of catalogs) {
+    if (locale === sourceLocale) continue;
+    for (const [key, params] of keys) {
+      if (!alternate.has(key)) errors.push(`${locale}: missing ${key}`);
+      else if (alternate.get(key) !== params) errors.push(`${locale}: ${key}: ICU arguments differ: ${params} vs. ${alternate.get(key)}`);
+    }
+    for (const key of alternate.keys()) if (!keys.has(key)) errors.push(`${locale}: extra ${key} compared to ${sourceLocale}`);
+  }
+  return { locales, keys, errors };
 }
 
 function listFiles(dir) {
@@ -136,7 +150,7 @@ function texts(expression) {
   return [];
 }
 
-function scanFile(path, keys, baseline) {
+function scanFile(path, keys, baseline, errors) {
   const filename = repoPath(path);
   const source = ts.createSourceFile(path, read(path), ts.ScriptTarget.Latest, true);
   const found = {};
@@ -179,23 +193,24 @@ function scanFile(path, keys, baseline) {
   return Object.fromEntries(Object.entries(found).sort());
 }
 
-const keys = checkCatalogs();
-const pruneBaseline = process.argv.includes('--prune-baseline');
-const baseline = JSON.parse(read(baselinePath));
-const remaining = {};
-for (const path of ['src', 'electron'].flatMap(dir => listFiles(join(root, dir))).sort()) {
-  const filename = repoPath(path);
-  if (!sourcePattern.test(filename) || testPattern.test(filename) || filename.endsWith('.d.ts')) continue;
-  const found = scanFile(path, keys, baseline[filename] ?? {});
-  if (Object.keys(found).length) remaining[filename] = found;
-}
-if (errors.length > 0) {
-  console.error(errors.join('\n'));
-  process.exitCode = 1;
-} else {
-  if (pruneBaseline) {
-    const lines = Object.entries(remaining).map(([name, values]) => `  ${JSON.stringify(name)}: ${JSON.stringify(values)}`);
-    writeFileSync(baselinePath, `{\n${lines.join(',\n')}\n}\n`);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { locales, keys, errors } = checkCatalogs();
+  const baseline = JSON.parse(read(baselinePath));
+  const remaining = {};
+  for (const path of ['src', 'electron'].flatMap(dir => listFiles(join(root, dir))).sort()) {
+    const filename = repoPath(path);
+    if (!sourcePattern.test(filename) || testPattern.test(filename) || filename.endsWith('.d.ts')) continue;
+    const found = scanFile(path, keys, baseline[filename] ?? {}, errors);
+    if (Object.keys(found).length) remaining[filename] = found;
   }
-  console.log(`Validated ${keys.size} message keys in ${locales.length} locales and ${Object.keys(remaining).length} files with legacy copy.`);
+  if (errors.length) {
+    console.error(errors.join('\n'));
+    process.exitCode = 1;
+  } else {
+    if (process.argv.includes('--prune-baseline')) {
+      const lines = Object.entries(remaining).map(([name, values]) => `  ${JSON.stringify(name)}: ${JSON.stringify(values)}`);
+      writeFileSync(baselinePath, `{\n${lines.join(',\n')}\n}\n`);
+    }
+    console.log(`Validated ${keys.size} message keys in ${locales.length} locales and ${Object.keys(remaining).length} files with legacy copy.`);
+  }
 }

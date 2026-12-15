@@ -57,7 +57,9 @@ export async function processAgentDocument(job: AgentDocumentJob): Promise<Agent
         text += item.str + (item.hasEOL ? '\n' : ' ');
         if (text.length > MAX_EXTRACTED_CHARACTERS) throw new Error('PDF 单页正文超过处理上限');
       }
-      if (!text.trim()) warnings.push('此页没有可提取正文，可能是扫描页；请调用 attachment.view 查看页面。');
+      if (!text.trim()) warnings.push(job.source === 'library'
+        ? '此页没有可提取正文，可能是扫描页。'
+        : '此页没有可提取正文，可能是扫描页；请调用 attachment.view 查看页面。');
       return { pageCount: document.numPages, page: pageNumber, text, ...(warnings.length ? { warnings } : {}) };
     }
     const unscaled = page.getViewport({ scale: 1 });

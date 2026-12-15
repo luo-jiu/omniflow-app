@@ -1,16 +1,9 @@
 # 资料库文档工具
 
-更新时间：2026-09-11
+[资料库文档工具](../electron/service/agent/tools/library-document-tools.ts)按 `nodeId` 或资料库绝对路径定位 PDF、DOCX、XLSX、PPTX。主进程校验账号、资料库、会话和节点，读取期间核对大小和版本。物理 URL 与本机路径不交给模型。
 
-资料库中的 PDF、DOCX、XLSX、PPTX 通过 `library.document.inspect/read/view/query` 读取。工具只接收已确认的 `nodeId` 和格式，下载地址由主进程授权 broker 临时取得，模型不会看到物理 URL。
+- `inspect` 读取文档结构。`read` 读取文字，PDF/PPTX 可指定页，XLSX 可指定工作表和范围。`query` 用于 XLSX 筛选统计。元数据可见不代表正文可读。
+- `read` 和 `query` 续读依赖已交付页面及版本。版本改变后从头读取，正文投影不完整时停止沿用续读位置。
+- `view` 提供 PDF/PPTX 页图，仅对支持图片的模型开放。引用的图像仍需通过会话授权。
 
-## 运行边界
-
-- 读取前由 broker 校验账号、资料库、运行会话和节点身份；下载完成后由现有 reader 校验文件大小、节点快照和版本变化。
-- 源存储不可达、权限失败、文件版本变化、取消和超时都会作为失败返回，不把元数据存在误报为正文可读。
-- `inspect` 返回文档引擎实际支持的操作；`read` 读取文字，PDF/PPTX 支持 `page`，XLSX 支持 `sheet/range`；`query` 仅用于 XLSX；`view` 负责 PDF/PPTX 页面渲染。
-- 页面图片沿用现有 Agent 图片协议的后续接入边界，工具结果不返回本机路径。
-
-## 维护规则
-
-文档解析规则、大小限制和分页语义以 `documents/document.types.ts` 与 `documents/document-engine.ts` 为准。新增格式必须先扩展统一引擎，再增加工具 schema，不在工具内实现独立解析。
+格式与限制见[任务类型](../electron/service/agent/documents/document.types.ts)和[统一引擎](../electron/service/agent/documents/document-engine.ts)。

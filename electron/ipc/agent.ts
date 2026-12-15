@@ -18,6 +18,7 @@ import type {
   AgentToolApprovalDecisionRequest,
   AgentToolExecutionCompletion,
   AgentToolExecutionCommit,
+  AgentToolAccessCheck,
   AgentToolExecutionProgressRequest,
   AgentToolPrepareCompletion,
 } from '@/shared/agent/agent.types';
@@ -280,7 +281,7 @@ export function registerAgentIpc(
       input?.filter,
     );
   });
-  ipcMain.handle('agent:tool:access-check', (event, input: Omit<import('../../src/shared/agent/agent.types').AgentToolExecutionCommit, 'result'>) => {
+  ipcMain.handle('agent:tool:access-check', (event, input: AgentToolAccessCheck) => {
     const sender = requireMainWindow(event, input);
     return agentOrchestrator.verifyToolAccess(sender.id, input);
   });

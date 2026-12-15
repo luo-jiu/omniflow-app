@@ -592,7 +592,18 @@ export interface AgentPluginFileOutputPreparedActionPublicV1 {
   sha256: string;
 }
 
-export type AgentMediaExtractAudioOutputFormat = 'm4a' | 'mp3' | 'wav';
+export const AGENT_AUDIO_OUTPUT_FORMATS = Object.freeze(['m4a', 'mp3', 'wav'] as const);
+export type AgentMediaExtractAudioOutputFormat = typeof AGENT_AUDIO_OUTPUT_FORMATS[number];
+export const DEFAULT_AGENT_AUDIO_OUTPUT_FORMAT = 'm4a' satisfies AgentMediaExtractAudioOutputFormat;
+export const AGENT_AUDIO_OUTPUT_MIME_TYPES = Object.freeze({
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+} satisfies Record<AgentMediaExtractAudioOutputFormat, `audio/${string}`>);
+
+export function isAgentAudioOutputFormat(value: unknown): value is AgentMediaExtractAudioOutputFormat {
+  return AGENT_AUDIO_OUTPUT_FORMATS.some(format => format === value);
+}
 
 export interface AgentMediaExtractAudioPreparedActionPublicV1 {
   conflictPolicy: 'auto_rename' | 'error' | 'replace';
@@ -986,7 +997,7 @@ export interface AgentMediaAudioExtractionRequest {
   mimeType?: string;
   nodeId: number;
   outputFileName: string;
-  outputFormat: 'm4a' | 'mp3' | 'wav';
+  outputFormat: AgentMediaExtractAudioOutputFormat;
   ownerScope: AgentOwnerScope;
   runId: string;
   sessionId: string;
@@ -1080,6 +1091,11 @@ export interface AgentToolExecutionCommit {
   result: AgentToolResult;
   runId: string;
   sessionId: string;
+}
+
+export interface AgentToolAccessCheck extends Omit<AgentToolExecutionCommit, 'result'> {
+  // 批次开始时校验整批，逐项提交时只接受主进程原请求中的索引。
+  batchIndex?: number;
 }
 
 export interface AgentToolExecutionProgressRequest {

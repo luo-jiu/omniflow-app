@@ -93,9 +93,7 @@ workspace.openResult
 
 ### 3.2 Skill
 
-Skill 是 Tool 的按需编排说明，不是任意代码插件、executor、权限入口或 Workflow 状态机。当前第一版只支持 Electron main 中随应用发布的内置 TypeScript 定义，并通过受控 `skill.activate` 渐进加载正文；不发现本地 Markdown，不绑定插件市场，也不允许 Skill 携带 UI 或可执行代码。
-
-Skill 的 `toolAllowlist` 只能缩小本轮模型可见能力，不能授权 Tool。Tool 的 Schema、动态权限、确认、Broker、取消、审计和再感知仍是唯一执行边界。有效 Tool 集、控制调用、同轮激活和快照语义不在本文重复定义，统一以 `built-in-agent-skill-v1-design.md` 为准。
+早期白名单和单 Skill 设想已撤销。历史理由见[设计取舍](built-in-agent-skill-v1-design.md)，当前边界见[执行架构](../built-in-agent-architecture.md)。
 
 ## 4. 本地进程与 Shell
 
@@ -327,13 +325,9 @@ AI Service 继续负责 provider、模型和 Key；Agent 只请求当前启用�
 - 会话摘要、有界上下文投影与 checkpoint 已落地；确认式用户偏好、资料库记忆、结构化召回和管理页也已落地。FTS / 向量召回仍是后续派生层。
 - 高风险动作的统一确认门已落地，且单次确认不会跨 Run 继承。
 
-### Phase 3：内置 Skill V1（已落地并完成主路径验收）
+### Phase 3：内置 Skill
 
-- 已注册受控的内置 TypeScript Skill catalog，并在 Run 启动时与 Tool catalog 一起冻结快照。
-- 初始上下文已经只注入 Skill 摘要；模型通过独占的 `skill.activate` 加载完整说明，下一 turn 才收窄业务 Tool。
-- 第一条 `media-extract-audio` 已进入 catalog，只编排现有 Tool，不新增 executor、权限路径或任务状态机。
-- Main 会在事件与 Session 返回边界剥离 Skill 正文，provider 总上限为 10 turn、业务 Tool 调用上限仍为 8；2026-08-25 已完成真实 provider 和 macOS 非第一个资料库媒体主路径验收。
-- 插件、磁盘 Markdown、远程来源、Hook、子 Agent 和热更新全部延期，详见 `built-in-agent-skill-v1-design.md`。
+2026 年 8 月首条媒体流程完成主路径验收，记录与限制见[设计取舍](built-in-agent-skill-v1-design.md)。
 
 ### Phase 4：高级本地命令能力（macOS 三态权限开发预览已贯通）
 

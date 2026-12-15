@@ -316,7 +316,7 @@ Agent模式的主工具栏隐藏刷新、长期记忆和新建入口，不再提
 
 - 仅当 `MediaRegistry` 中存在已注册（即至少播放过一次的）audio / video entry 时才出现，空态隐藏。
 - 资料库播放器和内置浏览器中实际开始播放的网页共用这个入口。网页上方的列表显示在原生浮层。
-- `file-viewer` 工作区在切到浏览器 / 搜索 / 工具区时只隐藏、不卸载；隐藏时会向 viewer 传递 `active=false`，让非前台快捷键和局部 portal 浮层收起，同时保留正在播放的 video DOM、audio viewer 注册关系和 `MediaRegistry` entry。
+- 切到浏览器、搜索或工具区时，隐藏的查看器收到 `active=false`，收起快捷键和局部浮层。省内存模式可回收空闲查看器，正在使用的媒体会话按[媒体保活规则](media-hub-contract.md#省内存模式与播放会话)保护。登记与释放由全局服务负责，切换视图不等于关闭页签。
 - `library detail` 通过 `LibraryWorkspaceControlsContext` 向 viewer 暴露极窄的页面级控制能力：视频宽屏模式临时折叠 / 恢复目录树，以及通过 `openWebUrl` 请求在内置浏览器新标签打开网页链接。目录树和浏览器标签仍由页面 owner 管理，viewer 不直接持有或持久化这些状态。
 - 点击弹出 `MediaHubPopover`，列出当前所有注册项；每条支持 play/pause、点击进度条 seek、播放进度与时长展示、通过专门按钮跳到对应 tab，以及通过 `x` 按钮结束并移出媒体控制中心。
 - 点击返回按钮时定位来源仓库，文件条目打开原文件标签，网页条目激活原浏览器标签或聚焦承载它的分离窗口。

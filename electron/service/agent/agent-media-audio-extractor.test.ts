@@ -63,7 +63,18 @@ describe('Agent media audio extractor', () => {
     expect(args.at(-1)).toBe('/tmp/output.mp3');
   });
 
-  it('uses a loopback source, finalizes the artifact and reports bounded progress', async () => {
+  it.each([
+    ['m4a', 'aac', 'audio/mp4'],
+    ['mp3', 'libmp3lame', 'audio/mpeg'],
+    ['wav', 'pcm_s16le', 'audio/wav'],
+  ] as const)('uses a loopback source, finalizes %s and reports bounded progress', async (outputFormat, codec, mimeType) => {
+    const outputFileName = `movie-audio.${outputFormat}`;
+    const artifact = {
+      artifactId: 'artifact-1',
+      directoryPath: '/tmp/agent-media-test',
+      fileName: outputFileName,
+      filePath: `/tmp/agent-media-test/${outputFileName}`,
+    };
     const releaseProxy = vi.fn();
     const releaseArtifact = vi.fn(async () => true);
     const onProgress = vi.fn();
@@ -81,27 +92,15 @@ describe('Agent media audio extractor', () => {
       };
     });
     const result = await extractAgentMediaAudio(
-      input(),
+      { ...input(), outputFormat, outputFileName },
       new AbortController().signal,
       onProgress,
       {
         inspectSource: async () => ({ ok: true, message: 'Audio available', data: { streams: [{ type: 'audio' }] } }),
         checkSource: async () => undefined,
         artifactStore: {
-          create: vi.fn(async () => ({
-            artifactId: 'artifact-1',
-            directoryPath: '/tmp/agent-media-test',
-            fileName: 'movie-audio.m4a',
-            filePath: '/tmp/agent-media-test/movie-audio.m4a',
-            sizeBytes: 0,
-          })),
-          finalize: vi.fn(async () => ({
-            artifactId: 'artifact-1',
-            directoryPath: '/tmp/agent-media-test',
-            fileName: 'movie-audio.m4a',
-            filePath: '/tmp/agent-media-test/movie-audio.m4a',
-            sizeBytes: 512,
-          })),
+          create: vi.fn(async () => ({ ...artifact, sizeBytes: 0 })),
+          finalize: vi.fn(async () => ({ ...artifact, sizeBytes: 512 })),
           release: releaseArtifact,
         },
         createProxySource: vi.fn(() => ({
@@ -114,7 +113,7 @@ describe('Agent media audio extractor', () => {
     );
 
     expect(runProcess).toHaveBeenCalledWith(expect.objectContaining({
-      args: expect.arrayContaining(['http://127.0.0.1:3210/source-token']),
+      args: expect.arrayContaining(['http://127.0.0.1:3210/source-token', codec, artifact.filePath]),
       executablePath: '/usr/local/bin/ffmpeg',
       signal: expect.any(AbortSignal),
     }));
@@ -124,7 +123,8 @@ describe('Agent media audio extractor', () => {
     expect(releaseArtifact).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       artifactId: 'artifact-1',
-      mimeType: 'audio/mp4',
+      fileName: outputFileName,
+      mimeType,
       sizeBytes: 512,
     });
   });

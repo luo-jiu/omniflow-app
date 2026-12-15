@@ -13,7 +13,7 @@ function request(toolName: string, args: object): AgentToolExecutionRequest {
 }
 function dependencies() {
   const nodes = new Map([[9, { ...source }], [20, { ...parent }]]);
-  return { nodes, assertOwner: vi.fn(), beforeCommit: vi.fn(async (): Promise<void> => undefined),
+  return { nodes, assertOwner: vi.fn(), reportProgress: vi.fn(async () => true), beforeCommit: vi.fn(async (): Promise<void> => undefined),
     readLibraryNode: vi.fn(async (_library: number, id: number) => { const node = nodes.get(id); if (!node) throw new Error('missing'); return { ...node }; }),
     resolvePath: vi.fn(async (_library: number, path: string) => { const node = Array.from(nodes.values()).find(item => item.path === path); if (!node) throw new Error('missing'); return { ...node }; }),
     createDirectory: vi.fn(async (args: { name: string }) => { const node: AgentLibraryNode = { ...parent, id: 30, parentId: 20, name: args.name, path: '/archive/' + args.name }; nodes.set(30, node); return node; }) as any,
