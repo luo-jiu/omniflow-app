@@ -1,5 +1,5 @@
 import { useI18n } from '@/shared/i18n/react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import styled from 'styled-components';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { textToneStyles } from '@/components/ui/theme-foundation-styles';
@@ -105,60 +105,74 @@ const Preview = styled.details`
 
 export default function MinimalFolderPreviews({ colorThemeId }: { colorThemeId: string }) {
   const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
   const [enlarged, setEnlarged] = useState(false);
-  const theme = findBuiltInColorTheme(colorThemeId);
   return (
-    <Preview>
+    <Preview onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>{t('shell.folderPreview.title')}</summary>
-      <div className="folder-preview-controls">
-        <p>{t('shell.folderPreview.both')}</p>
-        <ThemeButton $variant={enlarged ? 'secondary' : 'quiet'} aria-pressed={enlarged} onClick={() => setEnlarged(value => !value)}>
-          {t('shell.folderPreview.zoom')}
-        </ThemeButton>
-      </div>
-      <div className="folder-preview-modes" data-enlarged={enlarged ? '' : undefined}>
-        {modes.map(([mode, label]) => {
-          const { tokens } = resolveColorTheme({ mode, theme });
-          const sidebar = tokens['surface.sidebar'];
-          const backgroundColor = mode === 'dark'
-            ? sidebar
-            : `color-mix(in srgb, ${tokens['surface.panel']} 82%, ${sidebar})`;
-          return (
-            <div key={mode} className="folder-preview-mode" style={{ backgroundColor, color: tokens['text.primary'] }}>
-              <table>
-                <caption>{t(label)}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('shell.folderPreview.kind')}</th>
-                    {MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style, label }) => <th key={style} scope="col">{label}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {folders.map(([kind, name]) => (
-                    <tr key={kind}>
-                      <th scope="row">{t(name)}</th>
-                      {MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style }) => (
-                        <td key={style}>
-                          <div className="folder-preview-pair">
-                            {[false, true].map(open => (
-                              <img
-                                key={open ? 'open' : 'closed'}
-                                alt={open ? t('shell.folderPreview.open') : t('shell.folderPreview.closed')}
-                                loading="lazy"
-                                src={`data:image/svg+xml,${encodeURIComponent(getMinimalNodeIconSvg(`folder-${kind}${open ? '-open' : ''}`, mode, style)!)}`}
-                              />
-                            ))}
-                          </div>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        })}
-      </div>
+      {expanded && (
+        <>
+          <div className="folder-preview-controls">
+            <p>{t('shell.folderPreview.both')}</p>
+            <ThemeButton $variant={enlarged ? 'secondary' : 'quiet'} aria-pressed={enlarged} onClick={() => setEnlarged(value => !value)}>
+              {t('shell.folderPreview.zoom')}
+            </ThemeButton>
+          </div>
+          <div className="folder-preview-modes" data-enlarged={enlarged ? '' : undefined}>
+            <PreviewTables colorThemeId={colorThemeId} />
+          </div>
+        </>
+      )}
     </Preview>
   );
 }
+
+const PreviewTables = memo(function PreviewTables({ colorThemeId }: { colorThemeId: string }) {
+  const { t } = useI18n();
+  const theme = findBuiltInColorTheme(colorThemeId);
+  return (
+    <>
+      {modes.map(([mode, label]) => {
+        const { tokens } = resolveColorTheme({ mode, theme });
+        const sidebar = tokens['surface.sidebar'];
+        const backgroundColor = mode === 'dark'
+          ? sidebar
+          : `color-mix(in srgb, ${tokens['surface.panel']} 82%, ${sidebar})`;
+        return (
+          <div key={mode} className="folder-preview-mode" style={{ backgroundColor, color: tokens['text.primary'] }}>
+            <table>
+              <caption>{t(label)}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t('shell.folderPreview.kind')}</th>
+                  {MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style, label }) => <th key={style} scope="col">{label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {folders.map(([kind, name]) => (
+                  <tr key={kind}>
+                    <th scope="row">{t(name)}</th>
+                    {MINIMAL_FOLDER_STYLE_OPTIONS.map(({ style }) => (
+                      <td key={style}>
+                        <div className="folder-preview-pair">
+                          {[false, true].map(open => (
+                            <img
+                              key={open ? 'open' : 'closed'}
+                              alt={open ? t('shell.folderPreview.open') : t('shell.folderPreview.closed')}
+                              loading="lazy"
+                              src={`data:image/svg+xml,${encodeURIComponent(getMinimalNodeIconSvg(`folder-${kind}${open ? '-open' : ''}`, mode, style)!)}`}
+                            />
+                          ))}
+                        </div>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </>
+  );
+});

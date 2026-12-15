@@ -8,6 +8,7 @@ import '@/assets/css/index.less' // 重置 css
 import {HashRouter} from "react-router-dom";
 import { installDesktopPlatformDomState } from '@/platform';
 import { installAppInputModalityTracking } from '@/components/ui/input-modality';
+import { CompactSelectPopupStyle } from '@/components/ui/compact-select';
 
 import { mediaRegistry } from '@/contexts/media-registry.singleton';
 import { connectSystemMediaSessions } from '@/contexts/system-media-session';
@@ -25,6 +26,7 @@ installAppInputModalityTracking();
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
       <HashRouter>
+        <CompactSelectPopupStyle />
         <App />
       </HashRouter>
   </React.StrictMode>,

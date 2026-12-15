@@ -88,6 +88,26 @@ describe('appearance settings', () => {
   const toggle = () => renderer!.root.findByProps({ role: 'switch' });
   const changeRange = (valueAsNumber: number) => act(() => slider().props.onChange({ currentTarget: { valueAsNumber } }));
 
+  it('mounts the folder comparison only while expanded and preserves its zoom choice', () => {
+    setup();
+    const preview = renderer!.root.findByType('details');
+    const expand = (open: boolean) => act(() => preview.props.onToggle({ currentTarget: { open } }));
+    const backgrounds = () => preview.findAllByProps({ className: 'folder-preview-mode' })
+      .map(node => node.props.style.backgroundColor);
+    expect(preview.findAllByType('img')).toHaveLength(0);
+    expand(true);
+    const initial = backgrounds();
+    expect(initial).toHaveLength(2);
+    expect(preview.findAllByType('img')).toHaveLength(120);
+    act(() => button('放大 2×').props.onClick());
+    expand(false);
+    expect(preview.findAllByType('img')).toHaveLength(0);
+    choose('界面配色', 'omniflow.ocean');
+    expand(true);
+    expect(backgrounds()).not.toEqual(initial);
+    expect(button('放大 2×').props['aria-pressed']).toBe(true);
+  });
+
   it('opens a live tab sample without writes and commits one preview per drag', () => {
     const { values, onModeSaved } = setup();
     expect(renderer!.root.findAllByType(FileTabPreview)).toHaveLength(0);

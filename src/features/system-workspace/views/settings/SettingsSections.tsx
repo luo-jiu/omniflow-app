@@ -27,7 +27,7 @@ const Layout = styled.div`
 
   .settings-navigation {
     grid-column: 2;
-    margin: 24px 0;
+    margin: calc(24px + var(--file-tabs-overlap, 0px)) 0 24px;
     padding-right: 12px;
     border-right: 1px solid var(--app-border);
     overflow: auto;
@@ -76,7 +76,7 @@ const Layout = styled.div`
   .settings-section-title { margin: 0 0 12px; font-size: 18px; font-weight: 600; line-height: 26px; }
 
   @container (max-width: 680px) {
-    .settings-navigation { margin: 20px 0; }
+    .settings-navigation { margin: calc(20px + var(--file-tabs-overlap, 0px)) 0 20px; }
     .settings-category { padding: 6px 8px; gap: 8px; }
     .settings-content-scroll { padding: 20px 16px 24px; }
     .setting-item { flex-wrap: wrap; gap: 12px; }
@@ -91,7 +91,7 @@ export default function SettingsSections({ children, initialCategory, onCategory
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const offsets = useRef<{ id: string; top: number }[]>([]);
-  const initialCategoryRef = useRef(initialCategory);
+  const currentCategory = useRef(initialCategory);
   const [active, setActive] = useState(initialCategory);
 
   useLayoutEffect(() => {
@@ -101,10 +101,14 @@ export default function SettingsSections({ children, initialCategory, onCategory
     let frame: number | null = null;
     const updateActive = () => {
       frame = null;
+      if (!offsets.current.length || !scroll.clientHeight) return;
+      const top = scroll.scrollTop;
       const atBottom = scroll.scrollHeight > scroll.clientHeight
-        && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
-      const current = atBottom ? offsets.current.at(-1) : [...offsets.current].reverse().find(item => item.top <= scroll.scrollTop + 40);
+        && top + scroll.clientHeight >= scroll.scrollHeight - 2;
+      const current = atBottom ? offsets.current.at(-1) : [...offsets.current].reverse().find(item => item.top <= top + 16);
       const id = current?.id ?? categories[0].id;
+      if (id === currentCategory.current) return;
+      currentCategory.current = id;
       setActive(id);
       onCategoryChange(id);
     };
@@ -112,16 +116,20 @@ export default function SettingsSections({ children, initialCategory, onCategory
       if (frame === null) frame = requestAnimationFrame(updateActive);
     };
     const measure = () => {
-      const origin = scroll.getBoundingClientRect().top - scroll.scrollTop;
+      if (!scroll.clientHeight || !sections.length) return;
+      // Relative positions exclude both the workspace header and responsive padding.
+      const firstMeasurement = !offsets.current.length;
+      const origin = sections[0].getBoundingClientRect().top;
       offsets.current = sections.map(section => ({
         id: section.dataset.settingsSection!,
         top: section.getBoundingClientRect().top - origin,
       }));
+      if (firstMeasurement && !scroll.scrollTop && currentCategory.current !== categories[0].id) {
+        scroll.scrollTop = offsets.current.find(item => item.id === currentCategory.current)?.top ?? 0;
+      }
       scheduleUpdate();
     };
-    measure();
-    const initialTop = offsets.current.find(item => item.id === initialCategoryRef.current)?.top ?? 0;
-    scroll.scrollTop = Math.max(0, initialTop - 24);
+    // The initial delivery runs after layout, before paint. Avoid forcing layout during mount.
     const observer = new ResizeObserver(measure);
     observer.observe(scroll);
     sections.forEach(section => observer.observe(section));
@@ -143,11 +151,11 @@ export default function SettingsSections({ children, initialCategory, onCategory
         aria-current={active === category.id ? 'location' : undefined}
         onClick={() => {
           const top = offsets.current.find(item => item.id === category.id)?.top ?? 0;
-          scrollRef.current?.scrollTo({ top: Math.max(0, top - 24), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+          scrollRef.current?.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
         }}
       ><OutlineIcon name={category.icon} selected={active === category.id} /><span>{t(category.label)}</span></button>)}
     </nav>
-    <div className="settings-content-scroll" ref={scrollRef} tabIndex={0} role="region" aria-label={t('shell.settings.content')}>
+    <div className="settings-content-scroll" data-scroll-under-tabs="" ref={scrollRef} tabIndex={0} role="region" aria-label={t('shell.settings.content')}>
       <div className="settings-content-inner">{children}</div>
     </div>
   </Layout>;

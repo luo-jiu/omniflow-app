@@ -4,9 +4,9 @@ import SettingsSections from './SettingsSections';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function mount(initialCategory = 'appearance', reducedMotion = false) {
+function mount(initialCategory = 'appearance', reducedMotion = false, overlap = 0) {
   const ids = ['appearance', 'general', 'personalization', 'files', 'browser', 'plugins', 'about'];
-  const positions = ids.map((_, index) => 24 + index * 300);
+  const positions = ids.map((_, index) => 24 + overlap + index * 300);
   let resize!: () => void;
   let scrollListener!: () => void;
   let nextFrame = 0;
@@ -47,15 +47,30 @@ function mount(initialCategory = 'appearance', reducedMotion = false) {
       {ids.map(id => <section key={id} data-settings-section={id}>{id}</section>)}
     </SettingsSections>, { createNodeMock: element => element.props.className === 'settings-content-scroll' ? scroller : null });
   });
+  resize();
   flush();
   return {
-    renderer, scroller, frames, disconnect, positions, resize: () => { resize(); flush(); },
+    renderer, scroller, frames, disconnect, positions, onCategoryChange, resize: () => { resize(); flush(); },
     active: () => renderer.root.findAllByType('button').find(button => button.props['aria-current'] === 'location')?.findAllByType('span').at(-1)?.props.children,
     scroll: (top: number) => { scroller.scrollTop = top; scrollListener(); flush(); },
   };
 }
 
 describe('Settings continuous navigation', () => {
+  it.each([75, 37, 0])('keeps category jumps and highlighting aligned with a %i px header', overlap => {
+    const view = mount('personalization', true, overlap);
+    expect(view.renderer.root.findAll(node => node.props['data-scroll-under-tabs'] !== undefined)
+      .map(node => node.props.className)).toEqual(['settings-content-scroll']);
+    expect(view.scroller.scrollTop).toBe(600);
+    view.scroll(740);
+    expect(view.onCategoryChange).not.toHaveBeenCalled();
+    act(() => view.renderer.root.findAllByType('button')[3].props.onClick());
+    expect(view.scroller.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: 'auto' });
+    view.scroll(900);
+    expect(view.active()).toBe('文件与存储');
+    act(() => view.renderer.unmount());
+  });
+
   it('keeps every section mounted and follows scrolling in both directions, including the bottom', () => {
     const view = mount();
     expect(view.renderer.root.findAllByType('section')).toHaveLength(7);

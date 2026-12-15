@@ -4,6 +4,7 @@ import '@douyinfe/semi-ui/dist/css/semi.min.css';
 import '@/assets/css/index.less';
 
 import { installAppInputModalityTracking } from '@/components/ui/input-modality';
+import { CompactSelectPopupStyle } from '@/components/ui/compact-select';
 import { SemiI18nProvider } from '@/shared/i18n/SemiI18nProvider';
 import { OverlayThemeBridge } from './OverlayThemeBridge';
 import { OverlayLanguageBridge } from './OverlayLanguageBridge';
@@ -19,6 +20,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <OverlayLanguageBridge>
     <SemiI18nProvider>
       <OverlayThemeBridge>
+        <CompactSelectPopupStyle />
         <OverlayHost />
       </OverlayThemeBridge>
     </SemiI18nProvider>

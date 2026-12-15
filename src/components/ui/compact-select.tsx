@@ -11,8 +11,8 @@ import { workspaceScrollbarStyles } from './workspace-scrollbar';
 const dropdownClassName = 'app-compact-select-dropdown';
 type CompactSelectProps = Omit<SelectProps, 'ref' | 'arrowIcon' | 'dropdownClassName' | 'spacing'>;
 
-// Select's popup is portaled, so its styles use the dropdown class instead of a descendant selector.
-const CompactSelectPopupStyle = createGlobalStyle`
+// Portaled menus share one set of rules per renderer. Detached tabs mirror the opener's styles.
+export const CompactSelectPopupStyle = createGlobalStyle`
   /* The options panel paints the popup surface. Semi's positioning wrapper also paints one by default. */
   .semi-popover-wrapper:has(.${dropdownClassName}) {
     background: transparent;
@@ -196,12 +196,7 @@ const CompactSelectTrigger = styled(SelectTrigger)`
 
 export function CompactSelect(props: CompactSelectProps) {
   const { window: host, windowId } = useWorkspaceViewerInput();
-  return (
-    <>
-      <CompactSelectPopupStyle />
-      <CompactSelectTrigger key={windowId} detachedDocument={host && host !== globalThis.window ? host.document : null} {...props} />
-    </>
-  );
+  return <CompactSelectTrigger key={windowId} detachedDocument={host && host !== globalThis.window ? host.document : null} {...props} />;
 }
 
 /** Choose and run one command, keeping the action label available for the next use. */

@@ -133,6 +133,8 @@ JSON 转换样板源码更新后须重新构建并更新开发加载/安装包�
 
 ## 5. 图标与 SVG
 
+设置中的文件夹样式对比仅在展开时生成明暗两套预览。收起释放图像节点，同一次设置会话保留放大选择。
+
 目录事实识别和 expanded owner 不变。Semi Tree 的全局 icon 运行时校验仅接受 ReactNode；目录图标作为节点 icon 元素提供，使用现有 expandedKeys 的只读 Context 投影更新开合，不向 Tree.icon 传函数，也不因展开重建 treeData。`getDirectoryBuiltInIcon` 先取得纯语义，保留未知类型警告及 DEF+archive 的既有特殊返回，再由 `ThemedDirectoryIcon` 消费只读图标选择。子菜单对图标尺寸/style 的 clone 仍透传到 img。
 
 文件夹图标按内置类型及闭合／展开状态选择资产。归档节点复用同类型图标，归档状态由 `--app-folder-archive-label` 和既有字重表达。目录树、标签结果列表、菜单和属性弹框复用解析入口，主题预览也使用相同的目录资产。标签结果网格使用仓库首页的分层文件夹素材，按内置类型调整主体色调与暗色亮度。白色折层亮边单独保留。文件夹的宽度随预览槽缩放，图形靠近预览区中线。
