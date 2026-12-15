@@ -543,7 +543,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   return (
     <>
       <GalleryArchiveViewerWrapper style={wrapperStyle}>
-        <section className="gallery-archive-surface" ref={setViewport} aria-busy={loading}>
+        <section className="gallery-archive-surface" data-scroll-under-tabs ref={setViewport} aria-busy={loading}>
           {loading ? (
             <div className="state-wrap" />
           ) : error ? (

@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { viewerOverflowUnderTabs } from '@/components/ui/workspace-scroll-fade';
 import { imageCropToolbarStyles } from '../image-crop-overlay/style';
 
 export const ImageViewerWrapper = styled.div`
@@ -8,7 +9,7 @@ export const ImageViewerWrapper = styled.div`
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  ${viewerOverflowUnderTabs}
   position: relative;
   background: var(--semi-color-bg-0);
 
@@ -38,7 +39,7 @@ export const ImageViewerWrapper = styled.div`
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: hidden;
+    ${viewerOverflowUnderTabs}
     touch-action: none;
     user-select: none;
   }

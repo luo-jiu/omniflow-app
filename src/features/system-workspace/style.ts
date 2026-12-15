@@ -39,7 +39,7 @@ export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
   min-height: 0;
   overflow: auto;
   padding: ${({ $listView }) => $listView ? '12px 10px' : '18px 24px 24px'};
-  display: flex;
+  display: ${({ $listView }) => $listView ? 'block' : 'flex'};
   container-type: inline-size;
 
   .system-workspace-center-frame {

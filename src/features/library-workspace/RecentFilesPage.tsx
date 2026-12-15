@@ -127,7 +127,7 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen
 
   return (
     <RecentFrame aria-label={t('recent.title')} hidden={!active}>
-      <RecentScroll ref={setViewport}>
+      <RecentScroll data-scroll-under-tabs ref={setViewport}>
         {(entries.length > 0 || (!loading && !error)) && <div className="recent-heading">
           <h2>{t('recent.title')}</h2>
           <span>{t('recent.itemCount', { count: entries.length })}</span>

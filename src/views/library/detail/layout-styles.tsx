@@ -1,6 +1,7 @@
 import React from 'react';
 import styled, { createGlobalStyle, css } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { MAIN_SCROLLABLE_PANE, WORKSPACE_HEADER_HEIGHT, workspaceHeaderFade } from '@/components/ui/workspace-scroll-fade';
 import { WorkspaceViewModeGroup } from '@/components/ui/workspace-view-mode-controls';
 import { stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
@@ -371,10 +372,6 @@ export const ContentArea = styled.div`
   .is-side-panel-resizing > & {
     box-shadow: 0 0 0 2px var(--app-border-strong);
   }
-
-  &:has(.workspace-pane.active .tab-stage.active [data-text-viewer]) > .file-tabs-bar {
-    --file-tabs-bg: var(--app-editor-bg, var(--app-bg));
-  }
 `;
 
 const toolbarActionButtonStyles = css`
@@ -488,6 +485,35 @@ export const ContentToolbar = styled.div`
 
   &.primary-content-toolbar {
     background: var(--app-bg);
+  }
+
+  /* Only the main window has the toolbar, tab rail and active pane as adjacent siblings. */
+  &.primary-content-toolbar:has(+ .file-tabs-bar + ${MAIN_SCROLLABLE_PANE}) {
+    z-index: 1;
+    background: transparent;
+
+    & + .file-tabs-bar {
+      margin-bottom: -${WORKSPACE_HEADER_HEIGHT}px;
+      background: transparent;
+    }
+
+    & + .file-tabs-bar + * {
+      --file-tabs-overlap: ${WORKSPACE_HEADER_HEIGHT}px;
+      position: relative;
+      /* The extended content must not subtract the toolbar's native drag region. */
+      -webkit-app-region: initial;
+
+      /* One continuous fade above the active pane, below the toolbar and tab controls. */
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto;
+        height: var(--file-tabs-overlap);
+        z-index: 2;
+        pointer-events: none;
+        background: ${workspaceHeaderFade(WORKSPACE_HEADER_HEIGHT)};
+      }
+    }
   }
 
   html[data-platform="windows"] &.primary-content-toolbar {

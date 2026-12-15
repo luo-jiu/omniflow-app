@@ -495,6 +495,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
   const handleEditorCreate = useCallback((view: EditorView) => {
     editorViewRef.current = view;
+    view.scrollDOM.dataset.workspaceScroll = '';
     updateEditorLanguage(view, editorLocaleRef.current);
     const snapshot = pendingSessionSnapshotRef.current;
     if (snapshot) applySessionSnapshotToEditor(snapshot);
@@ -994,6 +995,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const textLanguage = useMemo(() => resolveTextEditorLanguage(fileName), [fileName]);
   const extensions = useMemo(() => {
     const nextExtensions: Extension[] = [saveKeymap, fontTheme, wrapExtension, indentExtension, initialEditorLanguage];
+    // CodeMirror reveals selections itself. Exclude the portion above the editor's visible top.
+    nextExtensions.push(EditorView.scrollMargins.of(view => ({ top: Math.max(0, -view.scrollDOM.offsetTop) })));
     if (textLanguage.extension) nextExtensions.push(textLanguage.extension);
     return nextExtensions;
   }, [fontTheme, indentExtension, initialEditorLanguage, saveKeymap, textLanguage, wrapExtension]);
@@ -1022,7 +1025,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   return (
     <>
       <TextViewerSaveAsModalStyle />
-      <TextViewerWrapper data-text-viewer aria-busy={isLoading || undefined}>
+      <TextViewerWrapper data-text-viewer data-scroll-under-tabs="viewer" aria-busy={isLoading || undefined}>
       {active && readOnlyPeer && !leasePending && !loadFailed && (
         <section className="draft-recovery-bar" aria-label={t('viewer.text.peerTitle')}>
           <span role="status">{t('viewer.text.peerReadOnly')}</span>
@@ -1057,7 +1060,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       ) : loadFailed ? (
         <div className="state-error" role="alert">{t('viewer.text.loadFailed')}</div>
       ) : isMarkdown && !markdownSourceMode ? (
-        <div className="markdown-stage">
+        <div className="markdown-stage" data-workspace-scroll="blocks">
           <MarkdownDocument>{content ?? ''}</MarkdownDocument>
         </div>
       ) : (

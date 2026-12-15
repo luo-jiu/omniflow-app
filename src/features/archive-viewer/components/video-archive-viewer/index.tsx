@@ -916,7 +916,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   return (
     <VideoArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="landscape">
-      <div className="table-surface" ref={setViewport} aria-busy={listLoading}>
+      <div className="table-surface" data-scroll-under-tabs ref={setViewport} aria-busy={listLoading}>
         {listLoading ? (
           <div className="state-wrap" />
         ) : error ? (

@@ -2,6 +2,7 @@ import { useContext, type ReactNode } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CompactSelect } from '@/components/ui/compact-select';
+import { I18nProvider } from '@/shared/i18n/react';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ThemeContext, type ThemeContextType } from '@/contexts/theme.context';
 import { getMinimalNodeIconSvg, MINIMAL_FOLDER_THEME_IDS, MINIMAL_ICON_THEME_ID, type MinimalFolderStyle } from '@/shared/minimal-node-icons';
@@ -10,8 +11,14 @@ import { AppearanceControlContext, AppearanceViewContext, type AppearanceControl
 import { APPEARANCE_STORAGE_PREFIX } from './appearance-storage';
 import { resolveDirectoryMenuIconTheme } from './node-icon-assets';
 import AppearanceSettings from './AppearanceSettings';
+import FileTabPreview from './FileTabPreview';
 
 vi.mock('@/components/ui/compact-select', () => ({ CompactSelect: () => null }));
+vi.mock('@douyinfe/semi-ui', () => ({
+  Switch: ({ checked, onChange }: { checked: boolean; onChange: (next: boolean) => void }) => (
+    <button role="switch" aria-checked={checked} onClick={() => onChange(!checked)} />
+  ),
+}));
 
 const scope = 'user:900001';
 const storageKey = APPEARANCE_STORAGE_PREFIX + scope;
@@ -27,7 +34,7 @@ function Probe() {
   return null;
 }
 
-function setup(children?: ReactNode) {
+function setup(children?: ReactNode, locale: 'zh-CN' | 'en-US' = 'zh-CN') {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
@@ -43,7 +50,9 @@ function setup(children?: ReactNode) {
       <ThemeProvider>
         <Probe />
         {children}
-        <AppearanceSettings onOpenPreview={onOpenPreview} onModeSaved={onModeSaved} />
+        <I18nProvider locale={locale}>
+          <AppearanceSettings onOpenPreview={onOpenPreview} onModeSaved={onModeSaved} />
+        </I18nProvider>
       </ThemeProvider>,
     );
   });
@@ -75,6 +84,71 @@ function button(text: string) {
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 describe('appearance settings', () => {
+  const slider = () => renderer!.root.findAllByType('input').find(node => node.props.type === 'range')!;
+  const toggle = () => renderer!.root.findByProps({ role: 'switch' });
+  const changeRange = (valueAsNumber: number) => act(() => slider().props.onChange({ currentTarget: { valueAsNumber } }));
+
+  it('opens a live tab sample without writes and commits one preview per drag', () => {
+    const { values, onModeSaved } = setup();
+    expect(renderer!.root.findAllByType(FileTabPreview)).toHaveLength(0);
+    expect(slider().props).toMatchObject({ value: 15, min: 0, max: 50, 'aria-valuetext': '15%' });
+    expect(toggle().props['aria-checked']).toBe(true);
+    act(() => slider().props.onPointerDown({ button: 0 }));
+    expect(button('标签预览').props['aria-expanded']).toBe(true);
+    changeRange(31);
+    changeRange(50);
+    expect(slider().props.value).toBe(50);
+    expect(controls.phase).toBe('committed');
+    expect(controls.selection.fileTabTransparency).toBe(15);
+    act(() => slider().props.onPointerUp({ currentTarget: { valueAsNumber: 50 } }));
+    act(() => toggle().props.onClick());
+    expect(controls.selection).toMatchObject({ fileTabTransparency: 50, showInactiveFileTabBackground: false });
+    expect(values.has(storageKey)).toBe(false);
+    act(() => button('保存外观').props.onClick());
+    expect(JSON.parse(values.get(storageKey)!)).toMatchObject({ fileTabTransparency: 50, showInactiveFileTabBackground: false });
+    expect(onModeSaved).not.toHaveBeenCalled();
+
+    choose('显示模式', 'dark');
+    act(() => button('重置标签外观').props.onClick());
+    expect(controls.selection).toMatchObject({ mode: 'dark', fileTabTransparency: 15, showInactiveFileTabBackground: true });
+    act(() => button('取消预览').props.onClick());
+    expect(controls.selection).toMatchObject({ mode: 'light', fileTabTransparency: 50, showInactiveFileTabBackground: false });
+    act(() => button('标签预览').props.onClick());
+    expect(renderer!.root.findAllByType(FileTabPreview)).toHaveLength(0);
+  });
+
+  it('discards an unfinished drag when the account changes', () => {
+    const { values } = setup();
+    const beforeDrag = new Map(values);
+    act(() => slider().props.onPointerDown({ button: 0 }));
+    changeRange(44);
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(slider().props.value).toBe(15);
+    act(() => slider().props.onPointerUp({ currentTarget: { valueAsNumber: 44 } }));
+    expect(controls.phase).toBe('committed');
+    expect(controls.selection.fileTabTransparency).toBe(15);
+    expect(values).toEqual(beforeDrag);
+  });
+
+  it('supports keyboard changes, restores the saved value on error and discards a canceled drag', () => {
+    const { storage } = setup(undefined, 'en-US');
+    act(() => slider().props.onClick());
+    expect(button('Tab preview').props['aria-expanded']).toBe(true);
+    act(() => slider().props.onPointerDown({ button: 0 }));
+    changeRange(42);
+    act(() => slider().props.onPointerCancel());
+    expect(slider().props.value).toBe(15);
+    expect(controls.phase).toBe('committed');
+    changeRange(0);
+    expect(slider().props['aria-valuetext']).toBe('0%');
+    act(() => toggle().props.onClick());
+    storage.setItem.mockImplementation(() => { throw new Error('quota'); });
+    act(() => button('Save appearance').props.onClick());
+    expect(slider().props['aria-valuetext']).toBe('15%');
+    expect(toggle().props['aria-checked']).toBe(true);
+    expect(renderer!.root.findByProps({ role: 'alert' }).children.join('')).toContain('Couldn’t save');
+  });
+
   it('labels the system mode and icon dropdowns and cancels both choices together', () => {
     const { values, onOpenPreview, onModeSaved } = setup();
     expect(select('显示模式').props.optionList).toEqual([

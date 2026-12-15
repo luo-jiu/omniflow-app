@@ -32,6 +32,18 @@ it('uses both painted pages in a spread and excludes an empty last facing page',
   expect(comicFlipPanLimits(stage(left, panel(400, 380)), 2, 0).x).toEqual({ min: 360, max: 400 });
 });
 
+it.each([0, 37])('keeps keyboard zoom centered on the visible page with %ipx under the tabs', overlap => {
+  const viewport = {
+    offsetTop: -overlap,
+    getBoundingClientRect: () => ({ left: 0, top: 75 - overlap, width: 800, height: 600 + overlap }),
+  } as HTMLElement;
+  const page = {
+    getBoundingClientRect: () => ({ left: 0, top: 75, width: 800, height: 600 }),
+  } as HTMLElement;
+  const anchor = captureComicZoomAnchor(viewport, [{ id: 1 }], new Map([[1, page]]), 1);
+  expect(anchor).toMatchObject({ clientX: 400, clientY: 375, xRatio: 0.5, yRatio: 0.5 });
+});
+
 it('anchors the point inside the second page and restores its position after resizing the spread', () => {
   const box = (left: number, top: number, width: number, height: number) =>
     ({ left, top, width, height, bottom: top + height, right: left + width });

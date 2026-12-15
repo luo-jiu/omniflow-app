@@ -3,8 +3,10 @@ import React from 'react';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
 import MoreIcon from '@/components/ui/more-icon';
+import { fileTabEditorSurface, fileTabSurface } from '@/components/ui/file-tab-surface';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { MAIN_SCROLLABLE_PANE, WORKSPACE_TABS_HEIGHT, workspaceScrollFade } from '@/components/ui/workspace-scroll-fade';
 import { FileQuestion } from 'lucide-react';
 import { LOCAL_PREVIEW_PREFIX } from '@/features/file-viewer/services/local-preview';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
@@ -14,6 +16,7 @@ import {
 } from '@/features/file-explorer/utils/file-node-icon';
 import { FILE_NODE_ICON_SLOT_SIZE, fileNodeIconStyles } from '@/features/file-explorer/utils/file-node-icon-styles';
 import { moveFileTab, useFileTabDrag, type FileTabDropTarget } from './use-file-tab-drag';
+import type { Translate } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
 
 interface FileTabsBarProps {
@@ -59,17 +62,24 @@ type ClosingTabSnapshot = {
 
 const TAB_CLOSE_COLLAPSE_MS = 160;
 const TAB_CLOSE_REMOVE_DELAY_MS = TAB_CLOSE_COLLAPSE_MS + 70;
-const TAB_TOP_SCROLLBAR_HEIGHT = 7;
 const TAB_STRIP_START_PADDING = 2;
-const TAB_STRIP_HEIGHT = 30;
+const TAB_STRIP_TOP_MARGIN = 2;
+const TAB_STRIP_TOP_PADDING = 1;
+const TAB_STRIP_BOTTOM_PADDING = 4;
+const TAB_STRIP_HEIGHT = WORKSPACE_TABS_HEIGHT - TAB_STRIP_TOP_MARGIN - TAB_STRIP_TOP_PADDING - TAB_STRIP_BOTTOM_PADDING;
+const TAB_SCROLLBAR_HEIGHT = 7;
+const TAB_THUMB_HEIGHT = TAB_STRIP_TOP_MARGIN + TAB_STRIP_TOP_PADDING;
+const TAB_SCROLLBAR_INSET = TAB_SCROLLBAR_HEIGHT - TAB_THUMB_HEIGHT;
+const TAB_THUMB_RADIUS = TAB_THUMB_HEIGHT / 2;
+const TAB_THUMB_TOP_RADIUS = TAB_SCROLLBAR_INSET + TAB_THUMB_RADIUS;
 const TAB_SCROLL_FADE_WIDTH = 42;
 const TAB_MIN_WIDTH = 88;
-const TAB_HORIZONTAL_PADDING = 7;
+const TAB_HORIZONTAL_PADDING = 8;
 const TAB_CONTENT_GAP = 6;
 const TAB_CLOSE_SIZE = 20;
 const TAB_NAME_FONT_SIZE = 12;
 const TAB_NAME_FULL_WIDTH_CHARACTERS = 128;
-const TAB_CHROME_WIDTH = 2 * (TAB_HORIZONTAL_PADDING + 1 + TAB_CONTENT_GAP) + FILE_NODE_ICON_SLOT_SIZE + TAB_CLOSE_SIZE;
+const TAB_CHROME_WIDTH = 2 * (TAB_HORIZONTAL_PADDING + TAB_CONTENT_GAP) + FILE_NODE_ICON_SLOT_SIZE + TAB_CLOSE_SIZE;
 const TAB_NAME_MAX_WIDTH = TAB_NAME_FONT_SIZE * TAB_NAME_FULL_WIDTH_CHARACTERS;
 const TAB_MAX_WIDTH = TAB_CHROME_WIDTH + TAB_NAME_MAX_WIDTH;
 // Match the toolbar's right inset (7 + 4) and half of its 28px refresh button.
@@ -103,31 +113,78 @@ const TabsFrame = styled.div`
   flex-direction: column;
   position: relative;
   background: var(--file-tabs-bg);
+
+  &:has(+ [data-workspace-content-slot] [data-text-viewer]),
+  &:has(+ * > .workspace-pane.active > [data-workspace-content-slot] [data-text-viewer]) {
+    ${fileTabEditorSurface}
+  }
+
+  /* Only a single visible pane with no intervening viewer controls can reach the rail. */
+  &:has(+ [data-workspace-content-slot] [data-scroll-under-tabs]:not([data-viewer-header] *)),
+  &:has(+ ${MAIN_SCROLLABLE_PANE}) {
+    z-index: 2;
+    margin-bottom: -${WORKSPACE_TABS_HEIGHT}px;
+    background: ${workspaceScrollFade(WORKSPACE_TABS_HEIGHT)};
+
+    & + * {
+      isolation: isolate;
+      --file-tabs-overlap: ${WORKSPACE_TABS_HEIGHT}px;
+    }
+
+    & + * [data-scroll-under-tabs]:not([data-scroll-under-tabs='viewer']) {
+      scroll-padding-top: var(--file-tabs-overlap);
+
+      /* Keep the first row at its original position and the scroll thumb below the tabs. */
+      &::before {
+        content: '';
+        display: block;
+        flex: none;
+        height: var(--file-tabs-overlap);
+      }
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+      &::-webkit-scrollbar-track:vertical { margin-top: var(--file-tabs-overlap); }
+    }
+  }
 `;
 
-const TabsTopScroll = styled.div<{ $visible: boolean }>`
+const TabsTopScroll = styled.div<{ $overflow: boolean }>`
   position: absolute;
   left: 0;
   right: 0;
-  top: 0;
+  /* Extend the grab area upwards. The visible thumb ends exactly where the tabs start. */
+  top: -${TAB_SCROLLBAR_INSET}px;
   z-index: 6;
   width: 100%;
   min-width: 0;
-  height: ${TAB_TOP_SCROLLBAR_HEIGHT}px;
+  height: ${TAB_SCROLLBAR_HEIGHT}px;
   margin-bottom: 0;
   padding: 0;
   box-sizing: border-box;
   overflow-x: scroll;
   overflow-y: hidden;
-  opacity: ${({ $visible }) => ($visible ? 1 : 0)};
-  transition: opacity 0.16s ease;
-  pointer-events: ${({ $visible }) => ($visible ? 'auto' : 'none')};
+  opacity: 0;
+  pointer-events: ${({ $overflow }) => ($overflow ? 'auto' : 'none')};
+  -webkit-app-region: ${({ $overflow }) => ($overflow ? 'no-drag' : 'initial')};
+  transition: ${({ $overflow }) => ($overflow ? 'opacity 160ms ease 500ms' : 'none')};
+
+  /* Keep the whole row, including the native thumb's grab area, as one hover target. */
+  ${TabsFrame}:hover > &, &:active {
+    opacity: ${({ $overflow }) => ($overflow ? 1 : 0)};
+    transition-delay: 0s;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-duration: 0s;
+  }
+
   scrollbar-gutter: stable both-edges;
   scrollbar-width: auto;
-  scrollbar-color: var(--app-scrollbar-thumb) var(--app-scrollbar-track);
+  /* A non-auto scrollbar-color makes Chromium ignore the custom thumb geometry. */
+  scrollbar-color: auto;
 
   &::-webkit-scrollbar {
-    height: 7px;
+    height: ${TAB_SCROLLBAR_HEIGHT}px;
   }
 
   &::-webkit-scrollbar-track {
@@ -135,12 +192,16 @@ const TabsTopScroll = styled.div<{ $visible: boolean }>`
   }
 
   &::-webkit-scrollbar-thumb {
-    background: var(--app-scrollbar-thumb);
-    border-radius: 999px;
+    background-color: var(--app-scrollbar-thumb);
+    background-clip: padding-box;
+    border-top: ${TAB_SCROLLBAR_INSET}px solid transparent;
+    /* Compensate for the transparent border so all four inner corners have the same radius. */
+    border-radius: ${TAB_THUMB_RADIUS}px /
+      ${TAB_THUMB_TOP_RADIUS}px ${TAB_THUMB_TOP_RADIUS}px ${TAB_THUMB_RADIUS}px ${TAB_THUMB_RADIUS}px;
   }
 
   &::-webkit-scrollbar-thumb:hover {
-    background: var(--app-scrollbar-thumb-hover);
+    background-color: var(--app-scrollbar-thumb-hover);
   }
 `;
 
@@ -155,13 +216,12 @@ const TabsContainer = styled.div`
   display: flex;
   align-items: center;
   position: relative;
-  margin-top: 2px;
-  padding-top: 1px;
-  padding-bottom: 3px;
-  border-bottom: 1px solid color-mix(in srgb, var(--app-border) 75%, transparent);
+  margin-top: ${TAB_STRIP_TOP_MARGIN}px;
+  padding-top: ${TAB_STRIP_TOP_PADDING}px;
+  padding-bottom: ${TAB_STRIP_BOTTOM_PADDING}px;
 `;
 
-const TabsWrapper = styled.div<{ $endPadding: number }>`
+const TabsWrapper = styled.div<{ $endPadding: number; $overflowInset: number }>`
   position: relative;
   width: auto;
   min-width: 0;
@@ -171,6 +231,8 @@ const TabsWrapper = styled.div<{ $endPadding: number }>`
   align-items: center;
   gap: 0;
   padding: 0 ${({ $endPadding }) => $endPadding}px 0 ${TAB_STRIP_START_PADDING}px;
+  /* Even an empty clip creates a backdrop root. Only clip if tabs run under More. */
+  clip-path: ${({ $overflowInset }) => $overflowInset ? `inset(0 ${$overflowInset}px 0 0)` : 'none'};
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -183,8 +245,8 @@ const TabsWrapper = styled.div<{ $endPadding: number }>`
 
 const TabScrollFade = styled.div<{ $edge: 'left' | 'right'; $overflowInset: number }>`
   position: absolute;
-  top: 1px;
-  bottom: 3px;
+  top: ${TAB_STRIP_TOP_PADDING}px;
+  bottom: ${TAB_STRIP_BOTTOM_PADDING}px;
   ${({ $edge, $overflowInset }) => $edge === 'left' ? 'left: 0;' : `right: ${$overflowInset}px;`}
   width: min(${TAB_SCROLL_FADE_WIDTH}px, calc((100% - ${({ $overflowInset }) => $overflowInset}px) / 2));
   z-index: 4;
@@ -282,7 +344,7 @@ const CloseButton = styled.button`
   flex-shrink: 0;
   width: ${TAB_CLOSE_SIZE}px;
   height: ${TAB_CLOSE_SIZE}px;
-  border-radius: var(--app-radius-small);
+  border-radius: var(--app-radius-medium);
   border: none;
   background: transparent;
   color: var(--app-text-muted);
@@ -343,8 +405,10 @@ const TabButton = styled.div<{
   $suspendHover?: boolean;
   $closing?: boolean;
 }>`
+  --file-tab-accent: ${({ $external }) => ($external ? '#ed8b24' : 'var(--app-accent)')};
+  ${fileTabSurface}
   box-sizing: border-box;
-  height: 30px;
+  height: ${TAB_STRIP_HEIGHT}px;
   width: max-content;
   max-width: ${TAB_MAX_WIDTH}px;
   min-width: ${TAB_MIN_WIDTH}px;
@@ -353,10 +417,7 @@ const TabButton = styled.div<{
   display: inline-flex;
   align-items: center;
   gap: ${TAB_CONTENT_GAP}px;
-  border: 1px solid ${({ $active }) => ($active ? 'var(--semi-color-primary)' : 'transparent')};
-  background-color: ${({ $active }) => ($active ? 'var(--app-control-selected-bg)' : 'transparent')};
-  color: var(--app-text);
-  border-radius: 8px;
+  border: 0;
   padding: 0 ${TAB_HORIZONTAL_PADDING}px;
   margin-right: ${TAB_OVERFLOW_GAP}px;
   cursor: pointer;
@@ -366,9 +427,7 @@ const TabButton = styled.div<{
     min-width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
     padding ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
     margin-right ${({ $closing }) => ($closing ? TAB_CLOSE_COLLAPSE_MS : 0)}ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-left-width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-right-width ${TAB_CLOSE_COLLAPSE_MS}ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.15s ease,
+    color 0.15s ease,
     background-color 0.15s ease,
     opacity ${({ $closing }) => ($closing ? '0.15s' : '0s')} ease;
   user-select: none;
@@ -383,20 +442,6 @@ const TabButton = styled.div<{
     flex-basis: auto;
     max-width: ${TAB_NAME_MAX_WIDTH}px;
   }
-
-  ${({ $suspendHover }) => $suspendHover ? '' : '&:hover,'}
-  &:focus-visible {
-    background-color: ${({ $active }) => ($active ? 'var(--app-control-selected-bg)' : 'var(--app-hover-bg)')};
-  }
-
-  ${({ $external, $active, $suspendHover }) => $external ? `
-    background-color: color-mix(in srgb, #ed8b24 ${$active ? '32%' : '7%'}, var(--file-tabs-bg));
-    border-color: ${$active ? '#ed8b24' : 'transparent'};
-    ${$suspendHover ? '' : '&:hover,'}
-    &:focus-visible {
-      background-color: color-mix(in srgb, #ed8b24 ${$active ? '32%' : '14%'}, var(--file-tabs-bg));
-    }
-  ` : ''}
 
   ${({ $active, $closing, $suspendHover }) => $closing ? '' : `
     ${$active ? `& > ${CloseButton},` : ''}
@@ -414,9 +459,6 @@ const TabButton = styled.div<{
     min-width: 0;
     padding-left: 0;
     padding-right: 0;
-    border-color: transparent;
-    border-left-width: 0;
-    border-right-width: 0;
     opacity: 0;
     margin-right: 0;
     pointer-events: none;
@@ -446,9 +488,9 @@ const TabSlot = styled.div`
   flex: 0 0 auto;
   min-width: ${TAB_MIN_WIDTH}px;
   max-width: ${TAB_MAX_WIDTH}px;
-  height: 30px;
+  height: ${TAB_STRIP_HEIGHT}px;
   margin-right: ${TAB_OVERFLOW_GAP}px;
-  border-radius: 8px;
+  border-radius: var(--app-radius-medium);
   background-color: var(--app-hover-bg);
   pointer-events: none;
 
@@ -458,6 +500,11 @@ const TabSlot = styled.div`
 `;
 
 const DragGhost = styled(TabButton)`
+  /* Even an unselected tab needs a surface while it floats over other windows. */
+  --file-tab-opacity: var(--app-file-tab-opacity, 85%);
+  text-shadow: none;
+  filter: none;
+  -webkit-text-stroke: 0;
   position: fixed;
   left: 0;
   top: 0;
@@ -467,10 +514,6 @@ const DragGhost = styled(TabButton)`
   transition: none;
   transform-origin: left top;
   will-change: transform;
-  ${({ $active, $external }) => $active || $external ? '' : `
-    background-color: var(--app-bg-elevated);
-    border-color: var(--app-border);
-  `}
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
 `;
 
@@ -517,12 +560,12 @@ function isDirectoryLikeTab(tab: FileViewerTab): boolean {
   );
 }
 
-function getFileTabIcon(tab: FileViewerTab): React.ReactNode {
+function getFileTabIcon(tab: FileViewerTab, t: Translate): React.ReactNode {
   if (tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX)) {
     const ext = getFileExtFromTab(tab);
     const icon = getFileNodeIcon(ext, ext ? undefined : tab.fileName ?? undefined);
     return React.isValidElement<{ alt?: string }>(icon) && icon.props.alt === 'file'
-      ? <FileQuestion size={FILE_NODE_ICON_SLOT_SIZE} strokeWidth={1.5} aria-label="未知文件类型" /> : icon;
+      ? <FileQuestion size={FILE_NODE_ICON_SLOT_SIZE} strokeWidth={1.5} aria-label={t('shell.workspace.unknownFileType')} /> : icon;
   }
   if (isDirectoryLikeTab(tab)) {
     const builtInType = getBuiltInTypeFromTab(tab);
@@ -542,21 +585,23 @@ function getFileTabIcon(tab: FileViewerTab): React.ReactNode {
 }
 
 export function FileTabIcon({ tab, showTooltip = true }: { tab: FileViewerTab; showTooltip?: boolean }) {
+  const { t } = useI18n();
   return (
     <TabIconSlot title={showTooltip ? getTabTypeLabel(tab) : undefined}>
-      {getFileTabIcon(tab)}
+      {getFileTabIcon(tab, t)}
     </TabIconSlot>
   );
 }
 
 export function ExtraTabIcon({ tab, showTooltip = true }: { tab: FileTabsBarExtraTab; showTooltip?: boolean }) {
+  const { t } = useI18n();
   if (tab.splitMembers) return <>{tab.splitMembers[0].icon}</>;
   if (tab.icon === null) return null;
   const hasCustomIcon = tab.icon != null;
   return (
     <TabIconSlot
       $compact={hasCustomIcon && tab.compactIcon}
-      title={showTooltip && !hasCustomIcon ? '系统' : undefined}
+      title={showTooltip && !hasCustomIcon ? t('shell.workspace.systemTab') : undefined}
       aria-hidden={hasCustomIcon || undefined}
     >
       {tab.icon ?? getFileNodeIcon('env', '.env')}
@@ -574,7 +619,6 @@ const OverflowSlot = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--file-tabs-bg);
   pointer-events: none;
 `;
 
@@ -695,8 +739,8 @@ function getTabTypeLabel(tab: FileViewerTab) {
   return 'FILE';
 }
 
-function formatBytes(bytes: number) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '未知';
+function formatBytes(bytes: number, t: Translate) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return t('shell.workspace.unknownMemory');
   const kb = 1024;
   const mb = kb * 1024;
   const gb = mb * 1024;
@@ -1240,7 +1284,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
         <TabsTopScroll
           ref={topScrollRef}
           className="tabs-top-scroll"
-          $visible={hasHorizontalOverflow}
+          $overflow={hasHorizontalOverflow}
           onScroll={handleTopScroll}
         >
           <TabsTopScrollInner style={{ width: `${Math.max(tabsScrollWidth, 0)}px` }} />
@@ -1253,6 +1297,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
           ref={tabsWrapperRef}
           data-workspace-tab-rail={onWorkspaceTabPointerDown ? '' : undefined}
           $endPadding={tabEndPadding}
+          $overflowInset={hasHorizontalOverflow ? overflowInset : 0}
           style={blurMasks ? { filter: `url("#${scrollBlurId}")` } : undefined}
         >
           {renderedTabItems.map((item) => {
@@ -1280,7 +1325,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
             const memoryBytes = item.kind === 'file'
               ? tabMemorySamples[item.id]?.bytes ?? resolveFallbackTabMemoryBytes(item.tab)
               : null;
-            const title = memoryBytes === null ? name : `${name}\n内存占用: ${formatBytes(memoryBytes)}`;
+            const title = memoryBytes === null ? name : t('shell.workspace.tabMemory', { name, size: formatBytes(memoryBytes, t) });
             const activate = () => {
               if (isClosing) return;
               if (item.kind === 'file') onActivate(item.id);

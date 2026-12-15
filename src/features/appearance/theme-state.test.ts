@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readAppearance } from './appearance-storage';
 import { createThemeSnapshot, createThemeState, isNewerThemeSnapshot, transitionTheme, type ThemeSelection } from './theme-state';
 
 const initial: ThemeSelection = { mode: 'system', colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.material' };
@@ -8,6 +9,16 @@ const create = () => createThemeState({ ownerEpoch: 'epoch-a', accountScope: 'us
 const snapshot = (state: ReturnType<typeof create>) => createThemeSnapshot(state, () => undefined);
 
 describe('theme owner pure transitions', () => {
+  it.each([-1, 51, 3.5, '30', null])('falls back only for the malformed file-tab value %j', fileTabTransparency => {
+    const stored = JSON.stringify({ ...blue, fileTabTransparency, showInactiveFileTabBackground: false });
+    expect(readAppearance('user:900002', initial, { getItem: () => stored }))
+      .toMatchObject({ ...blue, fileTabTransparency: 15, showInactiveFileTabBackground: false });
+  });
+  it('ignores non-boolean visibility without losing a valid transparency choice', () => {
+    const stored = JSON.stringify({ ...blue, fileTabTransparency: 37, showInactiveFileTabBackground: 'false' });
+    expect(readAppearance('user:900002', initial, { getItem: () => stored }))
+      .toMatchObject({ ...blue, fileTabTransparency: 37, showInactiveFileTabBackground: true });
+  });
   it('previews without persistence and cancels back to committed selection', () => {
     const state = create();
     const preview = transitionTheme(state, { type: 'preview', selection: blue });

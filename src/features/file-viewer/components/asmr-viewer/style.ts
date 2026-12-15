@@ -2,6 +2,7 @@ import styled from 'styled-components';
 import { floatingAudioDockButtonStyles, floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
 import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { fileListHeaderFade, scrollUnderFileListHeader } from '@/components/ui/workspace-scroll-fade';
 import { AUDIO_DOCK_RADIUS } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress-geometry';
 import { fileNodeIconStyles } from '@/features/file-explorer/utils/file-node-icon-styles';
 
@@ -180,13 +181,13 @@ export const AsmrViewerWrapper = styled.div`
   }
 
   .path-strip {
+    ${fileListHeaderFade}
     height: 32px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     margin-inline: 10px;
     padding-inline: 10px;
-    box-shadow: inset 0 -0.5px 0 var(--app-border);
   }
 
   .path-breadcrumb {
@@ -264,6 +265,7 @@ export const AsmrViewerWrapper = styled.div`
     overflow: auto;
     padding: 4px 10px var(--striped-list-end-padding);
     ${workspaceScrollbarStyles}
+    ${scrollUnderFileListHeader(4)}
   }
 
   &[data-player-active='true'] .list-shell {

@@ -1,12 +1,15 @@
 import type { ResolvedThemeMode, ThemeMode } from '@/contexts/theme.context';
 import { resolveAppearanceTheme } from './appearance-theme';
 import { isThemeRecord, validateColorOverrides, type ColorTokenOverrides } from './color-theme';
+import { normalizeFileTabPreferences } from './file-tab-preferences';
 import { validateThemeEffects, type EffectOverrides } from './theme-effects';
 
 export interface ThemeSelection {
   readonly mode: ThemeMode;
   readonly colorThemeId: string;
   readonly iconThemeId: string;
+  readonly fileTabTransparency?: number;
+  readonly showInactiveFileTabBackground?: boolean;
   readonly overrides?: { readonly colors?: ColorTokenOverrides; readonly effects?: EffectOverrides };
 }
 export interface ThemeOperationToken {
@@ -52,6 +55,7 @@ function selection(input: ThemeSelection): ThemeSelection {
   const colors = validateColorOverrides(input.overrides?.colors ?? {}).value!;
   const effects = validateThemeEffects(input.overrides?.effects ?? {}).value!;
   return Object.freeze({ mode: input.mode, colorThemeId: input.colorThemeId, iconThemeId: input.iconThemeId,
+    ...normalizeFileTabPreferences(input),
     overrides: Object.freeze({ colors, effects }) });
 }
 function increment(value: number) {

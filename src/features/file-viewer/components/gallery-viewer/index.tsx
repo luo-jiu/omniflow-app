@@ -1408,6 +1408,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
         <div
           ref={setGridScrollRef}
           className="gallery-grid"
+          data-scroll-under-tabs
           onScroll={(event) => {
             const grid = event.currentTarget;
             const nextScrollTop = grid.scrollTop;
@@ -1700,7 +1701,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   }
 
   return (
-    <GalleryViewerWrapper>
+    <GalleryViewerWrapper data-scroll-under-tabs={activeItem?.kind === 'image' && !cropMode ? 'viewer' : undefined}>
       {activeIndex === null ? renderGrid() : renderDetail()}
       {renderImageKeepAlive()}
       <ViewerContextMenu fallback={fallback} onClose={closeMenu} />

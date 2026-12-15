@@ -16,7 +16,8 @@ export function captureComicZoomAnchor(
   if (!pages.length) return null;
   const bounds = viewport.getBoundingClientRect();
   const clientX = point?.clientX ?? bounds.left + bounds.width / 2;
-  const clientY = point?.clientY ?? bounds.top + bounds.height / 2;
+  // The scrollport may start above the visible reader, underneath the file tabs.
+  const clientY = point?.clientY ?? bounds.top + (bounds.height - Math.min(viewport.offsetTop, 0)) / 2;
   // Row tops are ordered, even when paired pages have different heights.
   let low = 0;
   let high = Math.ceil(pages.length / columns) - 1;

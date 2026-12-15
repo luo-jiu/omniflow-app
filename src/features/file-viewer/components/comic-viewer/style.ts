@@ -1,5 +1,6 @@
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { viewerOverflowUnderTabs, viewerScrollUnderTabs } from '@/components/ui/workspace-scroll-fade';
 
 export const ComicViewerWrapper = styled.div`
   width: 100%;
@@ -13,7 +14,7 @@ export const ComicViewerWrapper = styled.div`
     radial-gradient(1100px 560px at 50% -18%, rgba(34, 197, 94, 0.12), transparent 60%),
     linear-gradient(180deg, var(--app-bg), var(--semi-color-bg-1));
   color: var(--semi-color-text-0);
-  overflow: hidden;
+  ${viewerOverflowUnderTabs}
 
   .pages-scroll {
     flex: 1;
@@ -23,8 +24,9 @@ export const ComicViewerWrapper = styled.div`
     overscroll-behavior: contain;
     overflow-y: auto;
     overflow-x: auto;
-    padding: 7px 0 13px;
+    padding-bottom: 13px;
     ${workspaceScrollbarStyles}
+    ${viewerScrollUnderTabs(7)}
     scrollbar-width: none;
     &::-webkit-scrollbar { display: none; }
   }
@@ -114,7 +116,9 @@ export const ComicViewerWrapper = styled.div`
     min-height: 0;
     width: calc(100% - 64px);
     position: relative;
-    overflow: hidden;
+    /* The right edge still stops before the reader dock. */
+    overflow: visible;
+    clip-path: inset(calc(0px - var(--file-tabs-overlap, 0px)) 0 0);
     background: transparent;
     display: flex;
     align-items: center;

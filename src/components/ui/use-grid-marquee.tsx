@@ -28,6 +28,8 @@ export function useGridMarquee(scope: string | null, selected: readonly string[]
 
     cancel.current?.();
     event.preventDefault();
+    // A file grid can extend under tabs or breadcrumbs. Drag from the visible edge.
+    const topInset = parseFloat(host.ownerDocument.defaultView?.getComputedStyle(host).scrollPaddingTop ?? '') || 0;
     const id = event.pointerId;
     const initialKeys = event.metaKey || event.ctrlKey || event.shiftKey ? selected : [];
     let pointer: Point = { x: event.clientX, y: event.clientY };
@@ -35,7 +37,7 @@ export function useGridMarquee(scope: string | null, selected: readonly string[]
       const rect = host.getBoundingClientRect();
       return {
         x: host.scrollLeft + Math.max(0, Math.min(host.clientWidth, p.x - rect.left - host.clientLeft)),
-        y: host.scrollTop + Math.max(0, Math.min(host.clientHeight, p.y - rect.top - host.clientTop)),
+        y: host.scrollTop + Math.max(topInset, Math.min(host.clientHeight, p.y - rect.top - host.clientTop)),
       };
     }
     const origin = localPoint(pointer);
@@ -64,8 +66,8 @@ export function useGridMarquee(scope: string | null, selected: readonly string[]
       if (!dragging) return;
       setPreview(next);
       const rect = host.getBoundingClientRect();
-      const edge = Math.min(24, host.clientHeight / 4);
-      const delta = pointer.y < rect.top + edge ? -10 : pointer.y > rect.bottom - edge ? 10 : 0;
+      const edge = Math.min(24, (host.clientHeight - topInset) / 4);
+      const delta = pointer.y < rect.top + topInset + edge ? -10 : pointer.y > rect.bottom - edge ? 10 : 0;
       if (delta && (delta < 0 ? host.scrollTop > 0 : host.scrollTop < host.scrollHeight - host.clientHeight - 1)) {
         host.scrollTop += delta;
         schedule();

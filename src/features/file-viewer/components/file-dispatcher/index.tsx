@@ -36,6 +36,17 @@ const DispatcherWrapper = styled.div`
   flex-direction: column;
   min-height: 0;
 
+  /* Preserve the viewer's size and origin. Only its reading surface may paint into this padding. */
+  &:has(> [data-scroll-under-tabs='viewer']) {
+    box-sizing: border-box;
+    padding-top: var(--file-tabs-overlap, 0px);
+    overflow: clip;
+  }
+
+  &:has(> [data-text-viewer]) {
+    background: var(--app-editor-bg, var(--app-bg));
+  }
+
   .comic-plugin-content { display: flex; flex: 1; min-height: 0; width: calc(100% - 64px); }
 
   .viewer-selector { padding: 4px 8px; display: flex; gap: 8px; align-items: center; font-size: 12px; }
@@ -368,6 +379,7 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   const unavailable = choice.missingRequested || failed;
   const canChoose = Boolean(props.onSelectViewer && (choice.candidates.length > 1 || unavailable));
   const comicOptions = props.fileType === 'comic';
+  const hasViewerHeader = !comicOptions && (canChoose || unavailable || failedChoice);
   const externalComic = comicOptions && effectiveId !== choice.fallbackId;
   const choose = (id: string, remember = false) => {
     try { props.onSelectViewer?.(id, remember); setFailedChoice(false); setOptionsOpen(false); }
@@ -375,7 +387,7 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   };
   const fallback = <div role="alert">{t('viewer.dispatcher.crashed')}<a href={props.fileUrl ?? undefined} target="_blank" rel="noopener noreferrer">{t('viewer.dispatcher.openOriginal')}</a>{comicOptions && <ViewerOptionsButton />}</div>;
   return <ViewerOptionsContext.Provider value={comicOptions && canChoose ? { open: () => setOptionsOpen(true), unavailable } : null}>
-  <DispatcherWrapper aria-busy={props.loading || undefined}>
+  <DispatcherWrapper aria-busy={props.loading || undefined} data-viewer-header={hasViewerHeader || undefined}>
     {!comicOptions && canChoose && <div className="viewer-selector">
       <label>{t('viewer.dispatcher.viewer')} <select aria-label={t('viewer.dispatcher.choose')} value={props.viewerId ?? choice.fallbackId} onChange={event => choose(event.target.value)}>
         {choice.missingRequested && <option value={props.viewerId}>{t('viewer.dispatcher.unavailable')}</option>}

@@ -1,5 +1,6 @@
 import styled, { createGlobalStyle } from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { viewerScrollUnderTabs } from '@/components/ui/workspace-scroll-fade';
 import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 
 export const TextViewerSaveAsModalStyle = createGlobalStyle`
@@ -147,6 +148,7 @@ export const TextViewerWrapper = styled.div`
     line-height: 1.7;
     font-size: 15px;
     ${workspaceScrollbarStyles}
+    &:first-child { ${viewerScrollUnderTabs(24)} }
     h1, h2, h3, h4, h5, h6 { margin: 1.2em 0 .5em; line-height: 1.3; }
     h1 { font-size: 26px; } h2 { font-size: 22px; } h3 { font-size: 18px; }
     p { margin: .75em 0; }
@@ -185,6 +187,12 @@ export const TextViewerWrapper = styled.div`
     padding: 12px 0;
     scrollbar-width: thin;
     scrollbar-color: var(--app-scrollbar-thumb) var(--app-scrollbar-track);
+  }
+
+  /* Draft warnings and CodeMirror's top panels keep their own row above the document. */
+  .editor-stage:first-child .cm-editor:not(:has(> .cm-panels-top)) > .cm-scroller {
+    flex-grow: 1;
+    ${viewerScrollUnderTabs(12)}
   }
 
   .editor-stage .cm-editor .cm-scroller::-webkit-scrollbar {

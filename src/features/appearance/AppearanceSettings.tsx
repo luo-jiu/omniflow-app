@@ -8,6 +8,7 @@ import { AppearanceControlContext, AppearanceViewContext } from './appearance.co
 import { defaultSelection } from './appearance-storage';
 import { BUILT_IN_COLOR_THEMES, BUILT_IN_ICON_THEMES } from './built-in-themes';
 import MinimalFolderPreviews from './MinimalFolderPreviews';
+import FileTabSettings from './FileTabSettings';
 import type { ThemeOperationToken, ThemeSelection } from './theme-state';
 
 const Panel = styled.section`
@@ -247,6 +248,8 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
           />
         </div>
       </AppearanceRow>
+
+      <FileTabSettings selection={selected} preview={preview} />
 
       {(missingColor || missingIcons) && (
         <p className="appearance-status" role="status">{t('shell.appearance.fallback')}</p>

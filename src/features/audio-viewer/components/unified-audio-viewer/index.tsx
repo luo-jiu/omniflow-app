@@ -1211,7 +1211,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         </section>
       )}
 
-      <div className="archive-main" ref={setViewport} aria-hidden={expanded} aria-busy={listLoading}>
+      <div className="archive-main" data-scroll-under-tabs={expanded ? undefined : ""} ref={setViewport} aria-hidden={expanded} aria-busy={listLoading}>
         {archiveViewToolbarHost === undefined && archiveSearch && <div className="archive-search-fallback">{archiveSearch}</div>}
         {!archiveMode && <header className="archive-header">
           <div className="archive-title-wrap">

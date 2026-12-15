@@ -1,5 +1,6 @@
 import styled from 'styled-components';
 import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { viewerScrollUnderTabs } from '@/components/ui/workspace-scroll-fade';
 
 export const PdfViewerWrapper = styled.div`
   width: 100%;
@@ -15,11 +16,8 @@ export const PdfViewerWrapper = styled.div`
     overflow: auto;
     position: relative;
     background: #252a31;
-    margin-top: 6px;
-    padding: 6px 14px 22px;
-
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.36) rgba(255, 255, 255, 0.08);
+    padding: 0 14px 22px;
+    ${viewerScrollUnderTabs(0, 6)}
   }
 
   .viewer-stage::-webkit-scrollbar {
@@ -45,6 +43,9 @@ export const PdfViewerWrapper = styled.div`
   }
 
   .pages-column {
+    /* Keep page offsets relative to the visible reading area for jumps and resume. */
+    position: relative;
+    padding-top: 6px;
     margin: 0 auto;
     width: 100%;
     display: flex;

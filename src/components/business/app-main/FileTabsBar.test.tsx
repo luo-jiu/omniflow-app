@@ -3,7 +3,9 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
-import FileTabsBar from './FileTabsBar';
+import { LOCAL_PREVIEW_PREFIX } from '@/features/file-viewer/services/local-preview';
+import { I18nProvider } from '@/shared/i18n/react';
+import FileTabsBar, { ExtraTabIcon, FileTabIcon } from './FileTabsBar';
 
 const fileTab: FileViewerTab = {
   id: 'node:7',
@@ -18,6 +20,28 @@ const fileTab: FileViewerTab = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('updates the system tooltip and local fallback icon name when the language changes', () => {
+  const local = { ...fileTab, fileUrl: LOCAL_PREVIEW_PREFIX + '7', fileName: '未命名.unknownfileext' };
+  const extra = { id: 'system:settings', title: '设置', active: false, onActivate: vi.fn(), onClose: vi.fn() };
+  const render = (locale: 'en-US' | 'zh-CN') => (
+    <I18nProvider locale={locale}>
+      <FileTabIcon tab={local} />
+      <ExtraTabIcon tab={extra} />
+    </I18nProvider>
+  );
+  let view!: TestRenderer.ReactTestRenderer;
+  act(() => { view = TestRenderer.create(render('zh-CN')); });
+  try {
+    expect(view.root.findByType('svg').props['aria-label']).toBe('未知文件类型');
+    expect(view.root.findAllByProps({ title: '系统' }).length).toBeGreaterThan(0);
+    act(() => view.update(render('en-US')));
+    expect(view.root.findByType('svg').props['aria-label']).toBe('Unknown file type');
+    expect(view.root.findAllByProps({ title: 'System' }).length).toBeGreaterThan(0);
+  } finally {
+    act(() => view.unmount());
+  }
 });
 
 it('updates a renamed label tab in place and uses the same swatch in the overflow menu', () => {

@@ -521,6 +521,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   return (
     <ImageViewerWrapper
       onContextMenu={handleContextMenu}
+      data-scroll-under-tabs={cropMode ? undefined : 'viewer'}
       data-cropping={cropMode || undefined}
       className={`${imageUrl && !cropMode ? 'can-pan' : ''} ${isPanMode ? 'space-pan' : ''} ${isDragging ? 'is-panning' : ''}`}
     >

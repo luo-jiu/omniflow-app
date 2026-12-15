@@ -2,6 +2,7 @@ import styled from 'styled-components';
 import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles, interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { fileListHeaderFade, scrollUnderFileListHeader, workspaceScrollFade } from '@/components/ui/workspace-scroll-fade';
 import { fileIconGridStyles, fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
 
 export const ResultsFrame = styled.section`
@@ -18,13 +19,13 @@ export const ResultsFrame = styled.section`
 `;
 
 export const ResultsPathBar = styled.header`
+  ${fileListHeaderFade}
   display: flex;
   flex: none;
   align-items: center;
   height: 36px;
   padding: 0 12px 0 8px;
   box-sizing: border-box;
-  border-bottom: 1px solid var(--app-border);
 `;
 
 export const ResultsBreadcrumb = styled.nav`
@@ -100,6 +101,9 @@ export const ResultsScroll = styled.div`
   min-height: 0;
   overflow: auto;
   padding: 0 8px 8px;
+  ${ResultsPathBar} + &:has(> .file-label-results-grid) {
+    ${scrollUnderFileListHeader(0)}
+  }
   --file-label-list-columns: minmax(125px, 4fr) 30px minmax(95px, 2.1fr) minmax(58px, .8fr) minmax(100px, 1.4fr);
   @container file-label-results (width < 570px) {
     --file-label-list-columns: minmax(112px, 3fr) 30px minmax(80px, 2fr) minmax(72px, 1fr);
@@ -135,6 +139,17 @@ export const ResultColumns = styled.div`
   box-sizing: border-box;
   background: var(--app-bg);
   white-space: nowrap;
+
+  /* The field divider stays clear of passing text. At rest the fade fits in the row's top inset. */
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: calc(100% + 1px);
+    height: 7px;
+    background: ${workspaceScrollFade(7)};
+    pointer-events: none;
+  }
 `;
 
 export const ResultRow = styled.div`

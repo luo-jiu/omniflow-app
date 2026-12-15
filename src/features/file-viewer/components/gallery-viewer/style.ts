@@ -1,6 +1,7 @@
 import styled from 'styled-components';
 import { interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
+import { viewerOverflowUnderTabs } from '@/components/ui/workspace-scroll-fade';
 import { imageCropToolbarStyles } from '../image-crop-overlay/style';
 
 export const GalleryViewerWrapper = styled.div`
@@ -225,13 +226,21 @@ export const GalleryViewerWrapper = styled.div`
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--semi-color-bg-0) 92%, #000 8%), var(--semi-color-bg-0));
+    --gallery-stage-top: color-mix(in srgb, var(--semi-color-bg-0) 92%, #000 8%);
+    background: linear-gradient(180deg, var(--gallery-stage-top), var(--semi-color-bg-0));
   }
 
   .gallery-detail-stage.image {
     cursor: grab;
     user-select: none;
+    /* Continue the stage color beside a portrait image without changing its fitted size. */
+    box-shadow: 0 calc(0px - var(--file-tabs-overlap, 0px)) var(--gallery-stage-top);
+  }
+
+  &[data-scroll-under-tabs='viewer'],
+  &[data-scroll-under-tabs='viewer'] .gallery-detail,
+  &[data-scroll-under-tabs='viewer'] .gallery-detail-stage.image {
+    ${viewerOverflowUnderTabs}
   }
 
   .gallery-detail-stage.image.dragging {

@@ -77,12 +77,17 @@ function normalizeZoom(value: number): number {
   return clamp(fixed, MIN_ZOOM, MAX_ZOOM);
 }
 
+function visiblePageHeight(stage: HTMLDivElement): number {
+  const column = stage.firstElementChild as HTMLElement | null;
+  return stage.clientHeight - (column?.offsetTop ?? 0);
+}
+
 function resolveCurrentPageFromRenderedRefs(
   stageElement: HTMLDivElement,
   pageShellRefs: Map<number, HTMLElement>,
   fallbackPage: number,
 ): number {
-  const anchorTop = stageElement.scrollTop + Math.max(stageElement.clientHeight * 0.25, 48);
+  const anchorTop = stageElement.scrollTop + Math.max(visiblePageHeight(stageElement) * 0.25, 48);
   let bestPage = fallbackPage;
   let bestDistance = Number.POSITIVE_INFINITY;
 
@@ -630,7 +635,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
         const estimatedPage = estimateCurrentPageByScroll(
           nextScrollTop,
-          stage.clientHeight,
+          visiblePageHeight(stage),
           numPages,
           averagePageHeightRef.current,
         );
@@ -928,8 +933,8 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   };
 
   return (
-    <PdfViewerWrapper>
-      <div className="viewer-stage" ref={stageRef} aria-busy={!pdfDoc && !loadFailed}>
+    <PdfViewerWrapper data-scroll-under-tabs="viewer">
+      <div className="viewer-stage" data-workspace-scroll ref={stageRef} aria-busy={!pdfDoc && !loadFailed}>
         {loadFailed ? (
           <div className="state-error" role="alert">{t('viewer.pdf.loadFailed')}</div>
         ) : pdfDoc ? (

@@ -5,6 +5,7 @@ import { createThemeSnapshot, createThemeState, transitionTheme, type ThemeActio
 import { AppearanceControlContext, AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { defaultSelection, readAppearance, saveAppearance } from '@/features/appearance/appearance-storage';
 import { findBuiltInColorTheme } from '@/features/appearance/built-in-themes';
+import { fileTabVariables } from '@/features/appearance/file-tab-preferences';
 import { toThemeView } from '@/features/appearance/theme-view';
 import { applyThemeView, cancelThemeTransition } from '@/features/appearance/theme-dom';
 import { publishAppearance } from '@/service/appearance/appearance.api';
@@ -88,6 +89,11 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const snapshot = useMemo(() => createThemeSnapshot(state, findBuiltInColorTheme), [state]);
   const view = useMemo(() => toThemeView(snapshot), [snapshot]);
   useLayoutEffect(() => { applyThemeView(view); }, [view]);
+  const { fileTabTransparency, showInactiveFileTabBackground } = snapshot.requested;
+  useLayoutEffect(() => {
+    const variables = fileTabVariables({ fileTabTransparency, showInactiveFileTabBackground });
+    for (const [key, value] of Object.entries(variables)) document.body.style.setProperty(key, value);
+  }, [fileTabTransparency, showInactiveFileTabBackground]);
   useLayoutEffect(() => () => cancelThemeTransition(), []);
   useEffect(() => { void publishAppearance(view).catch(() => undefined); }, [view]);
   useEffect(() => {

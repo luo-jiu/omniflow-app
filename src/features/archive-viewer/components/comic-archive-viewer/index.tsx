@@ -780,7 +780,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   return (
     <>
       <ComicArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="portrait">
-        <section className="table-surface" ref={setViewport} aria-busy={listLoading}>
+        <section className="table-surface" data-scroll-under-tabs ref={setViewport} aria-busy={listLoading}>
           {listLoading ? (
             <div className="state-wrap" />
           ) : error ? (

@@ -2,12 +2,35 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { moveWorkspaceSurface } from '@/features/file-viewer/services/move-workspace-surface';
 
+// Flowing documents rewrap in split view. Measure from the first block so the tab
+// inset itself never counts as part of the document.
+function captureBlockReflow(viewport: HTMLElement) {
+  const first = viewport.firstElementChild;
+  if (!first || viewport.dataset.workspaceScroll !== 'blocks' || viewport.scrollTop <= 0) return;
+  const styles = viewport.ownerDocument.defaultView?.getComputedStyle(viewport);
+  const top = viewport.getBoundingClientRect().top + (parseFloat(styles?.scrollPaddingTop ?? '') || 0);
+  const blocks = viewport.children;
+  let low = 0;
+  let high = blocks.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (blocks[mid].getBoundingClientRect().bottom <= top) low = mid + 1;
+    else high = mid;
+  }
+  const block = blocks[low];
+  if (!block) return;
+  const offset = () => block.getBoundingClientRect().top - first.getBoundingClientRect().top;
+  const before = offset();
+  return () => block.parentElement === viewport && first === viewport.firstElementChild ? offset() - before : 0;
+}
+
 // The portal container and component identity survive changes of window or split side.
 export class WorkspaceSurfaces {
   private slots = new Map<string, HTMLElement>();
   private surfaces = new Map<string, { element: HTMLElement; document: Document }>();
   private auxiliaryParking = new WeakMap<Document, HTMLElement>();
   private parking: HTMLElement | null = null;
+  private parkedScroll = new WeakMap<HTMLElement, { top: number; left: number; reflow?: () => number }>();
 
   setParking = (node: HTMLDivElement | null) => {
     this.parking = node;
@@ -73,7 +96,28 @@ export class WorkspaceSurfaces {
     const parent = slot?.ownerDocument === doc ? slot : this.parkingFor(doc);
     const previousParent = entry.element.parentElement;
     if (!parent || previousParent === parent) return;
+
+    // Moving into display:none can clear Chromium's scroll offsets even with moveBefore.
+    // Keep only the same live reading surfaces. A replacement gets its own viewer snapshot.
+    const viewports = previousParent ? entry.element.querySelectorAll<HTMLElement>(
+      '[data-workspace-scroll], [data-scroll-under-tabs]:not([data-scroll-under-tabs="viewer"])',
+    ) : [];
+    if (parent !== slot) {
+      for (const viewport of viewports) {
+        const { scrollTop: top, scrollLeft: left } = viewport;
+        if (top || left) this.parkedScroll.set(viewport, { top, left, reflow: captureBlockReflow(viewport) });
+      }
+    }
     moveWorkspaceSurface(parent, entry.element);
+    if (parent === slot) {
+      for (const viewport of viewports) {
+        const position = this.parkedScroll.get(viewport);
+        if (!position) continue;
+        this.parkedScroll.delete(viewport);
+        viewport.scrollTop = position.top + (position.reflow?.() ?? 0);
+        viewport.scrollLeft = position.left;
+      }
+    }
     this.dropEmptyParking(previousParent);
   }
 }

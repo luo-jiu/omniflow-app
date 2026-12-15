@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { AppearanceControlContext, AppearanceViewContext, type AppearanceControls } from './appearance.context';
 import { ThemeContext } from '@/contexts/theme.context';
-import { APPEARANCE_STORAGE_PREFIX } from './appearance-storage';
+import { APPEARANCE_STORAGE_PREFIX, defaultSelection } from './appearance-storage';
 import { BUILT_IN_COLOR_THEMES, findBuiltInColorTheme } from './built-in-themes';
 import { resolveAppearanceTheme } from './appearance-theme';
 import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
@@ -20,14 +20,55 @@ afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstu
 
 function setup(children?: React.ReactNode) {
   const values = new Map<string, string>();
+  const variables = new Map<string, string>();
   const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: vi.fn((key: string, value: string) => { values.set(key, value); }) };
   vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-  vi.stubGlobal('document', { body: { setAttribute: vi.fn(), removeAttribute: vi.fn(), style: { setProperty: vi.fn() } } });
+  vi.stubGlobal('document', { body: { setAttribute: vi.fn(), removeAttribute: vi.fn(), style: { setProperty: (key: string, value: string) => variables.set(key, value) } } });
   act(() => { renderer = TestRenderer.create(<ThemeProvider><Probe />{children}</ThemeProvider>); });
-  return { values, storage };
+  return { values, storage, variables };
 }
 describe('appearance owner integration', () => {
+  it('projects file-tab preferences from an old appearance through preview, rollback and account changes', () => {
+    const { values, storage, variables } = setup();
+    const key = APPEARANCE_STORAGE_PREFIX + 'user:900001';
+    const legacy = JSON.stringify({ ...defaultSelection('dark'), colorThemeId: 'omniflow.ocean' });
+    values.set(key, legacy);
+    const tabs = () => [
+      variables.get('--app-file-tab-opacity'),
+      variables.get('--app-inactive-file-tab-opacity'),
+      variables.get('--app-inactive-file-tab-filter'),
+    ];
+    act(() => controls.bindAccount('user:900001', 'light'));
+    expect(controls.selection).toMatchObject({ colorThemeId: 'omniflow.ocean', fileTabTransparency: 15, showInactiveFileTabBackground: true });
+    expect(tabs()).toEqual(['85%', '85%', 'blur(4px)']);
+
+    let token!: ReturnType<AppearanceControls['preview']>;
+    act(() => { token = controls.preview({ ...controls.selection, fileTabTransparency: 0 }); });
+    expect(tabs()).toEqual(['100%', '100%', 'blur(4px)']);
+    act(() => controls.cancel(token));
+    expect(tabs()).toEqual(['85%', '85%', 'blur(4px)']);
+    expect(values.get(key)).toBe(legacy);
+
+    const chosen = { ...controls.selection, fileTabTransparency: 50, showInactiveFileTabBackground: false };
+    act(() => { token = controls.preview(chosen); });
+    expect(tabs()).toEqual(['50%', '0%', 'none']);
+    act(() => { expect(controls.confirm(token)).toBe(true); });
+    act(() => context.setTheme('light'));
+    expect(JSON.parse(values.get(key)!)).toMatchObject({ ...chosen, mode: 'light' });
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(tabs()).toEqual(['85%', '85%', 'blur(4px)']);
+    act(() => controls.bindAccount('user:900001', 'dark'));
+    expect(tabs()).toEqual(['50%', '0%', 'none']);
+
+    act(() => { token = controls.preview(defaultSelection()); });
+    expect(tabs()).toEqual(['85%', '85%', 'blur(4px)']);
+    storage.setItem.mockImplementationOnce(() => { throw new Error('quota'); });
+    act(() => { expect(controls.confirm(token)).toBe(false); });
+    expect(tabs()).toEqual(['50%', '0%', 'none']);
+    expect(controls.selection).toMatchObject({ ...chosen, mode: 'light' });
+  });
+
   it('repaints existing node icons during a minimal theme preview and restores the saved legacy assets', () => {
     const { values } = setup(<>
       {getDirectoryBuiltInIcon('AUDIO', 1, true)}

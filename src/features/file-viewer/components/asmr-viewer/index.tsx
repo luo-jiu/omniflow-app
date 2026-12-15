@@ -1214,7 +1214,7 @@ const AsmrViewer: React.FC<AsmrViewerProps> = ({
           </nav>
         </div>
 
-        <div className="list-shell" ref={setListViewport} aria-busy={listLoading}>
+        <div className="list-shell" data-workspace-scroll ref={setListViewport} aria-busy={listLoading}>
           {listLoading ? null : listError ? (
             <div className="state-error">{t(listError)}</div>
           ) : items.length === 0 ? (

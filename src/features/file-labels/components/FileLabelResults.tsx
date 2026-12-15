@@ -519,7 +519,8 @@ function LocationContent({
           </ResultsBreadcrumb>
         </ResultsPathBar>
       )}
-      <ResultsScroll ref={setViewport} aria-busy={top?.loading} onPointerDown={marquee.onPointerDown}
+      <ResultsScroll ref={setViewport} data-workspace-scroll data-scroll-under-tabs={current && isGrid && !folder ? '' : undefined}
+        aria-busy={top?.loading} onPointerDown={marquee.onPointerDown}
         onDragStart={isGrid ? event => event.preventDefault() : undefined}>
         {!isGrid && nodeRows.length > 0 && <ResultColumns aria-hidden="true">
           <span>{t('tags.results.name')}</span><span /><span>{t('tags.results.location')}</span><span className="file-label-column-kind">{t('tags.results.type')}</span><span className="file-label-column-date">{t('tags.results.updatedAt')}</span>

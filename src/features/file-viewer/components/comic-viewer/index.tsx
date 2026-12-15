@@ -1766,7 +1766,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     : Math.abs(effectiveScrollZoom - 1) > 0.0001;
 
   return (
-    <ComicViewerWrapper>
+    <ComicViewerWrapper data-scroll-under-tabs="viewer">
       {isFlipMode ? (
         <div
           className={`flip-stage ${flipPanMode && scrollColumnMode === 1 ? 'can-pan space-pan' : ''} ${flipDragging && scrollColumnMode === 1 ? 'is-panning' : ''}`}
@@ -1810,7 +1810,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
           </div>
         </div>
       ) : (
-        <div className="pages-scroll" ref={setScrollViewport} onScroll={handleScroll} onContextMenu={handleViewerContextMenu}>
+        <div className="pages-scroll" data-workspace-scroll ref={setScrollViewport} onScroll={handleScroll} onContextMenu={handleViewerContextMenu}>
           <div
             className={`pages-grid column-${scrollColumnMode}`}
             style={{
