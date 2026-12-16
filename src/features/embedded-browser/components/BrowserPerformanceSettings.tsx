@@ -2,17 +2,23 @@ import { useId, useState, type FormEvent } from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ThemeButton, ThemeInput } from '@/components/ui/theme-foundation';
 import { MemorySaverSelect } from '@/features/tab-memory-saver/MemorySaverSelect';
-import { useBrowserMemorySaver } from '@/features/tab-memory-saver/preferences';
+import { HLS_SAVE_MODES, isHlsSaveMode } from '@/shared/browser-transfer-buffer';
+import { CompactSelect } from '@/components/ui/compact-select';
+import { getAppPopupContainer } from '@/utils/popup-container';
+import { useBrowserMemorySaver, useHlsSaveMode } from '@/features/tab-memory-saver/preferences';
 import { useI18n } from '@/shared/i18n/react';
 import { isKeptActiveHost, MAX_ACTIVE_SITES, resolveSiteHost } from '@/shared/tab-memory-saver';
 import { useBrowserWindowFeedback } from '../browser-window-feedback';
 import { BrowserSettingsForm } from './browser-settings-form.styles';
+import { BrowserTransferBufferSetting } from './BrowserTransferBufferSetting';
 
 export default function BrowserPerformanceSettings({ onBack }: { onBack: () => void }) {
   const { t } = useI18n();
   const { toast } = useBrowserWindowFeedback();
   const { settings, update } = useBrowserMemorySaver();
   const label = useId();
+  const hlsLabel = useId();
+  const { mode, setMode } = useHlsSaveMode();
   const [input, setInput] = useState('');
   const [error, setError] = useState<'invalid' | 'duplicate' | 'full' | null>(null);
 
@@ -72,6 +78,22 @@ export default function BrowserPerformanceSettings({ onBack }: { onBack: () => v
           </button>
         </div>;
       })}
+    </section>
+    <BrowserTransferBufferSetting />
+    <section className="settings-section">
+      <div className="settings-section-heading memory-saver-mode">
+        <div>
+          <h2 id={hlsLabel}>{t('browser-settings.performance.hls')}</h2>
+          <p className="settings-help">{t(`browser-settings.performance.hlsHelp.${mode}`)}</p>
+        </div>
+        <CompactSelect aria-labelledby={hlsLabel} value={mode}
+          style={{ width: 160, maxWidth: '100%', flexShrink: 0 }}
+          getPopupContainer={getAppPopupContainer} position="bottomRight"
+          optionList={HLS_SAVE_MODES.map(value => ({ value, label: t(`browser-settings.performance.hlsMode.${value}`) }))}
+          onChange={value => {
+            if (isHlsSaveMode(value) && !setMode(value)) toast.error(t('browser-settings.performance.hlsSaveFailed'));
+          }} />
+      </div>
     </section>
   </BrowserSettingsForm>;
 }

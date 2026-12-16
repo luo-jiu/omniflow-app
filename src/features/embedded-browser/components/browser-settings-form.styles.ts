@@ -79,6 +79,18 @@ export const BrowserSettingsForm = styled.div`
     overflow-wrap: anywhere;
   }
   .memory-saver-site input { min-width: 0; }
+  .transfer-buffer-mode {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    max-width: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+  .transfer-buffer-range {
+    max-width: 300px;
+    margin-inline-start: auto;
+  }
   .settings-body { margin-top: 12px; }
   .settings-load-state {
     display: flex;
@@ -95,6 +107,7 @@ export const BrowserSettingsForm = styled.div`
   textarea { ${workspaceScrollbarStyles} }
   @container browser-settings-form (max-width: 520px) {
     .memory-saver-mode { flex-direction: column; }
+    .transfer-buffer-range { margin-inline-start: 0; }
     .settings-toolbar { align-items: flex-start; gap: 8px; }
     .settings-title-group { gap: 6px; }
     .settings-sections { margin-top: 14px; }

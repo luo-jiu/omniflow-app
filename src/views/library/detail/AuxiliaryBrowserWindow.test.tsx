@@ -116,7 +116,11 @@ it('opens the Memory Saver menu in the detached settings document and dismisses 
       settings={<BrowserPerformanceSettings onBack={vi.fn()} />} downloadPreferenceKey={null}
       onRefreshDirectory={vi.fn()} onRevealDownload={vi.fn()} />, { createNodeMock: node => node.type === 'select' ? select : null });
   });
-  const menu = renderer!.root.findByType('select');
+  const menus = renderer!.root.findAllByType('select');
+  const menu = menus.find(item => item.props.value === 'balanced')!;
+  const hls = menus.find(item => item.props.value === 'auto')!;
+  expect(hls.props.getPopupContainer()).toBe(detached.body);
+  expect(hls.props.optionList.map((item: { value: string }) => item.value)).toEqual(['auto', 'stream', 'compatible']);
   expect(menu.props.getPopupContainer()).toBe(detached.body);
   // The descriptions need more space than the trigger. Expand toward the window interior.
   expect(menu.props['data-detached-select-corner']).toBe('bottomRight');

@@ -1,16 +1,18 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { isTransferBufferMiB, isHlsSaveMode, type HlsSaveMode } from '@/shared/browser-transfer-buffer';
 import {
   DEFAULT_MEMORY_SAVER_MODE, isMemorySaverMode, parseBrowserMemorySaverSettings,
   type BrowserMemorySaverSettings, type MemorySaverMode,
 } from '@/shared/tab-memory-saver';
 
-const changeEvent = 'omniflow:tab-memory-saver-changed';
+type PreferenceScope = 'files' | 'browser' | 'browser-transfer' | 'browser-hls';
 
-function useDevicePreference(scope: 'files' | 'browser') {
+function useDevicePreferenceStore(scope: PreferenceScope) {
   const { user } = useAuth();
   const id = Number(user?.id);
   const key = Number.isSafeInteger(id) && id > 0 ? `omniflow:memory-saver:v1:${scope}:user:${id}` : null;
+  const changeEvent = `omniflow:tab-memory-saver-changed:${scope}`;
   const read = useCallback(() => {
     if (!key) return '';
     try { return localStorage.getItem(key); } catch { return ''; }
@@ -26,8 +28,7 @@ function useDevicePreference(scope: 'files' | 'browser') {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(changeEvent, listener);
     };
-  }, [key]);
-  const raw = useSyncExternalStore(subscribe, read, read);
+  }, [key, changeEvent]);
   const save = useCallback((value: string) => {
     if (!key) return false;
     try {
@@ -35,8 +36,35 @@ function useDevicePreference(scope: 'files' | 'browser') {
       window.dispatchEvent(new Event(changeEvent));
       return true;
     } catch { return false; }
-  }, [key]);
+  }, [key, changeEvent]);
+  return { subscribe, read, save };
+}
+
+function useDevicePreference(scope: PreferenceScope) {
+  const { subscribe, read, save } = useDevicePreferenceStore(scope);
+  const raw = useSyncExternalStore(subscribe, read, read);
   return { raw, read, save };
+}
+
+export function useHlsSaveMode() {
+  const { raw, save } = useDevicePreference('browser-hls');
+  return {
+    mode: isHlsSaveMode(raw) ? raw : 'auto' as const,
+    setMode: (mode: HlsSaveMode) => isHlsSaveMode(mode) && save(mode),
+  };
+}
+
+export function useBrowserTransferBufferStore() {
+  const { read, subscribe, save } = useDevicePreferenceStore('browser-transfer');
+  const readLimitMiB = useCallback(() => {
+    const raw = read();
+    const value = Number(raw);
+    return isTransferBufferMiB(value) && String(value) === raw ? value : null;
+  }, [read]);
+  return {
+    readLimitMiB, subscribe,
+    setLimitMiB: (value: number | null) => (value === null || isTransferBufferMiB(value)) && save(String(value ?? 'auto')),
+  };
 }
 
 export function useFileMemorySaver() {
