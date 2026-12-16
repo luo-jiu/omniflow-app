@@ -138,7 +138,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     appendNodesUnderParentsByRepository,
     removeNode,
     updateNodeName,
-    updateNodeBuiltInConfig,
+    commitNodeConfig,
     refreshAfterMove,
     refreshNodeSubtree,
     refreshVisibleTree,
@@ -390,12 +390,8 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
           onRenameSuccess={(nodeKey, payload) => {
             updateNodeName(nodeKey, payload);
           }}
-          onConfigSuccess={(nodeKey, payload) => {
-            updateNodeBuiltInConfig(nodeKey, payload);
-          }}
-          onMoveSuccess={({ affectedParentIds }) => {
-            void refreshAfterMove(affectedParentIds);
-          }}
+          onConfigSuccess={commitNodeConfig}
+          onMoveSuccess={({ affectedParentIds }) => refreshAfterMove(affectedParentIds)}
           onRefreshNode={async (node) => {
             const targetNodeId = Number(node?.id);
             if (!Number.isFinite(targetNodeId) || targetNodeId <= 0) {

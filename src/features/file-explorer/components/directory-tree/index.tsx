@@ -1005,6 +1005,19 @@ export default function DirectoryTree({
     return next?.id ?? null;
   };
 
+  // A read failure after a committed write must not turn a successful move, delete or sort into a failed write.
+  const refreshChangedParents = async (affectedParentIds: number[]) => {
+    const scope = menuScopeRef.current;
+    try {
+      await onMoveSuccess?.({ affectedParentIds });
+      return true;
+    } catch (error) {
+      runtimeLogger.warn('Directory refresh failed', error);
+      if (scope === menuScopeRef.current) Toast.warning(localizeApiError(error, t, t('files.feedback.refreshFailed')));
+      return false;
+    }
+  };
+
   const handleTreeDrop = async (info: any) => {
     runtimeLogger.debug('放下节点', info);
 
@@ -1140,7 +1153,7 @@ export default function DirectoryTree({
       });
 
       if (onMoveSuccess && result.affectedParentIds.length > 0) {
-        await onMoveSuccess({ affectedParentIds: result.affectedParentIds });
+        await refreshChangedParents(result.affectedParentIds);
       }
       Toast.success(t(payloadItems.length > 1 ? 'files.feedback.movedMany' : 'files.feedback.movedOne', { count: payloadItems.length }));
       finishDragMove();
@@ -1553,19 +1566,21 @@ export default function DirectoryTree({
       }
       try {
         const result = await batchSetArchiveChildrenBuiltInType(Number(node.id), libraryId);
+        if (!inActionScope()) return;
+        if (viewerAccountScope && result.updatedCount) notifyLibraryNodesMutated({
+          accountScope: viewerAccountScope, backendScope: actionBackend, libraryId, affectedParentIds: [],
+          childrenChange: { kind: 'children-configured', parentId: node.id },
+        });
         const visibleChildren = Array.isArray(node.children) ? node.children : [];
         visibleChildren.forEach((child: any) => {
           const childIsDir = String(child?.type || '').toLowerCase() === 'dir' || child?.isLeaf !== true;
           if (!childIsDir || !child?.key) {
             return;
           }
-          onConfigSuccess?.(child.key, {
-            builtInType: currentBuiltInType,
-          });
           collapseConfiguredDirectory(child);
         });
         if (onMoveSuccess) {
-          await onMoveSuccess({ affectedParentIds: [Number(node.id)] });
+          await refreshChangedParents([Number(node.id)]);
         }
         Toast.success(
           t('files.feedback.batchTypeSucceeded', { total: result.dirChildren, updated: result.updatedCount }),
@@ -1635,6 +1650,7 @@ export default function DirectoryTree({
           builtInType: currentBuiltInType,
           archiveMode: nextArchiveMode,
         });
+        if (!inActionScope()) return;
         onConfigSuccess?.(node.key, {
           builtInType: currentBuiltInType,
           archiveMode: nextArchiveMode,
@@ -1850,7 +1866,7 @@ export default function DirectoryTree({
         }
 
         if (deletedNodeKeys.length > 0 && onMoveSuccess && affectedParentIds.size > 0) {
-          await onMoveSuccess({ affectedParentIds: Array.from(affectedParentIds) });
+          await refreshChangedParents(Array.from(affectedParentIds));
         }
 
         if (!inActionScope()) return;

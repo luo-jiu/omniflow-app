@@ -5,6 +5,7 @@ import { createUserViewerAccountScope } from '@/features/file-viewer/session/vie
 
 export type LibraryWindowChange =
   | { kind: 'tree' | 'labels' }
+  | { kind: 'sorted' | 'children-configured'; parentId: number }
   | { kind: 'content' | 'metadata' | 'configuration'; nodeId: number }
   | { kind: 'transferred'; nodeIds: number[] }
   | { kind: 'deleted'; nodeIds?: number[] };
@@ -28,6 +29,7 @@ function isChange(value: unknown): value is LibraryWindowChange {
   if (!value || typeof value !== 'object' || !('kind' in value)) return false;
   switch (value.kind) {
     case 'tree': case 'labels': return true;
+    case 'sorted': case 'children-configured': return 'parentId' in value && validId(value.parentId);
     case 'metadata': case 'content': case 'configuration': return 'nodeId' in value && validId(value.nodeId);
     case 'transferred': return 'nodeIds' in value && Array.isArray(value.nodeIds) && value.nodeIds.every(validId);
     case 'deleted': return !('nodeIds' in value) || value.nodeIds === undefined

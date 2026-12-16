@@ -11,6 +11,7 @@ export interface LibraryNodeMutation {
   type?: 'dir' | 'file';
   parentId?: number;
   configChanged?: boolean;
+  childrenChange?: { kind: 'sorted' | 'children-configured'; parentId: number };
   fileLabelsChanged?: boolean;
   builtInType?: import('@/shared/agent/agent-node-config').AgentBuiltInType;
   archiveMode?: 0 | 1;

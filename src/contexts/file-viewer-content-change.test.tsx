@@ -1,11 +1,11 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ link: vi.fn(), recordRecent: vi.fn() }));
+const mocks = vi.hoisted(() => ({ link: vi.fn(), recordRecent: vi.fn(), children: vi.fn() }));
 vi.mock('@/features/file-viewer/services/recent-files', () => ({
   recordRecentFileOpen: async (...args: unknown[]) => { mocks.recordRecent(...args); },
 }));
-vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.link }));
+vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.link, getChildrenByNodeId: mocks.children }));
 vi.mock('@/features/file-viewer/services/global-audio-player', () => ({ globalAudioPlayer: { releaseForTab: vi.fn() } }));
 vi.mock('@/features/file-viewer/services/floating-video.service', () => ({ floatingVideoService: { releaseForTab: vi.fn() } }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => 'user:7', disposeViewerSessionOnClose: vi.fn() }));
@@ -35,6 +35,80 @@ describe('file viewer external content changes', () => {
     const scope = JSON.stringify(['user:7', API_CONFIG.BASE_URL, 3]);
     expect(mocks.recordRecent.mock.calls).toEqual([[scope, 9], [scope, 11]]);
   });
+  const config = {
+    accountScope: 'user:7', backendScope: API_CONFIG.BASE_URL, libraryId: 3, nodeId: 9,
+    affectedParentIds: [], configChanged: true, type: 'dir' as const, archiveMode: 0 as const,
+  };
+
+  it('updates a folder in place across type and archive changes without stealing focus or counting opens', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('gallery://library/3/node/9', 'photos', 'gallery', 9));
+    act(() => viewer.setFileUrl('draft', 'file.md', 'text', 10));
+    const draft = viewer.tabs[1];
+    act(() => notifyLibraryNodesMutated({ ...config, builtInType: 'AUDIO', archiveMode: 1 }));
+    expect(viewer.tabs[0]).toMatchObject({ id: 'node:9', fileType: 'audio_archive', fileUrl: 'audio-archive://library/3/node/9' });
+    expect(viewer.activeTabId).toBe('node:10');
+    act(() => notifyLibraryNodesMutated({ ...config, type: 'file', nodeId: 10, builtInType: 'COMIC' }));
+    expect(viewer.tabs[1]).toBe(draft);
+    act(() => viewer.activateTab('node:9'));
+    act(() => notifyLibraryNodesMutated({ ...config, builtInType: 'AUDIO' }));
+    expect(viewer.fileState).toMatchObject({ tabTypeLabel: 'AUDIO', fileUrl: 'audio-folder://library/3/node/9' });
+    expect(viewer.tabs[0].viewerGeneration).toBe(2);
+    expect(mocks.recordRecent).toHaveBeenCalledTimes(2);
+    expect(globalAudioPlayer.releaseForTab).toHaveBeenCalledTimes(2);
+    expect(floatingVideoService.releaseForTab).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores late video reads after another configuration wins or the tab is closed', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('gallery://library/3/node/9', 'photos', 'gallery', 9));
+    const reads: Array<() => void> = [];
+    mocks.children.mockImplementation(() => new Promise(resolve => reads.push(() => resolve([
+      { id: 101, name: 'clip', type: 'file', ext: 'mp4', mimeType: 'video/mp4' },
+    ]))));
+    act(() => notifyLibraryNodesMutated({ ...config, builtInType: 'VIDEO' }));
+    act(() => notifyLibraryNodesMutated({ ...config, builtInType: 'COMIC', archiveMode: 1 }));
+    await act(async () => reads[0]());
+    expect(viewer.fileState.fileType).toBe('comic_archive');
+    act(() => notifyLibraryNodesMutated({ ...config, builtInType: 'VIDEO' }));
+    act(() => viewer.closeTabByNodeId(9));
+    await act(async () => reads[1]());
+    expect(viewer.tabs).toHaveLength(0);
+    expect(mocks.link).not.toHaveBeenCalled();
+  });
+
+  it('rechecks open children of a batch-configured folder even when its tree is collapsed', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('gallery://library/3/node/9', 'photos', 'gallery', 9));
+    act(() => viewer.setFileUrl('comic://library/3/node/10', 'book', 'comic', 10));
+    const batch = { ...config, childrenChange: { kind: 'children-configured' as const, parentId: 8 } };
+    mocks.children.mockResolvedValue([
+      { libraryId: 3, parentId: 8, type: 'dir', id: 9, builtInType: 'AUDIO', archiveMode: 0 },
+      { libraryId: 4, parentId: 8, type: 'dir', id: 10, builtInType: 'AUDIO', archiveMode: 0 },
+    ]);
+    await act(async () => notifyLibraryNodesMutated(batch));
+    expect(viewer.tabs.map(tab => tab.fileType)).toEqual(['audio_archive', 'comic']);
+    expect(viewer.activeTabId).toEqual('node:10');
+
+    let finish!: (value: unknown[]) => void;
+    mocks.children.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    act(() => notifyLibraryNodesMutated(batch));
+    act(() => notifyLibraryNodesMutated({ ...config, builtInType: 'GALLERY' }));
+    await act(async () => finish([{ libraryId: 3, parentId: 8, type: 'dir', id: 9, builtInType: 'COMIC', archiveMode: 1 }]));
+    expect(viewer.tabs[0].fileType).toBe('gallery');
+  });
+
+  it('reloads only the sorted folder, keeping its identity and foreground tab', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('comic://library/3/node/9', 'book', 'comic', 9));
+    act(() => viewer.setFileUrl('draft', 'file.md', 'text', 10));
+    const draft = viewer.tabs[1];
+    act(() => notifyLibraryNodesMutated({ ...config, configChanged: false, childrenChange: { kind: 'sorted', parentId: 9 } }));
+    expect(viewer.tabs[0]).toMatchObject({ id: 'node:9', reloadToken: 1 });
+    expect(viewer.tabs[1]).toBe(draft);
+    expect(viewer.activeTabId).toBe('node:10');
+  });
+
   it('closes stale configured directory viewers and refreshes only affected archive tabs in scope', async () => {
     await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
     act(() => viewer.setFileUrl('audio-archive://library/3/node/8', 'songs', 'audio_archive', 8));

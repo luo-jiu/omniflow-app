@@ -1,3 +1,4 @@
+import { normalizeAgentNodeConfigFields } from '@/shared/agent/agent-node-config';
 import { fetchNodeDetailById } from '@/features/file-explorer/services/file.api';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { libraryWindowScope, subscribeLibraryWindowChanges } from '@/service/library-window-changes';
@@ -18,6 +19,12 @@ export function watchPeerViewerChanges(
   const unsubscribe = subscribeLibraryWindowChanges(libraryWindowScope(scope.accountScope, scope.backendScope, scope.libraryId), change => {
     if (change.kind === 'tree' || change.kind === 'labels') return;
     const { nodeIds, archiveIds } = openNodes();
+    if (change.kind === 'sorted' || change.kind === 'children-configured') {
+      if (change.kind === 'sorted' ? archiveIds.has(change.parentId) : archiveIds.size > 0) {
+        notifyLibraryNodesMutated({ ...scope, affectedParentIds: [], childrenChange: change });
+      }
+      return;
+    }
     if (change.kind === 'content') {
       if (nodeIds.has(change.nodeId)) notifyLibraryFileContentChanged({ ...scope, nodeId: change.nodeId });
       return;
@@ -49,6 +56,7 @@ export function watchPeerViewerChanges(
         if (request.metadata || request.configuration) notifyLibraryNodesMutated({
           ...scope, nodeId, affectedParentIds: [detail.parentId], name: detail.name, ext: detail.ext,
           type: detail.type, configChanged: request.configuration,
+          ...(request.configuration && normalizeAgentNodeConfigFields(detail)),
         });
       }).catch(error => {
         if (current() && error instanceof IpcRequestError && error.status === 404 && openNodes().nodeIds.has(nodeId)) {

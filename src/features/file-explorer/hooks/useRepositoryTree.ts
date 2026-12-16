@@ -18,7 +18,6 @@ import {
   isFileNodeType,
   isHiddenNodeName,
   isImageFileNode,
-  isVideoFileNode,
   mapAudioArchiveChildrenForDisplay,
   mapChildrenToTreeNodes,
   mapToTreeNode,
@@ -41,11 +40,12 @@ import { isDisposingLibraryWorkspace } from '@/features/workspace-resource-relea
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import type { FileViewerOpenOptions } from '@/contexts/file-viewer.context';
 import { loadSameNameVideoSubtitleSources } from '@/features/file-viewer/services/video-subtitle-sources';
-import { buildVideoUnitSubtitleSources } from '@/features/file-viewer/utils/video-subtitle-sources';
+import { resolveDirectoryPreview } from '../services/directory-preview';
 import { resolvePendingTreeExpandDecision } from '../utils/tree-expand-behavior';
 import { useViewerAccountScope } from '@/features/file-viewer/session';
 import { API_CONFIG } from '@/config/api';
-import { consumeLibraryNodeMutationDirty, matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '../services/node-mutation-events';
+import { normalizeAgentNodeConfigFields } from '@/shared/agent/agent-node-config';
+import { consumeLibraryNodeMutationDirty, matchesLibraryMutationScope, notifyLibraryNodesMutated, subscribeLibraryNodesMutated } from '../services/node-mutation-events';
 
 const PENDING_APPEND_RETRY_INTERVAL_MS = 420;
 const PENDING_APPEND_MAX_RETRY = 40;
@@ -678,6 +678,22 @@ export function useRepositoryTree(
     });
   }, [selectedRepository]);
 
+  const commitNodeConfig = useCallback((key: string, payload: { builtInType?: string; archiveMode?: number }) => {
+    const node = findNodeByKey(treesCacheRef.current[selectedRepository] ?? [], key);
+    if (!accountScope || !node) {
+      updateNodeBuiltInConfig(key, payload);
+      return;
+    }
+    const builtInType = payload.builtInType ?? node.builtInType;
+    const archiveMode = builtInType === 'DEF' ? 0 : normalizeArchiveMode(payload.archiveMode ?? node.archiveMode);
+    // The tree applies this event locally. No subtree fetch is needed per item in a multi-selection.
+    notifyLibraryNodesMutated({
+      accountScope, backendScope: API_CONFIG.BASE_URL, libraryId, nodeId: node.id, parentId: node.parentId,
+      type: node.type === 'dir' ? 'dir' : 'file', affectedParentIds: [], configChanged: true,
+      ...normalizeAgentNodeConfigFields({ builtInType, archiveMode }),
+    });
+  }, [accountScope, libraryId, selectedRepository, updateNodeBuiltInConfig]);
+
   const appendNodesByRepository = useCallback((
     repositoryId: string | number,
     items: AppendNodeBatchItem[],
@@ -1190,8 +1206,6 @@ export function useRepositoryTree(
       tabNodeId?: number;
       linkNodeId?: number;
       tabTypeLabel?: string | null;
-      videoCoverNodeId?: number;
-      videoSubtitleSources?: FileViewerOpenOptions['videoSubtitleSources'];
       parentBuiltInType?: string | null;
       parentArchiveMode?: number | null;
     }) => {
@@ -1239,10 +1253,8 @@ export function useRepositoryTree(
       if (!isCurrent() || !openInWindow) return;
       const options: FileViewerOpenOptions = { tabTypeLabel: payload.tabTypeLabel ?? null };
       if (fileType === 'video') {
-        if (payload.videoCoverNodeId) options.videoCoverNodeId = payload.videoCoverNodeId;
         if (linkNodeId !== tabNodeId) options.videoMediaNodeId = linkNodeId;
-        options.videoSubtitleSources = payload.videoSubtitleSources
-          ?? await loadSameNameVideoSubtitleSources(linkNodeId, selectedLibraryId);
+        options.videoSubtitleSources = await loadSameNameVideoSubtitleSources(linkNodeId, selectedLibraryId);
       }
       openFile(fileUrl, fileName, fileType, tabNodeId, options);
     };
@@ -1265,158 +1277,27 @@ export function useRepositoryTree(
         }
       };
 
-      if (archiveMode === 1 && builtInType === 'ASMR') {
-        if (openInWindow) {
-          openFile(
-            `asmr-archive://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'asmr_archive',
-            node.id,
-            { tabTypeLabel: 'ASMR-ARCHIVE' },
-          );
-        }
-        return;
-      }
-
-      if (archiveMode === 1 && builtInType === 'COMIC') {
-        if (openInWindow) {
-          openFile(
-            `comic-archive://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'comic_archive',
-            node.id,
-            { tabTypeLabel: 'COMIC-ARCHIVE' },
-          );
-        }
-        return;
-      }
-
-      if (archiveMode === 1 && builtInType === 'VIDEO') {
-        if (openInWindow) {
-          openFile(
-            `video-archive://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'video_archive',
-            node.id,
-            { tabTypeLabel: 'VIDEO-ARCHIVE' },
-          );
-        }
-        return;
-      }
-
-      if (archiveMode === 1 && builtInType === 'AUDIO') {
-        if (openInWindow) {
-          openFile(
-            `audio-archive://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'audio_archive',
-            node.id,
-            { tabTypeLabel: 'AUDIO-ARCHIVE' },
-          );
-        }
-        return;
-      }
-
-      if (archiveMode === 1 && builtInType === 'GALLERY') {
-        if (openInWindow) {
-          openFile(
-            `gallery-archive://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'gallery_archive',
-            node.id,
-            { tabTypeLabel: 'GALLERY-ARCHIVE' },
-          );
+      const resource = resolveDirectoryPreview(selectedLibraryId, node.id, builtInType, archiveMode, isCurrent, source === 'recent');
+      if (resource) {
+        try {
+          const preview = resource instanceof Promise ? await resource : resource;
+          if (!isCurrent()) return;
+          if (!preview) {
+            if (isPreviewCurrent) throw new Error('该目录中没有可预览的视频');
+            runtimeLogger.warn('视频目录中无可打开视频:', node.name);
+            return;
+          }
+          const { fileUrl, fileType, ...options } = preview;
+          openFile(fileUrl, node.name, fileType, node.id, options);
+        } catch (error) {
+          if (isPreviewCurrent) throw error;
+          runtimeLogger.error('打开目录预览失败:', error);
         }
         return;
       }
 
       if (archiveMode === 1) {
         await toggleDirectoryNodeExpand();
-        return;
-      }
-
-      if (builtInType === 'COMIC') {
-        if (openInWindow) {
-          openFile(
-            `comic://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'comic',
-            node.id,
-            { tabTypeLabel: builtInType },
-          );
-        }
-        return;
-      }
-
-      if (builtInType === 'ASMR') {
-        if (openInWindow) {
-          openFile(
-            `asmr://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'asmr',
-            node.id,
-            { tabTypeLabel: builtInType },
-          );
-        }
-        return;
-      }
-
-      if (builtInType === 'AUDIO') {
-        if (openInWindow) {
-          openFile(
-            `audio-folder://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'audio_archive',
-            node.id,
-            { tabTypeLabel: builtInType },
-          );
-        }
-        return;
-      }
-
-      if (builtInType === 'GALLERY') {
-        if (openInWindow) {
-          openFile(
-            `gallery://library/${selectedLibraryId}/node/${node.id}`,
-            node.name,
-            'gallery',
-            node.id,
-            { tabTypeLabel: builtInType },
-          );
-        }
-        return;
-      }
-
-      if (builtInType === 'VIDEO') {
-        try {
-          const children = (await getChildrenByNodeId(node.id, selectedLibraryId)) as NodeRespDTO[];
-          const firstVideoNode = children.find(item => (
-            isFileNodeType(item.type)
-            && !isHiddenNodeName(item.name, item.ext)
-            && isVideoFileNode(item, {
-              parentBuiltInType: builtInType,
-              parentArchiveMode: archiveMode,
-            })
-          ));
-          if (!firstVideoNode) {
-            if (isPreviewCurrent) throw new Error('该目录中没有可预览的视频');
-            runtimeLogger.warn('视频目录无可打开视频:', node.name);
-            return;
-          }
-          await openFileByNodeInfo({
-            ...firstVideoNode,
-            displayName: node.name,
-            tabNodeId: node.id,
-            tabTypeLabel: builtInType,
-            videoCoverNodeId: children.find(item => isFileNodeType(item.type) && !isHiddenNodeName(item.name, item.ext) && isImageFileNode(item))?.id,
-            videoSubtitleSources: buildVideoUnitSubtitleSources(children, firstVideoNode.id, selectedLibraryId),
-            parentBuiltInType: builtInType,
-            parentArchiveMode: archiveMode,
-          });
-        } catch (error) {
-          if (isPreviewCurrent) throw error;
-          runtimeLogger.error('打开视频目录内容失败:', error);
-        }
         return;
       }
 
@@ -1574,7 +1455,7 @@ export function useRepositoryTree(
     appendNodesUnderParentsByRepository,
     removeNode,
     updateNodeName,
-    updateNodeBuiltInConfig,
+    commitNodeConfig,
     refreshAfterMove,
     refreshNodeSubtree,
     refreshVisibleTree,

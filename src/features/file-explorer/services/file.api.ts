@@ -575,7 +575,7 @@ export async function batchSetArchiveChildrenBuiltInType(
   });
 
   const payload = (body?.data ?? {}) as Record<string, unknown>;
-  if (Number(payload.updatedCount) > 0) publishLibraryWindowChange(windowScope, { kind: 'tree' });
+  if (Number(payload.updatedCount) > 0) publishLibraryWindowChange(windowScope, { kind: 'children-configured', parentId: nodeId });
   return {
     nodeId: toNumberOrDefault(payload.nodeId),
     libraryId: toNumberOrDefault(payload.libraryId),

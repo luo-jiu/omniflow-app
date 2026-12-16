@@ -31,6 +31,7 @@ import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import { updateExistingFileViewerTabResource } from './file-viewer-tab-resource';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { subscribeLibraryFilesDeleted } from '@/features/file-viewer/services/file-deletion-events';
+import { watchDirectoryViewerChanges, isDirectoryViewer } from '@/features/file-viewer/services/directory-viewer-changes';
 import { watchPeerViewerChanges } from '@/features/file-viewer/services/library-peer-viewers';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { API_CONFIG } from '@/config/api';
@@ -280,7 +281,7 @@ export const FileViewerProvider: React.FC<{
       for (const tab of tabsRef.current) {
         if (tab.libraryId !== libraryId || !tab.nodeId) continue;
         nodeIds.add(tab.nodeId);
-        if (tab.fileType?.endsWith('_archive')) archiveIds.add(tab.nodeId);
+        if (isDirectoryViewer(tab)) archiveIds.add(tab.nodeId);
       }
       return { nodeIds, archiveIds };
     });
@@ -292,7 +293,8 @@ export const FileViewerProvider: React.FC<{
       const tabs = previous.tabs.map(tab => {
         if (tab.nodeId !== event.nodeId || tab.libraryId !== event.libraryId) return tab;
         const ext = event.ext ?? splitFileBaseNameAndExt(tab.fileName || '').ext;
-        return { ...tab, fileName: event.type === 'dir' ? event.name! : buildFileFullName(event.name!, ext) };
+        const fileName = event.type === 'dir' ? event.name! : buildFileFullName(event.name!, ext);
+        return tab.fileName === fileName ? tab : { ...tab, fileName };
       });
       return { ...previous, tabs, fileState: toFileState(tabs.find(tab => tab.id === previous.activeTabId) || null) };
     });
@@ -592,25 +594,44 @@ export const FileViewerProvider: React.FC<{
     event.nodeIds.forEach(nodeId => closeDeletedNodeRef.current(nodeId));
   }), [libraryId, viewerAccountScope]);
 
-  useEffect(() => subscribeLibraryNodesMutated(event => {
-    if (!event.configChanged || !event.nodeId
-      || !matchesLibraryMutationScope(event, viewerAccountScope, API_CONFIG.BASE_URL, libraryId)) return;
-    // 类型切换后旧 URL / 主媒体可能已不适用，重新打开仍走目录树的唯一解析入口。
-    closeDeletedNodeRef.current(event.nodeId);
-    const affectedParents = new Set(event.affectedParentIds);
-    setViewerState(previous => {
-      let changed = false;
-      const tabs = previous.tabs.map(tab => {
-        if (tab.libraryId !== event.libraryId || !tab.nodeId || !affectedParents.has(tab.nodeId)
-          || !tab.fileType?.endsWith('_archive')) return tab;
-        changed = true;
-        return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 };
+  useEffect(() => watchDirectoryViewerChanges(viewerAccountScope, libraryId, {
+    tabs: () => tabsRef.current,
+    refresh: parentIds => {
+      setViewerState(previous => {
+        let changed = false;
+        const tabs = previous.tabs.map(tab => {
+          if (tab.libraryId !== libraryId || !tab.nodeId || !parentIds.has(tab.nodeId) || !isDirectoryViewer(tab)) return tab;
+          changed = true;
+          return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 };
+        });
+        return changed
+          ? { ...previous, tabs, fileState: toFileState(tabs.find(tab => tab.id === previous.activeTabId) ?? null) }
+          : previous;
       });
-      return changed
-        ? { ...previous, tabs, fileState: toFileState(tabs.find(tab => tab.id === previous.activeTabId) ?? null) }
-        : previous;
-    });
-  }), [libraryId, viewerAccountScope]);
+    },
+    replace: (target, preview) => {
+      if (!preview) {
+        // Plain folders and empty video folders have no standalone viewer.
+        closeDeletedNodeRef.current(target.nodeId!);
+        return;
+      }
+      viewerSessionRegistry.captureAndDetachTab(target.libraryId!, target.id);
+      releaseMediaForTab(target.id);
+      setViewerState(previous => {
+        const index = previous.tabs.findIndex(item => item.id === target.id && item.libraryId === target.libraryId);
+        if (index < 0) return previous;
+        const tabs = [...previous.tabs];
+        const current = tabs[index];
+        tabs[index] = {
+          id: current.id, libraryId: current.libraryId, nodeId: current.nodeId, fileName: current.fileName,
+          returnTarget: current.returnTarget, ...preview, loading: false, contentRevision: null,
+          videoAutoPlay: false, viewerGeneration: (current.viewerGeneration ?? 0) + 1,
+          reloadToken: (current.reloadToken ?? 0) + 1,
+        };
+        return { ...previous, tabs, fileState: previous.activeTabId === current.id ? toFileState(tabs[index]) : previous.fileState };
+      });
+    },
+  }), [libraryId, viewerAccountScope, releaseMediaForTab]);
 
   const selectViewer = React.useCallback((tabId: string, viewerId: string, remember = false) => {
     const tab = tabsRef.current.find(item => item.id === tabId);

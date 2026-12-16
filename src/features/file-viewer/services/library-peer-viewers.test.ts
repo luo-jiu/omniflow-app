@@ -69,13 +69,13 @@ it('drops stale detail responses after a newer rename or a workspace change', as
 
 it('refreshes an open archive when its child changes type and is immediately renamed', async () => {
   let finishFirst!: (detail: unknown) => void;
-  const detail = { id: 11, libraryId: 2, parentId: 10, type: 'dir', name: '新名称' };
+  const detail = { id: 11, libraryId: 2, parentId: 10, type: 'dir', name: '新名称', builtInType: 'GALLERY', archiveMode: 1 };
   mocks.detail.mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }))
     .mockResolvedValueOnce(detail);
   send({ kind: 'configuration', nodeId: 11 });
   send({ kind: 'metadata', nodeId: 11 });
   await vi.waitFor(() => expect(mocks.changed).toHaveBeenCalledWith(expect.objectContaining({
-    nodeId: 11, affectedParentIds: [10], name: '新名称', configChanged: true,
+    nodeId: 11, affectedParentIds: [10], name: '新名称', configChanged: true, builtInType: 'GALLERY', archiveMode: 1,
   })));
   finishFirst({ ...detail, name: '旧名称' });
   await new Promise(resolve => setTimeout(resolve, 0));
