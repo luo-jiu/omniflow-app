@@ -312,8 +312,18 @@ export function mapChildrenToTreeNodes(
   parentNode?: Node,
   visibility?: AudioArchiveSubtitleVisibility,
 ): Node[] {
-  return mapAudioArchiveChildrenForDisplay(children, parentNode, visibility)
-    .map(({ item, options }) => mapToTreeNode(item, parentNode, options));
+  const displayed = mapAudioArchiveChildrenForDisplay(children, parentNode, visibility);
+  // Audio archives may hide lyrics or move them alongside their track. A visual range must
+  // not bridge a hidden sibling or submit a display-only order to the sorting endpoint.
+  const projected = displayed.length !== children.length || displayed.some(({ item }, i) => item !== children[i]);
+  const positions = projected ? new Map(children.map((item, i) => [item.id, i])) : null;
+  return displayed.map(({ item, options }, i) => {
+    const node = mapToTreeNode(item, parentNode, options);
+    if (positions && i > 0 && node.data && positions.get(item.id) !== positions.get(displayed[i - 1].item.id)! + 1) {
+      node.data.sortBreakBefore = true;
+    }
+    return node;
+  });
 }
 
 export function mapToTreeNode(

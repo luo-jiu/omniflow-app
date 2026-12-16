@@ -54,6 +54,17 @@ describe('captureTreeMenuSelection', () => {
     expect(snapshot?.roots).toEqual([folder, other]);
   });
 
+  it('takes only a continuous range of siblings in tree order even when selected backwards', () => {
+    const items = [8, 5, 10, 4].map(id => ({ ...child, id, key: String(id) }));
+    const mixed = { ...items[2], type: 'dir', isLeaf: false };
+    const branch = [{ ...folder, children: [items[0], items[1], mixed, items[3]] }];
+    const selection = captureTreeMenuSelection(branch, [10, 5], mixed);
+    expect(selection?.sortRange).toEqual({ parentId: 1, nodeIds: [5, 10] });
+    expect(selection?.nodes).toEqual([mixed, items[1]]);
+    expect(captureTreeMenuSelection(branch, [8, 10], mixed)?.sortRange).toBeUndefined();
+    expect(captureTreeMenuSelection(branch, [1, 8], items[0])?.sortRange).toBeUndefined();
+  });
+
   it('targets an unselected row alone and keeps the root menu independent', () => {
     expect(captureTreeMenuSelection(tree, [folder.id, child.id], other)).toEqual({ nodes: [other], roots: [other] });
     expect(captureTreeMenuSelection(tree, [folder.id, other.id], null)).toEqual({ nodes: [], roots: [] });

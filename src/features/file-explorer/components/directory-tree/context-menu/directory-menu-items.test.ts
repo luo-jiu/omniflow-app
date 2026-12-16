@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DirectoryContextMenuNodeSnapshot } from '@/service/overlay/types';
-import { buildDirectoryMenuItems, resolveDirectoryMenuAction } from './directory-menu-items';
+import { buildDirectoryMenuItems, resolveDirectoryMenuAction, resolveDirectorySort } from './directory-menu-items';
 import { getDirectoryMenuBulkSelection } from './directory-mode-actions';
 
 const node: DirectoryContextMenuNodeSnapshot = { key: '1', label: '文件', type: 'file', builtInType: 'DEF', archiveMode: 0 };
@@ -91,10 +91,35 @@ describe('directory menu presentation', () => {
     expect(blank.map(item => item.key)).toEqual(['close-all-tabs']);
   });
 
+  it('offers one-shot sorting for each folder type, the root, and contiguous selections only', () => {
+    for (const target of [null, ...['DEF', 'COMIC', 'ASMR', 'VIDEO', 'AUDIO', 'GALLERY'].map(builtInType => ({
+      ...folder, builtInType,
+    }))]) {
+      const items = buildDirectoryMenuItems({ node: target, isFolder: true });
+      const sort = items.find(item => item.key === 'sort');
+      if (!sort || !('children' in sort)) throw new Error('Missing sort submenu');
+      expect(sort.children).toHaveLength(6);
+      for (const by of ['name', 'createdAt', 'updatedAt']) {
+        for (const direction of ['asc', 'desc']) {
+          const action = resolveDirectoryMenuAction(items, `sort-${by}-${direction}`);
+          expect(resolveDirectorySort(action!)).toMatchObject({ by, direction });
+        }
+      }
+    }
+    const props = { node: file, isFolder: false };
+    expect(buildDirectoryMenuItems(props).some(item => item.key === 'sort')).toBe(false);
+    for (const kind of ['files', 'mixed', 'folders'] as const) {
+      const items = buildDirectoryMenuItems({ ...props, bulkSelection: { kind, canSort: true } }, 'en-US');
+      expect(items.find(item => item.key === 'sort')).toMatchObject({ label: 'Sort selection' });
+      expect(buildDirectoryMenuItems({ ...props, bulkSelection: { kind } }).some(item => item.key === 'sort')).toBe(false);
+    }
+    expect(resolveDirectorySort('sort-name')).toBeUndefined();
+  });
+
   it('keeps the root create and upload groups', () => {
     const items = buildDirectoryMenuItems({ node: null, isFolder: true });
     expect(items.map(item => item.key)).toEqual([
-      'new-file', 'new-folder', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'refresh',
+      'new-file', 'new-folder', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'sort', 'refresh',
     ]);
     expect(resolveDirectoryMenuAction(items, 'refresh')).toBe('omniflow.node.refresh');
     expect(resolveDirectoryMenuAction(items, 'upload-file')).toBe('omniflow.node.upload-file');
@@ -105,7 +130,7 @@ describe('directory menu presentation', () => {
   it('offers the red-dot label creation command only in the blank tree area', () => {
     const blank = buildDirectoryMenuItems({ node: null, isFolder: true, canCreateFileLabel: true });
     expect(blank.map(item => item.key)).toEqual([
-      'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'refresh',
+      'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'sort', 'refresh',
     ]);
     expect(blank[2]).toMatchObject({ label: '新建标签', actionIcon: 'new-label' });
     expect(resolveDirectoryMenuAction(blank, 'new-label')).toBe('omniflow.node.new-label');

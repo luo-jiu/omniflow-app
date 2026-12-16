@@ -1,3 +1,4 @@
+import type { DirectorySortRule } from '@/features/file-explorer/services/file.api';
 import { isDownloadExcluded } from '@/features/file-identity/download-policy';
 import { BUILT_IN_TYPE_LABELS, getSetBuiltInTypeAction } from './directory-mode-actions';
 import { DEFAULT_LOCALE, getTranslator, type AppLocale, type MessageKey } from '@/shared/i18n';
@@ -58,6 +59,19 @@ const TAB_NODE_ACTIONS = new Set(
 
 export const isTabNodeAction = (action: string): boolean => TAB_NODE_ACTIONS.has(action);
 
+const sortOptions = [
+  { by: 'name', direction: 'asc', label: 'files.menu.nameAsc' },
+  { by: 'name', direction: 'desc', label: 'files.menu.nameDesc' },
+  { by: 'createdAt', direction: 'desc', label: 'files.menu.createdNewest' },
+  { by: 'createdAt', direction: 'asc', label: 'files.menu.createdOldest' },
+  { by: 'updatedAt', direction: 'desc', label: 'files.menu.modifiedNewest' },
+  { by: 'updatedAt', direction: 'asc', label: 'files.menu.modifiedOldest' },
+] as const satisfies readonly (DirectorySortRule & { label: MessageKey })[];
+
+const sortAction = ({ by, direction }: DirectorySortRule) => `sort-${by}-${direction}`;
+export const resolveDirectorySort = (action: string): DirectorySortRule | undefined =>
+  sortOptions.find(option => sortAction(option) === action);
+
 export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginCommands = [], tabMenu, fileLabelEntries, checkedFileLabelPresets, canCreateFileLabel, quickBuiltInTypes }: {
   node: DirectoryContextMenuNodeSnapshot | null;
   isFolder: boolean;
@@ -107,12 +121,19 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
     ];
   }
 
+  const sortMenu = (): DirectoryMenuStandardItem => ({
+    key: 'sort', actionIcon: 'sort', label: t(bulkSelection ? 'files.menu.sortSelection' : 'files.menu.sort'),
+    children: sortOptions.map(option => ({
+      key: sortAction(option), action: sortAction(option), label: t(option.label),
+    })),
+  });
   if (node === null) {
     return [
       ...commandItems('root.create'),
       { type: 'divider', key: 'root-divider-create-upload' },
       ...commandItems('root.upload'),
       { type: 'divider', key: 'root-divider-refresh' },
+      sortMenu(),
       ...commandItems('root.refresh'),
     ];
   }
@@ -173,7 +194,8 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
     ...commandItems('common.delete'),
   );
   if (bulkSelection) {
-    return [typeItem, ...pluginItems, ...commandItems(isFolder ? 'folder.download' : 'file.download'), ...commonItems];
+    return [typeItem, ...(bulkSelection.canSort ? [sortMenu()] : []), ...pluginItems,
+      ...commandItems(isFolder ? 'folder.download' : 'file.download'), ...commonItems];
   }
 
   const items: DirectoryMenuItem[] = [];
@@ -219,9 +241,6 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
     if (!isArchiveFolder) {
       items.push({ key: 'open-raw-folder', label: t('files.menu.openRawFolder'), action: 'open-raw-folder', actionIcon: 'open-raw-folder' });
     }
-    if (currentBuiltInType === 'COMIC' || currentBuiltInType === 'AUDIO') {
-      items.push({ key: 'sort-by-name', label: t('files.menu.sortByName'), action: 'sort-by-name', actionIcon: 'sort-by-name' });
-    }
     if (currentBuiltInType === 'AUDIO' && currentArchiveMode === 1) {
       items.push({ key: 'toggle-audio-subtitles', ...subtitleToggle });
     }
@@ -245,6 +264,7 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
       ...commandItems('folder.upload'),
       ...commandItems('folder.download'),
       { type: 'divider', key: 'divider-refresh' },
+      sortMenu(),
       ...commandItems('folder.refresh'),
     );
   } else {

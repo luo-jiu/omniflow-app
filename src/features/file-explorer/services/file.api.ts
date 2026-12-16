@@ -546,14 +546,33 @@ export async function moveNodesBatch(payload: {
   };
 }
 
-// 内置类型目录：按名称重排直接子项（后端沿用历史 comic 路由，当前支持 COMIC / AUDIO）
-export async function sortComicChildrenByName(nodeId: number, libraryId?: number) {
+export interface DirectorySortRule {
+  by: 'name' | 'createdAt' | 'updatedAt';
+  direction: 'asc' | 'desc';
+}
+
+export async function sortDirectoryChildren({ libraryId, parentId, by, direction, nodeIds }: DirectorySortRule & {
+  libraryId: number;
+  parentId: number;
+  /** Omit for the entire folder. A range must follow sibling order, not click order. */
+  nodeIds?: readonly number[];
+}) {
+  const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
+  if (!validId(libraryId) || !validId(parentId) || (nodeIds !== undefined && (
+    !Array.isArray(nodeIds) || nodeIds.length < 2 || new Set(nodeIds).size !== nodeIds.length || !nodeIds.every(validId)
+  ))) throw new Error('Invalid directory sort target');
   const windowScope = captureLibraryWindowScope(libraryId);
-  const body = await request(`/v1/nodes/${nodeId}/comic/sort-by-name`, {
+  const { data } = await request(`/v1/nodes/${parentId}/children/sort`, {
     method: 'PATCH',
+    body: JSON.stringify({ libraryId, by, direction, nodeIds }),
   });
-  publishLibraryWindowChange(windowScope, { kind: 'tree' });
-  return body.data;
+  if (data?.parentId !== parentId || data.libraryId !== libraryId ||
+    !Number.isSafeInteger(data.sortedCount) || data.sortedCount < 0 || (nodeIds && data.sortedCount !== nodeIds.length) ||
+    !Number.isSafeInteger(data.changedCount) || data.changedCount < 0 || data.changedCount > data.sortedCount) {
+    throw new Error('Invalid directory sort receipt');
+  }
+  if (data.changedCount > 0) publishLibraryWindowChange(windowScope, { kind: 'sorted', parentId });
+  return { sortedCount: Number(data.sortedCount), changedCount: Number(data.changedCount) };
 }
 
 export interface BatchSetArchiveChildrenBuiltInTypeResult {

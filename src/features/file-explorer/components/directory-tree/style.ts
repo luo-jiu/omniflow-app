@@ -235,20 +235,17 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
       color: var(--app-folder-archive-label) !important;
     }
 
-    .semi-tree-option:has(.tree-node-label[data-tree-selection='single']) {
-      border-radius: 6px;
-    }
-
+    /* 连续选区只保留整段的外侧圆角。 */
     .semi-tree-option:has(.tree-node-label[data-tree-selection='start']) {
-      border-radius: 6px 6px 2px 2px;
+      border-radius: 6px 6px 0 0;
     }
 
     .semi-tree-option:has(.tree-node-label[data-tree-selection='middle']) {
-      border-radius: 2px;
+      border-radius: 0;
     }
 
     .semi-tree-option:has(.tree-node-label[data-tree-selection='end']) {
-      border-radius: 2px 2px 6px 6px;
+      border-radius: 0 0 6px 6px;
     }
 
     .semi-tree-option-selected,

@@ -158,6 +158,7 @@ export type WorkspaceTabMenu = {
 export type DirectoryMenuBulkSelection = {
   kind: 'folders' | 'files' | 'mixed';
   commonBuiltInType?: string;
+  canSort?: boolean;
 };
 
 export type DirectoryContextMenuOverlayProps = {

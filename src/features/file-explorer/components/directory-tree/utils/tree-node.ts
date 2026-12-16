@@ -93,6 +93,7 @@ export const resolveNodeType = (node: any): 'dir' | 'file' => {
 export interface TreeMenuSelection {
   nodes: RepositoryNode[];
   roots: RepositoryNode[];
+  sortRange?: { parentId: number; nodeIds: number[] };
 }
 
 // Keep explicit nodes for metadata edits, and just the outermost roots for recursive operations.
@@ -106,10 +107,19 @@ export function captureTreeMenuSelection(
   const ids = new Set(selectedIds);
   const found = new Map<number, RepositoryNode>();
   const roots: RepositoryNode[] = [];
+  let sortRange: TreeMenuSelection['sortRange'];
   const visit = (branch: readonly RepositoryNode[], insideSelection: boolean) => {
-    for (const node of branch) {
+    for (const [index, node] of branch.entries()) {
       const selected = ids.has(node.id);
       if (selected) {
+        // Only the first selected sibling can start a range containing every selected ID.
+        if (!found.size && ids.size >= 2) {
+          const range = branch.slice(index, index + ids.size);
+          if (range.length === ids.size && range.every((item, offset) =>
+            item.parentId === node.parentId && ids.has(item.id) && (offset === 0 || !item.data?.sortBreakBefore))) {
+            sortRange = { parentId: node.parentId, nodeIds: range.map(item => item.id) };
+          }
+        }
         found.set(node.id, node);
         if (!insideSelection) roots.push(node);
       }
@@ -118,7 +128,7 @@ export function captureTreeMenuSelection(
   };
   visit(tree, false);
   if (found.size !== ids.size) return null;
-  return { nodes: Array.from(ids, id => found.get(id)!), roots };
+  return { nodes: Array.from(ids, id => found.get(id)!), roots, sortRange };
 }
 
 export const resolveNodeBaseName = (node: any): string =>

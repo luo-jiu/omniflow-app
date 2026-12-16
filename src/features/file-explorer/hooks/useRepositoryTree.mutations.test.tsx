@@ -14,6 +14,8 @@ vi.mock('../utils/file-node-icon', async importOriginal => ({
 }));
 import { markRepositoryTreeSnapshotDirty, useRepositoryTree } from './useRepositoryTree';
 import { clearAllRepositoryTreeSnapshots, saveRepositoryTreeSnapshot } from './use-repository-tree/snapshot-store';
+import { captureTreeMenuSelection } from '../components/directory-tree/utils/tree-node';
+import { mapChildrenToTreeNodes } from './use-repository-tree/tree-utils';
 import { notifyLibraryNodesMutated } from '../services/node-mutation-events';
 import { API_CONFIG } from '@/config/api';
 import type { NodeRespDTO } from './use-repository-tree/types';
@@ -126,6 +128,19 @@ it('reopens a recent raw file by its current node identity and rejects a node fr
   mocks.detail.mockResolvedValue({ ...file, libraryId: 4 });
   await tree.openNodePreviewById(file.id, () => true, open, 'recent');
   expect(open).toHaveBeenCalledTimes(1);
+});
+
+it('does not offer a sort across a hidden lyric while preserving later contiguous tracks', () => {
+  const parent = mapChildrenToTreeNodes([{ ...node(9, 100, 'dir'), builtInType: 'AUDIO', archiveMode: 1 }])[0];
+  const tracks = mapChildrenToTreeNodes([
+    { ...node(11, 9, 'file'), name: 'track', ext: 'mp3' },
+    { ...node(12, 9, 'file'), name: 'track', ext: 'lrc' },
+    { ...node(13, 9, 'file'), name: 'second', ext: 'mp3' },
+    { ...node(14, 9, 'file'), name: 'third', ext: 'mp3' },
+  ], parent);
+  expect(tracks.map(item => item.id)).toEqual([11, 13, 14]);
+  expect(captureTreeMenuSelection(tracks, [11, 13], tracks[0])?.sortRange).toBeUndefined();
+  expect(captureTreeMenuSelection(tracks, [14, 13], tracks[1])?.sortRange).toEqual({ parentId: 9, nodeIds: [13, 14] });
 });
 
 it('enables only matched subtitle toggles and respects the whole-archive override', async () => {

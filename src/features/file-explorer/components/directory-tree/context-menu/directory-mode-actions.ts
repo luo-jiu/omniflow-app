@@ -5,11 +5,13 @@ import { resolveNodeType } from '../utils/tree-node';
 
 export function getDirectoryMenuBulkSelection(
   nodes: readonly { type?: unknown; isLeaf?: boolean; builtInType?: string }[],
+  canSort?: boolean,
 ): DirectoryMenuBulkSelection | undefined {
   if (nodes.length < 2) return undefined;
   const fileCount = nodes.filter(node => resolveNodeType(node) === 'file').length;
   const firstType = (nodes[0].builtInType || 'DEF').toUpperCase();
   return {
+    canSort,
     kind: fileCount === 0 ? 'folders' : fileCount === nodes.length ? 'files' : 'mixed',
     commonBuiltInType: nodes.every(node => (node.builtInType || 'DEF').toUpperCase() === firstType) ? firstType : undefined,
   };

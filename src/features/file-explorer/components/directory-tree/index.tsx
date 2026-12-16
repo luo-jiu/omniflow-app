@@ -23,7 +23,7 @@ import {
   getFileLink,
   moveNodesBatch,
   renameNode,
-  sortComicChildrenByName,
+  sortDirectoryChildren,
   updateNodeConfig,
 } from "../../services/file.api";
 import { buildFileFullName, splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
@@ -32,6 +32,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { getTranslator, type Translate } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { ApiResponseError } from '@/service/request/api-error';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { resolveTreeRefreshTargetId } from '../../utils/tree-refresh-target';
 import { formatLibraryPath } from '../../utils/library-path';
@@ -75,7 +76,7 @@ import type { OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
 import { BUILT_IN_TYPE_LABELS, getDirectoryMenuBulkSelection, parseSetBuiltInTypeAction } from './context-menu/directory-mode-actions';
-import { isAllowedWorkspaceTabAction, isTabNodeAction } from './context-menu/directory-menu-items';
+import { isAllowedWorkspaceTabAction, isTabNodeAction, resolveDirectorySort } from './context-menu/directory-menu-items';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import type {
   DirectoryContextMenuNodeSnapshot,
@@ -1536,18 +1537,34 @@ export default function DirectoryTree({
       return;
     }
 
-    if (action === 'sort-by-name') {
-      if (!node || String(node.type) === 'file') {
+    const sort = resolveDirectorySort(action);
+    if (sort) {
+      const range = targets?.sortRange;
+      if (targets && targets.nodes.length > 1 && !range) {
+        Toast.warning(t('files.feedback.selectionChanged'));
         return;
       }
+      if (!range && node && resolveNodeType(node) !== 'dir') return;
+      const parentId = range ? range.parentId : node ? node.id : resolveRootParentId();
+      if (parentId === null) return;
       try {
-        await sortComicChildrenByName(node.id, libraryId);
-        if (onMoveSuccess) {
-          await onMoveSuccess({ affectedParentIds: [Number(node.id)] });
+        const result = await sortDirectoryChildren({ ...sort, libraryId, parentId, nodeIds: range?.nodeIds });
+        if (!inActionScope()) return;
+        if (viewerAccountScope && result.changedCount) notifyLibraryNodesMutated({
+          accountScope: viewerAccountScope, backendScope: actionBackend, libraryId, affectedParentIds: [],
+          childrenChange: { kind: 'sorted', parentId },
+        });
+        if (!await refreshChangedParents([parentId])) return;
+        if (inActionScope()) Toast.success(result.changedCount
+          ? t('files.feedback.sorted', { count: result.sortedCount }) : t('files.feedback.orderUnchanged'));
+      } catch (error) {
+        if (!inActionScope()) return;
+        if (range && error instanceof ApiResponseError && error.status === 409) {
+          Toast.warning(t('files.feedback.selectionChanged'));
+          await refreshChangedParents([parentId]);
+          return;
         }
-        Toast.success(t('files.feedback.sortedByName'));
-      } catch (error: any) {
-        runtimeLogger.error('按名称排序失败:', error);
+        runtimeLogger.error('Directory sort failed', error);
         Toast.error(localizeApiError(error, t, t('files.feedback.sortFailed')));
       }
       return;
@@ -2000,7 +2017,7 @@ export default function DirectoryTree({
       Toast.warning(t('files.feedback.selectionChanged'));
       return;
     }
-    const bulkSelection = getDirectoryMenuBulkSelection(targets.nodes);
+    const bulkSelection = getDirectoryMenuBulkSelection(targets.nodes, Boolean(targets.sortRange));
     const targetNodeIds = targets.nodes.map(target => target.id);
     const fileLabelEntries = !tabRequest && targetNodeId > 0 && onToggleQuickFileLabel && quickFileLabels
       ? buildQuickFileLabelEntries(quickFileLabels, label => targetNodeIds.every(id => (

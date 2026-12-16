@@ -467,7 +467,7 @@ it('opens the same root menu from the toolbar and blank space at the event coord
   expect(open).toHaveBeenCalledTimes(3);
   expect(menu).toMatchObject({ x: 127, y: 18 });
   expect(menu.items.map(item => item.key)).toEqual([
-    'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'refresh',
+    'new-file', 'new-folder', 'new-label', 'root-divider-create-upload', 'upload-file', 'upload-folder', 'root-divider-refresh', 'sort', 'refresh',
   ]);
   expect(open.mock.calls[1][0]).toEqual({ ...menu, requestId: expect.any(String) });
   expect(open.mock.calls[2][0]).toEqual({ ...menu, requestId: expect.any(String) });
