@@ -67,6 +67,8 @@ interface TreeLevelExpansion {
 }
 
 interface ParentChildrenRead {
+  parentId: number;
+  appendedIds: Set<number>;
   isScopeCurrent: () => boolean;
   interests: Array<() => boolean>;
   promise: Promise<void>;
@@ -80,6 +82,15 @@ interface ParentChildrenReadOptions {
 
 function buildPendingTreeExpandKey(repositoryId: string, nodeKey: string): string {
   return `${repositoryId}:${nodeKey}`;
+}
+
+function missingChildren<T extends { id: number }>(current: readonly Node[], candidates: readonly T[]): T[] {
+  const seen = new Set(current.map(child => child.id));
+  return candidates.filter(child => {
+    if (seen.has(child.id)) return false;
+    seen.add(child.id);
+    return true;
+  });
 }
 
 export type { Node, NodeRespDTO, AppendNodeBatchItem } from './use-repository-tree/types';
@@ -354,7 +365,9 @@ export function useRepositoryTree(
       return;
     }
 
-    const read: ParentChildrenRead = { interests: [isNeeded], isScopeCurrent, promise: Promise.resolve() };
+    const read: ParentChildrenRead = {
+      parentId, appendedIds: new Set(), interests: [isNeeded], isScopeCurrent, promise: Promise.resolve(),
+    };
     reads.set(key, read);
     const isActive = () => isScopeCurrent() && reads.get(key) === read && read.interests.some(interest => interest());
     read.promise = (async () => {
@@ -382,6 +395,12 @@ export function useRepositoryTree(
           const merged = isRoot || parent?.loaded
             ? mergeNodesPreservingLoadedState(current, mapped, options?.preserveCollapsed ? undefined : new Set(expandedKeysRef.current))
             : mapped;
+          // Keep only additions made since this read started and still present in this parent.
+          // A later read is authoritative again, including removals and reordering.
+          if (read.appendedIds.size) {
+            const direct = isRoot ? current : parent?.children || [];
+            merged.push(...missingChildren(merged, direct.filter(child => read.appendedIds.has(child.id))));
+          }
           return {
             ...previous,
             [repositoryId]: parent ? updateNodeChildren(current, parent.key, merged) : merged,
@@ -509,15 +528,21 @@ export function useRepositoryTree(
       await selectionPromise;
       if (!shouldRebuildTree || !isCurrent()) return;
 
+      // The snapshot replaces the whole tree. It cannot supersede a newer local
+      // change or a parent refresh that committed while the rebuild was running.
+      const write = localTreeWrite.current;
+      const read = parentChildrenCommitSequence.current;
+      const isRebuildCurrent = () => isCurrent() && write === localTreeWrite.current
+        && read === parentChildrenCommitSequence.current;
       clearRepositoryTreeSnapshotDirty(libraryId);
       try {
         const currentRootNodeId = rootNodeIdRef.current ?? await resolveLibraryRootNodeId(Number(repoId));
-        if (!isCurrent()) return;
-        const result = await rebuildTreeByExpandedState(repoId, currentRootNodeId, expandedKeysRef.current, isCurrent);
-        if (!result || !isCurrent()) return;
-        setTreesCache(prev => isCurrent() ? { ...prev, [repoId]: result.rebuiltTree } : prev);
+        if (!isRebuildCurrent()) return;
+        const result = await rebuildTreeByExpandedState(repoId, currentRootNodeId, expandedKeysRef.current, isRebuildCurrent);
+        if (!result || !isRebuildCurrent()) return;
+        setTreesCache(prev => isRebuildCurrent() ? { ...prev, [repoId]: result.rebuiltTree } : prev);
         setExpandedKeys(current => {
-          if (!isCurrent()) return current;
+          if (!isRebuildCurrent()) return current;
           expandedKeysRef.current = result.filteredExpandedKeys;
           return result.filteredExpandedKeys;
         });
@@ -664,6 +689,15 @@ export function useRepositoryTree(
     const repositoryKey = String(repositoryId);
     const pendingRetryItems: AppendNodeBatchItem[] = [];
 
+    if (repositoryKey === selectedRepositoryRef.current) {
+      for (const read of parentChildrenReadsRef.current.values()) {
+        if (!read.isScopeCurrent()) continue;
+        for (const { newNodeDTO } of items) {
+          if (newNodeDTO.parentId === read.parentId) read.appendedIds.add(newNodeDTO.id);
+        }
+      }
+    }
+
     setTreesCache(prev => {
       const current = prev[repositoryKey] || [];
       const rootItems: NodeRespDTO[] = [];
@@ -683,9 +717,11 @@ export function useRepositoryTree(
       let changed = false;
 
       if (rootItems.length > 0) {
-        const mappedRoots = mapChildrenToTreeNodes(rootItems);
-        nextCurrent = [...nextCurrent, ...mappedRoots];
-        changed = true;
+        const mappedRoots = mapChildrenToTreeNodes(missingChildren(current, rootItems));
+        if (mappedRoots.length) {
+          nextCurrent = [...nextCurrent, ...mappedRoots];
+          changed = true;
+        }
       }
 
       const unresolvedItems: AppendNodeBatchItem[] = [];
@@ -704,8 +740,10 @@ export function useRepositoryTree(
           });
           return;
         }
+        const additions = missingChildren(parent.children || [], groupItems.map(item => item.newNodeDTO));
+        if (!additions.length) return;
         const mappedChildren = mapChildrenToTreeNodes(
-          groupItems.map(item => item.newNodeDTO),
+          additions,
           parent,
           {
             showAllSubtitles: audioArchiveShownDirectoryIdsRef.current.has(parent.id),

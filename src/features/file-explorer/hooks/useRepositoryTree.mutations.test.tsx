@@ -161,6 +161,64 @@ function pendingChildren() {
   return { promise, resolve };
 }
 
+it('keeps newly uploaded children when an earlier directory read returns late, then respects a later deletion', async () => {
+  const folder = node(9, 100, 'dir');
+  const old = node(10, 9, 'file');
+  const uploaded = node(11, 9, 'file');
+  const other = node(12, 9, 'file');
+  const earlier = pendingChildren();
+  mocks.children.mockResolvedValueOnce([folder]).mockResolvedValueOnce([old]).mockReturnValueOnce(earlier.promise);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  await act(async () => { void tree.refreshNodeSubtree(folder.id); });
+  const childIds = () => tree.currentTreeData[0].children?.map(item => item.id);
+  let read!: Promise<void>;
+  act(() => { read = tree.refreshNodeSubtree(folder.id); });
+  act(() => tree.appendNodesUnderParentsByRepository(3, [
+    { parentNodeKey: tree.currentTreeData[0].key, newNodeDTO: uploaded },
+  ]));
+  expect(childIds()).toEqual([old.id, uploaded.id]);
+  await act(async () => { earlier.resolve([other]); });
+  await read;
+  expect(childIds()).toEqual([other.id, uploaded.id]);
+
+  mocks.children.mockResolvedValueOnce([other]);
+  await act(async () => { void tree.refreshNodeSubtree(folder.id); });
+  expect(childIds()).toEqual([other.id]);
+});
+
+it('does not let a snapshot rebuild undo an upload and a completed manual refresh', async () => {
+  saveRepositoryTreeSnapshot(3, { selectedRepository: '3', rootNodeId: 100, expandedKeys: [], treesCache: { '3': [] } });
+  markRepositoryTreeSnapshotDirty(3);
+  const uploaded = node(13, 100, 'file');
+  const rebuild = pendingChildren();
+  mocks.children.mockResolvedValueOnce([]).mockReturnValueOnce(rebuild.promise).mockResolvedValueOnce([uploaded]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  expect(mocks.children).toHaveBeenCalledTimes(2);
+  act(() => tree.appendNodeUnderParent('root', uploaded));
+  await act(async () => { void tree.refreshNodeSubtree(100); });
+  expect(tree.currentTreeData.map(item => item.id)).toEqual([uploaded.id]);
+  await act(async () => { rebuild.resolve([]); });
+  expect(tree.currentTreeData.map(item => item.id)).toEqual([uploaded.id]);
+});
+
+it('deduplicates delayed and repeated upload receipts after a refresh has already shown the nodes', async () => {
+  const folder = node(9, 100, 'dir');
+  const uploaded = node(10, 9, 'file');
+  const next = node(11, 9, 'file');
+  mocks.children.mockResolvedValueOnce([folder]).mockResolvedValueOnce([{ ...uploaded, name: 'renamed' }]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  await act(async () => { void tree.refreshNodeSubtree(folder.id); });
+  const parentNodeKey = tree.currentTreeData[0].key;
+  act(() => tree.appendNodesUnderParentsByRepository(3, [
+    { parentNodeKey: 'root', newNodeDTO: folder },
+    { parentNodeKey, newNodeDTO: uploaded },
+    { parentNodeKey, newNodeDTO: next },
+    { parentNodeKey, newNodeDTO: next },
+  ]));
+  expect(tree.currentTreeData.map(item => item.id)).toEqual([folder.id]);
+  expect(tree.currentTreeData[0].children?.map(item => item.name)).toEqual(['renamed', next.name]);
+});
+
 it('joins the bootstrap root read and refreshes only a stale direct parent without expanding it', async () => {
   const rootRead = pendingChildren();
   mocks.children.mockReturnValueOnce(rootRead.promise).mockResolvedValueOnce([node(11, 9, 'file')]);
