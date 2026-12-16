@@ -74,6 +74,25 @@ it.each([
   expect(tab(closed)).toBeUndefined();
 });
 
+it('reclaims the row for Recent while leaving a docking target when the only tab is detached', () => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+  function Harness({ detached }: { detached: boolean }) {
+    const owner = useWorkspaceTabWindows([file.id], file.id, vi.fn(), vi.fn());
+    const { change } = owner;
+    React.useLayoutEffect(() => {
+      change(layout => moveWorkspaceTab(layout, file.id, detached ? 'aux' : 'main', null));
+    }, [change, detached]);
+    return <WorkspaceRail owner={owner} windowId="main" files={[file]} panels={[]}
+      onCloseContents={vi.fn()} onSelect={vi.fn()} onContextMenu={vi.fn()} />;
+  }
+  act(() => { view = create(<Harness detached />); });
+  const target = view.root.findByProps({ 'data-workspace-tab-rail': '' });
+  expect(target.props.style).toMatchObject({ position: 'absolute', pointerEvents: 'none', top: 38, height: 37 });
+  expect(view.root.findAllByProps({ className: 'file-tabs-bar' })).toHaveLength(0);
+  act(() => view.update(<Harness detached={false} />));
+  expect(view.root.findAllByProps({ 'data-file-tab-id': file.id })).not.toHaveLength(0);
+});
+
 it('cancels an empty right picker without closing the left content', () => {
   const { click, tab, onClose } = renderRail({ pending: true });
   click('取消分屏');

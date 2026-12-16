@@ -3,6 +3,7 @@ import { useI18n } from '@/shared/i18n/react';
 import FileTabsBar, { ExtraTabIcon, FileTabIcon, type FileTabsBarExtraTab, type FileTabsBarItem } from '@/components/business/app-main/FileTabsBar';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import { getDisplayName } from '@/components/business/app-main/file-tab-name';
+import { WORKSPACE_TABS_HEIGHT, WORKSPACE_TOOLBAR_HEIGHT } from '@/components/ui/workspace-scroll-fade';
 import { removeWorkspaceSplit, focusedContent, activateWorkspaceTab, focusWorkspacePane, openWorkspaceContent, resizeWorkspaceSplit } from './layout';
 import { WorkspaceSplitView } from './WorkspaceSplitView';
 import { WorkspaceSlot } from './workspace-surfaces';
@@ -39,6 +40,11 @@ export function WorkspaceRail(props: WorkspaceWindowProps) {
   const { owner, windowId, onSelect, onCloseContents } = props;
   const { windowLayout, filesById, panelsById, describe } = useWindowItems(props);
   const groups = windowLayout?.tabs ?? [];
+  // Keep the docking coordinates for a return drag, without reserving a row above Recent.
+  if (!groups.length && windowId === 'main') {
+    return <div data-workspace-tab-rail="" aria-hidden="true"
+      style={{ position: 'absolute', insetInline: 0, top: WORKSPACE_TOOLBAR_HEIGHT, height: WORKSPACE_TABS_HEIGHT, pointerEvents: 'none' }} />;
+  }
   const files: FileViewerTab[] = [];
   const extraTabs: FileTabsBarExtraTab[] = [];
   const activate = (id: string) => {
