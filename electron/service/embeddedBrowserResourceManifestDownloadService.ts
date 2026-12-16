@@ -60,6 +60,14 @@ const FFMPEG_MANIFEST_INPUT_POLICY_ARGS = [
   'ALL',
 ] as const
 
+// Optional -map permits video-only or audio-only media. Every track actually mapped must emit packets.
+const HLS_PACKET_CHECK = ['-abort_on', 'empty_output_stream'] as const
+
+function isHlsInput(request: EmbeddedBrowserManifestDownloadRequest | EmbeddedBrowserManifestTrackMergeRequest) {
+  // The two-input path also handles DASH, which always supplies already assembled local files.
+  return 'kind' in request ? request.kind === 'hls' : request.inputKind !== 'local-file'
+}
+
 function sanitizeHeaderValue(input: string) {
   return String(input || '').replace(/[\r\n]+/g, ' ').trim()
 }
@@ -98,6 +106,7 @@ export function buildEmbeddedBrowserManifestDownloadArgs(request: EmbeddedBrowse
   return [
     '-y',
     '-nostats',
+    ...(isHlsInput(request) ? HLS_PACKET_CHECK : []),
     ...(isLocalFile ? [] : FFMPEG_MANIFEST_INPUT_POLICY_ARGS),
     ...(isLocalFile ? [] : buildFfmpegHttpHeaderArgs(request.headers)),
     '-progress',
@@ -124,6 +133,7 @@ export function buildEmbeddedBrowserManifestTrackMergeArgs(request: EmbeddedBrow
   return [
     '-y',
     '-nostats',
+    ...(isHlsInput(request) ? HLS_PACKET_CHECK : []),
     ...inputPolicyArgs,
     ...videoHeaderArgs,
     '-progress',
@@ -148,39 +158,39 @@ export function buildEmbeddedBrowserManifestTrackMergeArgs(request: EmbeddedBrow
   ]
 }
 
-
-export async function downloadEmbeddedBrowserManifestResource(
-  request: EmbeddedBrowserManifestDownloadRequest,
+async function runManifestOutput(
+  request: EmbeddedBrowserManifestDownloadRequest | EmbeddedBrowserManifestTrackMergeRequest,
+  commandArgs: string[],
 ): Promise<EmbeddedBrowserManifestDownloadResult> {
   const ffmpegPath = await resolveEmbeddedBrowserFfmpegPath(request.ffmpegPath)
   if (!ffmpegPath) {
     throw new Error('未找到可用的 ffmpeg，可在系统环境变量里配置，或确认 /opt/homebrew/bin/ffmpeg 可执行')
   }
-  const commandArgs = buildEmbeddedBrowserManifestDownloadArgs(request)
-  return await defaultFfmpegTaskExecutor.execute({
-    commandArgs,
-    durationSeconds: request.durationSeconds,
-    ffmpegPath,
-    onProgress: request.onProgress,
-    outputPath: request.outputPath,
-    signal: request.signal,
-  })
+  try {
+    return await defaultFfmpegTaskExecutor.execute({
+      commandArgs,
+      durationSeconds: request.durationSeconds,
+      ffmpegPath,
+      onProgress: request.onProgress,
+      outputPath: request.outputPath,
+      signal: request.signal,
+    })
+  } catch (error) {
+    if (isHlsInput(request) && error instanceof Error && /empty output stream/i.test(error.message)) {
+      throw new Error('HLS_INCOMPLETE')
+    }
+    throw error
+  }
+}
+
+export async function downloadEmbeddedBrowserManifestResource(
+  request: EmbeddedBrowserManifestDownloadRequest,
+): Promise<EmbeddedBrowserManifestDownloadResult> {
+  return runManifestOutput(request, buildEmbeddedBrowserManifestDownloadArgs(request))
 }
 
 export async function downloadEmbeddedBrowserManifestTracks(
   request: EmbeddedBrowserManifestTrackMergeRequest,
 ): Promise<EmbeddedBrowserManifestDownloadResult> {
-  const ffmpegPath = await resolveEmbeddedBrowserFfmpegPath(request.ffmpegPath)
-  if (!ffmpegPath) {
-    throw new Error('未找到可用的 ffmpeg，可在系统环境变量里配置，或确认 /opt/homebrew/bin/ffmpeg 可执行')
-  }
-  const commandArgs = buildEmbeddedBrowserManifestTrackMergeArgs(request)
-  return await defaultFfmpegTaskExecutor.execute({
-    commandArgs,
-    durationSeconds: request.durationSeconds,
-    ffmpegPath,
-    onProgress: request.onProgress,
-    outputPath: request.outputPath,
-    signal: request.signal,
-  })
+  return runManifestOutput(request, buildEmbeddedBrowserManifestTrackMergeArgs(request))
 }

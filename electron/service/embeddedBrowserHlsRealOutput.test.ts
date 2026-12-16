@@ -92,6 +92,39 @@ function encryptHlsAes128Bytes(
 }
 
 describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real HLS output', () => {
+  it('removes the local output when a mapped AAC stream contains no packets', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'omniflow-hls-empty-track-'))
+    const manifestUrl = path.join(root, 'source.m3u8')
+    const outputPath = path.join(root, 'output.mp4')
+    try {
+      const source = spawnSync(ffmpegPath!, [
+        '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x54:rate=25:duration=1',
+        '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo:d=1', '-af', 'atrim=end=0',
+        '-c:v', 'libx264', '-c:a', 'aac', '-movflags', '+empty_moov+frag_keyframe+default_base_moof',
+        '-f', 'mp4', 'pipe:1',
+      ], { timeout: 10_000 })
+      expect(source.status, source.stderr.toString()).toBe(0)
+      const offset = source.stdout.indexOf('moof') - 4
+      expect(offset).toBeGreaterThan(0)
+      await writeFile(path.join(root, 'init.mp4'), source.stdout.subarray(0, offset))
+      await writeFile(path.join(root, 'part.m4s'), source.stdout.subarray(offset))
+      await writeFile(manifestUrl, [
+        '#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:1', '#EXT-X-MAP:URI="init.mp4"',
+        '#EXTINF:1,', 'part.m4s', '#EXT-X-ENDLIST', '',
+      ].join('\n'))
+      const input = { ffmpegPath: ffmpegPath!, outputPath }
+      await expect(downloadEmbeddedBrowserManifestResource({ ...input, kind: 'hls', manifestUrl }))
+        .rejects.toThrow('HLS_INCOMPLETE')
+      await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(downloadEmbeddedBrowserManifestTracks({
+        ...input, videoManifestUrl: manifestUrl, audioManifestUrl: manifestUrl,
+      })).rejects.toThrow('HLS_INCOMPLETE')
+      await expect(stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it('records a live video playlist and its changing audio playlist into one MP4 with the original timing', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'omniflow-real-dual-live-'))
     const { signal } = new AbortController()

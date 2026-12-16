@@ -19,6 +19,7 @@ vi.mock('../platform/processTree', () => ({
 
 import { defaultHlsTaskExecutor } from './embedded-browser/processing/hls-task'
 import {
+  buildEmbeddedBrowserManifestDownloadArgs,
   buildEmbeddedBrowserManifestTrackMergeArgs,
   downloadEmbeddedBrowserManifestResource,
 } from './embeddedBrowserResourceManifestDownloadService'
@@ -39,6 +40,24 @@ describe('EmbeddedBrowser HLS output handoff', () => {
   beforeEach(() => {
     spawnMock.mockReset()
     terminateProcessTreeMock.mockReset()
+  })
+
+  it('requires packets for selected HLS streams without changing DASH options', () => {
+    const single = { manifestUrl: '/tmp/track', outputPath: '/tmp/output.mp4' }
+    const dual = { videoManifestUrl: '/tmp/video', audioManifestUrl: '/tmp/audio', outputPath: single.outputPath }
+    for (const args of [
+      buildEmbeddedBrowserManifestDownloadArgs({ ...single, kind: 'hls' }),
+      buildEmbeddedBrowserManifestTrackMergeArgs(dual),
+    ]) {
+      expect(args[args.indexOf('-abort_on') + 1]).toBe('empty_output_stream')
+    }
+    for (const args of [
+      buildEmbeddedBrowserManifestDownloadArgs({ ...single, kind: 'mpd' }),
+      buildEmbeddedBrowserManifestDownloadArgs({ ...single, kind: 'mpd', inputKind: 'local-file' }),
+      buildEmbeddedBrowserManifestTrackMergeArgs({ ...dual, inputKind: 'local-file' }),
+    ]) {
+      expect(args).not.toContain('-abort_on')
+    }
   })
 
   it('hls.track-input-header-isolation', () => {

@@ -65,6 +65,21 @@ describe('captured HLS media selection', () => {
     expect(plans.audio).toBeUndefined()
     expect(fetch).toHaveBeenCalledTimes(2)
   })
+  it('rejects an unresolved AUDIO group before fetching video, without blocking unrelated variants', async () => {
+    const text = master.replace('AUDIO="main"', 'AUDIO="missing"')
+    const fetch = fixture(text)
+    const input = { fetch, manifestUrl: root + 'master.m3u8' }
+    await expect(resolveHlsMediaSelection(input)).rejects.toThrow('HLS_INVALID_SELECTION')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([input.manifestUrl])
+    const plans = await resolveHlsMediaSelection({ ...input, variantUrl: root + 'lo.m3u8' })
+    expect(plans.audio?.manifestUrl).toBe(root + 'other.m3u8')
+  })
+  it('accepts a merged variant when one of its audio groups resolves', async () => {
+    const text = master.replace('AUDIO="main"', 'AUDIO="missing"')
+      + '\n#EXT-X-STREAM-INF:BANDWIDTH=2000,AUDIO="main"\nhi.m3u8'
+    const plans = await resolveHlsMediaSelection({ fetch: fixture(text), manifestUrl: root + 'master.m3u8' })
+    expect(plans.audio?.manifestUrl).toBe(root + 'first.m3u8')
+  })
   it('lists both selected playlists in order and projects display paths without request credentials', async () => {
     const video = [
       '#EXTM3U', '#EXT-X-TARGETDURATION:5', '#EXT-X-MEDIA-SEQUENCE:72',

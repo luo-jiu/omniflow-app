@@ -87,7 +87,10 @@ export async function resolveHlsMediaSelection(input: HlsMediaSelection & {
     : pickDefaultHlsVariant(master.variants)
   if (!variant) throw new Error('HLS_INVALID_SELECTION')
   const rendition = selectHlsAudioRendition(variant, master.renditions, input.audioRenditionUrl)
-  if (input.audioRenditionUrl && !rendition) throw new Error('HLS_INVALID_SELECTION')
+  // A declared group must resolve. A matching rendition without URI is valid in-band audio.
+  if (!rendition && (input.audioRenditionUrl || variant.audioGroupId || variant.audioGroupIds?.length)) {
+    throw new Error('HLS_INVALID_SELECTION')
+  }
   const [video, audio] = await Promise.all([
     load(variant.url, master.variableList),
     rendition?.url && rendition.url !== variant.url ? load(rendition.url, master.variableList) : undefined,
