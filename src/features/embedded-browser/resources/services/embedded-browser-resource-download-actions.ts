@@ -109,6 +109,7 @@ export async function saveSelectedResources(
   target: CapturedSaveTarget,
   feedback = defaultBrowserFeedback,
   hlsSelections: ReadonlyMap<string, HlsMediaSelection> = new Map(),
+  hlsMode: import('@/shared/browser-transfer-buffer').HlsSaveMode = 'auto',
 ) {
   if (!resources.length) return;
   if (target.kind === 'library') {
@@ -136,18 +137,29 @@ export async function saveSelectedResources(
     return [{ index, resource, kind, downloadId }];
   });
   const starts = await Promise.allSettled(jobs.map(({ resource, downloadId }) => bridge?.reserveTaskStart(resource.tabId, downloadId)));
-  try {
-    for (const [position, { index, resource, kind, downloadId }] of jobs.entries()) {
+  // Each stream already overlaps two part transfers. Bound outstanding source
+  // requests too, without fanning out HLS work directories or local dialogs.
+  const streaming = target.kind === 'library' && !!bridge?.sendCaptureUploadParts;
+  const workers = streaming && jobs.every(job => job.kind === 'file') ? 4 : 1;
+  let cursor = 0;
+  const run = async () => {
+    while (cursor < jobs.length) {
+      const position = cursor++;
+      const { index, resource, kind, downloadId } = jobs[position];
       if (starts[position].status === 'rejected') { failed++; continue; }
       const name = getResourceDownloadFileName(resource, index);
       const fileName = kind === 'hls' ? name.replace(/\.(?:m3u8?|mp4)$/i, '') + '.mp4' : name;
       const mimeType = kind === 'hls' ? 'video/mp4' : resource.mimeType;
       const started = downloads.beginCapture({ downloadId, libraryId, fileName, mimeType, tabId: resource.tabId, url: resource.url },
         target.kind === 'library' ? target : undefined, session);
-      if (!started) break;
+      if (!started) { cursor = jobs.length; return; }
       try {
         const result = await downloadEmbeddedBrowserCapturedResource(resource.tabId, {
-          captureSave: { downloadId, kind, destination: target.kind, ...hlsSelections.get(resource.id) },
+          allowStream: streaming && kind === 'file',
+          captureSave: {
+            downloadId, kind, destination: target.kind, ...hlsSelections.get(resource.id),
+            ...(kind === 'hls' && target.kind === 'library' && bridge?.sendCaptureStreamPart && { hlsMode }),
+          },
           outputDirectoryPath: target.kind === 'local' ? target.directoryPath : undefined,
           resourceId: resource.id, suggestedFileName: fileName, useSystemSaveDialog: false,
         });
@@ -165,6 +177,9 @@ export async function saveSelectedResources(
         failed++;
       }
     }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(workers, jobs.length) }, run));
   } finally {
     await Promise.allSettled(jobs.map(({ resource, downloadId }) => bridge?.releaseTaskStart(resource.tabId, downloadId)));
   }

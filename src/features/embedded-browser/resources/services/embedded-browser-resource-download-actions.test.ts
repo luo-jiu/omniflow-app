@@ -18,6 +18,38 @@ const feedback = { toast: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), e
 
 describe('saving selected capture rows', () => {
   beforeEach(() => { vi.clearAllMocks(); host.save.mockResolvedValue({ ok: true }); });
+  it('limits parallel live requests for a large direct batch and releases all reservations', async () => {
+    const bridge = { reserveTaskStart: vi.fn(), releaseTaskStart: vi.fn(), sendCaptureUploadParts: vi.fn() };
+    vi.stubGlobal('window', { location: { href: 'https://example.test/' }, electronEmbeddedBrowser: bridge });
+    try {
+      let release!: () => void;
+      const first = new Promise<void>(resolve => { release = resolve; });
+      host.save.mockImplementation(async () => { await first; return { ok: true }; });
+      const saving = saveSelectedResources(Array.from({ length: 9 }, (_, i) => resource(i + '.mp4')), target, feedback);
+      await vi.waitFor(() => expect(host.save).toHaveBeenCalledTimes(4));
+      expect(bridge.reserveTaskStart).toHaveBeenCalledTimes(9);
+      release();
+      await saving;
+      expect(bridge.releaseTaskStart).toHaveBeenCalledTimes(9);
+      expect(host.save).toHaveBeenCalledTimes(9);
+      for (const [, request] of host.save.mock.calls) expect(request.allowStream).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('freezes the selected HLS mode on library saves only', async () => {
+    const bridge = { reserveTaskStart: vi.fn(), releaseTaskStart: vi.fn(), sendCaptureStreamPart: vi.fn() };
+    vi.stubGlobal('window', { location: { href: 'https://example.test/' }, electronEmbeddedBrowser: bridge });
+    try {
+      const hls = resource('clip.m3u8', { kind: 'manifest', ext: 'm3u8' });
+      await saveSelectedResources([hls], target, feedback, new Map(), 'stream');
+      await saveSelectedResources([hls], { kind: 'local', directoryPath: '/saved' }, feedback, new Map(), 'stream');
+      expect(host.save.mock.calls[0][1].captureSave.hlsMode).toBe('stream');
+      expect(host.save.mock.calls[1][1].captureSave.hlsMode).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('sends direct, HLS and page resources to the chosen folder without opening local dialogs', async () => {
     const hls = resource('clip.m3u8', { kind: 'manifest', ext: 'm3u8' });
     await saveSelectedResources([resource('clip.mp4'), hls, resource('buffer', { url: 'blob:https://example.test/buffer', source: 'probe' })],

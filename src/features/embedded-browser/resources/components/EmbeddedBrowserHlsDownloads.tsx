@@ -5,6 +5,9 @@ import OutlineIcon from '@/components/ui/outline-icon';
 import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { useBrowserWindowFeedback } from '@/features/embedded-browser/browser-window-feedback';
 import { useI18n } from '@/shared/i18n/react';
+import { hlsTransferLabel } from '../../downloads/components/browser-download-display';
+import type { BrowserDownloadItem } from '../../downloads/types';
+import { capturedOutputWorkflowCoordinator as downloads } from '../../workflows/captured-output-workflow-coordinator';
 import { hlsFragmentStateLabel } from '../model/hls-fragment-state';
 import {
   formatHlsDownloadError,
@@ -19,7 +22,7 @@ const PAGE_SIZE = 24;
 const stages = {
   preparing: 'capture.downloads.preparing', 'downloading-fragments': 'capture.downloads.downloading',
   'rewriting-playlist': 'capture.downloads.finalizing', ffmpeg: 'capture.downloads.finalizing',
-  completed: 'capture.downloads.completed', error: 'capture.downloads.failed',
+  completed: 'capture.downloads.done', error: 'capture.downloads.failed',
 } as const;
 
 const List = styled.div`
@@ -56,7 +59,9 @@ const List = styled.div`
   .hls-task-paging { justify-content: flex-end; color: var(--app-text-muted); font-size: 12px; }
 `;
 
-function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
+const DownloadRow = React.memo(function DownloadRow({ task, delivery }: {
+  task: EmbeddedBrowserHlsTaskProjection; delivery?: BrowserDownloadItem;
+}) {
   const { t } = useI18n();
   const { toast } = useBrowserWindowFeedback();
   const [expanded, setExpanded] = React.useState(false);
@@ -78,7 +83,12 @@ function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
   const start = page * PAGE_SIZE;
   const end = Math.min(start + PAGE_SIZE, total);
   const title = task.displayName || t('capture.downloads.untitled');
-  const failed = task.status === 'error';
+  // FFmpeg finishing only confirms the source. A library save needs its own receipt.
+  const status = delivery?.unavailableFrom === 'unknown' ? 'unknown'
+    : delivery?.status === 'failed' && delivery.download.streamReady ? 'import-failed' : delivery?.status;
+  const sourceFailed = task.status === 'error' && (!status || status === 'failed' || status === 'downloading');
+  const transferLabel = delivery && hlsTransferLabel(delivery, task.stage);
+  const label = transferLabel ?? (status && status !== 'downloading' ? `browser.download.status.${status}` as const : stages[task.stage]);
 
   async function retry() {
     if (retryPending || !task.canRetry || !task.requestId) return;
@@ -98,14 +108,15 @@ function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
       <button className="hls-task-summary" aria-expanded={expanded} type="button" onClick={() => setExpanded(!expanded)}>
         <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-right'} inheritColor />
         <strong title={title}>{title}</strong>
-        <small data-failed={failed}>{t(stages[task.stage])}</small>
+        <small data-failed={sourceFailed || status === 'import-failed' || status === 'failed'}>{t(label)}</small>
         {task.totalFragments != null && task.totalFragments > 0 && <small className="hls-task-progress">{t('capture.downloads.progress', {
           done: task.completedFragments ?? 0, total: task.totalFragments,
         })}</small>}
       </button>
       {expanded && <div className="hls-task-details">
-        {failed && <p role="alert">{formatHlsDownloadError(task.error, t)}</p>}
-        {task.status === 'success' && task.outputPath && <p>{task.outputPath}</p>}
+        {sourceFailed && <p role="alert">{formatHlsDownloadError(task.error, t)}</p>}
+        {status === 'unknown' && <p role="alert">{t('browser.download.error.unknown')}</p>}
+        {task.status === 'success' && task.outputPath && status === 'saved' && <p>{task.outputPath}</p>}
         {(segmentStates || task.canRetry) && <div className="hls-task-controls">
           {!!segmentStates && <SegmentedControl role="group" aria-label={t('capture.downloads.segmentTitle')}>
             <TextSegmentButton aria-pressed={!failedOnly}
@@ -113,14 +124,14 @@ function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
             <TextSegmentButton aria-pressed={failedOnly}
               onClick={() => { setFailedOnly(true); setPage(0); }}>{t('capture.downloads.failedOnly', { count: failedIndexes.length })}</TextSegmentButton>
           </SegmentedControl>}
-          {failed && task.canRetry && <button className="resource-card-btn" type="button" disabled={retryPending}
+          {sourceFailed && task.canRetry && <button className="resource-card-btn" type="button" disabled={retryPending}
             onClick={() => void retry()}>{t('capture.downloads.retry')}</button>}
         </div>}
         {failedOnly && !total && <p>{t('capture.downloads.noFailed')}</p>}
         <div>{Array.from({ length: end - start }, (_, offset) => {
           const index = failedOnly ? failedIndexes[start + offset] : start + offset;
           const state = segmentStates[index];
-          const label = hlsFragmentStateLabel(state, failed);
+          const label = hlsFragmentStateLabel(state, sourceFailed);
           return <div className="hls-fragment" key={index}><span>{t('capture.downloads.segment', { number: index + 1 })}</span>
             <span data-failed={state === '3'}>{label && t(label)}</span></div>;
         })}</div>
@@ -136,6 +147,21 @@ function DownloadRow({ task }: { task: EmbeddedBrowserHlsTaskProjection }) {
       </div>}
     </article>
   );
+});
+
+const noSubscription = () => () => {};
+
+function DownloadList({ tasks, tabId }: { tasks: Map<string, EmbeddedBrowserHlsTaskProjection>; tabId: string }) {
+  // Subscribing to a new coordinator starts a delivery session. Independent
+  // panels only observe jobs already owned by this workspace.
+  const matches = (row: BrowserDownloadItem) => row.capture?.kind === 'hls' && row.download.tabId === tabId
+    && tasks.has(row.download.downloadId);
+  const observe = downloads.getSnapshot().some(matches);
+  const rows = React.useSyncExternalStore(observe ? downloads.subscribe : noSubscription, downloads.getSnapshot);
+  const deliveries = new Map(rows.filter(matches).map(row => [row.download.downloadId, row]));
+  return <List>{Array.from(tasks, ([id, task]) => (
+    <DownloadRow key={id} task={task} delivery={deliveries.get(id)} />
+  )).reverse()}</List>;
 }
 
 export default function EmbeddedBrowserHlsDownloads({ tabId, onCountChange, onActivity, visible }: {
@@ -192,5 +218,5 @@ export default function EmbeddedBrowserHlsDownloads({ tabId, onCountChange, onAc
 
   if (!visible) return null;
   if (!tasks.size) return <div className="resource-panel-empty">{t('capture.downloads.empty')}</div>;
-  return <List>{Array.from(tasks, ([id, task]) => <DownloadRow key={id} task={task} />).reverse()}</List>;
+  return <DownloadList tasks={tasks} tabId={tabId} />;
 }

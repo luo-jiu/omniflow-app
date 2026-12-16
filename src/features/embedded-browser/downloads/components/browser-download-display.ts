@@ -13,9 +13,18 @@ export interface BrowserDownloadDisplayItem {
   expiresAt?: number;
   uploadPercent?: number;
   destination?: string;
+  streamActive?: boolean;
+  hlsTransferLabel?: ReturnType<typeof hlsTransferLabel>;
   canReveal: boolean;
   capture?: Omit<NonNullable<BrowserDownloadItem['capture']>, 'revision'>;
   errorKey?: Extract<MessageKey, `browser.download.error.${string}`> | ReturnType<typeof hlsDownloadErrorKey>;
+}
+
+/** Keep the same transfer label in the toolbar and the capture sidebar. */
+export function hlsTransferLabel(item: BrowserDownloadItem, stage = item.capture?.stage) {
+  if (item.capture?.kind !== 'hls' || (stage && stage !== 'preparing' && stage !== 'downloading-fragments')) return;
+  if (item.status === 'importing' && item.download.streamReady && !item.committing) return 'capture.downloads.streaming' as const;
+  if (item.status === 'downloading' && item.capture.fallback) return 'capture.downloads.staging' as const;
 }
 
 function sourceHost(value: string | undefined) {
@@ -60,6 +69,8 @@ export function toBrowserDownloadDisplayItem(item: BrowserDownloadItem): Browser
       totalFragments: capture.totalFragments, canRetry: capture.canRetry },
     destination: item.target?.pathLabel,
     uploadPercent: item.uploadPercent,
+    hlsTransferLabel: hlsTransferLabel(item),
+    streamActive: item.status === 'importing' && download.streamReady && !item.committing,
     canReveal: item.status === 'imported' && !!item.nodeId && !!item.target,
     errorKey: displayError(item),
   };

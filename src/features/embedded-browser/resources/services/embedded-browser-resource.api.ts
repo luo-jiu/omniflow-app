@@ -451,6 +451,7 @@ export async function downloadEmbeddedBrowserDirectFile(
 export async function downloadEmbeddedBrowserCapturedResource(
   tabId: string,
   payload: {
+    allowStream?: boolean;
     captureSave?: import('../../../../../electron/service/embeddedBrowserMainTypes').CapturedResourceSaveRequest;
     outputDirectoryPath?: string;
     resourceId: string;

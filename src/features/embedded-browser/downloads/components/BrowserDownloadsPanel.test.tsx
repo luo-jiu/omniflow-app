@@ -72,6 +72,24 @@ it('targets a specific download and only discards a staged file on the explicit 
   expect(actions.onCancel).toHaveBeenCalledWith('first');
 });
 
+it('only offers cancellation for a live stream before commit and never offers to save a consumed body', () => {
+  const live = item('clip', 'importing', { uploadPercent: 25, capture: { kind: 'file' } });
+  const download = { ...live.download, streamReady: true, state: 'progress' as const };
+  renderPanel([
+    { ...live, download },
+    { ...live, download: { ...download, downloadId: 'commit' }, committing: true },
+    item('uncertain', 'unavailable', { unavailableFrom: 'unknown', error: 'reply lost' }),
+  ]);
+  const [active, committing, uncertain] = view.root.findAllByType('li');
+  act(() => active.findByProps({ title: '更多操作' }).props.onClick());
+  clickText('取消下载');
+  expect(actions.onCancel).toHaveBeenCalledWith('clip');
+  expect(committing.findAllByType('button')).toHaveLength(0);
+  expect(uncertain.findByProps({ className: 'item-status' }).children[0]).toBe(getTranslator()('browser.download.status.unknown'));
+  act(() => uncertain.findByProps({ title: '更多操作' }).props.onClick());
+  expect(uncertain.findAllByType('button').map(button => button.children[0])).not.toContain('另存到本机…');
+});
+
 it('clears an early destination only while its download is still running', () => {
   const target = { libraryId: 9, id: 33, name: '视频', pathLabel: '/视频' };
   renderPanel([item('auto', 'downloading', { target }), item('manual', 'downloading'), item('done', 'pending', { target })]);
@@ -139,6 +157,33 @@ it('shows the staging deadline and only allows removing an expired record', () =
   act(() => missingRow.findByProps({ title: '更多操作' }).props.onClick());
   clickText('移除记录');
   expect(actions.onDiscard).toHaveBeenCalledWith('missing');
+});
+
+it('uses playlist progress in both the toolbar ring and panel for an unknown size import', () => {
+  const row = item('film', 'importing') as BrowserDownloadItem;
+  row.download.streamReady = true;
+  row.download.totalBytes = 0;
+  row.uploadPercent = 0;
+  row.capture = { kind: 'hls', stage: 'downloading-fragments', totalFragments: 8, completedFragments: 3 };
+  act(() => { view = TestRenderer.create(<BrowserDownloadsButton items={[row]} open={false} onToggle={vi.fn()} />); });
+  expect(view.root.findByProps({ className: 'download-ring-value' }).props.strokeDasharray).toBe('37.5 100');
+  act(() => view.unmount());
+  renderPanel([row]);
+  expect(view.root.findByType('progress').props.value).toBe(37.5);
+  expect(view.root.findByProps({ className: 'item-status' }).children.join('')).toContain(getTranslator()('capture.downloads.streaming'));
+});
+
+it('shows a quiet fallback only until the local video starts finalizing', () => {
+  const capture = { kind: 'hls', fallback: true, totalFragments: 4, completedFragments: 1 } as const;
+  renderPanel([
+    item('staging', 'downloading', { capture: { ...capture, stage: 'downloading-fragments' } }),
+    item('finishing', 'downloading', { capture: { ...capture, stage: 'ffmpeg' } }),
+  ]);
+  const [staging, finishing] = view.root.findAllByProps({ className: 'item-status' });
+  expect(staging.children.join('')).toContain(getTranslator()('capture.downloads.staging'));
+  expect(staging.children.join('')).toMatch(/1\s*\/\s*4/);
+  expect(finishing.children.join('')).toContain(getTranslator()('capture.downloads.finalizing'));
+  expect(view.root.findAllByProps({ className: 'error' })).toHaveLength(0);
 });
 
 it('projects only display fields across the popup boundary', () => {

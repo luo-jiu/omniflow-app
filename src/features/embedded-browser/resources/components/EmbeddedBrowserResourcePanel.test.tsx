@@ -482,7 +482,7 @@ it('saves the clicked playlist with the captured quality without changing checke
     expect(row().props.selected).toBe(false);
     await act(async () => view.root.findByType(BrowserLibraryPicker).props.onConfirmLocal('/Downloads'));
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith([playlist], { kind: 'local', directoryPath: '/Downloads' }, expect.anything(), new Map([[playlist.id, quality]]));
+    expect(save).toHaveBeenCalledWith([playlist], { kind: 'local', directoryPath: '/Downloads' }, expect.anything(), new Map([[playlist.id, quality]]), 'auto');
 
     act(() => button('Save').props.onClick());
     await act(async () => view.root.findByType(BrowserLibraryPicker).props.onConfirmLocal('/Downloads'));

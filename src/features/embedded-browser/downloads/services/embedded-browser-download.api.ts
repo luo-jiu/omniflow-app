@@ -23,6 +23,11 @@ export async function listActiveEmbeddedBrowserDownloads(): Promise<EmbeddedBrow
   return window.electronEmbeddedBrowser.listActiveDownloads();
 }
 
+export async function stageEmbeddedBrowserStream(downloadId: string): Promise<boolean> {
+  assertDesktopSupport();
+  return window.electronEmbeddedBrowser.stageCaptureStream(downloadId);
+}
+
 export async function cancelEmbeddedBrowserDownload(downloadId: string): Promise<boolean> {
   assertDesktopSupport();
   return window.electronEmbeddedBrowser.cancelDownload(downloadId);

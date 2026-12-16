@@ -53,6 +53,7 @@ type EmbeddedBrowserResourcePanelProps = CaptureProcessingActions & {
   libraryId?: number;
   host?: BrowserWorkspaceHost;
   savePreferenceKey?: string | null;
+  hlsMode?: import('@/shared/browser-transfer-buffer').HlsSaveMode;
   onSaveToLibrary?: (trackId: string, audioTrackId?: string) => void;
   librarySaveBusy?: boolean;
   librarySaveNotice?: BufferedSaveNotice | null;
@@ -166,7 +167,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   activeTabId,
   className,
   currentPageUrl = '',
-  libraryId, host, savePreferenceKey,
+  libraryId, host, savePreferenceKey, hlsMode = 'auto',
   onOpenHlsDownloadWorkspace,
   onOpenMpdDownloadWorkspace,
   onOpenMediaProcessing,
@@ -548,7 +549,7 @@ const EmbeddedBrowserResourcePanel: React.FC<EmbeddedBrowserResourcePanelProps> 
   function chooseSaveDestination(items: EmbeddedBrowserCapturedResource[]) {
     saveDialog.open(async target => {
       const finish = items.some(isHlsResource) ? beginHlsSave() : undefined;
-      try { await saveSelectedResources(items, target, feedback, hlsSelections); }
+      try { await saveSelectedResources(items, target, feedback, hlsSelections, hlsMode); }
       finally { finish?.(); }
     });
   }

@@ -27,10 +27,12 @@ export type BrowserDownloadItem = {
     completedFragments?: number;
     totalFragments?: number;
     canRetry?: boolean;
+    fallback?: boolean;
     revision?: number;
   };
   target?: BrowserDownloadTarget;
   uploadPercent?: number;
+  committing?: boolean;
   statusBeforeSave?: BrowserDownloadStatus;
   /** Previous stage when the host no longer has the download or staged file. */
   unavailableFrom?: 'downloading' | 'pending' | 'unknown' | 'import-failed';

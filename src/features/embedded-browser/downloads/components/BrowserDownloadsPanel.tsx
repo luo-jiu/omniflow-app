@@ -6,7 +6,7 @@ import MoreIcon from '@/components/ui/more-icon';
 import { getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { formatSize } from '@/utils/formatSize';
 import type { BrowserDownloadItem } from '../types';
-import type { BrowserDownloadDisplayItem } from './browser-download-display';
+import { type BrowserDownloadDisplayItem, toBrowserDownloadDisplayItem } from './browser-download-display';
 import { DownloadsCard, DownloadsToggle } from './BrowserDownloadsPanel.styles';
 
 const labels = {
@@ -44,6 +44,11 @@ function downloadingPercent({ receivedBytes, totalBytes }: Pick<BrowserDownloadD
   return totalBytes > 0 ? Math.min(100, 100 * receivedBytes / totalBytes) : undefined;
 }
 
+function itemProgress(item: BrowserDownloadDisplayItem) {
+  return item.status === 'downloading' || (item.streamActive && item.capture?.kind === 'hls')
+    ? downloadingPercent(item, item.capture) : item.uploadPercent;
+}
+
 function needsDestination(item: Pick<BrowserDownloadItem, 'status'>) {
   return ['pending', 'import-failed', 'unknown'].includes(item.status);
 }
@@ -57,9 +62,7 @@ export function BrowserDownloadsButton({ items, open, onToggle, buttonRef }: {
   const { t } = useI18n();
   const active = items.filter(item => ['downloading', 'importing', 'saving'].includes(item.status));
   const activeItem = active[0];
-  const progress = active.length === 1
-    ? (activeItem.status === 'downloading' ? downloadingPercent(activeItem.download, activeItem.capture) : activeItem.uploadPercent)
-    : undefined;
+  const progress = active.length === 1 ? itemProgress(toBrowserDownloadDisplayItem(activeItem)) : undefined;
   const waiting = items.filter(item => needsDestination(item) || item.status === 'failed').length;
   const label = active.length ? t('browser.download.activeCount', { count: active.length })
     : waiting ? t('browser.download.waitingCount', { count: waiting })
@@ -101,20 +104,22 @@ function DownloadRow({ item, expanded, onMore, actions }: {
   const downloading = status === 'downloading';
   const importing = status === 'importing';
   const settled = ['imported', 'saved', 'failed', 'cancelled', 'expired', 'unavailable'].includes(status);
-  const hasMore = retained || downloading || settled;
-  const progress = downloading ? downloadingPercent(item, item.capture) : item.uploadPercent;
+  const canCancel = (downloading && item.capture?.stage !== 'completed') || item.streamActive;
+  const hasMore = retained || downloading || settled || canCancel;
+  const progress = itemProgress(item);
   const hls = item.capture?.kind === 'hls' ? item.capture : undefined;
-  let statusLabel = t(labels[status]);
-  if (downloading && hls) {
+  let statusLabel = t(item.errorKey === 'browser.download.error.unknown' ? labels.unknown : labels[status]);
+  if (item.hlsTransferLabel) statusLabel = t(item.hlsTransferLabel);
+  else if (downloading && hls) {
     if (!hls.stage || hls.stage === 'preparing') statusLabel = t('capture.downloads.preparing');
     else if (hls.stage === 'ffmpeg' || hls.stage === 'rewriting-playlist') statusLabel = t('capture.downloads.finalizing');
     else if (hls.stage === 'completed') statusLabel = t('browser.download.status.saving');
   }
   const expiryTime = getDateTimeFormatter(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   let statusDetail: string | undefined;
-  if (hls?.totalFragments && ((downloading && hls.stage === 'downloading-fragments') || status === 'failed')) {
+  if (hls?.totalFragments && (((downloading || item.streamActive) && hls.stage === 'downloading-fragments') || status === 'failed')) {
     statusDetail = t('capture.downloads.progress', { done: hls.completedFragments ?? 0, total: hls.totalFragments });
-  } else if (downloading && !hls && (totalBytes || receivedBytes)) {
+  } else if ((downloading && !hls || item.streamActive) && (totalBytes || receivedBytes)) {
     statusDetail = totalBytes > 0 ? t('browser.download.bytesProgress', {
       received: formatSize(receivedBytes, locale), total: formatSize(totalBytes, locale),
     }) : formatSize(receivedBytes, locale);
@@ -178,7 +183,7 @@ function DownloadRow({ item, expanded, onMore, actions }: {
             onClick={() => runMore(actions.onSaveLocal)}>{t('browser.download.save')}</button>}
           {downloading && !item.capture && destination && <button type="button" className="text-action"
             onClick={() => runMore(actions.onClearTarget)}>{t('browser.download.clear')}</button>}
-          {downloading && hls?.stage !== 'completed' && <button type="button" className="text-action"
+          {canCancel && <button type="button" className="text-action"
             onClick={() => runMore(actions.onCancel)}>{t('browser.download.cancel')}</button>}
           {(retained || settled) && <button type="button" className={`text-action${retained ? ' destructive' : ''}`}
             onClick={() => runMore(actions.onDiscard)}>{retained ? t('browser.download.discard') : t('browser.download.remove')}</button>}

@@ -11,6 +11,8 @@
   "capture.downloads.title": "HLS 下载",
   "capture.downloads.open": "HLS 下载（{count, number}）",
   "capture.downloads.untitled": "HLS 视频",
+  "capture.downloads.streaming": "边下载边入库",
+  "capture.downloads.staging": "已改用本地暂存",
   "capture.downloads.preparing": "准备中",
   "capture.downloads.downloading": "下载中",
   "capture.downloads.finalizing": "合并中",

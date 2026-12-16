@@ -11,12 +11,12 @@ const download = {
 };
 const target = { libraryId: 12, id: 27, name: '视频', pathLabel: '视频', storageProvider: 'selected-store' };
 
-function deliver(result: Partial<UploadResult>) {
+function deliver(result: Partial<UploadResult>, downloadId = download.downloadId) {
   vi.mocked(uploadManager.createBatch).mockReturnValue({
     cancelAll: vi.fn(),
     done: Promise.resolve([{ fileName: 'test.mp4', ...result }]),
   } as unknown as UploadBatchHandle);
-  return startBrowserDownloadUpload(download, target, vi.fn()).result;
+  return startBrowserDownloadUpload({ ...download, downloadId }, target, vi.fn()).result;
 }
 
 describe('browser download upload', () => {
@@ -26,6 +26,17 @@ describe('browser download upload', () => {
       file: expect.objectContaining({ path: '/tmp/abc', size: 1234 }),
       parentId: 27, libraryId: 12, storageProvider: 'selected-store', conflictPolicy: 'auto_rename', retryInUploadCenter: false,
     })], expect.anything());
+    expect(vi.mocked(uploadManager.createBatch).mock.lastCall?.[0][0].strictParent).toBeUndefined();
+  });
+  it.each(['hls-save-staged', 'capture-save-staged'])('keeps the selected directory mandatory after staging %s', async downloadId => {
+    const missing = new Error('上传目录不存在');
+    await expect(deliver({ taskStatus: 'failed', reason: missing }, downloadId))
+      .resolves.toEqual({ status: 'import-failed', error: missing.message });
+    const task = vi.mocked(uploadManager.createBatch).mock.lastCall?.[0][0];
+    expect(task).toMatchObject({
+      file: { path: download.tempPath, size: download.receivedBytes },
+      libraryId: target.libraryId, parentId: target.id, storageProvider: target.storageProvider, strictParent: true,
+    });
   });
   it.each([
     { taskStatus: 'failed', reason: new UploadCommitUnknownError('up', 'operation', '') },

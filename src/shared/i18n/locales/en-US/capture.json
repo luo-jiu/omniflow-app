@@ -11,6 +11,8 @@
   "capture.downloads.title": "HLS downloads",
   "capture.downloads.open": "HLS downloads ({count, number})",
   "capture.downloads.untitled": "HLS video",
+  "capture.downloads.streaming": "Streaming to library",
+  "capture.downloads.staging": "Using temporary files",
   "capture.downloads.preparing": "Preparing",
   "capture.downloads.downloading": "Downloading",
   "capture.downloads.finalizing": "Merging",

@@ -116,6 +116,31 @@ describe('browser download lifecycle', () => {
     expect(row()).toMatchObject({ status: 'saved', capture: { kind: 'hls' } });
   });
 
+  it('rejects a mismatched library both at reservation and when receiving a live source', () => {
+    const startUpload = vi.fn();
+    const { owner, emit, row, cancel } = setup({ startUpload });
+    const source = { ...file('capture-save-wrong-library', 'started'), tempPath: undefined, tabId: 'tab-4', libraryId: 8 };
+    expect(owner.beginCapture(source, target)).toBe(false);
+    expect(owner.beginCapture({ ...source, libraryId: target.libraryId }, target)).toBe(true);
+    emit({ ...source, state: 'progress', streamReady: true });
+    expect(startUpload).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledWith(source.downloadId);
+    expect(row().status).toBe('failed');
+  });
+
+  it('binds a reservation to the server at the time of the click, before the first capture starts', () => {
+    const backend = API_CONFIG.BASE_URL;
+    const owner = new CapturedOutputWorkflowCoordinator({ getOwner: () => 'tester' });
+    const session = owner.captureSession();
+    try {
+      API_CONFIG.BASE_URL = 'https://other.invalid/api';
+      expect(owner.beginCapture({ ...file('capture-save-old'), tabId: 'tab-2' }, target, session)).toBe(false);
+      expect(owner.getSnapshot()).toHaveLength(0);
+    } finally {
+      API_CONFIG.BASE_URL = backend;
+    }
+  });
+
   it('releases the retained failed fragments on sign-out', async () => {
     let task!: (event: EmbeddedBrowserHlsTaskProjection) => void;
     const { owner, cancel } = setup({ subscribeHls: fn => { task = fn; return vi.fn(); } });
