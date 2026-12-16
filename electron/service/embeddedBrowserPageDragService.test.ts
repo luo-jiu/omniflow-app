@@ -48,6 +48,7 @@ async function listStagingDirectories() {
 }
 
 afterEach(async () => {
+  vi.useRealTimers()
   clearEmbeddedBrowserPageDragSources()
   await rm(path.join(testTempRoot, 'omniflow-import-staging'), { recursive: true, force: true })
 })
@@ -140,12 +141,69 @@ describe('embeddedBrowserPageDragService', () => {
 
     expect(authorityFetch).toHaveBeenCalledWith({
       resourceId: 'resource-opaque',
+      signal: expect.any(AbortSignal),
       tabId: 'tab-1',
     })
     expect(browserFetch).not.toHaveBeenCalled()
     expect(staged.fileName).toBe('episode.mp4')
     expect(staged.sourceUrl).toBe('https://media.example/episode.mp4')
     expect(await readFile(staged.filePath, 'utf8')).toBe('authority-body')
+  })
+
+  it('aborts a stalled request and removes earlier files in the same drop', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() => new Promise(() => {}))
+    const pending = stageEmbeddedBrowserPageDrag({
+      fallbackResources: [
+        { sourceKind: 'image', sourceUrl: 'data:image/png;base64,aGVsbG8=' },
+        { sourceKind: 'image', sourceUrl: 'https://cdn.example.test/stalled.png' },
+      ],
+    }, createOptions(fetch))
+    const failure = expect(pending).rejects.toThrow('timed out')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(30_000)
+    await failure
+    expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(await listStagingDirectories()).toHaveLength(0)
+  })
+
+  it('bounds the wait for an unresponsive blob frame', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const readPageBlob = vi.fn(() => new Promise<never>(() => {}))
+    const pending = stageEmbeddedBrowserPageDrag({
+      tabId: 'tab-1',
+      fallbackResources: [{ sourceKind: 'image', sourceUrl: 'blob:https://cdn.example.test/image' }],
+    }, { ...createOptions(), readPageBlob })
+    const failure = expect(pending).rejects.toThrow('timed out')
+    await vi.waitFor(() => expect(readPageBlob).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(30_000)
+    await failure
+    expect(await listStagingDirectories()).toHaveLength(0)
+  })
+
+  it('resets the idle timeout on body progress and cancels a stalled partial stream', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const cancel = vi.fn()
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller },
+      cancel,
+    })
+    const fetch = vi.fn(async () => new Response(body))
+    const pending = stageEmbeddedBrowserPageDrag({
+      fallbackResources: [{ sourceKind: 'image', sourceUrl: 'https://cdn.example.test/slow.png' }],
+    }, createOptions(fetch))
+    const failure = expect(pending).rejects.toThrow('timed out')
+    await vi.waitFor(() => expect(body.locked).toBe(true))
+    await vi.advanceTimersByTimeAsync(20_000)
+    stream.enqueue(new Uint8Array([1, 2]))
+    await new Promise(resolve => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(cancel).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await failure
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(await listStagingDirectories()).toHaveLength(0)
   })
 
   it('rejects HTML returned for an image drag and removes the partial staging directory', async () => {

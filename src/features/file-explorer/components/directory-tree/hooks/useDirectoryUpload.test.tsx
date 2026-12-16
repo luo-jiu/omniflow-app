@@ -5,13 +5,18 @@ import type { UploadCandidateFile } from '@/features/file-explorer/services/desk
 import type { UploadConfirmResult } from '@/service/overlay/types';
 import { UploadCommitUnknownError } from '@/modules/upload-center/services/upload-direct';
 import { UploadSessionRequestError } from '@/modules/upload-center/services/upload-session.api';
+import { API_CONFIG } from '@/config/api';
+import { auth } from '@/utils/auth';
 import { uploadManager } from '@/utils/uploadManager.ts';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useDirectoryUpload } from './useDirectoryUpload';
 
 const mocks = vi.hoisted(() => ({
   runDirectUpload: vi.fn(),
   stageResources: vi.fn(),
   collectDropped: vi.fn(),
+  info: vi.fn<(options: { onClose?: () => void }) => string>(() => 'upload-progress'),
+  close: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -22,9 +27,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@douyinfe/semi-ui', () => ({
   Toast: {
-    close: vi.fn(),
+    close: mocks.close,
     error: mocks.error,
-    info: vi.fn(() => 'upload-progress'),
+    info: mocks.info,
     success: mocks.success,
     warning: mocks.warning,
   },
@@ -131,10 +136,127 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
   uploadManager.clearTaskRecords();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('directory drop upload', () => {
+  it('never starts a queued file or appends a late receipt under a replacement session', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    const token = vi.spyOn(auth, 'getToken').mockReturnValue('fixture-first');
+    const files = ['a', 'b'].map(id => makeFile('/tmp/' + id + '/photo.jpg'));
+    mocks.collectDropped.mockResolvedValueOnce(files.map(file => ({ file, relativePath: file.name })));
+    let finish!: (node: unknown) => void;
+    mocks.runDirectUpload.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    uploadManager.setMaxConcurrent(1);
+    try {
+      const { actions, onUploadSuccess } = mountUpload();
+      await act(() => actions.handleExternalDropOnFolder(target, dropEvent(files)));
+      await vi.waitFor(() => expect(uploadManager.getSummary().queued).toBe(1));
+      token.mockReturnValue('fixture-replacement');
+      finish({ id: 41, parentId: target.id });
+      await vi.waitFor(() => expect(uploadManager.getSummary().failed).toBe(1));
+      expect(mocks.runDirectUpload).toHaveBeenCalledOnce();
+      expect(onUploadSuccess).not.toHaveBeenCalled();
+      const failed = uploadManager.getTasks().find(task => task.status === 'failed')!;
+      expect(uploadManager.retryTask(failed.id)).toBeNull();
+      expect(JSON.stringify(uploadManager.getState())).not.toContain('fixture-first');
+    } finally {
+      uploadManager.setMaxConcurrent(10);
+    }
+  });
+
+  it('rejects retry against a different backend before opening a replacement upload session', async () => {
+    const file = makeFile('/tmp/fixture/photo.jpg');
+    mocks.collectDropped.mockResolvedValueOnce([{ file, relativePath: file.name }]);
+    mocks.runDirectUpload.mockRejectedValueOnce(new Error('offline'));
+    const { actions } = mountUpload();
+    await act(() => actions.handleExternalDropOnFolder(target, dropEvent([file])));
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledOnce());
+    const [failed] = uploadManager.getTasks();
+    const backend = API_CONFIG.BASE_URL;
+    try {
+      API_CONFIG.BASE_URL = 'https://another.example.test/api';
+      expect(await uploadManager.retryTask(failed.id)?.terminal).toBe('failed');
+      expect(mocks.runDirectUpload).toHaveBeenCalledOnce();
+      expect(uploadManager.retryTask(failed.id)).toBeNull();
+    } finally {
+      API_CONFIG.BASE_URL = backend;
+    }
+  });
+
+  it('skips the reading notice when a web drop finishes immediately', async () => {
+    vi.useFakeTimers();
+    mocks.stageResources.mockResolvedValueOnce([]);
+    const { actions } = mountUpload();
+    await actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mocks.info).not.toHaveBeenCalled();
+    expect(mocks.warning).toHaveBeenCalledOnce();
+  });
+
+  it('uses separate temporary, dismissible notices for concurrent web drops, including failures', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(runtimeLogger, 'warn').mockImplementation(() => undefined);
+    let finish!: (files: UploadCandidateFile[]) => void;
+    let fail!: (error: Error) => void;
+    mocks.stageResources
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    mocks.info.mockReturnValueOnce('first').mockReturnValueOnce('second');
+    const { actions } = mountUpload();
+    const first = actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    const second = actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    expect(mocks.info).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(mocks.info).toHaveBeenCalledTimes(2);
+    expect(mocks.info).toHaveBeenCalledWith(expect.objectContaining({ duration: 6, showClose: true }));
+    fail(new Error('failed to stage'));
+    await second;
+    expect(mocks.close.mock.calls).toEqual([['second']]);
+    expect(mocks.error).toHaveBeenCalledOnce();
+    finish([]);
+    await first;
+    expect(mocks.close.mock.calls).toEqual([['second'], ['first']]);
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+  });
+
+  it('continues a delayed drop after its reading notice is dismissed', async () => {
+    vi.useFakeTimers();
+    let finish!: (files: UploadCandidateFile[]) => void;
+    mocks.stageResources.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    mocks.openUploadConfirm.mockReturnValueOnce({ result: Promise.resolve({ type: 'cancel' }) });
+    const { actions } = mountUpload();
+    const pending = actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    await vi.advanceTimersByTimeAsync(300);
+    mocks.info.mock.calls[0][0].onClose?.();
+    finish([{ file: makeFile('/tmp/fixture-late/photo.jpg'), relativePath: 'photo.jpg' }]);
+    await pending;
+    expect(mocks.openUploadConfirm).toHaveBeenCalledOnce();
+    expect(mocks.close).not.toHaveBeenCalled();
+  });
+
+  it('closes a pending web notice on unmount and cleans up any result arriving late', async () => {
+    vi.useFakeTimers();
+    let finish!: (files: UploadCandidateFile[]) => void;
+    mocks.stageResources.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { actions } = mountUpload();
+    const pending = actions.handleExternalDropOnFolder(target, dropEvent([], imageUrl));
+    await vi.advanceTimersByTimeAsync(300);
+    act(() => {
+      renderer?.unmount();
+      renderer = undefined;
+    });
+    expect(mocks.close).toHaveBeenCalledWith('upload-progress');
+    const cleanupPath = '/tmp/fixture-late';
+    finish([{ cleanupPath, file: makeFile(`${cleanupPath}/photo.jpg`), relativePath: 'photo.jpg' }]);
+    await pending;
+    expect(mocks.cleanup).toHaveBeenCalledWith(cleanupPath);
+    expect(mocks.openUploadConfirm).not.toHaveBeenCalled();
+    expect(mocks.close).toHaveBeenCalledOnce();
+  });
+
   it('does not present an upload confirmation in another workspace if folder enumeration finishes late', async () => {
     let finish!: (files: UploadCandidateFile[]) => void;
     mocks.collectDropped.mockReturnValueOnce(new Promise<UploadCandidateFile[]>(resolve => { finish = resolve; }));

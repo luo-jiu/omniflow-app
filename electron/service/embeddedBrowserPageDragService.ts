@@ -13,6 +13,7 @@ import type {
 import { normalizeDownloadFileName } from '../../src/features/file-transfer/model/download-file-name'
 
 const PAGE_DRAG_SESSION_TTL_MS = 30_000
+const PAGE_DRAG_READ_IDLE_MS = 30_000
 const PAGE_DRAG_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const PAGE_DRAG_MAX_RESOURCE_COUNT = 12
 const PAGE_DRAG_MAX_FILE_BYTES = 512 * 1024 * 1024
@@ -42,6 +43,7 @@ type StagePageDragOptions = {
   browserSession: Session
   fetchCapturedResource?: (input: {
     resourceId: string
+    signal: AbortSignal
     tabId: string
   }) => Promise<{
     resource: {
@@ -322,6 +324,25 @@ function decodeDataUrl(sourceUrl: string) {
   return { buffer, mimeType }
 }
 
+// A page frame may never settle executeJavaScript, even if the originating
+// page disappears. Bound the wait as well as aborting cancellable requests.
+async function waitForPageDragRead<T>(start: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error('Page drag resource read timed out')
+      reject(error)
+      controller.abort(error)
+    }, PAGE_DRAG_READ_IDLE_MS)
+  })
+  try {
+    return await Promise.race([start(controller.signal), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function writeHttpResource(
   browserSession: Session,
   resource: PageDragResource,
@@ -331,14 +352,13 @@ async function writeHttpResource(
 ) {
   let response: Response
   let authorityUrl = resource.sourceUrl
-  if (resource.resourceId) {
-    if (!resource.tabId || !options.fetchCapturedResource) {
+  const { resourceId, tabId } = resource
+  if (resourceId) {
+    const { fetchCapturedResource } = options
+    if (!tabId || !fetchCapturedResource) {
       throw new Error('捕捉资源 authority 不可用，请重新拖拽')
     }
-    const captured = await options.fetchCapturedResource({
-      resourceId: resource.resourceId,
-      tabId: resource.tabId,
-    })
+    const captured = await waitForPageDragRead(signal => fetchCapturedResource({ resourceId, tabId, signal }))
     response = captured.response
     authorityUrl = captured.resource.url
   } else {
@@ -362,7 +382,8 @@ async function writeHttpResource(
         ].includes(normalizedName) && !normalizedName.startsWith('sec-')
       }),
     )
-    response = await browserSession.fetch(resource.sourceUrl, {
+    response = await waitForPageDragRead(signal => browserSession.fetch(resource.sourceUrl, {
+      signal,
       credentials: 'include',
       headers: {
         Accept: '*/*',
@@ -372,7 +393,7 @@ async function writeHttpResource(
         referrer: resource.referer || resource.pageUrl,
         referrerPolicy: 'unsafe-url',
       } : {}),
-    })
+    }))
   }
   if (!response.ok || !response.body) {
     throw new Error(`网页资源下载失败：HTTP ${response.status}`)
@@ -401,8 +422,11 @@ async function writeHttpResource(
     throw new Error('网页资源过大，无法通过拖拽导入')
   }
   let receivedBytes = 0
+  const source = Readable.fromWeb(response.body as any)
+  const idle = setTimeout(() => source.destroy(new Error('Page drag resource read timed out')), PAGE_DRAG_READ_IDLE_MS)
   const limiter = new Transform({
     transform(chunk, _encoding, callback) {
+      idle.refresh()
       receivedBytes += Buffer.byteLength(chunk)
       if (receivedBytes > maxBytes) {
         callback(new Error('网页资源过大，无法通过拖拽导入'))
@@ -411,11 +435,11 @@ async function writeHttpResource(
       callback(null, chunk)
     },
   })
-  await pipeline(
-    Readable.fromWeb(response.body as any),
-    limiter,
-    createWriteStream(targetPath),
-  )
+  try {
+    await pipeline(source, limiter, createWriteStream(targetPath))
+  } finally {
+    clearTimeout(idle)
+  }
   return {
     mimeType: responseMimeType || normalizeMimeType(resource.mimeType),
     response,
@@ -443,10 +467,11 @@ async function stageSingleResource(
     inlineBuffer = decoded.buffer
     mimeType = decoded.mimeType
   } else if (protocol === 'blob:') {
-    if (!resource.tabId) {
+    const { tabId } = resource
+    if (!tabId) {
       throw new Error('网页临时资源已失去原页面上下文，请重新拖拽')
     }
-    const result = await options.readPageBlob(resource.tabId, resource.sourceUrl, PAGE_DRAG_MAX_INLINE_BYTES)
+    const result = await waitForPageDragRead(() => options.readPageBlob(tabId, resource.sourceUrl, PAGE_DRAG_MAX_INLINE_BYTES))
     inlineBuffer = Buffer.from(result.base64, 'base64')
     mimeType = normalizeMimeType(result.mimeType || resource.mimeType) || 'application/octet-stream'
     if (inlineBuffer.length > PAGE_DRAG_MAX_INLINE_BYTES) {

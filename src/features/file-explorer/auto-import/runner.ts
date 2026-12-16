@@ -1,5 +1,6 @@
-import { uploadManager, type UploadManagerEvent } from '@/utils/uploadManager';
+import { uploadManager } from '@/utils/uploadManager';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { captureUploadOwner } from '@/modules/upload-center/services/upload-owner';
 import {
   AUTO_IMPORT_MAX_FILES_PER_BATCH,
   getAutoImportEnabled,
@@ -20,20 +21,6 @@ function buildAutoImportGroupId(): string {
   return `auto-import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-async function cleanupStagedFileAfterSuccess(event: UploadManagerEvent, groupId: string) {
-  if (event.type !== 'task' || event.reason !== 'SUCCESS') {
-    return;
-  }
-  if (event.task.meta.folderGroupId !== groupId) {
-    return;
-  }
-  const stagedPath = event.task.meta.localPath;
-  if (!stagedPath) {
-    return;
-  }
-  await cleanupAutoImportStagedFile(stagedPath);
-}
-
 export async function runAutoImportTick(params: AutoImportTickParams): Promise<void> {
   if (!getAutoImportEnabled()) {
     return;
@@ -41,6 +28,8 @@ export async function runAutoImportTick(params: AutoImportTickParams): Promise<v
 
   const watchDirectory = getAutoImportWatchDirectory();
 
+  // Claiming moves the original file into staging and may outlive the initiating session.
+  const owner = captureUploadOwner();
   const files = await claimAutoImportFilesFromDesktop(
     watchDirectory,
     AUTO_IMPORT_MAX_FILES_PER_BATCH,
@@ -52,18 +41,18 @@ export async function runAutoImportTick(params: AutoImportTickParams): Promise<v
   const groupId = buildAutoImportGroupId();
   const tasks = files.map((item) => ({
     file: item.file,
+    beforeStart: owner.assert,
+    afterCommit: (node: unknown) => {
+      void cleanupAutoImportStagedFile(item.file.path).catch(error => {
+        runtimeLogger.warn('cleanup auto-import staged file failed', error);
+      });
+      if (owner.current()) params.onNodeCreated?.(node);
+    },
     parentId: params.rootNodeId,
     libraryId: params.libraryId,
     relativePath: item.relativePath,
     folderGroupId: groupId,
   }));
 
-  uploadManager.createBatch(tasks, {
-    onSingleSuccess: params.onNodeCreated,
-    onEvent: (event) => {
-      void cleanupStagedFileAfterSuccess(event, groupId).catch((error) => {
-        runtimeLogger.warn('cleanup auto-import staged file failed', error);
-      });
-    },
-  });
+  uploadManager.createBatch(tasks);
 }

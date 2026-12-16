@@ -4,6 +4,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 interface UploadPathResolverOptions {
   libraryId: number;
   rootParentId: number;
+  assertOwner: () => void;
   onDirectoryCreated?: (payload: { parentId: number; newDirectoryNode: any; directoryName: string }) => void;
 }
 
@@ -28,6 +29,7 @@ function isDirectoryNode(node: any): boolean {
 }
 
 export class UploadPathResolver {
+  private readonly assertOwner: () => void;
   private libraryId: number;
   private rootParentId: number;
   private onDirectoryCreated?: UploadPathResolverOptions['onDirectoryCreated'];
@@ -35,6 +37,7 @@ export class UploadPathResolver {
   private inFlightEnsureDirectory = new Map<string, Promise<number>>();
 
   constructor(options: UploadPathResolverOptions) {
+    this.assertOwner = options.assertOwner;
     this.libraryId = options.libraryId;
     this.rootParentId = options.rootParentId;
     this.onDirectoryCreated = options.onDirectoryCreated;
@@ -65,6 +68,7 @@ export class UploadPathResolver {
     if (!forceRefresh && this.directoryIndexCache.has(parentId)) {
       return this.directoryIndexCache.get(parentId)!;
     }
+    this.assertOwner();
     const children = await getChildrenByNodeId(parentId, this.libraryId);
     const nextIndex = new Map<string, any>();
     (children || []).forEach((child: any) => {
@@ -97,6 +101,7 @@ export class UploadPathResolver {
 
     const ensurePromise = (async () => {
       const index = await this.loadDirectoryIndex(parentId);
+      this.assertOwner();
       const existing = index.get(normalizedName);
       if (existing?.id) {
         return Number(existing.id);
@@ -119,6 +124,7 @@ export class UploadPathResolver {
         });
         return Number(newDir.id);
       } catch (error) {
+        this.assertOwner();
         runtimeLogger.warn(`创建目录失败，尝试刷新重查: ${normalizedName}`, error);
         const refreshedIndex = await this.loadDirectoryIndex(parentId, true);
         const refreshed = refreshedIndex.get(normalizedName);

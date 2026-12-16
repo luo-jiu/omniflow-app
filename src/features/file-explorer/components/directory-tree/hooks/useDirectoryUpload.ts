@@ -7,6 +7,7 @@ import { uploadManager, type UploadResult, type UploadTask } from '@/utils/uploa
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { UPLOAD_TASK_STATUS } from '@/modules/upload-center/model/upload-task.types';
 import { UploadCommitUnknownError } from '@/modules/upload-center/services/upload-direct';
+import { captureUploadOwner } from '@/modules/upload-center/services/upload-owner';
 import { ApiResponseError } from '@/service/request/api-error';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { getListFormatter, getTranslator } from '@/shared/i18n';
@@ -168,13 +169,15 @@ export function useDirectoryUpload({
     targetNode: UploadModalTargetNode,
     storageProvider: string,
     conflictPolicy: UploadTask['conflictPolicy'],
+    owner: ReturnType<typeof captureUploadOwner>,
     onQueuePrepared?: () => void,
   ) => {
     const pathResolver = new UploadPathResolver({
+      assertOwner: owner.assert,
       libraryId: targetNode.libraryId,
       rootParentId: targetNode.id,
       onDirectoryCreated: ({ parentId, newDirectoryNode }) => {
-        if (!onUploadSuccess) return;
+        if (!onUploadSuccess || !owner.current()) return;
         const parentNode = resolveParentNodeForAppend(parentId);
         if (!parentNode) return;
         onUploadSuccess(parentNode, newDirectoryNode);
@@ -193,6 +196,7 @@ export function useDirectoryUpload({
           const parentId = await pathResolver.resolveParentId(relativePath);
           return {
             file: candidate.file,
+            beforeStart: owner.assert,
             parentId,
             libraryId: targetNode.libraryId,
             relativePath,
@@ -210,6 +214,7 @@ export function useDirectoryUpload({
 
       const batch = uploadManager.createBatch(chunkTasks, {
         onSingleSuccess: (newNode) => {
+          if (!owner.current()) return;
           const parentId = Number((newNode as any)?.parentId || targetNode.id);
           const parentNode = resolveParentNodeForAppend(parentId);
           if (onUploadSuccess && parentNode) {
@@ -273,7 +278,11 @@ export function useDirectoryUpload({
     files: UploadCandidateFile[],
     conflictPolicy?: UploadTask['conflictPolicy'],
   ) => {
-    const isCurrent = () => currentUploadScope.current === uploadScope && uploadScope.backendScope === API_CONFIG.BASE_URL;
+    // Keep this guard across all chunks and retries. Changing the visible library
+    // after confirmation is fine, but the account and backend must still match.
+    const owner = captureUploadOwner();
+    const isCurrent = () => currentUploadScope.current === uploadScope
+      && uploadScope.backendScope === API_CONFIG.BASE_URL && owner.current();
     if (!isCurrent()) {
       void cleanupUploadCandidateTempPaths(files);
       return;
@@ -385,7 +394,7 @@ export function useDirectoryUpload({
       Toast.close(preparingToastId);
     };
 
-    void startUploadInBackground(files, targetNode, result.storageProvider, conflictPolicy, closePreparingToast)
+    void startUploadInBackground(files, targetNode, result.storageProvider, conflictPolicy, owner, closePreparingToast)
       .catch((error) => {
         runtimeLogger.error('上传执行失败:', error);
         Toast.error(describeUploadError(error));
@@ -435,25 +444,44 @@ export function useDirectoryUpload({
       return;
     }
 
-    const preparingToastId = Toast.info({
-      content: getTranslator(getCurrentAppLanguage())('upload.feedback.readingResources'),
-      duration: 0,
-      showClose: false,
-    });
-    void stageExternalBrowserResourceUploadCandidates(browserResourceDrop!)
-      .then((candidates) => {
-        if (!candidates.length) {
-          Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.noResources'));
-          return;
-        }
-        void openUploadModal(targetNode, candidates, 'auto_rename');
-      })
-      .catch((error) => {
+    // Cached images often finish before the toast would mount. Slower reads
+    // may continue after the user dismisses this notice.
+    let notice: string | undefined;
+    const delay = setTimeout(() => {
+      notice = Toast.info({
+        content: getTranslator(getCurrentAppLanguage())('upload.feedback.readingResources'),
+        duration: 6,
+        onClose: () => { notice = undefined; },
+        showClose: true,
+      });
+    }, 300);
+    const closeNotice = () => {
+      clearTimeout(delay);
+      if (notice !== undefined) Toast.close(notice);
+      notice = undefined;
+    };
+    uploadScope.activeSessions.add(closeNotice);
+    let candidates: UploadCandidateFile[];
+    try {
+      candidates = await stageExternalBrowserResourceUploadCandidates(browserResourceDrop!);
+    } catch (error) {
+      if (currentUploadScope.current === uploadScope) {
         runtimeLogger.warn('网页资源拖拽导入失败:', error);
         const t = getTranslator(getCurrentAppLanguage());
         Toast.error(localizeApiError(error, t, t('upload.feedback.resourcesFailed')));
-      })
-      .finally(() => Toast.close(preparingToastId));
+      }
+      return;
+    } finally {
+      uploadScope.activeSessions.delete(closeNotice);
+      closeNotice();
+    }
+    if (!candidates.length) {
+      if (currentUploadScope.current === uploadScope) {
+        Toast.warning(getTranslator(getCurrentAppLanguage())('upload.feedback.noResources'));
+      }
+      return;
+    }
+    void openUploadModal(targetNode, candidates, 'auto_rename');
   }, [openUploadModal, toUploadModalTargetNode, uploadScope]);
 
   const handlePickUploadFromDesktop = useCallback(async (mode: 'file' | 'folder', node: any | null) => {

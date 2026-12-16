@@ -4924,13 +4924,14 @@ export function createEmbeddedBrowserMainController(
     const request = { ...input, tabId }
     return stageEmbeddedBrowserPageDrag(request, {
       browserSession: getEmbeddedBrowserSession(),
-      fetchCapturedResource: async ({ resourceId, tabId: resourceTabId }) => {
+      fetchCapturedResource: async ({ resourceId, signal, tabId: resourceTabId }) => {
         if (!captureRuntime) {
           throw new Error('捕捉资源 authority 不可用，请重新拖拽')
         }
         const result = await captureRuntime.access.fetch({
           purpose: 'page-drag-stage',
           resourceId,
+          signal,
           tabId: resourceTabId,
         })
         return {
