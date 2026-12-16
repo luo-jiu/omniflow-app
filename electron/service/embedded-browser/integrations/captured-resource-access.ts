@@ -35,6 +35,8 @@ export type CapturedResourceFetchInput = CapturedResourceAccessInput & {
   maxRedirects?: number
   mediaPreview?: boolean
   range?: string
+  /** Main-only byte offset for continuing a full-file GET, never a replayed page header. */
+  resumeOffset?: number
   signal?: AbortSignal
 }
 
@@ -204,6 +206,11 @@ export class CapturedResourceAccessService {
     const grant = this.redeem(input)
     if (!grant) throw new Error('Captured resource access is unavailable or stale')
     const capturedMethod = grant.resource.method?.toUpperCase() || 'GET'
+    const resume = input.resumeOffset !== undefined
+    if (resume && (input.purpose !== 'resource-download' || input.range || capturedMethod !== 'GET'
+      || !Number.isSafeInteger(input.resumeOffset) || input.resumeOffset! <= 0)) {
+      throw new Error('INVALID_CAPTURE_OFFSET')
+    }
     if (capturedMethod !== 'GET' && !(capturedMethod === 'POST' && grant.bodylessPost && input.manualFileSave
       && input.purpose === 'resource-download' && !input.mediaPreview && !input.range)) {
       throw new Error('CAPTURE_METHOD_UNSUPPORTED')
@@ -213,13 +220,13 @@ export class CapturedResourceAccessService {
     let currentUrl = grant.resource.url
     let headers = grant.headers
     let redirectCount = 0
-    const range = String(input.range || '').trim()
+    const range = resume ? 'bytes=' + input.resumeOffset + '-' : String(input.range || '').trim()
 
     for (;;) {
       const post = capturedMethod === 'POST' && redirectCount === 0
       const requestHeaders = fetchHeaders(headers, currentUrl)
-      if (input.mediaPreview) requestHeaders['accept-encoding'] = 'identity'
-      if (range && (redirectCount === 0 || input.mediaPreview)) {
+      if (input.mediaPreview || resume) requestHeaders['accept-encoding'] = 'identity'
+      if (range && (redirectCount === 0 || input.mediaPreview || resume)) {
         requestHeaders.range = range
       }
       const response = await this.fetchImpl(currentUrl, {
@@ -251,7 +258,7 @@ export class CapturedResourceAccessService {
       const nextUrl = normalizeHttpUrl(location, currentUrl)
       await discardRedirectBody(response)
       if (!nextUrl) throw new Error('Captured resource redirect target is invalid')
-      if (input.mediaPreview) {
+      if (input.mediaPreview || resume) {
         const target = new URL(nextUrl)
         if (target.username || target.password) throw new Error('Captured resource redirect credentials are invalid')
       }

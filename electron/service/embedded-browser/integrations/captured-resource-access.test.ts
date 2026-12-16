@@ -309,6 +309,28 @@ describe('network.owned-resource-consumer', () => {
 })
 
 describe('network.redirect-hop-isolation', () => {
+  it('continues a captured GET across a CDN redirect with just the generated range', async () => {
+    const seen: http.IncomingHttpHeaders[] = []
+    const cdn = await listen((request, response) => {
+      seen.push(request.headers)
+      response.writeHead(206, { 'Content-Range': 'bytes 4-7/8', 'Content-Length': '4' }).end('tail')
+    })
+    const origin = await listen((_request, response) => {
+      response.writeHead(302, { Location: cdn + '/file' }).end()
+    })
+    const { access } = createHarness(origin + '/file')
+    const request = { purpose: 'resource-download' as const, resourceId: 'resource-opaque', tabId: 'tab-1', resumeOffset: 4 }
+    for (const resumeOffset of [-1, 0, 1.2, Infinity]) {
+      await expect(access.fetch({ ...request, resumeOffset })).rejects.toThrow('INVALID_CAPTURE_OFFSET')
+    }
+    await expect(access.fetch({ ...request, range: 'bytes=0-1' })).rejects.toThrow('INVALID_CAPTURE_OFFSET')
+    const result = await access.fetch(request)
+    expect(await result.response.text()).toBe('tail')
+    expect(seen).toHaveLength(1)
+    expect(seen[0].range).toBe('bytes=4-')
+    for (const name of ['authorization', 'cookie', 'x-media-token']) expect(seen[0][name]).toBeUndefined()
+  })
+
   it('manually follows redirects without forwarding protected headers to the next hop', async () => {
     const received: Array<{
       authorization?: string

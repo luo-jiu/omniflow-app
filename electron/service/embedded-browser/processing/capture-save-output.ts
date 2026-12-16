@@ -87,6 +87,10 @@ export class CaptureSaveOutputs {
       requestId: file.downloadId, signal: controller.signal, fileName: file.fileName,
       path: outputPath, internal: localDirectory === undefined,
       get handoffPublished() { return handoffPublished },
+      streamReady: (totalBytes: number) => {
+        // A live body is single-use. Never persist or replay this offer in a snapshot.
+        this.publish({ ...base, totalBytes, state: 'progress', streamReady: true })
+      },
       progress: (receivedBytes: number, totalBytes: number) => {
         const now = Date.now()
         if (receivedBytes !== totalBytes && now - lastProgressAt < 160) return

@@ -22,6 +22,7 @@ export type NativeDownloadSessionPayload = {
   state: 'started' | 'progress' | 'completed' | 'cancelled' | 'failed'
   tabId?: string
   tempPath?: string
+  streamReady?: boolean
   totalBytes: number
   url: string
 }
