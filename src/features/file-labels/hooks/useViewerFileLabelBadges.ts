@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { observeFileLabelNodes } from '../services/observe-file-label-nodes';
 import type { FileLabelBadgeStore } from '../services/file-label-badge-store';
 
@@ -9,6 +10,7 @@ const emptyVersion = () => 0;
 
 export function useViewerFileLabelBadges(libraryId: number | null, active = true, currentNodeId?: number | null) {
   const { fileLabelBadges } = useLibraryWorkspaceControls();
+  const layoutWindow = useViewerLayoutWindow();
   const store = active && fileLabelBadges?.libraryId === libraryId ? fileLabelBadges.store : undefined;
   const [root, containerRef] = useState<HTMLElement | null>(null);
   const [observed, setObserved] = useState<{ root: HTMLElement; store: FileLabelBadgeStore; ids: readonly number[] }>();
@@ -18,7 +20,7 @@ export function useViewerFileLabelBadges(libraryId: number | null, active = true
   useEffect(() => {
     if (!root || !store) return;
     return observeFileLabelNodes(root, ids => setObserved({ root, store, ids }));
-  }, [root, store]);
+  }, [layoutWindow, root, store]);
 
   useEffect(() => {
     if (!store) return;

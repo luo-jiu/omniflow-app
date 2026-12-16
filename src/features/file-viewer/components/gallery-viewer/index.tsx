@@ -1,6 +1,6 @@
 import { isTextEditingKeyboardTarget } from '@/features/file-viewer/utils/media-keyboard-target';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
-import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
+import { useViewerLayoutWindow, useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Toast, Tooltip } from '@douyinfe/semi-ui';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
@@ -325,6 +325,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   } | null>(null);
   const activeImageAttempt = activeItem?.kind === 'image' ? imageLoadAttempts.get(activeItem.id) : undefined;
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
+  const layoutWindow = useViewerLayoutWindow();
+  const frameWindow = inputWindow ?? globalThis;
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(active, activeItem?.id ?? folderNodeId, libraryId, reloadToken);
   const download = useLibraryDownload(active, libraryId, activeItem?.id ?? folderNodeId, reloadToken);
   const withFileLabels = useImageFileLabelMenu(libraryId);
@@ -478,10 +480,10 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     markInteracted();
     pendingGridRestoreRef.current ??= captureGallerySnapshot();
     if (gridRestoreFrameRef.current !== null) {
-      window.cancelAnimationFrame(gridRestoreFrameRef.current);
+      frameWindow.cancelAnimationFrame(gridRestoreFrameRef.current);
       gridRestoreFrameRef.current = null;
     }
-  }, [captureGallerySnapshot, markInteracted]);
+  }, [captureGallerySnapshot, frameWindow, markInteracted]);
   const gridVisible = activeIndex === null && items.length > 0 && !loading && !error;
   const { scale: gridZoomScale, reset: resetGridZoom } = useCardGridZoom({
     active: active && gridVisible && !fallback,
@@ -864,7 +866,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
   useEffect(() => {
     if (!gridVisible) return;
     const grid = gridScrollRef.current;
-    if (!grid) return;
+    if (!grid || !grid.clientWidth || !grid.clientHeight) return;
     const layout = resolveGridLayout(grid.clientWidth, gridZoomScale);
     const viewportHeight = grid.clientHeight;
     gridCardWidthRef.current = layout.cardWidth;
@@ -880,7 +882,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       return;
     }
     const pendingRestore = pendingGridRestoreRef.current;
-    gridRestoreFrameRef.current = window.requestAnimationFrame(() => {
+    gridRestoreFrameRef.current = frameWindow.requestAnimationFrame(() => {
       gridRestoreFrameRef.current = null;
       let targetScrollTop = gridScrollTopRef.current;
       if (pendingRestore) {
@@ -903,16 +905,17 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     });
     return () => {
       if (gridRestoreFrameRef.current !== null) {
-        window.cancelAnimationFrame(gridRestoreFrameRef.current);
+        frameWindow.cancelAnimationFrame(gridRestoreFrameRef.current);
         gridRestoreFrameRef.current = null;
       }
     };
-  }, [gridVisible, gridCardWidth, gridColumnCount, gridViewportHeight, gridZoomScale, items]);
+  }, [frameWindow, gridVisible, gridCardWidth, gridColumnCount, gridViewportHeight, gridZoomScale, items]);
 
   useEffect(() => {
     const grid = gridScrollRef.current;
     if (!grid || !gridVisible) return undefined;
     const updateMetrics = () => {
+      if (!grid.clientWidth || !grid.clientHeight) return;
       const { cardWidth, columns } = resolveGridLayout(grid.clientWidth, gridZoomScale);
       gridCardWidthRef.current = cardWidth;
       gridColumnCountRef.current = columns;
@@ -921,19 +924,19 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       setGridCardWidth(cardWidth);
     };
     updateMetrics();
-    const observer = new ResizeObserver(updateMetrics);
+    const observer = new layoutWindow.ResizeObserver(updateMetrics);
     observer.observe(grid);
     return () => {
       observer.disconnect();
     };
-  }, [gridVisible, gridZoomScale]);
+  }, [gridVisible, gridZoomScale, layoutWindow]);
 
   useEffect(() => () => {
     if (gridScrollFrameRef.current !== null) {
-      window.cancelAnimationFrame(gridScrollFrameRef.current);
+      frameWindow.cancelAnimationFrame(gridScrollFrameRef.current);
       gridScrollFrameRef.current = null;
     }
-  }, []);
+  }, [frameWindow]);
 
   const galleryCoverId = activeVideoKey ? items.find(item => item.kind === 'image')?.id : undefined;
   const playGalleryVideo = useRef<number | null>(null);
@@ -1425,7 +1428,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
             const maxScrollable = Math.max(grid.scrollHeight - grid.clientHeight, 0);
             gridScrollRatioRef.current = maxScrollable > 0 ? nextScrollTop / maxScrollable : null;
             if (gridScrollFrameRef.current !== null) return;
-            gridScrollFrameRef.current = window.requestAnimationFrame(() => {
+            gridScrollFrameRef.current = frameWindow.requestAnimationFrame(() => {
               gridScrollFrameRef.current = null;
               setGridScrollTop(gridScrollTopRef.current);
             });

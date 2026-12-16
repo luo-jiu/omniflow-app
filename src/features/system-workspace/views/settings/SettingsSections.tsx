@@ -1,4 +1,5 @@
 import { useI18n } from '@/shared/i18n/react';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import type { MessageKey } from '@/shared/i18n';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
@@ -90,6 +91,7 @@ export default function SettingsSections({ children, initialCategory, onCategory
   onCategoryChange: (id: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const layoutWindow = useViewerLayoutWindow();
   const offsets = useRef<{ id: string; top: number }[]>([]);
   const currentCategory = useRef(initialCategory);
   const [active, setActive] = useState(initialCategory);
@@ -113,7 +115,7 @@ export default function SettingsSections({ children, initialCategory, onCategory
       onCategoryChange(id);
     };
     const scheduleUpdate = () => {
-      if (frame === null) frame = requestAnimationFrame(updateActive);
+      if (frame === null) frame = layoutWindow.requestAnimationFrame(updateActive);
     };
     const measure = () => {
       if (!scroll.clientHeight || !sections.length) return;
@@ -130,16 +132,16 @@ export default function SettingsSections({ children, initialCategory, onCategory
       scheduleUpdate();
     };
     // The initial delivery runs after layout, before paint. Avoid forcing layout during mount.
-    const observer = new ResizeObserver(measure);
+    const observer = new layoutWindow.ResizeObserver(measure);
     observer.observe(scroll);
     sections.forEach(section => observer.observe(section));
     scroll.addEventListener('scroll', scheduleUpdate, { passive: true });
     return () => {
       observer.disconnect();
       scroll.removeEventListener('scroll', scheduleUpdate);
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (frame !== null) layoutWindow.cancelAnimationFrame(frame);
     };
-  }, [onCategoryChange]);
+  }, [layoutWindow, onCategoryChange]);
 
   const { t } = useI18n();
   return <Layout>

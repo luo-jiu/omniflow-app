@@ -1,6 +1,7 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { API_CONFIG } from '@/config/api';
+import { ViewerInputContext } from '@/contexts/viewer-input.context';
 import { notifyLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { useArchiveCoverThumbnails } from './useArchiveCoverThumbnails';
 
@@ -19,6 +20,31 @@ afterEach(() => {
   renderer = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('moves cover observation to the window hosting the existing grid', () => {
+  const card = { dataset: { coverNodeId: '101' } };
+  const cards = [{ coverNodeId: 101 }];
+  const viewportRef = { current: { querySelectorAll: () => [card] } as unknown as HTMLElement };
+  const observe = vi.fn(), disconnect = vi.fn();
+  const child = { document: { defaultView: { IntersectionObserver: class {
+    observe = observe;
+    disconnect = disconnect;
+  } } } } as unknown as Window;
+  function Grid() {
+    useArchiveCoverThumbnails({ viewportRef, cards, libraryId: 3, accountScope: 'fixture', folderNodeId: 12, reloadToken: 0, active: true });
+    return null;
+  }
+  const render = (host: Window | null) => (
+    <ViewerInputContext.Provider value={{ window: host, windowId: host ? 'aux' : 'main', focused: true }}>
+      <Grid />
+    </ViewerInputContext.Provider>
+  );
+  act(() => { renderer = TestRenderer.create(render(null)); });
+  act(() => renderer?.update(render(child)));
+  expect(observe).toHaveBeenCalledWith(card);
+  act(() => renderer?.update(render(null)));
+  expect(disconnect).toHaveBeenCalledOnce();
 });
 
 it('can hide offscreen covers, reuse them when scrolling back and ignore old observations', async () => {

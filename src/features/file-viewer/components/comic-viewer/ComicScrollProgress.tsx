@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { getNumberFormatter } from '@/shared/i18n';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { useI18n } from '@/shared/i18n/react';
 import { ComicScrollProgressRing } from './comic-reader-dock.styles';
 import {
@@ -23,6 +24,7 @@ export default function ComicScrollProgress({ progress, onChange, animate = fals
   animate?: boolean;
 }) {
   const { locale, t } = useI18n();
+  const layoutWindow = useViewerLayoutWindow();
   const ref = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 40, height: 200 });
   const [displayProgress, setDisplayProgress] = useState(() => clampProgress(progress));
@@ -93,14 +95,15 @@ export default function ComicScrollProgress({ progress, onChange, animate = fals
         : { width: rect.width, height: rect.height });
     };
     measure();
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(measure);
+    if (typeof layoutWindow.ResizeObserver !== 'undefined') {
+      const observer = new layoutWindow.ResizeObserver(measure);
       observer.observe(element);
       return () => observer.disconnect();
     }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, []);
+    const owner = element.ownerDocument?.defaultView ?? window;
+    owner.addEventListener('resize', measure);
+    return () => owner.removeEventListener('resize', measure);
+  }, [layoutWindow]);
   useEffect(() => () => {
     if (progressFrameRef.current !== null) window.cancelAnimationFrame(progressFrameRef.current);
     if (progressAnimationFrameRef.current !== null) window.cancelAnimationFrame(progressAnimationFrameRef.current);

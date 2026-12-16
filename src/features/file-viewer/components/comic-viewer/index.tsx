@@ -1,7 +1,7 @@
 import { keyboardTargetElement } from '@/features/file-viewer/utils/media-keyboard-target';
 import { getImageWheelInput, getPinchZoom, isImageViewTransformed } from '@/utils/image-wheel';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
-import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
+import { useViewerLayoutWindow, useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Slider } from '@douyinfe/semi-ui';
 import {
@@ -342,6 +342,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
   const [flipPanMode, setFlipPanMode] = useState(false);
   const [flipDragging, setFlipDragging] = useState(false);
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
+  const layoutWindow = useViewerLayoutWindow();
   const { fallback: viewerMenu, openMenu, closeMenu } = useViewerContextMenu(active, folderNodeId, libraryId, reloadToken);
   const download = useLibraryDownload(active, libraryId, folderNodeId, reloadToken);
   const fileLabelMenuItems = useFileLabelMenuItems();
@@ -880,7 +881,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
 
-    const observer = new ResizeObserver((entries) => {
+    const observer = new layoutWindow.ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       setScrollWidth(Math.round(entry.contentRect.width));
@@ -889,7 +890,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     setScrollWidth(Math.round(scrollEl.clientWidth));
 
     return () => observer.disconnect();
-  }, [isFlipMode, listLoading, pages.length]);
+  }, [isFlipMode, layoutWindow, listLoading, pages.length]);
 
   useEffect(() => {
     if (!isFlipMode) return;
@@ -1141,7 +1142,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     if (!scrollEl || !sentinelEl) return;
     if (visibleCount >= pages.length) return;
 
-    const observer = new IntersectionObserver(
+    const observer = new layoutWindow.IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry?.isIntersecting) return;
@@ -1156,7 +1157,7 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
 
     observer.observe(sentinelEl);
     return () => observer.disconnect();
-  }, [active, isFlipMode, pages.length, visibleCount]);
+  }, [active, isFlipMode, layoutWindow, pages.length, visibleCount]);
 
   useEffect(() => {
     if (!folderNodeId || !libraryId || !Number.isFinite(libraryId)) return;

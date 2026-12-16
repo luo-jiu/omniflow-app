@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react';
 import { API_CONFIG } from '@/config/api';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { isThumbnailUnavailable, useImageThumbnails } from '@/features/file-viewer/hooks/use-image-thumbnails';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 
@@ -26,6 +27,7 @@ export function useArchiveCoverThumbnails({
   allowOriginalFallback = true, onlyRenderNearby = false, artworkCovers, orderedCovers, variant = 'cover',
 }: ArchiveCoverThumbnailOptions) {
   const backendScope = API_CONFIG.BASE_URL;
+  const layoutWindow = useViewerLayoutWindow();
   const scopeKey = JSON.stringify([backendScope, accountScope, libraryId, folderNodeId, reloadToken, variant]);
   const shouldObserve = active && libraryId !== null && folderNodeId !== null;
   const [viewportTargets, setViewportTargets] = useState<{ scopeKey: string; ids: readonly number[] }>();
@@ -50,12 +52,12 @@ export function useArchiveCoverThumbnails({
       if (!keepViewport) setViewportTargets(undefined);
       return;
     }
-    if (!viewport || typeof IntersectionObserver === 'undefined') return;
+    if (!viewport || typeof layoutWindow.IntersectionObserver === 'undefined') return;
     const selector = artworkCovers?.size || orderedCovers?.size ? '[data-cover-node-id], [data-artwork-node-id]' : '[data-cover-node-id]';
     const coverCards = viewport.querySelectorAll<HTMLElement>(selector);
     const visibleCards = new Set<Element>();
     let observing = true;
-    const observer = new IntersectionObserver(entries => {
+    const observer = new layoutWindow.IntersectionObserver(entries => {
       if (!observing) return;
       for (const entry of entries) {
         if (entry.isIntersecting) visibleCards.add(entry.target);
@@ -78,7 +80,7 @@ export function useArchiveCoverThumbnails({
       observing = false;
       observer.disconnect();
     };
-  }, [artworkCovers, cards, keepViewport, orderedCovers, scopeKey, shouldObserve, viewportRef]);
+  }, [artworkCovers, cards, keepViewport, layoutWindow, orderedCovers, scopeKey, shouldObserve, viewportRef]);
 
   const coverNodeIds = useMemo(() => {
     const ids = new Set(cards.map(card => card.coverNodeId));

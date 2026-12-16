@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 
 const MAX_PREVIEW_REQUESTS = 3;
 const EMPTY_PREVIEWS: ReadonlyMap<number, readonly never[]> = new Map();
@@ -17,6 +18,7 @@ export function useViewportCollectionPreviews<T>(
   scopeKey: string,
   loadPreview: (id: number, isCurrent: () => boolean) => Promise<readonly T[]>,
 ) {
+  const layoutWindow = useViewerLayoutWindow();
   const requests = useMemo<PreviewRequests>(() => {
     // 换库、切换目录或刷新后重新解析合集封面。
     void scopeKey;
@@ -33,7 +35,7 @@ export function useViewportCollectionPreviews<T>(
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!active || !viewport || collectionIds.size === 0) return;
-    if (typeof IntersectionObserver === 'undefined') return;
+    if (typeof layoutWindow.IntersectionObserver === 'undefined') return;
     const queue = new Set<number>();
     const isCurrent = () => currentRequests.current === requests;
     const pump = () => {
@@ -62,7 +64,7 @@ export function useViewportCollectionPreviews<T>(
 
     requests.pump = pump;
     let observing = true;
-    const observer = new IntersectionObserver(entries => {
+    const observer = new layoutWindow.IntersectionObserver(entries => {
       if (!observing) return;
       for (const entry of entries) {
         const id = Number((entry.target as HTMLElement).dataset.collectionPreviewId);
@@ -77,7 +79,7 @@ export function useViewportCollectionPreviews<T>(
       observer.disconnect();
       requests.pump = undefined;
     };
-  }, [active, collectionIds, loadPreview, requests, viewportRef]);
+  }, [active, collectionIds, layoutWindow, loadPreview, requests, viewportRef]);
 
   const removePreviewTile = (id: number, tile: T) => {
     setPreviews(previous => {

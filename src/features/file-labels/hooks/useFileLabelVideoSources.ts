@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo } from 'react';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { batchGetFileLinks } from '@/features/file-explorer/services/file.api';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 import type { FileLabelResult } from '../services/file-label-results.api';
@@ -26,7 +27,7 @@ type ObservedCard = {
   posterKey?: string;
 };
 
-function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasElement>, active: boolean) {
+function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasElement>, active: boolean, layoutWindow: typeof globalThis) {
   const cards = new Map<Element, ObservedCard>();
   const waiting = new Set<ObservedCard>();
   const decoding = new Map<ObservedCard, ReturnType<typeof setTimeout>>();
@@ -90,8 +91,8 @@ function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasEl
     observe(element: HTMLElement, id: number, update: ObservedCard['update'], posterKey?: string) {
       if (!active) return;
       cards.set(element, { element, id, update, posterKey, loading: false, expires: 0 });
-      if (!observer && typeof IntersectionObserver !== 'undefined') {
-        observer = new IntersectionObserver(entries => {
+      if (!observer && typeof layoutWindow.IntersectionObserver !== 'undefined') {
+        observer = new layoutWindow.IntersectionObserver(entries => {
           const missing: ObservedCard[] = [];
           for (const entry of entries) {
             const card = cards.get(entry.target);
@@ -153,11 +154,12 @@ function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasEl
 }
 
 export function useFileLabelVideoSources(libraryId: number, active: boolean, revision = 0, retainPreviews = active) {
+  const layoutWindow = useViewerLayoutWindow();
   // A refreshed result set can contain replaced media under the same node ID.
   const keepPosters = active || retainPreviews;
   const posters = useMemo(() => keepPosters ? new Map<string, HTMLCanvasElement>() : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [libraryId, revision, keepPosters]);
   useLayoutEffect(() => () => posters?.clear(), [posters]);
-  return useMemo(() => posters ? createVideoSources(libraryId, posters, active) : null, [libraryId, posters, active]);
+  return useMemo(() => posters ? createVideoSources(libraryId, posters, active, layoutWindow) : null, [libraryId, posters, active, layoutWindow]);
 }

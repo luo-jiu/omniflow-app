@@ -1,4 +1,5 @@
 import { getNumberFormatter } from '@/shared/i18n';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { decodeBase64 } from '@/service/request/text-resource-codec';
 import { useI18n } from '@/shared/i18n/react';
 import { useViewerTranslator } from '../useViewerTranslator';
@@ -288,6 +289,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   url,
 }) => {
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const layoutWindow = useViewerLayoutWindow();
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [zoom, setZoom] = useState(1);
@@ -411,7 +413,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     const stage = stageRef.current;
     if (!stage) return;
 
-    const observer = new ResizeObserver((entries) => {
+    const observer = new layoutWindow.ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       setStageMeasuredWidth(entry.contentRect.height > 0 ? Math.round(entry.contentRect.width) : 0);
@@ -420,7 +422,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
     setStageMeasuredWidth(stage.clientHeight > 0 ? Math.round(stage.clientWidth) : 0);
 
     return () => observer.disconnect();
-  }, []);
+  }, [layoutWindow]);
 
   useEffect(() => {
     if (!active || stageMeasuredWidth <= 0) return;

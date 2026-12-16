@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Toast } from '@douyinfe/semi-ui';
 import { GalleryArchiveViewerWrapper } from './style';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import ViewerResetButton from '@/components/ui/viewer-reset-button';
 import {
   batchGetFileLinks,
@@ -100,6 +101,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
   tabId,
 }) => {
   const { t, translate } = useLiveI18n();
+  const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { viewportRef, wrapperStyle, zoomScale, resetZoom } = useArchiveCardGrid({
     baseCardWidth: 220,
@@ -477,7 +479,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     if (loading || cards.length === 0) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const observer = new IntersectionObserver((entries) => {
+    const observer = new layoutWindow.IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
         const cardId = Number((entry.target as HTMLElement).dataset.cardId || 0);
@@ -494,7 +496,7 @@ const GalleryArchiveViewer: React.FC<GalleryArchiveViewerProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [cards.length, loading, scheduleCardDetailLoad, viewportRef]);
+  }, [layoutWindow, cards.length, loading, scheduleCardDetailLoad, viewportRef]);
 
   return (
     <>

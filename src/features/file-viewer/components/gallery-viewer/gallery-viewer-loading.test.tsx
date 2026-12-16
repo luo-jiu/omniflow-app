@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { ViewerInputContext } from '@/contexts/viewer-input.context';
 import type { AppLocale } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
 import GalleryViewer from './index';
@@ -47,17 +48,19 @@ const frames = new Map<number, FrameRequestCallback>();
 let frameId = 0;
 let viewer: TestRenderer.ReactTestRenderer;
 
-function gallery(reloadToken = 0, locale: AppLocale = 'zh-CN') {
+function gallery(reloadToken = 0, locale: AppLocale = 'zh-CN', host: Window = window) {
   return (
     <I18nProvider locale={locale}>
-      <GalleryViewer
-        accountScope={null}
-        contentRevision={null}
-        folderNodeId={40}
-        libraryId={3}
-        reloadToken={reloadToken}
-        tabId="gallery-loading-test"
-      />
+      <ViewerInputContext.Provider value={{ window: host, windowId: host === window ? 'main' : 'child', focused: true }}>
+        <GalleryViewer
+          accountScope={null}
+          contentRevision={null}
+          folderNodeId={40}
+          libraryId={3}
+          reloadToken={reloadToken}
+          tabId="gallery-loading-test"
+        />
+      </ViewerInputContext.Provider>
     </I18nProvider>
   );
 }
@@ -112,6 +115,7 @@ async function scrollTo(scrollTop: number) {
 
 beforeEach(async () => {
   grid.scrollTop = 0;
+  grid.clientWidth = 368;
   frameId = 0;
   frames.clear();
   batchGetFileLinks.mockReset();
@@ -146,6 +150,37 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => viewer?.unmount());
   vi.unstubAllGlobals();
+});
+
+it('remeasures the same grid in the detached window, through split resizing and after docking', async () => {
+  const columns = () => viewer.root.findByProps({ className: 'gallery-grid-content' }).props.style.gridTemplateColumns;
+  const original = columns();
+  const disconnect = vi.fn();
+  const observe = vi.fn();
+  let measure!: () => void;
+  const child = {
+    ...window,
+    document: { defaultView: { ResizeObserver: class {
+      constructor(callback: () => void) { measure = callback; }
+      observe = observe;
+      disconnect = disconnect;
+    } } },
+  } as unknown as Window;
+  grid.clientWidth = 0;
+  await act(async () => viewer.update(gallery(0, 'zh-CN', child)));
+  expect(observe).toHaveBeenCalledWith(grid);
+  expect(columns()).toBe(original);
+  grid.clientWidth = 1080;
+  await act(async () => measure());
+  const wide = columns();
+  expect(wide).not.toBe(original);
+  grid.clientWidth = 510;
+  await act(async () => measure());
+  expect(columns()).not.toBe(wide);
+  grid.clientWidth = 368;
+  await act(async () => viewer.update(gallery()));
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(columns()).toBe(original);
 });
 
 it('pinches the thumbnail grid independently of the detail image and restores the first visible row', async () => {

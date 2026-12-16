@@ -23,6 +23,7 @@ import { VideoArchiveInlinePreview } from './VideoArchiveInlinePreview';
 import { useFileViewer } from '@/hooks/useFileViewer';
 import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
@@ -270,6 +271,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   tabId,
 }) => {
   const { t, translate } = useLiveI18n();
+  const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
@@ -894,7 +896,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     const viewport = viewportRef.current;
     if (!sentinel || !viewport) return;
 
-    const observer = new IntersectionObserver((entries) => {
+    const observer = new layoutWindow.IntersectionObserver((entries) => {
       const visible = entries.some(entry => entry.isIntersecting);
       if (visible) {
         loadMore();
@@ -907,7 +909,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loadMore, viewportRef]);
+  }, [layoutWindow, loadMore, viewportRef]);
 
   useEffect(() => {
     if (!active || !hasLoadedList || pendingSessionRestoreRef.current) return;

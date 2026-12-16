@@ -17,6 +17,7 @@ import {
 } from '@/features/file-viewer/session';
 import { fetchTags, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
@@ -278,6 +279,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   tabId,
 }) => {
   const { t, translate } = useLiveI18n();
+  const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
@@ -886,7 +888,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     const sentinel = sentinelRef.current;
     if (!viewport || !sentinel) return;
 
-    const observer = new IntersectionObserver((entries) => {
+    const observer = new layoutWindow.IntersectionObserver((entries) => {
       const entry = entries[0];
       if (!entry?.isIntersecting) return;
       loadMore();
@@ -899,7 +901,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [loadMore, viewportRef]);
+  }, [layoutWindow, loadMore, viewportRef]);
 
   useEffect(() => {
     const viewport = viewportRef.current;

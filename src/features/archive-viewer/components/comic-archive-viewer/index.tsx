@@ -11,6 +11,7 @@ import { runtimeLogger } from '@/utils/runtimeLogger';
 import { ComicArchiveViewerWrapper } from './style';
 import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import ViewerResetButton from '@/components/ui/viewer-reset-button';
 import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails';
 import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
@@ -87,6 +88,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   tabId,
 }) => {
   const { t, translate } = useLiveI18n();
+  const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode, zoomScale, resetZoom } = useArchiveCardGrid({
@@ -693,7 +695,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     const sentinel = sentinelRef.current;
     if (!viewport || !sentinel) return;
 
-    const observer = new IntersectionObserver((entries) => {
+    const observer = new layoutWindow.IntersectionObserver((entries) => {
       const entry = entries[0];
       if (!entry?.isIntersecting) return;
       loadMore();
@@ -706,7 +708,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [loadMore, viewportRef]);
+  }, [layoutWindow, loadMore, viewportRef]);
 
   useEffect(() => {
     const viewport = viewportRef.current;

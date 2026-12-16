@@ -1,5 +1,6 @@
 import { getDateTimeFormatter } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import type { BrowseLocation, FileLabelTransferSessions } from '../services/file-label-transfer';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
@@ -150,20 +151,21 @@ function PageFooter({ end, pages, visible, viewport, automatic }: {
 }) {
   const { t } = useI18n();
   const { page, parentId, keyword, depth } = end;
+  const layoutWindow = useViewerLayoutWindow();
   const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (visible && !page) void pages.load(parentId, keyword);
   }, [visible, page, pages, parentId, keyword]);
   useEffect(() => {
     const button = buttonRef.current;
-    if (!automatic || !visible || !page?.cursor || page.loading || page.error || !button || typeof IntersectionObserver === 'undefined') return;
+    if (!automatic || !visible || !page?.cursor || page.loading || page.error || !button || typeof layoutWindow.IntersectionObserver === 'undefined') return;
     let active = true;
-    const observer = new IntersectionObserver(events => {
+    const observer = new layoutWindow.IntersectionObserver(events => {
       if (active && events.some(event => event.isIntersecting)) void pages.load(parentId, keyword, true);
     }, { root: viewport.current, rootMargin: '80px 0px' });
     observer.observe(button);
     return () => { active = false; observer.disconnect(); };
-  }, [automatic, visible, page, pages, parentId, keyword, viewport]);
+  }, [automatic, visible, page, pages, parentId, keyword, viewport, layoutWindow]);
 
   if (page && !page.loading && !page.error && !page.cursor && page.entries.length) return null;
   return <ResultsStatus data-inline={depth > 0} style={{ '--result-depth': depth } as CSSProperties}>
