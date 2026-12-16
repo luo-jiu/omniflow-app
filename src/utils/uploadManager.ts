@@ -13,13 +13,15 @@ import {
 const defaultExecutor: UploadTaskExecutor = async (payload: UploadTaskExecutorPayload) => {
   payload.input.beforeStart?.();
   const filePath = (payload.input.file as unknown as { path?: string }).path;
-  if (!filePath) {
+  if (!filePath && !payload.input.sendPartBatch && !payload.input.sendStreamPart) {
     throw new Error('未获取到上传文件的本地路径，无法直传 MinIO');
   }
 
   const file = payload.input.file;
   return runDirectUpload({
     filePath,
+    sendPartBatch: payload.input.sendPartBatch,
+    sendStreamPart: payload.input.sendStreamPart,
     fileName: file.name,
     fileSize: file.size,
     contentType: file.type || undefined,
@@ -29,7 +31,7 @@ const defaultExecutor: UploadTaskExecutor = async (payload: UploadTaskExecutorPa
     storageProvider: payload.input.storageProvider,
     conflictPolicy: payload.input.conflictPolicy,
     beforeCommit: payload.input.beforeCommit,
-    onProgress: (uploadedBytes) => payload.onProgress(uploadedBytes),
+    onProgress: (uploadedBytes, totalBytes) => payload.onProgress(uploadedBytes, undefined, totalBytes),
     setAbort: payload.setAbort,
   });
 };

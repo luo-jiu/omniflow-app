@@ -60,6 +60,20 @@ function updateTasks(tasks: UploadTask[], reason: UploadTaskEvent['type']) {
   });
 }
 
+it('shows bytes and cancellation without a fictitious total or ETA until a stream reaches EOF', () => {
+  const stream = task('clip.mp4', 'uploading', 40, 10);
+  stream.meta = { ...stream.meta, streaming: true, fileSize: 0 };
+  stream.progress.totalBytes = 0;
+  vi.mocked(uploadManager.getTasks).mockReturnValue([stream]);
+  act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
+  expect(renderer.root.findAllByType('progress')).toHaveLength(0);
+  expect(renderer.root.findByProps({ className: 'row-size' }).children).toEqual(['40 B']);
+  expect(renderer.root.findByProps({ className: 'row-timing' }).children).toHaveLength(1);
+  expect(renderer.root.findAllByType('button').some(button => button.children.includes('中断'))).toBe(true);
+  updateTasks([task('clip.mp4', 'success', 100)], 'SUCCESS');
+  expect(renderer.root.findByProps({ className: 'row-size' }).children).toEqual(['100 B']);
+});
+
 it.each(['success', 'failed', 'canceled'] as const)('removes live transfer details once a task is %s', status => {
   vi.mocked(uploadManager.getTasks).mockReturnValue([task('photo.png', 'uploading', 40, 10)]);
   act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });

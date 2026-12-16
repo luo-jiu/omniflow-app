@@ -18,6 +18,7 @@ export interface UploadTaskError {
 export interface UploadTaskMeta {
   fileName: string;
   fileSize: number;
+  streaming?: boolean;
   mimeType?: string;
   localPath?: string;
   relativePath?: string;
@@ -55,7 +56,7 @@ export interface CreateUploadTaskInput {
 
 export type UploadTaskEvent =
   | { type: 'START'; at?: number }
-  | { type: 'PROGRESS'; uploadedBytes: number; speedBps?: number; at?: number }
+  | { type: 'PROGRESS'; uploadedBytes: number; totalBytes?: number; speedBps?: number; at?: number }
   | { type: 'PAUSE'; at?: number }
   | { type: 'RESUME'; at?: number }
   | { type: 'SUCCESS'; at?: number }

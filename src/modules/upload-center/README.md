@@ -22,14 +22,17 @@
   - 直传 MinIO 7 端点的 fetch 包装（`init / parts/sign / parts(GET) / renew / complete / complete/status / abort`）。
   - 401/404/410 错误语义统一映射；执行器层调用，UI 不感知。
 - `services/upload-direct.ts`
-  - `runDirectUpload` 共享流程：init → 4 并发 sign+PUT → complete/reconciliation + 心跳 + abort。
+  - `runDirectUpload` 管理 init、签名、分片交付、complete、核对、心跳及取消。单批最多签名 4 片，文件与捕捉流共享会话。
+- `services/upload-parts.ts`
+  - 普通文件按路径和范围交给主进程；浏览器可提供 `sendPartBatch` 接管每批字节的发送。两者都需按会话计划回传各片 ETag。
+  - M3U8 管道输出可提供 `sendStreamPart`，逐片回传实际字节数、ETag 和末片标志。只有此模式允许初始化长度为零，完成时仍要校验正数总长度。
   - 由 `UploadManager.defaultExecutor` 和 `uploadLocalPathAndCreateNode` 共用同一条链路。
   - complete 结果不确定时抛出 `UploadCommitUnknownError` 并保留 session；禁止自动 abort 或重复上传。
   - 详见 `omniflow-app/docs/upload-direct-architecture.md` 与 `omniflow-go/docs/architecture/upload-direct-design.md`。
 
 ## 与 Agent 产物上传的边界
 
-- 本模块管理普通本地文件路径上传，包括 `UploadManager.defaultExecutor` 和直接调用 `uploadLocalPathAndCreateNode` 的保存入口。资料库左下角的「上传中心」还提供复制和存储迁移列表，这两类任务的进度由服务端提供，见[上传工作区与传输任务](../../../docs/transfer-center-architecture.md)。
+- 本模块管理普通本地文件和浏览器流式入库，包括 `UploadManager.defaultExecutor` 和直接调用 `uploadLocalPathAndCreateNode` 的保存入口。资料库左下角的「上传中心」还提供复制和存储迁移列表，这两类任务的进度由服务端提供，见[上传工作区与传输任务](../../../docs/transfer-center-architecture.md)。
 - `media.extractAudio` 生成的 sealed artifact 不进入 UploadManager 队列，也不调用 `runDirectUpload`。它通过唯一的 `agent:media:artifact:upload` IPC 交给 Electron main，由 `electron/service/agent/agent-media-artifact-upload.ts` 全程持有账号复验、init、sign、最多 4 路 PUT、complete、reconcile 和 abort。
 - Renderer 只能提交 artifact ID、认证凭据和 execution / owner 身份；上传目标来自 main 冻结的 `executionInput`。artifact 物理路径、签名 URL、upload session、part 和 ETag 不得进入上传中心状态或通用 `UploadTaskInput.filePath`。
 - Agent 上传使用 `committed / uncommitted / commit_unknown` 三态以及 main-only 一次性 fallback grant；这些结算语义不并入 UploadTask 状态机，避免上传中心和 Agent Broker 出现双 owner。
@@ -47,13 +50,14 @@
 ## Step 2 扩展位
 
 - 上传引擎仅消费状态机，不允许直接改任务对象字段。
+- 自动导入在接收文件前记录当前账号和服务端。每次开始或重试时校验会话。清理暂存文件的 `afterCommit` 随任务保留，只有拿到有效入库回执才执行。首次失败或结果不明时保留原件。
 - `UploadTaskInput.storageProvider` 是用户在上传确认 overlay 中选择的目标 provider 别名，只由上传执行器透传给后端，不进入状态机派生逻辑。
 - 目录树上传在确认弹框内重新探活。失败时保留同一批文件和目标，成功结算后才创建任务并使用已验证的 provider。
 - `UploadTaskInput.conflictPolicy` 由调用方按上传来源提供，执行器在提交时透传给后端，失败重试沿用原任务参数。浏览器下载入库使用 `auto_rename`。
 - 媒体处理成品入库时，上传会话用 `strictParent` 锁定选定目录，目录失效时返回错误。同一目录内的同名成品由服务端在创建节点的事务中自动追加序号。
-- 浏览器下载列表持有暂存文件以及重试入口，通过 `retryInUploadCenter: false` 告知上传中心该批次由调用方处理重试。两处界面显示同一笔上传的进度。下载列表只有拿到有效节点回执才显示「已存入资料库」。
+- 浏览器下载列表持有暂存文件或捕捉任务以及重试入口，通过 `retryInUploadCenter: false` 告知上传中心该批次由调用方处理重试。两处界面显示同一笔上传的进度。下载列表只有拿到有效节点回执才显示「已存入资料库」。
 - 若未来支持断点续传，可新增 `sessionId/chunkIndex` 字段，但不破坏当前事件模型。
-- `UploadTaskEvent.PROGRESS` 的数据来源对 UI 透明：当前由 Electron 主进程 PUT 出口字节（按 partNumber 由 `runDirectUpload` 合并）push 上来，事件契约不变。
+- `UploadTaskEvent.PROGRESS` 的数据来源对 UI 透明：本地文件由 Electron 主进程推送每片字节进度，浏览器流通过分片回执累计，事件契约不变。
 ## 提交阶段回调
 
 `runDirectUpload` 和 `uploadLocalPathAndCreateNode` 支持可选 `beforeCommit`：所有分片上传完成后、调用 complete 前等待回调，回调失败或取消时不提交节点。Agent 用它确认 Run 仍有效并开启提交回执等待；不改变其他上传入口的默认行为。complete 不确定错误继续使用 `UploadCommitUnknownError`，已返回但无法解析的节点回执使用 `UploadReceiptError`，调用方不能将其判断为未提交。

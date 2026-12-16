@@ -45,7 +45,7 @@ export function createUploadTask(input: CreateUploadTaskInput): UploadTask {
       uploadedBytes: 0,
       percentage: 0,
       speedBps: 0,
-      etaSeconds: totalBytes === 0 ? 0 : null,
+      etaSeconds: totalBytes === 0 && !input.meta.streaming ? 0 : null,
     },
     error: null,
     attempts: 0,
@@ -96,18 +96,25 @@ export function applyUploadTaskEvent(task: UploadTask, event: UploadTaskEvent): 
       };
     }
     case 'PROGRESS': {
-      const uploadedBytes = clamp(event.uploadedBytes, 0, task.progress.totalBytes);
+      // A stream has no denominator before its final part receipt.
+      const measuring = task.meta.streaming && task.progress.totalBytes === 0;
+      const totalBytes = measuring && event.totalBytes === event.uploadedBytes && Number.isSafeInteger(event.totalBytes)
+          && event.totalBytes > 0 ? event.totalBytes : task.progress.totalBytes;
+      const unknown = measuring && !totalBytes;
+      const uploadedBytes = unknown ? Math.max(0, event.uploadedBytes) : clamp(event.uploadedBytes, 0, totalBytes);
       const speedBps = Math.max(0, event.speedBps ?? task.progress.speedBps);
-      const remainingBytes = Math.max(task.progress.totalBytes - uploadedBytes, 0);
+      const remainingBytes = Math.max(totalBytes - uploadedBytes, 0);
       return {
         ...task,
         ...base,
+        meta: totalBytes === task.progress.totalBytes ? task.meta : { ...task.meta, fileSize: totalBytes },
         progress: {
           ...task.progress,
+          totalBytes,
           uploadedBytes,
-          percentage: calculatePercentage(uploadedBytes, task.progress.totalBytes),
+          percentage: calculatePercentage(uploadedBytes, totalBytes),
           speedBps,
-          etaSeconds: calculateEtaSeconds(remainingBytes, speedBps),
+          etaSeconds: unknown ? null : calculateEtaSeconds(remainingBytes, speedBps),
         },
       };
     }

@@ -20,6 +20,10 @@ export interface UploadTaskInput {
   /** Browser downloads own retry while their staged file awaits delivery. */
   retryInUploadCenter?: boolean;
   beforeCommit?: DirectUploadInput['beforeCommit'];
+  /** Task-owned cleanup follows retries, independent of each attempt's batch observers. */
+  afterCommit?: (node: unknown) => void | Promise<void>;
+  sendPartBatch?: DirectUploadInput['sendPartBatch'];
+  sendStreamPart?: DirectUploadInput['sendStreamPart'];
   beforeStart?: () => void;
   relativePath?: string;
   storageProvider?: string;
@@ -66,7 +70,7 @@ export function classifyUploadBatchResults(
 export interface UploadTaskExecutorPayload {
   taskId: string;
   input: UploadTaskInput;
-  onProgress: (uploadedBytes: number, speedBps?: number) => void;
+  onProgress: (uploadedBytes: number, speedBps?: number, totalBytes?: number) => void;
   setAbort: (aborter: () => void | Promise<void | boolean>) => void;
 }
 
@@ -116,10 +120,11 @@ interface BatchRuntime {
 }
 
 interface TaskRuntime {
-  taskId: string;
-  input: UploadTaskInput;
-  batchId: string;
+  readonly taskId: string;
+  readonly input: UploadTaskInput;
+  readonly batchId: string;
   onSingleSuccess?: (newNode: unknown) => void;
+  committing?: boolean;
   aborter?: () => void | Promise<void | boolean>;
 }
 
@@ -138,12 +143,24 @@ const toError = (reason: unknown) => {
   return new Error(String(reason ?? 'unknown upload error'));
 };
 
+// Observers and abort hooks can throw or return a rejecting promise. Neither
+// should interrupt delivery to the other observers or prevent batch settlement.
+function invokeSafely<T extends unknown[]>(callback: (...args: T) => unknown, ...args: T) {
+  const warn = (error: unknown) => runtimeLogger.warn('upload callback failed', error);
+  try {
+    const result = callback(...args);
+    if (result) void Promise.resolve(result).catch(warn);
+  } catch (error) {
+    warn(error);
+  }
+}
+
 export class UploadManager {
   private state: UploadTaskStoreState = createUploadTaskStoreState();
   private summary = getUploadTaskSummary(this.state);
   private queue: string[] = [];
-  private runningTaskIds = new Set<string>();
-  private taskInputMap = new Map<string, UploadTaskInput>();
+  // A synchronous FAIL observer can retry a task while its previous attempt unwinds.
+  private runningAttempts = new Set<TaskRuntime>();
   private taskRuntimeMap = new Map<string, TaskRuntime>();
   private batchRuntimeMap = new Map<string, BatchRuntime>();
   private listeners = new Set<(event: UploadManagerEvent) => void>();
@@ -239,6 +256,7 @@ export class UploadManager {
         meta: {
           fileName: input.file.name,
           fileSize: input.file.size,
+          ...(input.sendStreamPart && { streaming: true }),
           mimeType: input.file.type || undefined,
           localPath: (input.file as unknown as { path?: string }).path,
           relativePath: input.relativePath,
@@ -259,7 +277,6 @@ export class UploadManager {
     tasks.forEach((input, index) => {
       const taskId = taskIds[index];
 
-      this.taskInputMap.set(taskId, input);
       this.taskRuntimeMap.set(taskId, {
         taskId,
         input,
@@ -283,9 +300,7 @@ export class UploadManager {
       taskIds,
       done,
       terminal: done.then(classifyUploadBatchResults),
-      cancelAll: () => {
-        taskIds.forEach((taskId) => this.cancelTask(taskId));
-      },
+      cancelAll: () => this.cancelBatch(batchId, taskIds),
     };
   }
 
@@ -298,11 +313,19 @@ export class UploadManager {
     return batch.done;
   }
 
+  private cancelBatch(batchId: string, taskIds: string[]) {
+    for (const id of taskIds) {
+      if (this.taskRuntimeMap.get(id)?.batchId === batchId) this.cancelTask(id);
+    }
+  }
+
   cancelTask(taskId: string): boolean {
     const task = this.getTask(taskId);
     if (!task) return false;
     if (task.status === UPLOAD_TASK_STATUS.SUCCESS || task.status === UPLOAD_TASK_STATUS.CANCELED) return false;
 
+    const runtime = this.taskRuntimeMap.get(taskId);
+    if (runtime?.committing && task.status === UPLOAD_TASK_STATUS.UPLOADING) return false;
     if (task.status === UPLOAD_TASK_STATUS.QUEUED) {
       this.queue = this.queue.filter((id) => id !== taskId);
     }
@@ -310,17 +333,14 @@ export class UploadManager {
     const updated = this.applyTaskEvent(taskId, { type: 'CANCEL' });
     if (!updated) return false;
 
-    const runtime = this.taskRuntimeMap.get(taskId);
-    if (runtime?.aborter) {
-      try {
-        void runtime.aborter();
-      } catch (error) {
-        runtimeLogger.warn(`abort upload task failed: ${taskId}`, error);
-      }
-      runtime.aborter = undefined;
+    // A failed attempt already has a result, even if its batch is still active.
+    if (task.status === UPLOAD_TASK_STATUS.FAILED) {
+      this.taskRuntimeMap.delete(taskId);
+      return true;
     }
-
-    this.finishTask(taskId, {
+    if (!runtime) return true;
+    if (runtime.aborter) invokeSafely(runtime.aborter);
+    this.finishTask(runtime, {
       status: 'rejected',
       reason: new Error('upload canceled'),
       fileName: updated.meta.fileName,
@@ -333,39 +353,27 @@ export class UploadManager {
     const task = this.getTask(taskId);
     if (!task || task.status !== UPLOAD_TASK_STATUS.FAILED || task.error?.retriable === false) return null;
 
-    const input = this.taskInputMap.get(taskId);
+    const input = this.taskRuntimeMap.get(taskId)?.input;
     if (!input) return null;
-
-    const runtime = this.taskRuntimeMap.get(taskId) ?? {
-      taskId,
-      input,
-      batchId: '',
-      onSingleSuccess: undefined,
-    };
-    this.taskRuntimeMap.set(taskId, runtime);
 
     const batchId = buildBatchId();
     const done = this.createBatchRuntime(batchId, options?.onEvent);
-    runtime.batchId = batchId;
-    runtime.onSingleSuccess = options?.onSingleSuccess;
-    runtime.input = input;
+    this.taskRuntimeMap.set(taskId, { taskId, input, batchId, onSingleSuccess: options?.onSingleSuccess });
     this.batchRuntimeMap.get(batchId)?.taskIds.push(taskId);
-    this.applyTaskEvent(taskId, { type: 'RETRY' });
     this.queue.push(taskId);
+    this.applyTaskEvent(taskId, { type: 'RETRY' });
     this.drainQueue();
     return {
       batchId,
       taskIds: [taskId],
       done,
       terminal: done.then(classifyUploadBatchResults),
-      cancelAll: () => {
-        this.cancelTask(taskId);
-      },
+      cancelAll: () => this.cancelBatch(batchId, [taskId]),
     };
   }
 
   private drainQueue() {
-    while (this.runningTaskIds.size < this.maxConcurrent && this.queue.length > 0) {
+    while (this.runningAttempts.size < this.maxConcurrent && this.queue.length > 0) {
       const nextTaskId = this.queue.shift();
       if (!nextTaskId) return;
 
@@ -374,17 +382,63 @@ export class UploadManager {
       if (!task || !runtime) continue;
       if (task.status !== UPLOAD_TASK_STATUS.QUEUED) continue;
 
-      this.startTask(nextTaskId, runtime);
+      this.runningAttempts.add(runtime);
+      void this.startTask(runtime).finally(() => {
+        this.runningAttempts.delete(runtime);
+        this.drainQueue();
+      });
     }
   }
 
-  private startTask(taskId: string, runtime: TaskRuntime) {
-    const started = this.applyTaskEvent(taskId, { type: 'START' });
-    if (!started) return;
+  private isUploading(runtime: TaskRuntime) {
+    return this.taskRuntimeMap.get(runtime.taskId) === runtime
+      && this.getTask(runtime.taskId)?.status === UPLOAD_TASK_STATUS.UPLOADING;
+  }
 
-    this.runningTaskIds.add(taskId);
+  private async startTask(runtime: TaskRuntime) {
+    const { taskId } = runtime;
+    this.applyTaskEvent(taskId, { type: 'START' });
+    if (!this.isUploading(runtime)) return;
     this.applyTaskEvent(taskId, { type: 'PROGRESS', uploadedBytes: 0, speedBps: 0 });
+    if (!this.isUploading(runtime)) return;
 
+    let value: unknown;
+    try {
+      value = await this.execute(runtime);
+    } catch (reason) {
+      if (!this.isUploading(runtime)) return;
+      const failed = this.applyTaskEvent(taskId, {
+        type: 'FAIL',
+        error: {
+          message: toError(reason).message,
+          retriable: !runtime.input.sendStreamPart && runtime.input.retryInUploadCenter !== false
+            && !(reason instanceof Error && 'retryable' in reason && reason.retryable === false),
+        },
+      });
+      if (failed) this.finishTask(runtime, {
+        status: 'rejected',
+        reason,
+        fileName: failed.meta.fileName,
+        taskStatus: UPLOAD_TASK_STATUS.FAILED,
+      });
+      return;
+    }
+
+    if (!this.isUploading(runtime)) return;
+    const succeeded = this.applyTaskEvent(taskId, { type: 'SUCCESS' });
+    if (!succeeded) return;
+    if (runtime.input.afterCommit) invokeSafely(runtime.input.afterCommit, value);
+    if (runtime.onSingleSuccess) invokeSafely(runtime.onSingleSuccess, value);
+    this.finishTask(runtime, {
+      status: 'fulfilled',
+      value,
+      fileName: succeeded.meta.fileName,
+      taskStatus: UPLOAD_TASK_STATUS.SUCCESS,
+    });
+  }
+
+  private execute(runtime: TaskRuntime) {
+    const { taskId } = runtime;
     // 滑动窗口速率估算：多分片并发时单个 progress 事件之间的 deltaTimeMs 可能 < 1ms，
     // 直接用单点除法会得到 GB/s 级别的伪峰值。改成 ≥ 1.5s 跨度的窗口取均值，并丢弃不足 250ms 的样本。
     const SPEED_WINDOW_MIN_MS = 1500;
@@ -394,20 +448,29 @@ export class UploadManager {
     const samples: { at: number; bytes: number }[] = [{ at: startedAt, bytes: 0 }];
     let lastSampleAt = startedAt;
 
-    this.executor({
+    return this.executor({
       taskId,
-      input: runtime.input,
+      input: {
+        ...runtime.input,
+        beforeCommit: async () => {
+          if (!this.isUploading(runtime)) throw new Error('upload canceled');
+          await runtime.input.beforeCommit?.();
+          if (!this.isUploading(runtime)) throw new Error('upload canceled');
+          // Once the commit request is in flight only its receipt can decide the terminal state.
+          runtime.committing = true;
+        },
+      },
       setAbort: (aborter) => {
         // Cancellation can arrive while the executor is still initializing its upload session.
-        if (this.getTask(taskId)?.status === UPLOAD_TASK_STATUS.CANCELED) {
-          void Promise.resolve(aborter()).catch(error => runtimeLogger.warn('abort cancelled upload failed', error));
+        if (!this.isUploading(runtime)) {
+          invokeSafely(aborter);
         } else {
           runtime.aborter = aborter;
         }
       },
-      onProgress: (uploadedBytes, speedBps) => {
+      onProgress: (uploadedBytes, speedBps, totalBytes) => {
         const current = this.getTask(taskId);
-        if (!current || current.status !== UPLOAD_TASK_STATUS.UPLOADING) return;
+        if (!current || !this.isUploading(runtime)) return;
 
         const currentAt = now();
         let computedSpeed = speedBps;
@@ -428,66 +491,22 @@ export class UploadManager {
             computedSpeed = current.progress.speedBps;
           }
         }
-        this.applyTaskEvent(taskId, { type: 'PROGRESS', uploadedBytes, speedBps: computedSpeed });
+        this.applyTaskEvent(taskId, { type: 'PROGRESS', uploadedBytes, speedBps: computedSpeed, totalBytes });
       },
-    })
-      .then((value) => {
-        const current = this.getTask(taskId);
-        if (!current) return;
-
-        if (current.status === UPLOAD_TASK_STATUS.CANCELED) {
-          return;
-        }
-
-        const succeeded = this.applyTaskEvent(taskId, { type: 'SUCCESS' });
-        if (!succeeded) return;
-
-        if (runtime.onSingleSuccess) {
-          runtime.onSingleSuccess(value);
-        }
-
-        this.finishTask(taskId, {
-          status: 'fulfilled',
-          value,
-          fileName: succeeded.meta.fileName,
-          taskStatus: UPLOAD_TASK_STATUS.SUCCESS,
-        });
-      })
-      .catch((reason) => {
-        const current = this.getTask(taskId);
-        if (!current) return;
-
-        if (current.status === UPLOAD_TASK_STATUS.CANCELED) {
-          return;
-        }
-
-        const failed = this.applyTaskEvent(taskId, {
-          type: 'FAIL',
-          error: {
-            message: toError(reason).message,
-            retriable: runtime.input.retryInUploadCenter !== false,
-          },
-        });
-
-        if (!failed) return;
-
-        this.finishTask(taskId, {
-          status: 'rejected',
-          reason,
-          fileName: failed.meta.fileName,
-          taskStatus: UPLOAD_TASK_STATUS.FAILED,
-        });
-      })
-      .finally(() => {
-        runtime.aborter = undefined;
-        this.runningTaskIds.delete(taskId);
-        this.drainQueue();
-      });
+    });
   }
 
-  private finishTask(taskId: string, result: UploadResult) {
-    const runtime = this.taskRuntimeMap.get(taskId);
-    if (!runtime) return;
+  private finishTask(runtime: TaskRuntime, result: UploadResult) {
+    const { taskId } = runtime;
+    runtime.aborter = undefined;
+    runtime.onSingleSuccess = undefined;
+    // Earlier listeners may have cleared this record or queued a new attempt.
+    // Only a retryable failure keeps the input alive after settlement.
+    if (this.taskRuntimeMap.get(taskId) === runtime
+        && (result.taskStatus !== UPLOAD_TASK_STATUS.FAILED || this.getTask(taskId)?.error?.retriable === false)) {
+      this.taskRuntimeMap.delete(taskId);
+    }
+
     const batch = this.batchRuntimeMap.get(runtime.batchId);
     if (!batch) return;
 
@@ -505,28 +524,10 @@ export class UploadManager {
       summary: this.getSummary(),
       results: orderedResults,
     };
-    this.emit(event);
-    if (batch.onEvent) {
-      batch.onEvent(event);
-    }
-    batch.resolve(orderedResults);
-
-    // 批次结束后释放运行时资源，避免长时间使用后对象不断累积。
-    batch.taskIds.forEach((id) => {
-      const task = this.getTask(id);
-      const taskRuntime = this.taskRuntimeMap.get(id);
-      if (taskRuntime) {
-        taskRuntime.aborter = undefined;
-        taskRuntime.onSingleSuccess = undefined;
-      }
-      // 失败任务要保留输入上下文，支持后续重试；其余状态释放。
-      if (!task || task.status !== UPLOAD_TASK_STATUS.FAILED || task.error?.retriable === false) {
-        this.taskRuntimeMap.delete(id);
-        this.taskInputMap.delete(id);
-      }
-    });
-
     this.batchRuntimeMap.delete(batch.id);
+    this.emit(event);
+    if (batch.onEvent) invokeSafely(batch.onEvent, event);
+    batch.resolve(orderedResults);
   }
 
   private createBatchRuntime(batchId: string, onEvent?: (event: UploadManagerEvent) => void): Promise<UploadResult[]> {
@@ -571,19 +572,14 @@ export class UploadManager {
       prevStatus,
       summary: this.getSummary(),
     };
-    this.emit(event);
-
     const runtime = this.taskRuntimeMap.get(task.id);
-    if (!runtime) return;
-    const batch = this.batchRuntimeMap.get(runtime.batchId);
-    if (!batch?.onEvent) return;
-    batch.onEvent(event);
+    const listener = runtime && this.batchRuntimeMap.get(runtime.batchId)?.onEvent;
+    this.emit(event);
+    if (listener) invokeSafely(listener, event);
   }
 
   private emit(event: UploadManagerEvent) {
-    this.listeners.forEach((listener) => {
-      listener(event);
-    });
+    for (const listener of this.listeners) invokeSafely(listener, event);
   }
 
   private isRemovableTaskRecord(task: UploadTask): boolean {
@@ -599,7 +595,6 @@ export class UploadManager {
 
     this.state = removeUploadTasks(this.state, taskIds);
     taskIds.forEach((taskId) => {
-      this.taskInputMap.delete(taskId);
       this.taskRuntimeMap.delete(taskId);
     });
     this.summary = getUploadTaskSummary(this.state);

@@ -1,9 +1,9 @@
 # 直传 MinIO 上传链路（前端视角）
 
-更新时间：2026-09-22
+更新时间：2026-12-16
 状态：已落地（与 `omniflow-go/docs/architecture/upload-direct-design.md` 配套）
 
-本文的 `runDirectUpload` 主链路只描述普通本地路径上传。Agent 生成的 sealed artifact 不进入上传中心，也不复用 Renderer 协调的 control plane；该例外由 Electron main 以单一事务持有，见下文。
+普通本地文件和满足条件的浏览器资源共用 `runDirectUpload` 上传会话。服务端给出分片计划，主进程负责传输字节，渲染进程负责队列、签名和最终回执。Agent 生成的 sealed artifact 不进入上传中心，也不复用 Renderer 协调的 control plane；该例外由 Electron main 以单一事务持有，见下文。
 
 ## 1. 全链路一览
 
@@ -14,15 +14,17 @@ UploadManager.defaultExecutor / uploadLocalPathAndCreateNode
 runDirectUpload (src/modules/upload-center/services/upload-direct.ts)
    │
    ├─ initUploadSession    (POST /api/v1/upload/init)         → uploadId / mode / partSize / totalParts
-   ├─ heartbeat (8h)       (POST /api/v1/upload/:id/renew)    ← lease 续约
-   ├─ for each batch (4 并发):
+   ├─ heartbeat (≤8h)      (POST /api/v1/upload/:id/renew)    ← lease 续约
+   ├─ 每批签名最多 4 片
    │    ├─ signUploadParts (POST /api/v1/upload/parts/sign)   → presigned PUT URLs
-   │    └─ electronAPI.uploadPresignedPut(...)                → MinIO 直传，main 进程出口
+   │    ├─ 本地文件 → electronAPI.uploadPresignedPut(...)     → 按偏移读取
+   │    ├─ 捕捉流   → sendPartBatch(...)                      → 复用浏览器响应
+   │    └─ 两条路径共用 createPresignedPut                    → 主进程直传 MinIO
    ├─ completeUploadSession(POST /api/v1/upload/complete)     → node / 不确定结果
    ├─ reconcileUploadCompletion(GET /api/v1/upload/complete/status)
    │                                                    → unknown / uncommitted / committed(node)
    └─ on error / cancel:
-        ├─ electronAPI.uploadAbort(uploadId)                  ← 杀 in-flight part 请求
+        ├─ 上传文件发 uploadAbort，捕捉流触发 AbortSignal，等待在途 PUT 结束
         └─ abortUploadSession(uploadId)                       (DELETE /api/v1/upload/:id)
 
 complete 一旦发出且结果不确定，不进入上述 abort 分支，保留 session 等待核对。
@@ -56,7 +58,11 @@ Store 的 `create(fileName, owner, {maxBytes})` 可由 main 收窄本次产物�
 | `src/modules/upload-center/services/upload-direct.ts` | `runDirectUpload` 共享流程：init → sign+PUT → complete + 心跳 + abort |
 | `src/utils/uploadManager.ts` | 薄 executor 适配器：把 `UploadTaskInput` 翻译成 `runDirectUpload` 入参 |
 | `src/features/file-explorer/services/file.api.ts::uploadLocalPathAndCreateNode` | 文本编辑器另存为 / 字幕保存等独立路径，**不进 UploadManager 队列**，直接调 `runDirectUpload` |
-| `electron/ipc/http.ts::http:upload:presigned-put` | 主进程流式 PUT handler，`fs.createReadStream({start, end})` + `https.request` |
+| `src/modules/upload-center/services/upload-parts.ts` | 核对分片计划、签名与 ETag，合并进度，选择文件或流式发送器 |
+| `src/modules/upload-center/services/upload-owner.ts` | 在本地检查服务、账号与会话是否仍匹配，任务中不保存凭据 |
+| `electron/ipc/file-upload.ts` | 按发送窗口登记、取消原生文件传输，页面释放时清理 |
+| `electron/service/presigned-file-upload.ts` | 按请求范围从已打开的文件句柄读取，比较各片文件版本 |
+| `electron/service/presigned-put.ts` | 文件与浏览器流共用的 HTTP PUT、超时、错误分类与响应检查 |
 | `electron/preload.ts::electronAPI.uploadPresignedPut / uploadAbort / onUploadProgress` | 渲染进程→主进程契约 |
 | `electron/service/agent/agent-media-artifact-upload.ts` | Agent sealed artifact 的 main-owned 事务：账号复验、init/sign/PUT/complete/reconcile/abort 与三态结算 |
 | `electron/service/agent/agent-media-upload-control-plane.ts` | Agent main 侧受限 HTTP control plane；统一请求上限、认证与响应校验 |
@@ -64,29 +70,25 @@ Store 的 `create(fileName, owner, {maxBytes})` 可由 main 收窄本次产物�
 
 ## 3. 进度合并
 
-主进程每个 part 都通过 `http:upload:progress` 事件 throttled（80 ms）发送 `{uploadId, partNumber, uploadedBytes, totalBytes, percentage, speedBps}`。
+服务端通过 [newUploadPlan](../../omniflow-go/internal/usecase/upload_session_parts.go) 选择单次 PUT 或 multipart。16 MiB 以内使用单次 PUT，更大文件按配置和文件大小确定片长。客户端使用本次会话返回的 `partSize`、`totalParts`，校验分片数与文件大小吻合，最多 10,000 片。每批最多签 4 片，尾片只取剩余字节。缺号、重号、空 ETag 都不能提交。multipart 回执按编号排序，单次 PUT 的 complete 保留空数组。
 
-渲染进程在 `runDirectUpload` 维护 `partBytes: Map<partNumber, uploadedBytes>`，每次事件取 max（防止 chunk 回退），然后 `sum(partBytes.values())` 作为整体已上传字节回传给 `payload.onProgress`。
+文件上传每片以 1 MiB 高水位读取，每 80 ms 至多推送一次进度，拿到回执补齐末次进度。渲染进程仅维护当前批次每片的进度，按正增量累计。迟到、重复、跨会话和重试回退不会抬高计数。浏览器流以发送器返回的成功分片更新入库进度。
 
 ## 4. 心跳与续约
 
-`HEARTBEAT_INTERVAL_MS = 8 * 60 * 60 * 1000`（lease 24h 的 1/3，足够容忍单次失败）。
-
-任何 `signUploadParts` / `listUploadParts` 请求都会被后端隐式刷新 lease，所以心跳是兜底；只在长期 idle（比如等用户解决冲突）时才会真的派上用场。
+间隔按 init 返回的剩余租期除以三计算，限制在 1 分钟至 8 小时。签名与查询分片也会续期。发起下一批或确认提交时复核原服务和原账号会话。旧会话迟到的 401 或 423 不会注销新账号或触发新工作区的权限复查。控制请求有独立超时，complete 超时按结果未知处理。
 
 ## 5. abort 双层语义
 
-- 渲染进程触发 `payload.setAbort()` 注入的 aborter；
-- aborter 先调 `electronAPI.uploadAbort(uploadId)`：主进程把所有 in-flight part 请求 destroy（含 `fs.ReadStream` 和 `ClientRequest`）；
-- 然后调 `abortUploadSession(uploadId)`：后端 multipart 调 `AbortMultipartUpload`，single 模式 best-effort 删除已 PUT 对象，最后删 session 行。
-- 顺序：先杀网络请求再删后端 session，避免后端在 Abort 时还有 part 在写。
-- complete operation 已被后端认领时，abort 返回冲突且不会删除对象；committed 回执上的 abort 是安全 no-op。
+普通文件由主进程按工作区文档和上传 ID 登记，导航离开或进程退出即中止，原工作区路由切换保留传输。取消或任一分片失败时，文件执行器调用 `uploadAbort`，浏览器发送器监听 `AbortSignal`。等待正在发送的请求结束后才调用后端 DELETE，避免对象存储仍在写入。正在等待签名时取消无需等待签名返回，迟到的签名不能启动新 PUT。账号或服务切换时禁止用新身份清理原会话，由服务端按租期回收。
+
+文件与缓存完整的分片可对临时连接错误或暂时不可用的存储响应重试两次。签名失效、跳转、缺少 ETag、文件变化均不重试。每片读取前后比对设备、文件编号、大小和时间戳，各片还需来自同一文件版本。这是文件变化检测，不能提供原子快照。PUT 仅接受 2xx 和非空 ETag，响应正文直接丢弃，未把签名或存储错误正文带回上传记录。
 
 ## 6. complete 幂等与结果核对
 
 - 每次 `runDirectUpload` 在 init 后生成稳定 `clientOperationId`，同一次 complete 与 status 查询复用该值。
-- complete 网络错误、`408 / 429 / 5xx` 时调用 `reconcileUploadCompletion`；状态为 `committed` 时直接恢复后端保存的 node。
-- status 为 `unknown / uncommitted` 或 status 查询本身失败时，抛出带 `uploadId / clientOperationId` 的 `UploadCommitUnknownError`，并禁止自动 abort。
+- complete 已发出时停止接受取消。网络错误、无效节点回执、`408 / 429 / 5xx` 时调用 `reconcileUploadCompletion`；状态为 `committed` 时直接恢复后端保存的 node。
+- status 为 `unknown / uncommitted` 或 status 查询本身失败时，抛出带 `uploadId / clientOperationId` 的 `UploadCommitUnknownError`，并禁止自动 abort 和上传中心直接重传。
 - `404 / 410` 与其他明确 `4xx` 是确定失败，仍走普通清理路径。
 - 后端 committed 回执保留 7 天；重复 complete 不会创建第二个 node。旧客户端未传 operation ID 时由后端按 upload ID 生成兼容身份。
 - 普通 `runDirectUpload` 仍以成功 node 或 `UploadCommitUnknownError` 表达结果；它不承担 Agent 的三态与本机兜底决策。
@@ -95,7 +97,11 @@ Store 的 `create(fileName, owner, {maxBytes})` 可由 main 收窄本次产物�
 - 上传回执保留 7 天，跨重启查询使用同一 actor 的当前凭据及 operationId；ID 可在 init 前由宿主生成，但后端在 complete 认领前还未将其绑定，过期/未命中均 unknown。查询返回的是提交时 node 快照，不能作为节点此后未移动或改名的证明。
 - Agent 只有收到 main 显式返回的 `uncommitted` 才登记一次性本机兜底 grant；`committed`、`commit_unknown`、Renderer 未取得结构化结果的普通 IPC 错误、错误 sender 和重放都不能触发 Save As。grant 绑定具体 artifact、execution、窗口、Session 和 Run。critical settlement 只在即将调用 complete 时开启，不覆盖上传数据阶段。
 
-## 7. 嗅探 / 下载链路 0 改动不变量
+## 7. 浏览器捕捉与存储选择
+
+浏览器从响应头或有界缓冲确定长度后，可在同一上传队列提供 `sendPartBatch`，目标仍是入队时冻结的资料库、父目录与存储桶。发送器只接收当前批次的签名与字节范围，返回 ETag；不接管创建节点、对账和续约。适用条件、内存与暂存边界见[内置浏览器](embedded-browser-architecture.md)。
+
+M3U8 管道输出的总长度在转封装结束后才能确定。调用方提供 `sendStreamPart`，初始化时明确传入 `streaming: true`、`fileSize: 0`、固定存储桶和 `strictParent: true`。服务端需明确返回流式 multipart 会话和分片大小。每次只签下一片，收到末片标志后用已确认的实际总字节数和有序 ETag 列表完成提交。默认每片 16 MiB，最多 10,000 片。非末片必须为整片，末片不能为空。普通文件仍须给出正数长度。若服务端明确拒绝此模式，在消费媒体前转回本地暂存。存储错误或提交结果不确定时沿用原有清理、对账规则。捕获面板的文件和 M3U8 即使切换到本地暂存，再次入队也要保留原目标目录并使用 `strictParent: true`。
 
 `UploadTaskInput` 支持可选的 `conflictPolicy`，由默认执行器透传至 complete。目录树对网页拖拽暂存的文件设置 `auto_rename`，文件名由后端分配。未指定冲突策略的调用方采用后端默认行为。
 
@@ -114,3 +120,11 @@ Store 的 `create(fileName, owner, {maxBytes})` 可由 main 收窄本次产物�
 上传会话走 [upload-session.api.ts](../src/modules/upload-center/services/upload-session.api.ts)。原上传任务与节点创建改用 [runDirectUpload](../src/modules/upload-center/services/upload-direct.ts)，限额在 init 校验。主进程用 `http:upload:presigned-put` 直传并推送进度，渲染进程不再代理字节或轮询进度。
 
 `http:upload:formdata` 保留：仅服务于头像这类小文件、走后端 `POST /api/v1/files/upload` 代理保存。
+
+## 10. 维护验证
+
+[上传会话测试](../src/modules/upload-center/services/upload-direct.test.ts)验证文件与流的分片、进度、取消和对账。[会话接口测试](../src/modules/upload-center/services/upload-session.api.test.ts)检查响应状态和账号切换。[文件 PUT 测试](../electron/ipc/file-upload.test.ts)用回环 HTTP 与临时文件覆盖重试、变更检测、跨窗口取消隔离及错误响应。真实存储连通性、跨平台文件系统、批量性能和界面仍需按[前端验证矩阵](frontend-validation-matrix.md#35-上传中心)单独验收。
+
+2026-12-16 隔离对比使用 65 MiB 合成输入，源和本机 HTTP 接收端各按 48 MiB/s 限速。两条路径都传 4 个 16 MiB 分片和 1 个 1 MiB 尾片，各运行三次，逐片 SHA-256 均与输入一致。先完整写入临时文件再调用 `putFilePart` 的中位耗时为 2.726 秒，直接使用 `CaptureUploads` 为 1.753 秒。首个 PUT 分别约在 1.37 秒和 0.34 秒到达，这说明下行和上行可以重叠。测试只覆盖数据传输，未计入登录、签名、合并对象与创建节点的时间。实际收益受网络和存储影响。
+
+[源站范围与缓存测试](../electron/service/embedded-browser/processing/capture-delivery.test.ts)覆盖缺少长度、部分响应、断流、版本变化和取消。[队列联测](../src/features/embedded-browser/workflows/capture-stream-delivery.test.ts)覆盖长时间排队、更换账号、签名失败和提交回执不明。隔离 Electron 回环测试用 6 GiB 加 737 字节的输入，源站写出 34,603,117 字节后断开，第二次请求从相同偏移开始。385 个分片的 SHA-256 全部吻合，未走文件暂存分支。该测试使用本地模拟源站和存储端，不包含真实资料库。

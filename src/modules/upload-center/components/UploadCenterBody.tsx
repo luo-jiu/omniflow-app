@@ -324,6 +324,7 @@ const MAX_EXPANDED_TREE_NODES_PER_GROUP = 24;
 
 interface UploadGroupStats {
   fileCount: number;
+  unknownSize: boolean;
   totalBytes: number;
   uploadedBytes: number;
   queued: number;
@@ -370,6 +371,7 @@ function normalizePath(value: string): string {
 function createEmptyStats(): UploadGroupStats {
   return {
     fileCount: 0,
+    unknownSize: false,
     totalBytes: 0,
     uploadedBytes: 0,
     queued: 0,
@@ -393,7 +395,10 @@ function createEmptyTreeNodeStats(): Pick<GroupTreeNode, 'fileCount' | 'totalByt
 function applyTaskStats(target: UploadGroupStats, task: UploadTask): void {
   target.fileCount += 1;
   target.totalBytes += Number(task.progress.totalBytes || 0);
-  target.uploadedBytes += Number(task.progress.uploadedBytes || 0);
+  const unknown = task.meta.streaming && task.progress.totalBytes === 0;
+  const liveStream = unknown && !isRemovableUploadTaskRecord(task);
+  if (liveStream) target.unknownSize = true;
+  if (!unknown || liveStream) target.uploadedBytes += Number(task.progress.uploadedBytes || 0);
   target.latestAt = Math.max(target.latestAt, Number(task.updatedAt || task.createdAt || 0));
 
   switch (task.status) {
@@ -923,14 +928,15 @@ const UploadCenterBody: React.FC = () => {
             const status = getDominantStatus(group);
             const expanded = expandedGroupIds.includes(group.id);
             const activeCount = group.queued + group.uploading + group.paused;
-            const hasProgress = activeCount > 0;
+            const hasProgress = activeCount > 0 && !group.unknownSize;
             const percent = getProgressPercent(group);
             const totalSize = uploadManager.formatSize(group.totalBytes, locale);
-            const sizeLabel = hasProgress || (group.uploadedBytes > 0 && group.uploadedBytes < group.totalBytes)
-              ? `${uploadManager.formatSize(group.uploadedBytes, locale)} / ${totalSize}`
-              : totalSize;
+            const uploaded = uploadManager.formatSize(group.uploadedBytes, locale);
+            const sizeLabel = group.unknownSize ? uploaded
+              : hasProgress || (group.uploadedBytes > 0 && group.uploadedBytes < group.totalBytes)
+                ? `${uploaded} / ${totalSize}` : totalSize;
             const speed = formatRate(group.speedBps, locale);
-            const eta = formatETA(getGroupEtaSeconds(group));
+            const eta = group.unknownSize ? null : formatETA(getGroupEtaSeconds(group));
             const removableCount = group.success + group.failed + group.canceled;
             const removeDisabled = activeCount > 0 || removableCount === 0;
 
@@ -979,7 +985,7 @@ const UploadCenterBody: React.FC = () => {
                       </div>
                     )}
                     <div className="row-actions">
-                      {hasProgress && (
+                      {activeCount > 0 && (
                         <Button
                           size="default"
                           type="danger"

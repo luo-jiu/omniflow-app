@@ -16,6 +16,7 @@ export interface InitUploadSessionRequest {
   strictParent?: boolean;
   fileName: string;
   fileSize: number;
+  streaming?: boolean;
   contentType?: string;
   storageProvider?: string;
 }
@@ -26,6 +27,7 @@ export interface InitUploadSessionResult {
   mode: UploadSessionMode;
   partSize: number;
   totalParts: number;
+  streaming?: boolean;
   expiresAt: string;
 }
 
@@ -49,6 +51,8 @@ export interface UploadSessionPart {
 export interface CompleteUploadSessionRequest {
   uploadId: string;
   clientOperationId: string;
+  /** Only a streaming session determines its exact length at EOF. */
+  fileSize?: number;
   parts: Array<{ partNumber: number; etag: string }>;
   conflictPolicy?: 'error' | 'auto_rename' | 'replace';
 }
@@ -98,9 +102,7 @@ export class UploadSessionRequestError extends ApiResponseError {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-function buildHeaders(): Record<string, string> {
-  const token = auth.getToken();
-  const username = auth.getUsername();
+function buildHeaders(token: string | null, username: string | null): Record<string, string> {
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -123,21 +125,31 @@ function unwrapData<T>(envelope: unknown): T {
 }
 
 async function requestJson<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
-  const url = `${API_CONFIG.BASE_URL}${path}`;
+  const backend = API_CONFIG.BASE_URL;
+  const token = auth.getToken();
+  const username = auth.getUsername();
+  const url = `${backend}${path}`;
   const res = await window.electronAPI.fetch(url, {
     method: init.method,
-    headers: buildHeaders(),
+    headers: buildHeaders(token, username),
+    // Bound control calls independently of file size. A complete timeout enters reconciliation.
+    timeoutMs: 60_000,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   }) as IpcHttpResponse;
 
   const status = Number(res?.status ?? 0);
   const details = status >= 400 ? readApiErrorDetails(res?.body) : undefined;
+  // A delayed response from the previous account must not invalidate the current workspace.
+  const sameOwner = () => backend === API_CONFIG.BASE_URL && token === auth.getToken() && username === auth.getUsername();
 
   if (status === 401) {
-    await clearAuthSessionAndDisposeWorkspaces({
-      reason: `upload session auth expired ${path}`,
-      redirectToLogin: true,
-    });
+    if (sameOwner()) {
+      await clearAuthSessionAndDisposeWorkspaces({
+        reason: 'upload session auth expired',
+        redirectToLogin: true,
+        expectedSession: { token, username },
+      });
+    }
     throw new UploadSessionRequestError(401, `登录状态已失效，请重新登录 (${path})`, details);
   }
   if (status === 404) {
@@ -149,10 +161,12 @@ async function requestJson<T>(path: string, init: { method: string; body?: unkno
   if (status === 204) {
     return undefined as unknown as T;
   }
-  if (status >= 400) {
+  if (!Number.isInteger(status) || status < 200 || status >= 300) {
     const body = res?.body as unknown;
     const msg = isObject(body) ? String((body as ApiEnvelope<T>).message ?? '') : '';
-    if (status === 423 && details?.code === 'LIBRARY_LOCKED') window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
+    if (status === 423 && details?.code === 'LIBRARY_LOCKED' && sameOwner()) {
+      window.dispatchEvent?.(new Event(LIBRARY_ACCESS_RECHECK_EVENT));
+    }
     throw new UploadSessionRequestError(status, `upload session HTTP ${status}: ${msg || path}`, details);
   }
 

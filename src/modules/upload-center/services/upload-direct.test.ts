@@ -33,7 +33,7 @@ import { UploadSessionExpiredError, UploadSessionNotFoundError } from './upload-
 import { runDirectUpload, UploadCommitUnknownError } from './upload-direct';
 
 const electronAPI = {
-  onUploadProgress: vi.fn(() => vi.fn()),
+  onUploadProgress: vi.fn<(notify: (event: { uploadId: string; partNumber: number; uploadedBytes: number }) => void) => () => void>(() => vi.fn()),
   uploadAbort: vi.fn(),
   uploadPresignedPut: vi.fn(),
 };
@@ -55,7 +55,7 @@ function configureSinglePartUpload() {
     }],
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   });
-  electronAPI.uploadPresignedPut.mockResolvedValue({ etag: 'etag-1' });
+  electronAPI.uploadPresignedPut.mockResolvedValue({ etag: 'etag-1', sourceVersion: 'file-v1', sourceSize: 4 });
 }
 
 describe('runDirectUpload completion reconciliation', () => {
@@ -180,5 +180,155 @@ describe('runDirectUpload completion reconciliation', () => {
     expect(apiMocks.completeUploadSession).toHaveBeenCalledWith(expect.objectContaining({
       uploadId: 'upload-1',
     }));
+  });
+});
+
+describe('file and stream session lifecycle', () => {
+  const target = { fileName: 'sample.mp4', fileSize: 18, libraryId: 3, parentId: 9 };
+  const file = { ...target, filePath: '/stage/sample.mp4' };
+  const plan = { uploadId: 'session', mode: 'multipart', partSize: 4, totalParts: 5 };
+  const signed = (partNumber: number) => ({ partNumber, url: 'https://storage.test/' + partNumber });
+  const put = (partNumber: number) => ({ partNumber, etag: 'etag-' + partNumber });
+  const receipt = { id: 54, name: 'sample.mp4' };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('window', { electronAPI });
+    apiMocks.initUploadSession.mockResolvedValue(plan);
+    apiMocks.signUploadParts.mockImplementation(async ({ partNumbers }: { partNumbers: number[] }) => ({
+      parts: partNumbers.map(signed).reverse(),
+    }));
+    apiMocks.completeUploadSession.mockResolvedValue(receipt);
+    apiMocks.reconcileUploadCompletion.mockResolvedValue({ state: 'unknown' });
+    electronAPI.uploadPresignedPut.mockImplementation(async ({ partNumber }) => ({
+      ...put(partNumber), sourceSize: file.fileSize, sourceVersion: 'file-v1',
+    }));
+  });
+
+  it('passes contiguous ranges to a stream sender, preserving ordered receipts and exact tail size', async () => {
+    const onProgress = vi.fn();
+    const sendPartBatch = vi.fn(async ({ parts }: { parts: { partNumber: number }[] }) =>
+      parts.map(part => put(part.partNumber)).reverse());
+    await expect(runDirectUpload({ ...target, sendPartBatch, onProgress })).resolves.toEqual(receipt);
+    expect(electronAPI.uploadPresignedPut).not.toHaveBeenCalled();
+    expect(electronAPI.onUploadProgress).not.toHaveBeenCalled();
+    expect(sendPartBatch).toHaveBeenCalledTimes(2);
+    expect(sendPartBatch.mock.calls.map(([batch]) => batch.parts)).toEqual([
+      [1, 2, 3, 4].map(partNumber => ({
+        partNumber, byteOffset: 4 * (partNumber - 1), byteLength: 4, presignedUrl: signed(partNumber).url,
+      })),
+      [{ partNumber: 5, byteOffset: 16, byteLength: 2, presignedUrl: signed(5).url }],
+    ]);
+    expect(onProgress.mock.calls.flat()).toEqual([4, 8, 12, 16, 18]);
+    expect(apiMocks.completeUploadSession).toHaveBeenCalledWith(expect.objectContaining({
+      parts: [1, 2, 3, 4, 5].map(put),
+    }));
+  });
+
+  it('clamps progress per active part and ignores stale, foreign and replayed byte counts', async () => {
+    const onProgress = vi.fn();
+    electronAPI.uploadPresignedPut.mockImplementationOnce(async () => {
+      const notify = electronAPI.onUploadProgress.mock.calls[0][0];
+      notify({ uploadId: 'other', partNumber: 1, uploadedBytes: 1 });
+      notify({ uploadId: 'session', partNumber: 5, uploadedBytes: 2 });
+      for (const uploadedBytes of [3, 1, 3, 200]) notify({ uploadId: 'session', partNumber: 1, uploadedBytes });
+      return { ...put(1), sourceSize: file.fileSize, sourceVersion: 'file-v1' };
+    });
+    await runDirectUpload({ ...file, onProgress });
+    expect(onProgress.mock.calls.flat()).toEqual([3, 4, 8, 12, 16, 18]);
+    expect(electronAPI.onUploadProgress.mock.results[0].value).toHaveBeenCalledOnce();
+  });
+
+  it('aborts outstanding file PUTs before backend cleanup if one fails', async () => {
+    electronAPI.uploadPresignedPut.mockRejectedValueOnce(new Error('network dropped'));
+    await expect(runDirectUpload(file)).rejects.toThrow('network dropped');
+    expect(electronAPI.uploadAbort).toHaveBeenCalledWith('session');
+    expect(electronAPI.uploadAbort.mock.invocationCallOrder[0]).toBeLessThan(apiMocks.abortUploadSession.mock.invocationCallOrder[0]);
+    expect(apiMocks.completeUploadSession).not.toHaveBeenCalled();
+    expect(apiMocks.signUploadParts).toHaveBeenCalledOnce();
+  });
+
+  it('stops without committing a file assembled from different versions', async () => {
+    electronAPI.uploadPresignedPut.mockResolvedValueOnce({ ...put(1), sourceSize: file.fileSize, sourceVersion: 'older' });
+    await expect(runDirectUpload(file)).rejects.toThrow();
+    expect(apiMocks.abortUploadSession).toHaveBeenCalledOnce();
+    expect(apiMocks.completeUploadSession).not.toHaveBeenCalled();
+  });
+
+  it.each([{ totalParts: 4 }, { partSize: 0 }, { totalParts: 99_999 }, { mode: 'single' }])(
+    'rejects inconsistent plans before signing %j', async override => {
+      apiMocks.initUploadSession.mockResolvedValueOnce({ ...plan, ...override });
+      await expect(runDirectUpload(file)).rejects.toThrow();
+      expect(apiMocks.signUploadParts).not.toHaveBeenCalled();
+      expect(apiMocks.abortUploadSession).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('rejects duplicate receipts without retrying the stream or invoking file IPC', async () => {
+    const sendPartBatch = vi.fn().mockResolvedValue([1, 1, 3, 4].map(put));
+    await expect(runDirectUpload({ ...target, sendPartBatch })).rejects.toThrow();
+    expect(sendPartBatch).toHaveBeenCalledOnce();
+    expect(apiMocks.abortUploadSession).toHaveBeenCalledOnce();
+    expect(apiMocks.completeUploadSession).not.toHaveBeenCalled();
+    expect(electronAPI.uploadAbort).not.toHaveBeenCalled();
+  });
+
+  it('cancels only the stream while it is active and releases its session once', async () => {
+    let abort!: () => Promise<void>;
+    let drained!: () => void;
+    const draining = new Promise<void>(resolve => { drained = resolve; });
+    let started!: (signal: AbortSignal) => void;
+    const sent = new Promise<AbortSignal>(resolve => { started = resolve; });
+    const sendPartBatch = vi.fn(async ({ signal }: { signal: AbortSignal }) => {
+      started(signal);
+      await draining;
+      return [1, 2, 3, 4].map(put);
+    });
+    const result = runDirectUpload({ ...target, sendPartBatch, setAbort: handle => { abort = handle; } });
+    const signal = await sent;
+    const cancelling = Promise.all([abort(), abort()]);
+    await Promise.resolve();
+    expect(signal.aborted).toBe(true);
+    expect(apiMocks.abortUploadSession).not.toHaveBeenCalled();
+    drained();
+    await expect(result).rejects.toThrow('upload canceled');
+    await cancelling;
+    expect(apiMocks.abortUploadSession).toHaveBeenCalledOnce();
+    expect(apiMocks.completeUploadSession).not.toHaveBeenCalled();
+    expect(electronAPI.uploadAbort).not.toHaveBeenCalled();
+  });
+
+  it('can abort while signing without waiting for the server to return signed URLs', async () => {
+    let abort!: () => Promise<void>;
+    const sendPartBatch = vi.fn();
+    apiMocks.signUploadParts.mockImplementationOnce(async () => {
+      await abort();
+      expect(apiMocks.abortUploadSession).toHaveBeenCalledOnce();
+      return { parts: [1, 2, 3, 4].map(signed) };
+    });
+    await expect(runDirectUpload({ ...target, sendPartBatch, setAbort: handle => { abort = handle; } }))
+      .rejects.toThrow('upload canceled');
+    expect(sendPartBatch).not.toHaveBeenCalled();
+    expect(apiMocks.abortUploadSession).toHaveBeenCalledOnce();
+  });
+
+  it('never deletes a session during or after an uncertain commit, even on late cancellation', async () => {
+    let abort!: () => Promise<void>;
+    apiMocks.completeUploadSession.mockImplementationOnce(async () => {
+      await abort();
+      throw new Error('lost response');
+    });
+    await expect(runDirectUpload({ ...file, setAbort: handle => { abort = handle; } }))
+      .rejects.toMatchObject({ name: 'UploadCommitUnknownError', retryable: false });
+    await abort();
+    expect(apiMocks.abortUploadSession).not.toHaveBeenCalled();
+    expect(electronAPI.uploadAbort).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a malformed success receipt using the same operation ID', async () => {
+    apiMocks.completeUploadSession.mockResolvedValueOnce({ id: 0 });
+    apiMocks.reconcileUploadCompletion.mockResolvedValueOnce({ state: 'committed', node: receipt });
+    await expect(runDirectUpload(file)).resolves.toEqual(receipt);
+    expect(apiMocks.reconcileUploadCompletion).toHaveBeenCalledWith(apiMocks.completeUploadSession.mock.calls[0][0].clientOperationId);
+    expect(apiMocks.abortUploadSession).not.toHaveBeenCalled();
   });
 });

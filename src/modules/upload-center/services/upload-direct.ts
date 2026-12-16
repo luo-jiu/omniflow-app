@@ -5,16 +5,18 @@ import {
   initUploadSession,
   reconcileUploadCompletion,
   renewUploadSession,
-  signUploadParts,
   UploadSessionExpiredError,
   UploadSessionRequestError,
   UploadSessionNotFoundError,
 } from './upload-session.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { getTranslator } from '@/shared/i18n';
+import { captureUploadOwner } from './upload-owner';
+import { filePartSender, transferStreamParts, transferUploadParts, type UploadPartBatchSender, type UploadStreamPartSender } from './upload-parts';
 
-// 直传 MinIO 流程的共享实现：UploadManager 执行器与 uploadLocalPathAndCreateNode 共用同一条链路，
-// 保证心跳/续约/abort 语义只有一处。
-const PRESIGN_BATCH_CONCURRENCY = 4;
+export type { UploadPartBatchSender, UploadStreamPartSender } from './upload-parts';
+
 // 心跳间隔从 init 返回的 expiresAt 反推（lease 周期 / 3），避免后端调短 TTL 时前端过期；
 // 下界 1min（防 lease 异常短时心跳风暴），上界 8h（防 lease 异常长时心跳缺失被代理/路由 idle kill）。
 const HEARTBEAT_MIN_INTERVAL_MS = 60 * 1000;
@@ -32,7 +34,9 @@ function computeHeartbeatIntervalMs(expiresAtIso: string): number {
 
 export interface DirectUploadInput {
   beforeCommit?: () => Promise<void>;
-  filePath: string;
+  filePath?: string;
+  sendPartBatch?: UploadPartBatchSender;
+  sendStreamPart?: UploadStreamPartSender;
   fileName: string;
   fileSize: number;
   contentType?: string;
@@ -41,11 +45,28 @@ export interface DirectUploadInput {
   strictParent?: boolean;
   storageProvider?: string;
   conflictPolicy?: 'error' | 'auto_rename' | 'replace';
-  onProgress?: (uploadedBytes: number) => void;
+  onProgress?: (uploadedBytes: number, totalBytes?: number) => void;
   setAbort?: (aborter: () => Promise<void>) => void;
 }
 
+/** Only init can signal this fallback. No bytes have been consumed or committed. */
+export class UploadStreamUnsupportedError extends Error {
+  readonly retryable = false;
+  constructor() {
+    super(getTranslator(getCurrentAppLanguage())('upload.feedback.streamUnsupported'));
+    this.name = 'UploadStreamUnsupportedError';
+  }
+}
+
+function isLegacySizeRejection(error: unknown) {
+  // Older Go servers require a positive FileSize at JSON binding. Other 400s
+  // (invalid destination, storage, etc.) must not trigger a second upload.
+  return error instanceof UploadSessionRequestError && error.status === 400
+    && /'initUploadRequest\.FileSize'.*failed on the '(?:required|min)' tag/.test(error.apiDetails?.message ?? error.message);
+}
+
 export class UploadCommitUnknownError extends Error {
+  readonly retryable = false;
   readonly uploadId: string;
   readonly clientOperationId: string;
   readonly cause: unknown;
@@ -60,6 +81,7 @@ export class UploadCommitUnknownError extends Error {
 }
 
 export class UploadReceiptError extends Error {
+  readonly retryable = false;
   constructor() { super('上传已返回，但节点回执无效，需要核对提交结果'); }
 }
 
@@ -81,17 +103,26 @@ function isDefinitiveCompletionFailure(error: unknown): boolean {
   return false;
 }
 
+function hasReceipt(result: unknown) {
+  const payload = result as { id?: unknown; data?: { id?: unknown } } | null;
+  const id = payload?.id ?? payload?.data?.id;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+}
+
 async function completeWithReconciliation(
   request: Parameters<typeof completeUploadSession>[0],
+  assertOwner: () => void,
 ): Promise<unknown> {
   try {
-    return await completeUploadSession(request);
+    const node = await completeUploadSession(request);
+    if (!hasReceipt(node)) throw new UploadReceiptError();
+    return node;
   } catch (error) {
     if (isDefinitiveCompletionFailure(error)) throw error;
-
     try {
+      assertOwner();
       const status = await reconcileUploadCompletion(request.clientOperationId);
-      if (status.state === 'committed' && status.node) return status.node;
+      if (status?.state === 'committed' && hasReceipt(status.node)) return status.node;
     } catch (reconcileError) {
       runtimeLogger.warn('upload completion reconciliation failed', reconcileError);
     }
@@ -99,152 +130,115 @@ async function completeWithReconciliation(
   }
 }
 
+function selectUploadSource(input: DirectUploadInput) {
+  if (input.sendStreamPart) {
+    if (input.fileSize !== 0 || input.sendPartBatch || input.filePath || !input.storageProvider?.trim()
+        || !Number.isSafeInteger(input.parentId) || input.parentId <= 0) {
+      throw new Error(getTranslator(getCurrentAppLanguage())('upload.feedback.invalidParts'));
+    }
+    return { stream: input.sendStreamPart };
+  }
+  if (input.sendPartBatch) return { batch: input.sendPartBatch };
+  if (input.filePath) return { batch: filePartSender(input.filePath, input.fileSize, input.contentType) };
+  throw new Error(getTranslator(getCurrentAppLanguage())('upload.feedback.readFailed'));
+}
+
 export async function runDirectUpload(input: DirectUploadInput): Promise<unknown> {
+  const source = selectUploadSource(input);
+  const owner = captureUploadOwner();
   const windowScope = captureLibraryWindowScope(input.libraryId);
-  const initResult = await initUploadSession({
+  const session = await initUploadSession({
     libraryId: input.libraryId,
     parentId: input.parentId,
-    strictParent: input.strictParent,
+    strictParent: source.stream ? true : input.strictParent,
+    ...(source.stream && { streaming: true }),
     fileName: input.fileName,
     fileSize: input.fileSize,
     contentType: input.contentType || undefined,
     storageProvider: input.storageProvider,
-  });
-
-  const { uploadId, mode, partSize, totalParts } = initResult;
-  const clientOperationId = createCompletionOperationId();
-
-  const partBytes = new Map<number, number>();
-  let aborted = false;
-
-  const reportProgress = () => {
-    if (aborted || !input.onProgress) return;
-    let total = 0;
-    for (const value of partBytes.values()) total += value;
-    input.onProgress(Math.min(total, input.fileSize));
-  };
-
-  const offProgress = window.electronAPI.onUploadProgress((event) => {
-    if (event.uploadId !== uploadId) return;
-    if (typeof event.partNumber !== 'number') return;
-    const previous = partBytes.get(event.partNumber) ?? 0;
-    if (event.uploadedBytes > previous) {
-      partBytes.set(event.partNumber, event.uploadedBytes);
-      reportProgress();
+  }).catch(error => {
+    if (source.stream && isLegacySizeRejection(error)) {
+      owner.assert();
+      throw new UploadStreamUnsupportedError();
     }
+    throw error;
   });
-
-  const heartbeatIntervalMs = computeHeartbeatIntervalMs(initResult.expiresAt);
-  const heartbeatTimer = setInterval(() => {
-    if (aborted) return;
-    void renewUploadSession(uploadId).catch((err) => {
-      runtimeLogger.warn('upload session heartbeat renew failed', err);
-    });
-  }, heartbeatIntervalMs);
-
-  if (input.setAbort) {
-    input.setAbort(async () => {
-      aborted = true;
-      try {
-        await window.electronAPI.uploadAbort(uploadId);
-      } catch (err) {
-        runtimeLogger.warn('uploadAbort failed', err);
-      }
-      try {
-        await abortUploadSession(uploadId);
-      } catch (err) {
-        runtimeLogger.warn('abortUploadSession failed', err);
-      }
-    });
+  const uploadId = session?.uploadId;
+  if (typeof uploadId !== 'string' || !uploadId.trim()) {
+    throw new Error(getTranslator(getCurrentAppLanguage())('upload.feedback.invalidParts'));
   }
 
-  const cleanup = () => {
-    clearInterval(heartbeatTimer);
-    offProgress();
-  };
+  const controller = new AbortController();
+  const { signal } = controller;
+  let settling = false;
+  let finished = false;
+  let cleanup: Promise<void> | undefined;
+  let sending: Promise<unknown> | undefined;
+  function startSend<T>(send: () => Promise<T>) {
+    const pending = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      owner.assert();
+      return send();
+    });
+    sending = pending;
+    return pending;
+  }
+  async function stopTransfer() {
+    controller.abort(new Error('upload canceled'));
+    if (input.sendPartBatch || source.stream) {
+      // The stream owner drains in-flight PUTs before its sender settles. Never wait on signing here.
+      await sending?.catch(() => undefined);
+    } else {
+      try { await window.electronAPI.uploadAbort(uploadId); }
+      catch (error) { runtimeLogger.warn('uploadAbort failed', error); }
+    }
+    if (owner.current()) {
+      try { await abortUploadSession(uploadId); }
+      catch (error) { runtimeLogger.warn('abortUploadSession failed', error); }
+    }
+  }
+
+  const heartbeat = setInterval(() => {
+    if (signal.aborted || settling || !owner.current()) return;
+    void renewUploadSession(uploadId).catch(error => runtimeLogger.warn('upload session heartbeat renew failed', error));
+  }, computeHeartbeatIntervalMs(session.expiresAt));
 
   try {
-    const allPartNumbers = Array.from({ length: Math.max(1, totalParts) }, (_, i) => i + 1);
-    const collectedEtags = new Map<number, string>();
-
-    for (let cursor = 0; cursor < allPartNumbers.length; cursor += PRESIGN_BATCH_CONCURRENCY) {
-      if (aborted) throw new Error('upload canceled');
-
-      const batchNumbers = allPartNumbers.slice(cursor, cursor + PRESIGN_BATCH_CONCURRENCY);
-      const signResult = await signUploadParts({ uploadId, partNumbers: batchNumbers });
-      if (aborted) throw new Error('upload canceled');
-
-      const signedByPartNumber = new Map<number, string>();
-      for (const part of signResult.parts) {
-        signedByPartNumber.set(part.partNumber, part.url);
-      }
-
-      const batchParts = batchNumbers.map((partNumber) => {
-        const presignedUrl = signedByPartNumber.get(partNumber);
-        if (!presignedUrl) {
-          throw new Error(`后端未返回 part ${partNumber} 的预签名 URL`);
-        }
-
-        const byteOffset = (partNumber - 1) * partSize;
-        const byteLength = mode === 'single'
-          ? input.fileSize
-          : Math.min(partSize, input.fileSize - byteOffset);
-
-        return { byteLength, byteOffset, partNumber, presignedUrl };
-      });
-
-      await Promise.all(batchParts.map(async (part) => {
-        if (aborted) return;
-
-        const result = await window.electronAPI.uploadPresignedPut({
-          uploadId,
-          partNumber: part.partNumber,
-          presignedUrl: part.presignedUrl,
-          filePath: input.filePath,
-          byteOffset: part.byteOffset,
-          byteLength: part.byteLength,
-          contentType: input.contentType || undefined,
-        });
-
-        if (!result.etag) {
-          throw new Error(`MinIO 未返回 part ${part.partNumber} 的 ETag`);
-        }
-        collectedEtags.set(part.partNumber, result.etag);
-        partBytes.set(part.partNumber, part.byteLength);
-        reportProgress();
-      }));
+    input.setAbort?.(async () => {
+      if (!finished && !settling) await (cleanup ??= stopTransfer());
+    });
+    signal.throwIfAborted();
+    owner.assert();
+    if (source.stream && (session.streaming === undefined || session.streaming === false)) {
+      throw new UploadStreamUnsupportedError();
     }
-
-    if (aborted) throw new Error('upload canceled');
-
-    const completeRequestParts = allPartNumbers.map((partNumber) => ({
-      partNumber,
-      etag: collectedEtags.get(partNumber) ?? '',
-    }));
-
+    const common = { session, signal, assertOwner: owner.assert, onProgress: input.onProgress };
+    const transfer = source.stream
+      ? await transferStreamParts({ ...common, send: part => startSend(() => source.stream(part)) })
+      : { parts: await transferUploadParts({
+        ...common, fileSize: input.fileSize, trackFileProgress: !input.sendPartBatch,
+        send: parts => startSend(() => source.batch(parts)),
+      }) };
+    signal.throwIfAborted();
+    owner.assert();
     await input.beforeCommit?.();
-    if (aborted) throw new Error('upload canceled');
+    signal.throwIfAborted();
+    owner.assert();
+    // Past this point cancellation must not race complete, including during reconciliation.
+    settling = true;
     const node = await completeWithReconciliation({
       uploadId,
-      clientOperationId,
-      parts: mode === 'single' ? [] : completeRequestParts,
+      clientOperationId: createCompletionOperationId(),
+      ...transfer,
       conflictPolicy: input.conflictPolicy,
-    });
-
-    cleanup();
+    }, owner.assert);
     publishLibraryWindowChange(windowScope, { kind: 'tree' });
     return node;
-  } catch (err) {
-    cleanup();
-    if (!aborted && !(err instanceof UploadCommitUnknownError)) {
-      try {
-        await abortUploadSession(uploadId);
-      } catch (abortErr) {
-        if (!(abortErr instanceof UploadSessionNotFoundError)) {
-          runtimeLogger.warn('abortUploadSession (post-error) failed', abortErr);
-        }
-      }
-    }
-    throw err;
+  } catch (error) {
+    if (!settling || isDefinitiveCompletionFailure(error)) await (cleanup ??= stopTransfer());
+    throw error;
+  } finally {
+    finished = true;
+    clearInterval(heartbeat);
   }
 }
