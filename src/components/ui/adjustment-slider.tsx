@@ -38,7 +38,6 @@ const PaintedTrack = styled.span`
 
 const nativeTrack = css`
   appearance: none;
-  block-size: 4px;
   border: 0;
   outline: 0;
   box-shadow: none;
@@ -49,7 +48,7 @@ const nativeTrack = css`
 const thumb = css`
   appearance: none;
   inline-size: 16px;
-  block-size: 9px;
+  block-size: 8px;
   border: 0;
   outline: 0;
   box-shadow: none;
@@ -86,16 +85,13 @@ const SliderInput = styled.input`
   &::-webkit-slider-runnable-track { ${nativeTrack} }
   &::-moz-range-track { ${nativeTrack} }
   &::-moz-range-progress { ${nativeTrack} }
-  &::-webkit-slider-thumb {
-    ${thumb}
-    margin-block-start: -2.5px;
-  }
+  &::-webkit-slider-thumb { ${thumb} }
   &::-moz-range-thumb { ${thumb} }
 
   @media (hover: hover) {
-    &:enabled:hover { --range-thumb-opacity: 1; }
+    &:enabled:hover { --range-thumb-opacity: 0.75; }
   }
-  &:enabled:active, &:focus-visible { --range-thumb-opacity: 1; }
+  &:enabled:active, &:enabled:focus-visible { --range-thumb-opacity: 0.9; }
   &:focus-visible {
     outline: 2px solid var(--app-focus-border, var(--app-accent));
     outline-offset: 1px;
