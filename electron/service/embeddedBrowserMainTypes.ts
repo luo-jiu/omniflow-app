@@ -192,11 +192,13 @@ export type CapturedResourceSaveRequest = {
   downloadId: string
   destination: 'library' | 'local'
   kind: 'file' | 'hls' | 'page'
+  hlsMode?: import('../../src/shared/browser-transfer-buffer').HlsSaveMode
   variantUrl?: string
   audioRenditionUrl?: string
 }
 
 export type EmbeddedBrowserCapturedResourceDownloadPayload = {
+  allowStream?: boolean
   captureSave?: CapturedResourceSaveRequest
   outputDirectoryPath?: string
   resourceId: string

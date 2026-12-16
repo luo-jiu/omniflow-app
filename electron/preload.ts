@@ -846,10 +846,16 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   },
   setMemorySaver: (settings: import('../src/shared/tab-memory-saver').BrowserMemorySaverSettings, visibleTabs: string[]) =>
     ipcRenderer.invoke('embedded-browser:memory-saver:set', settings, visibleTabs),
+  getRecommendedTransferBufferMiB: () => ipcRenderer.invoke('embedded-browser:transfer-buffer:recommended'),
+  setTransferBufferMiB: (limitMiB: number | null) => ipcRenderer.invoke('embedded-browser:transfer-buffer:set', limitMiB),
   getPagePrivateBytes: (tabId: string) =>
     ipcRenderer.invoke('embedded-browser:page-private-bytes', tabId).catch(() => null),
   activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => ipcRenderer.invoke('embedded-browser:activate-tab', tabId, host),
   acknowledgeDownloadHandoff: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download-handoff:acknowledge', downloadId),
+  stageCaptureStream: (id: string) => ipcRenderer.invoke('embedded-browser:download:stage-stream', id),
+  sendCaptureStreamPart: (ticket: import('./service/embedded-browser/contracts/capture-upload').CaptureStreamTicket) => ipcRenderer.invoke('embedded-browser:download:stream-part', ticket),
+  keepCaptureUploadQueued: (id: string) => ipcRenderer.invoke('embedded-browser:download:upload-queued', id),
+  sendCaptureUploadParts: (batch: import('./service/embedded-browser/contracts/capture-upload').CaptureUploadBatch) => ipcRenderer.invoke('embedded-browser:download:upload-parts', batch),
   cancelDownload: (downloadId: string) => ipcRenderer.invoke('embedded-browser:download:cancel', downloadId),
   cleanupDownloadFile: (tempPath: string) => ipcRenderer.invoke('embedded-browser:cleanup-download-file', tempPath),
   reserveTaskStart: (tabId: string, requestId: string) => ipcRenderer.invoke('embedded-browser:task:reserve-start', tabId, requestId),
@@ -1062,6 +1068,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
     useSystemSaveDialog?: boolean;
   }) => ipcRenderer.invoke('embedded-browser:resource:download-direct-file', tabId, payload),
   downloadCapturedResource: (tabId: string, payload: {
+    allowStream?: boolean;
     captureSave?: import('./service/embeddedBrowserMainTypes').CapturedResourceSaveRequest;
     outputDirectoryPath?: string;
     resourceId: string;

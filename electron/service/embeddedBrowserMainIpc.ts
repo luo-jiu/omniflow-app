@@ -4,6 +4,7 @@ import type { HlsPreviewBridge } from './embedded-browser/contracts/hls-preview'
 import type { HlsSelectionInspection } from './embedded-browser/contracts/hls'
 import type { BrowserWorkspaceHost } from '../../src/shared/browser-workspace-host'
 import { ipcMain } from 'electron'
+import { recommendedTransferBufferMiB, setBrowserTransferBufferMiB } from './embedded-browser/processing/transfer-buffer-policy'
 import { consumeWorkspaceMediaStart } from './embedded-browser/processing/workspace-media-tasks'
 import { mediaStartInput } from './embedded-browser/contracts/media-selection'
 import { CAPTURE_FEATURES, type BufferedLibraryBridge, type CaptureFeature } from './embedded-browser/contracts/captured-resource'
@@ -66,6 +67,10 @@ type EmbeddedBrowserMainIpcHandlers = {
   ownsTab: (sender: Electron.WebContents, tabId: string) => boolean
   ownsLibraryTab: (sender: Electron.WebContents, tabId: string, libraryId: number) => boolean
   listActiveDownloads: (sender: Electron.WebContents) => unknown
+  stageCaptureStream: (sender: Electron.WebContents, id: string) => boolean
+  sendCaptureStreamPart: (sender: Electron.WebContents, ticket: import('./embedded-browser/contracts/capture-upload').CaptureStreamTicket) => Promise<unknown>
+  keepCaptureUploadQueued: (sender: Electron.WebContents, id: string) => boolean
+  sendCaptureUploadParts: (sender: Electron.WebContents, batch: import('./embedded-browser/contracts/capture-upload').CaptureUploadBatch) => Promise<unknown>
   cancelDownload: (sender: Electron.WebContents, downloadId: string) => Promise<boolean>
   setMemorySaver: (sender: Electron.WebContents, settings: unknown, visibleTabs: unknown) => void
   getPagePrivateBytes: (sender: Electron.WebContents, tabId: string) => Promise<number | null>
@@ -268,6 +273,8 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   workspaceRequest('embedded-browser:task:release-start', (event, tabId, requestId) => { handlers.takeTaskStart(event.sender, tabId, requestId) })
 
   workspaceRequest('embedded-browser:memory-saver:set', (event, settings, visible) => handlers.setMemorySaver(event.sender, settings, visible))
+  workspaceRequest('embedded-browser:transfer-buffer:recommended', () => recommendedTransferBufferMiB)
+  workspaceRequest('embedded-browser:transfer-buffer:set', (_event, limitMiB) => setBrowserTransferBufferMiB(limitMiB))
   tabRequest('embedded-browser:page-private-bytes', (event, tabId) => handlers.getPagePrivateBytes(event.sender, tabId))
   workspaceRequest('browser-media:list', event => handlers.media.list(event.sender))
   workspaceRequest('browser-media:command', (event, target, command) => handlers.media.command(event.sender, target, command))
@@ -508,6 +515,10 @@ export function registerEmbeddedBrowserMainIpcHandlers(handlers: EmbeddedBrowser
   ipcMain.handle('embedded-browser:download:list-active', event => (
     isWorkspaceOwner(event) ? handlers.listActiveDownloads(event.sender) : []
   ))
+  workspaceRequest('embedded-browser:download:stage-stream', (event, id: string) => handlers.stageCaptureStream(event.sender, id))
+  workspaceRequest('embedded-browser:download:stream-part', (event, ticket) => handlers.sendCaptureStreamPart(event.sender, ticket))
+  workspaceRequest('embedded-browser:download:upload-queued', (event, id: string) => handlers.keepCaptureUploadQueued(event.sender, id))
+  workspaceRequest('embedded-browser:download:upload-parts', (event, batch) => handlers.sendCaptureUploadParts(event.sender, batch))
   ipcMain.handle('embedded-browser:download:cancel', (event, downloadId: string) => (
     isWorkspaceOwner(event) && typeof downloadId === 'string' && downloadId.length > 0 && downloadId.length <= 200
       ? handlers.cancelDownload(event.sender, downloadId) : false

@@ -22,6 +22,7 @@ vi.mock('electron', () => ({
 }))
 
 import { registerEmbeddedBrowserMainIpcHandlers } from './embeddedBrowserMainIpc'
+import { getBrowserTransferBufferBytes, onBrowserTransferBufferChange } from './embedded-browser/processing/transfer-buffer-policy'
 
 const sender = { mainFrame: {} }
 const ownerEvent = { sender, senderFrame: sender.mainFrame }
@@ -31,6 +32,38 @@ describe('EmbeddedBrowser main IPC', () => {
   beforeEach(() => {
     electronMock.handle.mockClear()
     electronMock.handlers.clear()
+  })
+
+  it('only accepts capture upload tickets from a workspace main frame', async () => {
+    const sendCaptureStreamPart = vi.fn(async () => ({ stage: true }))
+    const stageCaptureStream = vi.fn(() => true)
+    const keepCaptureUploadQueued = vi.fn(() => true)
+    const sendCaptureUploadParts = vi.fn(async () => [])
+    registerEmbeddedBrowserMainIpcHandlers({
+      ...access, sendCaptureUploadParts, keepCaptureUploadQueued, sendCaptureStreamPart, stageCaptureStream,
+    } as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const send = electronMock.handlers.get('embedded-browser:download:upload-parts')!
+    const guest = { mainFrame: {} }
+    const batch = { downloadId: 'capture-1', uploadId: 'up', parts: [] }
+    expect(() => send({ sender, senderFrame: {} }, batch)).toThrow()
+    expect(() => send({ sender: guest, senderFrame: guest.mainFrame }, batch)).toThrow()
+    await expect(send(ownerEvent, batch)).resolves.toEqual([])
+    expect(sendCaptureUploadParts).toHaveBeenCalledOnce()
+    expect(sendCaptureUploadParts).toHaveBeenCalledWith(sender, batch)
+    const renew = electronMock.handlers.get('embedded-browser:download:upload-queued')!
+    expect(() => renew({ sender, senderFrame: {} }, batch.downloadId)).toThrow()
+    expect(() => renew({ sender: guest, senderFrame: guest.mainFrame }, batch.downloadId)).toThrow()
+    expect(renew(ownerEvent, batch.downloadId)).toBe(true)
+    expect(keepCaptureUploadQueued).toHaveBeenCalledOnce()
+    expect(keepCaptureUploadQueued).toHaveBeenCalledWith(sender, batch.downloadId)
+    for (const key of ['stage-stream', 'stream-part']) {
+      const call = electronMock.handlers.get('embedded-browser:download:' + key)!
+      expect(() => call({ sender, senderFrame: {} }, batch)).toThrow()
+      expect(() => call({ sender: guest, senderFrame: guest.mainFrame }, batch)).toThrow()
+      await call(ownerEvent, key === 'stage-stream' ? batch.downloadId : batch)
+    }
+    expect(sendCaptureStreamPart).toHaveBeenCalledWith(sender, batch)
+    expect(stageCaptureStream).toHaveBeenCalledWith(sender, batch.downloadId)
   })
 
   it('only accepts memory policy and visible tab ids from the workspace main frame', () => {
@@ -46,6 +79,35 @@ describe('EmbeddedBrowser main IPC', () => {
     expect(setMemorySaver).not.toHaveBeenCalled()
     configure(ownerEvent, policy, ['visible'])
     expect(setMemorySaver).toHaveBeenCalledWith(sender, policy, ['visible'])
+  })
+
+  it('limits buffer updates to workspace frames and notifies pending transfers only on capacity changes', () => {
+    registerEmbeddedBrowserMainIpcHandlers(access as unknown as Parameters<typeof registerEmbeddedBrowserMainIpcHandlers>[0])
+    const set = electronMock.handlers.get('embedded-browser:transfer-buffer:set')!
+    const read = electronMock.handlers.get('embedded-browser:transfer-buffer:recommended')!
+    const guest = { mainFrame: {} }
+    expect(() => read({ sender, senderFrame: {} })).toThrow()
+    expect(() => set({ sender: guest, senderFrame: guest.mainFrame }, 128)).toThrow()
+    expect(() => set({ sender, senderFrame: {} }, 128)).toThrow()
+    const recommended = read(ownerEvent)
+    const custom = recommended === 512 ? 64 : 512
+    const changed = vi.fn()
+    const unsubscribe = onBrowserTransferBufferChange(changed)
+    try {
+      set(ownerEvent, custom)
+      set(ownerEvent, custom)
+      for (const bad of [0, 80.5, 96.1, 65, 528, undefined, '512', {}, Infinity, NaN]) {
+        expect(() => set(ownerEvent, bad)).toThrow('INVALID_TRANSFER_BUFFER_LIMIT')
+      }
+      expect(changed).toHaveBeenCalledTimes(1)
+      expect(getBrowserTransferBufferBytes()).toBe(custom * 1024 ** 2)
+      expect(read(ownerEvent)).toBe(recommended)
+    } finally {
+      unsubscribe()
+      set(ownerEvent, null)
+    }
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(getBrowserTransferBufferBytes()).toBe(Number(recommended) * 1024 ** 2)
   })
 
   it('reads page memory only for a trusted workspace main frame and its own tab', async () => {

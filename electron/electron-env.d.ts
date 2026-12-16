@@ -577,9 +577,15 @@ interface Window {
     onOpenWebUrl: (listener: (payload: { url: string }) => void) => () => void;
     onPageTab: (listener: (event: import('../src/shared/browser-page-tab').BrowserPageTabEvent) => void) => () => void;
     setMemorySaver: (settings: import('../src/shared/tab-memory-saver').BrowserMemorySaverSettings, visibleTabs: string[]) => Promise<void>;
+    getRecommendedTransferBufferMiB: () => Promise<number>;
+    setTransferBufferMiB: (limitMiB: number | null) => Promise<void>;
     getPagePrivateBytes: (tabId: string) => Promise<number | null>;
     activateTab: (tabId: string | null, host?: BrowserWorkspaceHost) => Promise<void>;
     acknowledgeDownloadHandoff: (downloadId: string) => Promise<boolean>;
+    stageCaptureStream: (id: string) => Promise<boolean>;
+    sendCaptureStreamPart: (ticket: import('./service/embedded-browser/contracts/capture-upload').CaptureStreamTicket) => Promise<import('./service/embedded-browser/contracts/capture-upload').CaptureStreamReply>;
+    keepCaptureUploadQueued: (id: string) => Promise<boolean>;
+    sendCaptureUploadParts: (batch: import('./service/embedded-browser/contracts/capture-upload').CaptureUploadBatch) => Promise<import('./service/embedded-browser/contracts/capture-upload').CapturePartReceipt[]>;
     cancelDownload: (downloadId: string) => Promise<boolean>;
     listActiveDownloads: () => Promise<import('./service/embedded-browser/processing/native-download-session').NativeDownloadSessionPayload[]>;
     cleanupDownloadFile: (tempPath: string) => Promise<boolean>;
@@ -770,6 +776,7 @@ interface Window {
       useSystemSaveDialog?: boolean;
     }) => Promise<EmbeddedBrowserCapturedResourceMergeResponse>;
     downloadCapturedResource: (tabId: string, payload: {
+      allowStream?: boolean;
       captureSave?: import('./service/embeddedBrowserMainTypes').CapturedResourceSaveRequest;
       outputDirectoryPath?: string;
       resourceId: string;
