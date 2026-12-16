@@ -105,7 +105,10 @@ async function expectDashOutput(outputPath: string) {
 }
 
 describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real DASH output', () => {
-  it('dash.real-ffmpeg-ffprobe-output', async () => {
+  it.each([
+    ['dash.real-ffmpeg-ffprobe-output', false],
+    ['dash.real-ffmpeg-ffprobe-range-output', true],
+  ] as const)('%s', async (_name, ranged) => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-dash-real-output-test-'))
     const sourceMpdPath = path.join(directory, 'source.mpd')
     const outputPath = path.join(directory, 'output.mp4')
@@ -155,9 +158,16 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real DASH output',
       })
       expect(generateResult.status, generateResult.stderr).toBe(0)
 
-      const fetchAsset = async (url: string) => {
-        const assetPath = path.join(directory, path.basename(new URL(url).pathname))
-        return new Response(await readFile(assetPath), { status: 200 })
+      const assetPath = (url: string) => path.join(directory, path.basename(new URL(url).pathname))
+      const fetchAsset = async (url: string, init?: RequestInit) => {
+        const bytes = await readFile(assetPath(url))
+        if (!ranged) return new Response(bytes, { status: 200 })
+        const range = `0-${bytes.length - 1}`
+        expect(new Headers(init?.headers).get('range')).toBe(`bytes=${range}`)
+        return new Response(bytes, {
+          status: 206,
+          headers: { 'Content-Range': `bytes ${range}/${bytes.length}` },
+        })
       }
       const plan = await loadDashLiveSnapshot({
         fetch: async (url) => {
@@ -170,6 +180,17 @@ describe.skipIf(!ffmpegPath || !ffprobePath)('EmbeddedBrowser real DASH output',
       const audio = plan.representations.find(item => item.contentType === 'audio')
       expect(video?.segments.length).toBeGreaterThan(0)
       expect(audio?.segments.length).toBeGreaterThan(0)
+
+      if (ranged) {
+        const fullRange = async (url: string) => {
+          const { size } = await stat(assetPath(url))
+          return { length: size, offset: 0, raw: `0-${size - 1}` }
+        }
+        for (const track of [video!, audio!]) {
+          track.initializationRange = await fullRange(track.initializationUrl!)
+          for (const segment of track.segments) segment.byteRange = await fullRange(segment.url)
+        }
+      }
 
       const result = await new DashTaskExecutor({
         fetch: fetchAsset,

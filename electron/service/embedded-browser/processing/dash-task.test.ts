@@ -51,6 +51,13 @@ function createSidxBytes() {
   return bytes
 }
 
+function rangeResponse(start: number, bytes: number[]) {
+  return new Response(new Uint8Array(bytes), {
+    headers: { 'Content-Range': `bytes ${start}-${start + bytes.length - 1}/*` },
+    status: 206,
+  })
+}
+
 describe('DASH task executor', () => {
   it('dash.download-merge-cancel', async () => {
     const workDirectoryPath = await mkdtemp(path.join(os.tmpdir(), 'omniflow-dash-test-'))
@@ -215,7 +222,7 @@ describe('DASH task executor', () => {
           const range = new Headers(init?.headers).get('Range') || undefined
           calls.push({ range, url })
           if (range === 'bytes=0-55') return new Response(sidx)
-          return new Response(new Uint8Array([range === 'bytes=56-59' ? 2 : 3]))
+          return range === 'bytes=56-59' ? rangeResponse(56, [2, 2, 2, 2]) : rangeResponse(60, [3, 3, 3, 3, 3])
         },
         mergeTracks: async ({ outputPath: targetPath, video: track }) => {
           await writeFile(targetPath, track ? await readFile(track.path) : Buffer.alloc(0))
@@ -226,7 +233,7 @@ describe('DASH task executor', () => {
         selectedVideoRepresentation: video,
       })
       await executor.run()
-      expect(await readFile(outputPath)).toEqual(Buffer.from([2, 3]))
+      expect(await readFile(outputPath)).toEqual(Buffer.from([2, 2, 2, 2, 3, 3, 3, 3, 3]))
       expect(calls).toEqual([
         { range: 'bytes=0-55', url: 'https://cdn.example/video.mp4' },
         { range: 'bytes=56-59', url: 'https://cdn.example/video.mp4' },
@@ -283,8 +290,8 @@ describe('DASH task executor', () => {
           if (range === `bytes=${topSidx.byteLength}-${topSidx.byteLength + nestedSidx.byteLength - 1}`) {
             return new Response(nestedSidx)
           }
-          if (range === 'bytes=100-102') return new Response(new Uint8Array([7, 8, 9]))
-          if (range === 'bytes=103-104') return new Response(new Uint8Array([10, 11]))
+          if (range === 'bytes=100-102') return rangeResponse(100, [7, 8, 9])
+          if (range === 'bytes=103-104') return rangeResponse(103, [10, 11])
           throw new Error(`unexpected range ${range}`)
         },
         mergeTracks: async ({ outputPath: targetPath, video: track }) => {

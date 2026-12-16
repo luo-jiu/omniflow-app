@@ -27,8 +27,10 @@ import {
 import {
   EmbeddedBrowserFragmentDownloader,
   type EmbeddedBrowserDownloadFragment,
+  type EmbeddedBrowserFragmentBufferSink,
   type EmbeddedBrowserFragmentFetch,
 } from '../cat-catch-port/processing/transfer-engine'
+import { dashRangeFetch, planDashRangeTrack, writeDashRangeTrack } from './dash-range-track'
 
 export type DashTaskPlan = {
   durationSeconds?: number
@@ -259,35 +261,35 @@ async function expandSegmentBaseRepresentation(
 
 const DASH_FILE_COPY_CHUNK_BYTES = 1024 * 1024
 
-async function downloadFragmentsToPartFiles(
+type TrackDownloadOptions = {
+  fetch?: EmbeddedBrowserFragmentFetch
+  headers?: Record<string, string>
+  maxRetries: number
+  onFragmentWritten?: () => void
+  signal: AbortSignal
+  threadCount: number
+}
+
+async function downloadFragments(
   fragments: EmbeddedBrowserDownloadFragment[],
-  partDirectoryPath: string,
-  options: {
-    fetch?: EmbeddedBrowserFragmentFetch
-    headers?: Record<string, string>
-    maxRetries: number
-    onFragmentWritten?: () => void
-    signal: AbortSignal
-    threadCount: number
-  },
+  options: TrackDownloadOptions,
+  writeFragment: EmbeddedBrowserFragmentBufferSink,
 ) {
-  const partPaths = fragments.map((_fragment, index) => (
-    path.join(partDirectoryPath, `${String(index).padStart(8, '0')}.part`)
-  ))
+  const pendingWrites = new Set<Promise<void>>()
   let bytesReceived = 0
   let sinkError: Error | null = null
   const downloader = new EmbeddedBrowserFragmentDownloader({
     bufferSink: async (buffer, fragment, signal) => {
-      const partPath = partPaths[Number(fragment.index)]
-      if (!partPath) throw new Error(`DASH 分片 #${Number(fragment.index) + 1} 缺少暂存路径`)
+      const pending = Promise.resolve(writeFragment(buffer, fragment, signal))
+      pendingWrites.add(pending)
       try {
-        await writeFile(partPath, new Uint8Array(buffer), { signal })
-      } catch (error) {
-        await rm(partPath, { force: true }).catch(() => undefined)
-        throw error
+        await pending
+        throwIfAborted(signal)
+        bytesReceived += buffer.byteLength
+        options.onFragmentWritten?.()
+      } finally {
+        pendingWrites.delete(pending)
       }
-      bytesReceived += buffer.byteLength
-      options.onFragmentWritten?.()
     },
     fetch: options.fetch,
     fragments,
@@ -328,9 +330,11 @@ async function downloadFragmentsToPartFiles(
 
   try {
     await run
-    return { bytesReceived, partPaths }
+    return bytesReceived
   } finally {
     downloader.destroy()
+    // Abort is emitted before in-flight writes settle. Drain them before rollback or cleanup.
+    await Promise.allSettled(pendingWrites)
   }
 }
 
@@ -388,36 +392,50 @@ async function writePartFilesInOrder(
   }
 }
 
-async function downloadRepresentation(
-  representation: DashRepresentation,
+async function downloadTrack(
+  fragments: EmbeddedBrowserDownloadFragment[],
   outputPath: string,
-  options: {
-    fetch?: EmbeddedBrowserFragmentFetch
-    headers?: Record<string, string>
-    maxRetries: number
-    onFragmentsReady: (count: number) => void
-    onFragmentWritten: () => void
-    signal: AbortSignal
-    threadCount: number
-  },
+  append: boolean,
+  options: TrackDownloadOptions,
 ) {
-  const resolvedRepresentation = await expandSegmentBaseRepresentation(representation, options)
-  const fragments = createFragments(resolvedRepresentation)
   throwIfAborted(options.signal)
-  options.onFragmentsReady(fragments.length)
+  const plan = planDashRangeTrack(fragments)
+  if (plan) {
+    const rangeOptions = { ...options, fetch: dashRangeFetch(options.fetch) }
+    return writeDashRangeTrack(plan, outputPath, append, options.signal,
+      sink => downloadFragments(fragments, rangeOptions, sink))
+  }
+
   const partDirectoryPath = await mkdtemp(path.join(
     path.dirname(outputPath),
     `${path.basename(outputPath)}.parts-`,
   ))
   try {
-    const { partPaths } = await downloadFragmentsToPartFiles(fragments, partDirectoryPath, options)
-    await writePartFilesInOrder(partPaths, outputPath, {
-      append: false,
-      signal: options.signal,
+    const partPaths = fragments.map((_fragment, index) => (
+      path.join(partDirectoryPath, `${String(index).padStart(8, '0')}.part`)
+    ))
+    const bytesReceived = await downloadFragments(fragments, options, async (buffer, fragment, signal) => {
+      const partPath = partPaths[Number(fragment.index)]
+      if (!partPath) throw new Error(`DASH 分片 #${Number(fragment.index) + 1} 缺少暂存路径`)
+      await writeFile(partPath, new Uint8Array(buffer), { signal })
     })
+    await writePartFilesInOrder(partPaths, outputPath, { append, signal: options.signal })
+    return bytesReceived
   } finally {
     await rm(partDirectoryPath, { force: true, recursive: true }).catch(() => undefined)
   }
+}
+
+async function downloadRepresentation(
+  representation: DashRepresentation,
+  outputPath: string,
+  options: TrackDownloadOptions & { onFragmentsReady: (count: number) => void },
+) {
+  const resolvedRepresentation = await expandSegmentBaseRepresentation(representation, options)
+  const fragments = createFragments(resolvedRepresentation)
+  throwIfAborted(options.signal)
+  options.onFragmentsReady(fragments.length)
+  await downloadTrack(fragments, outputPath, false, options)
 }
 
 /** Append one live DASH representation delta to an existing local track. */
@@ -439,27 +457,14 @@ export async function appendDashRepresentationSegments(
     ? fragments.filter((_fragment, index) => index > 0 || !resolvedRepresentation.initializationUrl)
     : fragments
   if (!selectedFragments.length) return { bytesReceived: 0, fragments: 0 }
-  throwIfAborted(options.signal)
-  const partDirectoryPath = await mkdtemp(path.join(
-    path.dirname(outputPath),
-    `${path.basename(outputPath)}.parts-`,
-  ))
-  try {
-    const result = await downloadFragmentsToPartFiles(selectedFragments, partDirectoryPath, {
-      fetch: options.fetch,
-      headers: options.headers,
-      maxRetries: Math.max(0, Number(options.maxRetries ?? 2)),
-      signal: options.signal,
-      threadCount: Math.max(1, Number(options.threadCount || 8)),
-    })
-    await writePartFilesInOrder(result.partPaths, outputPath, {
-      append: true,
-      signal: options.signal,
-    })
-    return { bytesReceived: result.bytesReceived, fragments: selectedFragments.length }
-  } finally {
-    await rm(partDirectoryPath, { force: true, recursive: true }).catch(() => undefined)
-  }
+  const bytesReceived = await downloadTrack(selectedFragments, outputPath, true, {
+    fetch: options.fetch,
+    headers: options.headers,
+    maxRetries: Math.max(0, Number(options.maxRetries ?? 2)),
+    signal: options.signal,
+    threadCount: Math.max(1, Number(options.threadCount || 8)),
+  })
+  return { bytesReceived, fragments: selectedFragments.length }
 }
 
 function validateSelectedRepresentation(
@@ -518,6 +523,7 @@ export class DashTaskExecutor {
     validateSelectedRepresentation(plan, selectedAudioRepresentation, 'audio')
 
     const runController = new AbortController()
+    if (this.options.signal) throwIfAborted(this.options.signal)
     this.abortController = runController
     const forwardAbort = () => runController.abort()
     this.options.signal?.addEventListener('abort', forwardAbort, { once: true })

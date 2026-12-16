@@ -5,6 +5,7 @@ import { discoverFfprobe } from '../../ffmpegRuntime'
 import type { CapturedResourceAccessService } from '../integrations/captured-resource-access'
 import type { StagedOutputLeaseStore } from './staged-output-lease'
 import type { StreamingTransfer } from './streaming-transfer'
+import { byteRange } from './http-byte-range'
 
 type TrackSelection = { audioId: string; videoId: string } | { networkTrackIds: readonly [string, string] }
 
@@ -32,9 +33,8 @@ async function identifyM4sTrack(ffprobe: string, filePath: string, signal: Abort
 /** A partial object can look like a playable, shortened movie to FFmpeg. */
 async function completeTrackLength(response: Response) {
   if (response.status !== 206) return undefined
-  const range = /^bytes\s+0-(\d+)\/(\d+)$/i.exec(response.headers.get('content-range')?.trim() || '')
-  const total = Number(range?.[2])
-  if (range && Number.isSafeInteger(total) && total > 0 && Number(range[1]) === total - 1) return total
+  const range = byteRange(response)
+  if (range && range.start === 0 && range.end + 1 === range.total) return range.total
   await response.body?.cancel().catch(() => undefined)
   throw new Error('NETWORK_TRACK_INCOMPLETE')
 }
