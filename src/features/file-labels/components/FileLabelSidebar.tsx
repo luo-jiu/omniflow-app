@@ -1,10 +1,10 @@
 import { useI18n } from '@/shared/i18n/react';
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
-import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core';
+import { DndContext, PointerSensor, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import styled from 'styled-components';
-import { focusVisibleStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { DIRECTORY_SECTION_FONT_SIZE, DirectorySectionBody, DirectorySectionHeading } from '@/features/file-explorer/components/directory-tree/DirectorySection';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
@@ -24,12 +24,21 @@ const LabelList = styled.div`
   min-width: 0;
   > * { flex-shrink: 0; }
 
-  &[hidden] { display: none; }
+  &:has(> [data-label-dragging]) {
+    cursor: grabbing;
+    /* Keep hit testing on the stationary list while rows slide past the pointer. */
+    > button { pointer-events: none; }
+
+    /* The fixed divider sits above displaced rows and below the dragged label. */
+    > button[aria-expanded] {
+      z-index: 1;
+      background: var(--sidebar-solid-bg, var(--app-bg-sidebar));
+    }
+  }
 `;
 
 const LabelButton = styled.button`
-  ${selectableItemStyles}
-  ${focusVisibleStyles}
+  &:not([data-label-dragging]) { ${selectableItemStyles} }
   display: flex;
   align-items: center;
   gap: 6px;
@@ -46,10 +55,9 @@ const LabelButton = styled.button`
 
   &[data-label-dragging='true'] {
     position: relative;
-    z-index: 1;
+    z-index: 2;
     background: var(--app-bg-popover);
     box-shadow: var(--app-shadow);
-    cursor: grabbing;
   }
 
   .label-name {
@@ -93,7 +101,7 @@ function SortableLabel({ label, selected, onSelect, onMenu, onMove }: {
       data-selected={selected}
       data-label-dragging={isDragging || undefined}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      onPointerDown={event => listeners?.onPointerDown?.(event)}
+      {...listeners}
       onClick={onSelect}
       onContextMenu={onMenu}
       onKeyDown={event => {
@@ -162,17 +170,33 @@ export function FileLabelSidebar({ libraryId, labels, activeLabelId, onSelect, o
     ]);
   };
 
-  const findVisibleDropTarget: CollisionDetection = args => {
+  const findVisibleDropTarget: CollisionDetection = ({ active, droppableRects, pointerCoordinates: point }) => {
     const list = listRef.current;
-    const point = args.pointerCoordinates;
     if (!list || !point || !list.contains(list.ownerDocument.elementFromPoint(point.x, point.y))) return [];
-    return pointerWithin(args);
+
+    // Split gaps (including “All Labels”) between the two original row positions.
+    // A missing target would reset every sortable transform for a frame.
+    let previousId: FileLabelOrderKey | undefined;
+    let previousBottom = 0;
+    for (const id of visibleKeys) {
+      const rect = droppableRects.get(id);
+      if (!rect) continue;
+      const bottom = rect.bottom;
+      if (point.y <= bottom) {
+        if (previousId !== undefined && point.y <= (previousBottom + rect.top) / 2) return [{ id: previousId }];
+        return [{ id }];
+      }
+      previousId = id;
+      previousBottom = bottom;
+    }
+    // The collapsed list ends with a toggle, not another drop slot.
+    return [{ id: active.id }];
   };
 
   function dropLabel({ active, over }: DragEndEvent) {
     const source = visibleKeys.find(key => key === active.id);
     const target = visibleKeys.find(key => key === over?.id);
-    if (source !== undefined && target !== undefined) onReorder(source, target);
+    if (source !== undefined && target !== undefined && source !== target) onReorder(source, target);
   }
 
   const rows = visibleLabels.map((label, index) => {
