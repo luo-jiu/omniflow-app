@@ -1,5 +1,6 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import type { ViewerMenuItem } from '@/components/ui/context-menu/viewer-context-menu';
 import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '@/contexts/library-workspace-controls.context';
 import type { ArchiveCardDTO, ArchiveCardsPageResult } from '@/features/file-explorer/services/file.api';
@@ -292,7 +293,7 @@ it('plays one card in place, ignores an older source request and only seeks in d
   fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(31, 1, 900), clip(32, 2)]));
   let resolveFirstLink!: (url: string) => void;
   getFileLink.mockReturnValueOnce(new Promise<string>(resolve => { resolveFirstLink = resolve; }));
-  const video = { currentTime: 0, duration: 200, pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn() };
+  const video = { currentTime: 0, duration: 45300, pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn() };
   await renderArchive(undefined, video);
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
@@ -317,9 +318,11 @@ it('plays one card in place, ignores an older source request and only seeks in d
   expect(seekControls()).toHaveLength(1);
   expect(viewer.root.findAllByType('progress')).toHaveLength(0);
   const previewCover = viewer.root.findAllByProps({ className: 'card-cover' })[1];
-  expect(previewCover.findByProps({ 'aria-label': '预览进度' })).toBe(seekControls()[0]);
-  act(() => seekControls()[0].props.onChange({ currentTarget: { valueAsNumber: 108 } }));
-  expect(video.currentTime).toBe(108);
+  expect(previewCover.findByProps({ className: 'card-summary' }).props.children).toBe('12:35:00');
+  expect(previewCover.findByType(AdjustmentSlider).props).toMatchObject({ min: 0, max: video.duration, step: 0.1 });
+  act(() => seekControls()[0].props.onChange({ currentTarget: { valueAsNumber: 108.5 } }));
+  expect(video.currentTime).toBe(108.5);
+  expect(seekControls()[0].props).toMatchObject({ value: 108.5, 'aria-valuetext': '108 秒' });
 
   await click('封面图标');
   expect(inlineMedia()).toHaveLength(0);

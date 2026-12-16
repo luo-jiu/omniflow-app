@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { API_CONFIG } from '@/config/api';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
+import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { subscribeLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
+import { useLiveI18n } from '@/shared/i18n/react';
 
 interface VideoArchiveInlinePreviewProps {
   accountScope: string | null;
@@ -20,6 +23,8 @@ interface VideoArchiveInlinePreviewProps {
 export function VideoArchiveInlinePreview({
   accountScope, libraryId, cardId, mediaNodeId, title, active, seekEnabled, onChange,
 }: VideoArchiveInlinePreviewProps) {
+  const { t, translate } = useLiveI18n();
+  const layoutWindow = useViewerLayoutWindow();
   const controls = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement | null>(null);
   const [url, setUrl] = useState<string | null>(null);
@@ -45,8 +50,8 @@ export function VideoArchiveInlinePreview({
 
   const fail = useCallback(() => {
     close();
-    Toast.error('视频预览播放失败，可点击重试');
-  }, [close]);
+    Toast.error(translate('archive.video.previewFailed'));
+  }, [close, translate]);
 
   useEffect(() => {
     if (!active) {
@@ -59,7 +64,9 @@ export function VideoArchiveInlinePreview({
     }
     let current = true;
     const backendScope = API_CONFIG.BASE_URL;
-    if (document.hidden) {
+    const doc = layoutWindow.document;
+    const owner = doc.defaultView ?? window;
+    if (doc.hidden) {
       close();
       return;
     }
@@ -67,12 +74,12 @@ export function VideoArchiveInlinePreview({
       current = false;
       close();
     };
-    const onVisibilityChange = () => { if (document.hidden) stop(); };
-    window.addEventListener('blur', stop);
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    const onVisibilityChange = () => { if (doc.hidden) stop(); };
+    owner.addEventListener('blur', stop);
+    doc.addEventListener('visibilitychange', onVisibilityChange);
     const cover = controls.current?.parentElement;
-    const observer = cover && typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver(entries => {
+    const observer = cover && typeof layoutWindow.IntersectionObserver !== 'undefined'
+      ? new layoutWindow.IntersectionObserver(entries => {
         if (current && entries.some(entry => !entry.isIntersecting)) stop();
       })
       : null;
@@ -90,10 +97,13 @@ export function VideoArchiveInlinePreview({
       current = false;
       observer?.disconnect();
       unsubscribe();
-      window.removeEventListener('blur', stop);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      owner.removeEventListener('blur', stop);
+      doc.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [accountScope, active, close, fail, libraryId, mediaNodeId]);
+  }, [accountScope, active, close, fail, layoutWindow, libraryId, mediaNodeId]);
+
+  const playLabel = active && playing ? 'archive.video.pausePreview'
+    : active && !url ? 'archive.video.cancelPreview' : 'archive.video.playPreview';
 
   return (
     <>
@@ -144,7 +154,7 @@ export function VideoArchiveInlinePreview({
         <button
           type="button"
           className="card-play"
-          aria-label={active && playing ? `暂停预览 ${title}` : active && !url ? `取消预览 ${title}` : `播放预览 ${title}`}
+          aria-label={t(playLabel, { name: title })}
           aria-busy={active && !url}
           onClick={event => {
             if (event.detail > 1) return;
@@ -167,11 +177,10 @@ export function VideoArchiveInlinePreview({
             : <OutlineIcon name={active && playing ? 'pause' : 'play'} variant="rounded" inheritColor />}
         </button>
         {active && hasFrame && seekEnabled && duration > 0 && (
-          <input
+          <AdjustmentSlider
             className="card-inline-seek"
-            type="range"
-            aria-label="预览进度"
-            aria-valuetext={`${Math.floor(position)} 秒`}
+            aria-label={t('archive.video.previewProgress')}
+            aria-valuetext={t('archive.video.previewPosition', { seconds: Math.floor(position) })}
             min={0}
             max={duration}
             step={0.1}

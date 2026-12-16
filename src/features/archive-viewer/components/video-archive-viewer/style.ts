@@ -147,14 +147,34 @@ export const VideoArchiveViewerWrapper = styled.div`
     outline-offset: -3px;
   }
 
-  .card-inline-seek {
-    position: absolute;
-    inset: auto 57px 5px 8px;
-    inline-size: calc(100% - 65px);
-    block-size: 20px;
-    margin: 0;
-    accent-color: var(--app-accent);
-    cursor: pointer;
+  .card-cover:has(.card-inline-seek) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-content: end;
+    align-items: center;
+    column-gap: 8px;
+    box-sizing: border-box;
+    padding: 0 7px 4px 8px;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: auto 0 0;
+      height: 48px;
+      background: linear-gradient(transparent, rgb(0 0 0 / 76%) 70%, rgb(0 0 0 / 82%));
+      pointer-events: none;
+    }
+
+    .card-inline-controls {
+      z-index: 1;
+      --adjustment-fill: color-mix(in srgb, var(--app-accent) 50%, white);
+      --adjustment-track: rgb(255 255 255 / 28%);
+    }
+
+    .card-summary {
+      position: static;
+      z-index: 1;
+    }
   }
 
   .card-meta {
