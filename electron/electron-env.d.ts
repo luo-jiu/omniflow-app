@@ -228,19 +228,8 @@ interface Window {
       truncated: boolean;
     }>;
     fetchBinaryAbort: (requestId: string) => Promise<boolean>;
-    uploadPresignedPut: (args: {
-      uploadId: string;
-      partNumber: number;
-      presignedUrl: string;
-      filePath: string;
-      byteOffset: number;
-      byteLength: number;
-      contentType?: string;
-    }) => Promise<{
-      status: number;
-      etag: string;
-      body: string;
-    }>;
+    uploadPresignedPut: (args: import('../src/shared/upload-parts').PresignedFilePart) =>
+      Promise<import('../src/shared/upload-parts').PresignedFileReceipt>;
     uploadAbort: (uploadId: string) => Promise<boolean>;
     uploadFormData: (
       url: string,

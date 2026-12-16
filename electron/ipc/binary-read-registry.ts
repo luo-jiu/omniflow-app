@@ -1,11 +1,9 @@
-import type { BrowserWindow, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron';
+import type { IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron';
 import { MAX_CANCELLABLE_BINARY_READS } from '../../src/shared/binary-fetch';
 import { onWorkspaceDocumentRelease } from '../service/workspaceLibraryRoute';
 
-export interface BinaryReadWorkspace {
-  getMainWindow: (sender: WebContents) => BrowserWindow | null;
-  appDocumentUrl: string;
-}
+import { trustedWorkspaceFrame, type IpcWorkspace } from './workspace-frame';
+export type BinaryReadWorkspace = IpcWorkspace;
 
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Pending = { frame: WebFrameMain; cancel: () => void };
@@ -14,16 +12,8 @@ export function createBinaryReadRegistry(workspace?: BinaryReadWorkspace) {
   const owners = new WeakMap<WebContents, { pending: Map<string, Pending>; detach: () => void }>();
 
   function trustedFrame(event: IpcMainInvokeEvent, id: string) {
-    if (!workspace || typeof id !== 'string' || !REQUEST_ID.test(id)) return null;
-    try {
-      const owner = workspace.getMainWindow(event.sender);
-      const frame = event.senderFrame;
-      if (!owner || owner.isDestroyed() || owner.webContents !== event.sender || event.sender.isDestroyed()
-        || !frame || frame.detached || frame.isDestroyed() || frame !== event.sender.mainFrame) return null;
-      const url = new URL(frame.url);
-      url.hash = '';
-      return url.href === new URL(workspace.appDocumentUrl).href ? frame : null;
-    } catch { return null; }
+    if (typeof id !== 'string' || !REQUEST_ID.test(id)) return null;
+    return trustedWorkspaceFrame(workspace, event);
   }
 
   return {

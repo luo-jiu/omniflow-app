@@ -1,3 +1,4 @@
+import { registerFileUploads } from './file-upload';
 import { app, net } from 'electron';
 import { createHttpFaultInjector } from '../service/http-fault';
 import fs from 'node:fs';
@@ -51,58 +52,7 @@ function buildFileContentDisposition(fileName: string): string {
 
 export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: ReturnType<typeof registerLibraryAccessLockIpc>, workspace?: BinaryReadWorkspace) {
   const consumeHttpFault = createHttpFaultInjector(!app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL), process.env.OMNIFLOW_HTTP_FAULT || '');
-  type PresignedPutRuntime = {
-    uploadId: string;
-    partNumber: number;
-    request: ClientRequest;
-    fileStream: fs.ReadStream;
-    sender: Electron.WebContents;
-    totalBytes: number;
-    uploadedBytes: number;
-    startedAt: number;
-    lastProgressAt: number;
-    aborted: boolean;
-  };
-
-  // 同一 uploadId 下的多个 part 共享 runtime 列表，abort 时统一杀掉所有 in-flight part 请求。
-  const activeUploads = new Map<string, Set<PresignedPutRuntime>>();
-
-  const registerRuntime = (runtime: PresignedPutRuntime) => {
-    let bucket = activeUploads.get(runtime.uploadId);
-    if (!bucket) {
-      bucket = new Set();
-      activeUploads.set(runtime.uploadId, bucket);
-    }
-    bucket.add(runtime);
-  };
-
-  const unregisterRuntime = (runtime: PresignedPutRuntime) => {
-    const bucket = activeUploads.get(runtime.uploadId);
-    if (!bucket) return;
-    bucket.delete(runtime);
-    if (bucket.size === 0) activeUploads.delete(runtime.uploadId);
-  };
-
-  const sendUploadProgress = (runtime: PresignedPutRuntime, force = false) => {
-    const now = Date.now();
-    if (!force && now - runtime.lastProgressAt < 80) return;
-    runtime.lastProgressAt = now;
-
-    const elapsedMs = Math.max(now - runtime.startedAt, 1);
-    const speedBps = Math.floor((runtime.uploadedBytes * 1000) / elapsedMs);
-    const percentage = runtime.totalBytes > 0
-      ? Math.min((runtime.uploadedBytes / runtime.totalBytes) * 100, 100)
-      : 0;
-
-    runtime.sender.send('http:upload:progress', {
-      uploadId: runtime.uploadId,
-      partNumber: runtime.partNumber,
-      uploadedBytes: runtime.uploadedBytes,
-      totalBytes: runtime.totalBytes,
-      percentage,
-      speedBps,
-    });
-  };
+  registerFileUploads(ipcMain, workspace);
 
   ipcMain.handle("http:fetch", async (event, url: string, options: any = {}) => {
     runtimeLogger.debug("http:fetch start");
@@ -112,6 +62,7 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       headerNames: Object.keys(options.headers || {}),
       hasBody: Boolean(options.body),
     });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     return new Promise((resolve, reject) => {
       const unlockHeader = libraryAccess?.headerFor(event, url, options.headers, options.body);
       const request = net.request({ url, method: options.method || "GET", ...(unlockHeader && { redirect: 'error' }) });
@@ -125,6 +76,8 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       let body = "";
       const decoder = new StringDecoder('utf8');
       request.on("response", (response) => {
+        response.on('error', reject);
+        response.on('aborted', () => reject(new Error('ERR_CONNECTION_ABORTED')));
         if (unlockHeader) libraryAccess?.observeStatus(response.statusCode, unlockHeader[1]);
         runtimeLogger.debug("http:fetch response");
         runtimeLogger.debug("http:fetch status:", response.statusCode);
@@ -154,11 +107,17 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
         });
       });
       request.on("error", reject);
+      if (Number.isSafeInteger(options.timeoutMs) && options.timeoutMs > 0 && options.timeoutMs <= 2_147_483_647) {
+        timeout = setTimeout(() => {
+          reject(new Error('ERR_TIMED_OUT'));
+          try { request.abort(); } catch { /* already closed */ }
+        }, options.timeoutMs);
+      }
       if (options.body) {
         request.write(options.body);
       }
       request.end();
-    }).catch(reportFetchFailure);
+    }).finally(() => clearTimeout(timeout)).catch(reportFetchFailure);
   });
 
   const binaryReads = createBinaryReadRegistry(workspace);
@@ -383,183 +342,6 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
       });
 
       fileStream.pipe(request, { end: false });
-    });
-  });
-
-  // 取消整个 upload 会话：杀掉所有还在飞的 part 请求。usecase 层再自行调 /upload/:id DELETE 收尾 MinIO + session 行。
-  ipcMain.handle("http:upload:abort", async (_event, uploadId: string) => {
-    const bucket = activeUploads.get(uploadId);
-    if (!bucket || bucket.size === 0) return false;
-
-    for (const runtime of bucket) {
-      runtime.aborted = true;
-      try {
-        runtime.fileStream.destroy(new Error('UPLOAD_ABORTED'));
-      } catch {
-        // ignore
-      }
-      try {
-        runtime.request.destroy(new Error('UPLOAD_ABORTED'));
-      } catch {
-        // ignore
-      }
-    }
-    activeUploads.delete(uploadId);
-    return true;
-  });
-
-  // 直传 MinIO：对 presigned PUT URL 流式 PUT 单个 part 的字节区间。返回 {status, etag, body}。
-  ipcMain.handle("http:upload:presigned-put", async (
-    event,
-    args: {
-      uploadId: string;
-      partNumber: number;
-      presignedUrl: string;
-      filePath: string;
-      byteOffset: number;
-      byteLength: number;
-      contentType?: string;
-    },
-  ) => {
-    const { uploadId, partNumber, presignedUrl, filePath, byteOffset, byteLength, contentType } = args;
-
-    if (!uploadId || !presignedUrl || !filePath) {
-      throw new Error('uploadId / presignedUrl / filePath 必填');
-    }
-    if (!Number.isFinite(partNumber) || partNumber < 1) {
-      throw new Error(`非法 partNumber: ${partNumber}`);
-    }
-    if (!Number.isFinite(byteOffset) || byteOffset < 0) {
-      throw new Error(`非法 byteOffset: ${byteOffset}`);
-    }
-    if (!Number.isFinite(byteLength) || byteLength <= 0) {
-      throw new Error(`非法 byteLength: ${byteLength}`);
-    }
-
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(filePath);
-    } catch (error) {
-      throw new Error(`读取上传文件失败: ${filePath} (${String(error)})`);
-    }
-    if (!stat.isFile()) {
-      throw new Error(`上传目标不是文件: ${filePath}`);
-    }
-    if (byteOffset + byteLength > stat.size) {
-      throw new Error(`分片越界: offset=${byteOffset}, length=${byteLength}, fileSize=${stat.size}`);
-    }
-
-    return new Promise((resolve, reject) => {
-      const parsedUrl = new URL(presignedUrl);
-      const transport = parsedUrl.protocol === 'https:' ? https : http;
-
-      const headers: Record<string, string> = {
-        'Content-Length': String(byteLength),
-      };
-      if (contentType) {
-        headers['Content-Type'] = contentType;
-      }
-
-      const request = transport.request({
-        protocol: parsedUrl.protocol,
-        hostname: parsedUrl.hostname,
-        port: parsedUrl.port ? Number(parsedUrl.port) : undefined,
-        path: `${parsedUrl.pathname}${parsedUrl.search}`,
-        method: 'PUT',
-        headers,
-      });
-
-      const fileStream = fs.createReadStream(filePath, {
-        start: byteOffset,
-        end: byteOffset + byteLength - 1,
-        highWaterMark: 1024 * 1024,
-      });
-
-      const runtime: PresignedPutRuntime = {
-        uploadId,
-        partNumber,
-        request,
-        fileStream,
-        sender: event.sender,
-        totalBytes: byteLength,
-        uploadedBytes: 0,
-        startedAt: Date.now(),
-        lastProgressAt: 0,
-        aborted: false,
-      };
-      registerRuntime(runtime);
-
-      let settled = false;
-      const safeResolve = (payload: unknown) => {
-        if (settled) return;
-        settled = true;
-        unregisterRuntime(runtime);
-        resolve(payload);
-      };
-      const safeReject = (error: unknown) => {
-        if (settled) return;
-        settled = true;
-        unregisterRuntime(runtime);
-        reject(error);
-      };
-
-      let responseBody = '';
-      request.on('response', (response: IncomingMessage) => {
-        response.on('data', (chunk: Buffer) => {
-          responseBody += chunk.toString();
-        });
-        response.on('end', () => {
-          const status = response.statusCode || 0;
-          // S3 协议 ETag 在响应头返回，去引号；single 模式有时 body 也会返回 XML，忽略即可。
-          const rawEtag = (response.headers.etag || response.headers.ETag || '') as string;
-          const etag = String(rawEtag).replace(/^"+|"+$/g, '');
-
-          if (status >= 400) {
-            safeReject(new Error(`分片上传失败: HTTP ${status} ${responseBody.slice(0, 200)}`));
-            return;
-          }
-
-          // 强制最终 progress=100% 让 renderer 合并字节计数收敛。
-          runtime.uploadedBytes = runtime.totalBytes;
-          sendUploadProgress(runtime, true);
-
-          safeResolve({ status, etag, body: responseBody });
-        });
-      });
-
-      request.on('error', (err: Error) => {
-        if (runtime.aborted) {
-          safeReject(new Error('UPLOAD_ABORTED'));
-          return;
-        }
-        try {
-          fileStream.destroy(err);
-        } catch {
-          // ignore
-        }
-        safeReject(err);
-      });
-
-      fileStream.on('data', (chunk) => {
-        if (runtime.aborted) return;
-        runtime.uploadedBytes += chunk.length;
-        sendUploadProgress(runtime);
-      });
-
-      fileStream.on('error', (err) => {
-        if (runtime.aborted) {
-          safeReject(new Error('UPLOAD_ABORTED'));
-          return;
-        }
-        try {
-          request.destroy(err as Error);
-        } catch {
-          // ignore
-        }
-        safeReject(err);
-      });
-
-      fileStream.pipe(request);
     });
   });
 }

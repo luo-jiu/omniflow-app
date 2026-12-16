@@ -20,6 +20,28 @@ function setupBinaryRequest() {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+it('aborts stalled JSON control calls and releases the timer after a response interruption', async () => {
+  const logged = vi.spyOn(runtimeLogger, 'error').mockImplementation(() => {});
+  try {
+    const stalled = setupBinaryRequest();
+    const timeout = expect(stalled.load('http:fetch')).rejects.toThrow('ERR_TIMED_OUT');
+    await vi.advanceTimersByTimeAsync(50);
+    await timeout;
+    expect(stalled.client.abort).toHaveBeenCalledOnce();
+
+    const interrupted = setupBinaryRequest();
+    const result = expect(interrupted.load('http:fetch')).rejects.toThrow('ERR_CONNECTION_ABORTED');
+    const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
+    interrupted.client.emit('response', response);
+    response.emit('aborted');
+    await result;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(interrupted.client.abort).not.toHaveBeenCalled();
+  } finally {
+    logged.mockRestore();
+  }
+});
+
 describe('binary HTTP request timeout', () => {
   it('aborts the transport when it stalls', async () => {
     const { client, load } = setupBinaryRequest();

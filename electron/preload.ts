@@ -292,15 +292,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return response;
   },
   fetchBinaryAbort: (requestId: string) => ipcRenderer.invoke('http:fetch-binary:abort', requestId),
-  uploadPresignedPut: (args: {
-    uploadId: string;
-    partNumber: number;
-    presignedUrl: string;
-    filePath: string;
-    byteOffset: number;
-    byteLength: number;
-    contentType?: string;
-  }) => ipcRenderer.invoke('http:upload:presigned-put', args),
+  uploadPresignedPut: (args: import('../src/shared/upload-parts').PresignedFilePart) =>
+    ipcRenderer.invoke('http:upload:presigned-put', args),
   uploadAbort: (uploadId: string) => ipcRenderer.invoke('http:upload:abort', uploadId),
   uploadFormData: (
     url: string,
