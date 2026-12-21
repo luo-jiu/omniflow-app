@@ -11,6 +11,7 @@ const VideoFrame = styled.span`
   place-items: center;
   width: 100%;
   aspect-ratio: 16 / 9;
+  > [data-file-paper] { position: absolute; }
   video, canvas {
     position: absolute;
     inset: 0;
@@ -163,7 +164,7 @@ export function FileLabelVideoCard({
     onDoubleClick={onOpen}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) pause(); }}>
     <PreviewSlot><VideoFrame data-has-frame={hasFrame}>
-      {!hasFrame && !(retainPreviews && hasPoster) && <span className="file-label-preview-icon" aria-hidden="true">{fallback}</span>}
+      {!hasFrame && !(retainPreviews && hasPoster) && fallback}
       {retainPreviews && (hasPoster || url) && <canvas ref={poster} width={0} height={0} aria-hidden="true"
         style={{ visibility: hasPoster && !hasFrame ? 'visible' : 'hidden' }} />}
       {url && <video ref={attachVideo} src={url} muted playsInline preload="metadata" disablePictureInPicture

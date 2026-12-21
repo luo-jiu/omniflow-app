@@ -32,6 +32,7 @@ import {
   PreviewSlot, ResultCard, ResultColumns, ResultIconSlot, ResultRow,
   ResultsBreadcrumb, ResultsFrame, ResultsList, ResultsPathBar, ResultsScroll, ResultsStatus, StatusButton,
 } from './file-label-results.styles';
+import { FileGridPaper } from './FileGridPaper';
 import { FileGridCaption } from './FileGridCaption';
 import { FileLabelDots } from './FileLabelDots';
 import { FileLabelDocumentThumbnail } from './FileLabelDocumentThumbnail';
@@ -537,7 +538,6 @@ function LocationContent({
             const path = getDirectoryPath(result.path);
             const tags = badgesByNode.get(result.id) ?? (folderId === null && row.depth === 0 ? [label] : undefined);
             const isExpanded = !isGrid && expanded.has(row.key);
-            const icon = getResultIcon(result, isExpanded);
             const props = {
               'aria-label': t('tags.results.entry', { name, path }), 'data-file-label-result': result.id, 'data-result-key': row.key,
               'data-file-label-node-id': result.id, 'data-grid-select-key': row.key,
@@ -550,19 +550,19 @@ function LocationContent({
             const documentPreview = documentPreviews.get(result.id);
             const preview = thumbnail
               ? <img className="file-label-thumbnail" src={thumbnail.url} alt="" decoding="async" draggable={false} onError={() => thumbnailLoadFailed(result.id, thumbnail.url)} />
-              : documentPreview && <FileLabelDocumentThumbnail preview={documentPreview} />;
+              : documentPreview && <FileLabelDocumentThumbnail preview={documentPreview} grid={isGrid} name={name} />;
             if (isGrid) {
               const caption = <FileGridCaption title={name} tags={tags} />;
               if (isFileLabelVideoPreviewSupported(result)) {
                 return <FileLabelVideoCard key={JSON.stringify([row.key, result.updatedAt, pages.revision])} retainPreviews={retainPreviews} {...props} nodeId={result.id} name={name}
-                  sources={visible ? videoSources : null} selected={highlighted.has(row.key)} caption={caption} fallback={icon}
+                  sources={visible ? videoSources : null} selected={highlighted.has(row.key)} caption={caption} fallback={<FileGridPaper name={name} />}
                   onSelect={event => { if (!modifiedSelection(event, row.key)) selectOne(row.key); }} onOpen={() => activate(row, true)} />;
               }
               const openOnDoubleClick = isDirectory || resolveNodeFileIdentity(result).previewKind === 'video';
               const coverId = isDirectory ? getArtworkCoverId(result.id) : undefined;
               const folderArtwork = isDirectory ? getFileLabelFolderArtwork(
                 result.builtInType, result.archiveMode, getCover(coverId)?.url, url => thumbnailLoadFailed(coverId, url),
-              ) : undefined;
+              ) ?? getFileLabelFolderArtwork() : undefined;
               return <ResultCard key={row.key} {...props} type="button" aria-pressed={highlighted.has(row.key)} data-selected={highlighted.has(row.key)}
                 onClick={event => {
                   if (event.detail >= 2 || modifiedSelection(event, row.key)) return;
@@ -573,11 +573,12 @@ function LocationContent({
                 data-artwork-node-id={isBuiltInDirectory(result) ? result.id : undefined}
                 data-cover-node-id={isFileListThumbnailSupported(result) ? result.id : undefined}>
                 <PreviewSlot>
-                  {preview ?? folderArtwork ?? <span className="file-label-preview-icon" aria-hidden="true">{icon}</span>}
+                  {preview ?? folderArtwork ?? <FileGridPaper name={name} />}
                 </PreviewSlot>
                 {caption}
               </ResultCard>;
             }
+            const icon = getResultIcon(result, isExpanded);
             const kind = getNodeTypeLabel(result, t);
             const updatedAt = getDisplayDate(dateFormat, result.updatedAt);
             return <ResultRow key={row.key} {...props} role="treeitem" aria-level={row.depth + 1} aria-selected={highlighted.has(row.key)}

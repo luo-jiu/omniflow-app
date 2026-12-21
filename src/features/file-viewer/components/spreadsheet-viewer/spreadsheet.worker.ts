@@ -1,5 +1,5 @@
 import { decodeBase64 } from '@/service/request/text-resource-codec';
-import { readWorkbook, SheetLimitError } from './workbook';
+import { readWorkbook, readWorkbookThumbnail, SheetLimitError } from './workbook';
 import type { SpreadsheetReply, SpreadsheetRequest } from './model';
 
 let workbook: Awaited<ReturnType<typeof readWorkbook>>;
@@ -12,7 +12,17 @@ function report(error: unknown, index?: number) {
   send({ index, error: error instanceof SheetLimitError || error instanceof RangeError ? 'large' : 'invalid' });
 }
 
-self.onmessage = async ({ data }: MessageEvent<SpreadsheetRequest>) => {
+export type ThumbnailRequest = { thumbnail: string; maxRows: number; maxColumns: number };
+
+self.onmessage = async ({ data }: MessageEvent<SpreadsheetRequest | ThumbnailRequest>) => {
+  if ('thumbnail' in data) {
+    try {
+      self.postMessage(await readWorkbookThumbnail(decodeBase64(data.thumbnail), data.maxRows, data.maxColumns));
+    } catch {
+      self.postMessage(null);
+    }
+    return;
+  }
   if ('bytes' in data) {
     try {
       workbook = await readWorkbook(typeof data.bytes === 'string' ? decodeBase64(data.bytes) : data.bytes);

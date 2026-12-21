@@ -3,6 +3,7 @@ import book from '@/assets/images/folder-artwork/book.webp';
 import cassette from '@/assets/images/folder-artwork/cassette.webp';
 import cassetteLabel from '@/assets/images/folder-artwork/cassette-label.svg';
 import comic from '@/assets/images/folder-artwork/comic.webp';
+import folder from '@/assets/images/folder-artwork/folder.webp';
 import gallery from '@/assets/images/folder-artwork/gallery.webp';
 import record from '@/assets/images/folder-artwork/record.webp';
 import tape from '@/assets/images/folder-artwork/tape.webp';
@@ -44,6 +45,9 @@ export const MediaArtwork = styled.span`
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 15%), inset 0 -1px 0 rgb(0 0 0 / 12%);
   }
 
+  &[data-folder-tone='default'] {
+    background-image: url("${folder}");
+  }
   &[data-folder-tone='comic'] {
     background-image: url("${book}");
     > span { left: 28.1511%; top: 3.6614%; width: 44.834%; height: 85.1806%; }

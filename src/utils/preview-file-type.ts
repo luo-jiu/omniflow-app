@@ -63,6 +63,12 @@ export function normalizeFileExtension(ext?: string): string {
   return String(ext || '').toLowerCase().replace(/^\./, '');
 }
 
+const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'tbz2', 'txz', 'zst']);
+
+export function isArchiveExtension(ext?: string): boolean {
+  return ARCHIVE_EXTENSIONS.has(normalizeFileExtension(ext));
+}
+
 export function isSubtitleExtension(ext?: string): boolean {
   return SUBTITLE_EXTENSIONS.has(normalizeFileExtension(ext?.trim()));
 }

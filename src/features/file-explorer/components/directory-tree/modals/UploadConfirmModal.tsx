@@ -7,6 +7,7 @@ import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 import { splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
+import { isArchiveExtension } from '@/utils/preview-file-type';
 import { formatSize } from '@/utils/formatSize';
 import { useI18n } from '@/shared/i18n/react';
 import { UPLOAD_PROVIDER_CHECK_FAILED, type UploadProviderCheckFailureReason } from '@/shared/upload-confirm-overlay';
@@ -43,7 +44,6 @@ const CHECK_FAILURE_TEXT = {
   'select-provider': 'upload.confirm.selectProvider',
 } as const;
 
-const archiveExtensions = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'tbz2', 'txz', 'zst']);
 const uploadFileIcons = {
   image: 'file-image',
   video: 'file-video',
@@ -309,7 +309,7 @@ const UploadConfirmModal: React.FC<UploadConfirmModalProps> = ({
                 const relativeName = (folderName ? path.slice(1) : path).join(' / ') || file.name;
                 const name = path.at(-1) || file.name;
                 const { ext } = splitFileBaseNameAndExt(name);
-                const kind = archiveExtensions.has(ext.toLowerCase())
+                const kind = isArchiveExtension(ext)
                   ? 'archive'
                   : resolveNodeFileIdentity({ name, ext }).previewKind;
                 return (

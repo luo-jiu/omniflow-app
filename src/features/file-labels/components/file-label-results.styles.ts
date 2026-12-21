@@ -235,8 +235,7 @@ export const ResultCard = styled.button`
   ${fileIconItemStyles}
   ${selectableItemStyles}
 
-  /* Share the preview and caption rows. A mixed row still fits full-size file
-     thumbnails, while a row of folders can close the gap above its captions. */
+  /* Share the preview and caption rows even when names wrap. */
   display: grid;
   grid-row: span 2;
   grid-template-rows: subgrid;
@@ -254,7 +253,8 @@ export const PreviewSlot = styled.span`
   ${fileIconPreviewStyles}
   grid-template-rows: minmax(0, 1fr);
 
-  &:has(> .file-label-folder-artwork) {
+  &:has(> .file-label-folder-artwork),
+  ${ResultCard} > & {
     block-size: auto;
     aspect-ratio: 5 / 4;
     align-self: end;
@@ -267,6 +267,24 @@ export const PreviewSlot = styled.span`
     max-width: 100%;
     max-height: 100%;
     border-radius: var(--app-radius-small);
+  }
+
+  /* The models end at y=100.4 in a 150 × 107.14 frame. Align flat prints with them. */
+  ${ResultCard} > & > :is([data-file-paper], [data-file-label-document-preview], .file-label-thumbnail) {
+    align-self: end;
+    margin-block-end: 4.5%;
+  }
+
+  ${ResultCard} > & > .file-label-thumbnail {
+    box-sizing: border-box;
+    max-width: 86%;
+    max-height: 80%;
+    min-width: 0;
+    min-height: 0;
+    border: clamp(1px, calc(var(--file-label-preview-size, 60px) * .015), 4px) solid #fafaf9;
+    border-radius: 2px;
+    background: #e6e6e5;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 18%), 0 3px 5px rgb(0 0 0 / 14%);
   }
 
   .file-label-preview-icon {

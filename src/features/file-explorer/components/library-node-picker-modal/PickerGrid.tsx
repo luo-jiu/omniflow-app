@@ -1,19 +1,18 @@
 import { useI18n } from '@/shared/i18n/react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent } from 'react';
 import { Spin } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
+import { FileGridPaper } from '@/features/file-labels/components/FileGridPaper';
 import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { fileIconGridStyles } from '@/features/file-labels/components/file-icon-grid.styles';
 import { PreviewSlot, ResultCard } from '@/features/file-labels/components/file-label-results.styles';
-import { getDirectoryBuiltInIcon } from '../../utils/file-node-icon';
 import { canSelectNode, pickerNodeName, type LibraryNodePickerDisplayMode, type PickerBranch, type PickerNode } from './model';
 
 const Grid = styled.div`
   ${fileIconGridStyles}
   --file-label-preview-size: 92px;
-  --file-label-fallback-size: 46px;
   padding: 6px 3px;
 `;
 
@@ -30,7 +29,7 @@ const Tile = styled(ResultCard)`
 
 interface PickerGridProps {
   branch: PickerBranch | null | undefined;
-  rows: readonly { node: PickerNode; unavailable: boolean; fileIcon?: ReactNode }[];
+  rows: readonly { node: PickerNode; unavailable: boolean }[];
   selectedIds: readonly string[];
   focusedId: number | null;
   displayMode: LibraryNodePickerDisplayMode;
@@ -98,11 +97,13 @@ export function PickerGrid({ branch, rows, selectedIds, focusedId, displayMode, 
 
   return (
     <Grid role="group" aria-label={label}>
-      {rows.map(({ node, unavailable, fileIcon }, index) => {
+      {rows.map(({ node, unavailable }, index) => {
         const name = pickerNodeName(node);
         const selected = selection.has(String(node.id));
         const folder = node.type === 'dir';
-        const artwork = folder ? getFileLabelFolderArtwork(node.builtInType, node.archiveMode) : null;
+        const artwork = folder
+          ? getFileLabelFolderArtwork(node.builtInType, node.archiveMode) ?? getFileLabelFolderArtwork()
+          : <FileGridPaper name={name} />;
         return (
           <Tile
             key={node.id}
@@ -121,11 +122,7 @@ export function PickerGrid({ branch, rows, selectedIds, focusedId, displayMode, 
             onKeyDown={event => handleKeyDown(event, index)}
           >
             <PreviewSlot aria-hidden="true">
-              {artwork ?? (
-                <span className="file-label-preview-icon">
-                  {folder ? getDirectoryBuiltInIcon(node.builtInType, node.archiveMode) : fileIcon}
-                </span>
-              )}
+              {artwork}
             </PreviewSlot>
             <FileGridCaption title={name} />
           </Tile>

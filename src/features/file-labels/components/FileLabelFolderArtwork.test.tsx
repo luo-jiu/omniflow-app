@@ -32,3 +32,11 @@ it('keeps an individual video distinct from a collection', () => {
   expect(renderer.root.findAllByType(MediaArtwork)).toHaveLength(0);
   renderer.unmount();
 });
+
+it('keeps an ordinary folder on the media baseline without mounting a cover', () => {
+  const renderer = create(<>{getFileLabelFolderArtwork('DEF', 0, 'unused')}</>);
+  const folder = renderer.root.findByType(MediaArtwork);
+  expect(folder.props['data-folder-tone']).toBe('default');
+  expect(folder.findAllByType('img')).toHaveLength(0);
+  renderer.unmount();
+});

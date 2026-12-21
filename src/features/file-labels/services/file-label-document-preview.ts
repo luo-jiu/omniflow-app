@@ -1,5 +1,7 @@
 import { getFileLink } from '@/features/file-explorer/services/file.api';
-import { normalizeFileExtension } from '@/utils/preview-file-type';
+import type { ThumbnailRequest } from '@/features/file-viewer/components/spreadsheet-viewer/spreadsheet.worker';
+import { readRemoteSpreadsheet } from '@/features/file-viewer/services/read-spreadsheet';
+import { normalizeFileExtension, XLSX_MIME_TYPE } from '@/utils/preview-file-type';
 import type { FileLabelResult } from './file-label-results.api';
 
 export type FileLabelDocumentPreview =
@@ -9,9 +11,11 @@ export type FileLabelDocumentPreview =
 
 const MAX_TEXT_BYTES = 4096;
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
-const UNKNOWN_SIZE_PDF_BYTES = 1024 * 1024;
-const MAX_LINES = 6;
-const MAX_COLUMNS = 3;
+const MAX_XLSX_BYTES = 2 * 1024 * 1024;
+const UNKNOWN_SIZE_BYTES = 1024 * 1024;
+const MAX_LINES = 22;
+const MAX_ROWS = 16;
+const MAX_COLUMNS = 7;
 const TEXT_EXTENSIONS = new Set(['txt', 'text', 'md', 'markdown', 'log', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'ini']);
 
 function previewFormat(node: FileLabelResult) {
@@ -21,13 +25,17 @@ function previewFormat(node: FileLabelResult) {
   if (ext === 'pdf' || mime === 'application/pdf') {
     return node.fileSize === undefined || node.fileSize <= MAX_PDF_BYTES ? 'pdf' : null;
   }
+  if (ext === 'xlsx' || mime === XLSX_MIME_TYPE) {
+    return node.fileSize === undefined || node.fileSize <= MAX_XLSX_BYTES ? 'xlsx' : null;
+  }
   if (ext === 'csv' || mime === 'text/csv') return 'csv';
   if (ext === 'tsv' || mime === 'text/tab-separated-values') return 'tsv';
   return TEXT_EXTENSIONS.has(ext) || (!ext && mime === 'text/plain') ? 'text' : null;
 }
 
-export function isFileLabelDocumentPreviewSupported(node: FileLabelResult) {
-  return previewFormat(node) !== null;
+export function isFileLabelDocumentPreviewSupported(node: FileLabelResult, includeWorkbook = true) {
+  const format = previewFormat(node);
+  return format !== null && (includeWorkbook || format !== 'xlsx');
 }
 
 function clip(text: string, length: number) {
@@ -48,7 +56,7 @@ function tableRows(text: string, separator: string, partial: boolean) {
     if (cells.some(Boolean)) rows.push(cells);
     cells = [];
   }
-  for (let i = 0; i < text.length && rows.length < MAX_LINES; i += 1) {
+  for (let i = 0; i < text.length && rows.length < MAX_ROWS; i += 1) {
     const character = text[i];
     if (quoted && character === '"' && text[i + 1] === '"') {
       cell += '"';
@@ -63,8 +71,24 @@ function tableRows(text: string, separator: string, partial: boolean) {
       cell += quoted && character === '\n' ? ' ' : character;
     }
   }
-  if (rows.length < MAX_LINES && !partial && !quoted && (cell || cells.length)) finishRow();
+  if (rows.length < MAX_ROWS && !partial && !quoted && (cell || cells.length)) finishRow();
   return rows;
+}
+
+async function workbookRows(url: string, maxBytes: number, isCurrent: () => boolean, signal?: AbortSignal) {
+  if (typeof Worker === 'undefined') return null;
+  const deadline = AbortSignal.timeout(6000);
+  const job = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const thumbnail = await readRemoteSpreadsheet(url, job, maxBytes);
+  if (!isCurrent() || job.aborted) return null;
+  const worker = new Worker(new URL('../../file-viewer/components/spreadsheet-viewer/spreadsheet.worker.ts', import.meta.url), { type: 'module' });
+  return new Promise<string[][] | null>(resolve => {
+    const stop = () => resolve(null);
+    job.addEventListener('abort', stop, { once: true });
+    worker.onerror = worker.onmessageerror = stop;
+    worker.onmessage = event => resolve(event.data);
+    worker.postMessage({ thumbnail, maxRows: MAX_ROWS, maxColumns: MAX_COLUMNS } satisfies ThumbnailRequest);
+  }).finally(() => worker.terminate());
 }
 
 export async function loadFileLabelDocumentPreview(
@@ -74,13 +98,18 @@ export async function loadFileLabelDocumentPreview(
   signal?: AbortSignal,
 ): Promise<FileLabelDocumentPreview | null> {
   const format = previewFormat(node);
-  if (!format || node.libraryId !== libraryId || !Number.isSafeInteger(node.id) || node.id <= 0) return null;
+  if (!format || signal?.aborted || node.libraryId !== libraryId || !Number.isSafeInteger(node.id) || node.id <= 0) return null;
   const link = await getFileLink(node.id, libraryId);
   if (!isCurrent()) return null;
   const url = new URL(link);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (format === 'xlsx') {
+    const maxBytes = node.fileSize === undefined ? UNKNOWN_SIZE_BYTES : MAX_XLSX_BYTES;
+    const rows = await workbookRows(url.href, maxBytes, isCurrent, signal).catch(() => null);
+    return isCurrent() && rows ? { kind: 'table', rows } : null;
+  }
   const maxBytes = format === 'pdf'
-    ? node.fileSize === undefined ? UNKNOWN_SIZE_PDF_BYTES : MAX_PDF_BYTES
+    ? node.fileSize === undefined ? UNKNOWN_SIZE_BYTES : MAX_PDF_BYTES
     : MAX_TEXT_BYTES;
   const response = await window.electronAPI.fetchBinary(url.href, {
     method: 'GET',
@@ -126,6 +155,6 @@ export async function loadFileLabelDocumentPreview(
     const rows = tableRows(text, format === 'csv' ? ',' : '\t', partial);
     return rows.length > 0 ? { kind: 'table', rows } : null;
   }
-  const lines = text.trimStart().split('\n').slice(0, MAX_LINES).map(line => clip(line, 64));
+  const lines = text.trimStart().split('\n', MAX_LINES).map(line => clip(line, 96));
   return lines.some(line => line.trim()) ? { kind: 'text', lines } : null;
 }

@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import ExcelJS from 'exceljs';
+import { readWorkbookThumbnail } from '@/features/file-viewer/components/spreadsheet-viewer/workbook';
+import type { ThumbnailRequest } from '@/features/file-viewer/components/spreadsheet-viewer/spreadsheet.worker';
+import { XLSX_MIME_TYPE } from '@/utils/preview-file-type';
 import { isFileLabelDocumentPreviewSupported, loadFileLabelDocumentPreview } from './file-label-document-preview';
 import type { FileLabelResult } from './file-label-results.api';
 
@@ -38,20 +42,86 @@ it('projects a bounded signed prefix as actual inert text including markup chara
 });
 
 it('projects quoted CSV columns and only complete records from a partial response', async () => {
-  respond('项目,数量,备注,隐藏\r\n"甲,乙",2,"引号""测试"\r\n"未结束', true);
+  respond('项目,数量,备注,四,五,六,七,隐藏\r\n"甲,乙",2,"引号""测试"\r\n"未结束', true);
   expect(await loadFileLabelDocumentPreview({ ...documentNode, ext: 'csv' }, 42, isCurrent)).toEqual({
-    kind: 'table', rows: [['项目', '数量', '备注'], ['甲,乙', '2', '引号"测试']],
+    kind: 'table', rows: [['项目', '数量', '备注', '四', '五', '六', '七'], ['甲,乙', '2', '引号"测试']],
   });
 });
 
 it('skips binary and specialty formats and abandons a signed request when its card leaves scope', async () => {
-  for (const ext of ['xlsx', 'zip']) {
+  for (const ext of ['xls', 'zip']) {
     expect(isFileLabelDocumentPreviewSupported({ ...documentNode, ext })).toBe(false);
   }
   expect(await loadFileLabelDocumentPreview(documentNode, 42, () => false)).toBeNull();
   expect(mocks.fetchBinary).not.toHaveBeenCalled();
   respond('binary\u0000text');
   expect(await loadFileLabelDocumentPreview(documentNode, 42, isCurrent)).toBeNull();
+});
+
+it('limits the thumbnail to 22 text lines of 96 characters or 16 table rows', async () => {
+  const line = 'a'.repeat(98);
+  respond(Array(24).fill(line).join('\n'));
+  expect(await loadFileLabelDocumentPreview({ ...documentNode, ext: 'md' }, 42, isCurrent)).toEqual({
+    kind: 'text', lines: Array(22).fill('a'.repeat(96)),
+  });
+  respond('A\tB\n'.repeat(20));
+  expect(await loadFileLabelDocumentPreview({ ...documentNode, ext: 'tsv' }, 42, isCurrent)).toEqual({
+    kind: 'table', rows: Array(16).fill(['A', 'B']),
+  });
+});
+
+it('samples formatted visible cells from the first visible worksheet in an isolated worker', async () => {
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet('Hidden').state = 'hidden';
+  const sheet = book.addWorksheet('Visible');
+  sheet.addRow(['hidden']);
+  sheet.getRow(1).hidden = true;
+  sheet.addRow(['secret', 'value', '🙂'.repeat(40), '3', '4', '5', '6', '7', 'extra']);
+  sheet.getColumn(1).hidden = true;
+  sheet.getCell('B3').value = { formula: '1/4', result: 0.25 };
+  sheet.getCell('B3').numFmt = '0.0%';
+  sheet.getCell('B18').value = 'extra';
+  book.addWorksheet('Another').getCell('A1').value = 'Another';
+  const bytes = Buffer.from(await book.xlsx.writeBuffer());
+  const terminate = vi.fn();
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: { data: string[][] | null }) => void;
+    terminate = terminate;
+    async postMessage({ thumbnail, maxRows, maxColumns }: ThumbnailRequest) {
+      const data = await readWorkbookThumbnail(Buffer.from(thumbnail, 'base64'), maxRows, maxColumns);
+      this.onmessage({ data });
+    }
+  });
+  mocks.fetchBinary.mockResolvedValue({ status: 200, base64: bytes.toString('base64'), receivedBytes: bytes.length, truncated: false });
+  const node = { ...documentNode, name: 'book.XLSX', ext: undefined, fileSize: bytes.length };
+  expect(isFileLabelDocumentPreviewSupported({ ...documentNode, ext: undefined, mimeType: XLSX_MIME_TYPE })).toBe(true);
+  expect(isFileLabelDocumentPreviewSupported(node, false)).toBe(false);
+  const preview = await loadFileLabelDocumentPreview(node, 42, isCurrent);
+  expect(mocks.fetchBinary.mock.calls[0][1].maxBytes).toBe(2 * 1024 * 1024);
+  expect(terminate).toHaveBeenCalledOnce();
+  if (preview?.kind !== 'table') throw new Error('Expected a spreadsheet preview');
+  expect(preview.rows).toHaveLength(16);
+  expect(preview.rows[0]).toEqual(['value', '🙂'.repeat(32), '3', '4', '5', '6', '7']);
+  expect(preview.rows[1][0]).toBe('25.0%');
+});
+
+it('rejects oversized, truncated and cancelled XLSX previews', async () => {
+  const node = { ...documentNode, ext: 'xlsx' };
+  const terminate = vi.fn();
+  const controller = new AbortController();
+  vi.stubGlobal('Worker', class {
+    terminate = terminate;
+    postMessage() { controller.abort(); }
+  });
+  expect(await loadFileLabelDocumentPreview({ ...node, fileSize: 2 * 1024 * 1024 + 1 }, 42, isCurrent)).toBeNull();
+  expect(mocks.getFileLink).not.toHaveBeenCalled();
+  const body = { status: 200, base64: 'UEsDBA==', receivedBytes: 4, truncated: false };
+  mocks.fetchBinary.mockResolvedValueOnce({ ...body, truncated: true }).mockResolvedValueOnce(body);
+  expect(await loadFileLabelDocumentPreview(node, 42, isCurrent)).toBeNull();
+  expect(mocks.fetchBinary.mock.calls[0][1].maxBytes).toBe(1024 * 1024);
+  expect(terminate).not.toHaveBeenCalled();
+  expect(await loadFileLabelDocumentPreview(node, 42, isCurrent, controller.signal)).toBeNull();
+  expect(terminate).toHaveBeenCalledOnce();
 });
 
 it('renders a complete small PDF and keeps oversized or truncated PDFs on the icon fallback', async () => {

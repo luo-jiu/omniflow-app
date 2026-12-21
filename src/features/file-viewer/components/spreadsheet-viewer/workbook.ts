@@ -60,11 +60,11 @@ async function xml(zip: JSZip, path: string, limit: number, reader: XmlReader) {
 
 const truthy = (s?: string) => s === '1' || s === 'true';
 
-async function readStrings(zip: JSZip) {
+async function readStrings(zip: JSZip, partLimit: number) {
   const strings: string[] = [];
   if (!zip.file('xl/sharedStrings.xml')) return strings;
   let value = '', text = false, phonetic = false;
-  await xml(zip, 'xl/sharedStrings.xml', 96 * MiB, {
+  await xml(zip, 'xl/sharedStrings.xml', Math.min(96 * MiB, partLimit), {
     open(tag) {
       if (tag === 'si') value = '';
       if (tag === 'rPh') phonetic = true;
@@ -83,11 +83,11 @@ async function readStrings(zip: JSZip) {
   return strings;
 }
 
-export async function readWorkbook(bytes: Uint8Array) {
+export async function readWorkbook(bytes: Uint8Array, partLimit = Infinity) {
   const zip = await JSZip.loadAsync(bytes);
   check(Object.keys(zip.files).length <= 16_384);
   const targets = new Map<string, string>();
-  await xml(zip, 'xl/_rels/workbook.xml.rels', 4 * MiB, {
+  await xml(zip, 'xl/_rels/workbook.xml.rels', Math.min(4 * MiB, partLimit), {
     open(tag, attrs) {
       if (tag !== 'Relationship' || attrs.TargetMode === 'External' || !attrs.Type?.endsWith('/worksheet')) return;
       const path = attrs.Target.startsWith('/') ? attrs.Target.slice(1) : 'xl/' + attrs.Target;
@@ -96,7 +96,7 @@ export async function readWorkbook(bytes: Uint8Array) {
   });
   const names: string[] = [], paths: string[] = [];
   let date1904 = false, current = 0, tab = 0, active = 0;
-  await xml(zip, 'xl/workbook.xml', 8 * MiB, {
+  await xml(zip, 'xl/workbook.xml', Math.min(8 * MiB, partLimit), {
     open(tag, attrs) {
       if (tag === 'workbookPr') date1904 = truthy(attrs.date1904);
       if (tag === 'workbookView') current = Number(attrs.activeTab ?? 0);
@@ -113,17 +113,36 @@ export async function readWorkbook(bytes: Uint8Array) {
     },
   });
   if (!names.length) throw new Error('No visible worksheets');
-  const strings = await readStrings(zip);
+  const strings = await readStrings(zip, partLimit);
   const style = styleReader();
-  if (zip.file('xl/styles.xml')) await xml(zip, 'xl/styles.xml', 16 * MiB, style);
+  if (zip.file('xl/styles.xml')) await xml(zip, 'xl/styles.xml', Math.min(16 * MiB, partLimit), style);
   const book: BookInfo = { names, active, styles: style.styles };
   return {
     book,
-    sheet: (index: number) => readSheet(zip, paths[index], strings, book.styles, date1904),
+    sheet: (index: number) => readSheet(zip, paths[index], strings, book.styles, date1904, partLimit),
   };
 }
 
-async function readSheet(zip: JSZip, path: string, strings: string[], styles: SheetStyle[], date1904: boolean) {
+// Grid previews can run concurrently. Restrict each inflated XML part and keep
+// full cell maps, formulas and styles inside the worker.
+export async function readWorkbookThumbnail(bytes: Uint8Array, maxRows: number, maxColumns: number) {
+  const workbook = await readWorkbook(bytes, 4 * MiB);
+  const sheet = await workbook.sheet(0);
+  const rows: string[][] = [];
+  for (let r = 0; r < sheet.rows && rows.length < maxRows; r++) {
+    if (sheet.heights.get(r) === 0) continue;
+    const cells: string[] = [];
+    for (let c = 0; c < sheet.cols && cells.length < maxColumns; c++) {
+      if (sheet.widths.get(c) === 0) continue;
+      const value = sheet.cells.get(cellKey(r, c))?.value ?? '';
+      cells.push(Array.from(value.slice(0, 64)).slice(0, 32).join(''));
+    }
+    rows.push(cells);
+  }
+  return rows.some(row => row.some(Boolean)) ? rows : null;
+}
+
+async function readSheet(zip: JSZip, path: string, strings: string[], styles: SheetStyle[], date1904: boolean, partLimit: number) {
   const sheet: Sheet = { rows: 0, cols: 0, widths: new Map(), heights: new Map(), cells: new Map(), merges: [] };
   let row = -1, col = -1, style = 0, type = '', value = '', formula: string | undefined;
   let field = '', inCell = false, phonetic = false, textLength = 0, colDefinitions = 0;
@@ -147,7 +166,7 @@ async function readSheet(zip: JSZip, path: string, strings: string[], styles: Sh
     sheet.cells.set(cellKey(row, col), cell);
     extend(row, col);
   }
-  await xml(zip, path, 192 * MiB, {
+  await xml(zip, path, Math.min(192 * MiB, partLimit), {
     open(tag, attrs) {
       if (tag === 'col') {
         const first = Number(attrs.min) - 1, end = Number(attrs.max);

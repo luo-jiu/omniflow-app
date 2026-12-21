@@ -31,7 +31,9 @@ export function useFileListPreviews({ nodes, artworkNodes, orderedCovers, viewpo
   variant: 'cover' | 'grid';
 }) {
   const [visibleIds, setVisibleIds] = useState(EMPTY_IDS);
-  const documents = useMemo(() => nodes.filter(isFileLabelDocumentPreviewSupported), [nodes]);
+  // Only the large label grid should fetch a workbook for a new thumbnail.
+  const documents = useMemo(() => nodes.filter(node =>
+    isFileLabelDocumentPreviewSupported(node, variant === 'cover')), [nodes, variant]);
   const observeDocuments = active && documents.length > 0;
   useEffect(() => {
     const viewport = viewportRef.current;

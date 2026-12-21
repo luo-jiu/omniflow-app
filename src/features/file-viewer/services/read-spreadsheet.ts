@@ -24,14 +24,18 @@ export async function readSpreadsheet(
     return readLocalRange(url, 0, localFileSize, signal);
   }
 
+  return readRemoteSpreadsheet(url, signal, MAX_WORKBOOK_BYTES);
+}
+
+export async function readRemoteSpreadsheet(url: string, signal: AbortSignal, maxBytes: number) {
   const source = new URL(url);
   if (!['https:', 'http:'].includes(source.protocol) || source.username || source.password) {
     throw new Error('Invalid workbook URL');
   }
   // Leave the base64 body encoded until the parsing worker owns it.
-  return readBinaryResource(url, { signal, maxBytes: MAX_WORKBOOK_BYTES }, response => {
+  return readBinaryResource(url, { signal, maxBytes }, response => {
     const { base64, status, receivedBytes, truncated, headers } = response;
-    if (truncated || receivedBytes > MAX_WORKBOOK_BYTES) throw new SpreadsheetTooLargeError();
+    if (truncated || receivedBytes > maxBytes) throw new SpreadsheetTooLargeError();
     const length = headers?.['content-length'];
     if (status !== 200 || !Number.isSafeInteger(receivedBytes) || receivedBytes <= 0
       || typeof base64 !== 'string' || encodedByteLength(base64) !== receivedBytes

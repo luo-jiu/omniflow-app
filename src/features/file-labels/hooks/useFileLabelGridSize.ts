@@ -5,19 +5,12 @@ export { useViewerZoomShortcuts as useFileLabelGridZoom } from '@/hooks/useViewe
 
 const STORAGE_KEY = 'omniflow:file-label-grid-size:v1';
 const DEFAULT_SIZE = 0;
-const GRID_SIZES = [
-  { previewSize: 60, iconSize: 34 },
-  { previewSize: 76, iconSize: 44 },
-  { previewSize: 96, iconSize: 54 },
-  { previewSize: 128, iconSize: 72 },
-  { previewSize: 176, iconSize: 96 },
-  { previewSize: 240, iconSize: 120 },
-];
+const GRID_SIZES = [60, 76, 96, 128, 176, 240];
 
 function readGridSize() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    const index = GRID_SIZES.findIndex(({ previewSize }) => String(previewSize) === saved);
+    const index = GRID_SIZES.findIndex(size => String(size) === saved);
     if (index >= 0) return index;
   } catch {
     // The preference is optional in storage-restricted hosts.
@@ -27,7 +20,7 @@ function readGridSize() {
 
 export function useFileLabelGridSize() {
   const [index, setIndex] = useState(readGridSize);
-  const { previewSize, iconSize } = GRID_SIZES[index];
+  const previewSize = GRID_SIZES[index];
   const changeSize = useCallback((action: ViewerZoomAction) => {
     setIndex(current => {
       if (action === 'reset') return DEFAULT_SIZE;
@@ -47,8 +40,7 @@ export function useFileLabelGridSize() {
   return useMemo(() => ({
     style: {
       '--file-label-preview-size': `${previewSize}px`,
-      '--file-label-fallback-size': `${iconSize}px`,
     } as CSSProperties,
     changeSize,
-  }), [previewSize, iconSize, changeSize]);
+  }), [previewSize, changeSize]);
 }
