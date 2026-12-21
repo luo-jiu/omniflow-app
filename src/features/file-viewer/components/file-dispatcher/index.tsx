@@ -7,7 +7,11 @@ import { viewerRegistry, resolveViewerContribution } from '../../contributions/v
 import { isBuiltInViewerId, resourceViewerId } from '@/shared/viewer-contribution-id';
 import { ViewerContributionContext } from '../../session/viewer-contribution.context';
 import React from 'react';
-import { LOCAL_PREVIEW_PREFIX, readLocalPreview } from '../../services/local-preview';
+import type { LocalFilePreviewSource } from '@/shared/local-file-preview';
+import { LOCAL_PREVIEW_PREFIX, LOCAL_TEXT_EDITOR_BYTES } from '../../services/local-preview';
+import { detachLocalPreview, openLocalPreview } from '../../services/local-preview-media';
+import { LocalTextPages } from './LocalTextPages';
+import { LocalAudioPreview } from './LocalAudioPreview';
 import ImageViewer from "../image-viewer";
 import VideoViewer from "../video-viewer";
 import ComicViewer from "../comic-viewer";
@@ -26,6 +30,7 @@ import ViewerOptionsDialog from '../ViewerOptionsDialog';
 import { ViewerOptionsContext } from '../viewer-options.context';
 import type { FileDispatcherProps } from '../../contributions/viewer.types';
 const PdfViewer = lazyWorkspaceView(() => import('../pdf-viewer'));
+const SpreadsheetViewer = lazyWorkspaceView(() => import('../spreadsheet-viewer'));
 // Keep the editor surface and header fade in place before the lazy editor mounts.
 const textSurface = { 'data-text-viewer': true, 'data-scroll-under-tabs': 'viewer' };
 const TextViewer = lazyWorkspaceView(() => import('../text-viewer'), textSurface);
@@ -108,8 +113,6 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
   tabId,
 }) => {
   const { t } = useI18n();
-  if (fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) return <LocalFilePreview
-    source={fileUrl} tabId={tabId} active={active} reloadToken={reloadToken} />;
   if (!fileUrl) return null;
 
   switch (fileType) {
@@ -164,6 +167,10 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
           reloadToken={reloadToken}
         />
       );
+
+    case 'spreadsheet':
+      return <SpreadsheetViewer {...{ accountScope, active, contentRevision, libraryId, nodeId, tabId, reloadToken }}
+        url={fileUrl} />;
 
     case 'pdf':
       return (
@@ -336,10 +343,10 @@ if (import.meta.hot) import.meta.hot.dispose(disposeCsv);
 const disposeBuiltIns = viewerRegistry.installBuiltIns(BuiltInDispatcher);
 if (import.meta.hot) import.meta.hot.dispose(disposeBuiltIns);
 
-class ViewerBoundary extends React.Component<React.PropsWithChildren<{ onError: () => void; fallback: React.ReactNode }>, { failed: boolean }> {
+class ViewerBoundary extends React.Component<React.PropsWithChildren<{ onError?: () => void; fallback: React.ReactNode }>, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch() { this.props.onError(); }
+  componentDidCatch() { this.props.onError?.(); }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 const viewerKindMessage = {
@@ -347,6 +354,7 @@ const viewerKindMessage = {
   video: 'viewer.kind.video',
   audio: 'viewer.kind.audio',
   pdf: 'viewer.kind.pdf',
+  spreadsheet: 'viewer.kind.spreadsheet',
   text: 'viewer.kind.text',
   comic: 'viewer.kind.comic',
   gallery: 'viewer.kind.gallery',
@@ -366,8 +374,18 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   const [failedChoice, setFailedChoice] = React.useState(false);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
   React.useEffect(() => { if (props.active === false) setOptionsOpen(false); }, [props.active]);
+  // Keep local paths and ephemeral file grants out of contributed viewers and links.
+  if (props.fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) {
+    return <DispatcherWrapper>
+      <ViewerBoundary key={JSON.stringify([props.tabId, props.fileUrl, props.libraryId, props.reloadToken ?? 0])}
+        fallback={<div role="alert">{t('viewer.dispatcher.localFailed')}</div>}>
+        <LocalFilePreview source={props.fileUrl} tabId={props.tabId} libraryId={props.libraryId}
+          active={props.active !== false} reloadToken={props.reloadToken ?? 0} />
+      </ViewerBoundary>
+    </DispatcherWrapper>;
+  }
   // No viewer, including a contributed one, may start with a stale signed URL.
-  if (props.loading && !props.fileUrl?.startsWith(LOCAL_PREVIEW_PREFIX)) {
+  if (props.loading) {
     return <DispatcherWrapper aria-busy="true">
       {props.fileType === 'text' && <div {...textSurface} aria-busy="true" />}
     </DispatcherWrapper>;
@@ -419,23 +437,47 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   </ViewerOptionsContext.Provider>;
 };
 
-function LocalFilePreview({ source, tabId, active, reloadToken }: { source: string; tabId: string; active: boolean; reloadToken: number }) {
-  const [result, setResult] = React.useState<Awaited<ReturnType<typeof readLocalPreview>> | null>(null);
+function LocalFilePreview({ source, tabId, libraryId, active, reloadToken }: {
+  source: string; tabId: string; libraryId: number | null; active: boolean; reloadToken: number;
+}) {
   const { t } = useI18n();
+  const [result, setResult] = React.useState<LocalFilePreviewSource | null>(null);
   const [failed, setFailed] = React.useState(false);
   React.useEffect(() => {
+    const owner = { source, tabId, libraryId, reloadToken };
     let cancelled = false;
-    setResult(null); setFailed(false);
-    void readLocalPreview(source).then(value => { if (!cancelled) setResult(value); }, () => {
-      if (!cancelled) setFailed(true);
+    let current: LocalFilePreviewSource | undefined;
+    // Claim a detached player only after StrictMode's effect replay.
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void openLocalPreview(owner).then(value => {
+        if (cancelled) return detachLocalPreview(owner, value);
+        current = value;
+        setResult(value);
+      }, () => { if (!cancelled) setFailed(true); });
     });
-    return () => { cancelled = true; };
-  }, [source, reloadToken]);
+    return () => {
+      cancelled = true;
+      if (current) detachLocalPreview(owner, current);
+    };
+  }, [source, tabId, libraryId, reloadToken]);
+
   if (failed) return <div role="alert">{t('viewer.dispatcher.localFailed')}</div>;
   if (!result) return <div aria-busy="true" />;
-  return <FileDispatcher accountScope={null} libraryId={null} nodeId={null} fileUrl={result.dataUrl}
-    fileName={result.name} fileType={result.type} contentRevision={null} tabId={tabId}
-    active={active} reloadToken={reloadToken} loading={false} />;
+  const { type, url, name, size } = result;
+  const common = { url, fileName: name, tabId, active, reloadToken,
+    nodeId: null, accountScope: null, contentRevision: null, libraryId: null };
+  switch (type) {
+    case 'image': return <ImageViewer {...common} />;
+    case 'video': return <VideoViewer {...common} libraryId={libraryId} />;
+    case 'audio': return <LocalAudioPreview url={url} name={name} tabId={tabId} libraryId={libraryId} />;
+    case 'pdf': return <PdfViewer {...common} localFileSize={size} />;
+    case 'spreadsheet': return <SpreadsheetViewer {...common} localFileSize={size} />;
+    case 'text': return size > LOCAL_TEXT_EDITOR_BYTES
+      ? <LocalTextPages url={url} size={size} />
+      : <TextViewer {...common} localFileSize={size} localEditable={result.editable} />;
+    default: return <div role="alert">{t('viewer.dispatcher.unsupported')}</div>;
+  }
 }
 
 export default FileDispatcher;

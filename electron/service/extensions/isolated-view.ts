@@ -9,8 +9,10 @@ import { observeWorkspaceLanguage } from '../workspaceLanguage';
 const SCHEME = 'omniflow-extension';
 const CHANNEL = 'omniflow-plugin:rpc';
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+export const pluginScheme = { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } };
+// Standalone plugin labs have no desktop main entry point.
 export function registerPluginScheme() {
-  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+  protocol.registerSchemesAsPrivileged([pluginScheme]);
 }
 export interface PluginDiagnostic { type: string; instanceId: string; code?: string; method?: string; elapsedMs?: number; requestTag?: string }
 export interface IsolatedPluginInstance {

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
+import { isLocalFileUrl } from '@/shared/local-file-preview';
 import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import { API_CONFIG } from '@/config/api';
 import { VideoViewerWrapper } from './style';
@@ -220,7 +221,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const { setVideoWideMode } = useLibraryWorkspaceControls();
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [loadingPhase, setLoadingPhase] = useState<'opening' | 'buffering' | null>('opening');
+  const [loadingPhase, setLoadingPhase] = useState<'opening' | 'buffering' | 'failed' | null>('opening');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -791,7 +792,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const onCanPlay = () => {
       setLoadingPhase(null);
     };
+    const onError = () => {
+      if (isLocalFileUrl(video.getAttribute('src'))) setLoadingPhase('failed');
+    };
 
+    video.addEventListener('error', onError);
     video.addEventListener('loadedmetadata', onLoadedMetadata);
     video.addEventListener('durationchange', applyPendingRestoreTime);
     video.addEventListener('timeupdate', onTimeUpdate);
@@ -803,6 +808,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     video.addEventListener('playing', onCanPlay);
 
     return () => {
+      video.removeEventListener('error', onError);
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
       video.removeEventListener('durationchange', applyPendingRestoreTime);
       video.removeEventListener('timeupdate', onTimeUpdate);
@@ -1441,7 +1447,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
               <div
                 ref={videoHostRef}
                 className={`video-element-host ${isVideoHostedOutsideInline ? 'detached' : ''}`}
-                aria-busy={!isVideoHostedOutsideInline && loadingPhase !== null}
+                aria-busy={!isVideoHostedOutsideInline && (loadingPhase === 'opening' || loadingPhase === 'buffering')}
                 onDoubleClick={toggleFullscreen}
                 onContextMenu={openDownloadMenu}
               />
@@ -1481,6 +1487,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                     </span>
                   ))}
                 </div>
+              )}
+              {!isVideoHostedOutsideInline && loadingPhase === 'failed' && (
+                <div className="buffering-overlay" role="alert">{t('viewer.dispatcher.localFailed')}</div>
               )}
               {!isVideoHostedOutsideInline && loadingPhase === 'buffering' && (
                 <div className="buffering-overlay">

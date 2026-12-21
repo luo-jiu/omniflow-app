@@ -13,8 +13,7 @@ const AppHeader: FC = () => {
 
   const handleLogout = () => {
     void (async () => {
-      await logout();
-      navigate('/login');
+      if (await logout()) navigate('/login');
     })();
   };
 

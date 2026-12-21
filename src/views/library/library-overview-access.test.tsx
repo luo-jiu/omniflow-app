@@ -6,6 +6,8 @@ import { LibraryOverviewModal } from '@/features/resource-monitor/components/Lib
 import type { LibraryAccessState } from '@/shared/library-access-lock';
 
 const access = vi.hoisted(() => ({ status: vi.fn(), verify: vi.fn(), menu: vi.fn() }));
+vi.mock('@/contexts/FileViewerContext', () => ({ FileViewerProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ tabs: [] }) }));
 vi.mock('@/components/business/media-hub-popover/MediaHubButton', () => ({ MediaHubButton: () => null }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@douyinfe/semi-ui', () => ({ Avatar: () => null, Toast: { error: vi.fn() } }));

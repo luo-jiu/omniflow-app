@@ -38,6 +38,13 @@ export const viewerSessionPolicies = {
     closeBehavior: 'retain-reading-position',
     hasDraft: false,
   },
+  spreadsheet: {
+    defaultHotCost: 'heavy',
+    warm: 'memory',
+    cold: 'none',
+    closeBehavior: 'discard',
+    hasDraft: false,
+  },
   text: {
     defaultHotCost: 'medium',
     warm: 'memory',

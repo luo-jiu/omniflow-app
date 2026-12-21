@@ -13,6 +13,7 @@ it('renews expiring object-store links using their actual issue time', () => {
   expect(needsViewerLinkRefresh(resource, end - 60_000)).toBe(false);
   expect(needsViewerLinkRefresh(resource, end - 5_000)).toBe(true);
   expect(needsViewerLinkRefresh(resource, end + 1000)).toBe(true);
+  expect(needsViewerLinkRefresh({ ...resource, fileType: 'spreadsheet' }, end)).toBe(true);
   expect(needsViewerLinkRefresh({ ...resource, fileUrl: 'https://bucket.example/a?Expires=1&Signature=a&AWSAccessKeyId=x' }, end)).toBe(true);
   for (const fileUrl of ['https://site.example/file?Expires=1', 'data:text/plain;base64,e30=', 'local://file',
     'https://bucket.example/a?X-Amz-Signature=x&X-Amz-Date=oops&X-Amz-Expires=1']) {

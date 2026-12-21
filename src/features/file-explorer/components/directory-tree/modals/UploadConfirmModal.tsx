@@ -49,6 +49,7 @@ const uploadFileIcons = {
   video: 'file-video',
   text: 'file',
   pdf: 'file',
+  spreadsheet: 'file-spreadsheet',
   audio: 'file-audio',
   archive: 'file-archive',
   other: 'file-generic',

@@ -43,6 +43,8 @@ vi.mock('./text-viewer-save', async importOriginal => ({
 }));
 
 import TextViewer from './index';
+import { localFileBody } from './use-local-text-edit';
+import { localEditPending } from '../../services/local-text-edits';
 import { Modal } from '@douyinfe/semi-ui';
 import CodeMirror from '@uiw/react-codemirror';
 
@@ -408,4 +410,71 @@ describe('Text viewer save actions', () => {
     act(() => renderer!.update(<TextViewer {...props} active={false} />));
     expect(saveModal().props.visible).toBe(false);
   });
+});
+
+it('shows local Markdown as read-only source without remote images, drafts, or binary IPC', async () => {
+  const text = '![remote](https://example.invalid/image.png)\n<script>doNotRun()</script>';
+  const url = 'omniflow-local-file://preview/only-source.txt';
+  const fetchBinary = vi.fn();
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), electronAPI: { fetchBinary } });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(text, {
+    status: 206, headers: { 'Content-Length': String(text.length) },
+  })));
+  await act(async () => {
+    renderer = TestRenderer.create(<TextViewer {...props} accountScope={null} libraryId={null} nodeId={null}
+      url={url} localFileSize={text.length} fileName="example.md" />);
+  });
+  expect(renderer!.root.findByType(CodeMirror).props).toMatchObject({ value: text, readOnly: true });
+  expect(renderer!.root.findAllByType('img')).toHaveLength(0);
+  expect(renderer!.root.findAllByProps({ 'aria-label': '保存' })).toHaveLength(0);
+  expect(fetchBinary).not.toHaveBeenCalled();
+  expect(mocks.draftRead).not.toHaveBeenCalled();
+  expect(mocks.draftWrite).not.toHaveBeenCalled();
+});
+
+it('saves only the submitted version, preserves CRLF, and keeps subsequent input outside library drafts', async () => {
+  const url = 'omniflow-local-file://preview/selected.txt';
+  const original = 'a\r\nb';
+  let finish!: (saved: string) => void;
+  const saveLocalText = vi.fn().mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce('conflict').mockResolvedValue('saved');
+  const saveLocalTextCopy = vi.fn().mockResolvedValue('saved');
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), electronAPI: { saveLocalText, saveLocalTextCopy } });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(original, {
+    status: 206, headers: { 'Content-Length': String(original.length) },
+  })));
+  const localProps = { ...props, url, localFileSize: original.length, localEditable: true, accountScope: null, libraryId: null, nodeId: null };
+  await act(async () => { renderer = TestRenderer.create(<TextViewer {...localProps} />); });
+  const change = (text: string) => act(() => { renderer!.root.findByType(CodeMirror).props.onChange(text); });
+  const save = () => renderer!.root.findByProps({ 'aria-label': '保存' }).props.onClick();
+  expect(renderer!.root.findByType(CodeMirror).props).toMatchObject({ value: 'a\nb', readOnly: false });
+  change('a\nbb');
+  change('a\nb');
+  expect(localEditPending(props.tabId)).toBe(false);
+  change('a\nbb');
+  let writing!: Promise<void>;
+  act(() => { writing = save(); });
+  change('a\nbbb');
+  await act(async () => { finish('saved'); await writing; });
+  expect(saveLocalText).toHaveBeenCalledWith(url, original, 'a\r\nbb');
+  expect(localEditPending(props.tabId)).toBe(true);
+  await act(async () => save());
+  expect(saveLocalText).toHaveBeenLastCalledWith(url, 'a\r\nbb', 'a\r\nbbb');
+  expect(renderer!.root.findByProps({ role: 'alert' })).toBeTruthy();
+  await act(async () => { renderer!.root.findByProps({ 'aria-label': '保存副本' }).props.onClick(); });
+  expect(saveLocalTextCopy).toHaveBeenCalledWith(url, 'a\r\nbbb');
+  expect(localEditPending(props.tabId)).toBe(true);
+  await act(async () => { renderer!.update(<TextViewer {...localProps} active={false} />); });
+  expect(mocks.draftWrite).not.toHaveBeenCalled();
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.stage).not.toHaveBeenCalled();
+  await act(async () => { renderer!.update(<TextViewer {...localProps} />); });
+  await act(async () => save());
+  expect(localEditPending(props.tabId)).toBe(false);
+});
+
+it('preserves CR and mixed line breaks when editing individual lines', () => {
+  expect(localFileBody('a\rb', 'a\nb\nc')).toBe('a\rb\rc');
+  expect(localFileBody('a\r\nb\nc', 'a\nB\nc')).toBe('a\r\nB\nc');
+  expect(localFileBody('a\r\nb\nc', 'intro\na\nb\nc')).toBe('intro\r\na\r\nb\nc');
 });

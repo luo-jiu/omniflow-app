@@ -137,7 +137,7 @@ session restore 可能早于 PDF 页数解析完成。此时先恢复 snapshot/r
 - 页码跳转
 - 新窗口打开与下载入口
 
-桌面端的「新窗口打开」和「下载」使用 `electron/service/pdfFileActions.ts`。新窗口操作将当前 PDF 写入应用临时目录，由系统默认 PDF 阅读器打开。下载先显示系统保存窗口，再将 PDF 保存到所选位置。资料库 PDF 通过现有传输服务直接落盘，本机预览使用已有 PDF 数据。浏览器预览环境保留网页打开与下载入口。
+桌面端的「新窗口打开」和「下载」使用 `electron/service/pdfFileActions.ts`。新窗口操作将当前 PDF 写入应用临时目录，由系统默认 PDF 阅读器打开。下载先显示系统保存窗口，再将 PDF 保存到所选位置。资料库 PDF 通过现有传输服务直接落盘。[本机 PDF](../file-explorer-file-viewer-boundary.md#41-本机文件预览) 在查看时按需读取区间，执行文件操作时由主进程校验来源并分段复制。浏览器预览环境保留网页打开与下载入口。
 
 桌面端 IPC 仅接收主窗口应用文档顶层 frame 的请求。PDF 操作不经过内置浏览器下载队列，应用窗口与 PDF 预览会保留。
 

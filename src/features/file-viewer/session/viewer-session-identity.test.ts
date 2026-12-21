@@ -107,6 +107,13 @@ describe('viewer session identity', () => {
       closeBehavior: 'retain-reading-position',
       hasDraft: true,
     });
+    expect(viewerSessionPolicies.spreadsheet).toEqual({
+      defaultHotCost: 'heavy',
+      warm: 'memory',
+      cold: 'none',
+      closeBehavior: 'discard',
+      hasDraft: false,
+    });
     expect(Object.keys(viewerSessionPolicies).sort()).toEqual([
       'asmr',
       'asmr_archive',
@@ -119,6 +126,7 @@ describe('viewer session identity', () => {
       'image',
       'other',
       'pdf',
+      'spreadsheet',
       'text',
       'video',
       'video_archive',

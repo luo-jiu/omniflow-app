@@ -19,7 +19,7 @@ export interface AuthContextType {
     phone?: string;
   }) => Promise<{ success: boolean; message?: string }>;
   setUserInfo: (userInfo: User | null) => void;
-  logout: () => Promise<void>;
+  logout: () => Promise<boolean>;
   loading: boolean;
 }
 

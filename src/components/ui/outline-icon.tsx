@@ -1,7 +1,7 @@
 import {
   Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpToLine, BookOpen, Bookmark,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeftRight, ChevronsRightLeft, CircleAlert, CircleCheck, CircleHelp, CircleX,
-  CloudUpload, Columns2, Cookie, Copy, Database, Download, FastForward, File, FileArchive, FileAudio, FileImage, FilePenLine, FileText, FileVideo,
+  CloudUpload, Columns2, Cookie, Copy, Database, Download, FastForward, File, FileArchive, FileAudio, FileImage, FilePenLine, FileSpreadsheet, FileText, FileVideo,
   FolderClosed, FolderInput, FolderOpen,
   FolderPlus, GalleryVertical, Globe, HardDrive, History, House, KeyRound, LayoutGrid, List, ListVideo, LoaderCircle, Maximize, Minimize, Minus,
   Music2, PanelRight, Pause, PictureInPicture2, Play, Plus, RectangleVertical, Repeat, Repeat1, Rewind,
@@ -18,7 +18,7 @@ import {
 
 const icons = { bookmark: Bookmark, upload: CloudUpload, copy: Copy, history: History, home: House, plus: Plus, settings: Settings, trash: Trash2, star: Star, activity: Activity, wrench: Wrench, agent: Sparkles, folder: FolderClosed, tools: SlidersHorizontal, browser: Globe, refresh: RotateCw, back: ArrowLeft, forward: ArrowRight, loading: LoaderCircle,
   archive: Archive, 'archive-restore': ArchiveRestore, play: Play, book: BookOpen, edit: FilePenLine, file: FileText, search: Search, terminal: SquareTerminal,
-  'file-generic': File, 'file-image': FileImage, 'file-video': FileVideo, 'file-audio': FileAudio, 'file-archive': FileArchive,
+  'file-generic': File, 'file-image': FileImage, 'file-video': FileVideo, 'file-audio': FileAudio, 'file-archive': FileArchive, 'file-spreadsheet': FileSpreadsheet,
   move: FolderInput, 'folder-plus': FolderPlus, 'folder-open': FolderOpen, check: CircleCheck, 'circle-x': CircleX, alert: CircleAlert, help: CircleHelp, tags: Tags,
   'back-to-top': ArrowUpToLine, 'scroll-pages': GalleryVertical, 'single-page': RectangleVertical, 'double-page': Columns2,
   pause: Pause, 'skip-back': SkipBack, 'skip-forward': SkipForward, rewind: Rewind, 'fast-forward': FastForward,

@@ -144,7 +144,7 @@ export function WorkspaceSplitView({ tab, renderPane, candidates, onChoose, onFo
             event.stopPropagation();
           }}/>
         {tab.right !== null ? pane(tab.right, 'right') : (
-          <Pane>
+          <Pane data-workspace-pane="right">
             <Picker data-workspace-split-picker>
               <h2>{t('shell.workspace.split.pickRight')}</h2>
               {available.length === 0 && <p>{t(canOpenFromTree ? 'shell.workspace.split.openFromTree' : 'shell.workspace.split.noTabs')}</p>}

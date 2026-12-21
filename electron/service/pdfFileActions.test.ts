@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { registerPdfFileActions } from './pdfFileActions'
+import { openLocalFilePreview, releaseWindowPreviews } from './local-file-preview'
 
 const host = vi.hoisted(() => ({
   getPath: vi.fn(),
@@ -40,7 +41,7 @@ beforeEach(async () => {
   host.openPath.mockResolvedValue('')
   host.download.mockImplementation(async (_url: string, destination: string) => writeFile(destination, PDF))
   senderFrame = { url: `${appUrl}#/libraries/3`, detached: false, isDestroyed: () => false }
-  const sender = Object.assign(new EventEmitter(), { mainFrame: senderFrame })
+  const sender = Object.assign(new EventEmitter(), { mainFrame: senderFrame, isDestroyed: () => false })
   win = { webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow
   event = { sender, senderFrame } as unknown as IpcMainInvokeEvent
   registerPdfFileActions({ getMainWindow: () => win, appDocumentUrl: appUrl })
@@ -49,10 +50,24 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  releaseWindowPreviews(event.sender)
   await rm(temporaryRoot, { recursive: true, force: true })
 })
 
 describe('PDF desktop actions', () => {
+  it('saves a local preview from the registered file and rejects a revoked URL', async () => {
+    const source = path.join(temporaryRoot, 'local.pdf')
+    const target = path.join(temporaryRoot, 'export.pdf')
+    await writeFile(source, PDF)
+    const { url } = await openLocalFilePreview(event.sender, source)
+    host.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
+    await expect(handle(event, 'save', url)).resolves.toBe('ok')
+    expect(await readFile(target)).toEqual(PDF)
+    releaseWindowPreviews(event.sender)
+    await expect(handle(event, 'open', url)).rejects.toThrow('无法在系统阅读器打开 PDF')
+    expect(host.download).not.toHaveBeenCalled()
+    expect(host.openPath).not.toHaveBeenCalled()
+  })
   it('opens a private copy under a PDF name and reaps old copies', async () => {
     const previewRoot = path.join(temporaryRoot, 'omniflow-pdf-preview')
     const staleDirectory = path.join(previewRoot, 'pdf-stale')

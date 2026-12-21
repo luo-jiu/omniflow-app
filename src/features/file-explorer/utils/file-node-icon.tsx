@@ -366,6 +366,7 @@ export function getFileNodeIcon(ext?: string, fileName?: string, options?: FileN
       || identity.previewKind === 'video'
       || identity.previewKind === 'audio'
       || identity.previewKind === 'pdf'
+      || identity.previewKind === 'spreadsheet'
     )
   ) {
     return createIconNode(getMaterialIconUrl(identity.iconKind) || blankFileIcon, identity.iconKind);

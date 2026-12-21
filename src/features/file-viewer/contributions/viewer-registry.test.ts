@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { viewerRegistry, resolveViewerContribution } from './viewer-registry';
-import { builtInViewerId } from '@/shared/viewer-contribution-id';
+import { BUILT_IN_VIEWER_KINDS, builtInViewerId } from '@/shared/viewer-contribution-id';
 import { readViewerAssociation, saveViewerAssociation } from './viewer-associations';
 
 const disposers: Array<() => void> = [];
@@ -15,7 +15,9 @@ describe('viewer contribution matching', () => {
     const replacement = () => null;
     disposers.push(viewerRegistry.installBuiltIns(replacement));
     first();
-    expect(viewerRegistry.getSnapshot()).toHaveLength(14);
+    expect(viewerRegistry.getSnapshot()).toHaveLength(BUILT_IN_VIEWER_KINDS.length);
+    expect(resolveViewerContribution({ ...facts, fileName: 'table.xlsx', fileType: 'spreadsheet' }).selected?.id)
+      .toBe('omniflow.viewer.spreadsheet');
     expect(viewerRegistry.get(builtInViewerId('text'))?.View).toBe(replacement);
     expect(() => viewerRegistry.registerBatch('omniflow', [{ id: builtInViewerId('text'), title: 'Duplicate', fileTypes: ['text'], View: () => null }])).toThrow('Duplicate');
   });

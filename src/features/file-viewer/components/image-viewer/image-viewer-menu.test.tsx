@@ -287,3 +287,10 @@ it('uses English menu labels with the original actions and updates a visible loa
   act(() => viewer.update(render('zh-CN')));
   expect(viewer.root.findByProps({ role: 'alert' }).children).toEqual(['无法预览图片']);
 });
+
+it('does not expose ephemeral local grants as a copyable or draggable image link', () => {
+  const url = 'omniflow-local-file://preview/local.png';
+  act(() => viewer.update(<ImageViewer {...props} url={url} nodeId={null} libraryId={null} />));
+  expect(viewer.root.findByType('img').props).toMatchObject({ src: url, draggable: false });
+  expect(openMenu().items).toMatchObject([{ key: 'reset-view' }, { key: 'rotate-left' }]);
+});

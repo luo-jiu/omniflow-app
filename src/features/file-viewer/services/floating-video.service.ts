@@ -1,3 +1,4 @@
+import { isLocalFileUrl } from '@/shared/local-file-preview';
 import { setPendingActivation } from '@/contexts/file-viewer-pending-activation';
 import type { SystemVideoWindowStatePayload, SystemVideoPresentation } from '../../../../electron/service/systemVideoWindowTypes';
 import { resolveLibraryMediaCover } from './library-media-cover';
@@ -298,7 +299,7 @@ class FloatingVideoService {
   // that element just after bindInline restored the native window's timeline.
   retainsPlaybackSource = (tabId: string, libraryId: number | null, url: string) => {
     const { key, tabId: owner, libraryId: library, hostMode, isPlaying } = this.state;
-    return libraryId !== null && library === libraryId && owner === tabId && key === `video:${tabId}`
+    return (libraryId !== null || isLocalFileUrl(url)) && library === libraryId && owner === tabId && key === `video:${tabId}`
       && (this.hasStarted || isPlaying || hostMode !== 'inline' || !!this.pendingOpen)
       && !this.boundElement?.error && this.boundElement?.getAttribute('src') === url;
   };
@@ -481,6 +482,14 @@ class FloatingVideoService {
     if (this.state.key !== key || this.state.hostMode !== 'inline') return;
     // 路由卸载时立即接住原元素；独立小窗就绪前继续保有画面和播放进度。
     if (!parkGlobalVideoElement(key, mountToken)) return;
+    const { tabId, libraryId } = this.state;
+    const src = this.boundElement?.getAttribute('src');
+    if (tabId && isLocalFileUrl(src) && !this.retainsPlaybackSource(tabId, libraryId, src)) {
+      // An idle local preview loses its grant on unmount. Never hand a revoked
+      // source to a new window. Allow an immediate remount to reclaim it.
+      queueMicrotask(() => this.trimIdleDecoders(tabId));
+      return;
+    }
     this.setState({ visible: false, hostMode: 'app-floating' });
     void this.requestSystemFloating();
   };

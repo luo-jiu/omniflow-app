@@ -145,6 +145,16 @@ contextBridge.exposeInMainWorld('electronWorkspaceTabWindows', {
   },
 })
 
+// Only the isolated preload can associate a native selection with a later preview.
+// Keep a bounded list for tab reloads in this document. Uploads do not grant edits.
+const localEditorPaths = new Set<string>()
+function rememberEditorPath(file: string) {
+  if (!file) return
+  localEditorPaths.delete(file)
+  localEditorPaths.add(file)
+  if (localEditorPaths.size > 2048) localEditorPaths.delete(localEditorPaths.values().next().value!)
+}
+
 contextBridge.exposeInMainWorld('ipcRenderer', {
   on(...args: Parameters<typeof ipcRenderer.on>) {
     const [channel, listener] = args
@@ -160,8 +170,9 @@ contextBridge.exposeInMainWorld('ipcRenderer', {
   },
   invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
     const [channel, ...omit] = args
-    if (typeof channel !== 'string' || channel === COLLECT_DROPPED_UPLOAD_FILES) {
-      throw new TypeError('Use the dropped File bridge')
+    if (typeof channel !== 'string' || channel === COLLECT_DROPPED_UPLOAD_FILES || channel === 'file:preview-local'
+      || channel === 'file:save-local-text' || channel === 'file:copy-local-text') {
+      throw new TypeError('Use the dedicated file bridge')
     }
     return ipcRenderer.invoke(channel, ...omit)
   },
@@ -177,7 +188,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
   }) => ipcRenderer.invoke('file:open', options),
   readLocalChromeBookmarks: () => ipcRenderer.invoke('file:read-local-chrome-bookmarks'),
   readTextFile: (filePath: string) => ipcRenderer.invoke('file:read-text', filePath),
-  readLocalPreview: (filePath: string) => ipcRenderer.invoke('file:preview-local', filePath),
+  readLocalPreview: (filePath: string) => ipcRenderer.invoke('file:preview-local', filePath, localEditorPaths.has(filePath)),
+  releaseLocalPreview: (url: string) => ipcRenderer.invoke('file:release-local', url),
+  getLocalEditorPath: (file: File) => {
+    const filePath = webUtils.getPathForFile(file)
+    rememberEditorPath(filePath)
+    return filePath
+  },
+  pickLocalFiles: async (windowId?: string) => {
+    const paths: string[] = await ipcRenderer.invoke('file:pick-local', windowId)
+    paths.forEach(rememberEditorPath)
+    return paths
+  },
+  saveLocalText: (url, original, content) => ipcRenderer.invoke('file:save-local-text', url, original, content),
+  saveLocalTextCopy: (url, content) => ipcRenderer.invoke('file:copy-local-text', url, content),
+  setLocalFileWindows: (ids: string[]) => ipcRenderer.send('file:local-windows', ids),
+  onOpenLocalFiles: (listener: (windowId: string) => void) => {
+    const callback = (_event: Electron.IpcRendererEvent, id: string) => listener(id)
+    ipcRenderer.on('file:request-open-local', callback)
+    return () => { ipcRenderer.off('file:request-open-local', callback) }
+  },
   pdfFileAction: (action: 'open' | 'save', source: string, fileName?: string): Promise<'ok' | 'cancel'> =>
     ipcRenderer.invoke('pdf:file-action', action, source, fileName),
   writeTextFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:write-text-file', filePath, content),
@@ -547,7 +577,7 @@ contextBridge.exposeInMainWorld('electronQQMusicLyrics', {
 
 // 窗口控制 API
 contextBridge.exposeInMainWorld('electronWindow', {
-  setEditorsActive: (active: boolean) => ipcRenderer.send('workspace:editors-active', active),
+  setEditorsActive: (active: boolean, localEdits = false) => ipcRenderer.send('workspace:editors-active', active, localEdits),
   onFlushDrafts: (flush: () => Promise<boolean>) => {
     const handle = (_event: Electron.IpcRendererEvent, ticket: string) => {
       void Promise.resolve().then(flush).then(saved => ipcRenderer.send('workspace:drafts-settled', ticket, saved),

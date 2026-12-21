@@ -10,6 +10,7 @@ import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspac
 import { useBrowserMemoryPolicy } from '@/features/embedded-browser/use-browser-memory-saver';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
+import { afterLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
 import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit, visibleWorkspaceContentIds } from '@/features/workspace-tabs/layout';
 import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
@@ -100,7 +101,8 @@ import RetainedWorkspacePane from '@/features/library-workspace/RetainedWorkspac
 import { AGENT_WORKSPACE_MIN_WIDTH } from '@/features/agent/agent-session-directory-layout';
 import type { AgentFileLink } from '@/shared/agent/agent-file-link';
 import { resolveAgentLibraryPath } from '@/features/agent/services/agent-library.api';
-import { localPreviewUrl } from '@/features/file-viewer/services/local-preview';
+import { openLocalTabs } from '@/features/workspace-tabs/open-local-files';
+import { useLocalFileCommands } from '@/features/workspace-tabs/use-local-file-commands';
 import { locateNodeInDirectoryTree, type TreeLocateNodeDetail } from '@/features/file-explorer/services/tree-locate';
 import { resolvePreviewFileType } from '@/utils/preview-file-type';
 import { createAgentOwnerScope } from '@/shared/agent/agent-owner-scope';
@@ -908,7 +910,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
   const revealMedia = React.useCallback((entry: MediaEntry) => {
     if (entry.libraryId != null && entry.libraryId !== libraryId) {
-      navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } });
+      afterLocalEdits(undefined, () => navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } }));
     } else if (entry.source === 'browser') {
       revealBrowserMedia(entry.tabId);
     } else {
@@ -978,6 +980,20 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const fileLabelResultsActive = isFileWorkspaceActive && !!activeFileLabel;
   const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
   const pendingNodePreviews = React.useRef(new Map<string, symbol>());
+  const localFiles = useLocalFileCommands({
+    workspace,
+    receiving: !browserModeOpen && isFileWorkspaceActive,
+    menuEnabled: !browserModeOpen,
+    blocked: nativeViewsObscured,
+    onOpen(files, windowId, target) {
+      const result = openLocalTabs(fileOwner, files, t('shell.workspace.local'), layoutRef.current, windowId, target);
+      if (!result) return;
+      pendingNodePreviews.current.delete(result.windowId);
+      changeLayout(() => result.layout);
+      if (result.windowId === 'main') openFileWorkspace();
+      if (windowId !== result.windowId) controlWorkspaceTabWindow(result.windowId, 'focus');
+    },
+  });
   React.useLayoutEffect(() => {
     const requests = pendingNodePreviews.current;
     return () => requests.clear();
@@ -1176,7 +1192,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     })
   ), [mainContentId, closePanelTabs, labelsByKey, openPanelTab, panelTabs, recentTitle, t, workspaceDisplayMode]);
 
-  const closeContents = (ids: string[]) => {
+  const closeContents = (ids: string[]) => afterLocalEdits(ids, () => {
     const closing = new Set(ids);
     tabs.filter(tab => closing.has(tab.id)).forEach(tab => closeTab(tab.id));
     const panels = panelTabs.filter(tab => closing.has(panelTabId(tab)));
@@ -1189,7 +1205,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         if (located) changeLayout(layout => activateWorkspaceTab(layout, 'main', located.tab.id));
       }
     }
-  };
+  });
   closeContentsRef.current = closeContents;
 
   const onSelectContent = (id: string, windowId: string) => {
@@ -1221,6 +1237,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     };
     const act = (action: WorkspaceTabMenuAction) => {
       if (!isCurrent()) return;
+      if (action === 'open-local-files') {
+        void localFiles.pick(windowId);
+        return;
+      }
       if (group && (action === 'split-tab' || action === 'unsplit-tab' || action === 'swap-split')) {
         const update = action === 'split-tab' ? beginWorkspaceSplit : action === 'swap-split' ? swapWorkspaceSplit : removeWorkspaceSplit;
         changeLayout(layout => update(layout, windowId, group.id));
@@ -1242,7 +1262,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   };
 
   const openLegacySystemRoute = React.useCallback((route: string) => {
-    navigate(route);
+    afterLocalEdits(undefined, () => navigate(route));
   }, [navigate]);
 
   const openMediaProcessingWorkspace = React.useCallback((resources: EmbeddedBrowserCapturedResource[]) => {
@@ -1610,7 +1630,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       locateNodeInDirectoryTree(target);
       return;
     }
-    navigate(`/libraries/${target.libraryId}`, { state: { revealBrowserDownload: target } });
+    afterLocalEdits(undefined, () => navigate(`/libraries/${target.libraryId}`, { state: { revealBrowserDownload: target } }));
   }, [libraryId, navigate]);
 
   React.useEffect(() => {
@@ -1625,8 +1645,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     void (async () => {
       try {
         if (link.scope === 'local') {
-          routeOpen(resolveFileTabId(localPreviewUrl(link.path)));
-          setFileUrl(localPreviewUrl(link.path), link.path.split(/[\\/]/u).pop() || link.path, 'other', null, { tabTypeLabel: '本机' });
+          localFiles.openPaths([link.path]);
+          return;
         } else {
           const node = await resolveAgentLibraryPath(requestedLibrary, link.path);
           if (Number(window.location.hash.match(/libraries\/(\d+)/u)?.[1]) !== requestedLibrary) return;
@@ -1648,7 +1668,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         setWorkspaceDisplayMode('file-viewer');
       } catch { Toast.error(getTranslator(getCurrentAppLanguage())('shell.workspace.missingFile')); }
     })();
-  }, [libraryId, routeOpen, setFileUrl, setSidePanelVisualWidth]);
+  }, [libraryId, localFiles, routeOpen, setFileUrl, setSidePanelVisualWidth]);
 
   const refreshAgentDirectory = React.useCallback((directoryId: number) => (
     directorySidebarRef.current?.refreshNodeSubtree(directoryId)
@@ -1771,7 +1791,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           <div className="footer-left">
             <button
               className="footer-btn"
-              onClick={() => navigate("/libraries")}
+              onClick={() => afterLocalEdits(undefined, () => navigate('/libraries'))}
               title={t('shell.workspace.backToLibraries')}
             >
               <OutlineIcon name="home" variant="rounded" />
@@ -1821,6 +1841,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
 
       <ContentArea ref={workspace.primaryContentRef}>
         {incomingFileTab}
+        {localFiles.drop}
         <ContentToolbar className="primary-content-toolbar">
           <div className="toolbar-left">
             <button

@@ -89,18 +89,20 @@ it('keeps the folder name, file counts and child relative paths', async () => {
 });
 
 it('uses the plain Lucide file icon for files without a dedicated upload icon', async () => {
-  const unknown = { name: '数据.xlsx', size: 64, relativePath: '数据.xlsx' };
-  const root = await renderModal({ fileSummaries: [...fileSummaries, unknown] });
+  const spreadsheet = { name: '数据.xlsx', size: 64, relativePath: '数据.xlsx' };
+  const unknown = { name: '数据.bin', size: 64, relativePath: '数据.bin' };
+  const root = await renderModal({ fileSummaries: [...fileSummaries, spreadsheet, unknown] });
   await act(async () => root.findByType('button').props.onClick());
 
   const icons = root.findAllByProps({ className: 'upload-file-icon' });
-  expect(icons.map(icon => icon.props['data-kind'])).toEqual(['image', 'video', 'text', 'audio', 'archive', 'other']);
+  expect(icons.map(icon => icon.props['data-kind'])).toEqual(['image', 'video', 'text', 'audio', 'archive', 'spreadsheet', 'other']);
   expect(icons.map(icon => icon.findByType('svg').props.className.split(' '))).toEqual([
     expect.arrayContaining(['lucide-file-image']),
     expect.arrayContaining(['lucide-file-video']),
     expect.arrayContaining(['lucide-file-text']),
     expect.arrayContaining(['lucide-file-audio']),
     expect.arrayContaining(['lucide-file-archive']),
+    expect.arrayContaining(['lucide-file-spreadsheet']),
     expect.arrayContaining(['lucide-file']),
   ]);
   expect(icons.at(-1)?.findAllByType('img')).toHaveLength(0);

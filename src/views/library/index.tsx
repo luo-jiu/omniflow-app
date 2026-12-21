@@ -1,4 +1,10 @@
 import { useI18n } from '@/shared/i18n/react';
+import { FileViewerProvider } from '@/contexts/FileViewerContext'
+import { afterLocalEdits } from '@/features/file-viewer/services/local-text-edits'
+import { useFileViewer } from '@/hooks/useFileViewer'
+import { createWorkspaceTabLayout } from '@/features/workspace-tabs/layout'
+import { openLocalTabs } from '@/features/workspace-tabs/open-local-files'
+import { useLocalFileCommands } from '@/features/workspace-tabs/use-local-file-commands'
 import { canOpenWorkspaceWindow, openWorkspaceWindow } from '@/service/workspace-tab-windows'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -47,7 +53,9 @@ import type { LibraryAccessState } from '@/shared/library-access-lock'
 
 type LibrarySystemView = Extract<SystemWorkspaceView, 'settings' | 'profile' | 'resource-monitor'>
 
-const LibraryPage: React.FC = () => {
+const LocalViewer = React.lazy(() => import('@/components/business/app-main'))
+
+const LibraryContent: React.FC = () => {
   const { t, locale } = useI18n()
   const navigate = useNavigate()
   const { user, isLoggedIn } = useAuth()
@@ -80,6 +88,25 @@ const LibraryPage: React.FC = () => {
   const [quickAccessMode, setQuickAccessMode] = useState<QuickAccessMode>('all')
   const [librarySystemView, setLibrarySystemView] = useState<LibrarySystemView | null>(null)
   const [librarySettingsSection, setLibrarySettingsSection] = useState<SettingsWorkspaceSection>('home')
+  const fileOwner = useFileViewer()
+  const primaryContentRef = useRef<HTMLElement>(null)
+  const viewingLocal = !librarySystemView && fileOwner.tabs.length > 0
+  const localFiles = useLocalFileCommands({
+    workspace: { primaryContentRef },
+    receiving: !librarySystemView,
+    blocked: overviewVisible || createVisible || !!cliLibrary || editingLibraryId !== null,
+    onOpen(files, windowId, target) {
+      const layout = createWorkspaceTabLayout(fileOwner.tabs.map(tab => tab.id), fileOwner.activeTabId)
+      openLocalTabs(fileOwner, files, t('shell.workspace.local'), layout, windowId, target)
+    },
+  })
+  const closeLocalFiles = (done?: () => void) => {
+    const ids = fileOwner.tabs.map(tab => tab.id)
+    afterLocalEdits(ids, () => {
+      ids.forEach(id => fileOwner.closeTab(id))
+      done?.()
+    })
+  }
 
   const renameSubmitRef = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -119,11 +146,18 @@ const LibraryPage: React.FC = () => {
   )
 
   const handleMediaActivate = (entry: MediaEntry) => {
-    if (entry.libraryId == null) return
-    navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } })
+    if (entry.libraryId == null) {
+      if (entry.tabId && fileOwner.tabs.some(tab => tab.id === entry.tabId)) {
+        setLibrarySystemView(null)
+        fileOwner.activateTab(entry.tabId)
+      }
+      return
+    }
+    afterLocalEdits(undefined, () => navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } }))
   }
 
   const handleMediaRefresh = () => {
+    if (viewingLocal) return fileOwner.reloadActiveTab()
     if (renameSubmitRef.current !== null) return
     void loadLibraries()
   }
@@ -320,7 +354,15 @@ const LibraryPage: React.FC = () => {
   }
 
   const handleBlankContextMenu = (event: React.MouseEvent) => {
-    openMenu(event, [{ key: 'create', label: t('shell.library.create'), actionIcon: 'new-folder', onClick: () => setCreateVisible(true) }])
+    const openLocal = { key: 'open-local-files', label: t('desktop.menu.openLocal'), actionIcon: 'open-raw-folder' as const,
+      onClick: () => { void localFiles.pick() } }
+    if (viewingLocal) {
+      if ((event.target as HTMLElement).closest('[data-workspace-tab-rail]') && !(event.target as HTMLElement).closest('[data-workspace-tab-id]')) {
+        openMenu(event, [openLocal])
+      }
+      return
+    }
+    openMenu(event, [{ key: 'create', label: t('shell.library.create'), actionIcon: 'new-folder', onClick: () => setCreateVisible(true) }, openLocal])
   }
 
   const openLibraryMenu = (event: React.MouseEvent, library: Library, position?: { x: number; y: number }) => {
@@ -382,20 +424,30 @@ const LibraryPage: React.FC = () => {
       <ContentRow>
         <QuickAccessSidebar
           mode={quickAccessMode}
-          onModeChange={setQuickAccessMode}
+          onModeChange={mode => closeLocalFiles(() => setQuickAccessMode(mode))}
           onOpenSettings={openLibrarySettingsView}
           onOpenResourceMonitor={openLibraryResourceMonitorView}
           onSidebarClick={closeLibrarySystemView}
           footerContent={userContent}
         />
         <VerticalDivider />
-        <CardArea onContextMenu={librarySystemView ? undefined : handleBlankContextMenu}>
+        <CardArea ref={primaryContentRef} data-local-file-body="" onContextMenu={librarySystemView ? undefined : handleBlankContextMenu}>
+          {localFiles.drop}
           <LibraryMainToolbar>
             <div className="toolbar-left">
-              <RightHeaderTitle>{activeSystemMeta ? t(activeSystemMeta.titleKey) : t('shell.library.myLibraries')}</RightHeaderTitle>
+              {viewingLocal && <button type="button" className="toolbar-action-btn" onClick={() => closeLocalFiles()}
+                title={t('shell.workspace.backToLibraries')} aria-label={t('shell.workspace.backToLibraries')}>
+                <OutlineIcon name="back" />
+              </button>}
+              <RightHeaderTitle>{activeSystemMeta ? t(activeSystemMeta.titleKey) :
+                viewingLocal ? t('shell.workspace.localFiles') : t('shell.library.myLibraries')}</RightHeaderTitle>
             </div>
             <div className="toolbar-spacer" />
             <div className="toolbar-right">
+              {!librarySystemView && <button type="button" className="toolbar-action-btn" onClick={() => void localFiles.pick()}
+                title={t('desktop.menu.openLocal')} aria-label={t('desktop.menu.openLocal')}>
+                <OutlineIcon name="folder-open" />
+              </button>}
               {mediaEntries.length > 0 ? (
                 <MediaHubButton entries={mediaEntries} title={t('shell.library.playing')} onActivate={handleMediaActivate} />
               ) : null}
@@ -403,7 +455,7 @@ const LibraryPage: React.FC = () => {
                 type="button"
                 className="toolbar-action-btn"
                 onClick={handleMediaRefresh}
-                title={t('shell.library.refresh')}
+                title={t(viewingLocal ? 'shell.workspace.refreshTab' : 'shell.library.refresh')}
                 disabled={loading || renamingLibraryId !== null}
               >
                 <OutlineIcon name="refresh" />
@@ -411,14 +463,19 @@ const LibraryPage: React.FC = () => {
             </div>
           </LibraryMainToolbar>
           <RightHeaderDivider />
-          {ActiveSystemView ? (
+          {fileOwner.tabs.length > 0 && (
+            <div style={{ display: viewingLocal ? 'contents' : 'none' }}>
+              <React.Suspense fallback={null}><LocalViewer workspaceActive={viewingLocal} /></React.Suspense>
+            </div>
+          )}
+          {viewingLocal ? null : ActiveSystemView ? (
             <LibrarySystemScroll data-size={librarySystemFrameSize}>
               <LibrarySystemFrame data-size={librarySystemFrameSize}>
                 <ActiveSystemView
                   currentView={librarySystemView as SystemWorkspaceView}
                   libraryId={0}
                   onClose={closeLibrarySystemView}
-                  onOpenLegacyRoute={navigate}
+                  onOpenLegacyRoute={route => afterLocalEdits(undefined, () => navigate(route))}
                   onOpenView={(view) => {
                     if (view === 'settings' || view === 'profile' || view === 'resource-monitor') {
                       setLibrarySystemView(view)
@@ -474,4 +531,6 @@ const LibraryPage: React.FC = () => {
   )
 }
 
-export default LibraryPage
+export default function LibraryPage() {
+  return <FileViewerProvider><LibraryContent /></FileViewerProvider>
+}

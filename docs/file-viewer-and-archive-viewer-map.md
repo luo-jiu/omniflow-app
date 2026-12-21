@@ -24,6 +24,7 @@ OmniFlow 当前不是“一个万能 viewer”，而是多种 viewer 共同组�
 - `video`
 - `audio`
 - `pdf`
+- `spreadsheet`
 - `text`
 - `comic`
 - `gallery`
@@ -45,6 +46,7 @@ OmniFlow 当前不是“一个万能 viewer”，而是多种 viewer 共同组�
 - `audio -> UnifiedAudioViewer` 的裸音频展开模式（参与 MediaRegistry 注册，kind=audio）
 - `video -> VideoViewer`（参与 MediaRegistry 注册，kind=video）
 - `pdf -> PdfViewer`
+- `spreadsheet -> SpreadsheetViewer`（[XLSX 只读预览](viewers/file-viewer.md#xlsx-只读预览)）
 - `text -> TextViewer`
 - `comic -> ComicViewer`
 - `gallery -> GalleryViewer`（图集目录 viewer；图片和视频详情在当前 tab 内切换，视频通过 `floatingVideoService` 接入 MediaHub）
@@ -87,6 +89,7 @@ OmniFlow 当前不是“一个万能 viewer”，而是多种 viewer 共同组�
 - `image-viewer`
 - `video-viewer`
 - `pdf-viewer`
+- `spreadsheet-viewer`
 - `text-viewer`
 - `comic-viewer`
 - `gallery-viewer`

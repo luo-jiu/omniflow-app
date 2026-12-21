@@ -5,11 +5,13 @@
 | 场景 | 契约 |
 | --- | --- |
 | 普通文件、归档分发 | [File Viewer](file-viewer.md)、[Archive Viewer](archive-viewer.md)、[内置类型与归档](../built-in-type-and-archive-mode.md) |
+| 拖入和打开本机文件 | [本机文件预览](../file-explorer-file-viewer-boundary.md#41-本机文件预览)、[本机文本编辑](text-viewer.md#38-本机文本编辑) |
 | 切换页签、草稿、缓存和恢复 | [会话与驻留](viewer-session-state.md)、[文件树与预览](../file-explorer-file-viewer-boundary.md) |
 | 音频与 ASMR | [音乐和音频归档](audio-viewer.md)、[ASMR](asmr-viewer.md)、[播放注册与释放](../media-hub-contract.md) |
 | 视频 | [播放器](video-viewer.md)、[视频归档](video-archive-viewer.md) |
 | 图片与图集 | [图片](image-viewer.md)、[图集](gallery-viewer.md)、[图集归档](gallery-archive-viewer.md) |
 | 文本与连续阅读 | [文本](text-viewer.md)、[PDF](pdf-viewer.md)、[漫画](comic-viewer.md) |
+| 电子表格 | [XLSX 只读预览](file-viewer.md#xlsx-只读预览) |
 
 ## 3.1 跨 tab 播放策略
 

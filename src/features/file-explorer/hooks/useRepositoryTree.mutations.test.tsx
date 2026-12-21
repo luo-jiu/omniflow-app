@@ -112,6 +112,17 @@ it('requests same-name subtitles when opening a video file directly', async () =
   });
 });
 
+it('opens a workbook with a generic binary MIME as a spreadsheet by its current library node', async () => {
+  const file = { ...node(804, 100, 'file'), name: 'Report', ext: 'xlsx', mimeType: 'application/octet-stream' };
+  mocks.children.mockResolvedValue([file]);
+  mocks.detail.mockImplementation(async id => id === 100 ? node(100, 0, 'dir') : file);
+  mocks.link.mockResolvedValue('workbook-link');
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  const open = vi.fn();
+  await tree.openNodePreviewById(file.id, () => true, open);
+  expect(open).toHaveBeenCalledWith('workbook-link', 'Report.xlsx', 'spreadsheet', file.id, { tabTypeLabel: null });
+});
+
 it('reopens a recent raw file by its current node identity and rejects a node from another library', async () => {
   const file = { ...node(841, 100, 'file'), name: 'raw', ext: 'bin' };
   vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'file_link_cache_3_841'

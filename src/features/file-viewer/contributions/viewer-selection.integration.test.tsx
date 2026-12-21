@@ -187,3 +187,56 @@ it('applies a comic viewer only after confirmation and suspends the external vie
   act(() => renderer!.root.findByProps({ 'aria-label': '关闭查看器设置' }).props.onClick());
   expect(renderer!.root.findByProps({ 'data-testid': 'external-comic' }).props['data-active']).toBe(true);
 });
+
+it('isolates local grants from plugins, revokes stale opens and reloads, and pages a large text file', async () => {
+  const { localPreviewUrl, LOCAL_TEXT_PAGE_BYTES } = await import('../services/local-preview');
+  const plugin = vi.fn(() => <div>Unexpected plugin</div>);
+  disposers.push(viewerRegistry.registerBatch('example', [
+    { id: 'example.local', title: 'Fixture', fileTypes: ['text'], View: plugin },
+  ]));
+  const path = '/fixture/本机 #1.csv';
+  const fileUrl = localPreviewUrl(path);
+  const props: FileDispatcherProps = {
+    fileUrl, tabId: 'url:' + fileUrl, accountScope: 'test', nodeId: null, libraryId: null,
+    contentRevision: null, fileType: 'text', fileName: '本机 #1.csv', loading: true, viewerId: 'example.local',
+  };
+  const file = { name: props.fileName!, type: 'text', url: 'omniflow-local-file://preview/fresh.txt', size: 2 ** 33 };
+  const stale = { ...file, url: 'omniflow-local-file://preview/stale.txt' };
+  let resolveFirst!: (preview: typeof file) => void;
+  const readLocalPreview = vi.fn().mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }))
+    .mockResolvedValueOnce(file).mockResolvedValueOnce({ ...file, size: 2, url: 'omniflow-local-file://preview/small.txt' });
+  const releaseLocalPreview = vi.fn(async () => {});
+  const fetchRange = vi.fn(async (_source: string, request: RequestInit) => {
+    const [, first, last] = /^bytes=(\d+)-(\d+)$/.exec(new Headers(request.headers).get('Range')!)!;
+    const length = Number(last) - Number(first) + 1;
+    expect(length).toBeLessThanOrEqual(LOCAL_TEXT_PAGE_BYTES + 4);
+    return new Response('x'.repeat(length), { status: 206, headers: { 'Content-Length': String(length) } });
+  });
+  vi.stubGlobal('window', { electronAPI: { readLocalPreview, releaseLocalPreview } });
+  vi.stubGlobal('fetch', fetchRange);
+  try {
+    await act(async () => { renderer = TestRenderer.create(<FileDispatcher {...props} />); });
+    expect(readLocalPreview).toHaveBeenCalledWith(path);
+    await act(async () => renderer!.update(<FileDispatcher {...props} reloadToken={1} />));
+    await act(async () => resolveFirst(stale));
+    expect(releaseLocalPreview.mock.calls).toEqual([[stale.url]]);
+    expect(renderer!.root.findByType('pre').children.join('')).toHaveLength(LOCAL_TEXT_PAGE_BYTES);
+    const next = renderer!.root.findAllByType('button').find(button => button.children.includes('下一页'))!;
+    await act(async () => next.props.onClick());
+    expect(fetchRange).toHaveBeenCalledTimes(2);
+    expect(fetchRange.mock.calls[0][1].signal?.aborted).toBe(true);
+    await act(async () => renderer!.update(<FileDispatcher {...props} reloadToken={2} />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(renderer!.root.findByProps({ 'data-testid': 'core-view' })).toBeDefined();
+    expect(fetchRange.mock.calls[1][1].signal?.aborted).toBe(true);
+    expect(plugin).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByType('a')).toHaveLength(0);
+    expect(renderer!.root.findAllByType('select')).toHaveLength(0);
+    act(() => renderer!.unmount());
+    expect(releaseLocalPreview.mock.calls).toEqual([[stale.url], [file.url], ['omniflow-local-file://preview/small.txt']]);
+  } finally {
+    act(() => renderer?.unmount());
+    renderer = undefined;
+    vi.unstubAllGlobals();
+  }
+});

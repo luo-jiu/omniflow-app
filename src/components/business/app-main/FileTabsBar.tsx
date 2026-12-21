@@ -11,6 +11,7 @@ import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { MAIN_SCROLLABLE_PANE, WORKSPACE_TABS_HEIGHT, workspaceScrollFade } from '@/components/ui/workspace-scroll-fade';
 import { FileQuestion } from 'lucide-react';
 import { LOCAL_PREVIEW_PREFIX } from '@/features/file-viewer/services/local-preview';
+import { localEditPending, subscribeLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
 import {
   getDirectoryBuiltInIcon,
@@ -36,6 +37,7 @@ interface FileTabsBarProps {
 }
 
 type SplitTabMember = {
+  id?: string;
   title: string;
   icon?: React.ReactNode;
   closeLabel: string;
@@ -343,6 +345,22 @@ const CloseButton = styled.button`
     transition: opacity 0.15s ease;
   }
 
+  &[data-unsaved] {
+    opacity: 1;
+    pointer-events: auto;
+    &:not(:hover):not(:focus-visible) {
+      > * { visibility: hidden; }
+      &::after {
+        content: '';
+        position: absolute;
+        width: 8px;
+        height: 8px;
+        background: var(--app-accent);
+        border-radius: 50%;
+      }
+    }
+  }
+
   &:hover:not(:disabled),
   &:focus-visible {
     color: var(--app-text);
@@ -352,9 +370,12 @@ const CloseButton = styled.button`
   ${focusVisibleStyles}
 `;
 
-function TabCloseControl({ label, onClose, disabled }: { label: string; onClose: () => void; disabled: boolean }) {
+function TabCloseControl({ tabId, label, onClose, disabled }: { tabId?: string; label: string; onClose: () => void; disabled: boolean }) {
+  const { t } = useI18n();
+  const dirty = React.useSyncExternalStore(subscribeLocalEdits, () => !!tabId && localEditPending(tabId), () => false);
   return (
     <CloseButton
+      data-unsaved={dirty || undefined} aria-description={dirty ? t('viewer.text.dirty') : undefined}
       type="button" data-tab-close="" disabled={disabled} aria-label={label} title={label}
       onPointerDown={event => event.stopPropagation()}
       onClick={event => {
@@ -375,10 +396,10 @@ function SplitTabContents({ members: [left, right], title, disabled }: {
   return <>
     <SplitTabActivator type="button" disabled={disabled} aria-label={title} />
     {left.icon}<Name data-file-tab-name>{left.title}</Name>
-    <TabCloseControl label={left.closeLabel} onClose={left.onClose} disabled={disabled} />
+    <TabCloseControl tabId={left.id} label={left.closeLabel} onClose={left.onClose} disabled={disabled} />
     <SplitTabSeparator aria-hidden="true" />
     {right.icon}<Name data-file-tab-name>{right.title}</Name>
-    <TabCloseControl label={right.closeLabel} onClose={right.onClose} disabled={disabled} />
+    <TabCloseControl tabId={right.id} label={right.closeLabel} onClose={right.onClose} disabled={disabled} />
   </>;
 }
 
@@ -561,6 +582,7 @@ function getFileTabIcon(tab: FileViewerTab, t: Translate): React.ReactNode {
       || tab.fileType === 'video'
       || tab.fileType === 'audio'
       || tab.fileType === 'pdf'
+      || tab.fileType === 'spreadsheet'
       || tab.fileType === 'text'
       || tab.fileType === 'other'
     ) ? tab.fileType : null,
@@ -711,6 +733,7 @@ function getTabTypeLabel(tab: FileViewerTab) {
   if (fileType === 'audio') return 'MP3';
   if (fileType === 'video') return 'MP4';
   if (fileType === 'pdf') return 'PDF';
+  if (fileType === 'spreadsheet') return 'XLSX';
   if (fileType === 'comic') return 'COMIC';
   if (fileType === 'gallery') return 'GALLERY';
   if (fileType === 'asmr') return 'ASMR';
@@ -726,6 +749,7 @@ function hintType(item: FileTabsBarItem, t: Translate) {
   if (item.kind === 'extra') {
     return item.tab.icon === undefined && !item.tab.splitMembers ? t('shell.workspace.systemTab') : undefined;
   }
+  if (item.tab.fileUrl.startsWith(LOCAL_PREVIEW_PREFIX)) return t('shell.workspace.local');
   return item.tab.tabTypeLabel?.trim() || isDirectoryLikeTab(item.tab) ? getTabTypeLabel(item.tab) : undefined;
 }
 
@@ -1146,7 +1170,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
           ref={tabsWrapperRef}
           onScroll={tabHint.hide}
           onPointerDownCapture={tabHint.suspend}
-          data-workspace-tab-rail={onWorkspaceTabPointerDown ? '' : undefined}
+          data-workspace-tab-rail=""
           $endPadding={tabEndPadding}
           $overflowInset={hasHorizontalOverflow ? overflowInset : 0}
           style={blurMasks ? { filter: `url("#${scrollBlurId}")` } : undefined}
@@ -1184,7 +1208,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 key={item.id}
                 ref={setElement}
                 data-file-tab-id={item.id}
-                data-workspace-tab-id={!isClosing && onWorkspaceTabPointerDown ? item.id : undefined}
+                data-workspace-tab-id={!isClosing ? item.id : undefined}
                 role={members ? 'group' : 'button'}
                 aria-label={name}
                 aria-describedby={hint ? hintId : undefined}
@@ -1228,7 +1252,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 {members ? <SplitTabContents members={members} title={name} disabled={isClosing} /> : <>
                   {item.kind === 'file' ? <FileTabIcon tab={item.tab} showTooltip={false} /> : <ExtraTabIcon tab={item.tab} showTooltip={false} />}
                   <Name data-file-tab-name>{name}</Name>
-                  <TabCloseControl label={t('common.closeTab')} disabled={isClosing}
+                  <TabCloseControl tabId={item.id} label={t('common.closeTab')} disabled={isClosing}
                     onClose={() => requestCloseItem(item.id, item.kind === 'file' ? () => onClose(item.id) : item.tab.onClose)} />
                 </>}
                 {hint && <WorkspaceTabHint id={hintId} anchor={hint.anchor} name={name} type={hintType(item, t)}

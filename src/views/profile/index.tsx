@@ -382,8 +382,7 @@ const ProfilePage: React.FC = () => {
 
   const onLogout = () => {
     void (async () => {
-      await logout();
-      navigate('/login');
+      if (await logout()) navigate('/login');
     })();
   };
 

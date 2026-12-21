@@ -34,12 +34,12 @@ export function visibleWorkspaceContentIds(layout: WorkspaceTabLayout, mainVisib
   return ids;
 }
 
-function single(contentId: string): WorkspaceTabGroup {
+export function singleWorkspaceTab(contentId: string): WorkspaceTabGroup {
   return { id: contentId, left: contentId, right: null, split: false, focus: 'left', ratio: 50 };
 }
 
 export function createWorkspaceTabLayout(ids: readonly string[] = [], activeId: string | null = null): WorkspaceTabLayout {
-  const tabs = [...new Set(ids)].map(single);
+  const tabs = [...new Set(ids)].map(singleWorkspaceTab);
   return {
     windows: {
       [MAIN_WORKSPACE_WINDOW]: {
@@ -78,8 +78,8 @@ function afterRemoval(window: WorkspaceTabWindow, tabs: WorkspaceTabGroup[], rep
 }
 
 function survivingGroup(tab: WorkspaceTabGroup, left: boolean, right: boolean): WorkspaceTabGroup | null {
-  if (!left) return right && tab.right !== null ? single(tab.right) : null;
-  if (tab.right !== null && !right) return single(tab.left);
+  if (!left) return right && tab.right !== null ? singleWorkspaceTab(tab.right) : null;
+  if (tab.right !== null && !right) return singleWorkspaceTab(tab.left);
   return tab;
 }
 
@@ -105,7 +105,7 @@ export function reconcileWorkspaceTabs(layout: WorkspaceTabLayout, ids: readonly
   }
   if (missing.size === 0) return next;
   const main = next.windows[MAIN_WORKSPACE_WINDOW];
-  const tabs = [...main.tabs, ...[...missing].map(single)];
+  const tabs = [...main.tabs, ...[...missing].map(singleWorkspaceTab)];
   return withWindow(next, MAIN_WORKSPACE_WINDOW, { tabs, activeId: main.activeId ?? tabs[0].id });
 }
 
@@ -205,7 +205,7 @@ export function openWorkspaceContent(layout: WorkspaceTabLayout, windowId: strin
   const owner = locateWorkspaceTab(layout, contentId);
   if (!active?.split || owner?.tab === active) {
     if (owner) return focusWorkspacePane(layout, owner.windowId, owner.tab.id, owner.tab.left === contentId ? 'left' : 'right');
-    const tab = single(contentId);
+    const tab = singleWorkspaceTab(contentId);
     return withWindow(layout, windowId, { tabs: [...window.tabs, tab], activeId: tab.id });
   }
 
@@ -222,7 +222,7 @@ export function openWorkspaceContent(layout: WorkspaceTabLayout, windowId: strin
     // After a swap the displaced right member can own the old group ID.
     const id = active.id === active.right ? active.left : active.id;
     const pair: WorkspaceTabGroup = { ...active, id, right: contentId, focus: 'right' };
-    return active.right === null ? [pair] : [pair, single(active.right)];
+    return active.right === null ? [pair] : [pair, singleWorkspaceTab(active.right)];
   });
   return withWindow(next, windowId, { tabs, activeId: active.id === active.right ? active.left : active.id });
 }
@@ -258,7 +258,7 @@ export function removeWorkspaceSplit(layout: WorkspaceTabLayout, windowId: strin
   const window = layout.windows[windowId];
   const group = window?.tabs.find(tab => tab.id === groupId);
   if (!group?.split) return layout;
-  const tabs = window.tabs.flatMap(tab => tab !== group ? [tab] : [single(tab.left), ...(tab.right === null ? [] : [single(tab.right)])]);
+  const tabs = window.tabs.flatMap(tab => tab !== group ? [tab] : [singleWorkspaceTab(tab.left), ...(tab.right === null ? [] : [singleWorkspaceTab(tab.right)])]);
   const activeId = window.activeId === group.id ? (group.focus === 'right' ? group.right : group.left) ?? group.left : window.activeId;
   return withWindow(layout, windowId, { tabs, activeId });
 }

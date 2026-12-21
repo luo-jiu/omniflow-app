@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { afterLocalEdits } from '../../services/local-text-edits';
 import { IconClose, IconChevronDown } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { setPendingActivation } from '@/contexts/file-viewer-pending-activation';
@@ -56,10 +57,13 @@ const FloatingMiniVideoPlayer: React.FC = () => {
       return;
     }
     if (state.libraryId == null) return;
-    if (state.tabId) {
-      setPendingActivation(state.libraryId, state.tabId);
-    }
-    navigate(`/libraries/${state.libraryId}`);
+    const target = state.libraryId;
+    const expand = () => {
+      if (state.tabId) setPendingActivation(target, state.tabId);
+      navigate(`/libraries/${target}`);
+    };
+    if (window.location.hash.split('?')[0] === `#/libraries/${target}`) expand();
+    else afterLocalEdits(undefined, expand);
   };
 
   const onHeaderPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {

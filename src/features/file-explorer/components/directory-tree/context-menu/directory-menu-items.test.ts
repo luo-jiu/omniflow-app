@@ -68,16 +68,18 @@ describe('directory menu presentation', () => {
     expect(items.every(item => !('actionIcon' in item))).toBe(true);
   });
 
-  it('limits blank space to closing all and non-library tabs to close commands', () => {
+  it('offers local open on the empty rail and limits non-library tabs to close commands', () => {
     const blank = buildDirectoryMenuItems({
       node: null, isFolder: false, tabMenu: { hasTarget: false, hasOtherTabs: true },
     });
-    expect(blank.map(item => item.key)).toEqual(['close-all-tabs']);
+    expect(blank.map(item => item.key)).toEqual(['open-local-files', 'tab-primary-divider', 'close-all-tabs']);
+    expect(resolveDirectoryMenuAction(blank, 'open-local-files')).toBe('open-local-files');
 
     const local = buildDirectoryMenuItems({
       node: null, isFolder: false, tabMenu: { hasTarget: true, hasOtherTabs: false },
     });
     expect(local.map(item => item.key)).toEqual(['close-tab', 'close-other-tabs', 'close-all-tabs']);
+    expect(resolveDirectoryMenuAction(local, 'open-local-files')).toBeUndefined();
     expect(resolveDirectoryMenuAction(local, 'close-other-tabs')).toBeUndefined();
   });
 
@@ -85,10 +87,10 @@ describe('directory menu presentation', () => {
     ['single', ['split-tab']], ['pending', ['unsplit-tab']], ['paired', ['swap-split', 'unsplit-tab']],
   ] as const)('exposes actions for the %s split state', (splitState, actions) => {
     const items = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { hasTarget: true, hasOtherTabs: false, splitState } });
-    expect(items.map(item => item.key)).toEqual([...actions, 'tab-split-divider', 'close-tab', 'close-other-tabs', 'close-all-tabs']);
+    expect(items.map(item => item.key)).toEqual([...actions, 'tab-primary-divider', 'close-tab', 'close-other-tabs', 'close-all-tabs']);
     for (const action of actions) expect(resolveDirectoryMenuAction(items, action)).toBe(action);
     const blank = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { hasTarget: false, hasOtherTabs: true, splitState } });
-    expect(blank.map(item => item.key)).toEqual(['close-all-tabs']);
+    expect(blank.map(item => item.key)).toEqual(['open-local-files', 'tab-primary-divider', 'close-all-tabs']);
   });
 
   it('offers one-shot sorting for each folder type, the root, and contiguous selections only', () => {

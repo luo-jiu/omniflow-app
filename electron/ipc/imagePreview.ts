@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { downloadUrlToFile } from '../service/fileTransfer';
+import { isLocalFileUrl } from '../../src/shared/local-file-preview';
+import { openLocalFilePreview, releaseLocalFilePreview, stageLocalPreview } from '../service/local-file-preview';
 
 const execFileAsync = promisify(execFile);
 const CACHE_DIR_NAME = 'gallery-preview-cache';
@@ -233,14 +235,42 @@ async function convertHeicToPng(inputPath: string, outputPath: string) {
   });
 }
 
+// Local images must not enter the persistent gallery cache or outlive their tab.
+async function prepareLocalHeic(owner: Electron.WebContents, url: string): Promise<ImagePreviewResult> {
+  const root = await fs.mkdtemp(path.join(app.getPath('temp'), 'omniflow-heic-'));
+  const source = path.join(root, 'image.heic');
+  const png = path.join(root, 'preview.png');
+  const remove = () => fs.rm(root, { recursive: true, force: true }).catch(() => undefined);
+  try {
+    const lifetime = await stageLocalPreview(owner, url, 'heic', source);
+    await convertHeicToPng(source, png);
+    await fs.unlink(source);
+    lifetime.throwIfAborted();
+    const preview = await openLocalFilePreview(owner, png);
+    const dispose = () => { void releaseLocalFilePreview(owner, preview.url).then(remove); };
+    if (lifetime.aborted) dispose();
+    else lifetime.addEventListener('abort', dispose, { once: true });
+    return { ok: !lifetime.aborted, previewUrl: preview.url, metadataRows: [] };
+  } catch {
+    await remove();
+    return { ok: false, metadataRows: [] };
+  }
+}
+
 export function registerImagePreviewIpc(ipcMain: Electron.IpcMain) {
-  ipcMain.handle('image-preview:prepare', async (_event, payload: ImagePreviewRequest): Promise<ImagePreviewResult> => {
+  ipcMain.handle('image-preview:prepare', async (event, payload: ImagePreviewRequest): Promise<ImagePreviewResult> => {
     const url = String(payload?.url || '').trim();
     if (!url) {
       return { ok: false, error: '缺少图片访问链接', metadataRows: [] };
     }
     if (!isHeicRequest(payload)) {
       return { ok: false, error: '当前只支持 HEIC / HEIF 预览代理', metadataRows: [] };
+    }
+    if (isLocalFileUrl(url)) {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.senderFrame.detached) {
+        return { ok: false, metadataRows: [] };
+      }
+      return prepareLocalHeic(event.sender, url);
     }
 
     const cacheKey = buildCacheKey(payload);

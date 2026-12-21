@@ -56,6 +56,8 @@ import { resolveTextSaveFeedback, saveTextWithRevision, TextFileConflictError, T
 import { notifyLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { API_CONFIG } from '@/config/api';
 import { openTextEditLease, textEditLockName } from '@/features/file-viewer/services/text-edit-lease';
+import { readLocalEditorText } from '../../services/local-preview';
+import { useLocalTextEdit } from './use-local-text-edit';
 import { readTextDocument } from '@/service/request/read-text-resource';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/700.css';
@@ -70,6 +72,8 @@ interface TextViewerProps {
   reloadToken?: number;
   tabId: string;
   url: string;
+  localFileSize?: number;
+  localEditable?: boolean;
 }
 
 interface DraftRecoveryState {
@@ -145,14 +149,18 @@ const TextViewer: React.FC<TextViewerProps> = ({
   reloadToken = 0,
   tabId,
   url,
+  localFileSize,
+  localEditable,
 }) => {
+  const local = localFileSize !== undefined;
+  const localReadOnly = local && !localEditable;
   const { resolvedTheme } = useTheme();
   const { locale, t, translate } = useViewerTranslator();
   const editorLocaleRef = useRef(locale);
   const [initialEditorLanguage] = useState(() => editorLanguageExtension(locale));
   const formatNumber = getNumberFormatter(locale);
   const { window: inputWindow } = useWorkspaceViewerInput();
-  const { updateFileTabResource } = useFileViewer();
+  const { updateFileTabResource, reloadActiveTab } = useFileViewer();
   const [content, setContent] = useState<string | null>(null);
   const [cursorPosition, setCursorPosition] = useState<CursorPosition>({ column: 1, line: 1 });
   const [draftRecovery, setDraftRecovery] = useState<DraftRecoveryState | null>(null);
@@ -237,7 +245,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
   resourceIdentityRef.current = resourceIdentity;
   const canUseEditorContent = active && content !== null && !isLoading && !loadFailed;
   useEffect(() => { setSaveAsVisible(false); }, [active, resourceIdentity]);
-  const isMarkdown = /\.(md|markdown)$/iu.test(String(fileName || ''));
+  const isMarkdown = !local && /\.(md|markdown)$/iu.test(String(fileName || ''));
   useEffect(() => {
     markdownPosition.current = { source: false, top: 0, left: 0 };
     previewRestorePending.current = false;
@@ -282,6 +290,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
     setDirtyState(dirty);
   }, [setDirtyState]);
 
+  const { original: localOriginal, save: saveLocal, writing: localWriting, dialog: localDialog, error: localError } = useLocalTextEdit({
+    tabId, url, fileName, active, editable: local && !!localEditable, changed: isDirty,
+    content: contentRef, baseline: baseEditorContentRef, dirty: isDirtyRef, revision: editGenerationRef,
+    setDirty: setDirtyState, reset: setEditorContent,
+  });
+
   const updateDraftRecovery = useCallback((recovery: DraftRecoveryState | null) => {
     draftRecoveryRef.current = recovery;
     setDraftRecovery(recovery);
@@ -305,6 +319,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
 
   const flushDraft = useCallback(async () => {
     clearDraftTimer();
+    if (local) return true;
     // An unresolved recovery owns the persisted slot. Previewing either version
     // must never replace or delete it, including inactive/unmount flushes.
     if (draftRecoveryRef.current || draftHydratingRef.current) return true;
@@ -347,7 +362,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
         return false;
       }
     }
-  }, [clearDraftTimer, reportDraftFailure, setDraftPersistedState]);
+  }, [clearDraftTimer, local, reportDraftFailure, setDraftPersistedState]);
 
   useEffect(() => {
     if (!leaseName) return;
@@ -581,6 +596,17 @@ const TextViewer: React.FC<TextViewerProps> = ({
         }
         if (cancelled) return;
         draftHydratingRef.current = true;
+        if (localFileSize !== undefined) {
+          const text = await readLocalEditorText(url, localFileSize, controller.signal);
+          if (!cancelled) {
+            loadedUrlRef.current = loadKey;
+            localOriginal.current = text;
+            baseEditorContentRef.current = normalizeEditorContent(text);
+            setEditorContent(baseEditorContentRef.current, false);
+            setLineEnding(resolveLineEnding(text));
+          }
+          return;
+        }
         const { content: remoteContent, revision: contentHashRevision } = await readTextDocument(url, controller.signal);
         if (!contentHashRevision) runtimeLogger.warn('Text content revision is unavailable');
         const remoteRevision = providedRevision && !providedRevision.startsWith('sha256:')
@@ -646,6 +672,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
     contentRevision,
     leasePending,
     readOnlyPeer,
+    localFileSize,
+    localOriginal,
     flushDraft,
     reloadToken,
     resourceIdentity,
@@ -703,6 +731,10 @@ const TextViewer: React.FC<TextViewerProps> = ({
   }, [resourceIdentity, url, reloadToken, contentRevision]);
 
   const handleSave = useCallback(async () => {
+    if (local) {
+      if (canUseEditorContent) await saveLocal();
+      return;
+    }
     if ((leaseName && writerRef.current !== leaseName) || !nodeId || !canUseEditorContent || !isDirtyRef.current || draftRecoveryRef.current || isSaving || saveInFlightRef.current) return;
     saveInFlightRef.current = true;
     setIsSaving(true);
@@ -821,6 +853,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
     }
   }, [
     canUseEditorContent,
+    local,
+    saveLocal,
     leaseName,
     accountScope,
     libraryId,
@@ -838,10 +872,14 @@ const TextViewer: React.FC<TextViewerProps> = ({
   ]);
 
   const handleOpenSaveAs = useCallback(() => {
+    if (local) {
+      if (canUseEditorContent && localEditable !== undefined) void saveLocal(true);
+      return;
+    }
     if (!nodeId || !canUseEditorContent || isSaving) return;
     setSaveAsDraftName(String(fileName || '').trim() || translate('viewer.text.untitled'));
     setSaveAsVisible(true);
-  }, [canUseEditorContent, fileName, isSaving, nodeId, translate]);
+  }, [canUseEditorContent, fileName, isSaving, nodeId, translate, local, localEditable, saveLocal]);
 
   const handleSaveAs = useCallback(async () => {
     if (!nodeId || !canUseEditorContent || isSaving || saveInFlightRef.current) return;
@@ -1065,20 +1103,31 @@ const TextViewer: React.FC<TextViewerProps> = ({
     }
     if (draftRecoveryRef.current || (leaseName && writerRef.current !== leaseName)) return;
     contentRef.current = value;
-    setLineEnding('LF');
+    if (!local) setLineEnding('LF');
     setContent(value);
     editGenerationRef.current += 1;
     setDirtyState(value !== baseEditorContentRef.current);
+    if (local) return;
     setDraftPersistedState(false);
     scheduleDraftFlush();
-  }, [leaseName, scheduleDraftFlush, setDirtyState, setDraftPersistedState]);
+  }, [leaseName, local, scheduleDraftFlush, setDirtyState, setDraftPersistedState]);
 
   if (!active && content === null) return null;
 
   return (
     <>
       <TextViewerSaveAsModalStyle />
+      {localDialog}
       <TextViewerWrapper data-text-viewer data-scroll-under-tabs="viewer" aria-busy={isLoading || undefined}>
+      {active && localError && isDirty && (
+        <section className="draft-recovery-bar" role="alert">
+          <span className="draft-recovery-copy">{localError}</span>
+          <div className="draft-recovery-actions">
+            <Button theme="borderless" disabled={localWriting} onClick={() => reloadActiveTab(tabId)}>{t('viewer.text.reloadDisk')}</Button>
+            <Button theme="borderless" disabled={localWriting} onClick={handleOpenSaveAs}>{t('viewer.action.saveCopy')}</Button>
+          </div>
+        </section>
+      )}
       {active && readOnlyPeer && !leasePending && !loadFailed && (
         <section className="draft-recovery-bar" aria-label={t('viewer.text.peerTitle')}>
           <span role="status">{t('viewer.text.peerReadOnly')}</span>
@@ -1118,17 +1167,17 @@ const TextViewer: React.FC<TextViewerProps> = ({
           <MarkdownDocument>{content ?? ''}</MarkdownDocument>
         </div>
       ) : (
-        <div className="editor-stage">
+        <div className="editor-stage" data-local-text-editor={local || undefined}>
           <CodeMirror
             value={content ?? ''}
             height="100%"
             theme={appearance ? appearanceExtension : resolvedTheme === 'dark' ? 'dark' : 'light'}
             extensions={extensions}
-            onChange={handleChange}
+            onChange={localReadOnly ? undefined : handleChange}
             onCreateEditor={handleEditorCreate}
             onUpdate={handleEditorUpdate}
             basicSetup={TEXT_EDITOR_BASIC_SETUP}
-            readOnly={readOnlyPeer || draftRecovery !== null}
+            readOnly={localReadOnly || readOnlyPeer || draftRecovery !== null}
           />
         </div>
       )}
@@ -1178,6 +1227,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
           </span>
         </div>
 
+        {localReadOnly && <span className="status-item">{t('viewer.text.localReadOnly')}</span>}
         <div className="footer-actions">
           {isMarkdown ? <Button aria-label={markdownSourceMode ? t('viewer.text.switchMarkdownPreview') : t('viewer.text.switchMarkdownSource')}
             className={`markdown-mode-toggle ${markdownSourceMode ? 'is-source' : 'is-rendered'}`}
@@ -1190,28 +1240,28 @@ const TextViewer: React.FC<TextViewerProps> = ({
               if (markdownSourceMode) editorViewRef.current = null;
               setMarkdownSourceMode(!markdownSourceMode);
             }} /> : null}
-          <Button
+          {!localReadOnly && <Button
             aria-label={t('viewer.action.save')}
             className="icon-action-btn"
-            disabled={readOnlyPeer || !canUseEditorContent || draftRecovery !== null || !isDirty || isSaving}
+            disabled={readOnlyPeer || !canUseEditorContent || draftRecovery !== null || !isDirty || isSaving || localWriting}
             icon={<OutlineIcon name="save" variant="rounded" inheritColor />}
-            loading={isSaving && !saveAsVisible}
+            loading={(isSaving && !saveAsVisible) || localWriting}
             size="small"
             theme="borderless"
             title={t('viewer.action.save')}
             onClick={handleSave}
-          />
-          <Button
-            aria-label={t('viewer.action.saveAs')}
+          />}
+          {(!local || localEditable !== undefined) && <Button
+            aria-label={t(local ? 'viewer.action.saveCopy' : 'viewer.action.saveAs')}
             className="icon-action-btn"
-            disabled={!canUseEditorContent || isSaving}
+            disabled={!canUseEditorContent || isSaving || localWriting}
             icon={<OutlineIcon name="file-plus" variant="rounded" inheritColor />}
             size="small"
             theme="borderless"
-            title={t('viewer.action.saveAs')}
+            title={t(local ? 'viewer.action.saveCopy' : 'viewer.action.saveAs')}
             onClick={handleOpenSaveAs}
-          />
-          <Button
+          />}
+          {!local && <Button
             aria-label={t('viewer.action.download')}
             className="icon-action-btn"
             disabled={!canUseEditorContent || isDownloading}
@@ -1221,7 +1271,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
             theme="borderless"
             title={t('viewer.action.download')}
             onClick={() => void handleDownload()}
-          />
+          />}
         </div>
       </div>
 

@@ -38,7 +38,14 @@ interface Window {
   ipcRenderer: Pick<import('electron').IpcRenderer, 'on' | 'off' | 'send' | 'invoke'>
 
   electronAPI: {
-    readLocalPreview: (path: string) => Promise<{ name: string; type: import('../src/utils/preview-file-type').PreviewFileType; dataUrl: string }>;
+    readLocalPreview: (path: string) => Promise<import('../src/shared/local-file-preview').LocalFilePreviewSource>;
+    releaseLocalPreview: (url: string) => Promise<void>;
+    getLocalEditorPath: (file: File) => string;
+    saveLocalText: (url: string, original: string, content: string) => Promise<import('../src/shared/local-file-preview').LocalTextSaveResult>;
+    saveLocalTextCopy: (url: string, content: string) => Promise<import('../src/shared/local-file-preview').LocalTextSaveResult | 'cancelled'>;
+    pickLocalFiles: (windowId?: string) => Promise<string[]>;
+    onOpenLocalFiles: (listener: (windowId: string) => void) => () => void;
+    setLocalFileWindows: (ids: string[]) => void;
     pdfFileAction: (action: 'open' | 'save', source: string, fileName?: string) => Promise<'ok' | 'cancel'>;
     openTextFile: (options?: {
       filters?: Array<{
@@ -436,7 +443,7 @@ interface Window {
   };
 
   electronWindow: {
-    setEditorsActive?: (active: boolean) => void;
+    setEditorsActive?: (active: boolean, localEdits?: boolean) => void;
     onFlushDrafts?: (flush: () => Promise<boolean>) => () => void;
     setUploadActive?: (active: boolean) => void;
     newWorkspace?: (libraryId?: number) => Promise<boolean>;

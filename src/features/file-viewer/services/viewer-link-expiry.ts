@@ -3,7 +3,7 @@ import type { FileViewerTab } from '@/contexts/file-viewer.context';
 // Signed links can be older than the tab (the file explorer caches them). Only
 // renew known object-store signatures, never an arbitrary external or local URL.
 export function needsViewerLinkRefresh(tab: FileViewerTab, now = Date.now()) {
-  if (!tab.nodeId || !tab.libraryId || !tab.fileType || !['image', 'pdf', 'text', 'video', 'audio'].includes(tab.fileType)
+  if (!tab.nodeId || !tab.libraryId || !tab.fileType || !['image', 'pdf', 'spreadsheet', 'text', 'video', 'audio'].includes(tab.fileType)
     || !/^https?:\/\//i.test(tab.fileUrl)) return false;
   let query: URLSearchParams;
   try { query = new URL(tab.fileUrl).searchParams; } catch { return false; }

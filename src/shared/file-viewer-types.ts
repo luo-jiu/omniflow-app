@@ -14,6 +14,7 @@ export type FileViewerFileType =
   | 'video'
   | 'audio'
   | 'pdf'
+  | 'spreadsheet'
   | 'text'
   | 'comic'
   | 'gallery'

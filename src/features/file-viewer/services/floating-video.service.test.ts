@@ -262,3 +262,12 @@ it('keeps the pending native handoff when the already-playing target is mounted 
   expect(bridge.close).not.toHaveBeenCalled();
   expect(bridge.open).toHaveBeenCalledTimes(2);
 });
+
+it('never hands an unplayed local preview to a separate window as its file grant expires', async () => {
+  const { video, bridge, handoff } = await fixture();
+  video.src = 'omniflow-local-file://preview/idle.mp4';
+  handoff();
+  await Promise.resolve();
+  expect(bridge.open).not.toHaveBeenCalled();
+  expect(video.remove).toHaveBeenCalledOnce();
+});

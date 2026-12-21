@@ -1,5 +1,6 @@
 import React, { useState, useEffect, ReactNode } from 'react';
 import { flushWindowTextDrafts } from '@/features/file-viewer/services/text-edit-lease';
+import { confirmLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import { auth } from '@/utils/auth';
 import { loginService } from '@/service/authService';
 import { AuthContext, type User } from './auth.context';
@@ -181,10 +182,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return { success: false, message: result.message };
   };
 
-  useEffect(() => window.electronWindow?.onFlushDrafts?.(flushWindowTextDrafts), []);
+  useEffect(() => window.electronWindow?.onFlushDrafts?.(async () => (
+    await flushWindowTextDrafts() && await confirmLocalEdits()
+  )), []);
 
   const logout = async () => {
+    if (!await confirmLocalEdits()) return false;
     await clearAuthSessionAndDisposeWorkspaces({ reason: 'manual logout' });
+    return true;
   };
 
   return (

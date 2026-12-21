@@ -1,4 +1,5 @@
 import { orderFileTabs } from './file-viewer-tab-order';
+import { afterLocalEdits, localEditPending } from '@/features/file-viewer/services/local-text-edits';
 import { builtInViewerId, isViewerContributionId } from '@/shared/viewer-contribution-id';
 import { viewerRegistry, viewerMatches, resolveViewerContribution } from '@/features/file-viewer/contributions/viewer-registry';
 import { readViewerAssociation, saveViewerAssociation } from '@/features/file-viewer/contributions/viewer-associations';
@@ -362,6 +363,12 @@ export const FileViewerProvider: React.FC<{
     floatingVideoService.releaseForTab(tabId);
   }, []);
 
+  // The library list has no cached workspace to reclaim its player after navigation.
+  useEffect(() => {
+    if (cacheKey || libraryId) return;
+    return () => tabsRef.current.forEach(tab => releaseMediaForTab(tab.id));
+  }, [cacheKey, libraryId, releaseMediaForTab]);
+
   const onViewerReclaimed = React.useCallback((tab: FileViewerTab) => {
     if (tab.fileType !== 'video' && tab.fileType !== 'gallery') return;
     floatingVideoService.trimIdleDecoders(tab.id);
@@ -393,7 +400,7 @@ export const FileViewerProvider: React.FC<{
     }
 
     const tabId = resolveFileTabId(url, nodeId);
-    const replaceTabId = options?.replaceTabId || null;
+    const replaceTabId = options?.replaceTabId && !localEditPending(options.replaceTabId) ? options.replaceTabId : null;
     const videoTransition = fileType === 'video' && replaceTabId && replaceTabId !== tabId
       && typeof options?.videoTransitionRatio === 'number' && Number.isFinite(options.videoTransitionRatio)
       ? { id: crypto.randomUUID(), ratio: Math.min(Math.max(options.videoTransitionRatio, 0), 1) }
@@ -555,7 +562,7 @@ export const FileViewerProvider: React.FC<{
     return live ? live.viewerId : resolveViewerContribution(tab, tab.viewerId).selected?.id;
   };
 
-  const closeTab = (tabId: string) => {
+  const closeTab = (tabId: string) => afterLocalEdits([tabId], () => {
     releaseMediaForTab(tabId);
     const tab = viewerState.tabs.find(item => item.id === tabId);
     disposeViewerSessionOnClose({
@@ -566,7 +573,7 @@ export const FileViewerProvider: React.FC<{
       viewerId: closingViewerId(tab),
     });
     setViewerState(prev => closeTabInState(prev, tabId));
-  };
+  });
 
   const closeTabByNodeId = (nodeId: number) => {
     const targetIds = viewerState.tabs
@@ -653,11 +660,15 @@ export const FileViewerProvider: React.FC<{
   }, [releaseMediaForTab, viewerAccountScope]);
 
   const reloadActiveTab = (targetId?: string) => {
+    const activeId = targetId ?? viewerState.activeTabId;
+    if (!activeId) return;
+    afterLocalEdits([activeId], () => {
+      reloadTab(activeId);
+    });
+  };
+
+  const reloadTab = (activeId: string) => {
     setViewerState(prev => {
-      const activeId = targetId ?? prev.activeTabId;
-      if (!activeId) {
-        return prev;
-      }
       const nextTabs = prev.tabs.map(tab => (
         tab.id === activeId
           ? { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 }

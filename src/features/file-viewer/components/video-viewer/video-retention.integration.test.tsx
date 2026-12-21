@@ -356,3 +356,22 @@ it('flushes a final seek during an earlier write without scheduling work after r
   });
   expect(window.setTimeout).not.toHaveBeenCalled();
 });
+
+it('plays local streams outside a library without reading or saving node state and reports decode failures', async () => {
+  const url = 'omniflow-local-file://preview/video.mp4';
+  await act(async () => {
+    viewer = create(<VideoViewer url={url} tabId={props.tabId} accountScope={null} libraryId={null}
+      nodeId={null} contentRevision={null} />, {
+      createNodeMock: node => node.props.className?.startsWith('video-element-host') ? host() : null,
+    });
+  });
+  expect(video.src).toBe(url);
+  loadMetadata();
+  act(() => { video.dispatchEvent(new Event('play')); });
+  expect(floatingVideoService.retainsPlaybackSource(props.tabId, null, url)).toBe(true);
+  act(() => { video.dispatchEvent(new Event('error')); });
+  expect(viewer.root.findByProps({ role: 'alert' })).toBeDefined();
+  expect(mocks.readVideoNode).not.toHaveBeenCalled();
+  expect(mocks.changeVideoNode).not.toHaveBeenCalled();
+  expect(mocks.getFileLink).not.toHaveBeenCalled();
+});

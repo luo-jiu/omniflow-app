@@ -1,4 +1,6 @@
-export type PreviewFileType = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'other';
+export type PreviewFileType = 'image' | 'video' | 'audio' | 'pdf' | 'spreadsheet' | 'text' | 'other';
+
+export const XLSX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif', 'heic', 'heif', 'heics', 'heifs']);
 const VIDEO_EXTENSIONS = new Set([
@@ -99,11 +101,12 @@ export function resolvePreviewFileType(
   fileName?: string,
 ): PreviewFileType {
   if (mimeType) {
-    const normalizedMimeType = String(mimeType).toLowerCase();
+    const normalizedMimeType = String(mimeType).split(';', 1)[0].trim().toLowerCase();
     if (normalizedMimeType.startsWith('image/')) return 'image';
     if (normalizedMimeType.startsWith('video/')) return 'video';
     if (normalizedMimeType.startsWith('audio/')) return 'audio';
     if (normalizedMimeType === 'application/pdf' || normalizedMimeType.endsWith('/pdf')) return 'pdf';
+    if (normalizedMimeType === XLSX_MIME_TYPE) return 'spreadsheet';
     if (normalizedMimeType.startsWith('text/')) return 'text';
     if (normalizedMimeType === 'application/json' || normalizedMimeType === 'application/xml' || normalizedMimeType === 'application/javascript') return 'text';
   }
@@ -113,6 +116,7 @@ export function resolvePreviewFileType(
   if (VIDEO_EXTENSIONS.has(normalizedExt)) return 'video';
   if (AUDIO_EXTENSIONS.has(normalizedExt)) return 'audio';
   if (PDF_EXTENSIONS.has(normalizedExt)) return 'pdf';
+  if (normalizedExt === 'xlsx' || (!normalizedExt && normalizeFileName(fileName).endsWith('.xlsx'))) return 'spreadsheet';
   if (TEXT_EXTENSIONS.has(normalizedExt)) return 'text';
   if (isTextFileName(fileName)) return 'text';
   return 'other';

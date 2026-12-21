@@ -5,7 +5,8 @@ import { useI18n } from '@/shared/i18n/react';
 import { useViewerTranslator } from '../useViewerTranslator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Toast } from '@douyinfe/semi-ui';
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
+import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport, type PDFDocumentProxy } from 'pdfjs-dist';
+import { readLocalRange } from '../../services/local-preview';
 import PdfPageJump from './pdf-page-jump';
 import { PdfViewerWrapper } from './style';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -31,6 +32,7 @@ interface PdfViewerProps {
   libraryId: number | null;
   nodeId: number | null;
   url: string;
+  localFileSize?: number;
   fileName?: string | null;
   active?: boolean;
   contentRevision: string | null;
@@ -287,6 +289,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
   reloadToken = 0,
   tabId,
   url,
+  localFileSize,
 }) => {
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const layoutWindow = useViewerLayoutWindow();
@@ -479,9 +482,29 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
   useEffect(() => {
     let active = true;
-    const loadingTask = getDocument(url.startsWith('data:application/pdf;base64,')
-      ? { data: decodeBase64(url.slice(url.indexOf(',') + 1)) }
-      : url);
+    // PDF.js only enables native range fetching for HTTP(S). Supply the
+    // Electron scheme explicitly so it never falls back to a whole-file XHR.
+    const range = localFileSize === undefined ? null : new PDFDataRangeTransport(localFileSize, null, true);
+    if (range) {
+      const controller = new AbortController();
+      range.abort = () => controller.abort();
+      range.requestDataRange = (begin, end) => {
+        void readLocalRange(url, begin, end, controller.signal).then(chunk => {
+          if (active && !controller.signal.aborted) range.onDataRange(begin, chunk);
+        }).catch(() => {
+          if (!active || controller.signal.aborted) return;
+          range.abort();
+          setLoadFailed(true);
+          setPdfDoc(null);
+          void loadingTask.destroy();
+        });
+      };
+    }
+    const loadingTask = getDocument(range
+      ? { range, disableStream: true, disableAutoFetch: true }
+      : url.startsWith('data:application/pdf;base64,')
+        ? { data: decodeBase64(url.slice(url.indexOf(',') + 1)) }
+        : url);
 
     setLoadFailed(false);
     setPdfDoc(null);
@@ -536,9 +559,10 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
 
     return () => {
       active = false;
-      loadingTask.destroy();
+      range?.abort();
+      void loadingTask.destroy();
     };
-  }, [url]);
+  }, [localFileSize, url]);
 
   useEffect(() => {
     return () => {
@@ -1033,7 +1057,7 @@ const PdfViewer: React.FC<PdfViewerProps> = ({
                 onClick={() => void handleFileAction('save')}
               />
             </>
-          ) : (
+          ) : localFileSize !== undefined ? null : (
             <>
               <a href={url} target="_blank" rel="noopener noreferrer" className="footer-icon-button"
                 aria-label={t('viewer.action.openWindow')} title={t('viewer.action.openWindow')}>

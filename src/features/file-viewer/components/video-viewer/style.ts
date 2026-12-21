@@ -191,6 +191,12 @@ export const VideoViewerWrapper = styled.div`
     pointer-events: none;
   }
 
+  .buffering-overlay[role='alert'] {
+    color: #fff;
+    padding: 16px;
+    text-align: center;
+  }
+
   .buffering-overlay .semi-spin-wrapper,
   .buffering-overlay .semi-spin-children {
     min-width: max-content;

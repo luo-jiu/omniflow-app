@@ -5,6 +5,7 @@ import { completedWorkspaceTabOrder, createWorkspaceTabLayout, moveWorkspaceTab,
 import { beginWorkspaceTabGesture, type WorkspacePeerGesture } from './workspace-tab-gesture';
 import { prepareAuxiliaryDocument } from './auxiliary-document';
 import { WorkspaceSurfaces } from './workspace-surfaces';
+import { localEditPending } from '../file-viewer/services/local-text-edits';
 
 // Both file and browser rails must honor an overlapping window when finding
 // the frontmost document under a drag.
@@ -82,7 +83,9 @@ export function useWorkspaceTabWindows(
       forget(id);
       change(value => {
         const remaining = removeWorkspaceWindow(value, id);
-        return reason === 'invalidated' ? reconcileWorkspaceTabs(remaining, latest.current.ids) : remaining;
+        // A cancelled save prompt must leave the orphaned editor reachable in the main window.
+        return reason === 'invalidated' || closed.some(localEditPending)
+          ? reconcileWorkspaceTabs(remaining, latest.current.ids) : remaining;
       });
       if (reason === 'closed' && closed.length) latest.current.closeContents(closed);
     });

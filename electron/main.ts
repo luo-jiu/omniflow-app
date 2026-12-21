@@ -3,7 +3,7 @@ import { registerPluginWorkspaceIpc, disposePluginWorkspaceService } from './ser
 import { configureAgentPluginService, disposeAgentPluginService } from './service/agent/agent-plugin-service'
 import { PluginManager } from './service/extensions/plugin-manager'
 import { registerPluginManagementIpc } from './service/extensions/plugin-management-ipc'
-import { registerPluginScheme } from './service/extensions/isolated-view'
+import { pluginScheme } from './service/extensions/isolated-view'
 import { registerFirstPartyViewer } from './service/extensions/first-party-viewer'
 import { app, BrowserWindow, ipcMain, Menu, protocol, screen } from 'electron'
 import { redactNavigationWarning } from './runtimeLogger'
@@ -11,7 +11,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import registerIpcHandlers from './ipc'
-import { registerDroppedUploadFilesIpc, registerWorkspaceDownloadIpc } from './ipc/file'
+import { registerDroppedUploadFilesIpc, registerLocalFilePreviewIpc, registerWorkspaceDownloadIpc } from './ipc/file'
+import { LOCAL_FILE_PREVIEW_PROTOCOL } from '../src/shared/local-file-preview'
+import { handleLocalFilePreview } from './service/local-file-preview'
 import { LibraryDownloadQueue } from '../src/shared/library-download-concurrency'
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
@@ -24,6 +26,7 @@ import { registerPdfFileActions } from './service/pdfFileActions'
 import { handleViewerZoomShortcut } from './service/viewerZoomShortcut'
 import { installWorkspaceDraftClose } from './service/workspaceDraftClose'
 import { installWorkspaceTabWindows } from './service/workspaceTabWindows'
+import { isWorkspaceChildId } from '../src/shared/workspace-tab-window'
 import { installMainWindowNavigationGuard } from './service/mainWindowNavigation'
 import {
   getMainWindowBackgroundColor,
@@ -60,7 +63,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 process.prependListener('warning', redactNavigationWarning)
 
+// Electron accepts a single privileged scheme registration before app.ready.
 protocol.registerSchemesAsPrivileged([
+  pluginScheme,
+  {
+    scheme: LOCAL_FILE_PREVIEW_PROTOCOL,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
   {
     scheme: IMAGE_PREVIEW_PROTOCOL,
     privileges: {
@@ -245,12 +254,27 @@ function scheduleSaveWindowState(win: BrowserWindow) {
 const libraryDownloadQueue = new LibraryDownloadQueue()
 const workspaces = new Map<BrowserWindow, {
   tabs: ReturnType<typeof installWorkspaceTabWindows>
+  localFileWindows: Set<string>
   services: ReturnType<typeof createWorkspaceWindowServices>
   retired: boolean
   drafts: ReturnType<typeof installWorkspaceDraftClose>
 }>()
 const accountPreferences = createDesktopAccountPreferences(__OMNIFLOW_API_BASE_URL__)
 let refreshApplicationMenu: (() => void) | undefined
+// Detached file windows share a renderer with their owner. Never redirect
+// a command from a browser, overlay or video window to another workspace.
+function localFileTarget(focused: BrowserWindow | null) {
+  if (!focused || focused.isDestroyed()) return
+  for (const [owner, state] of workspaces) {
+    if (owner.isDestroyed()) continue
+    for (const id of state.localFileWindows) {
+      if (id === 'main' ? owner === focused && !state.retired : state.tabs.getWindow(id) === focused) {
+        return { owner, id }
+      }
+    }
+  }
+}
+
 function primaryWorkspace() {
   return [...workspaces.entries()].find(([window, state]) => !state.retired && !window.isDestroyed())?.[0] ?? null
 }
@@ -319,10 +343,23 @@ function createWindow(libraryId?: number) {
     preloadPath: path.join(MAIN_DIST, 'preload.cjs'), rendererDist: RENDERER_DIST, devServerUrl: VITE_DEV_SERVER_URL,
   }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
   registerDroppedUploadFilesIpc(win.webContents, services.language.trusted)
+  registerLocalFilePreviewIpc(win, services.language.trusted, workspaceTabWindows.getWindow)
   registerWorkspaceDownloadIpc(win.webContents, services.language.trusted, libraryDownloadQueue)
   bindAccountPreferences(win, services.language.trusted, accountPreferences, embeddedBrowserMainController.history)
   const drafts = installWorkspaceDraftClose(win)
-  workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false })
+  const localFileWindows = new Set<string>()
+  workspaces.set(win, { tabs: workspaceTabWindows, services, drafts, retired: false, localFileWindows })
+  win.webContents.ipc.on('file:local-windows', (event, ids: unknown) => {
+    if (!services.language.trusted(event) || !Array.isArray(ids)) return
+    localFileWindows.clear()
+    for (const id of ids) if (id === 'main' || isWorkspaceChildId(id)) localFileWindows.add(id)
+    refreshApplicationMenu?.()
+  })
+  win.webContents.on('did-start-navigation', details => {
+    if (!details.isMainFrame || details.isSameDocument) return
+    localFileWindows.clear()
+    refreshApplicationMenu?.()
+  })
   const overlayWindowController = services.overlay
   win.webContents.ipc.handle('workspace:new-window', (event, id: unknown) => {
     if (event.senderFrame !== win.webContents.mainFrame || event.senderFrame?.detached) return false
@@ -538,13 +575,12 @@ app.on('activate', () => {
   }
 })
 
-registerPluginScheme()
-
 app.whenReady().then(async () => {
   installSystemApplicationIcon(process.env.APP_ROOT)
 
   embeddedBrowserMainController.configureSession()
   registerImagePreviewProtocol()
+  protocol.handle(LOCAL_FILE_PREVIEW_PROTOCOL, handleLocalFilePreview)
   embeddedBrowserMainController.initializeBridges()
   await initializeFileTransferRuntime().catch((error) => {
     console.error('[file-transfer] download URL broker failed to start', error)
@@ -623,10 +659,15 @@ app.whenReady().then(async () => {
   let menuLocale: AppLocale | undefined
   refreshApplicationMenu = () => {
     const focused = BrowserWindow.getFocusedWindow()
-    const focusedOwner = focused && (workspaces.has(focused) ? focused : focused.getParentWindow())
+    const local = localFileTarget(focused)
+    const focusedOwner = local?.owner ?? (focused && (workspaces.has(focused) ? focused : focused.getParentWindow()))
     const owner = focusedOwner && workspaces.has(focusedOwner) ? focusedOwner : primaryWorkspace()
     const locale = (owner && workspaces.get(owner)?.services.language.getLocale()) || DEFAULT_LOCALE
-    if (locale === menuLocale) return
+    if (locale === menuLocale) {
+      const open = Menu.getApplicationMenu()?.getMenuItemById('open-local-files')
+      if (open) open.enabled = !!local
+      return
+    }
     menuLocale = locale
     const t = getTranslator(locale)
     const template: Electron.MenuItemConstructorOptions[] = [
@@ -646,6 +687,19 @@ app.whenReady().then(async () => {
             ],
           }]
         : []),
+      {
+        label: t('desktop.menu.file'),
+        submenu: [{
+          id: 'open-local-files',
+          label: t('desktop.menu.openLocal'),
+          accelerator: 'CommandOrControl+O',
+          enabled: !!local,
+          click: () => {
+            const target = localFileTarget(BrowserWindow.getFocusedWindow())
+            if (target) target.owner.webContents.send('file:request-open-local', target.id)
+          },
+        }],
+      },
       {
         label: t('desktop.menu.edit'),
         submenu: [

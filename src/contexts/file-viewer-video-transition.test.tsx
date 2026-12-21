@@ -10,6 +10,8 @@ import { FileViewerProvider } from './FileViewerContext';
 import { FileViewerContext, type FileViewerTab } from './file-viewer.context';
 import { clearAllFileViewerStateCache } from './file-viewer-cache';
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
+import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
+import { localPreviewUrl } from '@/features/file-viewer/services/local-preview';
 import { useVideoDockMeteor } from '@/features/file-viewer/components/video-viewer/use-video-dock-meteor';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -43,6 +45,16 @@ afterEach(() => {
   docks.clear();
   clearAllFileViewerStateCache();
   vi.clearAllMocks();
+});
+
+it('releases local media when navigating away from the uncached library list', () => {
+  act(() => { renderer = TestRenderer.create(<FileViewerProvider><Probe mountDock={false} /></FileViewerProvider>); });
+  act(() => viewer.setFileUrl(localPreviewUrl('/fixture.mp4'), 'fixture.mp4', 'video', null));
+  const tabId = viewer.activeTabId;
+  expect(tabId).toBeTruthy();
+  act(() => renderer?.unmount());
+  expect(floatingVideoService.releaseForTab).toHaveBeenCalledWith(tabId);
+  expect(globalAudioPlayer.releaseForTab).toHaveBeenCalledWith(tabId);
 });
 
 describe('playlist visual transition across viewer remounts', () => {

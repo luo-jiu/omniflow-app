@@ -1,11 +1,11 @@
 # Text Viewer 说明
 
-更新时间：2026-12-15
+更新时间：2026-12-21
 适用范围：`src/features/file-viewer/components/text-viewer/` 下的文本预览、编辑、保存和另存为链路。
 
 ## 1. 概述
 
-`text-viewer` 是普通文件 viewer 体系里的可编辑文本查看器，当前基于 CodeMirror 渲染和编辑文本内容。
+`text-viewer` 基于 CodeMirror 渲染和编辑文本。资料库文件使用节点版本和草稿恢复机制。通过系统选择器或外部拖放打开的[本机文本](#38-本机文本编辑)使用独立的保存和关闭流程。
 
 它当前承担：
 
@@ -166,6 +166,14 @@ DraftStore 使用 IndexedDB，默认单草稿上限 5 MiB、单账号上限 50 M
 
 当前 `viewerSessionPolicies.text` 声明 Warm memory、Cold device、保留阅读位置和 `hasDraft=true`。可淘汰的阅读现场与独立 DraftStore 分开保存。
 
+### 3.8 本机文本编辑
+
+在[本机文件预览](../file-explorer-file-viewer-boundary.md#41-本机文件预览)中，用户选择或拖入的可写 UTF-8 普通文本可直接编辑。Markdown 和 HTML 按源码显示。文件标签上的圆点表示有未保存的修改，撤销回已保存版本会清除圆点。按 `Cmd/Ctrl+S` 或点击底栏保存才写回原文件。按 `Cmd/Ctrl+Shift+S` 可通过系统选择器保存副本，当前标签仍指向原件，原件的未保存状态保留。
+
+- [本机文本服务](../../electron/service/local-file-preview-text.ts)核对窗口授权、文件身份、版本和原始字节。写入同目录临时文件后替换原件，保留 UTF-8 BOM、常用换行格式和普通 POSIX 权限。外部程序修改、替换或删除原件时会中止保存。此时可保留编辑内容另存副本，或放弃修改后刷新。原地编辑和副本的大小限制见[共享声明](../../src/shared/local-file-preview.ts)。只读文件、符号链接及多硬链接文件不直接替换。
+- [本机编辑器](../../src/features/file-viewer/components/text-viewer/use-local-text-edit.tsx)按提交时的正文更新基线，保存期间新输入仍标为未保存。正文只保留在编辑器内存，既不上传，也不进入资料库的 IndexedDB 草稿。突发崩溃、强制退出或会话强制失效时，未保存内容可能丢失。
+- [关闭检查](../../src/features/file-viewer/services/local-text-edits.ts)在关闭、刷新、主动离开工作区或退出时提供保存、不保存和取消。批量关闭时先收集选择，全部确认后再丢弃对应修改。中途取消不会清除先前选择不保存的内容，已经主动保存的文件不会回滚。
+
 ## 4. 边界
 
 `text-viewer` 负责：
@@ -182,7 +190,7 @@ DraftStore 使用 IndexedDB，默认单草稿上限 5 MiB、单账号上限 50 M
 - 管理文件预览 tab 生命周期
 - 在普通 workspace/session release 时删除持久草稿
 - 定义后端节点覆盖规则
-- 直接写本地原文件或对象存储
+- 绕过主进程文件授权或资料库 API 直接写入存储
 
 相关边界优先看：
 

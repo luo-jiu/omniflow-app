@@ -1,3 +1,4 @@
+import { isLocalFileUrl } from '@/shared/local-file-preview';
 import type { GlobalAudioPlayerState } from './global-audio-player';
 
 export interface GlobalAudioOwnerIdentity {
@@ -14,7 +15,7 @@ export function isGlobalAudioOwnedBy(
   return Boolean(
     identity.ownerKey
     && identity.tabId
-    && identity.libraryId != null
+    && (identity.libraryId != null || isLocalFileUrl(state.src))
     && state.ownerType === identity.ownerType
     && state.ownerKey === identity.ownerKey
     && state.tabId === identity.tabId

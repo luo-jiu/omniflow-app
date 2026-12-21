@@ -54,3 +54,11 @@ describe('isGlobalAudioOwnedBy', () => {
     })).toBe(false);
   });
 });
+
+it('requires a local playback source for a tab outside a library', () => {
+  const owner = { libraryId: null, tabId: 'preview', ownerKey: 'preview', ownerType: 'default' } as const;
+  const local = { ...state, ...owner, src: 'omniflow-local-file://preview/audio.mp3' };
+  expect(isGlobalAudioOwnedBy(local, owner)).toBe(true);
+  expect(isGlobalAudioOwnedBy(local, { ...owner, tabId: 'other' })).toBe(false);
+  expect(isGlobalAudioOwnedBy({ ...local, src: state.src }, owner)).toBe(false);
+});

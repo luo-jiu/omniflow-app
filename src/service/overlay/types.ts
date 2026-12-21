@@ -146,7 +146,7 @@ export type DirectoryContextMenuNodeSnapshot = {
   type: string;
 };
 
-export type WorkspaceTabMenuAction = 'close-tab' | 'close-other-tabs' | 'close-all-tabs'
+export type WorkspaceTabMenuAction = 'open-local-files' | 'close-tab' | 'close-other-tabs' | 'close-all-tabs'
   | 'split-tab' | 'unsplit-tab' | 'swap-split';
 
 export type WorkspaceTabMenu = {

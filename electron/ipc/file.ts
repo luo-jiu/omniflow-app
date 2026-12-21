@@ -6,7 +6,8 @@ import path from 'node:path';
 import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../../src/shared/desktop-upload';
 import { isDownloadConcurrency, type LibraryDownloadQueue } from '../../src/shared/library-download-concurrency';
 import { workspaceLibraryId } from '../../src/shared/workspace-library-route';
-import { readLocalFilePreview } from '../service/local-file-preview';
+import { isWorkspaceChildId } from '../../src/shared/workspace-tab-window';
+import { openLocalFilePreview, releaseLocalFilePreview, releaseWindowPreviews, saveLocalText } from '../service/local-file-preview';
 import { bufferedImportJobs } from '../service/embedded-browser/processing/buffered-import-jobs';
 
 import { downloadToDesktopPath, ensureDownloadDirectory } from '../service/desktop-download';
@@ -466,16 +467,74 @@ export function registerWorkspaceDownloadIpc(
   });
 }
 
-export function registerFileIpc(ipcMain: Electron.IpcMain) {
-  ipcMain.handle('file:preview-local', async (event, filePath: string) => {
-    const frame = event.senderFrame;
-    const url = frame?.url || '';
-    const dev = process.env.VITE_DEV_SERVER_URL;
-    const trusted = dev ? new URL(url).origin === new URL(dev).origin
-      : url.startsWith('file:') && decodeURIComponent(new URL(url).pathname) === path.join(app.getAppPath(), 'dist', 'index.html');
-    if (!trusted || frame !== event.sender.mainFrame) throw new Error('无效的本机预览来源');
-    return readLocalFilePreview(filePath);
+export function registerLocalFilePreviewIpc(
+  owner: Electron.BrowserWindow,
+  isTrustedFrame: (event: Electron.IpcMainInvokeEvent) => boolean,
+  getWindow: (id: string) => Electron.BrowserWindow | null,
+) {
+  const contents = owner.webContents;
+  let generation = 0;
+  const revoke = () => {
+    generation++;
+    releaseWindowPreviews(contents);
+  };
+  contents.once('destroyed', revoke);
+  contents.on('render-process-gone', revoke);
+  contents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) revoke();
   });
+  const trusted = (event: Electron.IpcMainInvokeEvent) => !contents.isDestroyed() && isTrustedFrame(event);
+  const inWorkspace = (event: Electron.IpcMainInvokeEvent) => {
+    if (!trusted(event)) return false;
+    const { url } = contents.mainFrame;
+    return workspaceLibraryId(url) !== null || /^#\/libraries\/?(?:\?.*)?$/.test(new URL(url).hash);
+  };
+  contents.ipc.handle('file:pick-local', async (event, windowId: unknown = 'main') => {
+    if (!inWorkspace(event)) throw new Error('Invalid local preview workspace');
+    const parent = windowId === 'main' ? owner : isWorkspaceChildId(windowId) ? getWindow(windowId) : null;
+    if (!parent || parent.isDestroyed()) return [];
+    const current = generation;
+    const route = contents.mainFrame.url;
+    const result = await dialog.showOpenDialog(parent, { properties: ['openFile', 'multiSelections', 'dontAddToRecent'] });
+    return result.canceled || current !== generation || parent.isDestroyed() || !inWorkspace(event)
+      || route !== contents.mainFrame.url ? [] : result.filePaths;
+  });
+  contents.ipc.handle('file:preview-local', async (event, filePath: unknown, selected: unknown) => {
+    if (!inWorkspace(event)) throw new Error('Invalid local preview workspace');
+    const current = generation;
+    const source = await openLocalFilePreview(contents, filePath, selected === true).catch(() => {
+      // Native errors include absolute paths. Do not forward them to renderer logs.
+      throw new Error('Local preview unavailable');
+    });
+    if (current !== generation || !inWorkspace(event)) {
+      await releaseLocalFilePreview(contents, source.url);
+      throw new Error('Local preview expired');
+    }
+    return source;
+  });
+  contents.ipc.handle('file:release-local', (event, url: unknown) => {
+    if (trusted(event)) return releaseLocalFilePreview(contents, url);
+  });
+  // A closing workspace may have already changed routes. The grant is still
+  // scoped to its trusted document, the selected text file and this exact URL.
+  contents.ipc.handle('file:save-local-text', (event, url: unknown, original: unknown, content: unknown) => (
+    trusted(event) ? saveLocalText(contents, url, original, content) : 'readonly'
+  ));
+  contents.ipc.handle('file:copy-local-text', (event, url: unknown, content: unknown) => {
+    if (!trusted(event)) return 'readonly';
+    return saveLocalText(contents, url, undefined, content, async name => {
+      const stem = path.parse(name);
+      const result = await dialog.showSaveDialog(owner, {
+        defaultPath: stem.name + ' (2)' + stem.ext,
+        properties: ['createDirectory', 'showOverwriteConfirmation', 'dontAddToRecent'],
+        showsTagField: false,
+      });
+      return !trusted(event) || result.canceled ? null : result.filePath;
+    });
+  });
+}
+
+export function registerFileIpc(ipcMain: Electron.IpcMain) {
   ipcMain.handle('file:open', async (
     _event,
     options?: DesktopTextFileOpenOptions,

@@ -3,9 +3,12 @@ import { lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from 'nod
 import path from 'node:path'
 import { normalizeDownloadFileName } from '../../src/features/file-transfer/model/download-file-name'
 import { downloadUrlToFile } from './fileTransfer'
+import { isLocalFileUrl } from '../../src/shared/local-file-preview'
+import { stageLocalPreview } from './local-file-preview'
 
 const PDF_DATA_PREFIX = 'data:application/pdf;base64,'
-const LOCAL_PREVIEW_MAX_BYTES = 32 * 1024 * 1024
+// Only inline data URLs need an IPC payload bound. Disk-backed previews stream.
+const MAX_INLINE_PDF_BYTES = 32 * 1024 * 1024
 const OPEN_FILE_TTL_MS = 24 * 60 * 60 * 1000
 const OPEN_FILE_PREFIX = 'pdf-'
 
@@ -26,9 +29,10 @@ function getPdfFileName(fileName: unknown) {
 
 function getPdfSource(value: unknown): string {
   if (typeof value === 'string') {
+    if (isLocalFileUrl(value)) return value
     if (value.startsWith(PDF_DATA_PREFIX)) {
-      if (value.length > PDF_DATA_PREFIX.length + Math.ceil(LOCAL_PREVIEW_MAX_BYTES / 3) * 4) {
-        throw new Error('本机 PDF 超过 32 MiB')
+      if (value.length > PDF_DATA_PREFIX.length + Math.ceil(MAX_INLINE_PDF_BYTES / 3) * 4) {
+        throw new Error('Inline PDF payload too large')
       }
       return value
     }
@@ -42,10 +46,12 @@ function getPdfSource(value: unknown): string {
   throw new Error('PDF 来源无效')
 }
 
-async function writePdf(input: string, destination: string, signal: AbortSignal) {
-  if (input.startsWith(PDF_DATA_PREFIX)) {
+async function writePdf(input: string, destination: string, signal: AbortSignal, owner: Electron.WebContents) {
+  if (isLocalFileUrl(input)) {
+    await stageLocalPreview(owner, input, 'pdf', destination, signal)
+  } else if (input.startsWith(PDF_DATA_PREFIX)) {
     const bytes = Buffer.from(input.slice(PDF_DATA_PREFIX.length), 'base64')
-    if (bytes.length > LOCAL_PREVIEW_MAX_BYTES) throw new Error('本机 PDF 超过 32 MiB')
+    if (bytes.length > MAX_INLINE_PDF_BYTES) throw new Error('Inline PDF payload too large')
     await writeFile(destination, bytes, { mode: 0o600, signal })
   } else {
     await downloadUrlToFile(input, destination, {}, 0, Number.POSITIVE_INFINITY, signal)
@@ -115,7 +121,7 @@ export function registerPdfFileActions(options: {
         // Stage beside the selected file so the final replacement is on this filesystem.
         stagingDirectory = await mkdtemp(path.join(path.dirname(selection.filePath), '.omniflow-pdf-'))
         const stagedFile = path.join(stagingDirectory, 'document.pdf')
-        await writePdf(input, stagedFile, abort.signal)
+        await writePdf(input, stagedFile, abort.signal, event.sender)
         if (getTrustedWindow(event) !== win) return 'cancel'
         await rename(stagedFile, selection.filePath)
       } else {
@@ -124,7 +130,7 @@ export function registerPdfFileActions(options: {
         await pruneOpenedPdfs(root)
         stagingDirectory = await mkdtemp(path.join(root, OPEN_FILE_PREFIX))
         const stagedFile = path.join(stagingDirectory, name)
-        await writePdf(input, stagedFile, abort.signal)
+        await writePdf(input, stagedFile, abort.signal, event.sender)
         if (getTrustedWindow(event) !== win) return 'cancel'
         const openError = await shell.openPath(stagedFile)
         if (openError) throw new Error('系统阅读器无法打开 PDF')

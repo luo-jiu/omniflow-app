@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, type ComponentType, type MouseEvent } from 'react';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { flushWindowTextDrafts } from '@/features/file-viewer/services/text-edit-lease';
+import { confirmLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import { useI18n } from '@/shared/i18n/react';
 
 export function lazyWorkspaceView<Props extends object>(
@@ -20,8 +21,9 @@ export function lazyWorkspaceView<Props extends object>(
       const saved = await flushWindowTextDrafts().catch(() => false);
       if (!button.isConnected) return;
       // Detached file panes are portals. Reload the renderer that imported the module.
-      if (saved) window.location.reload();
-      else setDrafts('failed');
+      if (!saved) setDrafts('failed');
+      else if (await confirmLocalEdits()) window.location.reload();
+      else setDrafts('idle');
     }
     return <div>
       <p role="alert">{t('common.viewLoadFailed')}</p>

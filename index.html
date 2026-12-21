@@ -7,9 +7,9 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self';
                    style-src 'self' 'unsafe-inline';
-                   connect-src 'self' __OMNIFLOW_CSP_CONNECT_SOURCES__;
-                   img-src 'self' data: blob: omniflow-preview: http: https:;
-                   media-src 'self' data: blob: http: https:;">
+                   connect-src 'self' omniflow-local-file: __OMNIFLOW_CSP_CONNECT_SOURCES__;
+                   img-src 'self' data: blob: omniflow-preview: omniflow-local-file: http: https:;
+                   media-src 'self' data: blob: omniflow-local-file: http: https:;">
   <title>OmniFlow</title>
 </head>
   <body>

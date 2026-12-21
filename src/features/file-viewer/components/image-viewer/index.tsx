@@ -1,3 +1,4 @@
+import { isLocalFileUrl } from '@/shared/local-file-preview';
 import type { MessageKey } from '@/shared/i18n';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { useViewerTranslator } from '../useViewerTranslator';
@@ -444,10 +445,13 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     const items: ViewerMenuItem[] = [
       { key: 'reset-view', label: t('viewer.image.reset'), actionIcon: 'reset-view', onClick: resetView },
       { key: 'rotate-left', label: t('viewer.image.rotateLeft'), actionIcon: 'rotate-left', onClick: rotateCounterclockwise },
+    ];
+    if (isLocalFileUrl(url)) return openMenu(event, items);
+    items.push(
       { key: 'crop', label: t('viewer.image.cropCopy'), actionIcon: 'crop', disabled: !canCrop, onClick: enterCropMode },
       { type: 'divider', key: 'image-tools-divider' },
       { key: 'copy-link', label: t('viewer.image.copyLink'), actionIcon: 'link', onClick: () => navigator.clipboard.writeText(url) },
-    ];
+    );
     if (nodeId && nodeId > 0 && libraryId && libraryId > 0) {
       items.push({
         key: 'download', label: t('files.menu.download'), actionIcon: 'download',
@@ -549,6 +553,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           <img
             ref={imageRef}
             src={imageUrl}
+            draggable={isLocalFileUrl(url) ? false : undefined}
             decoding="async"
             alt={fileName || t('viewer.image.alt')}
             className="viewer-image"

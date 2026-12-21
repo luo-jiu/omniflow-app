@@ -37,3 +37,18 @@ it('abandons an outstanding write when its document is replaced', async () => {
   expect(await pending).toBe(false)
   expect(drafts.hasEditors()).toBe(false)
 })
+
+it('allows time for an interactive local save prompt and still respects cancellation', async () => {
+  vi.useFakeTimers()
+  try {
+    const { contents, drafts, event } = fixture()
+    contents.ipc.emit('workspace:editors-active', event, true, true)
+    const pending = drafts.flush()
+    vi.advanceTimersByTime(6000)
+    expect(drafts.flush()).toBe(pending)
+    contents.ipc.emit('workspace:drafts-settled', event, contents.send.mock.calls[0][1], false)
+    expect(await pending).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})

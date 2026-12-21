@@ -1,5 +1,6 @@
 import { serializeViewerResourceKey } from '../session/viewer-session-identity';
 import type { ViewerResourceKey } from '../session/viewer-session.types';
+import { trackWindowEditor } from './window-editors';
 
 export function textEditLockName(identity: ViewerResourceKey | null): string | null {
   if (!identity || !globalThis.navigator?.locks || typeof BroadcastChannel !== 'function') return null;
@@ -51,11 +52,11 @@ export function openTextEditLease(name: string, callbacks: {
       claim = undefined;
       const held = new Promise<void>(resolve => { release = resolve; });
       ownedDraftFlushes.add(flushOwned);
-      if (ownedDraftFlushes.size === 1 && typeof window !== 'undefined') window.electronWindow?.setEditorsActive?.(true);
+      const stopTracking = trackWindowEditor('library');
       callbacks.changed(true);
       await held;
       ownedDraftFlushes.delete(flushOwned);
-      if (!ownedDraftFlushes.size && typeof window !== 'undefined') window.electronWindow?.setEditorsActive?.(false);
+      stopTracking();
       release = undefined;
     });
     const timeout = wait ? setTimeout(() => controller.abort(), 1800) : undefined;

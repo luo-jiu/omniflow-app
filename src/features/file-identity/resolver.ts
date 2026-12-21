@@ -1,13 +1,14 @@
 import {
   normalizeFileExtension,
   resolvePreviewFileType,
+  XLSX_MIME_TYPE,
   type PreviewFileType,
 } from '@/utils/preview-file-type';
 import { isAmbiguousExtension } from './ambiguous-extensions';
 import type { FileIdentity, FileIdentityPreviewKind, ResolveFileIdentityInput } from './types';
 
 function normalizeMimeType(value?: string | null): string {
-  return String(value || '').trim().toLowerCase().split(';')[0] || '';
+  return String(value || '').split(';', 1)[0].trim().toLowerCase();
 }
 
 function normalizeBuiltInType(value?: string | null): string {
@@ -21,6 +22,7 @@ function normalizeKind(value?: string | null): FileIdentityPreviewKind | null {
     || normalized === 'video'
     || normalized === 'audio'
     || normalized === 'pdf'
+    || normalized === 'spreadsheet'
     || normalized === 'text'
     || normalized === 'other'
   ) {
@@ -36,6 +38,7 @@ function resolveKindFromMime(mimeType?: string | null): PreviewFileType | null {
   if (normalized.startsWith('video/') || normalized === 'application/vnd.apple.mpegurl') return 'video';
   if (normalized.startsWith('audio/')) return 'audio';
   if (normalized === 'application/pdf' || normalized.endsWith('/pdf')) return 'pdf';
+  if (normalized === XLSX_MIME_TYPE) return 'spreadsheet';
   if (normalized.startsWith('text/')) return 'text';
   if (
     normalized === 'application/json'
@@ -54,6 +57,7 @@ function resolveIconKind(previewKind: FileIdentityPreviewKind, ext: string): str
   if (previewKind === 'video') return 'video';
   if (previewKind === 'audio') return 'audio';
   if (previewKind === 'pdf') return 'pdf';
+  if (previewKind === 'spreadsheet') return 'table';
   if (previewKind === 'text' && (ext === 'ts' || ext === 'mts' || ext === 'cts')) return 'typescript';
   return previewKind === 'other' ? 'file' : previewKind;
 }

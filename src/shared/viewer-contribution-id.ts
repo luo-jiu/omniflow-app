@@ -1,6 +1,6 @@
 import type { FileViewerFileType } from './file-viewer-types';
 
-export const BUILT_IN_VIEWER_KINDS: readonly FileViewerFileType[] = Object.freeze(['image', 'video', 'audio', 'pdf', 'text', 'comic', 'gallery', 'asmr', 'asmr_archive', 'comic_archive', 'video_archive', 'audio_archive', 'gallery_archive', 'other']);
+export const BUILT_IN_VIEWER_KINDS: readonly FileViewerFileType[] = Object.freeze(['image', 'video', 'audio', 'pdf', 'spreadsheet', 'text', 'comic', 'gallery', 'asmr', 'asmr_archive', 'comic_archive', 'video_archive', 'audio_archive', 'gallery_archive', 'other']);
 export function builtInViewerId(kind: FileViewerFileType): string { return `omniflow.viewer.${kind.replace(/_/g, '-')}`; }
 export function isViewerContributionId(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 128 && /^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(value);

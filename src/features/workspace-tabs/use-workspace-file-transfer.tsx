@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Toast } from '@douyinfe/semi-ui';
 import styled from 'styled-components';
 import type { FileTransferPayload, TransferPointer, TransferRail } from '@/shared/workspace-file-transfer';
+import { measureFileRail } from './workspace-file-rail';
 import { keepTransferReceipt } from './workspace-transfer-receipt';
 import type { WorkspaceWindows } from './WorkspaceWindowView';
 
@@ -20,23 +21,6 @@ interface TransferOptions {
   receiving: boolean;
   describe(id: string): TransferContent;
   receive(payload: FileTransferPayload, windowId: string, before: string | null): boolean;
-}
-
-function measure(root: HTMLElement, x = 0) {
-  const rail = root.querySelector<HTMLElement>('[data-workspace-tab-rail=""]');
-  const toolbar = root.querySelector<HTMLElement>('.primary-content-toolbar');
-  const box = (rail ?? toolbar)?.getBoundingClientRect();
-  if (!box) return null;
-  const y = rail ? box.top : box.bottom;
-  const tabs = rail?.querySelectorAll<HTMLElement>('[data-workspace-tab-id]') ?? [];
-  for (const tab of tabs) {
-    const rect = tab.getBoundingClientRect();
-    if (x < rect.left + rect.width / 2)
-      return { x: box.left, y, width: box.width, height: rail ? box.height : 34,
-        insertX: Math.max(box.left, rect.left), before: tab.dataset.workspaceTabId ?? null };
-  }
-  return { x: box.left, y, width: box.width, height: rail ? box.height : 34,
-    insertX: tabs.length ? Math.min(box.right - 2, tabs[tabs.length - 1].getBoundingClientRect().right) : box.left + 3, before: null };
 }
 
 export function useWorkspaceFileTransfer(options: TransferOptions) {
@@ -62,7 +46,7 @@ export function useWorkspaceFileTransfer(options: TransferOptions) {
       const rails: TransferRail[] = [];
       for (const id of ['main', ...aux.current.keys()]) {
         const root = rootFor(id);
-        const rect = root && (id !== 'main' || live.current.receiving) ? measure(root) : null;
+        const rect = root && (id !== 'main' || live.current.receiving) ? measureFileRail(root) : null;
         rails.push({ windowId: id, scope, libraryId, x: rect?.x ?? 0, y: rect?.y ?? 0,
           width: rect?.width ?? 0, height: rect?.height ?? 0 });
       }
@@ -121,7 +105,7 @@ export function useWorkspaceFileTransfer(options: TransferOptions) {
       }
       if (event.type === 'clear') { setPreview(null); return; }
       const root = rootFor(event.windowId);
-      const slot = root && (event.windowId !== 'main' || live.current.receiving) && measure(root, event.x);
+      const slot = root && (event.windowId !== 'main' || live.current.receiving) && measureFileRail(root, event.x);
       if (event.type === 'preview') {
         setPreview(slot && root ? { root, x: slot.insertX, y: slot.y + 2, text: event.blocked || event.label, blocked: !!event.blocked } : null);
         return;

@@ -1,6 +1,6 @@
 # File Viewer 说明
 
-更新时间：2026-08-16
+更新时间：2026-12-18
 适用范围：`src/features/file-viewer/` 下的普通文件预览能力、viewer 分发和局部辅助能力。
 
 ## 1. 作用
@@ -24,6 +24,7 @@
 - 音频 UI 由独立的 `features/audio-viewer/components/unified-audio-viewer/` 承接；普通 file dispatcher 和 `audio_archive` 映射只负责传入对应入口参数
 - `components/video-viewer/`
 - `components/pdf-viewer/`
+- [`components/spreadsheet-viewer/`](../../src/features/file-viewer/components/spreadsheet-viewer/)
 - `components/text-viewer/`
 - `components/comic-viewer/`
 - `components/gallery-viewer/`
@@ -31,6 +32,14 @@
 - `components/welcome-view/`
 - `services/global-audio-player.ts`
 - `utils/*-owner-key.ts`
+
+### XLSX 只读预览
+
+双击资料库内的 `.xlsx`，或通过[本机文件入口](../file-explorer-file-viewer-boundary.md#41-本机文件预览)打开。底栏可切换可见工作表。点击单元格或用方向键移动，按 `Cmd/Ctrl+C` 复制显示值。左上角输入 `AA50000` 一类的地址并回车即可跳转。切换工作表后再返回会保留选区和滚动位置。
+
+查看器显示合并单元格、基本底色和文字样式、常用日期与数值格式，跳过隐藏的工作表、行和列。公式栏显示原公式，网格优先使用文件保存的结果，缺少结果时显示已有的公式文本。预览不重算公式，不执行宏或访问外部链接。不支持加密工作簿、旧版 `.xls`、图表或嵌入对象。
+
+[`readSpreadsheet`](../../src/features/file-viewer/services/read-spreadsheet.ts) 一次读取完整工作簿。本机使用临时只读地址，资料库使用签名链接。本机文件不会上传。Web Worker 通过 JSZip 和 Saxes 按需解析选中的工作表，网格只渲染可见区域。工作簿文件上限为 128 MiB，单张表解压后的 XML 上限为 192 MiB，最多保留 100 万个含内容或样式的单元格。其余保护阈值见 [workbook.ts](../../src/features/file-viewer/components/spreadsheet-viewer/workbook.ts)。单张表解析失败时可以切换到其他表。会话仅在内存中保留当前表和浏览位置，不保存工作簿内容或草稿。
 
 ## 3. 阅读顺序
 
