@@ -471,7 +471,7 @@ it('ignores delayed collage links from the previous reload scope', async () => {
   expect(collectionCard(20).findByType('video').props.src).toBe(previewUrl);
 });
 
-it('layers real ordered images and video frames behind the supplied disc cover only in icon mode', async () => {
+it('mounts a single disc print and falls back to ordered video frames and images in icon mode', async () => {
   fetchArchiveCardsPage
     .mockResolvedValueOnce(page([collection(10, 900)]))
     .mockResolvedValueOnce(page([clip(31, 1, 900), clip(32, 2), clip(33, 3, 901), clip(34, 4)]));
@@ -484,24 +484,23 @@ it('layers real ordered images and video frames behind the supplied disc cover o
   switchMode('封面图标');
   expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(1);
   await emitVisibility(10, true);
-  const layers = () => collectionCard(10).findAllByProps({ className: 'video-case' });
-  const media = (index: number) => layers().find(layer => layer.props['data-layer'] === index)!
+  const media = () => collectionCard(10).findByProps({ className: 'video-case' })
     .find(node => node.type === 'img' || node.type === 'video');
-  expect(layers()).toHaveLength(3);
-  expect(media(0).props.src).toBe(coverUrl);
-  expect(media(1).type).toBe('video');
-  expect(media(1).props.src).toBe(previewUrl);
-  expect(media(2).props.src).toBe(sourceUrl(901));
-  await act(async () => media(1).props.onError());
-  expect(media(1).props.src).toBe(sourceUrl(901));
-  expect(media(2).props.src).toBe(sourceUrl(134));
+  expect(media().props.src).toBe(coverUrl);
+  await act(async () => media().props.onError());
+  expect(media().type).toBe('video');
+  expect(media().props.src).toBe(previewUrl);
+  await act(async () => media().props.onError());
+  expect(media().props.src).toBe(sourceUrl(901));
+  await act(async () => media().props.onError());
+  expect(media().props.src).toBe(sourceUrl(134));
   switchMode('卡片视图');
   expect(viewer.root.findAllByProps({ className: 'video-case' })).toHaveLength(0);
   expect(viewer.root.findByType('img').props.src).toBe(coverUrl);
   switchMode('封面图标');
   await emitVisibility(10, true);
   expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(2);
-  expect(layers()).toHaveLength(3);
+  expect(media().props.src).toBe(coverUrl);
 });
 
 it('shows the measured playback duration under the video card’s media ID, including after reopening the archive', async () => {

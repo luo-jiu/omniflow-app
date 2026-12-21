@@ -26,7 +26,7 @@ const OrdinaryFolder = styled.span`
 export function getFileLabelFolderArtwork(
   builtInType?: string,
   archiveMode?: number,
-  coverUrls: readonly string[] = [],
+  coverUrl?: string,
   onCoverError?: (url: string) => void,
 ) {
   const type = builtInType?.trim().toUpperCase() || 'DEF';
@@ -34,50 +34,17 @@ export function getFileLabelFolderArtwork(
     return <OrdinaryFolder aria-hidden="true" className="file-label-folder-artwork" data-folder-tone="default" />;
   }
 
-  const urls = [...new Set(coverUrls.filter(Boolean))].slice(0, 3);
+  const cover = coverUrl && <img key={coverUrl} src={coverUrl} alt="" decoding="async" draggable={false}
+    onError={event => {
+      event.currentTarget.hidden = true;
+      onCoverError?.(coverUrl);
+    }} />;
   const archive = archiveMode === 1;
+  if (type === 'VIDEO') return <VideoCollectionArtwork archive={archive} cover={cover} />;
 
-  function cover(index: number) {
-    const url = urls[index];
-    return url && <img key={url} src={url} alt="" decoding="async" draggable={false}
-      onError={event => {
-        event.currentTarget.hidden = true;
-        onCoverError?.(url);
-      }} />;
-  }
-
-  // For photographed stacks each visible sheet corresponds to an actual thumbnail.
-  // The empty folder still has a recognisable jacket even before a cover loads.
-  const photoLayers = urls.length ? urls.map((_, index) => index).reverse() : [0];
-  const collectionLayers = archive ? [2, 1, 0] : [0];
-  let artwork;
-  switch (type) {
-    case 'COMIC':
-      artwork = collectionLayers.map(index => <span key={index} className="book" data-layer={index}>
-        <span className="book-cover">{cover(index)}</span>
-      </span>);
-      break;
-    case 'AUDIO':
-      artwork = collectionLayers.map(index => <span key={index} className="record" data-layer={index}>
-        <span className="vinyl" /><span className="record-sleeve">{cover(index)}</span>
-      </span>);
-      break;
-    case 'VIDEO':
-      return <VideoCollectionArtwork archive={archive} covers={urls.map((_, index) => cover(index))} />;
-    case 'ASMR':
-      artwork = collectionLayers.map(index => <span key={index} className="cassette" data-layer={index}>
-        <span className="cassette-label">{cover(index)}</span>
-      </span>);
-      break;
-    case 'GALLERY':
-      artwork = photoLayers.map(index => <span key={index} className="photo" data-layer={index}>{cover(index)}</span>);
-      break;
-    default:
-      return undefined;
-  }
-
+  if (type !== 'GALLERY' && type !== 'COMIC' && type !== 'AUDIO' && type !== 'ASMR') return undefined;
   return <MediaArtwork aria-hidden="true" className="file-label-folder-artwork"
     data-folder-tone={type.toLowerCase()} data-archive={archive || undefined}>
-    <span className="artwork-stage">{artwork}</span>
+    <span>{cover}</span>
   </MediaArtwork>;
 }

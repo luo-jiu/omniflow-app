@@ -14,7 +14,7 @@ vi.mock('@/features/file-labels/services/file-label-results.api', () => ({ query
 vi.mock('../hooks/useArchiveCoverThumbnails', () => ({
   useArchiveCoverThumbnails: () => ({
     getCover: (id?: number) => id ? { url: `thumb:${id}` } : null,
-    thumbnailLoadFailed: vi.fn(),
+    thumbnailLoadFailed: vi.fn(), coverUnavailable: () => false,
   }),
 }));
 const session = vi.hoisted(() => ({ capture: vi.fn(), waitForInitialRestore: vi.fn(async () => 'none') }));
@@ -90,7 +90,7 @@ it.each([
   expect(togglePreset.mock.calls).toEqual([[71, 'red'], [72, 'red']]);
 });
 
-it('shows comic books and nested collections as book stacks with their original open targets', async () => {
+it('shows a single book or a bound set with the original open targets', async () => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout: vi.fn(), clearTimeout: vi.fn() }));
   const target = { dataset: { collectionPreviewId: '72' } };
   let showCollection: () => void = () => { throw new Error('Missing preview observer'); };
@@ -115,8 +115,8 @@ it('shows comic books and nested collections as book stacks with their original 
   const button = viewer!.root.findByProps({ title: '封面图标' });
   act(() => button.props.onClick());
   const [book, stack] = viewer!.root.findAllByType('article');
-  expect(book.findAllByProps({ className: 'book' })).toHaveLength(1);
-  expect(stack.findAllByProps({ className: 'book' })).toHaveLength(3);
+  expect(book.findByProps({ 'data-folder-tone': 'comic' }).props['data-archive']).toBeUndefined();
+  expect(stack.findByProps({ 'data-folder-tone': 'comic', 'data-archive': true })).toBeTruthy();
   expect(book.props['data-cover-node-id']).toBe(910);
   expect(stack.props['data-cover-node-id']).toBeUndefined();
   expect(queryFolderArtworkCoverIds).not.toHaveBeenCalled();
@@ -124,7 +124,7 @@ it('shows comic books and nested collections as book stacks with their original 
   await act(async () => showCollection());
   expect(queryFolderArtworkCoverIds.mock.calls).toEqual([[42, 72]]);
   expect(stack.props['data-artwork-node-id']).toBe(72);
-  expect(stack.findAllByType('img').map(image => image.props.src)).toEqual(['thumb:914', 'thumb:913', 'thumb:912']);
+  expect(stack.findAllByType('img').map(image => image.props.src)).toEqual(['thumb:912']);
   act(() => { book.props.onDoubleClick(); stack.props.onDoubleClick(); });
   expect(setFileUrl.mock.calls.map(call => [call[2], call[3], call[4].returnTarget.nodeId])).toEqual([
     ['comic', 71, 70], ['comic_archive', 72, 70],

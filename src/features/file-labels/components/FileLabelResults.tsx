@@ -348,7 +348,7 @@ function LocationContent({
   }, [expanded, folderId, isGrid, keyword, snapshot]);
   const nodeRows = useMemo(() => rows.filter((row): row is NodeRow => 'node' in row), [rows]);
   const previewNodes = useMemo(() => nodeRows.map(row => row.node), [nodeRows]);
-  const { videoSources, documentPreviews, getCover, thumbnailLoadFailed, getCoverUrls, coverLoadFailed } = useFileListPreviews({
+  const { videoSources, documentPreviews, getCover, thumbnailLoadFailed, getArtworkCoverId } = useFileListPreviews({
     viewportRef: viewport, libraryId, accountScope, folderNodeId: folderId ?? label.id,
     reloadToken: pages.revision, active: visible, retainPreviews,
     nodes: previewNodes, artworkNodes: isGrid ? top?.entries : undefined, variant: isGrid ? 'cover' : 'grid',
@@ -559,7 +559,10 @@ function LocationContent({
                   onSelect={event => { if (!modifiedSelection(event, row.key)) selectOne(row.key); }} onOpen={() => activate(row, true)} />;
               }
               const openOnDoubleClick = isDirectory || resolveNodeFileIdentity(result).previewKind === 'video';
-              const folderArtwork = isDirectory ? getFileLabelFolderArtwork(result.builtInType, result.archiveMode, getCoverUrls(result.id), url => coverLoadFailed(result.id, url)) : undefined;
+              const coverId = isDirectory ? getArtworkCoverId(result.id) : undefined;
+              const folderArtwork = isDirectory ? getFileLabelFolderArtwork(
+                result.builtInType, result.archiveMode, getCover(coverId)?.url, url => thumbnailLoadFailed(coverId, url),
+              ) : undefined;
               return <ResultCard key={row.key} {...props} type="button" aria-pressed={highlighted.has(row.key)} data-selected={highlighted.has(row.key)}
                 onClick={event => {
                   if (event.detail >= 2 || modifiedSelection(event, row.key)) return;

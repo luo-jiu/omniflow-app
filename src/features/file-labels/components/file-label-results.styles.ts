@@ -3,6 +3,7 @@ import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } 
 import { focusVisibleStyles, interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { fileListHeaderFade, scrollUnderFileListHeader, workspaceScrollFade } from '@/components/ui/workspace-scroll-fade';
+import { MediaArtwork } from './file-label-folder-artwork.styles';
 import { fileIconGridStyles, fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
 
 export const ResultsFrame = styled.section`
@@ -234,6 +235,16 @@ export const ResultCard = styled.button`
   ${fileIconItemStyles}
   ${selectableItemStyles}
 
+  /* Share the preview and caption rows. A mixed row still fits full-size file
+     thumbnails, while a row of folders can close the gap above its captions. */
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: stretch;
+  align-items: start;
+  justify-items: center;
+
   &[data-selected='true'] .file-label-card-title {
     color: var(--app-accent);
   }
@@ -242,6 +253,15 @@ export const ResultCard = styled.button`
 export const PreviewSlot = styled.span`
   ${fileIconPreviewStyles}
   grid-template-rows: minmax(0, 1fr);
+
+  &:has(> .file-label-folder-artwork) {
+    block-size: auto;
+    aspect-ratio: 5 / 4;
+    align-self: end;
+  }
+
+  /* Model renders share a common baseline in the transparent frame. */
+  > ${MediaArtwork} { align-self: end; }
 
   .file-label-thumbnail {
     max-width: 100%;

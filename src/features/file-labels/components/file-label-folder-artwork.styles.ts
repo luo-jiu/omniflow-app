@@ -1,9 +1,97 @@
 import styled from 'styled-components';
-import cassetteShell from '@/assets/images/file-label-cassette-shell.webp';
-import cassetteLabelMask from '@/assets/images/file-label-cassette-label-mask.svg';
+import book from '@/assets/images/folder-artwork/book.webp';
+import cassette from '@/assets/images/folder-artwork/cassette.webp';
+import cassetteLabel from '@/assets/images/folder-artwork/cassette-label.svg';
+import comic from '@/assets/images/folder-artwork/comic.webp';
+import gallery from '@/assets/images/folder-artwork/gallery.webp';
+import record from '@/assets/images/folder-artwork/record.webp';
+import tape from '@/assets/images/folder-artwork/tape.webp';
+import tapeLabel from '@/assets/images/folder-artwork/tape-label.svg';
+import video from '@/assets/images/folder-artwork/video.webp';
+import vinyl from '@/assets/images/folder-artwork/vinyl.webp';
 
-// The 118 × 86 illustration scales as one object, including the spines, shadows and grooves.
+// The 840 × 600 renders include the optical margins. Each print is the projected
+// front face of its model, so the mount, binding and reel window stay exposed.
 export const MediaArtwork = styled.span`
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 7 / 5;
+  pointer-events: none;
+  background: center / 100% 100% no-repeat;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 18%)) drop-shadow(0 3px 4px rgb(0 0 0 / 16%));
+
+  > span {
+    position: absolute;
+    overflow: hidden;
+    /* The physical frame supplies the corners instead of the thumbnail radius. */
+    border-radius: .35%;
+  }
+  > span > img, > span > video, .file-label-video-poster {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  img[hidden] { display: none; }
+  > span::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(142deg, rgb(255 251 239 / 9%), transparent 38%, rgb(17 19 39 / 9%));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 15%), inset 0 -1px 0 rgb(0 0 0 / 12%);
+  }
+
+  &[data-folder-tone='comic'] {
+    background-image: url("${book}");
+    > span { left: 28.1511%; top: 3.6614%; width: 44.834%; height: 85.1806%; }
+    &[data-archive] {
+      background-image: url("${comic}");
+      > span { left: 40.8416%; top: 13.1057%; width: 40.9398%; height: 80.5106%; }
+    }
+    > span::after {
+      background: linear-gradient(90deg, #12171e52, transparent 3%, #ffffff24 4%, #17172520 5%, transparent 6%),
+        linear-gradient(135deg, #ffffff13, transparent 45%, #1416231f);
+    }
+  }
+  &[data-folder-tone='gallery'] {
+    background-image: url("${gallery}");
+    > span { left: 24.5342%; top: 25.8711%; width: 55.4517%; height: 56.8435%; }
+  }
+  &[data-folder-tone='video'] {
+    background-image: url("${video}");
+    > span { left: 10.8845%; top: 26.8616%; width: 47.8785%; height: 64.6607%; }
+  }
+  &[data-folder-tone='audio'] {
+    background-image: url("${record}");
+    > span { left: 10.7701%; top: 14.629%; width: 56.3721%; height: 78.9502%; }
+    &[data-archive] {
+      background-image: url("${vinyl}");
+      > span { left: 15.9838%; top: 18.8201%; width: 51.7305%; height: 72.474%; }
+    }
+  }
+  &[data-folder-tone='asmr'] {
+    background-image: url("${cassette}");
+    > span {
+      left: 13.5632%; top: 27.2763%; width: 72.8736%; height: 43.4461%;
+      mask: url("${cassetteLabel}") center / 100% 100% no-repeat;
+      border-radius: 1.76% / 4.09%;
+    }
+    &[data-archive] {
+      background-image: url("${tape}");
+      > span {
+        left: 14.89%; top: 31.277%; width: 64.2906%; height: 38.862%;
+        mask-image: url("${tapeLabel}");
+      }
+    }
+    img { object-position: 50% 60%; }
+  }
+`;
+
+// The 118 × 86 illustration scales as one object, including the disc and the case.
+export const SingleVideoArtwork = styled.span`
   display: block;
   position: relative;
   width: 100%;
@@ -21,7 +109,6 @@ export const MediaArtwork = styled.span`
     position: absolute;
     box-sizing: border-box;
   }
-  /* Cover pixels follow the enclosing book, sleeve, disc case, or cassette label. */
   img, .video-case video {
     display: block;
     inset: 0;
@@ -31,89 +118,6 @@ export const MediaArtwork = styled.span`
   }
   img[hidden] { display: none; }
 
-  &[data-folder-tone='comic'] .artwork-stage { scale: 1.08; }
-  &[data-folder-tone='comic'][data-archive] .artwork-stage { scale: 1.04; }
-  .book {
-    --binding: #49665a;
-    --jacket: #9abaad;
-    --page-depth: 4em;
-    left: 27em; top: 1em; width: 61em; height: 79em;
-    isolation: isolate;
-    transform-origin: 50% 60%;
-  }
-  .book::before {
-    content: '';
-    position: absolute;
-    inset: 1em -3em calc(-1 * var(--page-depth)) 3em;
-    border: 1em solid var(--binding);
-    border-bottom-width: 2em;
-    border-radius: 2em 4em 4em 2em;
-    background: repeating-linear-gradient(0deg, #e2dcc9 0 1em, #f5f1df 1em 2em);
-  }
-  /* The cloth wraps diagonally from the front spine to the lower cover. */
-  .book::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    bottom: calc(-1 * var(--page-depth));
-    width: 5em;
-    height: calc(var(--page-depth) + 2em);
-    transform: skewX(26deg);
-    transform-origin: left top;
-    border-bottom-left-radius: 1em;
-    background: linear-gradient(90deg,
-      color-mix(in srgb, var(--binding), black 48%),
-      color-mix(in srgb, var(--binding), black 22%) 42%,
-      color-mix(in srgb, var(--binding), var(--jacket) 14%));
-    box-shadow: .4em 0 .45em rgb(17 24 20 / 20%);
-  }
-  .book-cover {
-    z-index: 1;
-    inset: 0;
-    overflow: hidden;
-    background: linear-gradient(125deg, var(--jacket), var(--binding));
-    border: 1em solid var(--binding);
-    border-radius: 2em 3em 3em 2em;
-  }
-  .book-cover::after {
-    content: '';
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 6em;
-    background: linear-gradient(90deg, #14281caa, transparent 45%, #f7ffe155 75%, transparent);
-  }
-  &[data-archive] .book { left: 32em; top: 13em; width: 54em; height: 65em; }
-  &[data-archive] .book[data-layer='1'] {
-    left: 25em; top: 7em; transform: rotate(-7deg);
-    --binding: #546a76; --jacket: #a6c2c6;
-  }
-  &[data-archive] .book[data-layer='2'] {
-    left: 40em; top: 6em; transform: rotate(8deg);
-    --binding: #64634e; --jacket: #dad1af;
-  }
-
-  .record { inset: 0; transform-origin: 43em 72em; }
-  .vinyl {
-    left: 44em; top: 9em; width: 66em; height: 66em; border-radius: 50%;
-    background: radial-gradient(circle, #e6c9a0 0 3%, #c47656 4% 26%, transparent 27%),
-      repeating-radial-gradient(circle, transparent 0 2em, #b8b5ad38 2.5em 3em),
-      conic-gradient(#191a1b, #62605c 45deg, #191a1b 70deg, #1b1a1c 170deg, #5b5653 220deg, #191a1b 260deg);
-    box-shadow: inset 0 0 0 .75em #878582;
-  }
-  .record-sleeve {
-    left: 10em; top: 6em; width: 72em; height: 72em; overflow: hidden;
-    background: linear-gradient(140deg, #ebb190, #a46345);
-    box-shadow: 1em 0 2em #2c201c55;
-  }
-  &[data-archive] .record-sleeve { left: 10em; top: 14em; width: 66em; height: 66em; }
-  &[data-archive] .vinyl { left: 37em; top: 17em; width: 60em; height: 60em; }
-  .record[data-layer='2'] { transform: translate(11em,-8em) rotate(6deg); }
-  .record[data-layer='2'] .vinyl { left: 44em; transform: rotate(24deg); }
-  .record[data-layer='2'] .record-sleeve { background: #75998f; }
-  .record[data-layer='1'] { transform: translate(3em,-5em) rotate(-5deg); }
-  .record[data-layer='1'] .vinyl { left: 42em; transform: rotate(-15deg); }
-  .record[data-layer='1'] .record-sleeve { background: #c3ae82; }
-
   .video-case {
     left: 9em; top: 22em; width: 54em; height: 58em;
     overflow: hidden;
@@ -121,8 +125,6 @@ export const MediaArtwork = styled.span`
     background: linear-gradient(145deg, #9aaec7, #425473);
     box-shadow: 1em 1em 1em #28344d66;
   }
-  .video-case[data-layer='2'] { left: 33em; top: 6em; transform: rotate(5deg); }
-  .video-case[data-layer='1'] { left: 21em; top: 12em; transform: rotate(-2deg); }
   .video-case::after {
     content: '';
     position: absolute;
@@ -147,38 +149,4 @@ export const MediaArtwork = styled.span`
     background: #e1e5e7b0;
     box-shadow: 0 0 0 1em #ffffffb3;
   }
-
-  &[data-folder-tone='asmr'] .artwork-stage { filter: none; }
-  .cassette {
-    left: 12em; top: 13em; width: 94em;
-    aspect-ratio: 640 / 408;
-    filter: drop-shadow(0 .7em .65em rgb(0 0 0 / 22%));
-  }
-  &[data-archive] .cassette { left: 8em; top: 22em; width: 90em; }
-  .cassette[data-layer='1'] { transform: translate(7em, -8em); }
-  .cassette[data-layer='2'] { transform: translate(12em, -15em); }
-
-  /* The label and its reel holes follow the projection of the rendered shell. */
-  .cassette-label {
-    left: 5.7764%; top: 9.7338%; width: 88.4472%; height: 60.7742%;
-    background: #e1dac6;
-    mask: url("${cassetteLabelMask}") center / 100% 100% no-repeat;
-  }
-  .cassette-label img { object-position: 50% 60%; }
-  .cassette::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: url("${cassetteShell}") center / 100% 100% no-repeat;
-  }
-
-  .photo {
-    left: 17em; top: 22em; width: 80em; height: 57em;
-    overflow: hidden;
-    border: 3em solid #f8f4ec;
-    background: linear-gradient(145deg, #9db8bd, #586675);
-    box-shadow: 0 1em 2em #23202855;
-  }
-  .photo[data-layer='2'] { left: 32em; top: 8em; transform: rotate(7deg); }
-  .photo[data-layer='1'] { left: 9em; top: 14em; transform: rotate(-6deg); }
 `;

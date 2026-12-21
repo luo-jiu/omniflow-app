@@ -56,7 +56,7 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen
     viewport.current = element;
     containerRef(element);
   }, [containerRef]);
-  const { documentPreviews, videoSources, getCover, thumbnailLoadFailed, getCoverUrls, coverLoadFailed, coverUnavailable } = useFileListPreviews({
+  const { documentPreviews, videoSources, getCover, thumbnailLoadFailed, getArtworkCoverId, coverUnavailable } = useFileListPreviews({
     viewportRef: viewport, nodes: entries, artworkNodes: entries, orderedCovers: videoFolderCovers, libraryId, accountScope, folderNodeId: libraryId,
     reloadToken: 0, active, retainPreviews: false, variant: 'grid',
   });
@@ -102,16 +102,15 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, onOpen
 
   function renderPreview(entry: RecentFileEntry) {
     if (entry.type === 'dir') {
-      const candidates = videoFolderCovers.get(entry.id);
-      if (candidates) {
-        const id = candidates.find(candidate => !coverUnavailable(candidate));
+      const id = getArtworkCoverId(entry.id);
+      if (videoFolderCovers.has(entry.id)) {
         const poster = id == null && entry.previewVideoNodeId
           ? <FileLabelVideoPoster nodeId={entry.previewVideoNodeId} updatedAt={entry.previewVideoUpdatedAt}
               sources={videoSources} fallback={null} />
           : thumbnailImage(id);
-        return <VideoCollectionArtwork archive={entry.archiveMode === 1} covers={poster ? [poster] : []} />;
+        return <VideoCollectionArtwork archive={entry.archiveMode === 1} cover={poster} />;
       }
-      return getFileLabelFolderArtwork(entry.builtInType, entry.archiveMode, getCoverUrls(entry.id), url => coverLoadFailed(entry.id, url))
+      return getFileLabelFolderArtwork(entry.builtInType, entry.archiveMode, getCover(id)?.url, url => thumbnailLoadFailed(id, url))
         ?? getFileLabelFolderArtwork();
     }
     const imageId = entry.coverNodeIds?.[0] ?? entry.id;

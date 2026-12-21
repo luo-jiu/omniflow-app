@@ -1,41 +1,34 @@
 import { create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { getFileLabelFolderArtwork } from './FileLabelFolderArtwork';
+import { MediaArtwork, SingleVideoArtwork } from './file-label-folder-artwork.styles';
 
-it.each(['GALLERY', 'VIDEO'])('paints up to three distinct covers with the primary cover in front for %s', type => {
-  const artwork = (urls: string[]) => <>{getFileLabelFolderArtwork(type, 1, urls)}</>;
-  const renderer = create(artwork(['front', 'back', 'back', 'third', 'fourth']));
-  const images = () => renderer.root.findAllByType('img').map(image => image.props.src);
-  expect(images()).toEqual(['third', 'back', 'front']);
-  renderer.update(artwork(['only-cover']));
-  expect(images()).toEqual(['only-cover']);
-  renderer.update(artwork([]));
-  expect(images()).toEqual([]);
-  renderer.unmount();
-});
-
-it('reports a failed cover by URL while its jacket remains visible', () => {
+it.each([
+  ['COMIC', 0], ['AUDIO', 0], ['ASMR', 0],
+  ['GALLERY', 0], ['GALLERY', 1], ['COMIC', 1], ['ASMR', 1], ['VIDEO', 1], ['AUDIO', 1],
+] as const)('keeps the %s (%i) binding when the front print changes or fails', (type, archive) => {
   const onError = vi.fn();
-  const renderer = create(<>{getFileLabelFolderArtwork('COMIC', 1, ['cover'], onError)}</>);
+  const artwork = (url?: string) => <>{getFileLabelFolderArtwork(type, archive, url, onError)}</>;
+  const renderer = create(artwork());
+  const binding = renderer.root.findByType(MediaArtwork);
+  expect(binding.props['data-archive']).toBe(archive === 1 ? true : undefined);
+  expect(binding.props['data-folder-tone']).toBe(type.toLowerCase());
+  expect(binding.findAllByType('img')).toHaveLength(0);
+  renderer.update(artwork('front'));
   const target = { hidden: false };
-  renderer.root.findByType('img').props.onError({ currentTarget: target });
+  binding.findByType('img').props.onError({ currentTarget: target });
   expect(target.hidden).toBe(true);
-  expect(onError).toHaveBeenCalledWith('cover');
-  expect(renderer.root.findAllByProps({ className: 'book' })).toHaveLength(3);
+  expect(onError).toHaveBeenCalledWith('front');
+  renderer.update(artwork('fallback'));
+  expect(binding.findByType('img').props.src).toBe('fallback');
+  renderer.update(artwork());
+  expect(binding.findAllByType('img')).toHaveLength(0);
   renderer.unmount();
 });
 
-it('prints each ASMR thumbnail on a tape and keeps a blank label for missing artwork', () => {
-  const artwork = (archive: number, urls: string[]) => <>{getFileLabelFolderArtwork('ASMR', archive, urls)}</>;
-  const renderer = create(artwork(0, ['front', 'second']));
-  const labels = () => renderer.root.findAllByProps({ className: 'cassette-label' })
-    .map(label => label.findAllByType('img').map(image => image.props.src));
-  expect(labels()).toEqual([['front']]);
-  renderer.update(artwork(1, ['front', 'second', 'second', 'third', 'fourth']));
-  expect(labels()).toEqual([['third'], ['second'], ['front']]);
-  renderer.update(artwork(1, ['front']));
-  expect(labels()).toEqual([[], [], ['front']]);
-  renderer.update(artwork(0, []));
-  expect(labels()).toEqual([[]]);
+it('keeps an individual video distinct from a collection', () => {
+  const renderer = create(<>{getFileLabelFolderArtwork('VIDEO', 0, 'single')}</>);
+  expect(renderer.root.findByType(SingleVideoArtwork).findByType('img').props.src).toBe('single');
+  expect(renderer.root.findAllByType(MediaArtwork)).toHaveLength(0);
   renderer.unmount();
 });

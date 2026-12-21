@@ -47,7 +47,7 @@ it('shows cassette artwork and caption dots in icon view, preserving the detaile
       expect(card.props['data-file-label-node-id']).toBe(71);
       if (mode === '封面图标') {
         const preview = card.findByProps({ className: 'archive-icon-preview' });
-        expect(preview.findAllByProps({ className: 'cassette' })).toHaveLength(1);
+        expect(preview.findByProps({ 'data-folder-tone': 'asmr' }).props['data-archive']).toBeUndefined();
         const caption = card.findByProps({ className: 'file-label-card-caption' });
         expect(caption.findByProps({ className: 'file-label-card-title' }).children).toEqual(['长标题的 ASMR 集合']);
         expect(caption.findAllByType('span').find(span => span.props['data-file-label-dots'] === '')?.props.title).toBe('待归档');

@@ -121,7 +121,7 @@ it('can hide offscreen covers, reuse them when scrolling back and ignore old obs
 it('retains the last painted label thumbnails across a short switch, then releases them on expiry', async () => {
   fetchGalleryThumbnail.mockReset().mockResolvedValue(new Blob(['preview']));
   const cards = [{ coverNodeId: 101 }];
-  const artworkCovers = new Map([[20, [102]]]);
+  const orderedCovers = new Map([[20, [102]]]);
   const elements = [{ dataset: { coverNodeId: '101' } }, { dataset: { artworkNodeId: '20' } }];
   const viewportRef = { current: { querySelectorAll: () => elements } as unknown as HTMLElement };
   const observers: IntersectionObserverCallback[] = [];
@@ -138,7 +138,7 @@ it('retains the last painted label thumbnails across a short switch, then releas
   function Probe({ active, retainPreviews }: { active: boolean; retainPreviews: boolean }) {
     result = useArchiveCoverThumbnails({
       viewportRef, libraryId: 3, accountScope: 'fixture', folderNodeId: 12, reloadToken: 0, active, retainPreviews,
-      cards, artworkCovers, onlyRenderNearby: true, allowOriginalFallback: false,
+      cards, orderedCovers, onlyRenderNearby: true, allowOriginalFallback: false,
     });
     return null;
   }
@@ -166,7 +166,7 @@ it('retains the last painted label thumbnails across a short switch, then releas
   expect(fetchGalleryThumbnail).toHaveBeenCalledTimes(4);
 });
 
-it('loads the distinct images belonging to visible folder artwork and keeps missing covers off the original-file path', async () => {
+it('shares the first available thumbnail across folders without fetching unused candidates or originals', async () => {
   fetchGalleryThumbnail.mockReset().mockResolvedValue(new Blob(['view'], { type: 'image/png' }));
   fetchGalleryThumbnail.mockResolvedValueOnce(null);
   getFileLink.mockClear();
@@ -175,7 +175,7 @@ it('loads the distinct images belonging to visible folder artwork and keeps miss
   ];
   const viewport = { querySelectorAll: vi.fn(() => elements) } as unknown as HTMLElement;
   const viewportRef = { current: viewport };
-  const artworkCovers = new Map([[17, [101, 102]], [22, [102, 103]]]);
+  const orderedCovers = new Map([[17, [101, 102]], [22, [102, 103]]]);
   const cards = [{ coverNodeId: 102 }];
   let observe!: IntersectionObserverCallback;
   vi.stubGlobal('IntersectionObserver', class {
@@ -187,7 +187,7 @@ it('loads the distinct images belonging to visible folder artwork and keeps miss
   function Probe() {
     result = useArchiveCoverThumbnails({
       viewportRef, libraryId: 3, accountScope: 'test', folderNodeId: 50, reloadToken: 0, active: true,
-      artworkCovers, cards, onlyRenderNearby: true, allowOriginalFallback: false,
+      orderedCovers, cards, onlyRenderNearby: true, allowOriginalFallback: false,
     });
     return null;
   }
@@ -207,7 +207,7 @@ it('loads the distinct images belonging to visible folder artwork and keeps miss
   expect(result.getCover(102)?.url).toMatch(/^blob:/);
   await show(1);
   await show(2);
-  expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, 101, 'cover'], [3, 102, 'cover'], [3, 103, 'cover']]);
+  expect(fetchGalleryThumbnail.mock.calls).toEqual([[3, 101, 'cover'], [3, 102, 'cover']]);
   expect(getFileLink).not.toHaveBeenCalled();
 });
 

@@ -1,19 +1,17 @@
-import { Fragment, type ReactNode } from 'react';
-import { MediaArtwork } from './file-label-folder-artwork.styles';
+import type { ReactNode } from 'react';
+import { MediaArtwork, SingleVideoArtwork } from './file-label-folder-artwork.styles';
 
-export function VideoCollectionArtwork({ covers, archive = true }: { covers: readonly ReactNode[]; archive?: boolean }) {
-  const layers = Math.max(1, Math.min(covers.length, archive ? 3 : 1));
-  return (
-    <MediaArtwork aria-hidden="true" className="file-label-folder-artwork" data-folder-tone="video" data-archive={archive || undefined}>
-      <span className="artwork-stage">
-        {Array.from({ length: layers }, (_, position) => {
-          const index = layers - 1 - position;
-          return <Fragment key={index}>
-            {index === 0 && <span className="optical-disc" />}
-            <span className="video-case" data-layer={index}>{covers[index]}</span>
-          </Fragment>;
-        })}
-      </span>
-    </MediaArtwork>
-  );
+export function VideoCollectionArtwork({ cover, archive = true }: { cover?: ReactNode; archive?: boolean }) {
+  if (archive) {
+    return <MediaArtwork aria-hidden="true" className="file-label-folder-artwork" data-folder-tone="video" data-archive>
+      <span className="video-case">{cover}</span>
+    </MediaArtwork>;
+  }
+
+  return <SingleVideoArtwork aria-hidden="true" className="file-label-folder-artwork" data-folder-tone="video">
+    <span className="artwork-stage">
+      <span className="optical-disc" />
+      <span className="video-case">{cover}</span>
+    </span>
+  </SingleVideoArtwork>;
 }

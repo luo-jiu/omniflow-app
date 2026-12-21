@@ -26,7 +26,7 @@ vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
 vi.mock('@/features/archive-viewer/hooks/useArchiveCoverThumbnails', () => ({
   useArchiveCoverThumbnails: vi.fn(() => ({
     getCover: (id: number) => thumbnails.has(id) ? { url: thumbnails.get(id) } : null,
-    thumbnailLoadFailed: vi.fn(),
+    thumbnailLoadFailed: vi.fn(), coverUnavailable: () => false,
   })),
 }));
 vi.mock('@/features/file-explorer/utils/file-node-icon', () => ({

@@ -31,7 +31,10 @@ vi.mock('@/features/file-labels/services/observe-file-label-nodes', () => ({ obs
 vi.mock('@/features/tag-management/services/tag.api', () => ({ readNodeFileLabelBadges: vi.fn() }));
 vi.mock('@/features/file-labels/hooks/useFileListPreviews', () => ({
   isFileListThumbnailSupported: () => false,
-  useFileListPreviews: () => ({ documentPreviews: new Map(), getCover, coverUnavailable, getCoverUrls: () => [] }),
+  useFileListPreviews: ({ orderedCovers }: { orderedCovers: ReadonlyMap<number, readonly number[]> }) => ({
+    documentPreviews: new Map(), getCover, coverUnavailable,
+    getArtworkCoverId: (id: number) => orderedCovers.get(id)?.[0],
+  }),
 }));
 
 const entry: RecentFileEntry = { libraryId: 3, parentId: 8, id: 12, name: '漫画', path: '/测试/漫画', type: 'dir', builtInType: 'COMIC', openedAt: 1700000000000 };

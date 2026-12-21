@@ -1007,7 +1007,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
                     <>
                       <div className="archive-icon-preview">
                         {getFileLabelFolderArtwork(
-                          'ASMR', 0, cover ? [cover.url] : [],
+                          'ASMR', 0, cover?.url,
                           url => thumbnailLoadFailed(card.coverNodeId, url),
                         )}
                       </div>

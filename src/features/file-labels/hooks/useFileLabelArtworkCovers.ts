@@ -16,27 +16,21 @@ interface FileLabelArtworkOptions {
   variant: 'grid' | 'cover';
 }
 
-export function useFileLabelArtworkCovers({ nodes, ...options }: FileLabelArtworkOptions) {
-  const artworkCovers = useMemo(() => {
-    const covers = new Map<number, readonly number[]>();
+export function useFileLabelArtworkCovers({ nodes, orderedCovers, ...options }: FileLabelArtworkOptions) {
+  // An explicit list (including an empty one) takes precedence in Recent Files.
+  const candidates = useMemo(() => {
+    const covers = new Map(orderedCovers);
     for (const node of nodes ?? []) {
-      if (node.coverNodeIds?.length && !options.orderedCovers?.has(node.id)) covers.set(node.id, node.coverNodeIds);
+      if (node.coverNodeIds?.length && !covers.has(node.id)) covers.set(node.id, node.coverNodeIds);
     }
     return covers;
-  }, [nodes, options.orderedCovers]);
-  const { getCover, thumbnailLoadFailed, coverUnavailable } = useArchiveCoverThumbnails({
-    ...options, artworkCovers, allowOriginalFallback: false, onlyRenderNearby: true,
+  }, [nodes, orderedCovers]);
+  const thumbnails = useArchiveCoverThumbnails({
+    ...options, orderedCovers: candidates, allowOriginalFallback: false, onlyRenderNearby: true,
   });
 
   return {
-    getCover, thumbnailLoadFailed, coverUnavailable,
-    getCoverUrls: (folderId: number) => (artworkCovers.get(folderId) ?? []).flatMap(id => {
-      const cover = getCover(id);
-      return cover ? [cover.url] : [];
-    }),
-    coverLoadFailed: (folderId: number, url: string) => {
-      const id = artworkCovers.get(folderId)?.find(coverId => getCover(coverId)?.url === url);
-      if (id !== undefined) thumbnailLoadFailed(id, url);
-    },
+    ...thumbnails,
+    getArtworkCoverId: (folderId: number) => candidates.get(folderId)?.find(id => !thumbnails.coverUnavailable(id)),
   };
 }

@@ -58,20 +58,14 @@ export function CollectionDiscCover({ coverUrl, coverNodeId, tiles, ...mediaProp
   tiles?: readonly CollectionPreviewTile[];
 }) {
   const [failedCover, setFailedCover] = useState<string>();
-  const seen = new Set<number>();
-  const covers = [];
   if (coverUrl && coverNodeId && coverUrl !== failedCover) {
-    seen.add(coverNodeId);
-    covers.push(<img key={coverUrl} src={coverUrl} alt="" loading="lazy" decoding="async" draggable={false}
-      onError={() => setFailedCover(coverUrl)} />);
+    return <VideoCollectionArtwork cover={
+      <img key={coverUrl} src={coverUrl} alt="" loading="lazy" decoding="async" draggable={false}
+        onError={() => setFailedCover(coverUrl)} />
+    } />;
   }
-  for (const tile of tiles ?? []) {
-    if (seen.has(tile.sourceNodeId)) continue;
-    seen.add(tile.sourceNodeId);
-    covers.push(<TileMedia key={tile.nodeId} tile={tile} {...mediaProps} />);
-    if (covers.length === 3) break;
-  }
-  return <VideoCollectionArtwork covers={covers} />;
+  const tile = tiles?.find(item => !coverUrl || item.sourceNodeId !== coverNodeId);
+  return <VideoCollectionArtwork cover={tile && <TileMedia key={tile.nodeId} tile={tile} {...mediaProps} />} />;
 }
 
 export function CollectionPreviewCover({ tiles, ...mediaProps }: PreviewMediaProps & {

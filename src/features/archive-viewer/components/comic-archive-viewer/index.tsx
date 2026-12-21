@@ -143,7 +143,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const { previews: collectionCovers } = useViewportCollectionPreviews(
     viewportRef, collectionIds, cardsReady && isCompact, JSON.stringify([cardScopeKey, contentRevision]), loadCollectionCoverIds,
   );
-  const artworkCovers = useMemo(() => {
+  const orderedCovers = useMemo(() => {
     const result = new Map<number, number[]>();
     if (isCompact && collectionCovers.size) {
       for (const card of cards) {
@@ -153,7 +153,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     }
     return result;
   }, [cards, collectionCovers, isCompact]);
-  const { getCover, thumbnailLoadFailed } = useArchiveCoverThumbnails({
+  const { getCover, thumbnailLoadFailed, coverUnavailable } = useArchiveCoverThumbnails({
     viewportRef,
     libraryId,
     accountScope,
@@ -161,7 +161,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     reloadToken,
     active: cardsReady,
     cards,
-    artworkCovers,
+    orderedCovers,
   });
   const [, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
@@ -794,8 +794,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
               <div className="cards-grid">
                 {cards.map(card => {
                   const cover = getCover(card.coverNodeId);
-                  const sampled = artworkCovers.get(card.id);
-                  const iconCoverIds = sampled ?? (card.coverNodeId ? [card.coverNodeId] : []);
+                  const sampled = orderedCovers.get(card.id);
+                  const iconCoverId = sampled ? sampled.find(id => !coverUnavailable(id)) : card.coverNodeId;
                   const labels = badgesByNode.get(card.id);
                   return <article
                     key={card.id}
@@ -833,8 +833,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                         <div className="archive-icon-preview">
                           {getFileLabelFolderArtwork(
                             'COMIC', card.cardKind === 'collection' ? 1 : 0,
-                            iconCoverIds.flatMap(id => getCover(id)?.url ?? []),
-                            url => thumbnailLoadFailed(iconCoverIds.find(id => getCover(id)?.url === url), url),
+                            getCover(iconCoverId)?.url,
+                            url => thumbnailLoadFailed(iconCoverId, url),
                           )}
                         </div>
                         <FileGridCaption title={card.title} tags={labels} />
