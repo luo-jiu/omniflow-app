@@ -1,5 +1,6 @@
 import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
 import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
+import { useFilePreviewRetention } from '@/features/file-labels/hooks/useFilePreviewRetention';
 import RecentFilesPage from '@/features/library-workspace/RecentFilesPage';
 import { invalidateRecentFileMetadata } from '@/features/file-viewer/services/recent-files';
 import { useI18n } from '@/shared/i18n/react';
@@ -10,6 +11,7 @@ import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspac
 import { useBrowserMemoryPolicy } from '@/features/embedded-browser/use-browser-memory-saver';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
+import { WorkspaceSlot } from '@/features/workspace-tabs/workspace-surfaces';
 import { afterLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
 import { focusedContent, activateWorkspaceTab, beginWorkspaceSplit, getWorkspaceSplitState, locateWorkspaceTab, openWorkspaceContent, reconcileWorkspaceTabs, replaceWorkspaceContent, removeWorkspaceSplit, swapWorkspaceSplit, visibleWorkspaceContentIds } from '@/features/workspace-tabs/layout';
@@ -1679,7 +1681,14 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     () => visibleWorkspaceContentIds(workspace.layout, isFileWorkspaceActive),
     [isFileWorkspaceActive, workspace.layout],
   );
+  const recentId = panelTabId('recent');
+  const recentWindow = locateWorkspaceTab(workspace.layout, recentId)?.windowId ?? 'main';
+  const recentHome = isFileWorkspaceActive && !mainGroup && recentWindow === 'main';
+  const recentActive = recentHome || visibleContents.has(recentId);
+  const hasRecentTab = panelTabs.includes('recent');
+  const retainRecent = useFilePreviewRetention(recentActive, hasRecentTab ? 'tab' : 'home');
   const toolbarForContent = (id: string) => {
+    if (recentHome && id === recentId) return viewToolbarHost;
     const place = locateWorkspaceTab(workspace.layout, id);
     if (!place || !visibleContents.has(id) || focusedContent(place.tab) !== id) return null;
     return place.windowId === 'main' ? viewToolbarHost : auxToolbars[place.windowId] ?? null;
@@ -1688,15 +1697,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const place = locateWorkspaceTab(workspace.layout, id);
     const win = place?.windowId ?? 'main';
     return <WorkspaceContent id={id} windowId={win} host={workspace.auxiliary.current.get(win)?.window ?? window}
-      focused={visibleContents.has(id) && !!place && focusedContent(place.tab) === id}
+      focused={(recentHome && id === recentId) || (visibleContents.has(id) && !!place && focusedContent(place.tab) === id)}
       surfaces={workspace.surfaces} toolbar={toolbarForContent(id)} routeOpen={routeOpen}>{children}</WorkspaceContent>;
   };
   const primaryWindowProps: WorkspaceWindowProps = { owner: workspace, windowId: 'main', files: tabs,
     panels: systemWorkspaceTabItems, onCloseContents: closeContents, onSelect: onSelectContent, onContextMenu: openWorkspaceTabContextMenu };
-  const recentId = panelTabId('recent');
-  const renderRecentFiles = (windowId: string, active: boolean) => (
+  const renderRecentFiles = (windowId: string, active: boolean, toolbar: HTMLDivElement | null, retainPreviews = active) => (
     <RecentFilesPage libraryId={libraryId} accountScope={fileLabels.accountScope} backendScope={backendScope}
-      active={active} onOpen={nodeId => openWorkspaceNodePreview(nodeId, windowId, 'recent')} />
+      renderToolbar={controls => active && toolbar && createPortal(controls, toolbar)}
+      active={active} retainPreviews={retainPreviews} onOpen={nodeId => openWorkspaceNodePreview(nodeId, windowId, 'recent')} />
   );
   const setAuxToolbar = React.useCallback((id: string, node: HTMLDivElement | null) => {
     setAuxToolbars(state => {
@@ -1945,7 +1954,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           <BrowserCredentialBars key={activeBrowserTabId} tabId={activeBrowserTabId} />}
         <ContentBody>
           <div className={`workspace-pane ${isFileWorkspaceActive ? 'active' : 'inactive'}`} aria-hidden={!isFileWorkspaceActive}>
-            <WorkspaceWindowBody {...primaryWindowProps} empty={isFileWorkspaceActive && renderRecentFiles('main', true)} />
+            {/* Reuse the same recent surface on the empty main window unless another window owns it. */}
+            <WorkspaceWindowBody {...primaryWindowProps} empty={recentWindow === 'main'
+              ? <WorkspaceSlot id={recentId} surfaces={workspace.surfaces} />
+              : renderRecentFiles('main', isFileWorkspaceActive, viewToolbarHost)} />
           </div>
           <div hidden style={{ display: 'none' }} ref={workspace.surfaces.setParking} />
           <AppMain hideTabsBar presentation={{ visible: visibleContents, render: renderSurface }} />
@@ -2014,8 +2026,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           <ToolWorkspaceOutlet session={toolSession} visible={workspaceDisplayMode === 'tools'}
             pluginCommandRequest={pluginCommandRequest} selectedNodeIds={selectedTreeNodeIds}
             onRefreshDirectory={refreshAgentDirectory} rootNodeId={treeRootNodeId} selectedTreeNode={selectedTreeNode} />
-          {panelTabs.includes('recent') && renderSurface(recentId, renderRecentFiles(
-            locateWorkspaceTab(workspace.layout, recentId)?.windowId ?? 'main', visibleContents.has(recentId),
+          {(hasRecentTab || retainRecent) && renderSurface(recentId, renderRecentFiles(
+            recentWindow, recentActive, toolbarForContent(recentId), retainRecent,
           ))}
           {panelTabs.filter(tab => tab !== 'recent' && !isLabelTab(tab)).map(view =>
             <React.Fragment key={panelTabId(view)}>{renderSurface(panelTabId(view),

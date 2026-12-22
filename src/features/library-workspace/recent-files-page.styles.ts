@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { fileIconGridStyles } from '@/features/file-labels/components/file-icon-grid.styles';
 import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
@@ -25,7 +26,7 @@ export const RecentScroll = styled.div`
   flex: 1;
   overflow: auto;
   padding: 12px 10px;
-  --recent-columns: 46px minmax(0, 1fr) 128px 72px 132px 26px;
+  --recent-columns: 60px minmax(0, 1fr) 128px 72px 132px 26px;
   --recent-column-gap: 9px;
   .recent-heading {
     display: flex;
@@ -49,14 +50,31 @@ export const RecentScroll = styled.div`
   .recent-columns > :first-child { grid-column: 2; }
   .recent-columns > :last-child { text-align: end; padding-inline-end: 5px; }
   @container recent-files (width < 610px) {
-    --recent-columns: 40px fit-content(30%) minmax(0, 1fr) max-content 26px;
+    --recent-columns: 54px fit-content(30%) minmax(0, 1fr) max-content 26px;
     --recent-column-gap: 6px;
     .recent-columns { display: none; }
   }
   @container recent-files (width < 380px) {
-    --recent-columns: 33px fit-content(40%) minmax(0, 1fr) 26px;
+    --recent-columns: 48px fit-content(40%) minmax(0, 1fr) 26px;
     --recent-column-gap: 4px;
   }
+`;
+
+export const RecentGrid = styled.ul`
+  ${fileIconGridStyles}
+  margin: 0;
+  padding: 0 3px 3px;
+  list-style: none;
+  flex: none;
+`;
+
+export const RecentTile = styled.li`
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: stretch;
+  min-width: 0;
 `;
 
 export const RecentList = styled.ul`
@@ -82,32 +100,19 @@ export const RecentRow = styled.li`
     ${focusVisibleStyles}
     display: grid;
     grid-column: 1 / -2;
+    grid-row: 1;
     grid-template-columns: subgrid;
     align-items: center;
     min-width: 0;
     height: 100%;
-    padding: 0 5px;
+    padding: 0;
+    padding-inline-end: 5px;
     border: 0;
     border-radius: var(--app-radius-medium);
     color: inherit;
     background: transparent;
     font: inherit;
     text-align: start;
-    --file-label-preview-size: 38px;
-    --file-label-fallback-size: 28px;
-  }
-  /* Fit the visible book to the document thumbnail within the 150px reference frame. */
-  .recent-open [data-folder-tone='comic'] {
-    --book-width: 75.5;
-    --book-height: 97;
-    width: min(
-      calc(100% * 150 / var(--book-width)),
-      calc(var(--file-label-preview-size) * 14 / 15 * 150 / var(--book-height))
-    );
-  }
-  .recent-open [data-folder-tone='comic'][data-archive] {
-    --book-width: 96;
-    --book-height: 95;
   }
   .recent-lines { display: grid; min-width: 0; }
   .recent-labels { display: flex; min-width: 0; }
@@ -115,14 +120,19 @@ export const RecentRow = styled.li`
   .recent-name { font-size: 14px; line-height: 20px; }
   .recent-path, .recent-kind, time { font-size: 12px; line-height: 16px; color: var(--app-text-secondary); }
   time { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .file-label-video-poster { display: grid; place-items: center; }
-  .file-label-video-poster canvas {
-    max-width: var(--file-label-preview-size);
-    max-height: var(--file-label-preview-size);
-    border-radius: 3px;
+  /* Center the visible artwork within the row, accounting for transparent space above the grid baseline. */
+  .file-label-folder-artwork {
+    translate: 0 -3%;
+    &[data-folder-tone='comic'] { translate: none; }
+    &[data-folder-tone='default'],
+    &[data-folder-tone='asmr']:not([data-archive]) { translate: 0 -6.5%; }
   }
-  .video-case .file-label-video-poster { inset: 0; }
-  .video-case canvas { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+  /* Keep the play control outside the open button. Other clicks pass through to the row. */
+  > [data-video-preview] {
+    grid-area: 1 / 1;
+    pointer-events: none;
+    .inline-video-control { width: 22px; }
+  }
   .recent-more {
     ${interactiveItemStyles}
     display: grid;
@@ -140,7 +150,7 @@ export const RecentRow = styled.li`
   &:hover .recent-more, &:focus-within .recent-more, &.is-selected .recent-more { opacity: 1; }
   @container recent-files (width < 610px) {
     --striped-list-row-height: 66px;
-    .recent-open { grid-template-rows: auto auto; align-content: center; row-gap: 1px; --file-label-preview-size: 30px; }
+    .recent-open { grid-template-rows: auto auto; align-content: center; row-gap: 1px; }
     .recent-open > :first-child { grid-column: 1; grid-row: 1 / 3; }
     .recent-lines { grid-column: 2 / 4; grid-row: 1; }
     .recent-kind { grid-column: 2; grid-row: 2; }

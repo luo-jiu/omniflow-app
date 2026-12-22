@@ -1,7 +1,7 @@
 import { create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { getFileLabelFolderArtwork } from './FileLabelFolderArtwork';
-import { MediaArtwork, SingleVideoArtwork } from './file-label-folder-artwork.styles';
+import { MediaArtwork } from './file-label-folder-artwork.styles';
 
 it.each([
   ['COMIC', 0], ['AUDIO', 0], ['ASMR', 0],
@@ -26,11 +26,9 @@ it.each([
   renderer.unmount();
 });
 
-it('keeps an individual video distinct from a collection', () => {
-  const renderer = create(<>{getFileLabelFolderArtwork('VIDEO', 0, 'single')}</>);
-  expect(renderer.root.findByType(SingleVideoArtwork).findByType('img').props.src).toBe('single');
-  expect(renderer.root.findAllByType(MediaArtwork)).toHaveLength(0);
-  renderer.unmount();
+it('reserves the disc case for video archives and collections', () => {
+  expect(getFileLabelFolderArtwork('VIDEO', 0, 'single')).toBeUndefined();
+  expect(getFileLabelFolderArtwork('VIDEO')).toBeUndefined();
 });
 
 it('keeps an ordinary folder on the media baseline without mounting a cover', () => {

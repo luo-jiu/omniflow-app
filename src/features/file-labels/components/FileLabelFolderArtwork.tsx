@@ -18,7 +18,7 @@ export function getFileLabelFolderArtwork(
       onCoverError?.(coverUrl);
     }} />;
   const archive = archiveMode === 1;
-  if (type === 'VIDEO') return <VideoCollectionArtwork archive={archive} cover={cover} />;
+  if (type === 'VIDEO') return archive ? <VideoCollectionArtwork cover={cover} /> : undefined;
 
   if (type !== 'GALLERY' && type !== 'COMIC' && type !== 'AUDIO' && type !== 'ASMR') return undefined;
   return <MediaArtwork aria-hidden="true" className="file-label-folder-artwork"

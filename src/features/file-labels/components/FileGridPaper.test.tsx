@@ -6,6 +6,7 @@ import { FileLabelDocumentThumbnail } from './FileLabelDocumentThumbnail';
 it.each([
   ['demo.mp4.ZiP', 'ZIP', true], ['sample.7z', '7Z', true], ['archive.tar.gz', 'GZ', true],
   ['file.bin', 'BIN', false], ['image.zip.png', 'PNG', false],
+  ['main.c++', 'C++', false], ['core.H++', 'H++', false],
   ['.env', '', false], ['LICENSE', '', false], ['file.longextension', '', false],
 ] as const)('prints the final short extension and reserves the zipper for archives (%s)', (name, format, zipped) => {
   const renderer = create(<FileGridPaper name={name} />);

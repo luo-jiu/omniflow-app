@@ -80,7 +80,8 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
     if (scope && entry.libraryId === libraryId) await removeRecentFileVisits(scope, [entry]);
   }, [scope, libraryId]);
   const refresh = useCallback(() => { if (scope) invalidateRecentFileMetadata(scope); }, [scope]);
-  const current = active && page?.scope === scope ? page : null;
+  // Keep keyed rows mounted while hidden. Only the active page reads new metadata.
+  const current = page?.scope === scope ? page : null;
   return {
     entries: current?.entries ?? [], loading: current?.loading ?? Boolean(active && scope), error: current?.error ?? null,
     remove, refresh,

@@ -11,26 +11,31 @@ interface FileLabelArtworkOptions {
   active: boolean;
   retainPreviews: boolean;
   nodes?: readonly FileLabelResult[];
-  orderedCovers?: ReadonlyMap<number, readonly number[]>;
+  recent: boolean;
   cards: readonly { coverNodeId?: number | null }[];
   variant: 'grid' | 'cover';
 }
 
-export function useFileLabelArtworkCovers({ nodes, orderedCovers, ...options }: FileLabelArtworkOptions) {
-  // An explicit list (including an empty one) takes precedence in Recent Files.
+export function useFileLabelArtworkCovers({ nodes, recent, ...options }: FileLabelArtworkOptions) {
   const candidates = useMemo(() => {
-    const covers = new Map(orderedCovers);
+    const covers = new Map<number, readonly number[]>();
     for (const node of nodes ?? []) {
-      if (node.coverNodeIds?.length && !covers.has(node.id)) covers.set(node.id, node.coverNodeIds);
+      let ids = node.coverNodeIds;
+      if (node.type === 'dir' && node.builtInType === 'VIDEO' && (recent || node.archiveMode !== 1)) {
+        // An empty preview list is authoritative. Only older servers need a legacy cover.
+        ids = node.previewCoverNodeIds ?? (node.previewVideoNodeId ? [] : ids?.slice(0, 1));
+      }
+      if (ids?.length) covers.set(node.id, ids);
     }
     return covers;
-  }, [nodes, orderedCovers]);
+  }, [nodes, recent]);
   const thumbnails = useArchiveCoverThumbnails({
     ...options, orderedCovers: candidates, allowOriginalFallback: false, onlyRenderNearby: true,
   });
 
   return {
     ...thumbnails,
-    getArtworkCoverId: (folderId: number) => candidates.get(folderId)?.find(id => !thumbnails.coverUnavailable(id)),
+    hasArtworkCover: (nodeId: number) => candidates.has(nodeId),
+    getArtworkCoverId: (nodeId: number) => candidates.get(nodeId)?.find(id => !thumbnails.coverUnavailable(id)),
   };
 }

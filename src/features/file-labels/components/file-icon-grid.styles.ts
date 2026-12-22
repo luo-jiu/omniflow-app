@@ -42,8 +42,12 @@ export const fileIconItemStyles = css`
     -webkit-line-clamp: 2;
     min-width: 0;
     overflow: hidden;
-    overflow-wrap: anywhere;
+    word-break: break-all;
     white-space: normal;
+  }
+
+  .file-label-card-extension {
+    white-space: nowrap;
   }
 `;
 

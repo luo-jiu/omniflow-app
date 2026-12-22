@@ -38,6 +38,26 @@ afterEach(() => {
 });
 
 describe('recent library files', () => {
+  it('keeps the same rows while hidden and reconciles changes only on return', async () => {
+    await recordRecentFileOpen(scope, 12);
+    await show();
+    const rows = model.entries;
+    await show(false);
+    expect(model.entries).toBe(rows);
+    await act(async () => recordRecentFileOpen(scope, 13));
+    expect(query).toHaveBeenCalledTimes(1);
+    await show();
+    expect(model.entries.map(row => row.id)).toEqual([13, 12]);
+    expect(query.mock.calls).toEqual([[3, 12], [3, 13]]);
+    await show(false);
+    act(() => model.refresh());
+    expect(query).toHaveBeenCalledTimes(2);
+    await show();
+    expect(query).toHaveBeenCalledTimes(4);
+    await show(false, 4);
+    expect(model.entries).toEqual([]);
+  });
+
   it('persists removal and preserves newer opens during a stale removal', async () => {
     await recordRecentFileOpen(scope, 12);
     await recordRecentFileOpen(scope, 13);

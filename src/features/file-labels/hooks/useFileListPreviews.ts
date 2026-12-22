@@ -16,11 +16,10 @@ export function isFileListThumbnailSupported(node: FileLabelResult) {
     || IMAGE_TYPES.has(node.mimeType?.split(';')[0].toLowerCase() ?? ''));
 }
 
-export function useFileListPreviews({ nodes, artworkNodes, orderedCovers, viewportRef, libraryId, accountScope, folderNodeId,
-  reloadToken, active, retainPreviews, variant }: {
+export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryId, accountScope, folderNodeId,
+  reloadToken, active, retainPreviews, layout, recent = false }: {
   nodes: readonly FileLabelResult[];
   artworkNodes?: readonly FileLabelResult[];
-  orderedCovers?: ReadonlyMap<number, readonly number[]>;
   viewportRef: RefObject<HTMLElement>;
   libraryId: number;
   accountScope: string | null;
@@ -28,12 +27,13 @@ export function useFileListPreviews({ nodes, artworkNodes, orderedCovers, viewpo
   reloadToken: number;
   active: boolean;
   retainPreviews: boolean;
-  variant: 'cover' | 'grid';
+  layout: 'grid' | 'list';
+  recent?: boolean;
 }) {
   const [visibleIds, setVisibleIds] = useState(EMPTY_IDS);
-  // Only the large label grid should fetch a workbook for a new thumbnail.
+  // Recent rows show the same paper previews as the grid, with smaller cover images.
   const documents = useMemo(() => nodes.filter(node =>
-    isFileLabelDocumentPreviewSupported(node, variant === 'cover')), [nodes, variant]);
+    isFileLabelDocumentPreviewSupported(node, recent || layout === 'grid')), [nodes, recent, layout]);
   const observeDocuments = active && documents.length > 0;
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -48,8 +48,18 @@ export function useFileListPreviews({ nodes, artworkNodes, orderedCovers, viewpo
   const cards = useMemo(() => nodes.filter(isFileListThumbnailSupported).map(node => ({ coverNodeId: node.id })), [nodes]);
   const covers = useFileLabelArtworkCovers({
     viewportRef, libraryId, accountScope, folderNodeId, reloadToken, active, retainPreviews,
-    cards, nodes: artworkNodes, orderedCovers, variant,
+    cards, nodes: artworkNodes, recent, variant: layout === 'grid' ? 'cover' : 'grid',
   });
   const videoSources = useFileLabelVideoSources(libraryId, active, reloadToken, retainPreviews);
-  return { ...covers, documentPreviews, videoSources };
+  function getPreviewAttributes(node: FileLabelResult) {
+    return {
+      'data-file-label-node-id': node.id,
+      'data-cover-node-id': isFileListThumbnailSupported(node) ? node.id : undefined,
+      'data-artwork-node-id': covers.hasArtworkCover(node.id) ? node.id : undefined,
+    };
+  }
+  return {
+    ...covers, documentPreviews, videoSources, getPreviewAttributes,
+    active, retainPreviews, reloadToken, videoPosterFallback: recent,
+  };
 }

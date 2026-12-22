@@ -61,9 +61,9 @@ const Paper = styled.span`
   }
 `;
 
-export function FileGridPaper({ name }: { name: string }) {
-  const { ext } = splitFileBaseNameAndExt(name);
-  const format = ext.length <= 6 ? ext.toUpperCase() : '';
+export function FileGridPaper(props: { name: string } | { label: string }) {
+  const ext = 'name' in props ? /\.([ch]\+\+)$/i.exec(props.name)?.[1] ?? splitFileBaseNameAndExt(props.name).ext : '';
+  const format = 'label' in props ? props.label : ext.length <= 6 ? ext.toUpperCase() : '';
   return <Paper data-file-paper="" aria-hidden="true">
     <span className="sheet" />
     {isArchiveExtension(ext) && <span className="zipper" />}

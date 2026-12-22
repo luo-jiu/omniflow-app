@@ -148,3 +148,67 @@ it('renders a complete small PDF and keeps oversized or truncated PDFs on the ic
   });
   expect(mocks.renderPdf).toHaveBeenCalledOnce();
 });
+
+it('uses the bounded text preview for source files, scripts, configs, subtitles and extensionless project files', async () => {
+  for (const ext of ['c', '.C++', 'cc', 'cpp', 'cxx', 'h', 'H++', 'hh', 'hpp', 'hxx', 'ipp', 'cppm', 'ixx', 'go', 'rs', 'rust',
+    'js', 'tsx', 'py', 'java', 'cs', 'xml', 'css', 'sh', 'ps1', 'toml', 'properties', 'srt', 'ass', 'sql']) {
+    expect(isFileLabelDocumentPreviewSupported({ ...documentNode, ext }), ext).toBe(true);
+  }
+  for (const name of ['main.C++', 'core.rs', 'Dockerfile', 'Makefile', 'CONTAINERFILE', 'go.mod', 'Cargo.lock']) {
+    expect(isFileLabelDocumentPreviewSupported({ ...documentNode, name, ext: undefined }), name).toBe(true);
+  }
+  expect(isFileLabelDocumentPreviewSupported({ ...documentNode, name: 'go', ext: 'mod' })).toBe(true);
+  respond('#include <iostream>\nint main() {\n  return 0;\n}', true);
+  expect(await loadFileLabelDocumentPreview({ ...documentNode, ext: 'c++' }, 42, isCurrent)).toEqual({
+    kind: 'text', lines: ['#include <iostream>', 'int main() {', '  return 0;', '}'],
+  });
+  expect(mocks.fetchBinary).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+    headers: { Range: 'bytes=0-4095' }, maxBytes: 4096,
+  }));
+});
+
+it('distinguishes TypeScript from transport streams and skips sensitive or binary sources before fetching', async () => {
+  const ts = { ...documentNode, ext: 'ts' };
+  expect(isFileLabelDocumentPreviewSupported(ts)).toBe(true);
+  expect(isFileLabelDocumentPreviewSupported({ ...ts, parentBuiltInType: 'VIDEO', mimeType: 'application/typescript' })).toBe(true);
+  for (const node of [
+    { ...ts, mimeType: 'video/mp2t' },
+    { ...ts, ext: 'mts', mimeType: 'video/mp2t' },
+    { ...ts, parentBuiltInType: 'VIDEO' },
+    { ...ts, ext: undefined, name: 'segment.TS', parentBuiltInType: 'VIDEO' },
+    { ...documentNode, ext: 'sqlite' },
+    { ...documentNode, ext: undefined, name: 'go' },
+    { ...documentNode, name: 'backup.go', ext: 'zip' },
+    { ...documentNode, name: '.env', ext: 'local' },
+    { ...documentNode, name: '.env.production.json', ext: undefined },
+    { ...documentNode, name: '.env', ext: 'html', mimeType: 'text/html' },
+    { ...documentNode, name: 'project', ext: 'env' },
+    { ...documentNode, name: 'id_ed25519', ext: undefined, mimeType: 'text/plain' },
+    { ...documentNode, name: 'private', ext: 'pem', mimeType: 'text/plain' },
+  ]) {
+    expect(await loadFileLabelDocumentPreview(node, 42, isCurrent), node.name).toBeNull();
+  }
+  expect(mocks.getFileLink).not.toHaveBeenCalled();
+  expect(mocks.fetchBinary).not.toHaveBeenCalled();
+});
+
+it('uses a bounded static image for HTML including uppercase, XHTML, and MIME-only pages', async () => {
+  for (const node of [
+    { ext: 'html' }, { ext: undefined, name: 'Index.HTM' }, { ext: 'xhtml' },
+    { ext: undefined, mimeType: 'text/html; charset=utf-8' },
+  ]) {
+    respond('<!doctype html><h1>试读</h1><p>正文', true);
+    const preview = await loadFileLabelDocumentPreview({ ...documentNode, ...node }, 42, isCurrent);
+    if (preview?.kind !== 'html') throw new Error('Expected HTML thumbnail');
+    expect(preview.url).toMatch(/^data:image\/svg\+xml/);
+    expect(decodeURIComponent(preview.url)).toContain('<h1>试读</h1><p>正文</p>');
+  }
+  expect(mocks.fetchBinary).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
+    headers: { Range: 'bytes=0-32767' }, maxBytes: 32768,
+  }));
+  respond('a'.repeat(32769));
+  expect(await loadFileLabelDocumentPreview({ ...documentNode, ext: 'html' }, 42, isCurrent)).toBeNull();
+  respond('<h1>Plain text</h1>');
+  expect(await loadFileLabelDocumentPreview({ ...documentNode, mimeType: 'text/html' }, 42, isCurrent))
+    .toEqual({ kind: 'text', lines: ['<h1>Plain text</h1>'] });
+});

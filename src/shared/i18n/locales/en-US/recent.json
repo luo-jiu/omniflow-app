@@ -1,5 +1,6 @@
 {
   "recent.title": "Recently opened",
+  "recent.displayMode": "Recently opened view",
   "recent.openedAt": "Last opened",
   "recent.listLabel": "Recently opened items in this library",
   "recent.itemCount": "{count, plural, one {# item} other {# items}}",

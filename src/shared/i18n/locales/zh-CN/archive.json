@@ -21,6 +21,7 @@
   "archive.video.duration": "视频时长",
   "archive.video.play": "播放 {name}",
   "archive.video.playPreview": "播放预览 {name}",
+  "archive.video.retryPreview": "视频预览暂不可用，点击重试 {name}",
   "archive.video.pausePreview": "暂停预览 {name}",
   "archive.video.cancelPreview": "取消预览 {name}",
   "archive.video.previewProgress": "预览进度",

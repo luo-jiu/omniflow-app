@@ -10,8 +10,9 @@ const PdfPage = styled.img`
   border-radius: 2px;
   pointer-events: none;
   &[data-grid] {
-    max-width: 85%;
-    max-height: 80%;
+    max-width: var(--file-preview-edge);
+    max-height: var(--file-preview-edge);
+    border-radius: var(--file-preview-radius);
     box-shadow: 0 2px 5px rgb(0 0 0 / 22%);
   }
 `;
@@ -46,6 +47,10 @@ const Page = styled.span`
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
   }
+  &[data-source] .document-line {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    tab-size: 2;
+  }
   .document-cell {
     padding-inline: .22em;
     border: .5px solid var(--app-border);
@@ -54,14 +59,14 @@ const Page = styled.span`
   /* A print stays on white paper in both themes. Scale the type with the page. */
   &[data-grid] {
     container-type: inline-size;
-    width: 48%;
+    width: calc(var(--file-preview-edge) * .75);
     height: auto;
     aspect-ratio: 3 / 4;
     padding: 4% 3.3%;
     background: #fff;
     color: #19191b;
     border: 0;
-    border-radius: 11% / 8.25%;
+    border-radius: var(--file-preview-radius);
     box-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 3px 5px rgb(0 0 0 / 16%);
 
     .document-line {
@@ -81,9 +86,8 @@ const Page = styled.span`
   }
 
   &[data-grid][data-file-label-document-preview='table'] {
-    width: 64%;
+    width: var(--file-preview-edge);
     aspect-ratio: 4 / 3;
-    border-radius: 8.25% / 11%;
     padding: 1.6% 2.4%;
     .document-cell {
       font-size: 3cqi;
@@ -93,6 +97,26 @@ const Page = styled.span`
     .document-row:first-child {
       background: #f2f2f2;
       font-weight: 650;
+    }
+  }
+
+  &[data-file-label-document-preview='html'] {
+    position: relative;
+    padding: 0;
+    background: #fff;
+    img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top;
+    }
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 1px rgb(128 128 128 / 30%);
     }
   }
 `;
@@ -107,12 +131,20 @@ export function FileLabelDocumentThumbnail({ preview, grid, name }: Props) {
   if (preview.kind === 'pdf') {
     return <PdfPage data-file-label-document-preview="pdf" data-grid={grid || undefined} src={preview.url} alt="" aria-hidden="true" draggable={false} />;
   }
+  if (preview.kind === 'html') {
+    return (
+      <Page aria-hidden="true" data-grid={grid || undefined} data-file-label-document-preview="html">
+        <img src={preview.url} alt="" draggable={false} />
+      </Page>
+    );
+  }
   const markdown = grid && /\.(md|markdown)$/i.test(name ?? '');
+  const source = preview.kind === 'text' && name && !/\.(txt|text|md|markdown|mdx|log)$/i.test(name);
   const rows = preview.kind === 'table' ? preview.rows.slice(0, grid ? undefined : 6) : [];
   const columns = Math.max(0, ...rows.map(row => row.length));
   const width = grid ? columns : Math.min(3, columns);
   return (
-    <Page aria-hidden="true" data-grid={grid || undefined} data-file-label-document-preview={preview.kind}>
+    <Page aria-hidden="true" data-grid={grid || undefined} data-source={source || undefined} data-file-label-document-preview={preview.kind}>
       {preview.kind === 'text'
         ? preview.lines.slice(0, grid ? undefined : 6).map((line, index) => {
           const heading = markdown ? /^(#{1,6})\s+(.+)/.exec(line) : null;

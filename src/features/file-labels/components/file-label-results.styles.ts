@@ -251,54 +251,52 @@ export const ResultCard = styled.button`
 
 export const PreviewSlot = styled.span`
   ${fileIconPreviewStyles}
+  position: relative;
+  container-type: inline-size;
   grid-template-rows: minmax(0, 1fr);
+  block-size: auto;
+  aspect-ratio: 5 / 4;
+  /* The page defines the radius and the compact list's media bounds. */
+  --file-preview-edge: 64cqi;
+  --file-preview-radius: calc(var(--file-preview-edge) * .0825);
+  --file-media-width: var(--file-preview-edge);
+  --file-media-height: var(--file-preview-edge);
 
-  &:has(> .file-label-folder-artwork),
+  /* Give landscape media more room while keeping tall previews clear of the caption. */
   ${ResultCard} > & {
-    block-size: auto;
-    aspect-ratio: 5 / 4;
+    --file-media-width: 80cqi;
+    --file-media-height: 70cqi;
+  }
+
+  /* Grid captions share a baseline. In a row the preview stays centered. */
+  ${ResultCard} > &,
+  ${ResultCard} > & > ${MediaArtwork} {
     align-self: end;
   }
 
-  /* Model renders share a common baseline in the transparent frame. */
-  > ${MediaArtwork} { align-self: end; }
-
-  .file-label-thumbnail {
-    max-width: 100%;
-    max-height: 100%;
-    border-radius: var(--app-radius-small);
+  /* Center flat previews on the page. Its bottom stays 4.5% above the caption,
+     level with the artwork in the 5:4 slot (80 - 64 - 2 × 4.5 = 7). */
+  ${ResultCard} > & > :is([data-file-paper], [data-file-label-document-preview], .file-label-thumbnail, .file-label-video-poster) {
+    margin-block-start: 7%;
   }
 
-  /* The models end at y=100.4 in a 150 × 107.14 frame. Align flat prints with them. */
-  ${ResultCard} > & > :is([data-file-paper], [data-file-label-document-preview], .file-label-thumbnail) {
-    align-self: end;
-    margin-block-end: 4.5%;
-  }
-
-  ${ResultCard} > & > .file-label-thumbnail {
-    box-sizing: border-box;
-    max-width: 86%;
-    max-height: 80%;
-    min-width: 0;
-    min-height: 0;
-    border: clamp(1px, calc(var(--file-label-preview-size, 60px) * .015), 4px) solid #fafaf9;
-    border-radius: 2px;
-    background: #e6e6e5;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 18%), 0 3px 5px rgb(0 0 0 / 14%);
-  }
-
-  .file-label-preview-icon {
-    --tree-node-icon-size: 100%;
+  > .file-label-video-poster {
     display: grid;
     place-items: center;
-    inline-size: min(100%, var(--file-label-fallback-size, 34px));
-    block-size: var(--file-label-fallback-size, 34px);
-  }
-
-  .tree-file-type-icon {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     width: 100%;
     height: 100%;
-    object-fit: contain;
+  }
+  .video-case canvas { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+
+  > .file-label-thumbnail,
+  > .file-label-video-poster > canvas {
+    max-width: var(--file-media-width);
+    max-height: var(--file-media-height);
+    min-width: 0;
+    min-height: 0;
+    border-radius: var(--file-preview-radius);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 18%), 0 3px 5px rgb(0 0 0 / 14%);
   }
 
   && .app-outline-icon,

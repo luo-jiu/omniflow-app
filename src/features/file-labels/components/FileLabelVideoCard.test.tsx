@@ -7,7 +7,7 @@ import { FileLabelVideoCard } from './FileLabelVideoCard';
 vi.mock('@/features/file-explorer/services/file.api', () => ({ batchGetFileLinks: vi.fn() }));
 
 const ids = [11, 12, 13, 14, 15, 16];
-const targets = new Map(ids.map(id => [id, { id, focus: vi.fn(), contains: (target: unknown) => Boolean(target) }]));
+const targets = new Map(ids.map(id => [id, Object.assign(new EventTarget(), { id, focus: vi.fn(), contains: () => false })]));
 const selectCard = vi.fn();
 const openCard = vi.fn();
 let renderer: ReactTestRenderer;
@@ -15,7 +15,7 @@ let deliver: (ids: readonly number[], visible: boolean) => void;
 let media: ReturnType<typeof createMedia>;
 const drawPoster = vi.fn();
 function createMedia() {
-  return { videoWidth: 1920, videoHeight: 1080, clientWidth: 240, seeking: false, currentTime: 0.7, ended: false, play: vi.fn(async () => {}), pause: vi.fn(),
+  return { videoWidth: 1920, videoHeight: 1080, clientWidth: 240, clientHeight: 135, seeking: false, currentTime: 0.7, ended: false, play: vi.fn(async () => {}), pause: vi.fn(),
     removeAttribute: vi.fn(), load: vi.fn() };
 }
 function Grid({ active = true, retainPreviews = active }: { active?: boolean; retainPreviews?: boolean }) {
@@ -28,7 +28,7 @@ function Grid({ active = true, retainPreviews = active }: { active?: boolean; re
 function render() {
   act(() => {
     renderer = create(<Grid />, { createNodeMock: ({ type, props }) => {
-      if (type === 'div') return targets.get(props['data-node']);
+      if (props['data-video-preview']) return targets.get(props['data-video-preview']);
       if (type === 'video') return media;
       if (type === 'canvas') return { width: 0, height: 0, getContext: () => ({ drawImage: drawPoster }) };
       return null;
@@ -41,9 +41,10 @@ const click = (id: number) => act(() => button(id).props.onClick({ detail: 1, cu
 const frame = (id: number) => card(id).findByType('video').props;
 
 beforeEach(() => {
-  media = createMedia();
   vi.stubGlobal('window', new EventTarget());
-  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, defaultView: window }));
+  for (const target of targets.values()) Object.assign(target, { ownerDocument: document });
+  media = Object.assign(createMedia(), { ownerDocument: document });
   vi.stubGlobal('IntersectionObserver', class {
     constructor(report: (entries: unknown[]) => void) {
       deliver = (ids, visible) => report(ids.map(id => ({ target: targets.get(id), isIntersecting: visible })));
@@ -85,27 +86,60 @@ it('batches visible links, limits concurrent first frames and shows play only af
   expect(media.removeAttribute).toHaveBeenCalledWith('src');
 });
 
-it('pauses on a second click, card blur, window blur, document hide, scrolling and workspace changes', async () => {
+it('returns to the sampled cover on blur, outside press or hide, even from a manual pause', async () => {
+  render();
+  await act(async () => deliver([11], true));
+  Object.assign(media, { duration: 15, paused: true });
+  act(() => frame(11).onLoadedMetadata({ currentTarget: media }));
+  expect(media.currentTime).toBe(0.5);
+  act(() => frame(11).onLoadedData({ currentTarget: media }));
+  const canvas = card(11).findByType('canvas');
+  for (const leave of [
+    () => targets.get(11)!.dispatchEvent(new Event('focusout')),
+    () => document.dispatchEvent(new Event('pointerdown', { cancelable: true })),
+    () => window.dispatchEvent(new Event('blur')),
+    () => {
+      Object.assign(document, { hidden: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+  ]) {
+    click(11);
+    expect(media.currentTime).toBe(0);
+    media.currentTime = 3;
+    click(11);
+    expect(button(11).props['aria-pressed']).toBe(false);
+    expect(canvas.props.style.visibility).toBe('hidden');
+    click(11);
+    expect(media.currentTime).toBe(3);
+    click(11);
+    act(leave);
+    expect(media.currentTime).toBe(0);
+    act(() => frame(11).onPause({ currentTarget: media }));
+    act(() => frame(11).onSeeked({ currentTarget: media }));
+    expect(canvas.props.style.visibility).toBe('visible');
+    expect(drawPoster).toHaveBeenCalledOnce();
+    expect(button(11).props['aria-pressed']).toBe(false);
+  }
+});
+
+it('stops active playback on focus loss, scrolling and workspace changes', async () => {
   render();
   await act(async () => deliver([11], true));
   act(() => frame(11).onLoadedData({ currentTarget: media }));
   click(11);
-  click(11);
+  media.currentTime = 4;
+  act(() => { window.dispatchEvent(new Event('blur')); });
   expect(button(11).props['aria-pressed']).toBe(false);
-  for (const leave of [() => card(11).props.onBlur({ currentTarget: targets.get(11), relatedTarget: null }), () => window.dispatchEvent(new Event('blur')), () => {
-    Object.assign(document, { hidden: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }]) {
-    click(11);
-    act(leave);
-    expect(button(11).props['aria-pressed']).toBe(false);
-  }
-  Object.assign(document, { hidden: false });
+  expect(media.currentTime).toBe(0);
   click(11);
+  media.currentTime = 5;
   act(() => deliver([11], false));
   expect(card(11).findAllByType('video')).toHaveLength(0);
   const plays = media.play.mock.calls.length;
   act(() => deliver([11], true));
+  Object.assign(media, { duration: 15 });
+  act(() => frame(11).onLoadedMetadata({ currentTarget: media }));
+  expect(media.currentTime).toBe(0.5);
   act(() => frame(11).onLoadedData({ currentTarget: media }));
   expect(button(11).props['aria-pressed']).toBe(false);
   expect(media.play).toHaveBeenCalledTimes(plays);
@@ -138,9 +172,72 @@ it('ignores a late source for an invisible card and retries a failed or timed-ou
   expect(card(11).findByType('i')).toBeDefined();
   await act(async () => { window.dispatchEvent(new Event('online')); });
   act(() => frame(11).onLoadedData({ currentTarget: media }));
-  expect(button(11).props.title).toBe('播放预览');
+  expect(button(11).props.title).toBe('播放预览 Clip 11');
   expect(media.play).not.toHaveBeenCalled();
   expect(isFileLabelVideoPreviewSupported({ id: 11, libraryId: 42, parentId: 1, type: 'file', name: 'clip.avi' })).toBe(false);
+});
+
+it('uses a captured still in the photo frame when idle, including without tab retention', async () => {
+  render();
+  act(() => renderer.update(<Grid retainPreviews={false} />));
+  await act(async () => deliver([11], true));
+  Object.assign(media, { videoWidth: 720, videoHeight: 1280, paused: true });
+  act(() => frame(11).onLoadedData({ currentTarget: media }));
+  const canvas = card(11).findByType('canvas');
+  const print = () => card(11).find(node => node.type === 'span' && node.props['data-has-frame'] === true);
+  expect(print().props.className).toContain('file-label-thumbnail');
+  expect(print().props.style.aspectRatio).toBe(9 / 16);
+  expect(drawPoster).toHaveBeenCalledWith(media, 0, 0, 135, 240);
+  expect(canvas.props.style.visibility).toBe('visible');
+  expect(frame(11).style.opacity).toBe(0);
+  click(11);
+  expect(canvas.props.style.visibility).toBe('hidden');
+  expect(frame(11).style.opacity).toBe(1);
+  act(() => frame(11).onPause({ currentTarget: media }));
+  expect(drawPoster).toHaveBeenCalledOnce();
+  expect(canvas.props.style.visibility).toBe('hidden');
+  expect(frame(11).style.opacity).toBe(1);
+  act(() => frame(11).onEnded());
+  expect(canvas.props.style.visibility).toBe('visible');
+  expect(print().props.style.aspectRatio).toBe(9 / 16);
+  act(() => deliver([11], false));
+  expect(card(11).findAllByType('canvas')).toHaveLength(0);
+});
+
+it('enlarges the same portrait cover before and after a rewind without fetching another video', async () => {
+  let resize!: () => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(report: () => void) { resize = report; }
+    observe() {}
+    disconnect = disconnect;
+  });
+  Object.assign(window, { devicePixelRatio: 2 });
+  Object.assign(media, { videoWidth: 720, videoHeight: 1280, clientWidth: 22, clientHeight: 38 });
+  render();
+  await act(async () => deliver([11], true));
+  act(() => frame(11).onLoadedData({ currentTarget: media }));
+  expect(drawPoster).toHaveBeenLastCalledWith(media, 0, 0, 43, 76);
+  Object.assign(media, { clientWidth: 87, clientHeight: 154 });
+  act(() => resize());
+  expect(drawPoster).toHaveBeenLastCalledWith(media, 0, 0, 173, 308);
+  Object.assign(media, { clientWidth: 46, clientHeight: 82 });
+  act(() => resize());
+  expect(drawPoster).toHaveBeenCalledTimes(2);
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  click(11);
+  expect(disconnect).toHaveBeenCalledOnce();
+  act(() => { window.dispatchEvent(new Event('blur')); });
+  expect(media.currentTime).toBe(0);
+  Object.assign(media, { clientWidth: 108, clientHeight: 192 });
+  act(() => resize());
+  expect(media.currentTime).toBe(0.7);
+  expect(drawPoster).toHaveBeenCalledTimes(2);
+  act(() => frame(11).onSeeked({ currentTarget: media }));
+  expect(drawPoster).toHaveBeenLastCalledWith(media, 0, 0, 216, 384);
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  click(11);
+  expect(media.currentTime).toBe(0);
 });
 
 it('keeps a single small poster through a short tab switch and waits for a fresh frame before offering play', async () => {
@@ -149,6 +246,7 @@ it('keeps a single small poster through a short tab switch and waits for a fresh
   media.seeking = true;
   act(() => frame(11).onLoadedData({ currentTarget: media }));
   expect(drawPoster).not.toHaveBeenCalled();
+  expect(card(11).findAllByType('button')).toHaveLength(0);
   media.seeking = false;
   act(() => frame(11).onSeeked({ currentTarget: media }));
   act(() => frame(11).onSeeked({ currentTarget: media }));
@@ -172,7 +270,7 @@ it('keeps a single small poster through a short tab switch and waits for a fresh
   expect(canvas.props.style.visibility).toBe('visible');
   expect(card(11).findAllByType('button')).toHaveLength(0);
   act(() => frame(11).onLoadedData({ currentTarget: media }));
-  expect(canvas.props.style.visibility).toBe('hidden');
+  expect(canvas.props.style.visibility).toBe('visible');
   expect(button(11).props['aria-pressed']).toBe(false);
   expect(media.play).toHaveBeenCalledTimes(plays);
   expect(drawPoster).toHaveBeenCalledOnce();
@@ -184,7 +282,7 @@ it('keeps a single small poster through a short tab switch and waits for a fresh
 it('releases grid stills outside the viewport and when hidden preview retention expires', async () => {
   render();
   await act(async () => deliver([11, 12], true));
-  media.clientWidth = 60;
+  Object.assign(media, { clientWidth: 60, clientHeight: 34 });
   act(() => frame(11).onLoadedData({ currentTarget: media }));
   act(() => frame(12).onLoadedData({ currentTarget: media }));
   expect(drawPoster).toHaveBeenCalledWith(media, 0, 0, 60, 34);

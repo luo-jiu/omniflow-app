@@ -628,6 +628,30 @@ it('opens videos from the list, menu or grid double-click and keeps other previe
   expect(onOpen.mock.calls).toEqual([[video], [video], [otherVideo], [video], [image], [pdf], [text], [audio]]);
 });
 
+it('plays a single video from its file ID but keeps the folder identity and the archive case', async () => {
+  const unit: FileLabelResult = { id: 21, libraryId: 42, parentId: 1, type: 'dir', name: '片段', builtInType: 'VIDEO',
+    archiveMode: 0, previewVideoNodeId: 41, previewCoverNodeIds: [50] };
+  const archive = { ...unit, id: 22, name: '归档', archiveMode: 1 };
+  const empty = { ...unit, id: 23, name: '未就绪.zip', previewVideoNodeId: undefined, previewCoverNodeIds: [] };
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [unit, archive, empty] });
+  const onOpen = vi.fn();
+  await act(async () => {
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
+  });
+  const tree = renderer!.root;
+  act(() => tree.find(item => item.type === 'button' && item.props['aria-label'] === '紧凑网格').props.onClick());
+  const card = (id: number) => tree.find(item => (item.type === 'div' || item.type === 'button') && item.props['data-file-label-result'] === id);
+  expect(card(unit.id).findByProps({ 'data-video-preview': 41 })).toBeDefined();
+  expect(card(unit.id).findAllByProps({ className: 'video-case' })).toHaveLength(0);
+  expect(card(archive.id).findAllByProps({ 'data-video-preview': 41 })).toHaveLength(0);
+  expect(card(archive.id).findByProps({ className: 'video-case' })).toBeDefined();
+  expect(card(empty.id).findByProps({ className: 'format' }).children).toEqual(['视频']);
+  act(() => card(unit.id).props.onContextMenu({}));
+  act(() => openMenu.mock.lastCall?.[1].find(item => item.key === 'open')!.onClick());
+  expect(onOpen).toHaveBeenCalledWith(unit);
+});
+
 it('shares layout and bounded desktop zoom across retained tabs and restores them when reopened', async () => {
   type ZoomListener = Parameters<Window['electronAPI']['onViewerZoomShortcut']>[0];
   let listener: ZoomListener | undefined;
@@ -728,7 +752,7 @@ it('restores the current label folder, filter and expanded rows when another win
   expect(destination.capture(5)?.locations[1]).toMatchObject({ filter: '雨', expanded: ['/13'] });
 });
 
-it('preserves multiple selected results through layout and window changes without opening a file', async () => {
+it('transfers a multi-selection but clears it when the workspace loses focus', async () => {
   const files: FileLabelResult[] = [12, 13, 14].map(id => ({
     id, libraryId: 42, parentId: 1, type: 'file', name: `文件${id}`, ext: 'txt',
   }));
@@ -753,7 +777,14 @@ it('preserves multiple selected results through layout and window changes withou
   const state = source.capture(5)!;
   const destination = new FileLabelTransferSessions('scope');
   destination.prepare(5, structuredClone(state));
-  await act(async () => { renderer!.unmount(); renderer = create(<FileLabelResults {...props} transfers={destination} />); });
+  const render = (visible: boolean) => <WorkspaceVisibilityContext.Provider value={visible}>
+    <FileLabelResults {...props} transfers={destination} />
+  </WorkspaceVisibilityContext.Provider>;
+  await act(async () => { renderer!.unmount(); renderer = create(render(true)); });
   switchTo('列表');
-  expect(files.map(file => resultRow(renderer!.root, file.id).props['aria-selected'])).toEqual([true, false, true]);
+  const selected = () => files.map(file => resultRow(renderer!.root, file.id).props['aria-selected']);
+  expect(selected()).toEqual([true, false, true]);
+  act(() => renderer!.update(render(false)));
+  act(() => renderer!.update(render(true)));
+  expect(selected()).toEqual([false, false, false]);
 });

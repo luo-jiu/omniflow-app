@@ -21,6 +21,7 @@
   "archive.video.duration": "Video duration",
   "archive.video.play": "Play {name}",
   "archive.video.playPreview": "Play preview of {name}",
+  "archive.video.retryPreview": "Video preview unavailable. Retry {name}",
   "archive.video.pausePreview": "Pause preview of {name}",
   "archive.video.cancelPreview": "Cancel preview of {name}",
   "archive.video.previewProgress": "Preview progress",

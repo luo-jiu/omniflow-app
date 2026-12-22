@@ -2,9 +2,13 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
+import { useArchiveCoverThumbnails } from '@/features/archive-viewer/hooks/useArchiveCoverThumbnails';
+import { FileVideoPreview } from '@/features/file-labels/components/FileLabelVideoCard';
 import { FileLabelVideoPoster } from '@/features/file-labels/components/FileLabelVideoPoster';
+import { useFilePreviewRetention } from '@/features/file-labels/hooks/useFilePreviewRetention';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { useWorkspaceFileLabelBadges } from '@/features/file-labels/hooks/useWorkspaceFileLabelBadges';
+import { loadFileLabelDocumentPreview } from '@/features/file-labels/services/file-label-document-preview';
 import { observeFileLabelNodes } from '@/features/file-labels/services/observe-file-label-nodes';
 import { readNodeFileLabelBadges } from '@/features/tag-management/services/tag.api';
 import { useRecentFiles } from '@/features/file-viewer/hooks/useRecentFiles';
@@ -22,48 +26,168 @@ const { getCover, coverUnavailable } = vi.hoisted(() => ({
   coverUnavailable: vi.fn<() => boolean>(() => false),
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconMore: () => null }));
-vi.mock('@/features/file-explorer/utils/file-node-icon', () => ({ getFileNodeIcon: () => null }));
 vi.mock('@/components/ui/context-menu/viewer-context-menu', () => ({
   useViewerContextMenu: () => ({ openMenu, closeMenu: vi.fn(), fallback: null }), ViewerContextMenu: () => null,
 }));
 vi.mock('@/features/file-viewer/hooks/useRecentFiles', () => ({ useRecentFiles: vi.fn() }));
 vi.mock('@/features/file-labels/services/observe-file-label-nodes', () => ({ observeFileLabelNodes: vi.fn() }));
 vi.mock('@/features/tag-management/services/tag.api', () => ({ readNodeFileLabelBadges: vi.fn() }));
-vi.mock('@/features/file-labels/hooks/useFileListPreviews', () => ({
-  isFileListThumbnailSupported: () => false,
-  useFileListPreviews: ({ orderedCovers }: { orderedCovers: ReadonlyMap<number, readonly number[]> }) => ({
-    documentPreviews: new Map(), getCover, coverUnavailable,
-    getArtworkCoverId: (id: number) => orderedCovers.get(id)?.[0],
-  }),
+vi.mock('@/features/archive-viewer/hooks/useArchiveCoverThumbnails', () => ({
+  useArchiveCoverThumbnails: vi.fn(() => ({ getCover, coverUnavailable, thumbnailLoadFailed: vi.fn() })),
+}));
+vi.mock('@/features/file-labels/services/file-label-document-preview', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/file-labels/services/file-label-document-preview')>(),
+  loadFileLabelDocumentPreview: vi.fn(),
 }));
 
 const entry: RecentFileEntry = { libraryId: 3, parentId: 8, id: 12, name: '漫画', path: '/测试/漫画', type: 'dir', builtInType: 'COMIC', openedAt: 1700000000000 };
 let view: TestRenderer.ReactTestRenderer;
-afterEach(() => { act(() => view?.unmount()); vi.clearAllMocks(); });
+afterEach(() => { act(() => view?.unmount()); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it('uses a video still inside the disc case and waits for the file’s configured cover before decoding', () => {
-  const video = { ...entry, type: 'file' as const, id: 25, ext: 'mp4', name: 'Clip', builtInType: undefined, updatedAt: 'v2' };
-  const folder = { ...entry, builtInType: 'VIDEO', previewVideoNodeId: video.id, previewVideoUpdatedAt: video.updatedAt };
-  const covered = { ...video, id: 29, coverNodeIds: [30] };
-  vi.mocked(useRecentFiles).mockReturnValue({
-    entries: [folder, video, covered], loading: false, error: null, remove: vi.fn(), refresh: vi.fn(),
+function mockPreferences(mode?: 'list' | 'grid') {
+  const storage = new Map<string, string>();
+  if (mode) storage.set('recent-files-view:["local","test",3]', mode);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
   });
-  const page = () => <RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />;
-  act(() => { view = TestRenderer.create(page()); });
-  const [folderRow, fileRow, coveredRow] = view.root.findAllByType('li');
-  const media = { nodeId: video.id, updatedAt: video.updatedAt };
-  expect(folderRow.findByProps({ className: 'video-case' }).findByType(FileLabelVideoPoster).props).toMatchObject(media);
-  expect(fileRow.findByType(FileLabelVideoPoster).props).toMatchObject(media);
-  expect(coveredRow.findAllByType(FileLabelVideoPoster)).toHaveLength(0);
-  expect(coveredRow.props['data-artwork-node-id']).toBe(covered.id);
+  return storage;
+}
+
+it('defaults to a grid, clears selection when leaving, and remembers the view separately from labels and other libraries', () => {
+  const storage = mockPreferences();
+  const labelKey = 'file-label-results-view:["local","test",3]';
+  storage.set(labelKey, 'list');
+  const onOpen = vi.fn();
+  vi.mocked(useRecentFiles).mockReturnValue({ entries: [entry], loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  const render = (libraryId: number, active = true) => <RecentFilesPage active={active} libraryId={libraryId}
+    backendScope="local" accountScope="test" onOpen={onOpen} renderToolbar={controls => controls} />;
+  const control = (title: string) => view.root.find(node => node.type === 'button' && node.props.title === title);
+  act(() => { view = TestRenderer.create(render(3)); });
+  expect(control('紧凑网格').props['aria-pressed']).toBe(true);
+  expect(view.root.findByType('ul').props.style['--file-label-preview-size']).toBe('128px');
+  expect(view.root.findAllByProps({ className: 'recent-columns' })).toHaveLength(0);
+  expect(view.root.findAllByProps({ className: 'recent-more' })).toHaveLength(0);
+  expect(view.root.findByProps({ className: 'file-label-card-title' }).children).toEqual([entry.name]);
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].variant).toBe('cover');
+  act(() => view.root.findByProps({ className: 'recent-open' }).props.onClick({ detail: 1 }));
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(view.root.findByType('li').findByType('button').props['aria-pressed']).toBe(true);
+  act(() => control('列表').props.onClick());
+  expect(view.root.findByType('li').props.className).not.toContain('is-selected');
+  act(() => view.root.findByProps({ className: 'recent-open' }).props.onClick({ detail: 1 }));
+  expect(view.root.findByType('li').props.className).toContain('is-selected');
+  act(() => view.update(render(3, false)));
+  act(() => view.update(render(3)));
+  expect(view.root.findByType('li').props.className).not.toContain('is-selected');
+  expect(view.root.findByProps({ className: 'recent-columns' })).toBeTruthy();
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].variant).toBe('grid');
+  act(() => view.update(render(4)));
+  expect(control('紧凑网格').props['aria-pressed']).toBe(true);
+  act(() => view.update(render(3)));
+  expect(control('列表').props['aria-pressed']).toBe(true);
+  act(() => control('紧凑网格').props.onClick());
+  expect(storage.get(labelKey)).toBe('list');
+  act(() => view.update(render(3, false)));
+  expect(view.root.findAllByProps({ title: '紧凑网格' })).toHaveLength(0);
+});
+
+it('shows grid paper for ordinary files and only loads nearby document prints with small covers', async () => {
+  mockPreferences('list');
+  const entries: RecentFileEntry[] = ['md', 'xlsx', 'zip', 'flac', 'jpg', 'bin', 'xlsx'].map((ext, id) => ({
+    ...entry, id: id + 1, type: 'file', builtInType: undefined, name: '样例', ext,
+  }));
+  vi.mocked(useRecentFiles).mockReturnValue({ entries, loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  vi.mocked(observeFileLabelNodes).mockImplementationOnce((_root, report) => {
+    report([1, 2, 3, 4, 5, 6]);
+    return () => {};
+  });
+  const read = vi.mocked(loadFileLabelDocumentPreview)
+    .mockResolvedValueOnce({ kind: 'text', lines: ['# 目录'] })
+    .mockResolvedValueOnce({ kind: 'table', rows: [['日期', '数量']] });
+  await act(async () => {
+    view = TestRenderer.create(<RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />,
+      { createNodeMock: () => ({}) });
+  });
+  expect(read.mock.calls.map(([node]) => node.id)).toEqual([1, 2]);
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].variant).toBe('grid');
+  const [markdown, sheet, zip, audio, missing, binary, distant] = view.root.findAllByType('li');
+  expect(markdown.findByProps({ 'data-heading': 1 }).children).toEqual(['目录']);
+  expect(sheet.findByProps({ 'data-file-label-document-preview': 'table', 'data-grid': true })
+    .findAllByProps({ className: 'document-cell' }).map(cell => cell.children[0])).toEqual(['日期', '数量']);
+  expect(zip.findByProps({ className: 'zipper' })).toBeTruthy();
+  expect([zip, audio, missing, binary, distant].map(row => row.findByProps({ className: 'format' }).children[0]))
+    .toEqual(['ZIP', 'FLAC', 'JPG', 'BIN', 'XLSX']);
+});
+
+it('binds grid thumbnails to the right entries and opens a video folder from the keyboard', () => {
+  mockPreferences('grid');
+  const folder = { ...entry, builtInType: 'VIDEO', previewVideoNodeId: 25, previewCoverNodeIds: [30] };
+  const image: RecentFileEntry = { ...entry, id: 13, type: 'file', name: 'Photo', ext: 'png', builtInType: undefined };
+  const onOpen = vi.fn();
+  vi.mocked(useRecentFiles).mockReturnValue({ entries: [folder, image], loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  act(() => { view = TestRenderer.create(<RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={onOpen} />); });
+  const player = view.root.find(node => node.type === 'div' && node.props['data-file-label-node-id'] === folder.id);
+  expect(player.props['data-artwork-node-id']).toBe(folder.id);
+  expect(player.findByType(FileVideoPreview).props.nodeId).toBe(25);
+  const photo = view.root.find(node => node.type === 'button' && node.props['data-file-label-node-id'] === image.id);
+  expect(photo.props['data-cover-node-id']).toBe(image.id);
+  act(() => photo.props.onClick({ detail: 1 }));
+  expect(onOpen).not.toHaveBeenCalled();
+  act(() => player.props.onKeyDown({ key: 'Enter', target: player, currentTarget: player, preventDefault: vi.fn() }));
+  expect(onOpen).toHaveBeenCalledWith(folder.id);
+});
+
+it.each(['grid', 'list'] as const)('keeps %s covers across the home-to-tab switch and releases them after two minutes', mode => {
+  vi.useFakeTimers();
+  mockPreferences(mode);
+  const video: RecentFileEntry = { ...entry, type: 'file', ext: 'mp4', builtInType: undefined };
+  vi.mocked(useRecentFiles).mockReturnValue({ entries: [video], loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  function Recent({ active, tab = false }: { active: boolean; tab?: boolean }) {
+    const retainPreviews = useFilePreviewRetention(active, tab ? 'tab' : 'home');
+    return <RecentFilesPage active={active} retainPreviews={retainPreviews}
+      libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />;
+  }
+  act(() => { view = TestRenderer.create(<Recent active />); });
+  const player = view.root.findByType(FileVideoPreview);
+  act(() => view.update(<Recent active={false} />));
+  expect(player.props).toMatchObject({ sources: null, retainPreviews: true });
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0]).toMatchObject({ active: false, retainPreviews: true });
+  act(() => { vi.advanceTimersByTime(90_000); });
+  act(() => view.update(<Recent active tab />));
+  expect(view.root.findByType(FileVideoPreview)).toBe(player);
+  expect(player.props.sources).toBeTruthy();
+  act(() => view.update(<Recent active={false} tab />));
+  act(() => { vi.advanceTimersByTime(119_999); });
+  expect(player.props.retainPreviews).toBe(true);
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(player.props.retainPreviews).toBe(false);
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].retainPreviews).toBe(false);
+});
+
+it('uses the same player for files and single-video folders while opening the original entry', () => {
+  mockPreferences('list');
+  const video: RecentFileEntry = { ...entry, type: 'file', id: 25, ext: 'mp4', name: 'Clip', builtInType: undefined };
+  const folder = { ...entry, builtInType: 'VIDEO', previewVideoNodeId: video.id, previewCoverNodeIds: [30] };
+  const covered = { ...video, id: 29, coverNodeIds: [30] };
+  const empty = { ...folder, id: 31, previewVideoNodeId: undefined, previewCoverNodeIds: [] };
+  const onOpen = vi.fn();
   getCover.mockImplementation(id => id === 30 ? { url: 'cover.png' } : null);
-  act(() => view.update(page()));
-  expect(coveredRow.findByType('img').props.src).toBe('cover.png');
+  vi.mocked(useRecentFiles).mockReturnValue({
+    entries: [folder, video, covered, empty], loading: false, error: null, remove: vi.fn(), refresh: vi.fn(),
+  });
+  act(() => { view = TestRenderer.create(<RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={onOpen} />); });
+  const [unit, file, withCover, missing] = view.root.findAllByType('li');
+  expect(view.root.findAllByProps({ className: 'video-case' })).toHaveLength(0);
+  expect([unit, file, withCover].map(row => row.findByType(FileVideoPreview).props.nodeId)).toEqual([25, 25, 29]);
+  expect(withCover.findByType('img').props.src).toBe('cover.png');
+  expect(missing.findAllByType(FileVideoPreview)).toHaveLength(0);
+  expect(missing.findByProps({ className: 'format' }).children).toEqual(['视频']);
+  const open = unit.findByProps({ className: 'recent-open' });
+  expect(open.findAllByType(FileVideoPreview)).toHaveLength(0);
+  act(() => open.props.onDoubleClick());
+  expect(onOpen).toHaveBeenCalledWith(folder.id);
   getCover.mockReturnValue(null);
-  coverUnavailable.mockReturnValue(true);
-  act(() => view.update(page()));
-  expect(coveredRow.findByType(FileLabelVideoPoster).props.nodeId).toBe(covered.id);
-  coverUnavailable.mockReturnValue(false);
 });
 
 it('uses a legacy archive cover only when the server did not resolve the first item', () => {
@@ -77,7 +201,8 @@ it('uses a legacy archive cover only when the server did not resolve the first i
   const [legacy, empty, firstVideo] = view.root.findAllByType('li');
   expect(legacy.findByType('img').props.src).toBe('legacy.png');
   expect(empty.findAllByType('img')).toHaveLength(0);
-  expect(firstVideo.findByType(FileLabelVideoPoster).props.nodeId).toBe(25);
+  expect(firstVideo.findByProps({ className: 'video-case' }).findByType(FileLabelVideoPoster).props.nodeId).toBe(25);
+  expect(view.root.findAllByType(FileVideoPreview)).toHaveLength(0);
   getCover.mockReturnValue(null);
 });
 
@@ -109,7 +234,18 @@ it('opens a selected item on double click or keyboard activation and removes it 
   expect(view.root.findAllByType('button')).toHaveLength(0);
 });
 
-it('offers the original file through More and omits whole comic and video collections', () => {
+it('keeps short extensions together without changing the full grid title', () => {
+  const file = { ...entry, type: 'file' as const, builtInType: undefined, name: 'agent-qa-20260908', ext: 'M4A' };
+  vi.mocked(useRecentFiles).mockReturnValue({ entries: [file], loading: false, error: null, remove: vi.fn(), refresh: vi.fn() });
+  act(() => { view = TestRenderer.create(<RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />); });
+  const title = view.root.findByProps({ className: 'file-label-card-title' });
+  expect(title.props.title).toBe('agent-qa-20260908.M4A');
+  expect(title.children[0]).toBe(file.name);
+  expect(title.findByProps({ className: 'file-label-card-extension' }).children).toEqual(['.M4A']);
+});
+
+it('offers the original file through list More and omits whole comic and video collections', () => {
+  mockPreferences('list');
   const entries: RecentFileEntry[] = [
     { ...entry, type: 'file', name: '封面', ext: 'png', builtInType: undefined },
     { ...entry, id: 13, archiveMode: 1 },
@@ -145,6 +281,7 @@ it('keeps loading, empty and retry states distinct', () => {
 });
 
 it('switches language without replacing selected rows and clears removal errors on success', async () => {
+  mockPreferences('list');
   const snapshot = {
     entries: [entry], loading: false, error: null, remove: vi.fn(async () => {}).mockRejectedValueOnce(new Error('storage')), refresh: vi.fn(),
   };
@@ -195,6 +332,7 @@ it('switches language without replacing selected rows and clears removal errors 
 });
 
 it('observes nearby recent rows and updates their overlapping labels when the file is retagged', async () => {
+  mockPreferences('list');
   const plain = { ...entry, id: 22, name: '未标记' };
   const tags = [
     { id: 4, name: '收藏', color: '#990033' }, { id: 2, name: '绿色', color: '#168349' },

@@ -15,6 +15,15 @@ export function isFileLabelVideoPreviewSupported(node: FileLabelResult) {
     && (VIDEO_EXTENSIONS.has(extension?.toLowerCase() ?? '') || VIDEO_TYPES.has(node.mimeType?.split(';')[0].trim().toLowerCase() ?? ''));
 }
 
+// A single-video folder keeps its own identity for selection and opening. Only the
+// media request targets the playable file. Archive folders also have a first video.
+export function getSingleVideoNodeId(node: FileLabelResult) {
+  if (node.type === 'dir') {
+    return node.builtInType === 'VIDEO' && node.archiveMode !== 1 ? node.previewVideoNodeId : undefined;
+  }
+  return isFileLabelVideoPreviewSupported(node) ? node.id : undefined;
+}
+
 export type VideoSourceUpdate = { visible: boolean; url?: string; failed?: boolean; poster?: HTMLCanvasElement };
 type ObservedCard = {
   element: HTMLElement;

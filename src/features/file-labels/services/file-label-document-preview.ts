@@ -1,26 +1,50 @@
 import { getFileLink } from '@/features/file-explorer/services/file.api';
+import { resolveNodeFileIdentity } from '@/features/file-identity';
 import type { ThumbnailRequest } from '@/features/file-viewer/components/spreadsheet-viewer/spreadsheet.worker';
 import { readRemoteSpreadsheet } from '@/features/file-viewer/services/read-spreadsheet';
-import { normalizeFileExtension, XLSX_MIME_TYPE } from '@/utils/preview-file-type';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
+import { normalizeFileExtension, resolvePreviewFileType, XLSX_MIME_TYPE } from '@/utils/preview-file-type';
 import type { FileLabelResult } from './file-label-results.api';
 
 export type FileLabelDocumentPreview =
   | { kind: 'text'; lines: readonly string[] }
   | { kind: 'table'; rows: readonly (readonly string[])[] }
-  | { kind: 'pdf'; url: string };
+  | { kind: 'pdf' | 'html'; url: string };
 
 const MAX_TEXT_BYTES = 4096;
+const MAX_HTML_BYTES = 32 * 1024;
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
 const MAX_XLSX_BYTES = 2 * 1024 * 1024;
 const UNKNOWN_SIZE_BYTES = 1024 * 1024;
 const MAX_LINES = 22;
 const MAX_ROWS = 16;
 const MAX_COLUMNS = 7;
-const TEXT_EXTENSIONS = new Set(['txt', 'text', 'md', 'markdown', 'log', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'ini']);
+const EXTRA_SOURCE_EXTENSIONS = new Set([
+  'c++', 'h++', 'ipp', 'inl', 'tpp', 'cppm', 'ixx', 'cu', 'cuh', 'm', 'mm',
+  'rust', 'cs', 'csx', 'dart', 'scala', 'groovy', 'gradle', 'zig',
+  'graphql', 'gql', 'cmd', 'mk', 'asm', 's', 'ex', 'exs', 'hs', 'jl', 'fs', 'fsx',
+  'astro', 'jsonl', 'ndjson', 'rst', 'adoc', 'tex', 'bib', 'tf', 'nix', 'prisma',
+]);
+const TEXT_NAMES = new Set([
+  'dockerfile', 'containerfile', 'makefile', 'gnumakefile', 'jenkinsfile',
+  'gemfile', 'rakefile', 'readme', 'license', 'changelog', 'go.mod', 'go.sum', 'go.work',
+  'cargo.lock', 'yarn.lock', 'composer.lock', 'poetry.lock',
+]);
+
+function supportsTextThumbnail(node: FileLabelResult, ext: string, mime?: string) {
+  if (ext === 'sqlite' || (mime && /^(image|video|audio)\//.test(mime))) return false;
+  // A .ts file may be a transport stream. Honor the same MIME and folder context as the viewer.
+  if (ext === 'ts') return resolveNodeFileIdentity({ ...node, ext }).previewKind === 'text';
+  if (EXTRA_SOURCE_EXTENSIONS.has(ext) || resolvePreviewFileType(undefined, ext) === 'text') return true;
+  if (!ext && resolvePreviewFileType(mime) === 'text') return true;
+  return TEXT_NAMES.has(buildFileFullName(node.name, node.ext).trim().toLowerCase());
+}
 
 function previewFormat(node: FileLabelResult) {
   if (node.type !== 'file' || node.fileSize === 0) return null;
   const ext = normalizeFileExtension(node.ext || /\.([^./]+)$/.exec(node.name)?.[1]);
+  // Skip common secret files before any MIME-based dispatch or link request.
+  if (ext === 'env' || /^(?:\.env|id_(?:rsa|dsa|ecdsa|ed25519)$)/i.test(node.name.trim())) return null;
   const mime = node.mimeType?.split(';', 1)[0].trim().toLowerCase();
   if (ext === 'pdf' || mime === 'application/pdf') {
     return node.fileSize === undefined || node.fileSize <= MAX_PDF_BYTES ? 'pdf' : null;
@@ -30,7 +54,9 @@ function previewFormat(node: FileLabelResult) {
   }
   if (ext === 'csv' || mime === 'text/csv') return 'csv';
   if (ext === 'tsv' || mime === 'text/tab-separated-values') return 'tsv';
-  return TEXT_EXTENSIONS.has(ext) || (!ext && mime === 'text/plain') ? 'text' : null;
+  if (ext === 'html' || ext === 'htm' || ext === 'xhtml'
+    || (!ext && (mime === 'text/html' || mime === 'application/xhtml+xml'))) return 'html';
+  return supportsTextThumbnail(node, ext, mime) ? 'text' : null;
 }
 
 export function isFileLabelDocumentPreviewSupported(node: FileLabelResult, includeWorkbook = true) {
@@ -110,10 +136,10 @@ export async function loadFileLabelDocumentPreview(
   }
   const maxBytes = format === 'pdf'
     ? node.fileSize === undefined ? UNKNOWN_SIZE_BYTES : MAX_PDF_BYTES
-    : MAX_TEXT_BYTES;
+    : format === 'html' ? MAX_HTML_BYTES : MAX_TEXT_BYTES;
   const response = await window.electronAPI.fetchBinary(url.href, {
     method: 'GET',
-    ...(format === 'pdf' ? {} : { headers: { Range: `bytes=0-${MAX_TEXT_BYTES - 1}` } }),
+    ...(format === 'pdf' ? {} : { headers: { Range: `bytes=0-${maxBytes - 1}` } }),
     maxBytes,
     timeoutMs: 6000,
   });
@@ -151,6 +177,12 @@ export async function loadFileLabelDocumentPreview(
     return code < 32 && code !== 9 && code !== 10;
   })) return null;
 
+  if (format === 'html') {
+    const { renderHtmlThumbnail } = await import('./render-html-thumbnail');
+    if (!isCurrent() || signal?.aborted) return null;
+    const imageUrl = renderHtmlThumbnail(text);
+    return imageUrl ? { kind: 'html', url: imageUrl } : null;
+  }
   if (format !== 'text') {
     const rows = tableRows(text, format === 'csv' ? ',' : '\t', partial);
     return rows.length > 0 ? { kind: 'table', rows } : null;
