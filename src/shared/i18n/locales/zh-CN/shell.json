@@ -121,7 +121,7 @@
   "shell.library.renameName": "重命名{name}",
   "shell.workspace.returnGallery": "返回图集",
   "shell.workspace.returnParent": "返回上一级",
-  "shell.workspace.refreshTab": "刷新当前标签页",
+  "shell.workspace.pageMenu": "页面操作",
   "shell.workspace.unknownFileType": "未知文件类型",
   "shell.workspace.systemTab": "系统",
   "shell.workspace.unknownMemory": "渲染进程内存暂不可用",

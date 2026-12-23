@@ -3,12 +3,10 @@ import { useLayoutEffect, type RefObject } from 'react';
 interface FileListBlurOptions {
   enabled: boolean;
   active?: boolean;
-  selectedId?: number | null;
   onBlur: () => void;
 }
 
-// A multi-selection owns the list. A single selection owns just its row, including its controls.
-export function useFileListBlur(ref: RefObject<HTMLElement>, { enabled, active = true, selectedId, onBlur }: FileListBlurOptions) {
+export function useFileListBlur(ref: RefObject<HTMLElement>, { enabled, active = true, onBlur }: FileListBlurOptions) {
   useLayoutEffect(() => {
     if (!enabled) return;
     if (!active) {
@@ -23,9 +21,7 @@ export function useFileListBlur(ref: RefObject<HTMLElement>, { enabled, active =
     const outside = (event: Event) => {
       const target = event.target as Element;
       if (target.closest?.('.directory-context-menu')) return;
-      if (!root.contains(target) || (selectedId != null && !target.closest?.(`[data-file-label-node-id="${selectedId}"]`))) {
-        onBlur();
-      }
+      if (!root.contains(target)) onBlur();
     };
     const unfocus = (event: FocusEvent) => { if (!event.relatedTarget) onBlur(); };
     const hide = () => { if (doc.hidden) onBlur(); };
@@ -42,5 +38,5 @@ export function useFileListBlur(ref: RefObject<HTMLElement>, { enabled, active =
       host.removeEventListener('blur', onBlur);
       doc.removeEventListener('visibilitychange', hide);
     };
-  }, [ref, enabled, active, selectedId, onBlur]);
+  }, [ref, enabled, active, onBlur]);
 }

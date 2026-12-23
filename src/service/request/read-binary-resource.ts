@@ -38,8 +38,11 @@ export class ReadSlots {
 
 const remoteReads = new ReadSlots(MAX_CANCELLABLE_BINARY_READS);
 type BinaryResponse = Awaited<ReturnType<Window['electronAPI']['fetchBinary']>>;
+type ReadOptions = { signal?: AbortSignal; maxBytes?: number; rangeStart?: number };
 
-async function fetchBinaryBody(url: string, signal?: AbortSignal, maxBytes?: number) {
+async function fetchBinaryBody(url: string, { signal, maxBytes, rangeStart }: ReadOptions) {
+  if (rangeStart !== undefined && (!Number.isSafeInteger(rangeStart) || rangeStart < 0 || !maxBytes
+    || maxBytes < 1 || !Number.isSafeInteger(rangeStart + maxBytes))) throw new RangeError('Invalid byte range');
   const api = window.electronAPI;
   const requestId = crypto.randomUUID();
   let abort!: () => void;
@@ -54,7 +57,10 @@ async function fetchBinaryBody(url: string, signal?: AbortSignal, maxBytes?: num
       abort = () => stop(signal?.reason);
       signal?.addEventListener('abort', abort, { once: true });
       deadline = setTimeout(() => stop(new Error('Binary HTTP request timed out')), BINARY_READ_TIMEOUT_MS + 5_000);
-      api.fetchBinary(url, { method: 'GET', requestId, timeoutMs: BINARY_READ_TIMEOUT_MS, maxBytes }).then(resolve, reject);
+      api.fetchBinary(url, {
+        method: 'GET', requestId, timeoutMs: BINARY_READ_TIMEOUT_MS, maxBytes,
+        ...(rangeStart !== undefined && maxBytes ? { headers: { Range: `bytes=${rangeStart}-${rangeStart + maxBytes - 1}` } } : {}),
+      }).then(resolve, reject);
     });
     signal?.throwIfAborted();
     if (!Number.isInteger(response?.status) || response.status < 200 || response.status >= 300) {
@@ -70,8 +76,8 @@ async function fetchBinaryBody(url: string, signal?: AbortSignal, maxBytes?: num
 /** Signed file URLs carry their own authorization. Hold the slot through decoding so only URLs queue. */
 export function readBinaryResource<T>(
   url: string,
-  { signal, maxBytes }: { signal?: AbortSignal; maxBytes?: number },
+  options: ReadOptions,
   consume: (response: BinaryResponse) => T | Promise<T>,
 ): Promise<T> {
-  return remoteReads.run(signal, async () => consume(await fetchBinaryBody(url, signal, maxBytes)));
+  return remoteReads.run(options.signal, async () => consume(await fetchBinaryBody(url, options)));
 }

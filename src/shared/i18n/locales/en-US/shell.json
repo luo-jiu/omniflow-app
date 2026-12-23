@@ -121,7 +121,7 @@
   "shell.library.renameName": "Rename {name}",
   "shell.workspace.returnGallery": "Back to gallery",
   "shell.workspace.returnParent": "Back to parent folder",
-  "shell.workspace.refreshTab": "Refresh current tab",
+  "shell.workspace.pageMenu": "Page actions",
   "shell.workspace.unknownFileType": "Unknown file type",
   "shell.workspace.systemTab": "System",
   "shell.workspace.unknownMemory": "Renderer memory unavailable",

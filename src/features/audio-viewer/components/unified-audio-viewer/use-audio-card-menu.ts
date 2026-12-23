@@ -69,10 +69,10 @@ export function useAudioCardMenu({
         key: playbackAction, label: t(playing ? 'media.playback.pause' : 'media.playback.play'),
         actionIcon: playbackAction, onClick: changePlayback,
       }],
-      properties: { key: 'properties', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
+      properties: { key: 'properties', onClick: async () => { await showNodeProperties({ id: card.id, label: card.sourceTitle ?? card.title }); } },
       locate: { key: 'locate', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
       download: downloadTrack,
-      labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      labels: fileLabelMenuItems(libraryId, card.id, card.sourceTitle ?? card.title),
     }), position);
   }, [download, enabled, fileLabelMenuItems, isPlaying, libraryId, onPlaybackChange, openMenu, showNodeProperties, t, translate]);
 

@@ -6,8 +6,9 @@ import { FileLabelVideoCard } from './FileLabelVideoCard';
 
 vi.mock('@/features/file-explorer/services/file.api', () => ({ batchGetFileLinks: vi.fn() }));
 
-const ids = [11, 12, 13, 14, 15, 16];
-const targets = new Map(ids.map(id => [id, Object.assign(new EventTarget(), { id, focus: vi.fn(), contains: () => false })]));
+const allIds = Array.from({ length: 66 }, (_, i) => 11 + i);
+const ids = allIds.slice(0, 6);
+const targets = new Map(allIds.map(id => [id, Object.assign(new EventTarget(), { id, focus: vi.fn(), contains: () => false })]));
 const selectCard = vi.fn();
 const openCard = vi.fn();
 let renderer: ReactTestRenderer;
@@ -18,16 +19,16 @@ function createMedia() {
   return { videoWidth: 1920, videoHeight: 1080, clientWidth: 240, clientHeight: 135, seeking: false, currentTime: 0.7, ended: false, play: vi.fn(async () => {}), pause: vi.fn(),
     removeAttribute: vi.fn(), load: vi.fn() };
 }
-function Grid({ active = true, retainPreviews = active }: { active?: boolean; retainPreviews?: boolean }) {
+function Grid({ active = true, retainPreviews = active, items = ids }: { active?: boolean; retainPreviews?: boolean; items?: number[] }) {
   const sources = useFileLabelVideoSources(42, active, 0, retainPreviews);
-  return <>{ids.map(id => <FileLabelVideoCard key={id} data-node={id} nodeId={id}
+  return <>{items.map(id => <FileLabelVideoCard key={id} data-node={id} nodeId={id}
     sources={active ? sources : null} retainPreviews={retainPreviews}
     selected={false} name={`Clip ${id}`} caption={`Clip ${id}`} fallback={<i />}
     onSelect={() => selectCard(id)} onOpen={() => openCard(id)} />)}</>;
 }
-function render() {
+function render(items = ids) {
   act(() => {
-    renderer = create(<Grid />, { createNodeMock: ({ type, props }) => {
+    renderer = create(<Grid items={items} />, { createNodeMock: ({ type, props }) => {
       if (props['data-video-preview']) return targets.get(props['data-video-preview']);
       if (type === 'video') return media;
       if (type === 'canvas') return { width: 0, height: 0, getContext: () => ({ drawImage: drawPoster }) };
@@ -133,17 +134,26 @@ it('stops active playback on focus loss, scrolling and workspace changes', async
   expect(media.currentTime).toBe(0);
   click(11);
   media.currentTime = 5;
+  const canvas = card(11).findByType('canvas');
   act(() => deliver([11], false));
   expect(card(11).findAllByType('video')).toHaveLength(0);
+  expect(canvas.props.style.visibility).toBe('visible');
   const plays = media.play.mock.calls.length;
   act(() => deliver([11], true));
-  Object.assign(media, { duration: 15 });
-  act(() => frame(11).onLoadedMetadata({ currentTarget: media }));
-  expect(media.currentTime).toBe(0.5);
-  act(() => frame(11).onLoadedData({ currentTarget: media }));
+  expect(card(11).findByType('canvas')).toBe(canvas);
+  expect(card(11).findAllByType('video')).toHaveLength(0);
+  expect(card(11).findAllByType('i')).toHaveLength(0);
   expect(button(11).props['aria-pressed']).toBe(false);
   expect(media.play).toHaveBeenCalledTimes(plays);
+  Object.assign(media, { duration: 15, currentTime: 0 });
   click(11);
+  expect(media.play).toHaveBeenCalledTimes(plays + 1);
+  expect(canvas.props.style.visibility).toBe('visible');
+  act(() => frame(11).onLoadedMetadata({ currentTarget: media }));
+  expect(media.currentTime).toBe(0);
+  act(() => frame(11).onLoadedData({ currentTarget: media }));
+  expect(canvas.props.style.visibility).toBe('hidden');
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
   act(() => renderer.update(<Grid active={false} />));
   expect(renderer.root.findAllByType('video')).toHaveLength(0);
   expect(card(11).findAllByType('button')).toHaveLength(0);
@@ -240,7 +250,35 @@ it('enlarges the same portrait cover before and after a rewind without fetching 
   expect(media.currentTime).toBe(0);
 });
 
-it('keeps a single small poster through a short tab switch and waits for a fresh frame before offering play', async () => {
+it('only reopens a scrolled-back video for a larger cover, using the original sample time', async () => {
+  let resize!: () => void;
+  let observed!: HTMLElement;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(report: () => void) { resize = report; }
+    observe(element: HTMLElement) { observed = element; }
+    disconnect() {}
+  });
+  render();
+  await act(async () => deliver([11], true));
+  Object.assign(media, { clientWidth: 80, clientHeight: 45, duration: 12 });
+  act(() => frame(11).onLoadedData({ currentTarget: media }));
+  act(() => deliver([11], false));
+  act(() => deliver([11], true));
+  Object.assign(observed, { clientWidth: 80, clientHeight: 45 });
+  act(() => resize());
+  expect(card(11).findAllByType('video')).toHaveLength(0);
+  Object.assign(observed, { clientWidth: 160, clientHeight: 90 });
+  act(() => resize());
+  expect(card(11).findByType('canvas').props.style.visibility).toBe('visible');
+  Object.assign(media, { clientWidth: 160, clientHeight: 90, currentTime: 0 });
+  act(() => frame(11).onLoadedMetadata({ currentTarget: media }));
+  expect(media.currentTime).toBe(0.7);
+  act(() => frame(11).onSeeked({ currentTarget: media }));
+  expect(drawPoster).toHaveBeenLastCalledWith(media, 0, 0, 160, 90);
+  expect(media.play).not.toHaveBeenCalled();
+});
+
+it('offers play on a retained cover after a short tab switch and keeps the cover if the new stream fails', async () => {
   render();
   await act(async () => deliver([11], true));
   media.seeking = true;
@@ -268,18 +306,20 @@ it('keeps a single small poster through a short tab switch and waits for a fresh
   expect(card(11).findByType('canvas')).toBe(canvas);
   await act(async () => deliver([11], true));
   expect(canvas.props.style.visibility).toBe('visible');
-  expect(card(11).findAllByType('button')).toHaveLength(0);
-  act(() => frame(11).onLoadedData({ currentTarget: media }));
-  expect(canvas.props.style.visibility).toBe('visible');
+  expect(card(11).findAllByType('video')).toHaveLength(0);
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
   expect(button(11).props['aria-pressed']).toBe(false);
   expect(media.play).toHaveBeenCalledTimes(plays);
   expect(drawPoster).toHaveBeenCalledOnce();
+  await act(async () => { click(11); });
+  expect(batchGetFileLinks).toHaveBeenCalledTimes(2);
   act(() => frame(11).onError({ currentTarget: media }));
-  expect(card(11).findAllByType('canvas')).toHaveLength(0);
-  expect(card(11).findByType('i')).toBeDefined();
+  expect(card(11).findByType('canvas')).toBe(canvas);
+  expect(button(11).props.title).toContain('点击重试');
+  expect(card(11).findAllByType('i')).toHaveLength(0);
 });
 
-it('releases grid stills outside the viewport and when hidden preview retention expires', async () => {
+it('keeps offscreen stills until hidden preview retention expires', async () => {
   render();
   await act(async () => deliver([11, 12], true));
   Object.assign(media, { clientWidth: 60, clientHeight: 34 });
@@ -287,11 +327,29 @@ it('releases grid stills outside the viewport and when hidden preview retention 
   act(() => frame(12).onLoadedData({ currentTarget: media }));
   expect(drawPoster).toHaveBeenCalledWith(media, 0, 0, 60, 34);
   act(() => deliver([12], false));
-  expect(card(12).findAllByType('canvas')).toHaveLength(0);
+  expect(card(12).findByType('canvas').props.style.visibility).toBe('visible');
   act(() => renderer.update(<Grid active={false} retainPreviews />));
   expect(card(11).findByType('canvas').props.style.visibility).toBe('visible');
   act(() => renderer.update(<Grid active={false} retainPreviews={false} />));
   expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
   act(() => renderer.update(<Grid />));
   expect(card(11).findByType('i')).toBeDefined();
+});
+
+it.each([
+  { edge: 60, retained: 64 },
+  { edge: 384, retained: 28 },
+])('bounds offscreen $edge px covers without evicting visible ones', async ({ edge, retained }) => {
+  Object.assign(media, { videoWidth: 480, videoHeight: 480, clientWidth: edge, clientHeight: edge });
+  const items = allIds.slice(0, retained + 2);
+  render(items);
+  await act(async () => deliver(items, true));
+  for (const id of items) act(() => frame(id).onLoadedData({ currentTarget: media }));
+  act(() => deliver(items.slice(1), false));
+  expect(card(11).findByType('canvas')).toBeDefined();
+  expect(card(12).findAllByType('canvas')).toHaveLength(0);
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(retained + 1);
+  act(() => deliver([12, 13], true));
+  expect(frame(12).src).toBe('fixture://12');
+  expect(card(13).findAllByType('video')).toHaveLength(0);
 });

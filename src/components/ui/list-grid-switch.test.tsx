@@ -18,8 +18,8 @@ describe('ListGridSwitch', () => {
     expect(group.props['aria-label']).toBe('Layout');
     const buttons = group.findAllByType('button');
     expect(buttons).toHaveLength(2);
-    const [list, grid] = buttons;
-    const labels = [t('common.view.list'), t('common.view.compactGrid')];
+    const [grid, list] = buttons;
+    const labels = [t('common.view.compactGrid'), t('common.view.list')];
     expect(labels[0]).not.toBe(labels[1]);
     buttons.forEach(({ props }, index) => expect(props).toMatchObject({
       type: 'button', 'aria-label': labels[index], title: labels[index], disabled: false,
@@ -27,13 +27,13 @@ describe('ListGridSwitch', () => {
 
     const pressed = () => buttons.map(button => button.props['aria-pressed']);
     act(() => grid.props.onClick());
-    expect(pressed()).toEqual([true, false]);
-    act(() => renderer.update(render('grid')));
     expect(pressed()).toEqual([false, true]);
+    act(() => renderer.update(render('grid')));
+    expect(pressed()).toEqual([true, false]);
     act(() => list.props.onClick());
     expect(onChange.mock.calls).toEqual([['grid'], ['list']]);
     act(() => renderer.update(render('list', true)));
-    expect(pressed()).toEqual([true, false]);
+    expect(pressed()).toEqual([false, true]);
     expect(buttons.map(button => button.props.disabled)).toEqual([true, true]);
   });
 });

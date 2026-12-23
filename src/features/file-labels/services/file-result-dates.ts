@@ -10,7 +10,7 @@ function calendarDay(date: number, formatter: Intl.DateTimeFormat) {
   return { year, start: Date.UTC(year, month - 1, day) };
 }
 
-export function createRecentDateFormatter(locale: AppLocale, now = Date.now(), timeZone?: string) {
+export function createFileResultDateFormatter(locale: AppLocale, now = Date.now(), timeZone?: string) {
   const t = getTranslator(locale);
   const calendar = getDateTimeFormatter('en-US', {
     calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: 'numeric', day: 'numeric', timeZone,

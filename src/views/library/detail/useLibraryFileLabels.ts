@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
+import { Toast } from '@douyinfe/semi-ui';
 import { API_CONFIG } from '@/config/api';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { useViewerAccountScope } from '@/features/file-viewer/session/useViewerAccountScope';
+import { removeFileLabelFromNodes } from '@/features/file-labels/services/file-label-edits';
 import { readFileLabelPresets, resolveFileLabelPresets } from '@/features/file-labels/services/file-label-presets';
 import { getFileLabelOrderKey, QUICK_FILE_LABEL_COUNT, type FileLabelOrderKey } from '@/features/file-labels/services/file-label-quick-actions';
+import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, type TagItem } from '@/features/tag-management/services/tag.api';
+import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { findFileLabelPreset } from '@/shared/file-label-presets';
-import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, updateNodeTags, type TagItem } from '@/features/tag-management/services/tag.api';
+import { getTranslator } from '@/shared/i18n';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 
 type CatalogState = { scopeKey: string; tags: TagItem[]; pagesRead?: number; nextCursor?: string };
@@ -255,11 +259,17 @@ export function useLibraryFileLabels(libraryId: number, openLabelKeys: readonly 
     return true;
   }, [accountScope, editCatalog, libraryId, publishChange, scopeKey]);
 
-  const removeLabel = useCallback(async (nodeId: number, tagId: number) => {
+  const removeLabel = useCallback(async (nodeIds: readonly number[], tagId: number) => {
     const scope = liveScope.current;
-    if (scope?.key !== scopeKey || !accountScope || tagId <= 0) return;
-    await updateNodeTags(nodeId, { libraryId, addTagIds: [], removeTagIds: [tagId] });
-    if (liveScope.current === scope) publishChange([nodeId]);
+    if (scope?.key !== scopeKey || !accountScope || tagId <= 0 || !nodeIds.length) return [];
+    const isCurrent = () => liveScope.current === scope;
+    const { updated, unresolved } = await removeFileLabelFromNodes(libraryId, nodeIds, tagId, isCurrent);
+    if (!isCurrent()) return [];
+    publishChange([...updated, ...unresolved]);
+    if (unresolved.length) {
+      Toast.warning(getTranslator(getCurrentAppLanguage())('tags.filePicker.updateUnconfirmed', { count: unresolved.length }));
+    }
+    return updated;
   }, [accountScope, libraryId, publishChange, scopeKey]);
 
   return {

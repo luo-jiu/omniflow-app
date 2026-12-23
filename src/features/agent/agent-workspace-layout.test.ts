@@ -57,7 +57,9 @@ describe('Agent workspace floating composer layout', () => {
     expect(source).not.toContain('createPortal(');
     expect(source).toContain('onMemories=');
     const page = readFileSync(new URL('../../views/library/detail/index.tsx', import.meta.url), 'utf8');
-    expect(page).toContain("!browserModeOpen && workspaceDisplayMode !== 'search-home'");
+    const toolbar = page.match(/<ContentToolbar\b[\s\S]*?<\/ContentToolbar>/)?.[0];
+    expect(toolbar).toContain('workspace-view-toolbar-host');
+    expect(toolbar).not.toContain('name="refresh"');
     expect(page).not.toContain('toolbarTarget={agentToolbarTarget}');
   });
 

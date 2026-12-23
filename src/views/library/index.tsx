@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom'
 import { Avatar, Toast } from '@douyinfe/semi-ui'
 import OutlineIcon from '@/components/ui/outline-icon'
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu'
+import { isPageBackground, workspacePageActions } from '@/features/workspace-tabs/workspace-page-actions'
 
 import LibraryWrapper, {
   ContentRow,
@@ -156,8 +157,7 @@ const LibraryContent: React.FC = () => {
     afterLocalEdits(undefined, () => navigate(`/libraries/${entry.libraryId}`, { state: { mediaEntryId: entry.entryId, mediaTabId: entry.tabId } }))
   }
 
-  const handleMediaRefresh = () => {
-    if (viewingLocal) return fileOwner.reloadActiveTab()
+  const refreshLibraries = () => {
     if (renameSubmitRef.current !== null) return
     void loadLibraries()
   }
@@ -185,7 +185,9 @@ const LibraryContent: React.FC = () => {
     && (quickAccessMode !== 'favorites' || editingLibrary.starred)
 
   const backendScope = API_CONFIG.BASE_URL
-  const menuScope = useMemo(() => ({ viewerAccountScope, backendScope, quickAccessMode, libraries }), [viewerAccountScope, backendScope, quickAccessMode, libraries])
+  const localTabId = fileOwner.activeTabId
+  const menuScope = useMemo(() => ({ viewerAccountScope, backendScope, quickAccessMode, libraries, localTabId }),
+    [viewerAccountScope, backendScope, quickAccessMode, libraries, localTabId])
   const { openMenu, closeMenu, fallback } = useViewerContextMenu(
     librarySystemView === null && !createVisible && !overviewVisible && !isInlineRenameVisible && renamingLibraryId === null,
     menuScope,
@@ -353,16 +355,23 @@ const LibraryContent: React.FC = () => {
     await loadLibraries()
   }
 
-  const handleBlankContextMenu = (event: React.MouseEvent) => {
-    const openLocal = { key: 'open-local-files', label: t('desktop.menu.openLocal'), actionIcon: 'open-raw-folder' as const,
-      onClick: () => { void localFiles.pick() } }
+  const localPageActions = (tabId?: string) => workspacePageActions(t, () => void localFiles.pick(),
+    tabId ? () => fileOwner.reloadActiveTab(tabId) : undefined)
+
+  const handleBlankContextMenu = (event: React.MouseEvent<HTMLElement>) => {
     if (viewingLocal) {
-      if ((event.target as HTMLElement).closest('[data-workspace-tab-rail]') && !(event.target as HTMLElement).closest('[data-workspace-tab-id]')) {
-        openMenu(event, [openLocal])
+      const target = event.target as HTMLElement
+      if (target.closest('[data-workspace-tab-rail]') && !target.closest('[data-workspace-tab-id]')) {
+        openMenu(event, localPageActions())
+      } else if (localTabId && target.closest('[data-viewer-interaction-root]') && isPageBackground(event)) {
+        openMenu(event, localPageActions(localTabId))
       }
       return
     }
-    openMenu(event, [{ key: 'create', label: t('shell.library.create'), actionIcon: 'new-folder', onClick: () => setCreateVisible(true) }, openLocal])
+    if (!isPageBackground(event)) return
+    openMenu(event, [{ key: 'create', label: t('shell.library.create'), actionIcon: 'new-folder', onClick: () => setCreateVisible(true) },
+      ...localPageActions(),
+      { key: 'refresh', label: t('shell.library.refresh'), actionIcon: 'refresh', disabled: loading || renamingLibraryId !== null, onClick: refreshLibraries }])
   }
 
   const openLibraryMenu = (event: React.MouseEvent, library: Library, position?: { x: number; y: number }) => {
@@ -448,24 +457,29 @@ const LibraryContent: React.FC = () => {
                 title={t('desktop.menu.openLocal')} aria-label={t('desktop.menu.openLocal')}>
                 <OutlineIcon name="folder-open" />
               </button>}
-              {mediaEntries.length > 0 ? (
-                <MediaHubButton entries={mediaEntries} title={t('shell.library.playing')} onActivate={handleMediaActivate} />
-              ) : null}
-              <button
+              {!viewingLocal && !librarySystemView && <button
                 type="button"
                 className="toolbar-action-btn"
-                onClick={handleMediaRefresh}
-                title={t(viewingLocal ? 'shell.workspace.refreshTab' : 'shell.library.refresh')}
+                onClick={refreshLibraries}
+                title={t('shell.library.refresh')}
                 disabled={loading || renamingLibraryId !== null}
               >
                 <OutlineIcon name="refresh" />
-              </button>
+              </button>}
+              {mediaEntries.length > 0 ? (
+                <MediaHubButton entries={mediaEntries} title={t('shell.library.playing')} onActivate={handleMediaActivate} />
+              ) : null}
             </div>
           </LibraryMainToolbar>
           <RightHeaderDivider />
           {fileOwner.tabs.length > 0 && (
             <div style={{ display: viewingLocal ? 'contents' : 'none' }}>
-              <React.Suspense fallback={null}><LocalViewer workspaceActive={viewingLocal} /></React.Suspense>
+              <React.Suspense fallback={null}>
+                <LocalViewer workspaceActive={viewingLocal} onTabContextMenu={(event, item) => {
+                  if (item?.kind !== 'file') return
+                  openMenu(event, localPageActions(item.id))
+                }} />
+              </React.Suspense>
             </div>
           )}
           {viewingLocal ? null : ActiveSystemView ? (

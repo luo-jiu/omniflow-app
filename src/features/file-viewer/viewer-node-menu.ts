@@ -9,6 +9,7 @@ interface ViewerNodeMenu {
   properties?: { key: 'props' | 'properties'; onClick: Handler };
   locate?: { key: 'locate-in-tree' | 'locate'; onClick: Handler };
   download?: Handler;
+  downloadLabel?: string;
   labels?: ViewerMenuItem[];
   delete?: Handler;
 }
@@ -20,7 +21,7 @@ export function buildViewerNodeMenu(t: Translate, actions: ViewerNodeMenu): View
   if (rename) files.push({ key: 'rename', label: t('files.menu.rename'), actionIcon: 'rename', onClick: rename });
   if (properties) files.push({ ...properties, label: t('files.menu.properties'), actionIcon: 'props' });
   if (locate) files.push({ ...locate, label: t('media.menu.locate'), actionIcon: 'locate-in-tree' });
-  if (download) files.push({ key: 'download', label: t('files.menu.download'), actionIcon: 'download', onClick: download });
+  if (download) files.push({ key: 'download', label: actions.downloadLabel ?? t('files.menu.download'), actionIcon: 'download', onClick: download });
 
   const items: ViewerMenuItem[] = [...primary];
   if (primary.length && files.length && primary.length + files.length > 3) {

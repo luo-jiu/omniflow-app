@@ -30,6 +30,7 @@
   "tags.results.open": "打开",
   "tags.results.openBuiltIn": "用内置查看器打开",
   "tags.results.remove": "移除此标签",
+  "tags.results.removeItems": "从 {count, plural, other {# 项}}移除此标签",
   "tags.results.menu": "结果操作",
   "tags.results.filterName": "筛选名称",
   "tags.results.searchFolder": "在此目录中搜索",

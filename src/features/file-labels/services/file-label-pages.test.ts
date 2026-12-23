@@ -26,6 +26,22 @@ describe('file label browse pages', () => {
     expect(pages.snapshot().get(labelPageKey(folder.id, ''))?.entries).toEqual([child]);
   });
 
+  it('removes a batch from all root searches with a single notification', async () => {
+    const pages = createLabelPages(42, 8);
+    const other = { ...folder, id: 93 };
+    vi.mocked(queryFileLabelResults)
+      .mockResolvedValueOnce({ entries: [folder, child, other] })
+      .mockResolvedValueOnce({ entries: [child, other] });
+    await pages.load(null, '');
+    await pages.load(null, 'search');
+    const changed = vi.fn();
+    pages.subscribe(changed);
+    pages.removeLabel([]);
+    pages.removeLabel([child.id, folder.id]);
+    expect(changed).toHaveBeenCalledOnce();
+    for (const page of pages.snapshot().values()) expect(page.entries).toEqual([other]);
+  });
+
   it('ignores a replaced search response and retries a failed page using its own cursor', async () => {
     const pages = createLabelPages(42, 8);
     let complete!: (value: { entries: FileLabelResult[] }) => void;

@@ -10,6 +10,7 @@ import { useRetainedViewers } from '@/features/file-viewer/session/use-retained-
 interface IProps {
   children?: ReactNode;
   hideTabsBar?: boolean;
+  onTabContextMenu?: React.ComponentProps<typeof FileTabsBar>['onContextMenu'];
   workspaceActive?: boolean;
   presentation?: {
     visible: ReadonlySet<string>;
@@ -21,27 +22,21 @@ interface IProps {
  * 主工作区容器
  * 负责在“欢迎页”和“文件预览页”之间切换
  */
-const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true, presentation }) => {
+const AppMain: FC<IProps> = ({ hideTabsBar = false, onTabContextMenu, workspaceActive = true, presentation }) => {
   const { fileState, tabs, activeTabId, activateTab, closeTab, reorderTabs, selectViewer, updateFileTabResource, onViewerReclaimed } = useFileViewer();
   const accountScope = useViewerAccountScope();
   const singlePane = React.useMemo(() => new Set(workspaceActive && activeTabId ? [activeTabId] : []),
     [activeTabId, workspaceActive]);
   const visible = presentation?.visible ?? singlePane;
   const keepAliveTabs = useRetainedViewers(tabs, visible, onViewerReclaimed);
+  const tabsBar = !hideTabsBar && <FileTabsBar tabs={tabs} activeTabId={activeTabId} onActivate={activateTab}
+    onClose={closeTab} onReorder={reorderTabs} onContextMenu={onTabContextMenu} />;
 
   // 如果没有文件在查看，显示欢迎视图
   if (!presentation && !fileState.fileUrl && !fileState.loading) {
     return (
       <MainWrapper>
-        {hideTabsBar ? null : (
-          <FileTabsBar
-            tabs={tabs}
-            activeTabId={activeTabId}
-            onActivate={activateTab}
-            onClose={closeTab}
-            onReorder={reorderTabs}
-          />
-        )}
+        {tabsBar}
         <div className="main-content">
           <WelcomeView />
         </div>
@@ -63,8 +58,7 @@ const AppMain: FC<IProps> = ({ hideTabsBar = false, workspaceActive = true, pres
 
   if (presentation) return <>{stages}</>;
   return <MainWrapper className="viewer-mode">
-    {!hideTabsBar && <FileTabsBar tabs={tabs} activeTabId={activeTabId} onActivate={activateTab}
-      onClose={closeTab} onReorder={reorderTabs} />}
+    {tabsBar}
     <div className="main-content"><div className="tab-stage-stack">{stages}</div></div>
   </MainWrapper>;
 }

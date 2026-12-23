@@ -8,9 +8,9 @@
   "recent.empty": "No recently opened items",
   "recent.readFailed": "Couldn't load recently opened items",
   "recent.open": "Open {name}",
-  "recent.moreActions": "More actions for {name}",
   "recent.menuLabel": "Recently opened item actions",
   "recent.remove": "Remove from recently opened",
+  "recent.removeItems": "Remove {count, plural, one {# item} other {# items}} from recently opened",
   "recent.removeFailed": "Couldn't remove the item. Try again.",
   "recent.today": "Today, {time}",
   "recent.yesterday": "Yesterday, {time}"

@@ -147,10 +147,11 @@ export type DirectoryContextMenuNodeSnapshot = {
 };
 
 export type WorkspaceTabMenuAction = 'open-local-files' | 'close-tab' | 'close-other-tabs' | 'close-all-tabs'
-  | 'split-tab' | 'unsplit-tab' | 'swap-split';
+  | 'refresh-tab' | 'split-tab' | 'unsplit-tab' | 'swap-split';
 
 export type WorkspaceTabMenu = {
   splitState?: 'single' | 'pending' | 'paired';
+  canRefresh?: boolean;
   hasTarget: boolean;
   hasOtherTabs: boolean;
 };

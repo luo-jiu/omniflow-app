@@ -19,7 +19,6 @@ import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
   getChildrenByNodeId,
-  getFileLink,
 } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { useGlobalAudioPlayback } from '@/features/file-viewer/hooks/useGlobalAudioPlayback';
@@ -35,17 +34,18 @@ import { usePrefetchFileLabelMenu } from '@/features/file-labels/hooks/useFileLa
 import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewerFileLabelBadges';
 import {
   AUDIO_ARCHIVE_EMPTY_SIDECARS,
+  AUDIO_LINK_EXPIRY_MINUTES,
   buildBareAudioCard,
   buildSingleAudioFolderContent,
   filterAudioArchiveRows,
   normalizeAudioArchiveMatchName,
   resolveAudioViewerMode,
-  UNKNOWN_AUDIO_ARTIST,
   type AudioArchiveCard,
   type AudioArchiveChildNode,
   type AudioArchiveSidecarIndex,
 } from './audio-viewer-content';
-import { loadAudioMetadataDuration, normalizeAudioDuration } from './audio-duration';
+import { useAudioTrackInfo } from './use-audio-track-info';
+import { normalizeAudioDuration } from './audio-duration';
 import { UnifiedAudioViewerWrapper } from './style';
 import { AudioDockMeteor, type AudioDockMeteorEvent } from './AudioDockMeteor';
 import {
@@ -63,12 +63,15 @@ import { useAudioSpectrumColors } from '@/features/file-viewer/components/audio-
 import {
   isTextEditingKeyboardTarget,
   isViewerInteractiveKeyboardTarget,
+  keyboardTargetElement,
   releaseExternalKeyboardFocus,
 } from '@/features/file-viewer/utils/media-keyboard-target';
 import { useAudioCardPlayback } from './use-audio-card-playback';
 import { useAudioCardMenu } from './use-audio-card-menu';
 import { useAudioCardSubtitles } from './use-audio-card-subtitles';
 import { useAudioExpandedLayout } from './use-audio-expanded-layout';
+import { AudioThemePicker } from './audio-theme-picker';
+import { useAudioPlayerTheme, useAudioThemeMotion } from './audio-theme-preferences';
 import { AudioDockProgress } from './audio-dock-progress';
 import {
   AudioCover,
@@ -103,7 +106,6 @@ const REPEAT_MODE_ICONS: Record<AudioRepeatMode, OutlineIconName> = {
 };
 
 const PAGE_SIZE = 60;
-const LINK_EXPIRY_MINUTES = 120;
 const BARE_AUDIO_SEEK_SECONDS = 10;
 const BARE_AUDIO_FAST_SEEK_SECONDS = 30;
 const AUDIO_VOLUME_STEP = 0.05;
@@ -170,8 +172,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const lastHandledEndedSerialRef = useRef(0);
   const coverClickTimerRef = useRef<number>(0);
   const pendingSeekTimeRef = useRef<number | null>(null);
-  const durationLoadingRef = useRef<Set<string>>(new Set());
-  const durationAbortRef = useRef<AbortController | null>(null);
 
   const title = useMemo(() => normalizeArchiveTitle(fileName), [fileName]);
   const { window: inputWindow, focused: inputFocused } = useWorkspaceViewerInput();
@@ -190,10 +190,9 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasLoadedList, setHasLoadedList] = useState(false);
-  const [cards, setCards] = useState<AudioArchiveCard[]>([]);
+  const [sourceCards, setSourceCards] = useState<AudioArchiveCard[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const searchTerm = searchQuery.trim();
-  const visibleRows = useMemo(() => filterAudioArchiveRows(cards, searchTerm, title), [cards, searchTerm, title]);
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -206,7 +205,9 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const meteorSerialRef = useRef(0);
   const pendingMeteorRef = useRef<Omit<AudioDockMeteorEvent, 'id' | 'src'> | null>(null);
   const [expanded, setExpanded] = useState(singleFolderMode || bareAudioMode);
-  useAudioExpandedLayout(viewerRootRef, active && expanded);
+  const [theme, setTheme] = useAudioPlayerTheme();
+  const [motion] = useAudioThemeMotion();
+  const canAnimate = useAudioExpandedLayout(viewerRootRef, active && expanded) && motion;
   const { containerRef: fileLabelContainerRef, badgesByNode } = useViewerFileLabelBadges(
     libraryId, active && archiveMode && !expanded && !listLoading && !error,
   );
@@ -217,16 +218,11 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const [seekingTime, setSeekingTime] = useState<number | null>(null);
   const [folderSubtitleSources, setFolderSubtitleSources] = useState<FileViewerSubtitleSource[] | undefined>(undefined);
 
-  const currentCard = useMemo(
-    () => cards.find(card => card.id === currentCardId) || null,
-    [cards, currentCardId],
-  );
-  const selectedCard = useMemo(
-    () => cards.find(card => card.id === selectedCardId) || null,
-    [cards, selectedCardId],
-  );
-  const effectiveCard = currentCard || selectedCard || cards[0] || null;
-  const spectrumColors = useAudioSpectrumColors(effectiveCard?.coverUrl);
+  const sourceCard = useMemo(() => (
+    sourceCards.find(card => card.id === currentCardId)
+      ?? sourceCards.find(card => card.id === selectedCardId) ?? sourceCards[0]
+  ), [currentCardId, selectedCardId, sourceCards]);
+  const spectrumColors = useAudioSpectrumColors(sourceCard?.coverUrl);
   const {
     adjustVolumeBy,
     beginPlaybackRequest,
@@ -252,12 +248,29 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   );
   const currentTime = isCurrentAudioSource ? playerState.currentTime : 0;
   const playerDuration = isCurrentAudioSource ? normalizeAudioDuration(playerState.duration) : null;
+  const resourceKey = JSON.stringify([accountScope, libraryId, folderNodeId, fileUrl, contentRevision, reloadToken]);
+  const {
+    lyricsReader, subtitleCues, subtitleError, subtitleFileName, lyricMetadata, mediaFileName,
+  } = useAudioCardSubtitles({
+    cardNodeId: hasLoadedList ? sourceCard?.id ?? null : null,
+    mediaNodeId: hasLoadedList ? sourceCard?.mediaNodeId ?? null : null,
+    currentTime, folderSubtitleSources, libraryId, resourceKey, viewerMode,
+  });
+  const cards = useAudioTrackInfo({
+    cards: sourceCards, current: sourceCard, active: active || isOwnedSource, scope: resourceKey,
+    showList: active && archiveMode && !expanded && hasLoadedList && !listLoading && !error,
+    viewport: viewportRef, libraryId, directUrl: bareAudioMode ? fileUrl : undefined,
+    lyricsReader, lyricMetadata, mediaFileName, subtitleFileName,
+  });
+  const visibleRows = useMemo(() => filterAudioArchiveRows(cards, searchTerm, title), [cards, searchTerm, title]);
+  const effectiveCard = useMemo(() => cards.find(card => card.id === sourceCard?.id), [cards, sourceCard]);
+  const currentCard = effectiveCard?.id === currentCardId ? effectiveCard : null;
   const cardDuration = normalizeAudioDuration(effectiveCard?.durationSeconds);
   const duration = playerDuration ?? cardDuration ?? 0;
   const visibleCurrentTime = seekingTime ?? currentTime;
   useEffect(() => {
     if (!isCurrentAudioSource || currentCardId === null || playerDuration === null) return;
-    setCards((previous) => {
+    setSourceCards((previous) => {
       let changed = false;
       const next = previous.map((card) => {
         if (card.id !== currentCardId || Math.abs(Number(card.durationSeconds || 0) - playerDuration) < 0.1) {
@@ -293,21 +306,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const dockProgressMode = viewerMode === 'archive' || viewerMode === 'folder' || viewerMode === 'bare';
   const showPlayerProgress = active
     && (!dockProgressMode || (isCurrentAudioSource && playerState.hasStarted));
-
-  const {
-    lyricsReader,
-    subtitleCues,
-    subtitleError,
-    subtitleFileName,
-  } = useAudioCardSubtitles({
-    cardNodeId: hasLoadedList ? effectiveCard?.id ?? null : null,
-    mediaNodeId: hasLoadedList ? effectiveCard?.mediaNodeId ?? null : null,
-    currentTime,
-    folderSubtitleSources,
-    libraryId,
-    resourceKey: JSON.stringify([fileUrl, contentRevision, reloadToken]),
-    viewerMode,
-  });
 
   const cardElementMapRef = useRef<Map<number, HTMLElement>>(new Map());
   const cardsRef = useRef(cards);
@@ -442,7 +440,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       const linkMap = await batchGetFileLinks({
         libraryId,
         nodeIds: coverNodeIds,
-        expiry: LINK_EXPIRY_MINUTES,
+        expiry: AUDIO_LINK_EXPIRY_MINUTES,
       });
       return inputCards.map(card => (
         card.coverNodeId && linkMap.has(card.coverNodeId)
@@ -492,51 +490,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     };
   }), []);
 
-  const hydrateMissingCardDurations = useCallback((inputCards: AudioArchiveCard[], requestId: number) => {
-    const controller = durationAbortRef.current;
-    const isCurrent = () => Boolean(controller && !controller.signal.aborted && requestId === requestIdRef.current);
-    if (!isCurrent() || !controller) return;
-    const candidates = inputCards.filter(card => (
-      normalizeAudioDuration(card.durationSeconds) === null
-      && !durationLoadingRef.current.has(`${requestId}:${card.id}`)
-    ));
-    if (candidates.length === 0) return;
-
-    const loadDuration = async (card: AudioArchiveCard) => {
-      if (!isCurrent()) return;
-      const loadingKey = `${requestId}:${card.id}`;
-      durationLoadingRef.current.add(loadingKey);
-      try {
-        const audioUrl = bareAudioMode
-          ? fileUrl
-          : await getFileLink(card.mediaNodeId || card.id, libraryId || 0, LINK_EXPIRY_MINUTES);
-        if (!audioUrl || !isCurrent()) return;
-        const duration = await loadAudioMetadataDuration(audioUrl, { signal: controller.signal });
-        if (duration === null || !isCurrent()) return;
-        setCards((previous) => previous.map((current) => (
-          current.id === card.id && normalizeAudioDuration(current.durationSeconds) === null
-            ? { ...current, durationSeconds: duration }
-            : current
-        )));
-      } catch (durationError) {
-        if (isCurrent()) runtimeLogger.warn('加载音频时长失败:', durationError);
-      } finally {
-        durationLoadingRef.current.delete(loadingKey);
-      }
-    };
-
-    let cursor = 0;
-    const worker = async () => {
-      while (isCurrent() && cursor < candidates.length) {
-        const card = candidates[cursor];
-        cursor += 1;
-        if (card) await loadDuration(card);
-      }
-    };
-    const workerCount = Math.min(4, candidates.length);
-    void Promise.all(Array.from({ length: workerCount }, () => worker()));
-  }, [bareAudioMode, fileUrl, libraryId]);
-
   const loadPage = useCallback(async (offset: number, append: boolean) => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) return;
     const requestId = requestIdRef.current;
@@ -562,7 +515,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       const cardsWithCover = await resolveCardCoverUrls(rawCards);
       if (requestId !== requestIdRef.current) return;
 
-      setCards((prev) => {
+      setSourceCards((prev) => {
         const merged = append ? [...prev, ...cardsWithCover] : cardsWithCover;
         const byId = new Map<number, AudioArchiveCard>();
         merged.forEach((card) => {
@@ -579,7 +532,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           return a.id - b.id;
         });
       });
-      hydrateMissingCardDurations(cardsWithCover, requestId);
       setHasLoadedList(true);
       setTotal(page.total);
       setNextOffset(page.offset + page.items.length);
@@ -589,7 +541,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       if (requestId !== requestIdRef.current) return;
       setError('加载归档失败');
       if (!append) {
-        setCards([]);
+        setSourceCards([]);
       }
     } finally {
       if (append && appendRequestRef.current === requestId) appendRequestRef.current = null;
@@ -598,7 +550,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [folderNodeId, hydrateMissingCardDurations, libraryId, mapArchiveCards, resolveCardCoverUrls]);
+  }, [folderNodeId, libraryId, mapArchiveCards, resolveCardCoverUrls]);
 
   const loadSingleFolder = useCallback(async () => {
     if (!folderNodeId || !libraryId || !Number.isFinite(folderNodeId)) return;
@@ -616,7 +568,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         title,
       });
       if (!content) {
-        setCards([]);
+        setSourceCards([]);
         setTotal(0);
         setError('当前音乐文件夹中没有可播放的音频');
         setFolderSubtitleSources(undefined);
@@ -625,15 +577,14 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
       const [card] = await resolveCardCoverUrls([content.card]);
       if (requestId !== requestIdRef.current) return;
-      setCards(card ? [card] : []);
-      if (card) hydrateMissingCardDurations([card], requestId);
+      setSourceCards(card ? [card] : []);
       setTotal(card ? 1 : 0);
       setSelectedCardId(card?.id ?? null);
       setFolderSubtitleSources(content.subtitleSources.length > 0 ? content.subtitleSources : undefined);
     } catch (loadError) {
       runtimeLogger.error('加载音乐文件夹失败:', loadError);
       if (requestId !== requestIdRef.current) return;
-      setCards([]);
+      setSourceCards([]);
       setTotal(0);
       setError('加载音乐文件夹失败');
       setFolderSubtitleSources(undefined);
@@ -646,12 +597,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
         setHasMore(false);
       }
     }
-  }, [folderNodeId, hydrateMissingCardDurations, libraryId, resolveCardCoverUrls, title]);
+  }, [folderNodeId, libraryId, resolveCardCoverUrls, title]);
 
   const loadBareAudio = useCallback(() => {
     const card = buildBareAudioCard(Number(folderNodeId), title);
     if (!card) return;
-    setCards([card]);
+    setSourceCards([card]);
     setTotal(1);
     setSelectedCardId(card.id);
     setFolderSubtitleSources(undefined);
@@ -660,8 +611,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     setLoadingMore(false);
     setNextOffset(0);
     setHasMore(false);
-    hydrateMissingCardDurations([card], requestIdRef.current);
-  }, [folderNodeId, hydrateMissingCardDurations, title]);
+  }, [folderNodeId, title]);
 
   const loadMore = useCallback(() => {
     if (listLoading || loadingMore || !hasMore) return;
@@ -711,14 +661,15 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       mode: repeatMode,
       tracks: cards.map(card => ({
         nodeId: card.mediaNodeId || card.id, cardNodeId: card.id, title: card.title,
-        thumbnailUrl: card.coverUrl, coverNodeId: card.coverNodeId,
+        artist: card.artist, album: card.album ?? title, thumbnailUrl: card.coverUrl, coverNodeId: card.coverNodeId,
       })),
     } : undefined,
   }), [archiveMode, bareAudioMode, cards, lyricsReader, repeatMode, title]);
   useEffect(() => {
     if (currentCard && isCurrentAudioSource) {
       updateTrackPresentation(currentCard.mediaNodeId || currentCard.id, currentCard.title, currentCard.coverUrl, {
-        ...presentation, cardNodeId: currentCard.id, coverNodeId: currentCard.coverNodeId,
+        ...presentation, artist: currentCard.artist, album: currentCard.album ?? presentation.album,
+        cardNodeId: currentCard.id, coverNodeId: currentCard.coverNodeId,
       });
     }
   }, [currentCard, isCurrentAudioSource, presentation, updateTrackPresentation]);
@@ -795,6 +746,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (isTextEditingKeyboardTarget(event.target)) return;
+      if (keyboardTargetElement(event.target)?.closest('.audio-theme-tools')) return;
       if (isViewerInteractiveKeyboardTarget(event.target, viewerRootRef.current)) return;
       let handled = true;
       switch (event.key) {
@@ -959,12 +911,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
   useEffect(() => {
     const requestId = ++requestIdRef.current;
-    durationAbortRef.current?.abort();
-    const durationController = new AbortController();
-    durationAbortRef.current = durationController;
     const cleanup = () => {
-      durationController.abort();
-      if (durationAbortRef.current === durationController) durationAbortRef.current = null;
       if (requestIdRef.current === requestId) requestIdRef.current += 1;
     };
     cancelPendingPlayback();
@@ -980,7 +927,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
 
     if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId || (bareAudioMode && folderNodeId <= 0)) {
       setHasLoadedList(false);
-      setCards([]);
+      setSourceCards([]);
       setError('归档参数异常');
       setListLoading(false);
       setLoadingMore(false);
@@ -998,7 +945,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     }
 
     setHasLoadedList(false);
-    setCards([]);
+    setSourceCards([]);
     setNextOffset(0);
     setTotal(0);
     setHasMore(false);
@@ -1157,6 +1104,25 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const archiveSearch = showArchiveSearch && (
     <WorkspaceToolbarSearch label="搜索歌曲" value={searchQuery} onChange={updateSearchQuery} clearOnEscape />
   );
+  const palette = {
+    '--audio-primary': spectrumColors.primary,
+    '--audio-secondary': spectrumColors.secondary ?? 'var(--app-accent)',
+  } as React.CSSProperties;
+  const themePicker = active && expanded && (
+    <div className="audio-theme-tools" style={palette}>
+      <AudioThemePicker theme={theme} onChange={setTheme} />
+    </div>
+  );
+  const toolbar = themePicker || archiveSearch;
+  const spectrum = expanded && theme !== 'lyrics' && (
+    <AudioSpectrumVisualizer
+      shape={theme === 'vinyl' ? 'ring' : undefined}
+      colors={spectrumColors}
+      enabled={canAnimate && isCurrentAudioSource}
+      isPlaying={playerState.isPlaying}
+      url={currentAudioUrl || ''}
+    />
+  );
   const songCount = searchTerm
     ? `${hasMore ? '已匹配' : '匹配'} ${visibleRows.length} 首`
     : `共 ${total} 首`;
@@ -1166,12 +1132,17 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       ref={viewerRootRef}
       className={expanded ? 'is-expanded' : ''}
       data-viewer-mode={viewerMode}
+      data-audio-theme={expanded ? theme : undefined}
+      data-audio-moving={canAnimate && isCurrentAudioSource && playerState.isPlaying}
+      style={expanded ? palette : undefined}
     >
-      {archiveViewToolbarHost && archiveSearch && createPortal(archiveSearch, archiveViewToolbarHost)}
+      {archiveViewToolbarHost && toolbar && createPortal(toolbar, archiveViewToolbarHost)}
+      {archiveViewToolbarHost === undefined && themePicker}
+      {expanded && <div className="audio-ambience" aria-hidden="true" />}
       {expanded && (
         <section
           className="expanded-player"
-          aria-label="展开播放器"
+          aria-label={t('viewer.audio.expand')}
           aria-busy={listLoading}
           onContextMenu={openPlayerContextMenu}
         >
@@ -1182,16 +1153,23 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           ) : (
             <>
               <div className="expanded-cover-wrap">
-                <AudioCover
-                  coverUrl={effectiveCard?.coverUrl}
-                  title={effectiveCard?.title || '音频'}
-                  className="large"
-                  showPlaceholder={!bareAudioMode}
-                />
+                <div className="audio-art">
+                  <div className={theme === 'cover' ? 'audio-sleeve' : 'audio-disc'}>
+                    <div className="audio-platter">
+                      <AudioCover
+                        coverUrl={effectiveCard?.coverUrl}
+                        title={effectiveCard?.title || t('media.hub.audio')}
+                        className="large"
+                        showPlaceholder={!bareAudioMode}
+                      />
+                    </div>
+                  </div>
+                  {theme === 'vinyl' && <div className="disc-spectrum">{spectrum}</div>}
+                </div>
               </div>
               <div className="expanded-lyrics">
-                <div className="expanded-title" title={effectiveCard?.title || ''}>{effectiveCard?.title || '未选择歌曲'}</div>
-                <div className="expanded-subtitle">{subtitleFileName || (subtitleCues.length > 0 ? '歌词已加载' : '暂无歌词')}</div>
+                <div className="expanded-title" title={effectiveCard?.title || ''}>{effectiveCard?.title || t('viewer.audio.noSelection')}</div>
+                {effectiveCard?.artist && <div className="expanded-subtitle" title={effectiveCard.artist}>{effectiveCard.artist}</div>}
                 <ExpandedLyricsRoller
                   currentAudioUrl={currentAudioUrl}
                   currentTime={currentTime}
@@ -1202,17 +1180,10 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                   onLyricJump={handleLyricJump}
                   subtitleCues={subtitleCues}
                   subtitleError={subtitleError}
-                  emptyText={bareAudioMode ? '暂无歌词' : undefined}
+                  emptyText={bareAudioMode ? t('viewer.audio.noLyrics') : undefined}
                 />
               </div>
-              <div className="expanded-spectrum">
-                <AudioSpectrumVisualizer
-                  colors={spectrumColors}
-                  enabled={Boolean(active && isCurrentAudioSource)}
-                  isPlaying={playerState.isPlaying}
-                  url={currentAudioUrl || ''}
-                />
-              </div>
+              {theme === 'cover' && <div className="expanded-spectrum">{spectrum}</div>}
             </>
           )}
         </section>
@@ -1331,14 +1302,14 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                         <span className="song-title" title={card.title}>{card.title}</span>
                         {card.subtitleCount > 0 && <span className="song-pill">歌词</span>}
                       </div>
-                      <span className="song-artist">{UNKNOWN_AUDIO_ARTIST}</span>
+                      {card.artist && <span className="song-artist" title={card.artist}>{card.artist}</span>}
                     </div>
                     {archiveMode && (
                       <div className="song-labels">
                         <FileLabelDots tags={badgesByNode.get(card.id)} />
                       </div>
                     )}
-                    <span className="song-album" title={title}>{title}</span>
+                    <span className="song-album" title={card.album ?? title}>{card.album ?? title}</span>
                     <button
                       type="button"
                       className="row-icon-button"
@@ -1435,7 +1406,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
           expanded={expanded}
           onToggleExpanded={() => setExpanded(prev => !prev)}
           onContextMenu={openPlayerContextMenu}
-          subtitleFileName={subtitleFileName}
+          artist={effectiveCard?.artist}
           title={effectiveCard?.title}
         />
 

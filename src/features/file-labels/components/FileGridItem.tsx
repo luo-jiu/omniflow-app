@@ -4,6 +4,7 @@ import type { FileLabelBadge } from '@/features/tag-management/services/tag.api'
 import { useI18n } from '@/shared/i18n/react';
 import { getSingleVideoNodeId } from '../hooks/useFileLabelVideoSources';
 import type { useFileListPreviews } from '../hooks/useFileListPreviews';
+import { resolveDocumentPreview } from '../services/file-label-document-preview';
 import type { FileLabelResult } from '../services/file-label-results.api';
 import { FileGridCaption } from './FileGridCaption';
 import { FileGridPaper } from './FileGridPaper';
@@ -36,8 +37,8 @@ export function FileGridArtwork({ node, name, previews }: PreviewProps) {
       if (node.archiveMode !== 1) {
         return image(coverId) ?? <FileGridPaper label={t('viewer.kind.video')} />;
       }
-      if (previews.videoPosterFallback && coverId == null && node.previewVideoNodeId) {
-        return <VideoCollectionArtwork cover={<FileLabelVideoPoster nodeId={node.previewVideoNodeId}
+      if (coverId == null && node.previewVideoNodeId) {
+        return <VideoCollectionArtwork cover={<FileLabelVideoPoster variant="case" nodeId={node.previewVideoNodeId}
           updatedAt={node.previewVideoUpdatedAt} sources={videoSources} fallback={null} />} />;
       }
     }
@@ -47,10 +48,10 @@ export function FileGridArtwork({ node, name, previews }: PreviewProps) {
 
   const thumbnail = image(coverId ?? node.id);
   if (thumbnail) return thumbnail;
-  const document = documentPreviews.get(node.id);
+  const document = resolveDocumentPreview(node, documentPreviews);
   if (document) return <FileLabelDocumentThumbnail preview={document} grid name={name} />;
   const paper = <FileGridPaper name={name} />;
-  return previews.videoPosterFallback && !getSingleVideoNodeId(node) && resolveNodeFileIdentity(node).previewKind === 'video'
+  return !getSingleVideoNodeId(node) && resolveNodeFileIdentity(node).previewKind === 'video'
     ? <FileLabelVideoPoster nodeId={node.id} updatedAt={node.updatedAt} sources={videoSources} fallback={paper} />
     : paper;
 }

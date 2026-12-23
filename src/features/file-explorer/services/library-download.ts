@@ -76,7 +76,21 @@ function uniqueName(node: DownloadNode, used: Set<string>): string {
   return name;
 }
 
-// The directory tree passes only the outermost selected roots, so each descendant is saved once.
+// Flat views can select the same node twice or select a descendant before its parent.
+// Merge only after every target has passed its source's archive checks.
+function outermostRoots(selection: DownloadNode[]) {
+  if (selection.length < 2) return selection;
+  const roots = new Map(selection.map(node => [node.id, node]));
+  const pending = [...roots.values()];
+  while (pending.length) {
+    for (const child of pending.pop()!.children ?? []) {
+      roots.delete(child.id);
+      if (child.children) pending.push(child);
+    }
+  }
+  return [...roots.values()];
+}
+
 export async function downloadLibraryNodes(
   libraryId: number, targets: readonly LibraryDownloadTarget[], current: () => boolean, sameAccount = current,
 ) {
@@ -84,12 +98,13 @@ export async function downloadLibraryNodes(
   const { canceled, directoryPath } = await pickDownloadDirectoryFromDesktop();
   if (canceled || !directoryPath || !current()) return;
 
-  const roots: DownloadNode[] = [];
+  const selection: DownloadNode[] = [];
   for (const target of targets) {
     const root = await resolveTarget(target, libraryId, current);
     if (!current() || !root) return;
-    roots.push(root);
+    selection.push(root);
   }
+  const roots = outermostRoots(selection);
 
   // After the first write a tab switch should not leave half a book on disk.
   let started = false;

@@ -1,6 +1,10 @@
+import type { ReactNode } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterAll, expect, it, vi } from 'vitest';
+import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
+import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
+import { AudioDockProgress } from './audio-dock-progress';
 import UnifiedAudioViewer from './index';
 
 const mocks = vi.hoisted(() => {
@@ -14,6 +18,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('react-dom', async importOriginal => ({
+  ...await importOriginal<typeof import('react-dom')>(),
+  createPortal: (children: ReactNode, host: Element) => <div data-toolbar-host={host}>{children}</div>,
+}));
 vi.mock('@/features/file-explorer/services/desktop-download.api', () => ({
   pickDownloadDirectoryFromDesktop: async () => ({ directoryPath: '/downloads' }),
   downloadUrlToDesktopPath: mocks.download,
@@ -47,6 +55,44 @@ vi.mock('@douyinfe/semi-icons', () => ({
 }));
 
 afterAll(() => vi.unstubAllGlobals());
+
+it('switches all three themes from the workspace toolbar without replacing the dock or disturbing playback', async () => {
+  const toolbar = {} as HTMLDivElement;
+  const src = 'https://test.invalid/song.mp3';
+  const tabId = 'audio-theme';
+  const playing = {
+    ...globalAudioPlayer.getState(), src, tabId, libraryId: 3, ownerKey: 'audio:node:12',
+    sourceNodeId: 12, isPlaying: true, hasStarted: true, currentTime: 37, duration: 120,
+  };
+  const state = vi.spyOn(globalAudioPlayer, 'getState').mockReturnValue(playing);
+  const actions = (['play', 'pause', 'seekTo', 'ensureSource'] as const).map(key => vi.spyOn(globalAudioPlayer, key));
+  let viewer!: TestRenderer.ReactTestRenderer;
+  try {
+    await act(async () => {
+      viewer = TestRenderer.create(
+        <LibraryWorkspaceControlsContext.Provider value={{ archiveViewToolbarHost: toolbar }}>
+          <UnifiedAudioViewer accountScope={null} active contentRevision={null} folderNodeId={12}
+            libraryId={3} fileUrl={src} tabId={tabId} />
+        </LibraryWorkspaceControlsContext.Provider>,
+      );
+    });
+    actions.forEach(action => action.mockClear());
+    const menu = viewer.root.findByProps({ 'data-toolbar-host': toolbar }).findByProps({ role: 'menu' });
+    const progress = viewer.root.findByType(AudioDockProgress);
+    for (const theme of ['vinyl', 'lyrics', 'cover']) {
+      const option = menu.findByProps({ 'data-theme-option': theme });
+      await act(async () => option.props.onClick());
+      expect(option.props['aria-checked']).toBe(true);
+      expect(viewer.root.findByProps({ 'data-audio-theme': theme }).findByType(AudioDockProgress)).toBe(progress);
+      expect(progress.props).toMatchObject({ value: 37, duration: 120, visible: true, disabled: false });
+      actions.forEach(action => expect(action).not.toHaveBeenCalled());
+    }
+  } finally {
+    act(() => viewer?.unmount());
+    actions.forEach(action => action.mockRestore());
+    state.mockRestore();
+  }
+});
 
 it('places file labels between name and album only for archive song rows', async () => {
   const render = (kind: 'archive' | 'folder', active = true) => (

@@ -1,10 +1,9 @@
 import styled from 'styled-components';
-import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
-import { focusVisibleStyles, interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
-import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
-import { fileListHeaderFade, scrollUnderFileListHeader, workspaceScrollFade } from '@/components/ui/workspace-scroll-fade';
+import { interactiveItemStyles, selectableItemStyles } from '@/components/ui/theme-foundation-styles';
+import { fileListHeaderFade, scrollUnderFileListHeader } from '@/components/ui/workspace-scroll-fade';
 import { MediaArtwork } from './file-label-folder-artwork.styles';
-import { fileIconGridStyles, fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
+import { fileResultsScrollStyles } from './file-results.styles';
+import { fileIconItemStyles, fileIconPreviewStyles } from './file-icon-grid.styles';
 
 export const ResultsFrame = styled.section`
   display: flex;
@@ -13,7 +12,7 @@ export const ResultsFrame = styled.section`
   min-width: 0;
   min-height: 0;
   block-size: 100%;
-  container: file-label-results / inline-size;
+  container: file-results / inline-size;
   color: var(--app-text);
 
   &[hidden] { display: none; }
@@ -96,144 +95,16 @@ export const ResultsBreadcrumb = styled.nav`
 `;
 
 export const ResultsScroll = styled.div`
-  position: relative;
-  ${workspaceScrollbarStyles}
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 0 8px 8px;
+  ${fileResultsScrollStyles}
   ${ResultsPathBar} + &:has(> .file-label-results-grid) {
     ${scrollUnderFileListHeader(0)}
-  }
-  --file-label-list-columns: minmax(125px, 4fr) 30px minmax(95px, 2.1fr) minmax(58px, .8fr) minmax(100px, 1.4fr);
-  @container file-label-results (width < 570px) {
-    --file-label-list-columns: minmax(112px, 3fr) 30px minmax(80px, 2fr) minmax(72px, 1fr);
-    .file-label-column-date { display: none; }
-  }
-
-  @container file-label-results (width < 390px) {
-    --file-label-list-columns: minmax(0, 3fr) 30px minmax(65px, 2fr);
-    .file-label-column-kind { display: none; }
-  }
-`;
-
-export const ResultsList = styled.div`
-  ${stripedListStyles}
-  --striped-list-row-height: 32px;
-
-  &.file-label-results-grid {
-    ${fileIconGridStyles}
-    padding: 10px 3px 3px;
-  }
-`;
-
-export const ResultColumns = styled.div`
-  ${stripedListPageHeaderStyles}
-  display: grid;
-  grid-template-columns: var(--file-label-list-columns);
-  align-items: center;
-  gap: 9px;
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  padding: 0 9px;
-  box-sizing: border-box;
-  background: var(--app-bg);
-  white-space: nowrap;
-
-  /* The field divider stays clear of passing text. At rest the fade fits in the row's top inset. */
-  &::after {
-    content: '';
-    position: absolute;
-    inset-inline: 0;
-    top: calc(100% + 1px);
-    height: 7px;
-    background: ${workspaceScrollFade(7)};
-    pointer-events: none;
-  }
-`;
-
-export const ResultRow = styled.div`
-  ${stripedListRowStyles}
-  ${focusVisibleStyles}
-  display: grid;
-  grid-template-columns: var(--file-label-list-columns);
-  align-items: center;
-  gap: 9px;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 0 9px;
-  border: 0;
-  background: transparent;
-  color: var(--app-text);
-  font: inherit;
-  font-size: 12px;
-  text-align: start;
-  cursor: default;
-
-  &:hover:not(.is-selected) { background: var(--app-hover-bg); }
-  &:focus-visible { scroll-margin-top: 36px; }
-
-  .file-label-cell {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .file-label-secondary { color: var(--app-text-secondary); }
-
-  .file-label-column-dots {
-    display: flex;
-    align-items: center;
-  }
-
-  .file-label-row-name {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-    padding-inline-start: min(calc(var(--result-depth, 0) * 16px), 45%);
-  }
-
-  .file-label-disclosure {
-    ${focusVisibleStyles}
-    display: grid;
-    flex: 0 0 22px;
-    height: 22px;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    border-radius: var(--app-radius-small);
-    background: transparent;
-    color: var(--app-text-muted);
-  }
-
-  button.file-label-disclosure { cursor: pointer; }
-  .file-label-disclosure svg { width: 12px; height: 12px; }
-  .file-label-disclosure[data-expanded='true'] svg { transform: rotate(90deg); }
-
-  .file-label-node {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
   }
 `;
 
 export const ResultCard = styled.button`
-  ${focusVisibleStyles}
   ${fileIconItemStyles}
   ${selectableItemStyles}
+  --app-control-selected-hover-bg: var(--app-control-selected-bg);
 
   /* Share the preview and caption rows even when names wrap. */
   display: grid;
@@ -306,25 +177,7 @@ export const PreviewSlot = styled.span`
   }
 `;
 
-export const ResultIconSlot = styled.span`
-  display: grid;
-  place-items: center;
-  --file-label-preview-size: 20px;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  .file-label-thumbnail, canvas {
-    max-width: 20px;
-    max-height: 20px;
-    object-fit: contain;
-    /* 3px preserves corner detail in this 20px slot. */
-    border-radius: 3px;
-  }
-  .file-label-video-poster { display: grid; place-items: center; }
-  .tree-file-type-icon { width: 16px; height: 16px; object-fit: contain; }
-`;
-
-export const ResultsStatus = styled.div`
+export const ResultsStatus = styled.li.attrs({ role: 'none' })`
   display: flex;
   align-items: center;
   justify-content: center;
@@ -338,9 +191,11 @@ export const ResultsStatus = styled.div`
 
   &[data-inline='true'] {
     justify-content: flex-start;
-    padding: 2px 8px;
+    padding: 0 8px;
     padding-inline-start: calc(35px + min(calc(var(--result-depth, 0) * 16px), 40%));
-    min-height: 26px;
+    height: var(--striped-list-row-height);
+    min-height: 0;
+    button { min-height: var(--striped-list-row-height); }
   }
 `;
 

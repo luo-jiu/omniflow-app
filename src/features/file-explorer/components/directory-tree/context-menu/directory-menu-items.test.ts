@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DirectoryContextMenuNodeSnapshot } from '@/service/overlay/types';
-import { buildDirectoryMenuItems, resolveDirectoryMenuAction, resolveDirectorySort } from './directory-menu-items';
+import { buildDirectoryMenuItems, isAllowedWorkspaceTabAction, resolveDirectoryMenuAction, resolveDirectorySort } from './directory-menu-items';
 import { getDirectoryMenuBulkSelection } from './directory-mode-actions';
 
 const node: DirectoryContextMenuNodeSnapshot = { key: '1', label: '文件', type: 'file', builtInType: 'DEF', archiveMode: 0 };
@@ -52,15 +52,15 @@ describe('directory menu presentation', () => {
     expect(getDirectoryMenuBulkSelection([])).toBeUndefined();
   });
 
-  it('starts a library file tab menu with its close commands and only offers suitable file actions', () => {
+  it('puts refresh directly in a library tab menu and only offers suitable file actions', () => {
     const items = buildDirectoryMenuItems({
       node: { ...node, mimeType: 'audio/opus' },
       isFolder: false,
-      tabMenu: { hasTarget: true, hasOtherTabs: true },
+      tabMenu: { hasTarget: true, canRefresh: true, hasOtherTabs: true },
       pluginCommands: [{ id: 'example.plugin.command', title: '插件命令' }],
     });
     expect(items.map(item => item.key)).toEqual([
-      'close-tab', 'close-other-tabs', 'close-all-tabs', 'tab-node-divider',
+      'refresh-tab', 'tab-primary-divider', 'close-tab', 'close-other-tabs', 'close-all-tabs', 'tab-node-divider',
       'props', 'download', 'open-in-browser', 'open-media-tool',
     ]);
     expect(resolveDirectoryMenuAction(items, 'close-other-tabs')).toBe('close-other-tabs');
@@ -68,7 +68,18 @@ describe('directory menu presentation', () => {
     expect(items.every(item => !('actionIcon' in item))).toBe(true);
   });
 
-  it('offers local open on the empty rail and limits non-library tabs to close commands', () => {
+  it('offers refresh for local files and focused split files without requiring a directory node', () => {
+    const tabMenu = { hasTarget: true, hasOtherTabs: true, canRefresh: true };
+    for (const splitState of ['single', 'pending', 'paired'] as const) {
+      const items = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { ...tabMenu, splitState } }, 'en-US');
+      expect(items[0]).toMatchObject({ key: 'refresh-tab', action: 'refresh-tab', label: 'Refresh' });
+      expect(resolveDirectoryMenuAction(items, 'refresh-tab')).toBe('refresh-tab');
+    }
+    expect(isAllowedWorkspaceTabAction('refresh-tab', { ...tabMenu, hasTarget: false })).toBe(false);
+    expect(isAllowedWorkspaceTabAction('refresh-tab', { ...tabMenu, canRefresh: false })).toBe(false);
+  });
+
+  it('offers local open on the empty rail and limits system tabs to close commands', () => {
     const blank = buildDirectoryMenuItems({
       node: null, isFolder: false, tabMenu: { hasTarget: false, hasOtherTabs: true },
     });

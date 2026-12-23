@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { useLayoutEffect, useMemo, type RefObject } from 'react';
 import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { batchGetFileLinks } from '@/features/file-explorer/services/file.api';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
@@ -8,6 +8,8 @@ const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv']);
 const VIDEO_TYPES = new Set(['video/mp4', 'video/x-m4v', 'video/quicktime', 'video/webm', 'video/ogg']);
 const COVER_CONCURRENCY = 3;
 const COVER_TIMEOUT_MS = 20_000;
+const MAX_POSTERS = 64;
+const MAX_OFFSCREEN_PIXELS = 4 * 1024 * 1024;
 
 export function isFileLabelVideoPreviewSupported(node: FileLabelResult) {
   const extension = node.ext?.replace(/^\./, '') || node.name.split('.').at(-1);
@@ -25,7 +27,11 @@ export function getSingleVideoNodeId(node: FileLabelResult) {
 }
 
 export type VideoSourceUpdate = { visible: boolean; url?: string; failed?: boolean; poster?: HTMLCanvasElement };
-type ObservedCard = {
+type PosterOptions = {
+  posterKey?: string;
+  gridPoster?: RefObject<HTMLCanvasElement>;
+};
+type ObservedCard = PosterOptions & {
   element: HTMLElement;
   id: number;
   update: (state: VideoSourceUpdate) => void;
@@ -33,13 +39,14 @@ type ObservedCard = {
   loading: boolean;
   url?: string;
   expires: number;
-  posterKey?: string;
 };
 
 function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasElement>, active: boolean, layoutWindow: typeof globalThis) {
   const cards = new Map<Element, ObservedCard>();
   const waiting = new Set<ObservedCard>();
   const decoding = new Map<ObservedCard, ReturnType<typeof setTimeout>>();
+  // The card keeps its own canvas. Count only offscreen pixels, never evict a visible frame.
+  const offscreen = new Map<ObservedCard, number>();
   let preferred: ObservedCard | undefined;
   let observer: IntersectionObserver | undefined;
 
@@ -48,6 +55,16 @@ function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasEl
     decoding.delete(card);
     waiting.delete(card);
     if (card === preferred) preferred = undefined;
+  }
+  function trimOffscreen() {
+    let pixels = 0;
+    for (const size of offscreen.values()) pixels += size;
+    for (const [card, size] of offscreen) {
+      if (offscreen.size <= MAX_POSTERS && pixels <= MAX_OFFSCREEN_PIXELS) break;
+      offscreen.delete(card);
+      pixels -= size;
+      card.update({ visible: false });
+    }
   }
   function startFrame(card: ObservedCard) {
     waiting.delete(card);
@@ -97,24 +114,33 @@ function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasEl
   }
   return {
     getPoster(key: string) { return posters.get(key); },
-    observe(element: HTMLElement, id: number, update: ObservedCard['update'], posterKey?: string) {
+    observe(element: HTMLElement, id: number, update: ObservedCard['update'], options?: PosterOptions) {
       if (!active) return;
-      cards.set(element, { element, id, update, posterKey, loading: false, expires: 0 });
+      cards.set(element, { element, id, update, ...options, loading: false, expires: 0 });
       if (!observer && typeof layoutWindow.IntersectionObserver !== 'undefined') {
         observer = new layoutWindow.IntersectionObserver(entries => {
           const missing: ObservedCard[] = [];
           for (const entry of entries) {
             const card = cards.get(entry.target);
             if (!card || card.visible === entry.isIntersecting) continue;
+            const poster = card.posterKey ? posters.get(card.posterKey) : card.gridPoster?.current;
             card.visible = entry.isIntersecting;
             if (!card.visible) {
               release(card);
-              card.update({ visible: false });
+              if (poster?.width) offscreen.set(card, poster.width * poster.height);
+              card.update({ visible: false, poster: poster?.width ? poster : undefined });
+              continue;
+            }
+            offscreen.delete(card);
+            if (card.gridPoster && poster?.width) {
+              // A playable card only needs another decoder on play or enlargement.
+              card.update({ visible: true, poster });
             } else if (!showCachedPoster(card)) {
               if (card.url && card.expires > Date.now()) waiting.add(card);
               else missing.push(card);
             }
           }
+          trimOffscreen();
           pump();
           for (let i = 0; i < missing.length; i += 100) void load(missing.slice(i, i + 100));
         });
@@ -123,26 +149,31 @@ function createVideoSources(libraryId: number, posters: Map<string, HTMLCanvasEl
       return () => {
         observer?.unobserve(element);
         const card = cards.get(element);
-        if (card) release(card);
+        if (card) {
+          release(card);
+          offscreen.delete(card);
+        }
         cards.delete(element);
         if (!cards.size) { observer?.disconnect(); observer = undefined; }
         else queueMicrotask(pump);
       };
     },
-    requestPlay(element: HTMLElement, retry: boolean) {
+    requestFrame(element: HTMLElement, reason: 'play' | 'retry' | 'resize') {
       const card = cards.get(element);
-      if (!card) return;
-      preferred = card;
-      if (!card.visible || retry) {
-        card.visible = true;
+      if (!card?.visible || decoding.has(card)) return;
+      if (reason !== 'resize') preferred = card;
+      if (reason === 'retry' || !card.url || card.expires <= Date.now()) {
         void load([card]);
-      } else pump();
+      } else {
+        waiting.add(card);
+        pump();
+      }
     },
     cachePoster(element: HTMLElement, poster: HTMLCanvasElement) {
       const card = cards.get(element);
       if (!card?.visible || !card.posterKey || !decoding.has(card)) return;
       posters.set(card.posterKey, poster);
-      if (posters.size > 64) posters.delete(posters.keys().next().value!);
+      if (posters.size > MAX_POSTERS) posters.delete(posters.keys().next().value!);
       release(card);
       card.update({ visible: true, poster });
       for (const queued of waiting) {

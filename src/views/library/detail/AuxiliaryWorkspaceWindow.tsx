@@ -29,7 +29,6 @@ export function AuxiliaryWindowShell({ target, windowId, children }: PropsWithCh
 
 export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
   target: Window;
-  onRefresh?: () => void;
   onReturn?: () => void;
   returnToGallery?: boolean;
   onToolbar: (id: string, node: HTMLDivElement | null) => void;
@@ -38,7 +37,6 @@ export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
   const { onToolbar, windowId } = props;
   const toolbarRef = useCallback((node: HTMLDivElement | null) => onToolbar(windowId, node), [windowId, onToolbar]);
   const backLabel = t(props.returnToGallery ? 'shell.workspace.returnGallery' : 'shell.workspace.returnParent');
-  const refreshLabel = t('shell.workspace.refreshTab');
   return createPortal(<AuxiliaryWindowShell target={props.target} windowId={props.windowId}>
     <ContentToolbar className="primary-content-toolbar" role="toolbar" aria-label={t('shell.workspace.toolbar')}>
       {props.onReturn && <div className="toolbar-left">
@@ -49,9 +47,6 @@ export default function AuxiliaryWorkspaceWindow(props: WorkspaceWindowProps & {
       <div className="toolbar-spacer" />
       <div className="toolbar-right">
         <div className="workspace-view-toolbar-host" ref={toolbarRef}/>
-        <button type="button" className="toolbar-action-btn" title={refreshLabel} aria-label={refreshLabel} disabled={!props.onRefresh} onClick={props.onRefresh}>
-          <OutlineIcon name="refresh" />
-        </button>
       </div>
     </ContentToolbar>
     <WorkspaceRail {...props} />

@@ -30,6 +30,7 @@
   "tags.results.open": "Open",
   "tags.results.openBuiltIn": "Open with built-in viewer",
   "tags.results.remove": "Remove this tag",
+  "tags.results.removeItems": "Remove this tag from {count, plural, one {# item} other {# items}}",
   "tags.results.menu": "Tagged item actions",
   "tags.results.filterName": "Filter by name",
   "tags.results.searchFolder": "Search this folder",

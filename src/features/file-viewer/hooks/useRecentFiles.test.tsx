@@ -66,12 +66,12 @@ describe('recent library files', () => {
     await show();
     expect(model.entries.map(row => row.id)).toEqual([13, 12]);
     const original = model.entries[1];
-    await act(() => model.remove(original));
+    await act(() => model.remove([original]));
     expect(model.entries.map(row => row.id)).toEqual([13]);
     expect(readRecentFileVisits(scope).map(row => row.id)).toEqual([13]);
     await act(() => recordRecentFileOpen(scope, 12));
     await act(() => recordRecentFileOpen(scope, 12));
-    await act(() => model.remove(original));
+    await act(() => model.remove([original]));
     expect(model.entries.map(row => row.id)).toEqual([12, 13]);
     expect(model.entries[0].openedAt).toBeGreaterThan(original.openedAt);
     expect(readRecentFileVisits(scope)[0]).toEqual({ id: 12, openedAt: model.entries[0].openedAt });

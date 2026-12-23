@@ -43,6 +43,8 @@ export function useAudioCardSubtitles({
   const lyrics = loaded?.song === song ? loaded.lyrics : emptyLyrics;
   return {
     lyricsReader,
+    lyricMetadata: lyrics.metadata,
+    mediaFileName: lyrics.mediaFileName,
     activeSubtitleCue: findActiveTimedTextCue(lyrics.cues, currentTime),
     subtitleCues: lyrics.cues,
     subtitleError: lyrics.error ? t(lyrics.error) : null,

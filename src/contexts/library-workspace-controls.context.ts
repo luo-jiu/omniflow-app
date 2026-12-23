@@ -11,7 +11,7 @@ export interface GalleryGridReturnAction {
 
 export interface WorkspaceFileLabelPicker {
   libraryId: number;
-  open: (nodeId: number, targetName?: string) => void | Promise<void>;
+  open: (target: number | readonly number[], targetName?: string) => void | Promise<void>;
   togglePreset?: (nodeId: number, presetKey: FileLabelPresetKey) => void | Promise<void>;
   getCheckedPresets?: (nodeId: number) => readonly FileLabelPresetKey[];
   quickLabels?: readonly TagItem[];

@@ -1,6 +1,13 @@
 import { classifyVideoFrame, videoFrameSampleTimes } from '@/utils/video-frame';
 
-export function captureVideoPoster(url: string, complete: (poster?: HTMLCanvasElement) => void) {
+export type VideoPosterVariant = 'list' | 'case';
+
+// The printed face is just under 115 CSS px at maximum zoom. Keep a 2× crop
+// so a wide or tall video never has to stretch a list-sized frame across it.
+const CASE_EDGE = 256;
+const LIST_EDGE = 40;
+
+export function captureVideoPoster(url: string, variant: VideoPosterVariant, complete: (poster?: HTMLCanvasElement) => void) {
   const video = document.createElement('video');
   video.muted = true;
   video.preload = 'metadata';
@@ -34,13 +41,25 @@ export function captureVideoPoster(url: string, complete: (poster?: HTMLCanvasEl
   video.onloadeddata = video.onseeked = () => {
     if (stopped || video.seeking || !video.videoWidth || !video.videoHeight) return;
     const poster = document.createElement('canvas');
-    const scale = Math.min(1, 40 / Math.max(video.videoWidth, video.videoHeight));
-    poster.width = Math.max(1, Math.round(video.videoWidth * scale));
-    poster.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const { videoWidth, videoHeight } = video;
+    const side = Math.min(videoWidth, videoHeight);
+    if (variant === 'case') {
+      poster.width = poster.height = Math.min(CASE_EDGE, side);
+    } else {
+      const scale = Math.min(1, LIST_EDGE / Math.max(videoWidth, videoHeight));
+      poster.width = Math.max(1, Math.round(videoWidth * scale));
+      poster.height = Math.max(1, Math.round(videoHeight * scale));
+    }
     const context = poster.getContext('2d', { willReadFrequently: true });
     if (!context) return finish();
     try {
-      context.drawImage(video, 0, 0, poster.width, poster.height);
+      if (variant === 'case') {
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(video, (videoWidth - side) / 2, (videoHeight - side) / 2, side, side,
+          0, 0, poster.width, poster.height);
+      } else {
+        context.drawImage(video, 0, 0, poster.width, poster.height);
+      }
       // A bucket may permit playback but prohibit reading pixels. The canvas
       // still displays the frame and can be drawn onto the row's own canvas.
       if (crossOrigin && !video.crossOrigin) return finish(poster);

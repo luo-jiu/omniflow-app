@@ -66,13 +66,15 @@ export function createLabelPages(libraryId: number, labelId: number, revision = 
     }
   }
 
-  function removeLabel(id: number) {
-    removedLabels.add(id);
+  function removeLabel(ids: number | readonly number[]) {
+    const removed = typeof ids === 'number' ? [ids] : ids;
+    if (!removed.length) return;
+    for (const id of removed) removedLabels.add(id);
     const next = new Map(pages);
     for (const [key, page] of pages) {
-      if (page.parentId === null && page.entries.some(entry => entry.id === id)) {
-        next.set(key, { ...page, entries: page.entries.filter(entry => entry.id !== id) });
-      }
+      if (page.parentId !== null) continue;
+      const entries = page.entries.filter(entry => !removedLabels.has(entry.id));
+      if (entries.length !== page.entries.length) next.set(key, { ...page, entries });
     }
     pages = next;
     for (const listener of listeners) listener();

@@ -8,14 +8,16 @@ import {
 
 describe('filterAudioArchiveRows', () => {
   it('retains playlist positions and card identity while matching the displayed fields', () => {
-    const first = buildBareAudioCard(1, '长夜')!;
+    const first = { ...buildBareAudioCard(1, '长夜')!, artist: '小雨', album: '入夜' };
     const second = buildBareAudioCard(2, 'Night Flight')!;
     const third = buildBareAudioCard(3, '白昼')!;
     const cards = [first, second, third];
     expect(filterAudioArchiveRows(cards, ' ｎｉｇｈｔ ', '深夜歌单')).toEqual([{ card: second, index: 1 }]);
     expect(filterAudioArchiveRows(cards, ' ｎｉｇｈｔ ', '深夜歌单')[0].card).toBe(second);
     expect(filterAudioArchiveRows(cards, '深夜', '深夜歌单').map(row => row.index)).toEqual([0, 1, 2]);
-    expect(filterAudioArchiveRows(cards, '未知艺术家', '深夜歌单').map(row => row.index)).toEqual([0, 1, 2]);
+    expect(filterAudioArchiveRows(cards, '小雨', '深夜歌单')).toEqual([{ card: first, index: 0 }]);
+    expect(filterAudioArchiveRows(cards, '入夜', '深夜歌单')).toEqual([{ card: first, index: 0 }]);
+    expect(filterAudioArchiveRows(cards, '未知艺术家', '深夜歌单')).toEqual([]);
     expect(filterAudioArchiveRows(cards, '无匹配', '深夜歌单')).toEqual([]);
   });
 });
@@ -64,6 +66,7 @@ describe('buildSingleAudioFolderContent', () => {
     expect(content?.card).toEqual({
       id: 10,
       mediaNodeId: 12,
+      mediaFileName: 'track',
       title: '晚风',
       sortOrder: 0,
       coverNodeId: 13,

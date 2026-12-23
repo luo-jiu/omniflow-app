@@ -17,13 +17,13 @@ export function ListGridSwitch({ label, mode, onChange, disabled }: ListGridSwit
   const gridLabel = t('common.view.compactGrid');
   return (
     <WorkspaceViewModeGroup as="span" role="group" aria-label={label}>
-      <WorkspaceViewModeButton title={listLabel} aria-label={listLabel} aria-pressed={mode === 'list'}
-        disabled={disabled} onClick={() => onChange('list')}>
-        <OutlineIcon name="archive-list" variant="rounded" inheritColor />
-      </WorkspaceViewModeButton>
       <WorkspaceViewModeButton title={gridLabel} aria-label={gridLabel} aria-pressed={mode === 'grid'}
         disabled={disabled} onClick={() => onChange('grid')}>
         <OutlineIcon name="archive-compact" variant="rounded" inheritColor />
+      </WorkspaceViewModeButton>
+      <WorkspaceViewModeButton title={listLabel} aria-label={listLabel} aria-pressed={mode === 'list'}
+        disabled={disabled} onClick={() => onChange('list')}>
+        <OutlineIcon name="archive-list" variant="rounded" inheritColor />
       </WorkspaceViewModeButton>
     </WorkspaceViewModeGroup>
   );

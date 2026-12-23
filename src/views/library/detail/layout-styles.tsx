@@ -892,6 +892,13 @@ export const ContentToolbar = styled.div`
 
     ${WorkspaceViewModeGroup} { padding: 2px; }
     &:empty { display: none; }
+    &:not(:empty):not(:last-child)::after {
+      content: '';
+      height: 14px;
+      flex: 0 0 1px;
+      margin-inline: 9px 4px;
+      background: var(--app-border-strong);
+    }
   }
   ${toolbarBackButtonStyles}
   .agent-toolbar-actions { gap: 2px; margin-right: 0; }

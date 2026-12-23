@@ -11,6 +11,7 @@ vi.mock('@/utils/runtimeLogger', () => ({ runtimeLogger: { warn: vi.fn(), error:
 
 type Options = Parameters<typeof useAudioCardSubtitles>[0];
 const lyricNode = { id: 14, name: 'song', ext: 'lrc', type: 'file' };
+const mediaNode = { id: 13, name: '歌手 - 歌名', ext: 'ogg', type: 'file' };
 const folderSource = {
   id: 'library:3:14', sourceType: 'library' as const, nodeId: 14, libraryId: 3, fileName: 'song.lrc',
 };
@@ -72,12 +73,31 @@ describe('audio lyrics before playback', () => {
   });
 
   it('loads QRC XML and its word timing before playback', async () => {
-    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([{ ...lyricNode, name: 'song.qrc', ext: 'xml' }]);
-    fetchText.mockResolvedValueOnce({ status: 200, body: '<QrcInfos><Lyric_1 LyricContent="[0,10000]第一句(0,10000)" /></QrcInfos>' });
+    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([mediaNode, { ...lyricNode, name: 'song.qrc', ext: 'xml' }]);
+    fetchText.mockResolvedValueOnce({ status: 200, body: '<QrcInfos><Lyric_1 LyricContent="[ar:甲]&#10;[0,10000]第一句(0,10000)" /></QrcInfos>' });
     await render();
     expect(api.subtitleFileName).toBe('song.qrc.xml');
+    expect(api.mediaFileName).toBe('歌手 - 歌名.ogg');
+    expect(api.lyricMetadata).toEqual({ artist: '甲' });
     expect(api.subtitleCues[0].lines).toEqual(['第一句']);
     expect(api.subtitleCues[0].segmentLines?.[0][0]).toEqual({ text: '第一句', start: 0, end: 10 });
+    expect(getChildrenByNodeId).toHaveBeenCalledOnce();
+    expect(fetchText).toHaveBeenCalledOnce();
+  });
+
+  it('keeps only the requested audio filename when lyrics are missing or unreadable', async () => {
+    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([{ ...mediaNode, id: 25, name: 'other' }, mediaNode]);
+    await render();
+    expect(api.mediaFileName).toBe('歌手 - 歌名.ogg');
+    expect(getFileLink).not.toHaveBeenCalled();
+    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([{ ...mediaNode, name: 'track.ogg' }, lyricNode]);
+    fetchText.mockRejectedValueOnce(new Error('unavailable'));
+    await render({ ...defaultOptions, resourceKey: 'archive:20:revision2' });
+    expect(api.mediaFileName).toBe('track.ogg');
+    expect(api.lyricMetadata).toBeUndefined();
+    expect(api.subtitleError).toBeTruthy();
+    expect(getChildrenByNodeId).toHaveBeenCalledTimes(2);
+    expect(getFileLink).toHaveBeenCalledOnce();
   });
 
   it('shares pending discovery and parsed lyrics with playback even after the preview unmounts', async () => {
@@ -139,17 +159,23 @@ describe('audio lyrics before playback', () => {
     await render();
     vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([]);
     await render({ ...defaultOptions, cardNodeId: 22, mediaNodeId: 23 });
-    await act(async () => { old.resolve({ status: 200, body: '[00:00]旧歌曲' }); });
+    await act(async () => { old.resolve({ status: 200, body: '[ar:旧歌手]\n[00:00]旧歌曲' }); });
     expect(api.subtitleCues).toEqual([]);
     expect(api.subtitleFileName).toBe('');
+    expect(api.lyricMetadata).toBeUndefined();
   });
 
   it('clears a previously loaded song when the next song has no lyrics', async () => {
+    vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([mediaNode, lyricNode]);
+    fetchText.mockResolvedValueOnce({ status: 200, body: '[ar:旧歌手]\n[00:00]旧歌曲' });
     await render();
+    expect(api.lyricMetadata?.artist).toBe('旧歌手');
     vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([]);
     await render({ ...defaultOptions, cardNodeId: 22, mediaNodeId: 23 });
     expect(api.subtitleCues).toEqual([]);
     expect(api.subtitleFileName).toBe('');
+    expect(api.mediaFileName).toBeUndefined();
+    expect(api.lyricMetadata).toBeUndefined();
   });
 
   it('invalidates discovery across libraries and ignores completion after unmount', async () => {

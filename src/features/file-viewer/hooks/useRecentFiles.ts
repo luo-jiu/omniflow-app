@@ -13,7 +13,7 @@ interface RecentPage {
   error: string | null;
 }
 
-export function useRecentFiles(accountScope: string | null, backendScope: string, libraryId: number, active = true) {
+export function useRecentFiles(accountScope: string | null, backendScope: string, libraryId: number, active = true, onInvalidate?: () => void) {
   const scope = libraryWindowScope(accountScope, backendScope, libraryId);
   const metadata = useMemo(() => scope ? new Map<number, FileLabelResult>() : null, [scope]);
   const [page, setPage] = useState<RecentPage | null>(null);
@@ -69,15 +69,18 @@ export function useRecentFiles(accountScope: string | null, backendScope: string
       }
     }
     const unsubscribe = subscribeRecentFileVisits(scope, metadataChanged => {
-      if (metadataChanged) cache.clear();
+      if (metadataChanged) {
+        cache.clear();
+        onInvalidate?.();
+      }
       void load(scope);
     });
     void load(scope);
     return () => { generation++; unsubscribe(); };
-  }, [scope, libraryId, active, metadata]);
+  }, [scope, libraryId, active, metadata, onInvalidate]);
 
-  const remove = useCallback(async (entry: RecentFileEntry) => {
-    if (scope && entry.libraryId === libraryId) await removeRecentFileVisits(scope, [entry]);
+  const remove = useCallback(async (entries: readonly RecentFileEntry[]) => {
+    if (scope && entries.length && entries.every(entry => entry.libraryId === libraryId)) await removeRecentFileVisits(scope, entries);
   }, [scope, libraryId]);
   const refresh = useCallback(() => { if (scope) invalidateRecentFileMetadata(scope); }, [scope]);
   // Keep keyed rows mounted while hidden. Only the active page reads new metadata.

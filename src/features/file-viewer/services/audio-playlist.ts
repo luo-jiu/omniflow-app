@@ -5,6 +5,8 @@ export interface AudioPlaylist {
     nodeId: number;
     cardNodeId?: number;
     title: string;
+    artist?: string;
+    album?: string;
     thumbnailUrl: string | null;
     coverNodeId: number | null;
   }>;

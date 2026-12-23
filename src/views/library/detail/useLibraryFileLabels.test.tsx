@@ -1,10 +1,13 @@
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import { Toast } from '@douyinfe/semi-ui';
+import { subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
 import { readFileLabelPresets } from '@/features/file-labels/services/file-label-presets';
 import { FILE_LABEL_PRESETS } from '@/shared/file-label-presets';
-import { deleteLibraryTag, queryLibraryTags, updateLibraryTag, updateNodeTags, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
+import { deleteLibraryTag, queryLibraryTags, readNodeTags, updateLibraryTag, updateNodeTags, type LibraryTagPage, type TagItem } from '@/features/tag-management/services/tag.api';
 import { useLibraryFileLabels } from './useLibraryFileLabels';
 
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: { warning: vi.fn() } }));
 vi.mock('@/features/file-viewer/session/useViewerAccountScope', () => ({ useViewerAccountScope: () => 'user:12' }));
 vi.mock('@/features/file-labels/services/file-label-presets', () => ({
   readFileLabelPresets: vi.fn(async () => []),
@@ -15,6 +18,7 @@ vi.mock('@/features/tag-management/services/tag.api', () => ({
   updateLibraryTag: vi.fn(),
   deleteLibraryTag: vi.fn(),
   updateNodeTags: vi.fn(),
+  readNodeTags: vi.fn(),
 }));
 
 function label(libraryId: number, id: number): TagItem {
@@ -227,9 +231,37 @@ it('checks every open off-page custom label in bounded batches and reports only 
     expect(lookups.map(batch => batch.length)).toEqual([100, 5]);
     expect(lookups.flat()).toEqual(ids);
     expect(sidebar.labels.map(tag => tag.id)).toEqual(ids.filter(id => !missing.has(id)));
-    await act(async () => { await sidebar.removeLabel(87, 103); });
-    expect(updateNodeTags).toHaveBeenCalledWith(87, { libraryId: 42, addTagIds: [], removeTagIds: [103] });
   } finally {
+    act(() => view.unmount());
+  }
+});
+
+it('removes the current label once per node, returning only confirmed removals', async () => {
+  vi.mocked(queryLibraryTags).mockReset().mockResolvedValue({ entries: [label(42, 103)], hasMore: false });
+  const receipt = (nodeId: number, tagIds: number[]) => ({
+    nodeId, tagIds, libraryId: 42, parentId: 4, affectedParentIds: [4], dryRun: false,
+  });
+  const write = vi.mocked(updateNodeTags).mockReset()
+    .mockResolvedValueOnce(receipt(87, [100]))
+    .mockRejectedValue(new Error('connection interrupted'));
+  vi.mocked(readNodeTags).mockResolvedValueOnce(receipt(88, [])).mockResolvedValueOnce(receipt(89, [103]));
+  let sidebar!: ReturnType<typeof useLibraryFileLabels>;
+  function Probe() {
+    sidebar = useLibraryFileLabels(42);
+    return null;
+  }
+  let view!: ReturnType<typeof create>;
+  await act(async () => { view = create(<Probe />); });
+  const events = vi.fn();
+  const stop = subscribeLibraryNodesMutated(events);
+  try {
+    await expect(sidebar.removeLabel([87, 88, 87, 89], 103)).resolves.toEqual([87, 88]);
+    expect(write.mock.calls).toEqual([87, 88, 89].map(id => [id, { libraryId: 42, addTagIds: [], removeTagIds: [103] }]));
+    expect(readNodeTags).toHaveBeenCalledTimes(2);
+    expect(events.mock.calls.map(([event]) => event.nodeId)).toEqual([87, 88, 89]);
+    expect(Toast.warning).toHaveBeenCalledOnce();
+  } finally {
+    stop();
     act(() => view.unmount());
   }
 });

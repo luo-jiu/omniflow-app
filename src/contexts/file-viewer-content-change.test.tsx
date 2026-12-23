@@ -18,6 +18,7 @@ import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-
 import { floatingVideoService } from '@/features/file-viewer/services/floating-video.service';
 import { API_CONFIG } from '@/config/api';
 import { notifyLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
+import { trackLocalEdit } from '@/features/file-viewer/services/local-text-edits';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 let viewer: NonNullable<React.ContextType<typeof FileViewerContext>>;
@@ -25,6 +26,27 @@ function Probe() { viewer = React.useContext(FileViewerContext)!; return null; }
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.resetAllMocks(); });
 
 describe('file viewer external content changes', () => {
+  it('protects unsaved edits and refreshes a background local tab without activating it', async () => {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
+    act(() => viewer.setFileUrl('local', 'local.txt', 'text', null));
+    const local = viewer.tabs[0];
+    act(() => viewer.setFileUrl('notes', 'notes.md', 'text', 9));
+    const decide = vi.fn(async () => 'cancel' as const);
+    const stop = trackLocalEdit(local.id, { pending: () => true, revision: () => 1, decide, save: vi.fn(), discard: vi.fn() });
+    try {
+      await act(async () => viewer.reloadActiveTab(local.id));
+      expect(decide).toHaveBeenCalledOnce();
+      expect(viewer.tabs[0]).toBe(local);
+    } finally {
+      stop();
+    }
+    act(() => viewer.reloadActiveTab(local.id));
+    expect(viewer.tabs[0]).toMatchObject({ id: local.id, reloadToken: 1 });
+    expect(viewer.activeTabId).toBe('node:9');
+    expect(viewer.fileState.fileUrl).toBe('notes');
+    expect(mocks.recordRecent).toHaveBeenCalledOnce();
+  });
+
   it('records library resource opens, including built-in folders, without counting tab activation or window handoff', async () => {
     await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={3}><Probe /></FileViewerProvider>); });
     act(() => viewer.setFileUrl('url', 'notes.md', 'text', 9));

@@ -59,7 +59,7 @@ function activeSection(root: ReactTestInstance) {
 }
 
 function resultRow(root: ReactTestInstance, id: number) {
-  return activeSection(root).find(item => item.type === 'div' && item.props['data-file-label-result'] === id);
+  return activeSection(root).find(item => item.type === 'li' && item.props['data-file-label-result'] === id);
 }
 
 function breadcrumbNavigation(root: ReactTestInstance) {
@@ -104,7 +104,7 @@ it.each([
   { name: '图集归档', builtInType: 'GALLERY', archiveMode: 1 },
   { name: '视频归档', builtInType: 'VIDEO', archiveMode: 1 },
 ])('opens $name in its viewer by default and browses children only on request', async metadata => {
-  const dir: FileLabelResult = { ...metadata, id: 12, libraryId: 42, parentId: 1, type: 'dir', path: `/媒体/${metadata.name}` };
+  const dir: FileLabelResult = { ...metadata, id: 12, libraryId: 42, parentId: 1, type: 'dir', path: `/媒体/${metadata.name}`, coverNodeIds: [21] };
   const child: FileLabelResult = { id: 13, libraryId: 42, parentId: 12, type: 'file', name: '内容', ext: 'txt' };
   vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir] });
   vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [child] });
@@ -126,23 +126,30 @@ it.each([
 
   expect(breadcrumbNavigation(tree)).toBeUndefined();
   expect(tree.findAllByType('header')).toHaveLength(0);
-  expect(row(12).findAll(item => Boolean(item.props['data-folder-tone']))).toHaveLength(0);
+  expect(row(12).findByProps({ 'data-folder-tone': 'default' })).toBeTruthy();
+  expect(row(12).props['data-artwork-node-id']).toBeUndefined();
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].orderedCovers?.size).toBe(0);
+  expect(row(12).findByProps({ className: 'result-open' }).props.title).toBe(dir.path);
+  expect(textContent(row(12))).not.toContain('/媒体/');
   await act(async () => button(`展开 ${dir.name}`).props.onClick(click));
   expect(queryFileLabelChildren).toHaveBeenCalledWith(42, 12, undefined, '');
   expect(row(13).props['aria-level']).toBe(2);
+  expect(activeSection(tree).findAll(item => item.type === 'li' && item.props.role === 'treeitem')).toHaveLength(2);
+  expect(activeSection(tree).find(item => item.type === 'ul' && item.props.role === 'group').props.id).toBe(row(12).props['aria-owns']);
   expect(onOpen).not.toHaveBeenCalled();
   expect(row(13).props['aria-expanded']).toBeUndefined();
   act(() => row(12).props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} }));
   expect(row(12).props['aria-expanded']).toBe(false);
   act(() => row(12).props.onKeyDown({ key: 'ArrowRight', preventDefault() {} }));
   expect(row(13).props['aria-level']).toBe(2);
-  act(() => row(12).findByProps({ className: 'file-label-node' }).props.onClick(click));
+  act(() => row(12).findByProps({ className: 'result-open' }).props.onDoubleClick());
   expect(onOpen).toHaveBeenCalledWith(dir);
 
   act(() => button('紧凑网格').props.onClick());
   const card = () => activeSection(tree).find(item => item.type === 'button' && item.props['data-file-label-result'] === 12);
   const artwork = card().find(item => item.type === 'span' && item.props.className?.includes('file-label-folder-artwork'));
   expect(artwork.props['data-folder-tone']).toBe(metadata.builtInType.toLowerCase());
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].orderedCovers?.get(dir.id)).toEqual([21]);
   const caption = card().findByProps({ className: 'file-label-card-caption' });
   expect(caption.findByProps({ 'data-file-label-dots': '' })).toBeTruthy();
   expect(caption.findByProps({ className: 'file-label-card-title' }).props.title).toBe(dir.name);
@@ -173,7 +180,68 @@ it.each([
   expect(row(13).props['aria-level']).toBe(2);
 });
 
-it.each(['COMIC', 'VIDEO'])('downloads only the targeted file or unit below a %s collection', async builtInType => {
+async function renderAnimatedDirectory() {
+  vi.useFakeTimers();
+  const dir: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'dir', name: '目录' };
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [dir] });
+  const host = Object.assign(new EventTarget(), { matchMedia: vi.fn(() => ({ matches: true })) });
+  const ownerDocument = Object.assign(new EventTarget(), { defaultView: host });
+  const viewport = Object.assign(new EventTarget(), { ownerDocument, querySelector: () => null });
+  await act(async () => {
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={vi.fn()} />,
+    { createNodeMock: element => element.props['data-workspace-scroll'] ? viewport : null });
+  });
+  const root = renderer!.root;
+  const toggle = () => resultRow(root, 12).findByProps({ className: 'file-label-disclosure' }).props.onClick({ detail: 1 });
+  return { root, toggle, child: { ...dir, id: 13, parentId: dir.id, name: '子目录' } };
+}
+
+it('reverses a branch in place and excludes closing rows from selection immediately', async () => {
+  const { root, toggle, child } = await renderAnimatedDirectory();
+  vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [child] });
+  await act(async () => toggle());
+  const nested = resultRow(root, 13);
+  const group = root.find(item => item.type === 'li' && item.props['data-branch-motion'] === 'opening');
+  expect(group.findByProps({ role: 'group' }).findByType('li')).toBe(nested);
+  act(() => { vi.advanceTimersByTime(60); toggle(); });
+  expect(group.props).toMatchObject({ 'data-branch-motion': 'closing', 'aria-hidden': true, inert: '' });
+  expect(resultRow(root, 12).props['aria-owns']).toBeUndefined();
+  act(() => resultRow(root, 12).props.onKeyDown({ key: 'a', metaKey: true, preventDefault() {} }));
+  expect(nested.props['aria-selected']).toBe(false);
+  act(() => { vi.advanceTimersByTime(60); toggle(); });
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(resultRow(root, 13)).toBe(nested);
+  expect(group.props['data-branch-motion']).toBeUndefined();
+  expect(group.props.inert).toBeUndefined();
+  act(toggle);
+  const target = {};
+  act(() => group.props.onTransitionEnd({ propertyName: 'grid-template-rows', target: {}, currentTarget: target }));
+  expect(resultRow(root, 13)).toBe(nested);
+  act(() => group.props.onTransitionEnd({ propertyName: 'grid-template-rows', target, currentTarget: target }));
+  expect(root.findAllByProps({ 'data-file-label-result': 13 })).toHaveLength(0);
+  expect(queryFileLabelChildren).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the visible loading row until collapse finishes even if children arrive meanwhile', async () => {
+  const { root, toggle, child } = await renderAnimatedDirectory();
+  let resolvePage!: (page: { entries: FileLabelResult[] }) => void;
+  vi.mocked(queryFileLabelChildren).mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
+  act(toggle);
+  act(() => { vi.advanceTimersByTime(450); });
+  const loading = root.find(item => item.type === 'li' && item.props['data-inline']);
+  act(toggle);
+  await act(async () => resolvePage({ entries: [child] }));
+  expect(root.find(item => item.type === 'li' && item.props['data-inline'])).toBe(loading);
+  expect(root.findAllByProps({ 'data-file-label-result': child.id })).toHaveLength(0);
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(root.findAll(item => item.type === 'li' && item.props['data-inline'])).toHaveLength(0);
+  act(toggle);
+  expect(resultRow(root, child.id).props['aria-level']).toBe(2);
+  expect(queryFileLabelChildren).toHaveBeenCalledTimes(1);
+});
+
+it.each(['COMIC', 'VIDEO'])('keeps multi-selection and downloads eligible items below a %s collection', async builtInType => {
   const collection: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'dir', name: '合集', builtInType, archiveMode: 1 };
   const unit = { ...collection, id: 13, parentId: 12, name: '单项', archiveMode: 0 };
   const file: FileLabelResult = { id: 14, libraryId: 42, parentId: 12, type: 'file', name: '封面', ext: 'png' };
@@ -195,8 +263,8 @@ it.each(['COMIC', 'VIDEO'])('downloads only the targeted file or unit below a %s
   await act(async () => button('展开 合集').props.onClick({ detail: 1, stopPropagation() {} }));
   act(() => resultRow(tree, 13).props.onKeyDown({ key: 'a', metaKey: true, preventDefault() {} }));
   const imageAction = downloadItem(resultRow(tree, 14));
-  expect(imageAction).toMatchObject({ label: '下载', actionIcon: 'download' });
-  expect([12, 13, 14].map(id => resultRow(tree, id).props['aria-selected'])).toEqual([false, false, true]);
+  expect(imageAction).toMatchObject({ label: '下载其中 2 项（共 3 项）', actionIcon: 'download' });
+  expect([12, 13, 14].map(id => resultRow(tree, id).props['aria-selected'])).toEqual([true, true, true]);
   act(() => imageAction!.onClick());
   act(() => button('紧凑网格').props.onClick());
   expect(downloadItem(card(12))).toBeUndefined();
@@ -204,10 +272,37 @@ it.each(['COMIC', 'VIDEO'])('downloads only the targeted file or unit below a %s
   const unitAction = downloadItem(card(13));
   act(() => unitAction!.onClick());
   expect(download.mock.calls).toEqual([
-    [42, { id: 14, type: 'file', name: '封面.png' }],
+    [42, [{ id: 13, type: 'dir', name: '单项' }, { id: 14, type: 'file', name: '封面.png' }]],
     [42, { id: 13, type: 'dir', name: '单项' }],
   ]);
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+it('removes a tag once per tagged node and keeps unconfirmed results and untagged children', async () => {
+  const folder: FileLabelResult = { id: 12, libraryId: 42, parentId: 1, type: 'dir', name: '图集' };
+  const tagged: FileLabelResult = { id: 13, libraryId: 42, parentId: 12, type: 'file', name: '已标记', ext: 'jpg' };
+  const child = { ...tagged, id: 14, name: '子项' };
+  vi.mocked(queryFileLabelResults).mockResolvedValue({ entries: [folder, tagged] });
+  vi.mocked(queryFileLabelChildren).mockResolvedValue({ entries: [tagged, child] });
+  const onRemove = vi.fn(async () => [13]);
+  await act(async () => {
+    renderer = create(<FileLabelResults libraryId={42} label={{ id: 32, name: '红色', color: '#FF6566', enabled: 1, sortOrder: 1 }}
+      renderToolbar={controls => controls} onOpen={vi.fn()} onReveal={vi.fn()} onRemove={onRemove} />);
+  });
+  const tree = renderer!.root;
+  await act(async () => resultRow(tree, 12).findByProps({ 'aria-label': '展开 图集' }).props.onClick({ detail: 1 }));
+  act(() => { resultRow(tree, 14).props.onKeyDown({ key: 'a', metaKey: true, preventDefault() {} }); });
+  act(() => resultRow(tree, 14).props.onContextMenu({ clientX: 1, clientY: 1 }));
+  const actions = openMenu.mock.lastCall![1];
+  expect(actions.some(item => item.key === 'locate' || item.key === 'open')).toBe(false);
+  const action = actions.find(item => item.key === 'remove-label')!;
+  expect(action).toMatchObject({ label: '从 2 项移除此标签' });
+  await act(async () => action.onClick());
+  expect(onRemove).toHaveBeenCalledOnce();
+  expect(onRemove).toHaveBeenCalledWith([12, 13]);
+  expect(resultRow(tree, 12).props['aria-selected']).toBe(true);
+  expect(resultRow(tree, 13).props['aria-level']).toBe(2);
+  expect(resultRow(tree, 14).props['aria-level']).toBe(2);
 });
 
 it('applies the opening preference immediately to list, grid, keyboard and context menu actions', async () => {
@@ -263,7 +358,7 @@ it('applies the opening preference immediately to list, grid, keyboard and conte
   expectFolderAndReturn();
   act(() => button('列表').props.onClick());
   const row = () => resultRow(tree, dir.id);
-  act(() => row().findByProps({ className: 'file-label-node' }).props.onClick(click));
+  act(() => row().findByProps({ className: 'result-open' }).props.onDoubleClick());
   expectFolderAndReturn();
   const folderActions = menu(row());
   expect(folderActions.map(item => item.key)).not.toContain('open-raw-folder');
@@ -300,7 +395,7 @@ it('keeps forward history within folders and clears it when returning to the tag
   const crumbs = () => breadcrumbButtons(tree).map(breadcrumbName);
   const current = () => currentBreadcrumbName(tree);
   const click = { detail: 1, stopPropagation() {} };
-  const openFolder = (id: number) => act(async () => row(id).findByProps({ className: 'file-label-node' }).props.onClick(click));
+  const openFolder = (id: number) => act(async () => row(id).findByProps({ className: 'result-open' }).props.onDoubleClick());
   const expand = (folder: FileLabelResult) => act(async () => {
     row(folder.id).findByProps({ 'aria-label': `展开 ${folder.name}` }).props.onClick(click);
   });
@@ -321,7 +416,7 @@ it('keeps forward history within folders and clears it when returning to the tag
   await openFolder(olderChild.id);
   await filter('文档');
   await expand(group);
-  act(() => row(leaf.id).props.onClick());
+  act(() => row(leaf.id).props.onClick({ detail: 1 }));
   expect(row(leaf.id).props['aria-selected']).toBe(true);
 
   await goTo(parent.name);
@@ -387,7 +482,7 @@ it.each([true, false])('confirms the removed entry and only notifies navigation 
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   await act(async () => row(entry.id).findByProps({ 'aria-label': `展开 ${entry.name}` }).props.onClick(click));
   expect(row(nested.id).props['aria-level']).toBe(2);
-  await act(async () => row(nested.id).findByProps({ className: 'file-label-node' }).props.onClick(click));
+  await act(async () => row(nested.id).findByProps({ className: 'result-open' }).props.onDoubleClick());
   expect(currentBreadcrumbName(tree)).toBe(nested.name);
   readBadges.mockClear();
 
@@ -415,7 +510,7 @@ it.each([true, false])('confirms the removed entry and only notifies navigation 
   act(() => renderer!.update(render(true)));
   expect(breadcrumbNavigation(tree)).toBeUndefined();
   expect(search().props.value).toBe('资料');
-  expect(tree.findAll(item => item.type === 'div' && [entry.id, nested.id].includes(item.props['data-file-label-result']))).toHaveLength(0);
+  expect(tree.findAll(item => item.type === 'li' && [entry.id, nested.id].includes(item.props['data-file-label-result']))).toHaveLength(0);
   expect(row(survivor.id).props.tabIndex).toBe(0);
   expect(onNavigate).toHaveBeenCalledTimes(visibleOnRemoval ? 2 : 1);
 });
@@ -609,7 +704,7 @@ it('opens videos from the list, menu or grid double-click and keeps other previe
   });
   const tree = renderer!.root;
   const click = { detail: 1, currentTarget: { focus: vi.fn() }, stopPropagation() {} };
-  act(() => tree.findAllByProps({ className: 'file-label-node' })[0].props.onClick(click));
+  act(() => tree.findAllByProps({ className: 'result-open' })[0].props.onDoubleClick());
   expect(onOpen).toHaveBeenCalledWith(video);
   act(() => tree.find(item => item.type === 'button' && item.props['aria-label'] === '紧凑网格').props.onClick());
   const card = (id: number) => tree.find(item => (item.type === 'div' || item.type === 'button') && item.props['data-file-label-result'] === id);
@@ -624,7 +719,11 @@ it('opens videos from the list, menu or grid double-click and keeps other previe
   act(() => card(video.id).props.onContextMenu({}));
   const open = openMenu.mock.lastCall?.[1].find(item => item.key === 'open');
   act(() => open!.onClick());
-  for (const file of [image, pdf, text, audio]) act(() => card(file.id).props.onClick(click));
+  for (const file of [image, pdf, text, audio]) {
+    act(() => card(file.id).props.onClick(click));
+    expect(card(file.id).props['aria-pressed']).toBe(true);
+    act(() => card(file.id).props.onDoubleClick());
+  }
   expect(onOpen.mock.calls).toEqual([[video], [video], [otherVideo], [video], [image], [pdf], [text], [audio]]);
 });
 
@@ -640,6 +739,11 @@ it('plays a single video from its file ID but keeps the folder identity and the 
       renderToolbar={controls => controls} onOpen={onOpen} onReveal={vi.fn()} onRemove={vi.fn()} />);
   });
   const tree = renderer!.root;
+  for (const folder of [unit, archive, empty]) {
+    expect(resultRow(tree, folder.id).findByProps({ 'data-folder-tone': 'default' })).toBeTruthy();
+  }
+  expect(tree.findAllByProps({ className: 'file-label-video-poster' })).toHaveLength(0);
+  expect(vi.mocked(useArchiveCoverThumbnails).mock.lastCall?.[0].orderedCovers?.size).toBe(0);
   act(() => tree.find(item => item.type === 'button' && item.props['aria-label'] === '紧凑网格').props.onClick());
   const card = (id: number) => tree.find(item => (item.type === 'div' || item.type === 'button') && item.props['data-file-label-result'] === id);
   expect(card(unit.id).findByProps({ 'data-video-preview': 41 })).toBeDefined();
@@ -675,7 +779,7 @@ it('shares layout and bounded desktop zoom across retained tabs and restores the
   );
   const button = (label: string) => renderer!.root.find(item => item.type === 'button' && item.props['aria-label'] === label);
   const size = () => {
-    const grids = renderer!.root.findAll(item => item.type === 'div' && item.props.className?.includes('file-label-results-grid'));
+    const grids = renderer!.root.findAll(item => item.type === 'ul' && item.props.className?.includes('file-label-results-grid'));
     expect(grids).toHaveLength(3);
     const sizes = new Set(grids.map(grid => grid.props.style['--file-label-preview-size']));
     expect(sizes.size).toBe(1);
@@ -765,7 +869,7 @@ it('transfers a multi-selection but clears it when the workspace loses focus', a
   await act(async () => { renderer = create(<FileLabelResults {...props} transfers={source} />); });
   const section = () => activeSection(renderer!.root);
   const switchTo = (name: string) => act(() => section().findByProps({ 'aria-label': name }).props.onClick());
-  act(() => resultRow(renderer!.root, 12).props.onClick());
+  act(() => resultRow(renderer!.root, 12).props.onClick({ detail: 1 }));
   act(() => resultRow(renderer!.root, 14).props.onClick({ shiftKey: true }));
   switchTo('紧凑网格');
   const card = (id: number) => section().find(item => item.type === 'button' && item.props['data-file-label-result'] === id);

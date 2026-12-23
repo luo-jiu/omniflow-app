@@ -14,10 +14,51 @@ interface AudioSpectrumVisualizerProps {
   colors: SpectrumColors;
   enabled: boolean;
   isPlaying: boolean;
+  shape?: 'bars' | 'ring';
   url: string;
 }
 
 const MAX_BAR_COUNT = 140;
+const RING_BANDS = 60;
+// One FFT sweep per semicircle. Offset by half a tick for symmetry at both seams.
+const RING_TICKS = Array.from({ length: RING_BANDS * 2 }, (_, index) => {
+  const angle = (index + 0.5) * Math.PI / RING_BANDS;
+  return {
+    band: Math.min(index, RING_BANDS * 2 - 1 - index),
+    x: Math.sin(angle),
+    y: -Math.cos(angle),
+  };
+});
+
+function drawRing(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  heights: Float32Array,
+  color: string,
+) {
+  const size = Math.min(width, height);
+  const thickness = size * 0.0065;
+  // The canvas spans 116% of the record. Keep both rounded caps outside its rim.
+  const start = size * 0.445 + thickness / 2;
+  const range = size * 0.025 - thickness;
+  const peak = resolveSpectrumBarHeightRatio(1) * height;
+  context.save();
+  context.translate(width / 2, height / 2);
+  context.strokeStyle = color;
+  context.globalAlpha = 0.76;
+  context.lineCap = 'round';
+  context.lineWidth = thickness;
+  context.beginPath();
+  for (const { band, x, y } of RING_TICKS) {
+    // A sub-pixel line with round caps leaves a static dot when the band is silent.
+    const end = start + range * Math.min(1, Math.max(0.01, heights[band] / peak));
+    context.moveTo(start * x, start * y);
+    context.lineTo(end * x, end * y);
+  }
+  context.stroke();
+  context.restore();
+}
 
 function readSmoothedLiveLevel(levels: Float32Array, index: number, count: number): number {
   const at = (offset: number) => levels[Math.min(Math.max(index + offset, 0), count - 1)] || 0;
@@ -41,6 +82,7 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
   colors,
   enabled,
   isPlaying,
+  shape = 'bars',
   url,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -48,6 +90,10 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
   const displayedHeightsRef = useRef(new Float32Array(MAX_BAR_COUNT * 0.8));
   const liveLevelsRef = useRef(new Float32Array(MAX_BAR_COUNT * 0.8));
   isPlayingRef.current = isPlaying;
+
+  useEffect(() => {
+    displayedHeightsRef.current.fill(0);
+  }, [shape, url]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -58,15 +104,16 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
     const displayedHeights = displayedHeightsRef.current;
     let canvasCssWidth = Math.max(canvas.clientWidth, 1);
     let canvasCssHeight = Math.max(canvas.clientHeight, 1);
-    let frameId = 0;
+    let frameId: number | null = null;
     const resizeObserver = new ResizeObserver(([entry]) => {
       if (!entry) return;
       canvasCssWidth = Math.max(entry.contentRect.width, 1);
       canvasCssHeight = Math.max(entry.contentRect.height, 1);
+      if (shape === 'ring' && frameId === null) render();
     });
-    resizeObserver.observe(canvas);
 
     const render = () => {
+      frameId = null;
       const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.max(Math.floor(canvasCssWidth * pixelRatio), 1);
       const height = Math.max(Math.floor(canvasCssHeight * pixelRatio), 1);
@@ -78,6 +125,7 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
       context.clearRect(0, 0, width, height);
       if (!enabled) {
         displayedHeights.fill(0);
+        if (shape === 'ring') drawRing(context, width, height, displayedHeights, colors.primary);
         return;
       }
 
@@ -87,18 +135,8 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
         Math.max(40, Math.floor(canvasCssWidth / 7)),
       );
       const barCount = availableBarCount - (availableBarCount % 5);
-      const sourceBarCount = (barCount * 4) / 5;
+      const sourceBarCount = shape === 'ring' ? RING_BANDS : (barCount * 4) / 5;
       clearUnusedSpectrumHeights(displayedHeights, sourceBarCount);
-      const gap = Math.round(Math.max(
-        2 * pixelRatio,
-        Math.min(4 * pixelRatio, width / barCount / 2),
-      ));
-      const barWidth = Math.max(
-        Math.floor((width - gap * (barCount - 1)) / barCount),
-        Math.round(pixelRatio),
-      );
-      const spectrumWidth = barWidth * barCount + gap * (barCount - 1);
-      const spectrumStartX = Math.floor((width - spectrumWidth) / 2);
       const minimumHeight = 1.5 * pixelRatio;
       let hasVisibleBar = false;
       const hasLiveSpectrum = isPlayingRef.current
@@ -123,6 +161,24 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
         hasVisibleBar ||= displayedHeight > 0;
       }
 
+      if (isPlayingRef.current || hasVisibleBar) {
+        frameId = window.requestAnimationFrame(render);
+      }
+      if (shape === 'ring') {
+        drawRing(context, width, height, displayedHeights, colors.primary);
+        return;
+      }
+
+      const gap = Math.round(Math.max(
+        2 * pixelRatio,
+        Math.min(4 * pixelRatio, width / barCount / 2),
+      ));
+      const barWidth = Math.max(
+        Math.floor((width - gap * (barCount - 1)) / barCount),
+        Math.round(pixelRatio),
+      );
+      const spectrumWidth = barWidth * barCount + gap * (barCount - 1);
+      const spectrumStartX = Math.floor((width - spectrumWidth) / 2);
       context.globalCompositeOperation = 'source-over';
       for (let sourceIndex = 0; sourceIndex < sourceBarCount; sourceIndex += 1) {
         const mirroredBar = resolveMirroredSpectrumBar(sourceIndex, sourceBarCount, barCount);
@@ -152,20 +208,18 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
 
       context.globalAlpha = 1;
       context.globalCompositeOperation = 'source-over';
-      if (isPlayingRef.current || hasVisibleBar) {
-        frameId = window.requestAnimationFrame(render);
-      }
     };
 
     render();
+    resizeObserver.observe(canvas);
     return () => {
       resizeObserver.disconnect();
-      window.cancelAnimationFrame(frameId);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
-  }, [colors, enabled, isPlaying, url]);
+  }, [colors, enabled, isPlaying, shape, url]);
 
   return (
-    <AudioSpectrumVisualizerWrapper data-playing={enabled && isPlaying ? 'true' : 'false'}>
+    <AudioSpectrumVisualizerWrapper data-shape={shape} data-playing={enabled && isPlaying ? 'true' : 'false'}>
       <canvas ref={canvasRef} role="img" aria-label="实时音频频谱" />
     </AudioSpectrumVisualizerWrapper>
   );

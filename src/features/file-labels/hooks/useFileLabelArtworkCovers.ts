@@ -11,26 +11,25 @@ interface FileLabelArtworkOptions {
   active: boolean;
   retainPreviews: boolean;
   nodes?: readonly FileLabelResult[];
-  recent: boolean;
   cards: readonly { coverNodeId?: number | null }[];
   variant: 'grid' | 'cover';
 }
 
-export function useFileLabelArtworkCovers({ nodes, recent, ...options }: FileLabelArtworkOptions) {
+export function useFileLabelArtworkCovers({ nodes, ...options }: FileLabelArtworkOptions) {
   const candidates = useMemo(() => {
     const covers = new Map<number, readonly number[]>();
     for (const node of nodes ?? []) {
       let ids = node.coverNodeIds;
-      if (node.type === 'dir' && node.builtInType === 'VIDEO' && (recent || node.archiveMode !== 1)) {
+      if (node.type === 'dir' && node.builtInType === 'VIDEO') {
         // An empty preview list is authoritative. Only older servers need a legacy cover.
         ids = node.previewCoverNodeIds ?? (node.previewVideoNodeId ? [] : ids?.slice(0, 1));
       }
       if (ids?.length) covers.set(node.id, ids);
     }
     return covers;
-  }, [nodes, recent]);
+  }, [nodes]);
   const thumbnails = useArchiveCoverThumbnails({
-    ...options, orderedCovers: candidates, allowOriginalFallback: false, onlyRenderNearby: true,
+    ...options, orderedCovers: candidates, allowOriginalFallback: false, onlyRenderNearby: options.variant === 'grid',
   });
 
   return {

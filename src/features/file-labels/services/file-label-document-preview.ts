@@ -41,16 +41,16 @@ function supportsTextThumbnail(node: FileLabelResult, ext: string, mime?: string
 }
 
 function previewFormat(node: FileLabelResult) {
-  if (node.type !== 'file' || node.fileSize === 0) return null;
+  if (node.type !== 'file') return null;
   const ext = normalizeFileExtension(node.ext || /\.([^./]+)$/.exec(node.name)?.[1]);
   // Skip common secret files before any MIME-based dispatch or link request.
   if (ext === 'env' || /^(?:\.env|id_(?:rsa|dsa|ecdsa|ed25519)$)/i.test(node.name.trim())) return null;
   const mime = node.mimeType?.split(';', 1)[0].trim().toLowerCase();
   if (ext === 'pdf' || mime === 'application/pdf') {
-    return node.fileSize === undefined || node.fileSize <= MAX_PDF_BYTES ? 'pdf' : null;
+    return node.fileSize === undefined || (node.fileSize > 0 && node.fileSize <= MAX_PDF_BYTES) ? 'pdf' : null;
   }
   if (ext === 'xlsx' || mime === XLSX_MIME_TYPE) {
-    return node.fileSize === undefined || node.fileSize <= MAX_XLSX_BYTES ? 'xlsx' : null;
+    return node.fileSize === undefined || (node.fileSize > 0 && node.fileSize <= MAX_XLSX_BYTES) ? 'xlsx' : null;
   }
   if (ext === 'csv' || mime === 'text/csv') return 'csv';
   if (ext === 'tsv' || mime === 'text/tab-separated-values') return 'tsv';
@@ -62,6 +62,17 @@ function previewFormat(node: FileLabelResult) {
 export function isFileLabelDocumentPreviewSupported(node: FileLabelResult, includeWorkbook = true) {
   const format = previewFormat(node);
   return format !== null && (includeWorkbook || format !== 'xlsx');
+}
+
+function blankPage(format: ReturnType<typeof previewFormat>): FileLabelDocumentPreview | null {
+  if (format === 'text' || format === 'html') return { kind: 'text', lines: [] };
+  if (format === 'csv' || format === 'tsv') return { kind: 'table', rows: [] };
+  return null;
+}
+
+export function resolveDocumentPreview(node: FileLabelResult, previews: ReadonlyMap<number, FileLabelDocumentPreview>) {
+  // An empty document can be painted immediately, even before viewport observation.
+  return node.fileSize === 0 ? blankPage(previewFormat(node)) : previews.get(node.id);
 }
 
 function clip(text: string, length: number) {
@@ -125,6 +136,7 @@ export async function loadFileLabelDocumentPreview(
 ): Promise<FileLabelDocumentPreview | null> {
   const format = previewFormat(node);
   if (!format || signal?.aborted || node.libraryId !== libraryId || !Number.isSafeInteger(node.id) || node.id <= 0) return null;
+  if (node.fileSize === 0) return blankPage(format);
   const link = await getFileLink(node.id, libraryId);
   if (!isCurrent()) return null;
   const url = new URL(link);
@@ -143,8 +155,10 @@ export async function loadFileLabelDocumentPreview(
     maxBytes,
     timeoutMs: 6000,
   });
-  if (!isCurrent() || (response.status !== 200 && response.status !== 206)
-    || !response.base64 || response.base64.length > Math.ceil(maxBytes / 3) * 4) return null;
+  if (!isCurrent() || (response.status !== 200 && response.status !== 206)) return null;
+  if (node.fileSize === undefined && response.status === 200 && !response.truncated
+    && response.receivedBytes === 0 && response.base64 === '') return blankPage(format);
+  if (!response.base64 || response.base64.length > Math.ceil(maxBytes / 3) * 4) return null;
   if (format === 'pdf' && (response.status !== 200 || response.truncated)) return null;
   const decoded = atob(response.base64);
   if (decoded.length > maxBytes) return null;
@@ -177,6 +191,7 @@ export async function loadFileLabelDocumentPreview(
     return code < 32 && code !== 9 && code !== 10;
   })) return null;
 
+  if (!partial && !text.trim()) return blankPage(format);
   if (format === 'html') {
     const { renderHtmlThumbnail } = await import('./render-html-thumbnail');
     if (!isCurrent() || signal?.aborted) return null;

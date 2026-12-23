@@ -7,6 +7,8 @@ import {
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
 
+export const AUDIO_LINK_EXPIRY_MINUTES = 120;
+
 export interface AudioArchiveChildNode {
   id: number;
   name?: string;
@@ -21,6 +23,10 @@ export interface AudioArchiveCard {
   id: number;
   mediaNodeId: number;
   title: string;
+  sourceTitle?: string;
+  mediaFileName?: string;
+  artist?: string;
+  album?: string;
   sortOrder: number;
   coverNodeId: number | null;
   coverUrl: string | null;
@@ -45,15 +51,13 @@ export const AUDIO_ARCHIVE_EMPTY_SIDECARS: AudioArchiveSidecarIndex = {
   subtitlesByName: new Map(),
 };
 
-export const UNKNOWN_AUDIO_ARTIST = '未知艺术家';
-
 export function filterAudioArchiveRows(cards: AudioArchiveCard[], query: string, album: string) {
   const term = query.trim().normalize('NFKC').toLowerCase();
   const includesTerm = (value: string) => value.normalize('NFKC').toLowerCase().includes(term);
-  const matchesAlbumOrArtist = !term || includesTerm(album) || includesTerm(UNKNOWN_AUDIO_ARTIST);
+  const matchesAlbum = !term || includesTerm(album);
   return cards
     .map((card, index) => ({ card, index }))
-    .filter(({ card }) => matchesAlbumOrArtist || includesTerm(card.title));
+    .filter(({ card }) => matchesAlbum || [card.title, card.artist, card.album, card.sourceTitle].some(field => field && includesTerm(field)));
 }
 
 function normalizeAudioArchiveExtension(ext?: string): string {
@@ -123,6 +127,7 @@ export function buildSingleAudioFolderContent({
     card: {
       id: folderNodeId,
       mediaNodeId: mediaNode.id,
+      mediaFileName: mediaNode.name,
       title: String(title || '').trim() || '音乐',
       sortOrder: 0,
       coverNodeId: coverNode?.id ?? null,

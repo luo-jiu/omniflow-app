@@ -1,12 +1,18 @@
 export interface SpectrumColors {
   primary: string;
   mirrored: string;
+  /** A distinct cover hue for the background, never the mirrored frequency layer. */
+  secondary?: string;
 }
 
 interface HslColor {
   hue: number;
   lightness: number;
   saturation: number;
+}
+
+interface CoverColor extends HslColor {
+  secondary?: string;
 }
 
 interface ColorBucket {
@@ -23,7 +29,7 @@ const HUE_BUCKET_COUNT = 24;
 const HUE_BUCKET_WIDTH = 360 / HUE_BUCKET_COUNT;
 const LIGHT_THEME_BACKGROUND: [number, number, number] = [248, 248, 248];
 const DARK_THEME_BACKGROUND: [number, number, number] = [18, 18, 18];
-const dominantColorCache = new Map<string, HslColor | null>();
+const dominantColorCache = new Map<string, CoverColor | null>();
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
@@ -141,7 +147,7 @@ export function resolveDefaultSpectrumColors(accent: string): SpectrumColors {
   };
 }
 
-function resolveSpectrumColorsFromHsl(color: HslColor, theme: string): SpectrumColors {
+function resolveSpectrumColorsFromHsl(color: CoverColor, theme: string): SpectrumColors {
   const dark = theme === 'dark';
   const primarySaturation = clamp(color.saturation * 1.06, 0.6, 0.9);
   const mirroredSaturation = clamp(color.saturation * 0.92, 0.48, 0.8);
@@ -161,12 +167,13 @@ function resolveSpectrumColorsFromHsl(color: HslColor, theme: string): SpectrumC
   return {
     primary: hslToHex(primary),
     mirrored: hslToHex(mirrored),
+    secondary: color.secondary,
   };
 }
 
 export function extractDominantSpectrumColor(
   pixels: Uint8ClampedArray,
-): HslColor | null {
+): CoverColor | null {
   const buckets = new Array<ColorBucket | null>(HUE_BUCKET_COUNT).fill(null);
 
   for (let index = 0; index + 3 < pixels.length; index += 4) {
@@ -213,11 +220,21 @@ export function extractDominantSpectrumColor(
     }), { red: 0, green: 0, blue: 0, weight: 0 });
   if (dominant.weight <= 0) return null;
 
-  return rgbToHsl(
+  const color: CoverColor = rgbToHsl(
     dominant.red / dominant.weight,
     dominant.green / dominant.weight,
     dominant.blue / dominant.weight,
   );
+  // Reuse the same sample. Ignore nearby hues and tiny logos on otherwise monochrome covers.
+  let best = dominantScore * 0.08;
+  buckets.forEach((bucket, index) => {
+    const distance = Math.abs(index - dominantIndex);
+    if (!bucket || Math.min(distance, HUE_BUCKET_COUNT - distance) < 4 || bucket.weight <= best) return;
+    best = bucket.weight;
+    const other = rgbToHsl(bucket.red / best, bucket.green / best, bucket.blue / best);
+    color.secondary = hslToHex({ ...other, lightness: 0.6, saturation: clamp(other.saturation, 0.38, 0.74) });
+  });
+  return color;
 }
 
 export function resolveSpectrumColorsFromPixels(
@@ -253,7 +270,7 @@ function throwIfAborted(signal?: AbortSignal) {
 async function readDominantCoverColor(
   coverUrl: string,
   signal?: AbortSignal,
-): Promise<HslColor | null> {
+): Promise<CoverColor | null> {
   const response = await window.electronAPI.fetchBinary(coverUrl, {
     method: 'GET',
     maxBytes: MAX_COVER_BYTES,
@@ -287,7 +304,7 @@ async function readDominantCoverColor(
 async function loadDominantCoverColor(
   coverUrl: string,
   signal?: AbortSignal,
-): Promise<HslColor | null> {
+): Promise<CoverColor | null> {
   if (dominantColorCache.has(coverUrl)) {
     return dominantColorCache.get(coverUrl) ?? null;
   }

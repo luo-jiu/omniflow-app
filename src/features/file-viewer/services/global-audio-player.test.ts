@@ -120,6 +120,7 @@ describe('GlobalAudioPlayer playback attempts', () => {
     const player = new GlobalAudioPlayer(audio as unknown as HTMLAudioElement);
     const tracks = [11, 12, 13].map(nodeId => ({
       nodeId, cardNodeId: nodeId + 20, title: String(nodeId), coverNodeId: null, thumbnailUrl: null,
+      artist: nodeId === 12 ? 'Second artist' : undefined, album: nodeId === 12 ? 'Second album' : undefined,
     }));
     const source = { type: 'file', name: 'song', ext: 'lrc', id: 51 };
     vi.mocked(getChildrenByNodeId).mockResolvedValueOnce([source])
@@ -149,6 +150,7 @@ describe('GlobalAudioPlayer playback attempts', () => {
     mediaRegistry.seek('audio:active', 0.1);
     expect(current()).toMatchObject({ isPlaying: false, lyricLine: 'One' });
     await mediaRegistry.nextTrack('audio:active');
+    expect(current()).toMatchObject({ artist: 'Second artist', album: 'Second album' });
     expect(current().lyricLine).toBeUndefined();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     await mediaRegistry.nextTrack('audio:active');
@@ -156,6 +158,8 @@ describe('GlobalAudioPlayer playback attempts', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(vi.mocked(getChildrenByNodeId).mock.calls).toEqual([[31, 3], [32, 3], [33, 3]]);
     expect(current().title).toBe('13');
+    expect(current().artist).toBeUndefined();
+    expect(current().album).toBeUndefined();
     expect(current().lyricLine).toBeUndefined();
     player.releaseForTab('tab');
     expect(mediaRegistry.getEntries()).toEqual([]);

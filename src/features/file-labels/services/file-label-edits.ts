@@ -76,6 +76,21 @@ export async function applyFileLabelChanges(
     });
     return addTagIds.length || removeTagIds.length ? [{ nodeId, addTagIds, removeTagIds }] : [];
   });
+  return applyFileLabelDeltas(libraryId, changes, isCurrent);
+}
+
+// Label results already identify direct bindings, even when their badges are offscreen.
+export function removeFileLabelFromNodes(
+  libraryId: number,
+  nodeIds: readonly number[],
+  tagId: number,
+  isCurrent: () => boolean,
+) {
+  const changes = [...new Set(nodeIds)].map(nodeId => ({ nodeId, addTagIds: [], removeTagIds: [tagId] }));
+  return applyFileLabelDeltas(libraryId, changes, isCurrent);
+}
+
+async function applyFileLabelDeltas(libraryId: number, changes: FileLabelDelta[], isCurrent: () => boolean) {
   const updated: number[] = [];
   const unresolved: FileLabelDelta[] = [];
   for (let offset = 0; offset < changes.length && isCurrent(); offset += PATCH_CONCURRENCY) {

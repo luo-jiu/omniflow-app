@@ -16,10 +16,9 @@ export function isFileListThumbnailSupported(node: FileLabelResult) {
     || IMAGE_TYPES.has(node.mimeType?.split(';')[0].toLowerCase() ?? ''));
 }
 
-export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryId, accountScope, folderNodeId,
-  reloadToken, active, retainPreviews, layout, recent = false }: {
+export function useFileListPreviews({ nodes, viewportRef, libraryId, accountScope, folderNodeId,
+  reloadToken, active, retainPreviews, layout }: {
   nodes: readonly FileLabelResult[];
-  artworkNodes?: readonly FileLabelResult[];
   viewportRef: RefObject<HTMLElement>;
   libraryId: number;
   accountScope: string | null;
@@ -28,12 +27,9 @@ export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryI
   active: boolean;
   retainPreviews: boolean;
   layout: 'grid' | 'list';
-  recent?: boolean;
 }) {
   const [visibleIds, setVisibleIds] = useState(EMPTY_IDS);
-  // Recent rows show the same paper previews as the grid, with smaller cover images.
-  const documents = useMemo(() => nodes.filter(node =>
-    isFileLabelDocumentPreviewSupported(node, recent || layout === 'grid')), [nodes, recent, layout]);
+  const documents = useMemo(() => nodes.filter(node => node.fileSize !== 0 && isFileLabelDocumentPreviewSupported(node)), [nodes]);
   const observeDocuments = active && documents.length > 0;
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -48,7 +44,7 @@ export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryI
   const cards = useMemo(() => nodes.filter(isFileListThumbnailSupported).map(node => ({ coverNodeId: node.id })), [nodes]);
   const covers = useFileLabelArtworkCovers({
     viewportRef, libraryId, accountScope, folderNodeId, reloadToken, active, retainPreviews,
-    cards, nodes: artworkNodes, recent, variant: layout === 'grid' ? 'cover' : 'grid',
+    cards, nodes, variant: layout === 'grid' ? 'cover' : 'grid',
   });
   const videoSources = useFileLabelVideoSources(libraryId, active, reloadToken, retainPreviews);
   function getPreviewAttributes(node: FileLabelResult) {
@@ -60,6 +56,6 @@ export function useFileListPreviews({ nodes, artworkNodes, viewportRef, libraryI
   }
   return {
     ...covers, documentPreviews, videoSources, getPreviewAttributes,
-    active, retainPreviews, reloadToken, videoPosterFallback: recent,
+    active, retainPreviews, reloadToken,
   };
 }

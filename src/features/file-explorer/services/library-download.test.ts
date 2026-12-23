@@ -42,6 +42,25 @@ describe('library downloads', () => {
     expect(vi.mocked(getFileLink).mock.calls).toEqual([[13, 3], [15, 3]]);
   });
 
+  it.each(['parent first', 'child first'])('saves overlapping selections once under the outermost folder (%s)', async order => {
+    vi.mocked(getAllDescendantsByNodeId).mockImplementation(async id => id === book.id ? [book, chapter, page] : [chapter, page]);
+    const song = { id: 16, type: 'file' as const, name: 'song.flac' };
+    const nested = [book, chapter, { ...page, name: '01.png' }];
+    const selection = [...(order === 'parent first' ? nested : nested.reverse()), song, song];
+    await expect(downloadLibraryNodes(3, selection, current)).resolves.toEqual(['卷一', 'song.flac']);
+    expect(pickDownloadDirectoryFromDesktop).toHaveBeenCalledOnce();
+    expect(vi.mocked(ensureDesktopDirectory).mock.calls).toEqual([['/out', '卷一'], ['/out', '卷一/第一话']]);
+    expect(destinations()).toEqual(['卷一/第一话/01.png', 'song.flac']);
+    expect(vi.mocked(getFileLink).mock.calls).toEqual([[13, 3], [16, 3]]);
+  });
+
+  it('checks archive policy for each source before merging duplicate selections', async () => {
+    vi.mocked(getAllDescendantsByNodeId).mockResolvedValue([{ ...book, archiveMode: 1 }]);
+    await expect(downloadLibraryNodes(3, [{ ...book, source: 'directory-tree' }, book], current))
+      .rejects.toThrow(ArchiveDownloadBlocked);
+    expect(ensureDesktopDirectory).not.toHaveBeenCalled();
+  });
+
   it.each(['AUDIO', 'VIDEO', 'COMIC', 'ASMR', 'GALLERY'])('preflights a nested %s archive before any write', async builtInType => {
     vi.mocked(getAllDescendantsByNodeId).mockResolvedValue([book, { ...chapter, builtInType, archiveMode: 1 }, page]);
     await expect(downloadLibraryNodes(3, [{ id: 16, type: 'file', name: 'song.flac' }, book], current))

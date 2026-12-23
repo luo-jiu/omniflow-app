@@ -2,6 +2,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { batchGetFileLinks } from '@/features/file-explorer/services/file.api';
 import { useFileLabelVideoSources } from '../hooks/useFileLabelVideoSources';
+import type { VideoPosterVariant } from '../services/capture-video-poster';
 import { FileLabelVideoPoster } from './FileLabelVideoPoster';
 
 vi.mock('@/features/file-explorer/services/file.api', () => ({ batchGetFileLinks: vi.fn() }));
@@ -28,12 +29,13 @@ const stills: ReturnType<typeof makeCanvas>[] = [];
 const observed = new Set<HTMLElement>();
 let notify: (visible: boolean, targets?: HTMLElement[]) => void;
 let renderer: ReactTestRenderer;
-function List({ ids, updatedAt, revision = 0, visible = true, retainPreviews = visible }: {
+function List({ ids, updatedAt, revision = 0, visible = true, retainPreviews = visible, variant }: {
   ids: number[]; updatedAt?: string; revision?: number; visible?: boolean; retainPreviews?: boolean;
+  variant?: VideoPosterVariant;
 }) {
   const sources = useFileLabelVideoSources(8, visible, revision, retainPreviews);
   return <>{ids.map((id, index) => <FileLabelVideoPoster key={`${index}:${id}`} nodeId={id} updatedAt={updatedAt} sources={sources}
-    fallback={<i>video icon</i>} />)}</>;
+    variant={variant} fallback={<i>video icon</i>} />)}</>;
 }
 function render(ids: number[], updatedAt?: string) {
   act(() => {
@@ -98,16 +100,47 @@ it('captures a small still after seeking, releases the decoder and reuses the st
   expect(video.load).toHaveBeenCalledOnce();
   expect(video.onseeked).toBeNull();
 
+  const canvas = renderer.root.findByType('canvas');
   act(() => notify(false));
-  expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
+  expect(renderer.root.findByType('canvas')).toBe(canvas);
   act(() => notify(true));
-  expect(renderer.root.findAllByType('canvas')).toHaveLength(1);
+  expect(renderer.root.findByType('canvas')).toBe(canvas);
   expect(videos).toHaveLength(1);
   expect(batchGetFileLinks).toHaveBeenCalledOnce();
 
   act(() => renderer.update(<List ids={[1]} updatedAt="v2" />));
   expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
   await act(async () => notify(true));
+  expect(videos).toHaveLength(2);
+});
+
+it.each([
+  { width: 1920, height: 1080, x: 420, y: 0, side: 1080, edge: 256 },
+  { width: 1080, height: 1920, x: 0, y: 420, side: 1080, edge: 256 },
+  { width: 200, height: 120, x: 40, y: 0, side: 120, edge: 120 },
+])('captures a centered case cover from the original $width × $height frame independently of the list', async ({
+  width, height, x, y, side, edge,
+}) => {
+  render([1], 'v1');
+  await act(async () => notify(true));
+  act(() => videos[0].onloadeddata?.());
+  expect(renderer.root.findByType('canvas').props.width).toBe(40);
+
+  act(() => renderer.update(<List ids={[1]} updatedAt="v1" variant="case" />));
+  expect(renderer.root.findAllByType('canvas')).toHaveLength(0);
+  await act(async () => notify(true));
+  const video = Object.assign(videos[1], { videoWidth: width, videoHeight: height });
+  act(() => video.onloadeddata?.());
+  expect(stills[1].getContext().drawImage).toHaveBeenCalledWith(video, x, y, side, side, 0, 0, edge, edge);
+  const cover = renderer.root.findByType('canvas');
+  expect(cover.props).toMatchObject({ width: edge, height: edge });
+  act(() => notify(false));
+  act(() => notify(true));
+  expect(renderer.root.findByType('canvas')).toBe(cover);
+
+  act(() => renderer.update(<List ids={[1]} updatedAt="v1" />));
+  await act(async () => notify(true));
+  expect(renderer.root.findByType('canvas').props).toMatchObject({ width: 40, height: 23 });
   expect(videos).toHaveLength(2);
 });
 

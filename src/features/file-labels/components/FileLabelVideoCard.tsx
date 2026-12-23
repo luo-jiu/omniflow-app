@@ -11,6 +11,11 @@ import { PreviewSlot, ResultCard } from './file-label-results.styles';
 // The largest grid preview is 192 CSS pixels wide. Allow a 2× still.
 const MAX_POSTER_EDGE = 384;
 
+function posterEdge(element: HTMLElement) {
+  const displayEdge = Math.max(element.clientWidth, element.clientHeight);
+  return Math.min(MAX_POSTER_EDGE, Math.round((displayEdge || MAX_POSTER_EDGE) * (window.devicePixelRatio || 1)));
+}
+
 function seekPreview(element: HTMLVideoElement | null, time: number) {
   if (!element || element.currentTime === time) return;
   try { element.currentTime = time; } catch { /* Keep the available frame for non-seekable media. */ }
@@ -114,6 +119,7 @@ export function FileVideoPreview({
   const video = useRef<HTMLVideoElement | null>(null);
   const poster = useRef<HTMLCanvasElement>(null);
   const posterTime = useRef(0);
+  const capturedEdge = useRef(0);
   const [hasPoster, setHasPoster] = useState(false);
   const [source, setSource] = useState<VideoSourceUpdate>({ visible: false });
   const [hasFrame, setHasFrame] = useState(false);
@@ -145,11 +151,11 @@ export function FileVideoPreview({
       if (!update.visible || update.failed) {
         setMode('cover');
         setHasFrame(false);
-        setHasPoster(false);
       }
+      if (!update.visible) setHasPoster(!!update.poster);
       setSource(update);
-    });
-  }, [sources, nodeId]);
+    }, { gridPoster: retainPreviews ? poster : undefined });
+  }, [sources, nodeId, retainPreviews]);
   useLayoutEffect(() => {
     if (!retainPreviews && !sources) setHasPoster(false);
   }, [retainPreviews, sources]);
@@ -158,8 +164,7 @@ export function FileVideoPreview({
   const capturePoster = useCallback((element: HTMLVideoElement, resizing = false) => {
     const canvas = poster.current;
     if (mode !== 'cover' || element !== video.current || !canvas || element.seeking || !element.videoWidth || !element.videoHeight) return;
-    const displayEdge = Math.max(element.clientWidth, element.clientHeight);
-    const maxEdge = Math.min(MAX_POSTER_EDGE, (displayEdge || MAX_POSTER_EDGE) * (window.devicePixelRatio || 1));
+    const maxEdge = posterEdge(element);
     const scale = Math.min(1, maxEdge / Math.max(element.videoWidth, element.videoHeight));
     const width = Math.max(1, Math.round(element.videoWidth * scale));
     const height = Math.max(1, Math.round(element.videoHeight * scale));
@@ -177,6 +182,7 @@ export function FileVideoPreview({
       context.imageSmoothingQuality = 'high';
       context.drawImage(element, 0, 0, canvas.width, canvas.height);
       posterTime.current = element.currentTime;
+      capturedEdge.current = maxEdge;
       setHasPoster(true);
     } catch {
       canvas.width = canvas.height = 0;
@@ -194,14 +200,21 @@ export function FileVideoPreview({
     capturePoster(element);
   }
 
-  // A zoom change can enlarge the cover. Reuse its decoded video.
+  // A retained still may be all that remains after scrolling. Only decode again if it grew.
   useLayoutEffect(() => {
-    const element = video.current;
-    if (!element || !hasFrame || !hasPoster || mode !== 'cover' || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => capturePoster(element, true));
+    const element = video.current ?? poster.current;
+    if (!element || !sources || !source.visible || source.failed || !hasPoster || mode !== 'cover'
+      || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (video.current) {
+        if (hasFrame) capturePoster(video.current, true);
+      } else if (card.current && posterEdge(element) > capturedEdge.current) {
+        sources.requestFrame(card.current, 'resize');
+      }
+    });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [url, hasFrame, hasPoster, mode, capturePoster]);
+  }, [url, hasFrame, hasPoster, mode, capturePoster, sources, source.visible, source.failed]);
 
   useLayoutEffect(() => {
     if (!wantPlay || !sources) return;
@@ -218,7 +231,7 @@ export function FileVideoPreview({
   useLayoutEffect(() => {
     if (!sources || !source.visible || !source.failed) return;
     const retry = () => {
-      if (card.current) sources.requestPlay(card.current, true);
+      if (card.current) sources.requestFrame(card.current, 'retry');
     };
     window.addEventListener('online', retry);
     window.addEventListener('focus', retry);
@@ -229,19 +242,19 @@ export function FileVideoPreview({
   }, [sources, source.visible, source.failed]);
   const action = source.failed ? t('archive.video.retryPreview', { name })
     : t(wantPlay ? 'archive.video.pausePreview' : 'archive.video.playPreview', { name });
-  const showPoster = hasPoster && mode === 'cover';
+  const showPoster = hasPoster && (mode === 'cover' || !hasFrame);
   const framed = hasFrame || showPoster;
   return <PreviewSlot ref={card} data-video-preview={nodeId}>
     {!framed && fallback}
-    <VideoFrame data-has-frame={hasFrame} className={framed ? 'file-label-thumbnail' : undefined}
+    <VideoFrame data-has-frame={framed} className={framed ? 'file-label-thumbnail' : undefined}
       style={framed ? { aspectRatio, width: `min(var(--file-media-width), var(--file-media-height) * ${aspectRatio})` } : undefined}>
       {(url || (retainPreviews && hasPoster)) && <canvas ref={poster} width={0} height={0} aria-hidden="true"
         style={{ visibility: showPoster ? 'visible' : 'hidden' }} />}
       {url && <video ref={attachVideo} src={url} muted playsInline preload="metadata" disablePictureInPicture
         aria-hidden="true" style={{ opacity: hasFrame && !showPoster ? 1 : 0 }} onLoadedMetadata={event => {
           const element = event.currentTarget;
-          if (Number.isFinite(element.duration) && element.duration > 0) {
-            seekPreview(element, Math.min(videoFrameSampleTimes[0], element.duration / 2));
+          if (mode === 'cover' && Number.isFinite(element.duration) && element.duration > 0) {
+            seekPreview(element, hasPoster ? posterTime.current : Math.min(videoFrameSampleTimes[0], element.duration / 2));
           }
         }}
         onLoadedData={event => handleFrame(event.currentTarget)}
@@ -256,10 +269,9 @@ export function FileVideoPreview({
           sources.frameSettled(card.current);
           setMode('cover');
           setHasFrame(false);
-          setHasPoster(false);
           setSource({ visible: true, failed: true });
         }} />}
-      {(source.failed || hasFrame) && <button
+      {sources && source.visible && (source.failed || framed) && <button
         type="button"
         className="inline-video-control"
         aria-label={action}
@@ -270,7 +282,8 @@ export function FileVideoPreview({
           event.stopPropagation();
           if (event.detail > 1 || !sources || !card.current) return;
           event.currentTarget.focus({ preventScroll: true });
-          if (source.failed) { sources.requestPlay(card.current, true); return; }
+          if (source.failed) { sources.requestFrame(card.current, 'retry'); return; }
+          if (!url && !wantPlay) sources.requestFrame(card.current, 'play');
           if (mode === 'cover') seekPreview(video.current, 0);
           setMode(wantPlay ? 'paused' : 'playing');
         }}

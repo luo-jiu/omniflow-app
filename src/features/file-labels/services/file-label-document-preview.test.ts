@@ -58,6 +58,35 @@ it('skips binary and specialty formats and abandons a signed request when its ca
   expect(await loadFileLabelDocumentPreview(documentNode, 42, isCurrent)).toBeNull();
 });
 
+it('uses blank pages for empty text documents and tables without requesting a file link', async () => {
+  for (const ext of ['c', 'html', 'tsx', 'ts', 'go', 'css', 'js', 'md', 'txt']) {
+    const node = { ...documentNode, ext, fileSize: 0 };
+    expect(isFileLabelDocumentPreviewSupported(node), ext).toBe(true);
+    expect(await loadFileLabelDocumentPreview(node, 42, isCurrent), ext).toEqual({ kind: 'text', lines: [] });
+  }
+  for (const ext of ['csv', 'tsv']) {
+    expect(await loadFileLabelDocumentPreview({ ...documentNode, ext, fileSize: 0 }, 42, isCurrent))
+      .toEqual({ kind: 'table', rows: [] });
+  }
+  for (const ext of ['pdf', 'xlsx', 'zip', 'env', 'mp4']) {
+    expect(await loadFileLabelDocumentPreview({ ...documentNode, ext, fileSize: 0 }, 42, isCurrent), ext).toBeNull();
+  }
+  expect(mocks.getFileLink).not.toHaveBeenCalled();
+  expect(mocks.fetchBinary).not.toHaveBeenCalled();
+});
+
+it('distinguishes a complete blank document from a blank prefix or failed read', async () => {
+  respond(' \r\n\t');
+  expect(await loadFileLabelDocumentPreview(documentNode, 42, isCurrent)).toEqual({ kind: 'text', lines: [] });
+  respond('  ', true);
+  expect(await loadFileLabelDocumentPreview(documentNode, 42, isCurrent)).toBeNull();
+  const empty = { status: 200, receivedBytes: 0, base64: '', truncated: false };
+  mocks.fetchBinary.mockResolvedValueOnce(empty).mockResolvedValueOnce(empty).mockResolvedValueOnce({ ...empty, status: 404 });
+  expect(await loadFileLabelDocumentPreview(documentNode, 42, isCurrent)).toEqual({ kind: 'text', lines: [] });
+  expect(await loadFileLabelDocumentPreview({ ...documentNode, fileSize: 128 }, 42, isCurrent)).toBeNull();
+  expect(await loadFileLabelDocumentPreview(documentNode, 42, isCurrent)).toBeNull();
+});
+
 it('limits the thumbnail to 22 text lines of 96 characters or 16 table rows', async () => {
   const line = 'a'.repeat(98);
   respond(Array(24).fill(line).join('\n'));

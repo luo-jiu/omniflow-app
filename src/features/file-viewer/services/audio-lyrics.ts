@@ -1,13 +1,16 @@
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import { getChildrenByNodeId } from '@/features/file-explorer/services/file.api';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { orderedLibrarySubtitles, readLibrarySubtitle } from '../timed-text/library-subtitle';
-import { parseTimedText, type TimedTextCue } from '../timed-text/subtitle';
-import { buildVideoSubtitleSources } from '../utils/video-subtitle-sources';
+import { parseTimedLyrics, type LyricMetadata, type TimedTextCue } from '../timed-text/subtitle';
+import { buildVideoSubtitleSources, type VideoSubtitleSourceNode } from '../utils/video-subtitle-sources';
 
 export interface AudioLyrics {
   cues: TimedTextCue[];
   fileName?: string;
+  mediaFileName?: string;
+  metadata?: LyricMetadata;
   error?: 'viewer.video.invalidSubtitle' | 'viewer.video.librarySubtitleFailed';
 }
 
@@ -24,20 +27,29 @@ export function createAudioLyricsReader(options: LyricsOptions) {
   const { libraryId, archive, folderSubtitleSources } = options;
   const songs = new Map<string, { result: Promise<AudioLyrics>; readers: number; controller: AbortController }>();
 
-  async function load(cardId: number, signal: AbortSignal): Promise<AudioLyrics> {
+  async function load(cardId: number, mediaId: number, signal: AbortSignal): Promise<AudioLyrics> {
     let source: FileViewerSubtitleSource | undefined;
+    let mediaFileName: string | undefined;
     try {
-      source = archive
-        ? buildVideoSubtitleSources(await getChildrenByNodeId(cardId, libraryId), libraryId)[0]
-        : orderedLibrarySubtitles(folderSubtitleSources)[0];
-      if (!source || source.libraryId !== libraryId || signal.aborted) return { cues: [] };
+      if (archive) {
+        const children: VideoSubtitleSourceNode[] = await getChildrenByNodeId(cardId, libraryId);
+        if (signal.aborted) return { cues: [] };
+        const media = children.find(child => child.id === mediaId && child.type === 'file');
+        if (media?.name) mediaFileName = buildFileFullName(media.name, media.ext);
+        source = buildVideoSubtitleSources(children, libraryId)[0];
+      } else {
+        source = orderedLibrarySubtitles(folderSubtitleSources)[0];
+      }
+      if (!source || source.libraryId !== libraryId) return { cues: [], mediaFileName };
       const raw = await readLibrarySubtitle(source);
       if (signal.aborted) return { cues: [] };
-      const cues = parseTimedText(raw);
-      return cues.length ? { cues, fileName: source.fileName } : { cues, error: 'viewer.video.invalidSubtitle' };
+      const lyrics = parseTimedLyrics(raw);
+      return lyrics.cues.length
+        ? { ...lyrics, mediaFileName, fileName: source.fileName }
+        : { ...lyrics, mediaFileName, error: 'viewer.video.invalidSubtitle' };
     } catch (error) {
       if (!signal.aborted) runtimeLogger.warn('加载歌曲文件夹歌词失败:', error);
-      return { cues: [], error: source ? 'viewer.video.librarySubtitleFailed' : undefined };
+      return { cues: [], mediaFileName, error: source ? 'viewer.video.librarySubtitleFailed' : undefined };
     }
   }
 
@@ -49,7 +61,7 @@ export function createAudioLyricsReader(options: LyricsOptions) {
       let entry = songs.get(key);
       if (!entry) {
         const controller = new AbortController();
-        entry = { result: load(cardId, controller.signal), readers: 0, controller };
+        entry = { result: load(cardId, mediaId, controller.signal), readers: 0, controller };
         songs.set(key, entry);
       }
       entry.readers += 1;

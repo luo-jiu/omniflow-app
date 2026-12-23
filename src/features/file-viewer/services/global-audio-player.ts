@@ -475,6 +475,8 @@ export class GlobalAudioPlayer {
         tabId: this.tabId,
         libraryId: this.libraryId,
         sourceNodeId: currentTrack.nodeId,
+        artist: currentTrack.artist,
+        album: currentTrack.album,
         cardNodeId: currentTrack.cardNodeId,
         thumbnailUrl: currentTrack.thumbnailUrl,
         coverNodeId: currentTrack.coverNodeId,

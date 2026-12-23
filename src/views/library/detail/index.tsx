@@ -11,6 +11,7 @@ import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspac
 import { useBrowserMemoryPolicy } from '@/features/embedded-browser/use-browser-memory-saver';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
+import { WorkspacePageMenu } from '@/features/workspace-tabs/WorkspacePageMenu';
 import { WorkspaceSlot } from '@/features/workspace-tabs/workspace-surfaces';
 import { afterLocalEdits } from '@/features/file-viewer/services/local-text-edits';
 import { WorkspaceRail, WorkspaceWindowBody, type WorkspaceWindowProps } from '@/features/workspace-tabs/WorkspaceWindowView';
@@ -96,7 +97,6 @@ import {
 import { useBookmarkFaviconLoader } from './use-bookmark-favicon-loader';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { resolveBrowserFileMapping } from '@/features/browser-file-mappings/services/browser-file-mapping.api';
-import { getDesktopPlatform } from '@/platform';
 import { useAuth } from '@/hooks/useAuth';
 import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
 import RetainedWorkspacePane from '@/features/library-workspace/RetainedWorkspacePane';
@@ -196,7 +196,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const recentTitle = t('recent.title');
   const { user } = useAuth();
   const libraryTitle = useLibraryTitle(libraryId);
-  const isWindows = getDesktopPlatform() === 'windows';
   const displayName = user?.nickname || user?.username || t('shell.library.anonymous');
   const backendScope = API_CONFIG.BASE_URL;
   const agentOwnerScope = React.useMemo(
@@ -1058,9 +1057,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       prefetch(nodeId) {
         if (isActive()) store.ensure([nodeId]);
       },
-      open(nodeId, targetName) {
+      open(target, targetName) {
         if (!isActive()) return;
-        return openFileLabelPicker({ nodeIds: [nodeId], targetName });
+        return openFileLabelPicker({ nodeIds: typeof target === 'number' ? [target] : target, targetName });
       },
     };
   }, [fileLabelBadges, fileLabels.quickLabels, fileLabels.scopeKey, libraryId, openFileLabelPicker, toggleQuickFileLabel]);
@@ -1220,6 +1219,20 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       setWorkspaceDisplayMode('system');
     }
   };
+  const recentId = panelTabId('recent');
+  const [labelReloads, setLabelReloads] = React.useState<ReadonlyMap<string, number>>(() => new Map());
+  const refreshRecent = () => invalidateRecentFileMetadata(fileLabels.scopeKey);
+  const pageRefreshes = new Map<string, () => void>([[recentId, refreshRecent]]);
+  for (const tab of tabs) pageRefreshes.set(tab.id, () => reloadActiveTab(tab.id));
+  const labelIds = openLabelKeys.map(panelTabId);
+  for (const id of labelIds) {
+    // Only invalidate this result set. Closed labels need no retained revision.
+    pageRefreshes.set(id, () => setLabelReloads(previous => {
+      const next = new Map(labelIds.map(key => [key, previous.get(key) ?? 0]));
+      next.set(id, (previous.get(id) ?? 0) + 1);
+      return next;
+    }));
+  }
   const liveTabMenu = React.useRef({ open: true, onSelectContent });
   liveTabMenu.current = { open: true, onSelectContent };
   React.useLayoutEffect(() => {
@@ -1230,17 +1243,25 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const original = layoutRef.current.windows[windowId];
     const group = original?.tabs.find(tab => tab.id === item?.id);
     if (!original?.tabs.length) return;
+    const targetId = group && focusedContent(group);
+    const file = tabs.find(tab => tab.id === targetId);
+    const refresh = targetId ? pageRefreshes.get(targetId) : undefined;
     const isCurrent = () => {
       if (!liveTabMenu.current.open) return false;
       const current = layoutRef.current.windows[windowId];
       if (!group) return Boolean(current?.tabs.length);
       const match = current?.tabs.find(tab => tab.id === group.id);
-      return !!match && match.left === group.left && match.right === group.right && match.split === group.split;
+      return !!match && match.left === group.left && match.right === group.right && match.split === group.split
+        && focusedContent(match) === targetId;
     };
     const act = (action: WorkspaceTabMenuAction) => {
       if (!isCurrent()) return;
       if (action === 'open-local-files') {
         void localFiles.pick(windowId);
+        return;
+      }
+      if (action === 'refresh-tab') {
+        refresh?.();
         return;
       }
       if (group && (action === 'split-tab' || action === 'unsplit-tab' || action === 'swap-split')) {
@@ -1257,8 +1278,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     };
     void directorySidebarRef.current?.openTabContextMenu({
       x: event.clientX, y: event.clientY, workspaceWindowId: windowId === 'main' ? undefined : windowId,
-      tab: group && !group.split ? tabs.find(tab => tab.id === group.left) ?? null : null,
-      tabMenu: { hasTarget: !!group, hasOtherTabs: original.tabs.length > 1, splitState: group && getWorkspaceSplitState(group) },
+      tab: group?.split ? null : file ?? null,
+      tabMenu: { hasTarget: !!group, canRefresh: !!refresh, hasOtherTabs: original.tabs.length > 1, splitState: group && getWorkspaceSplitState(group) },
       isCurrent, onTabAction: act,
     });
   };
@@ -1480,30 +1501,13 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     }
   }, [libraryId, selectBrowserContent]);
 
-  const handleToolbarRefresh = React.useCallback(() => {
-    if (browserModeOpen) {
-      if (!activeBrowserTab?.url) {
-        setBrowserInput('');
-        setBookmarkBarVisible(true);
-      }
-      browserRef.current?.reload();
-      return;
+  const reloadBrowser = React.useCallback(() => {
+    if (!activeBrowserTab?.url) {
+      setBrowserInput('');
+      setBookmarkBarVisible(true);
     }
-    if (mainContentId) reloadActiveTab(mainContentId);
-  }, [activeBrowserTab?.url, browserModeOpen, mainContentId, reloadActiveTab]);
-
-  const fileRefreshButton = !browserModeOpen && workspaceDisplayMode !== 'search-home'
-    && workspaceDisplayMode !== 'tools' ? (
-    <button
-      type="button"
-      className="toolbar-action-btn"
-      onClick={handleToolbarRefresh}
-      title={t('shell.workspace.refreshTab')}
-      disabled={!activeTab}
-    >
-      <OutlineIcon name="refresh" />
-    </button>
-  ) : null;
+    browserRef.current?.reload();
+  }, [activeBrowserTab?.url]);
 
   React.useEffect(() => {
     void reloadBookmarks();
@@ -1681,7 +1685,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     () => visibleWorkspaceContentIds(workspace.layout, isFileWorkspaceActive),
     [isFileWorkspaceActive, workspace.layout],
   );
-  const recentId = panelTabId('recent');
   const recentWindow = locateWorkspaceTab(workspace.layout, recentId)?.windowId ?? 'main';
   const recentHome = isFileWorkspaceActive && !mainGroup && recentWindow === 'main';
   const recentActive = recentHome || visibleContents.has(recentId);
@@ -1696,15 +1699,21 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const renderSurface = (id: string, children: React.ReactNode) => {
     const place = locateWorkspaceTab(workspace.layout, id);
     const win = place?.windowId ?? 'main';
+    const refresh = pageRefreshes.get(id);
+    const visible = (recentHome && id === recentId) || visibleContents.has(id);
     return <WorkspaceContent id={id} windowId={win} host={workspace.auxiliary.current.get(win)?.window ?? window}
       focused={(recentHome && id === recentId) || (visibleContents.has(id) && !!place && focusedContent(place.tab) === id)}
-      surfaces={workspace.surfaces} toolbar={toolbarForContent(id)} routeOpen={routeOpen}>{children}</WorkspaceContent>;
+      surfaces={workspace.surfaces} toolbar={toolbarForContent(id)} routeOpen={routeOpen}>
+      {refresh ? <WorkspacePageMenu active={visible} id={id} libraryId={libraryId}
+        onRefresh={refresh} onOpenLocal={() => void localFiles.pick(win)}>{children}</WorkspacePageMenu> : children}
+    </WorkspaceContent>;
   };
   const primaryWindowProps: WorkspaceWindowProps = { owner: workspace, windowId: 'main', files: tabs,
     panels: systemWorkspaceTabItems, onCloseContents: closeContents, onSelect: onSelectContent, onContextMenu: openWorkspaceTabContextMenu };
   const renderRecentFiles = (windowId: string, active: boolean, toolbar: HTMLDivElement | null, retainPreviews = active) => (
     <RecentFilesPage libraryId={libraryId} accountScope={fileLabels.accountScope} backendScope={backendScope}
       renderToolbar={controls => active && toolbar && createPortal(controls, toolbar)}
+      onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
       active={active} retainPreviews={retainPreviews} onOpen={nodeId => openWorkspaceNodePreview(nodeId, windowId, 'recent')} />
   );
   const setAuxToolbar = React.useCallback((id: string, node: HTMLDivElement | null) => {
@@ -1904,7 +1913,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             >
               <OutlineIcon name="tools" selected={workspaceDisplayMode === 'tools'} />
             </button>
-            {isWindows ? fileRefreshButton : null}
             {!browserModeOpen ? (
               <button
                 type="button"
@@ -1922,13 +1930,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             ) : null}
           </div>
           <div className="toolbar-right">
+            <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
             {mediaEntries.length > 0 ? (
               <MediaHubButton entries={mediaEntries} title={t('shell.workspace.playing')}
                 nativeSurface={browserModeOpen && !activeBrowserTabIsInternal}
                 onActivate={revealMedia} />
             ) : null}
-            <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
-            {!isWindows ? fileRefreshButton : null}
           </div>
         </ContentToolbar>
         {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&
@@ -1938,7 +1945,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             <BrowserNavigationBar tab={activeBrowserTab} input={browserInput} onInput={setBrowserInput}
               siteInfo={activeBrowserTab?.url && <BrowserSiteInfoButton tabId={activeBrowserTab.id} url={activeBrowserTab.url}
                 title={getBrowserContentTitle(activeBrowserTab)} onSettings={(section, cookieUrl) => openBrowserInternalPage('settings', 'main', section ?? null, cookieUrl)} />}
-              onEditingChange={onEditingChange} onSubmit={submitBrowserDraft} onReload={handleToolbarRefresh}>
+              onEditingChange={onEditingChange} onSubmit={submitBrowserDraft} onReload={reloadBrowser}>
               <BrowserToolbarActions key={activeBrowserTabId} tab={activeBrowserTab} bookmark={bookmarkMatch}
                 bookmarks={bookmarks} onMoveBookmark={moveSavedBookmark} onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
                 captureVisible={browserResourcePanelVisible} onToggleCapture={toggleBrowserResourcePanel}
@@ -1957,7 +1964,10 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             {/* Reuse the same recent surface on the empty main window unless another window owns it. */}
             <WorkspaceWindowBody {...primaryWindowProps} empty={recentWindow === 'main'
               ? <WorkspaceSlot id={recentId} surfaces={workspace.surfaces} />
-              : renderRecentFiles('main', isFileWorkspaceActive, viewToolbarHost)} />
+              : <WorkspacePageMenu id={recentId} libraryId={libraryId} active={isFileWorkspaceActive && !mainGroup}
+                onRefresh={refreshRecent} onOpenLocal={() => void localFiles.pick('main')}>
+                {renderRecentFiles('main', isFileWorkspaceActive, viewToolbarHost)}
+              </WorkspacePageMenu>} />
           </div>
           <div hidden style={{ display: 'none' }} ref={workspace.surfaces.setParking} />
           <AppMain hideTabsBar presentation={{ visible: visibleContents, render: renderSurface }} />
@@ -2050,12 +2060,12 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
                   libraryId={libraryId}
                   accountScope={fileLabels.accountScope}
                   label={label}
-                  revision={fileLabels.revision}
+                  revision={fileLabels.revision + (labelReloads.get(id) ?? 0)}
                   renderToolbar={controls => visible && toolbar && createPortal(controls, toolbar)}
                   onOpen={node => openWorkspaceNodePreview(node.id, windowId)}
                   onNavigate={() => { pendingNodePreviews.current.delete(windowId); }}
                   onReveal={node => locateNodeInDirectoryTree({ libraryId, nodeId: node.id })}
-                  onRemove={node => fileLabels.removeLabel(node.id, label.id)}
+                  onRemove={nodeIds => fileLabels.removeLabel(nodeIds, label.id)}
                 />
               </RetainedWorkspacePane>)}</React.Fragment>;
             })}
@@ -2091,7 +2101,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         const file = tabs.find(tab => tab.id === currentId);
         const goBack = currentId ? galleryReturns[currentId]?.onReturn : undefined;
         return <AuxiliaryWorkspaceWindow key={id} {...primaryWindowProps} windowId={id} target={win}
-          onRefresh={file ? () => reloadActiveTab(file.id) : undefined}
           returnToGallery={Boolean(goBack)}
           onReturn={goBack ?? (file?.returnTarget ? () => {
             const target = file.returnTarget!;

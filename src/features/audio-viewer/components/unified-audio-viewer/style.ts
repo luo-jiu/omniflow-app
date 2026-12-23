@@ -4,13 +4,14 @@ import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from
 import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from './audio-dock-progress-geometry';
+import { audioThemeStyles } from './audio-theme-styles';
 
 export const UnifiedAudioViewerWrapper = styled.div`
   /* Shared by bare audio, semantic audio folders, and audio archives. */
   width: 100%;
   height: 100%;
   min-height: 0;
-  container: audio-viewer / inline-size;
+  container: audio-viewer / size;
   --audio-dock-width: min(900px, calc(100% - 32px));
   display: flex;
   flex-direction: column;
@@ -603,16 +604,11 @@ export const UnifiedAudioViewerWrapper = styled.div`
     display: grid;
     /* Equal columns share the floating dock's centered play-button axis. */
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(320px, 1fr) clamp(64px, 8vh, 96px);
+    grid-template-rows: minmax(250px, 1fr) clamp(54px, 9cqh, 88px);
     align-items: center;
-    column-gap: clamp(64px, 7cqw, 112px);
+    column-gap: clamp(64px, 9cqw, 112px);
     row-gap: 18px;
     padding: 28px clamp(24px, 5cqw, 96px) 16px;
-    background:
-      linear-gradient(180deg, var(--app-bg) 4px, transparent 80px),
-      radial-gradient(circle at 18% 22%, color-mix(in srgb, var(--semi-color-primary-light-default) 42%, transparent), transparent 34%),
-      linear-gradient(180deg, color-mix(in srgb, var(--semi-color-bg-1) 82%, transparent), var(--app-bg));
-    border-bottom: 1px solid var(--semi-color-border);
   }
 
   &.is-expanded .archive-main {
@@ -634,29 +630,8 @@ export const UnifiedAudioViewerWrapper = styled.div`
     color: var(--semi-color-danger);
   }
 
-  .expanded-cover-wrap {
-    display: flex;
-    justify-content: flex-end;
-    min-width: 0;
-    transform: translateY(25px);
-  }
-
-  .audio-cover.large {
-    width: min(300px, 100%);
-    height: auto;
-    min-width: 0;
-    min-height: 0;
-    aspect-ratio: 1;
-    font-size: 68px;
-    box-shadow: 0 24px 58px rgba(0, 0, 0, 0.22);
-  }
-
-  .audio-cover.large.is-empty {
-    box-shadow: none;
-  }
-
   .expanded-lyrics {
-    --audio-lyrics-top: max(0px, calc(25vh - var(--audio-viewer-window-top, 0px) - 28px));
+    --audio-lyrics-top: clamp(20px, calc(25vh - var(--audio-viewer-window-top, 0px) - 28px), 22%);
     min-width: 0;
     min-height: 0;
     height: calc(100% - var(--audio-lyrics-top));
@@ -682,9 +657,9 @@ export const UnifiedAudioViewerWrapper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: clamp(28px, 2.4cqw, 36px);
+    font-size: clamp(26px, 3.35cqw, 36px);
     line-height: 1.25;
-    font-weight: 800;
+    font-weight: 700;
   }
 
   .expanded-subtitle {
@@ -692,8 +667,9 @@ export const UnifiedAudioViewerWrapper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--semi-color-text-2);
-    font-size: 12px;
+    color: var(--app-text-secondary);
+    font-size: clamp(14px, 1.6cqw, 17px);
+    margin-bottom: 5px;
   }
 
   .lyrics-stage {
@@ -726,7 +702,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    gap: 14px;
+    gap: clamp(12px, 5cqh, 20px);
     /* Keep enough tail space for the last cue to reach the cover-aligned anchor. */
     padding: 0 0 var(--audio-lyrics-tail-space, 50cqh);
   }
@@ -740,15 +716,15 @@ export const UnifiedAudioViewerWrapper = styled.div`
     border: 0;
     background: transparent;
     font: inherit;
-    font-size: 17px;
+    font-size: clamp(16px, 4.6cqw, 20px);
     line-height: 1.55;
-    font-weight: 700;
-    color: var(--semi-color-text-2);
+    font-weight: 600;
+    color: var(--app-text);
     text-align: left;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     cursor: pointer;
-    opacity: 0.48;
+    opacity: 0.55;
     transform-origin: left center;
     transition:
       opacity 0.18s ease,
@@ -762,18 +738,18 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .lyric-line.is-focus {
-    font-size: 25px;
-    font-weight: 850;
+    font-size: clamp(21px, 6.5cqw, 27px);
+    font-weight: 750;
     opacity: 1;
     transform: translateX(2px);
     color: transparent;
     background:
       linear-gradient(
         90deg,
-        color-mix(in srgb, var(--semi-color-primary) 74%, var(--semi-color-text-0)) 0%,
-        color-mix(in srgb, var(--semi-color-primary) 74%, var(--semi-color-text-0)) var(--lyric-progress),
-        var(--semi-color-text-0) var(--lyric-progress),
-        var(--semi-color-text-0) 100%
+        var(--audio-highlight) 0%,
+        var(--audio-highlight) var(--lyric-progress),
+        var(--app-text) var(--lyric-progress),
+        var(--app-text) 100%
       );
     background-clip: text;
     -webkit-background-clip: text;
@@ -781,7 +757,9 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   .lyric-line.muted {
-    color: var(--semi-color-text-2);
+    color: var(--app-text-secondary);
+    opacity: 1;
+    cursor: default;
     font-size: 14px;
     font-weight: 500;
   }
@@ -989,39 +967,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
         gap: 4px;
       }
 
-      .expanded-player {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto auto 64px;
-        align-items: start;
-        gap: 18px;
-        padding: 28px 20px 104px;
-      }
-
-      .expanded-lyrics {
-        height: auto;
-        max-height: none;
-        margin-top: 0;
-        transform: none;
-      }
-
-      .expanded-cover-wrap {
-        justify-content: center;
-        padding-right: 0;
-        transform: none;
-      }
-
-      .lyrics-stage {
-        flex: none;
-        height: clamp(280px, 54vh, 600px);
-      }
-
-      .audio-cover.large {
-        width: min(260px, 100%);
-        height: auto;
-        min-width: 0;
-        min-height: 0;
-        aspect-ratio: 1;
-      }
     }
 
     @container audio-viewer (max-width: 440px) {
@@ -1058,4 +1003,5 @@ export const UnifiedAudioViewerWrapper = styled.div`
       }
     }
   }
+  ${audioThemeStyles}
 `;

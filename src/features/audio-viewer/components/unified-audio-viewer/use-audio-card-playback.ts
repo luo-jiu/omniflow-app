@@ -3,9 +3,7 @@ import { Toast } from '@douyinfe/semi-ui';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import type { AudioTrackPresentation } from '@/features/file-viewer/services/global-audio-player';
-import type { AudioArchiveCard } from './audio-viewer-content';
-
-const LINK_EXPIRY_MINUTES = 120;
+import { AUDIO_LINK_EXPIRY_MINUTES, type AudioArchiveCard } from './audio-viewer-content';
 
 interface UseAudioCardPlaybackOptions {
   presentation?: AudioTrackPresentation;
@@ -85,7 +83,7 @@ export function useAudioCardPlayback({
     try {
       const nextUrl = bareAudioMode
         ? fileUrl
-        : await getFileLink(card.mediaNodeId || card.id, libraryId, LINK_EXPIRY_MINUTES);
+        : await getFileLink(card.mediaNodeId || card.id, libraryId, AUDIO_LINK_EXPIRY_MINUTES);
       if (!nextUrl) throw new Error('未获取到音频访问链接');
       if (!isPlaybackRequestCurrent(requestId)) return false;
 
@@ -95,7 +93,10 @@ export function useAudioCardPlayback({
         card.coverUrl ?? null,
         card.mediaNodeId || card.id,
         requestId,
-        { ...presentation, cardNodeId: card.id, coverNodeId: card.coverNodeId },
+        {
+          ...presentation, artist: card.artist, album: card.album ?? presentation?.album,
+          cardNodeId: card.id, coverNodeId: card.coverNodeId,
+        },
       );
       if (!claimed) return false;
       if (options.restart) seekTo(0);

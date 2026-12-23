@@ -18,7 +18,7 @@ describe('audio player brief interaction', () => {
         expanded={expanded}
         onToggleExpanded={onToggleExpanded}
         title="歌曲名称"
-        subtitleFileName="歌曲歌词"
+        artist="歌手甲、歌手乙"
       />
     );
     const renderer = TestRenderer.create(renderBrief(false));
@@ -29,6 +29,7 @@ describe('audio player brief interaction', () => {
       expect(brief.type).toBe('div');
       expect(brief.props.onClick).toBeUndefined();
       expect(track.parent).toBe(brief);
+      expect(track.findByProps({ className: 'player-artist' }).children).toEqual(['歌手甲、歌手乙']);
       expect(coverButton.props.className).toBe('player-cover-trigger');
       expect(coverButton.props['aria-label']).toBe('展开播放器');
       expect(coverButton.props['aria-expanded']).toBe(false);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { IconMusic } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { useI18n } from '@/shared/i18n/react';
 import {
   resolveFocusedTimedTextCueIndex,
   resolveTimedTextCueSweepPercent,
@@ -29,13 +30,14 @@ export const AudioPlayerBrief: React.FC<{
   expanded: boolean;
   onToggleExpanded: () => void;
   onContextMenu?: React.MouseEventHandler;
-  subtitleFileName?: string | null;
+  artist?: string | null;
   title?: string | null;
-}> = ({ archiveMode, bareAudioMode, coverUrl, expanded, onToggleExpanded, onContextMenu, subtitleFileName, title }) => {
-  const toggleLabel = expanded ? '收起播放器' : '展开播放器';
+}> = ({ archiveMode, bareAudioMode, coverUrl, expanded, onToggleExpanded, onContextMenu, artist, title }) => {
+  const { t } = useI18n();
+  const toggleLabel = expanded ? t('viewer.audio.collapse') : t('viewer.audio.expand');
   const cover = (
     <>
-      <AudioCover coverUrl={coverUrl} title={title || '音频'} className="mini" showPlaceholder={!bareAudioMode} />
+      <AudioCover coverUrl={coverUrl} title={title || t('media.hub.audio')} className="mini" showPlaceholder={!bareAudioMode} />
       {!bareAudioMode && (
         <span className="player-cover-toggle" aria-hidden="true">
           <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-up'} inheritColor />
@@ -45,8 +47,8 @@ export const AudioPlayerBrief: React.FC<{
   );
   const track = (
     <div className="player-track">
-      <span className="player-title" title={title || ''}>{title || '选择一首歌'}</span>
-      <span className="player-artist">{subtitleFileName || '未知艺术家'}</span>
+      <span className="player-title" title={title || ''}>{title || t('viewer.audio.selectSong')}</span>
+      {artist && <span className="player-artist" title={artist}>{artist}</span>}
     </div>
   );
 
@@ -105,8 +107,9 @@ export const ExpandedLyricsRoller: React.FC<{
   onLyricJump,
   subtitleCues,
   subtitleError,
-  emptyText = '当前歌曲没有可用歌词',
+  emptyText,
 }) => {
+  const { t } = useI18n();
   const lyricsStageRef = useRef<HTMLDivElement | null>(null);
   const focusedLyricLineRef = useRef<HTMLButtonElement | null>(null);
   const [hasScrolled, setHasScrolled] = useState(false);
@@ -128,7 +131,8 @@ export const ExpandedLyricsRoller: React.FC<{
     const lineEl = focusedLyricLineRef.current;
     if (!lineEl) return;
     const player = stage.closest('.expanded-player');
-    const cover = player?.querySelector<HTMLElement>('.audio-cover.large');
+    // The rotating label's bounding box changes with its angle. Use its stable frame.
+    const cover = player?.querySelector<HTMLElement>('.audio-art');
     let frame = 0;
     const alignFocusedLine = () => {
       if (stage.clientHeight <= 0) return;
@@ -201,9 +205,9 @@ export const ExpandedLyricsRoller: React.FC<{
       onScroll={event => setHasScrolled(event.currentTarget.scrollTop > 0.5)}
     >
       {subtitleCues.length === 0 ? (
-        <p className="lyric-line muted">{subtitleError || emptyText}</p>
+        <p className="lyric-line muted">{subtitleError || emptyText || t('viewer.audio.noTrackLyrics')}</p>
       ) : (
-        <div className="lyric-roller" role="list" aria-label="歌词">
+        <div className="lyric-roller" role="list" aria-label={t('viewer.audio.lyrics')}>
           {subtitleCues.flatMap((cue, cueIndex) => {
             const isFocused = cueIndex === focusedLyricIndex;
             return cue.lines.map((line, lineIndex) => {
@@ -219,7 +223,7 @@ export const ExpandedLyricsRoller: React.FC<{
                   className={`lyric-line ${isFocused ? 'is-focus' : ''}`}
                   style={{ '--lyric-progress': `${sweepPercent}%` } as React.CSSProperties}
                   onClick={() => onLyricJump(cue)}
-                  title="跳转到这句歌词"
+                  title={t('viewer.audio.jumpToLyric')}
                 >
                   {line}
                 </button>

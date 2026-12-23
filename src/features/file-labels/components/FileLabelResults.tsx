@@ -1,44 +1,29 @@
-import { getDateTimeFormatter } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
-import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import type { BrowseLocation, FileLabelTransferSessions } from '../services/file-label-transfer';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { IconChevronRightStroked } from '@douyinfe/semi-icons';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ListGridMode as ViewMode } from '@/components/ui/list-grid-switch';
 import { useListGridMode } from '@/components/ui/use-list-grid-mode';
-import { useGridMarquee } from '@/components/ui/use-grid-marquee';
 import { FileLabelSwatch } from '@/components/ui/file-label-swatch';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
-import { getNodeTypeLabel, resolveNodeFileIdentity } from '@/features/file-identity';
-import { isDownloadExcluded } from '@/features/file-identity/download-policy';
-import OutlineIcon from '@/components/ui/outline-icon';
-import { useViewerContextMenu, ViewerContextMenu, type ViewerMenuAction } from '@/components/ui/context-menu/viewer-context-menu';
-import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
+import { resolveNodeFileIdentity } from '@/features/file-identity';
 import { API_CONFIG } from '@/config/api';
 import { isMediaDirectoryType } from '@/shared/file-viewer-types';
-import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDownload';
 import { matchesLibraryMutationScope, subscribeLibraryNodesMutated } from '@/features/file-explorer/services/node-mutation-events';
-import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { useDebouncedTagKeyword } from '@/features/tag-management/hooks/useLibraryTagPage';
 import { readNodeFileLabelBadges, type TagItem } from '@/features/tag-management/services/tag.api';
-import { useFileListBlur } from '../hooks/useFileListBlur';
 import { useFileListPreviews } from '../hooks/useFileListPreviews';
+import { useFileResultTree, type NodeRow } from '../hooks/useFileResultTree';
 import { useFilePreviewRetention } from '../hooks/useFilePreviewRetention';
-import { FileLabelVideoPoster } from './FileLabelVideoPoster';
 import { useFileLabelGridSize, useFileLabelGridZoom } from '../hooks/useFileLabelGridSize';
 import { useFileLabelOpenMode, type FileLabelOpenMode } from '../hooks/useFileLabelOpenMode';
-import { getSingleVideoNodeId } from '../hooks/useFileLabelVideoSources';
 import { useViewerFileLabelBadges } from '../hooks/useViewerFileLabelBadges';
 import type { FileLabelResult } from '../services/file-label-results.api';
-import { createLabelPages, labelPageKey, type LabelPage } from '../services/file-label-pages';
+import { createLabelPages } from '../services/file-label-pages';
 import { getFileLabelOrderKey } from '../services/file-label-quick-actions';
 import {
-  ResultColumns, ResultIconSlot, ResultRow,
-  ResultsBreadcrumb, ResultsFrame, ResultsList, ResultsPathBar, ResultsScroll, ResultsStatus, StatusButton,
+  ResultsBreadcrumb, ResultsFrame, ResultsPathBar, ResultsScroll,
 } from './file-label-results.styles';
-import { FileGridItem } from './FileGridItem';
-import { FileLabelDots } from './FileLabelDots';
-import { FileLabelDocumentThumbnail } from './FileLabelDocumentThumbnail';
+import { FileResults } from './FileResults';
 import { FileLabelToolbarControls } from './FileLabelToolbarControls';
 
 export type { FileLabelResult } from '../services/file-label-results.api';
@@ -52,33 +37,10 @@ interface FileLabelResultsProps {
   renderToolbar: (controls: ReactNode) => ReactNode;
   onOpen: (result: FileLabelResult) => void;
   onReveal: (result: FileLabelResult) => void;
-  onRemove: (result: FileLabelResult) => Promise<void> | void;
+  onRemove: (nodeIds: number[]) => Promise<number[]>;
   onNavigate?: () => void;
 }
 
-
-function getFullName(result: FileLabelResult) {
-  const suffix = result.ext?.replace(/^\./, '');
-  return result.type === 'file' && suffix && !result.name.toLowerCase().endsWith(`.${suffix.toLowerCase()}`)
-    ? `${result.name}.${suffix}`
-    : result.name;
-}
-
-function getDirectoryPath(path: string | undefined) {
-  if (!path?.startsWith('/')) return '—';
-  return path.slice(0, path.lastIndexOf('/')) || '/';
-}
-
-function getResultIcon(result: FileLabelResult, expanded = false) {
-  return result.type === 'dir'
-    ? getDirectoryBuiltInIcon(result.builtInType, result.archiveMode, expanded) ?? <OutlineIcon name="folder" />
-    : getFileNodeIcon(result.ext, result.name, result);
-}
-
-function getDisplayDate(formatter: Intl.DateTimeFormat, value?: string) {
-  const date = value ? new Date(value) : null;
-  return date && Number.isFinite(date.getTime()) ? formatter.format(date) : '—';
-}
 
 type DisplayPreferencesProps = Pick<FileLabelResultsProps, 'libraryId' | 'accountScope'> & { children: ReactNode };
 const DisplayContext = createContext<{
@@ -121,41 +83,6 @@ function canOpen(node: FileLabelResult) {
 }
 
 type LabelPages = ReturnType<typeof createLabelPages>;
-type NodeRow = { key: string; parentKey?: string; depth: number; node: FileLabelResult; labelEntryId?: number };
-type PageEnd = { key: string; depth: number; parentId: number | null; keyword: string; page?: LabelPage };
-
-const skipPageUpdates = () => () => {};
-
-function PageFooter({ end, pages, visible, viewport, automatic }: {
-  end: PageEnd; pages: LabelPages; visible: boolean; viewport: RefObject<HTMLDivElement>; automatic: boolean;
-}) {
-  const { t } = useI18n();
-  const { page, parentId, keyword, depth } = end;
-  const layoutWindow = useViewerLayoutWindow();
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (visible && !page) void pages.load(parentId, keyword);
-  }, [visible, page, pages, parentId, keyword]);
-  useEffect(() => {
-    const button = buttonRef.current;
-    if (!automatic || !visible || !page?.cursor || page.loading || page.error || !button || typeof layoutWindow.IntersectionObserver === 'undefined') return;
-    let active = true;
-    const observer = new layoutWindow.IntersectionObserver(events => {
-      if (active && events.some(event => event.isIntersecting)) void pages.load(parentId, keyword, true);
-    }, { root: viewport.current, rootMargin: '80px 0px' });
-    observer.observe(button);
-    return () => { active = false; observer.disconnect(); };
-  }, [automatic, visible, page, pages, parentId, keyword, viewport, layoutWindow]);
-
-  if (page && !page.loading && !page.error && !page.cursor && page.entries.length) return null;
-  return <ResultsStatus data-inline={depth > 0} style={{ '--result-depth': depth } as CSSProperties}>
-    {page?.error ? <><span role="alert">{t('tags.results.failed')}</span><StatusButton type="button" onClick={() => void pages.load(parentId, keyword)}>{t('common.retry')}</StatusButton></>
-      : !page || page.loading ? <span role="status">{t('tags.results.loading')}</span>
-      : page.cursor ? <StatusButton type="button" ref={buttonRef} onClick={() => void pages.load(parentId, keyword, true)}>{t('tags.results.more')}</StatusButton>
-      : <span role="status">{keyword ? t('tags.results.noMatch') : parentId === null ? t('tags.results.empty') : t('tags.results.emptyFolder')}</span>}
-  </ResultsStatus>;
-}
-
 function ScopedFileLabelResults(props: FileLabelResultsProps) {
   const { libraryId, accountScope = null, label, revision, onNavigate } = props;
   const { mode, changeView, gridSize } = useContext(DisplayContext)!;
@@ -264,29 +191,14 @@ function LocationContent({
   current, visible, retainPreviews, location, locationCapture, pages, mode, onMode, history, currentIndex, onEnter, onJump, gridStyle,
   libraryId, accountScope = null, label, renderToolbar, onOpen, onReveal, onRemove,
 }: LocationResultsProps & { visible: boolean; retainPreviews: boolean }) {
-  const { locale, t } = useI18n();
-  const dateFormat = getDateTimeFormatter(locale, { dateStyle: 'short', timeStyle: 'short' });
+  const { t } = useI18n();
   const { openMode } = useContext(DisplayContext)!;
-  const [focusKey, setFocusKey] = useState(location.selected);
-  const [selectedKeys, setSelectedKeys] = useState<string[]>(() => location.selectedKeys ?? (location.selected ? [location.selected] : []));
-  const rangeAnchor = useRef(location.selected);
-  function selectOne(key: string) {
-    setFocusKey(key);
-    setSelectedKeys([key]);
-    rangeAnchor.current = key;
-  }
-  const [expanded, setExpanded] = useState(location.expanded);
   const [filter, setFilter] = useState(location.filter);
   const keyword = useDebouncedTagKeyword(filter);
   const folder = location.folder;
   const folderId = folder?.id ?? null;
   const isGrid = mode === 'grid';
   const viewport = useRef<HTMLDivElement | null>(null);
-  const clearSelection = useCallback(() => {
-    setSelectedKeys([]);
-    rangeAnchor.current = undefined;
-  }, []);
-  useFileListBlur(viewport, { active: visible, enabled: current && selectedKeys.length > 0, onBlur: clearSelection });
   const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, visible);
   const setViewport = useCallback((node: HTMLDivElement | null) => {
     viewport.current = node;
@@ -295,64 +207,18 @@ function LocationContent({
   const activeCrumb = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLButtonElement | HTMLInputElement | null>(null);
   const restored = useRef(false);
-  const snapshot = useSyncExternalStore(visible ? pages.subscribe : skipPageUpdates, pages.snapshot);
-  const top = snapshot.get(labelPageKey(folderId, keyword));
   const menuScope = JSON.stringify([label.id, folderId, keyword, mode, openMode]);
-  const { fallback, closeMenu, openMenu } = useViewerContextMenu(visible, menuScope, libraryId, pages.revision);
-  const download = useLibraryDownload(visible, libraryId, menuScope, pages.revision);
-  const rows = useMemo(() => {
-    const flat: Array<NodeRow | PageEnd> = [];
-    const ancestors = new Set(folderId === null ? [] : [folderId]);
-    function addPage(parentId: number | null, search: string, depth: number, prefix: string, labelEntryId?: number) {
-      const page = snapshot.get(labelPageKey(parentId, search));
-      for (const node of page?.entries ?? []) {
-        if (ancestors.has(node.id)) continue;
-        const key = `${prefix}/${node.id}`;
-        const entryId = parentId === null ? node.id : labelEntryId;
-        flat.push({ key, parentKey: depth > 0 ? prefix : undefined, node, depth, labelEntryId: entryId });
-        if (!isGrid && node.type === 'dir' && expanded.has(key)) {
-          ancestors.add(node.id);
-          addPage(node.id, '', depth + 1, key, entryId);
-          ancestors.delete(node.id);
-        }
-      }
-      flat.push({ key: `${prefix}/end`, parentId, page, depth, keyword: search });
-    }
-    addPage(folderId, keyword, 0, '');
-    return flat;
-  }, [expanded, folderId, isGrid, keyword, snapshot]);
-  const nodeRows = useMemo(() => rows.filter((row): row is NodeRow => 'node' in row), [rows]);
-  const previewNodes = useMemo(() => nodeRows.map(row => row.node), [nodeRows]);
+  const tree = useFileResultTree({
+    pages, folderId, keyword, viewport, visible, current, isGrid, scope: menuScope,
+    initialExpanded: location.expanded, initialFocus: location.selected, initialSelection: location.selectedKeys,
+  });
+  const { expanded, previewNodes, selection, top, snapshot } = tree;
   const previews = useFileListPreviews({
     viewportRef: viewport, libraryId, accountScope, folderNodeId: folderId ?? label.id,
     reloadToken: pages.revision, active: visible, retainPreviews,
-    nodes: previewNodes, artworkNodes: isGrid ? top?.entries : undefined, layout: isGrid ? 'grid' : 'list',
+    nodes: previewNodes, layout: mode,
   });
-  const focused = nodeRows.some(row => row.key === focusKey) ? focusKey : nodeRows[0]?.key;
-  const marquee = useGridMarquee(visible && isGrid ? JSON.stringify([folderId, keyword]) : null, selectedKeys, keys => {
-    setSelectedKeys(keys);
-    setFocusKey(keys.at(-1));
-    rangeAnchor.current = keys[0];
-    const last = keys.at(-1);
-    if (last) viewport.current?.querySelector<HTMLElement>(`[data-result-key="${last}"]`)?.focus({ preventScroll: true });
-  });
-  const highlighted = new Set(marquee.visibleKeys);
-
-  function modifiedSelection(event: MouseEvent<HTMLElement> | undefined, key: string) {
-    if (!event || !(event.metaKey || event.ctrlKey || event.shiftKey)) return false;
-    if (event.shiftKey) {
-      const from = nodeRows.findIndex(row => row.key === rangeAnchor.current);
-      const to = nodeRows.findIndex(row => row.key === key);
-      const range = from < 0 ? [key] : nodeRows.slice(Math.min(from, to), Math.max(from, to) + 1).map(row => row.key);
-      setSelectedKeys(event.metaKey || event.ctrlKey ? [...new Set([...selectedKeys, ...range])] : range);
-      rangeAnchor.current ??= key;
-    } else {
-      setSelectedKeys(keys => keys.includes(key) ? keys.filter(value => value !== key) : [...keys, key]);
-      rangeAnchor.current = key;
-    }
-    setFocusKey(key);
-    return true;
-  }
+  const { focusKey, selectedKeys, selectOne } = selection;
 
   useLayoutEffect(() => {
     if (!current) {
@@ -396,78 +262,12 @@ function LocationContent({
     else if (canOpen(row.node)) onOpen(row.node);
   }
 
-  function toggle(row: NodeRow) {
-    selectOne(row.key);
-    setExpanded(previous => {
-      const next = new Set(previous);
-      if (next.has(row.key)) next.delete(row.key);
-      else next.add(row.key);
-      return next;
-    });
-  }
-
-  function showMenu(event: MouseEvent<HTMLElement>, row: NodeRow) {
-    selectOne(row.key);
-    const result = row.node;
-    const tagged = Array.from(snapshot.values()).some(page => page.parentId === null && page.entries.some(entry => entry.id === result.id));
-    const primary: ViewerMenuAction[] = [];
-    if (canOpen(result)) primary.push({ key: 'open', label: t('tags.results.open'), actionIcon: 'open', onClick: () => activate(row) });
-    if (isBuiltInDirectory(result)) {
-      primary.push(openMode === 'folder' ? {
-        key: 'open-built-in', label: t('tags.results.openBuiltIn'), actionIcon: 'open', onClick: () => onOpen(result),
-      } : {
-        key: 'open-raw-folder', label: t('files.menu.openRawFolder'), actionIcon: 'open-raw-folder', onClick: () => enterDirectory(row),
-      });
+  function taggedRows(targets: NodeRow[]) {
+    const tagged = new Set<number>();
+    for (const page of snapshot.values()) {
+      if (page.parentId === null) for (const entry of page.entries) tagged.add(entry.id);
     }
-    openMenu(event, buildViewerNodeMenu(t, {
-      primary,
-      locate: { key: 'locate', onClick: () => onReveal(result) },
-      download: isDownloadExcluded(result) ? undefined : () => download({ id: result.id, type: result.type, name: getFullName(result) }),
-      labels: tagged ? [{
-        key: 'remove-label', label: t('tags.results.remove'), actionIcon: 'file-labels',
-        onClick: async () => {
-          await onRemove(result);
-          pages.removeLabel(result.id);
-        },
-      }] : [],
-    }));
-  }
-
-  function moveFocus(key?: string) {
-    if (!key) return;
-    selectOne(key);
-    viewport.current?.querySelector<HTMLElement>(`[data-result-key="${key}"]`)?.focus();
-  }
-
-  function handleKey(event: KeyboardEvent<HTMLElement>, row: NodeRow) {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
-      event.preventDefault();
-      setSelectedKeys(nodeRows.map(item => item.key));
-      return;
-    }
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.target !== event.currentTarget && (event.key === 'Enter' || event.key === ' ')) return;
-    const index = nodeRows.findIndex(item => item.key === row.key);
-    const direction = event.key;
-    if (direction === 'Enter') {
-      if (!event.repeat) activate(row, isGrid);
-    } else if (direction === ' ') selectOne(row.key);
-    else if (direction === 'Home') moveFocus(nodeRows[0]?.key);
-    else if (direction === 'End') moveFocus(nodeRows.at(-1)?.key);
-    else if (!isGrid && direction === 'ArrowLeft') {
-      if (expanded.has(row.key)) toggle(row);
-      else moveFocus(row.parentKey);
-    } else if (!isGrid && direction === 'ArrowRight') {
-      if (row.node.type !== 'dir') return;
-      if (!expanded.has(row.key)) toggle(row);
-      else if (nodeRows[index + 1]?.parentKey === row.key) moveFocus(nodeRows[index + 1].key);
-    } else if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(direction)) {
-      const list = event.currentTarget.parentElement;
-      const vertical = direction === 'ArrowDown' || direction === 'ArrowUp';
-      const step = isGrid && vertical && list ? getComputedStyle(list).gridTemplateColumns.trim().split(/\s+/).length : 1;
-      moveFocus(nodeRows[index + (direction === 'ArrowDown' || direction === 'ArrowRight' ? step : -step)]?.key);
-    } else return;
-    event.preventDefault();
+    return targets.filter(({ node }) => tagged.has(node.id) || badgesByNode.get(node.id)?.some(tag => tag.id === label.id));
   }
 
   return (
@@ -497,75 +297,24 @@ function LocationContent({
         </ResultsPathBar>
       )}
       <ResultsScroll ref={setViewport} data-workspace-scroll data-scroll-under-tabs={current && isGrid && !folder ? '' : undefined}
-        aria-busy={top?.loading} onPointerDown={marquee.onPointerDown}
+        aria-busy={top?.loading} onPointerDown={selection.onPointerDown}
         onDragStart={isGrid ? event => event.preventDefault() : undefined}>
-        {!isGrid && nodeRows.length > 0 && <ResultColumns aria-hidden="true">
-          <span>{t('tags.results.name')}</span><span /><span>{t('tags.results.location')}</span><span className="file-label-column-kind">{t('tags.results.type')}</span><span className="file-label-column-date">{t('tags.results.updatedAt')}</span>
-        </ResultColumns>}
-        <ResultsList role={isGrid ? undefined : 'tree'} aria-multiselectable={isGrid ? undefined : true} aria-label={isGrid ? undefined : t('tags.results.tree')}
-          className={isGrid ? 'file-label-results-grid' : undefined} style={isGrid ? gridStyle : undefined}>
-          {rows.map(row => {
-            if (!('node' in row)) return <PageFooter key={row.key} end={row} pages={pages} visible={visible} viewport={viewport} automatic={row.depth === 0} />;
-            const result = row.node;
-            const isDirectory = result.type === 'dir';
-            const name = getFullName(result);
-            const path = getDirectoryPath(result.path);
-            const tags = badgesByNode.get(result.id) ?? (folderId === null && row.depth === 0 ? [label] : undefined);
-            const isExpanded = !isGrid && expanded.has(row.key);
-            const props = {
-              'aria-label': t('tags.results.entry', { name, path }), 'data-file-label-result': result.id, 'data-result-key': row.key,
-              'data-grid-select-key': row.key,
-              tabIndex: focused === row.key ? 0 : -1,
-              onFocus: () => setFocusKey(row.key),
-              onContextMenu: (event: MouseEvent<HTMLElement>) => showMenu(event, row),
-              onKeyDown: (event: KeyboardEvent<HTMLElement>) => handleKey(event, row),
-            };
-            if (isGrid) {
-              const openOnDoubleClick = isDirectory || resolveNodeFileIdentity(result).previewKind === 'video';
-              return <FileGridItem key={row.key} {...props} node={result} name={name} tags={tags} previews={previews}
-                selected={highlighted.has(row.key)}
-                onClick={event => {
-                  if (event.detail >= 2 || modifiedSelection(event, row.key)) return;
-                  if (openOnDoubleClick && event.detail > 0) selectOne(row.key);
-                  else activate(row, true);
-                }}
-                onDoubleClick={openOnDoubleClick ? () => activate(row, true) : undefined} />;
-            }
-            const videoId = getSingleVideoNodeId(result);
-            const thumbnail = previews.getCover(result.id);
-            const documentPreview = previews.documentPreviews.get(result.id);
-            const preview = thumbnail
-              ? <img className="file-label-thumbnail" src={thumbnail.url} alt="" decoding="async" draggable={false} onError={() => previews.thumbnailLoadFailed(result.id, thumbnail.url)} />
-              : documentPreview && <FileLabelDocumentThumbnail preview={documentPreview} name={name} />;
-            const icon = getResultIcon(result, isExpanded);
-            const kind = getNodeTypeLabel(result, t);
-            const updatedAt = getDisplayDate(dateFormat, result.updatedAt);
-            return <ResultRow key={row.key} {...props} role="treeitem" aria-level={row.depth + 1} aria-selected={highlighted.has(row.key)}
-              {...previews.getPreviewAttributes(result)}
-              aria-expanded={isDirectory ? isExpanded : undefined} className={highlighted.has(row.key) ? 'is-selected' : undefined}
-              style={{ '--result-depth': row.depth } as CSSProperties} onClick={event => { if (!modifiedSelection(event, row.key)) selectOne(row.key); }}>
-              <span className="file-label-row-name">
-                {isDirectory ? <button className="file-label-disclosure" type="button" tabIndex={-1} aria-label={t(isExpanded ? 'tags.results.collapse' : 'tags.results.expand', { name })}
-                  data-expanded={isExpanded} onClick={event => { event.stopPropagation(); if (event.detail < 2) toggle(row); }}>
-                  <IconChevronRightStroked aria-hidden="true" />
-                </button> : <span className="file-label-disclosure" aria-hidden="true" />}
-                <button type="button" tabIndex={-1} className="file-label-node" title={name}
-                  onClick={event => { event.stopPropagation(); if (event.detail < 2 && !modifiedSelection(event, row.key)) activate(row); }}>
-                  <ResultIconSlot aria-hidden="true">{videoId
-                    ? <FileLabelVideoPoster nodeId={videoId} updatedAt={result.previewVideoUpdatedAt ?? result.updatedAt} sources={previews.videoSources} fallback={icon} />
-                    : preview ?? icon}</ResultIconSlot><span className="file-label-cell">{name}</span>
-                </button>
-              </span>
-              <span className="file-label-column-dots"><FileLabelDots tags={tags} /></span>
-              <span className="file-label-cell file-label-secondary" title={path}>{path}</span>
-              <span className="file-label-cell file-label-secondary file-label-column-kind" title={kind}>{kind}</span>
-              <span className="file-label-cell file-label-secondary file-label-column-date" title={updatedAt}>{updatedAt}</span>
-            </ResultRow>;
-          })}
-        </ResultsList>
-        {marquee.box}
+        <FileResults tree={tree} gridStyle={isGrid ? gridStyle : undefined} previews={previews}
+          getTime={({ node }) => Date.parse(node.updatedAt ?? '')}
+          getTags={({ node, depth }) => badgesByNode.get(node.id) ?? (folderId === null && depth === 0 ? [label] : undefined)}
+          active={visible} scope={menuScope} libraryId={libraryId} revision={pages.revision}
+          onOpen={activate} onReveal={onReveal} canOpen={canOpen}
+          alternateOpen={row => !isBuiltInDirectory(row.node) ? undefined : openMode === 'folder' ? {
+            key: 'open-built-in', label: t('tags.results.openBuiltIn'), actionIcon: 'open', onClick: () => onOpen(row.node),
+          } : {
+            key: 'open-raw-folder', label: t('files.menu.openRawFolder'), actionIcon: 'open-raw-folder', onClick: () => enterDirectory(row),
+          }}
+          removal={{ kind: 'label', eligible: taggedRows, run: async targets => {
+            const removed = await onRemove(targets.map(({ node }) => node.id));
+            pages.removeLabel(removed);
+            return removed;
+          } }} />
       </ResultsScroll>
-      <ViewerContextMenu fallback={fallback} onClose={closeMenu} ariaLabel={t('tags.results.menu')} />
     </ResultsFrame>
   );
 }

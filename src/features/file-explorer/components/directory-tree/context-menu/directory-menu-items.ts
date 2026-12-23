@@ -37,6 +37,7 @@ function isBuiltInFolderIcon(type: string): type is ArchiveFolderIconType {
 
 const TAB_LABELS: Record<WorkspaceTabMenuAction, MessageKey> = {
   'open-local-files': 'desktop.menu.openLocal',
+  'refresh-tab': 'files.menu.refresh',
   'split-tab': 'files.tab.split',
   'unsplit-tab': 'files.tab.unsplit',
   'swap-split': 'files.tab.swap',
@@ -47,6 +48,7 @@ const TAB_LABELS: Record<WorkspaceTabMenuAction, MessageKey> = {
 
 export function isAllowedWorkspaceTabAction(action: string, menu: WorkspaceTabMenu): action is WorkspaceTabMenuAction {
   if (action === 'open-local-files') return !menu.hasTarget;
+  if (action === 'refresh-tab') return menu.hasTarget && !!menu.canRefresh;
   if (action === 'split-tab') return menu.hasTarget && menu.splitState === 'single';
   if (action === 'swap-split') return menu.hasTarget && menu.splitState === 'paired';
   if (action === 'unsplit-tab') return menu.hasTarget && (menu.splitState === 'pending' || menu.splitState === 'paired');
@@ -102,7 +104,7 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
     const closeActions: WorkspaceTabMenuAction[] = tabMenu.hasTarget
       ? ['close-tab', 'close-other-tabs', 'close-all-tabs']
       : ['close-all-tabs'];
-    const primaryActions: WorkspaceTabMenuAction[] = ['open-local-files', 'split-tab', 'swap-split', 'unsplit-tab'];
+    const primaryActions: WorkspaceTabMenuAction[] = ['open-local-files', 'refresh-tab', 'split-tab', 'swap-split', 'unsplit-tab'];
     const primaryItems = primaryActions.filter(action => isAllowedWorkspaceTabAction(action, tabMenu)).map(action => ({
       key: action, label: t(action === 'unsplit-tab' && tabMenu.splitState === 'pending' ? 'files.tab.cancelSplit' : TAB_LABELS[action]), action,
     }));

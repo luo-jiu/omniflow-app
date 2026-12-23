@@ -104,6 +104,16 @@ describe('audio spectrum cover colors', () => {
     expect(lightnessFromHex(colors!.primary)).toBeGreaterThan(lightnessFromHex(colors!.mirrored));
   });
 
+  it('uses a substantial second hue for ambience without recoloring the mirrored spectrum', () => {
+    const blues = Array<[number, number, number]>(40).fill([31, 121, 211]);
+    const pinks = Array<[number, number, number]>(12).fill([223, 101, 162]);
+    const colors = resolveSpectrumColorsFromPixels(pixels([...blues, ...pinks]), 'dark')!;
+    expect(hueFromHex(colors.secondary!)).toBeCloseTo(330, 0);
+    expect(hueFromHex(colors.mirrored)).toBeCloseTo(hueFromHex(colors.primary), 0);
+    expect(resolveSpectrumColorsFromPixels(pixels([...blues, pinks[0]]), 'light')?.secondary).toBeUndefined();
+    expect(resolveSpectrumColorsFromPixels(pixels([...blues, ...blues]), 'dark')?.secondary).toBeUndefined();
+  });
+
   it('ignores transparent, near-black, near-white, and isolated accent pixels', () => {
     const dominant = extractDominantSpectrumColor(pixels([
       [0, 0, 0],

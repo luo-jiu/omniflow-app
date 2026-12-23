@@ -12,6 +12,12 @@ export interface TimedTextSegment {
   end: number;
 }
 
+export interface LyricMetadata {
+  artist?: string;
+  title?: string;
+  album?: string;
+}
+
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(Math.max(value, 0), 100);
@@ -282,10 +288,7 @@ function parseQrcLineSegments(payload: string, lineStart: number, lineEnd: numbe
     .filter(segment => segment.text.length > 0 && segment.end > segment.start);
 }
 
-function parseQrcXmlSubtitle(raw: string): TimedTextCue[] {
-  const lyricContent = extractQrcLyricContent(raw);
-  if (!lyricContent) return [];
-
+function parseQrcSubtitle(lyricContent: string): TimedTextCue[] {
   const cues: TimedTextCue[] = [];
   lyricContent.split(/\r?\n/u).forEach((line) => {
     const trimmed = line.trim();
@@ -313,8 +316,8 @@ function parseQrcXmlSubtitle(raw: string): TimedTextCue[] {
   return cues.sort((left, right) => left.start - right.start);
 }
 
-export function parseTimedText(raw: string): TimedTextCue[] {
-  const qrcCues = parseQrcXmlSubtitle(raw);
+function parseCues(raw: string, qrcContent: string | null): TimedTextCue[] {
+  const qrcCues = qrcContent ? parseQrcSubtitle(qrcContent) : [];
   if (qrcCues.length > 0) return qrcCues;
 
   const srtOrVttCues = parseSrtOrVttSubtitle(raw);
@@ -324,6 +327,32 @@ export function parseTimedText(raw: string): TimedTextCue[] {
   if (assCues.length > 0) return assCues;
 
   return parseLrcSubtitle(raw);
+}
+
+export function parseTimedText(raw: string): TimedTextCue[] {
+  return parseCues(raw, extractQrcLyricContent(raw));
+}
+
+export function parseTimedLyrics(raw: string) {
+  const qrcContent = extractQrcLyricContent(raw);
+  const metadata: LyricMetadata = {};
+  const artists = new Set<string>();
+  // Sticky matching limits tags to the header, before the first timed line.
+  const headers = (qrcContent ?? raw).matchAll(/\s*\[([a-z]+)\s*[:：]([^\]\r\n]*)\]/giuy);
+  for (const [, tag, text] of headers) {
+    const value = text.trim();
+    if (!value) continue;
+    switch (tag.toLowerCase()) {
+      case 'ar': artists.add(value); break;
+      case 'ti': metadata.title ??= value; break;
+      case 'al': metadata.album ??= value; break;
+    }
+  }
+  if (artists.size) metadata.artist = [...artists].join(' / ');
+  return {
+    cues: parseCues(raw, qrcContent),
+    metadata: metadata.artist || metadata.title || metadata.album ? metadata : undefined,
+  };
 }
 
 export function findActiveTimedTextCue(

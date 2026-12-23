@@ -1,11 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  parseTimedLyrics,
   parseTimedText,
   resolveFocusedTimedTextCueIndex,
   resolveTimedTextCueSweepPercent,
   type TimedTextCue,
 } from './subtitle';
+
+describe('parseTimedLyrics', () => {
+  it('reads non-empty LRC header fields and leaves the timed text intact', () => {
+    const raw = '\uFEFF[by:editor]\r\n[ti: ] [TI: 春日 ]\r\n[ar:甲][ar:乙][ar:甲]\r\n[al：专辑]\r\n[00:01.00]第一句';
+    const { metadata, cues } = parseTimedLyrics(raw);
+    expect(metadata).toEqual({ artist: '甲 / 乙', title: '春日', album: '专辑' });
+    expect(cues).toEqual(parseTimedText(raw));
+    expect(cues[0].lines).toEqual(['第一句']);
+  });
+
+  it('reads decoded QRC headers without losing word timestamps', () => {
+    const raw = '<QrcInfos><Lyric_1 LyricContent="[ti:Wind &amp; Rain]&#10;[ar:A &amp; B]&#xA;[al:Summer]&#10;[0,500]雨(0,500)" /></QrcInfos>';
+    const { metadata, cues } = parseTimedLyrics(raw);
+    expect(metadata).toEqual({ artist: 'A & B', title: 'Wind & Rain', album: 'Summer' });
+    expect(cues[0].segmentLines).toEqual([[{ text: '雨', start: 0, end: 0.5 }]]);
+  });
+
+  it('ignores empty tags, credits and tags inside a lyric line', () => {
+    expect(parseTimedLyrics('[ar: ][by:编辑]\n[00:00][ar:唱词]\n[ti:唱词]').metadata).toBeUndefined();
+    expect(parseTimedLyrics('1\n00:00:00,000 --> 00:00:01,000\n[ar:字幕]').metadata).toBeUndefined();
+  });
+});
 
 describe('parseTimedText QRC', () => {
   it('associates trailing word markers with the preceding text', () => {
