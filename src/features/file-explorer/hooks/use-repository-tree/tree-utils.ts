@@ -119,11 +119,11 @@ export function mergeNodesPreservingLoadedState(previousTree: Node[], nextNodes:
     return node.children ? { ...node, children: retainVisibleChildren(node.children) } : node;
   });
   return nextNodes.map((node) => {
-    const previous = findNodeById(previousTree, node.id);
-    if (!previous) {
+    if (node.type !== 'dir') {
       return node;
     }
-    if (node.type !== 'dir' || previous.type !== 'dir') {
+    const previous = findNodeById(previousTree, node.id);
+    if (!previous || previous.type !== 'dir') {
       return node;
     }
     if (previous.loaded !== true) {
