@@ -10,7 +10,7 @@ import SyncedUserPreferencesProvider from '@/features/user/preferences/SyncedUse
 import FloatingMiniVideoPlayer from '@/features/file-viewer/components/floating-mini-video-player';
 import { getRetainedToolWorkspaces, subscribeToolWorkspaces } from '@/features/tool-workspace/retained-workspace-store';
 import AgentLibraryRunLifecycle from '@/features/library-workspace/AgentLibraryRunLifecycle';
-import { runtimeLogger } from '@/utils/runtimeLogger';
+import { isRuntimeLogEnabled, runtimeLogger } from '@/utils/runtimeLogger';
 import { I18nProvider } from '@/shared/i18n/react';
 import { SemiI18nProvider } from '@/shared/i18n/SemiI18nProvider';
 import { useAppLanguage } from '@/features/user/preferences/app-language';
@@ -38,11 +38,9 @@ function App() {
   }, [locale]);
 
   useEffect(() => {
+    if (!isRuntimeLogEnabled()) return;
     const fetchData = async () => {
       try {
-        // 注释掉自动登录，改为手动登录
-        // await loginService.autoLogin();
-        
         const data = await window.electronAPI.getStaticData()
         runtimeLogger.debug('totalStorage:', data.totalStorage)
         runtimeLogger.debug('cpuModel:', data.cpuModel)
