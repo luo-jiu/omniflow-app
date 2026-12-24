@@ -29,7 +29,7 @@ export const SystemWorkspaceRoot = styled.section`
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
   color: var(--app-text);
   overflow: hidden;
 `;

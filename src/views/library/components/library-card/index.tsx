@@ -110,7 +110,7 @@ const LibraryCard: React.FC<LibraryCardProps> = ({
       onDoubleClick={isEditing ? undefined : onDoubleClick}
     >
       <div className="card-main">
-        <CardIcon>
+        <CardIcon data-library-artwork={library.id}>
           <CardArtwork src={libraryFolderImage} alt="" draggable={false} />
           {!isEditing && !isSubmittingRename ? (
             <CardActions className="card-actions" onClick={(e) => e.stopPropagation()}>

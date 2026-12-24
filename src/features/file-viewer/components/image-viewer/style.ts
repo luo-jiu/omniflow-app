@@ -11,7 +11,7 @@ export const ImageViewerWrapper = styled.div`
   justify-content: center;
   ${viewerOverflowUnderTabs}
   position: relative;
-  background: var(--semi-color-bg-0);
+  background: var(--workspace-canvas, var(--semi-color-bg-0));
 
   /* 移除外层可能存在的间距，确保占满 */
   margin: 0;
@@ -55,6 +55,10 @@ export const ImageViewerWrapper = styled.div`
     box-shadow: none;
     border-radius: calc(var(--app-radius-small) / var(--preview-image-scale, 1));
     transform-origin: center center;
+  }
+
+  &[data-cropping] {
+    background: var(--semi-color-bg-0);
   }
 
   &[data-cropping] .viewer-image {

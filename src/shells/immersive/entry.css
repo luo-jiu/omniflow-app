@@ -1,0 +1,132 @@
+body[data-shell="omniflow.immersive"] {
+  .login-page {
+    background: var(--shell-backdrop);
+
+    &::before, &::after { content: none; }
+
+    &[data-theme="light"] {
+      --auth-heading: var(--auth-theme-icon);
+      --auth-placeholder: color-mix(in srgb, var(--auth-theme-icon) 80%, var(--app-text));
+      --auth-login-tip: var(--auth-theme-icon);
+      --auth-panel-note: var(--auth-theme-icon);
+    }
+
+    .welcome {
+      background: color-mix(in srgb, var(--auth-card) 65%, transparent);
+      --auth-card-inset: var(--shell-rim);
+    }
+  }
+
+  .library-home {
+    background: var(--shell-backdrop);
+    color: var(--app-text);
+
+    [data-local-file-body] { background: transparent; }
+
+    .library-quick-access {
+      border-radius: 14px;
+      border-color: var(--shell-rim);
+      background: var(--shell-panel);
+      box-shadow: 0 10px 30px -15px var(--shell-shadow);
+      padding-top: 34px;
+      [data-active] { font-size: 12px; }
+      [data-active]:hover, button:hover { background: var(--app-fill-default); }
+      [data-active="true"] { background: var(--shell-glint); }
+    }
+
+    .library-home-toolbar {
+      background: transparent;
+      border: none;
+      height: calc(38px + 2 * var(--shell-toolbar-inset));
+      .toolbar-right:not(:empty) {
+        background: var(--shell-panel);
+        border-radius: var(--app-radius-large);
+        box-shadow: inset 0 0 0 1px var(--shell-rim);
+        padding: 2px 4px;
+      }
+      .toolbar-action-btn { border-radius: 50%; }
+    }
+  }
+
+  .library-home-scroll {
+    container: library-home / inline-size;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(24px, 5vh, 52px);
+    padding: 24px clamp(18px, 4vw, 56px) 10vh;
+  }
+
+  .library-home-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: auto;
+    font-size: clamp(26px, 4cqw, 38px);
+    font-weight: 620;
+    letter-spacing: -.05em;
+    user-select: none;
+
+    svg {
+      width: 1.6em;
+      height: 1.6em;
+      color: var(--app-accent);
+      transform: rotate(-22deg);
+    }
+  }
+
+  .library-home-grid {
+    width: min(100%, 870px);
+    margin-bottom: auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(12px, 2cqw, 22px);
+
+    &:has(> :only-child) { width: min(100%, 276px); grid-template-columns: 1fr; }
+    &:has(> :nth-child(2):last-child) { width: min(100%, 574px); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    > * {
+      height: auto;
+      min-height: 0;
+      padding: 7px;
+      border-radius: 14px;
+      background: var(--shell-panel);
+      box-shadow: inset 0 0 0 1px var(--shell-rim), 0 6px 17px -8px var(--shell-shadow);
+
+      &:hover, &:focus-within { background: var(--shell-glint); }
+    }
+
+    /* Choose a stable illustration across filters, without loading library contents. */
+    [data-library-artwork] {
+      --scenes: 6;
+      --scene: mod(attr(data-library-artwork type(<number>), 0), var(--scenes));
+      width: 100%;
+      height: auto;
+      flex: none;
+      aspect-ratio: 500 / 280;
+      margin: 0;
+      border-radius: 9px;
+      /* Crop one pixel on either edge so fractional grid widths can't reveal a neighbouring scene. */
+      background: url('./library-landscapes.svg') center top / 100% calc((100% + 2px) * var(--scenes)) no-repeat;
+      background-position-y: calc((100% + 2px) * var(--scene) / (var(--scenes) - 1) - 1px);
+
+      > img { display: none; }
+    }
+
+    .library-card-name {
+      width: 100%;
+      height: auto;
+      min-height: 24px;
+      padding: 0 6px;
+      margin-top: 10px;
+      font-size: 13px;
+      line-height: 19px;
+      text-align: left;
+    }
+  }
+
+  @container library-home (max-width: 588px) {
+    .library-home-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}

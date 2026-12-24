@@ -1,9 +1,10 @@
 import { createThemeState, type ThemeSelection } from './theme-state';
 import type { ThemeMode } from '@/contexts/theme.context';
+import { DEFAULT_SHELL_ID } from '@/shells/registry';
 
 export const APPEARANCE_STORAGE_PREFIX = 'omniflow:appearance:v1:';
 export function defaultSelection(mode: ThemeMode = 'system'): ThemeSelection {
-  return { mode, colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.material' };
+  return { mode, shellId: DEFAULT_SHELL_ID, colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.material' };
 }
 export function readAppearance(accountScope: string, fallback: ThemeSelection, storage: Pick<Storage, 'getItem'> = localStorage): ThemeSelection {
   try {

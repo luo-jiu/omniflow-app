@@ -1,10 +1,32 @@
 const ANALYSER_TRACK_RETRY_INTERVAL_MS = 100;
 const ANALYSER_TRACK_RETRY_LIMIT = 30;
+const METER_EDGES_HZ = [45, 160, 500, 1_600, 5_000, 16_000];
+const METER_FLOOR_DB = -74;
+const METER_CEILING_DB = -10;
+export const METER_BANDS = METER_EDGES_HZ.length - 1;
+
+function readMeterBands(bins: Float32Array, binHz: number, bands: Float32Array) {
+  // Keep the crossover frequencies fixed even if a low sample rate cuts off the top band.
+  let start = Math.ceil(METER_EDGES_HZ[0] / binHz);
+  for (let i = 0; i < METER_BANDS; i++) {
+    const end = Math.min(bins.length, Math.ceil(METER_EDGES_HZ[i + 1] / binHz));
+    let power = 0;
+    for (let bin = start; bin < end; bin++) {
+      power += 10 ** (bins[bin] / 10);
+    }
+    // Average linear power before converting back to dB. Silence (-Infinity)
+    // and empty bands map to zero. Leave headroom above the canvas's -30 dB ceiling.
+    const db = power > 0 ? 10 * Math.log10(power / (end - start)) : -Infinity;
+    const level = (db - METER_FLOOR_DB) / (METER_CEILING_DB - METER_FLOOR_DB);
+    bands[i] = Math.max(0, Math.min(1, level));
+    start = end;
+  }
+}
 
 export class GlobalAudioSpectrumAnalyser {
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
-  private analyserBins: Uint8Array | null = null;
+  private analyserBins: Float32Array | null = null;
   private analyserSource: MediaStreamAudioSourceNode | null = null;
   private analyserStream: MediaStream | null = null;
   private analyserStreamAddTrackListener: (() => void) | null = null;
@@ -20,18 +42,28 @@ export class GlobalAudioSpectrumAnalyser {
     void this.ensureReadyInternal(sourceUrl);
   }
 
-  readLevels(target: Float32Array, bandCount = target.length): boolean {
+  readLevels(target: Float32Array, bandCount = target.length, bands?: Float32Array): boolean {
     const analyser = this.analyser;
     const bins = this.analyserBins;
     const context = this.audioContext;
-    if (!analyser || !bins || !context || target.length === 0) return false;
+    if (!analyser || !bins || context?.state !== 'running' || (!target.length && !bands?.length)) return false;
 
-    analyser.getByteFrequencyData(bins);
+    analyser.getFloatFrequencyData(bins);
+    if (bands?.length) readMeterBands(bins, context.sampleRate / analyser.fftSize, bands);
     const count = Math.min(Math.max(Math.floor(bandCount), 0), target.length);
+    if (!count) {
+      target.fill(0);
+      return true;
+    }
     const nyquist = context.sampleRate / 2;
     const minimumFrequency = Math.min(45, nyquist);
     const maximumFrequency = Math.min(16_000, nyquist);
     const frequencyRatio = maximumFrequency / Math.max(minimumFrequency, 1);
+
+    // Keep the canvas on its original byte scale, clipping before interpolation.
+    const floor = analyser.minDecibels;
+    const scale = 255 / (analyser.maxDecibels - floor);
+    const toByte = (db: number) => Math.min(255, Math.max(0, Math.floor((db - floor) * scale)));
 
     for (let index = 0; index < count; index += 1) {
       const ratio = count === 1 ? 0 : index / (count - 1);
@@ -43,7 +75,7 @@ export class GlobalAudioSpectrumAnalyser {
       const firstIndex = Math.floor(binPosition);
       const secondIndex = Math.min(firstIndex + 1, bins.length - 1);
       const mix = binPosition - firstIndex;
-      target[index] = ((bins[firstIndex] || 0) * (1 - mix) + (bins[secondIndex] || 0) * mix) / 255;
+      target[index] = (toByte(bins[firstIndex]) * (1 - mix) + toByte(bins[secondIndex]) * mix) / 255;
     }
     target.fill(0, count);
     return true;
@@ -120,7 +152,7 @@ export class GlobalAudioSpectrumAnalyser {
       }
       this.audioContext = context;
       this.analyser = analyser;
-      this.analyserBins = new Uint8Array(analyser.frequencyBinCount);
+      this.analyserBins = new Float32Array(analyser.frequencyBinCount);
       this.analyserSource = source;
       this.analyserSourceUrl = sourceUrl;
       pendingContext = null;

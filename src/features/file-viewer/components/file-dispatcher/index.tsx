@@ -51,7 +51,7 @@ const DispatcherWrapper = styled.div`
   }
 
   &:has(> [data-text-viewer]) {
-    background: var(--app-editor-bg, var(--app-bg));
+    background: var(--workspace-canvas, var(--app-editor-bg, var(--app-bg)));
   }
 
   .comic-plugin-content { display: flex; flex: 1; min-height: 0; width: calc(100% - 64px); }

@@ -16,6 +16,11 @@ it.each([
   const position = { x: 14, y }
 
   expect(getMacOSMainWindowOptions().trafficLightPosition).toEqual(position)
-  applyMacOSMainWindowBehavior({ setWindowButtonPosition } as unknown as BrowserWindow)
-  expect(setWindowButtonPosition).toHaveBeenCalledWith(position)
+  const win = { setWindowButtonPosition } as unknown as BrowserWindow
+  const insetPosition = { x: 14, y: y + 6 }
+  expect(getMacOSMainWindowOptions(6).trafficLightPosition).toEqual(insetPosition)
+  applyMacOSMainWindowBehavior(win, 6)
+  expect(setWindowButtonPosition).toHaveBeenLastCalledWith(insetPosition)
+  applyMacOSMainWindowBehavior(win, 0)
+  expect(setWindowButtonPosition).toHaveBeenLastCalledWith(position)
 })

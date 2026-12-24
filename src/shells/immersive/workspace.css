@@ -1,0 +1,173 @@
+body[data-shell="omniflow.immersive"] {
+  /* Layout slots stay mounted while appearance is previewed. The inset is painted
+     inside the measured rail so dragging, native hit testing and split widths agree. */
+  [data-shell-part="frame"] {
+    --content-corner-radius: 0px;
+    --chrome-fade: opacity 160ms ease, translate 230ms ease-out;
+    &::before { content: none; }
+  }
+
+  .workspace-backdrop,
+  /* Detached browser windows have no viewer backdrop. */
+  & > [data-workspace-window][data-shell-part="content"] {
+    background: var(--shell-backdrop);
+  }
+
+  /* Ambient views tint the existing gradient. A music backdrop owns the whole surface. */
+  .workspace-backdrop > [data-workspace-ambient] {
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0.16;
+    mask-image: linear-gradient(180deg, #0009, #000 24%, #000);
+  }
+
+  [data-shell-part="sidebar"] {
+    /* Keep the three window-facing edges equal and clear of the native macOS buttons. */
+    --sidebar-inset: var(--shell-toolbar-inset);
+    transition: width var(--side-panel-transition-duration) var(--side-panel-transition-easing), var(--chrome-fade);
+  }
+
+  [data-shell-part="sidebar"]::before {
+    content: '';
+    position: absolute;
+    inset: var(--sidebar-inset);
+    right: 2px;
+    z-index: -1;
+    border-radius: 14px;
+    background: var(--shell-panel);
+    backdrop-filter: blur(26px) saturate(1.18);
+    box-shadow: inset 0 0 0 1px var(--shell-rim), 0 10px 30px -15px var(--shell-shadow);
+  }
+
+  [data-shell-part="tree"] {
+    /* The tree contributes 1px on the left and a 6px scrollbar on the right.
+       Keep the highlight 6px inside the panel without moving its contents. */
+    padding: 8px 2px 0 11px;
+    --tree-row-padding-start: 7px;
+    --tree-row-padding-end: 11px;
+    --tree-section-inset: 0px;
+    --tree-heading-padding: 15px 18px;
+    --tree-tag-padding: 21px 24px;
+    --app-fill-strong: var(--shell-rim);
+    --app-control-selected-bg: var(--shell-glint);
+    --app-control-selected-hover-bg: var(--shell-glint);
+
+    .tree-library-header { margin-inline-end: 6px; }
+
+    /* Keep the 6px gutter. Leave 1px of air on either side of the thumb
+       and clear the panel's 1px inset rim. */
+    .tree-container::-webkit-scrollbar-thumb {
+      border-left-width: 1px;
+      border-right: 2px solid transparent;
+      border-radius: 2.5px 3.5px 3.5px 2.5px / 1.5px;
+    }
+  }
+
+  [data-shell-part="footer"] {
+    margin: 0 7px 10px 10px;
+  }
+
+  [data-shell-part="content"] {
+    --workspace-canvas: transparent;
+    --workspace-ink: var(--app-text);
+    --workspace-heading: var(--shell-backdrop);
+    --workspace-grid-alignment: space-around;
+    --striped-list-surface: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  [data-shell-part="content"] > .primary-content-toolbar {
+    background: transparent;
+  }
+
+  [data-shell-part="content"] > .primary-content-toolbar > .toolbar-right {
+    gap: 8px;
+  }
+
+  .workspace-view-toolbar-host [data-segmented-control="icon"] {
+    --segment-surface: var(--shell-panel);
+    box-shadow: inset 0 0 0 1px var(--shell-rim);
+  }
+
+  [data-shell-part="content"] > .file-tabs-bar {
+    background: transparent;
+    --file-tabs-bg: transparent;
+  }
+
+  [data-shell-part="content"] > .file-tabs-bar [data-workspace-tab-id] {
+    border-radius: 8px;
+    --file-tabs-bg: color-mix(in srgb, var(--app-text) 6%, transparent);
+  }
+
+  [data-shell-part="content"] > .file-tabs-bar [data-tab-active] {
+    --file-tabs-bg: var(--shell-glint);
+    box-shadow: inset 0 0 0 1px var(--shell-rim);
+  }
+
+  /* Only a foreground viewer can project into this window. The default gradient
+     and its scroll fade are separate from the viewer's own media backdrop. */
+  .workspace-backdrop:has(> [data-backdrop-theme]) ~ [data-shell-part="content"] > .primary-content-toolbar > .toolbar-right {
+    border-radius: 20px;
+    padding: 2px 4px;
+    background: color-mix(in srgb, var(--app-bg-popover) 58%, transparent);
+    box-shadow: inset 0 0 0 1px var(--shell-rim);
+    backdrop-filter: blur(24px) saturate(1.18);
+  }
+
+  .workspace-backdrop:has(> [data-workspace-playing]) ~ [data-shell-part="sidebar"] .tree-node-playback {
+    display: block;
+    width: 14px;
+    fill: var(--workspace-media-accent, var(--app-accent));
+
+    & > rect {
+      width: 2px;
+      rx: 1px;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .workspace-backdrop:has(> [data-audio-moving="true"]) ~ [data-shell-part="sidebar"] .tree-node-playback {
+      transition: fill 320ms ease;
+      & > rect {
+        height: var(--bar-height, 2px);
+        y: calc(6px - var(--bar-height, 2px) / 2);
+        transition: height 50ms linear, y 50ms linear;
+      }
+    }
+  }
+
+  [data-shell-part="frame"] {
+    & > [data-shell-part="toggle"],
+    & > [data-shell-part="content"] > .file-tabs-bar,
+    & > [data-shell-part="content"] > .primary-content-toolbar > :is(.toolbar-left, .toolbar-right) {
+      transition: var(--chrome-fade);
+    }
+
+    /* Let the lyrics clear the sidebar and tabs before they reappear. */
+    @media (prefers-reduced-motion: no-preference) {
+      &:has(> .workspace-backdrop > [data-backdrop-theme]) {
+        --chrome-fade: opacity 175ms ease 120ms, translate 220ms ease-out 80ms;
+      }
+    }
+
+    &:has(> .workspace-backdrop > [data-workspace-idle]) {
+      --chrome-fade: opacity 540ms ease, translate 650ms ease;
+      & > [data-shell-part="sidebar"],
+      & > [data-shell-part="toggle"],
+      & > [data-shell-part="content"] > .file-tabs-bar,
+      & > [data-shell-part="content"] > .primary-content-toolbar > :is(.toolbar-left, .toolbar-right) {
+        opacity: 0;
+        translate: 0 -5px;
+        &, & * { pointer-events: none; }
+      }
+      & > [data-shell-part="sidebar"] { translate: -7px 0; }
+      & > [data-shell-part="resize"] { pointer-events: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      &, &:has(> .workspace-backdrop > [data-workspace-idle]) { --chrome-fade: opacity 0s; }
+    }
+  }
+}

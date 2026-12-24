@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>(), native: { themeSource: 'system' }, background: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => mocks.handlers.set(name, fn) }, nativeTheme: mocks.native }));
 vi.mock('./mainWindowBackground', () => ({ applyMainWindowAppearanceBackground: mocks.background }));
+vi.mock('../platform', () => ({ updateMainWindowToolbarInset: vi.fn() }));
+import { updateMainWindowToolbarInset } from '../platform';
 import { registerAppearanceIpc } from './appearanceIpc';
 import { createThemeSnapshot, createThemeState } from '../../src/features/appearance/theme-state';
 import { toThemeView } from '../../src/features/appearance/theme-view';
@@ -21,6 +23,22 @@ function setup() {
   return { main, overlay, foreign, event, call, view, appearance };
 }
 describe('appearance transport trust and lifecycle', () => {
+  it('only moves the owning window on an accepted shell change, including preview rollback', () => {
+    const s = setup();
+    const inset = vi.mocked(updateMainWindowToolbarInset).mockClear();
+    const publish = (revision: number, shellId: string, sender = s.main.webContents) =>
+      s.call('appearance:publish', sender, { ...s.view, revision, shellId });
+    s.call('appearance:claim', s.main.webContents, 'epoch-a');
+    expect(publish(1, 'omniflow.immersive')).toBe(true);
+    expect(publish(2, 'omniflow.immersive')).toBe(true);
+    expect(publish(1, 'omniflow.classic')).toBe(false);
+    expect(publish(3, 'omniflow.classic', s.foreign)).toBe(false);
+    expect(publish(3, 'missing.shell')).toBe(false);
+    expect(publish(3, 'omniflow.classic')).toBe(true);
+    expect(publish(4, 'omniflow.immersive')).toBe(true);
+    expect(inset.mock.calls).toEqual([[s.main, 6], [s.main, 0], [s.main, 6]]);
+  });
+
   it('requires a main-frame owner claim and rejects foreign publishers/readers', () => {
     const s = setup();
     expect(s.call('appearance:publish', s.main.webContents, s.view)).toBe(false);

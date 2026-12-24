@@ -54,6 +54,7 @@ import { createAppUpdateService } from './service/appUpdateService'
 import { defaultProcessingTaskRegistry } from './service/embedded-browser/processing/task-registry'
 import { IMAGE_PREVIEW_PROTOCOL, registerImagePreviewProtocol } from './ipc/imagePreview'
 import { installSystemApplicationIcon } from './platform/applicationIcon'
+import { workspaceShell } from '../src/shells/registry'
 import {
   applyMainWindowPlatformBehavior,
   getMainWindowPlatformOptions,
@@ -301,6 +302,7 @@ const embeddedBrowserMainController = createEmbeddedBrowserMainController({
 })
 
 function createWindow(libraryId?: number) {
+  const { toolbarInset } = workspaceShell()
   const persistedWindowState = readPersistedWindowState()
   const initialWidth = persistedWindowState?.width ?? DEFAULT_WINDOW_WIDTH
   const initialHeight = persistedWindowState?.height ?? DEFAULT_WINDOW_HEIGHT
@@ -311,7 +313,7 @@ function createWindow(libraryId?: number) {
     height: initialHeight,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    ...getMainWindowPlatformOptions(),
+    ...getMainWindowPlatformOptions(process.platform, toolbarInset),
     backgroundColor: getMainWindowBackgroundColor(),
     ...(isFiniteNumber(persistedWindowState?.x) && isFiniteNumber(persistedWindowState?.y)
       ? { x: persistedWindowState.x, y: persistedWindowState.y }
@@ -324,7 +326,7 @@ function createWindow(libraryId?: number) {
     autoHideMenuBar: true,
   })
   mainWindow ??= win
-  applyMainWindowPlatformBehavior(win)
+  applyMainWindowPlatformBehavior(win, process.platform, toolbarInset)
   syncMainWindowBackground(win)
   const documentUrl = VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href
   let uploading = false

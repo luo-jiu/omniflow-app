@@ -9,6 +9,7 @@ import { AdjustmentSlider } from '@/components/ui/adjustment-slider';
 import { API_CONFIG } from '@/config/api';
 import { VideoViewerWrapper } from './style';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
+import { useVideoAmbience } from '@/features/file-viewer/hooks/use-video-ambience';
 import {
   getFileLink,
 } from '@/features/file-explorer/services/file.api';
@@ -865,6 +866,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setIsPlaying(false);
     setLoadingPhase('opening');
   }, [nodeId, url]);
+
+  useVideoAmbience(videoRef, active && !isFullscreen && !isVideoHostedOutsideInline ? url : null);
 
   useEffect(() => {
     const video = videoRef.current;

@@ -28,7 +28,7 @@ export const archiveListLayoutStyles = css`
       gap: 12px;
       padding: 8px 12px;
       border: 0;
-      background-color: var(--app-bg);
+      background-color: var(--workspace-canvas, var(--app-bg));
       box-shadow: none;
       contain-intrinsic-size: none;
       ${stripedListRowStyles}

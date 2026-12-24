@@ -1,8 +1,12 @@
 export interface SpectrumColors {
   primary: string;
   mirrored: string;
+  /** Small foreground marks on the translucent sidebar have their own contrast range. */
+  meter?: string;
   /** A distinct cover hue for the background, never the mirrored frequency layer. */
   secondary?: string;
+  /** Main wash, lower bloom, edge and centre light. Independent of the foreground contrast. */
+  ambience?: readonly [string, string, string, string];
 }
 
 interface HslColor {
@@ -12,7 +16,7 @@ interface HslColor {
 }
 
 interface CoverColor extends HslColor {
-  secondary?: string;
+  accents: HslColor[];
 }
 
 interface ColorBucket {
@@ -147,6 +151,60 @@ export function resolveDefaultSpectrumColors(accent: string): SpectrumColors {
   };
 }
 
+function hueDistance(a: number, b: number): number {
+  const difference = Math.abs(a - b);
+  return Math.min(difference, 360 - difference);
+}
+
+// Bright yellow and deep blue have very different luminance at the same HSL lightness.
+function swatchAtLuminance(color: HslColor, target: number): string {
+  const swatch = { ...color };
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 9; i++) {
+    swatch.lightness = (low + high) / 2;
+    if (relativeLuminance(hslToRgb(swatch)) < target) low = swatch.lightness;
+    else high = swatch.lightness;
+  }
+  return hslToHex(swatch);
+}
+
+function ambientSwatch(color: HslColor, dark: boolean, target: number): string {
+  return swatchAtLuminance({
+    ...color, saturation: clamp(color.saturation, 0.28, dark ? 0.56 : 0.73),
+  }, target);
+}
+
+function meterSwatch(color: HslColor, dark: boolean): string {
+  // Darkening lemon yellow directly makes a 2px stroke look olive. Ease it
+  // towards amber, tapering to the original hue at orange and green.
+  const yellow = Math.max(0, 1 - Math.abs(color.hue - 56) / 36);
+  return swatchAtLuminance({
+    ...color,
+    hue: color.hue - 25 * yellow,
+    saturation: dark ? clamp(color.saturation, 0.5, 0.68) : clamp(color.saturation, 0.64, 0.88),
+  }, dark ? 0.47 : 0.18);
+}
+
+function resolveAmbience(main: CoverColor, dark: boolean): SpectrumColors['ambience'] {
+  const [lower, edge, centre] = main.accents;
+  // For sparse palettes, stay near the cover and soften the derived lights.
+  const neighbour = (offset: number): HslColor => ({
+    hue: (main.hue + offset + 360) % 360,
+    lightness: main.lightness,
+    saturation: clamp(main.saturation * 0.65, 0.3, 0.48),
+  });
+  // With two colours interpolate along the shorter arc (e.g. amber to rose
+  // through red). Extrapolating beyond amber can create an unrelated green.
+  const edgeOffset = lower ? clamp(((lower.hue - main.hue + 540) % 360 - 180) / 2, -28, 28) : -28;
+  return [
+    ambientSwatch(main, dark, dark ? 0.105 : 0.68),
+    ambientSwatch(lower ?? neighbour(26), dark, dark ? 0.095 : 0.73),
+    ambientSwatch(edge ?? neighbour(edgeOffset), dark, dark ? 0.075 : 0.63),
+    ambientSwatch(centre ?? neighbour(12), dark, dark ? 0.145 : 0.83),
+  ];
+}
+
 function resolveSpectrumColorsFromHsl(color: CoverColor, theme: string): SpectrumColors {
   const dark = theme === 'dark';
   const primarySaturation = clamp(color.saturation * 1.06, 0.6, 0.9);
@@ -164,10 +222,13 @@ function resolveSpectrumColorsFromHsl(color: CoverColor, theme: string): Spectru
     saturation: mirroredSaturation,
   }, theme, dark ? 2.8 : 4);
 
+  const secondary = color.accents[0];
   return {
     primary: hslToHex(primary),
     mirrored: hslToHex(mirrored),
-    secondary: color.secondary,
+    meter: meterSwatch(color, dark),
+    secondary: secondary && hslToHex({ ...secondary, lightness: 0.6, saturation: clamp(secondary.saturation, 0.38, 0.74) }),
+    ambience: resolveAmbience(color, dark),
   };
 }
 
@@ -175,6 +236,7 @@ export function extractDominantSpectrumColor(
   pixels: Uint8ClampedArray,
 ): CoverColor | null {
   const buckets = new Array<ColorBucket | null>(HUE_BUCKET_COUNT).fill(null);
+  let usable = 0;
 
   for (let index = 0; index + 3 < pixels.length; index += 4) {
     const alpha = pixels[index + 3] / 255;
@@ -184,6 +246,7 @@ export function extractDominantSpectrumColor(
     const blue = pixels[index + 2];
     const color = rgbToHsl(red, green, blue);
     if (color.lightness < 0.08 || color.lightness > 0.92 || color.saturation < 0.12) continue;
+    usable++;
 
     const bucketIndex = Math.floor(
       ((color.hue + HUE_BUCKET_WIDTH / 2) % 360) / HUE_BUCKET_WIDTH,
@@ -197,6 +260,8 @@ export function extractDominantSpectrumColor(
     buckets[bucketIndex] = bucket;
   }
 
+  // A coloured logo on an otherwise neutral sleeve should not tint the window.
+  if (usable < pixels.length / 4 * 0.02) return null;
   const bucketAt = (index: number) => buckets[(index + HUE_BUCKET_COUNT) % HUE_BUCKET_COUNT];
   let dominantIndex = -1;
   let dominantScore = 0;
@@ -220,21 +285,35 @@ export function extractDominantSpectrumColor(
     }), { red: 0, green: 0, blue: 0, weight: 0 });
   if (dominant.weight <= 0) return null;
 
-  const color: CoverColor = rgbToHsl(
+  const main = rgbToHsl(
     dominant.red / dominant.weight,
     dominant.green / dominant.weight,
     dominant.blue / dominant.weight,
   );
-  // Reuse the same sample. Ignore nearby hues and tiny logos on otherwise monochrome covers.
-  let best = dominantScore * 0.08;
-  buckets.forEach((bucket, index) => {
-    const distance = Math.abs(index - dominantIndex);
-    if (!bucket || Math.min(distance, HUE_BUCKET_COUNT - distance) < 4 || bucket.weight <= best) return;
-    best = bucket.weight;
-    const other = rgbToHsl(bucket.red / best, bucket.green / best, bucket.blue / best);
-    color.secondary = hslToHex({ ...other, lightness: 0.6, saturation: clamp(other.saturation, 0.38, 0.74) });
+  // Select distinct regions from the same histogram. Count neighbouring hues
+  // together, but don't let a large adjacent band promote a lone noisy pixel.
+  const candidates = buckets.flatMap((bucket, index) => {
+    if (!bucket) return [];
+    const { red, green, blue, weight } = bucket;
+    const neighbours = (bucketAt(index - 1)?.weight ?? 0) + (bucketAt(index + 1)?.weight ?? 0);
+    const support = weight + Math.min(weight, neighbours * 0.5);
+    if (support < Math.max(dominantScore * 0.08, usable * 0.015)) return [];
+    return [{ color: rgbToHsl(red / weight, green / weight, blue / weight), support }];
   });
-  return color;
+  const chosen = [main];
+  while (chosen.length < 4) {
+    let best = 0;
+    let next: HslColor | undefined;
+    for (const { color, support } of candidates) {
+      const separation = Math.min(...chosen.map(other => hueDistance(other.hue, color.hue)));
+      if (separation < 32) continue;
+      const score = support * (0.65 + 0.35 * Math.min(1, separation / 120));
+      if (score > best) { best = score; next = color; }
+    }
+    if (!next) break;
+    chosen.push(next);
+  }
+  return { ...main, accents: chosen.slice(1) };
 }
 
 export function resolveSpectrumColorsFromPixels(

@@ -10,7 +10,7 @@ export const RecentFrame = styled.section`
   min-height: 0;
   height: 100%;
   color: var(--app-text);
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
   container: file-results / inline-size;
   &[hidden] { display: none; }
 `;

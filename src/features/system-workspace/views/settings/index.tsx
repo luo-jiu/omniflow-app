@@ -133,11 +133,12 @@ const SettingsWrapper = styled.div`
 
   .chrome-bookmark-actions {
     width: auto;
+    flex-wrap: wrap;
   }
 
   .chrome-bookmark-actions .settings-action-btn {
-    width: 92px;
-    flex: 0 0 92px;
+    min-width: 92px;
+    flex: 0 0 auto;
     padding: 0 10px;
   }
 

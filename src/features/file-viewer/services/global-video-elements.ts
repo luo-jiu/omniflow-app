@@ -43,7 +43,8 @@ function prepareVideoElement(element: HTMLVideoElement) {
     width: '100%',
     height: '100%',
     objectFit: 'contain',
-    background: '#000',
+    // The same element can move from a themed viewer into a separate player.
+    background: 'var(--video-canvas, #000)',
   });
 }
 

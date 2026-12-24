@@ -1209,6 +1209,7 @@ const FileTabsBar: React.FC<FileTabsBarProps> = ({
                 ref={setElement}
                 data-file-tab-id={item.id}
                 data-workspace-tab-id={!isClosing ? item.id : undefined}
+                data-tab-active={active || undefined}
                 role={members ? 'group' : 'button'}
                 aria-label={name}
                 aria-describedby={hint ? hintId : undefined}

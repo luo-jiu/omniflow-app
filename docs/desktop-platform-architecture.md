@@ -119,27 +119,27 @@ macOS原生全屏时，目录树开关从窗口态的left=84px收回到10px，�
 
 | 平台 | 标题栏 | 平台效果 | 窗口控制 |
 | --- | --- | --- | --- |
-| macOS | `hiddenInset` | `sidebar` vibrancy | 左侧系统红绿灯，macOS 26 及以上使用 `{ x: 14, y: 12 }`，其余支持版本使用 `{ x: 14, y: 11 }` |
+| macOS | `hiddenInset` | `sidebar` vibrancy | 左侧系统红绿灯的基础位置，macOS 26 及以上使用 `{ x: 14, y: 12 }`，其余支持版本使用 `{ x: 14, y: 11 }` |
 | Windows | `hidden` + `titleBarOverlay` | renderer 侧栏使用不透明主题背景 | 系统窗口按钮叠入首行工具栏右侧，不显示独立标题和应用名 |
 | Linux / 其他 | `default` | 无额外效果 | 系统默认窗口框架 |
 
-`electron/main.ts` 继续拥有 BrowserWindow 生命周期、窗口状态持久化、overlay 同步和应用退出语义；`electron/platform` 只返回平台窗口选项并执行平台初始化，不接管业务生命周期。
+`electron/main.ts` 继续拥有 BrowserWindow 生命周期、窗口状态持久化、overlay 同步和应用退出语义；`electron/platform` 提供平台窗口选项，负责初始化和原生窗口按钮定位。
 
 视频独立小窗加载应用自带的 `system-video.html`。开发版走主窗口的开发服务地址，打包版加载本地文件，使小窗在和主窗口同类的文档环境中加载视频。小窗最多等待 3 秒的 preload 就绪回执，加载失败、崩溃或提前关闭时结束请求，让视频服务回退到应用内浮窗。顶部左侧的红色按钮负责关闭，按钮以外的标题条可用于拖动窗口。
 
 小窗初始化时包含所属工作区语言下的默认标题和关闭按钮名称。主进程在语言变化时通过 `system-video-window:host:copy` 更新这两项。提供文件名时，窗口标题使用原名。播放进度和声音由原有视频 IPC 继续同步。
 
-Electron 43.8.12 的官方 macOS 运行时链接 macOS 26.5 SDK，最低运行版本为 macOS 12。macOS 26 及以上由 AppKit 绘制新版红绿灯。原生按钮圆心、资料库目录树开关和主工具栏图标共用 38px 工具栏的中心线。侧栏收起时，新版绿灯圆心、目录树开关及第一组模式按钮按 31px 的中心间距排列。目录树开关的左边距同时决定标题栏拖动区域和工具栏安全留白。macOS 在内容区之后放置与开关同尺寸的 `no-drag` 元素，按 Electron 收集区域的顺序从拖窗区域扣除开关热区。该元素固定在开关的位置，指针事件仍交给按钮，键盘顺序沿用按钮在文档中的原有位置。
+Electron 43.8.12 的官方 macOS 运行时链接 macOS 26.5 SDK，最低运行版本为 macOS 12。macOS 26 及以上由 AppKit 绘制新版红绿灯。原生按钮圆心、目录树开关和主工具栏图标共用 38px 工具行的中心线。主窗按[界面风格](../src/shells/registry.ts)的 `toolbarInset` 同步下移，沉浸模式中心为 y=25px，经典模式和独立标签窗口保留 y=19px。首次显示采用默认风格，随后仅在首次收到有效外观快照或切换风格时更新所属主窗，预览和取消预览沿用同一流程。侧栏收起时，新版绿灯圆心、目录树开关及第一组模式按钮按 31px 的中心间距排列。目录树开关的左边距同时决定标题栏拖动区域和工具栏安全留白。macOS 在内容区之后放置与开关同尺寸的 `no-drag` 元素，按 Electron 收集区域的顺序从拖窗区域扣除开关热区。该元素固定在开关的位置，指针事件仍交给按钮，键盘顺序沿用按钮在文档中的原有位置。
 
-主窗口启用vibrancy时，`mainWindowBackground`保持透明底色`#00000000`，MainLayout与body也保持透明，让目录树原有半透明背景透出macOS毛玻璃。禁止为掩盖快速resize露底而给整个页面外壳或vibrancy窗口填充不透明聊天背景；实色`--app-bg`由右侧ContentArea和AgentRoot负责。未启用vibrancy的平台才使用与renderer一致的底色：暗色`#1e1e1e`、亮色`#f5f5f0`，Windows继续使用原有MainLayout实色。底色跟随nativeTheme更新，窗口关闭时清理监听；独立overlay仍透明。不承诺仅靠CSS消除macOS原生resize未绘制帧，保留目录树毛玻璃优先。
+主窗口启用vibrancy时，`mainWindowBackground`保持透明底色`#00000000`，MainLayout与body也保持透明，让目录树原有半透明背景透出macOS毛玻璃。禁止为掩盖快速resize露底而给整个页面外壳或vibrancy窗口填充不透明聊天背景；经典风格的实色`--app-bg`由右侧ContentArea和AgentRoot负责。沉浸风格在工作区内绘制背景和浮动侧栏，保留原生毛玻璃。未启用vibrancy的平台才使用与renderer一致的底色：暗色`#1e1e1e`、亮色`#f5f5f0`，Windows继续使用原有MainLayout实色。底色跟随nativeTheme更新，窗口关闭时清理监听；独立overlay仍透明。不承诺仅靠CSS消除macOS原生resize未绘制帧，保留目录树毛玻璃优先。
 
 A1 自定义配色由主窗口可信快照投影到非 vibrancy 窗口底色；mainWindowBackground 缓存该有限颜色投影，nativeTheme 更新时不会重新覆盖成硬编码默认色。vibrancy 主窗口与 overlay 保持透明。来源与 IPC 规则见 [外观系统](appearance-system.md)。
 
-macOS 目录树保留原生 `sidebar` vibrancy 和 `18px` 模糊。亮色叠加 `84%` 的 `surface.panel`，暗色叠加 `72%` 的 `surface.sidebar`。材质由 `DetailWrapper::before` 单层绘制，仅向右延伸最多 `12px` 承托主内容两个圆角。Windows 使用主题实色回退。材质边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。验证时在真实 macOS 窗口观察侧栏合成效果及收起、展开时的圆角接缝。
+经典风格的 macOS 目录树保留原生 `sidebar` vibrancy 和 `18px` 模糊。亮色叠加 `84%` 的 `surface.panel`，暗色叠加 `72%` 的 `surface.sidebar`。材质由 `DetailWrapper::before` 单层绘制，仅向右延伸最多 `12px` 承托主内容两个圆角。Windows 使用主题实色回退。材质边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。验证时在真实 macOS 窗口观察侧栏合成效果及收起、展开时的圆角接缝。
 
 Windows 的 `titleBarOverlay` 策略收敛在 `electron/platform/windows/mainWindow.ts`：标题栏透明，最小化、最大化和关闭仍由 Windows 原生绘制，符号色跟随 `nativeTheme`。首行工具栏使用 Window Controls Overlay 提供的 `titlebar-area-*` CSS 环境变量计算右侧安全区，不能用固定 padding 覆盖不同 DPI；不支持环境变量时才回退到三枚标准 caption button 的宽度。
 
-Windows 不模拟 macOS vibrancy：目录树侧栏和主内容圆角背板通过 `data-platform="windows"` 使用不透明的 `--app-bg-sidebar`，亮暗主题分别继承自己的实色 token，避免圆角露出 BrowserWindow 默认白底。侧栏折叠按钮位于左上角并显式使用 `no-drag`，其余顶部空白仍可拖动窗口。文件模式的刷新按钮位于“工具”和“网页”入口之间；浏览器模式继续使用地址栏左侧的网页刷新按钮。
+Windows 不模拟 macOS vibrancy。经典风格的目录树侧栏和主内容圆角背板通过 `data-platform="windows"` 使用不透明的 `--app-bg-sidebar`，亮暗主题分别继承自己的实色 token，避免圆角露出 BrowserWindow 默认白底。侧栏折叠按钮位于左上角并显式使用 `no-drag`，其余顶部空白仍可拖动窗口。文件模式的刷新按钮位于“工具”和“网页”入口之间；浏览器模式继续使用地址栏左侧的网页刷新按钮。
 
 ## 4. 平台能力归属
 

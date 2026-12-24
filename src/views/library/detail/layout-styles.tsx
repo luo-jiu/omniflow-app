@@ -74,6 +74,11 @@ export const ArchiveReturnIconSlot = styled.span`
 
 export const DetailWrapper = styled.div`
   --workspace-nav-accent: var(--app-nav-active);
+  /* Only the main frame has an inset sidebar. Detached windows keep the base row. */
+  --workspace-toolbar-inset: var(--shell-toolbar-inset, 0px);
+  --workspace-toolbar-height: calc(${CONTENT_TOOLBAR_HEIGHT}px + var(--workspace-toolbar-inset));
+  --workspace-header-height: calc(${WORKSPACE_HEADER_HEIGHT}px + var(--workspace-toolbar-inset));
+  --side-panel-toggle-top: calc(${SIDE_PANEL_TOGGLE_TOP}px + var(--workspace-toolbar-inset));
   --sidebar-solid-bg: var(--app-bg-sidebar);
   --sidebar-material-tint: color-mix(in srgb, var(--app-bg-sidebar) 72%, transparent);
   display: flex;
@@ -150,7 +155,7 @@ export const DetailWrapper = styled.div`
 export const TitlebarSidePanelToggleHost = styled.div`
   position: absolute;
   left: var(--side-panel-toggle-visual-left);
-  top: ${SIDE_PANEL_TOGGLE_TOP}px;
+  top: var(--side-panel-toggle-top);
   z-index: 3200;
   width: ${SIDE_PANEL_TOGGLE_SIZE}px;
   height: ${SIDE_PANEL_TOGGLE_SIZE}px;
@@ -170,7 +175,7 @@ export const TitlebarSidePanelToggleDragGuard = styled.div`
     display: block;
     position: absolute;
     left: var(--side-panel-toggle-visual-left);
-    top: ${SIDE_PANEL_TOGGLE_TOP}px;
+    top: var(--side-panel-toggle-top);
     width: ${SIDE_PANEL_TOGGLE_SIZE}px;
     height: ${SIDE_PANEL_TOGGLE_SIZE}px;
     pointer-events: none;
@@ -248,7 +253,8 @@ export const ResizeHandle = styled.div`
 `;
 
 export const SidePanelHeader = styled.div`
-  height: ${CONTENT_TOOLBAR_HEIGHT}px;
+  height: var(--workspace-toolbar-height);
+  padding-top: var(--workspace-toolbar-inset);
   padding-left: var(--side-panel-toggle-drag-after-left);
   box-sizing: border-box;
   display: flex;
@@ -371,11 +377,6 @@ export const ContentArea = styled(WorkspaceContentSurface)`
   transition:
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing),
     border-bottom-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
-
-  ${ResizeHandle}:hover + &,
-  .is-side-panel-resizing > & {
-    box-shadow: 0 0 0 2px var(--app-border-strong);
-  }
 `;
 
 const toolbarActionButtonStyles = css`
@@ -488,6 +489,9 @@ export const ContentToolbar = styled.div`
     border-top-left-radius var(--side-panel-transition-duration) var(--side-panel-transition-easing);
 
   &.primary-content-toolbar {
+    box-sizing: border-box;
+    height: var(--workspace-toolbar-height, ${CONTENT_TOOLBAR_HEIGHT}px);
+    padding-top: var(--workspace-toolbar-inset, 0px);
     background: var(--app-bg);
   }
 
@@ -497,12 +501,12 @@ export const ContentToolbar = styled.div`
     background: transparent;
 
     & + .file-tabs-bar {
-      margin-bottom: -${WORKSPACE_HEADER_HEIGHT}px;
+      margin-bottom: calc(-1 * var(--workspace-header-height, ${WORKSPACE_HEADER_HEIGHT}px));
       background: transparent;
     }
 
     & + .file-tabs-bar + * {
-      --file-tabs-overlap: ${WORKSPACE_HEADER_HEIGHT}px;
+      --file-tabs-overlap: var(--workspace-header-height, ${WORKSPACE_HEADER_HEIGHT}px);
       position: relative;
       /* The extended content must not subtract the toolbar's native drag region. */
       -webkit-app-region: initial;
@@ -515,7 +519,9 @@ export const ContentToolbar = styled.div`
         height: var(--file-tabs-overlap);
         z-index: 2;
         pointer-events: none;
-        background: ${workspaceHeaderFade(WORKSPACE_HEADER_HEIGHT)};
+        background: var(--workspace-heading, var(--app-bg));
+        background-attachment: fixed;
+        mask-image: ${workspaceHeaderFade(WORKSPACE_HEADER_HEIGHT)};
       }
     }
   }

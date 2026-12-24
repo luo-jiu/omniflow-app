@@ -1,12 +1,41 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import styled from 'styled-components';
 import { IconMusic } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { useI18n } from '@/shared/i18n/react';
 import {
   resolveFocusedTimedTextCueIndex,
   resolveTimedTextCueSweepPercent,
   type TimedTextCue,
 } from '@/features/file-viewer/timed-text/subtitle';
+import type { AudioPlayerTheme } from './audio-theme-preferences';
+
+const CoverFrame = styled.div`
+  width: 100%;
+  height: 100%;
+  border-radius: var(--app-radius-small);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--semi-color-primary) 74%, var(--semi-color-text-1));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--semi-color-primary-light-default) 66%, var(--semi-color-bg-1)), var(--semi-color-fill-0));
+
+  img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+  }
+
+  &.is-empty {
+    color: transparent;
+    background: color-mix(in srgb, var(--semi-color-fill-0) 38%, transparent);
+    box-shadow: none;
+  }
+`;
 
 export const AudioCover: React.FC<{
   coverUrl?: string | null;
@@ -14,13 +43,13 @@ export const AudioCover: React.FC<{
   className?: string;
   showPlaceholder?: boolean;
 }> = ({ coverUrl, title, className, showPlaceholder = true }) => (
-  <div className={`audio-cover ${coverUrl ? '' : 'is-empty'} ${className || ''}`}>
+  <CoverFrame className={`audio-cover ${coverUrl ? '' : 'is-empty'} ${className || ''}`}>
     {coverUrl ? (
       <img src={coverUrl} alt={title} draggable={false} />
     ) : showPlaceholder ? (
       <IconMusic />
     ) : null}
-  </div>
+  </CoverFrame>
 );
 
 export const AudioPlayerBrief: React.FC<{
@@ -87,6 +116,7 @@ export const AudioPlayerBrief: React.FC<{
 };
 
 export const ExpandedLyricsRoller: React.FC<{
+  theme?: AudioPlayerTheme;
   currentAudioUrl: string | null;
   currentTime: number;
   duration: number;
@@ -98,6 +128,7 @@ export const ExpandedLyricsRoller: React.FC<{
   subtitleError: string | null;
   emptyText?: string;
 }> = React.memo(({
+  theme,
   currentAudioUrl,
   currentTime,
   duration,
@@ -111,6 +142,7 @@ export const ExpandedLyricsRoller: React.FC<{
 }) => {
   const { t } = useI18n();
   const lyricsStageRef = useRef<HTMLDivElement | null>(null);
+  const host = useViewerLayoutWindow();
   const focusedLyricLineRef = useRef<HTMLButtonElement | null>(null);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [lyricDisplayTime, setLyricDisplayTime] = useState(currentTime);
@@ -134,8 +166,15 @@ export const ExpandedLyricsRoller: React.FC<{
     // The rotating label's bounding box changes with its angle. Use its stable frame.
     const cover = player?.querySelector<HTMLElement>('.audio-art');
     let frame = 0;
+    let lastHeight = stage.clientHeight;
+    let lastWidth = stage.clientWidth;
     const alignFocusedLine = () => {
       if (stage.clientHeight <= 0) return;
+      // Follow the animated viewport directly. Repeated smooth scrolls would
+      // chase a moving target and keep drifting after the controls return.
+      const resizing = lastHeight !== stage.clientHeight || lastWidth !== stage.clientWidth;
+      lastHeight = stage.clientHeight;
+      lastWidth = stage.clientWidth;
       const stageBounds = stage.getBoundingClientRect();
       const stageTop = stageBounds.top + stage.clientTop;
       const line = lineEl.getBoundingClientRect();
@@ -152,24 +191,24 @@ export const ExpandedLyricsRoller: React.FC<{
       if (Math.abs(stage.scrollTop - top) < 0.5) return;
       stage.scrollTo({
         top,
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        behavior: resizing || host.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       });
     };
     const scheduleAlignment = () => {
-      window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(alignFocusedLine);
+      host.cancelAnimationFrame(frame);
+      frame = host.requestAnimationFrame(alignFocusedLine);
     };
     scheduleAlignment();
-    const observer = new ResizeObserver(scheduleAlignment);
+    const observer = new host.ResizeObserver(scheduleAlignment);
     observer.observe(stage);
     observer.observe(lineEl);
     if (player) observer.observe(player);
     if (cover) observer.observe(cover);
     return () => {
-      window.cancelAnimationFrame(frame);
+      host.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [focusedLyricIndex, subtitleCues]);
+  }, [focusedLyricIndex, host, subtitleCues, theme]);
 
   useEffect(() => {
     if (isOwnedSource && isPlaying) return;
@@ -184,14 +223,15 @@ export const ExpandedLyricsRoller: React.FC<{
       const liveTime = liveState.src === currentAudioUrl ? liveState.currentTime : 0;
       const nextTime = duration > 0 ? Math.min(liveTime, duration) : liveTime;
       setLyricDisplayTime(Number.isFinite(nextTime) ? Math.max(nextTime, 0) : 0);
-      frameId = window.requestAnimationFrame(tick);
+      frameId = host.requestAnimationFrame(tick);
     };
-    frameId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frameId);
+    frameId = host.requestAnimationFrame(tick);
+    return () => host.cancelAnimationFrame(frameId);
   }, [
     currentAudioUrl,
     duration,
     getPlayerState,
+    host,
     isOwnedSource,
     isPlaying,
     subtitleCues.length,

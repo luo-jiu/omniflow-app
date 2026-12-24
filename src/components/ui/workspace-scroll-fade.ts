@@ -48,7 +48,16 @@ const HEADER_FADE_HEIGHT = 10;
 export const fileListHeaderFade = css`
   position: relative;
   z-index: 1;
-  background: ${workspaceScrollFade(HEADER_FADE_HEIGHT)};
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--workspace-heading, var(--app-bg));
+    background-attachment: fixed;
+    mask-image: ${workspaceScrollFade(HEADER_FADE_HEIGHT)};
+  }
 `;
 export const scrollUnderFileListHeader = (paddingTop: number) =>
   extendScrollTop(`${HEADER_FADE_HEIGHT}px`, paddingTop);

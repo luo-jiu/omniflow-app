@@ -1015,7 +1015,7 @@ const Login: React.FC = () => {
   };
 
   return (
-    <LoginWrapper data-theme={displayedTheme} data-theme-transitioning={isThemeTransitioning}>
+    <LoginWrapper className="login-page" data-theme={displayedTheme} data-theme-transitioning={isThemeTransitioning}>
       <svg className="auth-filter-defs" aria-hidden="true" focusable="false">
         <defs>
           <filter

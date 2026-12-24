@@ -15,6 +15,7 @@ import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { GalleryViewerWrapper } from './style';
 import { retainGalleryThumbnail } from './gallery-thumbnail-retention';
 import { useImageThumbnails } from '@/features/file-viewer/hooks/use-image-thumbnails';
+import { useVideoAmbience } from '@/features/file-viewer/hooks/use-video-ambience';
 import {
   GALLERY_VIEWER_SESSION_ESTIMATED_BYTES,
   GALLERY_VIEWER_SESSION_SCHEMA_VERSION,
@@ -1004,6 +1005,8 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       floatingVideoService.handoffToFloating(activeVideoKey, mountToken);
     };
   }, [activeItem, activeUrl, activeVideoKey, libraryId, tabId]);
+
+  useVideoAmbience(videoRef, active && activeUrl ? activeVideoKey : null);
 
   const releaseCurrentVideoIfNeeded = useCallback((nextItemId?: number) => {
     if (activeItem?.kind === 'video' && activeItem.id !== nextItemId) {

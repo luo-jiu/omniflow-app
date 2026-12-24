@@ -330,6 +330,7 @@ describe('ASMR directory interactions', () => {
       ...resolveAppearanceTheme({ mode: 'dark' }),
       schemaVersion: 1,
       ownerEpoch: 'asmr-test',
+      shellId: 'omniflow.immersive',
       revision: 1,
       source: 'dark',
       iconThemeId: MINIMAL_ICON_THEME_ID,

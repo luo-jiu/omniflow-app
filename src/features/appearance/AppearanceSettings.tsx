@@ -2,12 +2,16 @@ import { useI18n } from '@/shared/i18n/react';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { CompactSelect } from '@/components/ui/compact-select';
+import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { inputStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { SHELLS, workspaceShell } from '@/shells/registry';
 import { AppearanceControlContext, AppearanceViewContext } from './appearance.context';
 import { defaultSelection } from './appearance-storage';
 import { BUILT_IN_COLOR_THEMES, BUILT_IN_ICON_THEMES } from './built-in-themes';
 import MinimalFolderPreviews from './MinimalFolderPreviews';
+import AppearanceColorField from './AppearanceColorField';
+import ImmersiveBackdropSettings from './ImmersiveBackdropSettings';
 import FileTabSettings from './FileTabSettings';
 import type { ThemeOperationToken, ThemeSelection } from './theme-state';
 
@@ -33,6 +37,11 @@ const Panel = styled.section`
   .appearance-row label {
     font-size: 14px;
     font-weight: 600;
+  }
+
+  .appearance-shell-options {
+    flex-wrap: wrap;
+    > button { flex: 1 0 64px; padding-inline: 6px; }
   }
 
   .appearance-description,
@@ -159,11 +168,13 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
   if (!controls || !view) return null;
 
   const selected = controls.selection;
+  const supportsBackdrop = workspaceShell(view.shellId).windowBackdrop;
   const missingColor = !BUILT_IN_COLOR_THEMES.some(item => item.id === selected.colorThemeId);
   const missingIcons = !BUILT_IN_ICON_THEMES.some(item => item.id === selected.iconThemeId);
   const accentColor = /^#[\da-f]{6}$/i.test(view.colors['accent.default']) ? view.colors['accent.default'] : '#345847';
   const isPreviewing = controls.phase === 'preview';
   const canApply = isPreviewing && activePreview.current !== null;
+  const shellControlId = id + '-shell';
   const modeId = id + '-mode';
   const paletteId = id + '-palette';
   const iconsId = id + '-icons';
@@ -213,6 +224,21 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
   return (
     <Panel aria-label={t('shell.appearance.panel')}>
       {showHeading && <h3>{t('shell.appearance.heading')}</h3>}
+      <AppearanceRow id={shellControlId} title={t('shell.appearance.style')} detail={t('shell.appearance.styleDescription')}>
+        <SegmentedControl className="appearance-shell-options" role="group"
+          aria-labelledby={shellControlId + '-label'} aria-describedby={shellControlId + '-description'}>
+          {SHELLS.map(shell => {
+            const active = view.shellId === shell.id;
+            const label = t(shell.nameKey);
+            return (
+              <TextSegmentButton key={shell.id} id={active ? shellControlId : undefined} aria-label={label} aria-pressed={active}
+                onClick={() => { if (!active) preview({ ...selected, shellId: shell.id }); }}>
+                {label}
+              </TextSegmentButton>
+            );
+          })}
+        </SegmentedControl>
+      </AppearanceRow>
       <AppearanceRow id={modeId} title={t('shell.appearance.mode')} detail={t('shell.appearance.modeDescription')}>
         <AppearanceSelect id={modeId} value={selected.mode} onChange={mode => preview({ ...selected, mode: mode as ThemeSelection['mode'] })}
           options={[
@@ -221,13 +247,16 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
             { value: 'dark', label: t('shell.appearance.dark') },
           ]} />
       </AppearanceRow>
-      <AppearanceRow id={paletteId} title={t('shell.appearance.colors')} detail={t('shell.appearance.colorsDescription')}>
-        <AppearanceSelect id={paletteId} value={selected.colorThemeId} onChange={colorThemeId => preview({ ...selected, colorThemeId })}
-          options={[
-            ...(missingColor ? [{ value: selected.colorThemeId, label: t('shell.appearance.unavailableTheme') }] : []),
-            ...BUILT_IN_COLOR_THEMES.map(item => ({ value: item.id, label: t(item.nameKey) })),
-          ]} />
-      </AppearanceRow>
+      {(!supportsBackdrop || missingColor) && (
+        <AppearanceRow id={paletteId} title={t('shell.appearance.colors')} detail={t('shell.appearance.colorsDescription')}>
+          <AppearanceSelect id={paletteId} value={selected.colorThemeId} onChange={colorThemeId => preview({ ...selected, colorThemeId })}
+            options={[
+              ...(missingColor ? [{ value: selected.colorThemeId, label: t('shell.appearance.unavailableTheme') }] : []),
+              ...BUILT_IN_COLOR_THEMES.map(item => ({ value: item.id, label: t(item.nameKey) })),
+            ]} />
+        </AppearanceRow>
+      )}
+      {supportsBackdrop && <ImmersiveBackdropSettings selection={selected} mode={view.mode} preview={preview} />}
       <AppearanceRow id={iconsId} title={t('shell.appearance.icons')} detail={t('shell.appearance.iconsDescription')}>
         <AppearanceSelect id={iconsId} value={selected.iconThemeId} onChange={iconThemeId => preview({ ...selected, iconThemeId })}
           options={[
@@ -236,17 +265,7 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
           ]} />
       </AppearanceRow>
       <AppearanceRow id={accentId} title={t('shell.appearance.accent')} detail={t('shell.appearance.accentDescription')}>
-        <div className="appearance-color-control">
-          <span className="appearance-swatch" aria-hidden="true" style={{ backgroundColor: accentColor }} />
-          <span aria-hidden="true">{accentColor.toUpperCase()}</span>
-          <input
-            id={accentId}
-            type="color"
-            aria-describedby={accentId + '-description'}
-            value={accentColor}
-            onChange={event => previewAccent(event.currentTarget.value)}
-          />
-        </div>
+        <AppearanceColorField id={accentId} descriptionId={accentId + '-description'} value={accentColor} onChange={previewAccent} />
       </AppearanceRow>
 
       <FileTabSettings selection={selected} preview={preview} />

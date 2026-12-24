@@ -14,11 +14,9 @@ function mount(sideBySide = false) {
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
   let reducedMotion = false;
-  vi.stubGlobal('window', {
-    requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; },
-    cancelAnimationFrame: (id: number) => frames.delete(id),
-    matchMedia: () => ({ matches: reducedMotion }),
-  });
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
   const disconnect = vi.fn();
   const observe = vi.fn();
   let resize!: () => void;
@@ -32,7 +30,7 @@ function mount(sideBySide = false) {
   const player = { querySelector: () => cover };
   const styles = new Map<string, string>();
   const stage = {
-    clientTop: 0, clientHeight: 200, scrollTop: 0,
+    clientTop: 0, clientHeight: 200, clientWidth: 360, scrollTop: 0,
     getBoundingClientRect: () => ({ top: 100, left: 300 }),
     closest: () => sideBySide ? player : null,
     style: {
@@ -155,6 +153,21 @@ describe('lyrics descend before following their visual anchor', () => {
     view.heights[1] = 140;
     view.update({ currentTime: 11 });
     expect(view.stage.scrollTop).toBe(20);
+  });
+
+  it('tracks the same cue through a layout transition without queuing smooth scrolls', () => {
+    const view = mount();
+    view.update({ theme: 'lyrics', currentTime: 31 });
+    expect(view.stage.scrollTo).toHaveBeenLastCalledWith({ top: 70, behavior: 'smooth' });
+    view.stage.clientHeight = 240;
+    view.resize();
+    expect(view.stage.scrollTo).toHaveBeenLastCalledWith({ top: 50, behavior: 'auto' });
+    view.stage.clientWidth = 280;
+    view.heights[3] = 80;
+    view.resize();
+    expect(view.stage.scrollTo).toHaveBeenLastCalledWith({ top: 70, behavior: 'auto' });
+    view.update({ currentTime: 41 });
+    expect(view.stage.scrollTo).toHaveBeenLastCalledWith({ top: 100, behavior: 'smooth' });
   });
 
   it('realigns replaced lyrics even when the focused cue index is unchanged', () => {

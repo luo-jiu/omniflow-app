@@ -107,14 +107,16 @@ const buttonVariants = {
   `,
   secondary: css`
     color: var(--app-text);
-    background-color: var(--app-fill-default);
+    border-color: var(--form-edge, transparent);
+    background-color: var(--form-fill, var(--app-fill-default));
 
     &:not(:disabled):not([aria-disabled='true']):hover {
-      background-color: var(--app-fill-strong);
+      border-color: var(--form-edge-hover, transparent);
+      background-color: var(--form-hover, var(--app-fill-strong));
     }
 
     &:not(:disabled):not([aria-disabled='true']):active {
-      background-color: var(--app-fill-pressed);
+      background-color: var(--form-pressed, var(--app-fill-pressed));
     }
   `,
   quiet: css`
@@ -131,17 +133,19 @@ const buttonVariants = {
   `,
   outline: css`
     color: var(--app-text);
-    background-color: var(--app-bg);
-    border-color: var(--app-border);
+    background-color: var(--form-fill, var(--app-bg));
+    border-color: var(--form-edge, var(--app-border));
 
     &:not(:disabled):not([aria-disabled='true']):hover {
-      color: var(--app-accent);
-      border-color: var(--app-focus-border);
+      color: var(--form-action-text, var(--app-accent));
+      background-color: var(--form-hover, var(--app-bg));
+      border-color: var(--form-edge-hover, var(--app-focus-border));
     }
 
     &:not(:disabled):not([aria-disabled='true']):active {
-      color: var(--app-accent-active);
-      border-color: var(--app-accent-active);
+      color: var(--form-action-text, var(--app-accent-active));
+      background-color: var(--form-pressed, var(--app-bg));
+      border-color: var(--form-focus, var(--app-accent-active));
     }
   `,
   danger: css`
@@ -166,7 +170,7 @@ export const buttonStyles = (variant: ThemeButtonVariant) => css`
 
   &:disabled,
   &[aria-disabled='true'] {
-    background-color: var(--app-fill-subtle);
+    background-color: var(--form-disabled, var(--app-fill-subtle));
     border-color: transparent;
   }
 
@@ -187,8 +191,8 @@ export const buttonStyles = (variant: ThemeButtonVariant) => css`
 
 /** 外观与尺寸分离，供已有输入框/文本域保留密度和布局。 */
 export const inputAppearanceStyles = css`
-  border-color: var(--app-border);
-  background-color: var(--app-bg-input);
+  border-color: var(--form-edge, var(--app-border));
+  background-color: var(--form-fill, var(--app-bg-input));
   color: var(--app-text);
 
   &::placeholder {
@@ -197,11 +201,12 @@ export const inputAppearanceStyles = css`
   }
 
   &:not(:disabled):not([aria-disabled='true']):hover {
-    border-color: var(--app-border-strong);
+    border-color: var(--form-edge-hover, var(--app-border-strong));
+    background-color: var(--form-hover, var(--app-bg-input));
   }
 
   &:not(:disabled):not([aria-disabled='true']):focus {
-    border-color: var(--app-focus-border);
+    border-color: var(--form-focus, var(--app-focus-border));
   }
 
   &:not(:disabled):not([aria-disabled='true'])[aria-invalid='true'] {
@@ -210,7 +215,7 @@ export const inputAppearanceStyles = css`
 
   &:disabled,
   &[aria-disabled='true'] {
-    background-color: var(--app-fill-subtle);
+    background-color: var(--form-disabled, var(--app-fill-subtle));
     border-color: var(--app-border);
   }
 

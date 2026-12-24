@@ -10,6 +10,9 @@ import { resolveAppearanceTheme } from './appearance-theme';
 import { getMinimalNodeIconSvg, MINIMAL_ICON_THEME_ID } from '@/shared/minimal-node-icons';
 import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
 import { resolveDirectoryMenuIconTheme } from './node-icon-assets';
+import { toPluginThemeSnapshot } from './plugin-theme';
+import { validateThemeView } from './theme-view';
+import { normalizeBackdrop, resolveBackdrop } from '@/shells/immersive/backdrop';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 let controls: AppearanceControls;
@@ -29,6 +32,48 @@ function setup(children?: React.ReactNode) {
   return { values, storage, variables };
 }
 describe('appearance owner integration', () => {
+  it('follows the active palette by default and restores the last saved backdrop after cancellation or an account switch', () => {
+    const { values, variables } = setup();
+    const key = APPEARANCE_STORAGE_PREFIX + 'user:900001';
+    const legacy = JSON.stringify({ ...defaultSelection('dark'), colorThemeId: 'omniflow.ocean' });
+    values.set(key, legacy);
+    act(() => controls.bindAccount('user:900001', 'light'));
+    expect(controls.selection.immersiveBackdrop?.kind).toBe('auto');
+    const ocean = resolveBackdrop(normalizeBackdrop(undefined), 'omniflow.ocean', 'dark');
+    expect(view.immersiveBackdrop).toEqual(ocean);
+    expect(variables.get('--shell-sky')).toBe(ocean.sky);
+
+    let token!: ReturnType<AppearanceControls['preview']>;
+    act(() => { token = controls.preview({ ...controls.selection, colorThemeId: 'omniflow.violet' }); });
+    expect(view.immersiveBackdrop).not.toEqual(ocean);
+    act(() => controls.cancel(token));
+    expect(view.immersiveBackdrop).toEqual(ocean);
+    expect(values.get(key)).toBe(legacy);
+
+    const custom = normalizeBackdrop({ kind: 'custom', primary: '#47a5db', secondary: '#66baac', intensity: 85 });
+    act(() => { token = controls.preview({ ...controls.selection, immersiveBackdrop: custom }); });
+    const customColors = resolveBackdrop(custom, 'omniflow.ocean', 'dark');
+    expect(view.immersiveBackdrop).toEqual(customColors);
+    expect(validateThemeView(view)?.immersiveBackdrop).toEqual(customColors);
+    expect(view.immersiveBackdrop).not.toHaveProperty('primary');
+    expect(toPluginThemeSnapshot(view, 1)).not.toHaveProperty('immersiveBackdrop');
+    act(() => { token = controls.preview({ ...controls.selection, colorThemeId: 'omniflow.default', shellId: 'omniflow.classic' }); });
+    expect(view.immersiveBackdrop).toEqual(customColors);
+    act(() => { expect(controls.confirm(token)).toBe(true); });
+    expect(JSON.parse(values.get(key)!)).toMatchObject({ shellId: 'omniflow.classic', immersiveBackdrop: custom });
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(controls.selection.immersiveBackdrop?.kind).toBe('auto');
+    expect(variables.get('--shell-sky')).not.toBe(customColors.sky);
+    act(() => controls.bindAccount('user:900001', 'light'));
+    act(() => { token = controls.preview({ ...controls.selection, shellId: 'omniflow.immersive' }); });
+    expect(controls.selection.immersiveBackdrop).toEqual(custom);
+    expect(variables.get('--shell-sky')).toBe(customColors.sky);
+    act(() => context.setTheme('light'));
+    expect(view.immersiveBackdrop).toEqual(resolveBackdrop(custom, 'omniflow.default', 'light'));
+    act(() => controls.cancel(token));
+    expect(view.immersiveBackdrop).toEqual(customColors);
+  });
+
   it('projects file-tab preferences from an old appearance through preview, rollback and account changes', () => {
     const { values, storage, variables } = setup();
     const key = APPEARANCE_STORAGE_PREFIX + 'user:900001';

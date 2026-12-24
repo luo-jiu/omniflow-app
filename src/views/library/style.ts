@@ -26,7 +26,7 @@ export const ContentRow = styled.div`
   gap: 8px;
 `
 
-export const SideMenu = styled.aside`
+export const SideMenu = styled.aside.attrs({ className: 'library-quick-access' })`
   flex: 0 0 250px;
   min-width: 250px;
   margin: 8px 0 8px 8px;
@@ -401,7 +401,7 @@ export const CardArtwork = styled.img`
   }
 `
 
-export const CardName = styled.div`
+export const CardName = styled.div.attrs({ className: 'library-card-name' })`
   width: calc(100% - 6px);
   height: 45px;
   margin-top: 10px;
@@ -509,7 +509,7 @@ const FolderLabel = styled.div`
 `;
 */
 
-export const CardNameEdit = styled.div`
+export const CardNameEdit = styled.div.attrs({ className: 'library-card-name' })`
   display: flex;
   align-items: flex-start;
   justify-content: center;

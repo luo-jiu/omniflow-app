@@ -73,14 +73,17 @@ export const FileResultsColumns = styled.div`
   position: sticky;
   z-index: 2;
   top: 0;
-  background: var(--app-bg);
+  background: var(--workspace-heading, var(--app-bg));
+  background-attachment: fixed;
   &::after {
     content: '';
     position: absolute;
     inset-inline: 0;
     top: calc(100% + 1px);
     height: 5px;
-    background: ${workspaceScrollFade(5)};
+    background: var(--workspace-heading, var(--app-bg));
+    background-attachment: fixed;
+    mask-image: ${workspaceScrollFade(5)};
     pointer-events: none;
   }
 `;

@@ -1,3 +1,6 @@
+import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { workspaceShell } from '@/shells/registry';
+import { WorkspaceToolbar } from '@/shells/WorkspaceToolbar';
 import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
 import { FileLabelTransferSessions } from '@/features/file-labels/services/file-label-transfer';
 import { useFilePreviewRetention } from '@/features/file-labels/hooks/useFilePreviewRetention';
@@ -11,6 +14,7 @@ import { useWorkspaceFileTransfer } from '@/features/workspace-tabs/use-workspac
 import { useBrowserMemoryPolicy } from '@/features/embedded-browser/use-browser-memory-saver';
 import { useWorkspaceTabWindows } from '@/features/workspace-tabs/use-workspace-tab-windows';
 import { WorkspaceContent } from '@/features/workspace-tabs/WorkspaceContent';
+import { WorkspaceBackdrop, type WorkspaceBackdropTarget } from '@/features/workspace-tabs/WorkspaceBackdrop';
 import { WorkspacePageMenu } from '@/features/workspace-tabs/WorkspacePageMenu';
 import { WorkspaceSlot } from '@/features/workspace-tabs/workspace-surfaces';
 import { afterLocalEdits } from '@/features/file-viewer/services/local-text-edits';
@@ -369,6 +373,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     setBookmarkBarVisible(Boolean(activeBrowserTab && !isBrowserInternalTab(activeBrowserTab) && !activeBrowserTab.url));
   }, [activeBrowserTab, activeBrowserTabId]);
   const activeBrowserTabIsInternal = isBrowserInternalTab(activeBrowserTab);
+  const nativeBrowserSurface = browserModeOpen && !activeBrowserTabIsInternal;
   const [browserSettingsSections, setBrowserSettingsSections] = React.useState<Record<string, { section: BrowserSettingsSection | null; cookieUrl?: string }>>({});
   const renderBrowserSettings = (id: string) => <BrowserSettingsWorkspace section={browserSettingsSections[id]?.section ?? null} cookieUrl={browserSettingsSections[id]?.cookieUrl}
     onSectionChange={section => setBrowserSettingsSections(previous => ({ ...previous, [id]: { section } }))} />;
@@ -980,6 +985,17 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const activeFileLabel = fileLabels.labels.find(label => panelTabId(getFileLabelOrderKey(label)) === mainContentId);
   const fileLabelResultsActive = isFileWorkspaceActive && !!activeFileLabel;
   const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
+  const shell = workspaceShell(React.useContext(AppearanceViewContext)?.shellId);
+  const [backdrops, setBackdrops] = React.useState<Record<string, WorkspaceBackdropTarget>>({});
+  const registerBackdrop = React.useCallback((id: string, target: WorkspaceBackdropTarget | null) => {
+    setBackdrops(current => {
+      const next = { ...current };
+      if (target) next[id] = target;
+      else delete next[id];
+      return next;
+    });
+  }, []);
+  const playbackMeterRef = React.useRef<SVGSVGElement>(null);
   const pendingNodePreviews = React.useRef(new Map<string, symbol>());
   const localFiles = useLocalFileCommands({
     workspace,
@@ -1069,10 +1085,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     openWebUrl,
     registerGalleryGridReturn,
     archiveViewToolbarHost: viewToolbarHost,
+    playbackMeterRef: sidePanelCollapsed ? undefined : playbackMeterRef,
     setVideoWideMode,
     fileLabelPicker: viewerFileLabelPicker,
     fileLabelBadges,
-  }), [fileLabelBadges, nativeViewsObscured, openWebUrl, registerGalleryGridReturn, setVideoWideMode, viewerFileLabelPicker, viewToolbarHost]);
+  }), [fileLabelBadges, nativeViewsObscured, openWebUrl, registerGalleryGridReturn, setVideoWideMode, sidePanelCollapsed, viewerFileLabelPicker, viewToolbarHost]);
 
   const activateWorkspaceFileTab = React.useCallback((tabId: string) => {
     activateTab(tabId);
@@ -1702,6 +1719,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const refresh = pageRefreshes.get(id);
     const visible = (recentHome && id === recentId) || visibleContents.has(id);
     return <WorkspaceContent id={id} windowId={win} host={workspace.auxiliary.current.get(win)?.window ?? window}
+      backdrop={shell.windowBackdrop && visible && place && !place.tab.split ? backdrops[win] : null}
       focused={(recentHome && id === recentId) || (visibleContents.has(id) && !!place && focusedContent(place.tab) === id)}
       surfaces={workspace.surfaces} toolbar={toolbarForContent(id)} routeOpen={routeOpen}>
       {refresh ? <WorkspacePageMenu active={visible} id={id} libraryId={libraryId}
@@ -1735,11 +1753,13 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
       <ToolbarSidePanelMotionProperty />
       <LibraryWorkspaceControlsContext.Provider value={libraryWorkspaceControls}>
         <DetailWrapper
+          data-shell-part="frame"
           ref={detailWrapperRef}
           className={sidePanelResizing ? 'is-side-panel-resizing' : ''}
           style={detailWrapperStyle}
         >
-      <TitlebarSidePanelToggleHost>
+      <WorkspaceBackdrop windowId="main" register={registerBackdrop} />
+      <TitlebarSidePanelToggleHost data-shell-part="toggle">
         <TitlebarSidePanelToggleButton
           type="button"
           className={sidePanelCollapsed ? 'is-active' : ''}
@@ -1752,14 +1772,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           <SidebarCollapseIcon />
         </TitlebarSidePanelToggleButton>
       </TitlebarSidePanelToggleHost>
-      <SidePanel ref={sidePanelRef}>
+      <SidePanel data-shell-part="sidebar" ref={sidePanelRef}>
         <SidePanelHeader ref={setDirectoryHeaderTarget}>
           <SidePanelHeaderDragSpace aria-hidden="true" />
         </SidePanelHeader>
-        <SidePanelTree>
+        <SidePanelTree data-shell-part="tree">
           <DirectorySidebar
             ref={directorySidebarRef}
             libraryId={libraryId}
+            viewedNodeId={activeTab?.libraryId === libraryId ? activeTab.nodeId : null}
             libraryTitle={libraryTitle}
             headerTarget={directoryHeaderTarget}
             revealSidePanel={revealSidePanel}
@@ -1805,7 +1826,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           />
         </SidePanelTree>
 
-        <SidePanelFooter>
+        <SidePanelFooter data-shell-part="footer">
           <div className="footer-left">
             <button
               className="footer-btn"
@@ -1855,92 +1876,88 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
           </div>
         </SidePanelFooter>
       </SidePanel>
-      {sidePanelVisualWidth > 0 ? <ResizeHandle onMouseDown={handleResizeMouseDown} /> : null}
+      {sidePanelVisualWidth > 0 ? <ResizeHandle data-shell-part="resize" onMouseDown={handleResizeMouseDown} /> : null}
 
-      <ContentArea ref={workspace.primaryContentRef}>
+      <ContentArea data-shell-part="content" ref={workspace.primaryContentRef}>
         {incomingFileTab}
         {localFiles.drop}
         <ContentToolbar className="primary-content-toolbar">
-          <div className="toolbar-left">
-            <button
-              type="button"
-              className={`toolbar-action-btn ${workspaceDisplayMode === 'search-home' ? 'is-active' : ''}`}
-              onClick={() => showSearchHome()}
-              title={t('shell.workspace.openAgent')}
-              aria-label={t('shell.workspace.openAgent')}
-            >
-              <OutlineIcon name="agent" selected={workspaceDisplayMode === 'search-home'} />
-            </button>
-            {browserModeOpen ? (
+          <WorkspaceToolbar shellId={shell.id}
+            navigation={<>
               <button
                 type="button"
-                className="toolbar-action-btn"
-                onClick={openFileWorkspace}
-                title={t('shell.workspace.openFiles')}
-                aria-label={t('shell.workspace.openFiles')}
+                className={`toolbar-action-btn ${workspaceDisplayMode === 'search-home' ? 'is-active' : ''}`}
+                onClick={() => showSearchHome()}
+                title={t('shell.workspace.openAgent')}
+                aria-label={t('shell.workspace.openAgent')}
               >
-                <OutlineIcon name="folder" />
+                <OutlineIcon name="agent" selected={workspaceDisplayMode === 'search-home'} />
               </button>
-            ) : workspaceDisplayMode === 'file-viewer' && (activeGalleryGridReturn || showBackToArchive) ? (
+              {browserModeOpen ? (
+                <button
+                  type="button"
+                  className="toolbar-action-btn"
+                  onClick={openFileWorkspace}
+                  title={t('shell.workspace.openFiles')}
+                  aria-label={t('shell.workspace.openFiles')}
+                >
+                  <OutlineIcon name="folder" />
+                </button>
+              ) : workspaceDisplayMode === 'file-viewer' && (activeGalleryGridReturn || showBackToArchive) ? (
+                <button
+                  type="button"
+                  className="toolbar-action-btn is-archive-return"
+                  onClick={activeGalleryGridReturn?.onReturn ?? handleArchiveReturn}
+                  disabled={activeGalleryGridReturn?.disabled}
+                  title={viewerReturnLabel}
+                  aria-label={viewerReturnLabel}
+                >
+                  <ArchiveReturnIconSlot aria-hidden="true">
+                    <IconArrowLeft />
+                  </ArchiveReturnIconSlot>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`toolbar-action-btn ${isFileWorkspaceActive ? 'is-active' : ''}`}
+                  onClick={openFileWorkspace}
+                  title={t('shell.workspace.openFiles')}
+                  aria-label={t('shell.workspace.openFiles')}
+                >
+                  <OutlineIcon name="folder" selected={isFileWorkspaceActive} />
+                </button>
+              )}
               <button
                 type="button"
-                className="toolbar-action-btn is-archive-return"
-                onClick={activeGalleryGridReturn?.onReturn ?? handleArchiveReturn}
-                disabled={activeGalleryGridReturn?.disabled}
-                title={viewerReturnLabel}
-                aria-label={viewerReturnLabel}
+                className={`toolbar-action-btn ${workspaceDisplayMode === 'tools' ? 'is-active' : ''}`}
+                onClick={openToolsWorkspace}
+                title={t('shell.workspace.openTools')}
               >
-                <ArchiveReturnIconSlot aria-hidden="true">
-                  <IconArrowLeft />
-                </ArchiveReturnIconSlot>
+                <OutlineIcon name="tools" selected={workspaceDisplayMode === 'tools'} />
               </button>
-            ) : (
-              <button
-                type="button"
-                className={`toolbar-action-btn ${isFileWorkspaceActive ? 'is-active' : ''}`}
-                onClick={openFileWorkspace}
-                title={t('shell.workspace.openFiles')}
-                aria-label={t('shell.workspace.openFiles')}
-              >
-                <OutlineIcon name="folder" selected={isFileWorkspaceActive} />
-              </button>
-            )}
-            <button
-              type="button"
-              className={`toolbar-action-btn ${workspaceDisplayMode === 'tools' ? 'is-active' : ''}`}
-              onClick={openToolsWorkspace}
-              title={t('shell.workspace.openTools')}
-            >
-              <OutlineIcon name="tools" selected={workspaceDisplayMode === 'tools'} />
-            </button>
-            {!browserModeOpen ? (
-              <button
-                type="button"
-                className={`toolbar-action-btn ${workspaceDisplayMode === 'browser' ? 'is-active' : ''}`}
-                onClick={openEmbeddedBrowser}
-                title={t('shell.workspace.openBrowser')}
-              >
-                <OutlineIcon name="browser" selected={workspaceDisplayMode === 'browser'} />
-              </button>
-            ) : null}
-          </div>
-          <div className="toolbar-spacer">
-            {browserModeOpen ? (
-              <BrowserTabRail {...browserRailProps('main')} />
-            ) : null}
-          </div>
-          <div className="toolbar-right">
-            <div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />
-            {mediaEntries.length > 0 ? (
-              <MediaHubButton entries={mediaEntries} title={t('shell.workspace.playing')}
-                nativeSurface={browserModeOpen && !activeBrowserTabIsInternal}
+              {!browserModeOpen ? (
+                <button
+                  type="button"
+                  className={`toolbar-action-btn ${workspaceDisplayMode === 'browser' ? 'is-active' : ''}`}
+                  onClick={openEmbeddedBrowser}
+                  title={t('shell.workspace.openBrowser')}
+                >
+                  <OutlineIcon name="browser" selected={workspaceDisplayMode === 'browser'} />
+                </button>
+              ) : null}
+            </>}
+            tabs={browserModeOpen ? <BrowserTabRail {...browserRailProps('main')} /> : null}
+            view={<div className="workspace-view-toolbar-host" ref={setViewToolbarHost} />}
+            media={mediaEntries.length > 0 ? (
+              <MediaHubButton key={nativeBrowserSurface ? 'native' : 'inline'}
+                entries={mediaEntries} title={t('shell.workspace.playing')} nativeSurface={nativeBrowserSurface}
                 onActivate={revealMedia} />
             ) : null}
-          </div>
+          />
         </ContentToolbar>
         {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&
           <WorkspaceRail {...primaryWindowProps} />}
-        {browserModeOpen && !activeBrowserTabIsInternal ? (
+        {nativeBrowserSurface ? (
           <>
             <BrowserNavigationBar tab={activeBrowserTab} input={browserInput} onInput={setBrowserInput}
               siteInfo={activeBrowserTab?.url && <BrowserSiteInfoButton tabId={activeBrowserTab.id} url={activeBrowserTab.url}
@@ -2108,7 +2125,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             routeOpen(resolveFileTabId(target.fileUrl, target.nodeId), id);
             setFileUrl(target.fileUrl, target.fileName, target.fileType, target.nodeId, options);
           } : undefined)}
-          onToolbar={setAuxToolbar}/>;
+          registerBackdrop={registerBackdrop} onToolbar={setAuxToolbar}/>;
       })}
       {fileLabelPickerFallback}
       {destinationPicker}

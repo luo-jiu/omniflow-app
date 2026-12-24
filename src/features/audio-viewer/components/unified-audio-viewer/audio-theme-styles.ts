@@ -1,4 +1,5 @@
-import { css, keyframes } from 'styled-components';
+import styled, { css, keyframes } from 'styled-components';
+import { windowDiscStyles, windowPlayerStyles } from './window-player-styles';
 
 const tide = keyframes`
   to { transform: translate(7%, -6%) rotate(-4deg) scale(1.12); }
@@ -16,102 +17,127 @@ const reflect = keyframes`
   to { transform: rotate(14deg); opacity: 0.78; }
 `;
 
-export const audioThemeStyles = css`
-  &.is-expanded {
-    isolation: isolate;
-    color-scheme: light;
-    --audio-paper: light-dark(#e8edf5, #11151f);
-    background:
-      linear-gradient(155deg, light-dark(#e1ebf5, #22293a), transparent 61%),
-      linear-gradient(0deg, light-dark(#fcf8f5, #0e111a), transparent 48%),
-      var(--audio-paper);
-    --audio-highlight: color-mix(in srgb, var(--audio-primary) 68%, var(--app-text));
-    --audio-motion: paused;
+const audioSurface = css`
+  color-scheme: light;
+  --audio-motion: paused;
+  body[theme-mode='dark'] & { color-scheme: dark; }
+  &[data-audio-moving='true'] { --audio-motion: running; }
+`;
 
-    .audio-player-bar {
-      background: color-mix(in srgb, light-dark(var(--app-bg-popover), #1b2030) 57%, transparent);
-      backdrop-filter: blur(22px) saturate(1.28);
-    }
-
-    .audio-dock-progress-track {
-      stroke: light-dark(#ffffff90, #f8fcff26);
-    }
-
-    .time-display, .player-artist {
-      color: var(--app-text-secondary);
-    }
-  }
-
-  body[theme-mode='dark'] &.is-expanded {
-    color-scheme: dark;
-  }
-
-  &[data-audio-moving='true'] {
-    --audio-motion: running;
-  }
-
-  /* Standalone viewers have no workspace toolbar portal. */
-  > .audio-theme-tools {
+// The record and the idle/playing markers leave as soon as the viewer deactivates.
+export const AudioBackdrop = styled.div`
+  ${audioSurface}
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  isolation: isolate;
+  pointer-events: none;
+  z-index: -1;
+  .audio-artwork-space {
     position: absolute;
-    top: 12px;
-    right: 16px;
-    z-index: 6;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--app-bg) 68%, transparent);
-    backdrop-filter: blur(12px);
+    inset: 0 0 0 var(--side-panel-used-width, 0px);
+    transition: left var(--side-panel-transition-duration) var(--side-panel-transition-easing);
+    container: audio-viewer / size;
   }
+  ${windowDiscStyles}
+`;
+
+// The window can briefly retain these colors without retaining any player UI.
+export const AudioLighting = styled.div`
+  ${audioSurface}
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  isolation: isolate;
+  color: var(--audio-ambient-center, light-dark(#fff6da, #926d64));
+  background-color: light-dark(#e8edf5, #11151f);
+  background-image:
+    radial-gradient(ellipse 35% 52% at 43% 27%, color-mix(in srgb, currentColor 52%, transparent), transparent),
+    linear-gradient(155deg, light-dark(#e1ebf5, #22293a), transparent 61%),
+    linear-gradient(0deg, light-dark(#fcf8f5, #0e111a), transparent 48%);
+  transition: color 900ms ease, background-color 540ms ease;
 
   .audio-ambience {
-    /* Tint the backdrop independently of the brighter colors used for the spectrum. */
-    --sky: color-mix(in srgb, light-dark(#9be4f8, #165f8b) 75%, currentColor);
-    --violet: light-dark(#aaa5ed, #5b5195);
+    /* Each light interpolates its own color, including when the cover is missing. */
+    --default-main: light-dark(#9be4f8, #165f8b);
+    --default-edge: light-dark(#aaa5ed, #5b5195);
     position: absolute;
     inset: -12%;
     z-index: -1;
     pointer-events: none;
-    color: var(--audio-primary);
+    color: var(--audio-ambient-main, color-mix(in srgb, var(--default-main) 75%, var(--audio-primary)));
     opacity: 0.85;
-    background:
-      radial-gradient(ellipse 42% 70% at 33% 28%, var(--sky), transparent 95%),
-      radial-gradient(ellipse 44% 60% at 88% 6%, color-mix(in srgb, var(--violet) 54%, transparent), transparent);
+    background: radial-gradient(ellipse 48% 70% at 33% 28%, currentColor, transparent 95%);
     animation: ${tide} 26s ease-in-out infinite alternate;
     animation-play-state: var(--audio-motion);
 
-    &, &::before {
-      transition: color 900ms ease;
-    }
+    transition: color 900ms ease, opacity 540ms ease, filter 540ms ease;
 
     &::before, &::after {
       content: '';
       position: absolute;
       inset: 0;
+      transition: color 900ms ease;
     }
 
     &::before {
-      --rose: color-mix(in srgb, light-dark(#efaebf, #9c4f72) 84%, currentColor);
-      color: var(--audio-secondary);
-      opacity: 0.67;
-      background: radial-gradient(ellipse 38% 62% at 27% 74%, var(--rose), transparent 92%);
+      color: var(--audio-ambient-lower, color-mix(in srgb, light-dark(#efaebf, #9c4f72) 84%, var(--audio-secondary)));
+      opacity: 0.78;
+      background: radial-gradient(ellipse 43% 62% at 27% 74%, currentColor, transparent 92%);
     }
 
     &::after {
+      color: var(--audio-ambient-edge, var(--default-edge));
       background:
-        radial-gradient(ellipse 24% 38% at 44% 27%, light-dark(#fff6daa1, #926d64a1), transparent),
-        radial-gradient(ellipse 46% 30% at 68% 94%, color-mix(in srgb, var(--sky) 64%, transparent), transparent);
+        radial-gradient(ellipse 44% 60% at 88% 6%, color-mix(in srgb, currentColor 68%, transparent), transparent),
+        radial-gradient(ellipse 46% 36% at 68% 94%, color-mix(in srgb, currentColor 70%, transparent), transparent);
       animation: ${drift} 19s ease-in-out infinite alternate;
       animation-play-state: var(--audio-motion);
     }
   }
 
-  .expanded-cover-wrap {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    container: audio-art-space / size;
-    display: grid;
-    place-items: center end;
-    transform: translateY(25px);
+  &[data-light-theme='vinyl'] {
+    background-color: light-dark(#edeae7, #191a20);
+    .audio-ambience:not(.lyrics-light) {
+      opacity: 0.62;
+      filter: saturate(0.72);
+    }
   }
+
+  /* Different gradient geometries cannot interpolate. Blend the two layouts. */
+  .audio-ambience.lyrics-light {
+    --default-main: light-dark(#90dbff, #153b73);
+    --default-edge: light-dark(#93e3ea, #27799c);
+    opacity: 0;
+    background: radial-gradient(ellipse 60% 85% at 81% 30%, currentColor, transparent);
+    &::before {
+      opacity: 1;
+      background: radial-gradient(ellipse at 15% 75%, currentColor, transparent 46%);
+    }
+    &::after {
+      background: radial-gradient(ellipse at 57% 92%, currentColor, transparent 58%);
+    }
+  }
+
+  &[data-light-theme='lyrics'] {
+    .audio-ambience:not(.lyrics-light) { opacity: 0; --audio-motion: paused; }
+    .audio-ambience.lyrics-light { opacity: 0.68; }
+  }
+  &:not([data-light-theme='lyrics']) .lyrics-light { --audio-motion: paused; }
+
+  @media (prefers-reduced-motion: reduce) {
+    &, .audio-ambience, .audio-ambience::before, .audio-ambience::after { transition: none; }
+  }
+`;
+
+export const AudioArtwork = styled.div`
+  position: relative;
+  width: 100%;
+  height: 100%;
+  container: audio-art-space / size;
+  display: grid;
+  place-items: center end;
+  transform: translateY(25px);
 
   .audio-art {
     width: min(82cqw, 84cqh, 354px);
@@ -132,11 +158,11 @@ export const audioThemeStyles = css`
     }
   }
 
-  &[data-audio-theme='cover'] .audio-cover.large {
+  &[data-art-theme='cover'] .audio-cover.large {
     transition: transform 800ms cubic-bezier(0.22, 0.63, 0.32, 1);
   }
 
-  &[data-audio-theme='cover'][data-audio-moving='false'] .audio-cover.large {
+  &[data-art-theme='cover'][data-audio-moving='false'] .audio-cover.large {
     transform: scale(0.964);
   }
 
@@ -193,67 +219,116 @@ export const audioThemeStyles = css`
     box-shadow: 0 0 0 1px #070912ac, 0 0 0 3px #a6b2bc45, 0 0 0 5px #0009;
   }
 
-  &[data-audio-theme='vinyl'] {
-    --audio-paper: light-dark(#edeae7, #191a20);
-    .audio-ambience {
-      opacity: 0.44;
-      filter: saturate(0.66);
-    }
+  &[data-art-theme='vinyl'] {
     .audio-art { width: min(86cqw, 82cqh, 390px); }
   }
 
-  &[data-audio-theme='lyrics'] {
-    .audio-ambience {
-      --sky: color-mix(in srgb, light-dark(#90dbff, #153b73) 75%, currentColor);
-      --violet: light-dark(#93e3ea, #27799c);
-      opacity: 0.68;
-      background:
-        radial-gradient(ellipse 60% 85% at 81% 30%, var(--sky), transparent),
-        radial-gradient(ellipse at 47% 90%, var(--violet), transparent 62%);
-      &::before {
-        opacity: 1;
-        background: radial-gradient(ellipse at 15% 75%, var(--rose), transparent 46%);
-      }
-    }
-
-    .expanded-cover-wrap {
-      position: absolute;
-      inset: 0;
-      overflow: clip;
-      pointer-events: none;
-      transform: none;
-    }
+  &[data-art-theme='lyrics'] {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    pointer-events: none;
+    transform: none;
 
     .audio-art {
       position: absolute;
       top: 0;
       right: 0;
-      transform: translate(23%, -25%);
+      transform: translate(30%, -32%);
       width: min(56cqw, 79cqh, 710px);
       margin: 0;
     }
 
     .audio-disc {
+      color: var(--audio-record, #3975ce);
+      transition: color 900ms ease;
       background: linear-gradient(153deg,
-        color-mix(in srgb, var(--audio-primary) 80%, transparent),
-        #7798e2a8 35%, #2466cab5 72%, #527dd8d4);
-      box-shadow: inset 0 0 0 2px #4173c4ab, inset 0 0 0 5px #d8eeff40, inset 0 0 0 8px #336ba460, 0 16px 66px -27px #073c8c78;
+        color-mix(in srgb, currentColor 80%, transparent),
+        color-mix(in srgb, currentColor 56%, #ffffff60) 35%,
+        color-mix(in srgb, currentColor 74%, #00000036) 72%,
+        color-mix(in srgb, currentColor 84%, #ffffff40));
+      box-shadow: inset 0 0 0 2px currentColor, inset 0 0 0 5px #ffffff40,
+        inset 0 0 0 8px #00000015, 0 16px 66px -27px color-mix(in srgb, currentColor 40%, transparent);
     }
 
     .audio-disc .audio-platter {
       background:
-        repeating-radial-gradient(circle, #d0e4ff1f 0px, #e5f5ff25 0.8px, #18519b23 1.2px, transparent 1.9px 2.4px),
-        repeating-radial-gradient(circle, #d0e4ff19 0px, #fff1 2px, #18519b11 3px, transparent 4px 9px),
-        repeating-conic-gradient(from 34deg, #edf8ff04 0deg, #21437909 2deg, #fff1 2.6deg, #ffffff03 7.1deg);
+        repeating-radial-gradient(circle, #ffffff1f 0px, #ffffff25 0.8px, #00000021 1.2px, transparent 1.9px 2.4px),
+        repeating-radial-gradient(circle, #ffffff19 0px, #fff1 2px, #00000011 3px, transparent 4px 9px),
+        repeating-conic-gradient(from 34deg, #ffffff04 0deg, #00000009 2deg, #fff1 2.6deg, #ffffff03 7.1deg);
     }
 
     .audio-cover.large {
       inset: 19.5%;
       width: 61%;
       height: 61%;
-      box-shadow: 0 0 0 2px #3864ad74, 0 0 0 1.3cqw #356fc1bb;
+      color: inherit;
+      box-shadow: 0 0 0 2px #0002, 0 0 0 1.3cqw color-mix(in srgb, currentColor 85%, #0002);
+    }
+  }
+
+  @container audio-viewer (max-width: 760px) {
+    place-items: center;
+    transform: none;
+
+    &[data-art-theme='cover'] .audio-art,
+    &[data-art-theme='vinyl'] .audio-art {
+      width: min(85cqh, 92cqw);
+      margin: 0;
     }
 
+    &[data-art-theme='lyrics'] .audio-art { width: min(62cqw, 48cqh); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &[data-art-theme='cover'] .audio-cover.large,
+    &[data-art-theme='lyrics'] .audio-disc { transition: none; }
+  }
+`;
+
+export const audioThemeStyles = css`
+  &.is-expanded {
+    isolation: isolate;
+    ${audioSurface}
+    background: transparent;
+    --audio-highlight: color-mix(in srgb, var(--audio-primary) 68%, var(--app-text));
+
+    .audio-player-bar {
+      background: color-mix(in srgb, light-dark(var(--app-bg-popover), #1b2030) 57%, transparent);
+      backdrop-filter: blur(22px) saturate(1.28);
+    }
+
+    .audio-player-bar, .expanded-spectrum {
+      transition: var(--chrome-fade, none);
+    }
+
+    &[data-audio-idle='true'] :is(.audio-player-bar, .expanded-spectrum) {
+      opacity: 0;
+      translate: 0 7px;
+      &, & * { pointer-events: none; }
+    }
+
+    .audio-dock-progress-track {
+      stroke: light-dark(#ffffff90, #f8fcff26);
+    }
+
+    .time-display, .player-artist {
+      color: var(--app-text-secondary);
+    }
+  }
+
+  /* Standalone viewers have no workspace toolbar portal. */
+  > .audio-theme-tools {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    z-index: 6;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--app-bg) 68%, transparent);
+    backdrop-filter: blur(12px);
+  }
+
+  &[data-audio-theme='lyrics'] {
     .expanded-lyrics {
       grid-column: 1;
       grid-row: 1;
@@ -270,17 +345,6 @@ export const audioThemeStyles = css`
       padding: 20px 24px 110px;
     }
 
-    .expanded-cover-wrap {
-      place-items: center;
-      transform: none;
-    }
-
-    &[data-audio-theme='cover'] .audio-art,
-    &[data-audio-theme='vinyl'] .audio-art {
-      width: min(85cqh, 92cqw);
-      margin: 0;
-    }
-
     .expanded-lyrics {
       margin: 0;
       height: 100%;
@@ -290,7 +354,6 @@ export const audioThemeStyles = css`
 
     &[data-audio-theme='lyrics'] {
       .expanded-player { grid-template-rows: clamp(76px, 22cqw, 132px) minmax(220px, 1fr); }
-      .audio-art { width: min(62cqw, 48cqh); }
       .expanded-lyrics {
         width: 100%;
         grid-row: 2;
@@ -300,10 +363,9 @@ export const audioThemeStyles = css`
     }
   }
 
+  ${windowPlayerStyles}
+
   @media (prefers-reduced-motion: reduce) {
-    .audio-ambience, .audio-ambience::before,
-    &[data-audio-theme='cover'] .audio-cover.large, .lyric-line {
-      transition: none;
-    }
+    .lyric-line { transition: none; }
   }
 `;

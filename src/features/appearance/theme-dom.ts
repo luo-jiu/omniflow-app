@@ -39,6 +39,7 @@ export function applyThemeView(view: ThemeView, target: HTMLElement = document.b
   const write = () => {
     target.setAttribute('theme-mode', view.mode);
     target.setAttribute('theme-source', view.source);
+    target.setAttribute('data-shell', view.shellId);
     for (const [key, value] of Object.entries(variables)) target.style.setProperty(key, value);
     appliedColors.set(target, colors);
   };

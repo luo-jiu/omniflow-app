@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { BACKDROP_KINDS, normalizeBackdrop, resolveBackdrop } from '@/shells/immersive/backdrop';
 import { resolveAppearanceTheme } from './appearance-theme';
 import { defaultSelection } from './appearance-storage';
 import { BUILT_IN_COLOR_THEMES, findBuiltInColorTheme } from './built-in-themes';
@@ -34,8 +35,33 @@ function contrast(foreground: string, background: string) {
 }
 
 describe('built-in appearance choices', () => {
+  it.each(['light', 'dark'] as const)('keeps primary text readable at every immersive gradient stop in %s', mode => {
+    const extremes = ['#000000', '#ffffff', '#ff00ff', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff0000'];
+    const choices = [
+      ...BACKDROP_KINDS.map(kind => normalizeBackdrop({ kind })),
+      ...extremes.map(primary => normalizeBackdrop({ kind: 'custom', primary, secondary: primary, intensity: 100 })),
+    ];
+    for (const theme of BUILT_IN_COLOR_THEMES) {
+      const text = resolveAppearanceTheme({ mode, theme: findBuiltInColorTheme(theme.id) }).colors['text.primary'];
+      for (const preference of choices) {
+        const { base, sky, violet, rose, blue } = resolveBackdrop(preference, theme.id, mode);
+        for (const color of [base, sky, violet, rose, blue]) {
+          expect(contrast(text, color), `${theme.id} ${text} on ${color}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it('removes the tint at zero intensity and validates each custom field independently', () => {
+    const preference = normalizeBackdrop({ kind: 'custom', primary: '#aa11CC', secondary: 'inherit', intensity: 0 });
+    expect(preference).toEqual({ kind: 'custom', primary: '#aa11CC', secondary: '#bd5383', intensity: 0 });
+    const { base, sky, violet, rose, blue } = resolveBackdrop(preference, 'omniflow.ocean', 'dark');
+    expect([sky, violet, rose, blue]).toEqual([base, base, base, base]);
+    expect(normalizeBackdrop({ kind: 'missing', intensity: 101 })).toEqual(normalizeBackdrop(undefined));
+  });
+
   it('keeps Forest as the default while adding Violet as an explicit choice', () => {
-    expect(defaultSelection()).toEqual({ mode: 'system', colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.material' });
+    expect(defaultSelection()).toEqual({ mode: 'system', shellId: 'omniflow.immersive', colorThemeId: 'omniflow.default', iconThemeId: 'omniflow.material' });
     expect(BUILT_IN_COLOR_THEMES.map(theme => theme.id)).toEqual(['omniflow.default', 'omniflow.ocean', 'omniflow.violet']);
   });
 

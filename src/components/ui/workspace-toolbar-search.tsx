@@ -15,7 +15,7 @@ const SearchSlot = styled.div`
   -webkit-app-region: no-drag;
 
   &:has(> button:focus-visible) {
-    box-shadow: inset 0 0 0 2px var(--app-focus-border);
+    box-shadow: inset 0 0 0 2px var(--form-focus, var(--app-focus-border));
   }
 
   &[data-expanded='true'] {
@@ -49,12 +49,12 @@ const SearchField = styled.label`
   padding-inline: 9px 26px;
   overflow: hidden;
   border-radius: inherit;
-  background-color: var(--app-bg-input);
-  box-shadow: inset 0 0 0 1px var(--app-border);
+  background-color: var(--form-fill, var(--app-bg-input));
+  box-shadow: inset 0 0 0 1px var(--form-edge, var(--app-border));
   cursor: text;
   transition: box-shadow ${SEARCH_TIMING.duration}ms ${SEARCH_TIMING.easing};
 
-  &:focus-within { box-shadow: inset 0 0 0 1px var(--app-focus-border); }
+  &:focus-within { box-shadow: inset 0 0 0 1px var(--form-focus, var(--app-focus-border)); }
 
   [data-expanded='false'] > & {
     opacity: 0;

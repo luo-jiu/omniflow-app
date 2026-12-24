@@ -44,6 +44,11 @@ const Frame = styled.div`
   overflow: hidden;
 
   &[data-split='true'] {
+    /* The panes supply their own opaque base. Restore each reader's native surface. */
+    --workspace-canvas: initial;
+    --workspace-ink: initial;
+    --workspace-heading: var(--app-bg);
+    --striped-list-surface: var(--app-bg);
     padding: ${SPLIT_GUTTER}px;
     background-color: var(--app-workspace-toolbar-bg);
 

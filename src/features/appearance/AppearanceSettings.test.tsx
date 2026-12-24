@@ -88,6 +88,88 @@ describe('appearance settings', () => {
   const toggle = () => renderer!.root.findByProps({ role: 'switch' });
   const changeRange = (valueAsNumber: number) => act(() => slider().props.onChange({ currentTarget: { valueAsNumber } }));
 
+  it('links the immersive backdrop to the palette until a preset is pinned', () => {
+    const { values } = setup();
+    const swatch = (name: string) => button(name).findByProps({ className: 'immersive-backdrop-sample' }).props.style;
+    expect(button('跟随配色').props['aria-pressed']).toBe(true);
+    expect(swatch('跟随配色')).toEqual(swatch('松雾'));
+    act(() => button('海蓝').props.onClick());
+    expect(swatch('跟随配色')).toEqual(swatch('潮汐'));
+    act(() => button('暮色').props.onClick());
+    const pinned = swatch('暮色');
+    act(() => button('森林').props.onClick());
+    expect(swatch('暮色')).toEqual(pinned);
+    expect(button('暮色').props['aria-pressed']).toBe(true);
+    expect(values.has(storageKey)).toBe(false);
+    act(() => button('取消预览').props.onClick());
+    expect(button('跟随配色').props['aria-pressed']).toBe(true);
+    act(() => button('紫罗兰').props.onClick());
+    expect(swatch('跟随配色')).toEqual(swatch('暮色'));
+  });
+
+  it('keeps custom colors across preset, shell, and account changes without saving on preview', () => {
+    const { values, onModeSaved } = setup(undefined, 'en-US');
+    const input = (label: string) => {
+      const id = renderer!.root.findAllByType('label').find(node => node.children.includes(label))!.props.htmlFor;
+      return renderer!.root.findAllByType('input').find(field => field.props.id === id)!;
+    };
+    act(() => button('Custom').props.onClick());
+    act(() => input('Primary').props.onChange({ currentTarget: { value: '#0077cc' } }));
+    act(() => input('Secondary').props.onChange({ currentTarget: { value: '#ac5588' } }));
+    act(() => input('Intensity').props.onChange({ currentTarget: { valueAsNumber: 33 } }));
+    expect(input('Intensity').props['aria-valuetext']).toBe('33%');
+    act(() => button('Tide').props.onClick());
+    act(() => button('Classic').props.onClick());
+    expect(renderer!.root.findAllByProps({ className: 'immersive-backdrop-sample' })).toHaveLength(0);
+    expect(select('Color theme').props.value).toBe('omniflow.default');
+    expect(values.has(storageKey)).toBe(false);
+    act(() => button('Save appearance').props.onClick());
+    expect(onModeSaved).not.toHaveBeenCalled();
+    expect(JSON.parse(values.get(storageKey)!).immersiveBackdrop).toEqual({
+      kind: 'tide', primary: '#0077cc', secondary: '#ac5588', intensity: 33,
+    });
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(button('Match theme').props['aria-pressed']).toBe(true);
+    act(() => controls.bindAccount(scope, 'light'));
+    act(() => button('Immersive').props.onClick());
+    expect(button('Tide').props['aria-pressed']).toBe(true);
+    act(() => button('Custom').props.onClick());
+    expect(input('Primary').props.value).toBe('#0077cc');
+    expect(input('Secondary').props.value).toBe('#ac5588');
+    expect(input('Intensity').props.value).toBe(33);
+  });
+
+  it('previews, cancels and saves the workspace style independently for each account', () => {
+    const { values, onModeSaved } = setup();
+    expect(button('沉浸').props['aria-pressed']).toBe(true);
+    act(() => button('经典').props.onClick());
+    expect(button('经典').props['aria-pressed']).toBe(true);
+    expect(values.has(storageKey)).toBe(false);
+    act(() => button('取消预览').props.onClick());
+    expect(button('沉浸').props['aria-pressed']).toBe(true);
+    act(() => button('海蓝').props.onClick());
+    act(() => button('经典').props.onClick());
+    act(() => button('保存外观').props.onClick());
+    expect(JSON.parse(values.get(storageKey)!)).toMatchObject({ shellId: 'omniflow.classic', colorThemeId: 'omniflow.ocean' });
+    expect(onModeSaved).not.toHaveBeenCalled();
+    act(() => button('恢复默认').props.onClick());
+    expect(button('沉浸').props['aria-pressed']).toBe(true);
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(button('沉浸').props['aria-pressed']).toBe(true);
+    act(() => controls.bindAccount(scope, 'dark'));
+    expect(button('经典').props['aria-pressed']).toBe(true);
+  });
+
+  it('restores the saved style on a failed save', () => {
+    const { storage } = setup(undefined, 'en-US');
+    act(() => button('Classic').props.onClick());
+    expect(button('Classic').props['aria-pressed']).toBe(true);
+    storage.setItem.mockImplementationOnce(() => { throw new Error('quota'); });
+    act(() => button('Save appearance').props.onClick());
+    expect(button('Immersive').props['aria-pressed']).toBe(true);
+    expect(renderer!.root.findByProps({ role: 'alert' }).children.join('')).toContain('Couldn’t save');
+  });
+
   it('mounts the folder comparison only while expanded and preserves its zoom choice', () => {
     setup();
     const preview = renderer!.root.findByType('details');
@@ -102,7 +184,7 @@ describe('appearance settings', () => {
     act(() => button('放大 2×').props.onClick());
     expand(false);
     expect(preview.findAllByType('img')).toHaveLength(0);
-    choose('界面配色', 'omniflow.ocean');
+    act(() => button('海蓝').props.onClick());
     expand(true);
     expect(backgrounds()).not.toEqual(initial);
     expect(button('放大 2×').props['aria-pressed']).toBe(true);

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveAppearanceTheme } from './appearance-theme';
 import { applyThemeView, cancelThemeTransition } from './theme-dom';
-import type { ThemeView } from './theme-view';
+import { validateThemeView, type ThemeView } from './theme-view';
+import { backdropVariables, normalizeBackdrop, resolveBackdrop } from '@/shells/immersive/backdrop';
 
 const targets: HTMLElement[] = [];
 afterEach(() => { for (const target of targets.splice(0)) cancelThemeTransition(target); });
@@ -9,7 +10,7 @@ afterEach(() => { for (const target of targets.splice(0)) cancelThemeTransition(
 function view(mode: 'light' | 'dark', revision = 1): ThemeView {
   const resolved = resolveAppearanceTheme({ mode });
   return { schemaVersion: 1, ownerEpoch: 'test', revision, mode, source: mode,
-    iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects };
+    shellId: 'omniflow.immersive', iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects };
 }
 
 function surface({ reduced = false, supported = true } = {}) {
@@ -42,6 +43,47 @@ function surface({ reduced = false, supported = true } = {}) {
 }
 
 describe('shared theme color motion', () => {
+  it('only accepts a complete set of resolved backdrop colors from other windows', () => {
+    const colors = resolveBackdrop(normalizeBackdrop(undefined), 'omniflow.default', 'dark');
+    const packet = { ...view('dark'), immersiveBackdrop: { ...colors } };
+    const received = validateThemeView(packet);
+    packet.immersiveBackdrop.sky = 'url(file:///untrusted)';
+    expect(received?.immersiveBackdrop).toEqual(colors);
+    expect(validateThemeView(packet)).toBeNull();
+    for (const immersiveBackdrop of [null, { sky: '#112233' }, { ...colors, kind: 'auto' }]) {
+      expect(validateThemeView({ ...view('dark'), immersiveBackdrop })).toBeNull();
+    }
+  });
+
+  it.each(['dark', 'light'] as const)('replaces custom colors with dusk when a legacy %s snapshot arrives', mode => {
+    const s = surface();
+    const immersiveBackdrop = resolveBackdrop(normalizeBackdrop({ kind: 'custom' }), 'omniflow.ocean', mode);
+    applyThemeView({ ...view(mode), immersiveBackdrop }, s.target);
+    const legacy = validateThemeView(view(mode, 2))!;
+    applyThemeView(legacy, s.target);
+    const dusk = resolveBackdrop(normalizeBackdrop({ kind: 'dusk' }), 'omniflow.default', mode);
+    expect(Object.fromEntries(s.inline)).toMatchObject(backdropVariables(dusk));
+    expect(s.animate).toHaveBeenCalledWith([
+      expect.objectContaining(backdropVariables(immersiveBackdrop)),
+      expect.objectContaining(backdropVariables(dusk)),
+    ], expect.anything());
+  });
+
+  it('accepts older window snapshots and switches the shell without animating the palette', () => {
+    const s = surface();
+    const legacy = validateThemeView({ ...view('dark'), shellId: undefined });
+    expect(legacy).toEqual(view('dark'));
+    applyThemeView(legacy!, s.target);
+    expect(s.attributes.get('data-shell')).toBe('omniflow.immersive');
+    expect(s.inline.get('--shell-toolbar-inset')).toBe('6px');
+    const classic = validateThemeView({ ...view('dark', 2), shellId: 'omniflow.classic' });
+    applyThemeView(classic!, s.target);
+    expect(s.attributes.get('data-shell')).toBe('omniflow.classic');
+    expect(s.inline.get('--shell-toolbar-inset')).toBe('0px');
+    expect(s.animate).not.toHaveBeenCalled();
+    expect(validateThemeView({ ...view('dark'), shellId: 'missing.shell' })).toBeNull();
+  });
+
   it('paints the first palette immediately, then animates app, Semi, editor and Agent colors together', async () => {
     const s = surface();
     applyThemeView(view('light'), s.target);

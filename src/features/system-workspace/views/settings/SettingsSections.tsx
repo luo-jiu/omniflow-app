@@ -70,7 +70,7 @@ const Layout = styled.div`
     ${focusVisibleStyles}
   }
 
-  .settings-content-inner { min-width: 600px; max-width: 860px; }
+  .settings-content-inner { min-width: min(320px, 100%); max-width: 860px; }
   [data-settings-section] { padding: 28px 0; border-top: 1px solid var(--app-border); }
   [data-settings-section]:first-child { padding-top: 0; border-top: 0; }
   [data-settings-section]:last-child { padding-bottom: 0; }

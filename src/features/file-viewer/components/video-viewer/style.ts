@@ -15,7 +15,7 @@ export const VideoViewerWrapper = styled.div`
 
   width: 100%;
   height: 100%;
-  background: var(--semi-color-bg-0);
+  background: var(--workspace-canvas, var(--semi-color-bg-0));
   color: var(--semi-color-text-0);
   overflow: hidden;
 
@@ -59,6 +59,7 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .video-shell {
+    --video-canvas: var(--workspace-canvas, #000);
     container: video-stage / inline-size;
     width: 100%;
     height: 100%;
@@ -66,12 +67,12 @@ export const VideoViewerWrapper = styled.div`
     border: 0;
     overflow: hidden;
     position: relative;
-    background: #000;
+    background: var(--video-canvas);
     box-shadow: none;
   }
 
   .video-shell:fullscreen {
-    background: #000;
+    --video-canvas: #000;
   }
 
   .video-shell:fullscreen::backdrop {
@@ -115,7 +116,6 @@ export const VideoViewerWrapper = styled.div`
     width: 100%;
     height: 100%;
     display: flex;
-    background: #000;
   }
 
   .video-element-host.detached {
@@ -127,7 +127,6 @@ export const VideoViewerWrapper = styled.div`
     width: 100%;
     height: 100%;
     object-fit: contain;
-    background: #000;
   }
 
   .video-detached-placeholder {
@@ -192,6 +191,7 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .buffering-overlay[role='alert'] {
+    background: rgb(0 0 0 / 64%);
     color: #fff;
     padding: 16px;
     text-align: center;

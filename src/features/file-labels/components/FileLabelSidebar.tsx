@@ -14,7 +14,7 @@ import { getFileLabelOrderKey, QUICK_FILE_LABEL_COUNT, type FileLabelOrderKey } 
 const LabelSection = styled.section`
   min-width: 0;
 
-  > ${DirectorySectionBody} { margin: 2px 10px 0; }
+  > ${DirectorySectionBody} { margin: 2px var(--tree-section-inset, 10px) 0; }
 `;
 
 const LabelList = styled.div`
@@ -44,7 +44,8 @@ const LabelButton = styled.button`
   gap: 6px;
   width: 100%;
   height: 24px;
-  padding: 0 6px;
+  padding-block: 0;
+  padding-inline: var(--tree-tag-padding, 6px);
   border: 0;
   border-radius: var(--app-radius-small);
   color: var(--app-text);
@@ -95,7 +96,6 @@ function SortableLabel({ label, selected, onSelect, onMenu, onMove }: {
     <LabelButton
       ref={setNodeRef}
       type="button"
-      title={label.name}
       aria-pressed={selected}
       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       data-selected={selected}

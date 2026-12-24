@@ -55,6 +55,7 @@ interface Props {
   onRootNodeIdChange?: (rootNodeId: number | null) => void;
   revealSidePanel?: () => void;
   sidePanelReady?: boolean;
+  viewedNodeId?: number | null;
   browserModeOpen?: boolean;
 }
 
@@ -115,6 +116,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   onSelectionChange,
   revealSidePanel,
   sidePanelReady,
+  viewedNodeId,
   browserModeOpen = false,
 }, ref) => {
   const directoryTreeRef = React.useRef<DirectoryTreeHandle | null>(null);
@@ -350,6 +352,7 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
       <div className="sidebar-container" ref={treeRegionRef}>
         <DirectoryTree
           treeRef={directoryTreeRef}
+          viewedNodeId={viewedNodeId}
           renderToolbar={renderToolbar}
           treeData={currentTreeData}
           libraryTitle={libraryTitle}

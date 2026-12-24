@@ -3,7 +3,7 @@ import { css } from 'styled-components';
 export const fileIconGridStyles = css`
   display: grid;
   grid-template-columns: repeat(auto-fill, min(100%, max(90px, calc(var(--file-label-preview-size, 60px) + 4px))));
-  justify-content: start;
+  justify-content: var(--workspace-grid-alignment, start);
   align-items: start;
   gap: 6px 4px;
 `;

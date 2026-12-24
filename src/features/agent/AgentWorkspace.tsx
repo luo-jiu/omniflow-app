@@ -93,7 +93,7 @@ const AgentRoot = styled.section`
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
   color: var(--app-text);
 
   &:not([data-agent-layout-ready]) [data-agent-layout-motion] {
@@ -237,7 +237,8 @@ const ComposerFrame = styled.div`
     content: '';
     position: absolute;
     inset: calc((100% - 18px) / 2) 0 0;
-    background: var(--app-bg);
+    background: var(--workspace-heading, var(--app-bg));
+    background-attachment: fixed;
   }
 `;
 

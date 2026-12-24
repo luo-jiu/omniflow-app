@@ -47,9 +47,9 @@ export const CompactSelectPopupStyle = createGlobalStyle`
     max-inline-size: min(32rem, calc(100vw - 32px));
     max-block-size: calc(100dvh - 32px);
     padding: 4px;
-    border: 1px solid var(--app-border);
+    border: 1px solid var(--form-edge, var(--app-border));
     border-radius: var(--app-radius-medium);
-    background: var(--app-bg-popover);
+    background: var(--form-menu, var(--app-bg-popover));
     box-shadow: var(--app-shadow);
   }
 
@@ -157,18 +157,23 @@ const CompactSelectTrigger = styled(SelectTrigger)`
     width: 100%;
     height: 34px;
     overflow: hidden;
-    border-color: var(--app-border);
+    border-color: var(--form-edge, var(--app-border));
     border-radius: var(--app-radius-medium);
-    background: var(--app-fill-subtle);
+    background: var(--form-fill, var(--app-fill-subtle));
     ${focusVisibleStyles}
   }
 
-  &&:not(.semi-select-disabled):hover {
-    background: var(--app-hover-bg);
+  &&.semi-select-disabled {
+    background: var(--form-disabled, var(--app-fill-subtle));
   }
 
-  &&.semi-select-open, &&:focus-visible {
-    border-color: var(--app-focus-border);
+  &&:not(.semi-select-disabled):hover {
+    background: var(--form-hover, var(--app-hover-bg));
+    border-color: var(--form-edge-hover, var(--app-border));
+  }
+
+  &&:not(.semi-select-disabled):is(.semi-select-open, :focus-visible) {
+    border-color: var(--form-focus, var(--app-focus-border));
   }
 
   .semi-select-selection {

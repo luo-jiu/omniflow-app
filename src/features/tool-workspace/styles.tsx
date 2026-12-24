@@ -34,7 +34,7 @@ export const Wrapper = styled.div<{ $toolNavCollapsed: boolean; $toolNavWidth: n
   grid-template-columns: var(--tool-nav-width) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
-  ${surfaceStyles('app')}
+  background-color: var(--workspace-canvas, var(--app-bg));
   position: relative;
   transition: grid-template-columns var(--tool-nav-motion-duration) cubic-bezier(0.4, 0, 0.2, 1);
 

@@ -5,6 +5,8 @@ import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-co
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
 import { AudioDockProgress } from './audio-dock-progress';
+import { AudioBackdrop, AudioLighting } from './audio-theme-styles';
+import { UnifiedAudioViewerWrapper } from './style';
 import UnifiedAudioViewer from './index';
 
 const mocks = vi.hoisted(() => {
@@ -20,7 +22,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('react-dom', async importOriginal => ({
   ...await importOriginal<typeof import('react-dom')>(),
-  createPortal: (children: ReactNode, host: Element) => <div data-toolbar-host={host}>{children}</div>,
+  createPortal: (children: ReactNode, host: Element) => <div data-portal-host={host}>{children}</div>,
 }));
 vi.mock('@/features/file-explorer/services/desktop-download.api', () => ({
   pickDownloadDirectoryFromDesktop: async () => ({ directoryPath: '/downloads' }),
@@ -77,7 +79,7 @@ it('switches all three themes from the workspace toolbar without replacing the d
       );
     });
     actions.forEach(action => action.mockClear());
-    const menu = viewer.root.findByProps({ 'data-toolbar-host': toolbar }).findByProps({ role: 'menu' });
+    const menu = viewer.root.findByProps({ 'data-portal-host': toolbar }).findByProps({ role: 'menu' });
     const progress = viewer.root.findByType(AudioDockProgress);
     for (const theme of ['vinyl', 'lyrics', 'cover']) {
       const option = menu.findByProps({ 'data-theme-option': theme });
@@ -91,6 +93,84 @@ it('switches all three themes from the workspace toolbar without replacing the d
     act(() => viewer?.unmount());
     actions.forEach(action => action.mockRestore());
     state.mockRestore();
+  }
+});
+
+it('portals only the active expanded backdrop and renders the lyrics disc once across host changes', async () => {
+  const toolbar = {} as HTMLDivElement;
+  const frameStyles = new Map<string, string>();
+  const backdrop = { parentElement: { style: {
+    setProperty: (name: string, value: string) => frameStyles.set(name, value),
+    removeProperty: (name: string) => frameStyles.delete(name),
+  } } } as unknown as HTMLDivElement;
+  const child = {} as HTMLDivElement;
+  const mainLight = vi.fn();
+  const childLight = vi.fn();
+  const render = (active: boolean, workspaceBackdropHost?: HTMLDivElement) => (
+    <LibraryWorkspaceControlsContext.Provider value={{
+      archiveViewToolbarHost: toolbar, workspaceBackdropHost,
+      setWorkspaceBackground: workspaceBackdropHost === child ? childLight : mainLight,
+    }}>
+      <UnifiedAudioViewer accountScope={null} active={active} contentRevision={null} folderNodeId={12}
+        libraryId={3} fileUrl="audio-archive://library/3/node/12" tabId="audio-backdrop" />
+    </LibraryWorkspaceControlsContext.Provider>
+  );
+  let viewer!: TestRenderer.ReactTestRenderer;
+  const portals = () => viewer.root.findAllByProps({ 'data-portal-host': backdrop });
+  const windowPlayer = () => viewer.root.findByType(UnifiedAudioViewerWrapper).props['data-window-player'];
+  const toggle = () => viewer.root.findByProps({ className: 'player-cover-trigger' }).props.onClick();
+  const selectTheme = (theme: string) => viewer.root.findByProps({ 'data-portal-host': toolbar })
+    .findByProps({ 'data-theme-option': theme }).props.onClick();
+  const disc = { className: 'audio-disc' };
+  try {
+    await act(async () => { viewer = TestRenderer.create(render(true, backdrop)); });
+    expect(portals()).toHaveLength(0);
+    expect(frameStyles.has('--workspace-media-accent')).toBe(false);
+    await act(async () => toggle());
+    await act(async () => selectTheme('lyrics'));
+    expect(portals()).toHaveLength(1);
+    const projected = portals()[0].findByType(AudioBackdrop);
+    expect(windowPlayer()).toBe('lyrics');
+    expect(projected.findAllByProps(disc)).toHaveLength(1);
+    expect(mainLight).toHaveBeenLastCalledWith(expect.objectContaining({ type: AudioLighting }));
+    expect(projected.findAllByType(AudioLighting)).toHaveLength(0);
+    expect(frameStyles.get('--workspace-media-accent')).toBe(projected.props.style['--audio-primary']);
+    expect(viewer.root.findAllByProps(disc)).toHaveLength(1);
+
+    await act(async () => { viewer.update(render(true, child)); });
+    expect(windowPlayer()).toBe('lyrics');
+    expect(portals()).toHaveLength(0);
+    expect(mainLight).toHaveBeenLastCalledWith(null);
+    expect(childLight).toHaveBeenLastCalledWith(expect.objectContaining({ type: AudioLighting }));
+    expect(viewer.root.findByProps({ 'data-portal-host': child }).findAllByProps(disc)).toHaveLength(1);
+    expect(frameStyles.has('--workspace-media-accent')).toBe(false);
+    await act(async () => { viewer.update(render(false, backdrop)); });
+    expect(windowPlayer()).toBeUndefined();
+    expect(childLight).toHaveBeenLastCalledWith(null);
+    expect(portals()).toHaveLength(0);
+    expect(frameStyles.has('--workspace-media-accent')).toBe(false);
+    await act(async () => { viewer.update(render(true)); });
+    expect(windowPlayer()).toBeUndefined();
+    expect(portals()).toHaveLength(0);
+    expect(viewer.root.findAllByType(AudioBackdrop)).toHaveLength(1);
+    expect(viewer.root.findAllByType(AudioLighting)).toHaveLength(1);
+    expect(viewer.root.findByProps({ className: 'expanded-player' }).findAllByProps(disc)).toHaveLength(1);
+    expect(viewer.root.findAllByProps(disc)).toHaveLength(1);
+
+    await act(async () => { viewer.update(render(true, backdrop)); });
+    expect(portals()).toHaveLength(1);
+    expect(frameStyles.has('--workspace-media-accent')).toBe(true);
+    await act(async () => selectTheme('vinyl'));
+    expect(windowPlayer()).toBe('vinyl');
+    await act(async () => selectTheme('cover'));
+    expect(windowPlayer()).toBe('cover');
+    await act(async () => toggle());
+    expect(portals()).toHaveLength(0);
+    expect(frameStyles.has('--workspace-media-accent')).toBe(false);
+    expect(viewer.root.findAllByType(AudioBackdrop)).toHaveLength(0);
+    expect(viewer.root.findByProps({ role: 'listitem' })).toBeDefined();
+  } finally {
+    act(() => viewer?.unmount());
   }
 });
 

@@ -9,6 +9,12 @@ const create = () => createThemeState({ ownerEpoch: 'epoch-a', accountScope: 'us
 const snapshot = (state: ReturnType<typeof create>) => createThemeSnapshot(state, () => undefined);
 
 describe('theme owner pure transitions', () => {
+  it.each([undefined, 'missing.shell', null, 5])('preserves existing preferences when the shell is %j', shellId => {
+    const stored = JSON.stringify({ ...blue, shellId, fileTabTransparency: 32 });
+    expect(readAppearance('user:900002', initial, { getItem: () => stored }))
+      .toMatchObject({ ...blue, shellId: 'omniflow.immersive', fileTabTransparency: 32 });
+  });
+
   it.each([-1, 51, 3.5, '30', null])('falls back only for the malformed file-tab value %j', fileTabTransparency => {
     const stored = JSON.stringify({ ...blue, fileTabTransparency, showInactiveFileTabBackground: false });
     expect(readAppearance('user:900002', initial, { getItem: () => stored }))

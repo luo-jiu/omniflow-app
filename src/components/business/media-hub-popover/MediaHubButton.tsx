@@ -56,11 +56,12 @@ export function MediaHubButton({ entries, title, nativeSurface = false, onActiva
     };
   }, [native, open, registry]);
   const trigger = <button ref={button} type="button" className="toolbar-action-btn" title={title} aria-label={title}
+    aria-expanded={open}
     onClick={native ? () => setOpen(value => !value) : undefined}>
     <OutlineIcon name="media-hub" variant="rounded" />
   </button>;
   return native ? trigger : <Popover trigger="click" showArrow={false} position="bottomRight" spacing={6}
-    getPopupContainer={getAppPopupContainer} content={<MediaHubPopover entries={entries} onActivate={onActivate} />}>
+    onVisibleChange={setOpen} getPopupContainer={getAppPopupContainer} content={<MediaHubPopover entries={entries} onActivate={onActivate} />}>
     {trigger}
   </Popover>;
 }

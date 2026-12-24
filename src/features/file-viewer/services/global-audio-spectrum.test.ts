@@ -84,13 +84,15 @@ class DefaultSpectrumAudio extends SpectrumAudio {
 }
 
 class FakeAnalyserNode {
-  frequencyBinCount = 16;
+  frequencyBinCount = 1024;
   fftSize = 0;
+  minDecibels = -100;
+  maxDecibels = -30;
   smoothingTimeConstant = 0;
   disconnect = vi.fn();
 
-  getByteFrequencyData(target: Uint8Array) {
-    target.fill(128);
+  getFloatFrequencyData(target: Float32Array) {
+    target.fill(-65);
   }
 }
 
@@ -104,7 +106,7 @@ const audioContexts: FakeAudioContext[] = [];
 class FakeAudioContext {
   readonly analyser = new FakeAnalyserNode();
   readonly source = new FakeMediaStreamAudioSourceNode();
-  readonly sampleRate = 48_000;
+  sampleRate = 48_000;
   readonly state = 'running';
   close = vi.fn(async () => undefined);
   resume = vi.fn(async () => undefined);
@@ -164,6 +166,67 @@ describe('GlobalAudioPlayer spectrum analysis', () => {
     expect(audio.crossOrigin).toBe('anonymous');
     player.ensureSource('https://storage.test/song.mp3');
     expect(audio.crossOrigin).toBe('anonymous');
+    player.clear();
+  });
+
+  it.each([44_100, 48_000, 96_000])('reads five ordered bands and the canvas from one frame at %i Hz', async sampleRate => {
+    const audio = new SpectrumAudio([new FakeMediaStream(true)]);
+    const { GlobalAudioPlayer } = await import('./global-audio-player');
+    const player = new GlobalAudioPlayer(audio as unknown as HTMLAudioElement);
+    player.ensureSource('https://storage.test/bands.wav');
+    await player.play();
+    audioContexts[0].sampleRate = sampleRate;
+    const { analyser } = audioContexts[0];
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    const read = vi.spyOn(analyser, 'getFloatFrequencyData').mockImplementation(target => target.set(bins));
+    const levels = new Float32Array(60);
+    const bands = new Float32Array(5);
+
+    [100, 290, 1000, 2700, 6500].forEach((hz, index) => {
+      bins.fill(-Infinity);
+      bins[Math.round(hz * analyser.fftSize / sampleRate)] = -20;
+      expect(player.readSpectrumLevels(levels, levels.length, bands)).toBe(true);
+      expect(read).toHaveBeenCalledTimes(index + 1);
+      expect(bands[index]).toBeGreaterThan(0.4);
+      expect(bands.filter(value => value > 0)).toHaveLength(1);
+    });
+    bins.fill(-Infinity);
+    player.readSpectrumLevels(levels, 0, bands);
+    expect(Array.from(bands)).toEqual([0, 0, 0, 0, 0]);
+    player.clear();
+  });
+
+  it('preserves loud band differences above the canvas ceiling and gates quiet bins', async () => {
+    const audio = new SpectrumAudio([new FakeMediaStream(true)]);
+    const { GlobalAudioPlayer } = await import('./global-audio-player');
+    const player = new GlobalAudioPlayer(audio as unknown as HTMLAudioElement);
+    player.ensureSource('https://storage.test/levels.wav');
+    await player.play();
+    const context = audioContexts[0];
+    const levels = new Float32Array(60);
+    const bands = new Float32Array(5);
+    const bins = new Float32Array(context.analyser.frequencyBinCount);
+    vi.spyOn(context.analyser, 'getFloatFrequencyData').mockImplementation(target => target.set(bins));
+
+    bins.fill(-65);
+    player.readSpectrumLevels(levels, levels.length, bands);
+    expect(levels[0]).toBeCloseTo(127 / 255);
+    bins.fill(-28);
+    player.readSpectrumLevels(levels, levels.length, bands);
+    const steady = bands.slice();
+    expect(levels.every(value => value === 1)).toBe(true);
+    bins.fill(-14, 2, 7); // 46.875 to 140.625 Hz at 48 kHz.
+    player.readSpectrumLevels(levels, levels.length, bands);
+    expect(bands[0] - steady[0]).toBeGreaterThan(0.2);
+    expect(bands.slice(1)).toEqual(steady.slice(1));
+    expect(levels.every(value => value === 1)).toBe(true);
+
+    context.sampleRate = 8_000;
+    bins.fill(-85);
+    bins[256] = -16; // 1 kHz stays in the middle even when the treble is absent.
+    player.readSpectrumLevels(levels, 0, bands);
+    expect(bands[2]).toBeGreaterThan(0);
+    expect(bands.filter(value => value !== 0)).toHaveLength(1);
     player.clear();
   });
 

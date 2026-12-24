@@ -86,6 +86,26 @@ afterEach(() => {
 });
 
 describe('audio spectrum cover colors', () => {
+  it('keeps the sidebar meter in a consistent contrast range without muting the cover hue', () => {
+    for (const rgb of [[246, 220, 58], [205, 37, 80], [38, 90, 255], [92, 140, 121]] as const) {
+      const sample = pixels([[...rgb]]);
+      for (const theme of ['light', 'dark']) {
+        const { meter, primary } = resolveSpectrumColorsFromPixels(sample, theme)!;
+        const contrast = contrastAgainst(meter!, [0, 0, 0]);
+        expect(contrast).toBeCloseTo(theme === 'light' ? 4.6 : 10.4, 0);
+        const channels = rgbFromHex(meter!);
+        expect(Math.max(...channels) - Math.min(...channels)).toBeGreaterThan(48);
+        if (rgb[0] === 246) {
+          expect(hueFromHex(meter!)).toBeGreaterThan(25);
+          expect(hueFromHex(meter!)).toBeLessThan(38);
+          expect(hueFromHex(primary)).toBeGreaterThan(48);
+        } else {
+          expect(Math.abs(hueFromHex(meter!) - hueFromHex(primary))).toBeLessThan(2);
+        }
+      }
+    }
+  });
+
   it('keeps the dominant cover hue while producing a light and dark pair', () => {
     const colors = resolveSpectrumColorsFromPixels(
       pixels([
@@ -237,5 +257,70 @@ describe('audio spectrum cover colors', () => {
 
     expect(await request).toBeNull();
     expect(createImageBitmap).not.toHaveBeenCalled();
+  });
+});
+
+describe('cover ambience palette', () => {
+  const swatch = (count: number, rgb: [number, number, number]) => Array<typeof rgb>(count).fill(rgb);
+  const hueDistance = (hex: string, hue: number) => Math.abs((hueFromHex(hex) - hue + 540) % 360 - 180);
+  const red = swatch(100, [230, 30, 30]);
+
+  it('leads with the dominant hue and keeps three distinct cover accents', () => {
+    const sample = pixels([
+      ...swatch(20, [230, 30, 30]),
+      ...swatch(28, [30, 230, 30]),
+      ...swatch(12, [230, 230, 30]),
+      ...swatch(40, [30, 30, 230]),
+    ]);
+    const palette = resolveSpectrumColorsFromPixels(sample, 'dark')!.ambience!;
+    expect(palette).toHaveLength(4);
+    for (const hex of palette) expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(hueDistance(palette[0], 240)).toBeLessThan(3);
+    for (const hue of [0, 60, 120]) {
+      expect(palette.slice(1).some(hex => hueDistance(hex, hue) < 3)).toBe(true);
+    }
+  });
+
+  it.each([
+    { name: 'a solid color', sample: red },
+    { name: 'reds across zero degrees', sample: [...swatch(40, [230, 30, 60]), ...swatch(60, [230, 50, 30])] },
+    { name: 'isolated cyan noise', sample: [...red, ...swatch(1, [30, 230, 230])] },
+  ])('derives nearby colors for $name without inventing a secondary hue', ({ sample }) => {
+    const colors = resolveSpectrumColorsFromPixels(pixels(sample), 'light')!;
+    expect(colors.secondary).toBeUndefined();
+    const palette = colors.ambience!;
+    expect(new Set(palette).size).toBe(4);
+    expect(hueDistance(palette[0], 0)).toBeLessThan(3);
+    for (const hex of palette.slice(1)) {
+      expect(hueDistance(hex, hueFromHex(palette[0]))).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it('falls back when at most one percent of the cover has usable color', () => {
+    for (const count of [0, 1, 2]) {
+      const sample = pixels([...swatch(200 - count, [130, 130, 130]), ...red.slice(0, count)]);
+      expect(resolveSpectrumColorsFromPixels(sample, 'dark')).toBeNull();
+    }
+  });
+
+  it('keeps a warm two-colour cover on the short arc through red', () => {
+    const warm = pixels([...swatch(64, [255, 128, 0]), ...swatch(36, [185, 0, 74])]);
+    for (const mode of ['light', 'dark']) {
+      const palette = resolveSpectrumColorsFromPixels(warm, mode)!.ambience!;
+      expect(hueDistance(palette[2], 0)).toBeLessThan(6);
+    }
+  });
+
+  it('adapts lightness for each theme while reusing the decoded cover and its hue', async () => {
+    const fetchBinary = vi.fn().mockResolvedValue({ status: 200, base64: globalThis.btoa('image') });
+    stubCoverDecode(fetchBinary);
+    const dark = await loadCoverSpectrumColors('test://shared-palette', 'dark');
+    const light = await loadCoverSpectrumColors('test://shared-palette', 'light');
+    const darkSwatch = dark!.ambience![0];
+    const lightSwatch = light!.ambience![0];
+    expect(hueDistance(lightSwatch, hueFromHex(darkSwatch))).toBeLessThan(2);
+    expect(lightnessFromHex(lightSwatch)).toBeGreaterThan(lightnessFromHex(darkSwatch));
+    expect(fetchBinary).toHaveBeenCalledOnce();
+    expect(createImageBitmap).toHaveBeenCalledOnce();
   });
 });

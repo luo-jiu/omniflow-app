@@ -10,7 +10,7 @@ const HEADING_MOTION = '180ms ease-in-out';
 
 const Heading = styled.h2`
   margin: 0;
-  padding-inline: 4px;
+  padding-inline: var(--tree-section-inset, 4px);
   width: 100%;
   box-sizing: border-box;
   color: var(--app-text-secondary);
@@ -51,7 +51,8 @@ const SectionAction = styled.button`
   gap: 4px;
   width: 100%;
   min-height: 24px;
-  padding: 2px 6px;
+  padding-block: 2px;
+  padding-inline: var(--tree-heading-padding, 6px);
   border: 0;
   border-radius: var(--app-radius-small);
   color: inherit;
@@ -109,7 +110,7 @@ export function DirectorySectionHeading({ title, suffix, expanded, controls, onT
     <Heading className={className} aria-label={suffix ? title + suffix : title} data-directory-tree-section>
       <SectionAction type="button" aria-label={t(expanded ? 'files.tree.collapseSection' : 'files.tree.expandSection', { title })} aria-expanded={expanded}
         aria-controls={controls} onClick={onToggle}>
-        <Title title={title}>{title}</Title>
+        <Title>{title}</Title>
         {suffix && <Suffix>{suffix}</Suffix>}
         <Chevron aria-hidden="true"><OutlineIcon name="chevron-right" inheritColor /></Chevron>
       </SectionAction>

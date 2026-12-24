@@ -8,7 +8,7 @@ export const GalleryViewerWrapper = styled.div`
   width: 100%;
   height: 100%;
   min-height: 0;
-  background: var(--semi-color-bg-0);
+  background: var(--workspace-canvas, var(--semi-color-bg-0));
   color: var(--semi-color-text-0);
   overflow: hidden;
 
@@ -185,7 +185,8 @@ export const GalleryViewerWrapper = styled.div`
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: var(--semi-color-bg-0);
+    /* Cropping needs a neutral surface even for transparent source images. */
+    &[data-cropping] { --workspace-canvas: initial; }
   }
 
   .gallery-media-viewport {
@@ -227,14 +228,14 @@ export const GalleryViewerWrapper = styled.div`
     justify-content: center;
     overflow: hidden;
     --gallery-stage-top: color-mix(in srgb, var(--semi-color-bg-0) 92%, #000 8%);
-    background: linear-gradient(180deg, var(--gallery-stage-top), var(--semi-color-bg-0));
+    background: var(--workspace-canvas, linear-gradient(180deg, var(--gallery-stage-top), var(--semi-color-bg-0)));
   }
 
   .gallery-detail-stage.image {
     cursor: grab;
     user-select: none;
     /* Continue the stage color beside a portrait image without changing its fitted size. */
-    box-shadow: 0 calc(0px - var(--file-tabs-overlap, 0px)) var(--gallery-stage-top);
+    box-shadow: 0 calc(0px - var(--file-tabs-overlap, 0px)) var(--workspace-canvas, var(--gallery-stage-top));
   }
 
   &[data-scroll-under-tabs='viewer'],
@@ -314,6 +315,7 @@ export const GalleryViewerWrapper = styled.div`
   }
 
   .gallery-video-host {
+    --video-canvas: var(--workspace-canvas, #000);
     width: 100%;
     height: 100%;
   }

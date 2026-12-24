@@ -265,8 +265,8 @@ export class GlobalAudioPlayer {
     mediaVolumePreference.setMuted(muted);
   }
 
-  readSpectrumLevels(target: Float32Array, bandCount = target.length): boolean {
-    return this.spectrumAnalyser.readLevels(target, bandCount);
+  readSpectrumLevels(target: Float32Array, bandCount = target.length, bands?: Float32Array): boolean {
+    return this.spectrumAnalyser.readLevels(target, bandCount, bands);
   }
 
   clear() {

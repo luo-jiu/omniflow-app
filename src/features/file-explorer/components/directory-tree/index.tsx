@@ -6,6 +6,7 @@ import { getPluginCommandMenuItems, resolvePluginCommandMenuAction } from '@/fea
 import type { PluginCommandOpenRequest } from '@/features/plugin-commands/command-open-request';
 import React, { ReactNode, useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { FileViewerTab } from '@/contexts/file-viewer.context';
+import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { resolveDirectoryMenuIconTheme } from '@/features/appearance/node-icon-assets';
 import { Tree, Toast, Input } from '@douyinfe/semi-ui';
@@ -126,6 +127,7 @@ export interface DirectoryTreeHandle {
 
 interface DirectoryTreeProps {
   treeRef?: React.Ref<DirectoryTreeHandle>;
+  viewedNodeId?: number | null;
   renderToolbar?: (
     selectedDirectoryKeys: readonly string[] | undefined,
     sectionOpen: boolean,
@@ -229,6 +231,7 @@ function isBuiltInFolderNode(node: any): boolean {
 
 export default function DirectoryTree({
   treeRef,
+  viewedNodeId,
   renderToolbar,
   libraryTitle,
   trailingSections,
@@ -271,6 +274,7 @@ export default function DirectoryTree({
     </span>
   ), [t]);
   const appearance = useContext(AppearanceViewContext);
+  const { playbackMeterRef } = useLibraryWorkspaceControls();
   const viewerAccountScope = useViewerAccountScope();
   const [sectionOpen, setSectionOpen] = useState(true);
   const bodyId = useId();
@@ -2343,17 +2347,19 @@ export default function DirectoryTree({
               });
             }}
           />
-          <FileLabelDots className="tree-node-label-dots" tags={labels} />
+          <FileLabelDots className="tree-node-label-dots" tags={labels} showTitle={false} />
         </div>
       );
     }
 
+    const isViewed = viewedNodeId != null && treeNode.id === viewedNodeId;
     return (
       <div
         className={`tree-node-label ${dragOverKey === treeNode.key ? 'drag-over' : ''}`}
         data-node-key={String(treeNode.key || '')}
         data-file-label-node-id={treeNode.id}
         data-node-folder={isFolder ? 'true' : 'false'}
+        data-viewed-node={isViewed || undefined}
         data-tree-selection={selectionPositions.get(treeNode.key)}
         onDragEnter={onDragEnter}
         onDragOver={onDragOver}
@@ -2364,12 +2370,23 @@ export default function DirectoryTree({
         <ResourceLabel
           className={`tree-node-text ${isArchiveFolder ? 'tree-node-text-archive' : ''}`}
           $archived={isArchiveFolder}
-          title={typeof label === 'string' ? label : undefined}
         >
           <span className="tree-node-name">{fileName?.name ?? label}</span>
           {fileName?.ext && <span className="tree-node-suffix">.{fileName.ext}</span>}
         </ResourceLabel>
-        <FileLabelDots className="tree-node-label-dots" tags={labels} />
+        {isViewed && (
+          <svg ref={playbackMeterRef} className="tree-node-playback" aria-hidden="true">
+            {[4, 7, 10, 7, 4].map((height, index) => (
+              <rect
+                key={index}
+                x={index * 3}
+                y={6 - height / 2}
+                height={height}
+              />
+            ))}
+          </svg>
+        )}
+        <FileLabelDots className="tree-node-label-dots" tags={labels} showTitle={false} />
       </div>
     );
   };

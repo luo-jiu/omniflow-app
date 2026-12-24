@@ -16,9 +16,9 @@ export const UnifiedAudioViewerWrapper = styled.div`
   display: flex;
   flex-direction: column;
   color: var(--semi-color-text-0);
-  background:
+  background: var(--workspace-canvas,
     linear-gradient(180deg, transparent 4px, color-mix(in srgb, var(--semi-color-primary-light-default) 8%, transparent) 58px, transparent max(38%, 96px)),
-    var(--app-bg);
+    var(--app-bg));
   overflow: hidden;
 
   .archive-main {
@@ -32,7 +32,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
     min-height: 0;
     overflow: auto;
     padding: 12px 10px var(--striped-list-end-padding);
-    background: var(--app-bg);
+    background: var(--workspace-canvas, var(--app-bg));
     ${workspaceScrollbarStyles}
 
     > * { flex-shrink: 0; }
@@ -108,11 +108,11 @@ export const UnifiedAudioViewerWrapper = styled.div`
     padding: 0 4px 0 8px;
     border-radius: var(--app-radius-medium);
     color: var(--app-text-secondary);
-    background: var(--app-fill-default);
+    background: var(--form-fill, var(--app-fill-default));
   }
 
   .archive-search:focus-within {
-    box-shadow: inset 0 0 0 1px var(--app-focus-border);
+    box-shadow: inset 0 0 0 1px var(--form-focus, var(--app-focus-border));
   }
 
   .archive-search input {
@@ -278,32 +278,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
     background: transparent;
     cursor: pointer;
     overflow: hidden;
-  }
-
-  .audio-cover {
-    width: 100%;
-    height: 100%;
-    border-radius: var(--app-radius-small);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    color: color-mix(in srgb, var(--semi-color-primary) 74%, var(--semi-color-text-1));
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--semi-color-primary-light-default) 66%, var(--semi-color-bg-1)), var(--semi-color-fill-0));
-  }
-
-  .audio-cover img {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
-  }
-
-  .audio-cover.is-empty {
-    color: transparent;
-    background: color-mix(in srgb, var(--semi-color-fill-0) 38%, transparent);
-    box-shadow: none;
   }
 
   .cover-play {

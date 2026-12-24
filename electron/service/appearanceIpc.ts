@@ -1,6 +1,8 @@
 import type { WindowIpcBindings } from './workspaceWindowServices';
 import { ipcMain, nativeTheme, type BrowserWindow, type WebContents } from 'electron';
 import { validateThemeView, type ThemeView } from '../../src/features/appearance/theme-view';
+import { workspaceShell } from '../../src/shells/registry';
+import { updateMainWindowToolbarInset } from '../platform';
 import { applyMainWindowAppearanceBackground } from './mainWindowBackground';
 
 export function registerAppearanceIpc(options: { getMainWindow: () => BrowserWindow | null; getOverlayWindow: () => BrowserWindow | null; extraOverlays?: () => BrowserWindow[] }, ipc: WindowIpcBindings = ipcMain) {
@@ -26,6 +28,7 @@ export function registerAppearanceIpc(options: { getMainWindow: () => BrowserWin
     const next = validateThemeView(input);
     if (!next || next.ownerEpoch !== claimedEpoch) return false;
     if (snapshot && (snapshot.ownerEpoch !== next.ownerEpoch || snapshot.revision >= next.revision)) return false;
+    if (snapshot?.shellId !== next.shellId) updateMainWindowToolbarInset(main, workspaceShell(next.shellId).toolbarInset);
     snapshot = next;
     nativeTheme.themeSource = next.source;
     applyMainWindowAppearanceBackground(main, next.colors['surface.app']);

@@ -1,5 +1,6 @@
 import styled, { createGlobalStyle } from 'styled-components';
 import { interactiveItemStyles, selectedItemStyles } from '@/components/ui/theme-foundation-styles';
+import { FILE_LABEL_SWATCH_SIZE } from '@/shared/file-label-swatch';
 import { fileNodeIconStyles } from '../../utils/file-node-icon-styles';
 
 export const DirectoryTreeProperties = createGlobalStyle`
@@ -176,7 +177,7 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     .semi-tree-option-list .semi-tree-option {
       box-sizing: border-box;
       min-height: 20px;
-      padding: 1px 3px;
+      padding: 1px var(--tree-row-padding-end, 3px);
       border-radius: 6px;
       font-size: 13px !important;
       line-height: 17px !important;
@@ -204,7 +205,7 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .custom-tree .semi-tree-option {
-    padding-left: 2px !important;
+    padding-left: var(--tree-row-padding-start, 2px) !important;
     transition:
       background-color 120ms ease,
       color 120ms ease,
@@ -430,6 +431,18 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   .tree-node-suffix {
     flex: none;
     max-width: max(50%, calc(100% - 3ch));
+  }
+
+  .tree-node-playback {
+    display: none;
+    flex: none;
+    height: ${FILE_LABEL_SWATCH_SIZE}px;
+    pointer-events: none;
+
+    /* Align the meter's centre with a single label dot when it ends the row. */
+    &:last-child {
+      translate: calc(50% - ${FILE_LABEL_SWATCH_SIZE / 2}px);
+    }
   }
 
   .tree-node-label-dots {

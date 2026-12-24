@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import { AudioSpectrumVisualizerWrapper } from './style';
 import type { SpectrumColors } from './audio-spectrum-cover-color';
@@ -9,12 +10,14 @@ import {
   resolveSpectrumWaveHeight,
 } from './audio-spectrum-mirror';
 import { resolveSpectrumBarHeightRatio } from './audio-spectrum-level';
+import { createSpectrumMeter, drawSpectrumMeter, METER_INTERVAL_MS } from './audio-spectrum-meter';
 
 interface AudioSpectrumVisualizerProps {
   colors: SpectrumColors;
   enabled: boolean;
   isPlaying: boolean;
-  shape?: 'bars' | 'ring';
+  shape?: 'bars' | 'ring' | 'meter';
+  meterRef?: React.RefObject<SVGSVGElement>;
   url: string;
 }
 
@@ -82,9 +85,11 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
   colors,
   enabled,
   isPlaying,
+  meterRef,
   shape = 'bars',
   url,
 }) => {
+  const host = useViewerLayoutWindow();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
   const displayedHeightsRef = useRef(new Float32Array(MAX_BAR_COUNT * 0.8));
@@ -96,6 +101,33 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
   }, [shape, url]);
 
   useEffect(() => {
+    const meterState = createSpectrumMeter();
+    let lastSample = host.performance.now() - METER_INTERVAL_MS;
+    const sample = (count: number) => {
+      const now = host.performance.now();
+      const meter = now - lastSample >= METER_INTERVAL_MS - 0.5 ? meterRef?.current : null;
+      if (!meter && !count) return false;
+      const live = isPlayingRef.current && globalAudioPlayer.getState().src === url
+        && globalAudioPlayer.readSpectrumLevels(liveLevelsRef.current, count, meter ? meterState.bands : undefined);
+      if (meter) {
+        drawSpectrumMeter(meter, meterState, live, now - lastSample);
+        lastSample = now;
+      }
+      return live;
+    };
+
+    // Lyrics mode has no canvas. Only sample while the sidebar meter is visible.
+    if (shape === 'meter') {
+      if (!enabled || !isPlaying || !meterRef) return;
+      let frame: number;
+      const tick = () => {
+        sample(0);
+        frame = host.requestAnimationFrame(tick);
+      };
+      tick();
+      return () => host.cancelAnimationFrame(frame);
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const context = canvas.getContext('2d');
@@ -105,7 +137,7 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
     let canvasCssWidth = Math.max(canvas.clientWidth, 1);
     let canvasCssHeight = Math.max(canvas.clientHeight, 1);
     let frameId: number | null = null;
-    const resizeObserver = new ResizeObserver(([entry]) => {
+    const resizeObserver = new host.ResizeObserver(([entry]) => {
       if (!entry) return;
       canvasCssWidth = Math.max(entry.contentRect.width, 1);
       canvasCssHeight = Math.max(entry.contentRect.height, 1);
@@ -114,7 +146,7 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
 
     const render = () => {
       frameId = null;
-      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelRatio = Math.min(host.devicePixelRatio || 1, 2);
       const width = Math.max(Math.floor(canvasCssWidth * pixelRatio), 1);
       const height = Math.max(Math.floor(canvasCssHeight * pixelRatio), 1);
       if (canvas.width !== width || canvas.height !== height) {
@@ -129,7 +161,6 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
         return;
       }
 
-      const playerState = globalAudioPlayer.getState();
       const availableBarCount = Math.min(
         MAX_BAR_COUNT,
         Math.max(40, Math.floor(canvasCssWidth / 7)),
@@ -139,9 +170,7 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
       clearUnusedSpectrumHeights(displayedHeights, sourceBarCount);
       const minimumHeight = 1.5 * pixelRatio;
       let hasVisibleBar = false;
-      const hasLiveSpectrum = isPlayingRef.current
-        && playerState.src === url
-        && globalAudioPlayer.readSpectrumLevels(liveLevelsRef.current, sourceBarCount);
+      const hasLiveSpectrum = sample(sourceBarCount);
 
       for (let sourceIndex = 0; sourceIndex < sourceBarCount; sourceIndex += 1) {
         const level = isPlayingRef.current && hasLiveSpectrum
@@ -162,7 +191,7 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
       }
 
       if (isPlayingRef.current || hasVisibleBar) {
-        frameId = window.requestAnimationFrame(render);
+        frameId = host.requestAnimationFrame(render);
       }
       if (shape === 'ring') {
         drawRing(context, width, height, displayedHeights, colors.primary);
@@ -214,10 +243,11 @@ export const AudioSpectrumVisualizer: React.FC<AudioSpectrumVisualizerProps> = (
     resizeObserver.observe(canvas);
     return () => {
       resizeObserver.disconnect();
-      if (frameId !== null) window.cancelAnimationFrame(frameId);
+      if (frameId !== null) host.cancelAnimationFrame(frameId);
     };
-  }, [colors, enabled, isPlaying, shape, url]);
+  }, [colors, enabled, host, isPlaying, meterRef, shape, url]);
 
+  if (shape === 'meter') return null;
   return (
     <AudioSpectrumVisualizerWrapper data-shape={shape} data-playing={enabled && isPlaying ? 'true' : 'false'}>
       <canvas ref={canvasRef} role="img" aria-label="实时音频频谱" />

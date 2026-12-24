@@ -23,15 +23,16 @@ const Dots = styled.span`
   }
 `;
 
-export function FileLabelDots({ tags, className }: {
+export function FileLabelDots({ tags, className, showTitle = true }: {
   tags: readonly FileLabelBadge[] | undefined;
   className?: string;
+  showTitle?: boolean;
 }) {
   const { locale, t } = useI18n();
   if (!tags?.length) return null;
   const names = getListFormatter(locale, { type: 'conjunction', style: 'narrow' }).format(tags.map(tag => tag.name));
   return (
-    <Dots className={className} role="img" aria-label={t('common.tags', { names })} title={names} data-file-label-dots="">
+    <Dots className={className} role="img" aria-label={t('common.tags', { names })} title={showTitle ? names : undefined} data-file-label-dots="">
       {tags.slice(0, 3).map(tag => <FileLabelSwatch key={tag.id} color={tag.color} presetKey={tag.presetKey} />)}
     </Dots>
   );

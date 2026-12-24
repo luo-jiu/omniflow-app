@@ -91,7 +91,12 @@ export const TextViewerWrapper = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--app-editor-bg, var(--semi-color-bg-0));
+  background: var(--workspace-canvas, var(--app-editor-bg, var(--semi-color-bg-0)));
+
+  /* The editor and its surrounding controls share the editor's opaque surface. */
+  &:has(> .editor-stage:not([aria-busy])) {
+    --workspace-canvas: initial;
+  }
 
   .draft-recovery-bar {
     flex: 0 0 auto;
@@ -278,7 +283,7 @@ export const TextViewerWrapper = styled.div`
     gap: 10px;
     padding: 0 14px;
     border-top: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-1);
+    background: var(--workspace-canvas, var(--semi-color-bg-1));
   }
 
   .footer-title-group {

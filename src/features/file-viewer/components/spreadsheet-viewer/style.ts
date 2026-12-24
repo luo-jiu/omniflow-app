@@ -8,7 +8,7 @@ export const Workbook = styled.div`
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
   color: var(--app-text);
   font-size: 13px;
   --sheet-head: color-mix(in srgb, var(--app-text) 5%, var(--app-bg));
@@ -68,6 +68,8 @@ export const Workbook = styled.div`
   .letters > div { height: 100%; top: 0; }
   .letters .corner { position: sticky; left: 0; z-index: 1; }
   [role='gridcell'] {
+    /* Workbook fills override this base with their inline cell colors. */
+    background: var(--app-bg);
     cursor: cell;
     padding: 0 7px;
     line-height: 1.35;

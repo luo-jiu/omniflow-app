@@ -1,4 +1,6 @@
 import type { ResolvedThemeMode, ThemeMode } from '@/contexts/theme.context';
+import { normalizeBackdrop, type BackdropPreference } from '@/shells/immersive/backdrop';
+import { resolveShellId, type ShellId } from '@/shells/registry';
 import { resolveAppearanceTheme } from './appearance-theme';
 import { isThemeRecord, validateColorOverrides, type ColorTokenOverrides } from './color-theme';
 import { normalizeFileTabPreferences } from './file-tab-preferences';
@@ -6,6 +8,8 @@ import { validateThemeEffects, type EffectOverrides } from './theme-effects';
 
 export interface ThemeSelection {
   readonly mode: ThemeMode;
+  readonly shellId?: ShellId;
+  readonly immersiveBackdrop?: BackdropPreference;
   readonly colorThemeId: string;
   readonly iconThemeId: string;
   readonly fileTabTransparency?: number;
@@ -55,6 +59,8 @@ function selection(input: ThemeSelection): ThemeSelection {
   const colors = validateColorOverrides(input.overrides?.colors ?? {}).value!;
   const effects = validateThemeEffects(input.overrides?.effects ?? {}).value!;
   return Object.freeze({ mode: input.mode, colorThemeId: input.colorThemeId, iconThemeId: input.iconThemeId,
+    shellId: resolveShellId(input.shellId),
+    immersiveBackdrop: normalizeBackdrop(input.immersiveBackdrop),
     ...normalizeFileTabPreferences(input),
     overrides: Object.freeze({ colors, effects }) });
 }

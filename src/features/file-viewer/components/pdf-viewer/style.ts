@@ -8,14 +8,14 @@ export const PdfViewerWrapper = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--semi-color-bg-0);
+  background: var(--workspace-canvas, var(--semi-color-bg-0));
 
   .viewer-stage {
     flex: 1;
     min-height: 0;
     overflow: auto;
     position: relative;
-    background: #252a31;
+    background: var(--workspace-canvas, #252a31);
     padding: 0 14px 22px;
     ${viewerScrollUnderTabs(0, 6)}
   }
@@ -26,19 +26,19 @@ export const PdfViewerWrapper = styled.div`
   }
 
   .viewer-stage::-webkit-scrollbar-track {
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--workspace-ink, #fff) 8%, transparent);
     border-radius: 999px;
   }
 
   .viewer-stage::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.36);
+    background: color-mix(in srgb, var(--workspace-ink, #fff) 36%, transparent);
     border-radius: 999px;
     border: 2px solid transparent;
     background-clip: padding-box;
   }
 
   .viewer-stage::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.5);
+    background: color-mix(in srgb, var(--workspace-ink, #fff) 50%, transparent);
     background-clip: padding-box;
   }
 
@@ -83,7 +83,7 @@ export const PdfViewerWrapper = styled.div`
 
   .page-caption {
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.78);
+    color: color-mix(in srgb, var(--workspace-ink, #fff) 78%, transparent);
     letter-spacing: 0.01em;
   }
 
@@ -117,7 +117,7 @@ export const PdfViewerWrapper = styled.div`
     gap: 10px;
     padding: 0 12px;
     border-top: 1px solid var(--semi-color-border);
-    background: var(--semi-color-bg-1);
+    background: var(--workspace-canvas, var(--semi-color-bg-1));
   }
 
   .footer-title-group {

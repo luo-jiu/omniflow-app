@@ -99,7 +99,7 @@ const Preview = styled.span`
     background: radial-gradient(circle, var(--end) 32%, currentColor 35%);
   }
   [data-theme-option='lyrics'] &::before {
-    inset: -5px -4px auto auto;
+    inset: -6px -6px auto auto;
     width: 19px;
     height: 19px;
     border-radius: 50%;

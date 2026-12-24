@@ -9,10 +9,10 @@ export const ComicViewerWrapper = styled.div`
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  background:
+  background: var(--workspace-canvas,
     linear-gradient(180deg, var(--app-bg) 4px, transparent 80px),
     radial-gradient(1100px 560px at 50% -18%, rgba(34, 197, 94, 0.12), transparent 60%),
-    linear-gradient(180deg, var(--app-bg), var(--semi-color-bg-1));
+    linear-gradient(180deg, var(--app-bg), var(--semi-color-bg-1)));
   color: var(--semi-color-text-0);
   ${viewerOverflowUnderTabs}
 

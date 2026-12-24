@@ -177,12 +177,14 @@ function readTransform() {
   return { x: Number(match[1]), y: Number(match[2]), scale: Number(match[3]) };
 }
 
-it('bounds the image to the preview even before its dimensions are known', () => {
+it('bounds the image before its dimensions are known and gives the crop selection a solid base', () => {
   const sheet = new ServerStyleSheet();
   try {
     renderToStaticMarkup(sheet.collectStyles(<ImageViewerWrapper />));
     const css = sheet.getStyleTags();
     const imageRules = /\.viewer-image\{([^}]*)\}/.exec(css)?.[1];
+    expect(css).toMatch(/background:var\(--workspace-canvas,/);
+    expect(css).toMatch(/\[data-cropping\]\{[^}]*background:var\(--semi-color-bg-0\)/);
     expect(css).toMatch(/\.image-container\{[^}]*container-type:size/);
     expect(css).toMatch(/\.image-crop-toolbar\{[^}]*position:absolute/);
     expect(imageRules).toContain('max-width:100%');

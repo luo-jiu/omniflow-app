@@ -36,7 +36,7 @@ describe('Semi foundation theme projection', () => {
       'fill.default': '#445566', 'fill.subtle': '#556677',
     } } });
     const variables = themeViewVariables({ schemaVersion: 1, ownerEpoch: 'semi-projection', revision: 1,
-      source: 'dark', mode: 'dark', iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects });
+      source: 'dark', mode: 'dark', shellId: 'omniflow.immersive', iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects });
     expect(variables).toMatchObject({
       '--semi-color-bg-3': '#111122', '--app-bg-popover': '#111122',
       '--semi-color-bg-4': '#222233', '--app-bg-elevated': '#222233',
@@ -55,7 +55,7 @@ describe('Semi foundation theme projection', () => {
       'surface.muted': '#34383f',
     } } });
     const variables = themeViewVariables({ schemaVersion: 1, ownerEpoch: 'workspace-projection', revision: 1,
-      source: mode, mode, iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects });
+      source: mode, mode, shellId: 'omniflow.immersive', iconThemeId: 'omniflow.material', colors: resolved.colors, effects: resolved.effects });
 
     expect(variables).toMatchObject({
       '--app-bg': '#242833',

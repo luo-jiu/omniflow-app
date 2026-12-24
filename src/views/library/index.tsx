@@ -9,6 +9,7 @@ import { canOpenWorkspaceWindow, openWorkspaceWindow } from '@/service/workspace
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, Toast } from '@douyinfe/semi-ui'
+import { Infinity as InfinityMark } from 'lucide-react'
 import OutlineIcon from '@/components/ui/outline-icon'
 import { useViewerContextMenu, ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu'
 import { isPageBackground, workspacePageActions } from '@/features/workspace-tabs/workspace-page-actions'
@@ -429,7 +430,7 @@ const LibraryContent: React.FC = () => {
     : librarySystemView === 'settings' ? 'settings' : 'normal'
 
   return (
-    <LibraryWrapper onContextMenu={event => event.preventDefault()}>
+    <LibraryWrapper className="library-home" onContextMenu={event => event.preventDefault()}>
       <ContentRow>
         <QuickAccessSidebar
           mode={quickAccessMode}
@@ -442,7 +443,7 @@ const LibraryContent: React.FC = () => {
         <VerticalDivider />
         <CardArea ref={primaryContentRef} data-local-file-body="" onContextMenu={librarySystemView ? undefined : handleBlankContextMenu}>
           {localFiles.drop}
-          <LibraryMainToolbar>
+          <LibraryMainToolbar className="library-home-toolbar">
             <div className="toolbar-left">
               {viewingLocal && <button type="button" className="toolbar-action-btn" onClick={() => closeLocalFiles()}
                 title={t('shell.workspace.backToLibraries')} aria-label={t('shell.workspace.backToLibraries')}>
@@ -503,8 +504,11 @@ const LibraryContent: React.FC = () => {
           ) : isEmpty ? (
             <EmptyTip>{emptyTip}</EmptyTip>
           ) : (
-            <CardScroll>
-              <CardGrid>
+            <CardScroll className="library-home-scroll">
+              <div className="library-home-brand" aria-hidden="true" hidden>
+                <InfinityMark strokeWidth={1.7} />{t('shell.library.brand')}
+              </div>
+              <CardGrid className="library-home-grid">
                 {visibleLibraries.map(library => (
                   <LibraryCard
                     key={library.id}

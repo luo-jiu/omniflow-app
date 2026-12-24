@@ -1,6 +1,8 @@
 import { nextAudioTrackIndex, previousAudioTrackIndex, type AudioRepeatMode } from '@/features/file-viewer/services/audio-playlist';
+import { useWorkspaceIdle } from '@/features/library-workspace/useWorkspaceIdle';
+import { AudioArtwork, AudioBackdrop, AudioLighting } from './audio-theme-styles';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button, Spin } from '@douyinfe/semi-ui';
@@ -179,7 +181,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const archiveMode = viewerMode === 'archive';
   const singleFolderMode = viewerMode === 'folder';
   const bareAudioMode = viewerMode === 'bare';
-  const { archiveViewToolbarHost } = useLibraryWorkspaceControls();
+  const { archiveViewToolbarHost, workspaceBackdropHost, setWorkspaceBackground, playbackMeterRef } = useLibraryWorkspaceControls();
   const audioOwnerKey = useMemo(() => {
     if (!folderNodeId) return null;
     if (bareAudioMode) return `audio:node:${folderNodeId}`;
@@ -1104,24 +1106,85 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const archiveSearch = showArchiveSearch && (
     <WorkspaceToolbarSearch label="搜索歌曲" value={searchQuery} onChange={updateSearchQuery} clearOnEscape />
   );
-  const palette = {
+  const palette = useMemo(() => ({
     '--audio-primary': spectrumColors.primary,
     '--audio-secondary': spectrumColors.secondary ?? 'var(--app-accent)',
-  } as React.CSSProperties;
+    '--audio-record': spectrumColors.ambience ? spectrumColors.primary : undefined,
+    '--audio-ambient-main': spectrumColors.ambience?.[0],
+    '--audio-ambient-lower': spectrumColors.ambience?.[1],
+    '--audio-ambient-edge': spectrumColors.ambience?.[2],
+    '--audio-ambient-center': spectrumColors.ambience?.[3],
+  } as React.CSSProperties), [spectrumColors]);
   const themePicker = active && expanded && (
     <div className="audio-theme-tools" style={palette}>
       <AudioThemePicker theme={theme} onChange={setTheme} />
     </div>
   );
   const toolbar = themePicker || archiveSearch;
-  const spectrum = expanded && theme !== 'lyrics' && (
+  const backdropHost = active && expanded ? workspaceBackdropHost ?? null : null;
+  const playing = isCurrentAudioSource && playerState.isPlaying;
+  const moving = canAnimate && playing;
+  const lighting = useMemo(() => (
+    <AudioLighting data-light-theme={theme} data-audio-moving={moving} style={palette} aria-hidden="true">
+      <div className="audio-ambience" />
+      <div className="audio-ambience lyrics-light" />
+    </AudioLighting>
+  ), [theme, moving, palette]);
+  useLayoutEffect(() => {
+    if (!backdropHost || !setWorkspaceBackground) return;
+    setWorkspaceBackground(lighting);
+    return () => setWorkspaceBackground(null);
+  }, [backdropHost, setWorkspaceBackground, lighting]);
+  const idle = useWorkspaceIdle(backdropHost, playing && seekingTime === null && !fallbackCardMenu);
+  const meterRef = backdropHost && moving && !idle ? playbackMeterRef : undefined;
+  const spectrum = expanded && (theme !== 'lyrics' || meterRef) && (
     <AudioSpectrumVisualizer
-      shape={theme === 'vinyl' ? 'ring' : undefined}
+      shape={theme === 'vinyl' ? 'ring' : theme === 'lyrics' ? 'meter' : 'bars'}
+      meterRef={meterRef}
       colors={spectrumColors}
       enabled={canAnimate && isCurrentAudioSource}
       isPlaying={playerState.isPlaying}
       url={currentAudioUrl || ''}
     />
+  );
+  // The sidebar and backdrop are siblings. Scope the meter color to their frame.
+  const meterColor = spectrumColors.meter ?? spectrumColors.primary;
+  useLayoutEffect(() => {
+    const frame = backdropHost?.parentElement;
+    if (!frame) return;
+    frame.style.setProperty('--workspace-media-accent', meterColor);
+    return () => { frame.style.removeProperty('--workspace-media-accent'); };
+  }, [backdropHost, meterColor]);
+
+  const floatingDisc = backdropHost && theme === 'lyrics';
+  const artwork = expanded && !listLoading && !error && (
+    <AudioArtwork className="expanded-cover-wrap" data-art-theme={theme} data-audio-moving={moving}>
+      <div className="audio-art">
+        <div className={theme === 'cover' ? 'audio-sleeve' : 'audio-disc'}>
+          <div className="audio-platter">
+            <AudioCover
+              coverUrl={effectiveCard?.coverUrl}
+              title={effectiveCard?.title || t('media.hub.audio')}
+              className="large"
+              showPlaceholder={!bareAudioMode}
+            />
+          </div>
+        </div>
+        {theme === 'vinyl' && <div className="disc-spectrum">{spectrum}</div>}
+      </div>
+    </AudioArtwork>
+  );
+  const backdrop = expanded && (
+    <AudioBackdrop
+      data-backdrop-theme={theme}
+      data-audio-moving={moving}
+      data-workspace-playing={playing || undefined}
+      data-workspace-idle={idle || undefined}
+      style={palette}
+    >
+      {(!backdropHost || !setWorkspaceBackground) && lighting}
+      {floatingDisc && <div className="audio-artwork-space">{artwork}</div>}
+    </AudioBackdrop>
   );
   const songCount = searchTerm
     ? `${hasMore ? '已匹配' : '匹配'} ${visibleRows.length} 首`
@@ -1133,12 +1196,14 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       className={expanded ? 'is-expanded' : ''}
       data-viewer-mode={viewerMode}
       data-audio-theme={expanded ? theme : undefined}
-      data-audio-moving={canAnimate && isCurrentAudioSource && playerState.isPlaying}
+      data-window-player={backdropHost ? theme : undefined}
+      data-audio-moving={moving}
+      data-audio-idle={idle || undefined}
       style={expanded ? palette : undefined}
     >
       {archiveViewToolbarHost && toolbar && createPortal(toolbar, archiveViewToolbarHost)}
       {archiveViewToolbarHost === undefined && themePicker}
-      {expanded && <div className="audio-ambience" aria-hidden="true" />}
+      {backdropHost ? createPortal(backdrop, backdropHost) : backdrop}
       {expanded && (
         <section
           className="expanded-player"
@@ -1152,25 +1217,12 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
             <div className="expanded-state state-error">{error}</div>
           ) : (
             <>
-              <div className="expanded-cover-wrap">
-                <div className="audio-art">
-                  <div className={theme === 'cover' ? 'audio-sleeve' : 'audio-disc'}>
-                    <div className="audio-platter">
-                      <AudioCover
-                        coverUrl={effectiveCard?.coverUrl}
-                        title={effectiveCard?.title || t('media.hub.audio')}
-                        className="large"
-                        showPlaceholder={!bareAudioMode}
-                      />
-                    </div>
-                  </div>
-                  {theme === 'vinyl' && <div className="disc-spectrum">{spectrum}</div>}
-                </div>
-              </div>
+              {!floatingDisc && artwork}
               <div className="expanded-lyrics">
                 <div className="expanded-title" title={effectiveCard?.title || ''}>{effectiveCard?.title || t('viewer.audio.noSelection')}</div>
                 {effectiveCard?.artist && <div className="expanded-subtitle" title={effectiveCard.artist}>{effectiveCard.artist}</div>}
                 <ExpandedLyricsRoller
+                  theme={theme}
                   currentAudioUrl={currentAudioUrl}
                   currentTime={currentTime}
                   duration={duration}
@@ -1184,6 +1236,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                 />
               </div>
               {theme === 'cover' && <div className="expanded-spectrum">{spectrum}</div>}
+              {theme === 'lyrics' && spectrum}
             </>
           )}
         </section>

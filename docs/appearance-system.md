@@ -1,6 +1,6 @@
 # 外观系统：主题、图标与跨窗口快照
 
-更新时间：2026-10-16
+更新时间：2026-12-23
 
 适用范围：内置外观选择、主窗口、设置、目录树、CodeMirror、overlay、Agent 原生鼠标意图与隔离插件颜色快照。颜色与图标贡献当前仅支持随应用交付的内置项；功能插件的安装、执行另见 D1 及后续专题，不等于已支持第三方外观包。
 
@@ -8,7 +8,17 @@
 
 ## 1. 当前入口与能力
 
-资料库工作区和兼容 `/settings` 页面共用「外观」面板，集中设置显示模式、界面配色、文件和文件夹图标、强调色和工作区标签外观。颜色主题有森林、海蓝和紫罗兰，图标样式独立选择彩色文件夹、线条文件夹或简约线条系列。新账号默认使用森林和现有彩色文件夹，已有选择从当前账号本机记录恢复。
+资料库工作区和兼容 `/settings` 页面共用「外观」面板，集中设置界面风格、显示模式、界面配色、文件和文件夹图标、强调色和工作区标签外观。颜色主题有森林、海蓝和紫罗兰，图标样式独立选择彩色文件夹、线条文件夹或简约线条系列。新账号默认使用森林和现有彩色文件夹，已有选择从当前账号本机记录恢复。
+
+「界面风格」提供沉浸和经典两种布局。新账号及缺少有效 `shellId` 的旧记录默认使用沉浸，沿用原配色、图标、明暗和标签偏好。选择经典可恢复分区布局，按「保存外观」记住选择。登录页使用匿名外观，进入账号后应用该账号的本机设置。
+
+`src/shells/registry.ts` 注册内置风格、工具栏顺序和整窗背景能力。`WorkspaceToolbar` 排列宿主传入的操作，`src/shells/surfaces.css` 引入按风格隔离的窗口样式。工作区保留同一份目录树、标签、播放器和视图工具栏挂载点，切换风格只调整布局与材质。业务组件通过 `data-shell-part` 标注布局区域，使用带默认值的工作区背景变量。新增风格时沿用这些组件及其状态，避免在各业务页判断风格 ID。
+
+沉浸风格覆盖登录、资料库首页和工作区。首页按资料库 ID 从随应用交付的六幅插画里选图，不读取库内内容。工作区侧栏浮在渐变上。主窗和文件副窗的单栏音乐页可各自接管所在窗口的背景，视频可在渐变上叠加环境光。分屏与独立播放器各自在面板内绘制。各类型的显示范围见[查看器背景约定](viewers/README.md#32-viewer-共享能力边界)。
+
+「沉浸背景」在支持整窗背景的风格下显示。默认「跟随配色」将森林、海蓝和紫罗兰分别匹配到松雾、潮汐和暮色。直接选某款背景即可固定，之后切换界面配色或强调色仍保留它。选择「自定」可调主色、辅色和 0%～100% 的浓度。切回经典时隐藏这些选项并保留选择。背景缩略图与整窗使用[同一套渐变](../src/shells/immersive/surfaces.css)，[背景配色](../src/shells/immersive/backdrop.ts)按明暗模式解析，自定颜色会限制亮度以保持文字可读性。
+
+深色预设以接近中性的深灰为底，配色主要在窗口边缘显现。自定背景沿用暮色的底色，浓度仍由用户控制。音乐页接管整窗时使用播放器自己的背景。
 
 「对比简约文件夹图标」按目录树尺寸展示亮暗两套开合样例，可放大两倍查看细节。在图标下拉选择相应样式可在工作区实时试用，再保存或取消。
 
@@ -30,14 +40,14 @@
 
 | 可见区域 | 当前影响与边界 |
 | --- | --- |
-| 右侧工作区、设置、Agent、工具页主背景 | 资料库工作区亮色取 `surface.panel`，暗色取 `surface.app` 混合 20% 黑色。主窗内容区、文件副窗和浏览器副窗共用工作区底色及 Semi 背景变量。独立页面沿用各自的主题角色。 |
+| 右侧工作区、设置、Agent、工具页主背景 | 沉浸风格叠加随明暗变化的整窗渐变。经典风格亮色取 `surface.panel`，暗色取 `surface.app` 混合 20% 黑色。主窗内容区、文件副窗和浏览器副窗共用工作区底色及 Semi 背景变量。独立页面沿用各自的主题角色。 |
 | 面板、输入区、菜单、未激活 tab | 消费 `surface.panel/elevated/input/popover` 等角色；紫罗兰定义独立层次。旧海蓝在暗色下变蓝灰，旧亮色两套仍共用部分白底。并非所有控件状态都已接管。 |
 | 主色按钮、链接、焦点、tab 边框、Agent 用户气泡 | 使用强调色及链接/焦点颜色的部分会变化；自定义覆盖可能保留用户选色。 |
 | 工作区激活导航、目录树和各 tab/工具的选中底色 | 导航消费 `navigation.active`；选中控件消费 `control.selected.background/hover/active`，Semi 对应浅主色三态也由这些项适配。旧森林/海蓝保留原紫色导航和蓝色选中底色，紫罗兰统一为自身紫色层次。 |
 | 普通文字、灰图标、普通边框、滚动条、成功/警告/危险色 | 紫罗兰定义对应角色；森林/海蓝仍沿用原有相同明暗值。未变色不等于未接入，状态色也不会被统一替换成主色。 |
 | 归档目录文字 | 使用独立 `folder.archive.label`，会变化；目录与文件图标素材不由界面配色替换。 |
 | 文本编辑器 CodeMirror | 背景、正文、gutter、光标、选区、当前行及语法色消费统一角色；紫罗兰提供完整编辑器配色，旧森林/海蓝保留原来的共用语法色。 |
-| 图片、漫画、视频、PDF、网页内容 | 图片外围跟随背景；漫画外围有主题底色和固定绿色光晕。视频黑底、PDF 深灰舞台/白纸有自己的样式；图片像素、文档原色、网站页面不做全局重着色。 |
+| 图片、漫画、视频、PDF、网页内容 | 沉浸单栏的画面及纸张外围透出工作区背景。经典风格保留漫画光晕、视频黑底和 PDF 深灰背景。图片、视频、文档和网页内容保持原色。 |
 | 归档卡片和视频普通工具台 | 四类归档共用页面、状态与底栏规则；漫画/视频/ASMR普通卡片表面及信息区跟主题，图库保留自身封面结构并接主题边缘。封面遮罩与其配对文字、用户标签及媒体徽章保留。视频字幕工具台的表面、来源选中三态及错误提示已接共享语义，视频覆层与字幕模拟保留专用黑白。 |
 | 资源监测图表 | 轴、网格、文字与tooltip直接消费只读主题快照目标色，不从DOM动效中间帧取色；分类调色板保留，Canvas不承诺逐帧主题插值。 |
 | 隔离插件页面 | Viewer/工具工作区通过同一适配器下发完整67色快照。插件须主动消费；JSON转换样板和CSV Viewer/CSV Tool附带Viewer、JSON树、漫画样板及只读开发模板的源码均已接各自需要的表面、文字、边框、按钮/焦点/错误和滚动条。旧安装包不会因宿主改动自动得到新的CSS。 |
@@ -46,7 +56,7 @@
 
 - 新增 `accent.foreground` 用于主色底上的可读前景。共享 CSS 已接入非禁用的 Semi 主色实心按钮、选中 checkbox/radio 标记；Agent、插件命令、浏览器资源、下载和视频倍率等直接绘制的主色按钮也消费同一角色。不得通过修改全局 `--semi-white` / `--semi-color-white` 改写危险按钮或其他白色表面。Semi 焦点边框也映射 `focus.border`，不再固定使用组件库蓝色；Switch 的启用态继续使用成功语义。
 - Semi 的 `--semi-color-bg-3` 已映射 `surface.popover`，覆盖下拉、Popover/箭头、日期面板及通知表面；`bg-4` 映射 `surface.elevated`。禁用文字/边框/背景/填充也映射现有语义，避免默认灰色脱离主题。资料库底色及 Agent 输入框消费只用于 DOM 的现有主题投影，随同一时间线变化。其他状态交互变量尚未逐项适配，配色默认值与控件接入仍须分别核对。
-- macOS 目录树保留原生 `sidebar` vibrancy 和 `18px` 模糊，亮色叠加 `84%` 的 `surface.panel`，暗色叠加 `72%` 的 `surface.sidebar`。单层材质由 `DetailWrapper::before` 绘制，延伸最多 `12px` 承托主内容圆角。Windows 使用实色回退，边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。
+- 经典风格的 macOS 目录树保留原生 `sidebar` vibrancy 和 `18px` 模糊，亮色叠加 `84%` 的 `surface.panel`，暗色叠加 `72%` 的 `surface.sidebar`。单层材质由 `DetailWrapper::before` 绘制，延伸最多 `12px` 承托主内容圆角。Windows 使用实色回退，边界见 [工作区布局](library-detail-workspace.md#48-侧栏材质与主内容圆角)。
 - 目录树拖入背景已消费 `accent.soft`；Agent 回复的代码语法色通过内部 `--app-agent-syntax-*` 变量保留原亮暗值，参加统一切换动效，但仍不由配色包自定义，也不扩充 67 个主题颜色 token。部分媒体工具分类色与漫画光晕尚未接入对应语义项。图片像素、PDF 原文和网站内容保留原色。
 
 本轮收口宿主背景、导航、选中/悬停/按下/焦点、输入/菜单及插件快照；自动检查和 macOS 代表性界面验证见本文第 6 节。维护时区分“配色给了相同值”“组件尚未接入”和“内容保留原色”，避免只按是否变色判断覆盖。
@@ -60,6 +70,7 @@
 模型 → `createThemeSnapshot` → 有限 `ThemeView` → DOM、Semi、styled-components、编辑器和 IPC。`AppearanceViewContext` 是只读投影，`AppearanceControlContext` 提供预览/确认/取消与账号绑定；都不自行成为 owner。
 
 - 本机键：`omniflow:appearance:v1:anonymous` 或 `omniflow:appearance:v1:user:<id>`，保存完整已确认选择。
+- `immersiveBackdrop` 记录背景选择及上次自定的两色和浓度。旧记录未设置时默认跟随界面配色。无效字段单独回退，保留同一条记录中其他有效设置。
 - 初始化读取合法本机记录；缺失/损坏时回退。首次进入账号没有记录时，沿用旧 `user.ext` 的明暗偏好；已有本机外观记录优先，当前不承诺跨设备外观同步。
 - `UserPreferencesBootstrap` 只在真实账号切换时绑定 scope，旧 user.ext 刷新不会把已选外观覆盖回去。
 - 预览不写任何存储。确认由 service 写当前 scope，成功后才推进 committed；quota/存储异常回退。
@@ -73,7 +84,7 @@
 
 系统默认 → 当前明暗变体 → 用户覆盖。颜色、效果和原子拒绝规则见 [外观解析契约](plugin-system-a1-color-contract.md)。内置目录中的 name 是显示元信息，不进入主题 schema 校验对象。
 
-`applyThemeView` 在 layout effect 中设置 body 的 theme-mode/theme-source 和受限 CSS 变量。原 `--app-*` 名称继续保留；Semi 只消费适配结果。`src/main.tsx` 已移除独立的静态 styled-components ThemeProvider，改由 ThemeContext 提供解析后的 styled theme；旧 mixin 保留，旧颜色不再是权威来源。
+`applyThemeView` 在 layout effect 中设置 body 的 theme-mode、theme-source、data-shell 和受限 CSS 变量。原 `--app-*` 名称继续保留；Semi 只消费适配结果。`src/main.tsx` 已移除独立的静态 styled-components ThemeProvider，改由 ThemeContext 提供解析后的 styled theme；旧 mixin 保留，旧颜色不再是权威来源。
 
 全局 `body *` 不再强制写文字颜色，以免覆盖菜单危险态和控件内部的继承；body 自身仍提供默认文字色。归档文字使用独立 `--app-folder-archive-label`，不再借用 success 色。
 
@@ -118,7 +129,7 @@ main继续从原appearanceIpc可信缓存在启动/update采色，共享纯函�
 
 preload 暴露类型化 `electronAppearance`，页面通过 `src/service/appearance/appearance.api.ts` 使用。该 preload 仍是可信宿主能力，不得提供给第三方代码。
 
-ThemeView 仅包含 schemaVersion、ownerEpoch、revision、mode/source、iconThemeId、完整颜色和受限效果，不含账号、文件、认证或存储路径。main 校验完整字段和色值，只缓存/转发，不重新解析主题包。导航重置 claim/cache；新 claim 使旧 epoch 失效，旧 revision 不广播。
+ThemeView 包含 schemaVersion、ownerEpoch、revision、mode/source、shellId、iconThemeId、完整颜色、受限效果和已解析的沉浸背景色，不含账号、文件、认证或存储路径。跨窗口的 `immersiveBackdrop` 仅接受七个指定的六位十六进制色值。自定参数留在外观设置中，插件快照仍只提供原有的颜色角色。旧版 v1 快照省略背景时沿用暮色，省略 shellId 时补默认值，显式传入未注册的风格则拒绝该快照。main 校验完整字段和色值，只缓存/转发，不重新解析主题包。导航重置 claim/cache，新的 claim 使旧 epoch 失效，旧 revision 不广播。
 
 overlay 首次挂载先用内置模式兜底，再订阅并索取完整快照。收到事件后，迟到的 get 结果不能覆盖新事件；同 epoch 只接受更大 revision。重建 overlay 再次 get。取消订阅、主窗口销毁和导航有清理，不依赖共享 localStorage。
 
@@ -126,7 +137,7 @@ main 将 source 投影到 nativeTheme；非 vibrancy 主窗口使用解析后的
 
 ### 4.1 隔离插件颜色投影
 
-Viewer 与独立工具工作区共用 `toPluginThemeSnapshot`，从同一 `ThemeView` 复制完整颜色；SDK 形状仍为 `{ schemaVersion: 1, revision, mode, colors }`，不增加权限、不下发账号信息，也不把内部 ownerEpoch、图标资产和效果混入插件协议。插件从初始 context 和后续 theme 事件读取颜色，不能修改宿主主题。插件即使拿到完整颜色也需要自行应用，宿主不会向隔离页面注入全局 CSS。
+Viewer 与独立工具工作区共用 `toPluginThemeSnapshot`，从同一 `ThemeView` 复制完整颜色；SDK 形状仍为 `{ schemaVersion: 1, revision, mode, colors }`，不增加权限、不下发账号信息，也不把内部 ownerEpoch、shellId、图标资产和效果混入插件协议。插件从初始 context 和后续 theme 事件读取颜色，不能修改宿主主题。插件即使拿到完整颜色也需要自行应用，宿主不会向隔离页面注入全局 CSS。
 
 只读开发模板与CSV/JSON树/漫画样板通过本包外链CSS规则的CSSOM映射接主题；`data-theme`选择亮暗fallback与原生控件color-scheme。应用新revision前恢复两套原始默认值，完整快照切回缺字段快照时不沿用旧颜色。各包保持独立，不引用宿主React或其他样板运行时；读取/恢复/权限和SDK契约保持原样。插件作者用法随[开发包主题说明](../templates/plugin-kit/README.md#主题接入)交付。本轮只核验源码与独立构建，未更新用户已安装版本；重建/更新后仍需真实隔离页面视觉核验。
 

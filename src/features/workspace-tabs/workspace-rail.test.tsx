@@ -87,7 +87,7 @@ it('reclaims the row for Recent while leaving a docking target when the only tab
   }
   act(() => { view = create(<Harness detached />); });
   const target = view.root.findByProps({ 'data-workspace-tab-rail': '' });
-  expect(target.props.style).toMatchObject({ position: 'absolute', pointerEvents: 'none', top: 38, height: 37 });
+  expect(target.props.style).toMatchObject({ position: 'absolute', pointerEvents: 'none', top: 'var(--workspace-toolbar-height, 38px)', height: 37 });
   expect(view.root.findAllByProps({ className: 'file-tabs-bar' })).toHaveLength(0);
   act(() => view.update(<Harness detached={false} />));
   expect(view.root.findAllByProps({ 'data-file-tab-id': file.id })).not.toHaveLength(0);

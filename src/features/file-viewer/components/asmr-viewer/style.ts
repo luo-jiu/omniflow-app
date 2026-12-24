@@ -24,7 +24,7 @@ export const AsmrViewerWrapper = styled.div`
   display: flex;
   flex-direction: column;
   color: var(--semi-color-text-0);
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
   overflow: hidden;
 
   .top-section {

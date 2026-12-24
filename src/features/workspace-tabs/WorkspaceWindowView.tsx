@@ -43,7 +43,7 @@ export function WorkspaceRail(props: WorkspaceWindowProps) {
   // Keep the docking coordinates for a return drag, without reserving a row above Recent.
   if (!groups.length && windowId === 'main') {
     return <div data-workspace-tab-rail="" aria-hidden="true"
-      style={{ position: 'absolute', insetInline: 0, top: WORKSPACE_TOOLBAR_HEIGHT, height: WORKSPACE_TABS_HEIGHT, pointerEvents: 'none' }} />;
+      style={{ position: 'absolute', insetInline: 0, top: `var(--workspace-toolbar-height, ${WORKSPACE_TOOLBAR_HEIGHT}px)`, height: WORKSPACE_TABS_HEIGHT, pointerEvents: 'none' }} />;
   }
   const files: FileViewerTab[] = [];
   const extraTabs: FileTabsBarExtraTab[] = [];

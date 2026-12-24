@@ -4,16 +4,21 @@ import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-co
 import { useFileViewer } from '@/hooks/useFileViewer';
 import { WorkspaceSurface, type WorkspaceSurfaces } from './workspace-surfaces';
 import { WorkspaceViewerInputProvider } from './viewer-input-scope';
+import type { WorkspaceBackdropTarget } from './WorkspaceBackdrop';
 
-export function WorkspaceContent({ id, windowId, host, focused, surfaces, toolbar, routeOpen, children }: {
+export function WorkspaceContent({ id, windowId, host, focused, surfaces, toolbar, backdrop, routeOpen, children }: {
   id: string; windowId: string; host: Window; focused: boolean; surfaces: WorkspaceSurfaces;
+  backdrop?: WorkspaceBackdropTarget | null;
   toolbar: HTMLDivElement | null; routeOpen: (id: string, win: string, replaceId?: string | null) => string; children: ReactNode;
 }) {
   const workspace = useContext(LibraryWorkspaceControlsContext);
   const controls = useMemo(() => ({
     ...workspace, workspaceWindowId: windowId, archiveViewToolbarHost: toolbar,
+    workspaceBackdropHost: backdrop?.element,
+    setWorkspaceBackground: backdrop?.setBackground,
+    playbackMeterRef: windowId === 'main' ? workspace.playbackMeterRef : undefined,
     setVideoWideMode: windowId === 'main' ? workspace.setVideoWideMode : undefined,
-  }), [workspace, windowId, toolbar]);
+  }), [workspace, windowId, toolbar, backdrop]);
   const viewer = useFileViewer();
   const scoped = useMemo<FileViewerContextType>(() => {
     const tab = viewer.tabs.find(item => item.id === id);
