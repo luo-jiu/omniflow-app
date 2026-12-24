@@ -1,26 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import type React from 'react';
 import styled from 'styled-components';
 import { useI18n } from '@/shared/i18n/react';
-import { formatBytes, formatDeletedAt, formatStorageLocation, formatStorageLocationTitle, getRecycleStorageLocations,
-  getTrashTranslator, showTrashError } from '@/features/file-explorer/trash-presentation';
-import { useTrashConfirmation } from '@/features/file-explorer/hooks/useTrashConfirmation';
-import { Button, Empty, Toast, Typography } from '@douyinfe/semi-ui';
+import { useRecycleBin } from '@/features/file-explorer/hooks/useRecycleBin';
+import {
+  formatBytes, formatDeletedAt, formatStorageLocation, formatStorageLocationTitle, getRecycleStorageLocations,
+} from '@/features/file-explorer/trash-presentation';
+import { Button, Empty, Typography } from '@douyinfe/semi-ui';
 import { IconChevronLeft } from '@douyinfe/semi-icons';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { useNavigate, useParams } from 'react-router-dom';
-import {
-  fetchRecycleBinItems,
-  type RecycleBinItem,
-} from '@/features/file-explorer/services/file.api';
-import {
-  clearRecycleBinWithViewerCleanup,
-  hardDeleteNodeSubtree,
-} from '@/features/file-explorer/services/node-deletion';
-import { useViewerAccountScope } from '@/features/file-viewer/session';
-import { markRepositoryTreeSnapshotDirty } from '@/features/file-explorer/hooks/useRepositoryTree';
-import { requestDesktopWindowActivation } from '@/utils/windowActivation';
 import OpaquePageContainer from '@/components/OpaquePageContainer';
-import { useRestoreRecycleBinNode } from '@/features/file-explorer/hooks/useRestoreRecycleBinNode';
 
 const Page = styled.div`
   --page-heading-indent: 38px;
@@ -208,113 +197,16 @@ const Page = styled.div`
 
 const RecycleBin: React.FC = () => {
   const { locale, t } = useI18n();
-  const openConfirm = useTrashConfirmation(t);
   const navigate = useNavigate();
   const { id = '' } = useParams<{ id: string }>();
   const libraryId = Number(id);
   const { Title } = Typography;
-  const viewerAccountScope = useViewerAccountScope();
-  const [items, setItems] = useState<RecycleBinItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [expandedStorageIds, setExpandedStorageIds] = useState<Set<number>>(() => new Set());
-
-  const validLibraryId = Number.isFinite(libraryId) && libraryId > 0;
-
-  const loadItems = useCallback(async () => {
-    if (!validLibraryId) {
-      setItems([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const list = await fetchRecycleBinItems(libraryId);
-      setItems(list);
-    } catch (error) {
-      showTrashError(error, 'trash.loadFailed');
-    } finally {
-      setLoading(false);
-    }
-  }, [libraryId, validLibraryId]);
-
-  useEffect(() => {
-    void loadItems();
-  }, [loadItems]);
-
+  const {
+    items, loading, validLibraryId, loadItems,
+    expandedStorageIds, toggleStorageExpanded,
+    handleRestore, openHardDeleteConfirm, handleClearRecycleBin,
+  } = useRecycleBin(libraryId, t);
   const summaryText = validLibraryId ? t('trash.summary', { count: items.length }) : t('trash.invalidLibrary');
-
-  const toggleStorageExpanded = useCallback((itemId: number) => {
-    setExpandedStorageIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(itemId)) {
-        next.delete(itemId);
-      } else {
-        next.add(itemId);
-      }
-      return next;
-    });
-  }, []);
-
-  const handleRestore = useRestoreRecycleBinNode(libraryId, useCallback((nodeId: number) => {
-    setItems(prev => prev.filter(item => item.id !== nodeId));
-  }, []));
-
-  const handleHardDelete = async (item: RecycleBinItem) => {
-    try {
-      const result = await hardDeleteNodeSubtree({
-        accountScope: viewerAccountScope,
-        ancestorId: item.id,
-        expectedDescendantCount: item.deletedDescendantCount,
-        libraryId,
-      });
-      setItems(prev => prev.filter(x => x.id !== item.id));
-      markRepositoryTreeSnapshotDirty(libraryId);
-      if (
-        result.draftCleanupFailed
-        || result.viewerSessionCleanupFailed
-        || result.subtreeCollectionFailed
-      ) {
-        Toast.warning(getTrashTranslator()('trash.deleteCleanupWarning'));
-      } else {
-        Toast.success(getTrashTranslator()('trash.deleted'));
-      }
-    } catch (error) {
-      showTrashError(error, 'trash.deleteFailed');
-    }
-  };
-
-  const openHardDeleteConfirm = (item: RecycleBinItem) => {
-    requestDesktopWindowActivation(true);
-    openConfirm({ kind: 'delete' }, () => handleHardDelete(item));
-  };
-
-  const handleClearRecycleBin = async () => {
-    if (!validLibraryId || items.length === 0) {
-      return;
-    }
-    requestDesktopWindowActivation(true);
-    openConfirm({ kind: 'clear', count: items.length }, async () => {
-      try {
-        const result = await clearRecycleBinWithViewerCleanup({
-          accountScope: viewerAccountScope,
-          items,
-          libraryId,
-        });
-        setItems([]);
-        markRepositoryTreeSnapshotDirty(libraryId);
-        if (
-          result.draftCleanupFailed
-          || result.viewerSessionCleanupFailed
-          || result.subtreeCollectionFailed
-        ) {
-          Toast.warning(getTrashTranslator()('trash.clearCleanupWarning'));
-        } else {
-          Toast.success(getTrashTranslator()('trash.cleared', { count: result.clearedCount }));
-        }
-      } catch (error) {
-        showTrashError(error, 'trash.clearFailed');
-      }
-    });
-  };
 
   return (
     <OpaquePageContainer>
