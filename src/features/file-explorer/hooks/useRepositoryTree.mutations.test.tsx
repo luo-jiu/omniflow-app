@@ -85,6 +85,48 @@ function node(id: number, parentId: number, type: NodeRespDTO['type']): NodeResp
   return { id, parentId, type, libraryId: 3, name: `${type}-${id}` };
 }
 
+it('copies only renamed paths while still notifying the tree on an unmatched key', async () => {
+  const roots = Array.from({ length: 100 }, (_, index) => node(200 + index, 100, 'dir'));
+  const rows = mapChildrenToTreeNodes(roots);
+  for (const row of rows) {
+    row.loaded = true;
+    row.children = mapChildrenToTreeNodes([{ ...node(row.id + 300, row.id, 'file'), ext: 'txt' }], row);
+  }
+  mocks.children.mockResolvedValue(roots);
+  saveRepositoryTreeSnapshot(3, { selectedRepository: '3', rootNodeId: 100, expandedKeys: [], treesCache: { '3': rows } });
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  mocks.children.mockClear();
+  const before = tree.currentTreeData;
+  act(() => tree.updateNodeName('299:599', { name: 'new', ext: 'png' }));
+  const renamed = tree.currentTreeData;
+  expect(renamed.slice(0, 99).every((row, i) => row === before[i])).toBe(true);
+  expect(renamed[99]).not.toBe(before[99]);
+  expect(renamed[99].children).not.toBe(before[99].children);
+  expect(renamed[99].children?.[0]).toMatchObject({
+    name: 'new', label: 'new.png', ext: 'png', data: { rawName: 'new', rawExt: 'png' },
+  });
+  expect(before[99].children?.[0].data).toMatchObject({ rawName: 'file-599', rawExt: 'txt' });
+
+  act(() => tree.updateNodeName('missing', { name: 'ignored' }));
+  expect(tree.currentTreeData).not.toBe(renamed);
+  expect(tree.currentTreeData.every((row, i) => row === renamed[i])).toBe(true);
+  expect(mocks.children).not.toHaveBeenCalled();
+});
+
+it('rebuilds same-name hits for the current owner and preserves an omitted event extension', async () => {
+  mocks.children.mockResolvedValue([{ ...node(200, 100, 'file'), ext: 'txt' }]);
+  await act(async () => { renderer = TestRenderer.create(<Probe />); });
+  mocks.account = 'user:8';
+  act(() => renderer.update(<Probe />));
+  const original = tree.currentTreeData[0];
+  const rename = { ...event, affectedParentIds: [], nodeId: original.id, name: original.name };
+  act(() => notifyLibraryNodesMutated(rename));
+  expect(tree.currentTreeData[0]).toBe(original);
+  act(() => notifyLibraryNodesMutated({ ...rename, accountScope: mocks.account }));
+  expect(tree.currentTreeData[0]).not.toBe(original);
+  expect(tree.currentTreeData[0]).toMatchObject({ label: 'file-200.txt', ext: 'txt' });
+});
+
 describe('opening an existing file is read-only', () => {
   const file = { ...node(821, 100, 'file'), name: 'notes', ext: 'txt' };
   const open = vi.fn();

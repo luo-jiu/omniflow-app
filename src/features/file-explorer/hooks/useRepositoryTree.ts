@@ -566,9 +566,12 @@ export function useRepositoryTree(
       if (!current.length) return prev;
 
       const updateNameInTree = (nodes: Node[]): Node[] => {
-        return nodes.map(node => {
+        // DirectoryTree 依赖根数组变化通知选中项，未命中也保留这次更新。
+        let next = nodes === current ? nodes.slice() : undefined;
+        nodes.forEach((node, index) => {
+          let updated = node;
           if (node.key === nodeKey) {
-            return {
+            updated = {
               ...node,
               name: newName,
               ext: node.type === 'file' ? nextExt : node.ext,
@@ -595,15 +598,18 @@ export function useRepositoryTree(
                 )
                 : node.icon,
             };
-          }
-          if (node.children && node.children.length > 0) {
+          } else if (node.children?.length) {
             const updatedChildren = updateNameInTree(node.children);
             if (updatedChildren !== node.children) {
-              return { ...node, children: updatedChildren };
+              updated = { ...node, children: updatedChildren };
             }
           }
-          return node;
+          if (updated !== node) {
+            next ??= nodes.slice();
+            next[index] = updated;
+          }
         });
+        return next ?? nodes;
       };
 
       return {
