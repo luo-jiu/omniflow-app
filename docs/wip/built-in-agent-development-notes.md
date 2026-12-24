@@ -492,7 +492,7 @@ provider system role 只包含稳定规则、受控 ID、平台与能力；目�
 
 Agent 不先做成工具区里的一个普通工具，而是作为 `library detail` 的默认工作区入口。当前顶部工具栏继续保留文件、工具区和内置浏览器等模式；顶部的主页 / 网格按钮进入 Agent 首页。
 
-当前 `SearchWorkspace` 的“文件 / 网页”切换和文件引导卡片属于旧的空状态交互，后续应移除：
+提交 `66d6e5e` 已将入口切换到 [AgentWorkspace](../../src/features/agent/AgentWorkspace.tsx)。原 `SearchWorkspace` 的“文件 / 网页”切换和文件引导卡片已随旧组件退役。以下保留当时的取舍。
 
 - “文件”不再作为一个需要搜索的模式，目录树本身已经是文件入口。
 - “网页”继续由顶部内置浏览器按钮负责，不在 Agent 首页重复做一套网页搜索入口。

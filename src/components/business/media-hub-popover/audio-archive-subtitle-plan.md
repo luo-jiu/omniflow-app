@@ -89,7 +89,7 @@
 - `src/features/file-explorer/services/file.api.ts`
 - `src/features/file-viewer/components/file-dispatcher/index.tsx`
 - `src/components/business/app-main/FileTabsBar.tsx`
-- `src/components/business/app-main/tab-type-tone.ts`
+- 历史配色表 `src/components/business/app-main/tab-type-tone.ts` 已退役。提交 `944e583` 起，文件页签由 [FileTabsBar](../app-main/FileTabsBar.tsx) 渲染类型图标。
 
 后端：
 

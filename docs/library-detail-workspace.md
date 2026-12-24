@@ -129,8 +129,6 @@ macOS原生全屏时，左上角目录树开关使用10px左边距，退出后�
   - 将当前资料库根节点 ID 独立投影给页面 owner；该投影不依赖用户先选择目录，供工具区保存目标和 Agent 上下文回退使用
 - `AgentWorkspace`
   - 当前 `search-home` 的实际内容，持有 Agent 页面编排并消费 main 的会话投影
-- `SearchWorkspace`
-  - 旧搜索主页组件，当前 `search-home` 不再渲染它；保留文件不代表仍是工作区事实
 - `EmbeddedBrowserPanel`
   - 浏览器显示载体，不拥有 tab 列表
 - `EmbeddedBrowserResourcePanel`
@@ -151,7 +149,7 @@ macOS原生全屏时，左上角目录树开关使用10px左边距，退出后�
 
 Agent模式的主工具栏隐藏刷新、长期记忆和新建入口，不再提供会话操作的DOM slot。300px会话目录支持单层组、按组分页；底部提供“会话管理”、带图标的“新建会话”“归档”和一个长期记忆图标。事件、busy条件与sessions/archives/memories管理模式仍归AgentWorkspace；LibraryDetail不保存会话状态副本。分组、归档与权限由本机main/SQLite持有，详见 [本机会话组与访问](agent-session-groups-and-access.md)。
 
-表示当前显示内置 Agent 工作区，不显示文件预览、工具区、系统视图或浏览器页面。`search-home` 是兼容状态名，不得据此重新接回旧 `SearchWorkspace`，也不得新增并行的 `agent-home` 模式。
+`search-home` 是内置 Agent 工作区的兼容状态名。提交 `66d6e5e` 将旧搜索主页 `SearchWorkspace` 替换为 [AgentWorkspace](../src/features/agent/AgentWorkspace.tsx)。旧组件已移除，仍按[工作区状态](../src/features/library-workspace/workspace-state.ts)读写 `searchMode`，不得新增并行的 `agent-home` 模式。此模式下不显示文件预览、工具区、系统视图或浏览器页面。
 
 首次进入后，Agent 由 `RetainedWorkspacePane` 保留在同库工作区中；离开 `search-home` 只隐藏并设为 inert，返回沿用会话目录、输入草稿和滚动现场，不重播挂载动画。边界以 backend/account/library 为 key，离库或换身份仍卸载；可见性仅通过 UI Context 投影，不复制 Agent 会话。隐藏浮层与暂停视觉热路径的规则见 [Agent UI 契约](built-in-agent-ui-contract.md)。
 

@@ -23,7 +23,7 @@
 
 ### 2.1 页面不是已有搜索的可用入口
 
-用户截图中的空白内容区属于文件预览区的空状态。仓库中虽然存在旧的 `SearchWorkspace` 组件，但不能据此推断截图正在使用它，也不能视作当前文件搜索已经接通。
+用户截图中的空白内容区属于文件预览区的空状态。调研时保留的旧组件 `SearchWorkspace` 已移除。文件搜索页面仍待实施。
 
 工作区状态名 `search-home` 当前承载的是 Agent 模式。未来加入文件搜索时，不应仅凭这个名字复用它而改变 Agent 工作区语义。
 
@@ -178,7 +178,7 @@ UI 搜索和 Agent 搜索可以共用查询契约及后端，不必共用 Tool �
 - Agent 查询：[资料库发现](../agent-library-discovery.md)、[文件搜索](../agent-file-search.md)。
 - 标签查询：[标签管理与选择器](../tag-management.md)、[Agent 标签工具](../agent-library-tags.md)、[资料库标签与分页检索](../../../omniflow-go/docs/architecture/library-tags.md)。
 - 后端契约：[节点元数据查询](../../../omniflow-go/docs/architecture/node-metadata-query.md)。
-- 页面事实：[工作区入口](../../src/views/library/detail/index.tsx)、[旧 SearchWorkspace](../../src/views/library/detail/SearchWorkspace.tsx)。
+- [工作区入口](../../src/views/library/detail/index.tsx) 现挂载 [AgentWorkspace](../../src/features/agent/AgentWorkspace.tsx)。旧搜索页可在 `7db539b:src/views/library/detail/SearchWorkspace.tsx` 查阅。
 - 查询实现：[Agent 查询 client](../../src/features/agent/services/agent-library.api.ts)、[共享查询类型](../../src/shared/agent/agent-library-query.ts)、[Agent 文件搜索](../../electron/service/agent/agent-file-search.ts)。
 - 定位链路：[树定位服务](../../src/features/file-explorer/services/tree-locate.ts)。
 
