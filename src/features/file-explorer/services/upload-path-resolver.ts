@@ -34,6 +34,7 @@ export class UploadPathResolver {
   private rootParentId: number;
   private onDirectoryCreated?: UploadPathResolverOptions['onDirectoryCreated'];
   private directoryIndexCache = new Map<number, Map<string, any>>();
+  private inFlightDirectoryReads = new Map<number, Promise<Map<string, any>>>();
   private inFlightEnsureDirectory = new Map<string, Promise<number>>();
 
   constructor(options: UploadPathResolverOptions) {
@@ -64,10 +65,18 @@ export class UploadPathResolver {
     return currentParentId;
   }
 
-  private async loadDirectoryIndex(parentId: number, forceRefresh = false): Promise<Map<string, any>> {
-    if (!forceRefresh && this.directoryIndexCache.has(parentId)) {
-      return this.directoryIndexCache.get(parentId)!;
-    }
+  private loadDirectoryIndex(parentId: number): Promise<Map<string, any>> {
+    const cached = this.directoryIndexCache.get(parentId);
+    if (cached) return Promise.resolve(cached);
+
+    const read = this.readDirectoryIndex(parentId);
+    this.inFlightDirectoryReads.set(parentId, read);
+    const release = () => this.inFlightDirectoryReads.delete(parentId);
+    void read.then(release, release);
+    return read;
+  }
+
+  private async readDirectoryIndex(parentId: number): Promise<Map<string, any>> {
     this.assertOwner();
     const children = await getChildrenByNodeId(parentId, this.libraryId);
     const nextIndex = new Map<string, any>();
@@ -100,7 +109,16 @@ export class UploadPathResolver {
     }
 
     const ensurePromise = (async () => {
-      const index = await this.loadDirectoryIndex(parentId);
+      const pending = this.inFlightDirectoryReads.get(parentId);
+      if (pending) this.assertOwner();
+      let index;
+      try {
+        index = await (pending ?? this.loadDirectoryIndex(parentId));
+      } catch (error) {
+        // Only a waiter has yet to make its own read. Never retry the failed caller.
+        if (!pending) throw error;
+        index = await this.readDirectoryIndex(parentId);
+      }
       this.assertOwner();
       const existing = index.get(normalizedName);
       if (existing?.id) {
@@ -126,7 +144,7 @@ export class UploadPathResolver {
       } catch (error) {
         this.assertOwner();
         runtimeLogger.warn(`创建目录失败，尝试刷新重查: ${normalizedName}`, error);
-        const refreshedIndex = await this.loadDirectoryIndex(parentId, true);
+        const refreshedIndex = await this.readDirectoryIndex(parentId);
         const refreshed = refreshedIndex.get(normalizedName);
         if (refreshed?.id) {
           return Number(refreshed.id);
