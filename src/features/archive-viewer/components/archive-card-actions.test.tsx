@@ -175,6 +175,30 @@ describe('localized archive card actions', () => {
   });
 
   it.each([
+    ['ASMR', AsmrArchiveViewer], ['Comic', ComicArchiveViewer], ['Video', VideoArchiveViewer],
+  ] as const)('%s skips blank and unchanged names and keeps the exact draft on failure', async (_label, Archive) => {
+    await act(async () => { viewer = TestRenderer.create(tree(Archive, 'en-US')); });
+    await openAction(72, 'rename');
+    const enter = (value: string) => act(() => { shownRename().findByType('input').props.onChange(value); });
+    enter('   ');
+    await act(async () => shownRename().props.onOk());
+    expect(fixtures.warn).toHaveBeenCalledWith('Enter a name.');
+    enter(` ${rawName} `);
+    await act(async () => shownRename().props.onOk());
+    expect(viewer!.root.findAllByProps({ 'data-test-rename': true })).toHaveLength(0);
+    expect(fixtures.rename).not.toHaveBeenCalled();
+
+    await openAction(72, 'rename');
+    enter('  draft.v2.txt  ');
+    fixtures.rename.mockRejectedValueOnce(new ApiResponseError('fixture', 503, undefined, { requestId: 'r1' }));
+    await act(async () => shownRename().props.onOk());
+    expect(fixtures.rename.mock.calls).toEqual([[{ libraryId: 3, id: 72, name: 'draft.v2.txt' }]]);
+    expect(fixtures.toastError).toHaveBeenCalledWith("Couldn't rename the item. Request ID: r1");
+    expect(shownRename().props.confirmLoading).toBe(false);
+    expect(shownRename().findByType('input').props.value).toBe('  draft.v2.txt  ');
+  });
+
+  it.each([
     ['ASMR', AsmrArchiveViewer, 'Rename', 'asmr', 72],
     ['Comic', ComicArchiveViewer, 'Rename comic collection', 'comic_archive', 72],
     ['Video', VideoArchiveViewer, 'Rename video', 'video', 173],

@@ -3,7 +3,6 @@ import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
   fetchArchiveCardsPage,
   fetchNodeDetailById,
-  renameNode,
   updateNodeConfig,
 } from '@/features/file-explorer/services/file.api';
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
@@ -24,6 +23,7 @@ import { FileGridCaption } from '@/features/file-labels/components/FileGridCapti
 import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
+import { useArchiveCardRename } from '@/features/archive-viewer/hooks/useArchiveCardRename';
 import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
@@ -323,10 +323,10 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
   const [hasMore, setHasMore] = useState(false);
   const [restoreTick, setRestoreTick] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
-  const [renameDialogVisible, setRenameDialogVisible] = useState(false);
-  const [renameSubmitting, setRenameSubmitting] = useState(false);
-  const [renameTargetCard, setRenameTargetCard] = useState<AsmrArchiveCard | null>(null);
-  const [renameInput, setRenameInput] = useState('');
+  const {
+    renameDialogVisible, renameSubmitting, renameInput, setRenameInput,
+    openRenameDialog, closeRenameDialog, handleRenameSubmit,
+  } = useArchiveCardRename(libraryId, setCards, t, translate, 'ASMR 归档卡片重命名失败:');
 
   const [tagOptionMap, setTagOptionMap] = useState<Map<number, TagItem>>(new Map());
   const [normalizedTagNameMap, setNormalizedTagNameMap] = useState<Map<string, number>>(new Map());
@@ -335,9 +335,8 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setRenameDialogVisible(false);
-    setRenameTargetCard(null);
-  }, [active]);
+    closeRenameDialog();
+  }, [active, closeRenameDialog]);
 
   const cardRefs = useRef<Map<number, HTMLElement>>(new Map());
   const cardsRef = useRef(cards);
@@ -379,51 +378,6 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
       },
     );
   }, [fileName, fileUrl, folderNodeId, libraryId, setFileUrl]);
-
-  const openRenameDialog = useCallback((card: AsmrArchiveCard) => {
-    setRenameTargetCard(card);
-    setRenameInput(card.title);
-    setRenameDialogVisible(true);
-  }, []);
-
-  const handleRenameSubmit = useCallback(async () => {
-    if (!renameTargetCard) {
-      setRenameDialogVisible(false);
-      return;
-    }
-    const nextName = renameInput.trim();
-    if (!nextName) {
-      Toast.warning(t('files.feedback.nameRequired'));
-      return;
-    }
-    if (nextName === renameTargetCard.title) {
-      setRenameDialogVisible(false);
-      setRenameTargetCard(null);
-      return;
-    }
-
-    setRenameSubmitting(true);
-    try {
-      await renameNode({
-        libraryId,
-        id: renameTargetCard.id,
-        name: nextName,
-      });
-      setCards(prev => prev.map(card => (
-        card.id === renameTargetCard.id
-          ? { ...card, title: nextName }
-          : card
-      )));
-      Toast.success(translate('request.rename.succeeded'));
-      setRenameDialogVisible(false);
-      setRenameTargetCard(null);
-    } catch (error) {
-      runtimeLogger.error('ASMR 归档卡片重命名失败:', error);
-      Toast.error(localizeApiError(error, translate, translate('request.rename.failed')));
-    } finally {
-      setRenameSubmitting(false);
-    }
-  }, [libraryId, renameInput, renameTargetCard, t, translate]);
 
   const handleDeleteCard = useCallback((card: AsmrArchiveCard) => {
     if (!libraryId) {
@@ -1085,8 +1039,7 @@ const AsmrArchiveViewer: React.FC<AsmrArchiveViewerProps> = ({
         visible={renameDialogVisible}
         onCancel={() => {
           if (renameSubmitting) return;
-          setRenameDialogVisible(false);
-          setRenameTargetCard(null);
+          closeRenameDialog();
         }}
         onOk={() => {
           void handleRenameSubmit();

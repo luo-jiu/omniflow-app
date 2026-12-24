@@ -4,7 +4,6 @@ import {
   batchGetFileLinks,
   fetchArchiveCardsPage,
   getFileLink,
-  renameNode,
   type ArchiveCardDTO,
   type ArchiveCardsPageResult,
 } from '@/features/file-explorer/services/file.api';
@@ -27,6 +26,7 @@ import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
 import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
+import { useArchiveCardRename } from '@/features/archive-viewer/hooks/useArchiveCardRename';
 import { useArchiveTrashConfirmation } from '@/features/archive-viewer/hooks/useArchiveTrashConfirmation';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
@@ -315,10 +315,10 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [inlinePreviewCardId, setInlinePreviewCardId] = useState<number | null>(null);
   const transferGuardRef = useRef<string | null>(null);
-  const [renameDialogVisible, setRenameDialogVisible] = useState(false);
-  const [renameSubmitting, setRenameSubmitting] = useState(false);
-  const [renameTargetCard, setRenameTargetCard] = useState<VideoArchiveCard | null>(null);
-  const [renameInput, setRenameInput] = useState('');
+  const {
+    renameDialogVisible, renameSubmitting, renameInput, setRenameInput,
+    openRenameDialog, closeRenameDialog, handleRenameSubmit,
+  } = useArchiveCardRename(libraryId, setCards, t, translate, '视频归档卡片重命名失败:');
 
   transferGuardRef.current = inlinePreviewCardId !== null ? t('archive.video.finishPreview')
     : renameDialogVisible || renameSubmitting ? t('archive.video.finishRename') : null;
@@ -333,9 +333,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
 
   useEffect(() => {
     if (active) return;
-    setRenameDialogVisible(false);
-    setRenameTargetCard(null);
-  }, [active]);
+    closeRenameDialog();
+  }, [active, closeRenameDialog]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
@@ -422,52 +421,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     tabId,
     viewerKind: 'video_archive',
   });
-
-  const openRenameDialog = useCallback((card: VideoArchiveCard) => {
-    setRenameTargetCard(card);
-    setRenameInput(card.title);
-    setRenameDialogVisible(true);
-  }, []);
-
-  const handleRenameSubmit = useCallback(async () => {
-    if (!renameTargetCard) {
-      setRenameDialogVisible(false);
-      return;
-    }
-
-    const nextName = renameInput.trim();
-    if (!nextName) {
-      Toast.warning(t('files.feedback.nameRequired'));
-      return;
-    }
-    if (nextName === renameTargetCard.title) {
-      setRenameDialogVisible(false);
-      setRenameTargetCard(null);
-      return;
-    }
-
-    setRenameSubmitting(true);
-    try {
-      await renameNode({
-        libraryId,
-        id: renameTargetCard.id,
-        name: nextName,
-      });
-      setCards(prev => prev.map(card => (
-        card.id === renameTargetCard.id
-          ? { ...card, title: nextName }
-          : card
-      )));
-      Toast.success(translate('request.rename.succeeded'));
-      setRenameDialogVisible(false);
-      setRenameTargetCard(null);
-    } catch (error) {
-      runtimeLogger.error('视频归档卡片重命名失败:', error);
-      Toast.error(localizeApiError(error, translate, translate('request.rename.failed')));
-    } finally {
-      setRenameSubmitting(false);
-    }
-  }, [libraryId, renameInput, renameTargetCard, t, translate]);
 
   const handleDeleteCard = useCallback((card: VideoArchiveCard) => {
     if (!libraryId) {
@@ -1106,8 +1059,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         visible={renameDialogVisible}
         onCancel={() => {
           if (renameSubmitting) return;
-          setRenameDialogVisible(false);
-          setRenameTargetCard(null);
+          closeRenameDialog();
         }}
         onOk={() => {
           void handleRenameSubmit();
