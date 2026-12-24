@@ -1,6 +1,7 @@
-import sqlite3 from 'sqlite3';
+import type sqlite3 from 'sqlite3';
 
 import { agentDatabaseSchemaCoordinator } from '../storage/agent-database-schema-coordinator';
+import { all, close, exec, openDatabase, run } from '../storage/agent-sqlite';
 import type {
   AgentShellWorkspaceOwner,
   AgentShellWorkspacePersistedRecord,
@@ -38,40 +39,6 @@ interface WorkspaceRow {
   generation: number;
   status: 'active' | 'deleting';
   manifest_json: string;
-}
-
-function openDatabase(databasePath: string): Promise<sqlite3.Database> {
-  return new Promise((resolve, reject) => {
-    const database = new sqlite3.Database(
-      databasePath,
-      sqlite3.OPEN_CREATE | sqlite3.OPEN_READWRITE,
-      error => (error ? reject(error) : resolve(database)),
-    );
-  });
-}
-
-function exec(database: sqlite3.Database, sql: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    database.exec(sql, error => (error ? reject(error) : resolve()));
-  });
-}
-
-function all<T>(database: sqlite3.Database, sql: string): Promise<T[]> {
-  return new Promise((resolve, reject) => {
-    database.all(sql, (error, rows) => (error ? reject(error) : resolve(rows as T[])));
-  });
-}
-
-function run(database: sqlite3.Database, sql: string, parameters: unknown[] = []): Promise<void> {
-  return new Promise((resolve, reject) => {
-    database.run(sql, parameters, error => (error ? reject(error) : resolve()));
-  });
-}
-
-function close(database: sqlite3.Database): Promise<void> {
-  return new Promise((resolve, reject) => {
-    database.close(error => (error ? reject(error) : resolve()));
-  });
 }
 
 function parseManifest(row: WorkspaceRow): AgentShellWorkspacePersistedRecord['manifest'] {

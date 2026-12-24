@@ -21,10 +21,11 @@ describe('Agent Shell SQLite log persistence', () => {
     )));
   });
 
-  it('round-trips metadata and physical frame references without inline detailed text', async () => {
+  it('round-trips metadata and physical frame references and rolls back a failed replacement', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'omniflow-agent-shell-log-sqlite-'));
     temporaryDirectories.push(directory);
-    const persistence = await createSQLiteAgentShellLogPersistence(path.join(directory, 'agent.sqlite3'));
+    const databasePath = path.join(directory, 'agent.sqlite3');
+    const persistence = await createSQLiteAgentShellLogPersistence(databasePath);
     const logRef = `log:v1:${'a'.repeat(64)}`;
     const record = {
       executionId: 'execution-1',
@@ -59,8 +60,21 @@ describe('Agent Shell SQLite log persistence', () => {
       }],
       truncatedBefore: null,
     };
-    await persistence.replace([record]);
-    await expect(persistence.load()).resolves.toEqual([record]);
-    await persistence.close?.();
+    try {
+      await persistence.replace([record]);
+      await expect(persistence.load()).resolves.toEqual([record]);
+      const changed = { ...record, generation: 2 };
+      await expect(persistence.replace([changed, changed])).rejects.toMatchObject({ code: 'SQLITE_CONSTRAINT' });
+      await expect(persistence.load()).resolves.toEqual([record]);
+    } finally {
+      await persistence.close?.();
+    }
+
+    const reopened = await createSQLiteAgentShellLogPersistence(databasePath);
+    try {
+      await expect(reopened.load()).resolves.toEqual([record]);
+    } finally {
+      await reopened.close?.();
+    }
   });
 });

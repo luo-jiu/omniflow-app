@@ -1,6 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import sqlite3 from 'sqlite3';
+import type sqlite3 from 'sqlite3';
+
+import { all, close, exec, openDatabase } from './agent-sqlite';
 
 type SchemaInitializer = () => Promise<void>;
 
@@ -26,37 +28,9 @@ function normalizeDatabaseKey(databasePath: string): string {
   return path.resolve(databasePath);
 }
 
-function openDatabase(databasePath: string): Promise<sqlite3.Database> {
-  return new Promise((resolve, reject) => {
-    const database = new sqlite3.Database(
-      databasePath,
-      sqlite3.OPEN_CREATE | sqlite3.OPEN_READWRITE,
-      error => (error ? reject(error) : resolve(database)),
-    );
-  });
-}
-
-function exec(database: sqlite3.Database, sql: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    database.exec(sql, error => (error ? reject(error) : resolve()));
-  });
-}
-
-function all<T>(database: sqlite3.Database, sql: string): Promise<T[]> {
-  return new Promise((resolve, reject) => {
-    database.all(sql, (error, rows) => (error ? reject(error) : resolve(rows as T[])));
-  });
-}
-
 function get<T>(database: sqlite3.Database, sql: string): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
     database.get(sql, (error, row) => (error ? reject(error) : resolve(row as T | undefined)));
-  });
-}
-
-function close(database: sqlite3.Database): Promise<void> {
-  return new Promise((resolve, reject) => {
-    database.close(error => (error ? reject(error) : resolve()));
   });
 }
 
