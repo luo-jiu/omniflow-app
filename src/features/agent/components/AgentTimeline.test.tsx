@@ -285,6 +285,47 @@ describe('AgentTimeline commentary presentation', () => {
     expect(renderer.root.findAll(node => node.type === 'div' && node.props.className === 'agent-timeline-entry' && node.props['aria-hidden'] === true)).toHaveLength(0);
   });
 
+  it('partitions file change inputs by continuation in activity order and handles ambiguous run IDs', () => {
+    const first: AgentRunSnapshot = { id: 'run-1', sessionId: 'session-1', model: 'test', profileId: 'test',
+      reasoningEffort: 'medium', revision: 1, status: 'cancelled', userPrompt: 'test',
+      createdAt: '2026-09-08T00:00:00Z', updatedAt: '2026-09-08T00:00:00Z' };
+    const resumed = { ...first, id: 'next', resumesRunId: first.id, status: 'completed' as const };
+    const other = { ...first, id: 'other', resumesRunId: 'missing' };
+    const patch = { ...toolActivity(), id: 'patch', runId: resumed.id, call: { id: 'p', input: {}, name: 'file.patch' } };
+    const write = { ...toolActivity(), id: 'write', runId: other.id, call: { id: 'w', input: {}, name: 'file.write' } };
+    const read = toolActivity();
+    const props: ComponentProps<typeof AgentTimeline> = {
+      approvalBusyIds: new Set(), interactionBusyIds: new Set(), libraryId: 3, onResolveApproval: vi.fn(),
+      ownerScope: { accountScope: 'user:7', backendScope: 'https://example.test' }, messages: [],
+      runs: [first, resumed, other, { ...resumed, id: 'empty', resumesRunId: undefined }],
+      toolActivities: [patch, write, { ...write, id: 'unknown', runId: 'missing' }, read],
+    };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(<AgentTimeline {...props} />); });
+    renderers.push(renderer);
+    const activities = (root: string) => renderer.root.findAllByType(AgentFileChanges)
+      .find(entry => entry.props.runIds[0] === root)?.props.activities;
+    const original = activities(first.id);
+    expect(original).toEqual([patch, read]);
+    expect(activities(other.id)).toEqual([write]);
+    expect(activities('empty')).toEqual([]);
+
+    act(() => renderer.update(<AgentTimeline {...props} messages={[commentary()]} />));
+    expect(activities(first.id)).toBe(original);
+    const moved = { ...resumed, resumesRunId: other.id };
+    const runs = [first, other, moved];
+    act(() => renderer.update(<AgentTimeline {...props} runs={runs} />));
+    expect(activities(first.id)).toEqual([read]);
+    expect(activities(other.id)).toEqual([patch, write]);
+    const revised = { ...patch, revision: 2 };
+    act(() => renderer.update(<AgentTimeline {...props} runs={runs} toolActivities={[revised, write, read]} />));
+    expect(activities(other.id)).toEqual([revised, write]);
+
+    act(() => renderer.update(<AgentTimeline {...props} runs={[first, resumed, other, moved]} />));
+    expect(activities(first.id)).toContain(patch);
+    expect(activities(other.id)).toContain(patch);
+  });
+
   it('shows plain thinking text without a leading icon during provider waiting', () => {
     const run: AgentRunSnapshot = { id: 'thinking', sessionId: 'thinking', model: 'test', profileId: 'test',
       reasoningEffort: 'medium', revision: 1, status: 'running', userPrompt: 'test',

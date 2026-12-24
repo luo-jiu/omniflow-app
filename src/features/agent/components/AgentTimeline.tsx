@@ -226,6 +226,19 @@ function AgentTimeline({
     [runs, toolActivities],
   );
   const continuation = React.useMemo(() => buildAgentRunContinuationGroups(runs), [runs]);
+  const fileActivitiesByRoot = React.useMemo(() => {
+    // Duplicate run IDs can belong to multiple groups, but rootById records only the last one.
+    if (!ownerScope || !toolActivities.length || continuation.groups.size < 2 || continuation.rootById.size !== runs.length) return null;
+    const byRoot = new Map<string, AgentToolActivitySnapshot[]>();
+    for (const activity of toolActivities) {
+      const root = continuation.rootById.get(activity.runId);
+      if (root === undefined) continue;
+      const group = byRoot.get(root);
+      if (group) group.push(activity);
+      else byRoot.set(root, [activity]);
+    }
+    return byRoot;
+  }, [continuation, ownerScope, runs.length, toolActivities]);
   const pointerPlans = React.useMemo(() => buildAgentComputerPointerPlans(toolActivities, libraryId), [toolActivities, libraryId]);
   const items = React.useMemo(
     () => {
@@ -272,9 +285,10 @@ function AgentTimeline({
     }));
   }, [continuation, items]);
 
-  const renderFileChanges = (attempts: AgentRunSnapshot[]) => ownerScope && attempts[0] ? (
+  const renderFileChanges = (root: string, attempts: AgentRunSnapshot[]) => ownerScope && attempts[0] ? (
     <AgentFileChanges ownerScope={ownerScope} libraryId={libraryId} sessionId={attempts[0].sessionId}
-      runIds={attempts.map(run => run.id)} activities={toolActivities} />
+      runIds={attempts.map(run => run.id)}
+      activities={fileActivitiesByRoot ? fileActivitiesByRoot.get(root) ?? [] : toolActivities} />
   ) : null;
 
   const renderItem = (item: AgentTimelineItem, detailsVisible: boolean) => {
@@ -375,7 +389,7 @@ function AgentTimeline({
           && item.layer !== 'conversation');
         const elapsed = presentation?.firstKey === item.key ? (
           <AgentRunElapsed run={presentation.run} collapsible={presentation.collapsible}
-            changes={renderFileChanges(presentation.attempts)}
+            changes={renderFileChanges(presentation.expansionKey, presentation.attempts)}
             expanded={expanded} onToggle={() => {
               onToolExpand?.();
               setRunExpanded(presentation.expansionKey, !expanded);
@@ -394,8 +408,9 @@ function AgentTimeline({
           {user ? elapsed : null}
         </React.Fragment>;
       })}
-      {[...runPresentations.values()].filter(presentation => !presentation.firstKey).map(({ run, attempts }) => (
-        <AgentRunElapsed key={run.id} run={run} changes={renderFileChanges(attempts)} collapsible={false} expanded={false} onToggle={() => {}} />
+      {[...runPresentations.values()].filter(presentation => !presentation.firstKey).map(({ run, attempts, expansionKey }) => (
+        <AgentRunElapsed key={run.id} run={run} changes={renderFileChanges(expansionKey, attempts)}
+          collapsible={false} expanded={false} onToggle={() => {}} />
       ))}
       {reserveLiveStatus ? (
         <LiveStatus role={liveStatus ? 'status' : undefined} aria-live={liveStatus ? 'polite' : undefined}
