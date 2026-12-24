@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveAppearanceTheme } from './appearance-theme';
 import { applyThemeView, cancelThemeTransition } from './theme-dom';
 import { validateThemeView, type ThemeView } from './theme-view';
-import { backdropVariables, normalizeBackdrop, resolveBackdrop } from '@/shells/immersive/backdrop';
+import { backdropVariables, normalizeBackdrop, resolveBackdrop } from '@/shells/backdrop';
 
 const targets: HTMLElement[] = [];
 afterEach(() => { for (const target of targets.splice(0)) cancelThemeTransition(target); });

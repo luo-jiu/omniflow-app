@@ -70,8 +70,6 @@
   "media.playback.pauseFailed": "Couldn't pause the audio",
   "media.menu.open": "Open",
   "media.menu.locate": "Show in file tree",
-  "media.menu.more": "More actions",
-  "media.menu.moreFor": "More actions for {title}",
   "media.menu.audioActions": "Audio card actions",
   "media.menu.asmrActions": "ASMR list actions",
   "media.download.fileLinkMissing": "Couldn't get a link to this file",

@@ -7,12 +7,13 @@ import { useViewerSession, type ViewerSessionAdapter } from '../../session';
 import { Grid, type Position } from './Grid';
 import type { BookInfo, Sheet, SpreadsheetReply } from './model';
 import { Workbook } from './style';
+import { CsvViewModes } from '../CsvViewModes';
 
 type Props = Pick<FileDispatcherProps, 'accountScope' | 'active' | 'contentRevision' | 'libraryId' | 'nodeId' | 'tabId' | 'reloadToken'>
-  & { url: string; localFileSize?: number };
+  & { url: string; localFileSize?: number; format?: 'xlsx' | 'csv' };
 interface Snapshot extends Position { index: number }
 
-function Spreadsheet({ url, localFileSize, active = true, reloadToken = 0, ...identity }: Props) {
+function Spreadsheet({ url, localFileSize, format = 'xlsx', active = true, reloadToken = 0, ...identity }: Props) {
   const { t } = useI18n();
   const [book, setBook] = useState<BookInfo>();
   const [index, setIndex] = useState(0);
@@ -73,13 +74,15 @@ function Spreadsheet({ url, localFileSize, active = true, reloadToken = 0, ...id
       setBook(undefined);
       setError(reason);
     }
-    void readSpreadsheet(url, localFileSize, signal).then(bytes => {
+    void readSpreadsheet(url, localFileSize, signal, format).then(bytes => {
       if (signal.aborted) return;
       const parser = new Worker(new URL('./spreadsheet.worker.ts', import.meta.url), { type: 'module' });
       worker.current = parser;
       parser.onerror = parser.onmessageerror = () => fail('invalid');
       parser.onmessage = ({ data }: MessageEvent<SpreadsheetReply>) => {
         if (signal.aborted) return;
+        // A CSV has no other sheets. Release the source bytes after the first result.
+        if (format === 'csv' && !('book' in data)) parser.terminate();
         if ('error' in data) {
           if (data.index === undefined) return fail(data.error);
           if (data.index !== current.current) return;
@@ -95,26 +98,27 @@ function Spreadsheet({ url, localFileSize, active = true, reloadToken = 0, ...id
         }
       };
       armTimeout();
-      parser.postMessage({ bytes }, typeof bytes === 'string' ? [] : [bytes.buffer]);
+      parser.postMessage({ bytes, format }, typeof bytes === 'string' ? [] : [bytes.buffer]);
     }).catch(error => fail(error instanceof SpreadsheetTooLargeError ? 'large' : 'read'));
     return () => {
       controller.abort();
       clearTimeout(timer.current);
       worker.current?.terminate();
     };
-  }, [url, localFileSize, armTimeout, select]);
+  }, [url, format, localFileSize, armTimeout, select]);
 
   return <Workbook aria-busy={!sheet && !error} onPointerDown={markInteracted} onKeyDown={markInteracted}>
-    {error ? <div role="alert">{t(error === 'large' ? 'viewer.sheet.large'
-      : error === 'read' ? 'viewer.sheet.unavailable' : 'viewer.sheet.failed')}</div>
+    {error ? <div role="alert">{format === 'csv'
+      ? t(error === 'large' ? 'viewer.csv.large' : error === 'read' ? 'viewer.csv.unavailable' : 'viewer.csv.failed')
+      : t(error === 'large' ? 'viewer.sheet.large' : error === 'read' ? 'viewer.sheet.unavailable' : 'viewer.sheet.failed')}</div>
       : book && sheet ? <Grid key={index} sheet={sheet} book={book} index={index} initial={positions.current.get(index)}
       onPosition={position => positions.current.set(index, position)} /> : <div style={{ flex: 1 }} />}
-    {book && <div className="footer">
-      <div className="tabs" role="group" aria-label={t('viewer.sheet.tabs')}>
+    {(book || format === 'csv') && <div className="footer">
+      {format === 'csv' ? <CsvViewModes /> : book && <div className="tabs" role="group" aria-label={t('viewer.sheet.tabs')}>
         {book.names.map((name, i) => <ThemeSelectableButton key={i} aria-pressed={index === i}
           ref={node => { if (node && i === index) node.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }}
           onClick={() => { if (index !== i) select(i); }}>{name}</ThemeSelectableButton>)}
-      </div>
+      </div>}
       {sheet && <span>{t('viewer.sheet.size', { rows: sheet.rows, cols: sheet.cols })}</span>}
       <span>{t('viewer.sheet.readOnly')}</span>
     </div>}
@@ -122,5 +126,5 @@ function Spreadsheet({ url, localFileSize, active = true, reloadToken = 0, ...id
 }
 
 export default function SpreadsheetViewer(props: Props) {
-  return <Spreadsheet key={JSON.stringify([props.url, props.reloadToken])} {...props} />;
+  return <Spreadsheet key={JSON.stringify([props.url, props.reloadToken, props.format])} {...props} />;
 }

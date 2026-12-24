@@ -6,6 +6,7 @@ import { API_CONFIG } from '@/config/api';
 import { notifyLibraryNodesMutated, type LibraryNodeMutation } from '@/features/file-explorer/services/node-mutation-events';
 import { readNodeFileLabelBadges, type NodeFileLabelBadgesEntry } from '@/features/tag-management/services/tag.api';
 import { setFileLabelOpenMode } from '../hooks/useFileLabelOpenMode';
+import { DISCLOSURE_MS } from '../hooks/useFileResultTree';
 import { queryFileLabelChildren, queryFileLabelResults } from '../services/file-label-results.api';
 import { FileLabelTransferSessions } from '../services/file-label-transfer';
 import { FileLabelDisplayPreferences, FileLabelResults, type FileLabelResult } from './FileLabelResults';
@@ -193,7 +194,7 @@ async function renderAnimatedDirectory() {
     { createNodeMock: element => element.props['data-workspace-scroll'] ? viewport : null });
   });
   const root = renderer!.root;
-  const toggle = () => resultRow(root, 12).findByProps({ className: 'file-label-disclosure' }).props.onClick({ detail: 1 });
+  const toggle = (detail = 1) => resultRow(root, 12).findByProps({ className: 'file-label-disclosure' }).props.onClick({ detail });
   return { root, toggle, child: { ...dir, id: 13, parentId: dir.id, name: '子目录' } };
 }
 
@@ -204,12 +205,14 @@ it('reverses a branch in place and excludes closing rows from selection immediat
   const nested = resultRow(root, 13);
   const group = root.find(item => item.type === 'li' && item.props['data-branch-motion'] === 'opening');
   expect(group.findByProps({ role: 'group' }).findByType('li')).toBe(nested);
-  act(() => { vi.advanceTimersByTime(60); toggle(); });
+  act(() => { vi.advanceTimersByTime(40); toggle(2); });
   expect(group.props).toMatchObject({ 'data-branch-motion': 'closing', 'aria-hidden': true, inert: '' });
   expect(resultRow(root, 12).props['aria-owns']).toBeUndefined();
   act(() => resultRow(root, 12).props.onKeyDown({ key: 'a', metaKey: true, preventDefault() {} }));
   expect(nested.props['aria-selected']).toBe(false);
-  act(() => { vi.advanceTimersByTime(60); toggle(); });
+  act(() => { vi.advanceTimersByTime(40); toggle(3); });
+  expect(resultRow(root, 12).props['aria-expanded']).toBe(true);
+  expect(group.props['data-branch-motion']).toBe('opening');
   act(() => { vi.advanceTimersByTime(300); });
   expect(resultRow(root, 13)).toBe(nested);
   expect(group.props['data-branch-motion']).toBeUndefined();
@@ -223,12 +226,30 @@ it('reverses a branch in place and excludes closing rows from selection immediat
   expect(queryFileLabelChildren).toHaveBeenCalledTimes(1);
 });
 
+it('honors every rapid disclosure click while a directory is loading and keeps the final collapse', async () => {
+  const { root, toggle, child } = await renderAnimatedDirectory();
+  let resolvePage!: (page: { entries: FileLabelResult[] }) => void;
+  vi.mocked(queryFileLabelChildren).mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
+  for (let detail = 1; detail <= 6; detail++) {
+    act(() => { vi.advanceTimersByTime(25); toggle(detail); });
+    expect(resultRow(root, 12).props['aria-expanded']).toBe(detail % 2 === 1);
+  }
+  await act(async () => resolvePage({ entries: [child] }));
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(root.findAll(item => item.type === 'ul' && item.props.role === 'group')).toHaveLength(0);
+  act(() => toggle(7));
+  expect(resultRow(root, child.id).props['aria-level']).toBe(2);
+  expect(queryFileLabelChildren).toHaveBeenCalledTimes(1);
+});
+
 it('keeps the visible loading row until collapse finishes even if children arrive meanwhile', async () => {
   const { root, toggle, child } = await renderAnimatedDirectory();
   let resolvePage!: (page: { entries: FileLabelResult[] }) => void;
   vi.mocked(queryFileLabelChildren).mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
   act(toggle);
-  act(() => { vi.advanceTimersByTime(450); });
+  const branch = root.find(item => item.type === 'li' && item.props['data-waiting']);
+  act(() => { vi.advanceTimersByTime(DISCLOSURE_MS); });
+  expect(branch.props['data-waiting']).toBe(false);
   const loading = root.find(item => item.type === 'li' && item.props['data-inline']);
   act(toggle);
   await act(async () => resolvePage({ entries: [child] }));

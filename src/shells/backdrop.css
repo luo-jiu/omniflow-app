@@ -1,0 +1,58 @@
+/* Resolve the same gradient against the window palette and each local swatch. */
+body[data-shell],
+.immersive-backdrop-sample {
+  --shell-backdrop:
+    radial-gradient(ellipse 57% 64% at 85% 102%, color-mix(in srgb, var(--shell-blue) 83%, transparent), transparent),
+    radial-gradient(ellipse 65% 65% at 6% 106%, color-mix(in srgb, var(--shell-rose) 83%, transparent), transparent),
+    radial-gradient(ellipse 52% 90% at 22% -10%, color-mix(in srgb, var(--shell-sky) 83%, transparent), transparent),
+    radial-gradient(ellipse 40% 74% at 101% 0%, color-mix(in srgb, var(--shell-violet) 83%, transparent), transparent),
+    var(--shell-base);
+}
+
+body[data-window-background="image"] {
+  --image-shade: color-mix(in srgb, var(--shell-base) var(--window-image-shade), transparent);
+  --shell-backdrop:
+    linear-gradient(var(--image-shade), var(--image-shade)),
+    var(--window-image) center / cover no-repeat,
+    var(--shell-base);
+}
+
+body[data-shell] {
+  --shell-panel: color-mix(in srgb, var(--shell-panel-color) var(--shell-panel-opacity, 51%), transparent);
+  --shell-rim: rgb(39 60 88 / 11%);
+  --shell-glint: rgb(255 255 255 / 74%);
+  --shell-shadow: color-mix(in srgb, var(--shell-shadow-color) 13%, transparent);
+}
+
+body[data-shell][theme-mode="dark"] {
+  --shell-panel: color-mix(in srgb, var(--shell-panel-color) var(--shell-panel-opacity, 38%), transparent);
+  --shell-rim: rgb(246 250 255 / 13%);
+  --shell-glint: rgb(245 248 255 / 14%);
+  --shell-shadow: color-mix(in srgb, var(--shell-shadow-color) 21%, transparent);
+}
+
+/* A single window-sized surface. Fixed list headings use the same viewport
+   coordinates, including the crop of a portrait wallpaper in a wide window. */
+body:is([data-shell="omniflow.immersive"], [data-window-background="image"], [data-window-background="color"]) {
+  .workspace-backdrop,
+  & > [data-workspace-window][data-shell-part="content"],
+  .library-home,
+  .appearance-settings-page {
+    background: var(--shell-backdrop);
+  }
+
+  [data-shell-part="content"], .library-home {
+    --workspace-canvas: transparent;
+    --workspace-ink: var(--app-text);
+    --workspace-heading: var(--shell-backdrop);
+    --striped-list-surface: transparent;
+  }
+
+  [data-shell-part="content"],
+  [data-shell-part="content"] > .primary-content-toolbar,
+  [data-shell-part="content"] > .file-tabs-bar,
+  .library-home [data-local-file-body],
+  .library-home .library-home-toolbar {
+    background: transparent;
+  }
+}

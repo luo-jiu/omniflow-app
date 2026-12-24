@@ -19,7 +19,7 @@ const categories: { id: string; label: MessageKey; icon: OutlineIconName }[] = [
 
 const Layout = styled.div`
   display: grid;
-  grid-template-columns: max(16px, calc((100% - 1024px) / 2)) 140px minmax(0, 1fr);
+  grid-template-columns: max(16px, calc((100% - 1024px) / 2)) auto minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -28,6 +28,8 @@ const Layout = styled.div`
 
   .settings-navigation {
     grid-column: 2;
+    width: 140px;
+    box-sizing: border-box;
     margin: calc(24px + var(--file-tabs-overlap, 0px)) 0 24px;
     padding-right: 12px;
     border-right: 1px solid var(--app-border);
@@ -82,6 +84,12 @@ const Layout = styled.div`
     .settings-content-scroll { padding: 20px 16px 24px; }
     .setting-item { flex-wrap: wrap; gap: 12px; }
     && .setting-control-group, && .app-update-actions { max-width: 100%; flex-wrap: wrap; }
+  }
+  @container (max-width: 420px) {
+    .settings-navigation { width: 42px; padding-right: 8px; }
+    .settings-category { justify-content: center; padding-inline: 0; }
+    .settings-category > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .settings-content-scroll { padding-inline: 12px; }
   }
 `;
 
@@ -145,7 +153,7 @@ export default function SettingsSections({ children, initialCategory, onCategory
 
   const { t } = useI18n();
   return <Layout>
-    <nav className="settings-navigation" aria-label={t('shell.settings.categories')}>
+    <nav className="settings-navigation" data-shell-part="settings-nav" aria-label={t('shell.settings.categories')}>
       {categories.map(category => <button
         key={category.id}
         type="button"

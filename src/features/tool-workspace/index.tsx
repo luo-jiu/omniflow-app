@@ -321,6 +321,7 @@ const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   return (
     <Wrapper
       ref={toolNavWrapperRef}
+      data-shell-part="tools"
       $toolNavCollapsed={isToolNavCollapsed}
       $toolNavWidth={toolNavWidth}
       data-resizing={isToolNavResizing ? 'true' : 'false'}

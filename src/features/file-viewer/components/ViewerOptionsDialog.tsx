@@ -19,7 +19,8 @@ const Body = styled.div`
   .viewer-options-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 `;
 
-export default function ViewerOptionsDialog({ visible, currentId, candidates, unavailable, failed, error, onChoose, onRetry, onClose }: {
+export default function ViewerOptionsDialog({ visible, currentId, candidates, unavailable, failed, error, onChoose, onRetry, onClose, csv }: {
+  csv?: boolean;
   visible: boolean;
   currentId: string;
   candidates: readonly { id: string; title: string }[];
@@ -44,7 +45,7 @@ export default function ViewerOptionsDialog({ visible, currentId, candidates, un
             {candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.title}</option>)}
           </select>
         </label>
-        <p>{t('viewer.dispatcher.comicDefault')}</p>
+        <p>{t(csv ? 'viewer.csv.default' : 'viewer.dispatcher.comicDefault')}</p>
         {error && <p role="alert" className="viewer-options-error">{error}</p>}
         <div className="viewer-options-actions">
           {failed && <ThemeButton onClick={onRetry}>{t('viewer.dispatcher.retry')}</ThemeButton>}

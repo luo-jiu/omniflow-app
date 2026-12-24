@@ -4,6 +4,7 @@ import type { ThemeOperationToken, ThemeSelection } from './theme-state';
 
 export const AppearanceViewContext = createContext<ThemeView | null>(null);
 export interface AppearanceControls {
+  readonly accountScope: string;
   selection: ThemeSelection;
   readonly committedMode: ThemeSelection['mode'];
   phase: string;

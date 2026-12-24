@@ -3,9 +3,10 @@ import { ThemeProvider as StyledThemeProvider } from 'styled-components';
 import { ThemeContext, type ThemeMode } from './theme.context';
 import { createThemeSnapshot, createThemeState, transitionTheme, type ThemeAction, type ThemeOperationToken, type ThemeSelection } from '@/features/appearance/theme-state';
 import { AppearanceControlContext, AppearanceViewContext } from '@/features/appearance/appearance.context';
-import { defaultSelection, readAppearance, saveAppearance } from '@/features/appearance/appearance-storage';
+import { defaultSelection, readAppearance, releaseReplacedWallpaper, saveAppearance } from '@/features/appearance/appearance-storage';
 import { findBuiltInColorTheme } from '@/features/appearance/built-in-themes';
 import { fileTabVariables } from '@/features/appearance/file-tab-preferences';
+import { WindowBackground } from '@/features/appearance/WindowBackground';
 import { toThemeView } from '@/features/appearance/theme-view';
 import { applyThemeView, cancelThemeTransition } from '@/features/appearance/theme-dom';
 import { publishAppearance } from '@/service/appearance/appearance.api';
@@ -24,7 +25,8 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const anchor = useRef<'light' | 'dark'>(state.committed.mode === 'dark' ? 'dark' : 'light');
   const previewAnchor = useRef<'light' | 'dark' | null>(null);
   const dispatch = useCallback((action: ThemeAction) => {
-    const result = transitionTheme(stateRef.current, action);
+    const previous = stateRef.current;
+    const result = transitionTheme(previous, action);
     stateRef.current = result.state;
     let success = true;
     if (result.write) {
@@ -32,6 +34,7 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       catch { success = false; }
       stateRef.current = transitionTheme(result.state, { type: 'save-result', token: result.write.token, success }).state;
     }
+    releaseReplacedWallpaper(previous, stateRef.current);
     setState(stateRef.current);
     return { ...result, success };
   }, []);
@@ -102,9 +105,11 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [state.accountScope, state.committed]);
   const styledTheme = useMemo(() => ({ ...legacyStyledTheme, color: { primary: view.colors['accent.default'], secondary: view.colors['accent.active'] } }), [view]);
   return <ThemeContext.Provider value={{ theme: snapshot.requested.mode, resolvedTheme: snapshot.resolved.mode, toggleTheme, setTheme }}>
-    <AppearanceControlContext.Provider value={{ selection: snapshot.requested, committedMode: state.committed.mode, phase: snapshot.phase, preview, cancel, confirm, bindAccount }}>
+    <AppearanceControlContext.Provider value={{ accountScope: state.accountScope, selection: snapshot.requested, committedMode: state.committed.mode, phase: snapshot.phase, preview, cancel, confirm, bindAccount }}>
       <AppearanceViewContext.Provider value={view}>
-        <StyledThemeProvider theme={styledTheme}>{children}</StyledThemeProvider>
+        <WindowBackground snapshot={snapshot}>
+          <StyledThemeProvider theme={styledTheme}>{children}</StyledThemeProvider>
+        </WindowBackground>
       </AppearanceViewContext.Provider>
     </AppearanceControlContext.Provider>
   </ThemeContext.Provider>;

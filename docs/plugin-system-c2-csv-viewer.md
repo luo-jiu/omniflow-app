@@ -4,7 +4,7 @@
 
 适用范围：macOS 第一方固定 CSV 包、B2 打开方式、真实资料库读取与阅读恢复。前置隔离契约见 [C1](plugin-system-c1-sdk-isolation.md)，总体进度见 [实施计划](plugin-system-implementation-plan.md)。
 
-本文保留 C2 验收基线；当前安装、设置持久化、session 复用与版本隔离规则以 [D1](plugin-system-d1-management.md) 为准。
+本文保留 C2 验收时的打开方式。当前内置默认视图和插件切换入口见 [CSV 表格与文本](viewers/file-viewer.md#csv-表格与文本)。当前安装、设置持久化、session 复用与版本隔离规则以 [D1](plugin-system-d1-management.md) 为准。
 
 ## 1. 当前能力
 

@@ -11,7 +11,7 @@ export type PageEnd = TreeRow & { parentId: number | null; keyword: string; page
 export type ResultBranch = { key: string; children: ResultRow[]; motion?: BranchMotion; pending: boolean };
 export type ResultRow = NodeRow | PageEnd | ResultBranch;
 
-export const DISCLOSURE_MS = 150;
+export const DISCLOSURE_MS = 100;
 const STILL: ReadonlyMap<string, BranchMotion> = new Map();
 const skipPageUpdates = () => () => {};
 

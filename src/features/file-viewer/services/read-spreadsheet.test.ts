@@ -40,6 +40,16 @@ it('reads only a local file grant with a matching size and never sends it to HTT
   expect(fetchBinary).not.toHaveBeenCalled();
 });
 
+it('allows a confirmed empty CSV without accepting an incomplete response or an invalid local grant', async () => {
+  const empty = { ...body, receivedBytes: 0, base64: '', headers: { 'content-length': ['0'] } };
+  const fetchBinary = vi.fn().mockResolvedValueOnce(empty).mockResolvedValueOnce({ ...empty, headers: body.headers });
+  vi.stubGlobal('window', { electronAPI: { fetchBinary } });
+  await expect(readSpreadsheet(localUrl, 0, signal, 'csv')).resolves.toHaveLength(0);
+  await expect(readSpreadsheet(signedUrl, 0, signal, 'csv')).rejects.toThrow();
+  await expect(readSpreadsheet(signedUrl, undefined, signal, 'csv')).resolves.toBe('');
+  await expect(readSpreadsheet(signedUrl, undefined, signal, 'csv')).rejects.toThrow();
+});
+
 it('distinguishes a size rejection from corrupt data on either source', async () => {
   const fetchBinary = vi.fn().mockResolvedValueOnce({ ...body, truncated: true })
     .mockResolvedValueOnce({ ...body, receivedBytes: limit + 1 });

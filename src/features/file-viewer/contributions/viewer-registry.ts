@@ -44,7 +44,23 @@ export const viewerRegistry = new ViewerRegistry((viewer, owner) => {
     || (viewer.extensions && (viewer.extensions.length > 64 || viewer.extensions.some(ext => !/^[a-z0-9]{1,32}$/.test(ext))))) throw new Error('Invalid viewer contribution');
 });
 
+type FileFormat = Pick<ViewerFacts, 'fileType' | 'fileName'>;
+
+export function isCsvFileName(fileName: string | null) {
+  return typeof fileName === 'string' && /\.csv$/i.test(fileName.trim());
+}
+
+// CSV keeps its text identity for editing, installed viewers and saved associations.
+export function isCsvFile({ fileType, fileName }: FileFormat) {
+  return fileType === 'text' && isCsvFileName(fileName);
+}
+
+export function defaultViewerId(facts: FileFormat) {
+  return builtInViewerId(isCsvFile(facts) ? 'spreadsheet' : facts.fileType ?? 'other');
+}
+
 export function viewerMatches(viewer: ViewerContribution, facts: ViewerFacts): boolean {
+  if (viewer.id === builtInViewerId('spreadsheet') && isCsvFile(facts)) return true;
   if (!facts.fileType || !viewer.fileTypes.includes(facts.fileType)) return false;
   if (isBuiltInViewerId(viewer.id)) return viewer.id === builtInViewerId(facts.fileType);
   if (!facts.libraryId || !facts.nodeId) return false; // Local previews and external URLs retain their built-in path.
@@ -54,7 +70,7 @@ export function viewerMatches(viewer: ViewerContribution, facts: ViewerFacts): b
 export function resolveViewerContribution(facts: ViewerFacts, requestedId?: string) {
   const candidates = viewerRegistry.getSnapshot().filter(viewer => viewerMatches(viewer, facts))
     .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const fallbackId = builtInViewerId(facts.fileType ?? 'other');
+  const fallbackId = defaultViewerId(facts);
   const selected = candidates.find(viewer => viewer.id === requestedId) ?? candidates.find(viewer => viewer.id === fallbackId);
   return { candidates, selected, fallbackId, missingRequested: Boolean(requestedId && selected?.id !== requestedId) };
 }

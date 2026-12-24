@@ -50,8 +50,6 @@ export function useAudioCardMenu({
 
     const openedScope = scope.current;
     const isCurrent = () => scope.current === openedScope;
-    const anchor = event.type === 'click' ? event.currentTarget.getBoundingClientRect() : null;
-    const position = anchor ? { x: anchor.left, y: anchor.bottom } : undefined;
     const playing = isPlaying(card);
     const changePlayback = async () => {
       try {
@@ -73,7 +71,7 @@ export function useAudioCardMenu({
       locate: { key: 'locate', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
       download: downloadTrack,
       labels: fileLabelMenuItems(libraryId, card.id, card.sourceTitle ?? card.title),
-    }), position);
+    }));
   }, [download, enabled, fileLabelMenuItems, isPlaying, libraryId, onPlaybackChange, openMenu, showNodeProperties, t, translate]);
 
   return { open, close: closeMenu, fallback };

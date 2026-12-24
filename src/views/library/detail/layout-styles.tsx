@@ -80,7 +80,7 @@ export const DetailWrapper = styled.div`
   --workspace-header-height: calc(${WORKSPACE_HEADER_HEIGHT}px + var(--workspace-toolbar-inset));
   --side-panel-toggle-top: calc(${SIDE_PANEL_TOGGLE_TOP}px + var(--workspace-toolbar-inset));
   --sidebar-solid-bg: var(--app-bg-sidebar);
-  --sidebar-material-tint: color-mix(in srgb, var(--app-bg-sidebar) 72%, transparent);
+  --sidebar-material-tint: color-mix(in srgb, var(--app-bg-sidebar) var(--shell-panel-opacity, 72%), transparent);
   display: flex;
   width: 100%;
   height: 100%;
@@ -114,7 +114,7 @@ export const DetailWrapper = styled.div`
 
   body[theme-mode="light"] & {
     --sidebar-solid-bg: color-mix(in srgb, var(--app-panel) 82%, var(--app-bg-sidebar));
-    --sidebar-material-tint: color-mix(in srgb, var(--app-panel) 84%, transparent);
+    --sidebar-material-tint: color-mix(in srgb, var(--app-panel) var(--shell-panel-opacity, 84%), transparent);
   }
 
   html[data-platform="windows"] & {
@@ -359,6 +359,7 @@ export const WorkspaceContentSurface = styled.div`
     var(--app-workspace-tint, var(--app-panel))
   );
   --semi-color-bg-0: var(--app-bg);
+  --browser-chrome: color-mix(in srgb, var(--app-accent) 20%, var(--app-bg));
   background: var(--app-bg);
   overflow: hidden;
   display: flex;
@@ -466,7 +467,11 @@ const toolbarBackButtonStyles = css`
   }
 `;
 
-const browserChromeBackground = 'color-mix(in srgb, var(--app-accent) 20%, var(--app-bg))';
+export const BrowserNavigationSurface = styled.div`
+  flex: none;
+  min-width: 0;
+  background: var(--browser-chrome);
+`;
 
 export const ContentToolbar = styled.div`
   /* Animate width locally so platform safe-space changes still apply immediately. */
@@ -543,9 +548,8 @@ export const ContentToolbar = styled.div`
 
   &.browser-url-toolbar {
     height: ${BROWSER_INPUT_HEIGHT + 10}px;
-    /* The navigation band spans the workspace edge to edge below the tabs. */
     border-top-left-radius: 0;
-    background: ${browserChromeBackground};
+    background: transparent;
     padding-left: 7px;
     gap: 4px;
 
@@ -714,20 +718,20 @@ export const ContentToolbar = styled.div`
   }
 
   .browser-tab-btn.active {
-    background: ${browserChromeBackground};
+    background: var(--browser-chrome);
     color: var(--app-text);
   }
 
-  /* Internal pages have no navigation band. Keep their selected tab fully rounded. */
-  &.primary-content-toolbar:has(~ .browser-url-toolbar) .browser-tab-btn.active {
+  /* Join only tabs with a navigation panel. The flipped rail puts the
+     scrollbar and this margin above the tab, leaving its base flush. */
+  &.primary-content-toolbar:has(~ [data-shell-part="browser-navigation"]) .browser-tab-btn.active {
     position: relative;
     align-self: stretch;
     height: auto;
-    /* The rail is flipped, so this margin leaves space at the window's top. */
     margin-bottom: 4px;
     padding-bottom: 4px;
-    /* The square base and two outward curves join the tab to the toolbar. */
-    border-radius: var(--app-radius-medium) var(--app-radius-medium) 0 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
 
     &::before, &::after {
       content: '';
@@ -736,7 +740,7 @@ export const ContentToolbar = styled.div`
       width: var(--browser-tab-curve);
       height: var(--browser-tab-curve);
       pointer-events: none;
-      background: radial-gradient(circle var(--browser-tab-curve) at top left, transparent 94%, ${browserChromeBackground} 100%);
+      background: radial-gradient(circle var(--browser-tab-curve) at top left, transparent 94%, var(--browser-chrome) 100%);
     }
 
     &::before { right: 100%; }
@@ -932,8 +936,7 @@ const bookmarkFaviconStyles = css`
 export const BookmarkToolbar = styled.div`
   height: ${BOOKMARK_TOOLBAR_HEIGHT}px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--app-border);
-  background: ${browserChromeBackground};
+  border-bottom: var(--browser-bookmark-border, 1px solid var(--app-border));
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1087,7 +1090,7 @@ export const BrowserSettingsContent = styled.div`
   ${workspaceScrollbarStyles}
   container: browser-settings / inline-size;
   color: var(--app-text);
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
 
   .browser-settings-home,
   .browser-settings-panel {

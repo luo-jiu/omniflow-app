@@ -103,15 +103,15 @@ export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, li
           <BrowserNavigationBar tab={tab} input={input} onInput={setInput} onEditingChange={onEditingChange}
             siteInfo={tab?.url && <BrowserSiteInfoButton tabId={tab.id} url={tab.url} title={getBrowserContentTitle(tab)}
               host={host} onSettings={(section, cookieUrl) => onSettings(section ?? null, cookieUrl)} />}
+            bookmarkBar={tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar} workspaceWindowId={windowId}
+              ownerDocument={target.document} currentPage={{ url: input, title: getBrowserContentTitle(tab), iconSourceUrl: tab.iconSourceUrl }}
+              onOpen={item => { if (item.url) submit(item.url, item.title); }} />}
             onSubmit={submit} onReload={() => ref.current?.reload()}>
             <BrowserToolbarActions key={tab?.id} host={host} tab={tab} bookmark={bookmark} onBookmark={onBookmark}
               bookmarks={bookmarkBar.bookmarks} onMoveBookmark={onMoveBookmark}
               onDownloadButton={setDownloadButton} captureVisible={capture}
               onToggleCapture={() => setCapture(value => !value)} onHistory={onHistory} onSettings={() => onSettings()} />
           </BrowserNavigationBar>
-          {tab && !tab.url && <BrowserBookmarkBar key={`bookmarks:${tab.id}`} {...bookmarkBar} workspaceWindowId={windowId}
-            ownerDocument={target.document} currentPage={{ url: input, title: getBrowserContentTitle(tab), iconSourceUrl: tab.iconSourceUrl }}
-            onOpen={item => { if (item.url) submit(item.url, item.title); }} />}
           <BrowserCredentialBars key={`credentials:${tab?.id}`} tabId={tab?.id} />
           <BrowserWorkspace>
             <BrowserWorkspaceMain>

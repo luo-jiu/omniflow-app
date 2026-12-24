@@ -1,6 +1,6 @@
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
-import { buttonStyles, focusVisibleStyles, inputAppearanceStyles, surfaceStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
+import { buttonStyles, focusVisibleStyles, inputAppearanceStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 
 export const CommandWorkspaceBody = styled.div`
   flex: 1;
@@ -14,7 +14,7 @@ export const CommandWorkspaceBody = styled.div`
 
   .content { display: flex; flex-direction: column; gap: 12px; max-width: 860px; }
   .command-panel, .execution-card {
-    ${surfaceStyles('elevated')}
+    background-color: var(--tool-panel, var(--app-bg-elevated));
     padding: 12px; border: 1px solid var(--app-border); border-radius: 8px;
   }
   .command-panel { display: flex; flex-direction: column; gap: 12px; }
@@ -65,7 +65,7 @@ export const CommandWorkspaceBody = styled.div`
   }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--app-border); overflow-wrap: anywhere; }
-  th { position: sticky; top: 0; ${surfaceStyles('elevated')} }
+  th { position: sticky; top: 0; background-color: var(--tool-heading, var(--app-bg-elevated)); }
   dl { display: grid; grid-template-columns: 100px minmax(0, 1fr); margin: 0; gap: 5px 10px; }
   dt { ${textToneStyles('muted')} }
   dd { margin: 0; overflow-wrap: anywhere; }

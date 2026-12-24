@@ -24,7 +24,7 @@ export const Workbook = styled.div`
   }
   .formula form input { width: 90px; text-align: center; font-size: 13px; height: 26px; }
   .formula i { font: italic 16px Georgia, serif; }
-  .formula > input {
+  .formula > input, .multiline-content textarea {
     background: transparent;
     color: var(--app-text);
     font: inherit;
@@ -36,14 +36,53 @@ export const Workbook = styled.div`
     user-select: text;
     &:focus-visible { outline: 1px solid var(--app-focus-border); }
   }
+  /* Expand over the grid while focused so selecting another cell never moves the rows. */
+  .multiline-content {
+    position: relative;
+    flex: 1;
+    height: 26px;
+    min-width: 0;
+    textarea {
+      position: absolute;
+      inset: 0 0 auto;
+      box-sizing: border-box;
+      width: 100%;
+      height: 100%;
+      line-height: 18px;
+      resize: none;
+      overflow: hidden;
+      &:focus {
+        z-index: 1;
+        height: min(100px, 30vh);
+        overflow: auto;
+        background: var(--app-bg);
+        border: 1px solid var(--app-border);
+        border-radius: var(--app-radius-small);
+        ${workspaceScrollbarStyles}
+      }
+    }
+  }
   .grid {
     flex: 1;
     min-height: 0;
     overflow: auto;
+    overscroll-behavior: none;
+    overflow-anchor: none;
+    background: var(--app-bg);
     isolation: isolate;
     outline: none;
     font-variant-numeric: tabular-nums;
     ${workspaceScrollbarStyles}
+  }
+  .sheet-canvas { line-height: 0; white-space: nowrap; }
+  /* The compositor can scroll past the rendered cells before JS receives a scroll
+     event. Keep the last complete window in view only until the new one commits. */
+  .sheet-window {
+    position: sticky;
+    display: inline-block;
+    vertical-align: top;
+    contain: paint;
+    line-height: normal;
   }
   .letters, .numbers { position: sticky; z-index: 1; }
   .numbers { left: 0; }
@@ -77,6 +116,8 @@ export const Workbook = styled.div`
     &[aria-selected='true'] { outline: 2px solid var(--app-accent); outline-offset: -2px; }
   }
   .footer {
+    flex-wrap: wrap;
+    [data-csv-modes] { margin-inline-end: auto; }
     border-top: 1px solid var(--app-border);
     border-bottom: 0;
     padding-block: 3px;

@@ -18,10 +18,7 @@ body[data-shell="omniflow.immersive"] {
   }
 
   .library-home {
-    background: var(--shell-backdrop);
     color: var(--app-text);
-
-    [data-local-file-body] { background: transparent; }
 
     .library-quick-access {
       border-radius: 14px;
@@ -35,7 +32,6 @@ body[data-shell="omniflow.immersive"] {
     }
 
     .library-home-toolbar {
-      background: transparent;
       border: none;
       height: calc(38px + 2 * var(--shell-toolbar-inset));
       .toolbar-right:not(:empty) {

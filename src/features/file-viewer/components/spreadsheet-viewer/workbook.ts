@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { SaxesParser } from 'saxes';
 import { formatNumber, styleReader, type SheetStyle } from './formats';
-import { cellKey, MAX_COLS, MAX_ROWS, parseAddress, type BookInfo, type Cell, type Sheet } from './model';
+import { cellKey, MAX_COLS, MAX_ROWS, MAX_SHEET_CELLS, MAX_SHEET_TEXT_LENGTH, parseAddress, type BookInfo, type Cell, type Sheet } from './model';
 
 const MiB = 1024 * 1024;
 export class SheetLimitError extends Error {}
@@ -162,7 +162,7 @@ async function readSheet(zip: JSZip, path: string, strings: string[], styles: Sh
       cell.value = formatNumber(Number(value), styles[style]?.format, date1904);
     } else if (!value && formula) cell.value = cell.formula!;
     textLength += cell.value.length + (cell.formula?.length ?? 0);
-    check(textLength <= 32 * MiB && sheet.cells.size < 1_000_000);
+    check(textLength <= MAX_SHEET_TEXT_LENGTH && sheet.cells.size < MAX_SHEET_CELLS);
     sheet.cells.set(cellKey(row, col), cell);
     extend(row, col);
   }

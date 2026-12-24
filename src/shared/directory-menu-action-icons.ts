@@ -9,10 +9,7 @@ export {
 // Shared 16 px menu artwork with curved corners and round-cap outlines.
 // The frame ends before the lower-right badge, with clear space on both sides.
 const uploadBadge = 'M12.15 14.15V10m-2.08 2 1.75-1.75q.33-.33.66 0l1.75 1.75';
-const copySheets = [
-  'M5.8 2h6.4A1.8 1.8 0 0 1 14 3.8v6.4a1.8 1.8 0 0 1-1.8 1.8H5.8A1.8 1.8 0 0 1 4 10.2V3.8A1.8 1.8 0 0 1 5.8 2z',
-  'M2 5.25v6.95A1.8 1.8 0 0 0 3.8 14h6.95',
-] as const;
+const copySheets = ROUNDED_OUTLINE_PATHS['copy-sheets'];
 const moveArrow = 'M9.35 11.6h4.8m-2.15-2.15 1.82 1.82q.33.33 0 .66L12 13.75';
 
 export const BROWSER_TOOLBAR_MENU_ICON_PATHS = {
@@ -53,11 +50,14 @@ export const DIRECTORY_MENU_ACTION_PATHS = {
     'M6.75 3H3.9A1.9 1.9 0 0 0 2 4.9v6.95a1.9 1.9 0 0 0 1.9 1.9h7.95a1.9 1.9 0 0 0 1.9-1.9V9.25',
     'M9.5 2.25h3.55q.7 0 .7.7V6.5m-.25-4L8 8M2 6h3.5',
   ],
-  'open-media-tool': [
-    'M3.5 3h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
-    'M6.3 5.95q0-.6.5-.28l3 1.98q.54.35 0 .7l-3 1.98q-.5.32-.5-.28z',
-  ],
+  'open-media-tool': ROUNDED_OUTLINE_PATHS['open-media-tool'],
   refresh: ROUNDED_OUTLINE_PATHS['rotate-right'],
+  'split-tab': ROUNDED_OUTLINE_PATHS['split-tab'],
+  'unsplit-tab': ROUNDED_OUTLINE_PATHS['unsplit-tab'],
+  'swap-split': ROUNDED_OUTLINE_PATHS['swap-split'],
+  'close-tab': ROUNDED_OUTLINE_PATHS.close,
+  'close-other-tabs': ROUNDED_OUTLINE_PATHS['close-other-tabs'],
+  'close-all-tabs': ROUNDED_OUTLINE_PATHS['close-all-tabs'],
   'release-workspace': ROUNDED_OUTLINE_PATHS.close,
   'migrate-storage': [
     'M3.25 2.05h9.1a1.5 1.5 0 0 1 1.5 1.5v1.45a1.5 1.5 0 0 1-1.5 1.5h-9.1A1.5 1.5 0 0 1 1.75 5V3.55a1.5 1.5 0 0 1 1.5-1.5z',

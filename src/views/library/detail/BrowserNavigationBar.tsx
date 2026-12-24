@@ -2,7 +2,7 @@ import { useI18n } from '@/shared/i18n/react';
 import type { ReactNode } from 'react';
 import OutlineIcon from '@/components/ui/outline-icon';
 import BrowserAddressCombobox from '@/features/embedded-browser/components/BrowserAddressCombobox';
-import { ContentToolbar } from './layout-styles';
+import { BrowserNavigationSurface, ContentToolbar } from './layout-styles';
 import type { BrowserTab } from './workspace-state';
 
 interface NavigationBarProps {
@@ -14,14 +14,15 @@ interface NavigationBarProps {
   onEditingChange?: (editing: boolean) => void;
   children?: ReactNode;
   siteInfo?: ReactNode;
+  bookmarkBar?: ReactNode;
 }
 
-export default function BrowserNavigationBar({ tab, input, onInput, onSubmit, onReload, onEditingChange, children, siteInfo }: NavigationBarProps) {
+export default function BrowserNavigationBar({ tab, input, onInput, onSubmit, onReload, onEditingChange, children, siteInfo, bookmarkBar }: NavigationBarProps) {
   const { t } = useI18n();
   return <BrowserAddressCombobox key={tab?.id} kind="toolbar" tabId={tab?.id} currentUrl={tab?.url ?? ''}
     siteInfo={siteInfo} input={input} onInput={onInput} onSubmit={onSubmit} onEditingChange={onEditingChange}
     formClassName="toolbar-browser-form" inputClassName="toolbar-browser-input" placeholder={t('browser.navigation.placeholder')}
-    layout={(form, suggestions) => <>
+    layout={(form, suggestions) => <BrowserNavigationSurface data-shell-part="browser-navigation">
       <ContentToolbar className="browser-url-toolbar" role="toolbar" aria-label={t('browser.navigation.toolbar')}>
         <div className="toolbar-left">
           <button type="button" className="toolbar-action-btn" title={t('browser.navigation.back')} aria-label={t('browser.navigation.back')} disabled={!tab?.canGoBack}
@@ -34,6 +35,7 @@ export default function BrowserNavigationBar({ tab, input, onInput, onSubmit, on
         <div className="toolbar-spacer">{form}</div>
         {children && <div className="toolbar-right">{children}</div>}
       </ContentToolbar>
+      {bookmarkBar}
       {suggestions}
-  </>} />;
+    </BrowserNavigationSurface>} />;
 }

@@ -2,6 +2,9 @@ import type { ReactNode } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterAll, expect, it, vi } from 'vitest';
 import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
+import { AppearanceControlContext } from '@/features/appearance/appearance.context';
+import { defaultSelection } from '@/features/appearance/appearance-storage';
+import { normalizeBackdrop } from '@/shells/backdrop';
 import { globalAudioPlayer } from '@/features/file-viewer/services/global-audio-player';
 import type { FileLabelBadge } from '@/features/tag-management/services/tag.api';
 import { AudioDockProgress } from './audio-dock-progress';
@@ -49,7 +52,6 @@ vi.mock('@douyinfe/semi-ui', () => ({
   Button: () => null, Popover: () => null, Spin: () => null, Toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock('@douyinfe/semi-icons', () => ({
-  IconMore: () => null,
   IconMusic: () => null,
   IconPause: () => null,
   IconPlay: () => null,
@@ -109,7 +111,7 @@ it('portals only the active expanded backdrop and renders the lyrics disc once a
   const render = (active: boolean, workspaceBackdropHost?: HTMLDivElement) => (
     <LibraryWorkspaceControlsContext.Provider value={{
       archiveViewToolbarHost: toolbar, workspaceBackdropHost,
-      setWorkspaceBackground: workspaceBackdropHost === child ? childLight : mainLight,
+      setWorkspaceBackground: workspaceBackdropHost && (workspaceBackdropHost === child ? childLight : mainLight),
     }}>
       <UnifiedAudioViewer accountScope={null} active={active} contentRevision={null} folderNodeId={12}
         libraryId={3} fileUrl="audio-archive://library/3/node/12" tabId="audio-backdrop" />
@@ -174,6 +176,53 @@ it('portals only the active expanded backdrop and renders the lyrics disc once a
   }
 });
 
+it('changes cover lighting independently of the immersive artwork host and preserves local lighting in split panes', async () => {
+  const paint = vi.fn();
+  const host = {} as HTMLDivElement;
+  const render = (layout: 'classic' | 'immersive' | 'split', followCover: boolean) => (
+    <AppearanceControlContext.Provider value={{
+      accountScope: 'anonymous', phase: 'preview', committedMode: 'system',
+      selection: { ...defaultSelection(), immersiveBackdrop: normalizeBackdrop({ followCover }) },
+      preview: vi.fn(), cancel: vi.fn(), confirm: vi.fn(), bindAccount: vi.fn(),
+    }}>
+      <LibraryWorkspaceControlsContext.Provider value={{
+        setWorkspaceBackground: layout === 'split' ? undefined : paint,
+        workspaceBackdropHost: layout === 'immersive' ? host : undefined,
+      }}>
+        <UnifiedAudioViewer accountScope={null} active contentRevision={null} folderNodeId={12}
+          libraryId={3} fileUrl="audio-archive://library/3/node/12" tabId="lighting" />
+      </LibraryWorkspaceControlsContext.Provider>
+    </AppearanceControlContext.Provider>
+  );
+  let viewer!: TestRenderer.ReactTestRenderer;
+  try {
+    await act(async () => { viewer = TestRenderer.create(render('immersive', true)); });
+    await act(async () => viewer.root.findByProps({ className: 'player-cover-trigger' }).props.onClick());
+    const dock = viewer.root.findByType(AudioDockProgress);
+    const projected = viewer.root.findByProps({ 'data-portal-host': host }).findByType(AudioBackdrop);
+    expect(paint).toHaveBeenLastCalledWith(expect.objectContaining({ type: AudioLighting }));
+    await act(async () => { viewer.update(render('immersive', false)); });
+    expect(paint).toHaveBeenLastCalledWith(null);
+    expect(viewer.root.findByType(AudioBackdrop)).toBe(projected);
+    expect(viewer.root.findAllByType(AudioLighting)).toHaveLength(0);
+
+    await act(async () => { viewer.update(render('classic', false)); });
+    expect(viewer.root.findByType(UnifiedAudioViewerWrapper).props['data-window-player']).toBeUndefined();
+    expect(viewer.root.findAllByType(AudioLighting)).toHaveLength(0);
+    await act(async () => { viewer.update(render('classic', true)); });
+    expect(paint).toHaveBeenLastCalledWith(expect.objectContaining({ type: AudioLighting }));
+    expect(viewer.root.findAllByType(AudioLighting)).toHaveLength(0);
+    await act(async () => { viewer.update(render('split', true)); });
+    expect(paint).toHaveBeenLastCalledWith(null);
+    expect(viewer.root.findAllByType(AudioLighting)).toHaveLength(1);
+    await act(async () => { viewer.update(render('split', false)); });
+    expect(viewer.root.findAllByType(AudioLighting)).toHaveLength(0);
+    expect(viewer.root.findByType(AudioDockProgress)).toBe(dock);
+  } finally {
+    act(() => viewer?.unmount());
+  }
+});
+
 it('places file labels between name and album only for archive song rows', async () => {
   const render = (kind: 'archive' | 'folder', active = true) => (
     <UnifiedAudioViewer
@@ -195,12 +244,19 @@ it('places file labels between name and album only for archive song rows', async
     const dotColumn = row.findByProps({ className: 'song-labels' });
     const children = row.children;
     expect(children[children.indexOf(dotColumn) - 1]).toMatchObject({ props: { className: 'song-primary' } });
-    expect(children[children.indexOf(dotColumn) + 1]).toMatchObject({ props: { className: 'song-album' } });
+    expect(children.slice(children.indexOf(dotColumn) + 1)).toMatchObject([
+      { props: { className: 'song-album' } },
+      { props: { className: 'song-duration' } },
+    ]);
     expect(dotColumn.findAllByProps({ title: '待整理' })).not.toHaveLength(0);
     const header = viewer.root.findByProps({ className: 'song-list-header' });
     expect(header.children[0]).toMatchObject({ props: { role: 'status' }, children: ['共 1 首'] });
     expect(header.children[1]).toMatchObject({ props: { className: 'song-header-title' } });
     expect(header.children[2]).toMatchObject({ children: [] });
+    expect(header.children.slice(3)).toMatchObject([
+      { props: { className: 'song-header-album' } },
+      { props: { className: 'song-header-duration' } },
+    ]);
     expect(viewer.root.findAllByProps({ className: 'archive-header' })).toHaveLength(0);
 
     const searchControl = viewer.root.findByProps({ role: 'search', 'aria-label': '搜索歌曲' });

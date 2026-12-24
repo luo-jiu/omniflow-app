@@ -1,4 +1,5 @@
 import { decodeBase64 } from '@/service/request/text-resource-codec';
+import { readCsvWorkbook } from './csv';
 import { readWorkbook, readWorkbookThumbnail, SheetLimitError } from './workbook';
 import type { SpreadsheetReply, SpreadsheetRequest } from './model';
 
@@ -25,7 +26,8 @@ self.onmessage = async ({ data }: MessageEvent<SpreadsheetRequest | ThumbnailReq
   }
   if ('bytes' in data) {
     try {
-      workbook = await readWorkbook(typeof data.bytes === 'string' ? decodeBase64(data.bytes) : data.bytes);
+      const bytes = typeof data.bytes === 'string' ? decodeBase64(data.bytes) : data.bytes;
+      workbook = data.format === 'csv' ? readCsvWorkbook(bytes) : await readWorkbook(bytes);
       send({ book: workbook.book });
     } catch (error) {
       report(error);

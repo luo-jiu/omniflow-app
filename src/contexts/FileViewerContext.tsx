@@ -1,7 +1,7 @@
 import { orderFileTabs } from './file-viewer-tab-order';
 import { afterLocalEdits, localEditPending } from '@/features/file-viewer/services/local-text-edits';
-import { builtInViewerId, isViewerContributionId } from '@/shared/viewer-contribution-id';
-import { viewerRegistry, viewerMatches, resolveViewerContribution } from '@/features/file-viewer/contributions/viewer-registry';
+import { isViewerContributionId } from '@/shared/viewer-contribution-id';
+import { defaultViewerId, viewerRegistry, viewerMatches, resolveViewerContribution } from '@/features/file-viewer/contributions/viewer-registry';
 import { readViewerAssociation, saveViewerAssociation } from '@/features/file-viewer/contributions/viewer-associations';
 import { viewerSessionRegistry } from '@/features/file-viewer/session/viewer-session-runtime';
 import React, { useState, useEffect, ReactNode } from 'react';
@@ -409,7 +409,8 @@ export const FileViewerProvider: React.FC<{
       ? readViewerAssociation(viewerAccountScope, libraryId, { fileName, fileType, libraryId, nodeId }) : undefined;
     const currentTab = tabsRef.current.find(tab => tab.id === tabId);
     const requestedViewerId = isViewerContributionId(options?.viewerId) ? options.viewerId : currentTab?.viewerId ?? association;
-    const changesViewer = currentTab && (currentTab.viewerId ?? builtInViewerId(currentTab.fileType ?? 'other')) !== (requestedViewerId ?? builtInViewerId(fileType ?? 'other'));
+    const defaultId = defaultViewerId({ fileType, fileName });
+    const changesViewer = currentTab && (currentTab.viewerId ?? defaultViewerId(currentTab)) !== (requestedViewerId ?? defaultId);
     if (changesViewer && currentTab.libraryId) {
       viewerSessionRegistry.captureAndDetachTab(currentTab.libraryId, tabId);
       releaseMediaForTab(tabId);
@@ -430,7 +431,7 @@ export const FileViewerProvider: React.FC<{
         options && Object.prototype.hasOwnProperty.call(options, 'contentRevision'),
       );
       const nextViewerId = isViewerContributionId(options?.viewerId) ? options.viewerId : existingTab?.viewerId ?? association;
-      const generationChanged = existingTab && (existingTab.viewerId ?? builtInViewerId(existingTab.fileType ?? 'other')) !== (nextViewerId ?? builtInViewerId(fileType ?? 'other'));
+      const generationChanged = existingTab && (existingTab.viewerId ?? defaultViewerId(existingTab)) !== (nextViewerId ?? defaultId);
       const nextTab: FileViewerTab = {
         id: tabId,
         libraryId: normalizePositiveId(libraryId),
@@ -556,10 +557,12 @@ export const FileViewerProvider: React.FC<{
     });
   };
 
-  const closingViewerId = (tab: FileViewerTab | undefined): string | undefined => {
-    if (!tab) return undefined;
+  const closingViewer = (tab: FileViewerTab | undefined) => {
+    if (!tab) return { viewerKind: null };
     const live = viewerSessionRegistry.getLiveRetentionProjections().find(item => item.libraryId === tab.libraryId && item.tabId === tab.id);
-    return live ? live.viewerId : resolveViewerContribution(tab, tab.viewerId).selected?.id;
+    if (live) return { viewerKind: live.viewerKind, viewerId: live.viewerId };
+    const { selected } = resolveViewerContribution(tab, tab.viewerId);
+    return { viewerKind: selected?.id === defaultViewerId(tab) ? selected.fileTypes[0] : tab.fileType, viewerId: selected?.id };
   };
 
   const closeTab = (tabId: string) => afterLocalEdits([tabId], () => {
@@ -569,8 +572,7 @@ export const FileViewerProvider: React.FC<{
       accountScope: viewerAccountScope,
       libraryId: tab?.libraryId ?? null,
       nodeId: tab?.nodeId ?? null,
-      viewerKind: tab?.fileType ?? null,
-      viewerId: closingViewerId(tab),
+      ...closingViewer(tab),
     });
     setViewerState(prev => closeTabInState(prev, tabId));
   });
@@ -588,8 +590,7 @@ export const FileViewerProvider: React.FC<{
         accountScope: viewerAccountScope,
         libraryId: tab.libraryId,
         nodeId: tab.nodeId,
-        viewerKind: tab.fileType,
-        viewerId: closingViewerId(tab),
+        ...closingViewer(tab),
       }));
     setViewerState(prev => targetIds.reduce((state, tabId) => closeTabInState(state, tabId), prev));
   };
@@ -644,7 +645,7 @@ export const FileViewerProvider: React.FC<{
     const tab = tabsRef.current.find(item => item.id === tabId);
     const contribution = viewerRegistry.get(viewerId);
     if (!tab || !contribution || !viewerMatches(contribution, tab)) throw new Error('Viewer unavailable');
-    const changesViewer = (tab.viewerId ?? builtInViewerId(tab.fileType ?? 'other')) !== viewerId;
+    const changesViewer = (tab.viewerId ?? defaultViewerId(tab)) !== viewerId;
     const captured = changesViewer && tab.libraryId ? viewerSessionRegistry.captureTab(tab.libraryId, tabId) : [];
     if (remember) {
       if (!viewerAccountScope || !tab.libraryId || !tab.nodeId) throw new Error('No library scope');

@@ -37,13 +37,14 @@ function Branch({ id, branch, finish, children }: {
 }) {
   const { key, motion, pending } = branch;
   const closing = motion?.kind === 'closing';
+  const waiting = pending && motion?.kind === 'opening';
   useLayoutEffect(() => {
     if (!motion) return;
-    // Empty branches and cancelled transitions may never emit transitionend.
-    const timer = setTimeout(() => finish(key, motion), DISCLOSURE_MS + 100);
+    // Reveal a slow request after one arrow turn. Cancelled transitions still need a fallback.
+    const timer = setTimeout(() => finish(key, motion), waiting ? DISCLOSURE_MS : DISCLOSURE_MS + 100);
     return () => clearTimeout(timer);
-  }, [key, motion, pending, finish]);
-  return <FileResultsBranch role="none" data-branch-motion={motion?.kind} data-waiting={pending && motion?.kind === 'opening'}
+  }, [key, motion, waiting, finish]);
+  return <FileResultsBranch role="none" data-branch-motion={motion?.kind} data-waiting={waiting}
     {...(closing ? { inert: '', 'aria-hidden': true } : {})}
     onTransitionEnd={event => {
       if (motion && event.target === event.currentTarget && event.propertyName === 'grid-template-rows') finish(key, motion);
@@ -142,7 +143,7 @@ export function FileResults(props: FileResultsProps) {
       onClick={event => { if (event.target === event.currentTarget) click(event); }}>
       {expandable && <button type="button" className="file-label-disclosure" tabIndex={-1} data-expanded={expanded}
         aria-label={t(expanded ? 'tags.results.collapse' : 'tags.results.expand', { name })}
-        onClick={event => { if (event.detail < 2) tree.toggle(row); }}>
+        onClick={() => tree.toggle(row)}>
         <IconChevronRightStroked aria-hidden="true" />
       </button>}
       <button type="button" {...openProps} tabIndex={-1} aria-describedby={`${metadataId}-size ${metadataId}-kind ${metadataId}-labels`}>

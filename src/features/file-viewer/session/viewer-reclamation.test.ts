@@ -24,6 +24,18 @@ function scene(count = 3) {
 }
 
 describe('workspace viewer reclamation', () => {
+  it('captures a CSV using its active spreadsheet session even though the file type is text', () => {
+    const { policy, tabs, live, registry } = scene(2);
+    tabs[1].fileName = 'report.csv';
+    live[1].viewerKind = 'spreadsheet';
+    const visible = new Set(['t0']);
+    policy.evaluate(tabs, visible, 'maximum', 0);
+    expect(policy.evaluate(tabs, visible, 'maximum', 120_000).evictedTabIds).toEqual(['t1']);
+    expect(registry.prepareLiveInstanceForHotEviction).toHaveBeenCalledWith({
+      libraryId: 602, tabId: 't1', viewerKind: 'spreadsheet',
+    });
+  });
+
   it('counts from each visibility transition and protects split and detached panes even without focus', () => {
     const { policy, tabs, probe } = scene(4);
     const visible = new Set(['t0', 't1', 't2']);

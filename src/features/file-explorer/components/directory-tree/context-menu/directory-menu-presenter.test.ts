@@ -58,6 +58,28 @@ describe('directory menu session', () => {
     await expect(session.result).resolves.toEqual({ type: 'action', action: 'omniflow.node.new-label' });
   });
 
+  it('keeps tab icons and disabled states when sending a detached window menu to the host', async () => {
+    const { open } = setup();
+    open.mockResolvedValue({ type: 'action', key: 'close-other-tabs' });
+    const session = openDirectoryContextMenu({
+      ...props, workspaceWindowId: 'secondary',
+      tabMenu: { hasTarget: true, hasOtherTabs: false, canRefresh: true, splitState: 'paired' },
+    }, 'outline', getPlacement, 'en-US');
+    expect(open.mock.calls[0][0]).toMatchObject({
+      workspaceWindowId: 'secondary',
+      items: [
+        { key: 'refresh-tab', actionIcon: 'refresh' },
+        { key: 'swap-split', actionIcon: 'swap-split' },
+        { key: 'unsplit-tab', actionIcon: 'unsplit-tab' },
+        { type: 'divider' },
+        { key: 'close-tab', actionIcon: 'close-tab' },
+        { key: 'close-other-tabs', actionIcon: 'close-other-tabs', disabled: true },
+        { key: 'close-all-tabs', actionIcon: 'close-all-tabs' },
+      ],
+    });
+    await expect(session.result).resolves.toEqual({ type: 'cancel' });
+  });
+
   it.each([false, true])('offers the inline palette before the label picker on a node (folder=%s)', async isFolder => {
     const { open, overlay } = setup();
     open.mockResolvedValue({ type: 'action', key: 'file-label-preset:blue' });

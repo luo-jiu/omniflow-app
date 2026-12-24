@@ -2,6 +2,7 @@ import { editorLanguageExtension, updateEditorLanguage } from '@/components/code
 import { getNumberFormatter } from '@/shared/i18n';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { useViewerTranslator } from '../useViewerTranslator';
+import { CsvViewModes } from '../CsvViewModes';
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { useViewerZoomShortcuts } from '@/hooks/useViewerZoomShortcuts';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
@@ -1183,6 +1184,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       )}
 
       <div className="viewer-footer">
+        <CsvViewModes blocked={!local && (isDirty || isSaving || isDiscardingDraft || !!draftRecovery || savedLinkPendingRef.current)} />
         <div className="footer-title-group">
           <span className="title-badge" title={t(HIGHLIGHT_SOURCE_MESSAGE[textLanguage.source])}>
             {textLanguage.defaultLabel === 'log' ? t('viewer.text.log')

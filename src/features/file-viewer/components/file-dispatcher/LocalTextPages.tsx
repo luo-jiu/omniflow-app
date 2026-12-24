@@ -5,6 +5,7 @@ import { viewerScrollUnderTabs } from '@/components/ui/workspace-scroll-fade';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { useI18n } from '@/shared/i18n/react';
 import { LOCAL_TEXT_PAGE_BYTES, readLocalTextPage } from '../../services/local-preview';
+import { CsvViewModes } from '../CsvViewModes';
 
 const Pages = styled.div`
   flex: 1;
@@ -67,6 +68,7 @@ export function LocalTextPages({ url, size }: { url: string; size: number }) {
       const input = event.currentTarget.elements.namedItem('page') as HTMLInputElement;
       setPage(input.valueAsNumber);
     }}>
+      <CsvViewModes />
       <span role="status">{t('viewer.text.localPages', { page, total })}</span>
       <ThemeButton disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('viewer.text.previousPage')}</ThemeButton>
       <ThemeButton disabled={page >= total} onClick={() => setPage(page + 1)}>{t('viewer.text.nextPage')}</ThemeButton>

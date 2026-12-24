@@ -33,7 +33,7 @@ import {
 
 const ThemeFoundationPreview = lazy(() => import('@/features/appearance/ThemeFoundationPreview'));
 
-const SettingsPageWrapper = styled.div`
+const SettingsPageWrapper = styled.div.attrs({ className: 'appearance-settings-page' })`
   position: relative;
   width: 100%;
   height: 100%;

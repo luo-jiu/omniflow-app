@@ -173,6 +173,10 @@ const QQMusicLyricsWorkspace = styled.div`
     container-type: inline-size;
   }
 
+  .qq-preview-pane {
+    container: qqmusic-preview / inline-size;
+  }
+
   .qq-list-resize-handle {
     position: absolute;
     top: 0;
@@ -436,6 +440,7 @@ const QQMusicLyricsWorkspace = styled.div`
     flex: 1;
     min-height: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--qq-stage-effective-height) minmax(0, 1fr) auto;
     position: relative;
   }
@@ -448,7 +453,7 @@ const QQMusicLyricsWorkspace = styled.div`
   .qq-stage {
     position: relative;
     overflow: hidden;
-    background: color-mix(in srgb, var(--app-bg-elevated) 72%, var(--app-bg));
+    background: var(--workspace-canvas, color-mix(in srgb, var(--app-bg-elevated) 72%, var(--app-bg)));
     border-bottom: 1px solid var(--app-border);
   }
 
@@ -529,6 +534,7 @@ const QQMusicLyricsWorkspace = styled.div`
   .qq-stage-line-content {
     display: inline-block;
     max-width: 100%;
+    overflow-wrap: anywhere;
     transform: scale(0.84);
     transition: transform 0.22s ease;
   }
@@ -668,7 +674,7 @@ const QQMusicLyricsWorkspace = styled.div`
 
   .qq-transport {
     display: grid;
-    grid-template-columns: 30px 72px minmax(120px, 1fr) 72px;
+    grid-template-columns: 30px 72px minmax(0, 1fr) 72px;
     gap: 7px;
     align-items: center;
     min-height: 52px;
@@ -779,15 +785,50 @@ const QQMusicLyricsWorkspace = styled.div`
       --qq-list-default-width: 40%;
       --qq-list-min-width: 220px;
     }
-
   }
 
-  @container qqmusic-lyrics-workspace (max-width: 620px) {
+  /* Keep both panes reachable when the directory tree takes most of the window. */
+  @container qqmusic-lyrics-workspace (width < 420px) {
+    .qq-layout {
+      grid-template-columns: var(--qq-list-effective-width) minmax(200px, 1fr);
+      overflow: auto;
+      ${workspaceScrollbarStyles}
+    }
+  }
+
+  @container qqmusic-preview (max-width: 360px) {
     .qq-transport {
-      grid-template-columns: 30px 60px minmax(64px, 1fr) 60px;
+      grid-template-columns: 30px auto minmax(0, 1fr) auto;
       gap: 4px;
       padding-inline: 8px;
     }
+
+    .qq-preview-toolbar {
+      padding-inline: 8px;
+      gap: 4px;
+    }
+
+    .qq-preview-actions { gap: 4px; }
+    .qq-stage-roller { padding-inline: 14px; }
+    .qq-timeline-row {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 6px;
+      padding-inline: 6px;
+    }
+  }
+
+  @container qqmusic-preview (max-width: 260px) {
+    .qq-transport {
+      grid-template-columns: 30px 1fr 1fr;
+      grid-template-rows: 16px 16px;
+      row-gap: 0;
+      padding-inline: 4px 8px;
+    }
+
+    .qq-transport .qq-icon-button { grid-row: 1 / -1; }
+    .qq-progress { grid-area: 2 / 2 / 3 / -1; }
+    .qq-time { text-align: start; }
+    .qq-time:last-child { text-align: end; }
   }
 
   @container qqmusic-song-list (max-width: 280px) {
@@ -812,6 +853,11 @@ const QQMusicLyricsWorkspace = styled.div`
     .qq-search-scope-tabs button {
       padding-inline: 8px;
     }
+  }
+
+  @container qqmusic-song-list (max-width: 240px) {
+    .qq-search-scope-tabs button { padding-inline: 5px; }
+    .qq-search-form .semi-input { padding-inline: 3px; }
   }
 `;
 

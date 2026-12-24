@@ -89,6 +89,13 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     }
   }
 
+  /* 悬停不改变行底色，按下和键盘焦点沿用共享样式。 */
+  .custom-tree .semi-tree-option,
+  [data-directory-tree-section] button {
+    --app-hover-bg: transparent;
+    --app-control-selected-hover-bg: var(--app-control-selected-bg);
+  }
+
   .tree-library-header {
     flex: none;
     margin: 0 5px 2px 1px;
@@ -222,7 +229,6 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
     &[data-directory-selection-active='false'] .custom-tree .semi-tree-option-list .semi-tree-option:has(.tree-node-label[data-tree-selection]) {
       --app-control-selected-bg: var(--app-fill-strong);
-      --app-control-selected-hover-bg: var(--app-fill-strong);
       --app-control-selected-active-bg: var(--app-fill-strong);
     }
 

@@ -5,13 +5,13 @@ import { CompactSelect } from '@/components/ui/compact-select';
 import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
 import { ThemeButton } from '@/components/ui/theme-foundation';
 import { inputStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
-import { SHELLS, workspaceShell } from '@/shells/registry';
+import { SHELLS } from '@/shells/registry';
 import { AppearanceControlContext, AppearanceViewContext } from './appearance.context';
 import { defaultSelection } from './appearance-storage';
 import { BUILT_IN_COLOR_THEMES, BUILT_IN_ICON_THEMES } from './built-in-themes';
 import MinimalFolderPreviews from './MinimalFolderPreviews';
 import AppearanceColorField from './AppearanceColorField';
-import ImmersiveBackdropSettings from './ImmersiveBackdropSettings';
+import WindowBackdropSettings from './WindowBackdropSettings';
 import FileTabSettings from './FileTabSettings';
 import type { ThemeOperationToken, ThemeSelection } from './theme-state';
 
@@ -46,7 +46,7 @@ const Panel = styled.section`
 
   .appearance-description,
   .appearance-status {
-    ${textToneStyles('muted')}
+    ${textToneStyles('secondary')}
     margin: 2px 0 0;
     overflow-wrap: anywhere;
   }
@@ -168,7 +168,6 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
   if (!controls || !view) return null;
 
   const selected = controls.selection;
-  const supportsBackdrop = workspaceShell(view.shellId).windowBackdrop;
   const missingColor = !BUILT_IN_COLOR_THEMES.some(item => item.id === selected.colorThemeId);
   const missingIcons = !BUILT_IN_ICON_THEMES.some(item => item.id === selected.iconThemeId);
   const accentColor = /^#[\da-f]{6}$/i.test(view.colors['accent.default']) ? view.colors['accent.default'] : '#345847';
@@ -184,8 +183,10 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
     try {
       activePreview.current = controls.preview(selection);
       setError(null);
+      return true;
     } catch {
       setError('shell.appearance.invalid');
+      return false;
     }
   };
 
@@ -247,16 +248,16 @@ export default function AppearanceSettings({ onOpenPreview, onModeSaved, showHea
             { value: 'dark', label: t('shell.appearance.dark') },
           ]} />
       </AppearanceRow>
-      {(!supportsBackdrop || missingColor) && (
+      {missingColor && (
         <AppearanceRow id={paletteId} title={t('shell.appearance.colors')} detail={t('shell.appearance.colorsDescription')}>
           <AppearanceSelect id={paletteId} value={selected.colorThemeId} onChange={colorThemeId => preview({ ...selected, colorThemeId })}
             options={[
-              ...(missingColor ? [{ value: selected.colorThemeId, label: t('shell.appearance.unavailableTheme') }] : []),
+              { value: selected.colorThemeId, label: t('shell.appearance.unavailableTheme') },
               ...BUILT_IN_COLOR_THEMES.map(item => ({ value: item.id, label: t(item.nameKey) })),
             ]} />
         </AppearanceRow>
       )}
-      {supportsBackdrop && <ImmersiveBackdropSettings selection={selected} mode={view.mode} preview={preview} />}
+      <WindowBackdropSettings key={controls.accountScope} selection={selected} mode={view.mode} phase={controls.phase} preview={preview} />
       <AppearanceRow id={iconsId} title={t('shell.appearance.icons')} detail={t('shell.appearance.iconsDescription')}>
         <AppearanceSelect id={iconsId} value={selected.iconThemeId} onChange={iconThemeId => preview({ ...selected, iconThemeId })}
           options={[

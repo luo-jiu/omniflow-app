@@ -137,7 +137,7 @@ const ToolWorkspaceNav: React.FC<ToolWorkspaceNavProps> = ({
   }, [onOrderChange, order, visibleOrder]);
 
   return (
-    <ToolNav className={collapsed ? 'is-collapsed' : undefined}>
+    <ToolNav data-shell-part="tool-nav" className={collapsed ? 'is-collapsed' : undefined}>
       <div className="title">工具区</div>
       <DndContext
         collisionDetection={closestCenter}

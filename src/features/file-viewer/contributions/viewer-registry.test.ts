@@ -21,12 +21,16 @@ describe('viewer contribution matching', () => {
     expect(viewerRegistry.get(builtInViewerId('text'))?.View).toBe(replacement);
     expect(() => viewerRegistry.registerBatch('omniflow', [{ id: builtInViewerId('text'), title: 'Duplicate', fileTypes: ['text'], View: () => null }])).toThrow('Duplicate');
   });
-  it('does not let new registrations take over the built-in default', () => {
-    register('example.a'); register('example.b'); register(builtInViewerId('text'), 'omniflow');
-    expect(resolveViewerContribution(facts).selected?.id).toBe(builtInViewerId('text'));
+  it('defaults CSV to the spreadsheet without changing text, plugin matching or explicit choices', () => {
+    register('example.a'); register('example.b');
+    disposers.push(viewerRegistry.installBuiltIns(() => null));
+    expect(resolveViewerContribution(facts).selected?.id).toBe(builtInViewerId('spreadsheet'));
+    expect(resolveViewerContribution(facts, builtInViewerId('text')).selected?.id).toBe(builtInViewerId('text'));
     expect(resolveViewerContribution(facts, 'example.b').selected?.id).toBe('example.b');
     expect(resolveViewerContribution(facts, 'missing.viewer').missingRequested).toBe(true);
-    expect(resolveViewerContribution(facts, 'missing.viewer').selected?.id).toBe(builtInViewerId('text'));
+    expect(resolveViewerContribution(facts, 'missing.viewer').selected?.id).toBe(builtInViewerId('spreadsheet'));
+    expect(resolveViewerContribution({ ...facts, fileName: 'sample.csv.txt' }).candidates.map(v => v.id))
+      .toEqual([builtInViewerId('text')]);
     expect(facts.fileType).toBe('text');
   });
   it('limits added viewers to matching library resources, not local or media paths', () => {

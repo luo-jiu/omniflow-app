@@ -168,7 +168,6 @@ export const FileResultsRow = styled.li`
   padding: 0;
   --result-indent: min(calc(var(--result-depth, 0) * 16px), 40%);
   scroll-margin-top: 32px;
-  &:hover:not(.is-selected) { background-color: var(--app-hover-bg); }
 
   .result-open {
     ${focusVisibleStyles}
@@ -214,9 +213,10 @@ export const FileResultsRow = styled.li`
     z-index: 1;
     display: grid;
     place-items: center;
-    width: var(--result-disclosure-width);
+    /* Extend the hit area into the gap without moving the chevron or folder. */
+    width: calc(var(--result-disclosure-width) + 4px);
     height: var(--striped-list-row-height);
-    margin-inline-start: var(--result-indent);
+    margin-inline-start: calc(var(--result-indent) - 2px);
     padding: 0;
     border: 0;
     border-radius: var(--app-radius-small);

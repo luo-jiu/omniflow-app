@@ -124,7 +124,7 @@ async function openApp() {
   // preview/plugin schemes normally require registration before that point.
   const register = protocol.registerSchemesAsPrivileged;
   protocol.registerSchemesAsPrivileged = schemes => {
-    assert.ok(schemes.every(value => ['omniflow-extension','omniflow-preview'].includes(value.scheme)));
+    assert.ok(schemes.every(value => ['omniflow-extension','omniflow-local-file','omniflow-preview'].includes(value.scheme)));
   };
   try {
     await import(pathToFileURL(path.resolve(__dirname, '../../dist-electron/main.js')).href);

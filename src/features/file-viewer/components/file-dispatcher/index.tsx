@@ -3,12 +3,14 @@ import type { MessageKey } from '@/shared/i18n';
 import type { FileViewerFileType } from '@/shared/file-viewer-types';
 import { PluginViewer } from '../plugin-viewer';
 import { installManagedViewerContributions } from '../../contributions/installed-viewers';
-import { viewerRegistry, resolveViewerContribution } from '../../contributions/viewer-registry';
-import { isBuiltInViewerId, resourceViewerId } from '@/shared/viewer-contribution-id';
+import { isCsvFile, isCsvFileName, viewerRegistry, resolveViewerContribution } from '../../contributions/viewer-registry';
+import { builtInViewerId, isBuiltInViewerId, resourceViewerId } from '@/shared/viewer-contribution-id';
 import { ViewerContributionContext } from '../../session/viewer-contribution.context';
 import React from 'react';
 import type { LocalFilePreviewSource } from '@/shared/local-file-preview';
 import { LOCAL_PREVIEW_PREFIX, LOCAL_TEXT_EDITOR_BYTES } from '../../services/local-preview';
+import { afterLocalEdits } from '../../services/local-text-edits';
+import { MAX_WORKBOOK_BYTES } from '../../services/read-spreadsheet';
 import { detachLocalPreview, openLocalPreview } from '../../services/local-preview-media';
 import { LocalTextPages } from './LocalTextPages';
 import { LocalAudioPreview } from './LocalAudioPreview';
@@ -27,7 +29,8 @@ import styled from 'styled-components';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import ViewerOptionsButton from '../ViewerOptionsButton';
 import ViewerOptionsDialog from '../ViewerOptionsDialog';
-import { ViewerOptionsContext } from '../viewer-options.context';
+import { CsvViewModeContext, ViewerOptionsContext } from '../viewer-options.context';
+import { CsvViewModes } from '../CsvViewModes';
 import type { FileDispatcherProps } from '../../contributions/viewer.types';
 const PdfViewer = lazyWorkspaceView(() => import('../pdf-viewer'));
 const SpreadsheetViewer = lazyWorkspaceView(() => import('../spreadsheet-viewer'));
@@ -55,6 +58,7 @@ const DispatcherWrapper = styled.div`
   }
 
   .comic-plugin-content { display: flex; flex: 1; min-height: 0; width: calc(100% - 64px); }
+  > [data-csv-modes] { border-top: 1px solid var(--app-border); padding: 3px 12px; }
 
   .viewer-selector { padding: 4px 8px; display: flex; gap: 8px; align-items: center; font-size: 12px; }
   .viewer-selector button, .viewer-selector select { min-height: 28px; border: 1px solid var(--app-border-strong); border-radius: var(--app-radius-small); color: var(--app-text); background: var(--app-panel); padding: 2px 8px; }
@@ -170,7 +174,7 @@ const BuiltInDispatcher: React.FC<FileDispatcherProps> = ({
 
     case 'spreadsheet':
       return <SpreadsheetViewer {...{ accountScope, active, contentRevision, libraryId, nodeId, tabId, reloadToken }}
-        url={fileUrl} />;
+        format={isCsvFileName(fileName) ? 'csv' : 'xlsx'} url={fileUrl} />;
 
     case 'pdf':
       return (
@@ -384,10 +388,11 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
       </ViewerBoundary>
     </DispatcherWrapper>;
   }
+  const csv = isCsvFile(props);
   // No viewer, including a contributed one, may start with a stale signed URL.
   if (props.loading) {
     return <DispatcherWrapper aria-busy="true">
-      {props.fileType === 'text' && <div {...textSurface} aria-busy="true" />}
+      {props.fileType === 'text' && (!csv || props.viewerId === builtInViewerId('text')) && <div {...textSurface} aria-busy="true" />}
     </DispatcherWrapper>;
   }
   const choice = resolveViewerContribution(props, props.viewerId);
@@ -400,20 +405,25 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
   const failed = Boolean(requested && failedId === requested.id);
   const selected = failed ? viewerRegistry.get(choice.fallbackId) : requested;
   const effectiveId = selected?.id ?? choice.fallbackId;
+  const builtIn = isBuiltInViewerId(effectiveId);
+  const effectiveType = selected && builtIn ? selected.fileTypes[0] : props.fileType;
   const View = selected?.View ?? BuiltInDispatcher;
   const unavailable = choice.missingRequested || failed;
   const canChoose = Boolean(props.onSelectViewer && (choice.candidates.length > 1 || unavailable));
   const comicOptions = props.fileType === 'comic';
-  const hasViewerHeader = !comicOptions && (canChoose || unavailable || failedChoice);
+  const optionsDialog = comicOptions || csv;
+  const hasViewerHeader = !optionsDialog && (canChoose || unavailable || failedChoice);
+  const viewerActive = props.active !== false && !(optionsOpen && (comicOptions || !builtIn));
   const externalComic = comicOptions && effectiveId !== choice.fallbackId;
   const choose = (id: string, remember = false) => {
     try { props.onSelectViewer?.(id, remember); setFailedChoice(false); setOptionsOpen(false); }
-    catch { setFailedChoice(true); }
+    catch { setFailedChoice(true); if (optionsDialog) setOptionsOpen(true); }
   };
-  const fallback = <div role="alert">{t('viewer.dispatcher.crashed')}<a href={props.fileUrl ?? undefined} target="_blank" rel="noopener noreferrer">{t('viewer.dispatcher.openOriginal')}</a>{comicOptions && <ViewerOptionsButton />}</div>;
-  return <ViewerOptionsContext.Provider value={comicOptions && canChoose ? { open: () => setOptionsOpen(true), unavailable } : null}>
+  const fallback = <div role="alert">{t('viewer.dispatcher.crashed')}<a href={props.fileUrl ?? undefined} target="_blank" rel="noopener noreferrer">{t('viewer.dispatcher.openOriginal')}</a>{optionsDialog && <ViewerOptionsButton />}</div>;
+  return <ViewerOptionsContext.Provider value={optionsDialog && canChoose ? { open: () => setOptionsOpen(true), unavailable } : null}>
+  <CsvViewModeContext.Provider value={csv && canChoose ? { current: effectiveId, choose } : null}>
   <DispatcherWrapper aria-busy={props.loading || undefined} data-viewer-header={hasViewerHeader || undefined}>
-    {!comicOptions && canChoose && <div className="viewer-selector">
+    {!optionsDialog && canChoose && <div className="viewer-selector">
       <label>{t('viewer.dispatcher.viewer')} <select aria-label={t('viewer.dispatcher.choose')} value={props.viewerId ?? choice.fallbackId} onChange={event => choose(event.target.value)}>
         {choice.missingRequested && <option value={props.viewerId}>{t('viewer.dispatcher.unavailable')}</option>}
         {candidates.map(viewer => <option key={viewer.id} value={viewer.id}>{viewer.title}</option>)}
@@ -421,19 +431,21 @@ const FileDispatcher: React.FC<FileDispatcherProps> = props => {
       <button onClick={() => choose(effectiveId, true)}>{t('viewer.dispatcher.setDefault')}</button>
       {failed && <button onClick={() => setFailedId(null)}>{t('viewer.dispatcher.retry')}</button>}
     </div>}
-    {!comicOptions && unavailable && <div role="status">{t('viewer.dispatcher.fallback')}</div>}
-    {!comicOptions && choiceError && <div role="alert">{choiceError}</div>}
-    <ViewerContributionContext.Provider value={resourceViewerId(effectiveId, props.fileType ?? 'other') ?? undefined}>
+    {!optionsDialog && unavailable && <div role="status">{t('viewer.dispatcher.fallback')}</div>}
+    {!optionsDialog && choiceError && <div role="alert">{choiceError}</div>}
+    <ViewerContributionContext.Provider value={resourceViewerId(effectiveId, effectiveType ?? 'other') ?? undefined}>
       <ViewerBoundary key={`${effectiveId}:${props.viewerGeneration ?? 0}`} fallback={fallback} onError={() => { if (effectiveId !== choice.fallbackId) setFailedId(effectiveId); }}>
-        {externalComic ? <div className="comic-plugin-content"><View {...props} active={props.active !== false && !optionsOpen} /></div>
-          : <View {...props} active={props.active !== false && !(comicOptions && optionsOpen)} />}
+        {externalComic ? <div className="comic-plugin-content"><View {...props} active={viewerActive} /></div>
+          : <View {...props} fileType={effectiveType} active={viewerActive} />}
       </ViewerBoundary>
     </ViewerContributionContext.Provider>
     {externalComic && canChoose && <FloatingViewerDock label={t('viewer.dispatcher.comic')} title={props.fileName || t('viewer.dispatcher.comic')} icon="book" placement="right" hideIdentity><ViewerOptionsButton /></FloatingViewerDock>}
-    {comicOptions && canChoose && <ViewerOptionsDialog visible={optionsOpen && props.active !== false}
+    {csv && !builtIn && <CsvViewModes />}
+    {optionsDialog && canChoose && <ViewerOptionsDialog csv={csv} visible={optionsOpen && props.active !== false}
       currentId={effectiveId} candidates={candidates} unavailable={unavailable} failed={failed} error={choiceError}
       onChoose={choose} onClose={() => setOptionsOpen(false)} onRetry={() => { setFailedId(null); setOptionsOpen(false); }} />}
   </DispatcherWrapper>
+  </CsvViewModeContext.Provider>
   </ViewerOptionsContext.Provider>;
 };
 
@@ -443,6 +455,7 @@ function LocalFilePreview({ source, tabId, libraryId, active, reloadToken }: {
   const { t } = useI18n();
   const [result, setResult] = React.useState<LocalFilePreviewSource | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [csvText, setCsvText] = React.useState(false);
   React.useEffect(() => {
     const owner = { source, tabId, libraryId, reloadToken };
     let cancelled = false;
@@ -460,7 +473,7 @@ function LocalFilePreview({ source, tabId, libraryId, active, reloadToken }: {
       cancelled = true;
       if (current) detachLocalPreview(owner, current);
     };
-  }, [source, tabId, libraryId, reloadToken]);
+  }, [source, tabId, libraryId, reloadToken, csvText]);
 
   if (failed) return <div role="alert">{t('viewer.dispatcher.localFailed')}</div>;
   if (!result) return <div aria-busy="true" />;
@@ -473,9 +486,19 @@ function LocalFilePreview({ source, tabId, libraryId, active, reloadToken }: {
     case 'audio': return <LocalAudioPreview url={url} name={name} tabId={tabId} libraryId={libraryId} />;
     case 'pdf': return <PdfViewer {...common} localFileSize={size} />;
     case 'spreadsheet': return <SpreadsheetViewer {...common} localFileSize={size} />;
-    case 'text': return size > LOCAL_TEXT_EDITOR_BYTES
-      ? <LocalTextPages url={url} size={size} />
-      : <TextViewer {...common} localFileSize={size} localEditable={result.editable} />;
+    case 'text': {
+      const text = size > LOCAL_TEXT_EDITOR_BYTES ? <LocalTextPages url={url} size={size} />
+        : <TextViewer {...common} localFileSize={size} localEditable={result.editable} />;
+      if (!isCsvFileName(name) || size > MAX_WORKBOOK_BYTES) return text;
+      // Reopen the local grant after an edit so the range matches the current file size.
+      const choose = (id: string) => afterLocalEdits([tabId], () => {
+        setResult(null);
+        setCsvText(id === builtInViewerId('text'));
+      });
+      return <CsvViewModeContext.Provider value={{ current: builtInViewerId(csvText ? 'text' : 'spreadsheet'), choose }}>
+        {csvText ? text : <SpreadsheetViewer {...common} format="csv" localFileSize={size} />}
+      </CsvViewModeContext.Provider>;
+    }
     default: return <div role="alert">{t('viewer.dispatcher.unsupported')}</div>;
   }
 }

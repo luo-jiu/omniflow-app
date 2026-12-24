@@ -1,6 +1,8 @@
-export const BACKDROP_KINDS = ['auto', 'dusk', 'pine', 'tide', 'custom'] as const;
+import type { ShellId } from './registry';
+
+export const BACKDROP_KINDS = ['auto', 'dusk', 'pine', 'tide', 'solid', 'custom', 'image'] as const;
 type BackdropKind = typeof BACKDROP_KINDS[number];
-type Preset = Exclude<BackdropKind, 'auto' | 'custom'>;
+type Preset = 'dusk' | 'pine' | 'tide';
 type Mode = 'light' | 'dark';
 
 export type BackdropPreference = Readonly<{
@@ -8,25 +10,53 @@ export type BackdropPreference = Readonly<{
   primary: string;
   secondary: string;
   intensity: number;
+  imageId: string;
+  imageIntensity: number;
+  blur: number;
+  classicTransparency: number;
+  immersiveTransparency: number;
+  followCover: boolean;
 }>;
 
 const DEFAULTS: BackdropPreference = Object.freeze({
   kind: 'auto', primary: '#f59559', secondary: '#bd5383', intensity: 68,
+  imageId: '', imageIntensity: 67, blur: 1,
+  classicTransparency: -1, immersiveTransparency: -1, followCover: true,
 });
 function isHex(value: unknown): value is string {
   return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
 }
 
-// Keep the last custom pair even while a preset or the classic shell is active.
+function setting(value: unknown, maximum: number, fallback: number) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= maximum ? value : fallback;
+}
+
+// An unset slider preserves the shell's original light and dark materials.
+export function panelTransparency(preference: BackdropPreference, shell: ShellId | undefined, mode: Mode) {
+  const classic = shell === 'omniflow.classic';
+  const amount = classic ? preference.classicTransparency : preference.immersiveTransparency;
+  if (amount >= 0) return amount;
+  if (classic) return mode === 'light' ? 16 : 28;
+  return mode === 'light' ? 49 : 62;
+}
+
+// Preserve prior customizations across presets and shell switches. Only an
+// opaque local key is valid here. Paths, URLs and CSS never come from storage.
 export function normalizeBackdrop(input: unknown): BackdropPreference {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return DEFAULTS;
-  const { kind, primary, secondary, intensity } = input as Partial<BackdropPreference>;
+  const { kind, primary, secondary, intensity, imageId, imageIntensity, blur, classicTransparency,
+    immersiveTransparency, followCover } = input as Partial<BackdropPreference>;
   return Object.freeze({
     kind: kind && BACKDROP_KINDS.includes(kind) ? kind : DEFAULTS.kind,
     primary: isHex(primary) ? primary : DEFAULTS.primary,
     secondary: isHex(secondary) ? secondary : DEFAULTS.secondary,
-    intensity: typeof intensity === 'number' && Number.isInteger(intensity) && intensity >= 0 && intensity <= 100
-      ? intensity : DEFAULTS.intensity,
+    intensity: setting(intensity, 100, DEFAULTS.intensity),
+    imageId: typeof imageId === 'string' && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(imageId) ? imageId : '',
+    imageIntensity: setting(imageIntensity, 100, DEFAULTS.imageIntensity),
+    blur: setting(blur, 28, DEFAULTS.blur),
+    classicTransparency: setting(classicTransparency, 80, DEFAULTS.classicTransparency),
+    immersiveTransparency: setting(immersiveTransparency, 80, DEFAULTS.immersiveTransparency),
+    followCover: typeof followCover === 'boolean' ? followCover : DEFAULTS.followCover,
   });
 }
 
@@ -80,7 +110,7 @@ function luma(hex: string) {
   return .2126 * r + .7152 * g + .0722 * b;
 }
 
-function customColors({ primary, secondary, intensity }: BackdropPreference, mode: Mode): BackdropColors {
+function customColors({ primary, secondary, intensity, kind }: BackdropPreference, mode: Mode): BackdropColors {
   const neutral = presets.dusk[mode];
   const strength = intensity / 100;
   // Limit the brightness of the sRGB mix, not individual channels. Saturated
@@ -93,6 +123,10 @@ function customColors({ primary, secondary, intensity }: BackdropPreference, mod
     return strength * (capped ? Math.min(.63, (limit - start) / (end - start)) : .63);
   };
   const first = tintStrength(primary);
+  if (kind === 'solid') {
+    const fill = mix(neutral.base, primary, first);
+    return { ...neutral, base: fill, sky: fill, violet: fill, rose: fill, blue: fill };
+  }
   const second = tintStrength(secondary);
   return {
     base: mix(neutral.base, secondary, second * .12),
@@ -103,8 +137,8 @@ function customColors({ primary, secondary, intensity }: BackdropPreference, mod
 }
 
 export function resolveBackdrop(preference: BackdropPreference, colorThemeId: string, mode: Mode): BackdropColors {
-  if (preference.kind === 'custom') return customColors(preference, mode);
-  if (preference.kind !== 'auto') return presets[preference.kind][mode];
+  if (preference.kind === 'custom' || preference.kind === 'solid') return customColors(preference, mode);
+  if (preference.kind !== 'auto' && preference.kind !== 'image') return presets[preference.kind][mode];
   switch (colorThemeId) {
     case 'omniflow.ocean': return presets.tide[mode];
     case 'omniflow.violet': return presets.dusk[mode];

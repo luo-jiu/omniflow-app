@@ -56,7 +56,11 @@ const BrowserSurface = styled.div`
   display: flex;
   position: relative;
   overflow: hidden;
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
+
+  /* Only the built-in home shares the canvas. Keep a solid backing while a
+     native page is loading or suspended, including its error notices. */
+  &[data-browser-mode="attached"] { background: var(--app-bg); }
 
   .embedded-browser-host {
     flex: 1;
@@ -65,7 +69,6 @@ const BrowserSurface = styled.div`
     min-width: 0;
     min-height: 0;
     position: relative;
-    background: var(--app-bg);
   }
 
   .embedded-browser-status {
@@ -75,7 +78,7 @@ const BrowserSurface = styled.div`
     align-items: center;
     justify-content: center;
     padding: 24px;
-    background: var(--app-bg);
+    background: inherit;
     color: var(--app-text-muted);
     font-size: 14px;
     text-align: center;
@@ -88,7 +91,6 @@ const BrowserSurface = styled.div`
     display: flex;
     justify-content: center;
     padding: 0 16px 12px;
-    background: var(--app-bg);
     container: browser-home / size;
   }
 
@@ -469,7 +471,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
         ? t('browser.panel.download')
         : panelMode === 'idle' ? t('browser.navigation.placeholder') : '';
     return (
-      <BrowserSurface>
+      <BrowserSurface data-browser-mode={panelMode}>
         <div ref={hostRef} className="embedded-browser-host" />
         {panelMode === 'blank' ? (
           <div className="embedded-browser-empty">

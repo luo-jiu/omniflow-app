@@ -294,7 +294,7 @@ export const audioThemeStyles = css`
     --audio-highlight: color-mix(in srgb, var(--audio-primary) 68%, var(--app-text));
 
     .audio-player-bar {
-      background: color-mix(in srgb, light-dark(var(--app-bg-popover), #1b2030) 57%, transparent);
+      background: color-mix(in srgb, light-dark(var(--app-bg-popover), #1b2030) var(--shell-panel-opacity, 57%), transparent);
       backdrop-filter: blur(22px) saturate(1.28);
     }
 

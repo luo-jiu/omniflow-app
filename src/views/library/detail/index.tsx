@@ -1,4 +1,5 @@
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
+import { WallpaperContext } from '@/features/appearance/wallpaper.context';
 import { workspaceShell } from '@/shells/registry';
 import { WorkspaceToolbar } from '@/shells/WorkspaceToolbar';
 import { useWorkspaceTransferContent } from '@/features/workspace-tabs/workspace-transfer-content';
@@ -986,6 +987,9 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const fileLabelResultsActive = isFileWorkspaceActive && !!activeFileLabel;
   const [viewToolbarHost, setViewToolbarHost] = React.useState<HTMLDivElement | null>(null);
   const shell = workspaceShell(React.useContext(AppearanceViewContext)?.shellId);
+  const { custom } = React.useContext(WallpaperContext);
+  // Classic with its native default retains local album lighting.
+  const windowLighting = shell.immersiveViewers || custom;
   const [backdrops, setBackdrops] = React.useState<Record<string, WorkspaceBackdropTarget>>({});
   const registerBackdrop = React.useCallback((id: string, target: WorkspaceBackdropTarget | null) => {
     setBackdrops(current => {
@@ -1719,7 +1723,8 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const refresh = pageRefreshes.get(id);
     const visible = (recentHome && id === recentId) || visibleContents.has(id);
     return <WorkspaceContent id={id} windowId={win} host={workspace.auxiliary.current.get(win)?.window ?? window}
-      backdrop={shell.windowBackdrop && visible && place && !place.tab.split ? backdrops[win] : null}
+      immersiveViewers={shell.immersiveViewers}
+      backdrop={windowLighting && visible && place && !place.tab.split ? backdrops[win] : null}
       focused={(recentHome && id === recentId) || (visibleContents.has(id) && !!place && focusedContent(place.tab) === id)}
       surfaces={workspace.surfaces} toolbar={toolbarForContent(id)} routeOpen={routeOpen}>
       {refresh ? <WorkspacePageMenu active={visible} id={id} libraryId={libraryId}
@@ -1958,21 +1963,19 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
         {!browserModeOpen && isFileWorkspaceActive && (workspaceTabIds.length > 0 || workspace.windowIds.length > 0) &&
           <WorkspaceRail {...primaryWindowProps} />}
         {nativeBrowserSurface ? (
-          <>
-            <BrowserNavigationBar tab={activeBrowserTab} input={browserInput} onInput={setBrowserInput}
-              siteInfo={activeBrowserTab?.url && <BrowserSiteInfoButton tabId={activeBrowserTab.id} url={activeBrowserTab.url}
-                title={getBrowserContentTitle(activeBrowserTab)} onSettings={(section, cookieUrl) => openBrowserInternalPage('settings', 'main', section ?? null, cookieUrl)} />}
-              onEditingChange={onEditingChange} onSubmit={submitBrowserDraft} onReload={reloadBrowser}>
-              <BrowserToolbarActions key={activeBrowserTabId} tab={activeBrowserTab} bookmark={bookmarkMatch}
-                bookmarks={bookmarks} onMoveBookmark={moveSavedBookmark} onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
-                captureVisible={browserResourcePanelVisible} onToggleCapture={toggleBrowserResourcePanel}
-                onHistory={openMainHistory} onSettings={() => openBrowserInternalPage('settings')} />
-            </BrowserNavigationBar>
-            {bookmarkBarVisible && !activeBrowserTab?.url ? (
+          <BrowserNavigationBar tab={activeBrowserTab} input={browserInput} onInput={setBrowserInput}
+            siteInfo={activeBrowserTab?.url && <BrowserSiteInfoButton tabId={activeBrowserTab.id} url={activeBrowserTab.url}
+              title={getBrowserContentTitle(activeBrowserTab)} onSettings={(section, cookieUrl) => openBrowserInternalPage('settings', 'main', section ?? null, cookieUrl)} />}
+            bookmarkBar={bookmarkBarVisible && !activeBrowserTab?.url ? (
               <BrowserBookmarkBar key={activeBrowserTabId} {...sharedBookmarkBar} ownerDocument={document} onOpen={openBookmarkURL}
                 currentPage={{ url: browserInput, title: getBrowserContentTitle(activeBrowserTab), iconSourceUrl: activeBrowserTab?.iconSourceUrl }} />
             ) : null}
-          </>
+            onEditingChange={onEditingChange} onSubmit={submitBrowserDraft} onReload={reloadBrowser}>
+            <BrowserToolbarActions key={activeBrowserTabId} tab={activeBrowserTab} bookmark={bookmarkMatch}
+              bookmarks={bookmarks} onMoveBookmark={moveSavedBookmark} onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
+              captureVisible={browserResourcePanelVisible} onToggleCapture={toggleBrowserResourcePanel}
+              onHistory={openMainHistory} onSettings={() => openBrowserInternalPage('settings')} />
+          </BrowserNavigationBar>
         ) : null}
         {workspaceDisplayMode === 'browser' && !activeBrowserTabIsInternal &&
           <BrowserCredentialBars key={activeBrowserTabId} tabId={activeBrowserTabId} />}

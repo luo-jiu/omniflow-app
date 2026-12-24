@@ -82,7 +82,7 @@ export const AIServiceWorkspaceShell = styled.div`
     justify-content: center;
     border: 1px solid var(--app-border);
     border-radius: 7px;
-    background: var(--app-bg-elevated);
+    background: var(--tool-panel, var(--app-bg-elevated));
     color: var(--app-text-muted);
   }
 
@@ -112,12 +112,12 @@ export const AIServiceWorkspaceShell = styled.div`
     padding: 11px 12px;
     border: 1px solid var(--app-border);
     border-radius: 7px;
-    background: color-mix(in srgb, var(--app-bg-elevated) 94%, transparent);
+    background: var(--tool-panel, color-mix(in srgb, var(--app-bg-elevated) 94%, transparent));
   }
 
   .ai-service-row.is-active {
     border-color: color-mix(in srgb, var(--semi-color-primary) 70%, var(--app-border));
-    background: color-mix(in srgb, var(--semi-color-primary-light-default) 55%, var(--app-bg-elevated));
+    background: var(--tool-current, color-mix(in srgb, var(--semi-color-primary-light-default) 55%, var(--app-bg-elevated)));
   }
 
   .ai-service-row.is-dragging {

@@ -1,0 +1,36 @@
+/* Keep the classic geometry, including the flush sidebar and rounded content
+   corners. A pinned background replaces native desktop bleed behind the rail. */
+body[data-shell="omniflow.classic"]:is([data-window-background="color"], [data-window-background="image"]) {
+  .library-home .library-quick-access {
+    background: color-mix(in srgb, var(--app-bg-elevated) var(--shell-panel-opacity, 100%), transparent);
+  }
+
+  [data-shell-part="frame"] {
+    isolation: isolate;
+
+    &::before {
+      width: var(--side-panel-used-width);
+      background: var(--sidebar-material-tint);
+    }
+  }
+  .workspace-backdrop { z-index: -1; }
+
+  [data-shell-part="frame"] > [data-shell-part="content"] {
+    --classic-sheet: color-mix(in srgb, var(--app-bg) calc(var(--shell-panel-opacity) * .25), transparent);
+    --workspace-heading: linear-gradient(var(--classic-sheet), var(--classic-sheet)), var(--shell-backdrop);
+    background: var(--classic-sheet);
+  }
+  [data-shell-part="content"] > .file-tabs-bar {
+    --file-tabs-bg: color-mix(in srgb, var(--app-bg) var(--shell-panel-opacity), transparent);
+  }
+  .workspace-view-toolbar-host [data-segmented-control="icon"] {
+    --segment-surface: var(--shell-panel);
+  }
+  [data-shell-part="content"] {
+    --browser-chrome: color-mix(in srgb, var(--app-accent) 14%, var(--shell-panel));
+  }
+  [data-shell-part="tools"] {
+    --tool-panel: var(--shell-panel);
+    --striped-list-panel: var(--shell-panel);
+  }
+}

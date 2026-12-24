@@ -12,14 +12,21 @@ import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explor
 import { resolveDirectoryMenuIconTheme } from './node-icon-assets';
 import { toPluginThemeSnapshot } from './plugin-theme';
 import { validateThemeView } from './theme-view';
-import { normalizeBackdrop, resolveBackdrop } from '@/shells/immersive/backdrop';
+import { normalizeBackdrop, resolveBackdrop } from '@/shells/backdrop';
+import * as wallpaper from './wallpaper-image';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
 let controls: AppearanceControls;
 let context: NonNullable<React.ContextType<typeof ThemeContext>>;
 let view: NonNullable<React.ContextType<typeof AppearanceViewContext>>;
 function Probe() { controls = useContext(AppearanceControlContext)!; context = useContext(ThemeContext)!; view = useContext(AppearanceViewContext)!; return null; }
-afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => renderer?.unmount());
+  renderer = undefined;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function setup(children?: React.ReactNode) {
   const values = new Map<string, string>();
@@ -32,6 +39,62 @@ function setup(children?: React.ReactNode) {
   return { values, storage, variables };
 }
 describe('appearance owner integration', () => {
+  it('keeps the image private, restores it in either style and clears it on account changes', async () => {
+    vi.useFakeTimers();
+    const id = crypto.randomUUID();
+    const read = vi.spyOn(wallpaper, 'readWallpaper').mockResolvedValue(new Blob(['image']));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-test');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ close: vi.fn() })));
+    const { values, variables } = setup();
+    const settings = normalizeBackdrop({ kind: 'image', imageId: id, blur: 0, classicTransparency: 40, immersiveTransparency: 60 });
+    const key = APPEARANCE_STORAGE_PREFIX + 'user:900001';
+    values.set(key, JSON.stringify({ ...defaultSelection(), shellId: 'omniflow.classic', immersiveBackdrop: settings }));
+    act(() => controls.bindAccount('user:900001', 'light'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(read).toHaveBeenCalledWith(id);
+    expect(variables.get('--window-image')).toBe('url("blob:local-test")');
+    expect(variables.get('--shell-panel-opacity')).toBe('60%');
+    expect(JSON.stringify(view)).not.toContain(id);
+    expect(JSON.stringify(view)).not.toContain('blob:');
+    expect(JSON.stringify(toPluginThemeSnapshot(view, 2))).not.toContain(id);
+    act(() => { controls.preview({ ...controls.selection, shellId: 'omniflow.immersive' }); });
+    expect(variables.get('--shell-panel-opacity')).toBe('40%');
+    expect(variables.get('--window-image')).toBe('url("blob:local-test")');
+    expect(read).toHaveBeenCalledTimes(1);
+    act(() => controls.bindAccount('user:900002', 'light'));
+    expect(variables.get('--window-image')).toBe('none');
+    expect(revoke).toHaveBeenCalledWith('blob:local-test');
+  });
+
+  it('discards abandoned images and releases the saved image only after a successful replacement', () => {
+    const discard = vi.spyOn(wallpaper, 'discardWallpaper').mockResolvedValue();
+    const { storage } = setup();
+    act(() => controls.bindAccount('user:900001', 'light'));
+    function choose(imageId: string) {
+      let token!: ReturnType<AppearanceControls['preview']>;
+      const immersiveBackdrop = normalizeBackdrop({ kind: 'image', imageId });
+      act(() => { token = controls.preview({ ...controls.selection, immersiveBackdrop }); });
+      return token;
+    }
+    const saved = crypto.randomUUID();
+    const initial = choose(saved);
+    act(() => { expect(controls.confirm(initial)).toBe(true); });
+    const cancelled = crypto.randomUUID();
+    const cancel = choose(cancelled);
+    act(() => controls.cancel(cancel));
+    const failed = crypto.randomUUID();
+    const retry = choose(failed);
+    storage.setItem.mockImplementationOnce(() => { throw new Error('quota'); });
+    act(() => { expect(controls.confirm(retry)).toBe(false); });
+    expect(discard.mock.calls).toEqual([[cancelled], [failed]]);
+    expect(controls.selection.immersiveBackdrop?.imageId).toBe(saved);
+    const next = choose(crypto.randomUUID());
+    act(() => { expect(controls.confirm(next)).toBe(true); });
+    act(() => controls.bindAccount('user:900002', 'dark'));
+    expect(discard.mock.calls).toEqual([[cancelled], [failed], [saved]]);
+  });
+
   it('follows the active palette by default and restores the last saved backdrop after cancellation or an account switch', () => {
     const { values, variables } = setup();
     const key = APPEARANCE_STORAGE_PREFIX + 'user:900001';

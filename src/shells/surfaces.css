@@ -1,4 +1,7 @@
-@import './immersive/surfaces.css';
+@import './backdrop.css';
+@import './classic/workspace.css';
 @import './immersive/controls.css';
 @import './immersive/entry.css';
 @import './immersive/workspace.css';
+@import './immersive/browser.css';
+@import './immersive/tools.css';

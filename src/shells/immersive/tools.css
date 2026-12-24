@@ -1,0 +1,67 @@
+body[data-shell="omniflow.immersive"] [data-shell-part="tools"] {
+  --tool-panel: color-mix(in srgb, var(--shell-panel) 75%, var(--shell-glint));
+  --tool-current: color-mix(in srgb, var(--app-accent) 18%, var(--tool-panel));
+  --tool-stripe: color-mix(in srgb, var(--app-text) 4%, transparent);
+  /* Sticky headings must cover the rows passing underneath. */
+  --tool-heading: color-mix(in srgb, var(--shell-sky) 24%, var(--app-bg));
+  --striped-list-panel: var(--tool-panel);
+  --striped-list-heading: var(--tool-heading);
+  --app-control-selected-bg: var(--tool-current);
+  --app-text-muted: color-mix(in srgb, var(--app-text) 74%, var(--shell-base));
+
+  [data-segmented-control] { --segment-surface: var(--shell-panel); }
+
+  [data-shell-part="tool-nav"] {
+    background: transparent;
+    /* Keep the 1px border in the collapse breakpoint calculation. */
+    border-right-color: transparent;
+    --tool-card-bg: transparent;
+    --app-control-selected-hover-bg: color-mix(in srgb, var(--app-accent) 22%, var(--tool-panel));
+    --app-control-selected-active-bg: color-mix(in srgb, var(--app-accent) 26%, var(--tool-panel));
+
+    .tool-card { border-color: transparent; }
+    .tool-card.is-dragging { background-color: var(--app-bg-elevated); }
+    .tool-card.is-active { border-color: var(--shell-rim); }
+  }
+
+  .qq-search-form .semi-input-wrapper {
+    border-radius: var(--app-radius-medium);
+    background: var(--form-fill, var(--shell-panel));
+    &:hover { background: var(--form-hover, var(--shell-glint)); }
+    input::placeholder { color: var(--app-text-muted); }
+  }
+
+  .qq-result-status[data-cached] {
+    background: color-mix(in srgb, var(--app-success-text) 10%, transparent);
+  }
+
+  .qq-stage-line:not(.is-active) {
+    color: var(--app-text-secondary);
+    opacity: 0.68;
+  }
+
+  .qq-transport {
+    margin: var(--shell-toolbar-inset) 8px;
+    min-height: 40px;
+    padding-block: 5px;
+    background: var(--tool-panel);
+    border-top: 0;
+    border-radius: 14px;
+    box-shadow: inset 0 0 0 1px var(--shell-rim), var(--app-shadow-soft);
+  }
+
+  .qq-progress-track { background: color-mix(in srgb, var(--app-text) 15%, transparent); }
+
+  .qq-xml-preview {
+    background: var(--tool-panel);
+    .cm-editor { background: transparent; }
+    .cm-gutters { background: var(--shell-panel); }
+  }
+}
+
+@media (forced-colors: none) {
+  body[data-shell="omniflow.immersive"][theme-mode="light"] [data-shell-part="tools"] {
+    --form-fill: var(--shell-panel);
+    --form-hover: var(--shell-glint);
+  }
+}

@@ -12,11 +12,18 @@ import { APPEARANCE_STORAGE_PREFIX } from './appearance-storage';
 import { resolveDirectoryMenuIconTheme } from './node-icon-assets';
 import AppearanceSettings from './AppearanceSettings';
 import FileTabPreview from './FileTabPreview';
+import { discardWallpaper, importWallpaper } from './wallpaper-image';
 
+vi.mock('./wallpaper-image', async importOriginal => ({
+  ...await importOriginal<typeof import('./wallpaper-image')>(),
+  importWallpaper: vi.fn(),
+  readWallpaper: vi.fn().mockResolvedValue(undefined),
+  discardWallpaper: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('@/components/ui/compact-select', () => ({ CompactSelect: () => null }));
 vi.mock('@douyinfe/semi-ui', () => ({
-  Switch: ({ checked, onChange }: { checked: boolean; onChange: (next: boolean) => void }) => (
-    <button role="switch" aria-checked={checked} onClick={() => onChange(!checked)} />
+  Switch: ({ checked, onChange, className }: { checked: boolean; onChange: (next: boolean) => void; className: string }) => (
+    <button role="switch" className={className} aria-checked={checked} onClick={() => onChange(!checked)} />
   ),
 }));
 
@@ -81,11 +88,20 @@ function button(text: string) {
   return control!;
 }
 
-afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+function input(label: string) {
+  const id = renderer!.root.findAllByType('label').find(node => node.children.includes(label))!.props.htmlFor;
+  return renderer!.root.findAllByType('input').find(field => field.props.id === id)!;
+}
+
+function pickImage() {
+  renderer!.root.findByProps({ type: 'file' }).props.onChange({ currentTarget: { files: [{}] } });
+}
+
+afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('appearance settings', () => {
-  const slider = () => renderer!.root.findAllByType('input').find(node => node.props.type === 'range')!;
-  const toggle = () => renderer!.root.findByProps({ role: 'switch' });
+  const slider = () => renderer!.root.findAllByType('input').find(node => node.props.type === 'range' && node.props.max === 50)!;
+  const toggle = () => renderer!.root.findByProps({ role: 'switch', className: 'tab-switch' });
   const changeRange = (valueAsNumber: number) => act(() => slider().props.onChange({ currentTarget: { valueAsNumber } }));
 
   it('links the immersive backdrop to the palette until a preset is pinned', () => {
@@ -109,23 +125,19 @@ describe('appearance settings', () => {
 
   it('keeps custom colors across preset, shell, and account changes without saving on preview', () => {
     const { values, onModeSaved } = setup(undefined, 'en-US');
-    const input = (label: string) => {
-      const id = renderer!.root.findAllByType('label').find(node => node.children.includes(label))!.props.htmlFor;
-      return renderer!.root.findAllByType('input').find(field => field.props.id === id)!;
-    };
-    act(() => button('Custom').props.onClick());
+    act(() => button('Gradient').props.onClick());
     act(() => input('Primary').props.onChange({ currentTarget: { value: '#0077cc' } }));
     act(() => input('Secondary').props.onChange({ currentTarget: { value: '#ac5588' } }));
     act(() => input('Intensity').props.onChange({ currentTarget: { valueAsNumber: 33 } }));
     expect(input('Intensity').props['aria-valuetext']).toBe('33%');
     act(() => button('Tide').props.onClick());
     act(() => button('Classic').props.onClick());
-    expect(renderer!.root.findAllByProps({ className: 'immersive-backdrop-sample' })).toHaveLength(0);
-    expect(select('Color theme').props.value).toBe('omniflow.default');
+    expect(button('Tide').props['aria-pressed']).toBe(true);
+    expect(button('Forest').props['aria-pressed']).toBe(true);
     expect(values.has(storageKey)).toBe(false);
     act(() => button('Save appearance').props.onClick());
     expect(onModeSaved).not.toHaveBeenCalled();
-    expect(JSON.parse(values.get(storageKey)!).immersiveBackdrop).toEqual({
+    expect(JSON.parse(values.get(storageKey)!).immersiveBackdrop).toMatchObject({
       kind: 'tide', primary: '#0077cc', secondary: '#ac5588', intensity: 33,
     });
     act(() => controls.bindAccount('user:900002', 'dark'));
@@ -133,10 +145,100 @@ describe('appearance settings', () => {
     act(() => controls.bindAccount(scope, 'light'));
     act(() => button('Immersive').props.onClick());
     expect(button('Tide').props['aria-pressed']).toBe(true);
-    act(() => button('Custom').props.onClick());
+    act(() => button('Gradient').props.onClick());
     expect(input('Primary').props.value).toBe('#0077cc');
     expect(input('Secondary').props.value).toBe('#ac5588');
     expect(input('Intensity').props.value).toBe(33);
+  });
+
+  it('shares a solid background and cover preference but keeps independent panel transparency', () => {
+    const { values } = setup();
+    act(() => button('纯色').props.onClick());
+    act(() => input('主色').props.onChange({ currentTarget: { value: '#218080' } }));
+    act(() => input('面板透明度').props.onChange({ currentTarget: { valueAsNumber: 72 } }));
+    act(() => button('经典').props.onClick());
+    expect(input('主色').props.value).toBe('#218080');
+    expect(input('面板透明度').props.value).not.toBe(72);
+    act(() => input('面板透明度').props.onChange({ currentTarget: { valueAsNumber: 24 } }));
+    act(() => renderer!.root.findByProps({ role: 'switch', className: 'backdrop-switch' }).props.onClick());
+    act(() => button('沉浸').props.onClick());
+    expect(input('面板透明度').props.value).toBe(72);
+    act(() => button('保存外观').props.onClick());
+    expect(JSON.parse(values.get(storageKey)!).immersiveBackdrop).toMatchObject({
+      kind: 'solid', primary: '#218080', followCover: false, classicTransparency: 24, immersiveTransparency: 72,
+    });
+  });
+
+  it('uses a local image in classic and immersive, and lets the user remove it', async () => {
+    vi.useFakeTimers();
+    const { values } = setup();
+    const imageId = crypto.randomUUID();
+    vi.mocked(importWallpaper).mockResolvedValueOnce(imageId);
+    act(() => button('经典').props.onClick());
+    expect(button('默认').props['aria-pressed']).toBe(true);
+    await act(async () => pickImage());
+    expect(button('图片').props['aria-pressed']).toBe(true);
+    expect(controls.selection.immersiveBackdrop?.imageId).toBe(imageId);
+    act(() => input('图片浓度').props.onChange({ currentTarget: { valueAsNumber: 85 } }));
+    act(() => input('图片模糊').props.onChange({ currentTarget: { valueAsNumber: 12 } }));
+    expect(input('图片模糊').props['aria-valuetext']).toBe('12 px');
+    act(() => button('沉浸').props.onClick());
+    expect(button('图片').props['aria-pressed']).toBe(true);
+    expect(input('图片浓度').props['aria-valuetext']).toBe('85%');
+    expect(values.has(storageKey)).toBe(false);
+    act(() => button('保存外观').props.onClick());
+    expect(JSON.parse(values.get(storageKey)!).immersiveBackdrop).toMatchObject({
+      kind: 'image', imageId, imageIntensity: 85, blur: 12,
+    });
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(renderer!.root.findByProps({ role: 'alert' }).children.join('')).toContain('本机图片不可用');
+    act(() => button('移除图片').props.onClick());
+    expect(controls.selection.immersiveBackdrop).toMatchObject({ kind: 'auto', imageId: '' });
+    expect(discardWallpaper).not.toHaveBeenCalledWith(imageId);
+    act(() => button('保存外观').props.onClick());
+    expect(discardWallpaper).toHaveBeenCalledWith(imageId);
+  });
+
+  it.each(['cancel', 'save', 'switch', 'unmount'])('discards an image that finishes importing after %s', async action => {
+    setup(undefined, 'en-US');
+    const imageId = crypto.randomUUID();
+    let finish!: (id: string) => void;
+    vi.mocked(importWallpaper).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    act(() => button('Classic').props.onClick());
+    act(pickImage);
+    act(() => {
+      if (action === 'cancel') button('Cancel preview').props.onClick();
+      if (action === 'save') button('Save appearance').props.onClick();
+      if (action === 'switch') controls.bindAccount('user:900002', 'dark');
+      if (action === 'unmount') renderer!.unmount();
+    });
+    await act(async () => finish(imageId));
+    expect(discardWallpaper).toHaveBeenCalledWith(imageId);
+    expect(controls.selection.immersiveBackdrop?.imageId).toBe('');
+  });
+
+  it('does not change the preview or show internal errors after an image import failure', async () => {
+    setup(undefined, 'en-US');
+    vi.mocked(importWallpaper).mockRejectedValueOnce(new Error('internal detail'));
+    act(() => button('Dusk').props.onClick());
+    await act(async () => pickImage());
+    expect(button('Dusk').props['aria-pressed']).toBe(true);
+    expect(renderer!.root.findByProps({ role: 'alert' }).children.join('')).toContain('Couldn’t import');
+  });
+
+  it('uses the latest image when two imports finish out of order', async () => {
+    setup();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    let finish!: (id: string) => void;
+    vi.mocked(importWallpaper).mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(second);
+    act(pickImage);
+    await act(async () => pickImage());
+    await act(async () => finish(first));
+    expect(controls.selection.immersiveBackdrop?.imageId).toBe(second);
+    expect(discardWallpaper).toHaveBeenCalledWith(first);
+    act(() => button('取消预览').props.onClick());
+    expect(discardWallpaper).toHaveBeenCalledWith(second);
   });
 
   it('previews, cancels and saves the workspace style independently for each account', () => {

@@ -39,7 +39,15 @@
 
 查看器显示合并单元格、基本底色和文字样式、常用日期与数值格式，跳过隐藏的工作表、行和列。公式栏显示原公式，网格优先使用文件保存的结果，缺少结果时显示已有的公式文本。预览不重算公式，不执行宏或访问外部链接。不支持加密工作簿、旧版 `.xls`、图表或嵌入对象。
 
-[`readSpreadsheet`](../../src/features/file-viewer/services/read-spreadsheet.ts) 一次读取完整工作簿。本机使用临时只读地址，资料库使用签名链接。本机文件不会上传。Web Worker 通过 JSZip 和 Saxes 按需解析选中的工作表，网格只渲染可见区域。工作簿文件上限为 128 MiB，单张表解压后的 XML 上限为 192 MiB，最多保留 100 万个含内容或样式的单元格。其余保护阈值见 [workbook.ts](../../src/features/file-viewer/components/spreadsheet-viewer/workbook.ts)。单张表解析失败时可以切换到其他表。会话仅在内存中保留当前表和浏览位置，不保存工作簿内容或草稿。
+[`readSpreadsheet`](../../src/features/file-viewer/services/read-spreadsheet.ts) 一次读取完整工作簿。本机使用临时只读地址，资料库使用签名链接。本机文件不会上传。Web Worker 通过 JSZip 和 Saxes 按需解析选中的工作表，XLSX 和 CSV 共用的网格只渲染可见区域和周围少量行列。快滚时会沿滚动方向预先渲染，浏览器滚动超过已绘制范围时保持最后一屏完整内容，直到下一批单元格就绪。工作簿文件上限为 128 MiB，单张表解压后的 XML 上限为 192 MiB，最多保留 100 万个含内容或样式的单元格。其余保护阈值见 [workbook.ts](../../src/features/file-viewer/components/spreadsheet-viewer/workbook.ts)。单张表解析失败时可以切换到其他表。会话仅在内存中保留当前表和浏览位置，不保存工作簿内容或草稿。
+
+### CSV 表格与文本
+
+双击资料库内的 `.csv` 或拖入本机 CSV 时，默认使用与 XLSX 相同的只读网格。第一行保留在表内。点击单元格、方向键移动、输入地址跳转和复制的操作与 XLSX 一致。选中多行字段后，点击顶部内容栏可以展开阅读。
+
+从底栏切换「表格」和「文本」即可查看或编辑原文。资料库的 CSV 沿用已设置的默认打开方式，可从底栏齿轮选择插件或更改默认值。编辑中的资料库文件需先处理未保存的改动。本机文件只提供内置视图，切换前沿用本机编辑确认流程。超过 128 MiB 的本机 CSV 直接使用分页文本预览。
+
+[CSV 解析器](../../src/features/file-viewer/components/spreadsheet-viewer/csv.ts) 在 Worker 中按逗号分列，支持引号内的逗号和换行、双引号转义与空字段。所有值以文本显示，保留前导零，不计算公式。表格支持 UTF-8 和带 BOM 的 UTF-16，无 BOM 且 UTF-8 解码失败时尝试 GB18030。原文编辑沿用[文本查看器](text-viewer.md)的编码和大小限制。表格解析失败时仍可从底栏切换到文本。
 
 ## 3. 阅读顺序
 

@@ -7,12 +7,6 @@ body[data-shell="omniflow.immersive"] {
     &::before { content: none; }
   }
 
-  .workspace-backdrop,
-  /* Detached browser windows have no viewer backdrop. */
-  & > [data-workspace-window][data-shell-part="content"] {
-    background: var(--shell-backdrop);
-  }
-
   /* Ambient views tint the existing gradient. A music backdrop owns the whole surface. */
   .workspace-backdrop > [data-workspace-ambient] {
     display: block;
@@ -68,18 +62,13 @@ body[data-shell="omniflow.immersive"] {
     margin: 0 7px 10px 10px;
   }
 
-  [data-shell-part="content"] {
-    --workspace-canvas: transparent;
-    --workspace-ink: var(--app-text);
-    --workspace-heading: var(--shell-backdrop);
-    --workspace-grid-alignment: space-around;
-    --striped-list-surface: transparent;
-    background: transparent;
-    box-shadow: none;
+  [data-shell-part="settings-nav"] {
+    border-right-color: transparent;
   }
 
-  [data-shell-part="content"] > .primary-content-toolbar {
-    background: transparent;
+  [data-shell-part="content"] {
+    --workspace-grid-alignment: space-around;
+    box-shadow: none;
   }
 
   [data-shell-part="content"] > .primary-content-toolbar > .toolbar-right {
@@ -92,7 +81,6 @@ body[data-shell="omniflow.immersive"] {
   }
 
   [data-shell-part="content"] > .file-tabs-bar {
-    background: transparent;
     --file-tabs-bg: transparent;
   }
 

@@ -276,6 +276,7 @@ export const TextViewerWrapper = styled.div`
   }
 
   .viewer-footer {
+    container-type: inline-size;
     height: 46px;
     flex-shrink: 0;
     display: flex;
@@ -329,6 +330,13 @@ export const TextViewerWrapper = styled.div`
     align-items: center;
     gap: 2px;
     flex-shrink: 0;
+  }
+
+  @container (max-width: 660px) {
+    [data-csv-modes] ~ .footer-controls { display: none; }
+  }
+  @container (max-width: 420px) {
+    [data-csv-modes] ~ .footer-title-group .title-badge { display: none; }
   }
 
   .status-item {

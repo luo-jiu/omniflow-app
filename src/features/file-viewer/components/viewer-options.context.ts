@@ -5,3 +5,8 @@ export const ViewerOptionsContext = createContext<{
   open: () => void;
   unavailable: boolean;
 } | null>(null);
+
+export const CsvViewModeContext = createContext<{
+  current: string;
+  choose: (id: string) => void;
+} | null>(null);

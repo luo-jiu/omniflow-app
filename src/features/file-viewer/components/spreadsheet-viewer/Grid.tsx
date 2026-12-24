@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { ThemeInput } from '@/components/ui/theme-foundation';
 import { useTheme } from '@/hooks/useTheme';
 import { useI18n } from '@/shared/i18n/react';
 import type { SheetStyle } from './formats';
 import { cellKey, columnName, parseAddress, type Point, type Sheet, type BookInfo } from './model';
-import { cellBounds, headerHeight, rowHeaderWidth, sheetAxes, visibleCells } from './grid-geometry';
+import { cellBounds, headerHeight, rowHeaderWidth, sheetAxes, visibleCells, type RenderBand } from './grid-geometry';
 
 export interface Position extends Point { top: number; left: number }
 
@@ -41,30 +42,48 @@ export function Grid({ sheet, book, index, initial, onPosition }: Props) {
     row: initial && initial.row < y.count ? initial.row : y.next(0),
     col: initial && initial.col < x.count ? initial.col : x.next(0),
   }));
-  const [area, setArea] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const [area, setArea] = useState(() => ({ rows: y.renderBand(0, 0), cols: x.renderBand(0, 0) }));
   const saved = useRef(initial);
   useLayoutEffect(() => {
     const node = viewport.current!;
-    function measure() {
-      setArea({ left: node.scrollLeft, top: node.scrollTop, width: node.clientWidth, height: node.clientHeight });
+    let rows: RenderBand | undefined, cols: RenderBand | undefined;
+    function measure(scrolling: boolean) {
+      const nextRows = y.renderBand(node.scrollTop, Math.max(0, node.clientHeight - headerHeight), rows);
+      const nextCols = x.renderBand(node.scrollLeft, Math.max(0, node.clientWidth - rowHeaderWidth), cols);
+      if (rows === nextRows && cols === nextCols) return;
+      rows = nextRows;
+      cols = nextCols;
+      const commit = () => setArea({ rows: nextRows, cols: nextCols });
+      // Native scroll has already moved the viewport. Commit the new band before paint.
+      if (scrolling) flushSync(commit);
+      else commit();
     }
+    const resize = () => measure(false);
+    const scroll = () => measure(true);
     node.scrollTo(saved.current?.left ?? 0, saved.current?.top ?? 0);
-    measure();
-    const observer = new ResizeObserver(measure);
+    resize();
+    const observer = new ResizeObserver(resize);
     observer.observe(node);
-    node.addEventListener('scroll', measure);
+    node.addEventListener('scroll', scroll);
     return () => {
       observer.disconnect();
-      node.removeEventListener('scroll', measure);
+      node.removeEventListener('scroll', scroll);
     };
-  }, []);
+  }, [x, y]);
+  // The saved position follows every scroll, including moves within the same band.
   useLayoutEffect(() => {
-    if (area.width && area.height) onPosition({ ...selected, top: area.top, left: area.left });
-  }, [area, selected, onPosition]);
+    const node = viewport.current!;
+    function save() {
+      if (node.clientWidth && node.clientHeight) onPosition({ ...selected, top: node.scrollTop, left: node.scrollLeft });
+    }
+    save();
+    node.addEventListener('scroll', save);
+    return () => node.removeEventListener('scroll', save);
+  }, [selected, onPosition]);
 
-  const rows = y.range(area.top, area.height);
-  const cols = x.range(area.left, area.width);
-  const cells = visibleCells(sheet, rows, cols);
+  const { start: left, indices: cols } = area.cols;
+  const { start: top, indices: rows } = area.rows;
+  const cells = useMemo(() => visibleCells(sheet, rows, cols), [sheet, rows, cols]);
   const focus = cellBounds(sheet, selected);
   const current = sheet.cells.get(cellKey(focus.row, focus.col));
   const address = columnName(focus.col) + (focus.row + 1);
@@ -118,7 +137,11 @@ export function Grid({ sheet, book, index, initial, onPosition }: Props) {
           }} />
       </form>
       <i aria-hidden="true">{t('viewer.sheet.fx')}</i>
-      <input aria-label={t('viewer.sheet.content')} key={address} readOnly value={content} title={content} />
+      {/[\r\n]/.test(content)
+        ? <div className="multiline-content">
+          <textarea key={address} aria-label={t('viewer.sheet.content')} rows={1} wrap="off" readOnly value={content} title={content} />
+        </div>
+        : <input aria-label={t('viewer.sheet.content')} key={address} readOnly value={content} title={content} />}
     </div>
     <div ref={viewport} className="grid" role="grid" aria-label={book.names[index]} tabIndex={0}
       aria-readonly="true" aria-rowcount={y.count} aria-colcount={x.count}
@@ -127,34 +150,47 @@ export function Grid({ sheet, book, index, initial, onPosition }: Props) {
         event.preventDefault();
         event.clipboardData.setData('text/plain', current.value);
       }}>
-      <div style={{ width: x.size + rowHeaderWidth, height: y.size + headerHeight, position: 'relative' }}>
-        <div className="letters" role="row" style={{ height: headerHeight }}>
-          <div className="corner" style={{ width: rowHeaderWidth }} />
-          {cols.map(col => <div key={col} role="columnheader" data-current={focus.col <= col && col <= focus.right}
-            style={{ left: x.offsets[col] + rowHeaderWidth, width: x.offsets[col + 1] - x.offsets[col] }}>{columnName(col)}</div>)}
+      <div className="sheet-canvas" style={{ width: x.size + rowHeaderWidth, height: y.size + headerHeight }}>
+        {/* Spacers place the sticky window in normal flow without constraining its travel with margins. */}
+        <div aria-hidden style={{ height: top }} />
+        <div aria-hidden style={{ display: 'inline-block', width: left }} />
+        <div className="sheet-window" style={{
+          width: area.cols.end - left + rowHeaderWidth,
+          height: area.rows.end - top + headerHeight,
+          // Clamp native movement to the exact offsets where we refresh the rendered bands.
+          top: top - area.rows.maxOffset,
+          left: left - area.cols.maxOffset,
+          bottom: Math.min(0, area.rows.minOffset + area.rows.length - area.rows.end),
+          right: Math.min(0, area.cols.minOffset + area.cols.length - area.cols.end),
+        }}>
+          <div className="letters" role="row" style={{ height: headerHeight }}>
+            <div className="corner" style={{ width: rowHeaderWidth }} />
+            {cols.map(col => <div key={col} role="columnheader" data-current={focus.col <= col && col <= focus.right}
+              style={{ left: x.offsets[col] - left + rowHeaderWidth, width: x.offsets[col + 1] - x.offsets[col] }}>{columnName(col)}</div>)}
+          </div>
+          <div className="numbers" style={{ width: rowHeaderWidth }}>
+            {rows.map(row => <div key={row} role="rowheader" data-current={focus.row <= row && row <= focus.bottom}
+              style={{ top: y.offsets[row] - top, height: y.offsets[row + 1] - y.offsets[row] }}>{row + 1}</div>)}
+          </div>
+          {cells.map(({ row, col, bottom, right }) => {
+            const key = cellKey(row, col);
+            const cell = sheet.cells.get(key);
+            const styleId = cell?.style ?? 0;
+            const style = book.styles[styleId];
+            return <div key={key} role="gridcell" aria-rowindex={row + 1} aria-colindex={col + 1}
+              aria-rowspan={bottom - row + 1} aria-colspan={right - col + 1}
+              aria-selected={row === focus.row && col === focus.col} title={cell?.value}
+              onClick={() => select({ row, col })}
+              style={{
+                left: x.offsets[col] - left + rowHeaderWidth, top: y.offsets[row] - top + headerHeight,
+                width: x.offsets[right + 1] - x.offsets[col], height: y.offsets[bottom + 1] - y.offsets[row],
+                ...colors[styleId], fontWeight: style?.bold ? 600 : undefined,
+                fontStyle: style?.italic ? 'italic' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : 'left'),
+              }}>
+              <span style={{ whiteSpace: style?.wrap ? 'pre-wrap' : 'pre' }}>{cell?.value}</span>
+            </div>;
+          })}
         </div>
-        <div className="numbers" style={{ width: rowHeaderWidth }}>
-          {rows.map(row => <div key={row} role="rowheader" data-current={focus.row <= row && row <= focus.bottom}
-            style={{ top: y.offsets[row], height: y.offsets[row + 1] - y.offsets[row] }}>{row + 1}</div>)}
-        </div>
-        {cells.map(({ row, col, bottom, right }) => {
-          const key = cellKey(row, col);
-          const cell = sheet.cells.get(key);
-          const styleId = cell?.style ?? 0;
-          const style = book.styles[styleId];
-          return <div key={key} role="gridcell" aria-rowindex={row + 1} aria-colindex={col + 1}
-            aria-rowspan={bottom - row + 1} aria-colspan={right - col + 1}
-            aria-selected={row === focus.row && col === focus.col} title={cell?.value}
-            onClick={() => select({ row, col })}
-            style={{
-              left: x.offsets[col] + rowHeaderWidth, top: y.offsets[row] + headerHeight,
-              width: x.offsets[right + 1] - x.offsets[col], height: y.offsets[bottom + 1] - y.offsets[row],
-              ...colors[styleId], fontWeight: style?.bold ? 600 : undefined,
-              fontStyle: style?.italic ? 'italic' : undefined, textAlign: style?.align ?? (cell?.numeric ? 'right' : 'left'),
-            }}>
-            <span style={{ whiteSpace: style?.wrap ? 'pre-wrap' : 'pre' }}>{cell?.value}</span>
-          </div>;
-        })}
       </div>
     </div>
   </>;

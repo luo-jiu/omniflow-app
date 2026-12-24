@@ -247,7 +247,7 @@ const SubtitleTable = styled.div`
   .table-head {
     min-height: ${SUBTITLE_TABLE_HEADER_HEIGHT}px;
     border-bottom: 1px solid var(--app-border);
-    background: color-mix(in srgb, var(--app-bg) 92%, transparent);
+    background: var(--tool-heading, color-mix(in srgb, var(--app-bg) 92%, transparent));
     position: sticky;
     top: 0;
     z-index: 1;
@@ -265,7 +265,7 @@ const SubtitleTable = styled.div`
   }
 
   .table-row[data-row-tone='alternate'] {
-    background: var(--semi-color-fill-1);
+    background: var(--tool-stripe, var(--semi-color-fill-1));
   }
 
   .virtual-spacer {

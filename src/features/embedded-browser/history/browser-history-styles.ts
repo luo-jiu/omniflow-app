@@ -12,7 +12,7 @@ export const HistorySurface = styled(BrowserSiteSettings)`
   margin: 0 auto;
   max-width: 960px;
   padding: 22px clamp(12px, 3%, 28px) 12px;
-  background: var(--app-bg);
+  background: var(--workspace-canvas, var(--app-bg));
 
   .site-header { flex: none; margin-bottom: 10px; }
   .history-list {

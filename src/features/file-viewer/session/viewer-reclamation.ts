@@ -39,7 +39,7 @@ export class ViewerReclamation {
         lastAccessOrder: this.access.get(tab.id),
         libraryId: tab.libraryId,
         tabId: tab.id,
-        viewerKind: tab.fileType,
+        viewerKind: current?.libraryId === tab.libraryId ? current.viewerKind : tab.fileType,
         viewerId: current?.libraryId === tab.libraryId ? current.viewerId : tab.viewerId,
       };
     });

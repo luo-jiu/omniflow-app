@@ -1,7 +1,7 @@
 import styled from 'styled-components';
 import { floatingAudioDockButtonStyles, floatingViewerDockSurfaceStyles } from '@/components/ui/floating-viewer-dock-styles';
 import { stripedListFillerStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
-import { buttonStyles, interactiveItemStyles } from '@/components/ui/theme-foundation-styles';
+import { buttonStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from './audio-dock-progress-geometry';
 import { audioThemeStyles } from './audio-theme-styles';
@@ -23,7 +23,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
   .archive-main {
     ${stripedListStyles}
-    --song-columns: 34px 44px minmax(0, 1.4fr) minmax(0, 0.8fr) 30px 64px;
+    --song-columns: 34px 44px minmax(0, 1.4fr) minmax(0, 0.8fr) 64px;
     --song-gap: 12px;
     --striped-list-end-padding: 92px;
     display: flex;
@@ -39,7 +39,7 @@ export const UnifiedAudioViewerWrapper = styled.div`
   }
 
   &[data-viewer-mode='archive'] .archive-main {
-    --song-columns: 34px 44px minmax(0, 1.4fr) 36px minmax(0, 0.8fr) 30px 64px;
+    --song-columns: 34px 44px minmax(0, 1.4fr) 36px minmax(0, 0.8fr) 64px;
   }
 
   .archive-header {
@@ -365,31 +365,6 @@ export const UnifiedAudioViewerWrapper = styled.div`
   .song-duration {
     text-align: center;
     font-variant-numeric: tabular-nums;
-  }
-
-  .row-icon-button {
-    ${interactiveItemStyles}
-    width: 28px;
-    height: 28px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 0;
-    border-radius: var(--app-radius-medium);
-    color: var(--semi-color-text-2);
-    background: transparent;
-    cursor: pointer;
-    opacity: 0;
-  }
-
-  .song-row:hover .row-icon-button,
-  .row-icon-button:focus-visible,
-  .song-row.is-playing .row-icon-button {
-    opacity: 1;
-  }
-
-  .row-icon-button:hover {
-    color: var(--app-text);
   }
 
   .audio-player-bar {
@@ -751,12 +726,12 @@ export const UnifiedAudioViewerWrapper = styled.div`
 
   @container audio-viewer (max-width: 760px) {
     .archive-main {
-      --song-columns: 28px 40px minmax(0, 1fr) 28px 54px;
+      --song-columns: 28px 40px minmax(0, 1fr) 54px;
       --song-gap: 8px;
     }
 
     &[data-viewer-mode='archive'] .archive-main {
-      --song-columns: 28px 40px minmax(0, 1fr) 36px 28px 54px;
+      --song-columns: 28px 40px minmax(0, 1fr) 36px 54px;
     }
 
     .song-album,

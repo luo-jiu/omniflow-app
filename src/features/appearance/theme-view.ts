@@ -4,7 +4,7 @@ import type { ResolvedThemeMode, ThemeMode } from '@/contexts/theme.context';
 import type { ThemeSnapshot } from './theme-state';
 import { toSemiThemeVariables } from './theme-adapters';
 import { toAgentSyntaxThemeVariables } from './agent-syntax-theme';
-import { backdropVariables, isBackdropColors, normalizeBackdrop, resolveBackdrop, type BackdropColors } from '../../shells/immersive/backdrop';
+import { backdropVariables, isBackdropColors, normalizeBackdrop, resolveBackdrop, type BackdropColors } from '../../shells/backdrop';
 import { DEFAULT_SHELL_ID, resolveShellId, workspaceShell, type ShellId } from '../../shells/registry';
 
 export interface ThemeView {

@@ -14,7 +14,10 @@ vi.mock('@/features/file-viewer/services/floating-video.service', () => ({ float
 vi.mock('@/features/workspace-resource-release', () => ({ isDisposingLibraryWorkspace: () => false }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => 'user:900001', disposeViewerSessionOnClose: vi.fn() }));
 vi.mock('@/features/file-viewer/session/viewer-session-cold-store', () => ({ viewerSessionColdStore: { readSnapshot: async () => null, writeSnapshot: async (value: unknown) => value, deleteResources: async () => undefined, deleteLibrary: async () => undefined, deleteNodes: async () => undefined } }));
-vi.mock('@/features/file-viewer/components/text-viewer', () => ({ default: () => <div data-testid="core-view">Core text</div> }));
+vi.mock('@/features/file-viewer/components/text-viewer', () => ({ default: () => <><div data-testid="core-view">Core text</div><CsvViewModes /></> }));
+vi.mock('@/features/file-viewer/components/spreadsheet-viewer', () => ({
+  default: ({ format }: { format: string }) => <div data-testid="sheet-view" data-format={format}><CsvViewModes /></div>,
+}));
 vi.mock('@/features/file-viewer/components/image-viewer', () => ({ default: () => null }));
 vi.mock('@/features/file-viewer/components/video-viewer', () => ({ default: () => null }));
 vi.mock('@/features/file-viewer/components/comic-viewer', () => ({ default: (props: { active: boolean }) => <div data-testid="comic-view" data-active={props.active}><ViewerOptionsButton /></div> }));
@@ -38,6 +41,7 @@ import { viewerSessionRuntime } from '../session/viewer-session-runtime';
 import type { FileDispatcherProps } from './viewer.types';
 import { disposeViewerSessionOnClose } from '../session';
 import ViewerOptionsButton from '../components/ViewerOptionsButton';
+import { CsvViewModes } from '../components/CsvViewModes';
 
 let owner: NonNullable<React.ContextType<typeof FileViewerContext>>;
 let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -54,7 +58,7 @@ function ReadingViewer(props: FileDispatcherProps) {
   useViewerSession({ accountScope: props.accountScope, libraryId: props.libraryId, nodeId: props.nodeId, viewerKind: 'text', tabId: props.tabId, active: true, adapter, schemaVersion: 1, contentRevision: 'fixture:v1', reloadToken: props.reloadToken ?? 0 });
   return <button data-testid="position" onClick={() => setPosition(5)}>{position}</button>;
 }
-function select(id: string) { renderer!.root.findByProps({ 'aria-label': '查看器打开方式' }).props.onChange({ target: { value: id } }); }
+function select(id: string) { renderer!.root.findByType('select').props.onChange({ target: { value: id } }); }
 afterEach(() => { act(() => renderer?.unmount()); disposers.splice(0).forEach(dispose => dispose()); viewerSessionRuntime.dispose(); renderer = undefined; });
 
 it('keeps the editor surface and header fade while a Markdown tab and its module load', async () => {
@@ -126,6 +130,52 @@ it('falls back after a contributed view throws without erasing the requested id'
   } finally { consoleError.mockRestore(); }
 });
 
+it('opens CSV as a table, switches to source and back, and keeps plugins in viewer settings', async () => {
+  disposers.push(viewerRegistry.registerBatch('example', [
+    { id: 'example.csv', title: 'CSV plugin', fileTypes: ['text'], extensions: ['csv'], View: () => <div>CSV plugin</div> },
+  ]));
+  await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={900007}><Probe /></FileViewerProvider>); });
+  await act(async () => owner.setFileUrl('https://fixture.invalid/source', 'sample.CSV', 'text', 900099));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const root = renderer!.root;
+  const click = (text: string) => act(async () => {
+    root.findAllByType('button').find(button => button.children.includes(text))!.props.onClick();
+  });
+  expect(root.findByProps({ 'data-testid': 'sheet-view' }).props['data-format']).toBe('csv');
+  expect(root.findAllByProps({ className: 'viewer-selector' })).toHaveLength(0);
+  await click('文本');
+  expect(root.findByProps({ 'data-testid': 'core-view' })).toBeDefined();
+  await click('表格');
+  expect(owner.tabs[0]).toMatchObject({ fileType: 'text', viewerId: 'omniflow.viewer.spreadsheet', viewerGeneration: 2 });
+  act(() => root.findByProps({ 'aria-label': '查看器设置' }).props.onClick());
+  act(() => select('example.csv'));
+  await click('应用');
+  expect(owner.tabs[0].viewerId).toBe('example.csv');
+  act(() => disposers[0]());
+  expect(owner.tabs[0].viewerId).toBe('example.csv');
+  expect(root.findByProps({ 'data-testid': 'sheet-view' }).props['data-format']).toBe('csv');
+  expect(root.findByProps({ 'aria-label': '查看器设置（已回退到内置查看器）' })).toBeDefined();
+  act(() => owner.closeTab('node:900099'));
+  expect(disposeViewerSessionOnClose).toHaveBeenCalledWith(expect.objectContaining({ viewerKind: 'spreadsheet', nodeId: 900099 }));
+});
+
+it('honors an existing CSV text default without changing it when switching once to the grid', async () => {
+  const store = new Map([['omniflow:viewer-associations:v1:user:900001:900007', '{"text:csv":"omniflow.viewer.text"}']]);
+  vi.stubGlobal('window', {});
+  vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null });
+  try {
+    await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={900007}><Probe /></FileViewerProvider>); });
+    await act(async () => owner.setFileUrl('https://fixture.invalid/one', 'one.csv', 'text', 900100));
+    expect(owner.tabs[0].viewerId).toBe('omniflow.viewer.text');
+    await act(async () => owner.selectViewer('node:900100', 'omniflow.viewer.spreadsheet'));
+    expect(owner.tabs[0].viewerId).toBe('omniflow.viewer.spreadsheet');
+    await act(async () => owner.setFileUrl('https://fixture.invalid/two', 'two.CSV', 'text', 900101));
+    expect(owner.tabs.find(tab => tab.id === 'node:900101')?.viewerId).toBe('omniflow.viewer.text');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('switches two matching viewers in one tab, isolates reading state and falls back without losing intent', async () => {
   disposers.push(viewerRegistry.registerBatch('example', [
     { id: 'example.a', title: 'A', fileTypes: ['text'], View: ReadingViewer },
@@ -133,7 +183,7 @@ it('switches two matching viewers in one tab, isolates reading state and falls b
   ]));
   viewerSessionRuntime.start();
   await act(async () => { renderer = TestRenderer.create(<FileViewerProvider libraryId={900007}><Probe /></FileViewerProvider>); });
-  await act(async () => owner.setFileUrl('https://fixture.invalid/sample.csv', 'sample.csv', 'text', 900099));
+  await act(async () => owner.setFileUrl('https://fixture.invalid/sample.txt', 'sample.txt', 'text', 900099));
   expect(renderer!.root.findAllByProps({ 'data-testid': 'core-view' })).toHaveLength(1);
   await act(async () => select('example.a'));
   expect(renderer!.root.findAllByProps({ 'data-text-viewer': true })).toHaveLength(0);
@@ -227,7 +277,7 @@ it('isolates local grants from plugins, revokes stale opens and reloads, and pag
     expect(fetchRange.mock.calls[0][1].signal?.aborted).toBe(true);
     await act(async () => renderer!.update(<FileDispatcher {...props} reloadToken={2} />));
     await act(async () => { await vi.dynamicImportSettled(); });
-    expect(renderer!.root.findByProps({ 'data-testid': 'core-view' })).toBeDefined();
+    expect(renderer!.root.findByProps({ 'data-testid': 'sheet-view' }).props['data-format']).toBe('csv');
     expect(fetchRange.mock.calls[1][1].signal?.aborted).toBe(true);
     expect(plugin).not.toHaveBeenCalled();
     expect(renderer!.root.findAllByType('a')).toHaveLength(0);

@@ -65,14 +65,17 @@ describe('directory menu presentation', () => {
     ]);
     expect(resolveDirectoryMenuAction(items, 'close-other-tabs')).toBe('close-other-tabs');
     expect(resolveDirectoryMenuAction(items, 'props')).toBe('omniflow.node.props');
-    expect(items.every(item => !('actionIcon' in item))).toBe(true);
+    expect(items.map(item => 'actionIcon' in item ? item.actionIcon : null)).toEqual([
+      'refresh', null, 'close-tab', 'close-other-tabs', 'close-all-tabs', null,
+      'props', 'download', 'open-in-browser', 'open-media-tool',
+    ]);
   });
 
   it('offers refresh for local files and focused split files without requiring a directory node', () => {
     const tabMenu = { hasTarget: true, hasOtherTabs: true, canRefresh: true };
     for (const splitState of ['single', 'pending', 'paired'] as const) {
       const items = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { ...tabMenu, splitState } }, 'en-US');
-      expect(items[0]).toMatchObject({ key: 'refresh-tab', action: 'refresh-tab', label: 'Refresh' });
+      expect(items[0]).toMatchObject({ key: 'refresh-tab', action: 'refresh-tab', actionIcon: 'refresh', label: 'Refresh' });
       expect(resolveDirectoryMenuAction(items, 'refresh-tab')).toBe('refresh-tab');
     }
     expect(isAllowedWorkspaceTabAction('refresh-tab', { ...tabMenu, hasTarget: false })).toBe(false);
@@ -84,12 +87,14 @@ describe('directory menu presentation', () => {
       node: null, isFolder: false, tabMenu: { hasTarget: false, hasOtherTabs: true },
     });
     expect(blank.map(item => item.key)).toEqual(['open-local-files', 'tab-primary-divider', 'close-all-tabs']);
+    expect(blank[0]).toMatchObject({ actionIcon: 'open-raw-folder' });
     expect(resolveDirectoryMenuAction(blank, 'open-local-files')).toBe('open-local-files');
 
     const local = buildDirectoryMenuItems({
       node: null, isFolder: false, tabMenu: { hasTarget: true, hasOtherTabs: false },
     });
     expect(local.map(item => item.key)).toEqual(['close-tab', 'close-other-tabs', 'close-all-tabs']);
+    expect(local[1]).toMatchObject({ actionIcon: 'close-other-tabs', disabled: true });
     expect(resolveDirectoryMenuAction(local, 'open-local-files')).toBeUndefined();
     expect(resolveDirectoryMenuAction(local, 'close-other-tabs')).toBeUndefined();
   });
@@ -99,7 +104,10 @@ describe('directory menu presentation', () => {
   ] as const)('exposes actions for the %s split state', (splitState, actions) => {
     const items = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { hasTarget: true, hasOtherTabs: false, splitState } });
     expect(items.map(item => item.key)).toEqual([...actions, 'tab-primary-divider', 'close-tab', 'close-other-tabs', 'close-all-tabs']);
-    for (const action of actions) expect(resolveDirectoryMenuAction(items, action)).toBe(action);
+    for (const [index, action] of actions.entries()) {
+      expect(items[index]).toMatchObject({ actionIcon: action });
+      expect(resolveDirectoryMenuAction(items, action)).toBe(action);
+    }
     const blank = buildDirectoryMenuItems({ node: null, isFolder: false, tabMenu: { hasTarget: false, hasOtherTabs: true, splitState } });
     expect(blank.map(item => item.key)).toEqual(['open-local-files', 'tab-primary-divider', 'close-all-tabs']);
   });

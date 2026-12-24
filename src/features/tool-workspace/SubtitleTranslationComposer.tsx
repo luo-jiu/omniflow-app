@@ -18,7 +18,7 @@ const ComposerShell = styled.section`
   padding: 9px 10px 8px;
   border: 1px solid var(--app-border-strong);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--app-bg-elevated) 96%, transparent);
+  background: var(--tool-panel, color-mix(in srgb, var(--app-bg-elevated) 96%, transparent));
   box-shadow: 0 8px 24px color-mix(in srgb, #000 13%, transparent);
 
   .composer-prompt.semi-input-textarea-wrapper {

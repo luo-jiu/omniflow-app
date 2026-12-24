@@ -1,0 +1,61 @@
+body[data-shell="omniflow.immersive"] {
+  [data-shell-part="content"] {
+    --browser-chrome: color-mix(in srgb, var(--shell-glint) 75%, var(--shell-panel));
+    --browser-panel-radius: 14px;
+  }
+
+  /* Leave room for the panel's top-left corner when the detached window
+     has no caption buttons on the left. */
+  html:is([data-window-fullscreen="true"], [data-platform="windows"], [data-platform="linux"]) & [data-workspace-window] .browser-tabs-list {
+    margin-inline-start: var(--browser-panel-radius);
+  }
+
+  .browser-tabs-list {
+    .browser-tab-btn {
+      border-radius: 8px;
+      &:not(.active) { background: color-mix(in srgb, var(--app-text) 5%, transparent); }
+    }
+
+    /* The sticky add button can cover a scrolled tab. Keep its backing legible. */
+    .browser-tabs-add {
+      background: var(--shell-panel);
+    }
+
+    .browser-tabs-add:hover,
+    .browser-tab-btn:not(.active):hover {
+      background: color-mix(in srgb, var(--app-text) 10%, transparent);
+    }
+  }
+
+  .primary-content-toolbar:not(:has(~ [data-shell-part="browser-navigation"])) .browser-tab-btn.active {
+    background: color-mix(in srgb, var(--app-accent) 8%, var(--shell-glint));
+    box-shadow: inset 0 0 0 1px var(--shell-rim);
+  }
+
+  [data-shell-part="browser-navigation"] {
+    --browser-bookmark-border: none;
+    margin: 0 var(--shell-toolbar-inset) var(--shell-toolbar-inset);
+    border-radius: var(--browser-panel-radius);
+    box-shadow: 0 10px 30px -15px var(--shell-shadow);
+
+    .toolbar-browser-input {
+      background: var(--form-fill, var(--shell-glint));
+    }
+  }
+
+  .embedded-browser-empty-search {
+    background: var(--shell-panel);
+    border-color: var(--shell-rim);
+    box-shadow: 0 10px 30px -15px var(--shell-shadow);
+
+    &:focus-within {
+      border-color: var(--form-focus, var(--app-focus-border));
+      box-shadow: 0 10px 30px -10px var(--shell-shadow);
+    }
+
+    .embedded-browser-empty-submit:not(:hover, :focus-visible) {
+      background: color-mix(in srgb, var(--app-accent) 12%, transparent);
+      color: var(--workspace-nav-accent, var(--app-nav-active));
+    }
+  }
+}

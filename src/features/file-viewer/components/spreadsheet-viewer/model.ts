@@ -2,6 +2,8 @@ import type { SheetStyle } from './formats';
 
 export const MAX_COLS = 16_384;
 export const MAX_ROWS = 1_048_576;
+export const MAX_SHEET_CELLS = 1_000_000;
+export const MAX_SHEET_TEXT_LENGTH = 32 * 1024 * 1024;
 
 export interface Point { row: number; col: number }
 export interface Merge extends Point { bottom: number; right: number }
@@ -27,7 +29,7 @@ export interface BookInfo {
   active: number;
 }
 
-export type SpreadsheetRequest = { bytes: Uint8Array | string } | { index: number };
+export type SpreadsheetRequest = { bytes: Uint8Array | string; format: 'xlsx' | 'csv' } | { index: number };
 export type SpreadsheetReply = { book: BookInfo } | { index: number; sheet: Sheet } | { index?: number; error: 'invalid' | 'large' };
 
 export function cellKey(row: number, col: number) {

@@ -46,6 +46,12 @@ const TAB_LABELS: Record<WorkspaceTabMenuAction, MessageKey> = {
   'close-all-tabs': 'files.tab.closeAll',
 };
 
+function tabActionIcon(action: WorkspaceTabMenuAction): DirectoryMenuActionIcon {
+  if (action === 'open-local-files') return 'open-raw-folder';
+  if (action === 'refresh-tab') return 'refresh';
+  return action;
+}
+
 export function isAllowedWorkspaceTabAction(action: string, menu: WorkspaceTabMenu): action is WorkspaceTabMenuAction {
   if (action === 'open-local-files') return !menu.hasTarget;
   if (action === 'refresh-tab') return menu.hasTarget && !!menu.canRefresh;
@@ -97,22 +103,26 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
     .filter(command => command.key !== 'new-label' || canCreateFileLabel)
     .map(command => ({
       key: command.key, label: t(command.titleKey), danger: command.danger, action: command.id,
-      ...(tabMenu ? {} : { actionIcon: command.key }),
+      actionIcon: command.key,
     }));
 
   if (tabMenu) {
+    const tabItem = (action: WorkspaceTabMenuAction) => ({
+      key: action,
+      action,
+      actionIcon: tabActionIcon(action),
+      label: t(action === 'unsplit-tab' && tabMenu.splitState === 'pending' ? 'files.tab.cancelSplit' : TAB_LABELS[action]),
+    });
     const closeActions: WorkspaceTabMenuAction[] = tabMenu.hasTarget
       ? ['close-tab', 'close-other-tabs', 'close-all-tabs']
       : ['close-all-tabs'];
     const primaryActions: WorkspaceTabMenuAction[] = ['open-local-files', 'refresh-tab', 'split-tab', 'swap-split', 'unsplit-tab'];
-    const primaryItems = primaryActions.filter(action => isAllowedWorkspaceTabAction(action, tabMenu)).map(action => ({
-      key: action, label: t(action === 'unsplit-tab' && tabMenu.splitState === 'pending' ? 'files.tab.cancelSplit' : TAB_LABELS[action]), action,
-    }));
+    const primaryItems = primaryActions.filter(action => isAllowedWorkspaceTabAction(action, tabMenu)).map(tabItem);
     const tabItems: DirectoryMenuItem[] = [
       ...primaryItems,
       ...(primaryItems.length ? [{ type: 'divider' as const, key: 'tab-primary-divider' }] : []),
       ...closeActions.map(action => ({
-        key: action, label: t(TAB_LABELS[action]), action, disabled: !isAllowedWorkspaceTabAction(action, tabMenu),
+        ...tabItem(action), disabled: !isAllowedWorkspaceTabAction(action, tabMenu),
       })),
     ];
     if (!node || !tabMenu.hasTarget) return tabItems;

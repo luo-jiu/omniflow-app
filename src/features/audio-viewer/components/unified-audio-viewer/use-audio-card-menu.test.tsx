@@ -63,7 +63,7 @@ function mountMenu(fileLabelPicker?: WorkspaceFileLabelPicker) {
   return {
     get fallback() { return menu.fallback; },
     onPlaybackChange,
-    open: (trigger = event) => act(() => menu.open(trigger, card)),
+    open: () => act(() => menu.open(event, card)),
     setPlaying: (next: boolean) => { playing = next; },
     setLocale: (next: AppLocale) => act(() => { locale = next; view.update(render()); }),
     deactivate: () => act(() => view.update(render(false))),
@@ -201,7 +201,7 @@ describe('music row context menu', () => {
     menu.unmount();
   });
 
-  it('anchors More at its button and applies native palette colors to the song row', async () => {
+  it('opens at the pointer and applies native palette colors to the song row', async () => {
     const togglePreset = vi.fn();
     const menu = mountMenu({
       libraryId: 3,
@@ -210,14 +210,10 @@ describe('music row context menu', () => {
       togglePreset,
     });
     const session = nextNativeSelection();
-    menu.open({
-      ...event,
-      type: 'click',
-      currentTarget: { getBoundingClientRect: () => ({ left: 62, bottom: 86 }) },
-    } as unknown as React.MouseEvent);
+    menu.open();
     expect(mocks.openNativeMenu).toHaveBeenCalledWith(expect.objectContaining({
-      x: 62,
-      y: 86,
+      x: event.clientX,
+      y: event.clientY,
       items: expect.arrayContaining([
         { key: 'quick-file-label-colors', type: 'file-label-palette', checkedPresets: ['red'] },
       ]),

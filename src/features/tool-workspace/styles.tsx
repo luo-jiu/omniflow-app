@@ -6,7 +6,6 @@ import {
   focusVisibleStyles,
   interactiveItemStyles,
   selectedItemStyles,
-  surfaceStyles,
   textToneStyles,
 } from '@/components/ui/theme-foundation-styles';
 import { getToolNavCollapseButtonLeft } from './tool-workspace.layout';
@@ -79,7 +78,7 @@ export const ToolNav = styled.aside`
     height: 32px;
     border-radius: 8px;
     border: 1px solid var(--app-border);
-    ${surfaceStyles('elevated')}
+    background-color: var(--tool-card-bg, var(--app-bg-elevated));
     ${interactiveItemStyles}
     overflow: hidden;
   }
@@ -427,7 +426,7 @@ export const MediaActionBar = styled.div`
 export const Panel = styled.section`
   border: 1px solid var(--app-border);
   border-radius: 8px;
-  ${surfaceStyles('elevated')}
+  background-color: var(--tool-panel, var(--app-bg-elevated));
   padding: 12px;
 
   .panel-title {

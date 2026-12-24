@@ -7,7 +7,6 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button, Spin } from '@douyinfe/semi-ui';
 import {
-  IconMore,
   IconMusic,
   IconPause,
   IconPlay,
@@ -16,6 +15,7 @@ import {
 import OutlineIcon, { type OutlineIconName } from '@/components/ui/outline-icon';
 import { WorkspaceToolbarSearch } from '@/components/ui/workspace-toolbar-search';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
+import { AppearanceControlContext } from '@/features/appearance/appearance.context';
 import { useI18n } from '@/shared/i18n/react';
 import {
   batchGetFileLinks,
@@ -182,6 +182,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
   const singleFolderMode = viewerMode === 'folder';
   const bareAudioMode = viewerMode === 'bare';
   const { archiveViewToolbarHost, workspaceBackdropHost, setWorkspaceBackground, playbackMeterRef } = useLibraryWorkspaceControls();
+  const followCover = React.useContext(AppearanceControlContext)?.selection.immersiveBackdrop?.followCover ?? true;
   const audioOwnerKey = useMemo(() => {
     if (!folderNodeId) return null;
     if (bareAudioMode) return `audio:node:${folderNodeId}`;
@@ -1121,6 +1122,8 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     </div>
   );
   const toolbar = themePicker || archiveSearch;
+  // Classic windows can accept cover colors without moving artwork or hiding chrome.
+  const paintWindow = active && expanded ? setWorkspaceBackground : undefined;
   const backdropHost = active && expanded ? workspaceBackdropHost ?? null : null;
   const playing = isCurrentAudioSource && playerState.isPlaying;
   const moving = canAnimate && playing;
@@ -1131,10 +1134,10 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
     </AudioLighting>
   ), [theme, moving, palette]);
   useLayoutEffect(() => {
-    if (!backdropHost || !setWorkspaceBackground) return;
-    setWorkspaceBackground(lighting);
-    return () => setWorkspaceBackground(null);
-  }, [backdropHost, setWorkspaceBackground, lighting]);
+    if (!paintWindow || !followCover) return;
+    paintWindow(lighting);
+    return () => paintWindow(null);
+  }, [paintWindow, followCover, lighting]);
   const idle = useWorkspaceIdle(backdropHost, playing && seekingTime === null && !fallbackCardMenu);
   const meterRef = backdropHost && moving && !idle ? playbackMeterRef : undefined;
   const spectrum = expanded && (theme !== 'lyrics' || meterRef) && (
@@ -1182,7 +1185,7 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
       data-workspace-idle={idle || undefined}
       style={palette}
     >
-      {(!backdropHost || !setWorkspaceBackground) && lighting}
+      {followCover && !paintWindow && lighting}
       {floatingDisc && <div className="audio-artwork-space">{artwork}</div>}
     </AudioBackdrop>
   );
@@ -1296,7 +1299,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
             </span>
             {archiveMode && <span />}
             <span className="song-header-album">专辑</span>
-            <span />
             <span className="song-header-duration">时长</span>
           </div>
         )}
@@ -1363,15 +1365,6 @@ const UnifiedAudioViewer: React.FC<UnifiedAudioViewerProps> = ({
                       </div>
                     )}
                     <span className="song-album" title={card.album ?? title}>{card.album ?? title}</span>
-                    <button
-                      type="button"
-                      className="row-icon-button"
-                      title={t('media.menu.more')}
-                      aria-label={t('media.menu.moreFor', { title: card.title })}
-                      onClick={(event) => openCardContextMenu(event, card)}
-                    >
-                      <IconMore />
-                    </button>
                     <span className="song-duration">{formatAudioDuration(card.durationSeconds)}</span>
                   </article>
                 );

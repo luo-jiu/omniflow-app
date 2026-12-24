@@ -18,11 +18,12 @@ export const stripedListPageHeaderStyles = css`
 export const stripedListPanelTableStyles = css`
   ${stripedListStyles}
   ${workspaceToolbarSurfaceStyles}
-  --striped-list-surface: var(--app-panel);
+  /* The panel already paints the base. Only layer the row tint over it. */
+  --striped-list-surface: transparent;
   overflow: auto;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-medium);
-  background: var(--striped-list-surface);
+  background: var(--striped-list-panel, var(--app-panel));
 
   > table {
     width: 100%;
@@ -34,7 +35,7 @@ export const stripedListPanelTableStyles = css`
     height: 36px;
     box-sizing: border-box;
     line-height: 16px;
-    background: var(--app-workspace-toolbar-bg);
+    background: var(--striped-list-heading, var(--app-workspace-toolbar-bg));
   }
   /* Native tables paint cell backgrounds individually. Round only the two outside ends. */
   > table > tbody > tr:nth-child(even) > * { background-color: var(--striped-list-stripe); }

@@ -4,7 +4,7 @@ import { pluginViewerApi } from '@/service/plugins/plugin-viewer.api';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { toPluginThemeSnapshot } from '@/features/appearance/plugin-theme';
 import { useViewerSession } from '../../session/useViewerSession';
-import { builtInViewerId } from '@/shared/viewer-contribution-id';
+import { defaultViewerId } from '../../contributions/viewer-registry';
 import type { FileDispatcherProps } from '../../contributions/viewer.types';
 import type { PluginViewerSnapshot } from '@/shared/plugin-viewer';
 export function PluginViewer(props: FileDispatcherProps) {
@@ -82,7 +82,7 @@ export function PluginViewer(props: FileDispatcherProps) {
       <span>插件只读查看器 · {directory ? '当前目录直属图片' : '仅当前文件'}</span>
       <button onClick={() => setGrantScope(granted ? null : scopeKey)}>{granted ? '撤销读取授权' : directory ? '允许读取此目录图片' : '允许读取此文件'}</button>
       {granted && <button onClick={() => setRetry(value => value + 1)}>重新加载</button>}
-      <button onClick={() => props.onSelectViewer?.(builtInViewerId(props.fileType ?? 'other'))}>切回内置查看器</button>
+      <button onClick={() => props.onSelectViewer?.(defaultViewerId(props))}>切回内置查看器</button>
       <span role="status">{granted ? status : '授权后才能读取正文。'}</span>
     </div>
     <div ref={container} style={{ flex: 1, minHeight: 0 }} />

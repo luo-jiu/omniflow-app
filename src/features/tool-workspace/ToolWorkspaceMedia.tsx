@@ -119,7 +119,7 @@ const FormatSettings = styled.div`
     padding: 5px 8px;
     border: 1px solid var(--app-border);
     border-radius: var(--app-radius-medium);
-    background: var(--app-bg);
+    background: var(--form-fill, var(--app-bg));
     color: var(--app-text);
     font: inherit;
     font-size: 13px;

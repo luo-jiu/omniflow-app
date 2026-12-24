@@ -70,8 +70,6 @@
   "media.playback.pauseFailed": "暂停音频失败",
   "media.menu.open": "打开",
   "media.menu.locate": "在目录树中定位",
-  "media.menu.more": "更多",
-  "media.menu.moreFor": "更多 · {title}",
   "media.menu.audioActions": "音频卡片操作",
   "media.menu.asmrActions": "ASMR 列表操作",
   "media.download.fileLinkMissing": "无法获取文件访问地址",

@@ -3,6 +3,15 @@ import { type Merge, type Point, type Sheet } from './model';
 export const headerHeight = 28;
 export const rowHeaderWidth = 58;
 
+export interface RenderBand {
+  start: number;
+  end: number;
+  length: number;
+  minOffset: number;
+  maxOffset: number;
+  indices: number[];
+}
+
 function makeAxis(count: number, sizes: Map<number, number>, fallback: number) {
   // Prefix sums let sparse sheets jump straight to the viewport, including after hidden rows.
   const offsets = new Uint32Array(count + 1);
@@ -22,7 +31,28 @@ function makeAxis(count: number, sizes: Map<number, number>, fallback: number) {
     for (let i = lo; i < count && offsets[i] < start + length; i = next(i + 1)) visible.push(i);
     return visible;
   }
-  return { offsets, size: offsets[count], range, count, next };
+  // Reuse the band until half of the buffer is spent. Keep the remaining
+  // half for frames where native scrolling gets ahead of the next commit.
+  function renderBand(offset: number, length: number, previous?: RenderBand): RenderBand {
+    const current = previous?.length === length ? previous : undefined;
+    if (current && offset >= current.minOffset && offset <= current.maxOffset) return current;
+    // Cap extra work at 8 default rows / 2 columns behind and 20 / 5 ahead.
+    const margin = Math.min(224, Math.ceil(length / 3));
+    const ahead = Math.min(560, length);
+    const from = Math.max(0, offset - (current && offset < current.minOffset ? ahead : margin));
+    const to = offset + length + (current && offset > current.maxOffset ? ahead : margin);
+    const indices = length > 0 ? range(from, to - from) : [];
+    // Anchor to whole cells, including partially visible rows at either edge.
+    const start = indices.length ? offsets[indices[0]] : 0;
+    const end = indices.length ? offsets[indices[indices.length - 1] + 1] : 0;
+    const guard = Math.floor(margin / 2);
+    return {
+      start, end, length, indices,
+      minOffset: start === 0 ? 0 : start + guard,
+      maxOffset: Math.max(0, end - length - (end === offsets[count] ? 0 : guard)),
+    };
+  }
+  return { offsets, size: offsets[count], range, renderBand, count, next };
 }
 
 export function sheetAxes(sheet: Sheet) {

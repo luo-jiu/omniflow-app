@@ -189,7 +189,7 @@ it('expands folders and archives in the recent tree without treating children as
   const tree = view.root.findByType('ul');
   expect(tree.props).toMatchObject({ role: 'tree', 'aria-multiselectable': true });
   const row = (key: string) => tree.find(item => item.type === 'li' && item.props['data-result-key'] === key);
-  const toggle = (key: string) => row(key).findByProps({ className: 'file-label-disclosure' }).props.onClick({ detail: 1 });
+  const toggle = (key: string, detail = 1) => row(key).findByProps({ className: 'file-label-disclosure' }).props.onClick({ detail });
   const open = (key: string) => row(key).findByProps({ className: 'result-open' }).props.onDoubleClick();
   expect(queryFileLabelChildren).not.toHaveBeenCalled();
   expect(row('9').props).toMatchObject({ role: 'treeitem', 'aria-level': 1, 'aria-expanded': false });
@@ -211,6 +211,12 @@ it('expands folders and archives in the recent tree without treating children as
   expect(queryFileLabelChildren).toHaveBeenCalledTimes(2);
   expect(row('12/18').props['aria-level']).toBe(2);
   expect(row('12').props['aria-expanded']).toBe(true);
+  act(() => toggle('12', 2));
+  expect(row('12').props['aria-expanded']).toBe(false);
+  act(() => toggle('12', 3));
+  expect(row('12').props['aria-expanded']).toBe(true);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(queryFileLabelChildren).toHaveBeenCalledTimes(2);
   for (const key of ['9', '12', '12/18']) {
     expect(row(key).findByProps({ 'data-folder-tone': 'default' })).toBeTruthy();
     expect(row(key).findByProps({ className: 'file-label-disclosure' })).toBeTruthy();

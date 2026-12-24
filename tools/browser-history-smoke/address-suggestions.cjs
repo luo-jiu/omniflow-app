@@ -63,7 +63,11 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
       const submit = input.form.querySelector('[type=submit]');
       const box = shell.getBoundingClientRect(), row = input.getBoundingClientRect();
       const history = list.getBoundingClientRect(), button = submit.getBoundingClientRect();
+      const home = shell.closest('.embedded-browser-empty');
+      const host = home.parentElement.querySelector('.embedded-browser-host');
       return {
+        homeLayers:[home.parentElement,host,home].map(el=>getComputedStyle(el).backgroundColor),
+        immersive:document.body.dataset.shell==='omniflow.immersive',
         width:box.width, height:row.height, bottom:box.bottom,
         visibleRows:history.height / list.querySelector('[role=option]').getBoundingClientRect().height,
         integrated:shell.contains(list) && getComputedStyle(list).position === 'static' &&
@@ -73,6 +77,7 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
         name:submit.getAttribute('aria-label'), title:submit.title,
       };
     })()`);
+    if (shape.immersive) assert.deepEqual(shape.homeLayers, Array(3).fill('rgba(0, 0, 0, 0)'));
     assert.ok(shape.integrated && shape.buttonInside, JSON.stringify(shape));
     assert.ok(Number.isInteger(shape.visibleRows) && shape.visibleRows > 0, JSON.stringify(shape));
     assert.equal(shape.name, phase === 'address-en' ? 'Search or open URL' : '搜索或打开网址');
@@ -402,7 +407,7 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
     const tab=document.querySelector('.browser-tab-btn.active');
     const other=document.querySelector('.browser-tab-btn:not(.active)');
     const add=document.querySelector('.browser-tabs-add');
-    const navigation=document.querySelector('.browser-url-toolbar');
+    const navigation=document.querySelector('[data-shell-part="browser-navigation"]');
     const address=navigation.querySelector('.toolbar-browser-input');
     const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
     const describe=el=>{const css=getComputedStyle(el);return {...rect(el),topLeft:css.borderTopLeftRadius,
@@ -410,17 +415,19 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
       border:css.borderColor,borderWidth:css.borderTopWidth,fill:css.backgroundColor}};
     return {tab:describe(tab),inactive:describe(other),add:describe(add),addName:add.getAttribute('aria-label'),
       rail:rect(tab.parentElement),track:tab.parentElement.offsetHeight-tab.parentElement.clientHeight,
-      navigation:describe(navigation),address:describe(address),
+      shell:document.body.dataset.shell,navigation:describe(navigation),address:describe(address),
       hintWeight:Number(getComputedStyle(address,'::placeholder').fontWeight),
       inputWeight:Number(getComputedStyle(address).fontWeight),
       curves:['::before','::after'].map(side=>getComputedStyle(tab,side).backgroundImage!=='none')};
   })()`);
   assert.notEqual(rail.tab.fill,rail.inactive.fill);
-  assert.equal(rail.tab.fill,rail.navigation.fill);
   assert.notEqual(rail.address.fill,rail.navigation.fill);
   assert.deepEqual([rail.address.height,rail.inactive.height],[32,28]);
   assert.ok(rail.hintWeight>=600 && rail.hintWeight>rail.inputWeight,'only the URL hint is bold');
   assert.ok(Math.abs(rail.tab.width-rail.inactive.width)<1,'tab widths are independent of titles');
+  const immersive = rail.shell === 'omniflow.immersive';
+  const radius = immersive ? '8px' : '10px';
+  assert.equal(rail.tab.fill,rail.navigation.fill);
   assert.equal(rail.tab.height + rail.track,34);
   assert.ok(Math.abs(rail.tab.y+rail.tab.height-rail.navigation.y)<1,'active tab joins navigation');
   assert.deepEqual(rail.curves,[true,true]);
@@ -428,8 +435,9 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
   assert.equal(rail.addName,phase==='address-zh' ? '新建浏览器标签' : 'New browser tab');
   for (const corner of ['topLeft','topRight','bottomRight','bottomLeft']) {
     assert.equal(rail.add[corner],'50%');
-    assert.equal(rail.tab[corner],corner.startsWith('top') ? '10px' : '0px');
-    assert.equal(rail.inactive[corner],'10px');
+    assert.equal(rail.tab[corner],corner.startsWith('top') ? radius : '0px');
+    assert.equal(rail.inactive[corner],radius);
+    assert.equal(rail.navigation[corner],immersive ? '14px' : '0px');
   }
   await overlay.screenshot(phase+'-tabs.png', {
     x:rail.rail.x,y:rail.rail.y,width:Math.min(rail.rail.width,rail.add.x+rail.add.width-rail.rail.x),height:rail.rail.height,
@@ -466,9 +474,12 @@ async function run({ main, origin, phase, directory, js, key, until, nativeClick
       const current=list.querySelector('.browser-tab-btn.active');
       return list.scrollWidth>list.clientWidth && current.getBoundingClientRect().right<=list.querySelector('.browser-tabs-add').getBoundingClientRect().left;
     })()`));
-    assert.ok(await inspect(`Array.from(document.querySelectorAll('.browser-tab-btn')).every(tab=>
-      tab.offsetWidth===20 && tab.getAttribute('aria-label')===tab.title && tab.title &&
-      !tab.querySelector('.browser-tab-title').getClientRects().length && tab.querySelector('.browser-tab-favicon').offsetWidth>0)`));
+    // Web pages use a custom hover card, so only internal tabs have a native title.
+    assert.ok(await inspect(`Array.from(document.querySelectorAll('.browser-tab-btn')).every(tab=>{
+      const title=tab.querySelector('.browser-tab-title');
+      return tab.offsetWidth===20 && title.textContent && tab.getAttribute('aria-label')===title.textContent &&
+        !title.getClientRects().length && tab.querySelector('.browser-tab-favicon').offsetWidth>0;
+    })`),'icon-only tabs retain their full accessible names');
     const last = await activeTab();
     await inspect('document.querySelector(".browser-tab-btn.active").focus()');
     await key(wc,'Tab');
