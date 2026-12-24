@@ -47,11 +47,21 @@ function start(
   stop();
 
   rows = inputRows.map((row) => ({ ...row }));
-  const pendingRows = scope === 'all'
-    ? rows
-    : rows.filter((row) => !String(row.translatedText || '').trim());
+  const firstIndexById = new Map<string, number>();
+  const pendingIndices: number[] = [];
+  rows.forEach((row, index) => {
+    // 恢复的草稿可能有重复 ID，即使首行已有译文也要定位到它。
+    let firstIndex = firstIndexById.get(row.id);
+    if (firstIndex === undefined) {
+      firstIndex = index;
+      firstIndexById.set(row.id, index);
+    }
+    if (scope === 'all' || !String(row.translatedText || '').trim()) {
+      pendingIndices.push(firstIndex);
+    }
+  });
 
-  if (pendingRows.length === 0) {
+  if (pendingIndices.length === 0) {
     return;
   }
 
@@ -59,20 +69,20 @@ function start(
   currentRunId = runId;
   running = true;
   libraryId = targetLibraryId;
-  totalCount = pendingRows.length;
+  totalCount = pendingIndices.length;
   doneCount = 0;
   activeRowId = null;
   const runResults = new Map<string, RowResult>();
   resultsByLibrary.set(targetLibraryId, runResults);
   notify();
 
-  void runLoop(runId, config, pendingRows, serviceProfileId, runResults);
+  void runLoop(runId, config, pendingIndices, serviceProfileId, runResults);
 }
 
 async function runLoop(
   runId: number,
   config: SubtitleTranslationConfig,
-  pendingRows: SubtitleTranslationRow[],
+  pendingIndices: number[],
   serviceProfileId: string,
   runResults: Map<string, RowResult>,
 ) {
@@ -84,16 +94,12 @@ async function runLoop(
     }
     activeRunSessionId = runSessionId;
 
-    for (const row of pendingRows) {
+    for (const rowIndex of pendingIndices) {
       if (runId !== currentRunId) {
         break;
       }
 
-      const rowIndex = rows.findIndex((r) => r.id === row.id);
-      if (rowIndex < 0) {
-        continue;
-      }
-
+      const row = rows[rowIndex];
       activeRowId = row.id;
       notify();
 
@@ -142,7 +148,8 @@ async function runLoop(
   } catch (error: any) {
     if (runId === currentRunId) {
       const message = error?.message || '翻译任务启动失败';
-      pendingRows.forEach((row) => {
+      pendingIndices.forEach((rowIndex) => {
+        const row = rows[rowIndex];
         if (!runResults.has(row.id)) {
           runResults.set(row.id, {
             error: message,

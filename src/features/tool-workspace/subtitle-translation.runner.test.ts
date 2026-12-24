@@ -88,6 +88,70 @@ describe('subtitleTranslationRunner', () => {
     expect(Array.from(subtitleTranslationRunner.drainResults(3).keys())).toEqual(['1', '2']);
   });
 
+  it.each([
+    ['all', [0, 1, 2, 0, 4]],
+    ['untranslated', [1, 0, 4]],
+  ] as const)('%s 按原顺序请求，重复 ID 始终命中首行，后续请求可见此前译文', async (scope, indices) => {
+    const input = [
+      createRow('1', 'existing'), createRow('2', ''), createRow('3', 'keep'),
+      { ...createRow('1', ''), sourceText: 'duplicate' }, createRow('4', '  '),
+    ];
+    const context: string[][] = [];
+    translateSubtitleRow.mockImplementation(async (_config, rows: SubtitleTranslationRow[]) => {
+      context.push(rows.map((row) => row.translatedText));
+      return `result-${context.length}`;
+    });
+
+    subtitleTranslationRunner.start(CONFIG, input, 3, 'profile-id', scope);
+    input.reverse();
+    input[0].id = 'changed';
+    await vi.waitFor(() => expect(subtitleTranslationRunner.getSnapshot().running).toBe(false));
+
+    expect(translateSubtitleRow.mock.calls.map((call) => call[2])).toEqual(indices);
+    const expected = ['existing', '', 'keep', '', '  '];
+    indices.forEach((index, n) => {
+      expect(context[n]).toEqual(expected);
+      expected[index] = `result-${n + 1}`;
+    });
+    expect(subtitleTranslationRunner.getSnapshot().doneCount).toBe(indices.length);
+    const results = subtitleTranslationRunner.drainResults(3);
+    expect(results.get('1')?.translatedText).toBe(expected[0]);
+    expect(results.get('4')?.translatedText).toBe(expected[4]);
+  });
+
+  it('没有待译行时不启动会话', () => {
+    subtitleTranslationRunner.start(CONFIG, [], 3, 'profile-id', 'all');
+    subtitleTranslationRunner.start(CONFIG, [createRow('1', 'existing')], 3, 'profile-id');
+    expect(beginSubtitleTranslationRun).not.toHaveBeenCalled();
+    expect(translateSubtitleRow).not.toHaveBeenCalled();
+  });
+
+  it('会话启动失败只标记待译行', async () => {
+    beginSubtitleTranslationRun.mockRejectedValueOnce(new Error('start failed'));
+    subtitleTranslationRunner.start(CONFIG, [
+      createRow('1', ''), createRow('2', 'existing'), createRow('3', ''),
+    ], 3, 'profile-id');
+
+    await vi.waitFor(() => expect(subtitleTranslationRunner.getSnapshot().running).toBe(false));
+    expect(subtitleTranslationRunner.getSnapshot().doneCount).toBe(2);
+    const failure = { status: 'error', error: 'start failed', translatedText: '' };
+    expect([...subtitleTranslationRunner.drainResults(3)]).toEqual([['1', failure], ['3', failure]]);
+    expect(translateSubtitleRow).not.toHaveBeenCalled();
+    expect(endSubtitleTranslationRun).not.toHaveBeenCalled();
+  });
+
+  it('单行失败后继续请求下一行', async () => {
+    translateSubtitleRow.mockRejectedValueOnce(new Error('row failed'));
+    subtitleTranslationRunner.start(CONFIG, [createRow('1', ''), createRow('2', '')], 3, 'profile-id');
+
+    await vi.waitFor(() => expect(subtitleTranslationRunner.getSnapshot().running).toBe(false));
+    expect(subtitleTranslationRunner.getSnapshot().doneCount).toBe(2);
+    expect([...subtitleTranslationRunner.drainResults(3)]).toEqual([
+      ['1', { status: 'error', error: 'row failed', translatedText: '' }],
+      ['2', { status: 'success', error: '', translatedText: 'translated-2' }],
+    ]);
+  });
+
   it('按资料库隔离任务状态和待消费结果', async () => {
     subtitleTranslationRunner.start(CONFIG, [createRow('1', '')], 3, 'profile-id');
 
@@ -124,22 +188,39 @@ describe('subtitleTranslationRunner', () => {
     }
   });
 
-  it('停止任务时立即释放运行会话', async () => {
+  it.each([3, 4])('停止后在资料库 %i 重启，旧会话立即释放且迟到结果不写回', async (libraryId) => {
     let resolveTranslation!: (value: string) => void;
-    translateSubtitleRow.mockImplementation(() => new Promise<string>((resolve) => {
+    translateSubtitleRow.mockImplementationOnce(() => new Promise<string>((resolve) => {
       resolveTranslation = resolve;
     }));
 
-    subtitleTranslationRunner.start(CONFIG, [createRow('1', '')], 3, 'profile-id');
+    subtitleTranslationRunner.start(CONFIG, [createRow('1', ''), createRow('2', '')], 3, 'profile-id');
     await vi.waitFor(() => expect(translateSubtitleRow).toHaveBeenCalledTimes(1));
 
     subtitleTranslationRunner.stop(4);
     expect(subtitleTranslationRunner.getSnapshot(3).running).toBe(true);
     expect(endSubtitleTranslationRun).not.toHaveBeenCalled();
 
-    subtitleTranslationRunner.stop(3);
+    if (libraryId === 3) {
+      subtitleTranslationRunner.stop(3);
+      expect(endSubtitleTranslationRun).toHaveBeenCalledWith('run-session-id');
+    }
+    beginSubtitleTranslationRun.mockResolvedValueOnce('new-session');
+    subtitleTranslationRunner.start(CONFIG, [
+      createRow('2', 'existing'), createRow('1', ''),
+    ], libraryId, 'new-profile');
     expect(endSubtitleTranslationRun).toHaveBeenCalledWith('run-session-id');
-    resolveTranslation('translated-1');
     await vi.waitFor(() => expect(subtitleTranslationRunner.getSnapshot().running).toBe(false));
+    resolveTranslation('late');
+    await vi.waitFor(() => expect(endSubtitleTranslationRun).toHaveBeenCalledTimes(3));
+
+    expect(translateSubtitleRow.mock.calls.map((call) => call.slice(2))).toEqual([
+      [0, 'profile-id', 'run-session-id'], [1, 'new-profile', 'new-session'],
+    ]);
+    expect(subtitleTranslationRunner.getSnapshot()).toMatchObject({ libraryId, doneCount: 1 });
+    expect(subtitleTranslationRunner.drainResults(libraryId).get('1')?.translatedText).toBe('translated-1');
+    if (libraryId === 4) {
+      expect(subtitleTranslationRunner.drainResults(3).get('1')?.status).toBe('idle');
+    }
   });
 });
