@@ -86,7 +86,8 @@ export async function ipcRequestBinary(path: string, maxBytes: number) {
  */
 export async function ipcRequest<T = any>(path: string, options?: any): Promise<T> {
   // Some routes embed a visited address in the request and can echo it in every response field.
-  const diagnosticPath = options?.privateDiagnosticLabel ?? path;
+  const privateLabel = path === '/v1/auth/login' ? path : options?.privateDiagnosticLabel;
+  const diagnosticPath = privateLabel ?? path;
   try {
     const token = auth.getToken();
     const username = auth.getUsername();
@@ -135,11 +136,11 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
 
     runtimeLogger.debug(
       "📦 IPC Renderer 收到数据:",
-      options?.sensitiveResponse || options?.privateDiagnosticLabel ? '[sensitive response omitted]' : body,
+      options?.sensitiveResponse || privateLabel ? '[sensitive response omitted]' : body,
     );
     return body as T;
   } catch (err) {
-    runtimeLogger.error('❌ IPC Renderer 请求失败:', options?.privateDiagnosticLabel
+    runtimeLogger.error('❌ IPC Renderer 请求失败:', privateLabel
       ? { operation: diagnosticPath, status: err instanceof ApiResponseError ? err.status : undefined }
       : err);
     throw err;

@@ -10,6 +10,7 @@ import { ApiResponseError, readApiErrorDetails } from './api-error';
  * @param options fetch 选项
  */
 export async function apiRequest(path: string, options?: RequestInit) {
+  const isLogin = path === '/v1/auth/login';
   try {
     const token = auth.getToken();
     const headers = new Headers(options?.headers);
@@ -49,10 +50,12 @@ export async function apiRequest(path: string, options?: RequestInit) {
     }
 
     const data = await response.json();
-    runtimeLogger.debug("📦 Direct Renderer 收到数据:", data);
+    runtimeLogger.debug("📦 Direct Renderer 收到数据:", isLogin ? '[sensitive response omitted]' : data);
     return data;
   } catch (err) {
-    runtimeLogger.error('❌ Direct Renderer 请求失败:', err);
+    runtimeLogger.error('❌ Direct Renderer 请求失败:', isLogin
+      ? { operation: path, status: err instanceof ApiResponseError ? err.status : undefined }
+      : err);
     throw err;
   }
 }
