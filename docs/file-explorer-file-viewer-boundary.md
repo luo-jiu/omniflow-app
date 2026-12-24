@@ -200,6 +200,7 @@ DirectoryTree double click
 关键点：
 
 - 文件树负责“把节点变成可打开文件信息”。
+- 打开已有文件只读取资料。文本和「最近打开」始终请求新链接。取链失败时不重试、不开空页，即使旧文本缺少存储对象也不补写空内容。普通打开沿用错误日志，预览和「最近打开」将错误交给仍有效的请求方提示。新建文件的首次初始化和用户主动保存仍由各自入口执行。见[打开回归测试](../src/features/file-explorer/hooks/useRepositoryTree.mutations.test.tsx)。
 - 文件预览负责“把文件信息放进当前预览状态和 tab”。
 - 文件和归档的打开流程在首屏就绪前保留预览区的主题底色。读取完成后显示正文或首屏列表，失败或空内容分别显示对应状态。
 - 文件类型解析当前由 `src/features/file-identity/` 提供统一 resolver，并由 `useRepositoryTree` 在打开链路中调用，不发生在 `FileDispatcher`。

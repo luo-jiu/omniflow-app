@@ -4,7 +4,6 @@ import {
   getChildrenByNodeId,
   getFileLink,
   getLibraryRootNodeId,
-  updateNodeFileContent,
 } from '../services/file.api';
 import { fileCache } from '@/utils/fileCache.ts';
 import { buildFileFullName, buildTreeNodeLabel } from '@/utils/fileTreeSettings';
@@ -1226,18 +1225,8 @@ export function useRepositoryTree(
         try {
           fileUrl = await getFileLink(linkNodeId, selectedLibraryId, 60);
         } catch (error) {
-          if (fileType !== 'text' || isPreviewCurrent) {
-            throw error;
-          }
-          if (!isCurrent()) return;
-          runtimeLogger.warn('文本文件缺少存储对象，尝试初始化为空文件:', error);
-          await updateNodeFileContent({
-            nodeId: linkNodeId,
-            libraryId: selectedLibraryId,
-            content: '',
-            contentType: payload.mimeType || 'text/plain; charset=utf-8',
-          });
-          fileUrl = await getFileLink(linkNodeId, selectedLibraryId, 60);
+          if (fileType === 'text' && !isPreviewCurrent && !isCurrent()) return;
+          throw error;
         }
         if (fileUrl && source !== 'recent') {
           fileCache.setLink(linkNodeId, selectedLibraryId, fileUrl, 30);

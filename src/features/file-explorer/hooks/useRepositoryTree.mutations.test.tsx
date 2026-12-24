@@ -1,8 +1,12 @@
 import TestRenderer, { act } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ children: vi.fn(), detail: vi.fn(), link: vi.fn(), subtitles: vi.fn(), account: 'user:7' }));
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const mocks = vi.hoisted(() => ({
+  children: vi.fn(), detail: vi.fn(), link: vi.fn(), subtitles: vi.fn(), account: 'user:7',
+  write: vi.fn(), softDelete: vi.fn(), hardDelete: vi.fn(),
+}));
 vi.mock('../services/file.api', () => ({
   getChildrenByNodeId: mocks.children, fetchNodeDetailById: mocks.detail, getFileLink: mocks.link, getLibraryRootNodeId: async () => 100,
+  updateNodeFileContent: mocks.write, deleteNodeAndChildren: mocks.softDelete, hardDeleteNodeAndChildren: mocks.hardDelete,
 }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
 vi.mock('@/features/file-viewer/services/video-subtitle-sources', () => ({ loadSameNameVideoSubtitleSources: mocks.subtitles }));
@@ -18,6 +22,7 @@ import { captureTreeMenuSelection } from '../components/directory-tree/utils/tre
 import { mapChildrenToTreeNodes } from './use-repository-tree/tree-utils';
 import { notifyLibraryNodesMutated } from '../services/node-mutation-events';
 import { API_CONFIG } from '@/config/api';
+import { runtimeLogger } from '@/utils/runtimeLogger';
 import type { NodeRespDTO } from './use-repository-tree/types';
 
 let renderer: TestRenderer.ReactTestRenderer;
@@ -79,6 +84,83 @@ it('does not let an older parent response overwrite a later mutation refresh', a
 function node(id: number, parentId: number, type: NodeRespDTO['type']): NodeRespDTO {
   return { id, parentId, type, libraryId: 3, name: `${type}-${id}` };
 }
+
+describe('opening an existing file is read-only', () => {
+  const file = { ...node(821, 100, 'file'), name: 'notes', ext: 'txt' };
+  const open = vi.fn();
+  const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as React.MouseEvent;
+  const doubleClick = () => tree.handleDoubleClick(event, tree.currentTreeData[0]);
+  function FileProbe({ libraryId = 3 }) { tree = useRepositoryTree(libraryId, open); return null; }
+
+  async function mount(ext = 'txt') {
+    mocks.children.mockResolvedValue([{ ...file, ext }]);
+    mocks.detail.mockImplementation(async id => id === 100 ? node(100, 0, 'dir') : file);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'file_link_cache_3_821'
+        ? JSON.stringify({ value: 'cached-link', expireAt: Date.now() + 60000 }) : null,
+      setItem: vi.fn(),
+    });
+    await act(async () => { renderer = TestRenderer.create(<FileProbe />); });
+  }
+
+  function expectReadOnly(links: number, opens: number) {
+    expect({
+      links: mocks.link.mock.calls.length, opens: open.mock.calls.length,
+      writes: mocks.write.mock.calls.length, deletes: mocks.softDelete.mock.calls.length,
+      hardDeletes: mocks.hardDelete.mock.calls.length,
+    }).toEqual({ links, opens, writes: 0, deletes: 0, hardDeletes: 0 });
+  }
+
+  beforeEach(() => { vi.spyOn(runtimeLogger, 'error').mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('requests a fresh text link even with a cached link', async () => {
+    await mount();
+    mocks.link.mockResolvedValue('fresh-link');
+    await doubleClick();
+    expectReadOnly(1, 1);
+    expect(mocks.link).toHaveBeenCalledWith(file.id, 3, 60);
+    expect(open).toHaveBeenCalledWith('fresh-link', 'notes.txt', 'text', file.id, { tabTypeLabel: null });
+  });
+
+  it('opens an image from a cache hit without requesting a link', async () => {
+    await mount('png');
+    await doubleClick();
+    expectReadOnly(0, 1);
+    expect(open).toHaveBeenCalledWith('cached-link', 'notes.png', 'image', file.id, { tabTypeLabel: null });
+  });
+
+  it.each(['timeout', '403 Forbidden', '404 NoSuchKey', '500 Server Error'])('reports %s without retrying or opening a blank tab', async reason => {
+    await mount();
+    const failure = new Error(reason);
+    mocks.link.mockRejectedValueOnce(failure).mockResolvedValue('would-open-after-retry');
+    await doubleClick();
+    expectReadOnly(1, 0);
+    expect(runtimeLogger.error).toHaveBeenCalledWith('获取文件链接失败:', failure);
+  });
+
+  it.each(['account', 'library'])('ignores a late success and failure after changing %s', async scope => {
+    await mount();
+    mocks.link.mockResolvedValueOnce('old-link').mockRejectedValueOnce(new Error('old-error'));
+    const pending = [doubleClick(), doubleClick()];
+    if (scope === 'account') mocks.account = 'user:8';
+    act(() => renderer.update(<FileProbe libraryId={scope === 'library' ? 4 : 3} />));
+    await Promise.all(pending);
+    expectReadOnly(2, 0);
+    expect(runtimeLogger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'recent'] as const)('forwards text preview errors and opens only a successful request (source %s)', async source => {
+    await mount();
+    const failure = new Error('404 NoSuchKey');
+    mocks.link.mockRejectedValueOnce(failure).mockResolvedValueOnce('fresh-link');
+    await expect(tree.openNodePreviewById(file.id, () => true, open, source)).rejects.toBe(failure);
+    expectReadOnly(1, 0);
+    await tree.openNodePreviewById(file.id, () => true, open, source);
+    expectReadOnly(2, 1);
+    expect(open).toHaveBeenCalledWith('fresh-link', 'notes.txt', 'text', file.id, { tabTypeLabel: null });
+  });
+});
 
 it('opens the primary video of a VIDEO folder with its companion subtitles and keeps the folder tab identity', async () => {
   const folder = { ...node(300, 100, 'dir'), builtInType: 'VIDEO' };
