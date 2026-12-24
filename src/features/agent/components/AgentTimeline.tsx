@@ -222,8 +222,8 @@ function AgentTimeline({
   toolActivities,
 }: AgentTimelineProps) {
   const prepared = React.useMemo(
-    () => prepareAgentTimelineProjection(messages, runs, toolActivities),
-    [messages, runs, toolActivities],
+    () => prepareAgentTimelineProjection(runs, toolActivities),
+    [runs, toolActivities],
   );
   const continuation = React.useMemo(() => buildAgentRunContinuationGroups(runs), [runs]);
   const pointerPlans = React.useMemo(() => buildAgentComputerPointerPlans(toolActivities, libraryId), [toolActivities, libraryId]);

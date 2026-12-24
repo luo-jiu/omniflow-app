@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type {
   AgentAssistantItemSnapshot,
@@ -12,6 +12,7 @@ import {
   prepareAgentTimelineProjection,
   splitAgentTimelineLayers,
 } from './agent-timeline';
+import { selectActiveAgentWorkflowProjection } from './agent-workflow-projection';
 
 function user(id: string, createdAt: string, runId = 'run-1'): AgentMessage {
   return {
@@ -437,12 +438,18 @@ describe('Agent timeline projection', () => {
     expect(buildAgentTimelineItems(messages, [], [])).toEqual([]);
   });
 
-  it('does not add standalone workflow chrome for a planned Run', () => {
-    const items = buildAgentTimelineItems([
+  it('leaves plan projection to the workflow selector when building timeline items', () => {
+    const planned = run('running', { plan: true });
+    const readPlan = vi.fn(() => planned.plan);
+    const runs = [{ ...planned, get plan() { return readPlan(); } }];
+    const messages = [
       user('user', '2026-08-23T00:00:00.000Z'),
       assistant('answer', '2026-08-23T00:00:03.000Z'),
-    ], [run('running', { plan: true })], []);
+    ];
+    const items = buildAgentTimelineItems(messages, runs, []);
 
+    expect(readPlan).not.toHaveBeenCalled();
+    expect(selectActiveAgentWorkflowProjection(messages, runs, [])?.steps.map(step => step.id)).toEqual(['step-1']);
     expect(items.map(item => item.key)).toEqual([
       'message:user',
       'message:answer',
@@ -513,7 +520,7 @@ describe('Agent timeline projection', () => {
     const messages = [user('user', '2026-08-23T00:00:00.000Z')];
     const runs = [run('running')];
     const activities = [activity('read', 1, { metadata: false })];
-    const prepared = prepareAgentTimelineProjection(messages, runs, activities);
+    const prepared = prepareAgentTimelineProjection(runs, activities);
 
     expect(buildAgentTimelineItemsFromProjection(messages, prepared).map(item => item.key))
       .toEqual(['message:user', 'activity-group:read']);

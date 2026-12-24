@@ -9,6 +9,7 @@ import type {
   AgentToolApprovalSnapshot,
   AgentPresentationAction,
 } from '@/shared/agent/agent.types';
+import * as timelineProjection from '../agent-timeline';
 import AgentTimeline from './AgentTimeline';
 import AgentMessageContent from './AgentMessageContent';
 import AgentToolActivityCard from './AgentToolActivityCard';
@@ -113,7 +114,9 @@ describe('AgentTimeline retained rendering', () => {
     expect(message.props.content).toBe(commentary().content);
   });
 
-  it('refreshes changed messages, runs and tool snapshots while keeping other inputs stable', () => {
+  it('refreshes changed messages, runs and tool snapshots while keeping other inputs stable', ({ onTestFinished }) => {
+    const prepare = vi.spyOn(timelineProjection, 'prepareAgentTimelineProjection');
+    onTestFinished(() => { prepare.mockRestore(); });
     const run: AgentRunSnapshot = { id: 'run-1', sessionId: 'session-1', model: 'test', profileId: 'test',
       reasoningEffort: 'medium', revision: 1, status: 'running', userPrompt: 'test',
       createdAt: '2026-09-08T00:00:00Z', updatedAt: '2026-09-08T00:00:00Z' };
@@ -130,14 +133,17 @@ describe('AgentTimeline retained rendering', () => {
     };
     update({ messages: [{ ...commentary(), content: '根据最新输入继续检查。' }] });
     expect(renderer.root.findByType(AgentMessageContent).props.content).toBe('根据最新输入继续检查。');
+    expect(prepare).toHaveBeenCalledOnce();
 
     const changedTool = { ...toolActivity(), revision: 2, result: { ok: true, message: '新的规范工具结果' } };
     update({ toolActivities: [changedTool] });
     expect(renderer.root.findByType(AgentToolActivityGroup).props.activities).toEqual([changedTool]);
+    expect(prepare).toHaveBeenCalledTimes(2);
 
     update({ runs: [{ ...run, revision: 2, status: 'failed', error: '新的执行错误' }] });
     expect(renderer.root.findByProps({ 'data-work-kind': 'run-status' })
       .findByProps({ className: 'agent-work-item-content' }).children).toEqual(['新的执行错误']);
+    expect(prepare).toHaveBeenCalledTimes(3);
   });
 
   it.each(['approval', 'interaction', 'receipt'] as const)('refreshes %s busy state without new message or tool snapshots', kind => {

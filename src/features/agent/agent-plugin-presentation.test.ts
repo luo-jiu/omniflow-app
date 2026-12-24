@@ -20,7 +20,7 @@ describe('plugin Tool source presentation', () => {
   });
   it('groups adjacent plugin and built-in calls while preserving audited source', () => {
     const values = [activity(), { ...activity(), id: 'other', ordinal: 2, call: { id: 'other', name: 'file.stat', input: {} }, pluginSource: undefined }];
-    const items = buildAgentTimelineItemsFromProjection([], prepareAgentTimelineProjection([], [], values));
+    const items = buildAgentTimelineItemsFromProjection([], prepareAgentTimelineProjection([], values));
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ type: 'tool-group', groupKind: 'tool-sequence', activities: values });
     if (items[0].type !== 'tool-group') throw new Error('Expected a contiguous tool group');

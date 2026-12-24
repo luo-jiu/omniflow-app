@@ -8,10 +8,7 @@ import {
   isAgentAssistantItem,
   isAgentConversationMessage,
 } from '@/shared/agent/agent.types';
-import {
-  buildAgentWorkflowProjectionFromRunActivities,
-  type AgentWorkflowProjection,
-} from './agent-workflow-projection';
+import type { AgentWorkflowProjection } from './agent-workflow-projection';
 
 type TimelineLayer = 'conversation' | 'work-journal' | 'execution-facts';
 type ToolGroupKind = 'tool-sequence';
@@ -63,7 +60,6 @@ export type AgentTimelineItem =
     };
 
 type ToolActivityTimelineItem = Extract<AgentTimelineItem, { type: 'tool-activity' }>;
-type WorkflowTimelineItem = Extract<AgentTimelineItem, { type: 'workflow' }>;
 
 export interface PreparedAgentTimelineProjection {
   terminalRuns: ReadonlyMap<string, AgentRunSnapshot>;
@@ -71,8 +67,6 @@ export interface PreparedAgentTimelineProjection {
   activityItems: ToolActivityTimelineItem[];
   activityItemsByRun: ReadonlyMap<string, ToolActivityTimelineItem[]>;
   activityRunById: ReadonlyMap<string, string>;
-  workflowItems: WorkflowTimelineItem[];
-  workflowsByRun: ReadonlyMap<string, WorkflowTimelineItem>;
 }
 
 export interface AgentTimelineLayers {
@@ -202,30 +196,18 @@ export function splitAgentTimelineLayers(items: AgentTimelineItem[]): AgentTimel
 }
 
 export function prepareAgentTimelineProjection(
-  messages: AgentMessage[],
   runs: AgentRunSnapshot[],
   toolActivities: AgentToolActivitySnapshot[],
 ): PreparedAgentTimelineProjection {
   const activitiesByCall = new Map<string, AgentToolActivitySnapshot>();
-  const activitiesByRun = new Map<string, AgentToolActivitySnapshot[]>();
   const activityRunById = new Map<string, string>();
   const activityItemsByRun = new Map<string, ToolActivityTimelineItem[]>();
   const activityItems: ToolActivityTimelineItem[] = [];
-  const messagesByRun = new Map<string, AgentMessage[]>();
 
-  messages.forEach((message) => {
-    if (!message.runId) return;
-    const runMessages = messagesByRun.get(message.runId);
-    if (runMessages) runMessages.push(message);
-    else messagesByRun.set(message.runId, [message]);
-  });
   toolActivities.forEach((activity) => {
     const runId = activity.runId;
     activitiesByCall.set(toolCallKey(runId, activity.call.id), activity);
     activityRunById.set(activity.id, runId);
-    const runActivities = activitiesByRun.get(runId);
-    if (runActivities) runActivities.push(activity);
-    else activitiesByRun.set(runId, [activity]);
     const item: ToolActivityTimelineItem = {
       activity,
       key: `activity:${activity.id}`,
@@ -239,26 +221,6 @@ export function prepareAgentTimelineProjection(
     else activityItemsByRun.set(runId, [item]);
   });
 
-  const workflowsByRun = new Map<string, WorkflowTimelineItem>();
-  const workflowItems: WorkflowTimelineItem[] = [];
-  runs.forEach((run) => {
-    const workflow = buildAgentWorkflowProjectionFromRunActivities(
-      run,
-      activitiesByRun.get(run.id) || [],
-      messagesByRun.get(run.id) || [],
-    );
-    if (!workflow) return;
-    const item: WorkflowTimelineItem = {
-      key: `workflow:${run.id}`,
-      layer: 'execution-facts',
-      occurredAt: run.createdAt,
-      type: 'workflow',
-      workflow,
-    };
-    workflowsByRun.set(run.id, item);
-    workflowItems.push(item);
-  });
-
   return {
     activitiesByCall,
     activityItems: stableSortByOccurredAt(activityItems),
@@ -269,8 +231,6 @@ export function prepareAgentTimelineProjection(
     terminalRuns: new Map(runs.filter(run => (
       run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted'
     )).map(run => [run.id, run])),
-    workflowItems: stableSortByOccurredAt(workflowItems),
-    workflowsByRun,
   };
 }
 
@@ -407,6 +367,6 @@ export function buildAgentTimelineItems(
 ): AgentTimelineItem[] {
   return buildAgentTimelineItemsFromProjection(
     messages,
-    prepareAgentTimelineProjection(messages, runs, toolActivities),
+    prepareAgentTimelineProjection(runs, toolActivities),
   );
 }
