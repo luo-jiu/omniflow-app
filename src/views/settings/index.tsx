@@ -24,12 +24,7 @@ import { AppLanguageSetting } from '@/features/user/preferences/AppLanguageSetti
 import { useI18n } from '@/shared/i18n/react';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { getTranslator } from '@/shared/i18n';
-import {
-  getLocalChromeBookmarkImportHint,
-  importChromeBookmarksFromText,
-  loadLocalChromeBookmarkFile,
-  pickChromeBookmarkImportFile,
-} from '@/features/embedded-browser/bookmarks/import/chrome-bookmark-import';
+import { ChromeBookmarkImportSetting, ManagementSetting } from '@/features/system-workspace/views/settings/SettingsActions';
 
 const ThemeFoundationPreview = lazy(() => import('@/features/appearance/ThemeFoundationPreview'));
 
@@ -254,24 +249,6 @@ const Settings: React.FC = () => {
     }
   };
 
-  const handleImportChromeBookmarks = async (sourceMode: 'local' | 'file') => {
-    try {
-      const picked = sourceMode === 'local'
-        ? await loadLocalChromeBookmarkFile()
-        : await pickChromeBookmarkImportFile();
-      if (!picked) {
-        return;
-      }
-      const source = sourceMode === 'local'
-        ? `chrome-local:${picked.filePath || getLocalChromeBookmarkImportHint()}`
-        : `chrome-file:${picked.filePath || 'selected-file'}`;
-      const result = await importChromeBookmarksFromText(picked.content, source);
-      Toast.success(getTranslator(getCurrentAppLanguage())('shell.settings.bookmarksImported', { count: result.importedCount }));
-    } catch {
-      Toast.error(getTranslator(getCurrentAppLanguage())('shell.settings.importFailed'));
-    }
-  };
-
   if (pluginsOpen) return <PluginManagement onBack={() => setPluginsOpen(false)} />;
   if (themePreviewOpen) return (
     <SettingsPageWrapper>
@@ -374,74 +351,25 @@ const Settings: React.FC = () => {
           </div>
         </div>
 
-        <div className="setting-item">
-          <div>
-            <div className="setting-title">{t('shell.settings.tagManagement')}</div>
-            <div className="setting-desc">{t('shell.settings.tagManagementHelp')}</div>
-          </div>
-          <Button
-            theme="borderless"
-            onClick={() => navigate('/settings/tags')}
-            className="settings-action-btn manage"
-          >
-            {t('shell.settings.manage')}
-          </Button>
-        </div>
+        <ManagementSetting
+          title={t('shell.settings.tagManagement')}
+          description={t('shell.settings.tagManagementHelp')}
+          onManage={() => navigate('/settings/tags')}
+        />
 
-        <div className="setting-item">
-          <div>
-            <div className="setting-title">{t('shell.settings.browserMapping')}</div>
-            <div className="setting-desc">{t('shell.settings.browserMappingHelp')}</div>
-          </div>
-          <Button
-            theme="borderless"
-            onClick={() => navigate('/settings/browser-file-mappings')}
-            className="settings-action-btn manage"
-          >
-            {t('shell.settings.manage')}
-          </Button>
-        </div>
+        <ManagementSetting
+          title={t('shell.settings.browserMapping')}
+          description={t('shell.settings.browserMappingHelp')}
+          onManage={() => navigate('/settings/browser-file-mappings')}
+        />
 
-        <div className="setting-item">
-          <div>
-            <div className="setting-title">{t('shell.settings.storage')}</div>
-            <div className="setting-desc">{t('shell.settings.storageHelp')}</div>
-          </div>
-          <Button
-            theme="borderless"
-            onClick={() => navigate('/settings/storage')}
-            className="settings-action-btn manage"
-          >
-            {t('shell.settings.manage')}
-          </Button>
-        </div>
+        <ManagementSetting
+          title={t('shell.settings.storage')}
+          description={t('shell.settings.storageHelp')}
+          onManage={() => navigate('/settings/storage')}
+        />
 
-        <div className="setting-item">
-          <div>
-            <div className="setting-title">{t('shell.settings.importChrome')}</div>
-            <div className="setting-desc">{t('shell.settings.importChromeHelp')}</div>
-          </div>
-          <div className="setting-control-group chrome-bookmark-actions">
-            <Button
-              theme="borderless"
-              onClick={() => {
-                void handleImportChromeBookmarks('local');
-              }}
-              className="settings-action-btn manage"
-            >
-              {t('shell.settings.importLocal')}
-            </Button>
-            <Button
-              theme="borderless"
-              onClick={() => {
-                void handleImportChromeBookmarks('file');
-              }}
-              className="settings-action-btn manage"
-            >
-              {t('shell.settings.importFile')}
-            </Button>
-          </div>
-        </div>
+        <ChromeBookmarkImportSetting />
 
         <Divider style={{ margin: '16px 0' }} />
 
