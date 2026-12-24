@@ -5,6 +5,7 @@ import ContextMenu, { type ContextMenuItem } from '@/components/ui/context-menu'
 import { LibraryWorkspaceControlsContext } from '@/contexts/library-workspace-controls.context';
 import type { AppLocale } from '@/shared/i18n';
 import { I18nProvider } from '@/shared/i18n/react';
+import { batchGetFileLinks, getChildrenByNodeId } from '@/features/file-explorer/services/file.api';
 import ComicViewer from './index';
 import ComicReaderDock from './ComicReaderDock';
 
@@ -15,9 +16,9 @@ vi.mock('@/features/file-explorer/hooks/useLibraryDownload', () => ({ useLibrary
 vi.mock('@/features/file-viewer/session', () => ({ useViewerSession: () => session, acknowledgeLatestPendingValue: vi.fn() }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
-  getChildrenByNodeId: async () => [1, 2, 3].map(id => ({ id, name: `${id}.png`, ext: 'png', type: 'file' })),
+  getChildrenByNodeId: vi.fn(async () => [1, 2, 3].map(id => ({ id, name: `${id}.png`, ext: 'png', type: 'file' }))),
   fetchNodeDetailById: async () => ({}),
-  batchGetFileLinks: async () => new Map([1, 2].map(id => [id, `https://fixture.invalid/${id}.png`])),
+  batchGetFileLinks: vi.fn(async () => new Map([1, 2].map(id => [id, `https://fixture.invalid/${id}.png`]))),
   updateNodeConfig: vi.fn(async () => undefined),
 }));
 vi.mock('@douyinfe/semi-ui', () => ({
@@ -33,11 +34,11 @@ vi.mock('../ViewerOptionsButton', () => ({ default: () => null }));
 const openLabels = vi.fn();
 const togglePreset = vi.fn();
 const workspace = { fileLabelPicker: { libraryId: 42, open: openLabels, togglePreset } };
-function reader(active = true, locale: AppLocale = 'zh-CN') {
+function reader(active = true, locale: AppLocale = 'zh-CN', folderNodeId = 12) {
   return (
     <LibraryWorkspaceControlsContext.Provider value={workspace}>
       <I18nProvider locale={locale}>
-        <ComicViewer active={active} accountScope="test" contentRevision={null} folderNodeId={12} fileName="漫画目录" fileUrl="comic://test" libraryId={42} tabId="test" />
+        <ComicViewer active={active} accountScope="test" contentRevision={null} folderNodeId={folderNodeId} fileName="漫画目录" fileUrl="comic://test" libraryId={42} tabId="test" />
       </I18nProvider>
     </LibraryWorkspaceControlsContext.Provider>
   );
@@ -348,4 +349,41 @@ it('reopens reader actions in the current language and keeps the selected page a
   expect(dock.props.page).toBe(1);
   act(() => modal.props.onCancel());
   expect(menuLabel(rightClick(stage(), target()), 'viewer-settings')).toBe('设置');
+});
+
+async function loadBook(folderNodeId: number, ids: number[]) {
+  vi.mocked(getChildrenByNodeId).mockResolvedValueOnce(ids.map(id => ({ id, name: `${id}.png`, ext: 'png', type: 'file' })));
+  await act(async () => renderer.update(reader(true, 'zh-CN', folderNodeId)));
+}
+
+it.each([64, 65])('keeps the first prefix and batches %i additional idle pages in order', async count => {
+  const ids = Array.from({ length: 60 + count }, (_, index) => 200 - index);
+  const links = vi.mocked(batchGetFileLinks).mockClear();
+  await loadBook(13, ids);
+  expect(links.mock.calls.map(([request]) => request.nodeIds)).toEqual([ids.slice(0, 48), ids.slice(48, 60)]);
+  links.mockClear();
+  await act(async () => { renderer.root.findByType(ComicReaderDock).props.onProgressChange(1); });
+  const batches = [ids.slice(60, 124), ids.slice(124)].filter(batch => batch.length);
+  expect(links.mock.calls.map(([request]) => request)).toEqual(batches.map(nodeIds => ({ libraryId: 42, nodeIds, expiry: 240 })));
+});
+
+it('prefetches the same ID again when its other position enters the prefix', async () => {
+  await loadBook(13, [...Array.from({ length: 60 }, (_, index) => index + 1), 1]);
+  const links = vi.mocked(batchGetFileLinks).mockClear();
+  await act(async () => { renderer.root.findByType(ComicReaderDock).props.onLayoutChange('flip'); });
+  expect(links).toHaveBeenCalledOnce();
+  expect(links).toHaveBeenCalledWith({ libraryId: 42, nodeIds: [1], expiry: 240 });
+});
+
+it('ignores late links from the previous book even for matching IDs and positions', async () => {
+  let finish!: (links: Map<number, string>) => void;
+  const pending = new Promise<Map<number, string>>(resolve => { finish = resolve; });
+  const links = vi.mocked(batchGetFileLinks).mockClear().mockReturnValueOnce(pending);
+  await loadBook(13, [1, 3]);
+  await loadBook(14, [1, 3]);
+  await act(async () => finish(new Map([[1, 'stale'], [3, 'stale']])));
+  const pages = renderer.root.findAllByType('article');
+  expect(pages[0].findByType('img').props.src).toBe('https://fixture.invalid/1.png');
+  expect(pages[1].findByProps({ className: 'page-skeleton' }).props['aria-busy']).toBe(false);
+  expect(links).toHaveBeenCalledTimes(2);
 });

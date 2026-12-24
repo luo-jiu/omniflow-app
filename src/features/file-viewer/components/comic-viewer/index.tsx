@@ -1164,19 +1164,23 @@ const ComicViewer: React.FC<ComicViewerProps> = ({
     const prefetchLimit = Math.min(visibleCount + PREFETCH_AHEAD, pages.length);
     if (prefetchLimit <= 0) return;
 
-    const targets = pages
-      .map((page, index) => ({ page, index }))
-      .filter(({ page, index }) => index < prefetchLimit && page.status === 'idle')
-      .slice(0, MAX_RESOLVE_PER_TICK);
+    const targets: { page: ComicPageItem; index: number }[] = [];
+    for (let index = 0; index < prefetchLimit && targets.length < MAX_RESOLVE_PER_TICK; index += 1) {
+      const page = pages[index];
+      if (page?.status === 'idle') targets.push({ page, index });
+    }
 
     if (targets.length === 0) return;
 
     const currentSession = sessionRef.current;
-    setPages((prev) => prev.map((page, index) => (
-      targets.some((target) => target.index === index)
-        ? { ...page, status: 'loading' as const }
-        : page
-    )));
+    setPages((prev) => {
+      const next = prev.slice();
+      for (const { index } of targets) {
+        const page = next[index];
+        if (page) next[index] = { ...page, status: 'loading' };
+      }
+      return next;
+    });
 
     const resolveLinks = async () => {
       const targetNodeIds = targets.map(({ page }) => page.id);
