@@ -119,3 +119,46 @@ it('renders English zero, one, and two uploads while preserving their task state
   expect(renderer.root.findByProps({ className: 'status-tag' }).props.children).toBe('Queued');
   expect(renderer.root.findByProps({ 'aria-label': 'Clear record' }).props.disabled).toBe(true);
 });
+
+function toggleFolder(name: string) {
+  act(() => renderer.root.findByProps({ 'aria-label': name }).props.onClick());
+}
+
+function treeRows() {
+  return renderer.root.findAllByProps({ className: 'tree-row' }).map(row => [
+    row.findByProps({ className: 'tree-name' }).props.title,
+    ...row.findByProps({ className: 'tree-meta' }).findAllByType('span').map(span => span.children.join('')),
+  ]);
+}
+
+it('keeps the first name and counts repeated paths when a fallback file also appears in a folder', () => {
+  const tasks = ['photos', 'photos/d/a', 'photos\\d//a'].map((path, i) => {
+    const item = task(String(i), 'queued', 0);
+    item.meta = { ...item.meta, relativePath: path, fileName: i === 0 ? 'd/a' : 'a' };
+    return item;
+  });
+  vi.mocked(uploadManager.getTasks).mockReturnValue(tasks);
+  act(() => { renderer = TestRenderer.create(<I18nProvider locale="en-US"><UploadCenterBody /></I18nProvider>); });
+  toggleFolder('photos');
+  const folder = ['d', '2 items', '200 B'];
+  const file = ['d/a', '3 items', '300 B'];
+  expect(treeRows()).toEqual([folder, file]);
+  toggleFolder('d');
+  expect(treeRows()).toEqual([folder, file, file]);
+});
+
+it('preserves folder priority, natural order and stable ties after collapsing and reopening', () => {
+  const tasks = ['d/项目10', 'd/项目2', 'd/项目02', 'd/a10', 'd/inner/child', 'd/A2', 'd/a02'].map(id => task(id, 'queued', 0));
+  vi.mocked(uploadManager.getTasks).mockReturnValue(tasks);
+  act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
+  toggleFolder('photos');
+  const names = () => treeRows().map(([name]) => name);
+  expect(names()).toEqual(['d']);
+  toggleFolder('d');
+  const expected = ['d', 'inner', '项目2', '项目02', '项目10', 'A2', 'a02', 'a10'];
+  expect(names()).toEqual(expected);
+  toggleFolder('d');
+  expect(names()).toEqual(['d']);
+  toggleFolder('d');
+  expect(names()).toEqual(expected);
+});

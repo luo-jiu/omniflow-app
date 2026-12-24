@@ -473,9 +473,7 @@ function buildGroupFromTask(task: UploadTask): { id: string; label: string; isFo
   };
 }
 
-function sortNames(a: string, b: string): number {
-  return a.localeCompare(b, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' });
-}
+const sortNames = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' }).compare;
 
 function buildUploadGroups(tasks: UploadTask[]): UploadGroup[] {
   const groupMap = new Map<string, UploadGroup>();
@@ -552,7 +550,9 @@ function buildGroupTree(group: UploadGroup, taskMap: Map<string, UploadTask>): G
 
       if (parentKey) {
         const parentNode = nodes.get(parentKey);
-        if (parentNode && !parentNode.children.includes(currentKey)) {
+        // 回退文件名可能含斜杠，使同一个键先出现在根层，后来才挂到子目录。
+        if (parentNode && (node.fileCount === 1
+          || (node.parentKey !== parentKey && !parentNode.children.includes(currentKey)))) {
           parentNode.children.push(currentKey);
         }
       } else {
@@ -632,7 +632,7 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
 
     const isFolder = node.kind === 'folder';
     const expanded = isFolder ? expandedKeys.includes(node.key) : false;
-    const childKeys = isFolder ? getNodeChildren(tree, node.key) : [];
+    const childKeys = expanded ? getNodeChildren(tree, node.key) : [];
     const visibleLimit = getVisibleLimit(node.key);
     const visibleChildren = childKeys.slice(0, visibleLimit);
     const hasMoreChildren = childKeys.length > visibleLimit;
