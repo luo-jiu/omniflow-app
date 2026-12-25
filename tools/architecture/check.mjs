@@ -90,8 +90,9 @@ export function checkArchitecture(sources) {
   }
 
   // 两端都在复用纯数据模块。继续追踪重导出和间接引用，防止这些模块引入运行时依赖。
-  function trace(prefix, forbidden, message) {
-    const reachable = new Set([...graph.keys()].filter(file => file.startsWith(prefix)));
+  function trace(start, forbidden, message) {
+    const matches = typeof start === 'string' ? file => file.startsWith(start) : start;
+    const reachable = new Set([...graph.keys()].filter(matches));
     for (const file of reachable) {
       for (const edge of graph.get(file)) {
         if (forbidden(edge)) errors.push(`${edge.location}: ${message}`);
@@ -107,6 +108,12 @@ export function checkArchitecture(sources) {
     'Browser orchestration cannot load embeddedBrowserMainController');
   trace('electron/service/agent/orchestration/', ({ target }) => target === 'electron/service/agent/agent-orchestrator.ts',
     'Agent orchestration cannot load agent-orchestrator');
+  const tree = 'src/features/file-explorer/components/directory-tree/';
+  trace(file => file.startsWith(tree) && file !== tree + 'index.tsx',
+    ({ target }) => target === tree + 'index.tsx', 'Directory tree modules cannot load the DirectoryTree entry point');
+  const detail = 'src/views/library/detail/';
+  trace(file => file.startsWith('src/features/library-workspace/') || (file.startsWith(detail) && file !== detail + 'index.tsx'),
+    ({ target }) => target === detail + 'index.tsx', 'Workspace modules cannot load the LibraryDetail entry point');
   return { files: graph.size, imports, errors };
 }
 

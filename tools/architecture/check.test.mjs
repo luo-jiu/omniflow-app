@@ -71,6 +71,32 @@ describe('runtime dependencies', () => {
       .toEqual([expect.stringContaining(part)]);
   });
 
+  it.each([
+    ['src/features/file-explorer/components/directory-tree', 'hooks/useSelection.ts'],
+    ['src/views/library/detail', 'workspace/browser.ts'],
+  ])('prevents runtime imports back into %s from its own orchestration', (directory, child) => {
+    const entry = directory + '/index.tsx';
+    const part = directory + '/' + child;
+    const files = {
+      'src/router/index.tsx': `import "/${directory}"`,
+      [entry]: `import "./${child}"`,
+      [part]: 'import type { Props } from ".."; import "@/bridge"',
+      'src/bridge.ts': `export type { Props } from "/${directory}"`,
+    };
+    expect(violations(files)).toEqual([]);
+    expect(violations({ ...files, [part]: 'import("..")' })).toEqual([expect.stringContaining(part)]);
+    expect(violations({ ...files, 'src/bridge.ts': `export * from "/${directory}"` }))
+      .toEqual([expect.stringContaining('src/bridge.ts')]);
+  });
+
+  it('follows a library feature through a bridge back to the detail page', () => {
+    expect(violations({
+      'src/features/library-workspace/panels.ts': 'import "@/bridge"',
+      'src/bridge.ts': 'export * from "@/views/library/detail"',
+      'src/views/library/detail/index.tsx': 'export const view = 1',
+    })).toEqual([expect.stringContaining('src/bridge.ts')]);
+  });
+
   it('keeps type-only contracts, service wrappers and page composition legal', () => {
     expect(violations({
       'src/features/system-workspace/views/profile/index.tsx': 'import "@/views/profile"',
