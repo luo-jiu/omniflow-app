@@ -100,25 +100,18 @@ macOS原生全屏时，左上角目录树开关使用10px左边距，退出后�
 
 ### 3.1 页面层 owner
 
-下面这些状态的 owner 都在 `src/views/library/detail/index.tsx`：
+[资料库入口](../src/views/library/detail/index.tsx)按库挂载文件查看器、媒体和工作区，连接页面布局与以下操作。子组件通过原有回调改变模式、页签和地址栏。同一状态只在所属模块写入。
 
-- 浏览器 tab 列表
-- 各窗选中的浏览器 tab 由各自页签栏的布局推导，主栏活动页用于本 renderer 的离库恢复
-- 完整窗口浏览器地址栏输入，轻量窗在各自的导航栏保留输入草稿
-- 搜索模式与搜索草稿
-- 当前工作区显示模式
-- 浏览器资源面板展开与宽度
-- 书签栏展开与管理 UI
-- 浏览器设置入口与 settings 标签页显示
-- pending browser file open
-- 送入工具区的媒体处理请求（普通资源 / HLS 计划）
-- 从文件菜单送入工具区的插件命令打开请求（命令 ID 与捕获的节点 ID）；执行记录仍归 main，不放进页面缓存
-- 系统工作区当前视图与关闭后返回模式
+| 场景 | 所有者与生命周期 |
+| --- | --- |
+| 切换工作区和离库 | [模式与恢复](../src/views/library/detail/workspace/use-workspace-mode.ts)读取初始快照，管理显示模式、搜索模式和系统页返回目标。浏览器状态协调后，按原字段保存搜索草稿等恢复数据。显式释放时，卸载清理不再写回快照。 |
+| 改变侧栏宽度 | [侧栏](../src/views/library/detail/workspace/use-workspace-side-panel.ts)持有宽度、折叠意图、预览帧、文档拖动监听与视频宽屏前的恢复值。入口按原顺序连接尺寸观察、宽度恢复和清理。[侧栏动效](../src/views/library/detail/useSidePanelMotion.ts)继续提供动画状态。 |
+| 浏览器开关页 | [页签](../src/views/library/detail/workspace/use-browser-tabs.tsx)管理网页、内部设置页、待打开文件与已创建的原生视图记录。各窗活动页从各自布局推导，主窗活动页用于离库恢复。 |
+| 浏览器导航和面板 | [地址栏](../src/views/library/detail/workspace/use-browser-address.ts)管理完整窗口输入、书签栏显示和文件映射。轻量窗在自己的导航栏保留草稿。[浏览器面板](../src/views/library/detail/workspace/use-browser-panes.tsx)连接书签、历史、下载及资源面板宽度与可见性。 |
+| 文件、标签与系统页 | [窗口布局](../src/views/library/detail/workspace/use-library-tab-windows.ts)连接页签与分屏。[预览](../src/views/library/detail/workspace/use-file-preview-commands.ts)按窗口核对打开请求，[标签操作](../src/views/library/detail/workspace/use-workspace-label-actions.ts)核对当前作用域。[关页](../src/views/library/detail/workspace/use-tab-close.ts)在本机编辑保护后处理相邻页、最近访问与返回目标。文件关闭仍经 FileViewerContext 释放媒体。 |
+| 目录选区与工具 | [选区投影](../src/views/library/detail/workspace/use-tree-selection.ts)接收完整选择和节点变更。[工具命令](../src/views/library/detail/workspace/use-workspace-tool-commands.ts)把普通媒体、清单计划和文件菜单捕获的插件命令及节点 ID 交给工具区。插件执行记录仍归 main，不写页面缓存。 |
 
-规则：
-
-- 这些状态可以分给子组件消费，但不要把写入权分散出去。
-- 子组件若需要改变模式、tab、地址栏，应通过页面层回调完成。
+保留入口按库设置的 React key。切库时旧实例撤销订阅、预览请求和待提交帧，新实例从目标库的状态启动。切模式、隐藏内容、移动到副窗和关闭页签分别走各自的生命周期。
 
 ### 3.2 子组件职责
 
