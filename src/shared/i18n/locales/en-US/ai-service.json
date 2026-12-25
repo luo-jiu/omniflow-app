@@ -1,0 +1,11 @@
+{
+  "ai-service.title": "AI Services",
+  "ai-service.description": "Manage model connections on this device. The system encrypts your API keys in secure storage.",
+  "ai-service.add": "Add AI service",
+  "ai-service.created": "AI service created",
+  "ai-service.updated": "AI service updated",
+  "ai-service.saveFailed": "Couldn’t save the AI service settings.",
+  "ai-service.empty": "No AI services configured",
+  "ai-service.emptyHint": "Add a cloud or local AI service.",
+  "ai-service.loadFailed": "Couldn’t read AI service settings. Changes are paused. Try again."
+}

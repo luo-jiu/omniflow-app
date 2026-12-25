@@ -43,7 +43,6 @@
   "src/features/ai-services/AIServiceIcon.tsx": {"95c2638de35c41ef":1},
   "src/features/ai-services/AIServiceProfileEditor.tsx": {"06de9b46d2abbe12":1,"0cd09bc39b30f968":1,"0f64368e2839542a":1,"47bcd4c1079cb3e4":1,"54c447895474f68d":1,"7766bbdd4a218726":1,"8afdd67f9bad8c56":1,"9a8ed1187ca93061":1,"b8f707b8e54d69db":1,"bf7c27363c1c08b0":1,"cac7d3eb716b3bde":1,"d9ff570a57a1fef1":1,"e1f733923c71bf2e":1,"e8ecb9e3995700ab":1,"eadcce6546dd4838":1},
   "src/features/ai-services/AIServiceProfileRow.tsx": {"37d1440fdc8fa41c":1,"42d3a1c8729aa1da":1,"49f3cc20853d5be6":1,"6a0ff05545e4b114":1,"73bdac116a443029":1,"76d8e6ae8a468592":1,"8df5473c62666941":1,"b54dc11b9debe5f9":1,"e9c9408cfec1f165":1},
-  "src/features/ai-services/AIServiceWorkspace.tsx": {"2b64c9cf0452e04e":1,"34648c51801e6a04":1,"3679531418718084":1,"487ae45f74ed7da4":1,"8815d920ab0abcdf":1,"901b1992c04922a3":1,"973cfdca8463c76e":1,"a4f9a5a42f379977":1},
   "src/features/app-update/components/AppUpdateSettings.tsx": {"1276af4bf8726683":1},
   "src/features/appearance/built-in-themes.ts": {"68efa4ce061ab198":1,"6af8af45b8f8c238":1,"c9ded24221e6a440":1,"efb484ddac473a47":1,"f9bdf9d842d6b040":1},
   "src/features/archive-viewer/components/comic-archive-viewer/index.tsx": {"0de4774fae900b64":1},

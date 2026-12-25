@@ -40,15 +40,18 @@ function isProviderType(value: unknown): value is AIServiceProviderType {
 
 function normalizeProviderType(value: unknown): AIServiceProviderType | null {
   if (isProviderType(value)) return value
-  return typeof value === 'string' ? LEGACY_PROVIDER_TYPES[value] || null : null
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(LEGACY_PROVIDER_TYPES, value)
+    ? LEGACY_PROVIDER_TYPES[value] : null
 }
 
 function normalizeStoredProfile(value: unknown): StoredAIServiceProfile | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const raw = value as Record<string, unknown>
-  const id = String(raw.id || '').trim()
-  const name = String(raw.name || '').trim()
-  const baseUrl = String(raw.baseUrl || '').trim()
+  if (typeof raw.id !== 'string' || typeof raw.name !== 'string' || typeof raw.baseUrl !== 'string'
+    || (raw.encryptedApiKey != null && typeof raw.encryptedApiKey !== 'string')) return null
+  const id = raw.id.trim()
+  const name = raw.name.trim()
+  const baseUrl = raw.baseUrl.trim()
   const providerType = normalizeProviderType(raw.providerType)
   if (!id || !name || !baseUrl || !providerType) return null
   const createdAt = String(raw.createdAt || '')
@@ -86,6 +89,15 @@ export function normalizeAIServiceState(value: unknown): StoredAIServiceState {
     ? requestedActiveId
     : profiles[0]?.id ?? null
   return { activeProfileId, profiles, version: 2 }
+}
+
+/** A lossy projection is unsafe as the starting point for a whole-file replacement. */
+export function decodeAIServiceStore(value: unknown): StoredAIServiceState | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { version, profiles } = value as Record<string, unknown>
+  if ((version !== undefined && version !== 1 && version !== 2) || !Array.isArray(profiles)) return null
+  const state = normalizeAIServiceState(value)
+  return state.profiles.length === profiles.length ? state : null
 }
 
 export function validateAIServiceSaveInput(input: AIServiceSaveInput): AIServiceSaveInput {

@@ -3,9 +3,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from 'node:path'
 import { app, safeStorage } from 'electron'
 import type { AIServiceSaveInput, AIServiceSnapshot } from '@/features/ai-services/ai-service.types'
+import { AI_SERVICE_STORE_UNAVAILABLE } from '../../src/shared/ai-service-errors'
 import { runtimeLogger } from '../runtimeLogger'
 import { aiServiceRunSessionRegistry } from './aiServiceRunSession'
 import {
+  decodeAIServiceStore,
   deleteAIServiceProfile,
   duplicateAIServiceProfile,
   normalizeAIServiceState,
@@ -17,31 +19,43 @@ import {
 } from './aiServiceStoreModel'
 
 const STORE_FILE_NAME = 'ai-services.json'
-let cachedState: StoredAIServiceState | null = null
+// undefined: no file seen yet. null: failed read, never fall back to a new store.
+let cachedState: StoredAIServiceState | null | undefined
 
 function getStorePath() {
   return path.join(app.getPath('userData'), STORE_FILE_NAME)
 }
 
-function loadState(): StoredAIServiceState {
-  if (cachedState) return cachedState
-  const filePath = getStorePath()
-  if (!existsSync(filePath)) {
-    cachedState = normalizeAIServiceState(null)
-    return cachedState
-  }
+function unavailable(reason: 'read' | 'format'): never {
+  cachedState = null
+  // JSON parse errors can include fragments of the file.
+  runtimeLogger.warn('AI service store load failed', { reason })
+  throw new Error(AI_SERVICE_STORE_UNAVAILABLE)
+}
+
+/** Only runtime lookups may reuse a successful read. Lists and edits re-read the file. */
+function readState(): StoredAIServiceState {
+  let contents: string
   try {
-    cachedState = normalizeAIServiceState(JSON.parse(readFileSync(filePath, 'utf-8')))
+    contents = readFileSync(getStorePath(), 'utf-8')
   } catch (error) {
-    runtimeLogger.warn('AI service store load failed', {
-      error: error instanceof Error ? error.message : String(error),
-    })
-    cachedState = normalizeAIServiceState(null)
+    if (cachedState === undefined && (error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return normalizeAIServiceState(null)
+    }
+    return unavailable('read')
   }
+
+  try {
+    cachedState = decodeAIServiceStore(JSON.parse(contents))
+  } catch {
+    return unavailable('format')
+  }
+  if (!cachedState) return unavailable('format')
   return cachedState
 }
 
-function persistState(state: StoredAIServiceState) {
+function updateState(change: (current: StoredAIServiceState) => StoredAIServiceState): AIServiceSnapshot {
+  const state = change(readState())
   const filePath = getStorePath()
   const directory = path.dirname(filePath)
   const tempPath = `${filePath}.${process.pid}.tmp`
@@ -53,18 +67,15 @@ function persistState(state: StoredAIServiceState) {
     if (existsSync(tempPath)) rmSync(tempPath, { force: true })
   }
   cachedState = state
-}
-
-function snapshot(state = loadState()): AIServiceSnapshot {
   return projectAIServiceSnapshot(state)
 }
 
 export function listAIServiceProfiles(): AIServiceSnapshot {
-  return snapshot()
+  return projectAIServiceSnapshot(readState())
 }
 
 export function getAIServiceRuntimeProfile(id: string) {
-  const state = loadState()
+  const state = cachedState ?? readState()
   const profile = state.profiles.find((item) => item.id === String(id || ''))
   if (!profile) {
     throw new Error('AI 服务配置不存在或已被删除')
@@ -93,7 +104,7 @@ export function getAIServiceRuntimeProfile(id: string) {
 }
 
 export function getActiveAIServiceRuntimeProfile() {
-  const state = loadState()
+  const state = cachedState ?? readState()
   if (!state.activeProfileId) {
     throw new Error('请先在 AI 服务配置中启用一个服务')
   }
@@ -116,41 +127,31 @@ export function saveAIServiceProfile(input: AIServiceSaveInput): AIServiceSnapsh
     }
     encryptedApiKey = safeStorage.encryptString(apiKey).toString('base64')
   }
-  const next = upsertAIServiceProfile(loadState(), input, {
+  return updateState(state => upsertAIServiceProfile(state, input, {
     encryptedApiKey,
     generatedId: crypto.randomUUID(),
     now: new Date().toISOString(),
-  })
-  persistState(next)
-  return snapshot(next)
+  }))
 }
 
 export function activateAIServiceProfile(id: string): AIServiceSnapshot {
-  const next = setActiveAIServiceProfile(loadState(), String(id || ''))
-  persistState(next)
-  return snapshot(next)
+  return updateState(state => setActiveAIServiceProfile(state, String(id || '')))
 }
 
 export function reorderAIServiceProfileList(orderedIds: string[]): AIServiceSnapshot {
-  const next = reorderAIServiceProfiles(loadState(), orderedIds)
-  persistState(next)
-  return snapshot(next)
+  return updateState(state => reorderAIServiceProfiles(state, orderedIds))
 }
 
 export function copyAIServiceProfile(id: string): AIServiceSnapshot {
-  const next = duplicateAIServiceProfile(
-    loadState(),
+  return updateState(state => duplicateAIServiceProfile(
+    state,
     String(id || ''),
     crypto.randomUUID(),
     new Date().toISOString(),
-  )
-  persistState(next)
-  return snapshot(next)
+  ))
 }
 
 export function removeAIServiceProfile(id: string): AIServiceSnapshot {
   aiServiceRunSessionRegistry.assertProfileUnlocked(String(id || ''))
-  const next = deleteAIServiceProfile(loadState(), String(id || ''))
-  persistState(next)
-  return snapshot(next)
+  return updateState(state => deleteAIServiceProfile(state, String(id || '')))
 }

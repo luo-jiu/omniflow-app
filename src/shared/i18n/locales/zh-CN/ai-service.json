@@ -1,0 +1,11 @@
+{
+  "ai-service.title": "AI 服务配置",
+  "ai-service.description": "管理本机可用的模型服务连接，API Key 由系统安全存储加密。",
+  "ai-service.add": "添加 AI 服务配置",
+  "ai-service.created": "AI 服务配置已创建",
+  "ai-service.updated": "AI 服务配置已更新",
+  "ai-service.saveFailed": "保存失败",
+  "ai-service.empty": "还没有 AI 服务配置",
+  "ai-service.emptyHint": "添加一个云端或本地 AI 服务配置。",
+  "ai-service.loadFailed": "无法读取 AI 服务配置，已暂停更改。请重试。"
+}

@@ -33,6 +33,8 @@ import zhFiles from './locales/zh-CN/files.json';
 import enFiles from './locales/en-US/files.json';
 import zhAgent from './locales/zh-CN/agent.json';
 import enAgent from './locales/en-US/agent.json';
+import zhAIService from './locales/zh-CN/ai-service.json';
+import enAIService from './locales/en-US/ai-service.json';
 import enCommon from './locales/en-US/common.json';
 import enPreferences from './locales/en-US/preferences.json';
 import enRecent from './locales/en-US/recent.json';
@@ -44,8 +46,8 @@ import zhRequest from './locales/zh-CN/request.json';
 import zhTrash from './locales/zh-CN/trash.json';
 import enTrash from './locales/en-US/trash.json';
 
-const zhCN = { ...zhArchive, ...zhViewer, ...zhBrowserSettings, ...zhCommon, ...zhCapture, ...zhBrowser, ...zhDesktop, ...zhAccount, ...zhShell, ...zhPreferences, ...zhRecent, ...zhRequest, ...zhTags, ...zhFiles, ...zhAgent, ...zhMedia, ...zhStorage, ...zhMonitor, ...zhPlugins, ...zhTrash, ...zhUpload, ...zhTransfer };
-const enUS = { ...enArchive, ...enViewer, ...enBrowserSettings, ...enCommon, ...enCapture, ...enBrowser, ...enDesktop, ...enAccount, ...enShell, ...enPreferences, ...enRecent, ...enRequest, ...enTags, ...enFiles, ...enAgent, ...enMedia, ...enStorage, ...enMonitor, ...enPlugins, ...enTrash, ...enUpload, ...enTransfer };
+const zhCN = { ...zhArchive, ...zhViewer, ...zhBrowserSettings, ...zhCommon, ...zhCapture, ...zhBrowser, ...zhDesktop, ...zhAccount, ...zhShell, ...zhPreferences, ...zhRecent, ...zhRequest, ...zhTags, ...zhFiles, ...zhAgent, ...zhAIService, ...zhMedia, ...zhStorage, ...zhMonitor, ...zhPlugins, ...zhTrash, ...zhUpload, ...zhTransfer };
+const enUS = { ...enArchive, ...enViewer, ...enBrowserSettings, ...enCommon, ...enCapture, ...enBrowser, ...enDesktop, ...enAccount, ...enShell, ...enPreferences, ...enRecent, ...enRequest, ...enTags, ...enFiles, ...enAgent, ...enAIService, ...enMedia, ...enStorage, ...enMonitor, ...enPlugins, ...enTrash, ...enUpload, ...enTransfer };
 
 export type MessageKey = keyof typeof zhCN;
 export const catalogs = { 'zh-CN': zhCN, 'en-US': enUS } satisfies Record<AppLocale, typeof zhCN>;

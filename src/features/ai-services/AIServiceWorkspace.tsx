@@ -18,6 +18,7 @@ import { IconPlus } from '@douyinfe/semi-icons';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import { useI18n } from '@/shared/i18n/react';
 import AIServiceIcon from './AIServiceIcon';
 import AIServiceProfileEditor from './AIServiceProfileEditor';
 import AIServiceProfileRow from './AIServiceProfileRow';
@@ -49,15 +50,13 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 export default function AIServiceWorkspace() {
+  const { t } = useI18n();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const [snapshot, setSnapshot] = React.useState<AIServiceSnapshot>({
-    activeProfileId: null,
-    profiles: [],
-  });
-  const [loading, setLoading] = React.useState(true);
+  const [snapshot, setSnapshot] = React.useState<AIServiceSnapshot | 'loading' | 'failed'>('loading');
+  const loading = snapshot === 'loading';
   const [operatingId, setOperatingId] = React.useState<string | null>(null);
   const [editorVisible, setEditorVisible] = React.useState(false);
   const [revealingApiKey, setRevealingApiKey] = React.useState(false);
@@ -66,21 +65,21 @@ export default function AIServiceWorkspace() {
   const apiKeyRevealRequestIdRef = React.useRef(0);
 
   React.useEffect(() => {
+    if (!loading) return;
     let active = true;
-    fetchAIServiceProfiles()
-      .then((next) => {
+    const load = async () => {
+      try {
+        const next = await fetchAIServiceProfiles();
         if (active) setSnapshot(next);
-      })
-      .catch((error) => {
-        if (active) Toast.error(errorMessage(error, 'AI 服务配置加载失败'));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } catch {
+        if (active) setSnapshot('failed');
+      }
+    };
+    void load();
     return () => {
       active = false;
     };
-  }, []);
+  }, [loading]);
 
   const loadDraftApiKey = React.useCallback(async (profileId: string) => {
     const requestId = apiKeyRevealRequestIdRef.current + 1;
@@ -180,13 +179,13 @@ export default function AIServiceWorkspace() {
     try {
       setSnapshot(await saveAIServiceProfile(input));
       closeEditor();
-      Toast.success(draft.id ? 'AI 服务配置已更新' : 'AI 服务配置已创建');
+      Toast.success(draft.id ? t('ai-service.updated') : t('ai-service.created'));
     } catch (error) {
-      Toast.error(errorMessage(error, '保存失败'));
+      Toast.error(errorMessage(error, t('ai-service.saveFailed')));
     } finally {
       setSaving(false);
     }
-  }, [closeEditor, draft]);
+  }, [closeEditor, draft, t]);
 
   const confirmDelete = React.useCallback((profile: AIServiceProfile) => {
     openCompactConfirm({
@@ -204,7 +203,7 @@ export default function AIServiceWorkspace() {
   }, [runProfileAction]);
 
   const handleProfileDragEnd = React.useCallback(async (event: DragEndEvent) => {
-    if (operatingId) return;
+    if (operatingId || typeof snapshot === 'string') return;
     const activeId = String(event.active.id);
     const overId = event.over ? String(event.over.id) : null;
     if (!overId || activeId === overId) return;
@@ -221,23 +220,23 @@ export default function AIServiceWorkspace() {
     } finally {
       setOperatingId(null);
     }
-  }, [operatingId, snapshot.profiles]);
+  }, [operatingId, snapshot]);
 
   return (
     <AIServiceWorkspaceShell>
       <AIServiceGlobalStyle />
       <header className="ai-service-header">
         <div className="ai-service-heading">
-          <h2 className="ai-service-title">AI 服务配置</h2>
-          <div className="ai-service-description">管理本机可用的模型服务连接，API Key 由系统安全存储加密。</div>
+          <h2 className="ai-service-title">{t('ai-service.title')}</h2>
+          <div className="ai-service-description">{t('ai-service.description')}</div>
         </div>
         {!editorVisible ? (
           <Button
-            aria-label="添加 AI 服务配置"
+            aria-label={t('ai-service.add')}
             className="ai-service-add"
-            disabled={loading}
+            disabled={typeof snapshot === 'string'}
             icon={<IconPlus />}
-            title="添加 AI 服务配置"
+            title={t('ai-service.add')}
             theme="solid"
             type="primary"
             onClick={openCreate}
@@ -259,11 +258,16 @@ export default function AIServiceWorkspace() {
           />
         ) : loading ? (
           <div className="ai-service-loading"><Spin size="middle" /></div>
+        ) : snapshot === 'failed' ? (
+          <div className="ai-service-empty">
+            <span className="ai-service-empty-title" role="alert">{t('ai-service.loadFailed')}</span>
+            <Button onClick={() => setSnapshot('loading')}>{t('common.retry')}</Button>
+          </div>
         ) : snapshot.profiles.length === 0 ? (
           <div className="ai-service-empty">
             <span className="ai-service-empty-icon"><AIServiceIcon /></span>
-            <span className="ai-service-empty-title">还没有 AI 服务配置</span>
-            <span>添加一个云端或本地 AI 服务配置。</span>
+            <span className="ai-service-empty-title">{t('ai-service.empty')}</span>
+            <span>{t('ai-service.emptyHint')}</span>
           </div>
         ) : (
           <DndContext

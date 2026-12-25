@@ -32,7 +32,11 @@ Electron userData/ai-services.json
 - `profiles[].encryptedApiKey`（可选）
 - `profiles[].createdAt / updatedAt`
 
-加载时会丢弃缺少稳定 ID、名称、Base URL 或合法 provider type 的条目；active ID 无效时回退到第一条有效配置。
+首次读取明确返回 `ENOENT` 时允许新建。已读到过档案或发生读取异常后，同一进程内即使文件消失也不按首次使用处理。读取失败、JSON 损坏、版本不受支持、条目不完整或 ID 重复时保留原文件，清除运行时缓存。日志只记录故障类别。配置页加载失败时暂停新增并提供重试，编辑时保存失败保留草稿。文件恢复后重新加载或重试原操作即可。
+
+列表及每次更改都先重读文件。新增、编辑、启用、排序、复制与删除共用主进程的读写入口，基于有效档案计算下一状态，临时文件替换成功后才发布新状态。模型请求可以复用已成功读取的缓存。这里不提供与外部进程同时改写文件的冲突仲裁。
+
+无版本号的旧档案、版本 1 与版本 2 均须包含 `profiles` 数组。列表完整且 active ID 无效时回退到第一条有效配置。只有确认列表为空才展示空态。
 
 当前 provider type 为 `deepseek / openai / claude / local`，唯一类型清单位于 `src/shared/ai-service-provider-types.ts` 的 `AI_SERVICE_PROVIDER_TYPES`；renderer 业务类型与图标定义、main 持久化校验均从该清单派生。加载旧版文件时，`ollama` 会迁移为 `local`，`openai-compatible` 会迁移为 `openai`；档案、active ID 和已加密 API Key 均保留。
 
