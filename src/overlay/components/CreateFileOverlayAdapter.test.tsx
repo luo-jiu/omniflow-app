@@ -124,18 +124,54 @@ describe('create file overlay form', () => {
     expect(onResolve).toHaveBeenCalledWith({ type: 'confirm', name: 'retry-edited.txt', storageProvider: 'other' });
   });
 
-  it('updates the retry alert and controls in place while preserving the file name and bucket', () => {
-    props.error = { key: 'request.error.nameConflict', requestId: 'create-test' };
+  it.each([
+    { label: 'loading', providerLoading: true, providers: [] },
+    { label: 'offline', providerLoading: false, providers: [provider('Work', 'error')] },
+    { label: 'missing list', providerLoading: false, providers: [] },
+    { label: 'alias case changed', providerLoading: false, providers: [provider('work', 'ok')] },
+  ])('only checks the original draft when the bucket is unavailable ($label)', ({ providerLoading, providers }) => {
+    props = { ...props, initialStorageProvider: 'Work', canCheckResult: true, providerLoading, providers };
+    render();
+    expect(renderer.root.findByType('select').props.value).toBe('Work');
+    expect(confirmButton().props.disabled).toBe(false);
+    expect(confirmButton().props.title).toBeUndefined();
+    act(() => renderer.root.findByType('input').props.onChange('other.txt'));
+    expect(confirmButton().props.disabled).toBe(true);
+    pressEnter();
+    expect(onResolve).not.toHaveBeenCalled();
+    act(() => renderer.root.findByType('input').props.onChange('notes.txt'));
+    act(() => confirmButton().props.onClick());
+    expect(onResolve).toHaveBeenCalledWith({ type: 'confirm', name: 'notes.txt', storageProvider: 'Work', checkOnly: true });
+  });
+
+  it('keeps a changed bucket behind the regular health check', () => {
+    props = { ...props, initialStorageProvider: 'Work', canCheckResult: true, providers: [provider('work', 'unknown')] };
+    render();
+    act(() => renderer.root.findByType('select').props.onChange('work'));
+    pressEnter();
+    expect(onResolve).not.toHaveBeenCalled();
+    update({ providers: [provider('work', 'ok')] });
+    pressEnter();
+    expect(onResolve).toHaveBeenCalledWith({ type: 'confirm', name: 'notes.txt', storageProvider: 'work' });
+  });
+
+  it.each([
+    ['request.error.nameConflict', '同名', 'An item with this name already exists in this folder.'],
+    ['files.create.resultUnknown', '尚未确认文件是否已创建', 'Couldn’t confirm creation.'],
+    ['files.create.changed', '文件已创建，但无法确认当前状态', 'The file was created, but its current state couldn’t be verified.'],
+  ] as const)('updates the %s alert in place while preserving the file name and bucket', (key, chinese, english) => {
+    props.error = { key, requestId: 'create-test' };
     props.initialStorageProvider = 'other';
     props.providers[1].healthStatus = 'ok';
     const app = (locale: 'en-US' | 'zh-CN') => <I18nProvider locale={locale}>
       <CreateFileOverlayAdapter props={props} onResolve={onResolve} onCancel={onCancel} />
     </I18nProvider>;
     act(() => { renderer = TestRenderer.create(app('zh-CN')); });
+    expect(renderer.root.findByProps({ role: 'alert' }).children.join(' ')).toContain(chinese);
     act(() => renderer.root.findByType('input').props.onChange('中文文件.md'));
     act(() => renderer.update(app('en-US')));
     expect(renderer.root.findByProps({ role: 'dialog' }).props['aria-label']).toBe('New file');
-    expect(renderer.root.findByProps({ role: 'alert' }).children.join(' ')).toContain('An item with this name already exists in this folder.');
+    expect(renderer.root.findByProps({ role: 'alert' }).children.join(' ')).toContain(english);
     expect(renderer.root.findByProps({ role: 'alert' }).children.join(' ')).toContain('create-test');
     expect(renderer.root.findByType('input').props.value).toBe('中文文件.md');
     expect(renderer.root.findByType('select').props.value).toBe('other');

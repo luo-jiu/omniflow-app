@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
+import { API_CONFIG } from '@/config/api';
+import { createUserViewerAccountScope } from '@/features/file-viewer/session/viewer-session-identity';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import { captureUploadOwner } from '@/modules/upload-center/services/upload-owner';
 import { getTranslator } from '@/shared/i18n';
 import { openOverlaySession } from '@/service/overlay/overlay.api';
 import type { CreateFileOverlayProps, CreateFileResult, OverlayStorageProvider } from '@/service/overlay/types';
@@ -14,42 +17,58 @@ import {
   getStorageProviderProbeStatus,
   isStorageProviderProbeFresh,
 } from '@/features/resource-monitor/services/storage-provider-health';
+import { auth } from '@/utils/auth';
 import { splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
-import { createNode, deleteNodeAndChildren, hardDeleteNodeAndChildren, updateNodeFileContent, type NodeDetailDTO } from '../services/file.api';
+import {
+  createEmptyFile,
+  EmptyFileChangedError,
+  type EmptyFileRequest,
+  EmptyFileResultUnknownError,
+  lookupEmptyFile,
+  newEmptyFileOperationId,
+} from '../services/empty-file.api';
+
+type CreateFileScope = { libraryId: number; busy: boolean; cancel?: () => void };
+type SubmittedFile = { request: EmptyFileRequest; state?: 'unknown' | 'committed' };
 
 export function useCreateFileOverlay({ libraryId, accountScope }: {
   libraryId: number;
   accountScope: string | null;
 }) {
-  const busyRef = useRef(false);
-  const scopeRef = useRef(0);
-  const cancelSessionRef = useRef<(() => void) | null>(null);
+  const backend = API_CONFIG.BASE_URL;
+  const scopeRef = useRef<CreateFileScope | null>(null);
 
-  useEffect(() => {
-    scopeRef.current += 1;
+  useLayoutEffect(() => {
+    const scope: CreateFileScope = { libraryId, busy: false };
+    scopeRef.current = scope;
     return () => {
-      scopeRef.current += 1;
-      cancelSessionRef.current?.();
+      scopeRef.current = null;
+      scope.cancel?.();
     };
-  }, [accountScope, libraryId]);
+  }, [accountScope, backend, libraryId]);
 
   return useCallback(async (parentId: number) => {
-    if (busyRef.current) return null;
-    if (!Number.isFinite(parentId) || parentId <= 0) {
+    const scope = scopeRef.current;
+    if (!scope || scope.busy || scope.libraryId !== libraryId || backend !== API_CONFIG.BASE_URL) return null;
+    if (!Number.isSafeInteger(parentId) || parentId <= 0) {
       Toast.warning(getTranslator(getCurrentAppLanguage())('files.feedback.rootPending'));
       return null;
     }
-    busyRef.current = true;
-    const scope = scopeRef.current;
-    const isCurrent = () => scopeRef.current === scope;
+    const owner = captureUploadOwner();
+    const isCurrent = () => scopeRef.current === scope && owner.current()
+      && accountScope === createUserViewerAccountScope(Number(auth.getUserInfo()?.id));
+    if (!accountScope || !auth.getToken() || !isCurrent()) return null;
+    scope.busy = true;
+    // One invocation owns the account, server, library and parent. Retain earlier submissions
+    // if the user edits the draft and then restores its original name and bucket.
+    const submissions = new Map<string, SubmittedFile>();
+    let submission: SubmittedFile | undefined;
     let initialName = '';
     let initialStorageProvider = '';
     let attemptError: CreateFileOverlayProps['error'];
 
     try {
-      // Each resolved form owns one attempt; failures reopen with the submitted draft.
-      // The overlay never imports the main renderer's probe runtime or performs writes.
       while (isCurrent()) {
         let providers: OverlayStorageProvider[] = [];
         let defaultProvider = '';
@@ -59,9 +78,11 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
         const buildProps = (): CreateFileOverlayProps => ({
           initialName,
           initialStorageProvider,
+          canCheckResult: Boolean(submission?.state),
           defaultProvider,
           providerLoading,
-          error: loadError ?? attemptError,
+          error: attemptError?.key === 'files.create.resultUnknown' || attemptError?.key === 'files.create.changed'
+            ? attemptError : loadError ?? attemptError,
           providers: providers.map(provider => ({
             ...provider,
             healthStatus: getStorageProviderProbeStatus(resourceMonitorProbeRuntime.getState().snapshot, provider.alias),
@@ -86,7 +107,7 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
             runtimeLogger.warn('新建文件弹框未能随资料库退出关闭:', error);
           });
         };
-        cancelSessionRef.current = cancelSession;
+        scope.cancel = cancelSession;
         let result: CreateFileResult;
         try {
           resourceMonitorProbeRuntime.start();
@@ -120,61 +141,68 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
           result = await session.result;
         } finally {
           stopUpdates();
-          if (cancelSessionRef.current === cancelSession) cancelSessionRef.current = null;
+          scope.cancel = undefined;
         }
         if (!isCurrent() || result.type !== 'confirm') return null;
-        initialName = result.name;
-        initialStorageProvider = result.storageProvider;
+        // A confirmation from an unavailable bucket can only inspect the submitted request.
+        if (result.checkOnly) {
+          if (!submission?.state) return null;
+        } else {
+          initialName = result.name;
+          initialStorageProvider = result.storageProvider;
+        }
 
+        submission = undefined;
         try {
           const nextName = splitFileBaseNameAndExt(initialName.trim());
           if (!nextName.name) {
             attemptError = { key: 'files.feedback.nameRequired' };
             continue;
           }
-          if (providerLoading || !providers.some(provider => provider.alias === initialStorageProvider)) {
-            attemptError = { key: 'files.create.chooseAvailableBucket' };
-            continue;
-          }
-          const availability = await ensureStorageProviderAvailable(initialStorageProvider);
+          const key = JSON.stringify([nextName.name, nextName.ext, initialStorageProvider]);
+          submission = submissions.get(key);
+          let newNode = submission ? await lookupEmptyFile(submission.request, isCurrent) : null;
           if (!isCurrent()) return null;
-          if (!availability.available) {
-            attemptError = {
-              key: availability.status === 'error' ? 'files.create.bucketConnectionFailed' : 'files.create.bucketUnverified',
-              values: { bucket: initialStorageProvider },
-            };
-            continue;
-          }
-          const createdNode = await createNode({ ...nextName, parentId, libraryId, type: 'file' });
-          // Requests already sent cannot be retracted. Never continue the old transaction
-          // with credentials from a replacement account, including compensating deletes.
-          if (!isCurrent()) return null;
-          let newNode: NodeDetailDTO;
-          try {
-            newNode = await updateNodeFileContent({
-              nodeId: Number(createdNode.id),
-              libraryId,
-              content: '',
-              contentType: 'text/plain; charset=utf-8',
-              storageProvider: initialStorageProvider,
-            });
-          } catch (error) {
+          if (newNode === null) {
+            if (submission?.state === 'committed') throw new EmptyFileChangedError();
+            if (result.checkOnly) continue;
+            if (providerLoading || !providers.some(provider => provider.alias === initialStorageProvider)) {
+              attemptError = { key: 'files.create.chooseAvailableBucket' };
+              continue;
+            }
+            const availability = await ensureStorageProviderAvailable(initialStorageProvider);
             if (!isCurrent()) return null;
-            const cleanupNodeId = Number(createdNode.id);
-            await deleteNodeAndChildren(cleanupNodeId, libraryId).catch(deleteError => {
-              runtimeLogger.warn('新建文件首次写入失败后清理节点失败:', deleteError);
-            });
+            if (!availability.available) {
+              attemptError = {
+                key: availability.status === 'error' ? 'files.create.bucketConnectionFailed' : 'files.create.bucketUnverified',
+                values: { bucket: initialStorageProvider },
+              };
+              continue;
+            }
+            if (!submission) {
+              submission = {
+                request: { clientOperationId: newEmptyFileOperationId(), ...nextName, parentId, libraryId, storageProvider: initialStorageProvider },
+              };
+              submissions.set(key, submission);
+            }
+            submission.state = undefined;
+            newNode = await createEmptyFile(submission.request, isCurrent);
             if (!isCurrent()) return null;
-            await hardDeleteNodeAndChildren(cleanupNodeId, libraryId).catch(deleteError => {
-              runtimeLogger.warn('新建文件首次写入失败后彻底清理节点失败:', deleteError);
-            });
-            throw error;
           }
-          if (!isCurrent()) return null;
           Toast.success(getTranslator(getCurrentAppLanguage())('files.create.succeeded'));
           return newNode;
         } catch (error) {
+          if (!isCurrent()) return null;
           runtimeLogger.error('创建文件失败:', error);
+          if (error instanceof EmptyFileChangedError || error instanceof EmptyFileResultUnknownError) {
+            const committed = error instanceof EmptyFileChangedError || submission?.state === 'committed';
+            if (submission) submission.state = committed ? 'committed' : 'unknown';
+            attemptError = {
+              key: committed ? 'files.create.changed' : 'files.create.resultUnknown',
+              requestId: error.requestId,
+            };
+            continue;
+          }
           attemptError = error instanceof ApiResponseError
             ? { key: getApiFailureMessageKey(error) ?? 'files.create.failed', requestId: error.apiDetails?.requestId }
             : { key: 'files.create.failed' };
@@ -184,8 +212,8 @@ export function useCreateFileOverlay({ libraryId, accountScope }: {
       runtimeLogger.error('新建文件弹框无法打开:', error);
       if (isCurrent()) Toast.error(getTranslator(getCurrentAppLanguage())('files.create.dialogFailed'));
     } finally {
-      busyRef.current = false;
+      scope.busy = false;
     }
     return null;
-  }, [libraryId]);
+  }, [accountScope, backend, libraryId]);
 }

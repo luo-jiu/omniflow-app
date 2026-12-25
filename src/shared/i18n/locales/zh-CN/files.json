@@ -245,6 +245,8 @@
   "files.create.bucketUnverified": "尚未确认存储桶「{bucket}」可用，请稍后重试",
   "files.create.succeeded": "文件创建成功",
   "files.create.failed": "创建失败，请重试",
+  "files.create.resultUnknown": "尚未确认文件是否已创建。请核对目录，或保留文件名和存储桶在此重试。",
+  "files.create.changed": "文件已创建，但无法确认当前状态。请刷新目录核对。",
   "files.create.dialogFailed": "新建文件弹框无法打开，请重试",
   "files.settings.indent": "目录树缩进",
   "files.settings.indentUniformHelp": "空间不足时，所有层级一起收窄，同一层级始终对齐。",

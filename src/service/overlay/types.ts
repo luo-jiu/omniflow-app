@@ -48,6 +48,7 @@ export type UploadConfirmResult =
 export type CreateFileOverlayProps = {
   initialName: string;
   initialStorageProvider: string;
+  canCheckResult?: boolean;
   defaultProvider: string;
   providers: OverlayStorageProvider[];
   providerLoading: boolean;
@@ -55,7 +56,7 @@ export type CreateFileOverlayProps = {
 };
 
 export type CreateFileResult =
-  | { type: 'confirm'; name: string; storageProvider: string }
+  | { type: 'confirm'; name: string; storageProvider: string; checkOnly?: true }
   | { type: 'cancel' };
 
 export type DeleteConfirmOverlayProps = {

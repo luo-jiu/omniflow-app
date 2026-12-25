@@ -46,12 +46,12 @@ export const CreateFileOverlayAdapter: React.FC<
     setSelectedProvider(selectPreferredProvider(props.providers, props.defaultProvider));
   }, [props.defaultProvider, props.providers, selectedProvider]);
 
-  const handleConfirm = () => {
+  const handleConfirm = (checkOnly: boolean) => {
     if (settledRef.current) {
       return;
     }
     settledRef.current = true;
-    onResolve({ type: 'confirm', name, storageProvider: selectedProvider });
+    onResolve({ type: 'confirm', name, storageProvider: selectedProvider, ...(checkOnly && { checkOnly: true }) });
   };
 
   const handleCancel = () => {
@@ -71,6 +71,7 @@ export const CreateFileOverlayAdapter: React.FC<
       providers={props.providers}
       providerLoading={props.providerLoading}
       selectedProvider={selectedProvider}
+      canCheckResult={props.canCheckResult && name.trim() === props.initialName.trim() && selectedProvider === props.initialStorageProvider}
       errorMessage={errorMessage && error?.requestId
         ? t('request.error.reference', { message: errorMessage, requestId: error.requestId }) : errorMessage}
       onNameChange={setName}

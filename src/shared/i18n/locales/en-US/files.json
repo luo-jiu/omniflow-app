@@ -245,6 +245,8 @@
   "files.create.bucketUnverified": "Couldn’t verify that “{bucket}” is available. Try again shortly.",
   "files.create.succeeded": "File created",
   "files.create.failed": "Couldn’t create the file. Try again.",
+  "files.create.resultUnknown": "Couldn’t confirm creation. Check the folder or retry here with the same file name and bucket.",
+  "files.create.changed": "The file was created, but its current state couldn’t be verified. Refresh the folder to check.",
   "files.create.dialogFailed": "Couldn’t open the new file dialog. Try again.",
   "files.settings.indent": "Folder tree indentation",
   "files.settings.indentUniformHelp": "When space is limited, indent every level by the same amount.",

@@ -19,10 +19,11 @@ interface CreateNodeModalProps {
   providers?: OverlayStorageProvider[];
   providerLoading?: boolean;
   selectedProvider?: string;
+  canCheckResult?: boolean;
   errorMessage?: string;
   onNameChange: (value: string) => void;
   onProviderChange?: (value: string) => void;
-  onConfirm: () => void;
+  onConfirm: (checkOnly: boolean) => void;
   onCancel: () => void;
 }
 
@@ -248,6 +249,7 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
   providers = [],
   providerLoading,
   selectedProvider,
+  canCheckResult,
   errorMessage,
   onNameChange,
   onProviderChange,
@@ -257,14 +259,14 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
   const { t } = useI18n();
   const selectedProviderInfo = providers.find(provider => provider.alias === selectedProvider);
   const selectedProviderStatus = selectedProviderInfo?.healthStatus || 'unknown';
+  const providerReady = !providerLoading && selectedProviderStatus === 'ok';
   const canSubmit = Boolean(name.trim())
     && Boolean(selectedProvider?.trim())
     && !loading
-    && !providerLoading
-    && selectedProviderStatus === 'ok';
+    && (providerReady || canCheckResult);
   const handleConfirm = () => {
     if (canSubmit) {
-      onConfirm();
+      onConfirm(!providerReady);
     }
   };
 
@@ -383,7 +385,7 @@ const CreateNodeModal: React.FC<CreateNodeModalProps> = ({
               className="create-action create-action-primary"
               type="button"
               disabled={!canSubmit}
-              title={selectedProviderStatus !== 'ok' ? t('files.create.bucketUnavailable') : undefined}
+              title={!canCheckResult && selectedProviderStatus !== 'ok' ? t('files.create.bucketUnavailable') : undefined}
               onClick={handleConfirm}
             >
               {t('files.dialog.confirm')}

@@ -65,7 +65,8 @@ export function registerHttpIpc(ipcMain: Electron.IpcMain, libraryAccess?: Retur
     let timeout: ReturnType<typeof setTimeout> | undefined;
     return new Promise((resolve, reject) => {
       const unlockHeader = libraryAccess?.headerFor(event, url, options.headers, options.body);
-      const request = net.request({ url, method: options.method || "GET", ...(unlockHeader && { redirect: 'error' }) });
+      const rejectRedirects = Boolean(unlockHeader) || options.redirect === 'error';
+      const request = net.request({ url, method: options.method || "GET", ...(rejectRedirects && { redirect: 'error' }) });
 
       if (options.headers) {
         Object.entries(options.headers).forEach(([key, value]) => {

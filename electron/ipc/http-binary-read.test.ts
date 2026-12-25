@@ -33,7 +33,7 @@ function createTransport() {
   return client;
 }
 
-function setup() {
+function setup(libraryAccess?: Parameters<typeof registerHttpIpc>[1]) {
   const first = createSender();
   const second = createSender();
   const clients: ReturnType<typeof createTransport>[] = [];
@@ -43,7 +43,7 @@ function setup() {
     return client;
   });
   const handlers = new Map<string, Handler>();
-  registerHttpIpc({ handle: (channel: string, handler: Handler) => handlers.set(channel, handler) } as unknown as Electron.IpcMain, undefined, {
+  registerHttpIpc({ handle: (channel: string, handler: Handler) => handlers.set(channel, handler) } as unknown as Electron.IpcMain, libraryAccess, {
     getMainWindow: sender => [first, second].some(event => Object.is(event.sender, sender))
       ? { isDestroyed: () => false, webContents: sender } as Electron.BrowserWindow : null,
     appDocumentUrl: documentUrl,
@@ -73,6 +73,22 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('forwards redirect rejection through preload without weakening library grants or changing other calls', async () => {
+  const headerFor = vi.fn();
+  const { clients } = setup({ headerFor } as unknown as Parameters<typeof registerHttpIpc>[1]);
+  async function send(redirect?: string) {
+    const pending = bridge.fetch(resource, { method: 'POST', redirect });
+    const options = request.mock.lastCall?.[0];
+    clients[clients.length - 1].emit('error', new Error('ERR_UNSAFE_REDIRECT'));
+    await expect(pending).rejects.toThrow('ERR_UNSAFE_REDIRECT');
+    return options;
+  }
+  expect(await send()).not.toHaveProperty('redirect');
+  expect(await send('error')).toMatchObject({ method: 'POST', redirect: 'error' });
+  headerFor.mockReturnValue(['X-Test-Unlock', 'synthetic']);
+  expect(await send('follow')).toMatchObject({ redirect: 'error' });
 });
 
 describe('cancellable binary IPC', () => {
