@@ -1,68 +1,12 @@
-import { type WebContentsView } from 'electron'
+import type { WebContentsView } from 'electron'
 import {
   cleanupEmbeddedBrowserOpenFile,
+  cleanupEmbeddedBrowserOpenFileSync,
   injectEmbeddedBrowserOpenFile,
 } from './embeddedBrowserOpenFile'
 
-export type EmbeddedBrowserPendingOpenFile = {
-  fileName: string
-  pageUrl: string
-  stagedPath: string
-}
-
-type CleanupEmbeddedBrowserOpenFileForTabOptions = {
-  attachedOpenFiles: Map<string, string>
-  pendingOpenFiles: Map<string, EmbeddedBrowserPendingOpenFile>
-  tabId: string
-}
-
-type BumpEmbeddedBrowserOpenFileRequestVersionOptions = {
-  requestVersions: Map<string, number>
-  tabId: string
-}
-
-type IsEmbeddedBrowserOpenFileRequestCurrentOptions = {
-  requestVersions: Map<string, number>
-  tabId: string
-  version: number
-}
-
-type TryDispatchPendingEmbeddedBrowserOpenFileOptions = {
-  attachedOpenFiles: Map<string, string>
-  currentUrls: Map<string, string>
-  pendingOpenFiles: Map<string, EmbeddedBrowserPendingOpenFile>
-  tabId: string
-  view: WebContentsView
-}
-
-export function cleanupEmbeddedBrowserOpenFileForTab(
-  options: CleanupEmbeddedBrowserOpenFileForTabOptions,
-) {
-  const pending = options.pendingOpenFiles.get(options.tabId)
-  if (pending?.stagedPath) {
-    void cleanupEmbeddedBrowserOpenFile(pending.stagedPath).catch(() => undefined)
-  }
-  options.pendingOpenFiles.delete(options.tabId)
-
-  const attachedPath = options.attachedOpenFiles.get(options.tabId)
-  if (attachedPath) {
-    void cleanupEmbeddedBrowserOpenFile(attachedPath).catch(() => undefined)
-  }
-  options.attachedOpenFiles.delete(options.tabId)
-}
-
-export function bumpEmbeddedBrowserOpenFileRequestVersion(
-  options: BumpEmbeddedBrowserOpenFileRequestVersionOptions,
-) {
-  const nextVersion = (options.requestVersions.get(options.tabId) ?? 0) + 1
-  options.requestVersions.set(options.tabId, nextVersion)
-  return nextVersion
-}
-
-export function isEmbeddedBrowserOpenFileRequestCurrent(
-  options: IsEmbeddedBrowserOpenFileRequestCurrentOptions,
-) {
-  return options.requestVersions.get(options.tabId) === options.version
+function release(stagedPath: string) {
+  void cleanupEmbeddedBrowserOpenFile(stagedPath).catch(() => undefined)
 }
 
 function matchesEmbeddedBrowserOpenFileTargetPage(currentUrl: string, targetUrl: string) {
@@ -86,34 +30,85 @@ function matchesEmbeddedBrowserOpenFileTargetPage(currentUrl: string, targetUrl:
   }
 }
 
-export async function tryDispatchPendingEmbeddedBrowserOpenFile(
-  options: TryDispatchPendingEmbeddedBrowserOpenFileOptions,
-) {
-  const pending = options.pendingOpenFiles.get(options.tabId)
-  if (!pending || options.view.webContents.isDestroyed()) {
-    return false
-  }
-  const currentUrl = options.view.webContents.getURL() || options.currentUrls.get(options.tabId) || ''
-  if (!currentUrl) {
-    return false
-  }
-  if (!matchesEmbeddedBrowserOpenFileTargetPage(currentUrl, pending.pageUrl)) {
-    return false
+// Each controller owns its mapped files. Dragged files have a separate lifetime and quota.
+export class EmbeddedBrowserOpenFileFlow {
+  private versions: Map<string, number> | undefined = new Map()
+  private readonly pending = new Map<string, { pageUrl: string; stagedPath: string }>()
+  private readonly attached = new Map<string, string>()
+
+  constructor(private readonly lastCommittedUrl: (tabId: string) => string | undefined) {}
+
+  hasTab(tabId: string) {
+    return this.attached.has(tabId) || this.pending.has(tabId)
   }
 
-  try {
-    const injected = await injectEmbeddedBrowserOpenFile(options.view, pending.stagedPath)
-    if (!injected) {
+  pendingPageUrl(tabId: string) {
+    return this.pending.get(tabId)?.pageUrl
+  }
+
+  version(tabId: string) {
+    return this.versions?.get(tabId)
+  }
+
+  // Invalidate staging and download handoffs before release, even when a tab ID is reused.
+  resetTab(tabId: string) {
+    if (!this.versions) return
+    const version = (this.version(tabId) ?? 0) + 1
+    this.versions.set(tabId, version)
+    const pending = this.pending.get(tabId)
+    if (pending?.stagedPath) release(pending.stagedPath)
+    this.pending.delete(tabId)
+    const attached = this.attached.get(tabId)
+    if (attached) release(attached)
+    this.attached.delete(tabId)
+    return version
+  }
+
+  bind(tabId: string, version: number | undefined, pageUrl: string, stagedPath: string) {
+    if (version === undefined || this.version(tabId) !== version) {
+      release(stagedPath)
       return false
     }
-    const previousAttachedPath = options.attachedOpenFiles.get(options.tabId)
-    if (previousAttachedPath && previousAttachedPath !== pending.stagedPath) {
-      void cleanupEmbeddedBrowserOpenFile(previousAttachedPath).catch(() => undefined)
-    }
-    options.attachedOpenFiles.set(options.tabId, pending.stagedPath)
-    options.pendingOpenFiles.delete(options.tabId)
+    this.pending.set(tabId, { pageUrl, stagedPath })
     return true
-  } catch {
-    return false
+  }
+
+  async tryDispatch(tabId: string, view: WebContentsView) {
+    const pending = this.pending.get(tabId)
+    if (!pending || view.webContents.isDestroyed()) return false
+    const currentUrl = view.webContents.getURL() || this.lastCommittedUrl(tabId) || ''
+    if (!currentUrl || !matchesEmbeddedBrowserOpenFileTargetPage(currentUrl, pending.pageUrl)) return false
+
+    try {
+      const injected = await injectEmbeddedBrowserOpenFile(view, pending.stagedPath)
+      // A reset, shutdown or another dispatch may have consumed this exact request.
+      if (!injected || this.pending.get(tabId) !== pending) return false
+      const previous = this.attached.get(tabId)
+      if (previous && previous !== pending.stagedPath) release(previous)
+      this.attached.set(tabId, pending.stagedPath)
+      this.pending.delete(tabId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // At shutdown take a single snapshot, pending paths first, and try every distinct path.
+  disposeSync() {
+    if (!this.versions) return
+    // Retire the version table permanently so late copies and download handoffs stay stale.
+    this.versions = undefined
+    const paths = new Set<string>()
+    for (const file of this.pending.values()) paths.add(file.stagedPath)
+    for (const path of this.attached.values()) paths.add(path)
+    for (const path of paths) {
+      try {
+        cleanupEmbeddedBrowserOpenFileSync(path)
+      } catch {
+        // A later stale-file sweep retries failed shutdown cleanup.
+      }
+    }
+    this.pending.clear()
+    this.attached.clear()
   }
 }

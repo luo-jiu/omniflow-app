@@ -695,6 +695,8 @@ DevTools 会替换 `webContents.debugger` 当前的 CDP 连接；因此 DevTools
 
 同一工作区记录哪些页签已发起本次网页或映射文件的打开。面板重新挂载、网页跨窗或工作区文件复制、移动的目录选择器关闭时，面板通过 `activateTab(tabId, host)` 恢复原生视图。单次文件交付和下载导航只在初次打开时派发。
 
+每个主控制器用一个 [EmbeddedBrowserOpenFileFlow](../electron/service/embeddedBrowserOpenFileFlow.ts) 管理映射文件的打开版本、待交付和已绑定路径。重开或关页先令旧版本失效再释放文件。注入返回后只有原待交付项仍属于该页签时才能接管路径。退出时同步去重清理并永久失效，迟到的暂存结果只释放自己的文件。网页拖入文件由独立存储管理。
+
 这条规则非常重要，因为它保证：
 
 - 原生 view 不会在看不见时继续挂在窗口里

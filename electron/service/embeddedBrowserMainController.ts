@@ -116,13 +116,7 @@ import {
   initializeEmbeddedBrowserMainBridges,
   resolveEmbeddedBrowserBookmarkFavicon,
 } from './embeddedBrowserMainSupport'
-import {
-  bumpEmbeddedBrowserOpenFileRequestVersion,
-  cleanupEmbeddedBrowserOpenFileForTab,
-  isEmbeddedBrowserOpenFileRequestCurrent,
-  tryDispatchPendingEmbeddedBrowserOpenFile,
-  type EmbeddedBrowserPendingOpenFile,
-} from './embeddedBrowserOpenFileFlow'
+import { EmbeddedBrowserOpenFileFlow } from './embeddedBrowserOpenFileFlow'
 import {
   extractEmbeddedBrowserResourceFromPage,
   runEmbeddedBrowserResourceProbeAction,
@@ -402,9 +396,7 @@ export function createEmbeddedBrowserMainController(
   const embeddedBrowserIconUrls = new Map<string, string>()
   const embeddedBrowserIconSourceUrls = new Map<string, string>()
   const browserMedia = new EmbeddedBrowserMedia(owner => history.accountScope(owner), id => embeddedBrowserIconUrls.get(id))
-  const embeddedBrowserPendingOpenFiles = new Map<string, EmbeddedBrowserPendingOpenFile>()
-  const embeddedBrowserAttachedOpenFiles = new Map<string, string>()
-  const embeddedBrowserOpenFileRequestVersions = new Map<string, number>()
+  const openFiles = new EmbeddedBrowserOpenFileFlow(tabId => embeddedBrowserLastCommittedUrls.get(tabId))
   const embeddedBrowserLibraryFileDropRequests = new Map<string, Set<AbortController>>()
   const embeddedBrowserDroppedFileStore = new EmbeddedBrowserDroppedFileStore({
     cleanupFile: cleanupEmbeddedBrowserOpenFile,
@@ -510,7 +502,7 @@ export function createEmbeddedBrowserMainController(
     },
     canRelease(tabId) {
       if (tabPopups.has(tabId) || browserMedia.hasPlayer(tabId)
-        || embeddedBrowserAttachedOpenFiles.has(tabId) || embeddedBrowserPendingOpenFiles.has(tabId)
+        || openFiles.hasTab(tabId)
         || embeddedBrowserLibraryFileDropRequests.has(tabId) || embeddedBrowserDroppedFileStore.hasTab(tabId)
         || mediaPreviews.hasTab(tabId) || hlsPreviews.hasTab(tabId)
         || !captureRuntime || captureRuntime.hasCapture(tabId) || captureModeTransitions.has(tabId)
@@ -4014,7 +4006,7 @@ export function createEmbeddedBrowserMainController(
         title: (...args) => historyRecorders.get(tabId)?.title(...args),
         favicon: (...args) => historyRecorders.get(tabId)?.favicon(...args),
       },
-      historyMappedUrl: () => embeddedBrowserPendingOpenFiles.get(tabId)?.pageUrl,
+      historyMappedUrl: () => openFiles.pendingPageUrl(tabId),
       onOpenHistory: () => {
         const host = viewHosts.host(tabId)
         return Boolean(host && viewHosts.activeTab(host) === tabId && sendTabEvent(tabId, 'embedded-browser:history:open', tabId))
@@ -4093,13 +4085,7 @@ export function createEmbeddedBrowserMainController(
         void embeddedBrowserDashHostLifecycle.onViewRenderProcessGone(crashedTabId)
       },
       tabId,
-      tryDispatchPendingOpenFile: async (targetTabId, view) => tryDispatchPendingEmbeddedBrowserOpenFile({
-        attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
-        currentUrls: embeddedBrowserLastCommittedUrls,
-        pendingOpenFiles: embeddedBrowserPendingOpenFiles,
-        tabId: targetTabId,
-        view,
-      }),
+      tryDispatchPendingOpenFile: async (targetTabId, view) => openFiles.tryDispatch(targetTabId, view),
       views: embeddedBrowserViews,
     })
     initiatingSites.set(view.webContents, bindGoogleSignInRefusal(view.webContents, {
@@ -4229,11 +4215,11 @@ export function createEmbeddedBrowserMainController(
     if (activateOnly) {
       let matchesDownload = matchesLastEmbeddedBrowserDownload(view.webContents, normalizedUrl)
       if (!matchesDownload && (!currentUrl || currentUrl === 'about:blank')) {
-        const version = embeddedBrowserOpenFileRequestVersions.get(normalizedTabId)
+        const version = openFiles.version(normalizedTabId)
         matchesDownload = await getEmbeddedBrowserDownloadHandoffStore().matchesNavigation(normalizedTabId, normalizedUrl)
           .catch(() => false)
         if (embeddedBrowserViews.get(normalizedTabId) !== view || view.webContents.isDestroyed()
-          || embeddedBrowserOpenFileRequestVersions.get(normalizedTabId) !== version) return
+          || openFiles.version(normalizedTabId) !== version) return
         if (matchesDownload) setLastEmbeddedBrowserDownload(view.webContents, [normalizedUrl])
       }
       if (matchesDownload) {
@@ -4314,15 +4300,7 @@ export function createEmbeddedBrowserMainController(
       historyRecorders.delete(normalizedTabId)
       tabOwners.forget(normalizedTabId)
     }
-    bumpEmbeddedBrowserOpenFileRequestVersion({
-      requestVersions: embeddedBrowserOpenFileRequestVersions,
-      tabId: normalizedTabId,
-    })
-    cleanupEmbeddedBrowserOpenFileForTab({
-      attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
-      pendingOpenFiles: embeddedBrowserPendingOpenFiles,
-      tabId: normalizedTabId,
-    })
+    openFiles.resetTab(normalizedTabId)
     // Closing the guest releases its native media session even if spool cleanup stalls.
     const contents = view?.webContents
     if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false })
@@ -4345,15 +4323,7 @@ export function createEmbeddedBrowserMainController(
       })
       return
     }
-    bumpEmbeddedBrowserOpenFileRequestVersion({
-      requestVersions: embeddedBrowserOpenFileRequestVersions,
-      tabId: normalizedTabId,
-    })
-    cleanupEmbeddedBrowserOpenFileForTab({
-      attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
-      pendingOpenFiles: embeddedBrowserPendingOpenFiles,
-      tabId: normalizedTabId,
-    })
+    openFiles.resetTab(normalizedTabId)
     const normalizedUrl = String(url || '').trim()
     if (!normalizedUrl) {
       activateEmbeddedBrowserTab(targetWindow, normalizedTabId, { createIfMissing: false })
@@ -4383,15 +4353,7 @@ export function createEmbeddedBrowserMainController(
     const normalizedTabId = String(tabId || '').trim()
     cancelEmbeddedBrowserLibraryFileDropRequests(normalizedTabId)
     cleanupEmbeddedBrowserDroppedFilesForTab(normalizedTabId)
-    bumpEmbeddedBrowserOpenFileRequestVersion({
-      requestVersions: embeddedBrowserOpenFileRequestVersions,
-      tabId: normalizedTabId,
-    })
-    cleanupEmbeddedBrowserOpenFileForTab({
-      attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
-      pendingOpenFiles: embeddedBrowserPendingOpenFiles,
-      tabId: normalizedTabId,
-    })
+    openFiles.resetTab(normalizedTabId)
     await loadEmbeddedBrowserUrl(targetWindow, normalizedTabId, url, 'navigate-exception')
   }
 
@@ -4416,33 +4378,14 @@ export function createEmbeddedBrowserMainController(
     cancelEmbeddedBrowserLibraryFileDropRequests(normalizedTabId)
     cleanupEmbeddedBrowserDroppedFilesForTab(normalizedTabId)
 
-    const requestVersion = bumpEmbeddedBrowserOpenFileRequestVersion({
-      requestVersions: embeddedBrowserOpenFileRequestVersions,
-      tabId: normalizedTabId,
-    })
-    cleanupEmbeddedBrowserOpenFileForTab({
-      attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
-      pendingOpenFiles: embeddedBrowserPendingOpenFiles,
-      tabId: normalizedTabId,
-    })
+    const requestVersion = openFiles.resetTab(normalizedTabId)
+    if (requestVersion === undefined) return
     // Bind the view while this action is authorized. Finishing the staging copy in
     // another workspace must neither attach A over B nor drop the file-open request.
     const view = getEmbeddedBrowserView(normalizedTabId) ?? createEmbeddedBrowserView(normalizedTabId)
     if (!view) return
     const stagedPath = await stageEmbeddedBrowserOpenFile(normalizedSourceUrl, normalizedFileName)
-    if (!isEmbeddedBrowserOpenFileRequestCurrent({
-      requestVersions: embeddedBrowserOpenFileRequestVersions,
-      tabId: normalizedTabId,
-      version: requestVersion,
-    })) {
-      void cleanupEmbeddedBrowserOpenFile(stagedPath).catch(() => undefined)
-      return
-    }
-    embeddedBrowserPendingOpenFiles.set(normalizedTabId, {
-      fileName: normalizedFileName,
-      pageUrl: normalizedPageUrl,
-      stagedPath,
-    })
+    if (!openFiles.bind(normalizedTabId, requestVersion, normalizedPageUrl, stagedPath)) return
 
     if (tabOwners.get(normalizedTabId) === sender && !targetWindow.isDestroyed()) {
       await loadEmbeddedBrowserUrl(targetWindow, normalizedTabId, normalizedPageUrl, 'navigate-exception')
@@ -4451,22 +4394,10 @@ export function createEmbeddedBrowserMainController(
       // The page is parked. Its normal load listeners deliver the staged file.
       await view.webContents.loadURL(normalizedPageUrl).catch(() => { throw new Error('ERR_FAILED') })
     }
-    if (!isEmbeddedBrowserOpenFileRequestCurrent({
-      requestVersions: embeddedBrowserOpenFileRequestVersions,
-      tabId: normalizedTabId,
-      version: requestVersion,
-    })) {
-      return
-    }
+    if (openFiles.version(normalizedTabId) !== requestVersion) return
 
     if (getEmbeddedBrowserView(normalizedTabId) === view) {
-      void tryDispatchPendingEmbeddedBrowserOpenFile({
-        attachedOpenFiles: embeddedBrowserAttachedOpenFiles,
-        currentUrls: embeddedBrowserLastCommittedUrls,
-        pendingOpenFiles: embeddedBrowserPendingOpenFiles,
-        tabId: normalizedTabId,
-        view,
-      })
+      void openFiles.tryDispatch(normalizedTabId, view)
     }
   }
 
@@ -5212,19 +5143,7 @@ export function createEmbeddedBrowserMainController(
       cancelEmbeddedBrowserLibraryFileDropRequests(tabId)
     }
     embeddedBrowserDroppedFileStore.disposeSync()
-    const openFilePaths = new Set([
-      ...[...embeddedBrowserPendingOpenFiles.values()].map(file => file.stagedPath),
-      ...embeddedBrowserAttachedOpenFiles.values(),
-    ])
-    openFilePaths.forEach((stagedPath) => {
-      try {
-        cleanupEmbeddedBrowserOpenFileSync(stagedPath)
-      } catch {
-        // A later stale-file sweep retries failed shutdown cleanup.
-      }
-    })
-    embeddedBrowserPendingOpenFiles.clear()
-    embeddedBrowserAttachedOpenFiles.clear()
+    openFiles.disposeSync()
     await embeddedBrowserDownloadHandoffStore?.flush().catch(() => undefined)
     for (const view of playerRefreshTimers.keys()) forgetBufferedPlayer(view)
     for (const timer of msePreviewExpiryTimers) clearTimeout(timer)
