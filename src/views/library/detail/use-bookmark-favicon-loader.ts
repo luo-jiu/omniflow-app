@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { collectURLBookmarkItems, getPersistableBookmarkIconUrl, replaceBookmarkIconInTree } from '@/features/embedded-browser/bookmarks/tree';
 import { resolveBrowserBookmarkFavicon, updateBrowserBookmark, type BrowserBookmarkItem } from '@/features/embedded-browser/services/browser-bookmark.api';
@@ -19,6 +19,22 @@ export function useBookmarkFaviconLoader(
     current.current = { owner, items: new Map(collectURLBookmarkItems(bookmarks).map(item => [item.id, item])) };
     return () => { current.current = undefined; };
   }, [bookmarks, owner]);
+
+  // 布局阶段已按 URL 书签建立索引。树变更后才清理失效图标，账号切换不额外清理。
+  useEffect(() => {
+    const items = current.current?.items;
+    if (!items) return;
+    setIcons(icons => {
+      let changed = false;
+      const next: Record<number, BookmarkIconDisplayEntry> = {};
+      for (const [key, entry] of Object.entries(icons)) {
+        const id = Number(key);
+        if (items.has(id)) next[id] = entry;
+        else changed = true;
+      }
+      return changed ? next : icons;
+    });
+  }, [bookmarks, setIcons]);
 
   return useMemo(() => {
     const waiting = new Map<HTMLElement, BrowserBookmarkItem>();

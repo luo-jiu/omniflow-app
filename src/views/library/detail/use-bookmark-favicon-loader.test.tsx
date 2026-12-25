@@ -25,6 +25,8 @@ function setup(items = tree) {
   }
   let view!: ReactTestRenderer;
   act(() => { view = create(<Host owner="user:22" />); });
+  // 初次挂载会清理已失效的图标。下面仅记录可见行触发的写入。
+  setIcons.mockClear();
   const row = (item: BrowserBookmarkItem) => {
     let report!: (entries: { isIntersecting: boolean }[]) => void;
     class Observer {

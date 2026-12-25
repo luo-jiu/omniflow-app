@@ -63,7 +63,7 @@ import type { MediaEntry } from "@/contexts/media-registry.context";
 import { MediaHubButton } from "@/components/business/media-hub-popover/MediaHubButton";
 import { useFileViewer } from "@/hooks/useFileViewer";
 import { IconArrowLeft } from "@douyinfe/semi-icons";
-import BrowserBookmarkBar from "./BrowserBookmarkBar";
+import BrowserBookmarkBar, { type BrowserBookmarkBarProps } from './BrowserBookmarkBar';
 import { Avatar, Toast } from '@douyinfe/semi-ui';
 import { beginDocumentDragSession } from '@/components/ui/document-drag-session';
 import EmbeddedBrowserPanel, { type EmbeddedBrowserHandle } from "@/features/embedded-browser/components/EmbeddedBrowserPanel";
@@ -75,31 +75,15 @@ import BrowserToolbarActions from './BrowserToolbarActions';
 import BrowserCaptureAside from './BrowserCaptureAside';
 import { forgetCapturePanelTab } from '@/features/embedded-browser/resources/model/capture-panel-session';
 import { useToolSession } from '@/features/tool-workspace/retained-workspace-store';
-import { useBrowserToolbarBookmark } from './browser-toolbar-bookmark';
+import { useWorkspaceBookmarks } from './use-workspace-bookmarks';
 import type { EmbeddedBrowserCapturedResource } from "@/features/embedded-browser/resources/types";
 import type {
   HlsWorkspaceSource, MpdWorkspaceSource,
 } from "@/features/tool-workspace/types";
-import {
-  createBrowserBookmark,
-  deleteBrowserBookmark,
-  fetchBrowserBookmarkTree,
-  matchBrowserBookmark,
-  moveBrowserBookmark,
-  updateBrowserBookmark,
-  type BrowserBookmarkItem,
-  type BrowserBookmarkMatchResult,
-} from "@/features/embedded-browser/services/browser-bookmark.api";
-import {
-  collectURLBookmarkItems,
-  getDefaultBookmarkTitle,
-  getPersistableBookmarkIconUrl,
-  isURLBookmark,
-} from "@/features/embedded-browser/bookmarks/tree";
+import { isURLBookmark } from '@/features/embedded-browser/bookmarks/tree';
 import {
   cacheResolvedFaviconDataUrl,
 } from "@/features/embedded-browser/services/favicon-cache";
-import { useBookmarkFaviconLoader } from './use-bookmark-favicon-loader';
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { resolveBrowserFileMapping } from '@/features/browser-file-mappings/services/browser-file-mapping.api';
 import { useAuth } from '@/hooks/useAuth';
@@ -178,10 +162,6 @@ import {
   getBrowserContentTitle,
   placeBrowserPageTab,
 } from './browser-tabs';
-import {
-  getBookmarkIconDisplaySignature,
-  type BookmarkIconDisplayEntry,
-} from './bookmark-visual-helpers';
 
 const AgentWorkspace = lazyWorkspaceView(() => import('@/features/agent/AgentWorkspace'));
 
@@ -194,6 +174,10 @@ function isLabelTab(tab: LibraryPanelTab | null): tab is FileLabelOrderKey {
 
 function panelTabId(tab: LibraryPanelTab) {
   return isLabelTab(tab) ? `file-label:${tab}` : `system:${tab}`;
+}
+
+function showBookmarkLoadError(error: any) {
+  Toast.error(error?.message || '书签加载失败');
 }
 
 const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) => {
@@ -233,7 +217,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     [workspaceCacheKey],
   );
   const browserRef = React.useRef<EmbeddedBrowserHandle | null>(null);
-  const bookmarkIconSyncKeyRef = React.useRef('');
   const [sidePanelWidth, setSidePanelWidth] = React.useState<number>(() => loadSidePanelWidth(libraryId));
   const [sidePanelCollapsed, setSidePanelCollapsed] = React.useState(false);
   const [sidePanelMotionSyncSignal, setSidePanelMotionSyncSignal] = React.useState(0);
@@ -248,9 +231,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   ));
   const [browserModeOpen, setBrowserModeOpen] = React.useState(initialWorkspaceState.browserModeOpen);
   const [browserTabs, setBrowserTabs] = React.useState<BrowserTab[]>(initialWorkspaceState.browserTabs);
-  const [bookmarks, setBookmarks] = React.useState<BrowserBookmarkItem[]>([]);
-  const bookmarkRequestVersion = React.useRef(0);
-  const [bookmarkIconDisplayUrls, setBookmarkIconDisplayUrls] = React.useState<Record<number, BookmarkIconDisplayEntry>>({});
   const [bookmarkBarVisible, setBookmarkBarVisible] = React.useState(true);
   const [pendingBrowserFileOpenByTabId, setPendingBrowserFileOpenByTabId] = React.useState<Record<string, {
     fileName: string;
@@ -365,7 +345,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     return browserTabs.find((tab) => tab.id === activeBrowserTabId) ?? null;
   }, [activeBrowserTabId, browserTabs]);
   const { urlAtFocus, onEditingChange } = useBrowserAddressEditing(activeBrowserTab?.url ?? '', setBrowserInput);
-  const bookmarkMatch = useBrowserToolbarBookmark(activeBrowserTab?.url ?? '', bookmarks);
   const lastPrimaryBrowserTab = React.useRef(activeBrowserTabId);
   React.useLayoutEffect(() => {
     if (lastPrimaryBrowserTab.current === activeBrowserTabId) return;
@@ -402,25 +381,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     const username = String(user?.username || '').trim();
     return username ? `user:${username}` : '';
   }, [user?.id, user?.username]);
-
-  const getResolvedBookmarkDisplayIcon = React.useCallback((item: BrowserBookmarkItem) => {
-    const entry = bookmarkIconDisplayUrls[item.id];
-    if (!entry || entry.signature !== getBookmarkIconDisplaySignature(item)) {
-      return undefined;
-    }
-    return entry;
-  }, [bookmarkIconDisplayUrls]);
-
-  const invalidateBookmarkDisplayIcon = React.useCallback((bookmarkId: number) => {
-    setBookmarkIconDisplayUrls((current) => {
-      if (!current[bookmarkId]) {
-        return current;
-      }
-      const next = { ...current };
-      delete next[bookmarkId];
-      return next;
-    });
-  }, []);
 
   const cleanupResizeListeners = React.useCallback(() => {
     if (resizeMoveHandlerRef.current) {
@@ -615,23 +575,6 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     };
   }, [cleanupResizeListeners]);
 
-  React.useEffect(() => {
-    const validBookmarkIds = new Set(collectURLBookmarkItems(bookmarks).map((item) => item.id));
-    setBookmarkIconDisplayUrls((current) => {
-      let changed = false;
-      const nextEntries: Record<number, BookmarkIconDisplayEntry> = {};
-      Object.entries(current).forEach(([rawId, entry]) => {
-        const bookmarkId = Number(rawId);
-        if (validBookmarkIds.has(bookmarkId)) {
-          nextEntries[bookmarkId] = entry;
-          return;
-        }
-        changed = true;
-      });
-      return changed ? nextEntries : current;
-    });
-  }, [bookmarks]);
-
   const handleResizeMouseDown = React.useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     cleanupResizeListeners();
@@ -750,58 +693,11 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
   }, []);
 
-  const reloadBookmarks = React.useCallback(async () => {
-    const version = ++bookmarkRequestVersion.current;
-    try {
-      const tree = await fetchBrowserBookmarkTree();
-      if (version === bookmarkRequestVersion.current) setBookmarks(tree);
-    } catch (error: any) {
-      if (version === bookmarkRequestVersion.current) Toast.error(error?.message || '书签加载失败');
-    }
-  }, []);
-
-  const observeIcon = useBookmarkFaviconLoader(faviconCacheOwnerKey, bookmarks, setBookmarks, setBookmarkIconDisplayUrls);
-  const sharedBookmarkBar = {
-    bookmarks, observeIcon, getDisplayIcon: getResolvedBookmarkDisplayIcon, faviconCacheOwnerKey, reloadBookmarks,
-    invalidateDisplayIcon: invalidateBookmarkDisplayIcon,
-  };
-
-  const changeBrowserBookmark = React.useCallback(async (tab: BrowserTab, match: BrowserBookmarkMatchResult) => {
-    const current = await matchBrowserBookmark(tab.url);
-    if (current.matched !== match.matched || current.bookmark?.id !== match.bookmark?.id) {
-      // Reflect edits from another window before changing the bookmark the user saw.
-      await reloadBookmarks();
-      return null;
-    }
-    if (current.bookmark && current.matched) {
-      await deleteBrowserBookmark(current.bookmark.id);
-      await reloadBookmarks();
-      return null;
-    }
-    const created = await createBrowserBookmark({
-      kind: 'url', url: tab.url, title: getDefaultBookmarkTitle(tab.url, getBrowserContentTitle(tab)),
-      iconUrl: getPersistableBookmarkIconUrl(tab.iconSourceUrl) || null,
-    });
-    if (tab.iconUrl) {
-      const dataUrl = tab.iconUrl;
-      setBookmarkIconDisplayUrls(current => ({
-        ...current, [created.id]: { dataUrl, signature: getBookmarkIconDisplaySignature(created) },
-      }));
-    }
-    await reloadBookmarks();
-    return created;
-  }, [reloadBookmarks]);
-
-  const moveSavedBookmark = React.useCallback(async (id: number, parentId: number | null) => {
-    await moveBrowserBookmark(id, { parentId });
-    await reloadBookmarks();
-  }, [reloadBookmarks]);
-
   const toggleBrowserResourcePanel = React.useCallback(() => {
     setBrowserResourcePanelVisible(current => !current);
   }, []);
 
-  const openBookmarkURL = React.useCallback((item: BrowserBookmarkItem) => {
+  const openBookmarkURL = React.useCallback<BrowserBookmarkBarProps['onOpen']>((item) => {
     if (!isURLBookmark(item)) {
       return;
     }
@@ -1530,69 +1426,15 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
     browserRef.current?.reload();
   }, [activeBrowserTab?.url]);
 
-  React.useEffect(() => {
-    void reloadBookmarks();
-    return () => { bookmarkRequestVersion.current += 1; };
-  }, [reloadBookmarks]);
+  const { sharedBookmarkBar, bookmarkMatch, changeBrowserBookmark, moveSavedBookmark } = useWorkspaceBookmarks(
+    activeBrowserTab, faviconCacheOwnerKey, showBookmarkLoadError,
+  );
 
   React.useEffect(() => {
     if (browserModeOpen && activeBrowserTab?.url && bookmarkBarVisible) {
       setBookmarkBarVisible(false);
     }
   }, [activeBrowserTab?.url, bookmarkBarVisible, browserModeOpen]);
-
-  React.useEffect(() => {
-    const displayIconUrl = String(activeBrowserTab?.iconUrl || '').trim();
-    const sourceIconUrl = getPersistableBookmarkIconUrl(activeBrowserTab?.iconSourceUrl);
-    const bookmark = bookmarkMatch.bookmark;
-    if (!bookmarkMatch.matched || !bookmark?.id || (!displayIconUrl && !sourceIconUrl)) {
-      return;
-    }
-    if (displayIconUrl) {
-      setBookmarkIconDisplayUrls((current) => (
-        current[bookmark.id]?.dataUrl === displayIconUrl
-        && current[bookmark.id]?.signature === getBookmarkIconDisplaySignature(bookmark)
-          ? current
-          : {
-            ...current,
-            [bookmark.id]: {
-              dataUrl: displayIconUrl,
-              signature: getBookmarkIconDisplaySignature(bookmark),
-            },
-          }
-      ));
-    }
-    if (!sourceIconUrl || bookmark.iconUrl === sourceIconUrl) {
-      return;
-    }
-    const syncKey = `${bookmark.id}:${sourceIconUrl}`;
-    if (bookmarkIconSyncKeyRef.current === syncKey) {
-      return;
-    }
-    bookmarkIconSyncKeyRef.current = syncKey;
-    void updateBrowserBookmark(bookmark.id, { iconUrl: sourceIconUrl })
-      .then(() => {
-        setBookmarkIconDisplayUrls((current) => {
-          const nextSignature = getBookmarkIconDisplaySignature({
-            iconUrl: sourceIconUrl,
-            url: bookmark.url,
-          });
-          const currentEntry = current[bookmark.id];
-          if (!currentEntry?.dataUrl || currentEntry.signature === nextSignature) {
-            return current;
-          }
-          return {
-            ...current,
-            [bookmark.id]: {
-              ...currentEntry,
-              signature: nextSignature,
-            },
-          };
-        });
-        void reloadBookmarks();
-      })
-      .catch(() => undefined);
-  }, [activeBrowserTab?.iconSourceUrl, activeBrowserTab?.iconUrl, bookmarkMatch, reloadBookmarks]);
 
   React.useEffect(() => {
     if (browserModeOpen) {
@@ -1972,7 +1814,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             ) : null}
             onEditingChange={onEditingChange} onSubmit={submitBrowserDraft} onReload={reloadBrowser}>
             <BrowserToolbarActions key={activeBrowserTabId} tab={activeBrowserTab} bookmark={bookmarkMatch}
-              bookmarks={bookmarks} onMoveBookmark={moveSavedBookmark} onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
+              bookmarks={sharedBookmarkBar.bookmarks} onMoveBookmark={moveSavedBookmark} onBookmark={changeBrowserBookmark} onDownloadButton={setDownloadButtonHost}
               captureVisible={browserResourcePanelVisible} onToggleCapture={toggleBrowserResourcePanel}
               onHistory={openMainHistory} onSettings={() => openBrowserInternalPage('settings')} />
           </BrowserNavigationBar>
