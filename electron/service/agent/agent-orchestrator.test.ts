@@ -8596,6 +8596,113 @@ describe('Agent orchestrator', () => {
     });
   });
 
+  it('keeps a single same-owner successor waiting for a user-stopped Run until cleanup finishes', async () => {
+    const webContents = sender();
+    let finishRelease!: () => void;
+    const blocked = new Promise<void>(resolve => { finishRelease = resolve; });
+    const releasePluginOutputs = vi.fn(async (): Promise<void> => undefined).mockReturnValueOnce(blocked);
+    const orchestrator = createOrchestrator({ releasePluginOutputs });
+    mocks.streamAgentProviderTurn
+      .mockImplementationOnce((_connection, _input, _delta, signal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }))
+      .mockImplementationOnce(async (_connection, _input, delta) => {
+        delta('后续任务');
+        return { content: '后续任务', toolCalls: [] };
+      });
+    try {
+      const first = await orchestrator.start(webContents as never, request());
+      await vi.waitFor(() => expect(mocks.streamAgentProviderTurn).toHaveBeenCalledOnce());
+      expect(orchestrator.stop(first.sessionId, webContents.id)).toBe(true);
+      await vi.waitFor(() => expect(releasePluginOutputs).toHaveBeenCalledOnce());
+      const next = { ...request(), sessionId: first.sessionId };
+      await expect(orchestrator.start({ ...webContents, id: 78 } as never, next)).rejects.toThrow('正在处理上一条消息');
+      const waiting = orchestrator.start(webContents as never, next);
+      await expect(orchestrator.start(webContents as never, next)).rejects.toThrow('正在处理上一条消息');
+      expect(mocks.streamAgentProviderTurn).toHaveBeenCalledOnce();
+      finishRelease();
+      const second = await waiting;
+      await waitForCompletedFinal(webContents, '后续任务', second);
+      expect(second.sessionId).toBe(first.sessionId);
+      expect(mocks.streamAgentProviderTurn).toHaveBeenCalledTimes(2);
+    } finally {
+      finishRelease();
+      await orchestrator.shutdown();
+    }
+  });
+
+  it('preserves attachment bindings when both Run creation and its confirmation read fail', async () => {
+    const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const attachmentBindings = {
+      resolve: async () => [{ id, name: 'note.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 1 }],
+      bind: async () => [id],
+      rollbackBinding: vi.fn(async () => undefined),
+    };
+    vi.spyOn(store, 'createRun').mockRejectedValueOnce(new Error('no receipt'));
+    vi.spyOn(store, 'getSession').mockRejectedValueOnce(new Error('read unavailable'));
+    const remove = vi.spyOn(store, 'deleteSession');
+    const orchestrator = createOrchestrator({ attachmentBindings });
+    await expect(orchestrator.start(sender() as never, { ...request(), attachmentIds: [id] })).rejects.toThrow('no receipt');
+    expect(attachmentBindings.rollbackBinding).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(mocks.streamAgentProviderTurn).not.toHaveBeenCalled();
+    expect(await orchestrator.shutdown(0)).toBe(true);
+  });
+
+  it('keeps memory edits scoped to the owner, library and revision across the public API', async () => {
+    const { createSQLiteAgentMemoryStore } = await import('./agent-memory-store');
+    const memory = await createSQLiteAgentMemoryStore(':memory:');
+    const orchestrator = createOrchestrator({ getMemoryStore: async () => memory });
+    try {
+      const scope = { ownerScope: OWNER_SCOPE, libraryId: 3, id: 'test-memory' };
+      const created = await memory.create({
+        ...scope, now: new Date().toISOString(),
+        proposal: { application: '示例', content: '初稿', kind: 'project', reason: '保存示例', scope: 'library', title: '示例' },
+      });
+      expect((await orchestrator.listMemories(OTHER_OWNER_SCOPE, 3)).total).toBe(0);
+      expect((await orchestrator.listMemories(OWNER_SCOPE, 4)).total).toBe(0);
+      const updated = await orchestrator.updateMemory({ ...created, ...scope, content: '修订稿' });
+      expect((await orchestrator.listMemories(OWNER_SCOPE, 3)).memories).toEqual([updated]);
+      await expect(orchestrator.deleteMemory({ ...scope, revision: created.revision })).rejects.toThrow('长期记忆');
+      await expect(orchestrator.deleteMemory({ ...scope, revision: updated.revision })).resolves.toBe(true);
+    } finally {
+      await orchestrator.shutdown();
+      await memory.close();
+    }
+  });
+
+  it.each([[2, 'cancelled'], [3, 'completed']] as const)(
+    'preserves the final write boundary when stopped %i microtasks after the hidden phase',
+    async (ticks, status) => {
+      const webContents = sender();
+      const orchestrator = createOrchestrator();
+      const finalWrite = vi.spyOn(store, 'finishRunWithAssistantFinal');
+      let writeStarted: boolean | undefined;
+      webContents.send.mockImplementation((_channel, event) => {
+        if (event.run?.livePhase?.kind !== 'hidden') return;
+        const stop = (remaining: number) => {
+          if (remaining) return queueMicrotask(() => stop(remaining - 1));
+          writeStarted = finalWrite.mock.calls.length > 0;
+          orchestrator.stop(event.sessionId, webContents.id);
+        };
+        stop(ticks);
+      });
+      mocks.streamAgentProviderTurn.mockImplementationOnce(async (_connection, _input, delta) => {
+        delta('回答');
+        return { content: '回答', toolCalls: [] };
+      });
+      try {
+        const started = await orchestrator.start(webContents as never, request());
+        await vi.waitFor(() => expect(webContents.send).toHaveBeenCalledWith(
+          'agent:chat:event', expect.objectContaining({ type: status, runId: started.runId }),
+        ));
+        expect(writeStarted).toBe(status === 'completed');
+        const session = await store.getSession(started.sessionId, OWNER_SCOPE, 3);
+        expect(session?.runs[0].status).toBe(status);
+      } finally { await orchestrator.shutdown(); }
+    },
+  );
+
   it('cancels a start that is still waiting for the session store', async () => {
     const startControl: {
       resolveStore?: (value: AgentSessionStore) => void;

@@ -199,7 +199,21 @@ Main-owned Agent media upload transaction
   或通过 Agent 专用 Save As capability 从已验证 FileHandle 完成本机复制
 ```
 
-状态所有权约束：
+### 2.1 主进程运行边界
+
+[AgentOrchestrator](../electron/service/agent/agent-orchestrator.ts) 保留公开工厂、运行服务的装配和启动、取消及退出的顺序。存储和权限仍由主进程控制。排查某个文件操作时，可以沿一次运行的阶段定位状态。
+
+| 阶段 | 所有者与释放规则 |
+| --- | --- |
+| 启动与接替 | [运行生命周期](../electron/service/agent/orchestration/run-lifecycle.ts) 在附件解析后、等待前一轮结束前登记占用，管理启动中和活动中的运行、组占用及窗口渲染。启动异常只回滚本次运行的资源，旧运行结束不能清掉接替者。 |
+| 模型轮次 | [运行循环](../electron/service/agent/orchestration/run.ts) 使用启动时冻结的能力、模型和预算。[上下文](../electron/service/agent/orchestration/run-context.ts) 与[模型响应](../electron/service/agent/orchestration/run-provider.ts) 分别处理投影和流式返回。正文仍由 [AssistantOutput](../electron/service/agent/agent-assistant-output.ts) 在内存累积，封口后按原事务结算。 |
+| 工具调用 | [工具分派](../electron/service/agent/orchestration/tool-calls.ts) 连接选择、准备、权限判断、执行与回执。涉及文件的准备和提交由[文件改动](../electron/service/agent/orchestration/tool-files.ts) 按原运行、执行与窗口绑定。保持原工具注册及主进程与渲染进程的执行边界。 |
+| 等待与产物 | [审批](../electron/service/agent/orchestration/approvals.ts) 与[交互](../electron/service/agent/orchestration/interactions.ts) 分别持有待响应记录，结算时清理定时器与取消监听。[媒体产物](../electron/service/agent/orchestration/media-artifacts.ts) 按发起窗口跟踪保存和兜底授权，释放窗口时只等待该窗口的保存。 |
+| 会话与长期数据 | [会话操作](../electron/service/agent/orchestration/session-operations.ts) 管理会话组与自动标题任务，关闭时中止相关请求。[记忆操作](../electron/service/agent/orchestration/memory-operations.ts) 沿用原作用域和存储，不保留第二份会话事实。 |
+
+主流程回归见[编排器测试](../electron/service/agent/agent-orchestrator.test.ts)。[生命周期测试](../electron/service/agent/orchestration/run-lifecycle.test.ts) 核对占用和释放，[等待测试](../electron/service/agent/orchestration/pending-lifecycle.test.ts) 核对不同实例、并发结算和窗口归属。
+
+### 2.2 状态所有权约束
 
 - SQLite 是会话组、Session、Run、Message、ToolRun 和已确认长期记忆的唯一持久化事实源；召回排序与 provider 消息都是可重建投影。组目录授权、会话归属/模式与归档字段由main管理，Run目录权限快照不可变。
 - Renderer 不把会话历史复制到 `localStorage`，只保留本机模型 / 推理强度偏好和临时展示状态。
