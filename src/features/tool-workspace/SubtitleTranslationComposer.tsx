@@ -7,6 +7,11 @@ import {
 } from '@douyinfe/semi-icons';
 import styled from 'styled-components';
 
+import {
+  workspaceComposerFooterStyles,
+  workspaceComposerInputStyles,
+  workspaceComposerSurfaceStyles,
+} from '@/components/ui/workspace-composer-styles';
 import AIModelSettingsControl from '@/features/ai-services/components/AIModelSettingsControl';
 import type { AIServiceProviderType } from '@/features/ai-services/ai-service.types';
 
@@ -14,41 +19,26 @@ import type { RunnerSnapshot } from './subtitle-translation.runner';
 import type { SubtitleTranslationConfig } from './types';
 
 const ComposerShell = styled.section`
+  ${workspaceComposerSurfaceStyles}
   flex: none;
-  padding: 9px 10px 8px;
-  border: 1px solid var(--app-border-strong);
-  border-radius: 8px;
-  background: var(--tool-panel, color-mix(in srgb, var(--app-bg-elevated) 96%, transparent));
-  box-shadow: 0 8px 24px color-mix(in srgb, #000 13%, transparent);
 
   .composer-prompt.semi-input-textarea-wrapper {
-    padding: 0;
+    /* Keep the vertical insets outside the four-row scroll area. */
+    padding: 10px 0 8px;
     border: 0;
     background: transparent;
     box-shadow: none;
   }
 
   .composer-prompt .semi-input-textarea {
-    min-height: 48px;
-    padding: 0 2px 7px;
-    background: transparent;
-    color: var(--app-text);
-    font-size: 13px;
-    line-height: 1.55;
-    resize: none;
-  }
-
-  .composer-prompt .semi-input-textarea::placeholder {
-    color: var(--app-text-muted);
+    ${workspaceComposerInputStyles}
+    padding-block: 0;
   }
 `;
 
 const ComposerFooter = styled.div`
-  min-height: 30px;
-  display: flex;
-  align-items: center;
+  ${workspaceComposerFooterStyles}
   justify-content: space-between;
-  gap: 10px;
 
   .composer-left,
   .composer-right {
@@ -71,7 +61,7 @@ const ComposerFooter = styled.div`
     max-width: 360px;
     overflow: hidden;
     color: var(--app-text-muted);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 30px;
     text-overflow: ellipsis;
     white-space: nowrap;

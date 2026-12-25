@@ -11,6 +11,11 @@ import styled, { css } from 'styled-components';
 import AIModelSettingsControl from '@/features/ai-services/components/AIModelSettingsControl';
 import { useAIModelCapabilities } from '@/features/ai-services/use-ai-model-capabilities';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
+import {
+  workspaceComposerFooterStyles,
+  workspaceComposerInputStyles,
+  workspaceComposerSurfaceStyles,
+} from '@/components/ui/workspace-composer-styles';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import type { SelectedTreeNode } from '@/features/file-explorer';
 import { locateNodeInDirectoryTree } from '@/features/file-explorer/services/tree-locate';
@@ -244,16 +249,9 @@ const ComposerFrame = styled.div`
 
 const Composer = styled.form`
   ${agentColumnStyles}
+  ${workspaceComposerSurfaceStyles}
   position: relative;
   pointer-events: auto;
-  border: 1px solid var(--app-border);
-  border-radius: 20px;
-  background: var(--app-workspace-composer, var(--app-bg-elevated));
-  overflow: hidden;
-
-  body[theme-mode="light"] & {
-    box-shadow: 0 2px 14px color-mix(in srgb, var(--app-text) 5%, transparent);
-  }
 
   textarea {
     display: block;
@@ -261,29 +259,15 @@ const Composer = styled.form`
     min-height: ${MIN_AGENT_COMPOSER_HEIGHT - AGENT_COMPOSER_CHROME_HEIGHT}px;
     max-height: ${MAX_AGENT_COMPOSER_HEIGHT - AGENT_COMPOSER_CHROME_HEIGHT}px;
     overflow-y: auto;
-    resize: none;
     border: 0;
     outline: 0;
-    padding: 10px 10px 8px;
-    background: transparent;
-    color: var(--app-text);
     font: inherit;
-    font-size: 14px;
-    line-height: 1.55;
+    ${workspaceComposerInputStyles}
     ${workspaceScrollbarStyles}
   }
 
-  textarea::placeholder {
-    color: var(--app-text-muted);
-  }
-
   .agent-composer-footer {
-    height: 42px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 10px 8px 14px;
+    ${workspaceComposerFooterStyles}
   }
 
   .agent-context-label {

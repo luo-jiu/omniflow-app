@@ -77,7 +77,7 @@ const SubtitleWorkspaceBody = styled.div`
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 10px 14px 12px;
+  padding: 10px 14px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
