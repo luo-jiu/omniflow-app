@@ -1,4 +1,5 @@
 import React, { createRef, useState } from 'react';
+import { Input } from '@douyinfe/semi-ui';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { subscribeLibraryNodesMutated } from '../../services/node-mutation-events';
@@ -13,7 +14,7 @@ import DirectoryContextMenu from './context-menu/DirectoryContextMenu';
 
 const {
   batchSetArchiveChildrenBuiltInType, copyLibraryNode, fetchNodeDetailById, getAllDescendantsByNodeId, getFileLink, getCurrentAppLanguage,
-  toastError, toastInfo, toastSuccess, toastWarning, updateNodeConfig,
+  createNode, renameNode, toastError, toastInfo, toastSuccess, toastWarning, updateNodeConfig,
 } = vi.hoisted(() => ({
   batchSetArchiveChildrenBuiltInType: vi.fn(),
   copyLibraryNode: vi.fn(),
@@ -21,6 +22,8 @@ const {
   getFileLink: vi.fn(),
   fetchNodeDetailById: vi.fn(),
   getCurrentAppLanguage: vi.fn<() => AppLocale>(),
+  createNode: vi.fn(),
+  renameNode: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
@@ -57,6 +60,8 @@ vi.mock('../../services/file.api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/file.api')>(),
   batchSetArchiveChildrenBuiltInType,
   copyLibraryNode,
+  createNode,
+  renameNode,
   getAllDescendantsByNodeId,
   getFileLink,
   fetchNodeDetailById,
@@ -633,4 +638,74 @@ it('discards a destination confirmed after the source tree unmounts', async () =
   act(() => { view!.unmount(); view = undefined; });
   await act(async () => confirm({ id: rootNodeId, libraryId, pathLabel: '/' }));
   expect(copyLibraryNode).not.toHaveBeenCalled();
+});
+
+const createNodeMock = ({ type }: React.ReactElement) => type === 'input' ? { focus: vi.fn() } : null;
+
+it('keeps the file row and draft through a failed rename, then commits the edited suffix on blur', async () => {
+  const treeRef = createRef<DirectoryTreeHandle>();
+  const onRenameSuccess = vi.fn();
+  const file = { ...child, key: '100:11', parentId: rootNodeId, label: 'Page 1.txt', data: { rawName: 'Page 1', rawExt: '.txt' } };
+  window.electronDirectoryMenu = { open: vi.fn().mockResolvedValue({ type: 'action', key: 'rename' }), cancel: vi.fn() };
+  await act(async () => {
+    view = create(<DirectoryTree treeRef={treeRef} libraryId={libraryId} rootNodeId={rootNodeId} treeData={[file]}
+      expandedKeys={[]} viewedNodeId={file.id} onExpand={vi.fn()} onDoubleClick={openViewer}
+      ensureTreeChildForLocate={vi.fn()} expandTreePathForLocate={vi.fn()} onRenameSuccess={onRenameSuccess} />, { createNodeMock });
+  });
+  const row = view!.root.findByProps({ 'data-node-key': file.key });
+  expect(row.props['data-viewed-node']).toBe(true);
+  expect(row.findByProps({ className: 'tree-node-suffix' }).children).toEqual(['.', 'txt']);
+  await act(async () => row.props.onContextMenu({ clientX: 5, clientY: 7, preventDefault() {}, stopPropagation() {} }));
+  expect(treeRef.current?.isEditingNode()).toBe(true);
+  expect(row.props['data-tree-selection']).toBe('single');
+  const input = row.findByType(Input);
+  expect(input.props.value).toBe('Page 1.txt');
+  const target = { value: input.props.value, setSelectionRange: vi.fn(), blur: vi.fn() };
+  input.props.onFocus({ target });
+  expect(target.setSelectionRange).toHaveBeenCalledWith(0, 6);
+  input.props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true }, target });
+  expect(target.blur).not.toHaveBeenCalled();
+  act(() => input.props.onChange('Page 2.md'));
+  input.props.onKeyDown({ key: 'Enter', nativeEvent: {}, target });
+  expect(target.blur).toHaveBeenCalledOnce();
+  expect(renameNode).not.toHaveBeenCalled();
+  renameNode.mockRejectedValueOnce(new Error('conflict'));
+  await act(async () => input.props.onBlur());
+  expect(toastError).toHaveBeenCalledOnce();
+  expect(onRenameSuccess).not.toHaveBeenCalled();
+  expect(input.props.value).toBe('Page 2.md');
+  act(() => input.props.onChange('Final.md'));
+  await act(async () => input.props.onBlur());
+  expect(renameNode).toHaveBeenLastCalledWith({ id: file.id, libraryId, name: 'Final', ext: 'md' });
+  expect(onRenameSuccess.mock.calls).toEqual([[file.key, { name: 'Final', ext: 'md' }]]);
+  expect(treeRef.current?.isEditingNode()).toBe(false);
+  expect(row.props['data-viewed-node']).toBe(true);
+});
+
+it('reports pending creation and lets Escape keep the new directory without renaming it', async () => {
+  const treeRef = createRef<DirectoryTreeHandle>();
+  const created = { ...folder, name: 'Folder (1)', label: 'Folder (1)' };
+  let complete!: () => void;
+  createNode.mockReturnValueOnce(new Promise(resolve => { complete = () => resolve(created); }));
+  window.electronDirectoryMenu = { open: vi.fn().mockResolvedValue({ type: 'action', key: 'new-folder' }), cancel: vi.fn() };
+  function Fixture() {
+    const [nodes, setNodes] = useState<typeof created[]>([]);
+    return <DirectoryTree treeRef={treeRef} libraryId={libraryId} rootNodeId={rootNodeId} treeData={nodes} expandedKeys={[]}
+      onExpand={vi.fn()} onDoubleClick={openViewer} ensureTreeChildForLocate={vi.fn()} expandTreePathForLocate={vi.fn()}
+      onCreateSuccess={(_parent, node) => setNodes([node])} />;
+  }
+  await act(async () => { view = create(<Fixture />, { createNodeMock }); });
+  const root = view!.root.findByProps({ className: 'tree-container' });
+  const event = { clientX: 4, clientY: 8, target: { closest: () => null }, preventDefault() {}, stopPropagation() {} };
+  await act(async () => root.props.onContextMenu(event));
+  expect(treeRef.current?.isEditingNode()).toBe(true);
+  await act(async () => root.props.onContextMenu(event));
+  expect(createNode).toHaveBeenCalledOnce();
+  await act(async () => complete());
+  const input = root.findByType(Input);
+  expect(input.props.value).toBe(created.name);
+  act(() => input.props.onKeyDown({ key: 'Escape', nativeEvent: {} }));
+  expect(treeRef.current?.isEditingNode()).toBe(false);
+  expect(root.findAllByProps({ 'data-node-key': created.key })).toHaveLength(1);
+  expect(renameNode).not.toHaveBeenCalled();
 });

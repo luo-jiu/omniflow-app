@@ -73,6 +73,10 @@ OmniFlow 当前的文件浏览主链路不是一个模块完成的，而是 3 �
 
 - 文件树侧边栏
   - `src/features/file-explorer/DirectorySidebar.tsx`
+- [目录树入口](../src/features/file-explorer/components/directory-tree/index.tsx)装配同一棵树的交互和行展示。外部仍从原入口取得 [DirectoryTreeHandle 与页签菜单请求类型](../src/features/file-explorer/components/directory-tree/types.ts)。
+  - [展开和加载](../src/features/file-explorer/components/directory-tree/hooks/useDirectoryExpansion.tsx)从原树投影可见行与索引，维护原始目录打开许可。[定位](../src/features/file-explorer/components/directory-tree/hooks/useDirectoryLocate.ts)负责逐段补齐路径和等待目标行，折叠前由入口取消过期请求。
+  - [拖放会话](../src/features/file-explorer/components/directory-tree/drag/tree-drag-session.ts)保留本次拖动的选择和展开快照。[内部移动](../src/features/file-explorer/components/directory-tree/drag/tree-move.ts)与[外部上传命中](../src/features/file-explorer/components/directory-tree/drag/useTreeDropTargets.ts)各自决定何时保留或还原，文件传输仍走原有服务。
+  - [菜单会话](../src/features/file-explorer/components/directory-tree/context-menu/use-directory-menu-session.ts)核对窗口请求和库范围。[命令分派](../src/features/file-explorer/components/directory-tree/context-menu/directory-menu-actions.ts)使用打开时捕获的目标。行内[改名](../src/features/file-explorer/components/directory-tree/hooks/useDirectoryRename.ts)和[标签展示](../src/features/file-explorer/components/directory-tree/DirectoryTreeLabel.tsx)仍在同一树实例上工作。
 - 文件树核心 hook
   - `src/features/file-explorer/hooks/useRepositoryTree.ts`
 - 文件类型身份解析
@@ -237,7 +241,7 @@ DirectoryTree double click
 - `expandedKeys`
 - `treesCache`
 
-目录树的节点选择状态也由 `DirectoryTree` 单独持有：`selectedNodeIds` 保存当前多选结果，`selectionAnchorKey` 保存 Shift 范围锚点。选择事件在树容器统一委托到 `.semi-tree-option[data-key]`，因此点击文件名、图标或行内空白使用同一套普通点击、Shift 范围和 Cmd/Ctrl 增量选择规则；展开箭头继续只负责展开，不改变选区。范围按当前可见树的深度优先顺序计算，普通点击会清掉旧范围并把当前节点设为新的锚点。
+每个 `DirectoryTree` 实例通过[选择逻辑](../src/features/file-explorer/components/directory-tree/hooks/useDirectorySelection.ts)持有多选结果 `selectedNodeIds` 和 Shift 范围锚点 `selectionAnchorKey`。选择事件在树容器统一委托到 `.semi-tree-option[data-key]`，点击文件名、图标或行内空白使用同一套普通点击、Shift 范围和 Cmd/Ctrl 增量选择规则。展开箭头只负责展开，不改变选区。范围按可见树的深度优先顺序计算，普通点击会清掉旧范围并重设锚点。向外通知时仍从原树解析首项和主节点，折叠隐藏的节点也可能在选区内。
 
 `LibraryDetail` 将同一选择事件的完整 `selectedNodeIds` 只读投影给 Agent 与工具区，不能用 `primaryNode` 重建成单选。事件额外提供对应 `selectedNodeIds[0]` 的 `firstNode` 用于显示；页面将首项、主节点和 ID 数组合在同一个选区投影中，改名、移动、删除同步节点元数据。Agent 多选文件、文件夹或混选时显示“选中：第一项名称 等”，首项暂不可解析时回退“选中：多个文件”；单选保留名称。`primaryNode` 仍只用于推导当前目录（目录自身或文件父目录），清空选择后回退资料库根目录，不增加第二份选区 owner。
 
