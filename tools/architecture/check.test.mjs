@@ -52,6 +52,25 @@ describe('runtime dependencies', () => {
     ]);
   });
 
+  it.each([
+    ['embedded-browser', 'embeddedBrowserMainController'],
+    ['agent', 'agent/agent-orchestrator'],
+  ])('keeps %s orchestration independent of its entry point at runtime', (domain, entry) => {
+    const part = `electron/service/${domain}/orchestration/part.ts`;
+    const bridge = `electron/service/${domain}/bridge.ts`;
+    const files = {
+      [`electron/service/${entry}.ts`]: `import "/${part}"`,
+      'electron/main.ts': `import "./service/${entry}"`,
+      [part]: `import type { T } from "/electron/service/${entry}"; import "../bridge"`,
+      [bridge]: `export type { T } from "/electron/service/${entry}"`,
+    };
+    expect(violations(files)).toEqual([]);
+    const reExport = `export * from "/electron/service/${entry}"`;
+    expect(violations({ ...files, [bridge]: reExport })).toEqual([expect.stringContaining(bridge)]);
+    expect(violations({ ...files, [part]: `import("/electron/service/${entry}")` }))
+      .toEqual([expect.stringContaining(part)]);
+  });
+
   it('keeps type-only contracts, service wrappers and page composition legal', () => {
     expect(violations({
       'src/features/system-workspace/views/profile/index.tsx': 'import "@/views/profile"',

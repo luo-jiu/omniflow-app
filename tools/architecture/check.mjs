@@ -103,6 +103,10 @@ export function checkArchitecture(sources) {
     'Renderer code cannot load Electron or Node built-ins');
   trace('electron/', ({ specifier, target }) => react.test(specifier) || (target && rendererUI.test(target)),
     'Electron code cannot load React or the renderer UI');
+  trace('electron/service/embedded-browser/orchestration/', ({ target }) => target === 'electron/service/embeddedBrowserMainController.ts',
+    'Browser orchestration cannot load embeddedBrowserMainController');
+  trace('electron/service/agent/orchestration/', ({ target }) => target === 'electron/service/agent/agent-orchestrator.ts',
+    'Agent orchestration cannot load agent-orchestrator');
   return { files: graph.size, imports, errors };
 }
 
