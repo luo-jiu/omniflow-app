@@ -1,6 +1,6 @@
 import type { DirectorySortRule } from '@/features/file-explorer/services/file.api';
 import { isDownloadExcluded } from '@/features/file-identity/download-policy';
-import { BUILT_IN_TYPE_LABELS, getSetBuiltInTypeAction } from './directory-mode-actions';
+import { BUILT_IN_TYPE_LABELS, FILE_BUILT_IN_TYPES, getSetBuiltInTypeAction } from './directory-mode-actions';
 import { DEFAULT_LOCALE, getTranslator, type AppLocale, type MessageKey } from '@/shared/i18n';
 import { DIRECTORY_MENU_COMMANDS, getDirectoryMenuCommands, isDirectoryMediaFile, type DirectoryMenuSlot } from '@/features/file-explorer/directory-commands';
 import { PLUGIN_COMMAND_MENU_PREFIX } from '@/features/plugin-commands/command-menu';
@@ -29,7 +29,6 @@ export type DirectoryMenuStandardItem =
 export type DirectoryMenuItem = DirectoryMenuStandardItem | NativeFileLabelPaletteItem | NativeBuiltInTypePaletteItem;
 
 const folderTypeChoices = DIRECTORY_MENU_FOLDER_ICONS;
-const fileTypeChoices = ['DEF', 'COMIC', 'ASMR'] as const satisfies readonly DirectoryMenuIcon[];
 
 function isBuiltInFolderIcon(type: string): type is ArchiveFolderIconType {
   return folderTypeChoices.some(choice => choice !== 'DEF' && choice === type);
@@ -173,7 +172,7 @@ export function buildDirectoryMenuItems({ node, isFolder, bulkSelection, pluginC
 
   const allFolders = bulkSelection ? bulkSelection.kind === 'folders' : isFolder;
   const checkedType = bulkSelection ? bulkSelection.commonBuiltInType : currentBuiltInType;
-  const typeEntries = (allFolders ? folderTypeChoices : fileTypeChoices).map(type => ({
+  const typeEntries = (allFolders ? folderTypeChoices : FILE_BUILT_IN_TYPES).map(type => ({
     key: `built-in-type-${type.toLowerCase()}`,
     icon: type,
     label: t(BUILT_IN_TYPE_LABELS[type]),

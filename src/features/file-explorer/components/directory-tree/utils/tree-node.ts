@@ -23,6 +23,24 @@ export function findNodeByKey(nodes: any[], targetKey: string): any | null {
   return null;
 }
 
+// 配置回执到达时，当前树可能与菜单快照不同。只找指定分支，按原顺序返回，缺失时回退到快照。
+export function resolveConfiguredBranches(tree: RepositoryNode[], targets: RepositoryNode[]): RepositoryNode[] {
+  if (targets.length === 1) return [findNodeByKey(tree, targets[0].key) ?? targets[0]];
+  const remaining = new Set(targets.map(target => target.key));
+  const found = new Map<string, RepositoryNode>();
+  function visit(branch: RepositoryNode[]) {
+    for (const node of branch) {
+      const key = node.key;
+      if (remaining.delete(key)) found.set(key, node);
+      if (!remaining.size) return;
+      if (node.children?.length) visit(node.children);
+      if (!remaining.size) return;
+    }
+  }
+  visit(tree);
+  return targets.map(target => found.get(target.key) ?? target);
+}
+
 interface TreeBranch {
   key: string;
   children?: TreeBranch[];

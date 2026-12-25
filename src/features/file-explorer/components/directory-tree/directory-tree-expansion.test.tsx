@@ -12,9 +12,10 @@ import DirectoryTree, { type DirectoryTreeHandle } from './index';
 import DirectoryContextMenu from './context-menu/DirectoryContextMenu';
 
 const {
-  copyLibraryNode, fetchNodeDetailById, getAllDescendantsByNodeId, getFileLink, getCurrentAppLanguage,
-  toastError, toastInfo, toastSuccess, updateNodeConfig,
+  batchSetArchiveChildrenBuiltInType, copyLibraryNode, fetchNodeDetailById, getAllDescendantsByNodeId, getFileLink, getCurrentAppLanguage,
+  toastError, toastInfo, toastSuccess, toastWarning, updateNodeConfig,
 } = vi.hoisted(() => ({
+  batchSetArchiveChildrenBuiltInType: vi.fn(),
   copyLibraryNode: vi.fn(),
   getAllDescendantsByNodeId: vi.fn(),
   getFileLink: vi.fn(),
@@ -23,6 +24,7 @@ const {
   toastError: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
   updateNodeConfig: vi.fn(),
 }));
 
@@ -36,7 +38,7 @@ vi.mock('@douyinfe/semi-ui', async () => {
     const semi = require('@douyinfe/semi-ui') as typeof import('@douyinfe/semi-ui');
     return {
       ...semi,
-      Toast: { ...semi.Toast, error: toastError, info: toastInfo, success: toastSuccess },
+      Toast: { ...semi.Toast, error: toastError, info: toastInfo, success: toastSuccess, warning: toastWarning },
       Tree: (props: React.ComponentProps<typeof semi.Tree>) => <semi.Tree {...props} motion={false} />,
     };
   } finally {
@@ -53,6 +55,7 @@ vi.mock('@/features/user/preferences/app-language', async (importOriginal) => ({
 }));
 vi.mock('../../services/file.api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/file.api')>(),
+  batchSetArchiveChildrenBuiltInType,
   copyLibraryNode,
   getAllDescendantsByNodeId,
   getFileLink,
@@ -292,6 +295,87 @@ it('applies a common type to every explicit target from the original menu, even 
   expect(updateNodeConfig.mock.calls.map(([payload]) => payload)).toEqual([
     { libraryId, id: folder.id, builtInType: 'COMIC' }, { libraryId, id: child.id, builtInType: 'COMIC' },
   ]);
+});
+
+it('collapses the original archive children in order, resolving their latest branches in a single scan', async () => {
+  const first = { ...folder, id: 21, key: '9:21', parentId: 9, loaded: true };
+  const second = { ...first, id: 22, key: '9:22' };
+  const nested = { ...first, id: 23, key: '21:23', parentId: 21 };
+  const archive = { ...folder, builtInType: 'COMIC', archiveMode: 1, loaded: true };
+  const expandedKeys = [archive.key, first.key, second.key, nested.key];
+  const events: unknown[] = [];
+  let finish!: () => void;
+  let measuring = false;
+  let reads = 0;
+  const prefix = { ...folder, id: 20, get key() { if (measuring) reads++; return '100:20'; } };
+  batchSetArchiveChildrenBuiltInType.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ dirChildren: 2, updatedCount: 1 });
+  }));
+  window.electronDirectoryMenu = {
+    open: vi.fn().mockResolvedValue({ type: 'action', key: 'batch-set-built-in-type' }), cancel: vi.fn(),
+  };
+  const render = (updated: boolean) => <DirectoryTree
+    treeData={[prefix, { ...archive, children: updated ? [{ ...first, children: [nested] }] : [first, child, second] }]}
+    expandedKeys={expandedKeys} libraryId={libraryId} rootNodeId={rootNodeId}
+    onExpand={keys => events.push(keys)} onDoubleClick={openViewer}
+    ensureTreeChildForLocate={vi.fn()} expandTreePathForLocate={vi.fn()} sidePanelReady={false}
+    onMoveSuccess={({ affectedParentIds }) => { measuring = false; events.push(affectedParentIds); }}
+  />;
+  const stop = subscribeLibraryNodesMutated(event => { events.push(event.childrenChange); });
+  try {
+    await act(async () => { view = create(render(false)); });
+    await act(async () => view!.root.findByProps({ 'data-node-key': archive.key }).props.onContextMenu({
+      clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+    }));
+    expect(batchSetArchiveChildrenBuiltInType.mock.calls).toEqual([[archive.id, libraryId]]);
+    await act(async () => view!.update(render(true)));
+    expect(events).toEqual([]);
+    measuring = true;
+    await act(async () => finish());
+    expect(events).toEqual([
+      { kind: 'children-configured', parentId: archive.id },
+      [archive.key, second.key], [archive.key], [archive.id],
+    ]);
+    expect(reads).toBeLessThanOrEqual(1);
+    expect(updateNodeConfig).not.toHaveBeenCalled();
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+  }
+});
+
+it.each([false, true])('keeps explicit type writes sequential and skips unchanged nodes, library switched: %s', async switched => {
+  const skipped = { ...folder, builtInType: 'COMIC' };
+  const first = { ...folder, id: 21, key: '100:21' };
+  const second = { ...folder, id: 22, key: '100:22' };
+  const nodes = [skipped, first, second];
+  const events: string[] = [];
+  let finish!: () => void;
+  updateNodeConfig.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  if (!switched) updateNodeConfig.mockImplementationOnce(async () => {
+    events.push('second');
+    throw new Error('second write failed');
+  });
+  window.electronDirectoryMenu = {
+    open: vi.fn().mockResolvedValue({ type: 'action', key: 'built-in-type-comic' }), cancel: vi.fn(),
+  };
+  const render = (id: number) => <DirectoryTree
+    treeData={nodes} expandedKeys={[first.key, second.key]} libraryId={id} rootNodeId={rootNodeId}
+    onConfigSuccess={key => events.push(key)} onExpand={keys => events.push(keys.join(','))}
+    onDoubleClick={openViewer} ensureTreeChildForLocate={vi.fn()} expandTreePathForLocate={vi.fn()} sidePanelReady={false}
+  />;
+  await act(async () => { view = create(render(libraryId)); });
+  nodes.forEach(node => selectRow(node.key, true));
+  await act(async () => view!.root.findByProps({ 'data-node-key': first.key }).props.onContextMenu({
+    clientX: 40, clientY: 80, preventDefault() {}, stopPropagation() {},
+  }));
+  expect(updateNodeConfig.mock.calls).toEqual([[{ libraryId, id: first.id, builtInType: 'COMIC' }]]);
+  if (switched) await act(async () => view!.update(render(libraryId + 1)));
+  await act(async () => finish());
+  expect(events).toEqual(switched ? [] : [first.key, second.key, 'second']);
+  expect(updateNodeConfig.mock.calls.map(([payload]) => payload.id)).toEqual(switched ? [first.id] : [first.id, second.id]);
+  expect(toastWarning.mock.calls).toEqual(switched ? [] : [['2 项已设为所选类型，1 项失败']]);
+  expect(toastSuccess).not.toHaveBeenCalled();
 });
 
 it('turns archive mode on in English and off after reopening its native menu in Chinese', async () => {

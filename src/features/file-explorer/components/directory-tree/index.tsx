@@ -16,7 +16,6 @@ import { API_CONFIG } from '@/config/api';
 import { ResourceLabel } from '@/components/business/resource-label';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
 import {
-  batchSetArchiveChildrenBuiltInType,
   copyLibraryNode,
   createNode,
   fetchLibrary,
@@ -25,7 +24,6 @@ import {
   moveNodesBatch,
   renameNode,
   sortDirectoryChildren,
-  updateNodeConfig,
 } from "../../services/file.api";
 import { buildFileFullName, splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
 import { validateWindowsLikeFileName } from '@/utils/windowsFileName';
@@ -70,13 +68,15 @@ import {
   resolveNodeBaseName,
   resolveNodeExt,
   resolveNodeType,
+  resolveConfiguredBranches,
 } from './utils/tree-node';
 import { getTreeSelectionPositions, resolveTreeSelection } from './utils/tree-selection';
 import { findLoadedTreeLocatePath, resolveTreeLocatePath } from './utils/tree-locate-path';
 import type { OverlayBoundaryRect } from '@/components/ui/context-menu';
 import { openOverlay } from '@/service/overlay/overlay.api';
 import { openDirectoryContextMenu } from './context-menu/directory-menu-presenter';
-import { BUILT_IN_TYPE_LABELS, getDirectoryMenuBulkSelection, parseSetBuiltInTypeAction } from './context-menu/directory-mode-actions';
+import { getDirectoryMenuBulkSelection } from './context-menu/directory-mode-actions';
+import { configureArchiveChildren, applyNodeMode, resolveNodeMode } from './context-menu/configure-directory-mode';
 import { isAllowedWorkspaceTabAction, isTabNodeAction, resolveDirectorySort } from './context-menu/directory-menu-items';
 import type { TagItem } from '@/features/tag-management/services/tag.api';
 import type {
@@ -854,31 +854,25 @@ export default function DirectoryTree({
     onExpand(keys);
   }, [onExpand]);
 
-  const collapseConfiguredDirectory = useCallback((targetNode: any) => {
-    if (!targetNode || String(targetNode.type) === 'file' || !targetNode.key) {
-      return;
-    }
-
-    const currentNode = findNodeByKey(treeDataRef.current || [], targetNode.key) || targetNode;
-    const collapseKeys = collectTreeBranchKeys([currentNode], new Set([currentNode.key]));
-
-    if (collapseKeys.size === 0) {
-      return;
-    }
-
-    let rawOpenAuthorizationChanged = false;
-    collapseKeys.forEach((key) => {
-      rawOpenAuthorizationChanged = rawOpenAllowedKeysRef.current.delete(key)
-        || rawOpenAuthorizationChanged;
+  const collapseConfiguredDirectories = (targets: RepositoryNode[]) => {
+    if (!targets.length || (!expandedKeysRef.current.length && !rawOpenAllowedKeysRef.current.size)) return;
+    const tree = treeDataRef.current;
+    const branches = resolveConfiguredBranches(tree, targets);
+    targets.forEach((target, index) => {
+      // 保留逐目录的展开回调。若回调同步替换树，后续目标按最新树读取。
+      const current = tree === treeDataRef.current
+        ? branches[index]
+        : findNodeByKey(treeDataRef.current, target.key) ?? target;
+      const collapseKeys = collectTreeBranchKeys([current], new Set([current.key]));
+      let changed = false;
+      for (const key of collapseKeys) {
+        if (rawOpenAllowedKeysRef.current.delete(key)) changed = true;
+      }
+      if (changed) setRawOpenVersion(version => version + 1);
+      const nextKeys = expandedKeysRef.current.filter(key => !collapseKeys.has(key));
+      if (nextKeys.length !== expandedKeysRef.current.length) applyTemporaryExpandedKeys(nextKeys);
     });
-    if (rawOpenAuthorizationChanged) {
-      setRawOpenVersion(version => version + 1);
-    }
-    const nextExpandedKeys = expandedKeysRef.current.filter(key => !collapseKeys.has(key));
-    if (nextExpandedKeys.length !== expandedKeysRef.current.length) {
-      applyTemporaryExpandedKeys(nextExpandedKeys);
-    }
-  }, [applyTemporaryExpandedKeys]);
+  };
 
   const resetDragCollapseTracking = () => {
     dragCollapsedKeysRef.current = [];
@@ -1541,6 +1535,12 @@ export default function DirectoryTree({
       return;
     }
 
+    const notifyChildrenChanged = (kind: 'sorted' | 'children-configured', parentId: number) => {
+      if (viewerAccountScope) notifyLibraryNodesMutated({
+        accountScope: viewerAccountScope, backendScope: actionBackend, libraryId, affectedParentIds: [],
+        childrenChange: { kind, parentId },
+      });
+    };
     const sort = resolveDirectorySort(action);
     if (sort) {
       const range = targets?.sortRange;
@@ -1554,10 +1554,7 @@ export default function DirectoryTree({
       try {
         const result = await sortDirectoryChildren({ ...sort, libraryId, parentId, nodeIds: range?.nodeIds });
         if (!inActionScope()) return;
-        if (viewerAccountScope && result.changedCount) notifyLibraryNodesMutated({
-          accountScope: viewerAccountScope, backendScope: actionBackend, libraryId, affectedParentIds: [],
-          childrenChange: { kind: 'sorted', parentId },
-        });
+        if (result.changedCount) notifyChildrenChanged('sorted', parentId);
         if (!await refreshChangedParents([parentId])) return;
         if (inActionScope()) Toast.success(result.changedCount
           ? t('files.feedback.sorted', { count: result.sortedCount }) : t('files.feedback.orderUnchanged'));
@@ -1575,116 +1572,21 @@ export default function DirectoryTree({
     }
 
     if (action === 'batch-set-built-in-type') {
-      if (!node || String(node.type) === 'file') {
-        Toast.warning(t('files.feedback.batchTypeFoldersOnly'));
-        return;
-      }
-      const currentBuiltInType = String(node?.builtInType || 'DEF').toUpperCase();
-      const currentArchiveMode = Number(node?.archiveMode ?? 0) === 1 ? 1 : 0;
-      if (currentArchiveMode !== 1 || currentBuiltInType === 'DEF') {
-        Toast.warning(t('files.feedback.batchTypeArchiveRequired'));
-        return;
-      }
-      try {
-        const result = await batchSetArchiveChildrenBuiltInType(Number(node.id), libraryId);
-        if (!inActionScope()) return;
-        if (viewerAccountScope && result.updatedCount) notifyLibraryNodesMutated({
-          accountScope: viewerAccountScope, backendScope: actionBackend, libraryId, affectedParentIds: [],
-          childrenChange: { kind: 'children-configured', parentId: node.id },
-        });
-        const visibleChildren = Array.isArray(node.children) ? node.children : [];
-        visibleChildren.forEach((child: any) => {
-          const childIsDir = String(child?.type || '').toLowerCase() === 'dir' || child?.isLeaf !== true;
-          if (!childIsDir || !child?.key) {
-            return;
-          }
-          collapseConfiguredDirectory(child);
-        });
-        if (onMoveSuccess) {
-          await refreshChangedParents([Number(node.id)]);
-        }
-        Toast.success(
-          t('files.feedback.batchTypeSucceeded', { total: result.dirChildren, updated: result.updatedCount }),
-        );
-      } catch (error: any) {
-        runtimeLogger.error('批量设置内置类型失败:', error);
-        Toast.error(localizeApiError(error, t, t('files.feedback.batchTypeFailed')));
-      }
-      return;
+      return configureArchiveChildren(node, libraryId, inActionScope, (children, updatedCount) => {
+        if (updatedCount) notifyChildrenChanged('children-configured', node.id);
+        collapseConfiguredDirectories(children);
+        if (onMoveSuccess) return refreshChangedParents([Number(node.id)]);
+      });
     }
 
-    const nextBuiltInType = parseSetBuiltInTypeAction(action);
-    if (nextBuiltInType && node) {
-      const nodes: RepositoryNode[] = targets?.nodes ?? [node];
-      const folderOnly = nextBuiltInType === 'VIDEO' || nextBuiltInType === 'AUDIO' || nextBuiltInType === 'GALLERY';
-      if (folderOnly && nodes.some(target => resolveNodeType(target) !== 'dir')) {
-        Toast.warning(t('files.feedback.typeFolderOnly', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
-        return;
-      }
-      let failed = 0;
-      let changed = 0;
-      let lastError: unknown;
-      for (const target of nodes) {
-        if (!inActionScope()) return;
-        if ((target.builtInType || 'DEF').toUpperCase() === nextBuiltInType
-          && (nextBuiltInType !== 'DEF' || Number(target.archiveMode ?? 0) === 0)) continue;
-        try {
-          await updateNodeConfig({ libraryId, id: target.id, builtInType: nextBuiltInType });
-          if (!inActionScope()) return;
-          onConfigSuccess?.(target.key, { builtInType: nextBuiltInType });
-          if (resolveNodeType(target) === 'dir' && nextBuiltInType !== 'DEF') {
-            collapseConfiguredDirectory(target);
-          }
-          changed++;
-        } catch (error) {
-          failed++;
-          lastError = error;
-          runtimeLogger.error('设置内置类型失败:', error);
-        }
-      }
-      if (!inActionScope()) return;
-      if (failed === nodes.length) {
-        Toast.error(localizeApiError(lastError, t, t('files.feedback.typeFailed')));
-      } else if (failed > 0) {
-        Toast.warning(t('files.feedback.typePartial', { completed: nodes.length - failed, failed }));
-      } else if (changed > 0 && nodes.length > 1) {
-        Toast.success(t('files.feedback.selectionTypeSet', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]), count: nodes.length }));
-      } else if (changed > 0 && nextBuiltInType === 'DEF') {
-        Toast.success(t(Number(node.archiveMode) === 1 ? 'files.feedback.typeResetAndArchiveDisabled' : 'files.feedback.typeReset'));
-      } else if (changed > 0) {
-        Toast.success(t('files.feedback.typeChanged', { type: t(BUILT_IN_TYPE_LABELS[nextBuiltInType]) }));
-      }
-      return;
-    }
-
-    if (node && (action === 'archive-mode-on' || action === 'archive-mode-off')) {
-      const nextArchiveMode = action === 'archive-mode-on' ? 1 : 0;
-      const currentBuiltInType = String(node?.builtInType || 'DEF').toUpperCase();
-      if (nextArchiveMode === 1 && currentBuiltInType === 'DEF') {
-        Toast.warning(t('files.feedback.typeRequired'));
-        return;
-      }
-      try {
-        await updateNodeConfig({
-          libraryId,
-          id: node.id,
-          builtInType: currentBuiltInType,
-          archiveMode: nextArchiveMode,
-        });
-        if (!inActionScope()) return;
-        onConfigSuccess?.(node.key, {
-          builtInType: currentBuiltInType,
-          archiveMode: nextArchiveMode,
-        });
-        if (String(node.type) === 'dir' && currentBuiltInType !== 'DEF') {
-          collapseConfiguredDirectory(node);
-        }
-        Toast.success(t(nextArchiveMode === 1 ? 'files.feedback.archiveEnabled' : 'files.feedback.archiveDisabled'));
-      } catch (error: any) {
-        runtimeLogger.error('设置归档模式失败:', error);
-        Toast.error(localizeApiError(error, t, t('files.feedback.archiveFailed')));
-      }
-      return;
+    const change = resolveNodeMode(action, node, targets?.nodes);
+    if (change) {
+      return applyNodeMode(change, libraryId, inActionScope, (target, config) => {
+        const { builtInType, archiveMode } = config;
+        onConfigSuccess?.(target.key, config);
+        const isDirectory = archiveMode === undefined ? resolveNodeType(target) === 'dir' : String(target.type) === 'dir';
+        if (isDirectory && builtInType !== 'DEF' && target.key) collapseConfiguredDirectories([target]);
+      });
     }
 
     if (action === 'upload-file') {

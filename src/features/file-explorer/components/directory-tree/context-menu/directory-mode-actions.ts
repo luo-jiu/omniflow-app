@@ -17,6 +17,8 @@ export function getDirectoryMenuBulkSelection(
   };
 }
 
+export const FILE_BUILT_IN_TYPES: readonly DirectoryMenuIcon[] = ['DEF', 'COMIC', 'ASMR'];
+
 export const BUILT_IN_TYPE_LABELS = {
   DEF: 'files.type.default',
   COMIC: 'files.type.comic',
