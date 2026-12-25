@@ -1,8 +1,14 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentAttachmentStore } from './agent-attachment-store';
+
+vi.mock('node:fs/promises', async load => {
+  const fs = await load<typeof import('node:fs/promises')>();
+  return { ...fs, readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) };
+});
+
 const scope = { ownerScope: { accountScope: 'user:7', backendScope: 'https://test.invalid/api' }, libraryId: 3 };
 const directories: string[] = [];
 const imageBytes = Buffer.from([137,80,78,71,13,10,26,10]);
@@ -103,5 +109,79 @@ describe('managed attachments', () => {
     await store.discardDrafts();
     await expect(store.resolve(scope, [draft.id])).rejects.toThrow();
     expect(await store.resolve(scope, [sent.id], 's')).toHaveLength(1);
+  });
+
+  it.each(['shutdown', 'expiry'])('preserves history through a transient metadata read error during %s', async action => {
+    const { store, dir } = await setup();
+    const file = await store.import({ ...scope, name: 'history.txt', base64: 'YQ==' });
+    await store.bind(scope, [file.id], 's');
+    await utimes(path.join(dir, file.id + '.bin'), 0, 0);
+    vi.mocked(readFile).mockRejectedValueOnce(Object.assign(new Error('read failed'), { code: 'EIO' }));
+    if (action === 'shutdown') await store.discardDrafts();
+    else await store.import({ ...scope, name: 'other.txt', base64: '' });
+    const recovered = new AgentAttachmentStore(dir, prepare);
+    expect((await recovered.source(scope, file.id, 's')).bytes.toString()).toBe('a');
+  });
+
+  it.each([
+    ['missing', null], ['truncated', '{'], ['absent sessions', {}], ['non-array sessions', { sessions: '' }],
+    ['future format', { sessions: [], version: 2 }], ['invalid scope', { sessions: [], scope: 'unknown' }],
+    ['invalid timestamp', { sessions: [], createdAt: null }], ['wrong id', { sessions: [], attachment: { id: 'other' } }],
+  ] as const)('preserves %s metadata and its payload, and still cleans unrelated drafts', async (_, change) => {
+    const { store, dir } = await setup();
+    const file = await store.import({ ...scope, name: 'history.txt', base64: 'YQ==' });
+    await store.bind(scope, [file.id], 's');
+    const draft = await store.import({ ...scope, name: 'draft.txt', base64: '' });
+    const meta = path.join(dir, file.id + '.json');
+    const original = await readFile(meta, 'utf8');
+    const rest = JSON.parse(original);
+    delete rest.sessions;
+    const damaged = change === null || typeof change === 'string' ? change : JSON.stringify({ ...rest, ...change });
+    if (damaged === null) await rm(meta);
+    else await writeFile(meta, damaged);
+    await expect(store.discard(scope, file.id)).rejects.toThrow();
+    await store.discardDrafts();
+    await expect(store.resolve(scope, [draft.id])).rejects.toThrow();
+    if (damaged === null) await expect(stat(meta)).rejects.toMatchObject({ code: 'ENOENT' });
+    else expect(await readFile(meta, 'utf8')).toBe(damaged);
+    await writeFile(meta, original);
+    expect((await store.source(scope, file.id, 's')).bytes.toString()).toBe('a');
+  });
+
+  it('counts unverified files against the byte limit and refuses growth when the size is unknown', async () => {
+    const { store, dir } = await setup();
+    const input = { ...scope, name: 'small.txt', base64: '' };
+    const file = await store.import(input);
+    const meta = path.join(dir, file.id + '.json');
+    const payload = await stat(path.join(dir, file.id + '.bin'));
+    await writeFile(meta, '{');
+    vi.mocked(stat).mockResolvedValueOnce(payload).mockRejectedValueOnce(new Error('stat failed'));
+    await expect(store.import(input)).rejects.toThrow('stat failed');
+    await rm(meta);
+    vi.mocked(stat).mockResolvedValueOnce(Object.assign(payload, { size: 512 * 1024 * 1024 }));
+    await expect(store.import(input)).rejects.toThrow('附件存储空间已满');
+    expect(await readdir(dir)).toEqual([file.id + '.bin']);
+    await expect(store.import(input)).resolves.toMatchObject({ name: 'small.txt' });
+  });
+
+  it('never follows mismatched metadata while releasing verified session references', async () => {
+    const { store, dir } = await setup();
+    const input = { ...scope, name: 'shared.txt', base64: 'YQ==' };
+    const shared = await store.import(input);
+    const invalid = await store.import(input);
+    const foreign = { ...scope, ownerScope: { ...scope.ownerScope, accountScope: 'user:8' } };
+    const protectedFile = await store.import({ ...input, ...foreign });
+    await store.bind(scope, [shared.id, invalid.id], 's');
+    await store.bind(scope, [shared.id], 'other');
+    await store.bind(foreign, [protectedFile.id], 's');
+    const meta = path.join(dir, invalid.id + '.json');
+    const record = JSON.parse(await readFile(meta, 'utf8'));
+    record.attachment.id = protectedFile.id;
+    await writeFile(meta, JSON.stringify(record));
+    await store.releaseSession(scope, 's');
+    await expect(store.resolve(scope, [shared.id], 's')).rejects.toThrow();
+    expect((await store.source(scope, shared.id, 'other')).bytes.toString()).toBe('a');
+    expect((await store.source(foreign, protectedFile.id, 's')).bytes.toString()).toBe('a');
+    expect(await readFile(meta, 'utf8')).toBe(JSON.stringify(record));
   });
 });

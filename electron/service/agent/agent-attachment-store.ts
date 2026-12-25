@@ -19,6 +19,15 @@ function scopeKey(scope: AgentAttachmentScope): string {
   return `${serializeAgentOwnerScope(normalizeAgentOwnerScope(scope.ownerScope))}:${scope.libraryId}`;
 }
 
+// A sweep has no caller scope to compare against. Require a key the store could have written.
+function isStoredScope(key: string): boolean {
+  const separator = key.lastIndexOf(':');
+  try {
+    const [backendScope, accountScope] = JSON.parse(key.slice(0, separator));
+    return scopeKey({ ownerScope: { backendScope, accountScope }, libraryId: Number(key.slice(separator + 1)) }) === key;
+  } catch { return false; }
+}
+
 export class AgentAttachmentStore {
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private readonly directory: string, private readonly prepareImage: (bytes: Buffer) => PreparedAttachmentImage) {}
@@ -34,9 +43,24 @@ export class AgentAttachmentStore {
     await writeFile(temporary, JSON.stringify(record), { mode: 0o600 });
     await rename(temporary, this.file(record.attachment.id, 'json'));
   }
+  private async readRecord(id: string): Promise<StoredAttachment | null> {
+    const file = this.file(id, 'json');
+    try {
+      const record = JSON.parse(await readFile(file, 'utf8')) as StoredAttachment;
+      const item = record?.attachment;
+      // The current format is unversioned. Never assume an unknown format has no other bindings.
+      if (!item || item.id !== id || Object.keys(record).length !== 4
+        || typeof item.name !== 'string' || !item.name || typeof item.mimeType !== 'string' || !item.mimeType
+        || !['text', 'image', 'document', 'file'].includes(item.kind)
+        || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 0
+        || typeof record.scope !== 'string' || !Number.isSafeInteger(record.createdAt) || record.createdAt < 0
+        || !Array.isArray(record.sessions) || !record.sessions.every(value => typeof value === 'string' && value.trim())) return null;
+      return record;
+    } catch { return null; }
+  }
   private async load(scope: AgentAttachmentScope, id: string, sessionId?: string): Promise<StoredAttachment> {
-    const record = JSON.parse(await readFile(this.file(id, 'json'), 'utf8')) as StoredAttachment;
-    if (record.scope !== scopeKey(scope) || record.attachment.id !== id
+    const record = await this.readRecord(id);
+    if (!record || record.scope !== scopeKey(scope)
       || (sessionId && !record.sessions.includes(sessionId))) throw new Error('附件不存在或不属于当前会话');
     return record;
   }
@@ -44,16 +68,19 @@ export class AgentAttachmentStore {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     let bytes = 0;
     let count = 0;
-    for (const name of await readdir(this.directory)) {
+    const names = new Set(await readdir(this.directory));
+    for (const name of names) {
       if (!name.endsWith('.bin')) continue;
       const id = name.slice(0, -4);
       if (!ID.test(id)) continue;
-      const file = await stat(this.file(id, 'bin'));
-      const record = await readFile(this.file(id, 'json'), 'utf8').then(value => JSON.parse(value) as StoredAttachment).catch(() => null);
-      if (!record?.sessions.length && (discardDrafts || Date.now() - (record?.createdAt ?? file.mtimeMs) > DRAFT_TTL_MS)) {
+      const record = await this.readRecord(id);
+      if (record && !record.sessions.length && (discardDrafts || Date.now() - record.createdAt > DRAFT_TTL_MS)
+        && isStoredScope(record.scope)) {
         for (const suffix of ['bin', 'json', 'tmp']) await rm(this.file(id, suffix), { force: true });
-      } else {
-        bytes += file.size + (await stat(this.file(id, 'json')).catch(() => ({ size: 0 }))).size;
+      } else if (!discardDrafts) {
+        // Charge retained bytes even without readable metadata. A failed stat must block growth.
+        bytes += (await stat(this.file(id, 'bin'))).size;
+        if (names.has(`${id}.json`)) bytes += (await stat(this.file(id, 'json'))).size;
         count += 1;
       }
     }
@@ -154,10 +181,11 @@ export class AgentAttachmentStore {
   releaseSession(scope: AgentAttachmentScope, sessionId: string): Promise<void> {
     return this.serial(async () => {
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
+      const key = scopeKey(scope);
       for (const name of await readdir(this.directory)) {
         if (!name.endsWith('.json') || !ID.test(name.slice(0, -5))) continue;
-        const record = JSON.parse(await readFile(path.join(this.directory, name), 'utf8')) as StoredAttachment;
-        if (record.scope !== scopeKey(scope) || !record.sessions.includes(sessionId)) continue;
+        const record = await this.readRecord(name.slice(0, -5));
+        if (!record || record.scope !== key || !record.sessions.includes(sessionId)) continue;
         record.sessions = record.sessions.filter(id => id !== sessionId);
         if (record.sessions.length) await this.save(record);
         else {
