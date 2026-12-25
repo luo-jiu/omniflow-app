@@ -34,7 +34,7 @@
       "description": "HLS parse, plan, key, map, range, rendition, live, retry, preprocessing, and byte-output semantics.",
       "dispatchBoundaryRefs": [
         "src/features/embedded-browser/resources/services/embedded-browser-resource-manifest-actions.ts#analyzeHlsResource",
-        "electron/service/embeddedBrowserMainController.ts#handleEmbeddedBrowserHlsPlanDownload"
+        "electron/service/embedded-browser/orchestration/hls-plan.ts#handleEmbeddedBrowserHlsPlanDownload"
       ]
     },
     {
@@ -43,7 +43,7 @@
       "description": "DASH parse, plan, BaseURL, timeline, track, range, download, merge, and rejection semantics.",
       "dispatchBoundaryRefs": [
         "src/features/embedded-browser/resources/services/embedded-browser-resource-manifest-actions.ts#analyzeMpdResource",
-        "electron/service/embeddedBrowserMainController.ts#downloadEmbeddedBrowserMpdPlanResource"
+        "electron/service/embedded-browser/orchestration/dash-operations.ts#downloadEmbeddedBrowserMpdPlanResource"
       ]
     },
     {
@@ -412,7 +412,7 @@
       ],
       "upstreamRefs": [],
       "currentImplementationRefs": [
-        "electron/service/embeddedBrowserMainController.ts#closeEmbeddedBrowserTab",
+        "electron/service/embeddedBrowserTabViews.ts#closeEmbeddedBrowserTab",
         "electron/service/embeddedBrowserMainController.ts#dispose"
       ],
       "targetRefs": [
@@ -804,7 +804,7 @@
       "upstreamRefs": [],
       "currentImplementationRefs": [
         "electron/service/embedded-browser/processing/mse-spool.ts#MseSpoolStore",
-        "electron/service/embeddedBrowserMainController.ts#clearEmbeddedBrowserMseSpoolFiles",
+        "electron/service/embedded-browser/orchestration/mse-queues.ts#clearEmbeddedBrowserMseSpoolFiles",
         "electron/service/embedded-browser/capture/adapters/mse-main-relay.ts#queueMseTrackFlush"
       ],
       "targetRefs": [
@@ -1118,7 +1118,7 @@
       ],
       "targetRefs": [
         "electron/service/embedded-browser/processing/hls-task.ts#HlsTaskExecutor",
-        "electron/service/embeddedBrowserMainController.ts#handleEmbeddedBrowserHlsPlanDownload",
+        "electron/service/embedded-browser/orchestration/hls-plan.ts#handleEmbeddedBrowserHlsPlanDownload",
         "electron/service/embedded-browser/processing/hls-session-owner.ts#EmbeddedBrowserHlsSessionOwner",
         "electron/service/embedded-browser/cat-catch-port/hls/decrypt.ts#decryptHlsAes128",
         "electron/service/embedded-browser/cat-catch-port/hls/decrypt.ts#decryptHlsFullSegment",
@@ -1459,7 +1459,7 @@
         }
       ],
       "currentImplementationRefs": [
-        "electron/service/embeddedBrowserMainController.ts#downloadEmbeddedBrowserMpdPlanResource",
+        "electron/service/embedded-browser/orchestration/dash-operations.ts#downloadEmbeddedBrowserMpdPlanResource",
         "electron/service/embedded-browser/processing/dash-task.ts#DashTaskExecutor",
         "electron/service/embedded-browser/processing/dash-output.ts#mergeDashTaskTracksToOutput",
         "electron/service/embedded-browser/processing/dash-live-task.ts#DashLiveTask",
@@ -1743,7 +1743,7 @@
       ],
       "currentImplementationRefs": [
         "electron/ipc/http.ts#registerHttpIpc",
-        "electron/service/embeddedBrowserMainController.ts#downloadEmbeddedBrowserDirectFile"
+        "electron/service/embedded-browser/orchestration/capture-save.ts#downloadEmbeddedBrowserDirectFile"
       ],
       "targetRefs": [
         "electron/service/embedded-browser/processing/streaming-transfer.ts#StreamingTransfer"
@@ -1812,7 +1812,7 @@
       ],
       "upstreamRefs": [],
       "currentImplementationRefs": [
-        "electron/service/embeddedBrowserMainController.ts#emitEmbeddedBrowserHlsTask",
+        "electron/service/embedded-browser/orchestration/hls-sessions.ts#createHlsSessions",
         "electron/service/embeddedBrowserMainTypes.ts#EmbeddedBrowserCapturedResourceMergeResponse",
         "electron/service/embedded-browser/processing/staged-output-publisher.ts#publishStagedOutput"
       ],
@@ -1850,10 +1850,10 @@
       "upstreamRefs": [],
       "currentImplementationRefs": [
         "electron/service/embedded-browser/processing/staged-output-publisher.ts#publishStagedOutput",
-        "electron/service/embeddedBrowserMainController.ts#downloadEmbeddedBrowserMpdPlanResource",
-        "electron/service/embeddedBrowserMainController.ts#mergeEmbeddedBrowserCapturedMseResources",
-        "electron/service/embeddedBrowserMainController.ts#transcodeEmbeddedBrowserCapturedResourceForRenderer",
-        "electron/service/embeddedBrowserMainController.ts#outputPath: result.outputPath",
+        "electron/service/embedded-browser/orchestration/dash-operations.ts#downloadEmbeddedBrowserMpdPlanResource",
+        "electron/service/embedded-browser/orchestration/buffered-export.ts#mergeEmbeddedBrowserCapturedMseResources",
+        "electron/service/embedded-browser/orchestration/capture-media.ts#transcodeEmbeddedBrowserCapturedResourceForRenderer",
+        "electron/service/embedded-browser/orchestration/capture-save.ts#outputPath: result.outputPath",
         "electron/service/embeddedBrowserResourceFileSaveService.ts#saveEmbeddedBrowserExtractedResourceFile"
       ],
       "targetRefs": [
@@ -2031,7 +2031,7 @@
       ],
       "upstreamRefs": [],
       "currentImplementationRefs": [
-        "electron/service/embeddedBrowserMainController.ts#saveEmbeddedBrowserExtractedResourceFile",
+        "electron/service/embedded-browser/orchestration/capture-output.ts#publishEmbeddedBrowserExtractedResource",
         "electron/service/embeddedBrowserResourceFileSaveService.ts#saveEmbeddedBrowserExtractedResourceFile"
       ],
       "targetRefs": [

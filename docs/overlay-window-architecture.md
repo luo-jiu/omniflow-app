@@ -14,7 +14,7 @@
 
 同一 main-only access 另提供按原请求 token 精确取消的入口，复用既有 cleanup、cancel 结果、dismiss 与队列推进；它不接受 renderer 命令。Computer Use 仅在 native 对完整关联子树证明唯一最外层菜单、动作前重扫仍一致，并由 runtime / provider 再次核对租约、请求及 frame 后使用，不能只因同 PID、截断后仅一项或存在 Overlay 就调用。该入口补足当前 Chromium 宣告但不执行的 AXCancel；普通菜单选择仍由真实 AXPress 和原 renderer 业务 owner 处理。
 
-嵌入浏览器通过 `targetWindow.contentView.addChildView(WebContentsView)` 挂载(见 `electron/service/embeddedBrowserMainController.ts`)。`WebContentsView` 是 OS 级原生视图,绘制在 renderer DOM 之上。
+嵌入浏览器通过 `targetWindow.contentView.addChildView(WebContentsView)` 挂载（见 [EmbeddedBrowserViewHosts.show](../electron/service/embeddedBrowserViewHosts.ts)）。`WebContentsView` 是 OS 级原生视图,绘制在 renderer DOM 之上。
 
 这导致一个**无法靠 z-index / React portal 解决**的问题:
 

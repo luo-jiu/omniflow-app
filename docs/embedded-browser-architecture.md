@@ -239,15 +239,19 @@ file-backed MSE 输出此前虽然在 tab-scoped `mse-download` task 内，但�
 
 浏览器导航状态继续经 `embedded-browser:state` 推送，但主进程暂时注释 `[embedded-browser:main]` 的完整 payload 日志，避免频繁输出包含大段 `iconUrl` 的对象拖慢开发终端。异常与失败日志仍由原有 runtime logger 记录。
 
-`embeddedBrowserMainController.ts` 负责：
+[主控制器](../electron/service/embeddedBrowserMainController.ts) 组装当前实例的操作，保持应用启动、按库关闭和退出的顺序。具体状态随以下模块创建和释放。
 
-- `tabId -> WebContentsView` 的真实映射
-- 当前激活 view 的 attach / detach
-- state / download / resource 事件向 renderer 投影
-- 普通下载的活动快照与按 ID 取消，以及完成下载 handoff 的重放快照与一次性确认
-- 资源捕捉规则的持久化读取，以及网络捕捉 / probe 捕捉前的过滤判定
-- 深度捕捉启动、probe 安装和 reload
-- MSE 读取、导出、保存、合并、manifest 下载
+| 修改目标 | 所有者与边界 |
+| --- | --- |
+| 页签、视图、归属 | [TabViews](../electron/service/embeddedBrowserTabViews.ts) 持有页签对应的原生视图、历史记录器和弹窗，沿用 TabOwners 与 ViewHosts 区分原工作区和显示窗口。[Navigation](../electron/service/embeddedBrowserNavigation.ts) 管理打开、导航与重新载入，映射文件仍由 OpenFileFlow 按版本交付。 |
+| 会话与网页权限 | [SessionBridge](../electron/service/embeddedBrowserSessionBridge.ts) 每个控制器只设置一次浏览器会话，保存来源决策。[IPC](../electron/service/embeddedBrowserMainIpc.ts) 先核对发件窗口、主 frame 及各通道要求的页签归属。 |
+| 捕捉和缓冲 | [CaptureBridge](../electron/service/embeddedBrowserCaptureBridge.ts) 连接探针和受控读取。[模式切换](../electron/service/embedded-browser/orchestration/capture-modes.ts) 逐页签串行切换。[MSE 队列](../electron/service/embedded-browser/orchestration/mse-queues.ts) 分开处理追加与导出，导出只等待已接收的写入。 |
+| 文件交付 | [下载交接](../electron/service/embedded-browser/orchestration/browser-downloads.ts) 核对来源窗口与账号。[捕捉保存](../electron/service/embedded-browser/orchestration/capture-save.ts) 保有在途交付和上传，已交接、暂停待补片与失败释放分开处理。[缓冲导出](../electron/service/embedded-browser/orchestration/buffered-export.ts) 核对原视图与交付回执。 |
+| 清单任务 | [HLS](../electron/service/embedded-browser/orchestration/hls-operations.ts) 持有快速保存、计划、补片与录制操作。[DASH](../electron/service/embedded-browser/orchestration/dash-operations.ts) 分开维护清单计划和录制。二者分别使用原有会话与宿主生命周期，进度回到任务所属页签的原库。 |
+
+退出时先停止页签相关任务，再释放捕捉运行时。等待控制与保存队列后关闭 MSE 暂存，分别清理拖入文件和映射文件。下载交接写回、播放器与预览计时器、输出租约和已启动的协议清理按原顺序收尾。跨窗口空白页签、设置与按库关闭的装配回归见[主控制器测试](../electron/service/embeddedBrowserMainController.test.ts)。
+
+清单处理保留以下规则。
 - HLS 本地计划下载：`plan -> main-owned/embedded-session fetch -> local workdir -> local playlist -> ffmpeg -> staged output lease -> final output`
 - HLS live 录制：`轮询 media playlist -> main-owned/embedded-session fetch 增量补分片 -> 手动停止 -> ffmpeg 导出`；放弃或宿主终态通过 recorder-owned abort 中止 manifest/segment 请求。
 - HLS 分片查询参数在解析清单后应用。底层计划变换接收 `null` 时保留原 URL，接收 `''` 时移除查询串，接收非空字符串时替换查询串。工作区把留空的输入映射为保留原 URL，主清单下载与直播录制通过 IPC 提交的可选 `segmentQuery` 值为 `undefined`。兼容调用方仍可显式传入空字符串以移除查询串。主进程的任务日志和事件投影均省略参数值。
@@ -744,7 +748,7 @@ embedded browser 的真实资源在 Electron main，不能依赖 React 组件卸
 原因：这里同时管理 bounds、attach/deactivate、状态订阅和空白页行为。
 
 2. `embeddedBrowserMainController.ts`
-原因：这里是浏览器真实 owner，tab/view/capture/download 生命周期都在这里收口。
+这里连接页签、视图、捕捉和下载。修改生命周期前，分别核对换文档、视图销毁、渲染进程退出、关页与应用退出，保持各自的取消与等待顺序。
 
 3. `electron/preload.ts`
 原因：bridge 一旦发散，renderer 很快会绕过 service 层直接依赖原始 API。

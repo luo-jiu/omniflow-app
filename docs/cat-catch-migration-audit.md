@@ -64,7 +64,7 @@ Worker 内 MSE、WebRTC 和录屏作为独立能力记录。Worker 内 MSE 的�
 | 内联脚本包含绝对 MP4 和相对路径 `./inline/trailer.flv` | 格式正确，相对地址指向原站 | 两条都进入清单分类，相对地址还变成 `http://./inline/trailer.flv` |
 | 无后缀二进制响应，开头有 MP4 文件签名，发出 96 KiB 后保持连接 | 识别 MP4，提前停止探测读取 | 页面正常读取，探测仍等待响应结束，结束后也没识别出 MP4 |
 
-开启时机也影响结果。猫抓从弹窗开启深搜默认重载网页。OmniFlow 原地开启，能回扫仍在 DOM 的内联脚本。在同一文档里先解析一次 JSON，再开启、暂停、恢复，实测只收到启用期间新解析的 URL。立即启动与延迟启动的经典 Worker 也有差别，前者的测试链接只有猫抓收到，延后启动时两端都收到。流式实验核对的是探测分支的读取时机，没有测量峰值内存或真实站点流量。[深搜运行时](../electron/service/embedded-browser/cat-catch-port/deep-search/runtime.ts) · [模式切换](../electron/service/embeddedBrowserMainController.ts)
+开启时机也影响结果。猫抓从弹窗开启深搜默认重载网页。OmniFlow 原地开启，能回扫仍在 DOM 的内联脚本。在同一文档里先解析一次 JSON，再开启、暂停、恢复，实测只收到启用期间新解析的 URL。立即启动与延迟启动的经典 Worker 也有差别，前者的测试链接只有猫抓收到，延后启动时两端都收到。流式实验核对的是探测分支的读取时机，没有测量峰值内存或真实站点流量。[深搜运行时](../electron/service/embedded-browser/cat-catch-port/deep-search/runtime.ts) · [模式切换](../electron/service/embedded-browser/orchestration/capture-modes.ts)
 
 #### 修复前的普通捕获与缓存捕捉对照
 
@@ -74,7 +74,7 @@ Worker 内 MSE、WebRTC 和录屏作为独立能力记录。Worker 内 MSE 的�
 | 已捕获资源的保存 | 本机端点接受无请求体的 POST 并返回 200。OmniFlow 记录了 POST，点击保存所用的访问服务却发出 GET，得到 405。猫抓单项与批量下载保留 POST 方法。需要请求体的资源另算。[桌面访问服务](../electron/service/embedded-browser/integrations/captured-resource-access.ts) · [猫抓普通下载](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/popup.js#L352-L358) |
 | 普通网页播放器缓存 | 同一段约 2 秒的 H.264/AAC，实例和原型两种写法都能抓。两端各得到相同的视频 6,878 字节、音频 18,917 字节，本机封装后均为 2.023 秒。同页增加第二个播放器，只结束第一个，OmniFlow 分成两组并按组标记完成，猫抓对该样例把三条轨道提交给了同一个合并请求。[桌面按媒体源归组](../electron/service/embedded-browser/cat-catch-port/mse/runtime.ts) |
 | Worker 内建立播放器缓存 | 同一视频在专用 Worker 内创建 MediaSource，网页实际缓冲 2 秒。猫抓与 OmniFlow 均捕到 0 字节；同时开启 OmniFlow 深搜也没有改变结果。 |
-| 长录制与写盘失败 | OmniFlow 的磁盘暂存默认每轨 10 GiB、合计 20 GiB。页面发出分块后即累计，主进程拒写时记日志。保存时检查长度和版本，缺段会被拒绝，但侧栏可能继续显示增长。把测试单轨限额调到 530,000 字节后，真实页面报告已完成 1,693,363 字节，磁盘只有 524,288 字节，后三次写入都被拒绝。未进行 20 GiB 实录。猫抓默认把分块留在页面内存。[暂存配额](../electron/service/embedded-browser/processing/mse-spool.ts) · [分块发送](../electron/service/embedded-browser/capture/adapters/mse-page.ts) · [导出校验](../electron/service/embeddedBrowserMainController.ts) |
+| 长录制与写盘失败 | OmniFlow 的磁盘暂存默认每轨 10 GiB、合计 20 GiB。页面发出分块后即累计，主进程拒写时记日志。保存时检查长度和版本，缺段会被拒绝，但侧栏可能继续显示增长。把测试单轨限额调到 530,000 字节后，真实页面报告已完成 1,693,363 字节，磁盘只有 524,288 字节，后三次写入都被拒绝。未进行 20 GiB 实录。猫抓默认把分块留在页面内存。[暂存配额](../electron/service/embedded-browser/processing/mse-spool.ts) · [分块发送](../electron/service/embedded-browser/capture/adapters/mse-page.ts) · [导出校验](../electron/service/embedded-browser/orchestration/capture-frames.ts) |
 
 猫抓还允许按扩展名或 MIME 设置文件大小条件，OmniFlow 的产品设置目前只能配置名称列表。[桌面捕获设置](../electron/service/embedded-browser/contracts/capture-settings.ts) · [猫抓规则编辑器](https://github.com/xifangczy/cat-catch/blob/33b21ba98995d01602cd289f082754fa00ccf042/js/options.js#L104)
 
