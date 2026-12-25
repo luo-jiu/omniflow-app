@@ -115,6 +115,8 @@ M3U8 管道输出的总长度在转封装结束后才能确定。调用方提供
 
 `conflictPolicy='auto_rename'` 在 `runDirectUpload({ conflictPolicy })` 中透传到 `complete` 阶段。
 
+文本另存为和助手新文件显式固定父目录，并在读取暂存信息前后检查发起方。仅这两个入口对初始化、完成和结果核对启用严格回执验证，禁止跟随重定向。完成和查回都校验同库、同父目录、合法文件 ID、文件大小以及初始化取得的对象键。响应不明时只按同一操作号核对，禁止用目录中的同名文件认领。另存为允许同目录自动改名，助手新建保持同名报错。现有服务端支持 `strictParent` 但初始化时不回显。若服务端明确返回 false 则停止发送，缺省仍兼容。更早服务端可能忽略严格父目录，此时只能拒绝错误位置的回执，不能保证未在库根生成文件。字幕、歌词和普通队列仍使用原有规则。
+
 ## 9. 旧调用迁移
 
 上传会话走 [upload-session.api.ts](../src/modules/upload-center/services/upload-session.api.ts)。原上传任务与节点创建改用 [runDirectUpload](../src/modules/upload-center/services/upload-direct.ts)，限额在 init 校验。主进程用 `http:upload:presigned-put` 直传并推送进度，渲染进程不再代理字节或轮询进度。

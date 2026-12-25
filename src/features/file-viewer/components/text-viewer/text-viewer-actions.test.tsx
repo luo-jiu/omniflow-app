@@ -5,11 +5,27 @@ import { MAX_CANCELLABLE_BINARY_READS } from '@/shared/binary-fetch';
 import { readTextDocument } from '@/service/request/read-text-resource';
 
 const mocks = vi.hoisted(() => ({
+  user: 7, sessionId: 1, backend: 'https://fixture.invalid', publish: vi.fn(), changed: vi.fn(),
+  init: vi.fn(), complete: vi.fn(), status: vi.fn(), abort: vi.fn(), put: vi.fn(), info: vi.fn(),
   session: vi.fn(), getFileLink: vi.fn(), update: vi.fn(),
   detail: vi.fn(), upload: vi.fn(), stage: vi.fn(), cleanup: vi.fn(), capture: vi.fn(), notify: vi.fn(),
   editLease: vi.fn(), lockName: vi.fn((): string | null => null),
   dialog: vi.fn(), draftRead: vi.fn(), draftWrite: vi.fn<(key: unknown, content: string) => Promise<void>>(async () => undefined),
   draftDelete: vi.fn(async () => undefined), save: vi.fn(),
+}));
+vi.mock('@/utils/auth', () => ({ auth: {
+  getUserInfo: () => ({ id: mocks.user }), getToken: () => String(mocks.sessionId), getUsername: () => String(mocks.user),
+} }));
+vi.mock('@/config/api', () => ({ API_CONFIG: { get BASE_URL() { return mocks.backend; } } }));
+vi.mock('@/features/file-viewer/services/file-content-events', () => ({ notifyLibraryFileContentChanged: mocks.changed }));
+vi.mock('@/service/auth-session-release', () => ({ clearAuthSessionAndDisposeWorkspaces: vi.fn() }));
+vi.mock('@/service/library-window-changes', () => ({
+  captureLibraryWindowScope: () => 'test', publishLibraryWindowChange: mocks.publish,
+}));
+vi.mock('@/modules/upload-center/services/upload-session.api', async importOriginal => ({
+  ...await importOriginal<typeof import('@/modules/upload-center/services/upload-session.api')>(),
+  initUploadSession: mocks.init, completeUploadSession: mocks.complete, reconcileUploadCompletion: mocks.status,
+  abortUploadSession: mocks.abort, signUploadParts: async () => ({ parts: [{ partNumber: 1, url: 'https://fixture.invalid' }] }),
 }));
 vi.mock('@douyinfe/semi-ui', () => ({
   Button: (props: any) => <button {...props} />,
@@ -45,22 +61,23 @@ vi.mock('./text-viewer-save', async importOriginal => ({
 import TextViewer from './index';
 import { localFileBody } from './use-local-text-edit';
 import { localEditPending } from '../../services/local-text-edits';
-import { Modal } from '@douyinfe/semi-ui';
+import { Input, Modal, Toast } from '@douyinfe/semi-ui';
 import CodeMirror from '@uiw/react-codemirror';
 
 let renderer: TestRenderer.ReactTestRenderer | undefined;
-const props = { accountScope: 'test', libraryId: 3, nodeId: 1, tabId: 'test-tab', url: 'old', fileName: 'old.txt', contentRevision: null };
+const props = { accountScope: 'user:7', libraryId: 3, nodeId: 1, tabId: 'test-tab', url: 'old', fileName: 'old.txt', contentRevision: null };
 function saveModal() {
   return renderer!.root.findAllByType(Modal).find(item => item.props.className === 'text-viewer-save-as-modal')!;
 }
 async function mount(loading = false, waitForContent = true, body?: string, fileName = props.fileName) {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
   mocks.stage.mockResolvedValue({ filePath: '/tmp/synthetic-stage.txt' });
   mocks.upload.mockResolvedValue({ id: 3 });
   mocks.cleanup.mockResolvedValue(true);
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), electronAPI: {
     fetchBinary: loading ? () => new Promise(() => undefined) : async (url: string) => ({ status: 200, base64: Buffer.from(body ?? `${url} body`).toString('base64'), truncated: false }),
     createStagedTextFile: mocks.stage, cleanupStagedTextFile: mocks.cleanup,
-    saveDownloadFile: mocks.dialog,
+    saveDownloadFile: mocks.dialog, getTempImportFileInfo: mocks.info, uploadPresignedPut: mocks.put, uploadAbort: vi.fn(),
   } });
   await act(async () => { renderer = TestRenderer.create(<TextViewer {...props} fileName={fileName} />); });
   if (!loading && waitForContent) await vi.waitFor(() => expect(renderer!.root.findByType(CodeMirror).props.value).toBe(body ?? 'old body'));
@@ -70,6 +87,12 @@ afterEach(() => {
   renderer = undefined;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  mocks.user = 7;
+  mocks.sessionId = 1;
+  mocks.backend = 'https://fixture.invalid';
+  mocks.detail.mockReset();
+  mocks.status.mockReset();
+  mocks.complete.mockReset();
   mocks.lockName.mockReturnValue(null);
   mocks.editLease.mockReset();
   mocks.draftRead.mockReset();
@@ -398,7 +421,7 @@ describe('Text viewer save actions', () => {
     expect(mocks.detail).toHaveBeenCalledTimes(1);
     await act(async () => { renderer!.update(<TextViewer {...props} nodeId={2} url="new" fileName="new.txt" />); });
     await vi.waitFor(() => expect(renderer!.root.findByType(CodeMirror).props.value).toBe('new body'));
-    await act(async () => { resolve({ parentId: 20, libraryId: 3 }); });
+    await act(async () => { resolve({ id: 1, type: 'file', parentId: 20, libraryId: 3 }); });
     expect(mocks.stage).toHaveBeenCalledWith('old.txt', 'old body');
     expect(mocks.upload).toHaveBeenCalledTimes(1);
     expect(mocks.cleanup).toHaveBeenCalledTimes(1);
@@ -477,4 +500,210 @@ it('preserves CR and mixed line breaks when editing individual lines', () => {
   expect(localFileBody('a\rb', 'a\nb\nc')).toBe('a\rb\rc');
   expect(localFileBody('a\r\nb\nc', 'a\nB\nc')).toBe('a\r\nB\nc');
   expect(localFileBody('a\r\nb\nc', 'intro\na\nb\nc')).toBe('intro\r\na\r\nb\nc');
+});
+describe('Library text write boundaries', () => {
+  const source = { id: 1, libraryId: 3, type: 'file', parentId: 20, storageKey: 'old' };
+  const copy = {
+    ...source, id: 8, name: 'old (1)', ext: 'txt', storageKey: 'fresh', storageProvider: 'fixture',
+    storageBucket: 'example', mimeType: 'text/plain', fileSize: 8,
+  };
+  const openCopy = () => act(() => renderer!.root.findByProps({ 'aria-label': '另存为' }).props.onClick());
+  const edit = (content: string) => act(() => renderer!.root.findByType(CodeMirror).props.onChange(content));
+  const submit = async () => {
+    await act(async () => { saveModal().props.onOk(); });
+    await vi.waitFor(() => expect(saveModal().props.confirmLoading).toBe(false));
+  };
+  const files = () => vi.importActual<typeof import('@/features/file-explorer/services/file.api')>('@/features/file-explorer/services/file.api');
+
+  async function openDirectCopy() {
+    await mount();
+    mocks.detail.mockResolvedValue(source);
+    mocks.upload.mockImplementation((await files()).uploadLocalPathAndCreateNode);
+    mocks.info.mockImplementation(async () => ({ filePath: '/tmp/synthetic-stage.txt', name: mocks.stage.mock.lastCall![0], size: 8 }));
+    mocks.init.mockResolvedValue({ uploadId: 'upload', storageKey: 'fresh', mode: 'single', totalParts: 1, partSize: 8 });
+    mocks.put.mockResolvedValue({ etag: 'receipt', sourceSize: 8, sourceVersion: 'v1' });
+    mocks.abort.mockResolvedValue(undefined);
+    openCopy();
+  }
+
+  it('copies the selected recovery preview without resolving or clearing its draft', async () => {
+    mocks.draftRead.mockResolvedValueOnce({ key: { contentRevision: 'sha256:earlier' }, content: 'my draft' });
+    await mount();
+    act(() => renderer!.root.findAllByType('button').find(button => button.children.includes('查看草稿'))!.props.onClick());
+    mocks.detail.mockResolvedValueOnce(source);
+    openCopy();
+    await submit();
+    expect(mocks.stage).toHaveBeenCalledWith('old.txt', 'my draft');
+    expect(mocks.draftDelete).not.toHaveBeenCalled();
+    expect(mocks.draftWrite).not.toHaveBeenCalled();
+    expect(renderer!.root.findByType(CodeMirror).props.readOnly).toBe(true);
+    expect(Toast.success).toHaveBeenCalledOnce();
+  });
+
+  it('only rechecks the original operation after a lost completion and an unavailable status', async () => {
+    await openDirectCopy();
+    mocks.complete.mockRejectedValueOnce(new Error('lost'));
+    mocks.status.mockResolvedValueOnce({ state: 'unknown' }).mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ state: 'committed', node: copy });
+    for (let i = 0; i < 2; i++) {
+      await submit();
+      expect(saveModal().props.visible).toBe(true);
+      expect(Toast.success).not.toHaveBeenCalled();
+      expect(mocks.publish).not.toHaveBeenCalled();
+    }
+    await submit();
+    expect(saveModal().props.visible).toBe(false);
+    const { clientOperationId, conflictPolicy } = mocks.complete.mock.calls[0][0];
+    expect(clientOperationId).toBeTruthy();
+    expect(conflictPolicy).toBe('auto_rename');
+    expect(mocks.init.mock.calls[0][0]).toMatchObject({ libraryId: 3, parentId: 20, strictParent: true });
+    expect(mocks.status.mock.calls.map(([id]) => id)).toEqual([clientOperationId, clientOperationId, clientOperationId]);
+    for (const action of [mocks.detail, mocks.stage, mocks.info, mocks.init, mocks.put, mocks.complete,
+      mocks.cleanup, mocks.publish, Toast.success]) expect(action).toHaveBeenCalledOnce();
+    expect(mocks.abort).not.toHaveBeenCalled();
+    expect(mocks.draftDelete).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes changed names and content but remembers pending requests until the dialog closes', async () => {
+    await openDirectCopy();
+    mocks.complete.mockRejectedValue(new Error('lost'));
+    mocks.status.mockResolvedValue({ state: 'unknown' });
+    const rename = (name: string) => act(() => saveModal().findByType(Input).props.onChange(name));
+    await submit();
+    rename('copy.txt');
+    await submit();
+    rename('old.txt');
+    edit('new body');
+    await submit();
+    edit('old body');
+    await submit();
+    expect(mocks.status.mock.calls[3]).toEqual(mocks.status.mock.calls[0]);
+    expect(mocks.complete).toHaveBeenCalledTimes(3);
+    act(() => saveModal().props.onCancel());
+    openCopy();
+    await submit();
+    expect(new Set(mocks.complete.mock.calls.map(([request]) => request.clientOperationId)).size).toBe(4);
+    expect(mocks.cleanup).toHaveBeenCalledTimes(4);
+  });
+
+  it('can submit again after definitive rejection and does not repeat a committed upload on cleanup failure', async () => {
+    await openDirectCopy();
+    const { UploadSessionRequestError } = await import('@/modules/upload-center/services/upload-session.api');
+    mocks.complete.mockRejectedValueOnce(new UploadSessionRequestError(400, 'rejected')).mockResolvedValueOnce(copy);
+    await submit();
+    expect(saveModal().props.visible).toBe(true);
+    mocks.cleanup.mockRejectedValueOnce(new Error('cleanup'));
+    await submit();
+    expect(mocks.status).not.toHaveBeenCalled();
+    expect(mocks.complete).toHaveBeenCalledTimes(2);
+    expect(mocks.cleanup).toHaveBeenCalledTimes(2);
+    expect(saveModal().props.visible).toBe(false);
+    expect(Toast.success).toHaveBeenCalledOnce();
+  });
+
+  it.each(['user', 'session', 'backend', 'library', 'unmount'])('stops before staging on %s change while fetching details', async changed => {
+    await openDirectCopy();
+    let release!: (result: unknown) => void;
+    mocks.detail.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    act(() => saveModal().props.onOk());
+    if (changed === 'user') mocks.user++;
+    if (changed === 'session') mocks.sessionId++;
+    if (changed === 'backend') mocks.backend = 'https://changed.invalid';
+    if (changed === 'library') await act(async () => renderer!.update(<TextViewer {...props} libraryId={4} url="next" />));
+    if (changed === 'unmount') act(() => renderer!.unmount());
+    await act(async () => { release(source); });
+    expect(mocks.detail).toHaveBeenCalledOnce();
+    for (const action of [mocks.stage, mocks.upload, mocks.init, Toast.success]) expect(action).not.toHaveBeenCalled();
+  });
+
+  it.each(['stage', 'info'])('always releases the temporary file if the account changes during %s', async phase => {
+    await openDirectCopy();
+    let release!: (result: unknown) => void;
+    const wait = phase === 'stage' ? mocks.stage : mocks.info;
+    wait.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    act(() => saveModal().props.onOk());
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
+    mocks.user++;
+    await act(async () => { release({ filePath: '/tmp/synthetic-stage.txt', name: 'old.txt', size: 8 }); });
+    expect(mocks.cleanup).toHaveBeenCalledWith('/tmp/synthetic-stage.txt');
+    expect(mocks.init).not.toHaveBeenCalled();
+    expect(Toast.success).not.toHaveBeenCalled();
+  });
+
+  it.each([{ id: 3 }, { libraryId: 8 }, { type: 'dir' }, { parentId: 0 }])('rejects an invalid source %j before staging', async patch => {
+    await openDirectCopy();
+    mocks.detail.mockResolvedValueOnce({ ...source, ...patch });
+    await submit();
+    expect(mocks.stage).not.toHaveBeenCalled();
+    expect(saveModal().props.visible).toBe(true);
+    expect(Toast.error).toHaveBeenCalledOnce();
+  });
+
+  async function editForSave(content = 'new body') {
+    await mount();
+    mocks.save.mockImplementationOnce((await vi.importActual<typeof import('./text-viewer-save')>('./text-viewer-save')).saveTextWithRevision);
+    mocks.update.mockImplementationOnce((await files()).updateNodeFileContent);
+    mocks.detail.mockResolvedValueOnce(source);
+    mocks.getFileLink.mockResolvedValueOnce('old');
+    edit(content);
+    return renderer!.root.findByProps({ 'aria-label': '保存' }).props.onClick;
+  }
+
+  it.each([
+    { status: 200, data: {} }, { status: 200, data: [] }, { status: 200, data: { ...copy, libraryId: 4, type: 'dir' } },
+    { status: 500, data: null },
+  ])('retains the draft for invalid save receipt %j', async ({ status, data }) => {
+    const save = await editForSave();
+    const fetch = vi.fn(async () => ({ status, body: { code: status === 200 ? '0' : 'error', data } }));
+    Object.assign(window.electronAPI, { fetch });
+    await act(async () => { await save(); });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(mocks.getFileLink).toHaveBeenCalledOnce();
+    expect(renderer!.root.findByProps({ 'aria-label': '保存' }).props.disabled).toBe(false);
+    for (const action of [mocks.draftDelete, mocks.publish, mocks.changed, Toast.success]) expect(action).not.toHaveBeenCalled();
+    await act(async () => renderer!.update(<TextViewer {...props} active={false} />));
+    expect(mocks.draftWrite).toHaveBeenCalledWith(expect.anything(), 'new body', expect.anything());
+  });
+
+  it('accepts a verified zero-byte save even when the size field was omitted', async () => {
+    const save = await editForSave('');
+    const fetch = vi.fn(async () => ({ status: 200, body: { code: '0', data: { ...copy, id: 1, fileSize: undefined } } }));
+    Object.assign(window.electronAPI, { fetch });
+    await act(async () => { await save(); });
+    for (const action of [fetch, mocks.draftDelete, mocks.publish, Toast.success]) expect(action).toHaveBeenCalledOnce();
+    expect(renderer!.root.findByProps({ 'aria-label': '保存' }).props.disabled).toBe(true);
+  });
+
+  it('keeps the editor dirty on a server conflict and requests a fresh view', async () => {
+    const save = await editForSave();
+    Object.assign(window.electronAPI, { fetch: async () => ({ status: 409, body: { code: 'conflict' } }) });
+    await act(async () => { await save(); });
+    expect(Toast.error).toHaveBeenCalledWith(expect.stringContaining('草稿已保留'));
+    expect(mocks.changed).toHaveBeenCalledWith(expect.objectContaining({ accountScope: 'user:7', libraryId: 3, nodeId: 1 }));
+    for (const action of [mocks.draftDelete, mocks.publish, Toast.success]) expect(action).not.toHaveBeenCalled();
+    expect(renderer!.root.findByProps({ 'aria-label': '保存' }).props.disabled).toBe(false);
+  });
+
+  it.each(['read', 'user', 'backend'])('protects the draft on a delayed save after changing identity (%s)', async phase => {
+    const save = await editForSave();
+    let release!: (result: unknown) => void;
+    const pending = vi.fn(() => new Promise(resolve => { release = resolve; }));
+    Object.assign(window.electronAPI, phase === 'read' ? { fetchBinary: pending } : { fetch: pending });
+    let saving!: Promise<void>;
+    act(() => { saving = save(); });
+    await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce());
+    if (phase === 'backend') mocks.backend = 'https://changed.invalid';
+    else mocks.user++;
+    await act(async () => {
+      release(phase === 'read'
+        ? { status: 200, base64: Buffer.from('old body').toString('base64'), truncated: false }
+        : { status: 200, body: { code: '0', data: { ...copy, id: 1 } } });
+      await saving;
+    });
+    expect(mocks.update).toHaveBeenCalledTimes(phase === 'read' ? 0 : 1);
+    expect(mocks.getFileLink).toHaveBeenCalledOnce();
+    expect(Toast.success).not.toHaveBeenCalled();
+    expect(mocks.draftDelete).not.toHaveBeenCalled();
+    expect(renderer!.root.findByProps({ 'aria-label': '保存' }).props.disabled).toBe(false);
+  });
 });

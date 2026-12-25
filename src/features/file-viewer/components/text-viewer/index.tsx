@@ -16,11 +16,7 @@ import { keymap, EditorView, type ViewUpdate } from '@codemirror/view';
 import { EditorState, type Extension } from '@codemirror/state';
 import { indentUnit } from '@codemirror/language';
 import { useTheme } from '@/hooks/useTheme';
-import {
-  fetchNodeDetailById,
-  getFileLink,
-  uploadLocalPathAndCreateNode,
-} from '@/features/file-explorer/services/file.api';
+import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { useFileViewer } from '@/hooks/useFileViewer';
 import { refreshDirectoryInTree } from '@/features/file-explorer/services/tree-locate';
 import { runtimeLogger } from '@/utils/runtimeLogger';
@@ -54,6 +50,7 @@ import {
   type TextViewerSessionSnapshot,
 } from './text-viewer-session';
 import { resolveTextSaveFeedback, saveTextWithRevision, TextFileConflictError, TextFileSaveError, textSaveErrorMessage } from './text-viewer-save';
+import { captureTextWriteOwner, createTextSaveAs } from './text-viewer-save-as';
 import { notifyLibraryFileContentChanged } from '@/features/file-viewer/services/file-content-events';
 import { API_CONFIG } from '@/config/api';
 import { openTextEditLease, textEditLockName } from '@/features/file-viewer/services/text-edit-lease';
@@ -176,7 +173,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [lineEnding, setLineEnding] = useState<'CRLF' | 'CR' | 'LF'>('LF');
   const [saveAsDraftName, setSaveAsDraftName] = useState('');
-  const [saveAsVisible, setSaveAsVisible] = useState(false);
+  const [saveAs, setSaveAs] = useState<ReturnType<typeof createTextSaveAs> | null>(null);
+  const writeContext = useRef<() => boolean>(() => false);
   const saveAsInputId = useId();
   const saveInFlightRef = useRef(false);
   const saveValidationRef = useRef<AbortController | null>(null);
@@ -245,7 +243,14 @@ const TextViewer: React.FC<TextViewerProps> = ({
   const resourceIdentityRef = useRef(resourceIdentity);
   resourceIdentityRef.current = resourceIdentity;
   const canUseEditorContent = active && content !== null && !isLoading && !loadFailed;
-  useEffect(() => { setSaveAsVisible(false); }, [active, resourceIdentity]);
+  useLayoutEffect(() => { setSaveAs(null); }, [active, resourceIdentity]);
+  // Same-library tab changes keep an already submitted copy's original snapshot.
+  useLayoutEffect(() => {
+    let live = true;
+    const backend = API_CONFIG.BASE_URL;
+    writeContext.current = () => live && backend === API_CONFIG.BASE_URL;
+    return () => { live = false; };
+  }, [accountScope, libraryId]);
   const isMarkdown = !local && /\.(md|markdown)$/iu.test(String(fileName || ''));
   useEffect(() => {
     markdownPosition.current = { source: false, top: 0, left: 0 };
@@ -746,6 +751,10 @@ const TextViewer: React.FC<TextViewerProps> = ({
     const saveLoadGeneration = bufferLoadGenerationRef.current;
     const validation = new AbortController();
     saveValidationRef.current = validation;
+    const owner = captureTextWriteOwner(accountScope, writeContext.current);
+    const isCurrent = () => owner() && !validation.signal.aborted && saveIdentity !== null
+      && resourceIdentityRef.current === saveIdentity && bufferIdentityRef.current === saveIdentity
+      && bufferLoadGenerationRef.current === saveLoadGeneration;
     try {
       let savedRevision: string | null = null;
       try {
@@ -757,14 +766,12 @@ const TextViewer: React.FC<TextViewerProps> = ({
         nodeId, libraryId: Number(libraryId), content: savedContent, baseRevision: baseContentRevisionRef.current,
         validationSignal: validation.signal,
         assertCurrent: () => {
-          if (!isAliveRef.current || resourceIdentityRef.current !== saveIdentity
-            || bufferLoadGenerationRef.current !== saveLoadGeneration) throw new TextFileSaveError('context-changed');
+          if (!isCurrent()) throw new TextFileSaveError('context-changed');
         },
       });
-      const savedNodeId = Number(savedNode?.id || nodeId);
-      if (!isAliveRef.current || resourceIdentityRef.current !== saveIdentity
-        || bufferLoadGenerationRef.current !== saveLoadGeneration) {
-        refreshDirectoryInTree(detail.parentId);
+      const savedNodeId = savedNode.id;
+      if (!isCurrent()) {
+        if (owner()) refreshDirectoryInTree(detail.parentId);
         return;
       }
       const identity = saveIdentity;
@@ -785,9 +792,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
           draftCleanupFailed = true;
           runtimeLogger.error('清理已保存文本草稿失败:', error);
         }
-        if (!isAliveRef.current || resourceIdentityRef.current !== saveIdentity
-          || bufferLoadGenerationRef.current !== saveLoadGeneration) {
-          refreshDirectoryInTree(detail.parentId);
+        if (!isCurrent()) {
+          if (owner()) refreshDirectoryInTree(detail.parentId);
           return;
         }
       }
@@ -800,9 +806,8 @@ const TextViewer: React.FC<TextViewerProps> = ({
         setDraftPersistedState(true);
         draftErrorShownRef.current = false;
       }
-      if (!isAliveRef.current || resourceIdentityRef.current !== saveIdentity
-        || bufferLoadGenerationRef.current !== saveLoadGeneration) {
-        refreshDirectoryInTree(detail.parentId);
+      if (!isCurrent()) {
+        if (owner()) refreshDirectoryInTree(detail.parentId);
         return;
       }
       refreshDirectoryInTree(detail.parentId);
@@ -818,12 +823,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
       }
       try {
         const newUrl = (await getFileLink(savedNodeId, detail.libraryId))?.trim();
-        if (
-          newUrl
-          && isAliveRef.current
-          && resourceIdentityRef.current === saveIdentity
-          && bufferLoadGenerationRef.current === saveLoadGeneration
-        ) {
+        if (newUrl && isCurrent()) {
           loadedUrlRef.current = `${newUrl}::${reloadToken}::${savedRevision ?? ''}`;
           updateFileTabResource(tabId, {
             contentRevision: savedRevision,
@@ -838,7 +838,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
     } catch (error: any) {
       if (validation.signal.aborted && error === validation.signal.reason) return;
       runtimeLogger.error('文本保存失败:', error);
-      if (isAliveRef.current && resourceIdentityRef.current === saveIdentity) {
+      if (isCurrent()) {
         Toast.error(error instanceof TextFileSaveError
           ? translate(textSaveErrorMessage[error.reason])
           : localizeApiError(error, translate, translate('viewer.text.saveFailed')));
@@ -877,13 +877,15 @@ const TextViewer: React.FC<TextViewerProps> = ({
       if (canUseEditorContent && localEditable !== undefined) void saveLocal(true);
       return;
     }
-    if (!nodeId || !canUseEditorContent || isSaving) return;
+    if (!nodeId || !libraryId || !canUseEditorContent || isSaving || saveAs
+      || !resourceIdentity || bufferIdentityRef.current !== resourceIdentity) return;
     setSaveAsDraftName(String(fileName || '').trim() || translate('viewer.text.untitled'));
-    setSaveAsVisible(true);
-  }, [canUseEditorContent, fileName, isSaving, nodeId, translate, local, localEditable, saveLocal]);
+    setSaveAs(createTextSaveAs(nodeId, libraryId, captureTextWriteOwner(accountScope, writeContext.current)));
+  }, [accountScope, canUseEditorContent, fileName, isSaving, libraryId, nodeId, resourceIdentity, saveAs, translate, local, localEditable, saveLocal]);
 
   const handleSaveAs = useCallback(async () => {
-    if (!nodeId || !canUseEditorContent || isSaving || saveInFlightRef.current) return;
+    if (!saveAs || !canUseEditorContent || isSaving || saveInFlightRef.current
+      || resourceIdentityRef.current !== resourceIdentity || bufferIdentityRef.current !== resourceIdentity) return;
     const normalizedName = saveAsDraftName.trim();
     const validation = validateWindowsLikeFileName(normalizedName);
     if (!validation.valid) {
@@ -892,29 +894,21 @@ const TextViewer: React.FC<TextViewerProps> = ({
     }
     saveInFlightRef.current = true;
     setIsSaving(true);
-    const savedContent = contentRef.current;
-    const saveIdentity = resourceIdentityRef.current;
     try {
-      const detail = await fetchNodeDetailById(nodeId);
-      const staged = await window.electronAPI.createStagedTextFile(normalizedName, savedContent);
-      try {
-        await uploadLocalPathAndCreateNode(staged.filePath, detail.parentId, detail.libraryId, {
-          conflictPolicy: 'auto_rename',
-        });
+      await saveAs.submit(normalizedName, contentRef.current, parentId => {
         Toast.success(translate('viewer.text.savedCopy'));
-        refreshDirectoryInTree(detail.parentId);
-        if (isAliveRef.current && resourceIdentityRef.current === saveIdentity) setSaveAsVisible(false);
-      } finally {
-        await window.electronAPI.cleanupStagedTextFile(staged.filePath).catch(() => false);
-      }
-    } catch (error: any) {
-      runtimeLogger.error('另存为失败:', error);
+        refreshDirectoryInTree(parentId);
+        setSaveAs(current => current === saveAs ? null : current);
+      });
+    } catch (error) {
+      if (!saveAs.current()) return;
+      runtimeLogger.error('另存为失败:', error instanceof Error ? error.name : 'unknown');
       Toast.error(localizeApiError(error, translate, translate('viewer.text.saveCopyFailed')));
     } finally {
       saveInFlightRef.current = false;
       if (isAliveRef.current) setIsSaving(false);
     }
-  }, [canUseEditorContent, isSaving, nodeId, saveAsDraftName, translate]);
+  }, [canUseEditorContent, isSaving, resourceIdentity, saveAs, saveAsDraftName, translate]);
 
   const handleDownload = useCallback(async () => {
     if (!canUseEditorContent || isDownloading || downloadInFlightRef.current) return;
@@ -1247,7 +1241,7 @@ const TextViewer: React.FC<TextViewerProps> = ({
             className="icon-action-btn"
             disabled={readOnlyPeer || !canUseEditorContent || draftRecovery !== null || !isDirty || isSaving || localWriting}
             icon={<OutlineIcon name="save" variant="rounded" inheritColor />}
-            loading={(isSaving && !saveAsVisible) || localWriting}
+            loading={(isSaving && !saveAs) || localWriting}
             size="small"
             theme="borderless"
             title={t('viewer.action.save')}
@@ -1290,10 +1284,10 @@ const TextViewer: React.FC<TextViewerProps> = ({
         okButtonProps={{ disabled: !canUseEditorContent || !saveAsDraftName.trim() }}
         okText={t('viewer.action.saveCopy')}
         title={t('viewer.action.saveAs')}
-        visible={saveAsVisible && active}
+        visible={!!saveAs && active}
         width={380}
         onCancel={() => {
-          if (!isSaving) setSaveAsVisible(false);
+          if (!isSaving) setSaveAs(null);
         }}
         onOk={() => void handleSaveAs()}
       >

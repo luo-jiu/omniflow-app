@@ -33,6 +33,10 @@ function computeHeartbeatIntervalMs(expiresAtIso: string): number {
 }
 
 export interface DirectUploadInput {
+  assertCurrent?: () => void;
+  clientOperationId?: string;
+  // 队列已有 strictParent 选项。只有明确要求校验回执的保存入口使用新约束。
+  verifyDestination?: boolean;
   beforeCommit?: () => Promise<void>;
   filePath?: string;
   sendPartBatch?: UploadPartBatchSender;
@@ -65,13 +69,20 @@ function isLegacySizeRejection(error: unknown) {
     && /'initUploadRequest\.FileSize'.*failed on the '(?:required|min)' tag/.test(error.apiDetails?.message ?? error.message);
 }
 
+interface UploadDestination {
+  libraryId: number;
+  parentId: number;
+  storageKey: string;
+  fileSize: number;
+}
+
 export class UploadCommitUnknownError extends Error {
   readonly retryable = false;
   readonly uploadId: string;
   readonly clientOperationId: string;
   readonly cause: unknown;
 
-  constructor(uploadId: string, clientOperationId: string, cause: unknown) {
+  constructor(uploadId: string, clientOperationId: string, cause: unknown, readonly destination?: UploadDestination) {
     super(`上传提交结果暂时无法确认 (operation: ${clientOperationId})`);
     this.name = 'UploadCommitUnknownError';
     this.uploadId = uploadId;
@@ -85,7 +96,7 @@ export class UploadReceiptError extends Error {
   constructor() { super('上传已返回，但节点回执无效，需要核对提交结果'); }
 }
 
-function createCompletionOperationId(): string {
+export function createCompletionOperationId(): string {
   const randomUuid = globalThis.crypto?.randomUUID?.();
   if (randomUuid) return randomUuid;
   return `upload-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -103,30 +114,51 @@ function isDefinitiveCompletionFailure(error: unknown): boolean {
   return false;
 }
 
-function hasReceipt(result: unknown) {
-  const payload = result as { id?: unknown; data?: { id?: unknown } } | null;
-  const id = payload?.id ?? payload?.data?.id;
-  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+function hasReceipt(result: unknown, destination?: UploadDestination) {
+  const node = result as Record<string, unknown> | null;
+  const id = node?.id ?? (node?.data as { id?: unknown } | undefined)?.id;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return false;
+  if (!destination) return true;
+  return node?.id === id && id !== destination.parentId && node.type === 'file'
+    && node.libraryId === destination.libraryId && node.parentId === destination.parentId
+    && node.storageKey === destination.storageKey && node.fileSize === destination.fileSize
+    && typeof node.name === 'string' && !!node.name.trim();
+}
+
+// pending、旧版 uncommitted、过期和查无记录都不足以证明未提交。
+async function readCommitted(error: UploadCommitUnknownError, assertCurrent: () => void) {
+  try {
+    assertCurrent();
+    const status = await reconcileUploadCompletion(error.clientOperationId, ...(error.destination ? [true] : []));
+    if (status?.state === 'committed' && hasReceipt(status.node, error.destination)) return status.node;
+  } catch (reconcileError) {
+    runtimeLogger.warn('upload completion reconciliation failed', reconcileError);
+  }
+  throw error;
+}
+
+/** 另存为手动重试仅核对原操作，不重新上传或清理。 */
+export async function recheckDirectUpload(error: UploadCommitUnknownError, assertCurrent: () => void) {
+  if (!error.destination) throw error;
+  const scope = captureLibraryWindowScope(error.destination.libraryId);
+  const node = await readCommitted(error, assertCurrent);
+  try { assertCurrent(); } catch { throw error; }
+  publishLibraryWindowChange(scope, { kind: 'tree' });
+  return node;
 }
 
 async function completeWithReconciliation(
   request: Parameters<typeof completeUploadSession>[0],
   assertOwner: () => void,
+  destination?: UploadDestination,
 ): Promise<unknown> {
   try {
-    const node = await completeUploadSession(request);
-    if (!hasReceipt(node)) throw new UploadReceiptError();
+    const node = await completeUploadSession(request, ...(destination ? [true] : []));
+    if (!hasReceipt(node, destination)) throw new UploadReceiptError();
     return node;
   } catch (error) {
     if (isDefinitiveCompletionFailure(error)) throw error;
-    try {
-      assertOwner();
-      const status = await reconcileUploadCompletion(request.clientOperationId);
-      if (status?.state === 'committed' && hasReceipt(status.node)) return status.node;
-    } catch (reconcileError) {
-      runtimeLogger.warn('upload completion reconciliation failed', reconcileError);
-    }
-    throw new UploadCommitUnknownError(request.uploadId, request.clientOperationId, error);
+    return readCommitted(new UploadCommitUnknownError(request.uploadId, request.clientOperationId, error, destination), assertOwner);
   }
 }
 
@@ -144,19 +176,25 @@ function selectUploadSource(input: DirectUploadInput) {
 }
 
 export async function runDirectUpload(input: DirectUploadInput): Promise<unknown> {
+  const { assertCurrent, verifyDestination } = input;
+  assertCurrent?.();
   const source = selectUploadSource(input);
   const owner = captureUploadOwner();
+  const assertOwner = assertCurrent ? () => {
+    owner.assert();
+    assertCurrent();
+  } : owner.assert;
   const windowScope = captureLibraryWindowScope(input.libraryId);
   const session = await initUploadSession({
     libraryId: input.libraryId,
     parentId: input.parentId,
-    strictParent: source.stream ? true : input.strictParent,
+    strictParent: source.stream || verifyDestination ? true : input.strictParent,
     ...(source.stream && { streaming: true }),
     fileName: input.fileName,
     fileSize: input.fileSize,
     contentType: input.contentType || undefined,
     storageProvider: input.storageProvider,
-  }).catch(error => {
+  }, ...(verifyDestination ? [true] : [])).catch(error => {
     if (source.stream && isLegacySizeRejection(error)) {
       owner.assert();
       throw new UploadStreamUnsupportedError();
@@ -177,7 +215,7 @@ export async function runDirectUpload(input: DirectUploadInput): Promise<unknown
   function startSend<T>(send: () => Promise<T>) {
     const pending = Promise.resolve().then(() => {
       signal.throwIfAborted();
-      owner.assert();
+      assertOwner();
       return send();
     });
     sending = pending;
@@ -208,11 +246,16 @@ export async function runDirectUpload(input: DirectUploadInput): Promise<unknown
       if (!finished && !settling) await (cleanup ??= stopTransfer());
     });
     signal.throwIfAborted();
-    owner.assert();
+    assertOwner();
+    // 现有服务校验严格父目录但不回显该字段。若明确拒绝，不能继续发送。
+    if (verifyDestination && (session.strictParent === false
+      || typeof session.storageKey !== 'string' || !session.storageKey.trim())) {
+      throw new Error(getTranslator(getCurrentAppLanguage())('upload.feedback.invalidParts'));
+    }
     if (source.stream && (session.streaming === undefined || session.streaming === false)) {
       throw new UploadStreamUnsupportedError();
     }
-    const common = { session, signal, assertOwner: owner.assert, onProgress: input.onProgress };
+    const common = { session, signal, assertOwner, onProgress: input.onProgress };
     const transfer = source.stream
       ? await transferStreamParts({ ...common, send: part => startSend(() => source.stream(part)) })
       : { parts: await transferUploadParts({
@@ -220,18 +263,23 @@ export async function runDirectUpload(input: DirectUploadInput): Promise<unknown
         send: parts => startSend(() => source.batch(parts)),
       }) };
     signal.throwIfAborted();
-    owner.assert();
+    assertOwner();
     await input.beforeCommit?.();
     signal.throwIfAborted();
-    owner.assert();
+    assertOwner();
     // Past this point cancellation must not race complete, including during reconciliation.
     settling = true;
+    const clientOperationId = input.clientOperationId ?? createCompletionOperationId();
+    const destination = verifyDestination ? {
+      libraryId: input.libraryId, parentId: input.parentId, storageKey: session.storageKey, fileSize: input.fileSize,
+    } : undefined;
     const node = await completeWithReconciliation({
-      uploadId,
-      clientOperationId: createCompletionOperationId(),
-      ...transfer,
-      conflictPolicy: input.conflictPolicy,
-    }, owner.assert);
+      uploadId, clientOperationId, ...transfer, conflictPolicy: input.conflictPolicy,
+    }, assertOwner, destination);
+    if (destination) {
+      try { assertOwner(); }
+      catch (error) { throw new UploadCommitUnknownError(uploadId, clientOperationId, error, destination); }
+    }
     publishLibraryWindowChange(windowScope, { kind: 'tree' });
     return node;
   } catch (error) {

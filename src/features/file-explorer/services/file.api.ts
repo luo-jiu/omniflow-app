@@ -3,6 +3,7 @@ import { captureLibraryWindowScope, publishLibraryWindowChange } from '@/service
 import { ipcRequest as request } from '@/service/request/ipcRequest';
 import type { ArchiveBuiltInType } from '@/shared/file-viewer-types';
 import { runDirectUpload, UploadReceiptError } from '@/modules/upload-center/services/upload-direct';
+import { assertTextSaveReceipt } from './text-save-receipt';
 
 export type Library = {
   createdAt: string;
@@ -314,15 +315,20 @@ export async function fetchNodeDetailById(nodeId: number): Promise<NodeDetailDTO
 
 export async function updateNodeFileContent(payload: {
   expectedStorageKey?: string;
+  verifyTextSave?: boolean;
   nodeId: number;
   libraryId: number;
   content: string;
   contentType?: string;
   storageProvider?: string;
 }): Promise<NodeDetailDTO> {
+  if (payload.verifyTextSave && typeof payload.expectedStorageKey !== 'string') {
+    throw new Error('文件保存缺少版本条件');
+  }
   const windowScope = captureLibraryWindowScope(payload.libraryId);
   const body = await request(`/v1/nodes/${payload.nodeId}/content${payload.expectedStorageKey === undefined ? '' : '/conditional'}`, {
     method: 'PUT',
+    ...(payload.verifyTextSave && { requireCommittedResponse: true }),
     body: JSON.stringify({
       libraryId: payload.libraryId,
       expectedStorageKey: payload.expectedStorageKey,
@@ -331,6 +337,7 @@ export async function updateNodeFileContent(payload: {
       storageProvider: payload.storageProvider,
     }),
   });
+  if (payload.verifyTextSave) assertTextSaveReceipt(body, payload);
   const data = body?.data;
   if (!data || typeof data !== 'object') {
     throw new Error('文件内容保存响应数据异常');
@@ -345,6 +352,10 @@ export async function uploadLocalPathAndCreateNode(
   parentId: number,
   libraryId: number,
   options?: {
+    assertCurrent?: () => void;
+    clientOperationId?: string;
+    expectedFileName?: string;
+    strictParent?: boolean;
     beforeCommit?: () => Promise<void>;
     contentType?: string;
     conflictPolicy?: NodeNameConflictPolicy;
@@ -358,9 +369,21 @@ export async function uploadLocalPathAndCreateNode(
     throw new Error('上传路径不能为空');
   }
 
+  if (options?.strictParent && (!Number.isSafeInteger(libraryId) || libraryId <= 0 || !Number.isSafeInteger(parentId) || parentId <= 0)) {
+    throw new Error('上传目标目录无效');
+  }
+  options?.assertCurrent?.();
   const info = await window.electronAPI.getTempImportFileInfo(normalizedFilePath);
+  options?.assertCurrent?.();
+  if (options?.expectedFileName !== undefined && info.name !== options.expectedFileName) {
+    throw new Error('暂存文件名与目标不一致');
+  }
 
   const json = await runDirectUpload({
+    assertCurrent: options?.assertCurrent,
+    clientOperationId: options?.clientOperationId,
+    verifyDestination: options?.strictParent,
+    strictParent: options?.strictParent,
     beforeCommit: options?.beforeCommit,
     filePath: info.filePath,
     fileName: info.name,
@@ -374,7 +397,7 @@ export async function uploadLocalPathAndCreateNode(
     setAbort: options?.setAbort,
   });
 
-  const d = extractDataPayload<Record<string, unknown>>(json);
+  const d = options?.strictParent ? json : extractDataPayload<Record<string, unknown>>(json);
   if (!d || typeof d !== 'object') {
     throw new UploadReceiptError();
   }

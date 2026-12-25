@@ -26,26 +26,33 @@ export async function saveTextWithRevision(input: {
   detail: fetchNodeDetailById, link: getFileLink, update: updateNodeFileContent,
   read: readTextResource,
 }) {
-  const { validationSignal } = input;
+  const { validationSignal, assertCurrent, nodeId, libraryId, baseRevision, content } = input;
+  const checkValidation = () => {
+    validationSignal?.throwIfAborted();
+    assertCurrent();
+  };
   validationSignal?.throwIfAborted();
-  if (!input.baseRevision) throw new TextFileSaveError('missing-revision');
-  input.assertCurrent();
-  const detail = await deps.detail(input.nodeId);
-  validationSignal?.throwIfAborted();
-  if (detail.libraryId !== input.libraryId || detail.id !== input.nodeId || detail.type !== 'file') throw new TextFileSaveError('identity-changed');
+  if (!baseRevision) throw new TextFileSaveError('missing-revision');
+  if (!Number.isSafeInteger(nodeId) || nodeId <= 0 || !Number.isSafeInteger(libraryId) || libraryId <= 0) {
+    throw new TextFileSaveError('identity-changed');
+  }
+  assertCurrent();
+  const detail = await deps.detail(nodeId);
+  checkValidation();
+  if (detail.libraryId !== libraryId || detail.id !== nodeId || detail.type !== 'file') throw new TextFileSaveError('identity-changed');
   let remote = '';
   if (detail.storageKey || Number(detail.fileSize) !== 0) {
-    const url = await deps.link(input.nodeId, input.libraryId);
-    validationSignal?.throwIfAborted();
+    const url = await deps.link(nodeId, libraryId);
+    checkValidation();
     remote = await deps.read(url, validationSignal);
+    checkValidation();
   }
   const remoteRevision = await createTextContentRevision(remote);
-  validationSignal?.throwIfAborted();
-  if (remoteRevision !== input.baseRevision) throw new TextFileConflictError();
-  input.assertCurrent();
+  checkValidation();
+  if (remoteRevision !== baseRevision) throw new TextFileConflictError();
   // Once submitted, the conditional write must settle even if the viewer closes.
   try {
-    const savedNode = await deps.update({ nodeId: input.nodeId, libraryId: input.libraryId, content: input.content,
+    const savedNode = await deps.update({ nodeId, libraryId, content, verifyTextSave: true,
       contentType: detail.mimeType || 'text/plain; charset=utf-8', expectedStorageKey: detail.storageKey || '' });
     return { detail, savedNode };
   } catch (error) {

@@ -22,6 +22,7 @@ export interface InitUploadSessionRequest {
 }
 
 export interface InitUploadSessionResult {
+  strictParent?: boolean;
   uploadId: string;
   storageKey: string;
   mode: UploadSessionMode;
@@ -124,14 +125,18 @@ function unwrapData<T>(envelope: unknown): T {
   return wrapped.data as T;
 }
 
-async function requestJson<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
+async function requestJson<T>(path: string, init: { method: string; body?: unknown }, verifyResponse = false): Promise<T> {
   const backend = API_CONFIG.BASE_URL;
   const token = auth.getToken();
   const username = auth.getUsername();
   const url = `${backend}${path}`;
   const res = await window.electronAPI.fetch(url, {
     method: init.method,
-    headers: buildHeaders(token, username),
+    ...(verifyResponse && { redirect: 'error' }),
+    headers: {
+      ...buildHeaders(token, username),
+      ...(verifyResponse && init.method === 'GET' && { 'Cache-Control': 'no-cache, no-store' }),
+    },
     // Bound control calls independently of file size. A complete timeout enters reconciliation.
     timeoutMs: 60_000,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -152,6 +157,10 @@ async function requestJson<T>(path: string, init: { method: string; body?: unkno
     }
     throw new UploadSessionRequestError(401, `登录状态已失效，请重新登录 (${path})`, details);
   }
+  if (verifyResponse && (Object.keys(res?.headers ?? {}).some(name => name.toLowerCase() === 'x-omniflow-dry-run')
+    || (isObject(res?.body) && res.body.code === '0' && status !== 200))) {
+    throw new Error('上传会话状态与响应不一致');
+  }
   if (status === 404) {
     throw new UploadSessionNotFoundError(`upload session not found (${path})`);
   }
@@ -170,14 +179,22 @@ async function requestJson<T>(path: string, init: { method: string; body?: unkno
     throw new UploadSessionRequestError(status, `upload session HTTP ${status}: ${msg || path}`, details);
   }
 
+  if (verifyResponse) {
+    const body = res?.body;
+    if (res?.status !== 200 || !isObject(body) || body.code !== '0' || (body.success !== undefined && body.success !== true)
+      || !isObject(body.data) || Array.isArray(body.data) || body.data.dryRun) {
+      throw new Error('上传会话响应数据异常');
+    }
+    return body.data as T;
+  }
   return unwrapData<T>(res?.body);
 }
 
-export async function initUploadSession(req: InitUploadSessionRequest): Promise<InitUploadSessionResult> {
+export async function initUploadSession(req: InitUploadSessionRequest, verifyResponse = false): Promise<InitUploadSessionResult> {
   return requestJson<InitUploadSessionResult>('/v1/upload/init', {
     method: 'POST',
     body: req,
-  });
+  }, verifyResponse);
 }
 
 export async function signUploadParts(req: { uploadId: string; partNumbers: number[] }): Promise<SignUploadPartsResult> {
@@ -202,19 +219,20 @@ export async function renewUploadSession(uploadId: string): Promise<{ expiresAt:
   );
 }
 
-export async function completeUploadSession(req: CompleteUploadSessionRequest): Promise<unknown> {
+export async function completeUploadSession(req: CompleteUploadSessionRequest, verifyResponse = false): Promise<unknown> {
   return requestJson<unknown>('/v1/upload/complete', {
     method: 'POST',
     body: req,
-  });
+  }, verifyResponse);
 }
 
 export async function reconcileUploadCompletion(
-  clientOperationId: string,
+  clientOperationId: string, verifyResponse = false,
 ): Promise<UploadCompletionStatusResult> {
   return requestJson<UploadCompletionStatusResult>(
     `/v1/upload/complete/status?clientOperationId=${encodeURIComponent(clientOperationId)}`,
     { method: 'GET' },
+    verifyResponse,
   );
 }
 

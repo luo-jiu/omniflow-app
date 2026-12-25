@@ -20,18 +20,18 @@ describe('direct writes reuse publication storage selection', () => {
     expect(mocks.testProvider.mock.calls.map(call => call[0])).toEqual(['offline', 'online']);
   });
   it('passes the selected provider to the real direct-write orchestration', async () => {
-    const upload = vi.fn(async () => ({ id: 9, libraryId: 3 }));
+    const upload = vi.fn(async () => ({ id: 9, libraryId: 3, parentId: 8, type: 'file', name: 'test', ext: 'cpp', storageKey: 'fixture' }));
     const request = { toolName: 'file.write', appContext: { libraryId: 3 },
       ownerScope: { accountScope: 'user:7', backendScope: 'https://test.invalid/api' },
       input: { libraryId: 3, path: '/test.cpp', content: 'hello' },
     } as AgentToolExecutionRequest;
     const output = await executeAgentFileWrite(request, {
-      assertOwner: vi.fn(), resolvePath: vi.fn(async () => ({ id: 8 })) as any,
+      assertOwner: vi.fn(), resolvePath: vi.fn(async () => ({ id: 8, libraryId: 3, type: 'dir', path: '/' })) as any,
       prepareMutation: vi.fn(async () => undefined),
       stage: vi.fn(async () => ({ filePath: '/tmp/test.cpp' })), cleanup: vi.fn(), upload: upload as any,
     });
     expect(output.result.ok).toBe(true);
-    expect(upload).toHaveBeenCalledWith('/tmp/test.cpp', 8, 3, expect.objectContaining({ storageProvider: 'online' }));
+    expect(upload).toHaveBeenCalledWith('/tmp/test.cpp', 8, 3, expect.objectContaining({ storageProvider: 'online', strictParent: true }));
   });
   it('fails before creating an upload when all providers are offline', async () => {
     mocks.testProvider.mockResolvedValue({ success: false });

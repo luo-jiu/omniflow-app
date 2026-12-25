@@ -7,6 +7,7 @@ import { ApiResponseError, readApiErrorDetails } from './api-error';
 
 interface IpcHttpResponse<T = unknown> {
   status?: number;
+  headers?: Record<string, string | string[]>;
   body?: T;
 }
 
@@ -103,6 +104,7 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
       url,
       {
         method: options?.method || 'GET',
+        ...(options?.requireCommittedResponse && { redirect: 'error' }),
         headers,
         body: options?.body,
       }
@@ -124,7 +126,9 @@ export async function ipcRequest<T = any>(path: string, options?: any): Promise<
       throw new ApiResponseError(`登录状态已失效，请重新登录 (${diagnosticPath})`, status, code, readApiErrorDetails(body));
     }
 
-    if (status >= 400 && !businessSuccess) {
+    const invalidCommit = options?.requireCommittedResponse && (res?.status !== 200
+      || Object.keys(res.headers ?? {}).some(name => name.toLowerCase() === 'x-omniflow-dry-run'));
+    if (invalidCommit || (status >= 400 && !businessSuccess)) {
       const message = getErrorMessage(body, `HTTP error! status: ${status}`);
       throw new IpcRequestError(`${message} (${diagnosticPath})`, status, code, readApiErrorDetails(body));
     }

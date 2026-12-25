@@ -2,6 +2,8 @@
 
 ## 内外文件工具与独立改动记录（2026-10-22）
 
+资料库 `file.write` 新建在审批范围内固定已解析的库、父目录 ID 和文件名。经[非队列直传](upload-direct-architecture.md#8-文本另存为--字幕保存的特例)完成后，助手再核对返回文件的库、父级、名称与后缀。无法确认目标的已提交请求按结果未知处理，不补删、不重传、不发送内容成功通知。严格父级不保证同一目录的名称和上级路径从未变更。已有文件的条件写入、审批和私有改动记录仍走原入口。
+
 `file.write@2` 与 `file.patch@2` 为可信 main Tool，按显式 `scope=library|host` 分流；新 patch 首选无数字 context-v1，历史 unified-v1 与冻结旧 Run 继续兼容。模型依据目标和上下文自主选择，两端工具不会在失败时静默切换。默认 library 仅用于参数兼容。当前只操作 saved，编辑器未保存草稿不进入 Agent 文件读取，也不会被顺带保存。no-op 成功完成但未提交，无文件变更记录；显式提交态独立于 ok / completed，正文 unknown 不按节点元数据升级。详细语义、独立 Diff 与未验收范围见 [统一文件工具](agent-unified-file-tools-research.md)、[写入契约](built-in-agent-file-write.md)和[可靠性方案](agent-file-editing-reliability-plan.md)。
 
 main 为每次结构化写入绑定 operationId/owner/library/Session/Run/ToolRun。host executor 直接封存 before/after；library 仍经标准 renderer broker，提交前通过一次性 `agent:file-change:prepare` 私有能力校验正文、版本与目标，main 重新读取权威节点/保存版本再落快照。正文不进入普通 Tool result 或模型历史，原始模型写入参数仍按既有审计规则处理。Broker 同步接受规范提交回执后再异步结算 journal；取消后已经封存的 unknown 不接受迟到成功覆写。

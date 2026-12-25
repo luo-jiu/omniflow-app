@@ -46,8 +46,8 @@ async function readBytes(nodeId: number, libraryId: number): Promise<Uint8Array>
 }
 
 export async function executeAgentFileWrite(request: AgentToolExecutionRequest, deps: AgentFileWriteDependencies = {}): Promise<AgentRendererToolOutcome> {
-  const check = () => {
-    deps.signal?.throwIfAborted();
+  const check = (settling = false) => {
+    if (!settling) deps.signal?.throwIfAborted();
     if (deps.assertOwner) deps.assertOwner();
     else if (serializeAgentOwnerScope(createAgentOwnerScope(API_CONFIG.BASE_URL, auth.getUserInfo()?.id)) !== serializeAgentOwnerScope(request.ownerScope)) {
       throw new WriteValidationError('账号环境已经变化，未继续写入');
@@ -130,6 +130,8 @@ export async function executeAgentFileWrite(request: AgentToolExecutionRequest, 
       const parentPath = input.path.slice(0, input.path.lastIndexOf('/')) || '/';
       const parent = await resolve(libraryId, parentPath, 'dir');
       check();
+      if (libraryId <= 0 || parent.libraryId !== libraryId || parent.type !== 'dir' || parent.path !== parentPath
+        || !Number.isSafeInteger(parent.id) || parent.id <= 0) throw new Error('invalid write target');
       parentId = parent.id;
       revision = await hash(contentBytes);
       let provider: { id: string; label: string };
@@ -152,7 +154,9 @@ export async function executeAgentFileWrite(request: AgentToolExecutionRequest, 
       attempted = true;
       const uploaded = await (deps.upload || uploadLocalPathAndCreateNode)(stagedPath, parentId, libraryId, {
         conflictPolicy: 'error', contentType: 'text/plain; charset=utf-8',
-        storageProvider: provider.id,
+        storageProvider: provider.id, strictParent: true, expectedFileName: fileName,
+        // 提交后的核对仍绑定原账号，但取消不能否定已发生的写入。
+        assertCurrent: () => check(commitAttempted),
         beforeCommit,
         setAbort: abort => {
           abortListener = () => { void abort().catch(() => undefined); };
@@ -160,6 +164,14 @@ export async function executeAgentFileWrite(request: AgentToolExecutionRequest, 
           else deps.signal?.addEventListener('abort', abortListener, { once: true });
         },
       });
+      // 旧服务可能忽略 strictParent。按 Go 直传的最后一个点拆分核对，隐藏文件保留主体名。
+      const dot = fileName.lastIndexOf('.');
+      const name = dot > 0 ? fileName.slice(0, dot) : fileName;
+      const ext = dot < 0 ? '' : fileName.slice(dot + 1).trim();
+      if (!uploaded || uploaded.type !== 'file' || uploaded.libraryId !== libraryId || uploaded.parentId !== parentId
+        || uploaded.id === parentId || uploaded.name !== name || (uploaded.ext === undefined ? '' : uploaded.ext) !== ext) {
+        throw new UploadReceiptError();
+      }
       node = { id: uploaded.id, libraryId: uploaded.libraryId };
     }
     receiptReceived = true;
