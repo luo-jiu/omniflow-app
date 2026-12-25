@@ -93,10 +93,7 @@ import {
   resolveAIServiceOutputTokenLimit,
   type AIServiceRuntimeConnection,
 } from '../aiServiceClientModel';
-import {
-  AIServiceStreamLimitError,
-  appendBoundedAIServiceStreamText,
-} from '../aiServiceStreamLimits';
+import { createAgentAssistantOutput, MAX_ASSISTANT_TURN_CHARACTERS, openAgentAssistantTurn } from './agent-assistant-output';
 import { aiServiceRunSessionRegistry } from '../aiServiceRunSession';
 import { getAIServiceRuntimeProfile } from '../aiServiceStore';
 import { streamAgentProviderTurn } from './agent-provider-client';
@@ -271,8 +268,6 @@ const AGENT_TOOL_PROGRESS_REQUIRED_CYCLE_REPETITIONS = 3;
 const AGENT_TOOL_PROGRESS_HISTORY_LIMIT = (
   AGENT_TOOL_PROGRESS_MAX_CYCLE_LENGTH * AGENT_TOOL_PROGRESS_REQUIRED_CYCLE_REPETITIONS
 );
-const MAX_ASSISTANT_TURN_CHARACTERS = 64_000;
-const MAX_ASSISTANT_RUN_CHARACTERS = 64_000;
 const MAX_AGENT_PROVIDER_OUTPUT_TOKENS = Math.floor(MAX_ASSISTANT_TURN_CHARACTERS / 4);
 const DEFAULT_PROVIDER_TOOL_RESULT_TOKENS = 1_024;
 const SHELL_PROVIDER_TOOL_RESULT_TOKENS = 40_000;
@@ -301,7 +296,7 @@ interface ActiveAgentRun {
   groupKey?: string;
   stoppedByUser?: boolean;
   task?: Promise<void>;
-  assistantWriter?: AgentAssistantTurnWriter;
+  readAssistantItem?: () => AgentAssistantItemSnapshot | undefined;
   controller: AbortController;
   ownerWebContentsId: number;
   runId: string;
@@ -694,64 +689,6 @@ function createMessage(
     runId,
     sessionId,
     ...(tool ? { toolCallId: tool.callId, toolName: tool.name } : {}),
-  };
-}
-
-interface AgentAssistantTurnWriterSnapshot {
-  content: string;
-  expectedRevision: number;
-  id: string;
-}
-
-interface AgentAssistantTurnWriter {
-  append: (delta: string) => number;
-  close: () => AgentAssistantTurnWriterSnapshot;
-  discard: () => AgentAssistantTurnWriterSnapshot;
-  getSnapshot: () => AgentAssistantItemSnapshot;
-}
-
-async function createAgentAssistantTurnWriter(
-  store: AgentSessionStore,
-  runId: string,
-): Promise<AgentAssistantTurnWriter> {
-  const item = await store.startAssistantItem({
-    id: crypto.randomUUID(),
-    now: now(),
-    runId,
-  });
-  let liveContent = '';
-  let closed = false;
-  const getSnapshot = (): AgentAssistantItemSnapshot => ({
-    ...item,
-    content: liveContent,
-  });
-  const snapshot = (content: string): AgentAssistantTurnWriterSnapshot => ({
-    content,
-    expectedRevision: item.assistantItem.revision,
-    id: item.id,
-  });
-
-  return {
-    append(delta) {
-      if (closed) throw new Error('Agent assistant turn 已关闭');
-      const offset = liveContent.length;
-      liveContent = appendBoundedAIServiceStreamText(
-        liveContent,
-        delta,
-        MAX_ASSISTANT_TURN_CHARACTERS,
-        'Agent 单轮回答',
-      );
-      return offset;
-    },
-    close() {
-      closed = true;
-      return snapshot(liveContent);
-    },
-    discard() {
-      closed = true;
-      return snapshot('');
-    },
-    getSnapshot,
   };
 }
 
@@ -1251,6 +1188,10 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
     }
   }
 
+  function emitRunUpdated(sender: WebContents, sessionId: string, runId: string, run: AgentRunSnapshot) {
+    emit(sender, { run, runId, sessionId, type: 'run-updated' });
+  }
+
   async function updateRunAndEmit(
     sender: WebContents,
     store: AgentSessionStore,
@@ -1260,12 +1201,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
   ): Promise<AgentRunSnapshot> {
     const storedRun = await store.updateRun(runId, update);
     const runSnapshot = update.livePhase ? { ...storedRun, livePhase: update.livePhase } : storedRun;
-    emit(sender, {
-      run: runSnapshot,
-      runId,
-      sessionId,
-      type: 'run-updated',
-    });
+    emitRunUpdated(sender, sessionId, runId, runSnapshot);
     return runSnapshot;
   }
 
@@ -3192,12 +3128,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         createdAt,
       );
       const runSnapshot = await store.setRunPlan(runId, plan);
-      emit(sender, {
-        run: runSnapshot,
-        runId,
-        sessionId,
-        type: 'run-updated',
-      });
+      emitRunUpdated(sender, sessionId, runId, runSnapshot);
       return {
         data: plan,
         message: `已记录 ${plan.steps.length} 个计划步骤`,
@@ -3231,33 +3162,10 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
     const sessionId = session.id;
     const deepseekThinking = modelAdapter.deepseekThinking === true;
     const providerMaxOutputTokens = resolveAgentProviderOutputTokens(contextBudget);
-    let assistantRunCharacterCount = 0;
-    let activeAssistantWriter: AgentAssistantTurnWriter | null = null;
+    const output = createAgentAssistantOutput(sessionId, runId, event => emit(sender, event));
+    const runtime = activeRuns.get(sessionId);
+    if (runtime?.runId === runId) runtime.readAssistantItem = output.snapshot;
     let computerRunCompleted = false;
-    const exposeActiveAssistantWriter = (writer: AgentAssistantTurnWriter | null) => {
-      const active = activeRuns.get(sessionId);
-      if (!active || active.runId !== runId) return;
-      if (writer) active.assistantWriter = writer;
-      else delete active.assistantWriter;
-    };
-    const appendAndEmitAssistantDelta = (delta: string) => {
-      if (!activeAssistantWriter) {
-        throw new Error('Agent assistant turn 尚未开始');
-      }
-      if (delta.length > MAX_ASSISTANT_RUN_CHARACTERS - assistantRunCharacterCount) {
-        throw new AIServiceStreamLimitError('Agent 单次运行回答', MAX_ASSISTANT_RUN_CHARACTERS);
-      }
-      const offset = activeAssistantWriter.append(delta);
-      assistantRunCharacterCount += delta.length;
-      emit(sender, {
-        delta,
-        itemId: activeAssistantWriter.getSnapshot().id,
-        offset,
-        runId,
-        sessionId,
-        type: 'assistant-item-delta',
-      });
-    };
     const readCanonicalRunProjection = async (): Promise<{
       messages?: AgentMessage[];
       run?: AgentRunSnapshot;
@@ -3495,18 +3403,8 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           status: 'running',
           updatedAt: now(),
         });
-        activeAssistantWriter = await createAgentAssistantTurnWriter(
-          store,
-          runId,
-        );
-        exposeActiveAssistantWriter(activeAssistantWriter);
-        emit(sender, {
-          item: activeAssistantWriter.getSnapshot(),
-          runId,
-          sessionId,
-          type: 'assistant-item-started',
-        });
-        const characterCountBeforeTurn = assistantRunCharacterCount;
+        output.start(await openAgentAssistantTurn(store, runId));
+        const characterCountBeforeTurn = output.characters;
         let turn;
         try {
           const systemPrompt = buildAgentSystemPrompt(
@@ -3543,7 +3441,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           const multimodalMessages = await hydrateAgentAttachmentImages(providerTurnInput.messages, { ownerScope: input.ownerScope, libraryId: Number(input.appContext.libraryId) }, sessionId);
           controller.signal.throwIfAborted();
           turn = await streamAgentProviderTurn(runtimeConnection, { ...providerTurnInput, messages: multimodalMessages }, (delta) => {
-            if (!bufferTurn) appendAndEmitAssistantDelta(delta);
+            if (!bufferTurn) output.append(delta);
           }, controller.signal, {
             maxAssistantContentCharacters: Math.min(
               MAX_ASSISTANT_TURN_CHARACTERS,
@@ -3556,18 +3454,15 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           usageLedger.observe(providerTurnInput, turn.usage);
         } catch (error) {
           if (canResumeInterruptedReadTurn({ error, aborted: controller.signal.aborted, nonReadToolAttempted,
-            recoveries: interruptedReadContinuations, hasPartialContent: assistantRunCharacterCount > characterCountBeforeTurn })) {
+            recoveries: interruptedReadContinuations, hasPartialContent: output.characters > characterCountBeforeTurn })) {
             interruptedReadContinuations += 1;
-            const partial = activeAssistantWriter.close();
+            const partial = output.close();
             const notice = '\n\n[本段模型响应因连接中断而未完成，运行时正在续接；本段未执行任何新工具。]';
-            const item = await store.finishAssistantCommentary({
-              id: partial.id, expectedRevision: partial.expectedRevision,
-              content: partial.content + notice, now: now(),
-            });
-            activeAssistantWriter = null;
-            exposeActiveAssistantWriter(null);
-            emit(sender, { type: 'assistant-item-finished', item, runId, sessionId });
             const interruptedContent = partial.content + notice;
+            output.finish(await store.finishAssistantCommentary({
+              id: partial.id, expectedRevision: partial.expectedRevision,
+              content: interruptedContent, now: now(),
+            }));
             messages.push(deepseekThinking ? deepSeekAssistantHistory(interruptedContent)
               : { role: 'assistant', content: interruptedContent }, { role: 'user', content:
               '[OmniFlow runtime recovery] 上一轮模型输出连接中断，未完成的工具参数已丢弃且没有执行。已有成功工具结果仍有效。请继续原任务，不重复此前成功操作，不把中断片段当作已验证事实；当前权限不变。' });
@@ -3576,7 +3471,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           }
           if (
             round !== 0
-            || assistantRunCharacterCount !== characterCountBeforeTurn
+            || output.characters !== characterCountBeforeTurn
             || !modelAdapter.toolCalling
             || !isToolProtocolUnsupported(error)
           ) {
@@ -3602,7 +3497,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
           const fallbackMessages = await hydrateAgentAttachmentImages(fallbackRequest.messages, { ownerScope: input.ownerScope, libraryId: Number(input.appContext.libraryId) }, sessionId);
           controller.signal.throwIfAborted();
           const fallbackResponse = await streamAgentProviderTurn(runtimeConnection, { ...fallbackRequest, messages: fallbackMessages }, (delta) => {
-            appendAndEmitAssistantDelta(delta);
+            output.append(delta);
           }, controller.signal, {
             maxAssistantContentCharacters: Math.min(
               MAX_ASSISTANT_TURN_CHARACTERS,
@@ -3650,33 +3545,16 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         if (bufferTurn) {
           if (checkCompletion) {
             // Keep the candidate in model context only; its empty display item closes below.
-            if (turn.content.length > MAX_ASSISTANT_RUN_CHARACTERS - assistantRunCharacterCount) {
-              throw new AIServiceStreamLimitError('Agent 单次运行回答', MAX_ASSISTANT_RUN_CHARACTERS);
-            }
-            assistantRunCharacterCount += turn.content.length;
+            output.countHiddenCandidate(turn.content);
           } else {
-            appendAndEmitAssistantDelta(turn.content);
+            output.append(turn.content);
           }
         }
         completionReviewPending = false;
         if (toolCalls.length === 0 && !checkCompletion) {
           break;
         }
-        const commentary = activeAssistantWriter.close();
-        const finishedCommentary = await store.finishAssistantCommentary({
-          content: commentary.content,
-          expectedRevision: commentary.expectedRevision,
-          id: commentary.id,
-          now: now(),
-        });
-        activeAssistantWriter = null;
-        exposeActiveAssistantWriter(null);
-        emit(sender, {
-          item: finishedCommentary,
-          runId,
-          sessionId,
-          type: 'assistant-item-finished',
-        });
+        output.finish(await store.finishAssistantCommentary({ ...output.close(), now: now() }));
         if (checkCompletion) {
           completionChecked = true;
           completionReviewPending = true;
@@ -4108,11 +3986,11 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         assertToolTurnMadeProgress(toolTurnProgress);
       }
 
-      if (!activeAssistantWriter) {
+      if (!output.hasTurn) {
         throw new Error('Agent 最终回答缺少 assistant item');
       }
       controller.signal.throwIfAborted();
-      const finalItem = activeAssistantWriter.close();
+      const finalItem = output.close();
       const finishedAt = now();
       const completedResult = await store.finishRunWithAssistantFinal({
         content: finalItem.content,
@@ -4122,23 +4000,11 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         now: finishedAt,
         runId,
       });
-      activeAssistantWriter = null;
-      exposeActiveAssistantWriter(null);
+      output.finish(completedResult.assistantItem);
       if (!completedResult.assistantItem) {
         throw new Error('Agent final assistant item 终态缺失');
       }
-      emit(sender, {
-        item: completedResult.assistantItem,
-        runId,
-        sessionId,
-        type: 'assistant-item-finished',
-      });
-      emit(sender, {
-        run: completedResult.run,
-        runId,
-        sessionId,
-        type: 'run-updated',
-      });
+      emitRunUpdated(sender, sessionId, runId, completedResult.run);
       emit(sender, {
         ...await readCanonicalRunProjection(),
         runId,
@@ -4151,10 +4017,7 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       const finishedAt = now();
       const effectiveError = error;
       const cancelled = isAbortError(error, controller.signal);
-      let failedAssistantItem: AgentAssistantTurnWriterSnapshot | undefined;
-      if (activeAssistantWriter) {
-        failedAssistantItem = activeAssistantWriter.discard();
-      }
+      const failedAssistantItem = output.discard();
       const terminalResult = await store.finishRunWithAssistantFailure({
         ...(failedAssistantItem ? { assistantItem: failedAssistantItem } : {}),
         currentStep: cancelled ? '已取消' : '执行失败',
@@ -4165,22 +4028,8 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
         runId,
         status: cancelled ? 'cancelled' : 'failed',
       });
-      activeAssistantWriter = null;
-      exposeActiveAssistantWriter(null);
-      if (terminalResult.assistantItem) {
-        emit(sender, {
-          item: terminalResult.assistantItem,
-          runId,
-          sessionId,
-          type: 'assistant-item-finished',
-        });
-      }
-      emit(sender, {
-        run: terminalResult.run,
-        runId,
-        sessionId,
-        type: 'run-updated',
-      });
+      output.finish(terminalResult.assistantItem);
+      emitRunUpdated(sender, sessionId, runId, terminalResult.run);
       if (cancelled) {
         emit(sender, {
           ...await readCanonicalRunProjection(),
@@ -4650,13 +4499,15 @@ export function createAgentOrchestrator(options: AgentOrchestratorOptions = {}) 
       includeArchived,
     );
     if (!session) throw new Error('Agent 会话不存在或不属于当前资料库');
-    const activeWriter = activeRuns.get(session.id)?.assistantWriter;
-    if (!activeWriter) return projectAgentSessionForRenderer(session);
-    const activeItem = activeWriter.getSnapshot();
-    const itemIndex = session.messages.findIndex(message => message.id === activeItem.id);
-    const messages = itemIndex >= 0
-      ? session.messages.map(message => message.id === activeItem.id ? activeItem : message)
-      : [...session.messages, activeItem];
+    const activeItem = activeRuns.get(session.id)?.readAssistantItem?.();
+    if (!activeItem) return projectAgentSessionForRenderer(session);
+    let found = false;
+    const messages = session.messages.map(message => {
+      if (message.id !== activeItem.id) return message;
+      found = true;
+      return activeItem;
+    });
+    if (!found) messages.push(activeItem);
     return projectAgentSessionForRenderer({ ...session, messages });
   }
 

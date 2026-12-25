@@ -3058,6 +3058,70 @@ describe('Agent orchestrator', () => {
     expect(mocks.streamAIServiceProfile).not.toHaveBeenCalled();
   });
 
+  it('isolates concurrent Run output and rejects late deltas after cancellation', async () => {
+    const webContents = sender();
+    const orchestrator = createOrchestrator();
+    const pending: Array<{ append: (text: string) => void; finish: () => void }> = [];
+    mocks.streamAgentProviderTurn.mockImplementation((_connection, _input, append, signal) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      pending.push({ append, finish: () => resolve({ content: '甲乙', toolCalls: [] }) });
+    }));
+    const first = await orchestrator.start(webContents as never, request());
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    pending[0].append('临时内容');
+    const second = await orchestrator.start(webContents as never, request());
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1].append('甲');
+    expect((await orchestrator.getSession(first.sessionId, OWNER_SCOPE, 3)).messages.at(-1)?.content).toBe('临时内容');
+    expect(orchestrator.stop(first.sessionId, webContents.id)).toBe(true);
+    await vi.waitFor(() => expect(webContents.send).toHaveBeenCalledWith('agent:chat:event',
+      expect.objectContaining({ type: 'cancelled', runId: first.runId })));
+    expect(() => pending[0].append('旧事件')).toThrow('尚未开始');
+    expect((await orchestrator.getSession(first.sessionId, OWNER_SCOPE, 3)).messages.at(-1)?.content).toBe('');
+    expect((await orchestrator.getSession(second.sessionId, OWNER_SCOPE, 3)).messages.at(-1)?.content).toBe('甲');
+    pending[1].append('乙');
+    pending[1].finish();
+    await waitForCompletedFinal(webContents, '甲乙', second);
+    const events = webContents.send.mock.calls.map(call => call[1]);
+    expect(events.filter(event => event.type === 'assistant-item-delta')
+      .map(event => [event.runId, event.delta, event.offset])).toEqual([
+      [first.runId, '临时内容', 0], [second.runId, '甲', 0], [second.runId, '乙', 1],
+    ]);
+    expect(await orchestrator.shutdown()).toBe(true);
+  });
+
+  it('keeps closed Run output readable until a failed final write settles, then emits the stored failure', async () => {
+    let append!: (text: string) => void;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const fail = store.finishRunWithAssistantFailure.bind(store);
+    vi.spyOn(store, 'finishRunWithAssistantFinal').mockRejectedValueOnce(new Error('final write failed'));
+    const settling = vi.spyOn(store, 'finishRunWithAssistantFailure').mockImplementationOnce(async input => {
+      await gate;
+      return fail(input);
+    });
+    mocks.streamAgentProviderTurn.mockImplementationOnce(async (_connection, _input, delta) => {
+      append = delta;
+      delta('待落库');
+      return { content: '待落库', toolCalls: [] };
+    });
+    const webContents = sender();
+    const orchestrator = createOrchestrator();
+    const started = await orchestrator.start(webContents as never, request());
+    try {
+      await vi.waitFor(() => expect(settling).toHaveBeenCalledOnce());
+      expect(settling.mock.calls[0][0].assistantItem?.content).toBe('');
+      expect(() => append('迟到')).toThrow('已关闭');
+      expect((await orchestrator.getSession(started.sessionId, OWNER_SCOPE, 3)).messages.at(-1)?.content).toBe('待落库');
+    } finally { release(); }
+    const events = () => webContents.send.mock.calls.map(call => call[1]);
+    await vi.waitFor(() => expect(events().at(-1)?.type).toBe('error'));
+    expect(events().slice(-3).map(event => event.type)).toEqual(['assistant-item-finished', 'run-updated', 'error']);
+    expect(events().at(-3).item).toMatchObject({ content: '', assistantItem: { status: 'failed' } });
+    expect((await orchestrator.getSession(started.sessionId, OWNER_SCOPE, 3)).messages.at(-1)?.content).toBe('');
+    expect(await orchestrator.shutdown()).toBe(true);
+  });
+
   it('restores active assistant content from the main writer without persisting deltas', async () => {
     let markProviderStarted!: () => void;
     let releaseProvider!: () => void;
