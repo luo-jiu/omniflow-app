@@ -115,6 +115,7 @@
   "shell.library.renameTitle": "重命名仓库",
   "shell.library.save": "保存",
   "shell.library.namePlaceholder": "请输入仓库名称",
+  "shell.library.quickAccess": "快速访问",
   "shell.library.all": "全部库",
   "shell.library.favorites": "我的收藏",
   "shell.library.recent": "最近访问",

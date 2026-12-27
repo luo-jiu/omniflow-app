@@ -26,6 +26,7 @@ import LibraryWrapper, {
   LibrarySystemFrame,
   LibrarySystemScroll,
   LibraryMainToolbar,
+  SideMenuAction,
 } from './style'
 
 import { useLibraryPage } from './hooks/useLibraryPage.ts'
@@ -123,8 +124,9 @@ const LibraryContent: React.FC = () => {
   }
 
   const userContent = (
-    <div
-      className="user-trigger"
+    <SideMenuAction
+      type="button"
+      className="avatar-action user-trigger"
       onClick={(event) => {
         event.stopPropagation()
         if (!isLoggedIn) {
@@ -134,6 +136,7 @@ const LibraryContent: React.FC = () => {
         setLibrarySystemView('profile')
       }}
       title={isLoggedIn ? displayName : t('shell.library.signIn')}
+      aria-label={isLoggedIn ? `${t('shell.system.profile.title')} · ${displayName}` : t('shell.library.signIn')}
     >
       <Avatar
         size="extra-extra-small"
@@ -142,9 +145,9 @@ const LibraryContent: React.FC = () => {
           backgroundColor: isLoggedIn ? 'var(--app-accent)' : 'var(--semi-color-fill-2)',
         }}
       >
-        {isLoggedIn ? (displayName?.[0]?.toUpperCase() || 'U') : '未'}
+        {displayName?.[0]?.toUpperCase() || 'U'}
       </Avatar>
-    </div>
+    </SideMenuAction>
   )
 
   const handleMediaActivate = (entry: MediaEntry) => {
@@ -427,7 +430,7 @@ const LibraryContent: React.FC = () => {
   const ActiveSystemView = librarySystemView ? systemWorkspaceViews[librarySystemView] : null
   const librarySystemFrameSize = librarySystemView === 'settings' && librarySettingsSection !== 'home'
     ? 'detail'
-    : librarySystemView === 'settings' ? 'settings' : 'normal'
+    : librarySystemView
 
   return (
     <LibraryWrapper className="library-home" onContextMenu={event => event.preventDefault()}>

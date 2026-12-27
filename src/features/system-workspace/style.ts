@@ -48,10 +48,15 @@ export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
     min-height: 0;
   }
 
-  .system-workspace-frame-resource-monitor,
-  .system-workspace-frame-profile {
+  .system-workspace-frame-resource-monitor {
     width: 760px;
     min-width: 760px;
+    margin: 0 auto;
+  }
+
+  .system-workspace-frame-profile {
+    max-width: 760px;
+    min-width: 0;
     margin: 0 auto;
   }
 
@@ -80,8 +85,7 @@ export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
 
   @container (max-width: 808px) {
     .system-workspace-frame-settings,
-    .system-workspace-frame-resource-monitor,
-    .system-workspace-frame-profile {
+    .system-workspace-frame-resource-monitor {
       margin-left: 0;
       margin-right: 0;
     }

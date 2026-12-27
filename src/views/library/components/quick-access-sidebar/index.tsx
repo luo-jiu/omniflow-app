@@ -10,7 +10,8 @@ import {
   SideMenuAction,
 } from '../../style';
 
-export type QuickAccessMode = 'all' | 'favorites' | 'recent';
+const modes = ['all', 'favorites', 'recent'] as const;
+export type QuickAccessMode = typeof modes[number];
 
 interface QuickAccessSidebarProps {
   mode: QuickAccessMode;
@@ -32,26 +33,19 @@ const QuickAccessSidebar: React.FC<QuickAccessSidebarProps> = ({
   const { t } = useI18n();
   return (
     <SideMenu onClick={onSidebarClick}>
-      <SideMenuHeader>Quick Access</SideMenuHeader>
+      <SideMenuHeader>{t('shell.library.quickAccess')}</SideMenuHeader>
       <SideMenuList>
-        <SideMenuItem
-          data-active={mode === 'all'}
-          onClick={() => onModeChange('all')}
-        >
-          {t('shell.library.all')}
-        </SideMenuItem>
-        <SideMenuItem
-          data-active={mode === 'favorites'}
-          onClick={() => onModeChange('favorites')}
-        >
-          {t('shell.library.favorites')}
-        </SideMenuItem>
-        <SideMenuItem
-          data-active={mode === 'recent'}
-          onClick={() => onModeChange('recent')}
-        >
-          {t('shell.library.recent')}
-        </SideMenuItem>
+        {modes.map(item => (
+          <SideMenuItem
+            key={item}
+            type="button"
+            aria-pressed={mode === item}
+            data-active={mode === item}
+            onClick={() => onModeChange(item)}
+          >
+            {t(`shell.library.${item}`)}
+          </SideMenuItem>
+        ))}
       </SideMenuList>
       <SideMenuFooter>
         <div className="footer-action-group">
@@ -78,11 +72,7 @@ const QuickAccessSidebar: React.FC<QuickAccessSidebarProps> = ({
             <OutlineIcon name="settings" />
           </SideMenuAction>
         </div>
-        {footerContent ? (
-          <SideMenuAction as="div" className="avatar-action">
-            {footerContent}
-          </SideMenuAction>
-        ) : <span />}
+        {footerContent ?? <span />}
       </SideMenuFooter>
     </SideMenu>
   );

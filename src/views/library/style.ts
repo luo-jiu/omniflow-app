@@ -1,5 +1,6 @@
 import styled from 'styled-components'
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar'
+import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles'
 
 export const LibraryWrapper = styled.div`
   position: relative;
@@ -56,7 +57,11 @@ export const SideMenuList = styled.div`
   ${workspaceScrollbarStyles}
 `
 
-export const SideMenuItem = styled.div`
+export const SideMenuItem = styled.button`
+  display: block;
+  width: 100%;
+  border: 0;
+  text-align: left;
   padding: 7px 10px;
   border-radius: 6px;
   color: var(--app-text-secondary);
@@ -65,6 +70,7 @@ export const SideMenuItem = styled.div`
   user-select: none;
   font-size: 11px;
   line-height: 1.35;
+  ${focusVisibleStyles}
 
   &:not(:last-child) { margin-bottom: 2px; }
 
@@ -98,7 +104,7 @@ export const SideMenuAction = styled.button`
   width: 28px;
   height: 28px;
   border: none;
-  outline: none;
+  ${focusVisibleStyles}
   background: transparent;
   padding: 0;
   border-radius: 7px;
@@ -129,14 +135,6 @@ export const SideMenuAction = styled.button`
   &:hover {
     background: rgba(0, 0, 0, 0.05);
     color: var(--app-text);
-  }
-
-  .user-trigger {
-    width: 100%;
-    height: 100%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
   }
 
   &.avatar-action {
@@ -291,6 +289,12 @@ export const LibrarySystemFrame = styled.div`
   min-width: 760px;
   margin: 0 auto;
 
+  &[data-size='profile'] {
+    width: 100%;
+    max-width: 760px;
+    min-width: 0;
+  }
+
   &[data-size='settings'] {
     width: 100%;
     min-width: 0;
@@ -313,8 +317,10 @@ export const LibrarySystemFrame = styled.div`
   }
 
   @container (max-width: 808px) {
-    margin-left: 0;
-    margin-right: 0;
+    &:not([data-size='profile']) {
+      margin-left: 0;
+      margin-right: 0;
+    }
   }
 
   @container (max-width: 1168px) {

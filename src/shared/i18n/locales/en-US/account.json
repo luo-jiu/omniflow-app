@@ -48,5 +48,7 @@
   "account.profile.confirmPasswordChange": "Change password",
   "account.profile.cancel": "Cancel",
   "account.profile.oldPassword": "Current password",
+  "account.profile.oldPasswordPlaceholder": "Enter your current password",
+  "account.profile.newPasswordPlaceholder": "Enter a new password",
   "account.profile.newPassword": "New password"
 }

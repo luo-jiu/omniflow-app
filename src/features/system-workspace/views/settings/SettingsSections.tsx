@@ -29,6 +29,7 @@ const Layout = styled.div`
   .settings-navigation {
     grid-column: 2;
     width: 140px;
+    min-width: min-content;
     box-sizing: border-box;
     margin: calc(24px + var(--file-tabs-overlap, 0px)) 0 24px;
     padding-right: 12px;
@@ -158,6 +159,7 @@ export default function SettingsSections({ children, initialCategory, onCategory
         key={category.id}
         type="button"
         className="settings-category"
+        title={t(category.label)}
         aria-current={active === category.id ? 'location' : undefined}
         onClick={() => {
           const top = offsets.current.find(item => item.id === category.id)?.top ?? 0;

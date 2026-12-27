@@ -1,7 +1,10 @@
 import { useI18n } from '@/shared/i18n/react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import styled, { createGlobalStyle } from 'styled-components';
-import { Avatar, Button, Divider, Input, Modal, Toast } from '@douyinfe/semi-ui';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Avatar, Button, Input, Toast } from '@douyinfe/semi-ui';
+import { CompactModal } from '@/components/ui/compact-modal';
+import { useWorkspaceModalHost } from '@/components/ui/use-workspace-modal-host';
+import OutlineIcon from '@/components/ui/outline-icon';
+import { ThemeButton } from '@/components/ui/theme-foundation';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -12,251 +15,15 @@ import {
   type UserProfile,
 } from '@/features/user/services/user.api';
 import { runtimeLogger } from '@/utils/runtimeLogger';
-
-const ProfileWrapper = styled.div`
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  color: var(--semi-color-text-0);
-  background: transparent;
-  overflow: auto;
-  -webkit-app-region: no-drag;
-
-  & > * {
-    -webkit-app-region: no-drag;
-  }
-
-  .profile-content {
-    max-width: 616px;
-    margin: 0 auto;
-    padding: 0;
-  }
-
-  .avatar-area {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 7px;
-    margin-bottom: 16px;
-  }
-
-  .avatar-trigger {
-    cursor: pointer;
-    border: 1px solid var(--app-border);
-    border-radius: 999px;
-    padding: 2px;
-    transition: border-color 0.2s ease;
-  }
-
-  .avatar-trigger:hover {
-    border-color: var(--app-accent);
-  }
-
-  .avatar-tip {
-    font-size: 11px;
-    color: var(--app-text-muted);
-    line-height: 1.5;
-  }
-
-  .form-row {
-    margin-bottom: 13px;
-  }
-
-  .row-title {
-    font-size: 13px;
-    line-height: 1.35;
-    font-weight: 600;
-    color: var(--app-text-secondary);
-    margin-bottom: 6px;
-  }
-
-  .form-actions {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 7px;
-  }
-
-  .password-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    min-height: 30px;
-  }
-
-  .password-row .row-title { margin-bottom: 0; }
-
-  .bottom-logout {
-    margin-top: 18px;
-    display: flex;
-    justify-content: center;
-  }
-
-  .profile-action-btn {
-    min-height: 30px;
-    min-width: 72px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .profile-action-btn.manage {
-    border: 1px solid var(--semi-color-border);
-    color: var(--semi-color-text-0);
-    background: var(--semi-color-bg-0);
-  }
-
-  .profile-action-btn.manage:hover {
-    background: var(--semi-color-bg-0);
-    border-color: var(--semi-color-primary);
-    color: var(--semi-color-primary);
-  }
-
-  .profile-action-btn.manage:active {
-    background: var(--semi-color-bg-0);
-    border-color: color-mix(in srgb, var(--semi-color-primary) 78%, var(--semi-color-border) 22%);
-    color: color-mix(in srgb, var(--semi-color-primary) 88%, var(--semi-color-text-0) 12%);
-  }
-
-  .profile-action-btn.manage:focus-visible {
-    background: var(--semi-color-bg-0);
-    border-color: var(--semi-color-primary);
-    color: var(--semi-color-primary);
-  }
-
-  .profile-action-btn.exit {
-    border: 1px solid var(--semi-color-border);
-    color: var(--semi-color-text-0);
-    background: var(--semi-color-fill-0);
-  }
-
-  .profile-action-btn.exit:hover {
-    background: rgba(220, 38, 38, 0.12);
-    border-color: rgba(220, 38, 38, 0.46);
-    color: #c03636;
-  }
-
-  .profile-action-btn.exit:active {
-    background: rgba(220, 38, 38, 0.18);
-    border-color: rgba(220, 38, 38, 0.56);
-    color: #a92f2f;
-  }
-
-  .password-modal-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .password-modal-label {
-    font-size: 11px;
-    line-height: 1.35;
-    font-weight: 600;
-    color: var(--app-text-secondary);
-    margin-bottom: 4px;
-  }
-
-  .profile-input.semi-input-wrapper,
-  .profile-input .semi-input-wrapper,
-  .profile-input .semi-input {
-    font-size: 11px;
-  }
-
-  .profile-input.semi-input-wrapper,
-  .profile-input .semi-input-wrapper {
-    min-height: 30px;
-    border-radius: 6px;
-  }
-`;
-
-const ProfileModalGlobalStyle = createGlobalStyle`
-  .profile-password-modal .semi-modal-content {
-    border-radius: 8px;
-  }
-
-  .profile-password-modal .semi-modal-header {
-    margin: 0;
-    padding: 16px 18px 5px;
-  }
-
-  .profile-password-modal .semi-modal-title {
-    font-size: 14px;
-    line-height: 1.3;
-    font-weight: 700;
-  }
-
-  .profile-password-modal .semi-modal-body {
-    padding: 0 18px 14px;
-  }
-
-  .profile-password-modal .semi-modal-footer {
-    margin: 0;
-    padding: 0 18px 16px;
-  }
-
-  .profile-password-modal .profile-action-btn {
-    min-height: 30px;
-    min-width: 72px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .profile-password-modal .profile-action-btn.manage {
-    border: 1px solid var(--semi-color-border);
-    color: var(--semi-color-text-0);
-    background: var(--semi-color-bg-0);
-  }
-
-  .profile-password-modal .profile-action-btn.manage:hover {
-    background: var(--semi-color-bg-0);
-    border-color: var(--semi-color-primary);
-    color: var(--semi-color-primary);
-  }
-
-  .profile-password-modal .profile-action-btn.exit {
-    border: 1px solid var(--semi-color-border);
-    color: var(--semi-color-text-0);
-    background: var(--semi-color-fill-0);
-  }
-
-  .profile-password-modal .profile-action-btn.exit:hover {
-    background: rgba(220, 38, 38, 0.12);
-    border-color: rgba(220, 38, 38, 0.46);
-    color: #c03636;
-  }
-
-  .profile-password-modal .password-modal-label {
-    font-size: 11px;
-    line-height: 1.35;
-    font-weight: 600;
-    color: var(--app-text-secondary);
-    margin-bottom: 4px;
-  }
-
-  .profile-password-modal .password-modal-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .profile-password-modal .semi-input-wrapper,
-  .profile-password-modal .semi-input {
-    font-size: 11px;
-  }
-
-  .profile-password-modal .semi-input-wrapper {
-    min-height: 30px;
-    border-radius: 6px;
-  }
-`;
+import { PasswordFields, ProfileWrapper } from './style';
 
 const ProfilePage: React.FC = () => {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { user, setUserInfo, logout } = useAuth();
+  const nicknameId = useId();
+  const currentPasswordId = useId();
+  const newPasswordId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -386,57 +153,57 @@ const ProfilePage: React.FC = () => {
     })();
   };
 
+  const passwordModalHost = useWorkspaceModalHost(passwordModalVisible, () => {
+    if (savingPassword) return;
+    setPasswordModalVisible(false);
+    setOldPassword('');
+    setNewPassword('');
+  }, !savingPassword);
+  const avatarHelp = t(uploadingAvatar ? 'account.profile.avatarBusy' : 'account.profile.avatarHelp');
+
   return (
     <ProfileWrapper>
-      <ProfileModalGlobalStyle />
       <div className="profile-content">
-        <div className="avatar-area">
-          <div className="avatar-trigger" onClick={onPickAvatar}
-            onKeyDown={event => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                onPickAvatar();
-              }
-            }}
-            role="button" tabIndex={0} aria-label={t('account.profile.avatarHelp')}>
+        <header className="profile-identity">
+          <button
+            type="button"
+            className="avatar-trigger"
+            onClick={onPickAvatar}
+            disabled={uploadingAvatar}
+            title={avatarHelp}
+            aria-label={avatarHelp}
+          >
             <Avatar
-              size="extra-large"
+              size="large"
               src={profile?.avatar || user?.avatar}
-              style={{
-                width: 104,
-                height: 104,
-                fontSize: 36,
-                backgroundColor: 'var(--app-accent)',
-              }}
+              style={{ backgroundColor: 'var(--app-accent)', color: 'var(--app-accent-foreground)' }}
             >
-              {displayName?.[0]?.toUpperCase() || 'U'}
+              {displayName[0]?.toUpperCase() || 'U'}
             </Avatar>
+            <span className="avatar-edit"><OutlineIcon name="pencil" variant="rounded" inheritColor /></span>
+          </button>
+          <input ref={fileInputRef} type="file" accept="image/*" onChange={onAvatarSelected} hidden />
+          <div className="identity-copy">
+            <h2>{displayName}</h2>
+            {profile?.email && <div title={t('account.profile.emailReadOnly')}>{profile.email}</div>}
+            {uploadingAvatar && <div role="status">{avatarHelp}</div>}
           </div>
-          <div className="avatar-tip">{uploadingAvatar ? t('account.profile.avatarBusy') : t('account.profile.avatarHelp')}</div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={onAvatarSelected}
-            style={{ display: 'none' }}
-          />
-        </div>
+        </header>
 
-        <Divider style={{ margin: '8px 0 16px' }} />
-
-        <div className="form-row">
-          <div className="row-title">{t('account.profile.nickname')}</div>
-          <Input
-            className="profile-input"
-            value={nickname}
-            placeholder={t('account.profile.nicknamePlaceholder')}
-            onChange={setNickname}
-            disabled={loading}
-          />
-          <div className="form-actions">
+        <div className="profile-row">
+          <label htmlFor={nicknameId}>{t('account.profile.nickname')}</label>
+          <div className="nickname-controls">
+            <Input
+              id={nicknameId}
+              className="profile-input"
+              value={nickname}
+              placeholder={t('account.profile.nicknamePlaceholder')}
+              onChange={setNickname}
+              disabled={loading}
+            />
             <Button
-              theme="borderless"
-              className="profile-action-btn manage"
+              theme="solid"
+              className="profile-action-btn save"
               loading={savingProfile}
               onClick={onSaveNickname}
             >
@@ -445,86 +212,56 @@ const ProfilePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="form-row">
-          <div className="row-title">{t('account.profile.emailReadOnly')}</div>
-          <Input className="profile-input" value={profile?.email || ''} disabled />
-        </div>
-
-        <div className="form-row password-row">
-          <div className="row-title">{t('account.profile.password')}</div>
-          <Button
-            theme="borderless"
-            className="profile-action-btn manage"
+        <div className="profile-row">
+          <span>{t('account.profile.password')}</span>
+          <ThemeButton
+            className="profile-action-btn"
+            $variant="outline"
             onClick={() => setPasswordModalVisible(true)}
           >
             {t('account.profile.changePassword')}
-          </Button>
+          </ThemeButton>
         </div>
 
-        <Divider style={{ margin: '16px 0 13px' }} />
-
-        <div className="bottom-logout">
-          <Button
-            theme="borderless"
-            className="profile-action-btn exit"
-            onClick={onLogout}
-          >
+        <div className="profile-row sign-out">
+          <ThemeButton className="profile-action-btn" $variant="quiet" onClick={onLogout}>
             {t('account.profile.signOut')}
-          </Button>
+          </ThemeButton>
         </div>
       </div>
 
-      <Modal
+      <CompactModal
+        {...passwordModalHost}
         className="profile-password-modal"
+        centered
         title={t('account.profile.changePassword')}
         visible={passwordModalVisible}
-        style={{
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          margin: 0,
-        }}
         okText={t('account.profile.confirmPasswordChange')}
         cancelText={t('account.profile.cancel')}
-        okButtonProps={{
-          theme: 'borderless',
-          className: 'profile-action-btn manage',
-        }}
-        cancelButtonProps={{
-          theme: 'borderless',
-          className: 'profile-action-btn exit',
-        }}
         confirmLoading={savingPassword}
-        width={360}
         onOk={onChangePassword}
-        onCancel={() => {
-          if (savingPassword) return;
-          setPasswordModalVisible(false);
-          setOldPassword('');
-          setNewPassword('');
-        }}
       >
-        <div className="password-modal-body">
-          <div>
-            <div className="password-modal-label">{t('account.profile.oldPassword')}</div>
-            <Input
-              mode="password"
-              placeholder="输入旧密码"
-              value={oldPassword}
-              onChange={setOldPassword}
-            />
-          </div>
-          <div>
-            <div className="password-modal-label">{t('account.profile.newPassword')}</div>
-            <Input
-              mode="password"
-              placeholder="输入新密码"
-              value={newPassword}
-              onChange={setNewPassword}
-            />
-          </div>
-        </div>
-      </Modal>
+        <PasswordFields>
+          <label htmlFor={currentPasswordId}>{t('account.profile.oldPassword')}</label>
+          <Input
+            id={currentPasswordId}
+            mode="password"
+            autoComplete="current-password"
+            placeholder={t('account.profile.oldPasswordPlaceholder')}
+            value={oldPassword}
+            onChange={setOldPassword}
+          />
+          <label htmlFor={newPasswordId}>{t('account.profile.newPassword')}</label>
+          <Input
+            id={newPasswordId}
+            mode="password"
+            autoComplete="new-password"
+            placeholder={t('account.profile.newPasswordPlaceholder')}
+            value={newPassword}
+            onChange={setNewPassword}
+          />
+        </PasswordFields>
+      </CompactModal>
     </ProfileWrapper>
   );
 };

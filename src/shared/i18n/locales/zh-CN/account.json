@@ -48,5 +48,7 @@
   "account.profile.confirmPasswordChange": "确认修改",
   "account.profile.cancel": "取消",
   "account.profile.oldPassword": "旧密码",
+  "account.profile.oldPasswordPlaceholder": "输入旧密码",
+  "account.profile.newPasswordPlaceholder": "输入新密码",
   "account.profile.newPassword": "新密码"
 }

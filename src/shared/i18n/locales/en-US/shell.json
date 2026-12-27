@@ -115,6 +115,7 @@
   "shell.library.renameTitle": "Rename library",
   "shell.library.save": "Save",
   "shell.library.namePlaceholder": "Enter a library name",
+  "shell.library.quickAccess": "Quick access",
   "shell.library.all": "All libraries",
   "shell.library.favorites": "Favorites",
   "shell.library.recent": "Recently visited",
