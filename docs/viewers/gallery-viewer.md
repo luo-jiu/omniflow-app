@@ -83,6 +83,7 @@ HEIC / HEIF 预览走 Electron 本地代理：
 
 视频详情：
 
+- 单击视频画面与点击播放按钮、按空格或 K 使用相同的播放和暂停逻辑。
 - 「媒体详情」位于视频播放控制条右端。
 - 视频元素仍通过 `global-video-elements` 和 `floatingVideoService` 管理。
 - 首次播放后由 `floatingVideoService` 注册到 MediaHub。

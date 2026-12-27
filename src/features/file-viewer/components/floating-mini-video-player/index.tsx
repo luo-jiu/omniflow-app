@@ -206,7 +206,7 @@ const FloatingMiniVideoPlayer: React.FC = () => {
       <div
         className="floating-video-host"
         ref={floatingVideoService.attachFloatingHost}
-        onClick={onExpand}
+        onClick={onTogglePlay}
       />
       <div className="floating-footer">
         <button

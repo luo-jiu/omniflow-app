@@ -1,6 +1,6 @@
 import { useWorkspaceViewerInput } from '@/contexts/viewer-input.context';
 import { useI18n } from '@/shared/i18n/react';
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Spin, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
 import { ViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
@@ -98,6 +98,7 @@ const KEYBOARD_VOLUME_STEP = 0.05;
 const PLAYLIST_LINK_EXPIRY_MINUTES = 120;
 const VIDEO_CONTROLS_HIDE_DELAY_MS = 3200;
 const VIDEO_CONTROLS_LEAVE_DELAY_MS = 220;
+const VIDEO_SINGLE_CLICK_DELAY_MS = 230;
 
 function parseFiniteNumber(value: unknown): number | null {
   const numeric = Number(value);
@@ -1037,7 +1038,20 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     return () => inputWindow?.document?.removeEventListener('mousedown', handlePointerDown);
   }, [inputWindow]);
 
+  // The first click of a double-click must not briefly start or interrupt playback.
+  const pictureClickTimer = useRef<number | null>(null);
+  const cancelPictureClick = useCallback(() => {
+    if (pictureClickTimer.current === null) return;
+    window.clearTimeout(pictureClickTimer.current);
+    pictureClickTimer.current = null;
+  }, []);
+
+  useLayoutEffect(() => cancelPictureClick, [
+    active, inputWindow, isVideoHostedOutsideInline, videoElementKey, url, mediaNodeId, reloadToken, cancelPictureClick,
+  ]);
+
   const togglePlay = useCallback(() => {
+    cancelPictureClick();
     const video = videoRef.current;
     if (!video) return;
     markPlaybackInteracted();
@@ -1048,7 +1062,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     } else {
       video.pause();
     }
-  }, [markPlaybackInteracted]);
+  }, [cancelPictureClick, markPlaybackInteracted]);
 
   const restoreVideoInline = useCallback(() => {
     const host = videoHostRef.current;
@@ -1295,6 +1309,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   }, [inputWindow, isWideMode]);
 
   const toggleFullscreen = useCallback(async () => {
+    cancelPictureClick();
     try {
       if (inputWindow?.document.fullscreenElement) {
         await inputWindow.document.exitFullscreen();
@@ -1304,7 +1319,26 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     } catch (error) {
       runtimeLogger.warn('切换全屏失败:', error);
     }
-  }, [inputWindow]);
+  }, [cancelPictureClick, inputWindow]);
+
+  const handlePictureClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const video = videoRef.current;
+    if (!active || isVideoHostedOutsideInline || fallback || !video || event.defaultPrevented || event.button !== 0) return;
+    revealControls();
+    // Chromium can still count a second click after pause has taken effect.
+    // Once committed, the next click is a new playback command.
+    if (event.detail === 2 && pictureClickTimer.current !== null) {
+      void toggleFullscreen();
+      return;
+    }
+    cancelPictureClick();
+    const host = event.currentTarget;
+    const paused = video.paused;
+    pictureClickTimer.current = window.setTimeout(() => {
+      pictureClickTimer.current = null;
+      if (video.parentElement === host && video.paused === paused && !video.error) togglePlay();
+    }, VIDEO_SINGLE_CLICK_DELAY_MS);
+  };
 
   const toggleWideMode = useCallback(() => {
     setIsWideMode(prev => !prev);
@@ -1451,7 +1485,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 ref={videoHostRef}
                 className={`video-element-host ${isVideoHostedOutsideInline ? 'detached' : ''}`}
                 aria-busy={!isVideoHostedOutsideInline && (loadingPhase === 'opening' || loadingPhase === 'buffering')}
-                onDoubleClick={toggleFullscreen}
+                onClick={handlePictureClick}
                 onContextMenu={openDownloadMenu}
               />
               {isVideoHostedOutsideInline && (

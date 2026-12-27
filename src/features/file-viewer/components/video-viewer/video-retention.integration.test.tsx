@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   readVideoNode: vi.fn<() => Promise<{ type: 'file'; viewMeta: string | null }>>(),
   readSnapshot: vi.fn<(identity: ViewerResourceKey) => Promise<ViewerSessionSnapshot<VideoViewerSessionSnapshot> | null>>(),
   changeVideoNode: vi.fn<(owner: unknown, change: unknown) => Promise<void>>(),
+  requestFullscreen: vi.fn(),
 }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({ getFileLink: mocks.getFileLink }));
 vi.mock('@/hooks/useFileViewer', () => ({ useFileViewer: () => ({ setFileUrl: mocks.setFileUrl }) }));
@@ -83,7 +84,10 @@ const bridge = {
 async function mount(autoPlay = false) {
   await act(async () => {
     viewer = create(<VideoViewer {...props} active autoPlay={autoPlay} />, {
-      createNodeMock: node => node.props.className?.startsWith('video-element-host') ? host() : null,
+      createNodeMock: node => {
+        if (node.props.className?.startsWith('video-shell ')) return { requestFullscreen: mocks.requestFullscreen };
+        return node.props.className?.startsWith('video-element-host') ? host() : null;
+      },
     });
   });
 }
@@ -109,8 +113,63 @@ afterEach(() => {
   act(() => viewer?.unmount());
   floatingVideoService.releaseForTab(props.tabId);
   viewerSessionRuntime.dispose();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+async function mountForPictureClicks() {
+  vi.useFakeTimers();
+  Object.assign(window, { document: new EventTarget(), setTimeout, clearTimeout });
+  await mount();
+  const picture = viewer.root.find(node => node.type === 'div' && node.props.className?.trim() === 'video-element-host');
+  return (detail = 1, button = 0) => act(() => {
+    picture.props.onClick({ currentTarget: video.parentElement, detail, button });
+  });
+}
+
+it('pauses and resumes from the picture without seeking or reacting to a secondary click', async () => {
+  const click = await mountForPictureClicks();
+  video.paused = false;
+  click();
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(video.paused).toBe(true);
+  click(1, 2);
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(video.play).not.toHaveBeenCalled();
+  click(2);
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(video.paused).toBe(false);
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(mocks.requestFullscreen).not.toHaveBeenCalled();
+  expect(video.currentTime).toBe(12);
+});
+
+it.each([true, false])('only toggles fullscreen on a picture double click (paused=%s)', async paused => {
+  const click = await mountForPictureClicks();
+  video.paused = paused;
+  const pause = vi.spyOn(video, 'pause');
+  click();
+  act(() => { vi.advanceTimersByTime(100); });
+  click(2);
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(mocks.requestFullscreen).toHaveBeenCalledOnce();
+  expect(pause).not.toHaveBeenCalled();
+  expect(video.play).not.toHaveBeenCalled();
+});
+
+it('drops pending picture clicks on tab changes and lets the play button act immediately', async () => {
+  const click = await mountForPictureClicks();
+  click();
+  act(() => viewer.update(<VideoViewer {...props} active={false} />));
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(video.play).not.toHaveBeenCalled();
+  act(() => viewer.update(<VideoViewer {...props} active />));
+  click();
+  act(() => viewer.root.findByType(MediaPlaybackControls).props.onToggle());
+  expect(video.paused).toBe(false);
+  act(() => { vi.advanceTimersByTime(300); });
+  expect(video.paused).toBe(false);
 });
 
 it.each(['metadata', 'snapshot'])('restores a Cold position once when %s arrives first', async first => {

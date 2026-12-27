@@ -1114,6 +1114,16 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
     setCropSelection(null);
   }, [cropApplying]);
 
+  const toggleVideoPlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().catch(error => runtimeLogger.error('图集视频播放失败:', error));
+    } else {
+      video.pause();
+    }
+  }, []);
+
   useEffect(() => {
     if (!active || !inputFocused || !inputWindow || activeIndex === null) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1140,28 +1150,12 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       }
       if ((event.key === ' ' || event.key.toLowerCase() === 'k') && activeItem?.kind === 'video') {
         event.preventDefault();
-        const video = videoRef.current;
-        if (!video) return;
-        if (video.paused) {
-          void video.play().catch(error => runtimeLogger.error('图集视频播放失败:', error));
-        } else {
-          video.pause();
-        }
+        toggleVideoPlay();
       }
     };
     inputWindow.addEventListener('keydown', handleKeyDown);
     return () => inputWindow.removeEventListener('keydown', handleKeyDown);
-  }, [active, inputWindow, inputFocused, activeIndex, activeItem?.kind, cancelCropMode, closeDetail, cropMode, fallback, moveDetail]);
-
-  const toggleVideoPlay = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      void video.play().catch(error => runtimeLogger.error('图集视频播放失败:', error));
-    } else {
-      video.pause();
-    }
-  }, []);
+  }, [active, inputWindow, inputFocused, activeIndex, activeItem?.kind, cancelCropMode, closeDetail, cropMode, fallback, moveDetail, toggleVideoPlay]);
 
   const handleSeek = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const video = videoRef.current;
@@ -1598,6 +1592,7 @@ const GalleryViewer: React.FC<GalleryViewerProps> = ({
       <div
         ref={videoHostRef}
         className="gallery-video-host"
+        onClick={active && !fallback ? toggleVideoPlay : undefined}
         onContextMenu={event => { if (activeItem) openMediaContextMenu(event, activeItem, true); }}
       />
       <div className="gallery-video-controls">

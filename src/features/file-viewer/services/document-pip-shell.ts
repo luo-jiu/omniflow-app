@@ -52,6 +52,7 @@ export function createDocumentPipShell(
 
   const host = doc.createElement('div');
   host.className = 'omniflow-pip__host';
+  host.onclick = controls.togglePlay;
 
   const footer = doc.createElement('div');
   footer.className = 'omniflow-pip__footer';
