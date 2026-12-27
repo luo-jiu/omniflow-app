@@ -1,6 +1,6 @@
 import { decodeBase64 } from '@/service/request/text-resource-codec';
 import { readCsvWorkbook } from './csv';
-import { readWorkbook, readWorkbookThumbnail, SheetLimitError } from './workbook';
+import { previewSheetRows, readWorkbook, readWorkbookThumbnail, SheetLimitError } from './workbook';
 import type { SpreadsheetReply, SpreadsheetRequest } from './model';
 
 let workbook: Awaited<ReturnType<typeof readWorkbook>>;
@@ -13,12 +13,18 @@ function report(error: unknown, index?: number) {
   send({ index, error: error instanceof SheetLimitError || error instanceof RangeError ? 'large' : 'invalid' });
 }
 
-export type ThumbnailRequest = { thumbnail: string; maxRows: number; maxColumns: number };
+export type ThumbnailRequest = { thumbnail: string; maxRows: number; maxColumns: number; format?: 'xlsx' | 'csv' };
 
 self.onmessage = async ({ data }: MessageEvent<SpreadsheetRequest | ThumbnailRequest>) => {
   if ('thumbnail' in data) {
     try {
-      self.postMessage(await readWorkbookThumbnail(decodeBase64(data.thumbnail), data.maxRows, data.maxColumns));
+      const bytes = decodeBase64(data.thumbnail);
+      if (data.format) {
+        const source = data.format === 'csv' ? readCsvWorkbook(bytes, data) : await readWorkbook(bytes, 16 * 1024 * 1024);
+        self.postMessage(previewSheetRows(await source.sheet(0), data.maxRows, data.maxColumns, 256));
+      } else {
+        self.postMessage(await readWorkbookThumbnail(bytes, data.maxRows, data.maxColumns));
+      }
     } catch {
       self.postMessage(null);
     }

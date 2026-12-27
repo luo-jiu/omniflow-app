@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { openCompactConfirm } from '@/components/ui/compact-confirm';
 import type { Translate } from '@/shared/i18n';
 
-type TrashAction = { kind: 'delete' } | { kind: 'clear'; count: number };
+type TrashAction = { kind: 'delete'; name: string } | { kind: 'clear'; count: number };
 
 function confirmationText(t: Translate, action: TrashAction) {
   return {
     title: action.kind === 'delete' ? t('trash.deleteConfirm') : t('trash.clearConfirm'),
-    content: action.kind === 'delete' ? t('trash.deleteDescription') : t('trash.clearDescription', { count: action.count }),
+    content: action.kind === 'delete'
+      ? t('trash.deleteDescription', { name: action.name })
+      : t('trash.clearDescription', { count: action.count }),
     okText: action.kind === 'delete' ? t('trash.delete') : t('trash.clear'),
     cancelText: t('trash.cancel'),
   };
@@ -28,6 +30,7 @@ export function useTrashConfirmation(t: Translate) {
   return (action: TrashAction, onOk: () => Promise<void>) => {
     const modal = openCompactConfirm({
       ...confirmationText(t, action),
+      bodyStyle: { overflowWrap: 'anywhere', maxHeight: '50vh', overflowY: 'auto' },
       okType: 'danger',
       onOk,
       afterClose: () => { dialogs.current.delete(modal); },

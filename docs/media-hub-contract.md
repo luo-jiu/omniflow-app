@@ -28,6 +28,8 @@
 
 网页音视频由内置浏览器的沙箱 preload 观察。主文档和同源 iframe 内实际播放的媒体都可以入列。多个标签可以分别登记，同一标签同时显示一个播放器。
 
+[回收站只读预览](../src/features/file-explorer/components/RecycleBinPreview.tsx)只在弹窗内提供临时原生播放。点击文件后[申请同源短期内容链接](../src/features/file-explorer/services/recycle-bin-preview.ts)，由用户手动播放，支持按字节范围读取。弹窗不创建文件标签，不进入最近打开、MediaHub、浮窗或画中画，也不接管现有播放会话。关闭、切换文件、离开回收站或资料库重新上锁时，卸载弹窗内的播放器，暂停并移除音视频源，取消在途读取。
+
 ### 1.2 单例约束
 
 - 同一时刻资料库播放器至多登记 1 条 audio 记录（`entryId = 'audio:active'`）。

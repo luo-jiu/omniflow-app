@@ -1,7 +1,6 @@
 import { getFileLink } from '@/features/file-explorer/services/file.api';
 import { resolveNodeFileIdentity } from '@/features/file-identity';
-import type { ThumbnailRequest } from '@/features/file-viewer/components/spreadsheet-viewer/spreadsheet.worker';
-import { readRemoteSpreadsheet } from '@/features/file-viewer/services/read-spreadsheet';
+import { readRemoteSpreadsheet, requestSpreadsheetRows } from '@/features/file-viewer/services/read-spreadsheet';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { normalizeFileExtension, resolvePreviewFileType, XLSX_MIME_TYPE } from '@/utils/preview-file-type';
 import type { FileLabelResult } from './file-label-results.api';
@@ -118,14 +117,7 @@ async function workbookRows(url: string, maxBytes: number, isCurrent: () => bool
   const job = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const thumbnail = await readRemoteSpreadsheet(url, job, maxBytes);
   if (!isCurrent() || job.aborted) return null;
-  const worker = new Worker(new URL('../../file-viewer/components/spreadsheet-viewer/spreadsheet.worker.ts', import.meta.url), { type: 'module' });
-  return new Promise<string[][] | null>(resolve => {
-    const stop = () => resolve(null);
-    job.addEventListener('abort', stop, { once: true });
-    worker.onerror = worker.onmessageerror = stop;
-    worker.onmessage = event => resolve(event.data);
-    worker.postMessage({ thumbnail, maxRows: MAX_ROWS, maxColumns: MAX_COLUMNS } satisfies ThumbnailRequest);
-  }).finally(() => worker.terminate());
+  return requestSpreadsheetRows({ thumbnail, maxRows: MAX_ROWS, maxColumns: MAX_COLUMNS }, job);
 }
 
 export async function loadFileLabelDocumentPreview(

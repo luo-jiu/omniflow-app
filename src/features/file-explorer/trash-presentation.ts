@@ -2,6 +2,7 @@ import { Toast } from '@douyinfe/semi-ui';
 import { getTranslator, getDateTimeFormatter, getNumberFormatter, type AppLocale, type MessageKey, type Translate } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
 import { localizeApiError } from '@/service/request/localize-api-error';
+import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import type { RecycleBinItem, RecycleStorageLocation } from './services/file.api';
 
@@ -15,8 +16,12 @@ export function showTrashError(error: unknown, key: MessageKey) {
   Toast.error(localizeApiError(error, t, t(key)));
 }
 
+export function getRecycleItemName(item: RecycleBinItem) {
+  return item.type === 'file' ? buildFileFullName(item.name, item.ext) : item.name;
+}
+
 export function formatBytes(locale: AppLocale, size?: number): string {
-  if (!size || size <= 0) return '--';
+  if (size == null || size < 0 || !Number.isFinite(size)) return '--';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let value = size;
   let idx = 0;

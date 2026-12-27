@@ -1,42 +1,49 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { useViewerAccountScope } from '@/features/file-viewer/session';
 import type { Translate } from '@/shared/i18n';
 import { requestDesktopWindowActivation } from '@/utils/windowActivation';
 import { fetchRecycleBinItems, type RecycleBinItem } from '../services/file.api';
 import { clearRecycleBinWithViewerCleanup, hardDeleteNodeSubtree } from '../services/node-deletion';
-import { getTrashTranslator, showTrashError } from '../trash-presentation';
+import { getRecycleItemName, getTrashTranslator, showTrashError } from '../trash-presentation';
 import { markRepositoryTreeSnapshotDirty } from './useRepositoryTree';
 import { useRestoreRecycleBinNode } from './useRestoreRecycleBinNode';
 import { useTrashConfirmation } from './useTrashConfirmation';
 
 export function useRecycleBin(libraryId: number, t: Translate) {
   const openConfirm = useTrashConfirmation(t);
+  const validLibraryId = Number.isSafeInteger(libraryId) && libraryId > 0;
   const [items, setItems] = useState<RecycleBinItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>(validLibraryId ? 'loading' : 'ready');
   const [expandedStorageIds, setExpandedStorageIds] = useState<Set<number>>(() => new Set());
-
-  const validLibraryId = Number.isFinite(libraryId) && libraryId > 0;
+  const latestLoad = useRef(0);
   const viewerAccountScope = useViewerAccountScope();
 
   const loadItems = useCallback(async () => {
+    const request = ++latestLoad.current;
     if (!validLibraryId) {
       setItems([]);
+      setLoadState('ready');
       return;
     }
-    setLoading(true);
+    setLoadState('loading');
     try {
       const list = await fetchRecycleBinItems(libraryId);
-      setItems(list);
+      if (request !== latestLoad.current) return;
+      setItems(list.filter(item => item.libraryId === libraryId));
+      setLoadState('ready');
     } catch (error) {
+      if (request !== latestLoad.current) return;
+      setItems([]);
+      setExpandedStorageIds(new Set());
+      setLoadState('failed');
       showTrashError(error, 'trash.loadFailed');
-    } finally {
-      setLoading(false);
     }
   }, [libraryId, validLibraryId]);
 
   useEffect(() => {
     void loadItems();
+    return () => { latestLoad.current += 1; };
   }, [loadItems]);
 
   const toggleStorageExpanded = useCallback((itemId: number) => {
@@ -81,7 +88,7 @@ export function useRecycleBin(libraryId: number, t: Translate) {
 
   const openHardDeleteConfirm = (item: RecycleBinItem) => {
     requestDesktopWindowActivation(true);
-    openConfirm({ kind: 'delete' }, () => handleHardDelete(item));
+    openConfirm({ kind: 'delete', name: getRecycleItemName(item) }, () => handleHardDelete(item));
   };
 
   const handleClearRecycleBin = async () => {
@@ -114,7 +121,7 @@ export function useRecycleBin(libraryId: number, t: Translate) {
   };
 
   return {
-    items, loading, validLibraryId, loadItems,
+    items, loading: loadState === 'loading', loadFailed: loadState === 'failed', validLibraryId, loadItems,
     expandedStorageIds, toggleStorageExpanded,
     handleRestore, openHardDeleteConfirm, handleClearRecycleBin,
   };

@@ -30,11 +30,13 @@ function sizeCell(sheet: Sheet, col: number, value: string) {
   }
 }
 
-function parseCsv(text: string): Sheet {
+type PreviewBounds = { maxRows: number; maxColumns: number };
+
+function parseCsv(text: string, preview?: PreviewBounds): Sheet {
   if (text.includes('\0')) throw new Error('Invalid CSV data');
   const sheet: Sheet = { rows: 0, cols: 0, widths: new Map(), heights: new Map(), cells: new Map(), merges: [] };
   let cursor = 0, textLength = 0;
-  while (cursor < text.length) {
+  while (cursor < text.length && (!preview || sheet.rows < preview.maxRows)) {
     if (sheet.rows >= MAX_ROWS) throw new SheetLimitError();
     let col = 0;
     for (;;) {
@@ -57,7 +59,7 @@ function parseCsv(text: string): Sheet {
           cursor++;
         }
       }
-      if (cursor > start) {
+      if (cursor > start && (!preview || col < preview.maxColumns)) {
         textLength += cursor - start - escapes;
         if (textLength > MAX_SHEET_TEXT_LENGTH || sheet.cells.size >= MAX_SHEET_CELLS) throw new SheetLimitError();
         const raw = text.slice(start, cursor);
@@ -81,13 +83,13 @@ function parseCsv(text: string): Sheet {
   return sheet;
 }
 
-export function readCsvWorkbook(bytes: Uint8Array) {
+export function readCsvWorkbook(bytes: Uint8Array, preview?: PreviewBounds) {
   const book: BookInfo = { names: ['CSV'], active: 0, styles: [] };
   return {
     book,
     async sheet(index: number) {
       if (index !== 0) throw new Error('Invalid CSV sheet');
-      return parseCsv(decodeCsv(bytes));
+      return parseCsv(decodeCsv(bytes), preview);
     },
   };
 }

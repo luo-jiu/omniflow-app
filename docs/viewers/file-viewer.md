@@ -49,6 +49,10 @@
 
 [CSV 解析器](../../src/features/file-viewer/components/spreadsheet-viewer/csv.ts) 在 Worker 中按逗号分列，支持引号内的逗号和换行、双引号转义与空字段。所有值以文本显示，保留前导零，不计算公式。表格支持 UTF-8 和带 BOM 的 UTF-16，无 BOM 且 UTF-8 解码失败时尝试 GB18030。原文编辑沿用[文本查看器](text-viewer.md)的编码和大小限制。表格解析失败时仍可从底栏切换到文本。
 
+### 回收站表格预览
+
+[回收站弹窗](../../src/features/file-explorer/components/RecycleBinPreview.tsx)按需读取最多 16 MiB 的 XLSX 或 CSV。[表格 Worker](../../src/features/file-viewer/components/spreadsheet-viewer/spreadsheet.worker.ts)仅返回前 30 行、8 列，每个单元格最多 256 个字符。XLSX 取第一张可见工作表，跳过隐藏行列，单个 XML 部件解压后最多 16 MiB。CSV 保留首行和字段中的换行、前导零。预览不计算公式、不打开链接。关闭弹窗或解析超时会终止 Worker，不创建文件标签或阅读会话。
+
 ## 3. 阅读顺序
 
 建议按这个顺序读：

@@ -1,8 +1,27 @@
 import { readBinaryResource } from '@/service/request/read-binary-resource';
 import { isLocalFileUrl } from '@/shared/local-file-preview';
+import type { ThumbnailRequest } from '../components/spreadsheet-viewer/spreadsheet.worker';
 import { readLocalRange } from './local-preview';
 
 export const MAX_WORKBOOK_BYTES = 128 * 1024 * 1024;
+
+export async function requestSpreadsheetRows(request: ThumbnailRequest, signal: AbortSignal) {
+  if (typeof Worker === 'undefined' || signal.aborted) return null;
+  const worker = new Worker(new URL('../components/spreadsheet-viewer/spreadsheet.worker.ts', import.meta.url), { type: 'module' });
+  let stop!: () => void;
+  try {
+    return await new Promise<string[][] | null>(resolve => {
+      stop = () => resolve(null);
+      signal.addEventListener('abort', stop, { once: true });
+      worker.onerror = worker.onmessageerror = stop;
+      worker.onmessage = event => resolve(event.data);
+      worker.postMessage(request);
+    });
+  } finally {
+    signal.removeEventListener('abort', stop);
+    worker.terminate();
+  }
+}
 
 export class SpreadsheetTooLargeError extends Error {
   constructor() { super('Workbook exceeds the compressed size limit'); }

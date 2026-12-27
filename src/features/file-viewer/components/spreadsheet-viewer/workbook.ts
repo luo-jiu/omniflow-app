@@ -127,7 +127,11 @@ export async function readWorkbook(bytes: Uint8Array, partLimit = Infinity) {
 // full cell maps, formulas and styles inside the worker.
 export async function readWorkbookThumbnail(bytes: Uint8Array, maxRows: number, maxColumns: number) {
   const workbook = await readWorkbook(bytes, 4 * MiB);
-  const sheet = await workbook.sheet(0);
+  const rows = previewSheetRows(await workbook.sheet(0), maxRows, maxColumns, 32);
+  return rows.some(row => row.some(Boolean)) ? rows : null;
+}
+
+export function previewSheetRows(sheet: Sheet, maxRows: number, maxColumns: number, maxChars: number) {
   const rows: string[][] = [];
   for (let r = 0; r < sheet.rows && rows.length < maxRows; r++) {
     if (sheet.heights.get(r) === 0) continue;
@@ -135,11 +139,11 @@ export async function readWorkbookThumbnail(bytes: Uint8Array, maxRows: number, 
     for (let c = 0; c < sheet.cols && cells.length < maxColumns; c++) {
       if (sheet.widths.get(c) === 0) continue;
       const value = sheet.cells.get(cellKey(r, c))?.value ?? '';
-      cells.push(Array.from(value.slice(0, 64)).slice(0, 32).join(''));
+      cells.push(Array.from(value.slice(0, maxChars * 2)).slice(0, maxChars).join(''));
     }
     rows.push(cells);
   }
-  return rows.some(row => row.some(Boolean)) ? rows : null;
+  return rows;
 }
 
 async function readSheet(zip: JSZip, path: string, strings: string[], styles: SheetStyle[], date1904: boolean, partLimit: number) {
