@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button, Empty, Progress, Typography } from '@douyinfe/semi-ui';
-import styled from 'styled-components';
+import { Button } from '@douyinfe/semi-ui';
+import OutlineIcon from '@/components/ui/outline-icon';
+import { TransferList, TransferPlaceholder, TransferRow, type TaskTone } from './TransferList';
 import { formatSize } from '@/utils/formatSize';
 import { listVisibleCopyTasks, readCopyTask, type CopyTask } from '@/modules/transfer-center/services/copy-task.api';
 import { libraryAccessApi } from '@/service/library-access.api';
@@ -9,14 +10,9 @@ import { useI18n } from '@/shared/i18n/react';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import type { MessageKey } from '@/shared/i18n';
 
-const Row = styled.article`
-  display: grid;
-  gap: 8px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--semi-color-border);
-  header { display: flex; align-items: baseline; gap: 12px; }
-  strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-`;
+const tones = {
+  running: 'running', completed: 'completed', failed: 'failed', interrupted: 'paused',
+} satisfies Record<CopyTask['state'], TaskTone>;
 
 const labels = {
   running: 'transfer.copyRunning', completed: 'transfer.completed', failed: 'transfer.failed', interrupted: 'transfer.interrupted',
@@ -71,29 +67,29 @@ export default function CopyTaskList({ operationId, libraryId, targetLibraryId =
       window.removeEventListener('storage', storageChanged);
     };
   }, [operationId, libraryId, targetLibraryId]);
-  if (status?.kind === 'checking') return <Empty description={t('transfer.checkingAccess')} />;
-  if (status?.kind === 'error') return <Empty description={localizeApiError(status.cause, t, t('transfer.copyFailed'))} />;
-  if (!tasks) return null;
-  if (!tasks.length) return <Empty description={t('transfer.copyEmpty')} />;
-  return <>
-    {operationId && <Button size="small" theme="borderless" onClick={onShowAll}>{t('transfer.copyAll')}</Button>}
+  if (status?.kind === 'checking') return <TransferPlaceholder icon="loading" text={t('transfer.checkingAccess')} />;
+  if (status?.kind === 'error') return <TransferPlaceholder icon="alert" text={localizeApiError(status.cause, t, t('transfer.copyFailed'))} />;
+  if (!tasks) return <TransferPlaceholder text={t('transfer.copyLoading')} />;
+  if (!tasks.length) return <TransferPlaceholder icon="copy" text={t('transfer.copyEmpty')} />;
+
+  const counts = { running: 0, completed: 0, failed: 0, interrupted: 0 };
+  for (const task of tasks) counts[task.state]++;
+  return <TransferList total={tasks.length}
+    counts={(Object.keys(labels) as CopyTask['state'][]).map(state => [tones[state], t(labels[state]), counts[state]])}
+    actions={operationId && <Button size="small" theme="borderless" onClick={onShowAll}>{t('transfer.copyAll')}</Button>}>
     {tasks.map(task => (
-      <Row key={task.operationId}>
-        <header>
-          <strong title={task.displayName}>{task.displayName || t('transfer.copyTask')}</strong>
-          <Typography.Text type="secondary">{t(labels[task.state])}</Typography.Text>
-        </header>
-        {task.state === 'running' && task.totalBytes > 0 && (
-          <Progress percent={Math.floor(task.transferredBytes / task.totalBytes * 100)} size="small" showInfo={false} aria-label={t('transfer.bytesProgress')} />
-        )}
-        <Typography.Text type="tertiary" size="small">
-          {task.state === 'running' && !task.displayName ? t('transfer.checkingSource') : t('transfer.copyMetrics', {
-            completed: task.completedFiles, total: task.totalFiles,
-            transferred: formatSize(task.transferredBytes, locale), bytes: formatSize(task.totalBytes, locale),
-          })}
-        </Typography.Text>
-        {task.errorMessage && <Typography.Text type="danger">{task.errorMessage}</Typography.Text>}
-      </Row>
+      <TransferRow key={task.operationId} name={task.displayName || t('transfer.copyTask')}
+        icon={<OutlineIcon name="copy" inheritColor />}
+        tone={tones[task.state]} label={t(labels[task.state])}
+        progress={task.totalBytes > 0 ? {
+          value: Math.min(task.state === 'running' ? 99 : 100, Math.floor(task.transferredBytes / task.totalBytes * 100)),
+          label: t('transfer.bytesProgress'),
+        } : undefined}
+        metrics={task.state === 'running' && !task.displayName ? t('transfer.checkingSource') : t('transfer.copyMetrics', {
+          completed: task.completedFiles, total: task.totalFiles,
+          transferred: formatSize(task.transferredBytes, locale), bytes: formatSize(task.totalBytes, locale),
+        })}
+        error={task.errorMessage} />
     ))}
-  </>;
+  </TransferList>;
 }

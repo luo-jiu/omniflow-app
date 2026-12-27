@@ -139,6 +139,7 @@ describe('unknown-length direct uploads', () => {
     complete.mockRejectedValue(new Error('reply lost'));
     const batch = start();
     expect((await batch.done)[0].reason).toBeInstanceOf(UploadCommitUnknownError);
+    expect(uploadManager.getTask(batch.taskIds[0])?.error).toMatchObject({ code: 'commit_unknown', retriable: false });
     expect(uploadManager.retryTask(batch.taskIds[0])).toBeNull();
     expect(status).toHaveBeenCalledOnce();
     expect(complete).toHaveBeenCalledOnce();

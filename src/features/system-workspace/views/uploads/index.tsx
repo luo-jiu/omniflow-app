@@ -1,7 +1,7 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import styled from 'styled-components';
-import { SegmentedControl, TextSegmentButton } from '@/components/ui/segmented-control';
+import { PageTabs } from '@/components/ui/page-tabs';
+import { RecordsPage } from '@/components/ui/records-page';
 import { WorkspaceVisibilityContext } from '@/components/ui/workspace-visibility';
 import CopyTaskList from '@/modules/transfer-center/components/CopyTaskList';
 import MigrationTaskList from '@/modules/transfer-center/components/MigrationTaskList';
@@ -10,15 +10,11 @@ import UploadCenterBody from '@/modules/upload-center/components/UploadCenterBod
 import { useI18n } from '@/shared/i18n/react';
 import type { SystemWorkspaceViewProps } from '../../types';
 
-const UploadsWorkspaceWrapper = styled.div`
-  width: 100%;
-  > ${SegmentedControl} { margin-bottom: 10px; }
-`;
-
 const sections = ['upload', 'copy', 'migration'] as const;
 
 export default function UploadsWorkspace({ libraryId }: SystemWorkspaceViewProps) {
   const { t } = useI18n();
+  const panelId = useId();
   const visible = useContext(WorkspaceVisibilityContext);
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState<TransferSelection>(() => readTransferSelection(params) ?? { section: 'upload' });
@@ -33,20 +29,19 @@ export default function UploadsWorkspace({ libraryId }: SystemWorkspaceViewProps
   }, [params, setParams, visible]);
 
   return (
-    <UploadsWorkspaceWrapper>
-      <SegmentedControl role="group" aria-label={t('shell.system.uploads.title')}>
-        {sections.map(section => (
-          <TextSegmentButton key={section} aria-pressed={section === view.section} onClick={() => setView({ section })}>
-            {t(`transfer.${section}`)}
-          </TextSegmentButton>
-        ))}
-      </SegmentedControl>
-      {view.section === 'upload' && <UploadCenterBody />}
-      {visible && view.section === 'copy' && (
-        <CopyTaskList key={view.operationId ?? 'list'} libraryId={libraryId} operationId={view.operationId}
-          targetLibraryId={view.targetLibraryId} onShowAll={() => setView({ section: 'copy' })} />
-      )}
-      {visible && view.section === 'migration' && <MigrationTaskList key={libraryId} libraryId={libraryId} />}
-    </UploadsWorkspaceWrapper>
+    <RecordsPage kind="transfer" title={t('transfer.title')} subtitle={
+      <PageTabs label={t('shell.system.uploads.title')} panelId={panelId} value={view.section}
+        items={sections.map(section => [section, t(`transfer.${section}`)] as const)}
+        onChange={section => setView({ section })} />
+    }>
+      <div role="tabpanel" id={panelId} aria-labelledby={`${panelId}-tab-${view.section}`}>
+        {view.section === 'upload' && <UploadCenterBody />}
+        {visible && view.section === 'copy' && (
+          <CopyTaskList key={`${libraryId}/${view.operationId ?? ''}/${view.targetLibraryId ?? ''}`} libraryId={libraryId} operationId={view.operationId}
+            targetLibraryId={view.targetLibraryId} onShowAll={() => setView({ section: 'copy' })} />
+        )}
+        {visible && view.section === 'migration' && <MigrationTaskList key={libraryId} libraryId={libraryId} />}
+      </div>
+    </RecordsPage>
   );
 }

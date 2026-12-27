@@ -94,6 +94,8 @@ it('keeps progress for unfinished siblings of a failed upload until the folder s
   vi.mocked(uploadManager.getTasks).mockReturnValue([failed, task('b.png', 'queued', 0)]);
   act(() => { renderer = TestRenderer.create(<UploadCenterBody />); });
   expect(renderer.root.findByType('progress').props.value).toBe(10);
+  expect(renderer.root.findByProps({ className: 'error-count' }).children).toEqual(['失败 1 个']);
+  expect(renderer.root.findByProps({ className: 'error' }).children.join('')).toContain('photos/a.png');
   expect(renderer.root.findByProps({ className: 'status-tag' }).props.children).toBe('排队中');
   expect(renderer.root.findByProps({ 'aria-label': '删除记录' }).props.disabled).toBe(true);
 
@@ -161,4 +163,14 @@ it('preserves folder priority, natural order and stable ties after collapsing an
   expect(names()).toEqual(['d']);
   toggleFolder('d');
   expect(names()).toEqual(expected);
+});
+
+it('reports an uncertain receipt without exposing internal details or suggesting a second upload', () => {
+  const failed = task('a.png', 'failed', 100);
+  failed.error = { code: 'commit_unknown', message: 'timeout https://example.invalid/object?token=fixture', retriable: false };
+  vi.mocked(uploadManager.getTasks).mockReturnValue([failed]);
+  act(() => { renderer = TestRenderer.create(<I18nProvider locale="en-US"><UploadCenterBody /></I18nProvider>); });
+  expect(renderer.root.findByProps({ className: 'error' }).children.join('')).toContain('Check the destination folder first.');
+  expect(JSON.stringify(renderer.toJSON())).not.toContain('token=fixture');
+  expect(renderer.root.findAllByType('button').some(button => button.children.includes('Retry'))).toBe(false);
 });

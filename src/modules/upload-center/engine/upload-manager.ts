@@ -407,10 +407,12 @@ export class UploadManager {
       value = await this.execute(runtime);
     } catch (reason) {
       if (!this.isUploading(runtime)) return;
+      const failure = toError(reason);
       const failed = this.applyTaskEvent(taskId, {
         type: 'FAIL',
         error: {
-          message: toError(reason).message,
+          message: failure.message,
+          code: 'uploadErrorCode' in failure && typeof failure.uploadErrorCode === 'string' ? failure.uploadErrorCode : undefined,
           retriable: !runtime.input.sendStreamPart && runtime.input.retryInUploadCenter !== false
             && !(reason instanceof Error && 'retryable' in reason && reason.retryable === false),
         },

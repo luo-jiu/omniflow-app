@@ -18,11 +18,16 @@
 src/modules/transfer-center/
   services/migration.api.ts    # 存储迁移客户端
   services/copy-task.api.ts    # 复制进度与回执
+  components/TransferList.tsx  # 三个分段共用的状态计数、任务行、进度和占位
   components/CopyTaskList.tsx  # 复制列表与单项详情
   components/MigrationTaskList.tsx  # 当前库的迁移列表、进度和取消操作
 src/modules/upload-center/     # 上传队列、引擎和列表
 src/features/file-explorer/components/migration-dialog/  # 入队对话框
 ```
+
+## 列表和进度
+
+列表沿用各分段的任务范围。摘要只统计当前数据源，不会为显示其他分段的数量额外轮询。上传按文件计数，复制和迁移按操作计数。复制单项链接只显示相应回执。复制按已传字节显示进度，等待核对源文件且大小未知时不推算百分比。上传分组同时包含进行中和失败的文件时，保留实时进度并显示失败数和首个失败文件的信息。提交待确认沿用禁止重传的约束，界面提醒先核对目标目录。
 
 ## 状态来源
 

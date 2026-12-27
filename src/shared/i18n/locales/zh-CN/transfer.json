@@ -1,4 +1,7 @@
 {
+  "transfer.title": "文件传输",
+  "transfer.total": "{count, plural, other {共 # 项任务}}",
+  "transfer.copyLoading": "正在加载复制任务…",
   "transfer.upload": "上传",
   "transfer.copy": "复制",
   "transfer.migration": "存储迁移",

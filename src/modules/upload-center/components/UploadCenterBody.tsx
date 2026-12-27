@@ -1,48 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { getNumberFormatter, type MessageKey } from '@/shared/i18n';
+import type { MessageKey, Translate } from '@/shared/i18n';
 import { useI18n } from '@/shared/i18n/react';
-import { Button, Empty, Progress, Tag, Toast } from '@douyinfe/semi-ui';
+import { Button, Empty, Toast } from '@douyinfe/semi-ui';
 import OutlineIcon from '@/components/ui/outline-icon';
-import { stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
+import { TransferList, TransferPlaceholder, TransferRow, type TaskTone } from '@/modules/transfer-center/components/TransferList';
 import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
+import { getDirectoryBuiltInIcon, getFileNodeIcon } from '@/features/file-explorer/utils/file-node-icon';
+import { splitFileBaseNameAndExt } from '@/utils/fileTreeSettings';
 import { uploadManager } from '@/utils/uploadManager';
 import type { UploadTask } from '@/modules/upload-center/model/upload-task.types';
 import type { UploadTaskSummary } from '@/modules/upload-center/model/upload-task.store';
 import { formatETA, formatRate } from '@/modules/upload-center/utils';
 
 const Body = styled.div`
-  container-type: inline-size;
-
-  .summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 14px;
-    color: var(--app-text-secondary);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .list-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 4px;
-    padding: 0 12px 4px;
-    border-bottom: 1px solid var(--app-border);
-  }
-
-  .summary > span {
-    white-space: nowrap;
-  }
-
-  .summary strong {
-    color: var(--app-text);
-    font-weight: 600;
-  }
-
   .icon-button {
     ${workspaceToolbarIconButtonStyles}
     flex: none;
@@ -52,128 +23,22 @@ const Body = styled.div`
     color: var(--app-danger-text);
   }
 
-  .list {
-    ${stripedListStyles}
-    --striped-list-row-height: auto;
-    --upload-track-width: clamp(40px, 16cqi, 192px);
-    display: grid;
-    grid-template-columns: minmax(42px, max-content) minmax(0, 1fr);
-    column-gap: 12px;
-  }
-
-  .list > *, .group-details, .tree {
-    grid-column: 1 / -1;
-  }
-
-  .group-row {
-    ${stripedListRowStyles}
-    padding: 5px 12px;
-  }
-
-  .group-row, .group-details {
-    display: grid;
-    grid-template-columns: subgrid;
-  }
-
-  .group-more {
-    padding: 8px 12px;
-    text-align: center;
-  }
-
-  .group-details {
-    grid-template-areas:
-      'icons heading'
-      'count details';
-    align-items: center;
+  .group-more { padding: 8px 12px; text-align: center; }
+  .task-icon {
+    background: transparent;
     color: var(--app-text-secondary);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
   }
-
-  .group-heading, .row-details {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 10px;
+  .task-icon img { width: 26px; height: 26px; object-fit: contain; }
+  .folder-toggle img { width: 22px; height: 22px; }
+  .folder-toggle {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    color: inherit;
   }
-
-  .group-heading {
-    grid-area: heading;
-    justify-content: space-between;
-  }
-
-  .row-details {
-    grid-area: details;
-  }
-
-  .group-icons {
-    grid-area: icons;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 2px;
-  }
-
-  .name {
-    color: var(--app-text);
-    font-size: 13px;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .row-count {
-    grid-area: count;
-    justify-self: end;
-    white-space: nowrap;
-  }
-
-  .row-metrics,
-  .row-timing {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    white-space: nowrap;
-  }
-
-  .row-metrics {
-    min-width: 0;
-  }
-
-  .has-progress .row-metrics {
-    display: grid;
-    grid-template-columns: var(--upload-track-width) 5.5ch minmax(0, auto);
-    gap: clamp(4px, 1.2cqi, 8px);
-  }
-
-  .row-percent {
-    text-align: right;
-  }
-
-  .row-size {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .row-actions {
-    display: flex;
-    flex: none;
-    margin-inline-start: auto;
-    gap: 5px;
-    justify-content: flex-end;
-    align-items: center;
-  }
-
-  .row-action-button {
-    height: 25px;
-    min-height: 25px;
-    padding: 0 7px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
+  .folder-toggle:hover { color: var(--app-accent); }
+  .row-count { white-space: nowrap; }
   .tree {
     margin-top: 9px;
     border-top: 1px solid var(--app-border);
@@ -188,10 +53,6 @@ const Body = styled.div`
     min-height: 23px;
     border-radius: 4px;
     padding: 3px 5px;
-  }
-
-  .tree-row:hover {
-    background: var(--semi-color-fill-1);
   }
 
   .tree-left {
@@ -226,18 +87,6 @@ const Body = styled.div`
     margin-top: 3px;
   }
 
-  .semi-tag {
-    font-size: 10px;
-    line-height: 16px;
-  }
-
-  .status-tag {
-    min-width: 52px;
-    text-align: center;
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-  }
-
   .expand-button {
     width: 24px;
     height: 24px;
@@ -254,46 +103,14 @@ const Body = styled.div`
     min-height: 24px;
     padding: 0 8px;
     border-radius: 6px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
   }
 
-  .empty-state {
-    padding: 38px 16px;
-  }
-
-  .empty-state .semi-empty-description {
-    font-size: 11px;
-  }
-
-  @container (max-width: 640px) {
-    .has-progress .row-details {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas:
-        'metrics metrics'
-        'timing actions';
-      gap: 0 8px;
-    }
-
-    .has-progress .row-count {
-      align-self: start;
-    }
-
-    .has-progress .row-metrics {
-      grid-area: metrics;
-      justify-content: start;
-    }
-
-    .has-progress .row-actions {
-      grid-area: actions;
-    }
-
-    .row-timing {
-      grid-area: timing;
-      flex-wrap: wrap;
-      gap: 0 8px;
-    }
+  @container transfers (max-width: 340px) {
+    .tree-row { flex-wrap: wrap; }
+    .tree-left { flex-basis: 120px; }
+    .tree-meta { margin-inline-start: auto; }
   }
 `;
 
@@ -306,14 +123,22 @@ const STATUS_LABEL = {
   paused: 'upload.status.paused',
 } satisfies Record<UploadTask['status'], MessageKey>;
 
-const STATUS_COLOR: Record<UploadTask['status'], 'grey' | 'green' | 'red' | 'blue' | 'orange'> = {
-  queued: 'grey',
-  uploading: 'blue',
-  success: 'green',
-  failed: 'red',
-  canceled: 'grey',
-  paused: 'orange',
-};
+const STATUS_TONE = {
+  queued: 'quiet', uploading: 'running', success: 'completed', failed: 'failed', canceled: 'quiet', paused: 'paused',
+} satisfies Record<UploadTask['status'], TaskTone>;
+
+// Executor errors may contain local paths or a signed request URL. Only expose known reasons.
+function uploadFailureDetail(error: UploadTask['error'], t: Translate) {
+  if (error?.code === 'commit_unknown') return t('upload.unconfirmed');
+  const message = error?.message ?? '';
+  if (/timeout|timed out|ETIMEDOUT|连接超时|请求超时/i.test(message)) return t('upload.timeout');
+  for (const key of ['upload.feedback.readFailed', 'upload.feedback.fileChanged', 'upload.feedback.streamUnsupported',
+    'request.error.nameConflict', 'request.error.libraryLocked'] as const) {
+    if (message === t(key)) return message;
+  }
+  const status = message.match(/\bHTTP (\d{3})\b/);
+  return status ? t('upload.feedback.storageFailed', { status: status[0] }) : t('request.error.uploadFailed');
+}
 
 const TREE_CHILDREN_STEP = 20;
 const UI_SYNC_THROTTLE_MS = 320;
@@ -343,6 +168,7 @@ interface UploadGroup extends UploadGroupStats {
   label: string;
   isFolder: boolean;
   taskIds: string[];
+  firstFailure?: UploadTask;
 }
 
 interface GroupTreeNode {
@@ -480,7 +306,7 @@ function buildUploadGroups(tasks: UploadTask[]): UploadGroup[] {
 
   tasks.forEach((task) => {
     const groupInfo = buildGroupFromTask(task);
-    const group = groupMap.get(groupInfo.id) || {
+    const group: UploadGroup = groupMap.get(groupInfo.id) || {
       id: groupInfo.id,
       label: groupInfo.label,
       isFolder: groupInfo.isFolder,
@@ -489,6 +315,7 @@ function buildUploadGroups(tasks: UploadTask[]): UploadGroup[] {
     };
 
     group.taskIds.push(task.id);
+    if (task.status === 'failed') group.firstFailure ??= task;
     group.isFolder = group.isFolder || groupInfo.isFolder;
     applyTaskStats(group, task);
     groupMap.set(group.id, group);
@@ -639,7 +466,7 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
 
     return (
       <React.Fragment key={node.key}>
-        <div className="tree-row" style={{ paddingLeft: `${depth * 12 + 4}px` }}>
+        <div className="tree-row" style={{ paddingLeft: `min(25%, ${depth * 12 + 4}px)` }}>
           <div className="tree-left">
             {isFolder ? (
               <button
@@ -668,7 +495,7 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
           <>
             {visibleChildren.map((childKey) => renderNode(childKey, depth + 1))}
             {hasMoreChildren && (
-              <div className="tree-more" style={{ paddingLeft: `${(depth + 1) * 12 + 5}px` }}>
+              <div className="tree-more" style={{ paddingLeft: `min(25%, ${(depth + 1) * 12 + 5}px)` }}>
                 <Button
                   size="small"
                   theme="borderless"
@@ -699,8 +526,6 @@ const GroupTreeView: React.FC<GroupTreeViewProps> = ({ group, taskMap, expandedK
 
 const UploadCenterBody: React.FC = () => {
   const { locale, t } = useI18n();
-  const numbers = getNumberFormatter(locale);
-  const percentages = getNumberFormatter(locale, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const [tasks, setTasks] = useState<UploadTask[]>(() => uploadManager.getTasks());
   const [summary, setSummary] = useState<UploadTaskSummary>(() => uploadManager.getSummary());
   const [expandedGroupIds, setExpandedGroupIds] = useState<string[]>([]);
@@ -897,143 +722,84 @@ const UploadCenterBody: React.FC = () => {
     Toast.success(t('upload.clearedCount', { count: removedCount }));
   };
 
+  if (!groups.length) return <TransferPlaceholder icon="upload" text={t('upload.empty')} />;
   return (
     <Body>
-      <div className="list-toolbar">
-        <div className="summary">
-          <span>{t('upload.total')} <strong>{numbers.format(summary.total)}</strong></span>
-          <span>{t('upload.status.uploading')} <strong>{numbers.format(summary.uploading)}</strong></span>
-          <span>{t('upload.queued')} <strong>{numbers.format(summary.queued)}</strong></span>
-          <span>{t('upload.status.failed')} <strong>{numbers.format(summary.failed)}</strong></span>
-        </div>
-        <button
-          type="button"
-          title={t('upload.clearRecords')}
-          aria-label={t('upload.clearRecords')}
-          className="icon-button record-delete"
-          disabled={removableRecordCount === 0}
-          onClick={handleClearRecords}
-        >
+      <TransferList total={summary.total} counts={[
+        ['running', t('upload.status.uploading'), summary.uploading],
+        ['quiet', t('upload.queued'), summary.queued],
+        ['paused', t('upload.status.paused'), summary.paused],
+        ['completed', t('upload.status.success'), summary.success],
+        ['failed', t('upload.status.failed'), summary.failed],
+        ['quiet', t('upload.status.canceled'), summary.canceled],
+      ]} actions={
+        <button type="button" title={t('upload.clearRecords')} aria-label={t('upload.clearRecords')}
+          className="icon-button record-delete" disabled={removableRecordCount === 0} onClick={handleClearRecords}>
           <OutlineIcon name="trash-stack" variant="rounded" inheritColor />
         </button>
-      </div>
-
-      <div className="list">
-        {groups.length === 0 ? (
-          <div className="empty-state">
-            <Empty description={t('upload.empty')} />
-          </div>
-        ) : (
-          visibleGroups.map((group) => {
-            const status = getDominantStatus(group);
-            const expanded = expandedGroupIds.includes(group.id);
-            const activeCount = group.queued + group.uploading + group.paused;
-            const hasProgress = activeCount > 0 && !group.unknownSize;
-            const percent = getProgressPercent(group);
-            const totalSize = uploadManager.formatSize(group.totalBytes, locale);
-            const uploaded = uploadManager.formatSize(group.uploadedBytes, locale);
-            const sizeLabel = group.unknownSize ? uploaded
-              : hasProgress || (group.uploadedBytes > 0 && group.uploadedBytes < group.totalBytes)
-                ? `${uploaded} / ${totalSize}` : totalSize;
-            const speed = formatRate(group.speedBps, locale);
-            const eta = group.unknownSize ? null : formatETA(getGroupEtaSeconds(group));
-            const removableCount = group.success + group.failed + group.canceled;
-            const removeDisabled = activeCount > 0 || removableCount === 0;
-
-            return (
-              <div key={group.id} className="group-row">
-                <div className={`group-details${hasProgress ? ' has-progress' : ''}`}>
-                  <div className="group-icons">
-                    {group.isFolder && (
-                      <button
-                        type="button"
-                        className="icon-button expand-button"
-                        aria-label={group.label}
-                        aria-expanded={expanded}
-                        onClick={() => toggleGroup(group.id)}
-                      >
-                        <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-right'} />
-                      </button>
-                    )}
-                    <OutlineIcon name={group.isFolder ? (expanded ? 'folder-open' : 'folder') : 'file-generic'} />
-                  </div>
-                  <div className="group-heading">
-                    <div className="name" title={group.label}>{group.label}</div>
-                    <Tag className="status-tag" color={STATUS_COLOR[status]}>{t(STATUS_LABEL[status])}</Tag>
-                  </div>
-                  <span className="row-count">{t('upload.itemCount', { count: group.fileCount })}</span>
-                  <div className="row-details">
-                    <div className="row-metrics">
-                      {hasProgress && (
-                        <>
-                          <Progress
-                            className="row-progress"
-                            aria-label={t('upload.progress', { name: group.label })}
-                            percent={percent}
-                            orbitStroke="var(--app-border-strong)"
-                            showInfo={false}
-                          />
-                          <span className="row-percent">{percentages.format(percent / 100)}</span>
-                        </>
-                      )}
-                      <span className="row-size" title={sizeLabel}>{sizeLabel}</span>
-                    </div>
-                    {speed && (
-                      <div className="row-timing">
-                        <span>{speed}</span>
-                        {eta && <span>{t('upload.eta', { eta })}</span>}
-                      </div>
-                    )}
-                    <div className="row-actions">
-                      {activeCount > 0 && (
-                        <Button
-                          size="default"
-                          type="danger"
-                          theme="borderless"
-                          className="row-action-button"
-                          onClick={() => handleCancelGroup(group)}
-                        >
-                          {t('upload.cancel')}
-                        </Button>
-                      )}
-                      {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
-                        <Button
-                          size="default"
-                          theme="borderless"
-                          className="row-action-button"
-                          onClick={() => handleRetryGroup(group)}
-                        >
-                          {t('upload.retry')}
-                        </Button>
-                      )}
-                      <button
-                        type="button"
-                        title={t('upload.removeRecord')}
-                        aria-label={t('upload.removeRecord')}
-                        className="icon-button record-delete"
-                        disabled={removeDisabled}
-                        onClick={() => handleRemoveGroupRecords(group)}
-                      >
-                        <OutlineIcon name="trash" variant="rounded" inheritColor />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {group.isFolder && expanded && (
-                  <div className="tree">
-                    <GroupTreeView
-                      group={group}
-                      taskMap={taskMap}
-                      expandedKeys={expandedTreeKeysByGroup[group.id] || []}
-                      onToggleKey={(nodeKey) => handleToggleTreeNode(group.id, nodeKey)}
-                    />
-                  </div>
+      }>
+        {visibleGroups.map((group) => {
+          const status = getDominantStatus(group);
+          const expanded = expandedGroupIds.includes(group.id);
+          const activeCount = group.queued + group.uploading + group.paused;
+          const hasProgress = activeCount > 0 && !group.unknownSize;
+          const percent = getProgressPercent(group);
+          const totalSize = uploadManager.formatSize(group.totalBytes, locale);
+          const uploaded = uploadManager.formatSize(group.uploadedBytes, locale);
+          const sizeLabel = group.unknownSize ? uploaded
+            : hasProgress || (group.uploadedBytes > 0 && group.uploadedBytes < group.totalBytes)
+              ? `${uploaded} / ${totalSize}` : totalSize;
+          const speed = formatRate(group.speedBps, locale);
+          const eta = group.unknownSize ? null : formatETA(getGroupEtaSeconds(group));
+          const removableCount = group.success + group.failed + group.canceled;
+          const removeDisabled = activeCount > 0 || removableCount === 0;
+          const failure = group.firstFailure;
+          const fileName = failure && (group.isFolder || group.fileCount > 1) ? getTaskRelativePath(failure) : null;
+          const reason = failure && uploadFailureDetail(failure.error, t);
+          return (
+            <TransferRow key={group.id} name={group.label} tone={STATUS_TONE[status]} label={t(STATUS_LABEL[status])}
+              icon={group.isFolder ? (
+                <button type="button" className="icon-button folder-toggle" aria-label={group.label}
+                  aria-expanded={expanded} onClick={() => toggleGroup(group.id)}>
+                  <OutlineIcon name={expanded ? 'chevron-down' : 'chevron-right'} inheritColor />
+                  {getDirectoryBuiltInIcon(undefined, undefined, expanded)}
+                </button>
+              ) : <span aria-hidden="true">{getFileNodeIcon(splitFileBaseNameAndExt(group.label).ext, group.label)}</span>}
+              metrics={<>
+                <span className="row-count">{t('upload.itemCount', { count: group.fileCount })}</span>
+                <span className="row-size" title={sizeLabel}>{sizeLabel}</span>
+                {speed && <div className="row-timing">
+                  <span>{speed}</span>
+                  {eta && <span>{t('upload.eta', { eta })}</span>}
+                </div>}
+                {group.failed > 0 && group.fileCount > 1 && (
+                  <span className="error-count">{t('upload.feedback.failedCount', { count: group.failed })}</span>
                 )}
-              </div>
-            );
-          })
-        )}
+              </>}
+              progress={hasProgress ? { value: percent, precision: 1, label: t('upload.progress', { name: group.label }) } : undefined}
+              actions={<>
+                {activeCount > 0 && <Button type="danger" theme="borderless" onClick={() => handleCancelGroup(group)}>
+                  {t('upload.cancel')}
+                </Button>}
+                {group.failed > 0 && group.taskIds.some(id => taskMap.get(id)?.error?.retriable) && (
+                  <Button theme="borderless" onClick={() => handleRetryGroup(group)}>{t('upload.retry')}</Button>
+                )}
+                <button type="button" title={t('upload.removeRecord')} aria-label={t('upload.removeRecord')}
+                  className="icon-button record-delete" disabled={removeDisabled} onClick={() => handleRemoveGroupRecords(group)}>
+                  <OutlineIcon name="trash" variant="rounded" inheritColor />
+                </button>
+              </>}
+              error={fileName && reason ? t('request.error.uploadItemFailed', { fileName, detail: reason }) : reason}
+            >
+              {group.isFolder && expanded && (
+                <div className="tree">
+                  <GroupTreeView group={group} taskMap={taskMap} expandedKeys={expandedTreeKeysByGroup[group.id] || []}
+                    onToggleKey={(nodeKey) => handleToggleTreeNode(group.id, nodeKey)} />
+                </div>
+              )}
+            </TransferRow>
+          );
+        })}
         {groups.length > visibleGroupCount && (
           <div className="group-more">
             <Button
@@ -1046,7 +812,7 @@ const UploadCenterBody: React.FC = () => {
             </Button>
           </div>
         )}
-      </div>
+      </TransferList>
     </Body>
   );
 };

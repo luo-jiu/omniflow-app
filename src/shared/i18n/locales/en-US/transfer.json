@@ -1,4 +1,7 @@
 {
+  "transfer.title": "File transfers",
+  "transfer.total": "{count, plural, one {# task} other {# tasks}}",
+  "transfer.copyLoading": "Loading copy tasks…",
   "transfer.upload": "Upload",
   "transfer.copy": "Copy",
   "transfer.migration": "Storage migration",

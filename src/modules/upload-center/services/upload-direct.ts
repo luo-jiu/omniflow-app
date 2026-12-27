@@ -77,6 +77,7 @@ interface UploadDestination {
 }
 
 export class UploadCommitUnknownError extends Error {
+  readonly uploadErrorCode = 'commit_unknown';
   readonly retryable = false;
   readonly uploadId: string;
   readonly clientOperationId: string;
@@ -92,6 +93,7 @@ export class UploadCommitUnknownError extends Error {
 }
 
 export class UploadReceiptError extends Error {
+  readonly uploadErrorCode = 'commit_unknown';
   readonly retryable = false;
   constructor() { super('上传已返回，但节点回执无效，需要核对提交结果'); }
 }
