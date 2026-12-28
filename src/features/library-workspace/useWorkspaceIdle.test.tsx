@@ -5,6 +5,7 @@ import { openBrowserToolbarMenu, openNativeMenu } from '@/service/overlay/native
 import type { NativeDirectoryMenuResult } from '@/shared/directory-menu';
 import { useWorkspaceIdle } from './useWorkspaceIdle';
 
+const idleDelay = 5_000;
 let view: TestRenderer.ReactTestRenderer;
 afterEach(() => {
   act(() => view?.unmount());
@@ -44,15 +45,15 @@ function setup() {
     fire: (type: string, pointerId = 1) => act(() => {
       win.dispatchEvent(Object.assign(new Event(type), { pointerId }));
     }),
-    wait: (ms = 2500) => act(() => { vi.advanceTimersByTime(ms); }),
+    wait: (ms = idleDelay) => act(() => { vi.advanceTimersByTime(ms); }),
   };
 }
 
-it('uses a single deadline and wakes immediately without rendering on every move', () => {
+it('waits five seconds after the last activity and wakes without rendering on every move', () => {
   const { idle, rendered, wait, fire } = setup();
   wait(2000);
   for (let i = 0; i < 100; i++) fire('pointermove');
-  wait(2499);
+  wait(idleDelay - 1);
   expect(idle()).toBe(false);
   expect(rendered).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(1);
@@ -140,7 +141,7 @@ it.each(['main', 'child'])('pins native menus in %s until the final close, inclu
   expect(idle()).toBe(false);
   pending[2].reject(new Error('closed'));
   await pending[2].promise.catch(() => {});
-  wait(2499);
+  wait(idleDelay - 1);
   expect(idle()).toBe(false);
   wait(1);
   expect(idle()).toBe(true);
@@ -180,7 +181,7 @@ it('disables immediately on pause, detaches window listeners and starts fresh on
   expect(idle()).toBe(false);
   expect(vi.getTimerCount()).toBe(0);
   enable(true);
-  wait(2499);
+  wait(idleDelay - 1);
   expect(idle()).toBe(false);
   wait(1);
   expect(idle()).toBe(true);

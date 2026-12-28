@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import { observeWorkspaceMenu } from '@/service/overlay/native-menu.api';
 
-const idleDelay = 2500;
+const idleDelay = 5_000;
 const activityEvents = [
   'pointerdown', 'pointerup', 'pointercancel', 'pointermove', 'wheel', 'keydown',
   'dragstart', 'dragover', 'dragend', 'drop', 'focusin', 'focusout', 'toggle', 'contextmenu',
