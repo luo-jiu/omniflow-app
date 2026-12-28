@@ -11,6 +11,7 @@ export const archiveViewerThemeStyles = css`
 
   .table-surface,
   .gallery-archive-surface {
+    user-select: none;
     background-color: var(--workspace-canvas, var(--app-bg));
   }
 

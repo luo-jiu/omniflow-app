@@ -16,6 +16,7 @@ export const RecentFrame = styled.section`
 `;
 
 export const RecentCount = styled.span`
+  user-select: none;
   margin-inline-end: 8px;
   color: var(--app-text-secondary);
   font-size: 12px;

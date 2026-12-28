@@ -16,6 +16,8 @@ export const FileResultsGrid = styled.ul`
 
 export const fileResultsScrollStyles = css`
   ${workspaceScrollbarStyles}
+  /* File selection belongs to the grid/list, including text rendered in thumbnails. */
+  user-select: none;
   position: relative;
   display: flex;
   flex-direction: column;

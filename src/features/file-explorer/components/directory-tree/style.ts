@@ -37,6 +37,7 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   border: none;
 
   .sidebar-container {
+    user-select: none;
     background: transparent;
     flex-shrink: 0;
     display: flex;
@@ -71,11 +72,6 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     scrollbar-width: auto;
     scrollbar-color: auto;
     transition: --tree-scrollbar-visibility 160ms ease 500ms;
-  }
-
-  .tree-container:hover {
-    --tree-scrollbar-visibility: 100%;
-    transition-delay: 120ms;
   }
 
   .tree-container[data-scrolling] {
@@ -122,7 +118,8 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
 
   .tree-container::-webkit-scrollbar-thumb {
     --tree-scrollbar-visibility: inherit;
-    background-color: color-mix(in srgb, var(--app-scrollbar-thumb) var(--tree-scrollbar-visibility), transparent);
+    --tree-thumb-color: var(--app-scrollbar-thumb);
+    background-color: color-mix(in srgb, var(--tree-thumb-color) var(--tree-scrollbar-visibility), transparent);
     /* The inner 2px extend the grab area towards the rows. Keep both caps round. */
     border-left: 2px solid transparent;
     background-clip: padding-box;
@@ -130,11 +127,11 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .tree-container::-webkit-scrollbar-thumb:hover {
-    background-color: var(--app-scrollbar-thumb-hover);
+    --tree-thumb-color: var(--app-scrollbar-thumb-hover);
   }
 
   .tree-container::-webkit-scrollbar-thumb:active {
-    background-color: color-mix(in srgb, var(--app-scrollbar-thumb-hover) 84%, var(--app-text));
+    --tree-thumb-color: color-mix(in srgb, var(--app-scrollbar-thumb-hover) 84%, var(--app-text));
   }
 
   .resize-handle {
@@ -173,7 +170,6 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .custom-tree {
-    user-select: none;
     --tree-fixed-levels: 2;
     --tree-indent-budget: min(40cqi, max(0px, calc(100cqi - 120px)));
     --tree-flexible-levels: max(1, calc(var(--tree-visible-depth) - var(--tree-fixed-levels)));
@@ -372,6 +368,11 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
     padding-right: 0;
   }
 
+  /* Chromium otherwise starts a file drag when selecting text in the input. */
+  .custom-tree .semi-tree-option:has(.tree-node-rename-input) {
+    -webkit-user-drag: none;
+  }
+
   .custom-tree .semi-tree-option-label:has(.tree-node-rename-input),
   .custom-tree .semi-tree-option-label-text:has(.tree-node-rename-input) {
     display: flex;
@@ -397,6 +398,7 @@ export const DirectorySidebarWrapper = styled.aside<{ $isDragging?: boolean }>`
   }
 
   .custom-tree .tree-node-rename-input .semi-input {
+    user-select: text;
     display: block;
     height: 18px;
     line-height: 18px;

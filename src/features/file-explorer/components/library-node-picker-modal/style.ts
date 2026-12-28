@@ -92,6 +92,7 @@ export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
   line-height: 1.4;
 
   .picker-tree {
+    user-select: none;
     position: relative;
     ${workspaceScrollbarStyles}
     box-sizing: border-box;
@@ -174,6 +175,7 @@ export const PickerBody = styled.div<{ $hasPathNavigation: boolean }>`
 
   .picker-name,
   .picker-crumb {
+    user-select: none;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

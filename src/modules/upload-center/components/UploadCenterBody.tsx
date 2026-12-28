@@ -64,6 +64,7 @@ const Body = styled.div`
   }
 
   .tree-name {
+    user-select: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

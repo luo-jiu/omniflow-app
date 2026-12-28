@@ -57,6 +57,7 @@ const ComposerFooter = styled.div`
   }
 
   .composer-file-name {
+    user-select: none;
     min-width: 0;
     max-width: 360px;
     overflow: hidden;

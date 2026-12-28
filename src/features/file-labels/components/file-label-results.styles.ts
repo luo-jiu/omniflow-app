@@ -20,6 +20,7 @@ export const ResultsFrame = styled.section`
 
 export const ResultsPathBar = styled.header`
   ${fileListHeaderFade}
+  user-select: none;
   display: flex;
   flex: none;
   align-items: center;

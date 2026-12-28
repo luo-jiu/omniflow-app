@@ -55,7 +55,7 @@ export const FragmentTablePanel = styled.div`
   .fragment-number { width: 4.5em; }
   .fragment-filename { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--app-text); }
   .fragment-filename > span:last-child { min-width: 0; }
-  .fragment-filename-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fragment-filename-text { user-select: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fragment-compact-duration { display: none; }
   .fragment-duration { width: 6.5em; padding-inline-end: 12px; text-align: end; }
   .fragment-state { width: 9rem; padding-inline-start: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

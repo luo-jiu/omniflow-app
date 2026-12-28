@@ -164,6 +164,7 @@ const Content = styled.div`
   }
 
   .upload-file-name {
+    user-select: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -121,6 +121,7 @@ export const PdfViewerWrapper = styled.div`
   }
 
   .footer-title-group {
+    user-select: none;
     min-width: 0;
     display: flex;
     align-items: center;

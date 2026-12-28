@@ -30,10 +30,7 @@ const LabelList = styled.div`
     > button { pointer-events: none; }
 
     /* The fixed divider sits above displaced rows and below the dragged label. */
-    > button[aria-expanded] {
-      z-index: 1;
-      background: var(--sidebar-solid-bg, var(--app-bg-sidebar));
-    }
+    > button[aria-expanded] { z-index: 1; }
   }
 `;
 
@@ -57,8 +54,9 @@ const LabelButton = styled.button`
   &[data-label-dragging='true'] {
     position: relative;
     z-index: 2;
-    background: var(--app-bg-popover);
-    box-shadow: var(--app-shadow);
+    background: transparent;
+    box-shadow: none;
+    transition: none;
   }
 
   .label-name {

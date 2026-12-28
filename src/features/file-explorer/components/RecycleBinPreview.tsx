@@ -11,6 +11,7 @@ import { formatBytes, formatDeletedAt, getRecycleItemName } from '../trash-prese
 
 const PreviewModal = styled(CompactModal)`
   .semi-modal-title {
+    user-select: none;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;

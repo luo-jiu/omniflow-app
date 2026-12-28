@@ -114,7 +114,7 @@ export const DownloadsCard = styled.section`
   }
   .file-icon img { width: 18px; height: 18px; }
   .file-name, .destination { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .file-name { font-size: 14px; font-weight: 600; line-height: 20px; }
+  .file-name { user-select: none; font-size: 14px; font-weight: 600; line-height: 20px; }
   .status-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 1px 8px; }
   .status-actions .primary-action { margin-inline-start: auto; }
   .item-body { grid-column: 2 / -1; min-width: 0; }

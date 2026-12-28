@@ -97,10 +97,10 @@ export default function MigrationDialog({
       bodyStyle={{ maxHeight: '65vh', overflowY: 'auto' }}
     >
       <div style={{ display: 'grid', gap: 12, minWidth: 0 }}>
-        {singleNode ? <Text strong style={{ overflowWrap: 'anywhere' }}>{singleNode.name}</Text> : (
+        {singleNode ? <Text strong style={{ overflowWrap: 'anywhere', userSelect: 'none' }}>{singleNode.name}</Text> : (
           <details>
             <summary><Text strong>{t('transfer.migrationSelection', { count: nodes.length })}</Text></summary>
-            <ul style={{ paddingInlineStart: 20, overflowWrap: 'anywhere' }}>
+            <ul style={{ paddingInlineStart: 20, overflowWrap: 'anywhere', userSelect: 'none' }}>
               {nodes.map(node => <li key={node.id}>{node.name}</li>)}
             </ul>
           </details>

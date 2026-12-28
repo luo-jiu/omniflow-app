@@ -61,7 +61,7 @@ const ResourceTable = styled.div`
     margin-inline-end: 3px;
   }
   .name-text { min-width: 0; }
-  .filename { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .filename { user-select: none; display: block; overflow: hidden; text-overflow: ellipsis; }
   .type, .format, .source { width: clamp(4rem, 10cqi, 8rem); }
   .size { width: 6rem; text-align: end; font-variant-numeric: tabular-nums; }
   .row-action {

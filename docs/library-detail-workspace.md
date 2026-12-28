@@ -146,6 +146,8 @@ macOS原生全屏时，左上角目录树开关使用10px左边距，退出后�
 
 文件、标签结果和「最近打开」的刷新入口在页签与主内容空白处的右键菜单。右击后台页签只刷新该页，保留当前页和未保存编辑检查。右击文件条目仍显示条目操作。仓库首页的列表刷新和内置浏览器的网页刷新保留各自入口。
 
+浏览文件时，文件名、缩略图文字、最近打开的项目数和目录侧栏标签不参与原生文字拖选。文件条目沿用单选、多选和框选操作。重命名、搜索输入和文档正文仍可选取文字。
+
 Agent模式的主工具栏隐藏刷新、长期记忆和新建入口，不再提供会话操作的DOM slot。300px会话目录支持单层组、按组分页；底部提供“会话管理”、带图标的“新建会话”“归档”和一个长期记忆图标。事件、busy条件与sessions/archives/memories管理模式仍归AgentWorkspace；LibraryDetail不保存会话状态副本。分组、归档与权限由本机main/SQLite持有，详见 [本机会话组与访问](agent-session-groups-and-access.md)。
 
 `search-home` 是内置 Agent 工作区的兼容状态名。提交 `66d6e5e` 将旧搜索主页 `SearchWorkspace` 替换为 [AgentWorkspace](../src/features/agent/AgentWorkspace.tsx)。旧组件已移除，仍按[工作区状态](../src/features/library-workspace/workspace-state.ts)读写 `searchMode`，不得新增并行的 `agent-home` 模式。此模式下不显示文件预览、工具区、系统视图或浏览器页面。

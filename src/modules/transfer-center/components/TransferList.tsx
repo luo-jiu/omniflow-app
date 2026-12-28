@@ -78,7 +78,7 @@ const Panel = styled(RecordsPanel)`
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .task-heading strong { min-width: 0; color: var(--app-text); font-size: 14px; font-weight: 600; }
+  .task-heading strong { user-select: none; min-width: 0; color: var(--app-text); font-size: 14px; font-weight: 600; }
   .metrics, .row-timing { flex-wrap: wrap; gap: 2px 12px; }
   .metrics { margin-top: 4px; overflow-wrap: anywhere; }
   .row-timing { color: var(--app-text-muted); }
