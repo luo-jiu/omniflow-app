@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { FILE_TRANSFER, type FileTransferPayload, type TransferEvent, type TransferHit, type TransferPointer, type TransferRail, type NativeTransferResult } from '../../src/shared/workspace-file-transfer'
+import { containsTabRailPoint } from '../../src/shared/workspace-tab-window'
 
 interface Peer {
   window: BrowserWindow
   library: () => number | null
+  raised: (id: string) => void
   rails: Map<string, TransferRail>
   pending: Map<string, (ok: boolean) => void>
 }
@@ -30,14 +32,17 @@ function validRail(value: TransferRail | null, id: number | null) {
   return value && id && value.libraryId === id && typeof value.scope === 'string' && value.scope.length <= 2048
     && [value.x, value.y, value.width, value.height].every(Number.isFinite) && value.width >= 0 && value.height >= 0
 }
-export function registerWorkspaceFileTransfer(owner: BrowserWindow, library: () => number | null, child: (id: string) => BrowserWindow | undefined) {
+export function registerWorkspaceFileTransfer(
+  owner: BrowserWindow, library: () => number | null, child: (id: string) => BrowserWindow | undefined,
+  raised: (id: string) => void,
+) {
   const contents = owner.webContents
   const ipc = contents.ipc
-  const peer: Peer = { window: owner, library, rails: new Map(), pending: new Map() }
+  const peer: Peer = { window: owner, library, raised, rails: new Map(), pending: new Map() }
   peers.set(owner, peer)
   const outgoing = new Set<() => void>()
   const received = new Map<string, (keep: boolean) => void>()
-  let highlighted: { target: Peer; win: BrowserWindow } | null = null
+  let highlighted: { target: Peer; win: BrowserWindow; blocked: string | null } | null = null
   const clear = () => {
     if (highlighted) send(highlighted.target, { type: 'clear' })
     highlighted = null
@@ -59,11 +64,12 @@ export function registerWorkspaceFileTransfer(owner: BrowserWindow, library: () 
       const windowId = detail?.id ?? 'main'
       const target = peers.get(detail?.parent ?? win)
       const rail = target?.rails.get(windowId)
-      if (target === peer) return 'local' as const
-      if (!target || !rail || !validRail(rail, target.library())) return null
+      // A window body can cover another rail. Only the frontmost matching rail wins.
+      if (!target || !rail || !validRail(rail, target.library()) || win.webContents.isDestroyed()) continue
       const zoom = win.webContents.getZoomFactor()
       const x = px / zoom, y = py / zoom
-      if (x < rail.x || x >= rail.x + rail.width || Math.abs(y - rail.y - rail.height / 2) > rail.height * .35) return null
+      if (!containsTabRailPoint(x - rail.x, y - rail.y, rail.width, rail.height)) continue
+      if (target === peer) return 'local' as const
       const sameScope = rail.scope === sourceRail?.scope && rail.libraryId === sourceRail.libraryId
       return { target, win, windowId, rail, x, blocked: sameScope ? value.blocked : '只能合并到同一账号和资料库的窗口' }
     }
@@ -104,6 +110,11 @@ export function registerWorkspaceFileTransfer(owner: BrowserWindow, library: () 
       return found === 'local' ? 'local' : 'outside'
     }
     if (highlighted?.win !== found.win) clear()
+    if (!found.blocked && (!highlighted || highlighted.blocked)) {
+      // Keep pointer capture in the source until release. Update both native layer lists.
+      found.win.moveTop()
+      found.target.raised(found.windowId)
+    }
     highlighted = found
     send(found.target, { type: 'preview', windowId: found.windowId, x: found.x, label: found.blocked ? '' : String(value.label).slice(0, 200), blocked: found.blocked })
     return 'peer'

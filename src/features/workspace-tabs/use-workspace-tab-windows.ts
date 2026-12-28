@@ -7,8 +7,7 @@ import { prepareAuxiliaryDocument } from './auxiliary-document';
 import { WorkspaceSurfaces } from './workspace-surfaces';
 import { localEditPending } from '../file-viewer/services/local-text-edits';
 
-// Both file and browser rails must honor an overlapping window when finding
-// the frontmost document under a drag.
+// Both tab types share the native stack. Each gesture looks for its own kind of rail.
 const gestureWindows = new Map<string, Window>();
 
 export function useWorkspaceTabWindows(

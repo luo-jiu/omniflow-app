@@ -94,7 +94,7 @@ export function installWorkspaceTabWindows(owner: BrowserWindow, appDocumentUrl:
   raiseFileTransferLayer(owner)
   const disposePeer = registerWorkspaceFileTransfer(owner,
     () => Number(libraryScope(contents.isDestroyed() ? '' : contents.mainFrame.url, documentUrl)) || null,
-    id => windows.get(id))
+    id => windows.get(id), raised)
 
   function destroyChildren() {
     scope = null

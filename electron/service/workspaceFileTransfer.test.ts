@@ -13,19 +13,20 @@ function native(x: number, zoom = 1) {
   const events = new EventEmitter()
   const contents = { on: events.on.bind(events), removeListener: events.removeListener.bind(events), ipc: { handle: add, on: add }, send: vi.fn(), mainFrame: frame, isDestroyed: () => false, getZoomFactor: () => zoom }
   const win = { webContents: contents, getContentBounds: () => ({ x, y: 0, width: 400, height: 300 }),
-    isVisible: () => true, getOpacity: () => 1, isDestroyed: () => false, isMinimized: () => false, focus: vi.fn() }
+    isVisible: () => true, getOpacity: () => 1, isDestroyed: () => false, isMinimized: () => false, focus: vi.fn(), moveTop: vi.fn() }
   return { win, events, native: win as unknown as BrowserWindow,
     request: (type: string, ...args: unknown[]) => handlers.get(FILE_TRANSFER + ':' + type)!({ sender: contents, senderFrame: frame }, ...args) }
 }
 function full(x: number, libraryId = 3, scope = 'A', zoom = 1) {
   const host = native(x, zoom)
   const children = new Map<string, BrowserWindow>()
-  const dispose = registerWorkspaceFileTransfer(host.native, () => libraryId, id => children.get(id))
+  const raised = vi.fn((id: string) => raiseFileTransferLayer(id === 'main' ? host.native : children.get(id)!))
+  const dispose = registerWorkspaceFileTransfer(host.native, () => libraryId, id => children.get(id), raised)
   raiseFileTransferLayer(host.native)
   cleanups.push(dispose)
   const rail: TransferRail = { libraryId, scope, windowId: 'main', x: 10, y: 20, width: 150, height: 30 }
   host.request('rail', [rail])
-  return { ...host, rail, children }
+  return { ...host, rail, children, raised }
 }
 const pointer = { point: { x: 530, y: 35 }, carrier: null, label: 'sample', blocked: null }
 const payload = { libraryId: 3 } as FileTransferPayload
@@ -47,15 +48,22 @@ describe('file tab handoff between registered workspaces', () => {
     expect(b.win.focus).toHaveBeenCalledOnce()
   })
   it.each([[4, 'A'], [3, 'B']] as const)('keeps files and titles private across different scopes', async (libraryId, scope) => {
-    const a = full(0), b = full(500, libraryId, scope)
+    const a = full(0), behind = full(500), b = full(500, libraryId, scope)
     expect(a.request('preview', pointer)).toBe('peer')
     expect(b.win.webContents.send).toHaveBeenLastCalledWith(FILE_TRANSFER, expect.objectContaining({ type: 'preview', label: '', blocked: expect.any(String) }))
     expect(await a.request('drop', pointer, payload)).toBe('rejected')
     expect(b.win.webContents.send.mock.calls.some(call => call[1].type === 'receive')).toBe(false)
+    expect(behind.win.webContents.send).not.toHaveBeenCalled()
+    expect(b.win.moveTop).not.toHaveBeenCalled()
+    expect(b.raised).not.toHaveBeenCalled()
+    expect(b.win.focus).not.toHaveBeenCalled()
   })
   it('rejects dirty content, missing confirmation and navigated recipients', async () => {
     const a = full(0), b = full(500)
-    expect(await a.request('drop', { ...pointer, blocked: '未保存' }, null)).toBe('rejected')
+    const dirty = { ...pointer, blocked: '未保存' }
+    expect(a.request('preview', dirty)).toBe('peer')
+    expect(b.win.moveTop).not.toHaveBeenCalled()
+    expect(await a.request('drop', dirty, null)).toBe('rejected')
     const stale = a.request('drop', pointer, payload)
     b.request('rail', null)
     expect(await stale).toBe('rejected')
@@ -92,12 +100,53 @@ describe('file tab handoff between registered workspaces', () => {
     a.events.emit('render-process-gone')
     expect(b.win.webContents.send.mock.lastCall![1]).toEqual({ type: 'settled', ticket, keep: true })
   })
-  it('distinguishes the native local window from a foreign body covering its strip', () => {
-    const a = full(0)
-    expect(a.request('preview', { ...pointer, point: { x: 50, y: 35 } })).toBe('local')
-    const b = full(0)
+  it('finds the full local strip through a covering peer body and ignores points outside the strip', () => {
+    const a = full(0), b = full(0)
     b.request('rail', [{ ...b.rail, y: 100 }])
-    expect(a.request('preview', { ...pointer, point: { x: 50, y: 35 } })).toBe('outside')
+    const preview = (x: number, y: number) => a.request('preview', { ...pointer, point: { x, y } })
+    expect(preview(10, 20)).toBe('local')
+    expect(preview(159, 49)).toBe('local')
+    expect(preview(9, 35)).toBe('outside')
+    expect(preview(160, 35)).toBe('outside')
+    expect(preview(50, 19)).toBe('outside')
+    expect(preview(50, 50)).toBe('outside')
+    expect(b.win.webContents.send).not.toHaveBeenCalled()
+    expect(a.win.moveTop).not.toHaveBeenCalled()
+  })
+  it('raises a covered peer on entry only, without focusing, then respects its new stacking order', () => {
+    const target = full(0), source = full(0)
+    source.request('rail', [{ ...source.rail, y: 100 }])
+    const over = (y: number) => source.request('preview', { ...pointer, point: { x: 50, y } })
+    expect(over(20)).toBe('peer')
+    expect(over(49)).toBe('peer')
+    expect(target.win.moveTop).toHaveBeenCalledOnce()
+    expect(target.raised).toHaveBeenCalledWith('main')
+    expect(target.raised).toHaveBeenCalledOnce()
+    expect(target.win.focus).not.toHaveBeenCalled()
+    source.request('rail', [source.rail])
+    expect(over(35)).toBe('peer')
+    expect(over(50)).toBe('outside')
+    expect(target.win.webContents.send.mock.lastCall![1]).toEqual({ type: 'clear' })
+    expect(over(35)).toBe('peer')
+    expect(target.win.moveTop).toHaveBeenCalledTimes(2)
+    expect(target.win.focus).not.toHaveBeenCalled()
+  })
+  it('skips hidden, minimized, transparent, unavailable and relinquished layers', () => {
+    const a = full(0), target = full(500), hidden = full(500), minimized = full(500), parked = full(500)
+    const unavailable = full(500), empty = full(500), gone = full(500), destroyed = full(500)
+    hidden.win.isVisible = () => false
+    minimized.win.isMinimized = () => true
+    parked.win.getOpacity = () => 0
+    unavailable.win.webContents.isDestroyed = () => true
+    empty.request('rail', [{ ...empty.rail, height: 0 }])
+    gone.request('rail', null)
+    destroyed.win.isDestroyed = () => true
+    expect(a.request('preview', pointer)).toBe('peer')
+    expect(target.win.moveTop).toHaveBeenCalledOnce()
+    for (const host of [hidden, minimized, parked, unavailable, empty, gone, destroyed]) {
+      expect(host.win.moveTop).not.toHaveBeenCalled()
+      expect(host.win.webContents.send).not.toHaveBeenCalled()
+    }
   })
   it('clears a crashed source preview, cancels its pending handoff and ignores a late acknowledgement', async () => {
     const a = full(0), b = full(500)
@@ -126,15 +175,24 @@ describe('file tab handoff between registered workspaces', () => {
     const target = native(500, 2), carrier = native(500)
     a.children.set('floating', carrier.native)
     b.children.set('child', target.native)
+    registerFileTransferChild(carrier.native, a.native, 'floating')
     registerFileTransferChild(target.native, b.native, 'child')
     raiseFileTransferLayer(target.native)
     raiseFileTransferLayer(carrier.native)
     cleanups.push(() => { forgetFileTransferLayer(target.native); forgetFileTransferLayer(carrier.native) })
     b.request('rail', [b.rail, { ...b.rail, windowId: 'child' }])
     const over = { ...pointer, point: { x: 570, y: 70 }, carrier: 'floating' }
-    expect(a.request('preview', pointer)).toBe('outside')
+    // The zoomed auxiliary's body covers the primary's rail at this point.
+    expect(a.request('preview', pointer)).toBe('peer')
+    expect(b.win.webContents.send.mock.lastCall![1]).toMatchObject({ windowId: 'main', x: 30 })
+    a.request('rail', [a.rail, { ...a.rail, windowId: 'floating', y: 60 }])
+    raiseFileTransferLayer(carrier.native)
+    expect(a.request('preview', { ...over, carrier: null })).toBe('local')
     expect(a.request('preview', over)).toBe('peer')
     expect(b.win.webContents.send.mock.lastCall![1]).toMatchObject({ windowId: 'child', x: 35 })
+    expect(target.win.moveTop).toHaveBeenCalledOnce()
+    expect(b.raised).toHaveBeenLastCalledWith('child')
+    expect(target.win.focus).not.toHaveBeenCalled()
     const result = a.request('drop', over, payload)
     const ticket = b.win.webContents.send.mock.lastCall![1].ticket
     b.request('ack', ticket, true)

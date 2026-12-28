@@ -14,6 +14,11 @@ export interface WorkspaceWindowOpening {
 
 export interface WorkspaceWindowLayer { id: string; visible: boolean; fullscreen: boolean }
 
+/** CSS coordinates relative to the top-left of the receiving tab strip. */
+export function containsTabRailPoint(x: number, y: number, width: number, height: number) {
+  return x >= 0 && x < width && y >= 0 && y < height
+}
+
 export interface WorkspaceTabWindowBridge {
   isSystemMemoryLow(): boolean
   /** Private memory of this renderer process, shared by all tabs hosted in it. */

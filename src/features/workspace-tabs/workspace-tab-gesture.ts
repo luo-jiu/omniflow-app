@@ -1,4 +1,5 @@
 import type { TransferHit, TransferResult } from '@/shared/workspace-file-transfer';
+import { containsTabRailPoint } from '@/shared/workspace-tab-window';
 import { controlWorkspaceTabWindow } from '@/service/workspace-tab-windows';
 
 export interface WorkspaceGestureWindow {
@@ -25,7 +26,6 @@ export interface WorkspacePeerGesture {
 interface Point { x: number; y: number }
 
 const DRAG_SLOP = 4;
-const DOCK_CENTER_FRACTION = 0.2;
 const EDGE_ZONE = 32;
 const MAX_SCROLL_STEP = 12;
 
@@ -106,6 +106,7 @@ export function beginWorkspaceTabGesture(
   let threshold = Math.max(1, tabRect.height);
   let owner: WorkspaceGestureWindow = source;
   let carrier: WorkspaceGestureWindow | null = null;
+  let departing: WorkspaceGestureWindow | null = null;
   let floatOffset: Point = { x: 0, y: 0 };
   let beforeId = nextTab(tab);
   let floating = false;
@@ -190,19 +191,25 @@ export function beginWorkspaceTabGesture(
     if (!frame) frame = window.requestAnimationFrame(paint);
   }
 
-  function dockTarget(point: Point) {
-    // Consult the frontmost eligible native window under the pointer. Another
-    // window's body obscures a strip behind it, even in the same workspace.
-    const target = host.windows().find(entry => entry.visible !== false && !entry.window.closed
-      && entry.id !== carrier?.id && inWindow(entry.window, point));
-    if (!target) return null;
+  function railAt(target: WorkspaceGestureWindow, point: Point) {
+    const win = target.window;
+    if (target.visible === false || win.closed || target.id === carrier?.id || !inWindow(win, point)) return null;
     const rail = getRail(target);
     if (!rail) return null;
     const rect = rail.getBoundingClientRect();
-    const x = point.x - target.window.screenX - rect.left;
-    const y = point.y - target.window.screenY - rect.top;
-    if (x < 0 || x >= rect.width || Math.abs(y - rect.height / 2) > rect.height * DOCK_CENTER_FRACTION) return null;
-    return { target, rail, before: insertionBefore(rail, x + rail.scrollLeft, tabId) };
+    const x = point.x - win.screenX - rect.left;
+    const y = point.y - win.screenY - rect.top;
+    return containsTabRailPoint(x, y, rect.width, rect.height) ? { target, rail, x } : null;
+  }
+
+  function dockTarget(point: Point) {
+    // Only a matching strip competes for the drag. Window bodies can cover it.
+    for (const target of host.windows()) {
+      if (target.id === departing?.id) continue;
+      const hit = railAt(target, point);
+      if (hit) return hit;
+    }
+    return null;
   }
 
   function moveCarrier(point: Point) {
@@ -211,14 +218,12 @@ export function beginWorkspaceTabGesture(
     });
   }
 
-  function tearOff(point: Point) {
-    const rail = getRail(owner);
-    const reuseSource = owner.id === sourceId && sourceId !== 'main'
-      && rail?.querySelectorAll('[data-workspace-tab-id]').length === 1;
+  function tearOff(point: Point, reuseSource: boolean) {
     const nextCarrier = reuseSource ? source : carrier ?? host.open(point);
     if (!nextCarrier) return false;
     clearFeedback();
     carrier = nextCarrier;
+    departing = reuseSource ? null : owner;
     floatOffset = {
       x: reuseSource ? anchor.x - owner.window.screenX : 2 + grabX,
       y: anchor.y - owner.window.screenY,
@@ -237,11 +242,14 @@ export function beginWorkspaceTabGesture(
     return true;
   }
 
-  function dockLocally(point: Point) {
+  function dockLocally(point: Point, probe = point) {
     if (!floating || !carrier) return false;
     const hit = dockTarget(point);
-    if (!hit) return false;
-    place(hit.target, hit.before);
+    // A moving pointer need not pause for IPC, but a late response must never
+    // attach to a different strip or pull a tab back after it has left.
+    if (!hit || (probe !== point && dockTarget(probe)?.target.id !== hit.target.id)) return false;
+    place(hit.target, insertionBefore(hit.rail, hit.x + hit.rail.scrollLeft, tabId));
+    departing = null;
     floating = false;
     anchor = point;
     threshold = Math.max(1, hit.rail.querySelector('[data-workspace-tab-id]')?.getBoundingClientRect().height ?? tabRect.height);
@@ -256,12 +264,17 @@ export function beginWorkspaceTabGesture(
     previewBusy = true;
     const point = last;
     void host.peer.preview(tabId, point, floating ? carrier?.id ?? null : null).then(hit => {
-      if (ended || point !== last) return;
+      if (ended) return;
+      if (hit === 'local' && dockLocally(last, point)) {
+        previewQueued = false;
+        overPeer = false;
+        requestPaint();
+        return;
+      }
+      if (point !== last) return;
       const wasOverPeer = overPeer;
       overPeer = hit === 'peer';
-      if (hit === 'local' && dockLocally(point)) {
-        requestPaint();
-      } else if (wasOverPeer !== overPeer && floating && carrier) {
+      if (wasOverPeer !== overPeer && floating && carrier) {
         controlWorkspaceTabWindow(carrier.id, overPeer ? (carrier.id === sourceId ? 'park' : 'hide')
           : (carrier.id === sourceId ? 'show' : 'show-passive'));
       }
@@ -270,22 +283,35 @@ export function beginWorkspaceTabGesture(
       if (previewQueued) { previewQueued = false; previewPeer(); }
     });
   }
+
+  function shouldDetach(point: Point) {
+    if (!inWindow(owner.window, point)) return true;
+    if (Math.abs(point.y - anchor.y) < threshold) return false;
+    // The browser strip can be taller than its tabs. Crossing it from one
+    // edge to the other after docking should not flash a second tear-off.
+    return !carrier || !railAt(owner, point);
+  }
+
   function update(point: Point) {
     if (ended || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
     last = point;
+    let reuseSource = false;
     if (!started) {
       if (Math.hypot(point.x - anchor.x, point.y - anchor.y) < DRAG_SLOP) return;
       started = true;
       capture.setPointerCapture(pointerId);
       host.begin();
       host.moveTab(tabId, sourceId, beforeId);
+      // A detached single tab has no neighbours to reorder. Start moving the
+      // existing window even on a horizontal drag towards another strip.
+      reuseSource = sourceId !== 'main' && getRail(owner)?.querySelectorAll('[data-workspace-tab-id]').length === 1;
     }
-    if (!floating && (Math.abs(point.y - anchor.y) >= threshold || !inWindow(owner.window, point)) && tearOff(point)) {
-      previewPeer();
-      return;
-    }
+    const detached = !floating && (reuseSource || shouldDetach(point)) && tearOff(point, reuseSource);
+    // A newly empty file strip or a tall browser strip can still contain the
+    // pointer on tear-off. Only allow a return once it has actually left.
+    if (departing && !railAt(departing, point)) departing = null;
     if (floating && (host.peer || !dockLocally(point))) {
-      moveCarrier(point);
+      if (!detached) moveCarrier(point);
       previewPeer();
       return;
     }
