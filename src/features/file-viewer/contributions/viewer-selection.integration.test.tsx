@@ -1,6 +1,7 @@
 import React, { useContext, useMemo, useRef, useState } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+const loadVideoModule = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const loadPdfModule = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock('@douyinfe/semi-icons', () => ({ IconCrossStroked: () => null }));
 vi.mock('@douyinfe/semi-ui', () => ({
@@ -19,7 +20,10 @@ vi.mock('@/features/file-viewer/components/spreadsheet-viewer', () => ({
   default: ({ format }: { format: string }) => <div data-testid="sheet-view" data-format={format}><CsvViewModes /></div>,
 }));
 vi.mock('@/features/file-viewer/components/image-viewer', () => ({ default: () => null }));
-vi.mock('@/features/file-viewer/components/video-viewer', () => ({ default: () => null }));
+vi.mock('@/features/file-viewer/components/video-viewer', async () => {
+  await loadVideoModule();
+  return { default: () => <article>Fixture video</article> };
+});
 vi.mock('@/features/file-viewer/components/comic-viewer', () => ({ default: (props: { active: boolean }) => <div data-testid="comic-view" data-active={props.active}><ViewerOptionsButton /></div> }));
 vi.mock('@/features/file-viewer/components/gallery-viewer', () => ({ default: () => null }));
 vi.mock('@/features/file-viewer/components/pdf-viewer', async () => {
@@ -82,9 +86,12 @@ it('keeps the editor surface and header fade while a Markdown tab and its module
   expect(renderer!.root.findAllByProps({ role: 'status' })).toHaveLength(0);
 });
 
-it('loads the PDF reader on selection and keeps the workspace visible while its module arrives', async () => {
+it.each([
+  { type: 'pdf', name: 'reader.pdf', load: loadPdfModule, content: 'Fixture PDF' },
+  { type: 'video', name: 'sample.mp4', load: loadVideoModule, content: 'Fixture video' },
+] as const)('loads the $type viewer on selection and keeps the workspace visible while its module arrives', async ({ type, name, load, content }) => {
   let finishDownload!: () => void;
-  loadPdfModule.mockReturnValueOnce(new Promise<void>(resolve => { finishDownload = resolve; }));
+  load.mockReturnValueOnce(new Promise<void>(resolve => { finishDownload = resolve; }));
   await act(async () => {
     renderer = TestRenderer.create(
       <React.Suspense fallback={<div>Loading workspace</div>}>
@@ -94,10 +101,10 @@ it('loads the PDF reader on selection and keeps the workspace visible while its 
     );
   });
   const directory = renderer!.root.findByType('nav');
-  expect(loadPdfModule).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
   try {
-    await act(async () => owner.setFileUrl('https://fixture.invalid/reader.pdf', 'reader.pdf', 'pdf', 900102));
-    await vi.waitFor(() => expect(loadPdfModule).toHaveBeenCalledTimes(1));
+    await act(async () => owner.setFileUrl(`https://fixture.invalid/${name}`, name, type, 900102));
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     const pending = JSON.stringify(renderer!.toJSON());
     expect(pending).toContain('Fixture directory');
     expect(pending).not.toContain('Loading workspace');
@@ -106,7 +113,7 @@ it('loads the PDF reader on selection and keeps the workspace visible while its 
   } finally {
     await act(async () => { finishDownload(); await vi.dynamicImportSettled(); });
   }
-  expect(renderer!.root.findByType('article').children).toEqual(['Fixture PDF']);
+  expect(renderer!.root.findByType('article').children).toEqual([content]);
   expect(renderer!.root.findByType('nav')).toBe(directory);
 });
 

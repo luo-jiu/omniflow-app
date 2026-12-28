@@ -95,7 +95,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
   const { t } = useI18n();
   const recentTitle = t('recent.title');
   const { user } = useAuth();
-  const libraryTitle = useLibraryTitle(libraryId);
+  const { title: libraryTitle, loading: titleLoading } = useLibraryTitle(libraryId);
   const displayName = user?.nickname || user?.username || t('shell.library.anonymous');
   const backendScope = API_CONFIG.BASE_URL;
   const agentOwnerScope = React.useMemo(
@@ -377,6 +377,7 @@ const LibraryDetailContent: React.FC<{ libraryId: number }> = ({ libraryId }) =>
             libraryId={libraryId}
             viewedNodeId={activeTab?.libraryId === libraryId ? activeTab.nodeId : null}
             libraryTitle={libraryTitle}
+            titleLoading={titleLoading}
             headerTarget={directoryHeaderTarget}
             revealSidePanel={revealSidePanel}
             sidePanelReady={!sidePanelCollapsed && !sidePanelMotion.pending}

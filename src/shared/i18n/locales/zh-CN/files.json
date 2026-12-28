@@ -97,6 +97,8 @@
   "files.feedback.menuActionFailed": "执行菜单失败",
   "files.tree.expandOrCollapse": "展开或折叠目录",
   "files.tree.librarySuffix": "（仓库）",
+  "files.tree.empty": "目录树为空，右键菜单可新建文件或文件夹",
+  "files.tree.loadFailed": "无法加载目录，请重试。",
   "files.feedback.rootPending": "目录根节点初始化中，请稍后重试",
   "files.feedback.archiveDownloadBlocked": "包含归档目录，请选择其中的单项下载",
   "files.feedback.downloaded": "下载完成：{name}",

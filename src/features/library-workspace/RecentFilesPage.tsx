@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ListGridSwitch } from '@/components/ui/list-grid-switch';
-import { useListGridMode } from '@/components/ui/use-list-grid-mode';
-import { useFileLabelGridSize, useFileLabelGridZoom } from '@/features/file-labels/hooks/useFileLabelGridSize';
+import { useFileLabelGridZoom } from '@/features/file-labels/hooks/useFileLabelGridSize';
 import { useFileListPreviews } from '@/features/file-labels/hooks/useFileListPreviews';
 import { FileResults } from '@/features/file-labels/components/FileResults';
 import type { FileLabelResult } from '@/features/file-labels/services/file-label-results.api';
@@ -11,6 +10,8 @@ import { useViewerFileLabelBadges } from '@/features/file-labels/hooks/useViewer
 import { useRecentFiles } from '@/features/file-viewer/hooks/useRecentFiles';
 import { isMediaDirectoryType } from '@/shared/file-viewer-types';
 import { useI18n } from '@/shared/i18n/react';
+import { recentFilesViewKey, useRecentFilesLayout } from './recent-files-layout';
+import { RecentFilesSkeleton } from './RecentFilesSkeleton';
 import { RecentCount, RecentFeedback, RecentFrame, RecentScroll } from './recent-files-page.styles';
 
 interface RecentFilesPageProps {
@@ -25,19 +26,19 @@ interface RecentFilesPageProps {
 }
 
 export default function RecentFilesPage(props: RecentFilesPageProps) {
-  const scope = JSON.stringify([props.backendScope, props.accountScope, props.libraryId]);
-  return <RecentFilesList key={scope} storageKey={`recent-files-view:${scope}`} {...props} />;
+  const scope = recentFilesViewKey(props.backendScope, props.accountScope, props.libraryId);
+  return <RecentFilesList key={scope} storageKey={scope} {...props} />;
 }
 
 function RecentFilesList({ libraryId, accountScope, backendScope, active, retainPreviews = active, onOpen, onReveal, renderToolbar, storageKey }:
   RecentFilesPageProps & { storageKey: string }) {
   const { t } = useI18n();
-  const { mode, changeView } = useListGridMode(storageKey, 'grid');
+  const { mode, changeView, gridSize } = useRecentFilesLayout(storageKey);
   const isGrid = mode === 'grid';
-  const gridSize = useFileLabelGridSize('omniflow:recent-grid-size:v1', 128);
   useFileLabelGridZoom(active && isGrid, gridSize.changeSize);
   const [revision, invalidate] = useReducer((value: number) => value + 1, 0);
   const { entries, loading, error, remove, refresh } = useRecentFiles(accountScope, backendScope, libraryId, active, invalidate);
+  const initialLoading = loading && entries.length === 0 && !error;
   const visits = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
   const pages = useMemo(() => createLabelPages(libraryId, 0, revision), [libraryId, revision]);
   const viewport = useRef<HTMLDivElement | null>(null);
@@ -90,12 +91,16 @@ function RecentFilesList({ libraryId, accountScope, backendScope, active, retain
         ref={setViewport} onPointerDown={selection.onPointerDown}
         onDragStart={isGrid ? event => event.preventDefault() : undefined}>
         {error && <RecentFeedback role="alert">{t('recent.readFailed')}<button type="button" onClick={refresh}>{t('common.retry')}</button></RecentFeedback>}
-        {entries.length === 0 && !error && <p className="recent-empty" role="status">{loading ? t('recent.loading') : t('recent.empty')}</p>}
-        <FileResults tree={tree} gridStyle={isGrid ? gridSize.style : undefined}
+        {initialLoading && <>
+          <p className="recent-loading" role="status">{t('recent.loading')}</p>
+          <RecentFilesSkeleton mode={mode} style={isGrid ? gridSize.style : undefined} />
+        </>}
+        {entries.length === 0 && !error && !loading && <p className="recent-empty" role="status">{t('recent.empty')}</p>}
+        {!initialLoading && <FileResults tree={tree} gridStyle={isGrid ? gridSize.style : undefined}
           previews={previews} getTime={({ node }) => visits.get(node.id)?.openedAt ?? Number.NaN} getTags={({ node }) => badgesByNode.get(node.id)}
           active={active} scope={storageKey + ':' + mode} libraryId={libraryId}
           onOpen={activate} onReveal={onReveal} revision={revision}
-          removal={{ kind: 'recent', eligible: targets => targets.filter(({ node }) => visits.has(node.id)), run: removeEntries }} />
+          removal={{ kind: 'recent', eligible: targets => targets.filter(({ node }) => visits.has(node.id)), run: removeEntries }} />}
       </RecentScroll>
       {removeFailed && <RecentFeedback role="alert">{t('recent.removeFailed')}</RecentFeedback>}
     </RecentFrame>

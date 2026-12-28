@@ -25,6 +25,8 @@ export const RecentCount = styled.span`
 
 export const RecentScroll = styled.div`
   ${fileResultsScrollStyles}
+  &:has(> [data-recent-skeleton]) { padding-inline: 0; }
+  .recent-loading { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   .recent-empty { margin: auto; font-size: 13px; color: var(--app-text-secondary); }
 `;
 

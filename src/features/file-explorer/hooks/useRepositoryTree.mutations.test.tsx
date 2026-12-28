@@ -1,11 +1,11 @@
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
-  children: vi.fn(), detail: vi.fn(), link: vi.fn(), subtitles: vi.fn(), account: 'user:7',
+  root: vi.fn(), children: vi.fn(), detail: vi.fn(), link: vi.fn(), subtitles: vi.fn(), account: 'user:7',
   write: vi.fn(), softDelete: vi.fn(), hardDelete: vi.fn(),
 }));
 vi.mock('../services/file.api', () => ({
-  getChildrenByNodeId: mocks.children, fetchNodeDetailById: mocks.detail, getFileLink: mocks.link, getLibraryRootNodeId: async () => 100,
+  getChildrenByNodeId: mocks.children, fetchNodeDetailById: mocks.detail, getFileLink: mocks.link, getLibraryRootNodeId: mocks.root,
   updateNodeFileContent: mocks.write, deleteNodeAndChildren: mocks.softDelete, hardDeleteNodeAndChildren: mocks.hardDelete,
 }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
@@ -27,10 +27,73 @@ import type { NodeRespDTO } from './use-repository-tree/types';
 
 let renderer: TestRenderer.ReactTestRenderer;
 let tree: ReturnType<typeof useRepositoryTree>;
-function Probe() { tree = useRepositoryTree(3); return null; }
+function Probe({ libraryId = 3 }) { tree = useRepositoryTree(libraryId); return null; }
 const event = { accountScope: 'user:7', backendScope: API_CONFIG.BASE_URL, libraryId: 3, affectedParentIds: [100] };
-beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() }); });
+beforeEach(() => {
+  mocks.root.mockResolvedValue(100);
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
+});
 afterEach(() => { act(() => renderer?.unmount()); clearAllRepositoryTreeSnapshots(); vi.resetAllMocks(); vi.unstubAllGlobals(); mocks.account = 'user:7'; });
+
+describe('directory root bootstrap', () => {
+  beforeEach(() => { vi.spyOn(runtimeLogger, 'warn').mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('keeps a stable placeholder through both reads, then displays the real empty result', async () => {
+    let resolveRoot!: (id: number) => void;
+    mocks.root.mockReturnValueOnce(new Promise<number>(resolve => { resolveRoot = resolve; }));
+    const pending = pendingChildren();
+    mocks.children.mockReturnValueOnce(pending.promise);
+    await act(async () => { renderer = TestRenderer.create(<Probe />); });
+    const empty = tree.currentTreeData;
+    expect(tree.rootLoadState).toBe('loading');
+    await act(async () => { resolveRoot(100); });
+    expect(tree.rootNodeId).toBe(100);
+    expect(tree.rootLoadState).toBe('loading');
+    expect(tree.currentTreeData).toBe(empty);
+    await act(async () => { pending.resolve([]); });
+    expect(tree.rootLoadState).toBe('ready');
+    expect(tree.currentTreeData).toEqual([]);
+  });
+
+  it('keeps cached rows visible during a failed background refresh', async () => {
+    const rows = mapChildrenToTreeNodes([node(9, 100, 'dir')]);
+    saveRepositoryTreeSnapshot(3, { selectedRepository: '3', rootNodeId: 100, expandedKeys: [], treesCache: { '3': rows } });
+    mocks.children.mockRejectedValueOnce(new Error('offline'));
+    act(() => { renderer = TestRenderer.create(<Probe />); });
+    expect(tree.rootLoadState).toBe('ready');
+    await act(async () => {});
+    expect(tree.rootLoadState).toBe('ready');
+    expect(tree.currentTreeData).toBe(rows);
+  });
+
+  it.each(['root', 'children'] as const)('retries a failed %s read without flashing an empty directory', async part => {
+    mocks[part].mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { renderer = TestRenderer.create(<Probe />); });
+    expect(tree.rootLoadState).toBe('failed');
+    const pending = pendingChildren();
+    mocks.children.mockReturnValueOnce(pending.promise);
+    await act(async () => { tree.retryRootLoad(); });
+    expect(tree.rootLoadState).toBe('loading');
+    await act(async () => { pending.resolve([node(9, 100, 'dir')]); });
+    expect(tree.rootLoadState).toBe('ready');
+    expect(tree.currentTreeData[0].id).toBe(9);
+  });
+
+  it('ignores a former library root failure while the next library is still loading', async () => {
+    let fail!: () => void;
+    mocks.root.mockReturnValueOnce(new Promise<number>((_resolve, reject) => { fail = () => reject(new Error('stale')); }));
+    const pending = pendingChildren();
+    mocks.children.mockReturnValueOnce(pending.promise);
+    await act(async () => { renderer = TestRenderer.create(<Probe />); });
+    await act(async () => { renderer.update(<Probe libraryId={4} />); });
+    await act(async () => { fail(); });
+    expect(tree.rootLoadState).toBe('loading');
+    expect(runtimeLogger.warn).not.toHaveBeenCalled();
+    await act(async () => { pending.resolve([]); });
+    expect(tree.rootLoadState).toBe('ready');
+  });
+});
 
 it('refreshes real parents immediately and ignores events for other owners', async () => {
   mocks.children.mockResolvedValue([]);

@@ -1,3 +1,4 @@
+import { DirectoryTitleSkeleton } from './components/directory-tree/DirectoryTreeSkeleton';
 import { DirectorySidebarWrapper } from './components/directory-tree/style';
 import DirectoryTree, { type DirectoryTreeHandle } from './components/directory-tree';
 import { DirectoryTreeToolbar } from './components/directory-tree/DirectoryTreeToolbar';
@@ -21,6 +22,7 @@ import type { PickFileDestination } from './hooks/useFileDestinationPicker';
 interface Props {
   libraryId: number;
   libraryTitle?: string;
+  titleLoading?: boolean;
   headerTarget?: HTMLElement | null;
   trailingSections?: React.ReactNode;
   onFileOpen?: (
@@ -97,6 +99,7 @@ function isNodeRespDTO(value: unknown): value is NodeRespDTO {
 const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
   libraryId,
   libraryTitle,
+  titleLoading,
   headerTarget,
   trailingSections,
   onFileOpen,
@@ -127,6 +130,8 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     rootNodeId,
     expandedKeys,
     currentTreeData,
+    rootLoadState,
+    retryRootLoad,
     handleExpand,
     handleDoubleClick,
     openNodePreviewById,
@@ -350,11 +355,14 @@ const DirectorySidebar = React.forwardRef<DirectorySidebarHandle, Props>(({
     <DirectorySidebarWrapper data-directory-selection-active={directorySelectionActive}>
       {searchFallback}
       <div className="sidebar-container" ref={treeRegionRef}>
+        {titleLoading && <DirectoryTitleSkeleton aria-hidden="true" />}
         <DirectoryTree
           treeRef={directoryTreeRef}
           viewedNodeId={viewedNodeId}
           renderToolbar={renderToolbar}
           treeData={currentTreeData}
+          rootLoadState={rootLoadState}
+          onRetryRoot={retryRootLoad}
           libraryTitle={libraryTitle}
           trailingSections={trailingSections}
           onOpenPluginCommand={onOpenPluginCommand}

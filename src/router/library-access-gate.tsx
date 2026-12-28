@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import styled from 'styled-components';
 import OutlineIcon from '@/components/ui/outline-icon';
@@ -40,14 +40,16 @@ const Gate = styled.main`
   .lock-actions { display: flex; justify-content: center; gap: 8px; }
 `;
 
-export function LibraryAccessGate({ children }: { children: ReactNode }) {
+type GateProps = { children: ReactNode; fallback?: ReactNode };
+
+export function LibraryAccessGate(props: GateProps) {
   const { id } = useParams();
   const { pathname } = useLocation();
   const { user } = useAuth();
-  return <LibraryGate key={`${user?.id}:${pathname}`} userId={user?.id} libraryId={Number(id)}>{children}</LibraryGate>;
+  return <LibraryGate key={`${user?.id}:${pathname}`} userId={user?.id} libraryId={Number(id)} {...props} />;
 }
 
-function LibraryGate({ children, libraryId, userId }: { children: ReactNode; libraryId: number; userId?: number }) {
+function LibraryGate({ children, fallback = null, libraryId, userId }: GateProps & { libraryId: number; userId?: number }) {
   const navigate = useNavigate();
   const { key } = useLocation();
   const navigationType = useNavigationType();
@@ -60,7 +62,8 @@ function LibraryGate({ children, libraryId, userId }: { children: ReactNode; lib
   const authorized = useRef(false);
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
+  // Consume a checked card before paint so a warm return never flashes a placeholder.
+  useLayoutEffect(() => {
     if (!Number.isSafeInteger(libraryId) || libraryId <= 0) {
       setView({ error: 'invalid' });
       return;
@@ -91,7 +94,7 @@ function LibraryGate({ children, libraryId, userId }: { children: ReactNode; lib
     if (checked) {
       authorized.current = true;
       setView({ access: checked });
-    } else refresh();
+    } else if (!authorized.current) refresh();
     return () => {
       generation.current += 1;
       unsubscribe?.();
@@ -126,7 +129,7 @@ function LibraryGate({ children, libraryId, userId }: { children: ReactNode; lib
   }
 
   if (view.access?.unlocked) return <>{children}</>;
-  if (!view.access && !view.error) return null;
+  if (!view.access && !view.error) return fallback;
 
   const locked = view.access?.accessLocked === true;
   const canUnlock = locked && view.access?.supported;

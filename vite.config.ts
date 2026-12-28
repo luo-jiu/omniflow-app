@@ -81,6 +81,8 @@ function resolveNetworkOrigins(mode: string): {
 const startDevDesktop: NonNullable<ElectronOptions['onstart']> = ({ startup }) =>
   startup(['.'], { env: { ...process.env, OMNIFLOW_DEV_BUILD_PID: String(process.pid) } })
 
+const rendererPages = { main: 'index.html', overlay: 'overlay.html' }
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
   const devOutput = command === 'serve' && !process.env.VITEST ? `.cache/electron-dev/${process.pid}` : undefined
@@ -100,6 +102,9 @@ export default defineConfig(({ mode, command }) => {
   );
   return {
   cacheDir: resolveViteCacheDir(),
+  // Workers referenced by new URL are outside the HTML scan. Discover their
+  // dependencies before the first spreadsheet thumbnail can trigger a full reload.
+  optimizeDeps: { entries: [...Object.values(rendererPages), 'src/**/*.worker.ts'] },
   plugins: [
     directoryMenuBitmaps(),
     {
@@ -171,8 +176,8 @@ export default defineConfig(({ mode, command }) => {
   build: {
     rollupOptions: {
       input: {
-        main: path.resolve(__dirname, 'index.html'),
-        overlay: path.resolve(__dirname, 'overlay.html'),
+        main: path.resolve(__dirname, rendererPages.main),
+        overlay: path.resolve(__dirname, rendererPages.overlay),
       },
     },
   },

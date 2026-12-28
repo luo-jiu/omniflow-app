@@ -35,6 +35,8 @@ export interface DirectoryTreeProps {
   libraryTitle?: string;
   trailingSections?: ReactNode;
   treeData: any[];
+  rootLoadState?: 'ready' | 'loading' | 'failed';
+  onRetryRoot?: () => void;
   expandedKeys: string[];
   onExpand: (keys: string[]) => void;
   onDoubleClick: (e: MouseEvent, node: any) => void;

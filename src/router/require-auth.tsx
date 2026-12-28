@@ -2,10 +2,10 @@ import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 
-export const RequireAuth: React.FC<{ children: JSX.Element }> = ({ children }) => {
+export const RequireAuth: React.FC<{ children: JSX.Element; fallback?: React.ReactNode }> = ({ children, fallback = null }) => {
   const { isLoggedIn, loading } = useAuth();
   if (loading) {
-    return null;
+    return fallback;
   }
   if (!isLoggedIn) {
     return <Navigate to="/login" replace />;

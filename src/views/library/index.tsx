@@ -331,6 +331,8 @@ const LibraryContent: React.FC = () => {
 
   const openLibrary = (library: Library) => {
     const entry = beginLibraryCardEntry(library.id, user?.id)
+    // Warm only the code while the card checks access. The route owns chunk recovery.
+    void import('./detail').catch(() => undefined)
     void withLibraryAccess(library, access => entry.navigate(access, () => navigate(`/libraries/${library.id}`)), true)
       .finally(entry.finish)
   }

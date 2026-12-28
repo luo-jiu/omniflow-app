@@ -1,5 +1,6 @@
 import type { RouteObject } from 'react-router-dom'
-import { lazy, type ComponentType } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
+import { LibraryEntrySkeleton, LoadingLibraryDetail } from '@/views/library/detail/LibraryEntrySkeleton'
 import { RequireAuth, RootRedirect } from './require-auth'
 import { LibraryAccessGate } from './library-access-gate'
 import { LegacyTransferRedirect } from './legacy-transfer-redirect'
@@ -35,7 +36,8 @@ function lazyWithChunkRecovery<T extends { default: ComponentType<any> }>(loader
 
 // 懒加载
 const Libraries = lazyWithChunkRecovery(() => import('@/views/library'))
-const LibraryDetail = lazyWithChunkRecovery(() => import('@/views/library/detail')) // 仓库选择页
+const LibraryDetail = lazyWithChunkRecovery(() => import('@/views/library/detail'))
+const enteringLibrary = <LibraryEntrySkeleton />
 const Settings = lazyWithChunkRecovery(() => import('@/views/settings'))
 const TagManagement = lazyWithChunkRecovery(() => import('@/views/tag-management'))
 const BrowserFileMappings = lazyWithChunkRecovery(() => import('@/views/browser-file-mappings'))
@@ -61,8 +63,10 @@ const routes: RouteObject[] = [
   {
     path: '/libraries/:id',
     element: (
-      <RequireAuth>
-        <LibraryAccessGate><LibraryDetail /></LibraryAccessGate>
+      <RequireAuth fallback={enteringLibrary}>
+        <LibraryAccessGate fallback={enteringLibrary}>
+          <Suspense fallback={<LoadingLibraryDetail />}><LibraryDetail /></Suspense>
+        </LibraryAccessGate>
       </RequireAuth>
     )
   },

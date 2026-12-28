@@ -450,6 +450,24 @@ it('keeps list actions in the context menu and omits downloads for whole comic a
   }
 });
 
+it.each(['grid', 'list'] as const)('shows a %s skeleton only until the first result is available', mode => {
+  mockPreferences(mode);
+  const snapshot = { entries: [], loading: true, error: null, remove: vi.fn(), refresh: vi.fn() };
+  const render = () => <RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />;
+  vi.mocked(useRecentFiles).mockReturnValue(snapshot);
+  act(() => { view = TestRenderer.create(render()); });
+  const skeletons = () => view.root.findAll(node => node.type === 'div' && node.props['data-recent-skeleton'] === mode);
+  expect(skeletons()).toHaveLength(1);
+  expect(skeletons()[0].props['aria-hidden']).toBe('true');
+  expect(view.root.findByType('p').props.role).toBe('status');
+  expect(view.root.findAllByType('li')).toHaveLength(0);
+  vi.mocked(useRecentFiles).mockReturnValue({ ...snapshot, entries: [entry] });
+  act(() => view.update(render()));
+  expect(skeletons()).toHaveLength(0);
+  expect(view.root.findAllByType('p')).toHaveLength(0);
+  expect(view.root.findAllByType('li')).toHaveLength(1);
+});
+
 it('keeps loading, empty and retry states distinct', () => {
   const snapshot = { entries: [], loading: true, error: null, remove: vi.fn(), refresh: vi.fn() };
   const render = () => <RecentFilesPage active libraryId={3} backendScope="local" accountScope="test" onOpen={vi.fn()} />;

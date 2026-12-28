@@ -50,6 +50,8 @@ const PENDING_APPEND_RETRY_INTERVAL_MS = 420;
 const PENDING_APPEND_MAX_RETRY = 40;
 const PENDING_APPEND_MAX_AGE_MS = 2 * 60 * 1000;
 const TREE_LEVEL_READ_CONCURRENCY = 4;
+// Selection changes propagate to the workspace whenever the tree reference changes.
+const EMPTY_TREE: Node[] = [];
 
 interface PendingTreeExpand {
   repositoryId: string;
@@ -137,6 +139,7 @@ export function useRepositoryTree(
   const [expandedKeys, setExpandedKeys] = useState<string[]>(cachedSnapshot?.expandedKeys || []);
   const [expandingTreeLevel, setExpandingTreeLevel] = useState(false);
   const [treesCache, setTreesCache] = useState<Record<string, Node[]>>(cachedSnapshot?.treesCache || {});
+  const [failedRootOwner, setFailedRootOwner] = useState<{ key: string }>();
 
   // ref 追踪状态
   const loadingNodes = useRef(new Map<string, Promise<void>>());
@@ -427,11 +430,14 @@ export function useRepositoryTree(
     cancelTreeExpansions();
     setSelectedRepository(id);
     if (options?.resetExpanded ?? true) {
-      setExpandedKeys([]);
+      setExpandedKeys(current => current.length ? [] : current);
       expandedKeysRef.current = [];
     }
 
     const repoLibraryId = Number(id);
+    // A superseded mount (including StrictMode replay) must not start a second root request.
+    await Promise.resolve();
+    if (!isCurrent()) return;
     const nextRootNodeId = await resolveLibraryRootNodeId(repoLibraryId);
     if (!isCurrent()) return;
     setRootNodeId(nextRootNodeId);
@@ -445,7 +451,7 @@ export function useRepositoryTree(
 
   // 快照保存：切走页面后可恢复
   useEffect(() => {
-    if (isDisposingLibraryWorkspace(libraryId)) {
+    if (selectedRepository !== String(libraryId) || !treesCache[selectedRepository] || isDisposingLibraryWorkspace(libraryId)) {
       return;
     }
     saveRepositoryTreeSnapshot(libraryId, {
@@ -456,8 +462,11 @@ export function useRepositoryTree(
     });
   }, [libraryId, selectedRepository, rootNodeId, expandedKeys, treesCache]);
 
-  // 当前树数据（保持引用稳定）
-  const currentTreeData = treesCache[selectedRepository] || [];
+  // 首层尚未返回时没有缓存项。成功读取空目录后缓存的是 []，刷新期间继续展示它。
+  const rootRows = treesCache[defaultRepositoryId];
+  const currentTreeData = rootRows ?? EMPTY_TREE;
+  const rootLoadState: 'ready' | 'loading' | 'failed' = rootRows ? 'ready'
+    : failedRootOwner === refreshOwnerRef.current ? 'failed' : 'loading';
 
   // 脏标记重建：保留展开状态，按可见展开分支重拉数据，避免“恢复后整树折叠”
   const rebuildTreeByExpandedState = useCallback(async (
@@ -510,13 +519,14 @@ export function useRepositoryTree(
   }, [updateNodeChildren]);
 
   // 初次加载目录树（支持缓存恢复）
-  useEffect(() => {
+  const bootstrapTree = useCallback(() => {
     const repoId = String(libraryId);
     const hasSnapshot = hasRepositoryTreeSnapshot(libraryId);
     const shouldRebuildTree = isRepositoryTreeSnapshotDirty(libraryId);
+    const owner = refreshOwnerRef.current;
+    setFailedRootOwner(undefined);
 
     const bootstrap = async () => {
-      const owner = refreshOwnerRef.current;
       const selectionPromise = selectRepository(repoId, { resetExpanded: !hasSnapshot });
       const selection = repositorySelectionSequence.current;
       const expansionEpoch = treeExpansionEpoch.current;
@@ -550,10 +560,18 @@ export function useRepositoryTree(
       }
     };
 
-    const pending = bootstrap().catch(error => runtimeLogger.warn('目录树初始化失败:', error));
+    const pending = bootstrap().catch(error => {
+      if (bootstrapRead.current !== pending || refreshOwnerRef.current !== owner) return;
+      runtimeLogger.warn('目录树初始化失败:', error);
+      if (!treesCacheRef.current[repoId]) setFailedRootOwner(owner);
+    });
     bootstrapRead.current = pending;
-    return () => { if (bootstrapRead.current === pending) bootstrapRead.current = undefined; };
   }, [libraryId, rebuildTreeByExpandedState, resolveLibraryRootNodeId, selectRepository]);
+
+  useEffect(() => {
+    bootstrapTree();
+    return () => { bootstrapRead.current = undefined; };
+  }, [bootstrapTree]);
 
   // 更新节点名称
   const updateNodeName = useCallback((nodeKey: string, payload: { name: string; ext?: string }) => {
@@ -1436,6 +1454,8 @@ export function useRepositoryTree(
     expandedKeys,
     expandingTreeLevel,
     currentTreeData,
+    rootLoadState,
+    retryRootLoad: bootstrapTree,
     selectRepository,
     handleExpand,
     handleDoubleClick,

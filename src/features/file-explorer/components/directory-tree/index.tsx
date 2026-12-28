@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Tree, Toast } from '@douyinfe/semi-ui';
 import { IconChevronRightStroked } from '@douyinfe/semi-icons';
+import { ThemeButton } from '@/components/ui/theme-foundation';
 import { useLibraryWorkspaceControls } from '@/contexts/library-workspace-controls.context';
 import { AppearanceViewContext } from '@/features/appearance/appearance.context';
 import { useFileViewer } from '@/hooks/useFileViewer';
@@ -17,6 +18,7 @@ import { useNodePropertiesOverlay } from '../../hooks/useNodePropertiesOverlay';
 import type { Node as RepositoryNode } from '../../hooks/use-repository-tree/types';
 import { containTreeExpandDoubleClick } from '../../utils/tree-expand-behavior';
 import { createDirectoryTreeLabel } from './DirectoryTreeLabel';
+import { DirectoryTreeSkeleton } from './DirectoryTreeSkeleton';
 import { ExpandedDirectoryKeysContext } from './directory-icon.context';
 import { DirectorySectionBody, DirectorySectionHeading } from './DirectorySection';
 import { DirectoryTreeProperties } from './style';
@@ -46,6 +48,21 @@ export type { DirectoryTreeHandle, TabContextMenuRequest } from './types';
 
 const EMPTY_TREE_ICON = <></>;
 
+function DirectoryRootPlaceholder({ rootLoadState, onRetryRoot }: Pick<DirectoryTreeProps, 'rootLoadState' | 'onRetryRoot'>) {
+  const { t } = useI18n();
+  if (rootLoadState === 'loading') return <DirectoryTreeSkeleton />;
+  return (
+    <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--semi-color-text-2)', fontSize: '14px' }}>
+      {rootLoadState === 'failed' ? (
+        <div role="alert">
+          <div>{t('files.tree.loadFailed')}</div>
+          <ThemeButton style={{ marginTop: 8 }} onClick={onRetryRoot}>{t('common.retry')}</ThemeButton>
+        </div>
+      ) : t('files.tree.empty')}
+    </div>
+  );
+}
+
 export default function DirectoryTree({
   treeRef,
   viewedNodeId,
@@ -53,6 +70,8 @@ export default function DirectoryTree({
   libraryTitle,
   trailingSections,
   treeData,
+  rootLoadState,
+  onRetryRoot,
   expandedKeys,
   onExpand,
   onDoubleClick,
@@ -318,14 +337,7 @@ export default function DirectoryTree({
         onDropCapture={handleTreeContainerExternalDropCapture}
       >
         {treeData.length === 0 ? (
-          <div style={{
-            padding: '40px 20px',
-            textAlign: 'center',
-            color: 'var(--semi-color-text-2)',
-            fontSize: '14px'
-          }}>
-            目录树为空，右键菜单可新建文件或文件夹
-          </div>
+          <DirectoryRootPlaceholder rootLoadState={rootLoadState} onRetryRoot={onRetryRoot} />
         ) : (
           <ExpandedDirectoryKeysContext.Provider value={expandedDirectoryKeys}>
             <Tree

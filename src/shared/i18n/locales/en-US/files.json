@@ -97,6 +97,8 @@
   "files.feedback.menuActionFailed": "Couldn't complete the menu action.",
   "files.tree.expandOrCollapse": "Expand or collapse folder",
   "files.tree.librarySuffix": " (Library)",
+  "files.tree.empty": "The folder tree is empty. Right-click to create a file or folder.",
+  "files.tree.loadFailed": "Couldn't load folders. Try again.",
   "files.feedback.rootPending": "The root folder is loading. Try again shortly.",
   "files.feedback.archiveDownloadBlocked": "This selection includes an archive. Select individual items to download.",
   "files.feedback.downloaded": "Finished downloading {name}",

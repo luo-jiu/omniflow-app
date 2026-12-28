@@ -38,6 +38,61 @@ afterEach(() => {
 });
 
 describe('recent library files', () => {
+  it('skips requests for a load superseded in the same turn', async () => {
+    await recordRecentFileOpen(scope, 12);
+    await show();
+    query.mockClear();
+    await act(async () => { model.refresh(); model.refresh(); });
+    expect(query.mock.calls).toEqual([[3, 12]]);
+    expect(model.entries.map(row => row.id)).toEqual([12]);
+  });
+
+  it('fills each available slot and paints out-of-order results in visit order once per frame', async () => {
+    for (let id = 1; id <= 7; id++) await recordRecentFileOpen(scope, id);
+    let frame!: FrameRequestCallback;
+    const requestFrame = vi.fn((callback: FrameRequestCallback) => { frame = callback; return 1; });
+    vi.stubGlobal('requestAnimationFrame', requestFrame);
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const finish = new Map<number, () => void>();
+    query.mockImplementation((libraryId, id) => new Promise(resolve => {
+      finish.set(id, () => resolve({ libraryId, id, parentId: 99, name: String(id), type: 'file' }));
+    }));
+    await show();
+    expect([...finish.keys()]).toEqual([7, 6, 5, 4]);
+    expect(model.loading).toBe(true);
+    await act(async () => { finish.get(4)!(); finish.get(6)!(); });
+    expect([...finish.keys()]).toEqual([7, 6, 5, 4, 3, 2]);
+    expect(requestFrame).toHaveBeenCalledOnce();
+    act(() => frame(0));
+    expect(model.entries.map(row => row.id)).toEqual([6, 4]);
+    await act(async () => { finish.get(3)!(); });
+    await act(async () => { finish.get(1)!(); finish.get(2)!(); finish.get(5)!(); });
+    act(() => frame(16));
+    expect(model.entries.map(row => row.id)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(model.loading).toBe(true);
+    await act(async () => { finish.get(7)!(); });
+    expect(model.entries.map(row => row.id)).toEqual([7, 6, 5, 4, 3, 2, 1]);
+    expect(model.loading).toBe(false);
+  });
+
+  it('counts outstanding reads on refresh and ignores obsolete missing-node replies', async () => {
+    const finish: Array<() => void> = [];
+    for (let id = 1; id <= 4; id++) {
+      await recordRecentFileOpen(scope, id);
+      query.mockImplementationOnce(() => new Promise(resolve => { finish.push(() => resolve(null)); }));
+    }
+    await show();
+    await act(async () => { model.refresh(); });
+    expect(query).toHaveBeenCalledTimes(4);
+    await act(async () => { finish[0](); });
+    expect(model.entries.map(row => row.id)).toEqual([4, 3, 2, 1]);
+    expect(model.loading).toBe(false);
+    await act(async () => { finish.slice(1).forEach(done => done()); });
+    expect(query).toHaveBeenCalledTimes(8);
+    expect(readRecentFileVisits(scope)).toHaveLength(4);
+    expect(model.entries).toHaveLength(4);
+  });
+
   it('keeps the same rows while hidden and reconciles changes only on return', async () => {
     await recordRecentFileOpen(scope, 12);
     await show();
@@ -94,7 +149,21 @@ describe('recent library files', () => {
     query.mockRejectedValue(new Error('服务暂不可用'));
     await act(async () => { model.refresh(); });
     expect(model.error).toBe('服务暂不可用');
+    expect(model.entries.map(row => [row.name, row.path])).toEqual([['moved', '/new/moved']]);
     expect(readRecentFileVisits(scope)).toHaveLength(1);
+  });
+
+  it('preserves rows when the visit store temporarily fails during refresh', async () => {
+    await recordRecentFileOpen(scope, 12);
+    await show();
+    const previous = model.entries;
+    vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => { throw new Error('storage'); });
+    await act(async () => { model.refresh(); });
+    expect(model.error).toBe('storage');
+    expect(model.entries).toBe(previous);
+    await act(async () => { model.refresh(); });
+    expect(model.error).toBeNull();
+    expect(model.entries.map(row => row.id)).toEqual([12]);
   });
 
   it('consumes visits from a peer window and drops its pending metadata on a switch to another library', async () => {

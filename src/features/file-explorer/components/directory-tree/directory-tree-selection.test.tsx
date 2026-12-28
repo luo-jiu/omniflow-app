@@ -114,6 +114,21 @@ afterEach(() => {
   expect(frames.size).toBe(0);
 });
 
+it('keeps sidebar sections visible and separates loading, retry and empty states', () => {
+  const onRetryRoot = vi.fn();
+  const props = { treeData: [], onRetryRoot, trailingSections: <div id="recent" /> };
+  mount({ ...props, rootLoadState: 'loading' });
+  const recent = view.root.findByProps({ id: 'recent' });
+  expect(view.root.findByProps({ role: 'status' }).props['aria-busy']).toBe('true');
+  expect(JSON.stringify(view.toJSON())).not.toContain('目录树为空');
+  act(() => view.update(render({ ...props, rootLoadState: 'failed' })));
+  act(() => view.root.findByProps({ role: 'alert' }).findByType('button').props.onClick());
+  expect(onRetryRoot).toHaveBeenCalledOnce();
+  act(() => view.update(render({ ...props, rootLoadState: 'ready' })));
+  expect(view.root.findByProps({ id: 'recent' })).toBe(recent);
+  expect(JSON.stringify(view.toJSON())).toContain('目录树为空');
+});
+
 it('uses current visible order and the original anchor for batched toggle and Shift clicks', () => {
   mount();
   act(() => {

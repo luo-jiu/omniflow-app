@@ -14,17 +14,7 @@ import { MAX_WORKBOOK_BYTES } from '../../services/read-spreadsheet';
 import { detachLocalPreview, openLocalPreview } from '../../services/local-preview-media';
 import { LocalTextPages } from './LocalTextPages';
 import { LocalAudioPreview } from './LocalAudioPreview';
-import ImageViewer from "../image-viewer";
-import VideoViewer from "../video-viewer";
-import ComicViewer from "../comic-viewer";
-import GalleryViewer from "../gallery-viewer";
 import { lazyWorkspaceView } from '@/features/library-workspace/lazy-workspace-view';
-import AsmrViewer from "../asmr-viewer";
-import AsmrArchiveViewer from "../../../archive-viewer/components/asmr-archive-viewer";
-import ComicArchiveViewer from "../../../archive-viewer/components/comic-archive-viewer";
-import GalleryArchiveViewer from "../../../archive-viewer/components/gallery-archive-viewer";
-import VideoArchiveViewer from "../../../archive-viewer/components/video-archive-viewer";
-import UnifiedAudioViewer from "../../../audio-viewer/components/unified-audio-viewer";
 import styled from 'styled-components';
 import FloatingViewerDock from '@/components/ui/floating-viewer-dock';
 import ViewerOptionsButton from '../ViewerOptionsButton';
@@ -32,6 +22,18 @@ import ViewerOptionsDialog from '../ViewerOptionsDialog';
 import { CsvViewModeContext, ViewerOptionsContext } from '../viewer-options.context';
 import { CsvViewModes } from '../CsvViewModes';
 import type { FileDispatcherProps } from '../../contributions/viewer.types';
+
+// Register the dispatcher eagerly, but load only the selected viewer inside its pane.
+const ImageViewer = lazyWorkspaceView(() => import('../image-viewer'));
+const VideoViewer = lazyWorkspaceView(() => import('../video-viewer'));
+const ComicViewer = lazyWorkspaceView(() => import('../comic-viewer'));
+const GalleryViewer = lazyWorkspaceView(() => import('../gallery-viewer'));
+const AsmrViewer = lazyWorkspaceView(() => import('../asmr-viewer'));
+const AsmrArchiveViewer = lazyWorkspaceView(() => import('../../../archive-viewer/components/asmr-archive-viewer'));
+const ComicArchiveViewer = lazyWorkspaceView(() => import('../../../archive-viewer/components/comic-archive-viewer'));
+const GalleryArchiveViewer = lazyWorkspaceView(() => import('../../../archive-viewer/components/gallery-archive-viewer'));
+const VideoArchiveViewer = lazyWorkspaceView(() => import('../../../archive-viewer/components/video-archive-viewer'));
+const UnifiedAudioViewer = lazyWorkspaceView(() => import('../../../audio-viewer/components/unified-audio-viewer'));
 const PdfViewer = lazyWorkspaceView(() => import('../pdf-viewer'));
 const SpreadsheetViewer = lazyWorkspaceView(() => import('../spreadsheet-viewer'));
 // Keep the editor surface and header fade in place before the lazy editor mounts.
@@ -74,6 +76,7 @@ const DispatcherWrapper = styled.div`
     text-align: center;
     
     .filename {
+      user-select: none;
       color: var(--semi-color-text-2);
       font-size: 14px;
     }
