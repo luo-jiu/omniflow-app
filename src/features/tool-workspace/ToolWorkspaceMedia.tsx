@@ -40,6 +40,7 @@ import { libraryInputs, type MediaProcessingQueue } from './media-processing-que
 import { CapturedMediaSelectionList, type MediaProcessingTableRow } from './CapturedMediaSelectionList';
 import HlsPlaylistWorkspace from './HlsPlaylistWorkspace';
 import MpdPlaylistWorkspace from './MpdPlaylistWorkspace';
+import VideoSubtitleTool from './VideoSubtitleTool';
 import ToolWorkspaceSaveTarget, { MediaDestinationPicker } from './ToolWorkspaceSaveTarget';
 import type {
   HlsWorkspaceSelection,
@@ -457,6 +458,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
     ['resources', t('media.capture.direct')],
     ['hls-download', t('media.capture.hlsMode')],
     ['mpd-download', t('media.capture.mpdMode')],
+    ['subtitles', t('media.subtitles.tab')],
   ] as const;
 
   return (
@@ -469,7 +471,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
           <FfmpegStatus onAvailabilityChange={setFfmpegReady} />
         </div>
       </CaptureHeader>
-      <CaptureSetup>
+      {activeMode !== 'subtitles' && <CaptureSetup>
         <ToolWorkspaceSaveTarget
           embedded
           label={t('media.capture.saveLocation')}
@@ -482,7 +484,7 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
           savePathDisplay={savePathDisplay}
           storage={storage}
         />
-      </CaptureSetup>
+      </CaptureSetup>}
       <CaptureBody
         onDragOver={activeMode === 'resources' ? event => {
           if (!isLibraryTreeDrag(event.dataTransfer, libraryId)) return;
@@ -544,6 +546,8 @@ const ToolWorkspaceMedia: React.FC<MediaProcessingToolProps> = ({
             </>} />
           </>
         ) : null}
+        <VideoSubtitleTool key={`subtitles-${libraryId}`} active={activeMode === 'subtitles'} libraryId={libraryId}
+          selected={inputs.length === 1 && inputs[0].source === 'library' ? inputs[0] : undefined} />
         <MpdPlaylistWorkspace key={`mpd-${libraryId}`} requests={mpdRequests} activeKey={activeMpdKey} onSelect={onSelectMpd} onRemove={onRemoveMpd}
           visible={activeMode === 'mpd-download'} destination={destination} loadingDestination={loadingDestination}
           createOutputTargetSnapshot={snapshotMpdTarget} externalTools={externalToolOptions} onExternalTool={dispatchResourceToExternalTool} />

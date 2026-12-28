@@ -12,11 +12,20 @@ import {
   MIN_SUBTITLE_BOTTOM_OFFSET,
   MIN_SUBTITLE_FONT_SIZE,
 } from '@/features/file-viewer/timed-text/useTimedText';
+import type { useVideoSubtitles } from './use-video-subtitles';
+
+// Semi applies the measured trigger width as min-width only. Let that set the
+// menu width even for long unbroken filenames, and scroll within short windows.
+const subtitleMenu = {
+  position: 'bottomRight',
+  dropdownStyle: { width: 'min-content', maxHeight: 'min(280px, 36dvh)' },
+} as const;
 
 interface VideoSubtitlePanelProps {
   activeSubtitleCue: TimedTextCue | null;
   clearSubtitle: () => void;
   commitSubtitleAppearance: () => void;
+  embeddedPanel: ReturnType<typeof useVideoSubtitles>['embeddedPanel'];
   librarySubtitleSources: FileViewerSubtitleSource[];
   loadLibrarySubtitle: (source: FileViewerSubtitleSource) => void;
   loadedSubtitleSourceId: string | null;
@@ -36,6 +45,7 @@ const VideoSubtitlePanel: React.FC<VideoSubtitlePanelProps> = ({
   activeSubtitleCue,
   clearSubtitle,
   commitSubtitleAppearance,
+  embeddedPanel,
   librarySubtitleSources,
   loadLibrarySubtitle,
   loadedSubtitleSourceId,
@@ -51,43 +61,73 @@ const VideoSubtitlePanel: React.FC<VideoSubtitlePanelProps> = ({
   subtitleFontSize,
 }) => {
   const { t } = useI18n();
-  const hasCues = subtitleCues.length > 0;
+  const { options: embeddedOptions, loading, pending, selectEmbedded, selectExternal } = embeddedPanel;
+  const hasTrack = subtitleCues.length > 0 || !!loadedSubtitleSourceId;
   const localFileSelected = Boolean(subtitleFileName && !loadedSubtitleSourceId);
-  const options = React.useMemo(() => {
+  const externalOptions = React.useMemo(() => {
     const tracks = librarySubtitleSources.map(source => ({ value: source.id, label: source.fileName }));
     if (localFileSelected) tracks.unshift({ value: 'local', label: subtitleFileName });
     return tracks;
   }, [librarySubtitleSources, localFileSelected, subtitleFileName]);
+  const selected = pending ?? (localFileSelected ? 'local' : loadedSubtitleSourceId);
+  const hasEmbedded = embeddedOptions.some(track => !track.disabled);
+  const embedded = selected ? selected.startsWith('embedded:') : hasEmbedded && !externalOptions.length;
+  const options = embedded ? embeddedOptions : externalOptions;
+  const status = pending ? t('viewer.video.loadingSubtitle') : loading ? t('viewer.video.scanningSubtitles')
+    : embeddedPanel.error ? t('viewer.video.subtitleProbeFailed')
+    : embeddedOptions.length && !hasEmbedded ? t('viewer.video.unsupportedSubtitles') : null;
+  const cueCount = t(embedded ? 'viewer.video.windowCueCount' : 'viewer.video.cueCount', { count: subtitleCues.length });
 
   return (
     <section className="subtitle-settings" aria-label={t('viewer.video.subtitles')}>
       <div className="subtitle-heading">
         <h2>{t('viewer.video.subtitles')}</h2>
         <Switch size="small" aria-label={t('viewer.video.showSubtitles')}
-          checked={subtitleEnabled} disabled={!hasCues} onChange={setSubtitleEnabled} />
+          checked={subtitleEnabled} disabled={!hasTrack || !!pending} onChange={setSubtitleEnabled} />
       </div>
+      {!!embeddedOptions.length && (
+        <CompactSelect
+          {...subtitleMenu}
+          aria-label={t('viewer.video.subtitleSource')}
+          value={embedded ? 'embedded' : 'external'}
+          optionList={[
+            { value: 'embedded', label: t('viewer.video.embeddedSubtitles'), disabled: !hasEmbedded },
+            { value: 'external', label: t('viewer.video.externalSubtitles') },
+          ]}
+          onChange={value => {
+            if (value === 'embedded') void selectEmbedded();
+            else if (value === 'external') selectExternal();
+          }}
+        />
+      )}
+      <CompactSelect
+        {...subtitleMenu}
+        aria-label={t(embedded ? 'viewer.video.embeddedTrack' : 'viewer.video.subtitleTrack')}
+        placeholder={t('viewer.video.noSubtitle')}
+        disabled={!options.length}
+        filter={options.length > 8}
+        optionList={options}
+        value={options.some(item => item.value === selected) ? selected ?? '' : ''}
+        onChange={value => {
+          if (embedded && typeof value === 'string') void selectEmbedded(value);
+          else {
+            const source = librarySubtitleSources.find(item => item.id === value);
+            if (source) loadLibrarySubtitle(source);
+          }
+        }}
+      />
       <div className="subtitle-actions">
         <Button icon={<OutlineIcon variant="rounded" name="upload" inheritColor />} onClick={openSubtitlePicker}>
           {t('viewer.video.loadSubtitles')}
         </Button>
         <Button icon={<OutlineIcon variant="rounded" name="broom" inheritColor />}
-          disabled={!hasCues && !subtitleError} onClick={clearSubtitle}>
+          disabled={!hasTrack && !subtitleError && !pending} onClick={clearSubtitle}>
           {t('viewer.video.clearSubtitles')}
         </Button>
       </div>
-      <CompactSelect
-        aria-label={t('viewer.video.subtitleTrack')}
-        placeholder={t('viewer.video.noSubtitle')}
-        disabled={!options.length}
-        optionList={options}
-        value={localFileSelected ? 'local' : loadedSubtitleSourceId ?? ''}
-        onChange={value => {
-          const source = librarySubtitleSources.find(item => item.id === value);
-          if (source) loadLibrarySubtitle(source);
-        }}
-      />
+      {status && !subtitleError && <div role="status" className="subtitle-status">{status}</div>}
       {subtitleError && <div role="alert" className="subtitle-error">{subtitleError}</div>}
-      {hasCues && (
+      {hasTrack && (
         <>
           <div className="subtitle-adjustments" onPointerUp={commitSubtitleAppearance}
             onKeyUp={commitSubtitleAppearance} onBlur={commitSubtitleAppearance}>
@@ -107,10 +147,7 @@ const VideoSubtitlePanel: React.FC<VideoSubtitlePanelProps> = ({
             </label>
           </div>
           <div className="subtitle-preview">
-            <span className="subtitle-cue-count" title={t('viewer.video.cueCount', { count: subtitleCues.length })}
-              aria-label={t('viewer.video.cueCount', { count: subtitleCues.length })}>
-              {subtitleCues.length}
-            </span>
+            <span className="subtitle-cue-count">{cueCount}</span>
             <div className="subtitle-preview-lines">{activeSubtitleCue?.lines.join('\n')}</div>
           </div>
         </>

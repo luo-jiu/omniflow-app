@@ -11,6 +11,8 @@ const LEGACY_VIEWER_STATE = '__omniflow_viewer_state_v1';
 type JsonObject = Record<string, unknown>;
 export interface VideoSubtitlePreferencePatch {
   sourceNodeId?: number | null;
+  embeddedTrackIndex?: number | null;
+  enabled?: boolean;
   fontSize?: number;
   bottomOffset?: number;
 }
@@ -67,6 +69,7 @@ export function mergeVideoStateChange(raw: string | null | undefined, change: Vi
     if (change.removeSourceIf !== undefined && subtitles.sourceNodeId !== change.removeSourceIf) return;
     Object.assign(subtitles, change.subtitles);
     if (subtitles.sourceNodeId === null) delete subtitles.sourceNodeId;
+    if (subtitles.embeddedTrackIndex === null) delete subtitles.embeddedTrackIndex;
     if (Object.keys(subtitles).length) video.subtitles = subtitles;
     else delete video.subtitles;
   }

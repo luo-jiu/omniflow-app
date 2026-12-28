@@ -18,6 +18,10 @@ describe('Video viewer session snapshot', () => {
     expect(parseVideoViewerSessionSnapshot(validSnapshot)).toEqual(validSnapshot);
   });
 
+  it('keeps a zero bottom offset when restoring the video tab', () => {
+    expect(parseVideoViewerSessionSnapshot({ ...validSnapshot, subtitleBottomOffset: 0 })?.subtitleBottomOffset).toBe(0);
+  });
+
   it('rejects incomplete or non-finite payloads', () => {
     expect(parseVideoViewerSessionSnapshot({ currentTime: 3 })).toBeNull();
     expect(parseVideoViewerSessionSnapshot({ ...validSnapshot, playbackRate: Number.NaN })).toBeNull();

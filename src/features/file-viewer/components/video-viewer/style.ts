@@ -3,7 +3,6 @@ import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { AUDIO_DOCK_RADIUS } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress-geometry';
 import {
   focusVisibleStyles,
-  surfaceStyles,
   textToneStyles,
 } from '@/components/ui/theme-foundation-styles';
 
@@ -13,6 +12,7 @@ export const VideoViewerWrapper = styled.div`
   --video-font-control: 12px;
   --video-font-title: 14px;
 
+  container: video-viewer / inline-size;
   width: 100%;
   height: 100%;
   background: var(--workspace-canvas, var(--semi-color-bg-0));
@@ -20,18 +20,28 @@ export const VideoViewerWrapper = styled.div`
   overflow: hidden;
 
   .viewer-layout {
+    --edge: 0px;
+    --console-width: clamp(240px, 26cqw, 268px);
     width: 100%;
     height: 100%;
+    box-sizing: border-box;
     display: flex;
     min-width: 0;
     min-height: 0;
     position: relative;
-    border-top: 6px solid transparent;
+    padding: 6px var(--edge) var(--edge);
     overflow: clip;
+  }
+
+  body[data-shell='omniflow.immersive'] & .viewer-layout {
+    --edge: 6px;
+    --player-corner: 14px;
   }
 
   .viewer-main {
     flex: 1;
+    /* Keep the floating dock under the drawer when a narrow split cannot reserve space. */
+    isolation: isolate;
     min-height: 0;
     display: flex;
     overflow: hidden;
@@ -41,7 +51,7 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .viewer-main.console-open {
-    padding-right: 260px;
+    padding-right: calc(var(--console-width) + var(--edge));
   }
 
   .subtitle-file-input {
@@ -60,19 +70,23 @@ export const VideoViewerWrapper = styled.div`
 
   .video-shell {
     --video-canvas: var(--workspace-canvas, #000);
-    container: video-stage / inline-size;
+    container: video-stage / size;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
     width: 100%;
     height: 100%;
-    border-radius: 0;
+    border-radius: var(--player-corner, 0px);
     border: 0;
     overflow: hidden;
     position: relative;
-    background: var(--video-canvas);
+    /* Dim the workspace only in the exposed letterbox. Never filter the picture. */
+    background: color-mix(in srgb, black 78%, var(--video-canvas));
     box-shadow: none;
   }
 
   .video-shell:fullscreen {
     --video-canvas: #000;
+    border-radius: 0;
   }
 
   .video-shell:fullscreen::backdrop {
@@ -84,35 +98,49 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .subtitle-overlay {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
+    /* Mirror object-fit: contain, including during the drawer transition. */
+    --picture-height: min(100cqh, 100cqw / var(--picture-ratio, 1));
+    --caption-bottom: calc((100cqh + var(--picture-height)) / 2 - min(var(--subtitle-offset), var(--picture-height) * 0.3));
+    grid-area: 1 / 1 / -1 / -1;
+    place-self: start center;
+    height: var(--caption-bottom);
+    min-height: 0;
     width: min(90%, 1120px);
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: flex-end;
+    font-size: min(var(--subtitle-size), max(14px, min(5cqw, 8cqh)));
     gap: 4px;
     pointer-events: none;
     z-index: 2;
+  }
+
+  /* The second grid row measures the actual dock, including wrapped buttons. */
+  .video-shell:has(> .controls-panel.visible) .subtitle-overlay {
+    grid-row-end: 2;
+    height: min(calc(100% - 12px), var(--caption-bottom));
   }
 
   .subtitle-line {
     display: inline-flex;
     justify-content: center;
     max-width: 100%;
-    padding: 6px 14px;
-    border-radius: 10px;
-    background: rgba(0, 0, 0, 0.52);
+    padding: 0.08em 0.36em;
+    border-radius: 0.2em;
+    background: rgb(0 0 0 / 42%);
     color: #fff;
-    font-weight: 700;
-    line-height: 1.5;
+    font-weight: 600;
+    line-height: 1.35;
     text-align: center;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+    text-shadow: 0 1px 4px rgb(0 0 0 / 85%);
     word-break: break-word;
   }
 
   .video-element-host {
+    grid-area: 1 / 1 / -1 / -1;
+    min-width: 0;
+    min-height: 0;
     width: 100%;
     height: 100%;
     display: flex;
@@ -208,23 +236,25 @@ export const VideoViewerWrapper = styled.div`
 
   .console-panel {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 260px;
-    border-left: 1px solid var(--app-border);
-    ${surfaceStyles('app')}
+    inset: 6px var(--edge) var(--edge) auto;
+    width: min(var(--console-width), 100% - 2 * var(--edge));
+    box-sizing: border-box;
+    border-radius: var(--player-corner, 0px);
+    border: 1px solid var(--shell-rim, var(--app-border));
+    background: var(--shell-panel, var(--app-panel));
+    backdrop-filter: blur(24px) saturate(1.15);
     ${textToneStyles('primary')}
     display: flex;
     flex-direction: column;
     min-height: 0;
     transition: transform 0.24s ease, opacity 0.24s ease;
     z-index: 3;
-    box-shadow: -10px 0 28px rgba(0, 0, 0, 0.14);
+    overflow: hidden;
+    --form-fill: var(--shell-glint, var(--app-fill-subtle));
   }
 
   .console-panel.closed {
-    transform: translateX(100%);
+    transform: translateX(calc(100% + var(--edge)));
     opacity: 0;
     pointer-events: none;
   }
@@ -236,14 +266,20 @@ export const VideoViewerWrapper = styled.div`
   .console-body {
     flex: 1;
     min-height: 0;
+    min-width: 0;
     overflow: auto;
-    padding: 14px 12px;
+    overscroll-behavior: contain;
+    padding: 14px;
+  }
+
+  .console-panel .close-console {
+    display: none;
   }
 
   .subtitle-settings {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
   }
 
   .subtitle-heading {
@@ -252,7 +288,7 @@ export const VideoViewerWrapper = styled.div`
     justify-content: space-between;
   }
 
-  .subtitle-heading h2 {
+  .console-body h2 {
     margin: 0;
     font-size: var(--video-font-title);
     line-height: 1.5;
@@ -266,9 +302,10 @@ export const VideoViewerWrapper = styled.div`
 
   .subtitle-actions .semi-button {
     ${focusVisibleStyles}
+    flex: 1 1 auto;
     min-height: 28px;
     border-radius: var(--app-radius-medium);
-    padding: 0 8px;
+    padding: 0 6px;
     font-size: var(--video-font-control);
   }
 
@@ -278,9 +315,15 @@ export const VideoViewerWrapper = styled.div`
     overflow-wrap: anywhere;
   }
 
+  .subtitle-status {
+    font-size: var(--video-font-control);
+    line-height: 1.5;
+    ${textToneStyles('secondary')}
+  }
+
   .subtitle-adjustments {
     display: grid;
-    grid-template-columns: auto minmax(32px, 112px) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 2px 8px;
     font-size: var(--video-font-control);
@@ -305,32 +348,64 @@ export const VideoViewerWrapper = styled.div`
     display: flex;
     flex-direction: column;
     gap: 4px;
-    min-height: 136px;
-    padding: 8px 12px 14px;
+    min-height: 88px;
+    padding: 10px 12px 12px;
     border-radius: var(--app-radius-medium);
-    background: #232427;
+    background: rgb(15 17 22 / 85%);
     color: #fff;
   }
 
   .subtitle-cue-count {
-    align-self: flex-end;
+    align-self: flex-start;
     font-variant-numeric: tabular-nums;
     font-size: var(--video-font-body);
     color: #c5c6c9;
   }
 
   .subtitle-preview-lines {
+    margin: auto 0;
+    text-align: center;
     font-size: 14px;
-    line-height: 1.65;
+    line-height: 1.5;
     white-space: pre-line;
     overflow-wrap: anywhere;
   }
 
+  .video-information {
+    border-top: 1px solid var(--app-border);
+    margin-top: 16px;
+    padding-top: 14px;
+  }
+
+  .video-information dl {
+    margin: 10px 0 0;
+    font-size: var(--video-font-control);
+    line-height: 1.6;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .video-information dl > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 0;
+    overflow-wrap: anywhere;
+  }
+
+  .video-information dt {
+    ${textToneStyles('secondary')}
+  }
+
+  .video-information dd {
+    margin: 0;
+    text-align: right;
+  }
+
   .controls-panel {
-    position: absolute;
-    left: 50%;
-    right: auto;
-    bottom: 20px;
+    position: relative;
+    grid-area: 2 / 1;
+    justify-self: center;
+    margin-bottom: 20px;
     width: min(900px, calc(100% - 32px));
     box-sizing: border-box;
     z-index: 6;
@@ -341,7 +416,7 @@ export const VideoViewerWrapper = styled.div`
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
     backdrop-filter: blur(16px);
     opacity: 0;
-    transform: translate(-50%, 12px);
+    transform: translateY(12px);
     visibility: hidden;
     pointer-events: none;
     transition:
@@ -352,7 +427,7 @@ export const VideoViewerWrapper = styled.div`
 
   .controls-panel.visible {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: none;
     visibility: inherit;
     pointer-events: auto;
     transition-delay: 0s;
@@ -741,6 +816,7 @@ export const VideoViewerWrapper = styled.div`
   }
 
   .playlist-panel-name {
+    user-select: none;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -802,24 +878,28 @@ export const VideoViewerWrapper = styled.div`
     border-color: rgba(255, 255, 255, 0.22);
   }
 
-  @media (max-width: 1200px) {
+  @container video-viewer (max-width: 560px) {
     .viewer-main.console-open {
-      padding-right: 240px;
+      padding-right: 0;
     }
 
     .console-panel {
-      width: 240px;
+      background: var(--app-panel);
+    }
+
+    .console-panel .close-console {
+      display: inline-flex;
+      align-self: flex-end;
+      margin: 4px 6px 0;
+    }
+
+    .console-body {
+      padding-top: 0;
     }
   }
 
-  @media (max-width: 900px) {
-    .viewer-main.console-open {
-      padding-right: 220px;
-    }
-
-    .console-panel {
-      width: 220px;
-    }
+  @media (prefers-reduced-motion: reduce) {
+    .viewer-main, .console-panel, .controls-panel { transition: none; }
   }
 
   @container video-stage (max-width: 700px) {

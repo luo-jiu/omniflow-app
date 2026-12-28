@@ -14,6 +14,9 @@ import registerIpcHandlers from './ipc'
 import { registerDroppedUploadFilesIpc, registerLocalFilePreviewIpc, registerWorkspaceDownloadIpc } from './ipc/file'
 import { LOCAL_FILE_PREVIEW_PROTOCOL } from '../src/shared/local-file-preview'
 import { handleLocalFilePreview } from './service/local-file-preview'
+import { registerSubtitleToolIpc } from './ipc/subtitleTool'
+import { registerVideoTrackIpc } from './ipc/videoTracks'
+import { COMPATIBLE_AUDIO_PREFIX, handleCompatibleAudio } from './service/video-compatible-audio'
 import { LibraryDownloadQueue } from '../src/shared/library-download-concurrency'
 import { createEmbeddedBrowserMainController } from './service/embeddedBrowserMainController'
 import { isDevToolsToggleShortcut } from './service/embeddedBrowserInputShortcuts'
@@ -346,6 +349,8 @@ function createWindow(libraryId?: number) {
   }, workspaceTabWindows.getLayoutWindow, () => refreshApplicationMenu?.())
   registerDroppedUploadFilesIpc(win.webContents, services.language.trusted)
   registerLocalFilePreviewIpc(win, services.language.trusted, workspaceTabWindows.getWindow)
+  registerVideoTrackIpc(win, services.language.trusted)
+  registerSubtitleToolIpc(win, services.language.trusted)
   registerWorkspaceDownloadIpc(win.webContents, services.language.trusted, libraryDownloadQueue)
   bindAccountPreferences(win, services.language.trusted, accountPreferences, embeddedBrowserMainController.history)
   const drafts = installWorkspaceDraftClose(win)
@@ -582,7 +587,8 @@ app.whenReady().then(async () => {
 
   embeddedBrowserMainController.configureSession()
   registerImagePreviewProtocol()
-  protocol.handle(LOCAL_FILE_PREVIEW_PROTOCOL, handleLocalFilePreview)
+  protocol.handle(LOCAL_FILE_PREVIEW_PROTOCOL, request => request.url.startsWith(COMPATIBLE_AUDIO_PREFIX)
+    ? handleCompatibleAudio(request) : handleLocalFilePreview(request))
   embeddedBrowserMainController.initializeBridges()
   await initializeFileTransferRuntime().catch((error) => {
     console.error('[file-transfer] download URL broker failed to start', error)

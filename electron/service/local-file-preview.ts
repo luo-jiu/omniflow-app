@@ -188,6 +188,19 @@ function previewStream(entry: Preview, start: number, end: number, request: Requ
   });
 }
 
+/** Give the desktop media reader the existing grant, never a path it can reopen. */
+export async function openLocalVideoReader(owner: Electron.WebContents, url: string) {
+  const entry = previews.get(url);
+  if (!entry || entry.owner !== owner || owner.isDestroyed() || entry.source.type !== 'video'
+    || !await unchanged(entry).catch(() => false)) throw new Error('Invalid local video source');
+  return {
+    signal: entry.lifetime.signal,
+    read: (range: string | undefined, signal: AbortSignal) => servePreview(entry, new Request(url, {
+      headers: range ? { Range: range } : undefined, signal,
+    })),
+  };
+}
+
 export async function handleLocalFilePreview(request: Request & { initiatorOrigin?: string }): Promise<Response> {
   const entry = previews.get(request.url);
   if (!entry || entry.owner.isDestroyed()) return new Response(null, { status: 404 });
@@ -197,6 +210,10 @@ export async function handleLocalFilePreview(request: Request & { initiatorOrigi
   if (request.initiatorOrigin !== initiator || (origin && origin !== entry.origin && origin !== initiator)) {
     return new Response(null, { status: 403 });
   }
+  return servePreview(entry, request, origin);
+}
+
+async function servePreview(entry: Preview, request: Request, origin?: string | null) {
   const headers = new Headers({
     'Access-Control-Allow-Origin': origin || entry.origin,
     'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Range, Content-Length',

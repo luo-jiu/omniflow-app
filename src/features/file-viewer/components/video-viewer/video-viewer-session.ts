@@ -1,5 +1,4 @@
 import {
-  DEFAULT_SUBTITLE_BOTTOM_OFFSET,
   DEFAULT_SUBTITLE_FONT_SIZE,
   MAX_SUBTITLE_BOTTOM_OFFSET,
   MAX_SUBTITLE_FONT_SIZE,
@@ -74,7 +73,7 @@ export function parseVideoViewerSessionSnapshot(value: unknown): VideoViewerSess
       MAX_SUBTITLE_FONT_SIZE,
     ),
     subtitleBottomOffset: clamp(
-      Math.round(subtitleBottomOffset || DEFAULT_SUBTITLE_BOTTOM_OFFSET),
+      Math.round(subtitleBottomOffset),
       MIN_SUBTITLE_BOTTOM_OFFSET,
       MAX_SUBTITLE_BOTTOM_OFFSET,
     ),

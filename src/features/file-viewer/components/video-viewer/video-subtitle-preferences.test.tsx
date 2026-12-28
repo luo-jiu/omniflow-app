@@ -3,10 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FileViewerSubtitleSource } from '@/contexts/file-viewer.context';
 import type { NodeDetailDTO } from '@/features/file-explorer/services/file.api';
 import { IpcRequestError } from '@/service/request/ipcRequest';
+import type { EmbeddedSubtitleTrack } from '@/shared/video-tracks';
 import { changeVideoNode, readSubtitlePreferences, readVideoPlayerState, videoNodeOwner } from './video-node-preferences';
 import { useVideoSubtitles } from './use-video-subtitles';
 
-const api = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), link: vi.fn() }));
+const api = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), link: vi.fn(), readTrack: vi.fn() }));
+vi.mock('./use-subtitle-windows', () => ({
+  useSubtitleWindows: () => ({ readTrack: api.readTrack, cues: null, error: false }),
+}));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   fetchNodeDetailById: api.read, updateNodeConfig: api.update, getFileLink: api.link,
 }));
@@ -21,17 +25,31 @@ const tr = (id: number): FileViewerSubtitleSource => ({
 });
 const sources = [tr(11), tr(12)];
 const noSources: FileViewerSubtitleSource[] = [];
+const track = (index: number, language: string, title: string): EmbeddedSubtitleTrack => ({
+  index, language, title, supported: true, isDefault: false, forced: false, codec: 'subrip',
+});
+const tracks = [
+  track(2, 'eng', 'English'), track(37, 'zho', '简体中文'), track(42, 'zho', '繁體中文'), track(43, 'zho', '繁體中文'),
+  { ...track(44, 'zho', '简体中文'), supported: false, codec: 'hdmv_pgs_subtitle' },
+];
+const embeddedText = '1\n00:00:01,000 --> 00:00:02,000\nEmbedded';
 const nodes = new Map<number, NodeDetailDTO>();
 let hook: ReturnType<typeof useVideoSubtitles>;
 let renderer: TestRenderer.ReactTestRenderer;
 const fetch = vi.fn();
 
-function Probe({ second }: { second?: boolean }) {
-  hook = useVideoSubtitles({ owner: second ? nextOwner : owner, url: second ? 'b' : 'a',
-    subtitleSources: second ? noSources : sources, currentTime: 1.5 });
+interface ProbeProps {
+  second?: boolean;
+  local?: boolean;
+  embedded?: 'pending' | 'ready';
+}
+function Probe({ second, local, embedded }: ProbeProps) {
+  hook = useVideoSubtitles({ owner: local ? null : second ? nextOwner : owner, url: second ? 'b' : 'a',
+    subtitleSources: second || local ? noSources : sources, currentTime: 1.5,
+    embeddedTracks: embedded === 'ready' ? tracks : undefined, embeddedLoading: embedded === 'pending' });
   return null;
 }
-async function open() { await act(async () => { renderer = TestRenderer.create(<Probe />); }); }
+async function open(props: ProbeProps = {}) { await act(async () => { renderer = TestRenderer.create(<Probe {...props} />); }); }
 function setPref(pref: Record<string, unknown> = {}) {
   nodes.get(10)!.viewMeta = JSON.stringify({ unrelated: 1, __omniflowViewerStateV1: {
     image: { zoom: 2 }, videoPlayer: { duration: 20, subtitles: pref },
@@ -50,6 +68,7 @@ beforeEach(() => {
     n.updatedAt = String(Number(n.updatedAt) + 1);
   });
   api.link.mockImplementation(async id => 'https://test.invalid/' + id);
+  api.readTrack.mockResolvedValue(embeddedText);
   fetch.mockResolvedValue({ status: 200, body: '1\n00:00:01,000 --> 00:00:02,000\nHello' });
   vi.stubGlobal('window', { electronAPI: { fetch } });
   [node(10, 'video', 'mp4'), node(11, '11', 'srt'), node(12, '12', 'srt'), node(20, 'next', 'mp4')].forEach(n => nodes.set(n.id, n));
@@ -68,6 +87,16 @@ it('loads only the preferred track with its current name and restores appearance
   expect(hook.librarySubtitleSources.map(item => item.fileName)).toEqual(['11.srt', 'renamed.srt']);
   expect([hook.subtitleFontSize, hook.subtitleBottomOffset]).toEqual([38, 94]);
   expect(api.update).not.toHaveBeenCalled();
+});
+
+it('saves a bottom offset of zero and restores it after reopening the video', async () => {
+  await open();
+  act(() => hook.setSubtitleBottomOffset(0));
+  await act(async () => { hook.commitSubtitleAppearance(); });
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta).bottomOffset).toBe(0);
+  act(() => renderer.unmount());
+  await open();
+  expect(hook.subtitleBottomOffset).toBe(0);
 });
 
 it('stores explicit selections, coalesces a slider gesture, flushes when switching, and isolates episode settings', async () => {
@@ -141,4 +170,97 @@ it('merges progress with other settings using the latest node version after a co
   expect(JSON.parse(nodes.get(10)!.viewMeta!)).toMatchObject({ unrelated: 1, __omniflowViewerStateV1: {
     image: { zoom: 2 }, videoPlayer: { currentTime: 16, duration: 21, subtitles: { sourceNodeId: 12, bottomOffset: 88 } },
   } });
+});
+
+it('waits for the saved embedded track, preserves visibility and distinguishes duplicate language labels', async () => {
+  setPref({ embeddedTrackIndex: 43, enabled: false });
+  await open({ embedded: 'pending' });
+  expect(fetch).not.toHaveBeenCalled();
+  await act(async () => { renderer.update(<Probe embedded="ready" />); });
+  expect(api.readTrack).toHaveBeenCalledWith(43, expect.any(AbortSignal));
+  expect(hook.loadedSubtitleSourceId).toBe('embedded:43');
+  expect(hook.subtitleEnabled).toBe(false);
+  expect(hook.hasLocalSubtitle).toBe(false);
+  expect(hook.activeSubtitleCue).toBeNull();
+  const { options } = hook.embeddedPanel;
+  expect(options[2].label).not.toBe(options[3].label);
+  expect(options[4].disabled).toBe(true);
+  expect(api.update).not.toHaveBeenCalled();
+  await act(async () => { hook.embeddedPanel.setVisible(true); });
+  expect(hook.activeSubtitleCue?.lines).toEqual(['Embedded']);
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({ embeddedTrackIndex: 43, enabled: true });
+});
+
+it('keeps automatic external selection, switches channels and saves only the selected source on the video', async () => {
+  await open({ embedded: 'ready' });
+  expect(hook.loadedSubtitleSourceId).toBe('library:3:11');
+  expect(api.readTrack).not.toHaveBeenCalled();
+  await act(async () => { await hook.embeddedPanel.selectEmbedded(); });
+  expect(hook.loadedSubtitleSourceId).toBe('embedded:37');
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({ embeddedTrackIndex: 37 });
+  await act(async () => { await hook.embeddedPanel.selectEmbedded('embedded:42'); });
+  await act(async () => { hook.embeddedPanel.selectExternal(); });
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({ sourceNodeId: 11 });
+  await act(async () => { await hook.embeddedPanel.selectEmbedded(); });
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({ embeddedTrackIndex: 42 });
+  await act(async () => { hook.clearSubtitle(); });
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta)).toEqual({});
+  expect(hook.loadedSubtitleSourceId).toBeNull();
+});
+
+it('starts a fresh local session each time, accepting segments before the first caption', async () => {
+  api.readTrack.mockResolvedValueOnce('');
+  await open({ local: true, embedded: 'ready' });
+  expect(hook.loadedSubtitleSourceId).toBe('embedded:37');
+  expect(hook.subtitleError).toBeNull();
+  expect(hook.subtitleCues).toEqual([]);
+  await act(async () => { await hook.embeddedPanel.selectEmbedded('embedded:2'); });
+  expect(hook.loadedSubtitleSourceId).toBe('embedded:2');
+  await act(async () => { hook.embeddedPanel.setVisible(false); renderer.unmount(); });
+  await open({ local: true, embedded: 'ready' });
+  expect(hook.loadedSubtitleSourceId).toBe('embedded:37');
+  expect(hook.subtitleEnabled).toBe(true);
+  expect(api.read).not.toHaveBeenCalled();
+  expect(api.update).not.toHaveBeenCalled();
+});
+
+it('does not replace an imported file with an automatic track from a late probe', async () => {
+  await open({ local: true, embedded: 'pending' });
+  const file = { name: 'local.srt', text: async () => '1\n00:00:01,000 --> 00:00:02,000\nLocal' };
+  await act(async () => { await hook.handleSubtitleFileChange({ target: { files: [file] } } as never); });
+  await act(async () => { renderer.update(<Probe local embedded="ready" />); });
+  expect(hook.hasLocalSubtitle).toBe(true);
+  expect(hook.activeSubtitleCue?.lines).toEqual(['Local']);
+  expect(api.readTrack).not.toHaveBeenCalled();
+});
+
+it.each(['switch', 'clear', 'episode', 'external'])('aborts and ignores late embedded extraction on %s', async action => {
+  await open({ embedded: 'ready' });
+  let complete!: (srt: string) => void;
+  api.readTrack.mockImplementationOnce(() => new Promise<string>(resolve => { complete = resolve; }));
+  act(() => { void hook.embeddedPanel.selectEmbedded('embedded:37'); });
+  const signal = api.readTrack.mock.calls[0][1] as AbortSignal;
+  expect(hook.embeddedPanel.pending).toBe('embedded:37');
+  await act(async () => {
+    if (action === 'switch') await hook.embeddedPanel.selectEmbedded('embedded:2');
+    if (action === 'clear') hook.clearSubtitle();
+    if (action === 'episode') renderer.update(<Probe second />);
+    if (action === 'external') await hook.loadLibrarySubtitle(sources[1]);
+  });
+  expect(signal.aborted).toBe(true);
+  await act(async () => { complete(embeddedText); });
+  expect(hook.loadedSubtitleSourceId).toBe(action === 'switch' ? 'embedded:2' : action === 'external' ? 'library:3:12' : null);
+  expect(readSubtitlePreferences(nodes.get(10)!.viewMeta).embeddedTrackIndex).toBe(action === 'switch' ? 2 : undefined);
+});
+
+it('reports extraction failures without overwriting the previous choice', async () => {
+  setPref({ sourceNodeId: 12 });
+  await open({ embedded: 'ready' });
+  api.readTrack.mockRejectedValueOnce(new Error('unavailable'));
+  await act(async () => { await hook.embeddedPanel.selectEmbedded('embedded:2'); });
+  expect(hook.subtitleError).toBeTruthy();
+  expect(hook.hasLocalSubtitle).toBe(false);
+  expect(api.update).not.toHaveBeenCalled();
+  await act(async () => { await hook.embeddedPanel.selectEmbedded('embedded:44'); });
+  expect(api.readTrack).toHaveBeenCalledTimes(1);
 });

@@ -28,6 +28,9 @@ export type SystemVideoWindowStatePayload = {
   muted: boolean;
   ended: boolean;
   playbackRate?: number;
+  // Play intent stays true during a seek or buffering. The audio clock stops.
+  audioClockActive?: boolean;
+  hasNativeAudio?: boolean;
 };
 
 export type SystemVideoWindowCommandPayload =

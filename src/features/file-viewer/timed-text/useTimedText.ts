@@ -18,7 +18,7 @@ export const DEFAULT_SUBTITLE_FONT_SIZE = 44;
 export const MIN_SUBTITLE_FONT_SIZE = 28;
 export const MAX_SUBTITLE_FONT_SIZE = 72;
 export const DEFAULT_SUBTITLE_BOTTOM_OFFSET = 72;
-export const MIN_SUBTITLE_BOTTOM_OFFSET = 36;
+export const MIN_SUBTITLE_BOTTOM_OFFSET = 0;
 export const MAX_SUBTITLE_BOTTOM_OFFSET = 160;
 
 export function useTimedText({
@@ -29,8 +29,8 @@ export function useTimedText({
 }: UseTimedTextOptions) {
   const { t } = useI18n();
   const subtitleInputRef = useRef<HTMLInputElement>(null);
-  const subtitleLoadRequestIdRef = useRef(0);
-  const isMountedRef = useRef(true);
+  const pending = useRef<AbortController | null>(null);
+  const [pendingSourceId, setPendingSourceId] = useState<string | null>(null);
   const subtitleEnabledPreferenceRef = useRef(true);
 
   const [subtitleEnabled, setSubtitleEnabledState] = useState(true);
@@ -54,7 +54,9 @@ export function useTimedText({
   }, []);
 
   const resetSubtitle = useCallback(() => {
-    subtitleLoadRequestIdRef.current += 1;
+    pending.current?.abort();
+    pending.current = null;
+    setPendingSourceId(null);
     setSubtitleFileName('');
     setLoadedSubtitleSourceId(null);
     setSubtitleError(null);
@@ -70,9 +72,10 @@ export function useTimedText({
     raw: string,
     displayName: string,
     preserveEnabled = false,
+    allowEmpty = false,
   ): boolean => {
     const cues = parseTimedText(raw);
-    if (cues.length === 0) {
+    if (!cues.length && !(allowEmpty && !raw.trim())) {
       setSubtitleFileName('');
       setSubtitleCues([]);
       setSubtitleError('viewer.video.invalidSubtitle');
@@ -89,71 +92,56 @@ export function useTimedText({
     return true;
   }, [setSubtitleEnabled]);
 
-  const loadLibrarySubtitle = useCallback(async (
-    source: FileViewerSubtitleSource,
-    options?: { preserveEnabled?: boolean },
+  // All three sources compete for one timeline. Abort extraction immediately,
+  // and ignore late reads from providers that do not support cancellation.
+  const loadTrack = useCallback(async (
+    id: string | null, name: string, read: (signal: AbortSignal) => Promise<string>,
+    failure: MessageKey, options?: { preserveEnabled?: boolean; allowEmpty?: boolean },
   ) => {
-    const requestId = subtitleLoadRequestIdRef.current + 1;
-    subtitleLoadRequestIdRef.current = requestId;
-
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    setPendingSourceId(id ?? 'local');
+    setSubtitleError(null);
     try {
-      const raw = await readLibrarySubtitle(source);
-      if (!isMountedRef.current || requestId !== subtitleLoadRequestIdRef.current) {
-        return;
-      }
-      const loaded = applySubtitleText(raw, source.fileName, options?.preserveEnabled);
-      setLoadedSubtitleSourceId(loaded ? source.id : null);
+      const raw = await read(request.signal);
+      if (request.signal.aborted) return;
+      const loaded = applySubtitleText(raw, name, options?.preserveEnabled, options?.allowEmpty);
+      setLoadedSubtitleSourceId(loaded ? id : null);
       return loaded ? 'loaded' as const : 'invalid' as const;
     } catch (error) {
-      if (!isMountedRef.current || requestId !== subtitleLoadRequestIdRef.current) {
-        return;
-      }
-      runtimeLogger.error('加载库内字幕失败:', error);
+      if (request.signal.aborted) return;
+      runtimeLogger.error('Subtitle load failed', failure);
       setSubtitleFileName('');
       setLoadedSubtitleSourceId(null);
       setSubtitleCues([]);
-      setSubtitleError('viewer.video.librarySubtitleFailed');
+      setSubtitleError(failure);
       if (error instanceof IpcRequestError && [404, 410].includes(error.status)) return 'missing' as const;
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        setPendingSourceId(null);
+      }
     }
   }, [applySubtitleText]);
 
-  const clearSubtitle = useCallback(() => {
-    resetSubtitle();
-  }, [resetSubtitle]);
+  const loadLibrarySubtitle = useCallback((source: FileViewerSubtitleSource, options?: { preserveEnabled?: boolean }) =>
+    loadTrack(source.id, source.fileName, () => readLibrarySubtitle(source), 'viewer.video.librarySubtitleFailed', options),
+  [loadTrack]);
 
   const handleSubtitleFileChange = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    const requestId = subtitleLoadRequestIdRef.current + 1;
-    subtitleLoadRequestIdRef.current = requestId;
-
     try {
-      const raw = await file.text();
-      if (!isMountedRef.current || requestId !== subtitleLoadRequestIdRef.current) {
-        return;
-      }
-      applySubtitleText(raw, file.name);
-      setLoadedSubtitleSourceId(null);
-    } catch (error) {
-      if (!isMountedRef.current || requestId !== subtitleLoadRequestIdRef.current) {
-        return;
-      }
-      runtimeLogger.error('读取字幕文件失败:', error);
-      setSubtitleFileName('');
-      setLoadedSubtitleSourceId(null);
-      setSubtitleCues([]);
-      setSubtitleError('viewer.video.localSubtitleFailed');
+      await loadTrack(null, file.name, () => file.text(), 'viewer.video.localSubtitleFailed');
     } finally {
       event.target.value = '';
     }
-  }, [applySubtitleText]);
+  }, [loadTrack]);
 
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      subtitleLoadRequestIdRef.current += 1;
-    };
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
   }, []);
 
   useEffect(() => {
@@ -168,7 +156,9 @@ export function useTimedText({
 
   return {
     activeSubtitleCue,
-    clearSubtitle,
+    clearSubtitle: resetSubtitle,
+    loadTrack,
+    pendingSourceId,
     handleSubtitleFileChange,
     librarySubtitleSources,
     loadLibrarySubtitle,

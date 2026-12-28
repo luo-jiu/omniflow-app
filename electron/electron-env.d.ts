@@ -37,7 +37,9 @@ interface Window {
   electronPluginViewer: import('../src/shared/plugin-viewer').PluginViewerBridge;
   ipcRenderer: Pick<import('electron').IpcRenderer, 'on' | 'off' | 'send' | 'invoke'>
 
-  electronAPI: {
+  electronAPI: import('../src/shared/video-tracks').VideoTrackBridge & {
+    saveVideoSubtitle: (request: import('../src/shared/subtitle-tool').SubtitleToolRequest) => Promise<import('../src/shared/subtitle-tool').SubtitleToolResult>;
+    cancelVideoSubtitle: (taskId: string) => Promise<void>;
     readLocalPreview: (path: string) => Promise<import('../src/shared/local-file-preview').LocalFilePreviewSource>;
     releaseLocalPreview: (url: string) => Promise<void>;
     getLocalEditorPath: (file: File) => string;

@@ -190,6 +190,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   readTextFile: (filePath: string) => ipcRenderer.invoke('file:read-text', filePath),
   readLocalPreview: (filePath: string) => ipcRenderer.invoke('file:preview-local', filePath, localEditorPaths.has(filePath)),
   releaseLocalPreview: (url: string) => ipcRenderer.invoke('file:release-local', url),
+  readVideoTrack: (request: import('../src/shared/video-tracks').VideoTrackRequest) => ipcRenderer.invoke('video-track:read', request),
+  cancelVideoTrack: (id: string) => ipcRenderer.send('video-track:cancel', id),
+  saveVideoSubtitle: (request: import('../src/shared/subtitle-tool').SubtitleToolRequest) => ipcRenderer.invoke('media-tool:save-video-subtitle', request),
+  cancelVideoSubtitle: (taskId: string) => ipcRenderer.invoke('media-tool:cancel-video-subtitle', taskId),
   getLocalEditorPath: (file: File) => {
     const filePath = webUtils.getPathForFile(file)
     rememberEditorPath(filePath)

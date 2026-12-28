@@ -30,8 +30,12 @@ import type {
   FileViewerVideoTransition,
 } from '@/contexts/file-viewer.context';
 import VideoSubtitlePanel from './VideoSubtitlePanel';
+import { VideoInformation } from './VideoInformation';
+import { useVideoMetadata } from './use-video-metadata';
 import { useVideoDownloadMenu } from './use-video-download-menu';
 import { useVideoSubtitles } from './use-video-subtitles';
+import { useVideoTracks } from './use-video-tracks';
+import { useCompatibleVideoAudio } from './use-compatible-video-audio';
 import { changeVideoNode, readVideoNode, readVideoPlayerState, videoNodeOwner } from './video-node-preferences';
 import { AudioDockMeteor } from '@/features/audio-viewer/components/unified-audio-viewer/AudioDockMeteor';
 import { AudioDockProgress } from '@/features/audio-viewer/components/unified-audio-viewer/audio-dock-progress';
@@ -226,7 +230,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const [loadingPhase, setLoadingPhase] = useState<'opening' | 'buffering' | 'failed' | null>('opening');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
   const [seekingTime, setSeekingTime] = useState<number | null>(null);
   const [volume, setVolume] = useState(0.75);
   const [isMuted, setIsMuted] = useState(false);
@@ -323,8 +326,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     && playlist.source.nodeId > 0
     && playlist.source.libraryId > 0,
   );
+  const { videoCodec, frameRate, audioCodec, audioChannels, openStream, embeddedTracks, embeddedLoading, embeddedError } =
+    useVideoTracks(url, fileName, libraryId);
   const {
     activeSubtitleCue,
+    embeddedPanel,
     clearSubtitle,
     commitSubtitleAppearance,
     restoreWarmSubtitles,
@@ -335,7 +341,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     loadedSubtitleSourceId,
     openSubtitlePicker,
     setSubtitleBottomOffset,
-    setSubtitleEnabled,
     setSubtitleFontSize,
     subtitleBottomOffset,
     subtitleCues,
@@ -346,6 +351,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     subtitleInputRef,
   } = useVideoSubtitles({
     owner: subtitleOwner,
+    embeddedTracks,
+    embeddedLoading,
+    embeddedError,
     currentTime,
     subtitleSources,
     url,
@@ -429,10 +437,9 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       applyPendingRestoreTime();
     }
     setPlaybackRate(snapshot.playbackRate);
-    setSubtitleEnabled(snapshot.subtitleEnabled);
     restoreWarmSubtitles(snapshot);
     setIsConsoleOpen(snapshot.consoleOpen);
-  }, [applyPendingRestoreTime, nodeId, restoreWarmSubtitles, resumingPlayer, setSubtitleEnabled]);
+  }, [applyPendingRestoreTime, nodeId, restoreWarmSubtitles, resumingPlayer]);
 
   const sessionAdapter = useMemo<ViewerSessionAdapter<VideoViewerSessionSnapshot>>(() => ({
     capture: captureVideoSession,
@@ -700,6 +707,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoElementKey]);
 
+  const { duration, width, height } = useVideoMetadata(videoRef, url);
+
   // The local restore gate may already have settled with no snapshot while
   // remote progress is still in flight. Keep manual playback authoritative.
   const markPlaybackInteracted = useCallback(() => {
@@ -769,7 +778,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     if (!video) return;
 
     const onLoadedMetadata = () => {
-      setDuration(video.duration || 0);
       applyPendingRestoreTime();
       setCurrentTime(video.currentTime || 0);
       setLoadingPhase(null);
@@ -847,7 +855,6 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
     if (isSameSource) {
       setCurrentTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
-      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
       setIsPlaying(!video.paused && !video.ended);
       const waitingForData = !video.paused && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
       setLoadingPhase(waitingForData ? (video.played.length > 0 ? 'buffering' : 'opening') : null);
@@ -863,11 +870,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     video.src = url;
     video.load();
     setCurrentTime(0);
-    setDuration(0);
     setIsPlaying(false);
     setLoadingPhase('opening');
   }, [nodeId, url]);
 
+  const audioFailed = useCompatibleVideoAudio(videoRef, url, audioCodec, openStream, videoElementKey);
+  useEffect(() => {
+    if (audioFailed) Toast.warning(t('viewer.video.audioFallbackFailed'));
+  }, [audioFailed, t]);
   useVideoAmbience(videoRef, active && !isFullscreen && !isVideoHostedOutsideInline ? url : null);
 
   useEffect(() => {
@@ -1453,7 +1463,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
 
   const visibleCurrentTime = seekingTime ?? currentTime;
   const controlsVisible = active && (areControlsVisible || Boolean(meteor));
-  const subtitlePanelLabel = t(isFullscreen ? 'viewer.video.exitFullscreenForSubtitles' : isConsoleOpen ? 'viewer.video.hideSubtitlePanel' : 'viewer.video.showSubtitlePanel');
+  const panelLabel = t(isFullscreen ? 'viewer.video.exitFullscreenForSubtitles' : isConsoleOpen ? 'viewer.video.hideSubtitlePanel' : 'viewer.video.showSubtitlePanel');
   const displayedVolume = Math.round((isMuted ? 0 : volume) * 100);
   const detachedPosterUrl = floatingVideoState.key === videoElementKey ? floatingVideoState.thumbnailUrl : undefined;
   const detachedPosterStyle = useMemo<React.CSSProperties | undefined>(() => (
@@ -1514,9 +1524,10 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 <div
                   className="subtitle-overlay"
                   style={{
-                    bottom: `${subtitleBottomOffset}px`,
-                    fontSize: `${subtitleFontSize}px`,
-                  }}
+                    '--picture-ratio': width && height ? width / height : undefined,
+                    '--subtitle-offset': `${subtitleBottomOffset}px`,
+                    '--subtitle-size': `${subtitleFontSize}px`,
+                  } as React.CSSProperties}
                 >
                   {activeSubtitleCue.lines.map((line, index) => (
                     <span key={`${activeSubtitleCue.id}-${index}`} className="subtitle-line">
@@ -1732,8 +1743,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                   onClick={() => {
                     void toggleConsole();
                   }}
-                  title={subtitlePanelLabel}
-                  aria-label={subtitlePanelLabel}
+                  title={panelLabel}
+                  aria-label={panelLabel}
                   aria-expanded={isConsoleOpen}
                 />
 
@@ -1774,10 +1785,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           </div>
         </div>
 
-        <aside className={`console-panel ${isConsoleOpen ? 'open' : 'closed'}`} {...(isConsoleOpen ? {} : { inert: '' })}>
+        <aside className={`console-panel ${isConsoleOpen ? 'open' : 'closed'}`} aria-label={t('viewer.video.panel')} {...(isConsoleOpen ? {} : { inert: '' })}>
+          <Button className="close-console" theme="borderless" type="tertiary"
+            icon={<OutlineIcon name="panel-right" inheritColor />} aria-label={t('viewer.video.hideSubtitlePanel')}
+            onClick={() => setIsConsoleOpen(false)} />
           <div className="console-body">
             <VideoSubtitlePanel
               activeSubtitleCue={activeSubtitleCue}
+              embeddedPanel={embeddedPanel}
               clearSubtitle={clearSubtitle}
               commitSubtitleAppearance={commitSubtitleAppearance}
               librarySubtitleSources={librarySubtitleSources}
@@ -1787,7 +1802,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
               loadedSubtitleSourceId={loadedSubtitleSourceId}
               openSubtitlePicker={openSubtitlePicker}
               setSubtitleBottomOffset={setSubtitleBottomOffset}
-              setSubtitleEnabled={setSubtitleEnabled}
+              setSubtitleEnabled={embeddedPanel.setVisible}
               setSubtitleFontSize={setSubtitleFontSize}
               subtitleBottomOffset={subtitleBottomOffset}
               subtitleCues={subtitleCues}
@@ -1796,6 +1811,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
               subtitleFileName={subtitleFileName}
               subtitleFontSize={subtitleFontSize}
             />
+            <VideoInformation width={width} height={height} duration={duration > 0 ? formatTime(duration) : null}
+              videoCodec={videoCodec} frameRate={frameRate} audioCodec={audioCodec} audioChannels={audioChannels} />
           </div>
         </aside>
       </div>

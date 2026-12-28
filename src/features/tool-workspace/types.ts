@@ -14,7 +14,7 @@ export { TOOL_WORKSPACE_TOOL_IDS } from './tool-definitions';
 export type { ToolWorkspaceToolId } from './tool-definitions';
 import type { ToolWorkspaceToolId } from './tool-definitions';
 
-export type ToolWorkspaceMediaMode = 'resources' | 'hls-download' | 'mpd-download';
+export type ToolWorkspaceMediaMode = 'resources' | 'hls-download' | 'mpd-download' | 'subtitles';
 
 export interface ToolWorkspaceMediaResourceRequest {
   id: number;

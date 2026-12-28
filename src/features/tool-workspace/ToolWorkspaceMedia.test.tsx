@@ -6,6 +6,7 @@ import { I18nProvider } from '@/shared/i18n/react';
 import type { AppLocale } from '@/shared/i18n/locale';
 import LibraryNodePickerModal, { type LibraryNodePickerSelection } from '@/features/file-explorer/components/library-node-picker-modal';
 import { fetchNodeDetailById, getFileLink, getLibraryRootNodeId } from '@/features/file-explorer/services/file.api';
+import { probeVideoTracks } from '@/features/file-viewer/services/video-tracks';
 import type { EmbeddedBrowserCapturedResource } from '@/features/embedded-browser/resources/types';
 import { capturedInputs, useMediaProcessingQueue } from './media-processing-queue';
 import { StorageProviderSelect } from '@/features/file-explorer/components/directory-tree/modals/StorageProviderSelect';
@@ -37,6 +38,7 @@ vi.mock('@/features/file-explorer/components/library-node-picker-modal', () => (
 vi.mock('@/features/file-explorer/services/file.api', () => ({
   fetchNodeDetailById: vi.fn(), getFileLink: vi.fn(), getLibraryRootNodeId: vi.fn(),
 }));
+vi.mock('@/features/file-viewer/services/video-tracks', () => ({ probeVideoTracks: vi.fn() }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 31 } }) }));
 vi.mock('@/features/media-tools/FfmpegStatus', () => ({
   default: function FfmpegStatus({ onAvailabilityChange }: { onAvailabilityChange?: (ready: boolean) => void }) {
@@ -200,10 +202,10 @@ afterEach(() => {
 });
 
 it.each([
-  { locale: 'zh-CN', resources: [video, audio], tabs: ['音视频文件', 'M3U8（HLS）', 'MPD（DASH）'],
+  { locale: 'zh-CN', resources: [video, audio], tabs: ['音视频文件', 'M3U8（HLS）', 'MPD（DASH）', '字幕'],
     save: '保存位置', library: '资料库', pick: '选择目录',
     columns: ['文件名（0）', '进度', '保存位置', '操作'], playlist: '播放清单' },
-  { locale: 'en-US', resources: [], tabs: ['Audio & video files', 'M3U8 (HLS)', 'MPD (DASH)'],
+  { locale: 'en-US', resources: [], tabs: ['Audio & video files', 'M3U8 (HLS)', 'MPD (DASH)', 'Subtitles'],
     save: 'Save location', library: 'Library', pick: 'Choose a folder',
     columns: ['File name (0)', 'Progress', 'Save location', 'Actions'], playlist: 'Playlists' },
 ] as const)('shares one destination above the three processing pages in $locale', async ({
@@ -442,7 +444,7 @@ it('keeps keyboard focus and the active processing panel in sync', async () => {
   const targets = tabs.map((_, index) => ({ focus: () => focus(index) }));
   const currentTarget = { parentElement: { querySelectorAll: () => targets } };
 
-  for (const [key, index] of [['ArrowLeft', 2], ['Home', 0], ['ArrowRight', 1], ['End', 2]] as const) {
+  for (const [key, index] of [['ArrowLeft', 3], ['Home', 0], ['ArrowRight', 1], ['End', 3]] as const) {
     const active = tabs.find(tab => tab.props.tabIndex === 0)!;
     const preventDefault = vi.fn();
     act(() => active.props.onKeyDown({ key, currentTarget, preventDefault }));
@@ -452,6 +454,109 @@ it('keeps keyboard focus and the active processing panel in sync', async () => {
     const panel = root.find(node => typeof node.type === 'string' && node.props.role === 'tabpanel');
     expect(panel.props['aria-labelledby']).toBe(tabs[index].props.id);
   }
+});
+
+it('extracts the chosen text track with a fresh library link, preserving the shared output setting', async () => {
+  const saveVideoSubtitle = vi.fn().mockResolvedValue({ status: 'saved', fileName: 'clip.srt' });
+  const root = await mountFiles([], { electronAPI: { saveVideoSubtitle } }, 'zh-CN');
+  act(() => button(root, '字幕').props.onClick());
+  expect(root.findAllByProps({ role: 'group', 'aria-label': '保存位置' })).toHaveLength(0);
+  expect(button(root, '另存为 SRT').props.disabled).toBe(true);
+  act(() => button(root, '选择库内视频').props.onClick());
+  const picker = root.findByType(LibraryNodePickerModal);
+  const node = { libraryId: 7, id: 42, type: 'file', name: 'clip', ext: 'mkv' };
+  expect(picker.props.selectionDisabledReason({ node: { ...node, ext: 'mp3' } })).toBe('media.subtitles.needVideo');
+  vi.mocked(getFileLink).mockResolvedValueOnce('https://fixture.test/probe').mockResolvedValueOnce('https://fixture.test/export');
+  const track = { codec: 'subrip', language: 'zho', title: '简体中文', supported: true, forced: false, isDefault: false };
+  vi.mocked(probeVideoTracks).mockResolvedValueOnce({
+    subtitles: [{ ...track, index: 1, codec: 'pgs', supported: false }, { ...track, index: 37 }, { ...track, index: 42 }],
+    audio: null,
+  });
+  await act(async () => picker.props.onConfirm({ node }));
+  expect(probeVideoTracks).toHaveBeenCalledWith('https://fixture.test/probe', 7, expect.any(AbortSignal));
+  const select = root.findByType(CompactSelect);
+  expect(select.props.value).toBe(37);
+  expect(select.props.optionList[0].disabled).toBe(true);
+  expect(select.props.optionList[1].label).not.toEqual(select.props.optionList[2].label);
+  act(() => select.props.onChange(42));
+  act(() => button(root, '音视频文件').props.onClick());
+  expect(root.findAllByProps({ role: 'group', 'aria-label': '保存位置' }).length).toBeGreaterThan(0);
+  act(() => button(root, '字幕').props.onClick());
+  await act(async () => button(root, '另存为 SRT').props.onClick());
+  expect(saveVideoSubtitle).toHaveBeenCalledWith({
+    operation: 'extract', fileName: 'clip.mkv', streamIndex: 42, url: 'https://fixture.test/export',
+    taskId: expect.any(String), libraryId: 7,
+  });
+  expect(JSON.stringify(view!.toJSON())).toContain('clip.srt');
+});
+
+it('cancels a local subtitle export on close and releases its preview grant', async () => {
+  const url = 'omniflow-local-file://preview/export.mkv';
+  let finish!: () => void;
+  const saveVideoSubtitle = vi.fn<Window['electronAPI']['saveVideoSubtitle']>(() => new Promise(resolve => {
+    finish = () => resolve({ status: 'cancelled' });
+  }));
+  const cancelVideoSubtitle = vi.fn().mockResolvedValue(undefined);
+  const releaseLocalPreview = vi.fn().mockResolvedValue(undefined);
+  const root = await mountFiles([], { electronAPI: {
+    getDroppedFilePath: () => '/fixture/export.mkv',
+    readLocalPreview: vi.fn().mockResolvedValue({ type: 'video', name: 'export.mkv', url }),
+    saveVideoSubtitle, cancelVideoSubtitle, releaseLocalPreview,
+  } });
+  vi.mocked(probeVideoTracks).mockResolvedValueOnce({
+    subtitles: [{ index: 8, language: 'eng', title: '', codec: 'ass', supported: true, forced: false, isDefault: true }],
+    audio: null,
+  });
+  act(() => button(root, 'Subtitles').props.onClick());
+  await act(async () => root.findByProps({ type: 'file' }).props.onChange({
+    currentTarget: { files: [{ name: 'export.mkv' }] },
+  }));
+  expect(probeVideoTracks).toHaveBeenCalledWith(url, null, expect.any(AbortSignal));
+  await act(async () => { void button(root, 'Save as SRT').props.onClick(); });
+  expect(button(root, 'Save as SRT').props.disabled).toBe(true);
+  act(() => view!.unmount());
+  expect(cancelVideoSubtitle).toHaveBeenCalledWith(saveVideoSubtitle.mock.calls[0][0].taskId);
+  expect(releaseLocalPreview).toHaveBeenCalledWith(url);
+  await act(async () => finish());
+});
+
+it('uses only a preview grant to add a UTF-8 track, rejects oversized input, and releases the grant on clear', async () => {
+  const url = 'omniflow-local-file://preview/sample.mkv';
+  const saveVideoSubtitle = vi.fn().mockResolvedValue({ status: 'exists' });
+  const releaseLocalPreview = vi.fn().mockResolvedValue(undefined);
+  const root = await mountFiles([], { electronAPI: {
+    getDroppedFilePath: () => '/fixture/video.mkv',
+    readLocalPreview: vi.fn().mockResolvedValue({ type: 'video', name: 'video.mkv', url }),
+    saveVideoSubtitle, releaseLocalPreview,
+  } });
+  act(() => button(root, 'Subtitles').props.onClick());
+  act(() => button(root, 'Add subtitles').props.onClick());
+  const [videoPicker, textPicker] = root.findAllByProps({ type: 'file' });
+  await act(async () => videoPicker.props.onChange({ currentTarget: { files: [{ name: 'video.mkv' }] } }));
+  expect(probeVideoTracks).not.toHaveBeenCalled();
+  const text = '1\n00:00:00,000 --> 00:00:01,000\nSubtitle\n';
+  const arrayBuffer = vi.fn().mockResolvedValue(new TextEncoder().encode(text).buffer);
+  const choose = (size: number) => act(() => textPicker.props.onChange({
+    currentTarget: { files: [{ name: 'test.SRT', size, arrayBuffer }] },
+  }));
+  choose(8 * 1024 * 1024 + 1);
+  await act(async () => button(root, 'Save as MKV').props.onClick());
+  expect(arrayBuffer).not.toHaveBeenCalled();
+  expect(saveVideoSubtitle).not.toHaveBeenCalled();
+  arrayBuffer.mockResolvedValueOnce(new TextEncoder().encode('Missing timing data').buffer);
+  choose(19);
+  await act(async () => button(root, 'Save as MKV').props.onClick());
+  expect(saveVideoSubtitle).not.toHaveBeenCalled();
+  choose(text.length);
+  act(() => root.findByType(CompactSelect).props.onChange('eng'));
+  await act(async () => button(root, 'Save as MKV').props.onClick());
+  expect(saveVideoSubtitle).toHaveBeenCalledWith({
+    operation: 'add', fileName: 'video.mkv', url, format: 'srt', text, language: 'eng', taskId: expect.any(String), libraryId: 7,
+  });
+  expect(JSON.stringify(view!.toJSON())).toContain('already exists');
+  act(() => button(root, 'Clear').props.onClick());
+  expect(releaseLocalPreview).toHaveBeenCalledWith(url);
+  expect(button(root, 'Save as MKV').props.disabled).toBe(true);
 });
 
 it.each([
