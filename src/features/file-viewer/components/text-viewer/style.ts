@@ -189,15 +189,20 @@ export const TextViewerWrapper = styled.div`
 
   .editor-stage .cm-editor .cm-scroller {
     overflow: auto !important;
-    padding: 12px 0;
     scrollbar-width: thin;
     scrollbar-color: var(--app-scrollbar-thumb) var(--app-scrollbar-track);
+  }
+
+  /* CodeMirror aligns the gutter rows to the document padding. Keep the
+     scroller flush so the gutter border spans the full editor height. */
+  .editor-stage .cm-editor .cm-content {
+    padding-block: 16px;
   }
 
   /* Draft warnings and CodeMirror's top panels keep their own row above the document. */
   .editor-stage:first-child .cm-editor:not(:has(> .cm-panels-top)) > .cm-scroller {
     flex-grow: 1;
-    ${viewerScrollUnderTabs(12)}
+    ${viewerScrollUnderTabs(0)}
   }
 
   .editor-stage .cm-editor .cm-scroller::-webkit-scrollbar {
@@ -231,11 +236,17 @@ export const TextViewerWrapper = styled.div`
     transition: none;
   }
 
+  /* CodeMirror reuses lines and gutter cells independently. Skip the global
+     background fade both when a row gains the cursor and when it loses it. */
+  .editor-stage .cm-editor :is(.cm-line, .cm-gutterElement) {
+    transition: none;
+  }
+
   .editor-stage .cm-editor .cm-lineNumbers .cm-gutterElement {
-    /* Reserve four digits before the font loads. Longer numbers can still grow. */
-    min-inline-size: calc(2.5em + 8px);
+    /* CodeMirror's spacer tracks the digit count of the entire document. */
+    min-inline-size: calc(2ch + 8px);
     padding-inline: 5px 3px;
-    text-align: left;
+    text-align: right;
   }
 
   .editor-stage .cm-editor .cm-foldGutter {
@@ -277,21 +288,22 @@ export const TextViewerWrapper = styled.div`
 
   .viewer-footer {
     container-type: inline-size;
-    height: 46px;
+    min-height: 36px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 0 14px;
+    gap: 6px;
+    padding: 0 10px;
     border-top: 1px solid var(--semi-color-border);
     background: var(--workspace-canvas, var(--semi-color-bg-1));
   }
 
   .footer-title-group {
+    user-select: none;
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex: 1;
   }
 
@@ -345,7 +357,7 @@ export const TextViewerWrapper = styled.div`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0 7px;
+    padding: 0 5px;
     font-size: 12px;
     color: var(--semi-color-text-2);
     user-select: none;
@@ -353,7 +365,7 @@ export const TextViewerWrapper = styled.div`
   }
 
   .cursor-position {
-    min-width: 48px;
+    min-width: 42px;
   }
 
   .indent-toggle {
@@ -368,7 +380,7 @@ export const TextViewerWrapper = styled.div`
   .footer-actions {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     flex-shrink: 0;
   }
 

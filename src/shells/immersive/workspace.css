@@ -3,6 +3,7 @@ body[data-shell="omniflow.immersive"] {
      inside the measured rail so dragging, native hit testing and split widths agree. */
   [data-shell-part="frame"] {
     --content-corner-radius: 0px;
+    --sidebar-end-inset: 2px;
     --chrome-fade: opacity 160ms ease, translate 230ms ease-out;
     &::before { content: none; }
   }
@@ -26,7 +27,7 @@ body[data-shell="omniflow.immersive"] {
     content: '';
     position: absolute;
     inset: var(--sidebar-inset);
-    right: 2px;
+    right: var(--sidebar-end-inset);
     z-index: -1;
     border-radius: 14px;
     background: var(--shell-panel);
@@ -92,6 +93,45 @@ body[data-shell="omniflow.immersive"] {
   [data-shell-part="content"] > .file-tabs-bar [data-tab-active] {
     --file-tabs-bg: var(--shell-glint);
     box-shadow: inset 0 0 0 1px var(--shell-rim);
+  }
+
+  /* The resize handle takes no layout space. Count the sidebar's own inset
+     towards the gap between the two visible edges. */
+  [data-shell-part="resize"] + [data-shell-part="content"] {
+    --editor-left-inset: calc(var(--shell-toolbar-inset) - var(--sidebar-end-inset));
+  }
+
+  /* The dispatcher still reserves the header. Keep CodeMirror's scrollport
+     inside the panel and let split panes provide their own frame. */
+  [data-text-viewer]:has(> .editor-stage):not([data-split="true"] *) {
+    --file-tabs-overlap: 0px;
+    flex: 1;
+    width: auto;
+    height: auto;
+    /* The tab strip already contributes 4px below the active tab. */
+    margin: calc(var(--shell-toolbar-inset) - 4px) var(--shell-toolbar-inset) var(--shell-toolbar-inset)
+      var(--editor-left-inset, var(--shell-toolbar-inset));
+    overflow: clip;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    background-clip: padding-box;
+
+    &:not([aria-busy]) {
+      border-color: var(--shell-rim);
+      box-shadow: 0 10px 30px -15px var(--shell-shadow);
+    }
+
+    > .viewer-footer {
+      background: transparent;
+      padding-block: 3px;
+      flex-wrap: wrap;
+      row-gap: 2px;
+    }
+
+    /* Keep actions in reach when a wide tree leaves little room for the editor. */
+    @container (max-width: 440px) {
+      .footer-controls { order: 1; flex: 1 0 100%; flex-wrap: wrap; }
+    }
   }
 
   /* Only a foreground viewer can project into this window. The default gradient
