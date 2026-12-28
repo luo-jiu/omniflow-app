@@ -41,7 +41,7 @@ export const RecordsPanel = styled.div`
 `;
 
 // Keep the paper, folds and flight path legible on custom backgrounds and in both shells.
-function RecordsArt({ kind }: { kind: RecordsKind }) {
+export function RecordsArt({ kind }: { kind: RecordsKind }) {
   const id = useId();
   const fill = 'url(#' + id + ')';
   return (

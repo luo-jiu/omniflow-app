@@ -9,7 +9,7 @@ import { I18nProvider } from '@/shared/i18n/react';
 import RecycleBin from './index';
 
 const mocks = vi.hoisted(() => ({
-  list: vi.fn(), confirm: vi.fn(), remove: vi.fn(), clear: vi.fn(), dirty: vi.fn(),
+  list: vi.fn(), overview: vi.fn(), confirm: vi.fn(), remove: vi.fn(), clear: vi.fn(), dirty: vi.fn(),
   error: vi.fn(), warning: vi.fn(), success: vi.fn(), restore: vi.fn(),
   account: 'user:7' as string | null, status: vi.fn(), onRelock: vi.fn(),
 }));
@@ -24,7 +24,8 @@ vi.mock('@/service/auth-session-release', () => ({ listenAuthSessionCleared: vi.
 vi.mock('@/service/library-access.api', () => ({
   libraryAccessApi: { status: mocks.status, onRelock: mocks.onRelock, canVerify: () => true },
 }));
-vi.mock('@douyinfe/semi-ui', () => ({ Toast: mocks }));
+vi.mock('@douyinfe/semi-ui', () => ({ Toast: mocks, Popover: ({ children }: { children: React.ReactElement }) => children }));
+vi.mock('@/features/resource-monitor/services/resource-monitor.api', () => ({ fetchLibraryOverview: mocks.overview }));
 vi.mock('@/features/file-explorer/components/RecycleBinPreview', () => ({ RecycleBinPreview: () => null }));
 vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: mocks.confirm }));
 vi.mock('@/features/file-viewer/session', () => ({ useViewerAccountScope: () => mocks.account }));
@@ -45,7 +46,7 @@ function button(root: TestRenderer.ReactTestInstance, name: string) {
   return root.find(node => node.type === 'button' && node.props['aria-label'] === name);
 }
 
-it('keeps both Trash lists, expanded locations and confirmed changes scoped to their own entry', async () => {
+it('keeps both Trash lists, bucket summaries and confirmed changes scoped to their own entry', async () => {
   const item = { id: 8, type: 'dir', deletedDescendantCount: 2, deletedAt: '',
     storageLocations: ['a', 'b', 'c'].map(storageBucket => ({ storageBucket })) };
   mocks.list.mockImplementation(async libraryId => [{ ...item, libraryId, name: `item-${libraryId}` }]);
@@ -67,11 +68,14 @@ it('keeps both Trash lists, expanded locations and confirmed changes scoped to t
 
   try {
     expect(names()).toEqual(['item-3', 'item-4']);
-    act(() => ui.root.findAllByProps({ className: 'storage-more' })[0].props.onClick());
-    expect(ui.root.findAllByProps({ className: 'storage-location-text' })).toHaveLength(5);
+    expect(ui.root.findAllByProps({ className: 'bucket-name' }).map(node => node.children)).toEqual([['a'], ['a']]);
+    expect(ui.root.findAllByProps({ className: 'storage-more' })).toHaveLength(2);
+    expect(ui.root.findAllByProps({ className: 'storage', role: 'cell' })[0].props.title).toMatch(/桶 a.*\n桶 b.*\n桶 c/);
+    expect(mocks.overview).not.toHaveBeenCalled();
     const remove = () => act(() => button(ui.root, '彻底删除 item-4').props.onClick());
     remove();
     expect(mocks.confirm.mock.calls[0][0].content).toContain('「item-4」');
+    expect(mocks.confirm.mock.calls[0][0].content).toContain('不会直接删除');
     expect(mocks.remove).not.toHaveBeenCalled();
     await submit();
     expect(mocks.error).toHaveBeenCalledOnce();
@@ -84,6 +88,7 @@ it('keeps both Trash lists, expanded locations and confirmed changes scoped to t
     expect(names()).toEqual(['item-3']);
     act(() => button(ui.root.findByType(RecycleBin), '清空回收站').props.onClick());
     expect(mocks.clear).not.toHaveBeenCalled();
+    expect(mocks.confirm.mock.calls[2][0].content).toContain('存储桶不可达');
     await submit();
     expect(mocks.clear).toHaveBeenCalledWith({ libraryId: 3, accountScope: 'user:7', items: [{ ...item, libraryId: 3, name: 'item-3' }] });
     expect(mocks.success).toHaveBeenCalledOnce();
@@ -91,6 +96,67 @@ it('keeps both Trash lists, expanded locations and confirmed changes scoped to t
     expect(button(ui.root.findByType(RecycleBin), '清空回收站').props.disabled).toBe(true);
     expect(mocks.dirty.mock.calls).toEqual([[4], [3]]);
     expect(mocks.list.mock.calls).toEqual([[3], [4]]);
+  } finally {
+    act(() => ui.unmount());
+  }
+});
+
+it('marks only matching unreachable buckets without blocking recovery, cleanup or on-demand preview', async () => {
+  const file = { id: 1, libraryId: 3, type: 'file', name: 'demo', ext: 'mp4', deletedAt: '',
+    storageProvider: 'local', storageBucket: 'recordings' };
+  mocks.list.mockResolvedValue([
+    file, { ...file, id: 2, name: 'other', storageProvider: 'cloud' },
+    { ...file, id: 3, name: 'old', storageBucket: 'previous' },
+    { ...file, id: 4, type: 'dir', name: 'mixed', storageLocations: [
+      { storageProvider: 'cloud', storageBucket: 'recordings' },
+      { storageProvider: 'local', storageBucket: 'recordings' },
+    ] },
+  ]);
+  mocks.overview.mockResolvedValue({ libraryId: 3, buckets: [
+    { provider: 'local', bucket: 'recordings', status: 'error' },
+    { provider: 'cloud', bucket: 'recordings', status: 'ok' },
+  ] });
+  let ui!: TestRenderer.ReactTestRenderer;
+  await act(async () => { ui = TestRenderer.create(<I18nProvider locale="en-US"><RecycleBin /></I18nProvider>); });
+  try {
+    expect(mocks.overview.mock.calls).toEqual([[3]]);
+    const storage = ui.root.findAllByProps({ className: 'storage', role: 'cell' });
+    expect(storage[0].props.title).toContain('Unreachable');
+    expect(storage[1].props.title).toContain('Reachable');
+    expect(storage[2].props.title).toContain('Unverified');
+    expect(storage[3].props.title).toMatch(/cloud.*Reachable\nlocal.*Unreachable/);
+    expect(ui.root.findAllByProps({ className: 'unreachable' })).toHaveLength(2);
+    expect(ui.root.findAll(node => node.type === 'div' && node.props['data-first-row'] === 'plain')).toHaveLength(1);
+    expect(ui.root.findAll(node => node.type === 'span' && node.props['data-file-paper'] === '')).toHaveLength(3);
+    expect(ui.root.findAllByType(RecycleBinPreview)).toHaveLength(0);
+    const preview = button(ui.root, 'Preview demo.mp4');
+    expect(preview.findAllByProps({ className: 'action-label' })).toHaveLength(0);
+    for (const action of ['Restore demo.mp4', 'Delete demo.mp4 permanently', 'Empty Trash']) {
+      expect(button(ui.root, action).props.disabled).toBe(false);
+    }
+    act(() => preview.props.onClick());
+    expect(ui.root.findByType(RecycleBinPreview).props.item).toEqual(file);
+  } finally {
+    act(() => ui.unmount());
+  }
+});
+
+it('keeps the list usable when the bucket check fails and ignores late results after refresh', async () => {
+  const file = { id: 1, libraryId: 3, type: 'file', name: 'test', ext: 'txt', deletedAt: '',
+    storageProvider: 'storage', storageBucket: 'archive' };
+  mocks.list.mockResolvedValue([file]);
+  let resolve!: (value: unknown) => void;
+  mocks.overview.mockReturnValueOnce(new Promise(done => { resolve = done; })).mockRejectedValueOnce(new Error('offline'));
+  let ui!: TestRenderer.ReactTestRenderer;
+  await act(async () => { ui = TestRenderer.create(<RecycleBin />); });
+  try {
+    expect(button(ui.root, '预览 test.txt').props.disabled).toBe(false);
+    await act(async () => button(ui.root, '刷新').props.onClick());
+    await act(async () => resolve({ libraryId: 3, buckets: [{ provider: 'storage', bucket: 'archive', status: 'error' }] }));
+    expect(ui.root.findByProps({ className: 'storage', role: 'cell' }).props.title).toContain('未核实');
+    expect(ui.root.findAllByProps({ className: 'unreachable' })).toHaveLength(0);
+    expect(button(ui.root, '清空回收站').props.disabled).toBe(false);
+    expect(mocks.error).not.toHaveBeenCalled();
   } finally {
     act(() => ui.unmount());
   }

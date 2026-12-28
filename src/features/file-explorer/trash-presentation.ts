@@ -1,6 +1,7 @@
 import { Toast } from '@douyinfe/semi-ui';
 import { getTranslator, getDateTimeFormatter, getNumberFormatter, type AppLocale, type MessageKey, type Translate } from '@/shared/i18n';
 import { getCurrentAppLanguage } from '@/features/user/preferences/app-language';
+import type { LibraryOverview } from '@/features/resource-monitor/services/resource-monitor.api';
 import { localizeApiError } from '@/service/request/localize-api-error';
 import { buildFileFullName } from '@/utils/fileTreeSettings';
 import { runtimeLogger } from '@/utils/runtimeLogger';
@@ -62,19 +63,21 @@ export function formatStorageLocation(t: Translate, location: RecycleStorageLoca
   return location.fileCount && location.fileCount > 1 ? t('trash.storage.fileCount', { location: text, count: location.fileCount }) : text;
 }
 
-export function formatStorageLocationTitle(t: Translate, item: RecycleBinItem): string {
-  const locations = getRecycleStorageLocations(item);
-  if (locations.length === 0) {
-    return t('trash.storage.unknown');
-  }
-  const lines = locations.map((location) => [
-    formatStorageLocation(t, location),
-    location.storageEndpoint ? t('trash.storage.endpoint', { endpoint: location.storageEndpoint }) : '',
-  ].filter(Boolean).join(' · '));
-  if (item.storageKey) {
-    lines.push(t('trash.storage.key', { key: item.storageKey }));
-  }
-  return lines.join('\n');
+export function getRecycleLocationDetails(t: Translate, item: RecycleBinItem, buckets: LibraryOverview['buckets']) {
+  return getRecycleStorageLocations(item).map(location => {
+    const { storageProvider: provider, storageBucket: bucket } = location;
+    // A provider can have historical buckets. Never assign the current bucket's status to those.
+    const status = provider && bucket
+      ? buckets.find(row => row.provider === provider && row.bucket === bucket)?.status
+      : undefined;
+    const title = [
+      formatStorageLocation(t, location),
+      t(status === 'error' ? 'monitor.overview.unreachable' : status === 'ok' ? 'monitor.overview.reachable' : 'monitor.overview.unverified'),
+      location.storageEndpoint && t('trash.storage.endpoint', { endpoint: location.storageEndpoint }),
+      item.storageKey && t('trash.storage.key', { key: item.storageKey }),
+    ].filter(Boolean).join(' · ');
+    return { name: bucket || location.storageProviderLabel || provider || '—', title, unreachable: status === 'error' };
+  });
 }
 
 export function formatDeletedAt(locale: AppLocale, value: string): string {

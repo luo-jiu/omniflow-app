@@ -43,8 +43,8 @@ const SystemWorkspace: FC<SystemWorkspaceProps> = ({
 
   return (
     <SystemWorkspaceRoot data-system-workspace="">
-      <SystemWorkspaceViewport $listView={isListView} data-scroll-under-tabs={isListView ? '' : undefined}
-        className={frameClassKey === 'settings' ? 'settings-split-viewport' : undefined}>
+      <SystemWorkspaceViewport $listView={isListView} data-scroll-under-tabs={activeView === 'uploads' ? '' : undefined}
+        className={frameClassKey === 'settings' || activeView === 'recycle-bin' ? 'full-page-viewport' : undefined}>
         <div className={`system-workspace-center-frame system-workspace-frame-${frameClassKey}`}>
           {!isListView && activeView !== 'settings' && activeView !== 'profile' && <SystemWorkspaceHeader>
             <div className="system-workspace-header-inner">

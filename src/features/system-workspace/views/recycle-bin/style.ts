@@ -1,16 +1,20 @@
 import styled from 'styled-components';
-import { RecordsPanel } from '@/components/ui/records-page';
-import { stripedListPageHeaderStyles, stripedListRowStyles, stripedListStyles } from '@/components/ui/striped-list-styles';
 import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { workspaceToolbarIconButtonStyles } from '@/components/ui/workspace-toolbar-styles';
+import { fileResultsHeaderStyles, fileResultsScrollStyles } from '@/features/file-labels/components/file-results.styles';
 
-export const TrashPanel = styled(RecordsPanel)`
-  ${stripedListStyles}
-  --striped-list-surface: transparent;
-  --striped-list-row-height: auto;
-  --row-inset: 18px;
+export const TrashPanel = styled.section`
+  container: trash / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--app-text);
   font-size: 13px;
   line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
 
   .trash-tools,
   .actions {
@@ -20,53 +24,58 @@ export const TrashPanel = styled(RecordsPanel)`
     gap: 4px;
   }
   .trash-tools {
-    padding: 10px 10px 10px var(--row-inset);
-    border-bottom: 1px solid var(--app-border);
+    flex: none;
+    padding: 4px 12px 2px 18px;
+    white-space: nowrap;
   }
+  h2 { margin: 0; font-size: 16px; font-weight: 600; }
   .summary {
-    margin-right: auto;
-    font-weight: 600;
+    margin-inline: 6px auto;
+    color: var(--app-text-secondary);
+    font-size: 12px;
   }
-  .trash-tools button { min-height: 32px; }
+  .trash-tools button { min-height: 30px; font-size: 13px; }
   .divider {
     flex: none;
     width: 1px;
-    height: 15px;
-    margin-inline: 4px;
+    height: 14px;
+    margin-inline: 2px;
     background: var(--app-border);
   }
+  .trash-list { ${fileResultsScrollStyles} }
+  .trash-surface {
+    /* Leave a full button target for the three row actions. */
+    --striped-list-row-height: 28px;
+  }
   .row {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 8% minmax(162px, 20%) 84px 170px;
+    grid-template-columns: minmax(0, 1fr) 104px minmax(96px, 11%) minmax(138px, 17%) 166px 101px;
     align-items: center;
-    column-gap: 12px;
-    padding-inline: var(--row-inset);
+    column-gap: 16px;
+    padding-inline: 8px;
     box-sizing: border-box;
+    font-size: 12px;
+    color: var(--app-text-secondary);
+    white-space: nowrap;
   }
   .header-row {
-    ${stripedListPageHeaderStyles}
-    background: var(--striped-list-stripe);
+    ${fileResultsHeaderStyles}
+    > :first-child { padding-inline-start: 26px; color: var(--app-text); }
+    .actions { justify-content: center; }
   }
   .item-row {
-    ${stripedListRowStyles}
-    min-height: 64px;
-    padding-block: 10px;
-    color: var(--app-text-secondary);
+    height: var(--striped-list-row-height);
+    scroll-margin-top: 32px;
   }
-  .name {
+  .name, .storage {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
     min-width: 0;
   }
-  .node-icon, .node-icon img {
-    display: block;
-    flex: none;
-    width: 26px;
-    height: 26px;
-    object-fit: contain;
-  }
-  .name-details { min-width: 0; }
+  .name > :first-child { flex: none; width: 22px; }
+  .file-label-folder-artwork { translate: 0 -6.5%; }
   .name-text,
   .storage-more {
     ${focusVisibleStyles}
@@ -74,64 +83,36 @@ export const TrashPanel = styled(RecordsPanel)`
     background: transparent;
     padding: 0;
     font: inherit;
+    color: inherit;
   }
   .name-text {
     display: flex;
+    min-width: 0;
     align-items: center;
-    max-width: 100%;
     min-height: 22px;
-    font-size: 14px;
-    font-weight: 550;
+    font-size: 13px;
     color: var(--app-text);
-    text-align: left;
-    white-space: nowrap;
     overflow: hidden;
   }
   button.name-text:not(:disabled), .storage-more { cursor: pointer; }
-  button.name-text:hover:not(:disabled), .storage-more { color: var(--app-accent); }
-  .name-text span,
-  .storage-location-text,
-  .time,
-  .size {
+  .name-text span, .bucket-name, .time, .type, .size, .summary {
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .name-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 6px;
-    margin-top: 2px;
-    font-size: 12px;
+  .time, .size, .size-column { text-align: end; }
+  .storage-more {
+    flex: none;
+    padding-inline: 4px;
+    min-height: 20px;
+    border-radius: var(--app-radius-small);
+    background: color-mix(in srgb, var(--app-text) 7%, transparent);
   }
-  .storage-location-text {
-    flex: 1 1 48px;
-    min-width: 0;
-    max-width: 100%;
-  }
-  .name-meta[data-expanded="true"] { flex-direction: column; align-items: flex-start; }
-  .name-meta[data-expanded="true"] .storage-location-text {
-    flex: auto;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .icon-button, .preview-button {
+  .storage-more:hover { background: var(--app-control-selected-bg); }
+  .unreachable { display: flex; color: var(--app-warning-text); }
+  .icon-button {
     ${workspaceToolbarIconButtonStyles}
-    width: 32px;
-    height: 32px;
     color: var(--app-text-secondary);
-  }
-  .preview-button {
-    width: auto;
-    gap: 5px;
-    padding-inline: 8px;
-    font: inherit;
-    font-weight: 500;
-    color: var(--app-accent);
-  }
-  .preview-button:hover:not(:disabled) {
-    color: var(--app-accent);
-    background: color-mix(in srgb, var(--app-accent) 10%, transparent);
+    &:hover:not(:disabled) { color: var(--app-text-secondary); }
   }
   .danger:not(:disabled) { color: var(--app-danger-text); }
   .danger:hover:not(:disabled) {
@@ -139,62 +120,49 @@ export const TrashPanel = styled(RecordsPanel)`
     background: var(--app-danger-bg);
   }
   .empty-state {
+    position: absolute;
+    inset: 0;
     display: grid;
     justify-items: center;
     align-content: center;
-    gap: 12px;
-    min-height: 180px;
-    padding: 16px;
+    gap: 10px;
     color: var(--app-text-secondary);
-    font-size: 14px;
   }
-  .empty-icon {
-    display: grid;
-    place-items: center;
-    width: 42px;
-    height: 42px;
-    border-radius: var(--app-radius-surface-large);
-    color: var(--app-accent);
-    background: color-mix(in srgb, currentColor 9%, transparent);
-  }
+  .records-art { width: min(200px, 60%); max-height: 60%; align-self: end; color: var(--app-accent); }
 
-  @container records (max-width: 750px) {
-    --row-inset: 12px;
-    .row {
-      grid-template-columns: minmax(0, 1fr) 48px 156px 76px 118px;
-      column-gap: 8px;
-    }
-    .preview-button { width: 32px; padding: 0; }
-    .preview-button .action-label { display: none; }
+  @container trash (width < 850px) {
+    .row { grid-template-columns: minmax(0, 1fr) 86px minmax(96px, 20%) 164px 101px; column-gap: 10px; }
+    .type { display: none; }
   }
-  @container records (max-width: 610px) {
-    .header-row { display: none; }
-    .item-row {
-      grid-template-columns: auto auto minmax(0, 1fr) 118px;
-      grid-template-areas: "name name name actions" "type time size actions";
-      row-gap: 4px;
-      font-size: 12px;
-    }
-    .name { grid-area: name; }
-    .actions { grid-area: actions; }
-    .type { grid-area: type; margin-left: 36px; }
-    .time { grid-area: time; }
-    .size { grid-area: size; }
+  @container trash (width < 685px) {
+    .row { grid-template-columns: minmax(0, 1fr) minmax(90px, 23%) 164px 101px; }
+    .size, .size-column { display: none; }
   }
-  @container records (max-width: 470px) {
-    .item-row {
-      grid-template-columns: auto minmax(0, 1fr) 118px;
-      grid-template-areas: "name name name" "type size actions" "time time actions";
-      row-gap: 2px;
-    }
-    .time { margin-left: 36px; }
-    .name { margin-bottom: 2px; }
+  @container trash (width < 560px) {
+    .row { grid-template-columns: minmax(0, 1fr) 28% 101px; column-gap: 6px; }
+    .time { display: none; }
   }
-  @container records (max-width: 350px) {
+  @container trash (width < 410px) {
     .trash-tools .action-label { display: none; }
-    .item-row {
-      grid-template-columns: auto minmax(0, 1fr);
-      grid-template-areas: "name name" "type size" "time time" "actions actions";
-    }
+    .row { padding-inline: 2px; grid-template-columns: minmax(0, 1fr) 30% 85px; }
+    .actions { gap: 0; }
+    .actions .divider { margin: 0; }
   }
+  @container trash (width < 300px) {
+    .row { grid-template-columns: minmax(0, 1fr) 85px; }
+    .storage { display: none; }
+  }
+`;
+
+export const StorageDetails = styled.div`
+  max-width: min(360px, 75vw);
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  color: var(--app-text);
+  font-size: 12px;
+  line-height: 1.5;
+  > div + div { margin-top: 6px; }
+  [data-unreachable] { color: var(--app-warning-text); }
 `;

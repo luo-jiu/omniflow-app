@@ -71,12 +71,13 @@ export const SystemWorkspaceViewport = styled.div<{ $listView: boolean }>`
     flex-direction: column;
   }
 
-  &.settings-split-viewport {
+  &.full-page-viewport {
     padding: 0;
     overflow: hidden;
   }
 
-  .system-workspace-frame-settings {
+  .system-workspace-frame-settings,
+  .system-workspace-frame-recycle-bin {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -171,6 +172,12 @@ export const SystemWorkspaceHeader = styled.div`
 
 export const SystemWorkspaceBody = styled.div<{ $listView: boolean }>`
   padding: ${({ $listView }) => $listView ? '0' : '18px 0 24px'};
+
+  .system-workspace-frame-recycle-bin & {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
 
   .system-workspace-frame-settings & {
     display: flex;

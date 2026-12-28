@@ -8,15 +8,15 @@ import { useI18n } from '@/shared/i18n/react';
 
 const Page = styled(OpaquePageContainer)`
   box-sizing: border-box;
-  padding: 36px 12px 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 36px;
   -webkit-app-region: drag;
 
   > * { -webkit-app-region: no-drag; }
 
   nav {
-    width: 100%;
-    max-width: 920px;
-    margin: 0 auto;
+    padding-inline: 10px;
     font-size: 13px;
   }
 `;

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { useViewerAccountScope } from '@/features/file-viewer/session';
+import { fetchLibraryOverview, type LibraryOverview } from '@/features/resource-monitor/services/resource-monitor.api';
 import type { Translate } from '@/shared/i18n';
 import { requestDesktopWindowActivation } from '@/utils/windowActivation';
 import { fetchRecycleBinItems, type RecycleBinItem } from '../services/file.api';
 import { clearRecycleBinWithViewerCleanup, hardDeleteNodeSubtree } from '../services/node-deletion';
-import { getRecycleItemName, getTrashTranslator, showTrashError } from '../trash-presentation';
+import { getRecycleItemName, getRecycleStorageLocations, getTrashTranslator, showTrashError } from '../trash-presentation';
 import { markRepositoryTreeSnapshotDirty } from './useRepositoryTree';
 import { useRestoreRecycleBinNode } from './useRestoreRecycleBinNode';
 import { useTrashConfirmation } from './useTrashConfirmation';
@@ -15,12 +16,13 @@ export function useRecycleBin(libraryId: number, t: Translate) {
   const validLibraryId = Number.isSafeInteger(libraryId) && libraryId > 0;
   const [items, setItems] = useState<RecycleBinItem[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>(validLibraryId ? 'loading' : 'ready');
-  const [expandedStorageIds, setExpandedStorageIds] = useState<Set<number>>(() => new Set());
+  const [buckets, setBuckets] = useState<LibraryOverview['buckets']>([]);
   const latestLoad = useRef(0);
   const viewerAccountScope = useViewerAccountScope();
 
   const loadItems = useCallback(async () => {
     const request = ++latestLoad.current;
+    setBuckets([]);
     if (!validLibraryId) {
       setItems([]);
       setLoadState('ready');
@@ -30,12 +32,20 @@ export function useRecycleBin(libraryId: number, t: Translate) {
     try {
       const list = await fetchRecycleBinItems(libraryId);
       if (request !== latestLoad.current) return;
-      setItems(list.filter(item => item.libraryId === libraryId));
+      const records = list.filter(item => item.libraryId === libraryId);
+      setItems(records);
       setLoadState('ready');
+      // Probe once per list, after access is granted. Bucket health is advisory only.
+      if (records.some(item => getRecycleStorageLocations(item).some(loc => loc.storageProvider && loc.storageBucket))) {
+        void fetchLibraryOverview(libraryId).then(overview => {
+          if (request === latestLoad.current && overview?.libraryId === libraryId && Array.isArray(overview.buckets)) {
+            setBuckets(overview.buckets);
+          }
+        }).catch(() => { /* Keep unverified locations usable if the overview is unavailable. */ });
+      }
     } catch (error) {
       if (request !== latestLoad.current) return;
       setItems([]);
-      setExpandedStorageIds(new Set());
       setLoadState('failed');
       showTrashError(error, 'trash.loadFailed');
     }
@@ -45,18 +55,6 @@ export function useRecycleBin(libraryId: number, t: Translate) {
     void loadItems();
     return () => { latestLoad.current += 1; };
   }, [loadItems]);
-
-  const toggleStorageExpanded = useCallback((itemId: number) => {
-    setExpandedStorageIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(itemId)) {
-        next.delete(itemId);
-      } else {
-        next.add(itemId);
-      }
-      return next;
-    });
-  }, []);
 
   const handleRestore = useRestoreRecycleBinNode(libraryId, useCallback((nodeId: number) => {
     setItems(prev => prev.filter(item => item.id !== nodeId));
@@ -122,7 +120,7 @@ export function useRecycleBin(libraryId: number, t: Translate) {
 
   return {
     items, loading: loadState === 'loading', loadFailed: loadState === 'failed', validLibraryId, loadItems,
-    expandedStorageIds, toggleStorageExpanded,
+    buckets,
     handleRestore, openHardDeleteConfirm, handleClearRecycleBin,
   };
 }

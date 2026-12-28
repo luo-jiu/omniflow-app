@@ -60,18 +60,12 @@ const resultColumnStyles = css`
   }
 `;
 
-export const FileResultsColumns = styled.div`
+export const fileResultsHeaderStyles = css`
   ${stripedListPageHeaderStyles}
-  ${resultColumnStyles}
   flex-shrink: 0;
   min-height: 30px;
   align-items: center;
   white-space: nowrap;
-  > :first-child {
-    margin-inline-start: calc(var(--result-disclosure-width) + var(--result-icon-width) + var(--result-icon-gap));
-    color: var(--app-text);
-  }
-
   position: sticky;
   z-index: 2;
   top: 0;
@@ -87,6 +81,15 @@ export const FileResultsColumns = styled.div`
     background-attachment: fixed;
     mask-image: ${workspaceScrollFade(5)};
     pointer-events: none;
+  }
+`;
+
+export const FileResultsColumns = styled.div`
+  ${fileResultsHeaderStyles}
+  ${resultColumnStyles}
+  > :first-child {
+    margin-inline-start: calc(var(--result-disclosure-width) + var(--result-icon-width) + var(--result-icon-gap));
+    color: var(--app-text);
   }
 `;
 
