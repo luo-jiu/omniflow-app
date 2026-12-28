@@ -16,10 +16,20 @@ const speaker = 'M1.85 6.7A1.25 1.25 0 0 1 3.1 5.45H4.08A1.25 1.25 0 0 0 4.9 5.1
   + 'A1.25 1.25 0 0 0 4.08 10.55H3.1A1.25 1.25 0 0 1 1.85 9.3Z';
 const volumeWave = 'M10.65 5.7a3.56 3.56 0 0 1 0 4.6';
 const paneFrame = 'M3.5 3h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z';
+const transferTray = 'M2 9.5v2.6A1.9 1.9 0 0 0 3.9 14h8.2a1.9 1.9 0 0 0 1.9-1.9V9.5';
+const transferCloud = 'M3.7 11.6a2.85 2.85 0 0 1 .75-5.5 3.95 3.95 0 0 1 7.3-.52 3.15 3.15 0 0 1 .55 6.1';
 const stackedSheets = [
   'M5.8 2h6.4A1.8 1.8 0 0 1 14 3.8v6.4a1.8 1.8 0 0 1-1.8 1.8H5.8A1.8 1.8 0 0 1 4 10.2V3.8A1.8 1.8 0 0 1 5.8 2z',
   'M2 5.25v6.95A1.8 1.8 0 0 0 3.8 14h6.95',
 ] as const;
+
+// Swapping the endpoints mirrors only the arrow, keeping its frame in place.
+function verticalArrow(tailY: number, tipY: number, halfWidth = 2, headHeight = halfWidth) {
+  const direction = Math.sign(tipY - tailY);
+  const side = halfWidth - 0.33;
+  return `M8 ${tailY}V${tipY}m-${halfWidth} ${-direction * headHeight}`
+    + `l${side} ${direction * side}q.33 ${direction * 0.33} .66 0l${side} ${-direction * side}`;
+}
 
 export const ROUNDED_OUTLINE_PATHS = {
   'recent-files': [
@@ -169,10 +179,9 @@ export const ROUNDED_OUTLINE_PATHS = {
     'M4.5 5h.01M7 5h.01M9.5 5h.01',
     ROUNDED_ADD_BADGE_PATH,
   ],
-  download: [
-    'M8 1.75v7.7m-2.75-2.5 2.42 2.42q.33.33.66 0l2.42-2.42',
-    'M2 9.5v2.6A1.9 1.9 0 0 0 3.9 14h8.2a1.9 1.9 0 0 0 1.9-1.9V9.5',
-  ],
+  'tray-upload': [verticalArrow(9.45, 1.75, 2.75, 2.5), transferTray],
+  download: [verticalArrow(1.75, 9.45, 2.75, 2.5), transferTray],
+  'merge-rows': ['M2 8h12', verticalArrow(1.5, 5.5), verticalArrow(14.5, 10.5)],
   home: [
     'M2.05 7.15 7.24 2.35q.76-.7 1.52 0l5.19 4.8q.35.32.35.8v4.4a1.55 1.55 0 0 1-1.55 1.55H3.25a1.55 1.55 0 0 1-1.55-1.55v-4.4q0-.48.35-.8z',
     'M6.25 13.9v-3.15a.9.9 0 0 1 .9-.9h1.7a.9.9 0 0 1 .9.9v3.15',
@@ -187,9 +196,11 @@ export const ROUNDED_OUTLINE_PATHS = {
     'M5.8 7.9c-.94 1.25-2.28 2.02-4.1 2.48.98 2.4 3.72 3.94 7.08 3.8-.14-1.33.03-2.4.43-3.3L5.8 7.9z',
     'M6 11.4l-1.06 1.55',
   ],
-  upload: [
-    'M5 11.8h-.4a2.85 2.85 0 0 1-.15-5.7 3.95 3.95 0 0 1 7.3-.52 3.15 3.15 0 0 1 .1 6.22H11',
-    'M8 14.25V8.65m-2 2 1.67-1.67q.33-.33.66 0L10 10.65',
+  'cloud-download': [transferCloud, verticalArrow(7.75, 14.25)],
+  upload: [transferCloud, verticalArrow(14.25, 7.75)],
+  restore: [
+    'M2 5.75h8a3.75 3.75 0 0 1 0 7.5H5.5',
+    'M5.5 2.25 2.32 5.43q-.32.32 0 .64L5.5 9.25',
   ],
   trash: [
     'M2 4.25h12M5.75 4.25v-.9A1.35 1.35 0 0 1 7.1 2h1.8a1.35 1.35 0 0 1 1.35 1.35v.9',

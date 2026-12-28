@@ -8,18 +8,14 @@ import {
   Toast,
 } from '@douyinfe/semi-ui';
 import {
-  IconAlignCenterVertical,
-  IconCloudUploadStroked,
-  IconDownloadStroked,
   IconFile,
   IconHelpCircleStroked,
-  IconImport,
   IconRedoStroked,
-  IconUpload,
 } from '@douyinfe/semi-icons';
 
 import type { SelectedTreeNode } from '@/features/file-explorer';
 import type { AIServiceProviderType } from '@/features/ai-services/ai-service.types';
+import OutlineIcon from '@/components/ui/outline-icon';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { buttonStyles, focusVisibleStyles, interactiveItemStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
 
@@ -897,7 +893,7 @@ const ToolWorkspaceSubtitle: React.FC<ToolWorkspaceSubtitleProps> = ({
           <span className="header-action-anchor" title="读取本地字幕">
             <Button
               aria-label="读取本地字幕"
-              icon={<IconUpload />}
+              icon={<OutlineIcon variant="rounded" name="tray-upload" />}
               loading={importing}
               theme="borderless"
               onClick={onImportLocal}
@@ -907,7 +903,7 @@ const ToolWorkspaceSubtitle: React.FC<ToolWorkspaceSubtitleProps> = ({
             <Button
               aria-label="读取选中的字幕文件"
               disabled={!selectedTreeNode || selectedTreeNode.type !== 'file'}
-              icon={<IconImport />}
+              icon={<OutlineIcon variant="rounded" name="cloud-download" />}
               loading={importing}
               theme="borderless"
               onClick={onImportSelectedLibraryFile}
@@ -917,7 +913,7 @@ const ToolWorkspaceSubtitle: React.FC<ToolWorkspaceSubtitleProps> = ({
             <Button
               aria-label="合并重复行"
               disabled={draft.rows.length === 0 || isRunnerActive}
-              icon={<IconAlignCenterVertical />}
+              icon={<OutlineIcon variant="rounded" name="merge-rows" />}
               theme="borderless"
               onClick={onMergeAdjacentDuplicates}
             />
@@ -926,7 +922,7 @@ const ToolWorkspaceSubtitle: React.FC<ToolWorkspaceSubtitleProps> = ({
             <Button
               aria-label="另存到本地"
               disabled={draft.rows.length === 0}
-              icon={<IconDownloadStroked />}
+              icon={<OutlineIcon variant="rounded" name="download" />}
               loading={savingLocal}
               theme="borderless"
               onClick={onSaveLocal}
@@ -939,7 +935,7 @@ const ToolWorkspaceSubtitle: React.FC<ToolWorkspaceSubtitleProps> = ({
             <Button
               aria-label="另存到库内"
               disabled={draft.rows.length === 0 || !librarySaveTarget}
-              icon={<IconCloudUploadStroked />}
+              icon={<OutlineIcon variant="rounded" name="upload" />}
               loading={savingLibrary}
               theme="borderless"
               onClick={onSaveLibrary}
