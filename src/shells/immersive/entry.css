@@ -91,19 +91,25 @@ body[data-shell="omniflow.immersive"] {
       &:hover, &:focus-within { background: var(--shell-glint); }
     }
 
-    /* Choose a stable illustration across filters, without loading library contents. */
+    /* Library IDs start at 1. The first row keeps the original six assignments. */
     [data-library-artwork] {
-      --scenes: 6;
-      --scene: mod(attr(data-library-artwork type(<number>), 0), var(--scenes));
+      --scene-columns: 6;
+      --scene-rows: 5;
+      --scene: mod(attr(data-library-artwork type(<number>), 1) - 1, var(--scene-columns) * var(--scene-rows));
+      --scene-column: mod(var(--scene), var(--scene-columns));
+      --scene-row: calc((var(--scene) - var(--scene-column)) / var(--scene-columns));
       width: 100%;
       height: auto;
       flex: none;
       aspect-ratio: 500 / 280;
       margin: 0;
       border-radius: 9px;
-      /* Crop one pixel on either edge so fractional grid widths can't reveal a neighbouring scene. */
-      background: url('./library-landscapes.svg') center top / 100% calc((100% + 2px) * var(--scenes)) no-repeat;
-      background-position-y: calc((100% + 2px) * var(--scene) / (var(--scenes) - 1) - 1px);
+      /* Crop one pixel on every edge to avoid seams at fractional card sizes. */
+      background: url('./library-landscapes.svg') no-repeat;
+      background-size: calc((100% + 2px) * var(--scene-columns)) calc((100% + 2px) * var(--scene-rows));
+      background-position:
+        calc((100% + 2px) * var(--scene-column) / (var(--scene-columns) - 1) - 1px)
+        calc((100% + 2px) * var(--scene-row) / (var(--scene-rows) - 1) - 1px);
 
       > img { display: none; }
     }
