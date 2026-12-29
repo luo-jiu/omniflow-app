@@ -1,14 +1,14 @@
+import { softCoverStyles } from '../archive-activity-styles';
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
 import { textToneStyles } from '@/components/ui/theme-foundation-styles';
-import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
 import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
 import { archiveListLayoutStyles } from '../archive-list-layout-styles';
 
 export const VideoArchiveViewerWrapper = styled.div`
   --archive-card-min-width: 275px;
-  --archive-card-gap: 15px;
+  --archive-card-gap: 12px;
 
   position: relative;
   width: 100%;
@@ -105,6 +105,10 @@ export const VideoArchiveViewerWrapper = styled.div`
   .card-summary {
     position: absolute;
     inset: auto 7px 7px auto;
+    max-width: calc(100% - 14px);
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 2px 6px;
     border-radius: var(--app-radius-small);
     color: #fff;
@@ -173,104 +177,15 @@ export const VideoArchiveViewerWrapper = styled.div`
 
     .card-summary {
       position: static;
+      max-width: none;
       z-index: 1;
     }
   }
 
-  .card-meta {
-    min-width: 0;
-    padding: 7px 11px;
-  }
-
-  .card-title {
-    min-height: 18px;
-    min-width: 0;
-    margin: 0;
-    font-size: 13px;
-    line-height: 18px;
-    font-weight: 600;
-    ${textToneStyles('primary')}
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &[data-view-mode='grid'] {
-    .archive-card {
-      contain-intrinsic-size: 0 auto calc(212px * var(--archive-card-zoom, 1) + 38px);
-    }
-
-    .card-meta {
-      display: grid;
-      grid-template-rows: 36px 15px;
-      row-gap: 5px;
-    }
-
-    .card-title {
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
-      max-height: 36px;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-  }
-
-  .card-watch-status {
-    min-width: 0;
-    margin: 0;
-    font-size: 11px;
-    line-height: 15px;
-    font-variant-numeric: tabular-nums;
-    ${textToneStyles('muted')}
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-
-    &[data-resumable='true'] {
-      ${textToneStyles('secondary')}
-    }
-  }
-
+  ${softCoverStyles}
   ${archiveListLayoutStyles}
 
-  &[data-view-mode='list'] {
-    .card-meta {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(7ch, max-content);
-      align-items: center;
-      gap: 8px;
-    }
-
-    .card-title-line {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 30px;
-      align-items: center;
-      column-gap: 6px;
-      min-width: 0;
-    }
-
-    .card-summary {
-      justify-self: end;
-      position: static;
-      padding: 0;
-      background: none;
-      ${textToneStyles('secondary')}
-      font-size: 12px;
-      font-weight: 400;
-    }
-
-    .archive-card[data-card-kind='collection'] .card-summary {
-      color: var(--app-folder-archive-label);
-      font-weight: 600;
-    }
-  }
-
   ${archiveCompactLayoutStyles}
-
-  .archive-card:has(> [data-file-label-dots]) .card-meta {
-    padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
-  }
 
   &[data-view-mode='compact'] .card-cover {
     width: 100%;

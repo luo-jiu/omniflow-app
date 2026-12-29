@@ -11,6 +11,8 @@ import GalleryArchiveViewer from './gallery-archive-viewer';
 import VideoArchiveViewer from './video-archive-viewer';
 
 const fixtures = vi.hoisted(() => ({
+  activity: new Map(),
+  metadata: vi.fn(),
   update: vi.fn(),
   destroy: vi.fn(),
   confirm: vi.fn(),
@@ -36,6 +38,10 @@ const cards = [
   { id: 72, name: rawName, cardKind: 'collection' },
 ];
 
+vi.mock('@/features/personal-activity/use-visible-activity', () => ({ useVisibleActivity: () => fixtures.activity }));
+vi.mock('@/features/file-labels/services/file-label-results.api', () => ({
+  queryLibraryNodeMetadata: fixtures.metadata, queryFolderArtworkCoverIds: async () => [],
+}));
 vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: fixtures.confirm }));
 vi.mock('@/features/file-explorer/services/node-deletion', () => ({ softDeleteNodeSubtree: fixtures.remove }));
 vi.mock('@/features/file-explorer/services/tree-locate', () => ({ locateNodeInDirectoryTree: fixtures.locate }));
@@ -65,7 +71,6 @@ vi.mock('@/features/file-explorer/services/file.api', () => ({
   batchGetFileLinks: async () => ({}),
   renameNode: fixtures.rename,
 }));
-vi.mock('@/features/tag-management/services/tag.api', () => ({ fetchTags: async () => [] }));
 vi.mock('@/features/file-viewer/session', async () => ({
   ...await import('@/features/file-viewer/session/latest-pending-value'),
   useViewerSession: () => fixtures.session,
@@ -108,6 +113,7 @@ function shownRename() {
 }
 
 beforeEach(() => {
+  fixtures.activity.clear();
   vi.clearAllMocks();
   openMenu.mockReset();
   fixtures.confirm.mockReturnValue({ update: fixtures.update, destroy: fixtures.destroy });
@@ -276,4 +282,19 @@ describe('localized archive card actions', () => {
     expect(fixtures.setFileUrl).not.toHaveBeenCalled();
     expect(fixtures.toastError).toHaveBeenLastCalledWith('Couldn’t open the video. Request ID: video-fixture');
   });
+});
+
+it('resumes the actual chapter through a collection menu only while it is a readable child', async () => {
+  fixtures.activity.set(72, { chapterId: 80, anchor: { kind: 'comic', index: 4, page: 7 } });
+  const chapter = { id: 80, name: '夜行', type: 'dir', builtInType: 'COMIC', parentId: 72 };
+  fixtures.metadata.mockResolvedValueOnce(chapter).mockResolvedValueOnce({ ...chapter, parentId: 83 });
+  await act(async () => { viewer = TestRenderer.create(tree(ComicArchiveViewer, 'zh-CN')); });
+  await openAction(72, 'resume-chapter');
+  expect(fixtures.metadata).toHaveBeenCalledWith(3, 80);
+  expect(fixtures.setFileUrl).toHaveBeenCalledWith('comic://library/3/node/80', '夜行', 'comic', 80, expect.anything());
+  await openAction(72, 'resume-chapter');
+  expect(fixtures.toastError).toHaveBeenCalledOnce();
+  expect(fixtures.setFileUrl).toHaveBeenCalledOnce();
+  act(() => card(72).props.onDoubleClick());
+  expect(fixtures.setFileUrl).toHaveBeenLastCalledWith('comic-archive://library/3/node/72', rawName, 'comic_archive', 72, expect.anything());
 });

@@ -6,8 +6,9 @@ import { LibraryWorkspaceControlsContext, type WorkspaceFileLabelPicker } from '
 import type { ArchiveCardDTO, ArchiveCardsPageResult } from '@/features/file-explorer/services/file.api';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
-import { beginLibraryVideoResumeObservation, recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
+import { recordLibraryVideoDuration } from '@/features/file-viewer/services/video-duration-observations';
 import { runtimeLogger } from '@/utils/runtimeLogger';
+import { ArchiveActivity } from '../ArchiveActivity';
 import VideoArchiveViewer from './index';
 
 const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink, loadSubtitles, openMenu, setFileUrl } = vi.hoisted(() => ({
@@ -18,6 +19,23 @@ const { batchGetFileLinks, fetchArchiveCardsPage, getFileLink, loadSubtitles, op
   openMenu: vi.fn(),
   setFileUrl: vi.fn(),
 }));
+const personal = vi.hoisted(() => new Map());
+const { readActivity, controlActivity } = vi.hoisted(() => ({
+  readActivity: vi.fn((_viewport: unknown, _libraryId: number, active: boolean, rows: { workId: number }[]) =>
+    new Map(active ? rows.map(({ workId }) => [workId, personal.get(workId)]) : [])),
+  controlActivity: vi.fn(),
+}));
+vi.mock('@/features/personal-activity/use-visible-activity', () => ({ useVisibleActivity: readActivity }));
+vi.mock('@/features/personal-activity/services/activity.api', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/personal-activity/services/activity.api')>(),
+  activityScope: () => 'video-fixture',
+}));
+vi.mock('@/features/personal-activity/services/activity-store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/personal-activity/services/activity-store')>(),
+  controlActivity,
+  loadActivitySummary: async (_libraryId: number, id: number) => personal.get(id),
+}));
+vi.mock('@/components/ui/compact-confirm', () => ({ openCompactConfirm: ({ onOk }: { onOk: () => void }) => onOk() }));
 const visibleLabels = vi.hoisted(() => ({
   containerRef: vi.fn(),
   badgesByNode: new Map([[23, [{ id: 9, name: '红色', color: '#ff6566', enabled: 1 }]]]),
@@ -28,7 +46,7 @@ vi.mock('@douyinfe/semi-ui', () => ({
   Input: () => null,
   Modal: () => null,
   Spin: () => null,
-  Toast: {},
+  Toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock('@douyinfe/semi-icons', () => ({ IconCrossStroked: () => null }));
 vi.mock('@/features/file-explorer/services/file.api', () => ({
@@ -96,7 +114,7 @@ function page(items: ArchiveCardDTO[], offset = 0, hasMore = false): ArchiveCard
   return { items, offset, limit: 80, total: offset + items.length + Number(hasMore), hasMore };
 }
 
-function archive(reloadToken = 0) {
+function archive(reloadToken = 0, active = true) {
   return (
     <VideoArchiveViewer
       accountScope="fixture"
@@ -104,6 +122,7 @@ function archive(reloadToken = 0) {
       fileUrl="video-archive://fixtures/40"
       folderNodeId={folderNodeId}
       libraryId={libraryId}
+      active={active}
       reloadToken={reloadToken}
       tabId="video-collection-cover-test"
     />
@@ -160,6 +179,9 @@ function clip(id: number, sortOrder: number, coverNodeId?: number): ArchiveCardD
 
 beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', FixtureObserver);
+  personal.clear();
+  readActivity.mockClear();
+  controlActivity.mockClear();
   previewObservers.length = 0;
   batchGetFileLinks.mockReset().mockResolvedValue(new Map([[900, coverUrl]]));
   fetchArchiveCardsPage.mockReset();
@@ -238,55 +260,136 @@ it('places labels with the filename in icon mode, on the detailed card and in th
     const labelParent = isList ? card.findByProps({ className: 'card-title-line' }) : card;
     expect(labels.parent).toBe(labelParent);
     expect(labels.props.tags).toEqual(visibleLabels.badgesByNode.get(23));
-    expect(card.findByProps({ className: 'card-summary' }).parent?.props.className)
-      .toBe(isList ? 'card-meta' : 'card-cover');
+    if (isList) {
+      expect(card.findByType(ArchiveActivity).props.facts).toBe('0:45');
+      expect(card.findAllByProps({ className: 'card-summary' })).toHaveLength(0);
+    } else expect(card.findByProps({ className: 'card-summary' }).parent?.props.className).toBe('card-cover');
   }
 });
 
-it('shows a single watch status on detailed video cards without adding it to collections or other modes', async () => {
+it('keeps intrinsic duration and real episode count in every view without probing covered works', async () => {
   fetchArchiveCardsPage.mockResolvedValueOnce(page([
-    { ...clip(23, 1), durationSeconds: 183, resumePositionSeconds: 83, subtitleCount: 2 },
-    { ...clip(25, 2), subtitleCount: 1 },
-    { ...clip(26, 3), playbackProgressUpdatedAt: '2026-11-28T10:00:00Z' },
-    { ...collection(27), resumePositionSeconds: 83, subtitleCount: 2 },
+    { ...clip(23, 1, 900), durationSeconds: 45300 },
+    { ...collection(24, 900), sortOrder: 2, episodeCount: 113 },
+    { ...collection(25, 900), sortOrder: 3, episodeCount: 0 },
+    { ...collection(26, 900), sortOrder: 4, episodeCount: 1.2 },
+    { ...clip(27, 5, 900), durationSeconds: -12 },
   ]));
+  personal.set(123, { workId: 123, completed: true });
+  personal.set(24, { workId: 24, itemId: 421, totalItems: 113, touched: 4,
+    anchor: { kind: 'video', index: 4, seconds: 492 } });
+  personal.set(25, { workId: 25, touched: 1 });
+  personal.set(26, { workId: 26, trialSeconds: 10 });
   await renderArchive();
-  const cards = viewer.root.findAllByType('article');
-  const findCard = (id: number) => cards.find(card => card.props['data-file-label-node-id'] === id)!;
-  const details = findCard(23).findByProps({ className: 'card-meta' });
-  expect(details.children).toHaveLength(2);
-  expect(details.findByProps({ className: 'card-watch-status' }).children).toEqual(['看到 1:23']);
-  expect(findCard(25).findByProps({ title: '未观看' }).children).toEqual(['未观看']);
-  expect(findCard(26).findByProps({ title: '暂无续播' }).children).toEqual(['暂无续播']);
-  expect(findCard(27).findAllByProps({ className: 'card-watch-status' })).toHaveLength(0);
-  expect(viewer.root.findAllByType('progress')).toHaveLength(0);
+  for (const mode of ['卡片视图', '封面图标', '列表视图']) {
+    act(() => viewer.root.findByProps({ 'aria-label': mode }).props.onClick());
+    const cards = viewer.root.findAllByType('article');
+    const facts = cards.map(card => mode === '卡片视图'
+      ? card.findAllByProps({ className: 'card-summary' })[0]?.props.children
+      : card.findByType(ArchiveActivity).props.facts);
+    expect(facts).toEqual(['12:35:00', '113 集', '合集', '合集', undefined]);
+    expect(cards.map(card => card.findByType(ArchiveActivity).props.activity.status))
+      .toEqual(['completed', 'resume', 'used', 'trial', 'none']);
+    expect(cards[1].props['aria-description']).toContain('第 4 集 · 08:12');
+    expect(cards[1].props['aria-description']).toContain('113 集');
+    expect(cards[1].findAllByProps({ className: 'card-summary' })).toHaveLength(mode === '卡片视图' ? 1 : 0);
+  }
+  expect(fetchArchiveCardsPage).toHaveBeenCalledOnce();
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  expect(getFileLink).not.toHaveBeenCalled();
+  expect(loadSubtitles).not.toHaveBeenCalled();
+});
 
-  for (const layout of ['封面图标', '列表视图']) {
+it('queries and corrects the file behind a video folder but the collection itself for a series', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(23, 1), { ...collection(24), sortOrder: 2 }]));
+  personal.set(123, { workId: 123, completed: true });
+  personal.set(24, { workId: 24, itemId: 421, trialSeconds: 5 });
+  await renderArchive();
+  expect(readActivity.mock.lastCall?.slice(1)).toEqual([libraryId, true, [{ id: 23, workId: 123 }, { id: 24, workId: 24 }]]);
+  const invoke = async (id: number, key: string) => {
+    act(() => viewer.root.findByProps({ 'data-file-label-node-id': id }).props.onContextMenu({}));
+    const action = (openMenu.mock.lastCall?.[1] as ViewerMenuItem[]).find(item => item.key === key);
+    if (!action || 'type' in action) throw new Error('Missing personal action');
+    await act(async () => { await action.onClick(); });
+  };
+  await invoke(23, 'activity-completion');
+  await invoke(24, 'activity-completion');
+  await invoke(23, 'activity-clear');
+  await vi.waitFor(() => expect(controlActivity.mock.calls).toEqual([
+    [libraryId, 'uncomplete', 123], [libraryId, 'complete', 24], [libraryId, 'clear', 123],
+  ]));
+});
+
+it('resubscribes on return and replaces old file identity and duration after refreshing the same archive', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([{ ...clip(23, 1, 900), durationSeconds: 35 }]))
+    .mockResolvedValueOnce(page([{ ...clip(23, 1, 900), mediaNodeId: 423, durationSeconds: 122 }]));
+  const render = (token: number, active: boolean) => <LibraryWorkspaceControlsContext.Provider value={{}}>
+    {archive(token, active)}
+  </LibraryWorkspaceControlsContext.Provider>;
+  await renderArchive();
+  await act(async () => viewer.update(render(0, false)));
+  expect(readActivity.mock.lastCall?.[2]).toBe(false);
+  personal.set(123, { workId: 123, completed: true });
+  await act(async () => viewer.update(render(0, true)));
+  expect(viewer.root.findByType('article').props['aria-description']).toBe('已看完 · 0:35');
+  expect(fetchArchiveCardsPage).toHaveBeenCalledOnce();
+  await act(async () => viewer.update(render(1, true)));
+  expect(viewer.root.findByType('article').props['aria-description']).toBe('2:02');
+  expect(readActivity.mock.lastCall?.[3]).toEqual([{ id: 23, workId: 423 }]);
+  expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(2);
+});
+
+it('ignores delayed video opens after refreshing the same folder or closing its tab', async () => {
+  fetchArchiveCardsPage.mockResolvedValue(page([clip(23, 1, 900)]));
+  let resolveLink!: (url: string) => void;
+  getFileLink.mockImplementation(() => new Promise<string>(resolve => { resolveLink = resolve; }));
+  await renderArchive();
+  const open = async () => act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  await open();
+  await act(async () => viewer.update(<LibraryWorkspaceControlsContext.Provider value={{}}>
+    {archive(1)}
+  </LibraryWorkspaceControlsContext.Provider>));
+  await act(async () => resolveLink(previewUrl));
+  expect(setFileUrl).not.toHaveBeenCalled();
+  await open();
+  expect(getFileLink).toHaveBeenCalledTimes(2);
+  act(() => viewer.unmount());
+  await act(async () => resolveLink(previewUrl));
+  expect(setFileUrl).not.toHaveBeenCalled();
+});
+
+it('shows only personal progress in every layout and leaves untouched or cleared work blank', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([
+    { ...clip(23, 1), durationSeconds: 183, resumePositionSeconds: 83 },
+    { ...clip(25, 2), subtitleCount: 1 },
+    { ...clip(26, 3), resumePositionSeconds: 83, playbackProgressUpdatedAt: '2026-11-28T10:00:00Z' },
+    { ...collection(27), sortOrder: 4 },
+  ]));
+  personal.set(123, { workId: 123, anchor: { kind: 'video', seconds: 123 } });
+  personal.set(126, { workId: 126, clearVersion: 1 });
+  personal.set(27, { workId: 27, itemId: 171, anchor: { kind: 'video', index: 4, seconds: 492 } });
+  await renderArchive();
+  for (const layout of ['卡片视图', '封面图标', '列表视图']) {
     const button = viewer.root.find(node => node.type === 'button' && node.props['aria-label'] === layout);
     act(() => button.props.onClick());
-    expect(viewer.root.findAllByProps({ className: 'card-watch-status' })).toHaveLength(0);
+    const statuses = viewer.root.findAllByProps({ className: 'card-activity' });
+    expect(statuses.map(status => status.props.title)).toEqual([layout === '列表视图' ? '02:03' : '看到 02:03', undefined, undefined, '第 4 集 · 08:12']);
+    expect(statuses[1].children).toHaveLength(0);
+    expect(statuses[2].children).toHaveLength(0);
   }
 });
 
-it('uses newer saved playback positions and removes a cleared position without reloading the page', async () => {
-  const card = { ...clip(85, 1), durationSeconds: 183, resumePositionSeconds: 83, playbackProgressUpdatedAt: '2026-11-28T10:00:00Z' };
-  fetchArchiveCardsPage.mockResolvedValueOnce(page([card]));
+it('resumes the matching episode after reordering across pages and preserves playlist order', async () => {
+  personal.set(20, { workId: 20, itemId: 134, anchor: { kind: 'video', seconds: 135, index: 1 } });
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([collection(20, 811)]))
+    .mockResolvedValueOnce(page([clip(33, 1)], 0, true))
+    .mockResolvedValueOnce(page([clip(34, 2), clip(35, 3)], 1));
   await renderArchive();
-  const saveProgress = (positionSeconds: number | null, timestamp: string) => act(() => {
-    beginLibraryVideoResumeObservation({ accountScope: 'fixture', libraryId, nodeId: card.mediaNodeId })?.({
-      positionSeconds,
-      updatedAt: Date.parse(timestamp),
-    });
-  });
-
-  saveProgress(10, '2026-11-28T09:00:00Z');
-  expect(viewer.root.findByProps({ className: 'card-watch-status' }).children).toEqual(['看到 1:23']);
-  saveProgress(123, '2026-11-28T11:00:00Z');
-  expect(viewer.root.findByProps({ className: 'card-watch-status' }).children).toEqual(['看到 2:03']);
-  saveProgress(null, '2026-11-28T12:00:00Z');
-  expect(viewer.root.findAllByType('progress')).toHaveLength(0);
-  expect(viewer.root.findByProps({ title: '暂无续播' }).children).toEqual(['暂无续播']);
-  expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(1);
+  await act(async () => viewer.root.findByType('article').props.onDoubleClick());
+  expect(loadSubtitles).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 134 }));
+  expect(setFileUrl.mock.lastCall?.[3]).toBe(134);
+  expect(setFileUrl.mock.lastCall?.[4].videoPlaylist.items.map((item: { nodeId: number }) => item.nodeId))
+    .toEqual([133, 134, 135]);
 });
 
 it('plays one card in place, ignores an older source request and only seeks in detailed view', async () => {
@@ -405,6 +508,30 @@ it('stops looking up pages and signing video links at the first nine usable entr
     .toEqual(selectedNodeIds.map(sourceUrl));
 });
 
+it('signs only visible projected collection covers together, without reading child archive pages', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([
+    { ...collection(20), previewItems: [{ mediaNodeId: 121, coverNodeId: 911 }, { mediaNodeId: 122 }] },
+    { ...collection(30), previewItems: [{ mediaNodeId: 131, coverNodeId: 911 }, { mediaNodeId: 132 }] },
+    { ...collection(40), previewItems: [{ mediaNodeId: 141 }] },
+    { ...collection(50), previewItems: [] },
+  ]));
+  batchGetFileLinks.mockResolvedValue(new Map([911, 122, 132, 141].map(id => [id, sourceUrl(id)])));
+  await renderArchive();
+  const observer = previewObservers.at(-1)!;
+  expect(observer.targets.map(target => target.dataset.collectionPreviewId)).toEqual(['20', '30', '40']);
+  expect(batchGetFileLinks).not.toHaveBeenCalled();
+  await act(async () => {
+    observer.emit(20, true);
+    observer.emit(30, true);
+  });
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[911, 122, 132]]);
+  expect(collageTiles(20, 2)[0].findByType('img').props.src).toBe(sourceUrl(911));
+  expect(collageTiles(30, 2)[1].findByType('video').props.src).toBe(sourceUrl(132));
+  await emitVisibility(40, true);
+  expect(batchGetFileLinks.mock.lastCall?.[0].nodeIds).toEqual([141]);
+  expect(fetchArchiveCardsPage).toHaveBeenCalledOnce();
+});
+
 it('uses video if a preferred image link is missing and rebalances when a tile fails', async () => {
   fetchArchiveCardsPage
     .mockResolvedValueOnce(page([collection(20)]))
@@ -483,11 +610,12 @@ it('mounts a single disc print and falls back to ordered video frames and images
   const switchMode = (name: string) => act(() => viewer.root.findByProps({ 'aria-label': name }).props.onClick());
   switchMode('封面图标');
   expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(1);
-  await emitVisibility(10, true);
-  const media = () => collectionCard(10).findByProps({ className: 'video-case' })
+  expect(previewObservers).toHaveLength(0);
+  const media = () => viewer.root.findByType('article').findByProps({ className: 'video-case' })
     .find(node => node.type === 'img' || node.type === 'video');
   expect(media().props.src).toBe(coverUrl);
   await act(async () => media().props.onError());
+  await emitVisibility(10, true);
   expect(media().type).toBe('video');
   expect(media().props.src).toBe(previewUrl);
   await act(async () => media().props.onError());
@@ -496,11 +624,11 @@ it('mounts a single disc print and falls back to ordered video frames and images
   expect(media().props.src).toBe(sourceUrl(134));
   switchMode('卡片视图');
   expect(viewer.root.findAllByProps({ className: 'video-case' })).toHaveLength(0);
-  expect(viewer.root.findByType('img').props.src).toBe(coverUrl);
+  expect(viewer.root.findByType('video').props.src).toBe(sourceUrl(134));
   switchMode('封面图标');
   await emitVisibility(10, true);
   expect(fetchArchiveCardsPage).toHaveBeenCalledTimes(2);
-  expect(media().props.src).toBe(coverUrl);
+  expect(media().props.src).toBe(sourceUrl(134));
 });
 
 it('shows the measured playback duration under the video card’s media ID, including after reopening the archive', async () => {
@@ -519,11 +647,32 @@ it('shows the measured playback duration under the video card’s media ID, incl
   expect(viewer.root.findByProps({ className: 'card-summary' }).props.children).toBe('4:02');
 });
 
+it('batches links but waits for visibility before mounting video frames, including after a broken cover', async () => {
+  fetchArchiveCardsPage.mockResolvedValueOnce(page([clip(45, 1), clip(46, 2), clip(47, 3, 900)]));
+  batchGetFileLinks
+    .mockResolvedValueOnce(new Map([[145, sourceUrl(145)], [146, sourceUrl(146)], [900, coverUrl]]))
+    .mockResolvedValueOnce(new Map([[147, sourceUrl(147)]]));
+  await renderArchive();
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[145, 146, 900]]);
+  expect(viewer.root.findAllByType('video')).toHaveLength(0);
+  await emitVisibility(45, true);
+  expect(viewer.root.findByType('video').props.src).toBe(sourceUrl(145));
+  await act(async () => viewer.root.findByType('img').props.onError());
+  expect(batchGetFileLinks).toHaveBeenCalledOnce();
+  await emitVisibility(47, true);
+  expect(batchGetFileLinks.mock.calls.map(([request]) => request.nodeIds)).toEqual([[145, 146, 900], [147]]);
+  expect(viewer.root.findAllByType('video').map(el => el.props.src)).toEqual([sourceUrl(145), sourceUrl(147)]);
+  await act(async () => viewer.root.findAllByType('video')[1].props.onError());
+  expect(viewer.root.findByType('video').props.src).toBe(sourceUrl(145));
+  expect(getFileLink).not.toHaveBeenCalled();
+});
+
 it('shows a duration read from a video frame without adding cover-source labels', async () => {
   const card = { id: 41, name: 'Uncovered video', mediaNodeId: 408 };
   fetchArchiveCardsPage.mockResolvedValue(page([card]));
   batchGetFileLinks.mockResolvedValue(new Map([[card.mediaNodeId, previewUrl]]));
   await renderArchive();
+  await emitVisibility(41, true);
   const video = viewer.root.findByType('video');
   await act(async () => video.props.onLoadedMetadata({ currentTarget: { duration: 45, currentTime: 0 } }));
   expect(viewer.root.findByProps({ className: 'card-summary' }).props.children).toBe('0:45');
@@ -531,5 +680,5 @@ it('shows a duration read from a video frame without adding cover-source labels'
   const text = row.findAll(node => typeof node.type === 'string')
     .flatMap(node => node.children.filter(child => typeof child === 'string'))
     .join(' ');
-  expect(text).toBe('0:45 Uncovered video 未观看');
+  expect(text).toBe('0:45 Uncovered video');
 });

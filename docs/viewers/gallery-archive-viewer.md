@@ -1,99 +1,52 @@
-# Gallery Archive Viewer 说明
+# 图集归档查看器
 
-更新时间：2026-08-03
-适用范围：`src/features/archive-viewer/components/gallery-archive-viewer/` 下的图集归档卡片视图、封面解析和返回链路。
+更新于 2026-12-29。本页说明[图集归档](../../src/features/archive-viewer/components/gallery-archive-viewer/index.tsx)的目录范围、卡片信息、封面与返回行为。
 
-## 1. 概述
+## 1. 入口与目录范围
 
-`GalleryArchiveViewer` 是 `GALLERY + archiveMode=1` 目录的归档 viewer。
+双击类型为 `GALLERY`、`archiveMode=1` 的目录打开网格。每张卡片对应一个直属的图集目录，按服务端顺序展示。普通文件、隐藏项、其他类型目录和孙级图集不单独建卡。
 
-它展示的不是单张图片，而是一组“相册分类”卡片：
+| 子目录 | 点击行为 | 作品信息 |
+| --- | --- | --- |
+| 普通相册，`archiveMode=0` | 打开相册，浏览其中的图片与视频 | 相册内的图片数、视频数 |
+| 子归档，`archiveMode=1` | 打开下一层图集归档 | 直属相册数和归档徽章 |
 
-- 当前归档目录下的直属 `GALLERY + archiveMode=0` 子目录会显示为普通图集卡片。
-- 当前归档目录下的直属 `GALLERY + archiveMode=1` 子目录会显示为下级归档卡片。
-- 单击普通图集卡片进入 `GalleryViewer`；单击下级归档卡片进入下一层 `GalleryArchiveViewer`。
+相册内的视频与图片共用顺序。只有明确带 `video/*` MIME 的 `.ts` 文件才按视频计入，避免把 TypeScript 源码误算为一项。
 
-## 2. 数据规则
+## 2. 取数与展示
 
-图集归档的[卡片选择](../../src/features/archive-viewer/components/gallery-archive-viewer/gallery-archive-cards.ts)仅处理当前目录的直属一层。[测试](../../src/features/archive-viewer/components/gallery-archive-viewer/gallery-archive-cards.test.ts)覆盖图集、子归档、其他类型目录和裸媒体。
+[归档分页](../../src/features/archive-viewer/components/gallery-archive-viewer/use-gallery-pages.ts)调用 `GET /v1/nodes/{nodeId}/archive/cards`，传入 `libraryId`、`builtInType=GALLERY`、`offset` 和 `limit=24`。靠近网格末尾时读取下一页。分页请求失败后保留已显示的卡片，可重试当前页。删除卡片后按剩余条数调整下一页起点。切库、切目录或刷新后忽略旧响应。
 
-- 不递归铺平孙级图集。
-- 不展示普通文件、非 `GALLERY` 子目录或隐藏文件。
-- 卡片初始只渲染直属 `GALLERY` 子目录本身，不立即读取每个相册内部文件。
-- 卡片进入视口附近后才读取该图集目录直属一代中的图片 / 视频数量，并取第一张图片作为封面。
-- 封面和数量加载有前端并发上限，避免归档页一次性触发大量临时链接请求或 HEIC 转码。
+[卡片映射](../../src/features/archive-viewer/components/gallery-archive-viewer/gallery-archive-cards.ts)直接取用分页中的 `imageCount`、`videoCount`、`albumCount`。已确认的零值可以显示，未知项留空。子归档不把下面的相册误算成空相册。仍含子归档时省略相册总数。即使没有个人记录，作品数量仍然可见。客户端无需逐卡列出子文件或探测视频时长。
 
-如果封面是 HEIC / HEIF，归档页会复用 Electron `prepareImagePreview` 本地预览代理生成 PNG 封面，并通过本地 file URL 展示，不要求浏览器原生支持 HEIC，也不把预览图写回后端。
+个人进度和文件标签各自按可见范围读取。标题下显示个人位置，底行保留作品数量，右下角保留文件标签色点。混合相册中的视频显示项目序号与播放时间。子归档摘要提供来源作品时，显示实际相册名和其中的位置。普通相册和子归档可通过右键菜单纠正完成状态或清除个人记录。清除归档卡片的记录时保留下级相册和子归档的记录。再次查看内容后，归档卡片才会重新显示进度。
 
-## 3. Viewer Session 契约
+单击进入相册后，单图只有在已查看时才显示「已查看」。视频缩略图只显示自身的播放状态。相册内的个人记录由相册统一管理，不能通过单独文件的记录操作更改。缩略图曝光不会产生阅读或播放事件。
 
-`GalleryArchiveViewer` 已接入公共 `ViewerSessionRegistry`。resource key 使用稳定账号 scope、显式 `libraryId`、`node:<folderNodeId>` 和 `viewerKind=gallery_archive`；`gallery-archive://` 入口 URL、签名封面 URL 和 HEIC 本地预览 URL 不参与身份。
+## 3. 封面与布局
 
-Gallery Archive snapshot schema version 为 1，只保存：
+[封面加载](../../src/features/archive-viewer/components/gallery-archive-viewer/use-gallery-covers.ts)取用分页提供的 `coverNodeId` 及相符的 `coverNode` 元数据。普通相册优先取首张可见图片。子归档可使用服务端选出的子相册首图。
 
-- 当前滚动位置的稳定卡片节点 ID。
-- 卡片内偏移比例。
-- 整体滚动比例和绝对 `scrollTop` 降级值。
+- 常规封面由归档缩略图队列按视口加载，离开网格后暂停新请求。无封面、纯视频或缩略图读取失败时保留占位图标。
+- HEIC、HEIF、AVIF、BMP 和 SVG 在接近视口时批量申请临时链接。HEIC 和 HEIF 通过 Electron 的 `prepareImagePreview` 生成本地预览。并发预览上限为 3。
+- 封面容器 `.gallery-album-stack` 保持宽度 100%、固定 flex 基准和 1:1 比例，图片和标题遮罩均为绝对定位。封面与底部渐变使用 9px 圆角。空封面、真实封面和图片加载期间的网格几何保持一致。
 
-不保存：
+## 4. 会话恢复与导航
 
-- 卡片列表、图片 / 视频计数和 cover node。
-- 签名封面 URL、HEIC 本地预览 URL。
-- lazy detail 队列、loading / error、右键菜单和属性弹层。
+`ViewerSessionRegistry` 以账号、资料库、目录节点和 `gallery_archive` 识别页面。版本 1 的[会话快照](../../src/features/archive-viewer/components/gallery-archive-viewer/gallery-archive-viewer-session.ts)仅保存卡片节点 ID、卡片内偏移比例、整体滚动比例和绝对滚动距离。卡片、个人记录、临时链接、封面和弹层都不进入快照。
 
-恢复时先重新读取直属图集目录并完成当前卡片网格布局，再优先按卡片节点锚点定位；锚点已不存在时降级到滚动比例，最后使用绝对 `scrollTop`。
+切回页签或工作区重新挂载时，按需续读分页，直到找到锚点并有足够内容恢复滚动距离。若已读到最后一页且锚点消失，先按滚动比例，再按绝对距离恢复。刷新、关闭后重开均回到顶部。切换资料库或退出账号由公共会话管理清理。
 
-卡片封面层必须保留可计算的方形尺寸：`.gallery-album-stack` 使用 `width: 100%`、固定 flex basis 和 `aspect-ratio: 1 / 1`。封面、标题遮罩等绝对定位子元素不参与父级高度计算，不能依赖它们撑开卡片；否则长卡片墙会塌缩，滚动恢复也失去稳定布局基线。
+进入普通相册或子归档时，目标页签通过 `returnTarget` 保存当前归档，逐层返回。直接从目录树打开中间层时不推断上级页签。
 
-封面、标题渐变和归档徽章由同一层 8px 圆角容器裁切。悬停和按下的描边绘制在封面内侧，避免被卡片的绘制边界截断。
+## 5. 验证
 
-生命周期语义：
+运行 `npx vitest run src/features/archive-viewer/components/gallery-archive-viewer src/features/file-viewer/components/gallery-viewer src/features/archive-viewer/components/archive-card-actions.test.tsx src/features/archive-viewer/components/archive-folder-labels.test.tsx`。
 
-- 普通 tab 失活或工作区真卸载：capture Warm snapshot，重新挂载后恢复卡片位置。
-- reload：按 `reloadToken` 失效旧 snapshot，重新从顶部加载。
-- 关闭 tab：`closeBehavior=discard`，重新打开从顶部开始。
-- 资料库或 auth session 释放：由公共 runtime 统一清理。
-- Cold：当前为 `none`。
+使用隔离样例验证以下交互。
 
-## 4. 导航
-
-图集归档使用与漫画归档一致的显式返回栈：
-
-- 从图集归档进入普通图集时，普通图集 tab 的 `returnTarget` 指向当前图集归档。
-- 从图集归档进入下级图集归档时，下级归档 tab 的 `returnTarget` 指向当前图集归档。
-- 直接从目录树打开中间层图集归档时，不自动推断隐藏父级。
-
-## 5. 边界
-
-`GalleryArchiveViewer` 不负责：
-
-- 单个图集内部图片 / 视频详情查看。
-- 普通图片 viewer 或普通视频 viewer。
-- 跨层搜索、递归聚合或智能分类。
-- 图集封面持久化到后端。
-
-## 6. 验证方式
-
-涉及图集归档改动时，至少验证：
-
-1. `GALLERY + archiveMode=1` 目录双击进入图集归档 viewer。
-2. 归档页只展示直属 `GALLERY` 子目录。
-3. 普通图集卡片单击进入 `GalleryViewer`。
-4. 下级图集归档卡片单击进入下一层 `GalleryArchiveViewer`。
-5. 卡片进入视口附近后再加载数量和封面；大量图集不会在首屏一次性请求全部子文件。
-6. 卡片封面优先显示该图集第一张图片；HEIC / HEIF 封面能生成 PNG 预览。
-7. 从图集返回归档时，返回链路仍指向原归档 tab。
-8. 文件 tab 往返和工作区真卸载后恢复同一卡片锚点；窗口宽度造成列数变化时仍以该卡片为主。
-9. 锚点卡片被删除时按滚动比例合理降级；reload 和关闭重开均回到顶部。
-10. 卡片列表、计数、封面和 HEIC 预览重新加载，snapshot 中不含临时资源 URL。
-11. 在亮暗主题检查空封面和真实封面的四个圆角，标题渐变在底部按同一圆角结束，悬停描边完整。
-
-## 7. 维护规则
-
-出现以下变化时必须更新本文：
-
-- 图集归档开始支持递归、分页、搜索或智能分类。
-- 图集归档卡片来源不再是直属 `GALLERY` 子目录。
-- 图集封面策略或 HEIC 预览代理发生变化。
-- 返回链路不再使用显式 `returnTarget` 栈。
-- Gallery Archive snapshot 字段、恢复时序或关闭语义变化。
+1. 从目录树打开图集归档，核对直属相册、子归档、非图集目录、隐藏项及裸媒体。核对无历史、空相册、纯视频与未提供数量的作品。
+2. 在混合相册查看图片或视频，再返回两级归档。检查实际相册名、序号、播放时间、色点和右键操作的目标目录。
+3. 快速滚动跨页，观察分页和缩略图请求。让一页读取失败并重试，检查此前卡片保持可用，页面没有重复或漏项。
+4. 复查普通封面、HEIC 预览与缺图回退在中英文、宽窄窗口和亮暗主题下的圆角、渐变、焦点和点击范围。
+5. 切页、改变网格列数并重新挂载，核对后续页锚点恢复。另测锚点被删除、刷新、关闭后重开及显式逐层返回。

@@ -67,6 +67,14 @@ it('drops stale detail responses after a newer rename or a workspace change', as
   expect(mocks.changed).toHaveBeenCalledOnce();
 });
 
+it('refreshes an open parent archive on metadata edits without requiring the child tab', async () => {
+  mocks.detail.mockResolvedValueOnce({ id: 11, libraryId: 2, parentId: 10, type: 'dir', name: 'ASMR' });
+  send({ kind: 'metadata', nodeId: 11 });
+  await vi.waitFor(() => expect(mocks.changed).toHaveBeenCalledWith(expect.objectContaining({
+    nodeId: 11, affectedParentIds: [10], name: 'ASMR', configChanged: false,
+  })));
+});
+
 it('refreshes an open archive when its child changes type and is immediately renamed', async () => {
   let finishFirst!: (detail: unknown) => void;
   const detail = { id: 11, libraryId: 2, parentId: 10, type: 'dir', name: '新名称', builtInType: 'GALLERY', archiveMode: 1 };

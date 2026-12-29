@@ -1,12 +1,12 @@
+import { imageActivityStyles } from '../archive-activity-styles';
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
-import { focusVisibleStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
-import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
+import { focusVisibleStyles } from '@/components/ui/theme-foundation-styles';
 import { archiveViewerThemeStyles } from '../archive-card-theme';
 
 export const GalleryArchiveViewerWrapper = styled.div`
   --archive-card-min-width: 220px;
-  --archive-card-gap: 18px;
+  --archive-card-gap: 12px;
 
   position: relative;
   width: 100%;
@@ -52,6 +52,7 @@ export const GalleryArchiveViewerWrapper = styled.div`
     content-visibility: auto;
     contain-intrinsic-size: 0 calc(220px * var(--archive-card-zoom, 1));
     ${focusVisibleStyles}
+    ${imageActivityStyles}
   }
 
   .gallery-album-stack {
@@ -59,14 +60,14 @@ export const GalleryArchiveViewerWrapper = styled.div`
     width: 100%;
     flex: 0 0 auto;
     aspect-ratio: 1 / 1;
-    border-radius: var(--app-radius-small);
+    border-radius: 9px;
     overflow: hidden;
   }
 
   .gallery-album-cover {
     position: absolute;
     inset: 0;
-    z-index: 1;
+    z-index: 0;
     background:
       linear-gradient(145deg, rgba(111, 126, 202, 0.42), rgba(18, 24, 38, 0.22)),
       color-mix(in srgb, var(--semi-color-fill-1) 84%, var(--semi-color-bg-2) 16%);
@@ -79,29 +80,6 @@ export const GalleryArchiveViewerWrapper = styled.div`
     object-fit: cover;
     user-select: none;
     pointer-events: none;
-  }
-
-  .gallery-album-overlay {
-    position: absolute;
-    inset: auto 0 0;
-    z-index: 2;
-    min-height: 56px;
-    padding: 22px 10px 9px;
-    display: flex;
-    align-items: flex-end;
-    background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.58) 100%);
-  }
-
-  .gallery-album-title {
-    min-width: 0;
-    color: #fff;
-    font-size: 13px;
-    line-height: 18px;
-    font-weight: 700;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .gallery-album-badge {
@@ -118,22 +96,6 @@ export const GalleryArchiveViewerWrapper = styled.div`
     font-size: 10px;
     line-height: 14px;
     font-weight: 700;
-  }
-
-  .gallery-album-meta {
-    min-width: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: 8px;
-    padding: 0 2px 6px;
-    ${textToneStyles('secondary')}
-    font-size: 11px;
-    line-height: 16px;
-  }
-
-  .gallery-album-card:has(> [data-file-label-dots]) .gallery-album-meta {
-    padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
   }
 
   .gallery-album-card:not(:disabled):not([aria-disabled='true']):is(:hover, :active) .gallery-album-stack::after {
@@ -163,12 +125,16 @@ export const GalleryArchiveViewerWrapper = styled.div`
     letter-spacing: 0.08em;
   }
 
-  .state-wrap {
-    min-height: 160px;
+  .state-wrap, .archive-load-more {
+    min-height: 36px;
     display: flex;
+    gap: 8px;
     align-items: center;
     justify-content: center;
     font-size: 12px;
     text-align: center;
   }
+
+  .state-wrap { min-height: 160px; }
+  .archive-load-more { color: var(--app-text-secondary); }
 `;

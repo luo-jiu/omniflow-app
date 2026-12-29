@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import styled from 'styled-components';
 import { VideoCollectionArtwork } from '@/features/file-labels/components/VideoCollectionArtwork';
 import { pickCollectionPreviewTileCount, type CollectionPreviewTile } from './collection-preview-tiles';
@@ -52,19 +51,18 @@ function TileMedia({ tile, onError, onVideoMetadata }: PreviewMediaProps & { til
   );
 }
 
-export function CollectionDiscCover({ coverUrl, coverNodeId, tiles, ...mediaProps }: PreviewMediaProps & {
+export function CollectionDiscCover({ coverUrl, onCoverError, tiles, ...mediaProps }: PreviewMediaProps & {
   coverUrl: string | null;
-  coverNodeId: number | null;
+  onCoverError: () => void;
   tiles?: readonly CollectionPreviewTile[];
 }) {
-  const [failedCover, setFailedCover] = useState<string>();
-  if (coverUrl && coverNodeId && coverUrl !== failedCover) {
+  if (coverUrl) {
     return <VideoCollectionArtwork cover={
       <img key={coverUrl} src={coverUrl} alt="" loading="lazy" decoding="async" draggable={false}
-        onError={() => setFailedCover(coverUrl)} />
+        onError={onCoverError} />
     } />;
   }
-  const tile = tiles?.find(item => !coverUrl || item.sourceNodeId !== coverNodeId);
+  const tile = tiles?.[0];
   return <VideoCollectionArtwork cover={tile && <TileMedia key={tile.nodeId} tile={tile} {...mediaProps} />} />;
 }
 

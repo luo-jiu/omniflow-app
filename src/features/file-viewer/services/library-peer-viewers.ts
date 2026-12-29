@@ -36,7 +36,8 @@ export function watchPeerViewerChanges(
         configuration: change.kind === 'configuration' || previous?.configuration === true,
         metadata: change.kind === 'metadata' || previous?.metadata === true,
       };
-      if (!nodeIds.has(nodeId) && !(request.configuration && archiveIds.size)) continue;
+      const mayAffectArchive = request.configuration || request.metadata;
+      if (!nodeIds.has(nodeId) && !(mayAffectArchive && archiveIds.size)) continue;
       pending.set(nodeId, request);
       const current = () => active && pending.get(nodeId) === request;
       if (change.kind === 'transferred') {
@@ -52,7 +53,7 @@ export function watchPeerViewerChanges(
       void fetchNodeDetailById(nodeId).then(detail => {
         if (!current() || detail.libraryId !== scope.libraryId || detail.id !== nodeId) return;
         const open = openNodes();
-        if (!open.nodeIds.has(nodeId) && !(request.configuration && open.archiveIds.has(detail.parentId))) return;
+        if (!open.nodeIds.has(nodeId) && !(mayAffectArchive && open.archiveIds.has(detail.parentId))) return;
         if (request.metadata || request.configuration) notifyLibraryNodesMutated({
           ...scope, nodeId, affectedParentIds: [detail.parentId], name: detail.name, ext: detail.ext,
           type: detail.type, configChanged: request.configuration,

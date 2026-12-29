@@ -1,10 +1,9 @@
+import { activityMenuItems } from '@/features/personal-activity';
+import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
-import {
-  fetchArchiveCardsPage,
-  fetchNodeDetailById,
-  updateNodeConfig,
-} from '@/features/file-explorer/services/file.api';
+import { fetchArchiveCardsPage } from '@/features/file-explorer/services/file.api';
+import { clamp, openArchiveProgress, type ArchiveReaderProgress } from '../../session/archive-progress';
 import { softDeleteNodeSubtree } from '@/features/file-explorer/services/node-deletion';
 import { runtimeLogger } from '@/utils/runtimeLogger';
 import { ComicArchiveViewerWrapper } from './style';
@@ -16,6 +15,8 @@ import { useArchiveCoverThumbnails } from '../../hooks/useArchiveCoverThumbnails
 import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
 import { queryFolderArtworkCoverIds } from '@/features/file-labels/services/file-label-results.api';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { formatArchiveActivity } from '../format-archive-activity';
+import { ArchiveActivity, ArchiveListHeader } from '../ArchiveActivity';
 import { FileGridCaption } from '@/features/file-labels/components/FileGridCaption';
 import { getFileLabelFolderArtwork } from '@/features/file-labels/components/FileLabelFolderArtwork';
 import { CardFileLabelDots, FileLabelDots } from '@/features/file-labels/components/FileLabelDots';
@@ -34,7 +35,8 @@ import { useLibraryDownload } from '@/features/file-explorer/hooks/useLibraryDow
 import { useNodePropertiesOverlay } from '@/features/file-explorer/hooks/useNodePropertiesOverlay';
 import type { FileViewerReturnTarget } from '@/contexts/file-viewer.context';
 import { buildFileViewerReturnTarget } from '@/contexts/file-viewer-return-target';
-import { mapComicArchiveCards } from './comic-archive-card-mapper';
+import { comicCardDetails, mapComicArchiveCards } from './comic-archive-card-mapper';
+import { resolveComicChapter, resumableChapter } from './comic-chapter';
 import type { ComicArchiveCard } from './comic-archive-types';
 import { useComicArchiveNavigation } from './useComicArchiveNavigation';
 import { useFileViewer } from '@/hooks/useFileViewer';
@@ -50,14 +52,6 @@ import {
   resolveArchiveCardRestoreScrollTop,
   type ArchiveCardSessionSnapshot,
 } from '@/features/archive-viewer/session/archive-card-session';
-import {
-  buildViewMetaWithArchiveProgress,
-  clamp,
-  parseRemoteArchiveProgress,
-  parseViewMetaObject,
-  type ArchiveReaderProgress,
-} from './comic-archive-progress';
-
 interface ComicArchiveViewerProps {
   accountScope: string | null;
   contentRevision: string | null;
@@ -87,13 +81,13 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   returnTarget = null,
   tabId,
 }) => {
-  const { t, translate } = useLiveI18n();
+  const { locale, t, translate } = useLiveI18n();
   const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode, zoomScale, resetZoom } = useArchiveCardGrid({
     baseCardWidth: 224,
-    gridGap: 15,
+    gridGap: 12,
     zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'comic_archive' },
   });
   const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
@@ -134,22 +128,21 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const cardScopeKey = JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, folderNodeId, reloadToken]);
   const loadedCardsScope = useRef<string | null>(null);
   const cardsReady = active && !listLoading && !error && loadedCardsScope.current === cardScopeKey;
-  const collectionIds = useMemo(() => new Set(cards
-    .filter(card => card.cardKind === 'collection')
+  const summaries = useVisibleActivity(viewportRef, libraryId, cardsReady, cards);
+  const legacyCollectionIds = useMemo(() => new Set(cards
+    .filter(card => card.cardKind === 'collection' && card.previewCoverNodeIds === undefined)
     .map(card => card.id)), [cards]);
   const loadCollectionCoverIds = useCallback(async (id: number) => (
     libraryId ? queryFolderArtworkCoverIds(libraryId, id) : []
   ), [libraryId]);
   const { previews: collectionCovers } = useViewportCollectionPreviews(
-    viewportRef, collectionIds, cardsReady && isCompact, JSON.stringify([cardScopeKey, contentRevision]), loadCollectionCoverIds,
+    viewportRef, legacyCollectionIds, cardsReady && isCompact, JSON.stringify([cardScopeKey, contentRevision]), loadCollectionCoverIds,
   );
   const orderedCovers = useMemo(() => {
     const result = new Map<number, number[]>();
-    if (isCompact && collectionCovers.size) {
-      for (const card of cards) {
-        const ids = collectionCovers.get(card.id);
-        if (ids) result.set(card.id, [...new Set(card.coverNodeId ? [card.coverNodeId, ...ids] : ids)].slice(0, 3));
-      }
+    for (const card of cards) {
+      const ids = card.previewCoverNodeIds ?? (isCompact ? collectionCovers.get(card.id) : undefined);
+      if (ids?.length) result.set(card.id, [...new Set(card.coverNodeId ? [card.coverNodeId, ...ids] : ids)].slice(0, 3));
     }
     return result;
   }, [cards, collectionCovers, isCompact]);
@@ -183,6 +176,8 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const selectedCardIdRef = useRef(selectedCardId);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
+  const resumeRequest = useRef(0);
+  useEffect(() => () => { resumeRequest.current++; }, [active, cardScopeKey]);
   const pendingRestoreRef = useRef<ArchiveReaderProgress | null>(null);
   const pendingSessionResourceNodeIdRef = useRef<number | null>(null);
   const activeRef = useRef(active);
@@ -193,8 +188,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const remoteSyncInflightRef = useRef(false);
   const pendingRemoteProgressRef = useRef<ArchiveReaderProgress | null>(null);
   const suppressNextScrollPersistRef = useRef(false);
-  const viewMetaBaseRef = useRef<Record<string, unknown>>({});
-  const viewMetaBaseReadyRef = useRef(false);
+  const remoteArchiveRef = useRef<ReturnType<typeof openArchiveProgress> | null>(null);
   const lastRemoteSyncSignatureRef = useRef('');
   activeRef.current = active;
   cardsRef.current = cards;
@@ -235,15 +229,33 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: ComicArchiveCard) => {
     if (!libraryId) return;
     if (viewModeRef.current !== 'grid') setSelectedCardId(card.id);
+    const summary = summaries.get(card.id);
+    const requestId = requestIdRef.current;
+    const current = () => activeRef.current && loadedCardsScope.current === cardScopeKey && requestId === requestIdRef.current;
     openMenu(event, buildViewerNodeMenu(t, {
+      primary: card.cardKind === 'collection' && summary && resumableChapter(summary) ? [{
+        key: 'resume-chapter', actionIcon: 'open', label: t('activity-cards.resumeChapter'),
+        onClick: async () => {
+          if (!current()) return;
+          const pending = ++resumeRequest.current;
+          const chapter = await resolveComicChapter(libraryId, card.id, summary).catch(() => null);
+          if (!current() || resumeRequest.current !== pending) return;
+          if (!chapter) {
+            Toast.error(translate('activity-cards.chapterUnavailable'));
+            return;
+          }
+          handleOpenCard({ ...card, id: chapter.id, title: chapter.name, cardKind: 'media' });
+        },
+      }] : undefined,
       rename: () => openRenameDialog(card),
       properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
       locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
       download: card.cardKind === 'media' ? () => download({ id: card.id, type: 'dir' }) : undefined,
       labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      activity: activityMenuItems(libraryId, card.id, summary, t, card.cardKind === 'collection' ? 'comicCollection' : undefined),
       delete: () => handleDeleteCard(card),
     }));
-  }, [download, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
+  }, [cardScopeKey, handleOpenCard, translate, download, fileLabelMenuItems, summaries, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t, viewModeRef]);
 
   const captureAnchorFromViewport = useCallback((): {
     anchorCardId: number | null;
@@ -291,7 +303,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     const pending = pendingRemoteProgressRef.current;
     if (!pending) return;
     const requestId = requestIdRef.current;
-    const signature = JSON.stringify(pending);
+    const signature = JSON.stringify([pending.anchorCardId, pending.anchorOffsetRatio, pending.scrollTop, pending.scrollRatio]);
     if (signature === lastRemoteSyncSignatureRef.current) {
       acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
       return;
@@ -300,25 +312,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     let shouldFlushLatest = false;
     remoteSyncInflightRef.current = true;
     try {
-      if (!viewMetaBaseReadyRef.current) {
-        try {
-          const detail = await fetchNodeDetailById(folderNodeId);
-          if (requestId !== requestIdRef.current) return;
-          viewMetaBaseRef.current = parseViewMetaObject(detail.viewMeta);
-          viewMetaBaseReadyRef.current = true;
-        } catch (detailError) {
-          runtimeLogger.warn('同步前读取漫画归档基础元信息失败:', detailError);
-          return;
-        }
-      }
-      const nextMeta = buildViewMetaWithArchiveProgress(viewMetaBaseRef.current, pending);
-      const serialized = JSON.stringify(nextMeta);
-      await updateNodeConfig({
-        id: folderNodeId,
-        viewMeta: serialized,
-      });
-      if (requestId !== requestIdRef.current) return;
-      viewMetaBaseRef.current = nextMeta;
+      if (!await remoteArchiveRef.current?.save(pending) || requestId !== requestIdRef.current) return;
       lastRemoteSyncSignatureRef.current = signature;
       shouldFlushLatest = acknowledgeLatestPendingValue(pendingRemoteProgressRef, pending);
     } catch (syncError) {
@@ -511,8 +505,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
     pendingRemoteProgressRef.current = null;
     remoteSyncInflightRef.current = false;
     lastRemoteSyncSignatureRef.current = '';
-    viewMetaBaseRef.current = {};
-    viewMetaBaseReadyRef.current = false;
+    remoteArchiveRef.current = null;
     if (remoteSyncTimerRef.current) {
       window.clearTimeout(remoteSyncTimerRef.current);
       remoteSyncTimerRef.current = 0;
@@ -538,13 +531,12 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
 
     void (async () => {
       try {
-        const detail = await fetchNodeDetailById(folderNodeId);
+        const archive = openArchiveProgress('COMIC', libraryId, folderNodeId, accountScope, () => requestId === requestIdRef.current);
+        remoteArchiveRef.current = archive;
+        const remoteProgress = await archive.restore();
         if (requestId !== requestIdRef.current) return;
-        viewMetaBaseRef.current = parseViewMetaObject(detail.viewMeta);
         const initialRestoreSource = await waitForInitialRestore();
         if (requestId !== requestIdRef.current) return;
-        viewMetaBaseReadyRef.current = true;
-        const remoteProgress = parseRemoteArchiveProgress(detail.viewMeta);
         if (!remoteProgress) return;
         if (
           initialRestoreSource === 'none'
@@ -558,7 +550,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
         runtimeLogger.warn('读取漫画归档阅读位置失败:', detailError);
       }
     })();
-  }, [folderNodeId, libraryId, loadPage, waitForInitialRestore]);
+  }, [accountScope, folderNodeId, libraryId, loadPage, waitForInitialRestore]);
 
   useEffect(() => {
     if (!active) return;
@@ -745,22 +737,30 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
             <div className="state-wrap">{t('archive.state.emptyComic')}</div>
           ) : (
             <>
+              {viewMode === 'list' && <ArchiveListHeader tail={t('activity-cards.pagesOrChapters')} />}
               <div className="cards-grid">
                 {cards.map(card => {
-                  const cover = getCover(card.coverNodeId);
                   const sampled = orderedCovers.get(card.id);
-                  const iconCoverId = sampled ? sampled.find(id => !coverUnavailable(id)) : card.coverNodeId;
+                  const coverId = sampled ? sampled.find(id => !coverUnavailable(id)) : card.coverNodeId;
+                  const cover = getCover(coverId);
                   const labels = badgesByNode.get(card.id);
+                  const summary = summaries.get(card.id);
+                  const activity = formatArchiveActivity(summary, 'comic', t, locale, viewMode);
+                  const { type, facts } = comicCardDetails(card, t);
+                  const collection = card.cardKind === 'collection';
+                  const details = <ArchiveActivity activity={activity} kind="comic" facts={facts}
+                    detail={type && <span className={collection ? 'card-tag-pill collection' : 'card-tag-pill'}>{type}</span>} />;
                   return <article
                     key={card.id}
                     className={`archive-card${selectedCardId === card.id ? ' is-selected' : ''}`}
-                    data-collection-preview-id={isCompact && collectionIds.has(card.id) ? card.id : undefined}
+                    data-collection-preview-id={isCompact && legacyCollectionIds.has(card.id) ? card.id : undefined}
                     data-artwork-node-id={sampled ? card.id : undefined}
                     data-cover-node-id={sampled ? undefined : card.coverNodeId ?? undefined}
                     data-file-label-node-id={card.id}
-                    role={canSelectCards ? 'button' : undefined}
-                    tabIndex={canSelectCards ? 0 : undefined}
-                    aria-label={canSelectCards ? (card.cardKind === 'collection' ? t('archive.card.collectionName', { name: card.title }) : card.title) : undefined}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={collection ? t('archive.card.collectionName', { name: card.title }) : card.title}
+                    aria-description={[card.chapterIndex && type, activity.primary, facts, activity.secondary].filter(Boolean).join(' · ') || undefined}
                     aria-pressed={canSelectCards ? selectedCardId === card.id : undefined}
                     ref={(el) => {
                       if (el) {
@@ -771,13 +771,13 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                     }}
                     onClick={canSelectCards ? () => setSelectedCardId(card.id) : undefined}
                     onDoubleClick={() => handleOpenCard(card)}
-                    onKeyDown={canSelectCards ? (event) => {
+                    onKeyDown={(event) => {
                       if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
                       event.preventDefault();
                       if (event.repeat) return;
-                      setSelectedCardId(card.id);
+                      if (canSelectCards) setSelectedCardId(card.id);
                       handleOpenCard(card);
-                    } : undefined}
+                    }}
                     onPointerEnter={() => prefetchFileLabels(card.id)}
                     onFocus={() => prefetchFileLabels(card.id)}
                     onContextMenu={(e) => openCardContextMenu(e, card)}
@@ -787,11 +787,12 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                         <div className="archive-icon-preview">
                           {getFileLabelFolderArtwork(
                             'COMIC', card.cardKind === 'collection' ? 1 : 0,
-                            getCover(iconCoverId)?.url,
-                            url => thumbnailLoadFailed(iconCoverId, url),
+                            cover?.url,
+                            url => thumbnailLoadFailed(coverId, url),
                           )}
                         </div>
                         <FileGridCaption title={card.title} tags={labels} />
+                        {details}
                       </>
                     ) : (
                       <>
@@ -804,7 +805,7 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                               draggable={false}
                               loading="lazy"
                               decoding="async"
-                              onError={() => thumbnailLoadFailed(card.coverNodeId, cover.url)}
+                              onError={() => thumbnailLoadFailed(coverId, cover.url)}
                             />
                           ) : (
                             <div className="card-bg-empty" aria-hidden>
@@ -813,15 +814,11 @@ const ComicArchiveViewer: React.FC<ComicArchiveViewerProps> = ({
                           )}
                         </div>
                         <div className="card-meta">
-                          <div className="card-tag-slot">
-                            <span className={`card-tag-pill ${card.cardKind === 'collection' ? 'collection' : ''}`}>
-                              {card.cardKind === 'collection' ? t('archive.card.collection') : 'COMIC'}
-                            </span>
-                          </div>
                           <div className="card-title-row">
                             <div className="card-title" title={card.title}>{card.title}</div>
                             {viewMode === 'list' && <FileLabelDots tags={labels} />}
                           </div>
+                          {details}
                         </div>
                         {viewMode !== 'list' && <CardFileLabelDots tags={labels} />}
                       </>

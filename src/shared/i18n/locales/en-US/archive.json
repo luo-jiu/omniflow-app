@@ -16,8 +16,6 @@
   "archive.video.finishPreview": "Stop the preview before moving this tab.",
   "archive.video.finishRename": "Finish renaming before moving this tab.",
   "archive.video.resume": "Watched to {position}",
-  "archive.video.noResume": "No resume point",
-  "archive.video.unwatched": "Unwatched",
   "archive.video.duration": "Video duration",
   "archive.video.play": "Play {name}",
   "archive.video.playPreview": "Play preview of {name}",
@@ -43,11 +41,9 @@
   "archive.card.collection": "Collection",
   "archive.card.collectionName": "{name}, collection",
   "archive.card.archive": "Archive",
-  "archive.card.noTags": "No tags",
   "archive.card.images": "{count, plural, one {# image} other {# images}}",
-  "archive.card.imagesUnknown": "Images: —",
   "archive.card.videos": "{count, plural, one {# video} other {# videos}}",
-  "archive.card.videosUnknown": "Videos: —",
   "archive.delete.failed": "Couldn’t delete the item.",
-  "archive.menu.actions": "Archive item actions"
+  "archive.menu.actions": "Archive item actions",
+  "archive.card.albums": "{count, plural, one {# album} other {# albums}}"
 }

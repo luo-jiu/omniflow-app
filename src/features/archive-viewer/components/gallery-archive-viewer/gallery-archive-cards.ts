@@ -1,41 +1,42 @@
-import { buildFileFullName } from '@/utils/fileTreeSettings';
-
-export interface GalleryArchiveNode {
-  id: number;
-  name: string;
-  ext?: string;
-  mimeType?: string;
-  type: number | string;
-  builtInType?: string;
-  archiveMode?: number;
-  fileSize?: number;
-}
+import type { ArchiveCardDTO } from '@/features/file-explorer/services/file.api';
+import type { Translate } from '@/shared/i18n';
 
 export interface GalleryArchiveCard {
   id: number;
   title: string;
   cardKind: 'album' | 'collection';
-  imageCount: number | null;
-  videoCount: number | null;
-  coverNode?: GalleryArchiveNode | null;
-  coverUrl?: string | null;
-  detailLoaded?: boolean;
-  detailLoading?: boolean;
+  imageCount?: number;
+  videoCount?: number;
+  albumCount?: number;
+  coverNodeId?: number;
+  coverUpdatedAt?: string;
+  coverNode?: ArchiveCardDTO['coverNode'];
 }
 
-// 仅为这一层的图集目录建卡。相册内的媒体和封面按视口另行读取。
-export function galleryArchiveCards(children: readonly GalleryArchiveNode[]): GalleryArchiveCard[] {
-  return children.filter(node =>
-    (String(node.type) === 'dir' || Number(node.type) === 0) && String(node.builtInType || '').trim().toUpperCase() === 'GALLERY',
-  ).map(node => ({
-    id: Number(node.id),
-    title: buildFileFullName(String(node.name || ''), node.ext) || `gallery-${node.id}`,
-    cardKind: Number(node.archiveMode ?? 0) === 1 ? 'collection' : 'album',
-    imageCount: null,
-    videoCount: null,
-    coverNode: null,
-    coverUrl: null,
-    detailLoaded: false,
-    detailLoading: false,
-  }));
+const count = (value?: number) => value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
+// The archive endpoint preserves directory order and classifies only direct GALLERY children.
+export function galleryArchiveCards(items: readonly ArchiveCardDTO[]): GalleryArchiveCard[] {
+  return items.filter(item => item.cardKind === 'media' || item.cardKind === 'collection').map(item => {
+    const collection = item.cardKind === 'collection';
+    const coverNodeId = count(item.coverNodeId) || undefined;
+    const coverNode = item.coverNode?.id === coverNodeId ? item.coverNode : undefined;
+    return {
+      id: item.id,
+      title: item.name,
+      cardKind: collection ? 'collection' : 'album',
+      albumCount: collection ? count(item.albumCount) : undefined,
+      imageCount: collection ? undefined : count(item.imageCount),
+      videoCount: collection ? undefined : count(item.videoCount),
+      coverNodeId, coverNode, coverUpdatedAt: coverNode?.updatedAt,
+    };
+  });
+}
+
+export function galleryWorkDetails({ albumCount, imageCount, videoCount }: GalleryArchiveCard, t: Translate) {
+  return [
+    albumCount !== undefined && t('archive.card.albums', { count: albumCount }),
+    imageCount !== undefined && t('archive.card.images', { count: imageCount }),
+    videoCount !== undefined && t('archive.card.videos', { count: videoCount }),
+  ].filter(Boolean).join(' · ');
 }

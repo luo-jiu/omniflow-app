@@ -6,4 +6,10 @@ export interface ComicArchiveCard {
   sortOrder: number;
   cardKind: ComicArchiveCardKind;
   coverNodeId: number | null;
+  /** A present, empty list also means the server has checked the available covers. */
+  previewCoverNodeIds?: readonly number[];
+  pageCount?: number;
+  chapterCount?: number;
+  /** One-based position among the parent collection's books, independent of pagination. */
+  chapterIndex?: number;
 }

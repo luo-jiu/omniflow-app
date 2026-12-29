@@ -16,8 +16,6 @@
   "archive.video.finishPreview": "请先停止卡片预览，再移动此页",
   "archive.video.finishRename": "请先完成重命名",
   "archive.video.resume": "看到 {position}",
-  "archive.video.noResume": "暂无续播",
-  "archive.video.unwatched": "未观看",
   "archive.video.duration": "视频时长",
   "archive.video.play": "播放 {name}",
   "archive.video.playPreview": "播放预览 {name}",
@@ -43,11 +41,9 @@
   "archive.card.collection": "合集",
   "archive.card.collectionName": "{name}，合集",
   "archive.card.archive": "归档",
-  "archive.card.noTags": "暂无标签",
   "archive.card.images": "{count, number} 图片",
-  "archive.card.imagesUnknown": "-- 图片",
   "archive.card.videos": "{count, number} 视频",
-  "archive.card.videosUnknown": "-- 视频",
   "archive.delete.failed": "删除失败",
-  "archive.menu.actions": "归档条目操作"
+  "archive.menu.actions": "归档条目操作",
+  "archive.card.albums": "{count, number} 个相册"
 }

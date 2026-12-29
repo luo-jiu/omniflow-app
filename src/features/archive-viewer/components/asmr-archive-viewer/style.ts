@@ -1,14 +1,13 @@
+import { softCoverStyles } from '../archive-activity-styles';
 import styled from 'styled-components';
 import { workspaceScrollbarStyles } from '@/components/ui/workspace-scrollbar';
-import { surfaceStyles, textToneStyles } from '@/components/ui/theme-foundation-styles';
-import { CARD_FILE_LABEL_TEXT_INSET } from '@/features/file-labels/components/FileLabelDots';
 import { archiveCardSurfaceStyles, archiveViewerThemeStyles } from '../archive-card-theme';
 import { archiveCompactLayoutStyles } from '../archive-compact-layout-styles';
 import { archiveListLayoutStyles } from '../archive-list-layout-styles';
 
 export const AsmrArchiveViewerWrapper = styled.div`
   --archive-card-min-width: 275px;
-  --archive-card-gap: 15px;
+  --archive-card-gap: 12px;
 
   position: relative;
   width: 100%;
@@ -58,9 +57,6 @@ export const AsmrArchiveViewerWrapper = styled.div`
     border-radius: var(--app-radius-small);
     border: 1px solid;
     ${archiveCardSurfaceStyles}
-    box-shadow:
-      0 11px 16px rgba(2, 20, 15, 0.28),
-      0 2px 0 rgba(255, 255, 255, 0.55) inset;
     overflow: hidden;
     cursor: pointer;
     contain: layout paint style;
@@ -95,134 +91,12 @@ export const AsmrArchiveViewerWrapper = styled.div`
   .cover-empty {
     width: 100%;
     height: 100%;
-    background:
-      linear-gradient(120deg, #edf2f7 0%, #e2e8f0 48%, #edf2f7 100%);
+    display: grid;
+    place-items: center;
+    background: var(--app-fill-subtle);
   }
 
-  .card-title {
-    min-width: 0;
-    min-height: 59px;
-    max-height: 59px;
-    padding: 8px 9px 7px;
-    font-size: 11px;
-    line-height: 1.35;
-    font-weight: 700;
-    ${textToneStyles('primary')}
-    overflow: hidden;
-  }
-
-  .card-tag-slot {
-    height: 43px;
-    padding: 5px 7px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    align-content: flex-start;
-    gap: 4px;
-    overflow: hidden;
-    border-top: 1px dashed var(--app-border);
-    ${surfaceStyles('raised')}
-  }
-
-  .card-tag-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    max-width: calc(100% - 2px);
-    padding: 2px 7px;
-    border-radius: 999px;
-    border: 1px solid transparent;
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .card-tag-pill.fallback {
-    ${textToneStyles('primary')}
-    background-color: var(--app-fill-subtle);
-    border-color: var(--app-border);
-  }
-
-  .card-tag-empty {
-    ${textToneStyles('muted')}
-    font-size: 10px;
-    line-height: 1.3;
-  }
-
+  ${softCoverStyles}
   ${archiveListLayoutStyles}
   ${archiveCompactLayoutStyles}
-
-  &[data-view-mode='list'] {
-    .cover-empty {
-      display: grid;
-      place-items: center;
-      background: var(--app-fill-subtle);
-    }
-  }
-
-  &[data-view-mode='grid'] {
-    .card-title > span {
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
-      overflow: hidden;
-    }
-
-    .card-tag-slot {
-      padding-block: 4px 2px;
-    }
-
-    .card-tag-pill {
-      display: block;
-      padding-block: 1px;
-    }
-
-    .archive-card:has(> [data-file-label-dots]) .card-tag-slot {
-      padding-inline-end: ${CARD_FILE_LABEL_TEXT_INSET}px;
-    }
-  }
-
-  &[data-view-mode='list'] {
-    .archive-card {
-      grid-template-columns: min(var(--archive-list-cover-width), 38%) minmax(0, 1fr) 36px;
-    }
-
-    .card-file-labels {
-      display: flex;
-      align-items: center;
-    }
-
-    .card-title {
-      display: block;
-      align-self: stretch;
-      max-width: 100%;
-      min-height: 0;
-      max-height: none;
-      padding: 0;
-      font-size: 13px;
-      white-space: nowrap;
-      text-overflow: ellipsis;
-    }
-
-    .card-tag-slot {
-      width: 100%;
-      height: auto;
-      max-height: 34px;
-      padding: 0;
-      gap: 2px 4px;
-      border: 0;
-      background: none;
-    }
-
-    .card-tag-slot:has(.card-tag-empty) {
-      display: none;
-    }
-
-    .card-tag-pill {
-      padding-block: 1px;
-    }
-  }
 `;

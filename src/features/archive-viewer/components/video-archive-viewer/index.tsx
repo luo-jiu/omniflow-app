@@ -1,3 +1,5 @@
+import { activityMenuItems, loadActivitySummary } from '@/features/personal-activity';
+import { useVisibleActivity } from '@/features/personal-activity/use-visible-activity';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Input, Modal, Spin, Toast } from '@douyinfe/semi-ui';
 import {
@@ -13,7 +15,6 @@ import { useViewerSession, type ViewerSessionAdapter } from '@/features/file-vie
 import {
   getLibraryVideoDurationsRevision,
   readLibraryVideoDuration,
-  readLibraryVideoResumeObservation,
   recordLibraryVideoDuration,
   subscribeLibraryVideoDurations,
 } from '@/features/file-viewer/services/video-duration-observations';
@@ -24,6 +25,9 @@ import { API_CONFIG } from '@/config/api';
 import { useArchiveCardGrid } from '@/features/archive-viewer/hooks/useArchiveCardGrid';
 import { useViewerLayoutWindow } from '@/contexts/viewer-input.context';
 import ArchiveViewModeSwitch from '../ArchiveViewModeSwitch';
+import { formatArchiveActivity } from '../format-archive-activity';
+import { ArchiveActivity, ArchiveListHeader } from '../ArchiveActivity';
+import { applyThumbnailTint } from '../thumbnail-tint';
 import { ViewerContextMenu, useViewerContextMenu } from '@/components/ui/context-menu/viewer-context-menu';
 import { buildViewerNodeMenu } from '@/features/file-viewer/viewer-node-menu';
 import { useArchiveCardRename } from '@/features/archive-viewer/hooks/useArchiveCardRename';
@@ -47,7 +51,7 @@ import type {
 import { loadVideoPlaylistItemSubtitleSources } from '@/features/file-viewer/services/video-subtitle-sources';
 import { useViewportCollectionPreviews } from '../../hooks/useViewportCollectionPreviews';
 import { CollectionDiscCover, CollectionPreviewCover } from './collection-preview-cover';
-import type { CollectionPreviewTile } from './collection-preview-tiles';
+import { createPreviewLinkBatch, type CollectionPreviewTile } from './collection-preview-tiles';
 import {
   ARCHIVE_CARD_SESSION_ESTIMATED_BYTES,
   ARCHIVE_CARD_SESSION_SCHEMA_VERSION,
@@ -66,8 +70,14 @@ interface VideoArchiveCard {
   coverUrl: string | null;
   videoPreviewUrl: string | null;
   durationSeconds?: number;
-  resumePositionSeconds?: number;
-  playbackProgressUpdatedAt?: string;
+  episodeCount?: number;
+  previewItems?: ArchiveCardDTO['previewItems'];
+}
+
+// File labels belong to the archive entry. Personal operations and playback
+// belong to the actual video file, or to the collection for a series.
+function videoWorkId(card: VideoArchiveCard) {
+  return card.cardKind === 'collection' ? card.id : card.mediaNodeId;
 }
 
 interface VideoArchiveViewerProps {
@@ -103,7 +113,7 @@ function mapVideoArchiveCards(items: ArchiveCardDTO[]): VideoArchiveCard[] {
       ? Number(item.coverNodeId)
       : null;
     const durationSeconds = Number(item.durationSeconds);
-    const resumePositionSeconds = Number(item.resumePositionSeconds);
+    const episodeCount = Number(item.episodeCount);
     return {
       id: cardId,
       mediaNodeId,
@@ -114,8 +124,8 @@ function mapVideoArchiveCards(items: ArchiveCardDTO[]): VideoArchiveCard[] {
       coverUrl: null,
       videoPreviewUrl: null,
       durationSeconds: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : undefined,
-      resumePositionSeconds: Number.isFinite(resumePositionSeconds) && resumePositionSeconds >= 2 ? resumePositionSeconds : undefined,
-      playbackProgressUpdatedAt: item.playbackProgressUpdatedAt,
+      episodeCount: Number.isSafeInteger(episodeCount) && episodeCount > 0 ? episodeCount : undefined,
+      previewItems: item.previewItems,
     };
   });
 }
@@ -163,11 +173,13 @@ async function fetchFirstCollectionMediaPage(
   return null;
 }
 
-async function resolveCollectionPreviewTiles(
+// Older archive pages have no candidate projection. An explicit empty array
+// from a current server is authoritative and must not trigger this fallback.
+async function legacyPreviewItems(
   collectionId: number,
   libraryId: number,
   isCurrent: () => boolean,
-): Promise<CollectionPreviewTile[]> {
+) {
   const firstPage = await fetchFirstCollectionMediaPage(collectionId, libraryId, isCurrent);
   if (!firstPage) return [];
   let { page, mediaCards } = firstPage;
@@ -185,14 +197,21 @@ async function resolveCollectionPreviewTiles(
     if (!page.items.length) break;
     mediaCards = sortCollectionMediaCards(page.items);
   }
-  if (!isCurrent()) return [];
+  return [...candidates.values()];
+}
 
-  const cards = [...candidates.values()];
-  const resolveLinks = (nodeIds: number[]) => batchGetFileLinks({
-    libraryId,
-    nodeIds: [...new Set(nodeIds)],
-    expiry: LINK_EXPIRY_MINUTES,
-  });
+async function resolveCollectionPreviewTiles(
+  collection: VideoArchiveCard,
+  libraryId: number,
+  resolveLinks: ReturnType<typeof createPreviewLinkBatch>,
+  isCurrent: () => boolean,
+): Promise<CollectionPreviewTile[]> {
+  const candidates = collection.previewItems ?? await legacyPreviewItems(collection.id, libraryId, isCurrent);
+  if (!isCurrent() || !candidates.length) return [];
+  const cards = candidates.slice(0, MAX_COLLECTION_PREVIEW_TILES).map(card => ({
+    mediaNodeId: card.mediaNodeId,
+    coverNodeId: card.coverNodeId === collection.coverNodeId ? undefined : card.coverNodeId,
+  }));
   const links = await resolveLinks(cards.map(card => card.coverNodeId ?? card.mediaNodeId));
   if (!isCurrent()) return [];
   const fallbackIds = cards
@@ -248,7 +267,7 @@ function formatVideoDuration(durationSeconds?: number): string | null {
   if (!Number.isFinite(duration) || duration <= 0) {
     return null;
   }
-  const totalSeconds = Math.max(Math.floor(duration), 0);
+  const totalSeconds = Math.max(Math.floor(duration), 1);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
@@ -270,13 +289,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   reloadToken = 0,
   tabId,
 }) => {
-  const { t, translate } = useLiveI18n();
+  const { locale, t, translate } = useLiveI18n();
   const layoutWindow = useViewerLayoutWindow();
   const confirmTrash = useArchiveTrashConfirmation(t, JSON.stringify([accountScope, libraryId, folderNodeId, reloadToken]));
   const { closeTabByNodeId, setFileUrl } = useFileViewer();
   const { viewportRef, wrapperStyle, viewMode, viewModeRef, changeViewMode, restoreViewMode } = useArchiveCardGrid({
     baseCardWidth: 275,
-    gridGap: 15,
+    gridGap: 12,
     zoom: { active, accountScope, libraryId, folderNodeId, viewerKind: 'video_archive' },
   });
   const isList = viewMode === 'list';
@@ -297,17 +316,24 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const { showNodeProperties } = useNodePropertiesOverlay({ libraryId });
   const fileLabelMenuItems = useFileLabelMenuItems();
   const prefetchFileLabels = usePrefetchFileLabelMenu(libraryId);
-  const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, active);
+  const cardScope = JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, folderNodeId, reloadToken, contentRevision]);
+  const [loadedScope, setLoadedScope] = useState<string>();
+  const hasLoadedList = cardScope === loadedScope;
+  const [listLoading, setListLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<MessageKey | null>(null);
+  const hasCurrentCards = active && hasLoadedList && !listLoading && !error;
+  const { containerRef, badgesByNode } = useViewerFileLabelBadges(libraryId, hasCurrentCards);
   const setViewport = useCallback((element: HTMLDivElement | null) => {
     viewportRef.current = element;
     containerRef(element);
   }, [containerRef, viewportRef]);
 
-  const [listLoading, setListLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<MessageKey | null>(null);
-  const [hasLoadedList, setHasLoadedList] = useState(false);
   const [cards, setCards] = useState<VideoArchiveCard[]>([]);
+  const activityRows = useMemo(() => cards.map(card => ({
+    id: card.id, workId: videoWorkId(card),
+  })), [cards]);
+  const summaries = useVisibleActivity(viewportRef, libraryId, hasCurrentCards, activityRows);
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -461,15 +487,17 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   const openCardContextMenu = useCallback((event: React.MouseEvent, card: VideoArchiveCard) => {
     if (!libraryId) return;
     if (canSelectCard) setSelectedCardId(card.id);
+    const workId = videoWorkId(card);
     openMenu(event, buildViewerNodeMenu(t, {
       rename: () => openRenameDialog(card),
       properties: { key: 'props', onClick: async () => { await showNodeProperties({ id: card.id, label: card.title }); } },
       locate: { key: 'locate-in-tree', onClick: () => locateNodeInDirectoryTree({ libraryId, nodeId: card.id }) },
       download: card.cardKind === 'media' ? () => download({ id: card.mediaNodeId, type: 'file' }) : undefined,
       labels: fileLabelMenuItems(libraryId, card.id, card.title),
+      activity: activityMenuItems(libraryId, workId, summaries.get(workId), t),
       delete: () => handleDeleteCard(card),
     }));
-  }, [canSelectCard, download, fileLabelMenuItems, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
+  }, [canSelectCard, download, fileLabelMenuItems, summaries, handleDeleteCard, libraryId, openMenu, openRenameDialog, showNodeProperties, t]);
 
   const resolveCardCoverUrls = useCallback(async (
     inputCards: VideoArchiveCard[],
@@ -518,18 +546,32 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     }
   }, [libraryId]);
 
-  const loadCollectionPreview = useCallback(async (collectionId: number, isCurrent: () => boolean) => {
-    return libraryId ? resolveCollectionPreviewTiles(collectionId, libraryId, isCurrent) : [];
-  }, [libraryId]);
-  const collectionPreviewIds = useMemo(() => new Set(cards
-    .filter(card => card.cardKind === 'collection' && (isIconMode || !card.coverUrl))
-    .map(card => card.id)), [cards, isIconMode]);
-  const { previews: collectionPreviews, removePreviewTile } = useViewportCollectionPreviews(
+  const previewLinks = useMemo(() => libraryId ? createPreviewLinkBatch(libraryId, LINK_EXPIRY_MINUTES) : null, [libraryId]);
+  const previewCards = useMemo(() => new Map(cards
+    .filter(card => !card.coverUrl && (card.cardKind === 'collection'
+      ? card.previewItems?.length !== 0
+      : card.videoPreviewUrl || card.coverNodeId))
+    .map(card => [card.id, card])), [cards]);
+  const loadPreview = useCallback(async (id: number, isCurrent: () => boolean): Promise<CollectionPreviewTile[]> => {
+    const card = previewCards.get(id);
+    if (!card || !libraryId || !previewLinks) return [];
+    if (card.cardKind === 'collection') return resolveCollectionPreviewTiles(card, libraryId, previewLinks, isCurrent);
+    // Sign uncovered videos in the page batch, but only mount a frame near
+    // the viewport. A broken explicit image can request the video here too.
+    const nodeId = card.mediaNodeId;
+    const url = card.videoPreviewUrl ?? (await previewLinks([nodeId])).get(nodeId);
+    return url && isCurrent() ? [{ nodeId, sourceNodeId: nodeId, kind: 'video', url }] : [];
+  }, [libraryId, previewCards, previewLinks]);
+  const discardFailedCover = useCallback((failed: VideoArchiveCard) => {
+    setCards(previous => previous.map(card => card === failed ? { ...card, coverUrl: null } : card));
+  }, []);
+  const previewIds = useMemo(() => new Set(previewCards.keys()), [previewCards]);
+  const { previews, removePreviewTile } = useViewportCollectionPreviews(
     viewportRef,
-    collectionPreviewIds,
-    active && !listLoading && !error,
-    JSON.stringify([API_CONFIG.BASE_URL, accountScope, libraryId, folderNodeId, reloadToken, contentRevision]),
-    loadCollectionPreview,
+    previewIds,
+    hasCurrentCards,
+    cardScope,
+    loadPreview,
   );
 
   const loadPage = useCallback(async (offset: number, append: boolean) => {
@@ -561,7 +603,8 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         const byId = new Map<number, VideoArchiveCard>();
         merged.forEach((card) => {
           const existing = byId.get(card.id);
-          if (!existing) {
+          if (!existing || existing.cardKind !== card.cardKind || existing.mediaNodeId !== card.mediaNodeId
+            || existing.coverNodeId !== card.coverNodeId) {
             byId.set(card.id, card);
             return;
           }
@@ -571,7 +614,6 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
             coverUrl: card.coverUrl || existing.coverUrl,
             videoPreviewUrl: card.videoPreviewUrl || existing.videoPreviewUrl,
             durationSeconds: card.durationSeconds || existing.durationSeconds,
-            cardKind: card.cardKind || existing.cardKind,
           });
         });
         return Array.from(byId.values()).sort((a, b) => {
@@ -579,7 +621,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           return a.id - b.id;
         });
       });
-      setHasLoadedList(true);
+      setLoadedScope(cardScope);
       setTotal(page.total);
       setNextOffset(page.offset + page.items.length);
       setHasMore(page.hasMore);
@@ -596,7 +638,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [folderNodeId, libraryId, resolveCardCoverUrls]);
+  }, [cardScope, folderNodeId, libraryId, resolveCardCoverUrls]);
 
   const loadMore = useCallback(() => {
     if (listLoading || loadingMore || !hasMore) return;
@@ -611,12 +653,28 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
   } | null> => {
     if (!libraryId) return null;
 
-    const firstPage = await fetchFirstCollectionMediaPage(collectionCard.id, libraryId);
-    if (!firstPage) return null;
-    const { page, mediaCards } = firstPage;
-
-    const items = mediaCards.map(card => toVideoPlaylistItem(card, libraryId));
-    const firstItem = items[0];
+    const generation = requestIdRef.current;
+    const current = () => generation === requestIdRef.current && activeRef.current;
+    const [firstPage, summary] = await Promise.all([
+      fetchFirstCollectionMediaPage(collectionCard.id, libraryId, current),
+      loadActivitySummary(libraryId, collectionCard.id),
+    ]);
+    if (!firstPage || !current()) return null;
+    let page = firstPage.page;
+    const items = firstPage.mediaCards.map(card => toVideoPlaylistItem(card, libraryId));
+    const resumeId = summary?.anchor?.kind === 'video' ? summary.itemId : undefined;
+    // Find the real episode even when it moved to another page. Keep the
+    // preceding playlist available and never treat a display index as identity.
+    while (resumeId && !items.some(item => item.nodeId === resumeId) && page.hasMore) {
+      const offset = resolveArchivePageNextOffset(page, 0);
+      if (!page.items.length || offset >= page.total) break;
+      const next = await fetchCollectionArchiveCardsPage(collectionCard.id, libraryId, offset);
+      if (!current()) return null;
+      if (next.offset !== offset || !next.items.length) break;
+      items.push(...sortCollectionMediaCards(next.items).map(card => toVideoPlaylistItem(card, libraryId)));
+      page = next;
+    }
+    const firstItem = items.find(item => item.nodeId === resumeId) ?? items[0];
     if (!firstItem) return null;
     const firstSubtitleSources = await loadVideoPlaylistItemSubtitleSources(firstItem);
     const playlistItems = firstSubtitleSources.length > 0
@@ -626,7 +684,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           : item
       ))
       : items;
-    const firstItemWithSubtitles = playlistItems[0] ?? firstItem;
+    const firstItemWithSubtitles = playlistItems.find(item => item.nodeId === firstItem.nodeId) ?? firstItem;
 
     return {
       playlist: {
@@ -653,9 +711,11 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       Toast.error(translate('files.properties.libraryInvalid'));
       return;
     }
+    const generation = requestIdRef.current;
     if (card.cardKind === 'collection') {
       try {
         const collection = await buildCollectionPlaylist(card);
+        if (generation !== requestIdRef.current || !activeRef.current) return;
         if (!collection) {
           Toast.warning(translate('archive.video.collectionEmpty'));
           return;
@@ -665,6 +725,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           collection.firstItem.libraryId,
           LINK_EXPIRY_MINUTES,
         );
+        if (generation !== requestIdRef.current || !activeRef.current) return;
         if (!nextUrl) {
           Toast.error(translate('archive.video.linkMissing'));
           return;
@@ -690,6 +751,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           },
         );
       } catch (error) {
+        if (generation !== requestIdRef.current || !activeRef.current) return;
         runtimeLogger.error('打开视频合集失败:', error);
         Toast.error(localizeApiError(error, translate, translate('archive.video.collectionOpenFailed')));
       }
@@ -701,6 +763,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         getFileLink(media.nodeId, libraryId, LINK_EXPIRY_MINUTES),
         loadVideoPlaylistItemSubtitleSources(media),
       ]);
+      if (generation !== requestIdRef.current || !activeRef.current) return;
       if (!nextUrl) {
         Toast.error(translate('archive.video.linkMissing'));
         return;
@@ -724,6 +787,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
         },
       );
     } catch (error) {
+      if (generation !== requestIdRef.current || !activeRef.current) return;
       runtimeLogger.error('打开视频归档卡片失败:', error);
       Toast.error(localizeApiError(error, translate, translate('archive.video.openFailed')));
     }
@@ -747,7 +811,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     }
 
     if (!folderNodeId || !Number.isFinite(folderNodeId) || !libraryId) {
-      setHasLoadedList(false);
+      setLoadedScope(undefined);
       setCards([]);
       setSelectedCardId(null);
       setError('archive.state.invalid');
@@ -764,13 +828,14 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
       setSelectedCardId(null);
     }
 
-    setHasLoadedList(false);
+    setLoadedScope(undefined);
     setCards([]);
     setTotal(0);
     setNextOffset(0);
     setHasMore(false);
     setError(null);
     void loadPage(0, false);
+    return () => { requestIdRef.current += 1; };
   }, [folderNodeId, libraryId, loadPage]);
 
   useEffect(() => {
@@ -869,10 +934,11 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
     flushSessionSnapshot();
   }, [active, flushSessionSnapshot, hasLoadedList, selectedCardId, viewMode]);
 
+  const pendingCards = listLoading || (!hasLoadedList && cards.length > 0);
   return (
     <VideoArchiveViewerWrapper style={wrapperStyle} data-view-mode={viewMode} data-cover-orientation="landscape">
-      <div className="table-surface" data-scroll-under-tabs ref={setViewport} aria-busy={listLoading}>
-        {listLoading ? (
+      <div className="table-surface" data-scroll-under-tabs ref={setViewport} aria-busy={pendingCards}>
+        {pendingCards ? (
           <div className="state-wrap" />
         ) : error ? (
           <div className="state-wrap state-error">{t(error)}</div>
@@ -880,37 +946,26 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
           <div className="state-wrap">{t('archive.state.emptyVideo')}</div>
         ) : (
           <>
+            {isList && <ArchiveListHeader tail={t('activity-cards.durationOrEpisodes')} />}
             <div className="cards-grid">
               {cards.map(card => {
                 const isCollection = card.cardKind === 'collection';
                 const labels = badgesByNode.get(card.id);
-                const previewTiles = isCollection ? collectionPreviews.get(card.id) : undefined;
+                const previewTiles = isCollection ? previews.get(card.id) : undefined;
+                const frame = isCollection ? undefined : previews.get(card.id)?.[0];
                 const observedDuration = isCollection
                   ? undefined
                   : readLibraryVideoDuration(accountScope, libraryId, card.mediaNodeId);
                 const durationSeconds = observedDuration ?? card.durationSeconds;
-                const summaryText = isCollection ? t('archive.card.collection') : formatVideoDuration(durationSeconds);
-                const showDetails = isDetailed && !isCollection;
-                const observedResume = showDetails ? readLibraryVideoResumeObservation(accountScope, libraryId, card.mediaNodeId) : undefined;
-                const pageProgressTime = showDetails ? Date.parse(card.playbackProgressUpdatedAt ?? '') : Number.NaN;
-                const resumePosition = observedResume && (Number.isNaN(pageProgressTime) || observedResume.updatedAt >= pageProgressTime)
-                  ? observedResume.positionSeconds ?? undefined
-                  : showDetails ? card.resumePositionSeconds : undefined;
-                const resumeText = durationSeconds !== undefined && resumePosition !== undefined && resumePosition >= durationSeconds
-                  ? null
-                  : formatVideoDuration(resumePosition);
-                const hasWatchHistory = observedResume !== undefined || Number.isFinite(pageProgressTime);
-                const watchStatus = resumeText ? t('archive.video.resume', { position: resumeText }) : t(hasWatchHistory ? 'archive.video.noResume' : 'archive.video.unwatched');
-                const summaryId = `${tabId}-video-summary-${card.id}`;
-                const summary = summaryText && (
-                  <span id={summaryId} className="card-summary" title={isCollection ? undefined : t('archive.video.duration')}>
-                    {summaryText}
-                  </span>
-                );
+                const facts = isCollection
+                  ? card.episodeCount ? t('activity-cards.episodes', { count: card.episodeCount }) : t('archive.card.collection')
+                  : formatVideoDuration(durationSeconds) ?? undefined;
+                const activity = formatArchiveActivity(summaries.get(videoWorkId(card)), 'video', t, locale, viewMode);
+                const description = [activity.primary, activity.secondary, facts].filter(Boolean).join(' · ');
                 const cover = isIconMode && isCollection ? (
                   <CollectionDiscCover
-                    coverNodeId={card.coverNodeId}
                     coverUrl={card.coverUrl}
+                    onCoverError={() => discardFailedCover(card)}
                     tiles={previewTiles}
                     onError={tile => removePreviewTile(card.id, tile)}
                     onVideoMetadata={seekVideoPreviewFrame}
@@ -918,20 +973,22 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                 ) : (
                   <div className="card-cover">
                     {card.coverUrl ? (
-                      <img src={card.coverUrl} alt="" loading={isIconMode ? "lazy" : undefined} draggable={false} />
+                      <img key={card.coverUrl} src={card.coverUrl} alt="" loading="lazy" decoding="async" draggable={false}
+                        onLoad={applyThumbnailTint} onError={() => discardFailedCover(card)} />
                     ) : previewTiles?.length ? (
                       <CollectionPreviewCover
                         tiles={previewTiles}
                         onError={tile => removePreviewTile(card.id, tile)}
                         onVideoMetadata={seekVideoPreviewFrame}
                       />
-                    ) : card.videoPreviewUrl ? (
+                    ) : frame && frame.nodeId === card.mediaNodeId ? (
                       <video
-                        src={card.videoPreviewUrl}
+                        src={frame.url}
                         preload="metadata"
                         muted
                         playsInline
                         aria-hidden="true"
+                        onError={() => removePreviewTile(card.id, frame)}
                         onLoadedMetadata={(event) => {
                           const video = event.currentTarget;
                           recordLibraryVideoDuration({
@@ -974,7 +1031,11 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                         <OutlineIcon name="play" variant="rounded" inheritColor />
                       </button>
                     )}
-                    {isDetailed && summary}
+                    {isDetailed && facts && (
+                      <span className="card-summary" title={isCollection ? t('archive.card.collection') : t('archive.video.duration')}>
+                        {facts}
+                      </span>
+                    )}
                   </div>
                 );
                 return (
@@ -990,14 +1051,13 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                     className={canSelectCard && selectedCardId === card.id ? 'archive-card is-selected' : 'archive-card'}
                     data-card-kind={card.cardKind}
                     data-file-label-node-id={card.id}
-                    data-collection-preview-id={collectionPreviewIds.has(card.id) ? card.id : undefined}
-                    role={canSelectCard ? 'button' : undefined}
-                    tabIndex={canSelectCard ? 0 : undefined}
-                    aria-label={canSelectCard ? card.title : undefined}
+                    data-collection-preview-id={previewIds.has(card.id) ? card.id : undefined}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={card.title}
                     aria-pressed={canSelectCard ? selectedCardId === card.id : undefined}
-                    aria-describedby={isList && summaryText ? summaryId : undefined}
-                    aria-description={isIconMode && summaryText ? summaryText : undefined}
-                    title={isIconMode ? [card.title, summaryText].filter(Boolean).join(' · ') : undefined}
+                    aria-description={description || undefined}
+                    title={isIconMode ? [card.title, description].filter(Boolean).join(' · ') : undefined}
                     onClick={canSelectCard ? () => setSelectedCardId(card.id) : undefined}
                     onPointerEnter={() => prefetchFileLabels(card.id)}
                     onFocus={() => prefetchFileLabels(card.id)}
@@ -1005,18 +1065,19 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                     onDoubleClick={() => {
                       void handleOpenCard(card);
                     }}
-                    onKeyDown={canSelectCard ? (event) => {
+                    onKeyDown={(event) => {
                       if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
                       event.preventDefault();
                       if (event.repeat) return;
                       setSelectedCardId(card.id);
                       void handleOpenCard(card);
-                    } : undefined}
+                    }}
                   >
                     {isIconMode ? (
                       <>
                         <div className="archive-icon-preview">{cover}</div>
                         <FileGridCaption title={card.title} tags={labels} />
+                        <ArchiveActivity activity={activity} kind="video" facts={facts} />
                       </>
                     ) : (
                       <>
@@ -1026,12 +1087,7 @@ const VideoArchiveViewer: React.FC<VideoArchiveViewerProps> = ({
                             <p className="card-title" title={card.title}>{card.title}</p>
                             {isList && <FileLabelDots tags={labels} />}
                           </div>
-                          {showDetails && (
-                            <p className="card-watch-status" data-resumable={Boolean(resumeText)} title={watchStatus}>
-                              {watchStatus}
-                            </p>
-                          )}
-                          {isList && summary}
+                          <ArchiveActivity activity={activity} kind="video" facts={isList ? facts : undefined} />
                         </div>
                         {isDetailed && <CardFileLabelDots tags={labels} />}
                       </>
