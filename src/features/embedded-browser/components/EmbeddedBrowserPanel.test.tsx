@@ -50,9 +50,14 @@ it('resizes the native webpage with the detached document when its capture panel
   const bridge = setupBrowserBridge();
   const host = { windowId: 'detached', libraryId: 3 };
   let width = 1150;
+  let radius = 14;
   let notify!: () => void;
   let paint!: () => void;
   const viewport = {
+    getComputedStyle: () => ({
+      borderBottomLeftRadius: radius + 'px',
+      borderBottomRightRadius: width === 890 ? '0px' : radius + 'px',
+    }),
     ResizeObserver: class {
       constructor(onResize: () => void) { notify = onResize; }
       observe() {}
@@ -68,13 +73,19 @@ it('resizes the native webpage with the detached document when its capture panel
       } : null,
     });
   });
-  paint();
+  expect(bridge.setBounds).toHaveBeenCalledWith({ x: 0, y: 76, width, height: 700, bottomRadius: 14, squareRight: false }, host);
   for (const next of [890, 1150]) {
     width = next;
     notify();
     paint();
-    expect(bridge.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 76, width, height: 700 }, host);
+    expect(bridge.setBounds).toHaveBeenLastCalledWith({
+      x: 0, y: 76, width, height: 700, bottomRadius: 14, squareRight: next === 890,
+    }, host);
   }
+  radius = 0;
+  notify();
+  paint();
+  expect(bridge.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 76, width, height: 700 }, host);
 });
 
 it.each([

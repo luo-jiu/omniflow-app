@@ -1,7 +1,48 @@
 body[data-shell="omniflow.immersive"] {
   [data-shell-part="content"] {
-    --browser-chrome: color-mix(in srgb, var(--shell-glint) 75%, var(--shell-panel));
+    --browser-glass: color-mix(in srgb, var(--shell-glint) 75%, var(--shell-panel));
+    --browser-chrome: var(--browser-glass);
     --browser-panel-radius: 14px;
+  }
+
+  /* The selected tab, its two curves and the navigation bar share one fill.
+     Plain backdrops need contrast even when there is no colour behind them. */
+  &[data-window-background="default"] [data-shell-part="content"] {
+    --browser-chrome: color-mix(in srgb, var(--app-text) 11%, var(--browser-glass));
+
+    &:has([data-browser-mode="attached"]) {
+      /* Match the outside of the page outline. Keep the controls and the
+         native viewport on their original whole-pixel coordinates. */
+      [data-shell-part="browser-navigation"] {
+        margin-inline: calc(var(--workspace-panel-left-inset, var(--shell-toolbar-inset)) - var(--browser-edge))
+          calc(var(--shell-toolbar-inset) - var(--browser-edge));
+        padding-inline: var(--browser-edge);
+      }
+
+      [data-shell-part="browser-workspace"] {
+        outline: var(--browser-edge) solid var(--shell-rim);
+        clip-path: inset(0 -100% -100%);
+      }
+    }
+
+    .browser-tab-btn:not(.active, :hover) {
+      background: color-mix(in srgb, var(--app-text) 7%, transparent);
+    }
+
+    .toolbar-browser-input {
+      background: var(--app-bg-input) padding-box;
+      &:not(:hover, :focus) { border-color: var(--app-border); }
+    }
+
+    .embedded-browser-empty-search {
+      background: color-mix(in srgb, var(--app-text) 4%, var(--shell-panel));
+    }
+
+    .toolbar-browser-input::placeholder,
+    .embedded-browser-empty-form,
+    .embedded-browser-empty-input::placeholder {
+      color: color-mix(in srgb, var(--app-text-muted) 75%, var(--app-text));
+    }
   }
 
   /* Leave room for the panel's top-left corner when the detached window
@@ -34,12 +75,45 @@ body[data-shell="omniflow.immersive"] {
 
   [data-shell-part="browser-navigation"] {
     --browser-bookmark-border: none;
-    margin: 0 var(--shell-toolbar-inset) var(--shell-toolbar-inset);
+    margin: 0 var(--shell-toolbar-inset) var(--shell-toolbar-inset)
+      var(--workspace-panel-left-inset, var(--shell-toolbar-inset));
     border-radius: var(--browser-panel-radius);
     box-shadow: 0 10px 30px -15px var(--shell-shadow);
 
     .toolbar-browser-input {
       background: var(--form-fill, var(--shell-glint));
+    }
+  }
+
+  /* Keep the start page floating. Only a real web page shares the navigation frame. */
+  [data-shell-part="content"]:has([data-browser-mode="attached"]) {
+    --browser-edge: 1px;
+
+    [data-shell-part="browser-navigation"] {
+      margin-bottom: 0;
+      border-radius: var(--browser-panel-radius) var(--browser-panel-radius) 0 0;
+      border-bottom: var(--browser-edge) solid var(--shell-rim);
+      box-shadow: none;
+    }
+
+    [data-shell-part="browser-credentials"],
+    [data-shell-part="browser-workspace"] {
+      margin-inline: var(--workspace-panel-left-inset, var(--shell-toolbar-inset)) var(--shell-toolbar-inset);
+    }
+
+    [data-shell-part="browser-workspace"] {
+      flex: 1;
+      width: auto;
+      height: auto;
+      margin-bottom: var(--shell-toolbar-inset);
+      border-radius: 0 0 var(--browser-panel-radius) var(--browser-panel-radius);
+      box-shadow: 0 10px 30px -15px var(--shell-shadow);
+
+      /* The capture pane, when open, owns the right corner. The native
+         viewport reads the same radii as the backing surface. */
+      > :first-child { border-bottom-left-radius: inherit; }
+      > :only-child { border-bottom-right-radius: inherit; }
+      [data-browser-mode="attached"], .embedded-browser-host { border-radius: inherit; }
     }
   }
 

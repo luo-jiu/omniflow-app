@@ -71,7 +71,7 @@ export default function EmbeddedBrowserAutoFillBar({
   const otherAccounts = alternatives.filter((a) => a.username !== filledUsername)
 
   return (
-    <AutoFillBarContainer>
+    <AutoFillBarContainer data-shell-part="browser-credentials">
       <div className="autofill-bar-text">
         {t('browser-settings.passwords.autofilled', { username: filledUsername })}
       </div>

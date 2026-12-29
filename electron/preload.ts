@@ -7,7 +7,7 @@ import { ipcRenderer, contextBridge as electronContextBridge, webUtils } from 'e
 import { COLLECT_DROPPED_UPLOAD_FILES, type DesktopUploadFileEntry } from '../src/shared/desktop-upload'
 import { DISPATCH_PICKER_ACTION, REPLY_PICKER_ACTION, REQUEST_PICKER_ACTION, type BrowserLibraryPickerProps,
   type PickerActionAttempt, type PickerActionRequest, type PickerActionResponse } from '../src/shared/browser-library-picker'
-import type { BrowserWorkspaceHost } from '../src/shared/browser-workspace-host'
+import type { BrowserWorkspaceHost, EmbeddedBrowserBounds } from '../src/shared/browser-workspace-host'
 import { BROWSER_PAGE_TAB, type BrowserPageTabEvent } from '../src/shared/browser-page-tab'
 import { RECEIVE_MEDIA_HUB_ACTION, SEND_MEDIA_HUB_ACTION, type MediaHubActionRequest } from '../src/shared/media-hub-overlay';
 import { DIRECTORY_MENU_CANCEL_CHANNEL, DIRECTORY_MENU_OPEN_CHANNEL, type BrowserToolbarMenuBridge } from '../src/shared/directory-menu'
@@ -1123,7 +1123,7 @@ contextBridge.exposeInMainWorld('electronEmbeddedBrowser', {
   inspectCapturedResource: (tabId: string, resourceId: string, encoding: 'base64' | 'utf8', previewRequestId?: string) => (
     ipcRenderer.invoke('embedded-browser:resource:inspect', tabId, resourceId, encoding, previewRequestId)
   ),
-  setBounds: (bounds: { x: number; y: number; width: number; height: number }, host?: BrowserWorkspaceHost) =>
+  setBounds: (bounds: EmbeddedBrowserBounds, host?: BrowserWorkspaceHost) =>
     ipcRenderer.invoke('embedded-browser:set-bounds', bounds, host),
   getCookies: (filter?: { domain?: string; name?: string; url?: string; path?: string }) =>
     ipcRenderer.invoke('embedded-browser:cookie:get', filter),

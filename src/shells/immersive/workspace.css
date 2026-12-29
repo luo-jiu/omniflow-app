@@ -98,7 +98,7 @@ body[data-shell="omniflow.immersive"] {
   /* The resize handle takes no layout space. Count the sidebar's own inset
      towards the gap between the two visible edges. */
   [data-shell-part="resize"] + [data-shell-part="content"] {
-    --editor-left-inset: calc(var(--shell-toolbar-inset) - var(--sidebar-end-inset));
+    --workspace-panel-left-inset: calc(var(--shell-toolbar-inset) - var(--sidebar-end-inset));
   }
 
   /* The dispatcher still reserves the header. Keep CodeMirror's scrollport
@@ -110,7 +110,7 @@ body[data-shell="omniflow.immersive"] {
     height: auto;
     /* The tab strip already contributes 4px below the active tab. */
     margin: calc(var(--shell-toolbar-inset) - 4px) var(--shell-toolbar-inset) var(--shell-toolbar-inset)
-      var(--editor-left-inset, var(--shell-toolbar-inset));
+      var(--workspace-panel-left-inset, var(--shell-toolbar-inset));
     overflow: clip;
     border: 1px solid transparent;
     border-radius: 14px;

@@ -24,12 +24,7 @@ export type EmbeddedBrowserFaviconResolveResult = {
   iconUrl: string
 }
 
-export type EmbeddedBrowserBounds = {
-  x: number
-  y: number
-  width: number
-  height: number
-}
+export type { EmbeddedBrowserBounds } from '../../src/shared/browser-workspace-host'
 
 export type { EmbeddedBrowserCapturedResourceMergePayload } from './embedded-browser/contracts/captured-resource'
 

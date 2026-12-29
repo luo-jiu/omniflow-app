@@ -52,7 +52,7 @@ export default function EmbeddedBrowserPasswordSaveBar({
   }, [feedbackText, Toast, domain, onDismiss])
 
   return (
-    <SaveBarContainer>
+    <SaveBarContainer data-shell-part="browser-credentials">
       <div className="save-bar-text">
         {t(update ? 'browser-settings.passwords.updatePrompt' : 'browser-settings.passwords.savePrompt', { domain, username })}
       </div>

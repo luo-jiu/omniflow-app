@@ -142,7 +142,7 @@ export function useBrowserPanes(
   function renderMain(boundsSyncSignal: number, suspendForLibraryPicker: boolean, actions: CaptureProps) {
     return mode === 'browser' && activeBrowserTab?.kind !== 'history' ? (
       <div className="workspace-pane active">
-        <BrowserWorkspace>
+        <BrowserWorkspace data-shell-part="browser-workspace">
           <BrowserWorkspaceMain>
             {activeBrowserTab?.kind === 'settings' ? renderSettings(activeBrowserTab.id) : (
               <EmbeddedBrowserPanel ref={browserRef} openedTabs={openedBrowserViews.current} activeTabId={activeBrowserTabId}

@@ -42,11 +42,14 @@ type EmbeddedBrowserPanelMode = 'idle' | 'blank' | 'attached';
 
 function syncEmbeddedBrowserBounds(host: HTMLElement, windowHost?: BrowserWorkspaceHost) {
   const rect = host.getBoundingClientRect();
+  const style = host.ownerDocument.defaultView!.getComputedStyle(host);
+  const bottomRadius = parseFloat(style.borderBottomLeftRadius);
   void window.electronEmbeddedBrowser.setBounds({
     x: Math.round(rect.left),
     y: Math.round(rect.top),
     width: Math.round(rect.width),
     height: Math.round(rect.height),
+    ...(bottomRadius > 0 && { bottomRadius, squareRight: parseFloat(style.borderBottomRightRadius) === 0 }),
   }, windowHost);
 }
 
@@ -412,7 +415,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
       const resizeObserver = new win.ResizeObserver(requestSync);
       resizeObserver.observe(host);
       win.addEventListener('resize', requestSync);
-      requestSync();
+      syncBounds();
 
       return () => {
         resizeObserver.disconnect();
@@ -421,7 +424,7 @@ const EmbeddedBrowserPanel = React.forwardRef<EmbeddedBrowserHandle, EmbeddedBro
           win.cancelAnimationFrame(rafId);
         }
       };
-    }, [windowHost]);
+    }, [windowHost, panelMode]);
 
     React.useLayoutEffect(() => {
       if (!boundsSyncSignal) {

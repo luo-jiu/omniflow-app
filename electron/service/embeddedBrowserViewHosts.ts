@@ -1,10 +1,54 @@
-import type { BrowserWindow, Rectangle, WebContentsView } from 'electron'
+import { View, type BrowserWindow, type Rectangle, type WebContentsView } from 'electron'
 
 interface BrowserSurface {
   tabId: string | null
   view: WebContentsView | null
   revision: number
   bounds: Rectangle
+  frame?: BrowserFrame
+}
+
+// A WebContentsView's own radius rounds all four corners. Keep the hit area
+// exactly on the page and move the mask's top corners above the viewport.
+class BrowserFrame {
+  readonly viewport = new View()
+  readonly mask = new View()
+  private radius = 0
+
+  constructor() {
+    // Electron 43 needs a separate compositor layer to clip a native child.
+    // A zero blur allocates that layer without applying a blur effect.
+    this.mask.setBackgroundBlur(0)
+    this.viewport.addChildView(this.mask)
+  }
+
+  layout(bounds: Rectangle, radius: number, squareRight: boolean) {
+    this.viewport.setBounds(bounds)
+    const { width, height } = bounds
+    // When capture is open, move the right curve past the internal divider.
+    this.mask.setBounds({
+      x: 0, y: radius ? -radius : 0,
+      width: width + (squareRight ? radius : 0), height: height + radius,
+    })
+    if (radius !== this.radius) {
+      this.mask.setBorderRadius(radius)
+      this.radius = radius
+    }
+  }
+
+  pageBounds({ width, height }: Rectangle) {
+    return { x: 0, y: this.radius, width, height }
+  }
+}
+
+function attach(window: BrowserWindow, surface: BrowserSurface, view: WebContentsView) {
+  const { frame, bounds } = surface
+  const parent = frame?.mask ?? window.contentView
+  view.setBounds(frame ? frame.pageBounds(bounds) : bounds)
+  const attached = parent.children.includes(view)
+  if (!attached) parent.addChildView(view)
+  if (frame && !window.contentView.children.includes(frame.viewport)) window.contentView.addChildView(frame.viewport)
+  return !attached
 }
 
 // A detached Chrome tab keeps the same WebContentsView. Bounds and the visible
@@ -47,18 +91,18 @@ export class EmbeddedBrowserViewHosts {
     surface.view = view
     this.hosts.set(tabId, window)
     if (view) {
-      view.setBounds(surface.bounds)
-      const attached = window.contentView.children.includes(view)
-      if (!attached) window.contentView.addChildView(view)
-      if (changed || !attached) this.onSelect?.(tabId)
+      const mounted = attach(window, surface, view)
+      if (changed || mounted) this.onSelect?.(tabId)
     }
   }
 
   deactivate(window: BrowserWindow) {
     const surface = this.surfaces.get(window)
     if (!surface?.tabId) return
-    if (surface.view && !window.isDestroyed() && window.contentView.children.includes(surface.view)) {
-      window.contentView.removeChildView(surface.view)
+    if (surface.view && !window.isDestroyed()) {
+      const parent = surface.frame?.mask ?? window.contentView
+      if (parent.children.includes(surface.view)) parent.removeChildView(surface.view)
+      if (surface.frame) window.contentView.removeChildView(surface.frame.viewport)
     }
     surface.revision++
     this.hosts.delete(surface.tabId)
@@ -67,9 +111,22 @@ export class EmbeddedBrowserViewHosts {
     surface.view = null
   }
 
-  setBounds(window: BrowserWindow, bounds: Rectangle) {
+  setBounds(window: BrowserWindow, bounds: Rectangle, radius = 0, squareRight = false) {
     const surface = this.surface(window)
     surface.bounds = bounds
-    if (surface.view?.webContents && !surface.view.webContents.isDestroyed()) surface.view.setBounds(bounds)
+    const view = surface.view
+    const live = view && !view.webContents.isDestroyed()
+    if (radius > 0 && !surface.frame) {
+      surface.frame = new BrowserFrame()
+      surface.frame.layout(bounds, radius, squareRight)
+      if (live) {
+        window.contentView.removeChildView(view)
+        attach(window, surface, view)
+      }
+      return
+    }
+    // Reuse the frame when switching appearance so the live page keeps focus.
+    surface.frame?.layout(bounds, radius, squareRight)
+    if (live) view.setBounds(surface.frame?.pageBounds(bounds) ?? bounds)
   }
 }

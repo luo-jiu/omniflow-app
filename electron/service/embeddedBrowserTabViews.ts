@@ -563,9 +563,13 @@ export function createEmbeddedBrowserTabViews(
     if (!targetWindow || !bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return
     const zoom = targetWindow.webContents.getZoomFactor()
     const toDip = (value: number) => Math.min(0x7fffffff, Math.max(0, Math.round(value * zoom)))
+    const width = toDip(bounds.width)
+    const height = toDip(bounds.height)
+    const radius = typeof bounds.bottomRadius === 'number' && Number.isFinite(bounds.bottomRadius)
+      ? Math.min(toDip(bounds.bottomRadius), Math.floor(Math.min(width, height) / 2)) : 0
     viewHosts.setBounds(targetWindow, {
-      x: toDip(bounds.x), y: toDip(bounds.y), width: toDip(bounds.width), height: toDip(bounds.height),
-    })
+      x: toDip(bounds.x), y: toDip(bounds.y), width, height,
+    }, radius, bounds.squareRight === true)
   }
 
   async function handleCloseTab(sender: Electron.WebContents, tabId: string) {

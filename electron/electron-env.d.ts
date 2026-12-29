@@ -556,12 +556,7 @@ type EmbeddedBrowserAutoFilledEvent = {
   alternatives: Array<{ id: string; username: string }>;
 };
 
-type EmbeddedBrowserBounds = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
+type EmbeddedBrowserBounds = import('../src/shared/browser-workspace-host').EmbeddedBrowserBounds;
 
 type EmbeddedBrowserCapturedResourceMergeResponse = {
   cancelled?: boolean;

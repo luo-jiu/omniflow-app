@@ -113,7 +113,7 @@ export default function AuxiliaryBrowserWindow({ toolOwner, target, windowId, li
               onToggleCapture={() => setCapture(value => !value)} onHistory={onHistory} onSettings={() => onSettings()} />
           </BrowserNavigationBar>
           <BrowserCredentialBars key={`credentials:${tab?.id}`} tabId={tab?.id} />
-          <BrowserWorkspace>
+          <BrowserWorkspace data-shell-part="browser-workspace">
             <BrowserWorkspaceMain>
               <EmbeddedBrowserPanel ref={ref} windowHost={host} openedTabs={openedTabs}
                 activeTabId={tab?.id ?? null} currentUrl={tab?.url} onSubmitDraft={submit}
